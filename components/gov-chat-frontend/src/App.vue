@@ -77,7 +77,8 @@ import {
   persistOpen,
   readStoredWidth,
   readStoredOpen,
-  openForViewport
+  openForViewport,
+  resizeForcesClose
 } from './composables/sidebarLayout.js';
 
 export default {
@@ -221,6 +222,19 @@ export default {
 
     this.initTheme();
     this.initFontSize();
+    // The resize listener attaches after the ASYNC init (OIDC + folders),
+    // so a viewport change in that gap reaches no handler. The width the
+    // crossing tracker compares against must be the one the mount
+    // itself saw, not the one the instance was created at (#2379): a
+    // tracker left at the creation width would read the FIRST resize
+    // afterwards as a wide→narrow crossing and force-close a drawer the
+    // user opened at the narrow width.
+    this.viewportWidth = window.innerWidth;
+    // The clamp data() applied ran against the CREATION viewport; with
+    // the real width now known, re-bind so a panel rendered open cannot
+    // sit outside its own maximum until the first resize event — the
+    // same gate the resize pass uses.
+    if (this.isSidebarOpen) this.rebindLeftWidth();
     this.checkScreenSize();
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('storage', this.handleStorage);
@@ -409,6 +423,7 @@ export default {
       if (this.resizeRaf) return;
       this.resizeRaf = requestAnimationFrame(() => {
         this.resizeRaf = 0;
+        const previousWidth = this.viewportWidth;
         this.viewportWidth = window.innerWidth;
         this.refreshRightWidth(this.rightWidthSnapshot);
         // Re-clamp against the new viewport. This is the viewport half
@@ -424,7 +439,13 @@ export default {
         // user-driven change (a drag, a keyboard step, a double-click
         // reset) writes storage.
         if (this.isSidebarOpen) this.rebindLeftWidth();
-        this.checkScreenSize();
+        // The forced close is the WIDE→NARROW crossing (#2379): a
+        // resize at an unchanged narrow width (a soft keyboard, an
+        // orientation change, a zoom step) must not close a drawer the
+        // user deliberately opened — nothing widened, so nothing would
+        // bring it back. The mount-time call in mounted() keeps the
+        // #2233 first-view default.
+        if (resizeForcesClose(previousWidth, this.viewportWidth)) this.checkScreenSize();
       });
     },
 

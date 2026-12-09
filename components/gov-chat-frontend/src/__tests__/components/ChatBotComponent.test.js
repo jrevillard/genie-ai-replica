@@ -13,6 +13,7 @@ const { createAuthenticatedState } = require('../fixtures/store-state');
 // The real en locale — the wording the notification must end up showing.
 const enChatbot = require('../../i18n/locales/en.js').default.chatbot;
 const { realI18nMock } = require('../helpers/realI18n');
+const { installFrameStub, runFrames, restoreFrameStub } = require('../helpers/rafFrameStub');
 
 // ---------------------------------------------------------------------------
 // Service mocks (closure-based refs for per-test control)
@@ -320,6 +321,10 @@ function resetQuickHelpButtons() {
     features: { chat: { quickHelp: { buttons: [] } } }
   });
 }
+
+// The rAF stub the #2379 resize tests use comes from the shared helper
+// (src/__tests__/helpers/rafFrameStub.js) — the same owner the
+// gatedStore.js extraction gave the fake store.
 
 // ---------------------------------------------------------------------------
 // Tests
@@ -7323,5 +7328,108 @@ describe('W9 browse affordance (answer cards)', () => {
       expect(wrapper.vm.$store.state.conversation.agentPauseDeciding).toBe(true);
       wrapper.unmount();
     });
+  });
+});
+
+// #2379 — the right drawer's resize close is the CROSSING, not the width.
+// The mount-time default (#2233) settles the first view; the coalesced
+// resize handler once re-applied `closedForViewport` on EVERY resize
+// event, so a drawer the user deliberately opened snapped shut when a
+// soft keyboard, an orientation change or a zoom step fired resize at an
+// unchanged narrow width. The handler now forces the close only on the
+// WIDE→NARROW crossing; the narrow band keeps the user's own choice.
+describe('ChatBotComponent handleResize — the right drawer close is the crossing (#2379)', () => {
+  let originalRaf;
+  let originalCancelRaf;
+  let originalInnerWidth;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    localStorage.clear();
+    originalRaf = window.requestAnimationFrame;
+    originalCancelRaf = window.cancelAnimationFrame;
+    originalInnerWidth = window.innerWidth;
+    installFrameStub();
+  });
+
+  afterEach(() => {
+    restoreFrameStub(originalRaf, originalCancelRaf);
+    window.innerWidth = originalInnerWidth;
+  });
+
+  it('collapses the open right panel when the viewport crosses into the narrow range', async () => {
+    window.innerWidth = 1600;
+    const wrapper = createChatBotWrapper();
+    await flushPromises();
+    // In flow the stored choice stands: the panel starts open.
+    expect(wrapper.vm.rightSidebarCollapsed).toBe(false);
+
+    window.innerWidth = 1399;
+    wrapper.vm.handleResize();
+    runFrames();
+
+    expect(wrapper.vm.rightSidebarCollapsed).toBe(true);
+    wrapper.unmount();
+  });
+
+  // The wiring the handler depends on: the component registers a
+  // 'resize' listener with ITS OWN handler, so a viewport change
+  // reaches the drawer. Asserted through a spy on the registration
+  // rather than a dispatched event: this file mounts the component
+  // hundreds of times without unmounting it, so a real dispatch would
+  // reach every stale listener of the earlier tests and couple this
+  // suite to their teardown.
+  it('registers the resize handler on the window', async () => {
+    const addEventListener = jest.spyOn(window, 'addEventListener');
+    window.innerWidth = 1600;
+    const wrapper = createChatBotWrapper();
+    await flushPromises();
+
+    // Read the calls and restore the spy BEFORE asserting, so a failing
+    // assertion cannot leak the spy into the rest of the file.
+    const registered = addEventListener.mock.calls.some(
+      ([type, handler]) => type === 'resize' && handler === wrapper.vm.handleResize
+    );
+    addEventListener.mockRestore();
+
+    expect(registered).toBe(true);
+    wrapper.unmount();
+  });
+
+  it('keeps a right drawer the user opened when a resize stays inside the narrow range', async () => {
+    window.innerWidth = 900;
+    const wrapper = createChatBotWrapper();
+    await flushPromises();
+    // The first view at a narrow width mounts the drawer closed (#2233);
+    // the user then opens it through the handle.
+    expect(wrapper.vm.rightSidebarCollapsed).toBe(true);
+    wrapper.vm.onRightCollapsedChange(false);
+    expect(wrapper.vm.rightSidebarCollapsed).toBe(false);
+
+    // The soft keyboard / orientation change / zoom step: resize at an
+    // unchanged narrow width.
+    wrapper.vm.handleResize();
+    runFrames();
+
+    expect(wrapper.vm.rightSidebarCollapsed).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('does not re-open the right drawer on the narrow→wide crossing (the one-directional rule stands)', async () => {
+    window.innerWidth = 900;
+    const wrapper = createChatBotWrapper();
+    await flushPromises();
+    expect(wrapper.vm.rightSidebarCollapsed).toBe(true);
+
+    // A resize that stays narrow, then one that widens past the
+    // breakpoint: neither may force the drawer's state.
+    wrapper.vm.handleResize();
+    runFrames();
+    window.innerWidth = 1600;
+    wrapper.vm.handleResize();
+    runFrames();
+
+    expect(wrapper.vm.rightSidebarCollapsed).toBe(true);
+    wrapper.unmount();
   });
 });

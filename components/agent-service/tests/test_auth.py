@@ -29,8 +29,8 @@ def _validate(token: str) -> dict:
     return asyncio.run(auth.validate_user_bearer(token))
 
 
-def _require(bearer_header: str | None, asserted_user_id: str | None) -> str:
-    return asyncio.run(auth.require_run_caller(bearer_header, asserted_user_id))
+def _require(bearer_header: str | None) -> dict:
+    return asyncio.run(auth.require_run_caller(bearer_header))
 
 
 def test_a_valid_user_bearer_is_accepted(service_auth):
@@ -151,36 +151,33 @@ def test_the_issuer_set_covers_both_hosts_of_the_same_deployment(service_auth):
     assert service_auth.internal_issuer() in auth._expected_issuers()
 
 
-def test_the_gate_accepts_the_bare_subject(service_auth):
-    subject = service_auth.subject()
-    assert _require(f"Bearer {service_auth.mint(service_auth.claims())}", subject) == subject
-
-
-def test_the_gate_accepts_the_bff_iss_sub_form(service_auth):
-    """The BFF stamps ``${iss}#${sub}`` — that is the form every product
-    run carries in ``context.user_id``."""
+def test_the_gate_returns_the_claims_of_a_valid_bearer(service_auth):
     claims = service_auth.claims()
-    asserted = f"{claims['iss']}#{claims['sub']}"
-    assert _require(f"Bearer {service_auth.mint(claims)}", asserted) == claims["sub"]
-
-
-def test_the_gate_refuses_a_caller_asserting_another_subject(service_auth):
-    claims = service_auth.claims()
-    with pytest.raises(auth.UserUnauthorized):
-        _require(f"Bearer {service_auth.mint(claims)}", "someone-else")
+    payload = _require(f"Bearer {service_auth.mint(claims)}")
+    assert payload["sub"] == claims["sub"]
 
 
 def test_the_gate_refuses_a_missing_bearer(service_auth):
     with pytest.raises(auth.UserUnauthorized):
-        _require(None, service_auth.subject())
+        _require(None)
 
 
 def test_the_gate_refuses_a_non_bearer_scheme(service_auth):
     with pytest.raises(auth.UserUnauthorized):
-        _require(f"Basic {service_auth.mint(service_auth.claims())}", service_auth.subject())
+        _require(f"Basic {service_auth.mint(service_auth.claims())}")
 
 
 def test_the_gate_accepts_the_scheme_in_any_case(service_auth):
     """RFC 7235: the scheme is case-insensitive."""
-    subject = service_auth.subject()
-    assert _require(f"bearer {service_auth.mint(service_auth.claims())}", subject) == subject
+    payload = _require(f"bearer {service_auth.mint(service_auth.claims())}")
+    assert payload["sub"] == service_auth.subject()
+
+
+def test_the_gate_has_no_subject_parameter(service_auth):
+    """The run body carries NO identity (the operator's ruling of
+    2026-12-08): the gate authenticates the bearer alone, so it takes
+    exactly one argument."""
+    import inspect
+
+    params = list(inspect.signature(auth.require_run_caller).parameters)
+    assert params == ["bearer_header"]

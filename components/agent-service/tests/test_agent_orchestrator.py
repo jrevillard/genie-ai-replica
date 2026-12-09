@@ -13,6 +13,7 @@ bound to the request's own context and bearer.
 
 import asyncio
 import json
+import logging
 import re
 import time
 from dataclasses import replace
@@ -1273,9 +1274,12 @@ def test_a_refused_runs_record_is_taken_once_and_only_once(tmp_path):
 
 def test_an_unset_pause_secret_refuses_the_resume_as_one_more_ordered_refusal(tmp_path):
     """The resume under an empty AGENT_PAUSE_SECRET is one more ordered
-    refusal — the honest run_error terminal names the knob, and nothing
-    dispatches (a resume that verified against an empty secret reds THIS
-    pin)."""
+    refusal, and nothing dispatches (a resume that verified against an
+    empty secret reds THIS pin). The CLIENT-facing text is generic: both
+    refusal surfaces (the pre-stream 422, the in-stream marker/run_error)
+    reach the end user's chat UI, so the message never names the
+    deployment knob. The operator detail rides the refusal's
+    server_detail, which the gate logs (pinned below)."""
     raw = _approval_continuation()
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
     orchestrator, adapter = _resume_orchestrator(
@@ -1286,8 +1290,30 @@ def test_an_unset_pause_secret_refuses_the_resume_as_one_more_ordered_refusal(tm
     record = asyncio.run(orchestrator.run(_resume(raw, [{"call_index": 0, "approve": True}]), sink=events.append))
 
     assert record.outcome == OUTCOME_ERROR
-    assert "AGENT_PAUSE_SECRET" in record.error
+    assert "AGENT_PAUSE_SECRET" not in record.error
+    assert "AGENT_PAUSE_SECRET" not in events[1].payload["message"]
+    assert "pause path is not served" in record.error
     assert adapter.calls == []
+
+
+def test_the_pre_stream_gate_answers_the_generic_text_and_logs_the_knob(tmp_path, caplog):
+    """The gate's return value IS the 422 body the BFF relays: it must
+    carry the generic client text only — the knob name travels to the
+    SERVER log, never in the answer (issue #2418: the same message reads
+    in the chat UI on both refusal surfaces). A gate that returns the
+    knob name reds THIS pin."""
+    raw = _approval_continuation()
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    orchestrator, _ = _resume_orchestrator(model, tmp_path, config=replace(orchestrator_config(), pause_secret=""))
+    request = _resume(raw, [{"call_index": 0, "approve": True}])
+
+    with caplog.at_level(logging.WARNING):
+        refusal = orchestrator.resume_refusal(request)
+
+    assert refusal is not None
+    assert "AGENT_PAUSE_SECRET" not in refusal
+    assert "pause path is not served" in refusal
+    assert any("AGENT_PAUSE_SECRET" in record.message for record in caplog.records)
 
 
 def test_a_failing_sink_mid_pair_fabricates_no_second_handshake(tmp_path):
@@ -1429,7 +1455,11 @@ def test_an_expired_continuation_is_refused_naming_the_lifetime(tmp_path):
     assert record.outcome == OUTCOME_ERROR
     assert "3600" in record.error  # the carried lifetime is named
     assert "expired" in record.error
-    assert [event.kind.value for event in events] == ["run_started", "run_error"]
+    # The refusal is DISTINGUISHABLE on the seam (ADR-017 D3b): the
+    # resume_refused marker precedes the run_error terminal, carrying the
+    # reason — the BFF's revert consumes it even after the SSE 200 opened.
+    assert [event.kind.value for event in events] == ["run_started", "resume_refused", "run_error"]
+    assert "expired" in events[1].payload["message"]
     assert adapter.calls == []
 
 
@@ -1538,7 +1568,9 @@ def test_a_corrupt_continuation_is_refused_as_the_one_terminal(tmp_path):
 
     assert record.outcome == OUTCOME_ERROR
     assert "continuation" in record.error
-    assert [event.kind.value for event in events] == ["run_started", "run_error"]
+    # D3b: a resume refusal carries the marker before the terminal — the
+    # run_error stays the ONE terminal (the marker is not one).
+    assert [event.kind.value for event in events] == ["run_started", "resume_refused", "run_error"]
     assert adapter.calls == []
 
 

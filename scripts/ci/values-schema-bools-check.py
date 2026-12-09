@@ -66,7 +66,13 @@ def schema_boolean_leaves(schema, prefix=""):
         path = f"{prefix}.{key}" if prefix else str(key)
         if not isinstance(value, dict):
             continue
-        if value.get("type") == "boolean":
+        t = value.get("type")
+        if t == "boolean" or (isinstance(t, list) and "boolean" in t):
+            # A type LIST containing boolean counts: the widened knobs
+            # (["boolean", "string"] — the compose-parity spellings the
+            # boolEnvValue helper maps) stay inside this gate's
+            # coverage; a list WITHOUT boolean (e.g. string-only) does
+            # not constrain the leaf and must not.
             found.add(path)
         else:
             found |= schema_boolean_leaves(value, path)

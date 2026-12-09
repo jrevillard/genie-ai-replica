@@ -39,9 +39,10 @@ from conftest import (
 from fastapi.testclient import TestClient
 
 import app as app_module
-from agent.continuation import parse_continuation
+from agent.continuation import parse_continuation, serialize_continuation
 from agent.events import BFF_FRAME_NAMES
 from agent.orchestrator import AdmissionRefused, RequestOrchestrator, RunUsageRecord
+from agent.pause import mint_continuation
 from agent.registry import ToolDefinition
 from agent.sources import DocumentToolSource, McpToolBinding, McpToolSource
 from assembly import build_web_search_port
@@ -288,6 +289,82 @@ def test_a_malformed_request_answers_422(monkeypatch, broken_body):
 
 
 # ---------------------------------------------------------------------
+# The pre-stream resume gate (ADR-017 D3b): a resumed run's validation
+# runs BEFORE the stream opens — a refusal is a 4xx JSON answer, never a
+# 200 whose SSE body refuses. The BFF maps the 4xx to its pause-decision
+# revert; a refusal inside the stream (the expiry race) rides the
+# distinguishable `resume_refused` marker event instead.
+# ---------------------------------------------------------------------
+
+
+def _signed_continuation(**overrides):
+    """One minted "simple" continuation over an approval call, serialized
+    with the conftest's pause secret — the resume body a BFF would carry."""
+    values = {
+        "pipeline": "simple",
+        "step_index": 0,
+        "pending_calls": (("book_slot", {"slot_id": "s9"}),),
+        "question": "How are complaints handled?",
+        "user_id": "u-1",
+        "run_id": "run-orig",
+        "lifetime_s": 3600,
+    }
+    values.update(overrides)
+    return serialize_continuation(mint_continuation(**values), secret=PAUSE_SECRET)
+
+
+def _resume_body(continuation_raw, decisions):
+    return {**BODY, "resume": {"continuation": continuation_raw, "decisions": decisions}}
+
+
+def test_a_refused_resume_answers_422_before_any_stream_byte(tmp_path, monkeypatch):
+    """The D3b pre-stream gate: a resume that fails its validation is a
+    422 JSON answer — the SSE 200 never opens, so the BFF's start-failure
+    revert can fire and the recorded pause decision is decidable again."""
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    lane = AdmissionLane(1, str(tmp_path / "lane.lock"))
+    monkeypatch.setattr(app_module, "_RUNTIME", _runtime(model, tmp_path, lane=lane))
+    # One pending call, ZERO decisions: the coverage refusal — an honest,
+    # deterministic cause that needs no clock control.
+    body = _resume_body(_signed_continuation(), [])
+
+    with TestClient(app_module.app) as client:
+        response = client.post("/v1/runs", json=body)
+
+        # The admission slot was RELEASED by the refusal: a retry (after the
+        # caller repairs the request) is admitted, not stranded behind the
+        # refused one.
+        async def scenario():
+            async with lane.acquire():
+                return True
+
+        slot_free = asyncio.run(scenario())
+
+    assert slot_free is True
+    assert response.status_code == 422
+    assert response.headers["content-type"].startswith("application/json")
+    refusal = response.json()
+    assert refusal["error"] == "resume_refused"
+    assert "[0]" in refusal["message"]  # the pending index the decisions missed is named
+    # The model never ran: the refusal preceded the wiring.
+    assert response.text.find("data: ") == -1
+
+
+def test_a_valid_resume_passes_the_gate_and_opens_the_stream(tmp_path, monkeypatch):
+    """A well-formed resume is NOT refused at the gate: the stream opens
+    (200 SSE) — the gate refuses only what the core's validation refuses."""
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    monkeypatch.setattr(app_module, "_RUNTIME", _runtime(model, tmp_path))
+    body = _resume_body(_signed_continuation(), [{"call_index": 0, "approve": True}])
+
+    with TestClient(app_module.app) as client:
+        response = client.post("/v1/runs", json=body)
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+
+
+# ---------------------------------------------------------------------
 # The turns: the bounded prior dialogue riding the request body
 # ---------------------------------------------------------------------
 
@@ -469,6 +546,34 @@ def test_the_verdict_projects_citations_onto_the_frontend_source_documents_shape
     # No language on the request: the record says so, never a guessed locale.
     assert frames[-1]["usage_record"]["language"] is None
     assert frames[-1]["usage_record"]["preparation_status"] is None
+
+
+def test_the_first_request_builds_the_runtime_once_off_the_event_loop(monkeypatch):
+    """The lazy build runs in the build pool (never the event loop) and once
+    under concurrency: two simultaneous first requests share one build."""
+    import threading
+
+    builds: list[str] = []
+
+    def slow_build(env=None):
+        builds.append(threading.current_thread().name)
+        import time
+
+        time.sleep(0.1)  # wide enough that both callers find the build in flight
+        return "the-runtime"
+
+    monkeypatch.setattr(app_module, "_build_orchestrator", slow_build)
+    # monkeypatch restores the singleton at teardown, so later tests rebuild
+    # their own runtime.
+    monkeypatch.setattr(app_module, "_RUNTIME", None)
+
+    async def scenario():
+        return await asyncio.gather(app_module._runtime_off_loop(), app_module._runtime_off_loop())
+
+    assert asyncio.run(scenario()) == ["the-runtime", "the-runtime"]
+    # Once, and not on the loop's thread: the build pool's own worker ran it.
+    assert len(builds) == 1
+    assert builds[0] != threading.main_thread().name
 
 
 def test_the_app_assembly_wires_preparation_into_the_run_surface(tmp_path, monkeypatch):
@@ -1263,31 +1368,27 @@ def test_a_resumed_registry_does_not_re_pause_the_decided_call(tmp_path, monkeyp
 def test_a_resume_into_a_different_pipeline_is_refused(tmp_path, monkeypatch):
     """The plan binding — the replay guard the core CAN check: the
     continuation names the pipeline that paused ("simple"), the request
-    names another ("extended_research") → run_error naming BOTH, and
-    nothing dispatches."""
+    names another ("extended_research") → a PRE-STREAM 422 naming BOTH
+    (ADR-017 D3b: the refusal answers before the stream opens, so the
+    BFF's revert can fire), and nothing dispatches."""
     adapter = RecordingSchedulerAdapter()
     model = ScriptedLoopModel((_BOOK_TURN,))
     monkeypatch.setattr(app_module, "_RUNTIME", _mcp_runtime(model, tmp_path, adapter))
     with TestClient(app_module.app) as client:
         paused = _frames(client.post("/v1/runs", json=BODY))
         raw = next(f for f in paused if f.get("kind") == "pause_requested")["payload"]["continuation"]
-        refused = _frames(
-            client.post(
-                "/v1/runs",
-                json={
-                    **BODY,
-                    "plan": "extended_research",
-                    "resume": {"continuation": raw, "decisions": [{"call_index": 0, "approve": True}]},
-                },
-            )
+        response = client.post(
+            "/v1/runs",
+            json={
+                **BODY,
+                "plan": "extended_research",
+                "resume": {"continuation": raw, "decisions": [{"call_index": 0, "approve": True}]},
+            },
         )
-    kinds = [f.get("kind") for f in refused if "kind" in f]
-    assert kinds[0] == "run_started"
-    assert kinds[-1] == "run_error"
-    error = next(f for f in refused if f.get("kind") == "run_error")
-    assert "simple" in error["payload"]["message"]
-    assert "extended_research" in error["payload"]["message"]
+    assert response.status_code == 422
+    assert response.headers["content-type"].startswith("application/json")
+    refusal = response.json()
+    assert refusal["error"] == "resume_refused"
+    assert "simple" in refusal["message"]
+    assert "extended_research" in refusal["message"]
     assert adapter.calls == []  # the replay guard fires before any dispatch
-    usage = refused[-1]["usage_record"]
-    assert usage["outcome"] == "error"
-    assert usage["pipeline_id"] == "extended_research"

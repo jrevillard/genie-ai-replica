@@ -346,6 +346,32 @@ function parseGitlabCiJobChanges(filePath, jobNames) {
   return result;
 }
 
+/** A compose agent-service row that pipes a knob in with its
+ * deployment default, the list form the block uses:
+ * `- NAME=${...:-default}`. The env NAME the container receives is the
+ * contract; the HOST variable piped in may be the deployment's own
+ * name for the same fact (TEI_EMBED_MODEL rides EMBEDDING_MODEL_ID),
+ * so the interpolation target is not pinned — the resolved default is.
+ * Shared by every gate that reads a knob row out of a service block
+ * (the parity manifest's forward-parity gate, the agent retrieval-knob
+ * gate): one copy of the row contract, never two. */
+const composeAgentRow = (name) => new RegExp(`^[ \\t]*- ${name}=\\$\\{[A-Za-z0-9_]+:-([^}\\n]*)\\}[ \\t]*$`, 'm');
+
+/** Strip ONE MATCHING pair of surrounding quotes — the same spelling
+ * compose's dotenv parser applies before interpolation. A non-matching
+ * or absent pair passes through: an unquoted value keeps trailing quote
+ * characters verbatim, exactly as the container would receive them. */
+function stripQuotes(text) {
+  const t = text.trim();
+  if (
+    (t.startsWith('"') && t.endsWith('"') && t.length >= 2) ||
+    (t.startsWith("'") && t.endsWith("'") && t.length >= 2)
+  ) {
+    return t.slice(1, -1);
+  }
+  return t;
+}
+
 module.exports = {
   parseComposeEnvVars,
   crossReference,
@@ -354,7 +380,9 @@ module.exports = {
   parseGitlabCiImages,
   parseGitlabCiJobChanges,
   parseComposeServiceContracts,
-  parseComposeServiceBlock
+  parseComposeServiceBlock,
+  composeAgentRow,
+  stripQuotes
 };
 
 /**
@@ -364,7 +392,9 @@ module.exports = {
  * to (not including) the next 2-space-indented top-level key. Raw text, for
  * regex assertions on a service's own lines — the same caveat as everywhere
  * in this file: compose ${} substitution is not valid YAML, so the scan is
- * line-based over the raw file.
+ * line-based over the raw file. NOTE the boundary is any 2-space-indented
+ * NON-BLANK line, so a 2-space-indented COMMENT under a service would also
+ * end the block; no service carries one today — indent comments deeper.
  *
  * @param {string} composeText - The raw docker-compose.yaml content
  * @param {string} service - The service name

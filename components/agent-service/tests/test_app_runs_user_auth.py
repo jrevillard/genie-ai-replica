@@ -97,30 +97,11 @@ def test_a_malformed_bearer_is_refused_401(service_auth):
     assert response.json()["error"] == "unauthorized"
 
 
-def test_a_caller_asserting_another_subject_is_refused_401(service_auth):
-    """The operator's NEW refusal: the asserted ``context.user_id`` must
-    be the bearer's subject. A caller asserting somebody else's identity
-    is refused even though its bearer is a real user token."""
+def test_a_real_bearer_is_served_whatever_the_body_asserts(service_auth):
+    """The run body carries NO identity (the operator's ruling of
+    2026-12-08): a caller with a valid bearer is served, and the
+    ``context.user_id`` value is not compared against the token."""
     body = _body_with_bearer(service_auth, user_id="somebody-else")
-    with TestClient(app_module.app) as client:
-        response = client.post("/v1/runs", json=body)
-    assert response.status_code == 401
-    assert response.json()["error"] == "unauthorized"
-
-
-def test_the_bare_subject_is_accepted(service_auth):
-    """A direct caller asserting the subject itself is the same identity."""
-    body = _body_with_bearer(service_auth, user_id=service_auth.subject())
-    with TestClient(app_module.app) as client:
-        response = client.post("/v1/runs", json=body)
-    assert _is_auth_pass(response)
-
-
-def test_the_bff_iss_sub_form_is_accepted(service_auth):
-    """The BFF stamps ``${iss}#${sub}`` — that is the form every product
-    run carries in ``context.user_id``."""
-    asserted = f"{service_auth.public_issuer()}#{service_auth.subject()}"
-    body = _body_with_bearer(service_auth, user_id=asserted)
     with TestClient(app_module.app) as client:
         response = client.post("/v1/runs", json=body)
     assert _is_auth_pass(response)
@@ -153,16 +134,16 @@ def test_a_pre_deploy_continuation_resumes_over_the_authenticated_leg(service_au
     assert _is_auth_pass(response)
 
 
-def test_the_same_continuation_presented_by_another_caller_is_refused_cleanly(service_auth):
-    """Acceptance (b), the boundary half: the pre-deploy continuation
-    presented by a caller whose bearer is NOT the continuation's owner is
-    a CLEAN client-facing 401 — never a hang, never a silent failure."""
+def test_the_same_continuation_with_a_bearer_reaches_the_resume_chain(service_auth):
+    """Acceptance (b), the served half: the pre-deploy continuation with a
+    valid bearer crosses the ingress and reaches the orchestrator's own
+    resume validation (the continuation's user binding stays a
+    consistency check there, not an ingress decision)."""
     body = _resume_body(_minted_continuation(), bearer=_bearer(service_auth))
     body["context"] = {**BODY["context"], "user_id": "somebody-else"}
     with TestClient(app_module.app) as client:
         response = client.post("/v1/runs", json=body)
-    assert response.status_code == 401
-    assert response.json()["error"] == "unauthorized"
+    assert _is_auth_pass(response)
 
 
 def test_the_same_continuation_without_a_bearer_is_refused_cleanly(service_auth):

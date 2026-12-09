@@ -167,6 +167,147 @@ class GenieEmbedDoc(EmbedDoc):
 
 
 logger = CustomLogger("genieai_retriever_arangodb")
+
+# #2412 (ADR-017 D12) — the CAP-1 identity join rides the okf-server batch
+# endpoint (POST /api/okf/concepts/resolve-repos) with the deployment service
+# credential (client-credentials grant). The RAW control-plane read this
+# module carried before is DELETED: okf-server is the only reader of its
+# own control plane, and the root-credential default never touches the
+# identity lane again. Every new knob is operator-provisioned (env) — unset means the
+# enrichment is SKIPPED with one warn (a config state, not a leg failure),
+# matching the graceful-degradation contract the raw read sat behind.
+_IDENTITY_JOIN_WARNED = False
+
+
+def _identity_join_config():
+    """The (url, client_id, client_secret, token_url) quadruple, or None when
+    the deployment did not wire the service credential."""
+    import os
+
+    url = (os.getenv("OKF_IDENTITY_JOIN_URL") or "").strip()
+    client_id = (os.getenv("OKF_IDENTITY_CLIENT_ID") or "").strip()
+    client_secret = (os.getenv("OKF_IDENTITY_CLIENT_SECRET") or "").strip()
+    token_url = (os.getenv("OKF_KEYCLOAK_TOKEN_URL") or "").strip()
+    if not (url and client_id and client_secret and token_url):
+        return None
+    return (url, client_id, client_secret, token_url)
+
+
+def _post_oauth_token(token_url, form):
+    import httpx
+
+    resp = httpx.post(token_url, data=form, timeout=2.0)
+    resp.raise_for_status()
+    return resp.json()
+
+
+_token_cache = {"token": None, "expires_at": 0.0}
+
+
+def _service_token():
+    """The deployment service credential's token, minted once and reused
+    until 60s before expiry (the join fires per chunk batch — one mint per
+    process, not one per batch)."""
+    import time
+
+    cfg = _identity_join_config()
+    if not cfg:
+        raise RuntimeError("identity join not configured")
+    now = time.time()
+    if _token_cache["token"] and now < _token_cache["expires_at"]:
+        return _token_cache["token"]
+    fresh = _post_oauth_token(
+        cfg[3],
+        {"grant_type": "client_credentials", "client_id": cfg[1], "client_secret": cfg[2]},
+    )
+    _token_cache["token"] = fresh["access_token"]
+    _token_cache["expires_at"] = now + max(30.0, float(fresh.get("expires_in", 300)) - 60.0)
+    return _token_cache["token"]
+
+
+def _identity_join_post(url, token, payload):
+    import httpx
+
+    resp = httpx.post(
+        url,
+        json=payload,
+        headers={"Authorization": f"Bearer {token}"},
+        timeout=2.0,  # 2s each leg; <=4s worst case incl. a cold token mint —
+        # inside the DEFAULT 8s leg budget (RETRIEVER_FANOUT_PER_GRAPH_TIMEOUT_MS is
+        # operator-tunable; below ~4.5s the join alone can blow the deadline)
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
+def _resolve_identity_join(graph_name, file_id_by_key):
+    """(graph_name, concept_id) pairs → {chunk_key: {repo_id, bundle_version}}.
+    Raises on endpoint failure (the call-site try degrades to untouched
+    metadata, the same contract the raw AQL read had); returns {} when the
+    deployment never wired the service credential."""
+    global _IDENTITY_JOIN_WARNED
+
+    cfg = _identity_join_config()
+    if not cfg:
+        if not _IDENTITY_JOIN_WARNED:
+            _IDENTITY_JOIN_WARNED = True
+            logger.warning(
+                "OKF identity join not configured (OKF_IDENTITY_JOIN_URL / OKF_IDENTITY_CLIENT_ID / "
+                "OKF_IDENTITY_CLIENT_SECRET / OKF_KEYCLOAK_TOKEN_URL) — chunk identity enrichment skipped"
+            )
+        return {}
+    # Unique pairs, deduped per (graph_name, concept_id): the endpoint's
+    # per-row gate stack runs once per unique concept, and the response maps
+    # back onto EVERY chunk key that carries the same file id.
+    seen = []
+    seen_set = set()
+    for fid in file_id_by_key.values():
+        if fid and fid not in seen_set:
+            seen_set.add(fid)
+            seen.append({"graph_name": graph_name, "concept_id": fid})
+    if not seen:
+        return {}
+    token = _service_token()
+    by_concept = {}
+    # The endpoint caps a batch at 500 pairs — slice defensively (a chunk
+    # batch never approaches it, but a mis-sized caller must not 400).
+    for start in range(0, len(seen), 500):
+        body = {"pairs": seen[start : start + 500]}
+        for row in _identity_join_post(cfg[0], token, body).get("results", []):
+            if row.get("resolved"):
+                by_concept[row["concept_id"]] = {"repo_id": row["repo_id"], "bundle_version": row["bundle_version"]}
+    out = {}
+    for key, fid in file_id_by_key.items():
+        ident = by_concept.get(fid)
+        if ident and ident.get("repo_id"):
+            out[key] = ident
+    return out
+
+
+def _apply_identity_enrichment(search_res, identity_by_key):
+    """Write repo_id/bundle_version into chunk metadata — the EXACT shape and
+    positions the raw AQL join wrote (the migration's round-trip contract)."""
+    for r in search_res:
+        cid = r["doc"].id
+        if cid:
+            ident = identity_by_key.get(cid) or {}
+            if ident.get("repo_id"):
+                r["doc"].metadata["repo_id"] = ident["repo_id"]
+            if ident.get("bundle_version") is not None:
+                r["doc"].metadata["bundle_version"] = ident["bundle_version"]
+
+
+def _clamp_carrier(graphs, limit, what):
+    "#2081 F5c — labeled clamp; the PARSE lives in core.label_contract beside the carrier codec."
+    if len(graphs) > limit:
+        logger.warning(
+            f"{what} clamped from {len(graphs)} to {limit} graphs — "
+            "raise OKF_CARRIER_MAX_GRAPHS if the deployment is larger by design"
+        )
+        return graphs[:limit]
+    return graphs
+
+
 setup_trace_logging("genieai_retriever_arangodb")
 setup_json_logging("genieai_retriever_arangodb")
 install_uvicorn_access_logging()
@@ -199,13 +340,25 @@ ARANGO_TEXT_FIELD = "text"
 ARANGO_EMBEDDING_FIELD = "embedding"
 ARANGO_FILE_ID_FIELD = "file_id"
 
+# How long a confirmed-good BM25 view link spec is trusted before the
+# availability check re-reads the properties (#2420): drift landing AFTER a
+# graph was cached good — the OKF retract cascade dropping <graph>_SOURCE, an
+# operator re-link — must surface within one TTL, not silently until a
+# restart. Observability cadence, not a deployment knob: 60 s costs one
+# properties fetch per graph per minute.
+BM25_VIEW_SPEC_RECHECK_TTL_S = 60
+
 # CAP-1 (chat-source resolution spec): OKF chunk citations carry repo_id +
-# bundle_version as FIRST-CLASS data — resolved by joining okf_concepts_meta on
-# (graph_name, concept_id), never by parsing OKF_ graph-name strings downstream.
-# The meta rows carry graph_name themselves (concept-meta-service.js buildMetaDoc),
-# so the join is exact per repo and NATURALLY EMPTY for legacy graphs (no meta row
-# ever names a legacy graph) — no prefix sniffing anywhere.
-OKF_CONCEPTS_META_COLLECTION = "okf_concepts_meta"
+# bundle_version as FIRST-CLASS data — resolved through the okf-server batch
+# identity endpoint on (graph_name, concept_id), never by parsing OKF_ graph-
+# name strings downstream.
+# (ADR-017 D12) the raw CAP-1 identity read is GONE from this module — the
+# join rides the okf-server batch endpoint (see _resolve_identity_join
+# below). No local constant names the control plane any more: the only-reader
+# ratchet is pinned by tests/test_retriever_identity_join.py. The meta rows
+# carry graph_name server-side (concept-meta-service.js buildMetaDoc), so the
+# endpoint's join is exact per repo and NATURALLY EMPTY for legacy graphs —
+# no prefix sniffing anywhere.
 
 # Deployment default for the per-request ``fetch_k``. Mirrors the constant
 # chatqna builds from the same environment variable (genieai_chatqna.py:503).
@@ -680,10 +833,17 @@ class GenieaiArangoRetriever(OpeaComponent):
     def __init__(self, name: str, description: str, config: dict = None):
         super().__init__(name, ServiceType.RETRIEVER.name.lower(), description, config)
 
-        # Cache of graph_names for which the BM25 ArangoSearch view has been
-        # ensured (Contextual Retrieval Part B). graph_name is per-request, so
-        # view creation is lazy; this set avoids repeated ArangoDB round-trips.
-        self._bm25_views_ensured: set[str] = set()
+        # Cache of graph_names whose BM25 ArangoSearch view spec was confirmed
+        # good (Contextual Retrieval Part B): graph_name -> the monotonic time
+        # of the last spec verification. Trusted for BM25_VIEW_SPEC_RECHECK_TTL_S,
+        # then re-read — drift landing after a graph was cached good surfaces
+        # within one TTL.
+        self._bm25_views_ensured: dict[str, float] = {}
+        # graph_name -> the reported failure SIGNATURE ('missing' /
+        # 'check_error', or 'drift: <reason>'); popped on a good check — a
+        # recovery closes the episode, a changed signature re-fires, an
+        # unchanged state never spams per request.
+        self._bm25_views_warned: dict[str, str] = {}
 
         self._initialize_client()
 
@@ -834,55 +994,130 @@ class GenieaiArangoRetriever(OpeaComponent):
             if logflag:
                 logger.debug(f"Connected to ArangoDB {self.db.version()}.")
 
-            # Ensure the BM25 ArangoSearch view for the default graph (Contextual
-            # Retrieval Part B). Mirrors the has_database/create_database idiom;
-            # other graph_names are ensured lazily in _bm25_search on first use.
+            # Verify the BM25 ArangoSearch view for the default graph (Contextual
+            # Retrieval Part B). The view's single creator is dataprep, at
+            # ingest — a missing view degrades dense-only, warned by the check
+            # itself. Other graph_names are checked lazily in _bm25_search.
             if HYBRID_RETRIEVAL_ENABLED:
-                try:
-                    self._ensure_bm25_view(ARANGO_GRAPH_NAME)
-                except Exception as e:
-                    logger.error(f"Could not ensure default BM25 view for graph '{ARANGO_GRAPH_NAME}': {e}")
+                self._check_bm25_view(ARANGO_GRAPH_NAME)
 
-    def _ensure_bm25_view(self, graph_name: str) -> None:
-        """Idempotently create the ArangoSearch BM25 view over <graph_name>_SOURCE.text.
+    def _check_bm25_view(self, graph_name: str) -> bool:
+        """Verify the ArangoSearch BM25 view over <graph_name>_SOURCE is usable.
 
-        Best-effort: never raises. Cached in ``self._bm25_views_ensured`` on
-        **success only**, so a transient failure (e.g. ArangoDB unreachable,
-        view API mismatch) is retried on the next request rather than silently
-        disabling the BM25 channel forever. The view indexes the chunk ``text``
-        field (the same field Part A populates with contextual prefixes) plus
-        ``chunk_labels`` so BM25 candidates can be label-filtered; the file id is
-        resolved downstream by the existing per-chunk enrichment AQL.
+        The view has ONE creator — dataprep, at ingest (see ADR-017, D13);
+        the retriever never writes schema. A missing view degrades the BM25
+        channel fail-soft to dense-only. Missing views are re-checked on
+        every request (no negative caching), so a view dataprep creates at
+        its next ingest is picked up without a restart. Returns True when
+        the view is available. Never raises.
+
+        Availability is the LINK SPEC, not just the name (#2420): a view
+        linked without the configured analyzer, missing fields (unless
+        ``includeAllFields`` indexes them all with the link's analyzers), or
+        standing WITHOUT its link (the debris a dropped <graph>_SOURCE leaves
+        behind) answers _bm25_search with zero rows — indistinguishable from
+        "no lexical hits" when only the name is checked. The spec verified
+        here is what the BM25 queries need: the <graph_name>_SOURCE
+        collection, the shared HYBRID_BM25_ANALYZER analyzer (env
+        RETRIEVER_HYBRID_BM25_ANALYZER; extra analyzers or extra fields are
+        harmless, a wrong per-field override is not), and the ``text`` +
+        ``chunk_labels`` fields. A drifted view degrades dense-only with the
+        same warning discipline and is never cached as good — once the view
+        is dropped or re-linked to the expected spec it is picked up without
+        a restart. Drift is observability, not repair: dataprep is the
+        single writer and SKIPS an existing view, so it never repairs drift
+        on its own (D13) — dropping the view is the operator's move.
+
+        A confirmed-good spec is trusted for BM25_VIEW_SPEC_RECHECK_TTL_S and
+        re-read after that: drift landing AFTER a graph was cached good
+        surfaces within one TTL, not silently until a restart. Each verdict
+        KIND ('missing' / 'drift' / 'check_error') is reported once per
+        EPISODE — a good check closes the episode, so a same-kind failure
+        after a recovery re-announces — and a changed drift reason re-fires
+        within an episode (a different diagnosis for the operator); an
+        unchanged state never spams per request.
         """
-        if graph_name in self._bm25_views_ensured:
-            return
+        verified_at = self._bm25_views_ensured.get(graph_name)
+        if verified_at is not None and (time.monotonic() - verified_at) < BM25_VIEW_SPEC_RECHECK_TTL_S:
+            return True
 
         view_name = f"{graph_name}_BM25_VIEW"
         collection = f"{graph_name}_SOURCE"
         try:
-            # python-arango StandardDatabase has no has_view(); use views().
-            _existing_views = {v.get("name") for v in (self.db.views() or [])}
-            if view_name not in _existing_views:
-                properties = {
-                    "links": {
-                        collection: {
-                            "analyzers": [HYBRID_BM25_ANALYZER],
-                            "fields": {
-                                ARANGO_TEXT_FIELD: {},
-                                "chunk_labels": {},
-                            },
-                            "includeAllFields": False,
-                            "storeValues": "none",
-                        }
-                    }
-                }
-                self.db.create_arangosearch_view(view_name, properties)
-                logger.info(f"Created ArangoSearch BM25 view '{view_name}' on collection '{collection}'.")
-            # Cache on success only (exists or created). A failure leaves the
-            # graph uncached so the next request retries instead of dying silently.
-            self._bm25_views_ensured.add(graph_name)
+            # ONE fetch answers existence AND spec (#2420): db.view() returns
+            # the view's properties and raises ViewGetError (HTTP 404) when
+            # the view is absent — no separate views() listing round trip.
+            properties = self.db.view(view_name) or {}
+            link = (properties.get("links") or {}).get(collection)
+            drift = None
+            if not link:
+                drift = f"no link on '{collection}'"
+            elif HYBRID_BM25_ANALYZER not in (link.get("analyzers") or []):
+                # Membership, not list equality: extra analyzers (or another
+                # order) still answer every query with the required one —
+                # drift is the analyzer's ABSENCE, like the fields below.
+                drift = f"required analyzer '{HYBRID_BM25_ANALYZER}' not in analyzers {link.get('analyzers')}"
+            elif not link.get("includeAllFields"):
+                # With includeAllFields the link indexes EVERY field with the
+                # link's analyzers — the two named fields are covered without
+                # explicit entries. Without it, the queries need them linked —
+                # and a field entry carrying its OWN analyzers tokenizes with
+                # those at index time: a wrong per-field override zeroes BM25
+                # rows, the same silent shape (a missing entry inherits the
+                # link's analyzers, which the membership check already covers).
+                for _field in (ARANGO_TEXT_FIELD, "chunk_labels"):
+                    _entry = (link.get("fields") or {}).get(_field)
+                    if _entry is None:
+                        # An absent entry is drift; an EMPTY dict entry ({})
+                        # links the field with the link's analyzers — the
+                        # exact shape dataprep writes.
+                        drift = f"missing fields [{_field}]"
+                        break
+                    _override = _entry.get("analyzers") if isinstance(_entry, dict) else None
+                    if _override and HYBRID_BM25_ANALYZER not in _override:
+                        drift = f"field '{_field}' overrides its analyzers to {_override}"
+                        break
+            if drift:
+                # The memory holds the reported SIGNATURE (kind + drift
+                # reason): a changed reason is a different diagnosis for the
+                # operator and re-fires.
+                _signature = f"drift: {drift}"
+                if self._bm25_views_warned.get(graph_name) != _signature:
+                    self._bm25_views_warned[graph_name] = _signature
+                    logger.warning(
+                        f"BM25 view '{view_name}' is linked with a drifted spec ({drift}) — "
+                        f"degrading to dense-only for '{collection}'. Dataprep skips an existing "
+                        f"view (the single writer, ADR-017 D13): drop or re-link the view to "
+                        f"restore the channel — the retriever never writes schema."
+                    )
+                return False
+            # Cache on success only (timestamped: re-read after the TTL). A
+            # failure leaves the graph uncached so the next request retries
+            # instead of dying silently.
+            self._bm25_views_ensured[graph_name] = time.monotonic()
+            # A recovery closes the episode: the next failure re-announces
+            # instead of being suppressed by the stale first-episode memory.
+            self._bm25_views_warned.pop(graph_name, None)
+            return True
         except Exception as e:
-            logger.error(f"Failed to ensure BM25 view '{view_name}': {e}")
+            # ViewGetError (HTTP 404) = the view is absent — the "missing"
+            # verdict (dataprep creates it at ingest), not a check failure:
+            # same once-per-episode WARNING as before, re-checked per request.
+            if getattr(getattr(e, "response", None), "status_code", None) == 404:
+                if self._bm25_views_warned.get(graph_name) != "missing":
+                    self._bm25_views_warned[graph_name] = "missing"
+                    logger.warning(
+                        f"BM25 view '{view_name}' does not exist yet (dataprep creates it at ingest) — "
+                        f"degrading to dense-only for '{collection}'."
+                    )
+                return False
+            # Same once-per-episode reporting discipline as the missing-view
+            # warning: an ArangoDB outage must not log one ERROR per hybrid
+            # request. The check itself keeps re-running (not cached).
+            if self._bm25_views_warned.get(graph_name) != "check_error":
+                self._bm25_views_warned[graph_name] = "check_error"
+                logger.error(f"Failed to check BM25 view '{view_name}': {e}")
+            return False
 
     def _bm25_search(
         self,
@@ -902,7 +1137,10 @@ class GenieaiArangoRetriever(OpeaComponent):
         safety net on the already-filtered rows. ``doc.id`` is the chunk ``_key`` so RRF can
         match identities across channels. Never raises — logs and returns [].
         """
-        self._ensure_bm25_view(graph_name)
+        if not self._check_bm25_view(graph_name):
+            # View absent or drifted — dense-only, without querying a broken
+            # view; the availability check reported which verdict, once.
+            return []
         view_name = f"{graph_name}_BM25_VIEW"
 
         aql = f"""
@@ -1596,8 +1834,12 @@ class GenieaiArangoRetriever(OpeaComponent):
             #################
 
             if not self.db.has_graph(graph_name):
-                graph_names_for_debug = [g["name"] for g in self.db.graphs()]
-                logger.error(f"Graph '{graph_name}' does not exist in ArangoDB. Graphs: {graph_names_for_debug}")
+                # #2081 F5c — name the COUNT, never the inventory: the full
+                # graph list is a deployment fingerprint an error log must not
+                # carry. (The count still walks the graph list — the win here
+                # is the echo, not the traversal.)
+                graphs_on_server = len(self.db.graphs())
+                logger.error(f"Graph '{graph_name}' does not exist in ArangoDB. Graphs on server: {graphs_on_server}")
                 return []
 
             v_col_exists = self.db.graph(graph_name).has_vertex_collection(collection_name)
@@ -1989,39 +2231,23 @@ class GenieaiArangoRetriever(OpeaComponent):
                         if cid:
                             fid = file_id_by_key.get(cid)
                             r["doc"].metadata["file_ids"] = [fid] if fid else []
-                    # CAP-1 identity enrichment: resolve repo_id + bundle_version
-                    # from okf_concepts_meta (join on graph_name + concept_id —
+                    # CAP-1 identity enrichment (#2412, ADR-017 D12): resolve
+                    # repo_id + bundle_version through the okf-server batch
+                    # identity endpoint (join on graph_name + concept_id —
                     # first-class data, no graph-name parsing). Additive and
-                    # failure-isolated: a meta join that cannot run (collection
-                    # absent, transient DB error) leaves the chunk's metadata
-                    # untouched exactly as before — the same graceful-degradation
-                    # contract as the hybrid channel above; it never breaks the leg.
+                    # failure-isolated: an endpoint problem leaves the chunk's
+                    # metadata untouched exactly as before — the same
+                    # graceful-degradation contract as the hybrid channel
+                    # above; it never breaks the leg.
                     try:
-                        identity_aql = f"""
-                            FOR doc IN `{collection_name}`
-                                FILTER doc._key IN @chunk_ids
-                                LET meta = FIRST(
-                                    FOR m IN {OKF_CONCEPTS_META_COLLECTION}
-                                        FILTER m.graph_name == @graph_name
-                                            AND m.concept_id == doc.{ARANGO_FILE_ID_FIELD}
-                                        RETURN m
-                                )
-                                RETURN {{key: doc._key, repo_id: meta.repo_id, bundle_version: meta.bundle_version}}
-                        """
-                        identity_by_key = {
-                            row["key"]: row
-                            for row in self.db.aql.execute(
-                                identity_aql, bind_vars={"chunk_ids": chunk_ids, "graph_name": graph_name}
-                            )
-                        }
-                        for r in search_res:
-                            cid = r["doc"].id
-                            if cid:
-                                ident = identity_by_key.get(cid) or {}
-                                if ident.get("repo_id"):
-                                    r["doc"].metadata["repo_id"] = ident["repo_id"]
-                                if ident.get("bundle_version") is not None:
-                                    r["doc"].metadata["bundle_version"] = ident["bundle_version"]
+                        # #2412 (ADR-017 D12) — the identity join rides the
+                        # okf-server batch endpoint (the per-row fenced gate
+                        # stack, per-row anti-oracle); the raw AQL join is
+                        # gone. An endpoint failure lands in the SAME except
+                        # the raw read sat behind — chunk identity left
+                        # as-is, the leg never breaks.
+                        identity_by_key = _resolve_identity_join(graph_name, file_id_by_key)
+                        _apply_identity_enrichment(search_res, identity_by_key)
                     except Exception as e:
                         logger.error(f"OKF identity enrichment failed (chunk identity left as-is): {e}")
                 logger.info(f"Adding file id metadata after similarity search: {search_res}")
@@ -2400,7 +2626,7 @@ def _attach_provenance(items, graph_name, repo_id=None):
     content-only-chunking invariant — chunk `file_id == concept_id`, see
     ingest-service.js:1109) and is preserved verbatim from chunk metadata.
     `repo_id` and `bundle_version` (CAP-1) arrive as chunk metadata from the
-    leg's okf_concepts_meta enrichment join — the wholesale `dict(metadata)`
+    leg's identity enrichment join (the okf-server batch endpoint) — the wholesale `dict(metadata)`
     copy carries them without this attacher knowing their names. The legacy
     `repo_id` parameter stays for the Story 1.2 chat-side resolver path;
     nothing passes it today. Missing items are skipped
@@ -2790,6 +3016,13 @@ async def invoke_fanout(self, input, input_dict, encoded_graph_names):
     for _graph in encoded_graph_names:
         _validate_graph_name(_graph, "request carrier")
 
+    from core.label_contract import carrier_max_graphs, decode_sticky
+
+    # #2081 F5c — clamp the carrier (env OKF_CARRIER_MAX_GRAPHS, default
+    # 4096): an oversized carrier never multiplies into oversized legs.
+    _carrier_limit = carrier_max_graphs()
+    encoded_graph_names = _clamp_carrier(encoded_graph_names, _carrier_limit, "Carrier")
+
     tracer = get_tracer("retriever.fanout")
     span = tracer.start_span("retriever.fanout")
     span.set_attribute("okf.fanout.engaged", True)
@@ -2805,15 +3038,20 @@ async def invoke_fanout(self, input, input_dict, encoded_graph_names):
     # degrade towards MORE recall, never less: no embedding, routing disabled,
     # single-OKF-graph carriers, or degraded probes all fall back to the full
     # carrier.
-    from core.label_contract import decode_sticky
-
     search_set = list(encoded_graph_names)
     query_embedding = input.embedding if isinstance(input.embedding, list) and input.embedding else None
     # The sticky segment lives on the RAW carrier — invoke() stashes it as
     # _search_start_raw before restoring search_start to the base mode; direct
     # callers (tests, the framework path) may still carry it on search_start.
     _sticky = decode_sticky(str(input_dict.get("_search_start_raw") or input_dict.get("search_start") or ""))
-    span.set_attribute("rag.route.sticky", ",".join(_sticky))
+    # #2081 F5c — the sticky clamp is a ROUTING clamp, not just diagnostics:
+    # _sticky feeds sticky_valid → sticky_set → search_set, so a set past the
+    # cap changes which legs are searched. The BFF caps sticky first, so this
+    # firing means non-BFF-shaped input reached the retriever. The span echo
+    # is bounded to a count + head — a crawl-scale sticky set must not ride a
+    # span attribute as a deployment fingerprint.
+    _sticky = _clamp_carrier(_sticky, _carrier_limit, "Sticky set")
+    span.set_attribute("rag.route.sticky", f"n={len(_sticky)};head={','.join(_sticky[:25])}")
     if not ROUTE_ENABLED:
         logger.info("Graph routing disabled (RETRIEVER_ROUTE_ENABLED=false) — full carrier fan-out")
     elif not query_embedding:

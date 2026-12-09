@@ -366,16 +366,43 @@ class ResumedSegment:
     idempotency_keys: dict[str, dict[str, list[str]]]
 
 
+class ResumeRefused(RuntimeError):
+    """The resume's validation refused the request (the ordered refusals
+    of :func:`_validate_resume`). A distinct TYPE — not a bare
+    ``RuntimeError`` — so the surface can refuse the resume BEFORE the
+    stream opens (the pre-stream 422 the BFF maps to its pause-decision
+    revert, ADR-017 D3b) and the in-stream failure path can announce the
+    distinguishable ``resume_refused`` marker beside the terminal.
+    Subclasses ``RuntimeError``: every existing handler keeps working.
+
+    ``message`` is the CLIENT-facing text: the BFF relays it verbatim to
+    the browser (the pre-stream 422 body, the in-stream run_error), so it
+    never names a deployment knob or any other server-side detail. The
+    operator-facing detail rides ``server_detail``, which stays in the
+    server log (see :func:`_validate_resume`).
+    """
+
+    def __init__(self, message: str, *, server_detail: str | None = None) -> None:
+        super().__init__(message)
+        self.server_detail = server_detail
+
+
 def _validate_resume(request: AgentRunRequest, *, secret: str = "") -> ResumedSegment:
-    """The resume's ordered refusals — each ONE honest terminal, like a
-    bad plan (the caller's ``except Exception`` path turns the raise into
-    the run_error event and the "error" usage record, after the
-    handshake):
+    """The resume's ordered refusals (ADR-017 D3b). Each refusal raises
+    :class:`ResumeRefused`; the run surface calls this validation BEFORE
+    the stream opens (the pre-stream gate) and answers a refusal as a 4xx
+    JSON body — the primary outcome. This in-run call is the AUTHORITY for
+    the expiry race the gate can miss; its raise lands in-stream as the
+    ``resume_refused`` marker before the run_error terminal (the caller's
+    ``except Exception`` path turns it into the marker, the terminal and
+    the "error" usage record):
 
     1. the deployment carries a pause secret — an empty
        ``AGENT_PAUSE_SECRET`` cannot verify a continuation's signature,
-       so the resume refuses naming the knob (the same fail-closed
-       posture that keeps the mint dark);
+       so the resume refuses (the same fail-closed posture that keeps the
+       mint dark). The client-facing text stays generic; the knob name
+       rides ``server_detail`` for the server log only, because both
+       surfaces relay this message to the end user;
     2. the continuation parses AND verifies against the secret — a
        forged, tampered or unsigned payload refuses;
     3. it has not expired, judged against its CARRIED lifetime;
@@ -388,25 +415,28 @@ def _validate_resume(request: AgentRunRequest, *, secret: str = "") -> ResumedSe
        outside the set never reaches the tool's arguments.
     """
     if not secret:
-        raise RuntimeError(
-            "AGENT_PAUSE_SECRET is unset: the deployment cannot verify a continuation's signature — "
-            "refusing the resume (set the knob to serve the pause path)"
+        raise ResumeRefused(
+            "the pause path is not served by this deployment: refusing the resume",
+            server_detail=(
+                "AGENT_PAUSE_SECRET is unset: the deployment cannot verify a continuation's signature "
+                "(set the knob to serve the pause path)"
+            ),
         )
     body = request.resume
     continuation = parse_continuation(body.continuation, secret=secret)
     if continuation is None:
-        raise RuntimeError("the resume body's continuation is not a valid continuation: refusing the resume")
+        raise ResumeRefused("the resume body's continuation is not a valid continuation: refusing the resume")
     if continuation.expired(time.time()):
-        raise RuntimeError(
+        raise ResumeRefused(
             f"the continuation expired: its carried lifetime is {continuation.lifetime_s}s — "
             "re-run the turn to mint a new pause"
         )
     refusal = continuation.refuses_user(request.context.user_id)
     if refusal is not None:
-        raise RuntimeError(refusal)
+        raise ResumeRefused(refusal)
     expected = request.plan or PAUSE_PIPELINE_SIMPLE
     if continuation.pipeline != expected:
-        raise RuntimeError(
+        raise ResumeRefused(
             f"the continuation names pipeline {continuation.pipeline!r} but the request named {expected!r}: "
             "the resume is bound to the pipeline that paused"
         )
@@ -418,7 +448,7 @@ def _validate_resume(request: AgentRunRequest, *, secret: str = "") -> ResumedSe
     ordered = in_pending_order(body.decisions)
     indices = sorted(decision.call_index for decision in ordered)
     if indices != list(range(len(pending))):
-        raise RuntimeError(
+        raise ResumeRefused(
             f"the resume decisions cover call indices {indices} but the pending calls are "
             f"{list(range(len(pending)))}: exactly one decision per pending call"
         )
@@ -432,7 +462,7 @@ def _validate_resume(request: AgentRunRequest, *, secret: str = "") -> ResumedSe
             # retries the tool re-pauses, never writes).
             continue
         if call.kind == "input" and decision.chosen_option not in call.options:
-            raise RuntimeError(
+            raise ResumeRefused(
                 f"decision {decision.call_index} chose {decision.chosen_option!r} but the options are "
                 f"{list(call.options)}: an option outside the set never reaches the tool"
             )
@@ -721,6 +751,30 @@ class RequestOrchestrator:
         except LaneBusyError as busy:
             raise AdmissionRefused(str(busy)) from busy
 
+    def resume_refusal(self, request: AgentRunRequest) -> str | None:
+        """The pre-stream resume gate (ADR-017 D3b): the refusal reason of
+        the request's resume validation, or ``None`` when the resume would
+        pass (or carries no resume at all — the ordinary run). The run
+        surface calls this BEFORE the stream opens: a reason becomes a 4xx
+        JSON answer the BFF maps to its pause-decision revert, so a refused
+        resume never strands the recorded decision behind an opened SSE
+        200. Same function, same secret as the in-run validation — the two
+        cannot disagree except across the expiry race, where the in-run
+        validation (re-run inside :meth:`run`) stays the authority.
+
+        Returns the CLIENT-facing text only: a refusal's ``server_detail``
+        is logged here and never travels (the 422 body is relayed to the
+        browser by the BFF)."""
+        if request.resume is None:
+            return None
+        try:
+            _validate_resume(request, secret=self._config.pause_secret)
+        except ResumeRefused as refused:
+            if refused.server_detail:
+                logger.warning("resume refused: %s", refused.server_detail)
+            return str(refused)
+        return None
+
     def take_usage_record(self, run_id: str) -> RunUsageRecord | None:
         """Take the usage record of a run that ended without a terminal
         event — the refusal paths (the pause path's unsigned-mint refusal,
@@ -780,10 +834,12 @@ class RequestOrchestrator:
 
         try:
             # The resume validates FIRST (the ordered refusals of
-            # _validate_resume — each ONE honest terminal, like a bad
-            # plan): the parsed continuation, the decided names to remove
-            # from the approval set, and the carried keys to bind into the
-            # executors all come from it.
+            # _validate_resume — the pre-stream gate answered nearly every
+            # refusal as a 422; this re-validation is the authority for the
+            # expiry race the gate can miss, and its raise lands in-stream
+            # as the resume_refused marker): the parsed continuation, the
+            # decided names to remove from the approval set, and the
+            # carried keys to bind into the executors all come from it.
             resumed = (
                 _validate_resume(request, secret=self._config.pause_secret) if request.resume is not None else None
             )
@@ -976,6 +1032,18 @@ class RequestOrchestrator:
             # shape never varies).
             record_or_degraded = execution_versions or degraded_execution_version_record(message, RUNTIME_UNRESOLVED)
             emitter.emit(EventKind.RUN_STARTED, run_started_payload(request.question, record_or_degraded))
+            if isinstance(failed, ResumeRefused):
+                # The distinguishable refusal marker (ADR-017 D3b): a resume
+                # refused INSIDE the run (the pre-stream gate's expiry race)
+                # announces the marker BEFORE the terminal, so the BFF
+                # un-consumes the pause decision it recorded — the refusal
+                # leaves the pause decidable, never decided-consumed with a
+                # failed resume. The run_error below stays the ONE terminal.
+                # The marker carries the CLIENT-facing text; the detail an
+                # operator needs stays in this server log.
+                if failed.server_detail:
+                    logger.warning("resume refused in-stream: %s", failed.server_detail)
+                emitter.emit(EventKind.RESUME_REFUSED, {"message": str(failed)[:MESSAGE_TRUNCATION]})
             emitter.emit(EventKind.RUN_ERROR, {"code": OUTCOME_ERROR, "message": message})
             return record(OUTCOME_ERROR, error=message)
         if result.outcome == OUTCOME_PAUSED:

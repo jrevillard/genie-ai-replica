@@ -62,7 +62,8 @@ frames — the agent service never writes a client frame (`agent-frame-writer.js
 `pause_requested` the client gets an `agent_pause` frame carrying ONLY the display-safe
 fields — pauseId, kind, the bounded items, mintedAt, lifetimeS, options: "The continuation
 does NOT ride the frame" (`agent-frame-writer.js:778-796`). The same discipline covers the
-JSON carriers through `clientFacingPause` (`agent-run-contract.js:289-305`), whose comment
+JSON carriers through the pause projection inside `clientFacingMetadata`
+(`agent-run-contract.js`), whose comment
 names the threat exactly: *"A client holding the continuation could bypass the BFF's
 single-use gate by resuming directly; clients address the decision by pauseId through the
 decision endpoint."* The signed continuation is stored server-side on the persisted block
@@ -99,7 +100,7 @@ Read end to end, the shipped path rests on three legs of very different strength
    BFF surface) authenticates with a Keycloak session; the decision endpoint checks the
    caller against the paused doc's owner; the single-use and lifetime gates are enforced
    server-side on the persisted block; and the signed continuation never reaches any
-   client — the frame strip and `clientFacingPause` see to that.
+   client — the frame strip and the pause projection (`clientFacingMetadata`) see to that.
 
 2. **The service leg is trust-by-network.** `POST /v1/runs` carries no authentication
    (`app.py:718` — no auth dependency; `agent-routing.js:26` the in-network default
@@ -143,8 +144,10 @@ client door to a pause.
    bearer — the chatqna delegation pattern (`genie-ai-overlay/chatqna/genieai_chatqna.py`
    takes the user token propagated by the backend and validates it), not a service
    credential. The agent service validates the bearer the way the Python fleet already
-   does (issuer + audience, `genie-ai-overlay/tests/test_keycloak_token_validator.py`)
-   and refuses a run whose asserted `context.user_id` does not equal the token's `sub` —
+   does (signature, issuer and expiry — the fleet's validator does not check the audience:
+   `options={"verify_aud": False}`, `genie-ai-overlay/chatqna/keycloak_token_validator.py:229`;
+   corrected 2026-12-08) and refuses a run whose asserted `context.user_id` does not equal the
+   token's `sub` (superseded 2026-12-08, ADR agentic-018 T12: the run body carries no identity) —
    the user binding stops being the caller's own assertion and becomes a
    token-grounded check. The user IS present at both ends of the leg (submitting a run
    and resuming a pause are decisions a live session makes), so a fresh bearer is always
@@ -162,7 +165,8 @@ client door to a pause.
 
 3. **The decision endpoint is the ONLY client door.** No client ever addresses the agent
    service, and no pause artifact is ever client-visible: the `agent_pause` frame carries
-   display-safe fields only, every JSON carrier goes through `clientFacingPause`, and the
+   display-safe fields only, every JSON carrier goes through `clientFacingMetadata`'s pause
+   projection, and the
    signed continuation exists in exactly two places — the persisted block and the
    service-to-service resume body. Today this is enforced by the strip's discipline; this
    record promotes it from hygiene to contract: the continuation is a BFF↔agent-service
@@ -239,7 +243,8 @@ shape — the caller's own user bearer — are settled here.
   `components/agent-service/agent/orchestrator.py` (`_validate_resume`)
 - The BFF surface: `components/gov-chat-backend/routes/query-routes.js` (the decision
   route), `services/query-service.js` (resolve/record/revert), `services/agent-frame-writer.js`
-  (the frame projection), `services/agent-run-contract.js` (`clientFacingPause`)
+  (the frame projection), `services/agent-run-contract.js` (`clientFacingMetadata`, whose
+  internal pause projection is the strip)
 - The delegation pattern this record lands on (revised 2026-12-07): the user bearer
   propagated backend→service, `genie-ai-overlay/chatqna/genieai_chatqna.py` (§2167: the
   bearer rides the request; the validator: `genie-ai-overlay/tests/test_keycloak_token_validator.py`)

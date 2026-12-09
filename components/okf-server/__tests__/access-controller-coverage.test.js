@@ -42,6 +42,7 @@ jest.mock('../services/keycloak-access-service', () => ({
 }));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
+const { createDriver } = require('./helpers/controller-driver');
 const kc = require('../services/keycloak-access-service');
 const holdersService = require('../services/access-holders-service');
 const controller = require('../controllers/access-controller');
@@ -53,35 +54,16 @@ const notFound = () => {
   return e;
 };
 
-const fakeReq = (over = {}) => ({
-  params: { repo_id: REPO, ...(over.params || {}) },
-  body: over.body || {},
-  query: over.query || {},
-  user: { sub: 'u1', preferred_username: 'alice' },
-  ip: '1.2.3.4',
+// The req/res/next driver is the shared controller-driver helper (#2413) —
+// the pasted plain-closure copy this suite used to carry is retired; the
+// shared jest.fn res mock is assertion-compatible (the suite reads
+// res.statusCode / res.body).
+const { drive } = createDriver({
+  params: { repo_id: REPO },
+  user: { preferred_username: 'alice' },
+  extra: { ip: '1.2.3.4' },
   okfIsSuperAdmin: true
 });
-
-const fakeRes = () => {
-  const res = { statusCode: 0, body: undefined };
-  res.status = (c) => {
-    res.statusCode = c;
-    return res;
-  };
-  res.json = (b) => {
-    res.body = b;
-    return res;
-  };
-  return res;
-};
-
-async function drive(handler, over = {}) {
-  const req = fakeReq(over);
-  const res = fakeRes();
-  const next = jest.fn();
-  await handler(req, res, next);
-  return { req, res, next };
-}
 
 beforeEach(async () => {
   jest.clearAllMocks();

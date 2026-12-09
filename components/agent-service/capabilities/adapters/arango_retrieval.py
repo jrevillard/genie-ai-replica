@@ -47,6 +47,7 @@ stops at the stages above).
 
 import asyncio
 import logging
+from functools import cache
 
 from ..retrieval import RetrievedChunk
 from .env_config import ArangoConfig, HybridConfig
@@ -59,6 +60,18 @@ ARANGO_FILE_ID_FIELD = "file_id"
 OKF_CONCEPTS_META_COLLECTION = "okf_concepts_meta"
 # ArangoDB's "collection or view not found" (ERROR_ARANGO_DATA_SOURCE_NOT_FOUND).
 ARANGO_ERROR_DATA_SOURCE_NOT_FOUND = 1203
+
+
+@cache
+def _report_fence_skipped(graph_name: str) -> None:
+    """Warn ONCE per graph per process that the interim fence did not apply.
+
+    The fence runs per leg per request, so an undeduped warning would be log
+    noise rather than signal (the retriever's discipline for its degraded
+    channels). ``cache`` is the dedup: the key is the graph, the cached
+    answer is "already reported". Bounded by the deployment's graph count.
+    """
+    logger.warning(f"OKF graph '{graph_name}' queried with OKF_ENABLED off: the interim content fence is NOT applied")
 
 
 def _is_missing_okf_collection(error) -> bool:
@@ -124,6 +137,70 @@ def build_aql_filter_clause(labels_to_filter, filter_strategy) -> str:
     if filter_strategy == "OR":
         return f"FILTER (doc.chunk_labels != null) AND ({labels_array} ANY IN doc.chunk_labels)"
     raise ValueError(f"Invalid filter_strategy: {filter_strategy}. Expected one of AND, OR.")
+
+
+def build_aql_repo_fence_clause() -> str:
+    """The INTERIM per-repository content fence (ADR-017 D10) as an AQL clause.
+
+    Until slice 11 moves the corpus reads behind the retriever, the chunk
+    query itself honours the rule the metadata card path enforces inside
+    okf-server: a chunk of a RESTRICTED or UNPUBLISHED repository is
+    excluded. The chunk's repository is resolved through its meta identity
+    row — ``(graph_name, concept_id = chunk file_id)``, the same join the
+    CAP-1 enrichment performs, then the row's ``repo_id`` to the registry doc
+    (the registry's own ``graph_name`` stays ``OKF_{repo_id}``; the meta row
+    names the versioned serving graph) — and the repository doc must pass the
+    same gates the card path stacks (``resolveConceptRepo``):
+
+    * the serving gate: ``lifecycle_state == 'publish'`` AND
+      ``ingested_at != null`` (``isServingRepo``);
+    * the 6-1c restriction fence: ``acl.restricted`` is not true. This
+      interim has no per-caller scope, so a restricted repo is excluded for
+      every caller rather than admitted for a privileged one it cannot
+      identify (the card path's steward/superadmin grants have no equivalent
+      here);
+    * the live-doc rule: ``deleted_at == null``.
+
+    Fail-closed by construction, in two clauses:
+
+    * a chunk with NO meta identity row is excluded (the first clause
+      requires one), and a chunk the control plane cannot attribute is
+      treated as not readable;
+    * EVERY meta row naming the chunk must pass, not just one: the
+      ``(graph_name, concept_id)`` pair is not repository-unique, so a
+      first match could be a permitted twin's row while another names a
+      restricted repository (the second clause counts rows with no
+      permitted repository doc and requires zero).
+
+    It is a query-side predicate placed BEFORE the ``LIMIT`` so a fenced
+    row never consumes a top-k slot, and it binds ``@fence_graph`` (the
+    leg's graph name). DELETED BY SLICE 11, not kept: nothing may build on
+    it.
+    """
+    permitted_repo = """FOR fence IN okf_repositories
+                                FILTER fence._key == m.repo_id
+                                FILTER fence.lifecycle_state == 'publish'
+                                FILTER fence.ingested_at != null
+                                FILTER fence.deleted_at == null
+                                FILTER fence.acl.restricted != true
+                                LIMIT 1
+                                RETURN 1"""
+    return f"""FILTER LENGTH(
+                    FOR m IN {OKF_CONCEPTS_META_COLLECTION}
+                        FILTER m.graph_name == @fence_graph
+                        FILTER m.concept_id == doc.file_id
+                        LIMIT 1
+                        RETURN 1
+                ) > 0 AND LENGTH(
+                    FOR m IN {OKF_CONCEPTS_META_COLLECTION}
+                        FILTER m.graph_name == @fence_graph
+                        FILTER m.concept_id == doc.file_id
+                        FILTER LENGTH(
+                            {permitted_repo}
+                        ) == 0
+                        LIMIT 1
+                        RETURN 1
+                ) == 0"""
 
 
 def chunk_passes_label_filter(chunk_labels, labels_to_filter, filter_strategy) -> bool:
@@ -208,6 +285,7 @@ class ArangoRetrievalAdapter:
         hybrid_config: HybridConfig,
         graph_name: str | None = None,
         ensured_bm25_views: set[str] | None = None,
+        warned_bm25_views: set[str] | None = None,
     ):
         self._db = db
         self._config = arango_config
@@ -216,6 +294,11 @@ class ArangoRetrievalAdapter:
         # Shared across the legs of a capability so the ensured-view cache
         # spans requests (the per-leg adapter instance is rebuilt per leg).
         self._bm25_views_ensured = ensured_bm25_views if ensured_bm25_views is not None else set()
+        # The once-per-graph report cache for the missing-view WARNING and
+        # the availability-check ERROR (the retriever's discipline) - shared
+        # like the ensured set, so a multi-graph deployment reports each
+        # graph once, not once per leg.
+        self._bm25_views_warned = warned_bm25_views if warned_bm25_views is not None else set()
         # The recorded degradations, tracked for the caller's outcome mapping:
         # the BM25 channel failing degrades the leg to dense-only; the CAP-1
         # join failing leaves chunks unattributed. Neither breaks the leg
@@ -227,6 +310,31 @@ class ArangoRetrievalAdapter:
     @property
     def collection_name(self) -> str:
         return f"{self.graph_name}_SOURCE"
+
+    def _repo_fence(self, graph_name: str) -> tuple[str, dict]:
+        """The INTERIM per-repo content fence for this leg (ADR-017 D10):
+        the clause and its bind, or no clause.
+
+        ``graph_name`` is the graph the query actually reads (the dense leg's
+        collection and the BM25 leg's view both derive from it) - the fence
+        binds the same one, so it can never fence against another graph's
+        meta rows.
+
+        Applies only to an OKF graph (``OKF_`` prefix) on a deployment that
+        runs the OKF pillar (``OKF_ENABLED=1``, the same flag the CAP-1 join
+        reads): the legacy ``GRAPH`` corpus is not a repository, so no
+        repository doc names it and a fence there would empty it. On an OKF
+        leg with the pillar flag off the fence is a content control that
+        cannot apply - the flag stays the gate, but the skip is made loud
+        (once per graph per process, ``_report_fence_skipped``) instead of
+        silently serving restricted content. Deleted by slice 11, not kept.
+        """
+        if not graph_name.startswith("OKF_"):
+            return "", {}
+        if not self._config.okf_identity_enabled:
+            _report_fence_skipped(graph_name)
+            return "", {}
+        return build_aql_repo_fence_clause(), {"fence_graph": graph_name}
 
     # ------------------------------------------------------------------
     # Dense leg
@@ -245,9 +353,11 @@ class ArangoRetrievalAdapter:
         reproduces.
         """
         filter_clause = build_aql_filter_clause(labels_to_filter, filter_strategy)
+        fence_clause, fence_binds = self._repo_fence(self.graph_name)
         aql = f"""
             FOR doc IN @@collection
                 {filter_clause}
+                {fence_clause}
                 LET score = COSINE_SIMILARITY(doc.{ARANGO_EMBEDDING_FIELD}, @embedding)
                 SORT score DESC
                 LIMIT @k
@@ -262,6 +372,7 @@ class ArangoRetrievalAdapter:
             "@collection": self.collection_name,
             "embedding": embedding,
             "k": self._config.k,
+            **fence_binds,
         }
         try:
             rows = await asyncio.to_thread(_materialized_rows, self._db, aql, bind_vars)
@@ -314,38 +425,41 @@ class ArangoRetrievalAdapter:
     # BM25 leg
     # ------------------------------------------------------------------
 
-    async def _ensure_bm25_view(self, graph_name: str) -> None:
-        """Idempotently create the ArangoSearch BM25 view over ``<graph>_SOURCE.text``.
+    async def _check_bm25_view(self, graph_name: str) -> bool:
+        """Verify the ArangoSearch BM25 view over ``<graph>_SOURCE.text`` exists.
 
-        Best-effort: never raises. Cached on SUCCESS only, so a transient
-        failure is retried on the next request rather than silently disabling
-        the BM25 channel forever.
+        The view has ONE creator - dataprep, at ingest (ADR-017 D13): the
+        agent's least-privilege credential holds no schema rights, so it
+        never creates a view. A missing view degrades the BM25 channel
+        fail-soft to dense-only, reported ONCE per graph per process (the
+        warned set is shared across the legs, like the ensured one);
+        missing views are re-checked on every request (no negative
+        caching), so a view dataprep creates at its next ingest is picked
+        up without a restart. Returns True when the view is available.
+        Never raises.
         """
         if graph_name in self._bm25_views_ensured:
-            return
+            return True
         view_name = f"{graph_name}_BM25_VIEW"
-        collection = f"{graph_name}_SOURCE"
         try:
             existing_views = {v.get("name") for v in (await asyncio.to_thread(self._db.views) or [])}
             if view_name not in existing_views:
-                properties = {
-                    "links": {
-                        collection: {
-                            "analyzers": [self._hybrid.bm25_analyzer],
-                            "fields": {
-                                ARANGO_TEXT_FIELD: {},
-                                "chunk_labels": {},
-                            },
-                            "includeAllFields": False,
-                            "storeValues": "none",
-                        }
-                    }
-                }
-                await asyncio.to_thread(self._db.create_arangosearch_view, view_name, properties)
-                logger.info(f"Created ArangoSearch BM25 view '{view_name}' on collection '{collection}'.")
+                if graph_name not in self._bm25_views_warned:
+                    self._bm25_views_warned.add(graph_name)
+                    logger.warning(
+                        f"BM25 view '{view_name}' does not exist yet (dataprep creates it at ingest) - "
+                        "degrading to dense-only for this graph."
+                    )
+                return False
             self._bm25_views_ensured.add(graph_name)
+            return True
         except Exception as e:
-            logger.error(f"Failed to ensure BM25 view '{view_name}': {e}")
+            # Once per graph: an ArangoDB outage must not log one ERROR per
+            # hybrid request. The check keeps re-running (not cached).
+            if graph_name not in self._bm25_views_warned:
+                self._bm25_views_warned.add(graph_name)
+                logger.error(f"Failed to check BM25 view '{view_name}': {e}")
+            return False
 
     async def bm25_search(self, query: str, graph_name: str, labels_to_filter: list, filter_strategy: str) -> list:
         """Run a BM25 lexical search over the chunk view, as the record measures it.
@@ -355,14 +469,19 @@ class ArangoRetrievalAdapter:
         injected pre-``LIMIT``, and every returned row is re-checked in
         Python. Never raises — logs and returns ``[]``.
         """
-        await self._ensure_bm25_view(graph_name)
+        if not await self._check_bm25_view(graph_name):
+            # View absent — dense-only, without querying a non-existent
+            # view; the availability check reported the degradation once.
+            return []
         view_name = f"{graph_name}_BM25_VIEW"
         n = max(self._config.k, self._hybrid.bm25_candidates)
         filter_clause = build_aql_filter_clause(labels_to_filter, filter_strategy)
+        fence_clause, fence_binds = self._repo_fence(graph_name)
         aql = f"""
             FOR doc IN `{view_name}`
                 SEARCH ANALYZER(doc.{ARANGO_TEXT_FIELD} IN TOKENS(@query, @analyzer), @analyzer)
                 {filter_clause}
+                {fence_clause}
                 LET _bm25_score = BM25(doc)
                 SORT _bm25_score DESC
                 LIMIT @n
@@ -373,7 +492,7 @@ class ArangoRetrievalAdapter:
                     "score": _bm25_score
                 }}
         """
-        bind_vars = {"query": query, "analyzer": self._hybrid.bm25_analyzer, "n": n}
+        bind_vars = {"query": query, "analyzer": self._hybrid.bm25_analyzer, "n": n, **fence_binds}
         results = []
         try:
             rows = await asyncio.to_thread(_materialized_rows, self._db, aql, bind_vars)

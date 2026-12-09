@@ -400,6 +400,62 @@ servingReads.get('/repos/:repo_id/concept-tree', require('../controllers/reposit
  *           gate, foreign and fenced indistinguishable.
  */
 servingReads.get('/concepts/resolve-repo', require('../controllers/repository-controller').resolveConceptRepo);
+// #2412 (ADR-017 D12, 2026-12-08): the BATCHED cross-repo identity surface —
+// the retriever's CAP-1 join and the agentic lane both consume THIS route
+// (the raw okf_concepts_meta read in the retriever dies with the migration;
+// okf-server becomes the only reader of its control plane). Serving read,
+// same posture as the unitary resolver above; the per-row gate stack is
+// resolveConceptRepo's own candidate loop (one implementation, two entry
+// points), so a fenced or foreign pair contributes no row and no
+// distinguishable signal — the route cannot become a scope-bypass oracle
+// over restricted repos' concept identities.
+/**
+ * @swagger
+ * "/api/okf/concepts/resolve-repos":
+ *   post:
+ *     summary: Batch-resolve the serving repositories holding concepts
+ *     description: >-
+ *       The batched cross-repo identity resolution (ADR-017 D12): 1..500
+ *       (graph_name, concept_id) pairs in, the identity rows out, ORDER-
+ *       ALIGNED with the request. Each row passes the SAME per-row gate
+ *       stack the unitary resolver runs (read authz, the 6-1c restricted
+ *       fence, the publication gate, meta-row existence, the graph filter);
+ *       a pair no visible serving repo holds under the named graph answers
+ *       {resolved: false} — foreign, fenced, non-serving and unknown are
+ *       indistinguishable. User bearers and the deployment service
+ *       credential are both callers here; neither widens the row set.
+ *     tags: [Okf]
+ *     security: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [pairs]
+ *             properties:
+ *               pairs:
+ *                 type: array
+ *                 maxItems: 500
+ *                 items:
+ *                   type: object
+ *                   required: [concept_id]
+ *                   properties:
+ *                     graph_name:
+ *                       type: string
+ *                     concept_id:
+ *                       type: string
+ *     responses:
+ *       '200':
+ *         description: Order-aligned identity rows.
+ *       '400':
+ *         description: >-
+ *           Bad request - CONCEPT_PAIRS_REQUIRED or IDENTITY_BATCH_TOO_LARGE.
+ *           Body: {error, message}.
+ *       '401':
+ *         description: Unauthorized - invalid or missing authentication token.
+ */
+servingReads.post('/concepts/resolve-repos', require('../controllers/repository-controller').resolveConceptReposBatch);
 router.use(servingReads);
 
 router.use(requireScope('read'));

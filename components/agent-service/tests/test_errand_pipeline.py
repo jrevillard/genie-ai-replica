@@ -375,7 +375,9 @@ def test_an_option_outside_the_found_slots_is_refused_before_any_dispatch(tmp_pa
         # MUTATION GATE: widened option validation (an outside value
         # reaching the tool) reds THIS pin — nothing dispatched at all.
         assert adapter.calls == []
-        assert [event.kind.value for event in events] == ["run_started", "run_error"]
+        # A resume refusal carries the distinguishable marker (ADR-017 D3b)
+        # before the run_error terminal it precedes.
+        assert [event.kind.value for event in events] == ["run_started", "resume_refused", "run_error"]
 
     asyncio.run(_scenario())
 

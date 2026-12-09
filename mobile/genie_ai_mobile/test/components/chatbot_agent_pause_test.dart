@@ -211,6 +211,33 @@ class _HangingDecisionMockClient extends _PauseMockClient {
   }
 }
 
+/// The mock whose FIRST decision is refused in-stream (the resumed run's
+/// terminal error frame carrying `code: AGENT_RESUME_REFUSED`, #2419): the
+/// pause is decidable again and the card must come back with the reason.
+/// A second decision answers normally.
+class _RefusingDecisionMockClient extends _PauseMockClient {
+  _RefusingDecisionMockClient(super.tree);
+
+  var _decisions = 0;
+
+  @override
+  http.StreamedResponse decisionResponse() {
+    _decisions++;
+    if (_decisions == 1) {
+      return _sse(
+        _frames([
+          {
+            'type': 'error',
+            'code': 'AGENT_RESUME_REFUSED',
+            'message': 'the pause path is not served by this deployment',
+          },
+        ]),
+      );
+    }
+    return super.decisionResponse();
+  }
+}
+
 /// The mock whose done frame carries NO queryId — the malformed-terminal
 /// defense: the card still renders (the pause frame arrived) but no
 /// decision can name its turn.
@@ -410,6 +437,40 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('agent_pause_approve')));
       await tester.pumpAndSettle();
       expect(mock.decisionPaths, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'an in-stream resume refusal re-opens the pause card with its reason and the pause is decidable again',
+    (tester) async {
+      // #2419(b): the decision POST was accepted, then the resumed run
+      // refused in-stream (AGENT_RESUME_REFUSED). The server reverted the
+      // decision, so the client must offer it again instead of losing it.
+      final mock = _RefusingDecisionMockClient(tree);
+      await mountPaused(tester, mock);
+
+      await tester.tap(find.byKey(const ValueKey('agent_pause_approve')));
+      await tester.pumpAndSettle();
+
+      // The card is back on screen, carrying the refusal reason.
+      expect(find.byKey(const ValueKey('agent_pause_card')), findsOneWidget);
+      expect(find.byKey(const ValueKey('agent_pause_refusal')), findsOneWidget);
+      expect(
+        find.text('the pause path is not served by this deployment'),
+        findsOneWidget,
+      );
+      // The empty resumed bubble is gone: nothing of the refused run stays.
+      expect(find.textContaining('Booked.'), findsNothing);
+      // And the decision is possible again.
+      expect(pauseButtonOf(tester, 'agent_pause_approve').onPressed, isNotNull);
+
+      await tester.tap(find.byKey(const ValueKey('agent_pause_approve')));
+      await tester.pumpAndSettle();
+
+      // The retried decision went out and its resumed answer rendered.
+      expect(mock.decisionPaths, hasLength(2));
+      expect(find.byKey(const ValueKey('agent_pause_card')), findsNothing);
+      expect(find.textContaining('Booked. Confirmed.'), findsOneWidget);
     },
   );
 

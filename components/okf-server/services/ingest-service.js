@@ -462,8 +462,8 @@ function _logLaneCapacity(repoId, conceptCount) {
 
 /** Fixed-size worker pool over items, preserving RESULT positions. The ONE
  * implementation lives in run-pool.js (2026-11-14: three copies of this idiom
- * existed across the component; this alias keeps the import-path callers and
- * the _pool export unchanged). */
+ * existed across the component; this alias keeps the import-path callers
+ * unchanged). */
 const _pool = require('./run-pool').runPool;
 
 /**

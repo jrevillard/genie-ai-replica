@@ -1072,8 +1072,8 @@ def service_auth_bypass(monkeypatch):
     imported name. The door's own behaviors live in test_auth.py and
     test_app_runs_user_auth.py."""
 
-    async def _admitted(_bearer_header, _asserted_user_id):
-        return _USER_AUTH_SUBJECT
+    async def _admitted(_bearer_header):
+        return {"sub": _USER_AUTH_SUBJECT}
 
     import app as app_module
 

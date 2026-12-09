@@ -22,7 +22,7 @@ const {
 } = require('../services/translation/language-request');
 const { writeSSEFrame } = require('../services/sse-frame');
 const { parsePositiveInt } = require('../shared-lib');
-const { AppError } = require('../middleware/errors');
+const { NotFoundError, isClientError } = require('../middleware/errors');
 
 /**
  * @description The language the caller asked for, normalized.
@@ -154,6 +154,80 @@ module.exports = (queryService) => {
   router.use(keycloakAuthMiddleware.authenticate);
 
   /**
+   * The caller id, or null after answering 401. One shape for every write
+   * route's preamble (the body stays identical to the GET route's).
+   *
+   * @param {Object} req - The request.
+   * @param {Object} res - The response.
+   * @returns {string|null} `req.user.iss_sub`, or null when unauthenticated.
+   */
+  function callerIdOr401(req, res) {
+    const userId = req.user?.iss_sub;
+    if (!userId) {
+      res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
+      return null;
+    }
+    return userId;
+  }
+
+  /**
+   * The ownership gate of a `queries` route, before any read or write: the
+   * addressed doc must exist AND belong to the caller. A foreign doc and a
+   * missing one share ONE answer (the typed 404) — existence is never
+   * revealed. The doc read back is the caller's own, so a route may answer
+   * from it without a second fetch.
+   *
+   * The read is ownership-FILTERED (one AQL, the comparison inside the
+   * database): a foreign doc and a missing one then do the same work behind
+   * the same answer, and the response time cannot tell them apart (#2423).
+   *
+   * @param {string} queryId - The `queries` doc key the caller addresses.
+   * @param {string} userId - The authenticated caller (`req.user.iss_sub`).
+   * @returns {Promise<Object>} The caller's own query doc.
+   */
+  async function ownedQueryOr404(queryId, userId) {
+    const query = await queryService.getOwnedQuery(queryId, userId);
+    if (!query) {
+      throw new NotFoundError('Query not found');
+    }
+    return query;
+  }
+
+  /**
+   * The client-facing projection of a `queries` doc: every carrier of one
+   * goes through here, so no route can forget the pause-block strip (the
+   * signed continuation and the decided single-use fact never leave the
+   * server — see clientFacingMetadata in agent-run-contract.js). Rows with
+   * nothing to strip ride back as the same reference.
+   *
+   * @param {Object} doc - A `queries` document.
+   * @returns {Object} The client-facing doc.
+   */
+  function clientFacingQuery(doc) {
+    const metadata = clientFacingMetadata(doc.metadata);
+    return metadata === doc.metadata ? doc : { ...doc, metadata };
+  }
+
+  /**
+   * Renders a typed error (an AppError) with its own status, or hands it to
+   * the global middleware when it is not a client outcome.
+   *
+   * @param {Object} res - The response.
+   * @param {Error} error - The caught error.
+   * @param {string} tag - The warn-line event name.
+   * @param {string} queryId - The addressed query, for the log.
+   * @returns {Boolean} True when the error was rendered here.
+   */
+  function respondTypedError(res, error, tag, queryId) {
+    if (!isClientError(error)) {
+      return false;
+    }
+    logger.warn(`${tag} ${error.statusCode}`, { queryId });
+    res.status(error.statusCode).json({ message: error.message });
+    return true;
+  }
+
+  /**
    * @swagger
    * "/api/queries/{queryId}/responsetime":
    *   patch:
@@ -210,6 +284,10 @@ module.exports = (queryService) => {
    */
   router.patch('/:queryId/responsetime', async (req, res, next) => {
     try {
+      const userId = callerIdOr401(req, res);
+      if (userId === null) {
+        return;
+      }
       const { queryId } = req.params;
       const { responseTime } = req.body;
 
@@ -217,10 +295,16 @@ module.exports = (queryService) => {
         return res.status(400).json({ message: 'Response time is required' });
       }
 
+      // The ownership gate before the write: a foreign query is refused with
+      // the shared 404, never mutated.
+      await ownedQueryOr404(queryId, userId);
       const updatedQuery = await queryService.updateQueryResponseTime(queryId, responseTime);
 
-      res.json(updatedQuery);
+      res.json(clientFacingQuery(updatedQuery));
     } catch (error) {
+      if (respondTypedError(res, error, 'QueryService.query_update_typed_error', req.params.queryId)) {
+        return;
+      }
       logger.error(`Error updating response time for query ${req.params.queryId}: ${error.message}`, {
         stack: error.stack
       });
@@ -743,8 +827,14 @@ module.exports = (queryService) => {
    *         description: The pause's minted lifetime has passed.
    *       422:
    *         description: |
-   *           The pause carries more pending calls than the one decision
-   *           this endpoint records (the core mints one call per pause).
+   *           Two shapes. `PAUSE_ARITY_UNSUPPORTED`: the pause carries more
+   *           pending calls than the one decision this endpoint records
+   *           (the core mints one call per pause). `resume_refused`: the
+   *           agent service refused the resumed run BEFORE its stream
+   *           opened (ADR-017 D3b — an unusable, unsigned, expired or
+   *           foreign continuation, a pipeline mismatch, a decision-coverage
+   *           gap, or an option outside the set); the recorded decision was
+   *           reverted, so a repaired retry can succeed.
    *       502:
    *         description: |
    *           Agent service unavailable. A start failure this early means
@@ -775,6 +865,10 @@ module.exports = (queryService) => {
     // revert failure is logged and swallowed, never thrown over the
     // original error.
     let decisionRecorded = false;
+    // The revert call itself — ONE literal, two consumers: the
+    // start-failure helper below and the writer's in-stream refusal hook
+    // (ADR-017 D3b). Both best-effort; each keeps its own error contract.
+    const revertDecision = () => queryService.revertAgentPauseDecision(queryId, pauseId);
     const revertDecisionIfStartFailed = async () => {
       // Nothing was consumed yet (a refusal at resolution/arity/validation
       // time): there is nothing to un-consume. The SSE stream opened
@@ -785,7 +879,7 @@ module.exports = (queryService) => {
         return;
       }
       try {
-        await queryService.revertAgentPauseDecision(queryId, pauseId);
+        await revertDecision();
       } catch (revertError) {
         logger.error(`Error reverting agent pause decision for query ${queryId}: ${revertError.message}`, {
           stack: revertError.stack
@@ -798,8 +892,10 @@ module.exports = (queryService) => {
       // service: ownership (a foreign query and a missing one share one
       // 404), the pause's existence and its id match (one 404). The decision
       // body's semantic pairing (approve vs chosen_option per pause kind)
-      // is the core's resume validation — the resumed run reports it
-      // honestly through the stream.
+      // is the core's resume validation: the agent validates the resume
+      // BEFORE its stream opens (ADR-017 D3b), so a refusal arrives as a
+      // pre-stream 4xx JSON answer this route's start-failure revert
+      // consumes — never as a failure stranded behind an opened 200.
       const pauseContext = await queryService.resolveAgentPause(queryId, userId, pauseId);
 
       // The arity honesty: this endpoint records ONE decision, and the core
@@ -864,7 +960,10 @@ module.exports = (queryService) => {
       const { queryId: resumedQueryId, authHeaders } = await queryService.initStreamQuery(
         resumeQueryData,
         { authorization: req.headers.authorization },
-        { skipFanoutCarrier: true }
+        // The resume link (ADR-017 D16): the fresh doc names the paused turn
+        // it continues, so analytics stop counting two unlinked documents
+        // for one answer. Server-derived (the path's queryId), never the body.
+        { skipFanoutCarrier: true, resumedFrom: queryId }
       );
       await proxyAgentRun({
         res,
@@ -876,7 +975,13 @@ module.exports = (queryService) => {
         translator: null,
         streamStartTime,
         handleStreamDone,
-        resume: { continuation: pauseContext.pause.continuation, decisions: [decision] }
+        resume: { continuation: pauseContext.pause.continuation, decisions: [decision] },
+        // The in-stream refusal revert (ADR-017 D3b): a resume the agent
+        // refuses after the SSE 200 opened fires this hook through the
+        // `resume_refused` marker event — the start-failure revert below
+        // cannot (its predicate reads a 200-with-headers as a started run).
+        // Best-effort by the same contract as the revert helper.
+        onResumeRefused: revertDecision
       });
       // The start-failure revert. The single-use decision was consumed
       // BEFORE the resumed run existed; a start that never opened its SSE
@@ -1304,6 +1409,8 @@ module.exports = (queryService) => {
    *                   type: string
    *                 response:
    *                   type: string
+   *       401:
+   *         description: Unauthorized
    *       404:
    *         description: Query not found
    *       500:
@@ -1311,17 +1418,19 @@ module.exports = (queryService) => {
    */
   router.get('/:queryId', async (req, res) => {
     try {
+      const userId = req.user?.iss_sub;
+      if (!userId) {
+        return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
+      }
       logger.info(`Fetching query with ID: ${req.params.queryId}`);
-      const query = await queryService.getQuery(req.params.queryId);
-      res.json(query);
+      const query = await ownedQueryOr404(req.params.queryId, userId);
+      res.json(clientFacingQuery(query));
     } catch (error) {
-      // A typed error (the service's own NotFoundError for a genuine
-      // miss) renders its own statusCode and message — the same mapping
-      // the POST route applies; anything else stays the 500
-      // unexpected-fault class.
-      if (error instanceof AppError) {
-        logger.warn(`QueryService.query_get_typed_error ${error.statusCode}`, { queryId: req.params.queryId });
-        return res.status(error.statusCode).json({ message: error.message });
+      // A typed client outcome (the service's own NotFoundError for a
+      // genuine miss) renders its own statusCode and message; anything
+      // else stays the 500 unexpected-fault class.
+      if (respondTypedError(res, error, 'QueryService.query_get_typed_error', req.params.queryId)) {
+        return;
       }
       logger.error(`Error getting query ${req.params.queryId}: ${error.message}`, { stack: error.stack });
       res.status(500).json({ message: error.message });
@@ -1407,10 +1516,20 @@ module.exports = (queryService) => {
    */
   router.post('/:queryId/feedback', async (req, res, next) => {
     try {
+      const userId = callerIdOr401(req, res);
+      if (userId === null) {
+        return;
+      }
       logger.info(`Adding feedback to query ${req.params.queryId}`);
+      // The ownership gate before the write: a foreign query is refused with
+      // the shared 404, never mutated.
+      await ownedQueryOr404(req.params.queryId, userId);
       const query = await queryService.addFeedback(req.params.queryId, req.body);
-      res.json(query);
+      res.json(clientFacingQuery(query));
     } catch (error) {
+      if (respondTypedError(res, error, 'QueryService.feedback_typed_error', req.params.queryId)) {
+        return;
+      }
       logger.error(`Error adding feedback to query ${req.params.queryId}: ${error.message}`, { stack: error.stack });
       next(error);
     }
@@ -1469,6 +1588,10 @@ module.exports = (queryService) => {
    */
   router.patch('/:queryId/answered', async (req, res, next) => {
     try {
+      const userId = callerIdOr401(req, res);
+      if (userId === null) {
+        return;
+      }
       const { queryId } = req.params;
       const { responseTime } = req.body;
 
@@ -1476,10 +1599,19 @@ module.exports = (queryService) => {
         return res.status(400).json({ message: 'Response time is required' });
       }
 
+      // The ownership gate before the write: a foreign query is refused with
+      // the shared 404, never mutated.
+      await ownedQueryOr404(queryId, userId);
       const updatedQuery = await queryService.markQueryAsAnswered(queryId, responseTime);
 
-      res.json(updatedQuery);
+      // markQueryAsAnswered answers the write's DocumentMetadata (header
+      // fields, no document body) today; the projection keeps the strip
+      // contract if it ever returns the doc.
+      res.json(clientFacingQuery(updatedQuery));
     } catch (error) {
+      if (respondTypedError(res, error, 'QueryService.answered_typed_error', req.params.queryId)) {
+        return;
+      }
       logger.error(`Error marking query ${req.params.queryId} as answered: ${error.message}`, { stack: error.stack });
       next(error);
     }
@@ -1607,7 +1739,9 @@ module.exports = (queryService) => {
       const parsedOffset = parsePositiveInt(offset, 0, { min: 0 });
       logger.info(`Searching queries for user ${userId}, limit: ${parsedLimit}, offset: ${parsedOffset}`);
       const results = await queryService.searchQueries(criteria, parsedLimit, parsedOffset);
-      res.json(results);
+      // The strip on every listed row: the pause block's server-side pair
+      // never leaves the server, ownership or not (ADR-015 D3).
+      res.json({ ...results, queries: (results.queries || []).map(clientFacingQuery) });
     } catch (error) {
       logger.error(`Error searching queries: ${error.message}`, { stack: error.stack });
       res.status(500).json({ message: error.message });
@@ -1639,8 +1773,10 @@ module.exports = (queryService) => {
    *               type: array
    *               items:
    *                 type: object
+   *       401:
+   *         description: Unauthorized - missing identity
    *       404:
-   *         description: Query not found
+   *         description: Query not found (a foreign query answers the same 404 as a missing one)
    *       500:
    *         description: Server error
    */
@@ -1649,16 +1785,16 @@ module.exports = (queryService) => {
       logger.info(`Getting conversations for query ${req.params.queryId}`);
       const userId = req.user?.iss_sub;
       if (!userId) {
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required'
-        });
+        return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
       }
       const conversations = await queryService.getConversationsForQuery(req.params.queryId, userId);
       res.json(conversations);
     } catch (error) {
-      if (error.message === 'Access denied') {
-        return res.status(403).json({ success: false, message: 'Access denied' });
+      // The service answers a foreign query and a missing one with the SAME
+      // typed 404 (existence is never revealed) and a transport fault with
+      // its own error class.
+      if (respondTypedError(res, error, 'QueryService.query_conversations_typed_error', req.params.queryId)) {
+        return;
       }
       logger.error(`Error getting conversations for query ${req.params.queryId}: ${error.message}`, {
         stack: error.stack
@@ -1717,14 +1853,26 @@ module.exports = (queryService) => {
    */
   router.post('/:queryId/conversation', async (req, res, next) => {
     try {
+      const userId = req.user?.iss_sub;
+      if (!userId) {
+        return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
+      }
       const { queryId } = req.params;
       const options = req.body;
 
       logger.info(`Creating conversation from query ${queryId} with options: ${JSON.stringify(options)}`);
 
-      const result = await queryService.createConversationFromQuery(queryId, options);
+      // The ownership gate lives in the service chain: the caller's id
+      // travels down and the FIRST gate is the ownership-filtered read in
+      // QueryService.createConversationFromQuery (#2423), where a foreign
+      // query and a missing one share ONE 404 (the #2401/#2416 idiom) — the
+      // victim's text never reaches the caller's conversation.
+      const result = await queryService.createConversationFromQuery(queryId, options, userId);
       res.status(201).json(result);
     } catch (error) {
+      if (respondTypedError(res, error, 'QueryService.conversation_create_typed_error', req.params.queryId)) {
+        return;
+      }
       logger.error(`Error creating conversation from query ${req.params.queryId}: ${error.message}`, {
         stack: error.stack
       });
@@ -1782,14 +1930,27 @@ module.exports = (queryService) => {
    */
   router.post('/:queryId/link/:messageId', async (req, res, next) => {
     try {
+      const userId = req.user?.iss_sub;
+      if (!userId) {
+        return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
+      }
       const { queryId, messageId } = req.params;
       const options = req.body;
 
       logger.info(`Linking query ${queryId} to message ${messageId} with options: ${JSON.stringify(options)}`);
 
-      const result = await queryService.linkQueryToMessage(queryId, messageId, options);
+      // The ownership gate before the link write: a foreign query and a
+      // missing one share ONE 404 (the #2401/#2416 idiom), behind the same
+      // work — the gate is the router's shared one, so the link route does
+      // not resolve-then-compare on its own (#2423).
+      await ownedQueryOr404(queryId, userId);
+
+      const result = await queryService.linkQueryToMessage(queryId, messageId, options, req.user._key);
       res.json(result);
     } catch (error) {
+      if (respondTypedError(res, error, 'QueryService.query_link_typed_error', req.params.queryId)) {
+        return;
+      }
       logger.error(`Error linking query ${req.params.queryId} to message ${req.params.messageId}: ${error.message}`, {
         stack: error.stack
       });

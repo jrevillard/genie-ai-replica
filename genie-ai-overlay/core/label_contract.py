@@ -89,6 +89,29 @@ apart.
 """
 
 # Filter labels segment marker (Story 1.0b — pre-existing, preserved verbatim)
+import os
+
+# #2081 — the carrier cap (env OKF_CARRIER_MAX_GRAPHS, default 4096). The BFF
+# clamps first; chatqna and the retriever clamp their own copies (defense in
+# depth at three independent services) — THIS module owns the one shared
+# Python parse so the two consumers cannot drift. Generous by default so a
+# crawl-scale deployment keeps working until an operator pins a number.
+CARRIER_MAX_GRAPHS_DEFAULT = 4096
+
+
+def carrier_max_graphs() -> int:
+    """The carrier cap for THIS query (env read at call time so tests and
+    operators can retune without a restart). Malformed/empty/<=0 → default."""
+    raw = os.getenv("OKF_CARRIER_MAX_GRAPHS")
+    if not raw:
+        return CARRIER_MAX_GRAPHS_DEFAULT
+    try:
+        value = int(raw)
+    except ValueError:
+        return CARRIER_MAX_GRAPHS_DEFAULT
+    return value if value >= 1 else CARRIER_MAX_GRAPHS_DEFAULT
+
+
 _LABEL_SEPARATOR = "::labels:"
 # Graph names segment marker (Story 1.0b — new, parallel to labels)
 _GRAPH_SEPARATOR = "::graphs:"

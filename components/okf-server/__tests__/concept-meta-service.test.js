@@ -1002,7 +1002,11 @@ describe('patchConceptMeta — stale park cleared on content change', () => {
       concept_id: 'concepts/untouched',
       content_hash: conceptMeta.contentHash('# unchanged'),
       index_status: 'parsed',
-      next_attempt_after: parked
+      next_attempt_after: parked,
+      // #1859: the predicate reads the conformance slice (title/type) — the
+      // row carries its frontmatter so this patch (same title/type) is
+      // genuinely frontmatter-neutral, and the park survives it.
+      frontmatter: { title: 'Unchanged', type: 'service' }
     });
     await conceptMeta.patchConceptMeta('r1', 'concepts/untouched', {
       body: '# unchanged',
@@ -1400,5 +1404,105 @@ describe('getRepoLinks slimming (#2190 — 1.6 MB → counts/pages)', () => {
     const out = await conceptMeta.getRepoLinks('r1', { offset: 99 });
     expect(out.links).toEqual([]);
     expect(out.link_count).toBe(4);
+  });
+});
+
+describe('split-family round (#1857 #1859)', () => {
+  beforeEach(() => mockDb._reset());
+
+  // #1857 — createOnly turns the upsert into create-or-refuse: an existing
+  // row is NEVER updated under createOnly (the split race guard).
+  it('upsertConceptMeta createOnly refuses an existing row with 409 PART_ID_CONFLICT — the store is untouched', async () => {
+    await conceptMeta.upsertConceptMeta('r1', parsedInput());
+    const before = JSON.stringify(mockDb._stores.okf_concepts_meta);
+    await expect(
+      conceptMeta.upsertConceptMeta('r1', parsedInput({ body: '# CHANGED\nNew content.' }), { createOnly: true })
+    ).rejects.toMatchObject({ code: 'PART_ID_CONFLICT', status: 409 });
+    expect(JSON.stringify(mockDb._stores.okf_concepts_meta)).toBe(before);
+  });
+
+  it('upsertConceptMeta createOnly CREATES when the row is absent (the normal split path)', async () => {
+    const result = await conceptMeta.upsertConceptMeta('r1', parsedInput(), { createOnly: true });
+    expect(result.action).toBe('created');
+  });
+
+  it('upsertConceptMeta createOnly: the CREATE branch that loses the unique race REFUSES — never retried as an update', async () => {
+    // The exact #1857 race: the find sees NO row, the create hits the unique
+    // index, and the loser must refuse — not silently take the update path
+    // (the found-row refusal is covered by the first test in this describe;
+    // THIS one drives the unique-violation branch, which found-row tests
+    // never reach).
+    mockDb._stores.okf_concepts_meta = mockDb._stores.okf_concepts_meta || {};
+    const col = mockDb.collection('okf_concepts_meta');
+    const realSave = col.save;
+    try {
+      col.save.mockImplementationOnce(async () => {
+        const e = new Error('unique constraint violated');
+        e.errorNum = 1210;
+        throw e;
+      });
+      // The row the concurrent writer landed between our find (empty) and
+      // our save (violation).
+      mockDb._stores.okf_concepts_meta['c1'] = { repo_id: 'r1', concept_id: 'concepts/health-policy', _key: 'c1' };
+      await expect(conceptMeta.upsertConceptMeta('r1', parsedInput(), { createOnly: true })).rejects.toMatchObject({
+        code: 'PART_ID_CONFLICT',
+        status: 409
+      });
+    } finally {
+      col.save = realSave; // restore even on assertion failure (no leak into sibling tests)
+    }
+  });
+
+  // #1859 — the ONE content-changed predicate: a title-only editor patch of a
+  // parked/dead-lettered row resets the drain claim exactly like a re-import.
+  function seedParked() {
+    return parsedInput({
+      title: 'Health Policy',
+      frontmatter: { title: 'Health Policy', type: 'policy', tags: ['health'] }
+    });
+  }
+
+  async function makeParkedRow() {
+    // Upsert twice: the second pass is a no-op content-wise, so the stored
+    // content_hash is the service's REAL hash of the body (the title-only
+    // test below then genuinely exercises the not-hash-changed branch).
+    await conceptMeta.upsertConceptMeta('r1', seedParked());
+    await conceptMeta.upsertConceptMeta('r1', seedParked());
+    const col = mockDb._stores.okf_concepts_meta;
+    const key = Object.keys(col)[0];
+    Object.assign(col[key], {
+      next_attempt_after: '2026-12-09T00:00:00.000Z',
+      worker_claimed_at: '2026-12-01T00:00:00.000Z',
+      ingest_attempts: 8,
+      reindex_retry: 3,
+      last_error: 'stalled'
+    });
+    return key;
+  }
+
+  it('patchConceptMeta: a TITLE-ONLY change resets the drain claim (the #1020 five fields)', async () => {
+    const key = await makeParkedRow();
+    const before = { ...mockDb._stores.okf_concepts_meta[key] };
+    await conceptMeta.patchConceptMeta('r1', 'concepts/health-policy', {
+      frontmatter: { title: 'Health Policy (revised)', type: 'policy' },
+      body: before.body // the body is byte-identical — the ONLY change is the title
+    });
+    const doc = mockDb._stores.okf_concepts_meta[key];
+    expect(doc.next_attempt_after).toBeNull();
+    expect(doc.worker_claimed_at).toBeNull();
+    expect(doc.ingest_attempts).toBe(0);
+    expect(doc.reindex_retry).toBe(0);
+    expect(doc.last_error).toBeNull();
+  });
+
+  it('patchConceptMeta: body UNCHANGED and title UNCHANGED leaves the claim parked', async () => {
+    const key = await makeParkedRow();
+    await conceptMeta.patchConceptMeta('r1', 'concepts/health-policy', {
+      frontmatter: { title: 'Health Policy', type: 'policy' },
+      body: '# Health Policy\nGuidance for the ministry.'
+    });
+    const doc = mockDb._stores.okf_concepts_meta[key];
+    expect(doc.ingest_attempts).toBe(8);
+    expect(doc.next_attempt_after).toBe('2026-12-09T00:00:00.000Z');
   });
 });

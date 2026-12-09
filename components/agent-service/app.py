@@ -48,6 +48,7 @@ from agent.orchestrator import (
     build_preparer_factory,
 )
 from agent.registry import ToolDefinition
+from agent.runtime import run_build_off_loop
 from agent.runtimes import runtime_factory_from_env
 from agent.skills import SkillToolSource
 from agent.sources import (
@@ -128,8 +129,11 @@ class RunRequestBody(BaseModel):
     every bad plan, no 422 side door (the wire contract states no bounds;
     none is invented here). ``resume`` is the pause-resume body (§6.1,
     verbatim shape — the opaque continuation and one decision per pending
-    call), present only on a resumed segment: the core validates it (the
-    ordered refusals land as ``run_error``, never a 422), and the models
+    call), present only on a resumed segment: the core validates it — the
+    ordered refusals answer a PRE-STREAM 422 (ADR-017 D3b: a refusal must
+    never strand the caller's recorded decision behind an opened SSE 200;
+    an in-stream slip rides the ``resume_refused`` marker beside the
+    ``run_error`` terminal) — and the models
     of its shape live in ``agent.continuation`` — the core owns them, the
     surface only carries them. ``turn_id`` is the run's turn identity
     (optional, the BFF's queryId): it reaches the pause mint's idempotency
@@ -371,8 +375,8 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
         # HERE, at the assembly, so an unknown name (or a runtime whose
         # dependency the image does not carry) refuses at the assembly,
         # BEFORE any run executes — never mid-run. The assembly itself is
-        # lazy: _runtime() builds it on the first run request, so the
-        # refusal lands on that request, not at boot.
+        # lazy: _runtime_off_loop() builds it on the first run request (off
+        # the loop, once), so the refusal lands on that request, not at boot.
         runtime_factory=runtime_factory_from_env(env),
     )
 
@@ -566,13 +570,26 @@ def _mcp_bindings(env, discovery: dict[str, dict[str, dict]], catalog) -> tuple[
     return tuple(bindings)
 
 
-def _runtime() -> RequestOrchestrator:
-    """The lazy per-process orchestrator: built on the first run request, so
-    the infra-only surface (/health, /ready) never needs the budget knobs."""
+# Module-level: asyncio primitives bind the loop only when first AWAITED
+# (creation is loop-free since 3.10), so one process-wide lock is safe.
+_RUNTIME_BUILD_LOCK = asyncio.Lock()
+
+
+async def _runtime_off_loop() -> RequestOrchestrator:
+    """The first-request build, off the event loop: the assembly is a
+    synchronous stretch of imports, driver setup and the store's schema
+    demand (one HTTP round-trip per check) - on the single loop it would
+    hold EVERY concurrent request for its duration. The lock keeps the
+    build ONCE under concurrency (a second waiter re-reads the singleton
+    the first one filled); later requests read the built runtime with no
+    lock at all."""
     global _RUNTIME
-    if _RUNTIME is None:
-        _RUNTIME = _build_orchestrator()
-    return _RUNTIME
+    if _RUNTIME is not None:
+        return _RUNTIME
+    async with _RUNTIME_BUILD_LOCK:
+        if _RUNTIME is None:
+            _RUNTIME = await run_build_off_loop(_build_orchestrator)
+        return _RUNTIME
 
 
 @asynccontextmanager
@@ -732,7 +749,7 @@ async def runs(body: RunRequestBody):
     budget knobs answer ``503`` naming the knobs — no run starts unbounded.
     """
     try:
-        await require_run_caller(body.bearer, body.context.user_id)
+        await require_run_caller(body.bearer)
     except UserUnauthorized as refused:
         logger.info("run refused at the ingress: %s", refused)
         return JSONResponse(
@@ -744,7 +761,7 @@ async def runs(body: RunRequestBody):
         logger.error("run refused at the ingress: the identity provider is unavailable: %s", unavailable)
         return JSONResponse({"error": "identity_provider_unavailable"}, status_code=503)
     try:
-        runtime = _runtime()
+        runtime = await _runtime_off_loop()
     except MissingKnobsError as missing:
         logger.warning("run refused: %s", missing)
         return JSONResponse(
@@ -802,13 +819,30 @@ async def runs(body: RunRequestBody):
             resume=body.resume,
             turn_id=body.turn_id,
         )
-        return StreamingResponse(
-            _run_stream(runtime, request, admit_ctx),
-            media_type="text/event-stream",
-        )
+        # The pre-stream resume gate (ADR-017 D3b): a resumed run's
+        # validation runs BEFORE the stream opens, so a refusal is a 4xx
+        # JSON answer — never a 200 whose SSE body refuses. The BFF maps
+        # the 4xx to its pause-decision revert (the decision it recorded
+        # before this call is decidable again); a refusal that slips past
+        # this gate (the expiry race) announces the distinguishable
+        # `resume_refused` seam event from inside the run instead.
+        refusal = runtime.resume_refusal(request)
     except BaseException:
         # Between the claim and the stream start no generator owns the
-        # release yet — a failure here (request assembly, response
-        # construction) must release the slot itself, never leak it.
+        # release yet — a failure here (request assembly, the gate) must
+        # release the slot itself, never leak it.
         await admit_ctx.__aexit__(None, None, None)
         raise
+    if refusal is not None:
+        # The refusal branch sits OUTSIDE the try, with its own release: an
+        # asynccontextmanager cannot be exited twice, so this branch must
+        # not re-enter the except's release.
+        logger.info("run refused at the pre-stream resume gate: %s", refusal)
+        await admit_ctx.__aexit__(None, None, None)
+        return JSONResponse({"error": "resume_refused", "message": refusal}, status_code=422)
+    # Construction only builds the generator object — the release from here
+    # on is _run_stream's own (its finally).
+    return StreamingResponse(
+        _run_stream(runtime, request, admit_ctx),
+        media_type="text/event-stream",
+    )

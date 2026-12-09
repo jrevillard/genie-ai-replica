@@ -189,6 +189,15 @@ const SUMMARY_FIELDS = [
   'conversion',
   'rag_ingestion',
   'rag_drain_active',
+  // #2438: the publish banner's repository inputs. PiiReviewSummary reads
+  // them off the STORE row (#2227 prefers the store row over the prop) and
+  // the #2227 scanKey watcher keys on pii_scan_status/pii_scanned_at — a
+  // list row without them computed !scanned from undefined and rendered
+  // 'Not scanned' over a clean scan. The ack is small ({by, at,
+  // flagged_concepts}); project it whole.
+  'pii_scan_status',
+  'pii_scanned_at',
+  'pii_ack',
   'source_document',
   'source_documents',
   'metrics',
@@ -832,22 +841,21 @@ async function attachConceptCounts(rows) {
 /**
  * Read one repository by repo_id. Domain-scoped callers get 404 for foreign repos
  * (avoid leakage; ADR-okf-006 philosophy). Transient DB errors are NOT masked as 404.
- * @param {string} repo_id
- * @param {object} opts {domain?}
- */
-/**
- * Read one repository by repo_id. Domain-scoped callers get 404 for foreign repos
- * (avoid leakage; ADR-okf-006 philosophy). Transient DB errors are NOT masked as 404.
  * `authz` (Story 6.1): Set of authorized repo_ids — a repo outside the set 404s
  * identically to a missing one (anti-enumeration). null/absent ⇒ unrestricted;
  * any other type THROWS (never fail open — review fix).
+ * `lean` (#2340): skip the response enrichment (attachIndexingPending, the
+ * conformance metrics, the pii document-references) — the pre-flight/poll
+ * callers whose contract is only the throw/exists+authz verdict. The
+ * authority above is identical in both modes; toResponse still runs.
  * @param {string} repo_id
- * @param {object} opts {domain?, authz?: Set<string>|null}
+ * @param {object} opts {domain?, authz?: Set<string>|null, lean?: boolean}
  */
-async function getById(repo_id, { domain, authz } = {}) {
+async function getById(repo_id, { domain, authz, lean = false } = {}) {
   return withSpan('okf.repo.getById', async (span) => {
     span.setAttribute('okf.operation', 'get');
     span.setAttribute('okf.repo_id', repo_id);
+    span.setAttribute('okf.lean', lean);
     assertAuthzSet(authz);
     const db = await getDb();
     let doc;
@@ -865,6 +873,16 @@ async function getById(repo_id, { domain, authz } = {}) {
     }
     recordOp('get', 'success');
     const repo = toResponse(doc);
+    // #2340 — the LEAN mode: callers whose contract is only the throw /
+    // exists+authz verdict above (the head-suite/head-test pre-flights, the
+    // explain and run polls — 2s/2.5s ticks re-verifying a repo that passed
+    // the identical gate at begin()) skip the enrichment: attachIndexingPending
+    // (a count query), the conformance metrics COLLECT over all concept rows,
+    // and the pii document-references AQL. Everything toResponse carries
+    // (name, head, version, ingested_graph_name, lifecycle_state,
+    // frontmatter) is still there — only the controllers' response-shaped
+    // extras are not, and those are the editor's product, not the polls'.
+    if (lean) return repo;
     await attachIndexingPending([repo]);
     try {
       repo.metrics = await conformanceService.getRepoMetrics(repo_id);

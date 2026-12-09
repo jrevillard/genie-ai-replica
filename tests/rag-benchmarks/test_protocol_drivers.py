@@ -2059,7 +2059,7 @@ def test_the_config_b_driver_assembles_the_pipeline_it_ships(monkeypatch):
     # the attribute is set whatever the module carries.
     monkeypatch.setattr(
         "arango.ArangoClient",
-        lambda hosts: type("C", (), {"db": lambda self, *a, **k: None})(),
+        lambda hosts, **kw: type("C", (), {"db": lambda self, *a, **k: None})(),
         raising=False,
     )
 
@@ -2211,63 +2211,51 @@ def test_default_a_query_redrives_once_on_403_after_a_forced_refresh(monkeypatch
 # ---------------------------------------------------------------------------
 
 
-def _fake_jwt(claims: dict) -> str:
-    """A JWT-shaped token carrying ``claims`` (the driver reads the claims,
-    it never verifies the signature — the seam does that)."""
-    import base64 as _b64
-    import json as _json
-
-    def _seg(value: dict) -> str:
-        raw = _json.dumps(value).encode("utf-8")
-        return _b64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
-
-    return f"{_seg({'alg': 'RS256', 'kid': 'k'})}.{_seg(claims)}.signature"
+# ---------------------------------------------------------------------------
+# The config-C leg's caller bearer (#2369)
+#
+# The run ingress authenticates the caller's own bearer (ADR agentic-015
+# Decision 2). The body carries that bearer and NO other identity.
+# ---------------------------------------------------------------------------
 
 
-def test_config_c_carries_the_caller_identity_on_the_wire(tmp_path):
-    """The run body carries the bearer and the subject-derived caller."""
+def test_config_c_carries_the_caller_bearer_on_the_wire(tmp_path):
+    """The run body carries the bearer; the caller label stays the case's own."""
     case = {"id": "q1", "query": "What?", "case_class": "answerable"}
     transport = FakeCTransport(FakeRunStream(events=_answered_events()))
     drivers.run_one_case_c(
-        case,
-        base_url="http://agent:8000",
-        transport=transport,
-        identity={"bearer": "Bearer the-token", "user_id": "https://kc/auth/realms/genie#user-1"},
+        case, base_url="http://agent:8000", transport=transport, bearer="Bearer the-token"
     )
     sent = transport.requests[0]["payload"]
     assert sent["bearer"] == "Bearer the-token"
-    assert sent["context"]["user_id"] == "https://kc/auth/realms/genie#user-1"
-
-
-def test_config_c_without_an_identity_sends_no_bearer(tmp_path):
-    """No realm bearer reachable: the body carries none and the case's own
-    label rides as the asserted caller — the seam refuses such a run and
-    the row records the honest refusal."""
-    case = {"id": "q1", "query": "What?", "case_class": "answerable"}
-    transport = FakeCTransport(FakeRunStream(events=_answered_events()))
-    drivers.run_one_case_c(case, base_url="http://agent:8000", transport=transport, identity={})
-    sent = transport.requests[0]["payload"]
-    assert "bearer" not in sent
     assert sent["context"]["user_id"] == "eval-config-c"
 
 
-def test_the_eval_caller_identity_derives_the_subject_from_the_realm_bearer(monkeypatch):
-    """The identity is the token's OWN subject, in the ``${iss}#${sub}``
-    form the BFF stamps (iss_sub)."""
+def test_config_c_without_a_bearer_sends_none(tmp_path):
+    """No realm bearer reachable: the body carries none and the seam refuses
+    the run; the row records the honest refusal."""
+    case = {"id": "q1", "query": "What?", "case_class": "answerable"}
+    transport = FakeCTransport(FakeRunStream(events=_answered_events()))
+    drivers.run_one_case_c(case, base_url="http://agent:8000", transport=transport, bearer="")
+    sent = transport.requests[0]["payload"]
+    assert "bearer" not in sent
+
+
+def test_the_eval_caller_bearer_is_the_realm_token(monkeypatch):
+    """The bearer is the toolchain's own realm token, in the BFF's header
+    form."""
     import sys
     import types
 
     fake_run_eval = types.ModuleType("run_eval")
     fake_run_eval._maybe_refresh_token = lambda *a, **k: False
     monkeypatch.setitem(sys.modules, "run_eval", fake_run_eval)
-    token = _fake_jwt({"iss": "https://kc/auth/realms/genie", "sub": "user-1"})
-    monkeypatch.setenv("E2E_BEARER_TOKEN", token)
+    monkeypatch.setenv("E2E_BEARER_TOKEN", "a-real-token")
 
-    identity = drivers.eval_caller_identity()
-    assert identity == {"bearer": f"Bearer {token}", "user_id": "https://kc/auth/realms/genie#user-1"}
+    assert drivers.eval_caller_bearer() == "Bearer a-real-token"
 
 
-def test_the_eval_caller_identity_is_none_without_a_realm_bearer(monkeypatch):
+def test_the_eval_caller_bearer_is_none_without_a_realm_token(monkeypatch):
     import sys
     import types
 
@@ -2276,4 +2264,4 @@ def test_the_eval_caller_identity_is_none_without_a_realm_bearer(monkeypatch):
     monkeypatch.setitem(sys.modules, "run_eval", fake_run_eval)
     monkeypatch.delenv("E2E_BEARER_TOKEN", raising=False)
 
-    assert drivers.eval_caller_identity() is None
+    assert drivers.eval_caller_bearer() is None

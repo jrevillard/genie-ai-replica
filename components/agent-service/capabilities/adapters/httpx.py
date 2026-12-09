@@ -81,15 +81,25 @@ class HttpxTransport:
         return await self._request(timeout_s, lambda client: client.post(url, headers=headers, json=payload))
 
     async def post_stream(self, url: str, headers: dict, payload: dict, timeout_s: float):
-        """The streaming verb: yield the SSE ``data:`` payloads of one call.
+        """The streaming verb: yield the SSE events of one call.
 
-        Each yielded string is the payload AFTER the ``data:`` prefix and
-        its whitespace — the JSON chunk bodies and the terminal ``[DONE]``
-        sentinel verbatim; SSE comment lines (``:`` keepalives) and blanks
-        are skipped. The status is checked BEFORE the first event (a
-        ``>= 400`` answer raises :class:`TransportStreamStatusError` with
-        the read body — no event ever yields past a failed status), and a
-        timeout raises :class:`TransportTimeoutError` like the JSON verbs.
+        Each yielded string is ONE EVENT's data — the ``data:`` lines of
+        the event with the prefix and their whitespace stripped, joined
+        with ``\\n`` per the SSE framing rules (the framing exists so an
+        endpoint or proxy that splits one event's JSON across several
+        ``data:`` lines still delivers one parseable payload). A blank
+        line dispatches the buffered event; comment (``:``) and other
+        field lines (``event:``, ``id:``, ``retry:``) are ignored, and an
+        event still buffered at end-of-stream dispatches there (a proxy
+        that trims the tail must not drop the last chunk or the
+        ``[DONE]`` sentinel). A single-line event's body arrives unmodified
+        apart from the stripped whitespace; a multi-line event's payload is
+        the RECONSTRUCTION its ``data:`` lines join to, not the endpoint's
+        bytes. The status is checked
+        BEFORE the first event (a ``>= 400`` answer raises
+        :class:`TransportStreamStatusError` with the read body — no event
+        ever yields past a failed status), and a timeout raises
+        :class:`TransportTimeoutError` like the JSON verbs.
 
         A generator: the caller drives it to exhaustion (or abandons it —
         the ``async with`` blocks close the connection on the way out,
@@ -104,10 +114,22 @@ class HttpxTransport:
                 if response.status_code >= 400:
                     body = (await response.aread()).decode(errors="replace")
                     raise TransportStreamStatusError(response.status_code, body)
+                buffered: list[str] = []
                 async for line in response.aiter_lines():
                     if line.startswith("data:"):
-                        data = line[len("data:") :].strip()
-                        if data:
-                            yield data
+                        # The field's value, whitespace stripped. An EMPTY
+                        # value counts (the framing rules append it as an
+                        # empty line) — the consumer skips an empty payload
+                        # exactly as it skips any unparseable one.
+                        buffered.append(line[len("data:") :].strip())
+                    elif line == "" and buffered:
+                        # An EMPTY line ends the event: dispatch what its
+                        # data lines joined hold. (A whitespace-only line
+                        # is a field line per the framing rules — ignored,
+                        # not a dispatch.)
+                        yield "\n".join(buffered)
+                        buffered.clear()
+                if buffered:
+                    yield "\n".join(buffered)
         except httpx.TimeoutException as failure:
             self._raise_transport_failure(failure)

@@ -26,6 +26,15 @@ void main() {
       // TODO
     });
 
+    // Batch-resolve the serving repositories holding concepts
+    //
+    // The batched cross-repo identity resolution (ADR-017 D12): 1..500 (graph_name, concept_id) pairs in, the identity rows out, ORDER- ALIGNED with the request. Each row passes the SAME per-row gate stack the unitary resolver runs (read authz, the 6-1c restricted fence, the publication gate, meta-row existence, the graph filter); a pair no visible serving repo holds under the named graph answers {resolved: false} — foreign, fenced, non-serving and unknown are indistinguishable. User bearers and the deployment service credential are both callers here; neither widens the row set.
+    //
+    //Future apiOkfConceptsResolveReposPost(ApiOkfConceptsResolveReposPostRequest apiOkfConceptsResolveReposPostRequest) async
+    test('test apiOkfConceptsResolveReposPost', () async {
+      // TODO
+    });
+
     // Browse the repository's paginated concept-tree index
     //
     // W9 serving read: every concept of the repository as a paginated index for the citizen's browser. The page size defaults to 200 and clamps to 1..500; offset clamps to >= 0; an out-of-range offset yields an empty page with total still true. Serves while OKF_SCOPE_MODE is open even without an okf scope (allowScopelessWhenOpen); closed mode keeps the read-scope gate. The per-repo fence and publication gate apply inside: a restricted or non-serving repo answers 404 REPO_NOT_FOUND — foreign and fenced are indistinguishable (anti-enumeration).

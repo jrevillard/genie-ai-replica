@@ -56,6 +56,7 @@ const { withSpan } = require('../shared-lib/tracing');
 // spied on in the tests, and a destructured copy would freeze the original
 // function before the spy is installed.
 const nodeCrypto = require('node:crypto');
+const os = require('os');
 const dbService = require('../shared-lib/db-connection-service');
 const { AsyncJobGate } = require('./async-job-gate');
 // ONE query-normalization helper (review !622 round 9, #78698): see
@@ -64,6 +65,7 @@ const { norm } = require('./ragas-attribution-service');
 const normText = norm; // legacy name at the collapse-order call sites
 
 const frontmatterService = require('./frontmatter-service');
+const { slugify } = require('./slug');
 const repositoryService = require('./repository-service');
 const headTestService = require('./head-test-service');
 // #2061 phase 3 (E-7): the pairing between a suite's binding and a run —
@@ -82,7 +84,9 @@ const { sidecar } = require('./ragas-sidecar-client');
 // #2334 WI-3 — the deterministic forbidden-collision detector (pure; no
 // LLM, no DB): token/lemma overlap between a repo's forbidden tags and
 // its queries, with the run's measured forbidden_cosine as evidence.
-const { detectForbiddenCollisions, isSteal, lostPositive } = require('./forbidden-collision-detector');
+const { detectForbiddenCollisions, isSteal, lostPositive, claimedNegative } = require('./forbidden-collision-detector');
+// #2338 WI-7 — the six-class failure classifier (deterministic, pure)
+const { classifyFailureRows, FAILURE_CLASSES } = require('./head-failure-classes');
 
 const HEAD_TEST_RUNS_COLLECTION = 'okf_head_test_runs';
 // Story 1-8f — per-class generation ceilings ("any number of tests for any
@@ -96,7 +100,7 @@ const GEN_BATCH = 30;
 // (services/route-knobs.js) — the GATE_* copies of the retriever's env
 // values are gone, so the advisor can no longer drift away from the run it
 // is advising on. Read per call, like the run leg.
-const { routeKnobs, routeParity } = require('./route-knobs');
+const { routeKnobs, routeParity, intEnv } = require('./route-knobs');
 // Story 1-8e — ANTI-TREADMILL DAMPING (David 2026-10-09: the live cycle
 // added one admin tag per advisor round for +1 suppressed negative each —
 // "this type of gating must not become a long term full time job"). A tag
@@ -104,12 +108,77 @@ const { routeKnobs, routeParity } = require('./route-knobs');
 // that only suppresses negatives must clear a real margin, and one advisor
 // run may add at most ADVISOR_MAX_ADDS tags so the curator re-evaluates
 // between steps.
-const ADVISOR_MIN_NEGATIVE_GAIN = Math.max(1, parseInt(process.env.OKF_ADVISOR_MIN_NEGATIVE_GAIN || '2', 10));
+// #2343 — intEnv: Math.max(1, parseInt('garbage')) = NaN. The damping and
+// add caps were NaN fail-open (every NaN comparison false — unbounded adds,
+// bypassed damping); MAX_RIVAL_PAIRS failed OFF (slice(0, NaN) = [] — zero
+// rival legs). Either way garbage env broke the knobs; intEnv degrades to
+// the verbatim default instead.
+const ADVISOR_MIN_NEGATIVE_GAIN = Math.max(1, intEnv(process.env.OKF_ADVISOR_MIN_NEGATIVE_GAIN, 2));
 // #2303 — how many dominant steal pairs get their own guardrailed proposal
 // leg. The ranked pair_advice list always carries EVERY pair; only the top
 // in-carrier pairs cost model calls.
-const ADVISOR_MAX_RIVAL_PAIRS = Math.max(1, parseInt(process.env.OKF_ADVISOR_MAX_RIVAL_PAIRS || '2', 10));
-const ADVISOR_MAX_ADDS = Math.max(1, parseInt(process.env.OKF_ADVISOR_MAX_ADDS || '3', 10));
+const ADVISOR_MAX_RIVAL_PAIRS = Math.max(1, intEnv(process.env.OKF_ADVISOR_MAX_RIVAL_PAIRS, 2));
+const ADVISOR_MAX_ADDS = Math.max(1, intEnv(process.env.OKF_ADVISOR_MAX_ADDS, 3));
+
+// #2373 — the liveness LEASE on run/explain placeholders. The in-flight
+// maps are per-process: a second replica (or a blue-green swap) answering a
+// poll holds an empty map and would reap the first replica live generation.
+// The lease is doc-borne (liveness: {instance, at}) — the topic-links lease
+// trio (TAKE/REFRESH/RELEASE, ownership predicates, DATE_TIMESTAMP
+// staleness; the DATE_PARSE trap is documented there and respected here).
+// The reap rule everywhere below: reap iff the lease is ABSENT (legacy
+// docs), OURS-but-not-in-flight (the post-restart ghost — the #2358 map
+// consult keeps same-process precision), or STALE (holder dead). SKIP iff a
+// FRESH FOREIGN lease — another replica holds the generation.
+const LEASE_INSTANCE = os.hostname() + ':' + process.pid;
+const LEASE_HEARTBEAT_MS = Math.max(1, intEnv(process.env.OKF_HEAD_TEST_HEARTBEAT_MS, 10000));
+// The fresh window floors at two beats: a lease that expires BETWEEN two
+// refreshes makes the cross-process protection silently a no-op (the
+// topic-links invariant, verbatim).
+const LEASE_FRESH_MS = Math.max(
+  2 * LEASE_HEARTBEAT_MS,
+  intEnv(process.env.OKF_HEAD_TEST_LEASE_FRESH_MS, 6 * LEASE_HEARTBEAT_MS)
+);
+
+function isLeaseFresh(doc) {
+  const l = doc && doc.liveness;
+  if (!l || !l.instance || l.instance === LEASE_INSTANCE) return false;
+  const at = Date.parse(l.at);
+  if (Number.isNaN(at)) return false; // fail-safe toward cleanup
+  return Date.now() - at < LEASE_FRESH_MS;
+}
+
+// REFRESH/RELEASE with the own-instance predicate: a finishing generation
+// must not erase the lease of the replica that took over from it, and a
+// stalled generation must not stamp a foreign holder.
+const LEASE_REFRESH_AQL =
+  'FOR d IN ' +
+  HEAD_TEST_RUNS_COLLECTION +
+  ' FILTER d._key == @key && d.liveness != null && d.liveness.instance == @instance ' +
+  'UPDATE d WITH { liveness: { instance: @instance, at: @at } } IN ' +
+  HEAD_TEST_RUNS_COLLECTION;
+const LEASE_RELEASE_AQL =
+  'FOR d IN ' +
+  HEAD_TEST_RUNS_COLLECTION +
+  ' FILTER d._key == @key && d.liveness != null && d.liveness.instance == @instance ' +
+  'UPDATE d WITH { liveness: null } IN ' +
+  HEAD_TEST_RUNS_COLLECTION;
+
+// One unref-ed interval per in-flight generation. Unreachable DB: the
+// refresh is fire-and-forget — the staleness window, not the transport,
+// decides liveness.
+function startLeaseHeartbeat(db, runKey) {
+  const hb = setInterval(() => {
+    db.query(LEASE_REFRESH_AQL, { key: runKey, instance: LEASE_INSTANCE, at: new Date().toISOString() }).catch(
+      () => {}
+    );
+  }, LEASE_HEARTBEAT_MS);
+  hb.unref();
+  return () => {
+    clearInterval(hb);
+    db.query(LEASE_RELEASE_AQL, { key: runKey, instance: LEASE_INSTANCE }).catch(() => {});
+  };
+}
 // Sibling context for the LLM prompt (matches the lab's sibling bound).
 const SIBLING_CONTEXT_LIMIT = 20;
 // Deterministic forbidden-negative templates: {tag} is substituted.
@@ -244,7 +313,7 @@ async function loadSiblingContext(db, underTestId, opts = {}) {
     'FOR r IN okf_repositories ' +
       (scoped ? 'FILTER r._key IN @ids ' : '') +
       'FILTER r._key != @me FILTER r.head != null ' +
-      'SORT r.name LIMIT @cap RETURN { repo_id: r._key, name: r.name, text: r.head.text || "" }',
+      'SORT r.name LIMIT @cap RETURN { repo_id: r._key, name: r.name, text: r.head.text || "", topics: r.frontmatter.topic || [] }',
     bindVars
   );
   return cursor.all();
@@ -260,8 +329,10 @@ function suitePrompt(
   nNearMiss,
   nMeta = 3,
   nAbstention = 0,
-  outSiblings = []
+  // the extension tail as one object — positional params stopped scaling
+  ext = { outSiblings: [], carrierMapText: '' }
 ) {
+  const { outSiblings = [], carrierMapText = '' } = ext;
   const siblingText = siblings.length
     ? siblings.map((s) => `- "${s.name}"\n  ${String(s.text || '').slice(0, 400)}`).join('\n')
     : '(no other repository currently has a vectorized head)';
@@ -282,6 +353,32 @@ function suitePrompt(
   const abstentionOutputField = nAbstention
     ? '\n    "abstention": [ {"query": "...", "out_repo": "...", "reason": "<one sentence>"} ],'
     : '';
+  // #2336 WI-5 — the carrier topic map: the gate's vocabulary. Only a
+  // bound context carries it (a deployment suite has no carrier to
+  // compare against, and the gate never fires there).
+  const carrierMapBlock = carrierMapText
+    ? `\nCARRIER TOPIC MAP (the subject classes the evaluated scope actually
+carries — one line per repository):
+${carrierMapText}
+\nUNANSWERABILITY RULE (CRITICAL): the repository's advertised Topics may
+include classes its CONTENT does not actually carry. A positive no
+carrier repository can answer poisons the pass bar. Tag every positive
+with "subject_class" — the ONE class tag the query is about — choosing
+from the CARRIER TOPIC MAP above or from the classes this repository's
+summary shows it ACTUALLY covers (NEVER merely from the advertised Topics
+list). Report those actually-covered classes in "carried_classes" (they
+may be FEWER than the advertised Topics). Copy class tags VERBATIM
+between "carried_classes" and the positives' "subject_class" — the same
+tag, spelled the same way. A positive whose subject class is carried by
+NO repository above is UNANSWERABLE here.
+`
+    : '';
+  // the schema mirrors the block: without a binding the model is asked
+  // for neither field (nothing consumes them there)
+  const carrierClassSchemaFields = carrierMapText ? '\n    "carried_classes": ["...", "..."],' : '';
+  const positiveSchemaRow = carrierMapText
+    ? '[ {"query": "...", "subject_class": "<one class tag>", "reason": "<one sentence>"} ]'
+    : '[ {"query": "...", "reason": "<one sentence>"} ]';
   const forbiddenText = (fm.forbidden || []).join(', ') || '(none declared)';
   return `You are building a ROUTING TEST SUITE for one repository in a
 multi-repository retrieval system. Each query will be embedded and the
@@ -299,7 +396,7 @@ Summary: ${fm.summary || ''}
 COMPETING REPOSITORIES (queries similar to their content but not to the
 repository under test are the most valuable negative tests):
 ${siblingText}
-${outSiblingsText}
+${outSiblingsText}${carrierMapBlock}
 Generate:
 - ${nPositive} POSITIVE queries a real user would type when they want
   THIS repository's content. Use its topic/entity vocabulary. Vary the
@@ -343,7 +440,8 @@ the same text in two classes):
   facet (a different entity, step, requirement, penalty, or intent).
 
 OUTPUT FORMAT (CRITICAL — the parser is strict, no synonyms):
-  { "positive": [ {"query": "...", "reason": "<one sentence>"} ],
+  {${carrierClassSchemaFields}
+    "positive": ${positiveSchemaRow},
     "negative": [ {"query": "...", "expected_repo": "...", "reason": "<one sentence>"} ],
     "near_miss": [ {"query": "...", "reason": "<one sentence>"} ],
     "off_domain": [ {"topic": "<one topic from the list above>", "query": "...", "reason": "<one sentence>"} ],
@@ -557,12 +655,24 @@ function loadSuiteDoc(db, repoId, suiteKey) {
     });
 }
 
+/**
+ * #2338 WI-7 — the ONE seam for reading a suite's boundary population:
+ * post-rename suites carry payload.boundary; suites minted by the
+ * DEPLOYED pre-rename builds persist the SAME rows under payload.out_set.
+ * The fallback is load-bearing (the /simplify round's altitude finding) —
+ * the next reader inherits this seam instead of re-deriving the legacy key.
+ */
+function suiteBoundaryRows(suiteDoc) {
+  const p = suiteDoc && suiteDoc.payload;
+  return (p && (p.boundary || p.out_set)) || [];
+}
+
 // ---------- public: generate ----------
 
 async function generateSuite(repoId, payload = {}, opts = {}) {
   return withSpan('okf.headsuite.generate', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
-    const repo = await repositoryService.getById(repoId, { authz: opts.authz });
+    const repo = await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const fm = await frontmatterService.readFrontmatterFromRepoDoc(repoId);
     if (!fm) {
       const err = new Error('repo has no stored frontmatter — save tags before generating a suite');
@@ -610,6 +720,9 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
       // The EXCLUDED set: what the evaluated scope does NOT include. The
       // abstention probes are minted from these — and only from these the
       // caller may read (the binding already dropped the rest).
+      // binding.out_set = the context's EXCLUDED repositories. (The suite
+      // payload's migrated rows are payload.boundary — the WI-7 rename
+      // removed the out_set name collision; the binding keeps its name.)
       const outIds = (binding.out_set || []).map((r) => r.repo_id).filter((id) => id !== repoId);
       outSiblings = outIds.length ? await loadSiblingContext(db, repoId, { repoIds: outIds }) : [];
     }
@@ -618,12 +731,45 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
     // negative wearing a new label.
     const nAbstention = outSiblings.length ? zeroable(payload.n_abstention, 4, CLASS_MAX.abstention) : 0;
 
-    const llm = { positive: [], negative: [], off_domain: [], meta: [], near_miss: [], abstention: [], keywords: [] };
+    // #2336 WI-5 — the map text the prompt presents (binding only): one
+    // line per sibling with its frontmatter topics, verbatim.
+    const carrierMapText = binding
+      ? siblings.length
+        ? siblings
+            .map(
+              (s) =>
+                '- "' +
+                String((s && s.name) || '') +
+                '": ' +
+                ((Array.isArray(s.topics) ? s.topics : []).join(', ') || '(no topics declared)')
+            )
+            .join('\n')
+        : // a sibling-less bound carrier is LEGAL (assertUnderTestInCarrier
+          // allows it) — the map block must still reach the model, or the
+          // label schema never does and the gate silently no-ops exactly
+          // where the aspirational claim is most likely
+          '(no sibling repositories in the evaluated carrier — only the classes the repository under test’s own content actually covers count)'
+      : '';
+    const llm = {
+      positive: [],
+      negative: [],
+      off_domain: [],
+      meta: [],
+      near_miss: [],
+      abstention: [],
+      keywords: [],
+      carried_classes: []
+    };
     // Provenance: the models the generation calls actually used (stamped
     // on each response by vllmChatCompletions) — kept for the suite doc.
     // A suite spans many calls: a TTL expiry (or a model change) mid-suite
     // means two models produced it, and the label must say so.
     const genModels = new Set();
+    // #2173 — hoisted so the tally below the try reads them: the
+    // invalid-row discards, the stall flag, the LLM call count.
+    const discarded = [];
+    let genStalled = false;
+    let genCalls = 0;
     try {
       // temperature 0.7 (not the extraction default 0.0) — adversarial
       // negatives must VARY generation to generation. Story 1-8f: the ask
@@ -668,7 +814,6 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
       //
       // Without a binding there is no context to apply: the suite is the
       // deployment's, and the behaviour is unchanged.
-      const discarded = [];
       const carrierNames = new Set(
         siblings.map((s) =>
           String((s && s.name) || '')
@@ -742,7 +887,13 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
         const callTopics = takeTopics(sampleTopics(Math.max(needR, 0)));
         const rowsInCall = cP + cN + cNm + cM + cA + callTopics.length;
         if (!rowsInCall) break;
-        const callPrompt = suitePrompt(repo, fm, siblings, cP, cN, callTopics, cNm, cM, cA, outSiblings);
+        // #2173 — count only the calls that actually reach the LLM (a
+        // satisfied iteration breaks above this line and counts zero).
+        genCalls += 1;
+        const callPrompt = suitePrompt(repo, fm, siblings, cP, cN, callTopics, cNm, cM, cA, {
+          outSiblings,
+          carrierMapText
+        });
         const resp = await frontmatterService.vllmChatCompletions([{ role: 'user', content: callPrompt }], {
           // ~34 tokens per row + JSON overhead, scaled to the chunk — a
           // fixed budget truncated large asks mid-JSON.
@@ -766,6 +917,10 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
           llm.meta.push(...takeNew(parsed.meta, 'meta'));
           llm.off_domain.push(...takeNew(parsed.off_domain, 'off_domain'));
           llm.abstention.push(...takeNew(validAbstentions(parsed.abstention), 'abstention'));
+          for (const c of Array.isArray(parsed.carried_classes) ? parsed.carried_classes : []) {
+            if (typeof c === 'string' && c.trim() && !llm.carried_classes.includes(c.trim()))
+              llm.carried_classes.push(c.trim());
+          }
           keywordsAdd(parsed.keywords);
         }
         const after =
@@ -776,6 +931,7 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
           llm.off_domain.length +
           llm.abstention.length;
         if (after === before) {
+          genStalled = true;
           // No progress this call (LLM repeated/exhausted) — stop; the
           // per-class deterministic fallbacks fill the remainder honestly.
           logger.warn('head-suite.generate.no_progress', {
@@ -807,6 +963,81 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
       logger.warn('head-suite.generate.llm_failed', { repo_id: repoId, error: e.message });
     }
 
+    // ONE cap, unconditional: the gate partitions the SCORED ask —
+    // overshoot rows (beyond nPositive) were never promised a slot, and
+    // they must not inflate the boundary population either.
+    llm.positive = llm.positive.slice(0, nPositive);
+
+    // #2336 WI-5 — the UNANSWERABILITY GATE: on a bound context a labeled
+    // positive whose subject_class no carrier repo carries is unanswerable
+    // by construction — it MIGRATES to payload.boundary as a boundary row
+    // (a reclassification, never a discard: preserved, counted, reasoned).
+    // Binding-only; unlabeled positives stay — the gate moves only rows it
+    // can classify.
+    const boundaryRows = [];
+    // the class-count map — computed once at the END of the gate, read by
+    // the boundary log AND the generated log; null prototype so a
+    // '__proto__' subject_class is counted, never silently dropped
+    let boundaryClasses = Object.create(null);
+    if (binding) {
+      // Class tags canonicalize through slugify (the SSOT this repo
+      // already runs on — #1190) before membership: the model produces
+      // separator variants across its own two fields ('primary texts' in
+      // carried_classes, 'primary-texts' on the row) — they are ONE
+      // class, and an exact-string miss would migrate rows the model
+      // itself declared carried. Persisted spellings are untouched.
+      // ASYMMETRY (known boundary, documented): a SIBLING's advertised
+      // frontmatter topics are trusted as carried here — the claim/carry
+      // distinction is only derived for the under-test (whose claims come
+      // through the same LLM pass). A sibling advertising an uncovered
+      // class keeps its positives scored; deriving sibling carry the same
+      // way is the follow-up.
+      const carrierMap = new Set(
+        siblings
+          .flatMap((s) => (Array.isArray(s.topics) ? s.topics : []))
+          .map((t) => slugify(t))
+          .filter(Boolean)
+      );
+      for (const c of llm.carried_classes) carrierMap.add(slugify(c));
+      const staying = [];
+      for (const p of llm.positive) {
+        const labeled = typeof p.subject_class === 'string' ? p.subject_class.trim() : '';
+        if (!labeled || carrierMap.has(slugify(labeled))) {
+          staying.push(p);
+          continue;
+        }
+        // the persisted label caps at 80 — a runaway model label would
+        // otherwise bloat every migrated row and the log map's keys
+        const clsLabel = labeled.slice(0, 80);
+        boundaryRows.push({
+          query: String(p.query).trim(),
+          kind: 'negative',
+          cls: 'boundary',
+          source: 'llm',
+          subject_class: clsLabel,
+          expected_repo: null,
+          intended_carrier: 'in',
+          reason:
+            'subject class "' +
+            clsLabel +
+            '" is carried by NO repository in the evaluated carrier — unanswerable by construction (boundary probe, not a positive)'
+        });
+      }
+      boundaryClasses = boundaryRows.reduce(
+        (m, r) => ((m[r.subject_class] = (m[r.subject_class] || 0) + 1), m),
+        Object.create(null)
+      );
+      if (boundaryRows.length) {
+        logger.info('head-suite.generate.boundary', {
+          repo_id: repoId,
+          migrated: boundaryRows.length,
+          classes: boundaryClasses,
+          carrier_map: [...carrierMap]
+        });
+      }
+      llm.positive = staying;
+    }
+
     // #2061 phase 3 (E-7): the provenance stamp. A row minted from the
     // carrier's pool is 'in'; a row minted from the EXCLUDED pool is 'out'.
     // One rule, no per-class table — and a suite minted without a context
@@ -816,7 +1047,6 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
     const positive = stampIn(
       llm.positive
         .filter((p) => p && typeof p.query === 'string' && p.query.trim())
-        .slice(0, nPositive)
         .map((p) => ({
           query: p.query.trim(),
           kind: 'positive',
@@ -912,6 +1142,35 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
       seenNeg.add(k);
       return true;
     });
+    // #2173 — the GENERATION TALLY (the RAGAS grounding-tally mirror,
+    // !1078): a 24-of-25 generation must be visible in the record —
+    // requested vs kept per class, the invalid-row discards, whether the
+    // loop stalled and how many LLM calls it made. Positives have NO
+    // deterministic fallback, so a silent shortfall overstates the suite's
+    // own coverage; the panel reads this field and says so.
+    const generation = {
+      requested: {
+        positive: nPositive,
+        negative: siblings.length ? nNegative : 0,
+        near_miss: nNearMiss,
+        meta: nMeta,
+        off_domain: nRandom,
+        ...(nAbstention ? { abstention: nAbstention } : {})
+      },
+      kept: {
+        positive: dedupedPositives.length,
+        // NOT comparable to requested.negative: requested budgets the
+        // confusable/forbidden ask only, while kept is the FINAL deduped
+        // array (all six classes after the deterministic fillers landed).
+        // The panel reads positives only — the shortfall question lives
+        // there, where no fallback exists.
+        negative: dedupedNegatives.length,
+        boundary_migrated: boundaryRows.length
+      },
+      discarded_invalid: discarded.length,
+      stalled: genStalled,
+      calls: genCalls
+    };
     const suiteDoc = {
       _key: suiteKey,
       repo_id: repoId,
@@ -932,6 +1191,8 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
         // stamp: the suite then holds the deterministic fallback rows, and
         // naming any model there would be a lie.
         generator: genModels.size ? [...genModels].map((m) => `llm:${m}`).join(',') : 'none',
+        // #2173 — the requested-vs-kept tally (see above).
+        generation,
         sibling_names: siblings.map((s) => s.name),
         off_domain_topics: randomTopics,
         // Story 1-8d — the forbidden list this suite was generated against.
@@ -940,6 +1201,12 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
         forbidden_snapshot: [...(fm.forbidden || [])],
         positive: dedupedPositives,
         negative: dedupedNegatives,
+        // #2336 WI-5 — the boundary population: positives whose subject
+        // class no carrier repository carries. NOT scored by the run (the
+        // pass bar stays honest); the Lab's boundary machinery owns them.
+        // Absent on a suite minted without a context — the gate never
+        // fired, and an empty array would claim it did.
+        ...(binding ? { boundary: boundaryRows } : {}),
         keywords: llm.keywords.filter((k) => typeof k === 'string'),
         notes: [],
         // #2061 phase 3 (E-7): the CONTEXT SNAPSHOT this suite was minted
@@ -969,6 +1236,10 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
       return m;
     }, {});
     span.setAttribute('okf.headsuite.positives', dedupedPositives.length);
+    // The MIGRATED BOUNDARY POSITIVES (payload.boundary below) — distinct
+    // from the binding's out_set (the context's excluded repositories, the
+    // abstention source), which keeps its name after the WI-7 rename.
+    span.setAttribute('okf.headsuite.boundary', boundaryRows.length);
     span.setAttribute('okf.headsuite.negatives', suiteDoc.payload.negative.length);
     span.setAttribute('okf.headsuite.offdomain', byClass['off-domain'] || 0);
     span.setAttribute('okf.headsuite.meta', byClass.meta || 0);
@@ -979,7 +1250,9 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
       positives: dedupedPositives.length,
       negatives: suiteDoc.payload.negative.length,
       by_class: byClass,
-      off_domain_topics: randomTopics
+      off_domain_topics: randomTopics,
+      boundary: binding ? boundaryRows.length : null,
+      boundary_classes: binding ? boundaryClasses : null
     });
     return suiteDoc;
   });
@@ -1006,7 +1279,7 @@ async function bindSuite(repoId, suiteKey, contextId, opts = {}) {
   return withSpan('okf.headsuite.bind', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
     span.setAttribute('okf.suite_key', suiteKey);
-    await repositoryService.getById(repoId, { authz: opts.authz });
+    await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const db = await dbService.getConnection();
     await ensureCollection(db);
     const suite = await loadSuiteDoc(db, repoId, suiteKey);
@@ -1151,7 +1424,7 @@ async function beginSuiteGeneration(repoId, payload = {}, opts = {}) {
   // operator sees), not in the detached worker where it would surface as a
   // failed poll.
   if (opts.binding) {
-    const repoName = (await repositoryService.getById(repoId, { authz: opts.authz }))?.name || repoId;
+    const repoName = (await repositoryService.getById(repoId, { authz: opts.authz, lean: true }))?.name || repoId;
     assertUnderTestInCarrier(repoId, repoName, opts.binding);
   }
   const suiteKey = `s${Date.now()}-${crypto.randomUUID().slice(0, 6)}`;
@@ -1182,7 +1455,7 @@ async function beginSuiteGeneration(repoId, payload = {}, opts = {}) {
 async function addQueries(repoId, suiteKey, payload = {}, opts = {}) {
   return withSpan('okf.headsuite.add_queries', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
-    await repositoryService.getById(repoId, { authz: opts.authz });
+    await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const queries = Array.isArray(payload.queries) ? payload.queries : [];
     const clean = queries
       .filter(
@@ -1264,7 +1537,7 @@ const SUITE_ROW_CAPS = {
 async function getSuite(repoId, suiteKey, opts = {}) {
   return withSpan('okf.headsuite.get', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
-    await repositoryService.getById(repoId, { authz: opts.authz });
+    await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const db = await dbService.getConnection();
     await ensureCollection(db);
     if (suiteGenerationInFlight(repoId, suiteKey)) {
@@ -1293,7 +1566,7 @@ async function getSuite(repoId, suiteKey, opts = {}) {
 async function updateSuiteRows(repoId, suiteKey, payload = {}, opts = {}) {
   return withSpan('okf.headsuite.update_rows', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
-    await repositoryService.getById(repoId, { authz: opts.authz });
+    await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const updates = Array.isArray(payload.updates) ? payload.updates : [];
     const removes = Array.isArray(payload.removes) ? payload.removes : [];
     const validRow = (q) =>
@@ -1505,7 +1778,7 @@ async function updateSuiteRows(repoId, suiteKey, payload = {}, opts = {}) {
 async function renameSuite(repoId, suiteKey, payload = {}, opts = {}) {
   return withSpan('okf.headsuite.rename', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
-    await repositoryService.getById(repoId, { authz: opts.authz });
+    await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const name = typeof payload.name === 'string' ? payload.name.trim().slice(0, 80) : '';
     if (!name) {
       const err = new Error('name (1-80 chars) is required');
@@ -1537,7 +1810,7 @@ async function renameSuite(repoId, suiteKey, payload = {}, opts = {}) {
 async function deleteSuite(repoId, suiteKey, opts = {}) {
   return withSpan('okf.headsuite.delete', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
-    await repositoryService.getById(repoId, { authz: opts.authz });
+    await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const db = await dbService.getConnection();
     await ensureCollection(db);
     if (suiteGenerationInFlight(repoId, suiteKey)) {
@@ -1783,7 +2056,7 @@ async function probeSuiteQuery(repoId, suiteKey, payload = {}, opts = {}) {
       err.status = 400;
       throw err;
     }
-    const repo = await repositoryService.getById(repoId, { authz: opts.authz });
+    const repo = await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const db = await dbService.getConnection();
     await ensureCollection(db);
     const suite = await loadSuiteDoc(db, repoId, suiteKey);
@@ -2047,7 +2320,7 @@ function pairingRefusal(pairingResult, suiteContext, runContext) {
 async function runSuite(repoId, suiteKey, opts = {}) {
   return withSpan('okf.headsuite.run', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
-    const repo = await repositoryService.getById(repoId, { authz: opts.authz });
+    const repo = await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const db = await dbService.getConnection();
     await ensureCollection(db);
     const suite = await loadSuiteDoc(db, repoId, suiteKey);
@@ -2060,7 +2333,8 @@ async function runSuite(repoId, suiteKey, opts = {}) {
 
     // Review !622 round 9, #78665: prefetch the static per-row context ONCE
     // (after the suite check, so a 404 does not pay for it). routingTest
-    // re-fetches the repo (getById → metrics + doc-repo refs) and re-scans
+    // re-fetches the repo (the authz-gated getById — lean since #2340 —
+    // plus its own doc-field reads) and re-scans
     // the sibling list per call, and Run-All executes it once per suite row.
     // Both objects are read-only inside routingTest, so the 4-way worker
     // pool shares them safely. Single-test endpoints pass no prefetch.
@@ -2278,6 +2552,12 @@ async function runSuite(repoId, suiteKey, opts = {}) {
       _key: runKey,
       repo_id: repoId,
       kind: 'run',
+      // #2345 — the EXPLICIT terminal: a completed run doc says 'done'.
+      // The async path used to replace the 'running' placeholder with a
+      // status-less doc, so only failure paths had a status and a poller
+      // waiting for the literal 'done' spun forever on a successful run.
+      // Failure stamps ('failed', RUN_INTERRUPTED) are unchanged.
+      status: 'done',
       suite_key: suiteKey,
       repo_version: repo.version || null,
       head_version: repo.head ? repo.head.version || null : null,
@@ -2408,7 +2688,7 @@ function suiteRunRunning(suiteKey, runKey) {
 async function beginRunSuite(repoId, suiteKey, opts = {}) {
   // #2332 review round — the family pre-flight: the begin paths minted
   // work for soft-deleted/out-of-authz repos the readers already 404'd.
-  await repositoryService.getById(repoId, { authz: opts.authz });
+  await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   const db = await dbService.getConnection();
   await ensureCollection(db);
   // validate the suite BEFORE minting (sync 404/409 — no phantom keys)
@@ -2448,6 +2728,7 @@ async function beginRunSuite(repoId, suiteKey, opts = {}) {
     suite_key: suiteKey,
     created_at: new Date().toISOString(),
     created_by: (opts.actor && opts.actor.user_id) || 'system',
+    liveness: { instance: LEASE_INSTANCE, at: new Date().toISOString() },
     payload: {}
   };
   try {
@@ -2459,6 +2740,7 @@ async function beginRunSuite(repoId, suiteKey, opts = {}) {
     suiteRunInFlight.delete(suiteKey);
     throw e;
   }
+  const releaseLease = startLeaseHeartbeat(db, runKey);
   logger.info('head-suite.run_started', {
     repo_id: repoId,
     suite_key: suiteKey,
@@ -2493,6 +2775,10 @@ async function beginRunSuite(repoId, suiteKey, opts = {}) {
       const code = typeof e.code === 'string' && e.code ? e.code : 'RUN_FAILED';
       const failDoc = {
         ...placeholder,
+        // #2373 — RELEASE: the terminal doc must not carry a lease (a
+        // terminal doc is never reaped, but a dead holder stamp is noise
+        // the next reader would have to reason about)
+        liveness: null,
         status: 'failed',
         error: { code, message: e.message }
       };
@@ -2511,7 +2797,10 @@ async function beginRunSuite(repoId, suiteKey, opts = {}) {
         });
       throw e;
     })
-    .finally(() => suiteRunInFlight.delete(suiteKey));
+    .finally(() => {
+      suiteRunInFlight.delete(suiteKey);
+      releaseLease();
+    });
   done.catch((e) =>
     logger.error('head-suite.run.async_failed', {
       repo_id: repoId,
@@ -2527,7 +2816,7 @@ async function getRunSuite(repoId, suiteKey, runKey, opts = {}) {
   // #2332 baseline round — the family pre-flight: getById throws the
   // canonical REPO_NOT_FOUND 404 for missing/soft-deleted/out-of-authz
   // repos. The controller already passed readOpts here; it was ignored.
-  await repositoryService.getById(repoId, { authz: opts.authz });
+  await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   const db = await dbService.getConnection();
   await ensureCollection(db);
   if (suiteRunRunning(suiteKey, runKey)) {
@@ -2549,6 +2838,29 @@ async function getRunSuite(repoId, suiteKey, runKey, opts = {}) {
     // died without writing its terminal state (crash, or the failure
     // replace itself failed). Reap lazily so the poll TERMINATES with the
     // truth instead of spinning forever on a ghost.
+    // #2358 — the orphan test consults BOTH liveness signals: the RUN lock
+    // above covers run docs; an EXPLAIN mid-generation carries no run lock
+    // — its liveness is explainInFlight. The run poll serves BOTH kinds
+    // (the #2332 round), and without this consult it reaped an in-flight
+    // explain as a false RUN_INTERRUPTED. The envelope comes from the Map
+    // (getExplainFailures' shape) so the earliest poll reads nothing stale
+    // from the doc. After a restart the Map is empty — a running explain
+    // doc from a dead process IS an orphan and reaps exactly as before.
+    if (doc.kind === 'explain' && explainInFlight.get(suiteKey) === runKey) {
+      return { run_key: runKey, kind: 'explain', status: 'running', payload: {} };
+    }
+    // #2373 — the third signal, cross-process: a FRESH FOREIGN lease means
+    // another replica holds the generation. Skip (the poll keeps waiting);
+    // only an ABSENT, OWN-but-not-in-flight, or STALE lease reaps.
+    if (isLeaseFresh(doc)) {
+      return {
+        run_key: runKey,
+        kind: doc.kind,
+        suite_key: suiteKey,
+        status: 'running',
+        progress: doc.progress || null
+      };
+    }
     const failDoc = {
       ...doc,
       status: 'failed',
@@ -2576,6 +2888,11 @@ async function getRunSuite(repoId, suiteKey, runKey, opts = {}) {
     await redactPairAdvice(payload, opts);
     return { ...doc, payload };
   }
+  // #2345 — the reader tolerance: a run doc minted before the explicit
+  // terminal carried NO status; absent-status on a non-running, non-failed
+  // run IS completion (the old implicit contract). Suite docs polled
+  // through this endpoint keep passing through untouched.
+  if (doc.kind === 'run') return { ...doc, status: doc.status || 'done' };
   return doc;
 }
 
@@ -2589,19 +2906,63 @@ async function getRunSuite(repoId, suiteKey, runKey, opts = {}) {
 async function sweepInterruptedRuns() {
   const db = await dbService.getConnection();
   await ensureCollection(db);
-  const cursor = await db.query(
-    `FOR d IN ${HEAD_TEST_RUNS_COLLECTION} FILTER d.kind == 'run' && d.status == 'running' UPDATE d WITH ` +
-      `{ status: 'failed', error: { code: 'RUN_INTERRUPTED', message: 'the server restarted while this run was executing — start a new run' } } ` +
-      `IN ${HEAD_TEST_RUNS_COLLECTION} RETURN OLD`
-  );
-  const reaped = await cursor.all();
-  if (reaped.length) {
-    logger.warn('head-suite.run.sweep_interrupted', {
-      reaped: reaped.length,
-      run_keys: reaped.map((d) => d._key)
-    });
-  }
-  return reaped.length;
+  // #2373 — BOTH kinds sweep through the SAME lease-aware loop: query the
+  // candidates, then per doc skip (this process holds it in flight | a
+  // FRESH FOREIGN lease — another replica holds the generation), re-read
+  // (the completion race must not widen), and reap with the honest
+  // terminal failure. The replace pins ignoreRevs:false on the re-read
+  // snapshot — a doc that terminalizes inside the re-read window KEEPS its
+  // terminal state (the conflict is swallowed; the completer wins). The
+  // swept doc releases its lease stamp (liveness: null).
+  const sweepKind = async (kind, inFlight) => {
+    const rows = await (
+      await db.query(
+        `FOR d IN ${HEAD_TEST_RUNS_COLLECTION} FILTER d.kind == '${kind}' && d.status == 'running' RETURN d`
+      )
+    ).all();
+    const runKeys = [];
+    for (const d of rows) {
+      if (inFlight.get(suiteKeyOf(d)) === d._key) continue;
+      if (isLeaseFresh(d)) continue;
+      const fresh = await db
+        .collection(HEAD_TEST_RUNS_COLLECTION)
+        .document(d._key)
+        .catch(() => null);
+      if (!fresh || fresh.status !== 'running' || isLeaseFresh(fresh)) continue;
+      await db
+        .collection(HEAD_TEST_RUNS_COLLECTION)
+        .replace(
+          d._key,
+          {
+            ...fresh,
+            liveness: null,
+            status: 'failed',
+            error: {
+              code: 'RUN_INTERRUPTED',
+              message: 'the run was interrupted (worker died or the server restarted) — start a new run'
+            }
+          },
+          { ignoreRevs: false }
+        )
+        .catch(() => {});
+      runKeys.push(d._key);
+    }
+    if (runKeys.length) {
+      logger.warn('head-suite.' + (kind === 'run' ? 'run' : 'explain') + '.sweep_interrupted', {
+        reaped: runKeys.length,
+        kind,
+        run_keys: runKeys
+      });
+    }
+    return runKeys;
+  };
+  const runKeys = await sweepKind('run', suiteRunInFlight);
+  const explainKeys = await sweepKind('explain', explainInFlight);
+  return runKeys.length + explainKeys.length;
+}
+
+function suiteKeyOf(doc) {
+  return doc && doc.suite_key;
 }
 
 /**
@@ -2997,7 +3358,7 @@ function summarizeRun(results, ctx = {}) {
 
 async function listRuns(repoId, payload = {}, opts = {}) {
   // #2332 baseline round — the family pre-flight.
-  await repositoryService.getById(repoId, { authz: opts.authz });
+  await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   const limit = clampCount(payload.limit, 20, 100);
   const kind = ['run', 'suite', 'all'].includes(payload.kind) ? payload.kind : 'run';
   const db = await dbService.getConnection();
@@ -3016,7 +3377,12 @@ async function listRuns(repoId, payload = {}, opts = {}) {
       // 1-8g-w: the lifecycle fields ride the listing so the UI can badge
       // Running/Failed rows (a 'running' placeholder was indistinguishable
       // from a dead run) and find the in-flight run to re-attach to.
-      '{ status: d.status || null, error: HAS(d, "error") ? d.error : null, ' +
+      // #2345 — the badge field is honest for EVERY completed run: a
+      // stamped doc keeps its own status; a LEGACY completed run (minted
+      // before runDoc stamped anything) carries no status but has a landed
+      // summary — derive done for it, and only for run-kind docs.
+      '{ status: d.status ? d.status : (d.kind == "run" && HAS(d.payload, "summary") ? "done" : null), ' +
+      'error: HAS(d, "error") ? d.error : null, ' +
       'summary: HAS(d.payload, "summary") ? d.payload.summary : null, ' +
       'positives: HAS(d.payload, "positive") ? LENGTH(d.payload.positive) : null, ' +
       'negatives: HAS(d.payload, "negative") ? LENGTH(d.payload.negative) : null })',
@@ -3054,7 +3420,7 @@ const explainInFlight = new Map();
  */
 async function beginExplainFailures(repoId, suiteKey, opts = {}) {
   // #2332 review round — the family pre-flight (same as the readers).
-  await repositoryService.getById(repoId, { authz: opts.authz });
+  await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   const db = await dbService.getConnection();
   await ensureCollection(db);
   const suite = await loadSuiteDoc(db, repoId, suiteKey);
@@ -3097,6 +3463,7 @@ async function beginExplainFailures(repoId, suiteKey, opts = {}) {
     suite_key: suiteKey,
     created_at: new Date().toISOString(),
     created_by: (opts.actor && opts.actor.user_id) || 'system',
+    liveness: { instance: LEASE_INSTANCE, at: new Date().toISOString() },
     payload: {}
   };
   try {
@@ -3107,6 +3474,7 @@ async function beginExplainFailures(repoId, suiteKey, opts = {}) {
     explainInFlight.delete(suiteKey);
     throw e;
   }
+  const releaseLease = startLeaseHeartbeat(db, runKey);
   logger.info('head-suite.explain_started', { repo_id: repoId, suite_key: suiteKey, run_key: runKey });
   const done = explainSuiteFailures(repoId, suiteKey, { ...opts, runKey })
     .catch(async (e) => {
@@ -3121,6 +3489,7 @@ async function beginExplainFailures(repoId, suiteKey, opts = {}) {
         .update(runKey, {
           status: 'failed',
           error: { code, message: e.message },
+          liveness: null,
           updated_at: new Date().toISOString()
         })
         .catch((dbErr) => {
@@ -3133,7 +3502,10 @@ async function beginExplainFailures(repoId, suiteKey, opts = {}) {
         });
       throw e;
     })
-    .finally(() => explainInFlight.delete(suiteKey));
+    .finally(() => {
+      explainInFlight.delete(suiteKey);
+      releaseLease();
+    });
   done.catch((e) =>
     logger.error('head-suite.explain.async_failed', {
       repo_id: repoId,
@@ -3159,47 +3531,101 @@ async function beginExplainFailures(repoId, suiteKey, opts = {}) {
  * keeps identity + counts + the victim's own queries.
  */
 async function redactPairAdvice(payload, opts = {}) {
-  if (!Array.isArray(payload.pair_advice)) return;
-  const redacted = [];
-  for (const pair of payload.pair_advice) {
-    if (pair && pair.by_repo) {
-      try {
-        await repositoryService.getById(pair.by_repo, { authz: opts.authz });
-        redacted.push(pair);
-        continue;
-      } catch (err) {
-        // The redaction is fail-closed, but it is never SILENT — a fence
-        // that fires tells the log which rival and why (verbose logging).
-        logger.warn('head-suite.explain.redaction_failed', {
-          by_repo: pair.by_repo,
-          code: (err && (err.code || err.errorNum || err.statusCode)) || null
-        });
-        const keep = { ...pair };
-        delete keep.proposed_tags;
-        delete keep.rejected;
-        delete keep.llm_note;
-        delete keep.source;
-        // #2333 WI-2 review round: the new legs are rival-authored too —
-        // removals.rejected[].reason embeds the RIVAL's positive query text
-        // verbatim, and scope.proposed/notes are minted from the rival's
-        // scope. The strip list grows WITH the payload, or the fail-closed
-        // fence leaks through its own exception.
-        delete keep.removals;
-        delete keep.scope;
-        keep.note = keep.note || 'the rival is outside your access — counts and your own queries only';
-        redacted.push(keep);
-        continue;
+  let dominantTraversable = null; // the dominant rival's ONE fence verdict (null = none identified)
+  if (Array.isArray(payload.pair_advice)) {
+    const redacted = [];
+    for (const [pairIndex, pair] of payload.pair_advice.entries()) {
+      if (pair && pair.by_repo) {
+        try {
+          await repositoryService.getById(pair.by_repo, { authz: opts.authz, lean: true });
+          redacted.push(pair);
+          if (pairIndex === 0) dominantTraversable = true;
+          continue;
+        } catch (err) {
+          if (pairIndex === 0) dominantTraversable = false;
+          // The redaction is fail-closed, but it is never SILENT — a fence
+          // that fires tells the log which rival and why (verbose logging).
+          logger.warn('head-suite.explain.redaction_failed', {
+            by_repo: pair.by_repo,
+            code: (err && (err.code || err.errorNum || err.statusCode)) || null
+          });
+          // The SURVIVOR ALLOWLIST, not a strip list (the /simplify round):
+          // the pair legs are rival-authored wholesale — every field minted
+          // from the rival's runs (removals' reasons embed the rival's query
+          // text verbatim, scope notes, the WI-6 per-tag trade-off numbers)
+          // would leak through a strip list until someone remembered to
+          // delete it. An allowlist inverts the failure: a new leg must ADD
+          // itself here to survive redaction — the fail-closed direction.
+          const keep = {
+            by_repo: pair.by_repo,
+            by_name: pair.by_name,
+            count: pair.count,
+            recoverable: pair.recoverable,
+            in_carrier: pair.in_carrier,
+            queries: pair.queries,
+            note: pair.note || 'the rival is outside your access — counts and your own queries only'
+          };
+          redacted.push(keep);
+          continue;
+        }
       }
+      redacted.push(pair);
     }
-    redacted.push(pair);
+    payload.pair_advice = redacted;
   }
-  payload.pair_advice = redacted;
+  // #2344 — the sharpening block rides the SAME caller-facing fence: it is
+  // minted FROM the dominant pair's rival (frontmatter + latest positives
+  // in the prompt; rival-derived terms, poach reasons and note out), the
+  // exact leak class MB-2 closed for pair_advice. The dominant rival's
+  // verdict is resolved ONCE by the pair loop above (the review round:
+  // a second read could disagree with the first and serve a
+  // self-contradicting payload) and threaded here; no identifiable
+  // dominant rival = withheld (fail-closed).
+  await redactSharpening(payload, dominantTraversable);
+}
+
+function redactSharpening(payload, dominantTraversable) {
+  const s = payload.sharpening;
+  if (!s) return;
+  if (dominantTraversable === true) return; // the pair loop proved the dominant rival traversable — the caller may see the rival-authored terms
+  if (dominantTraversable === false) {
+    logger.warn('head-suite.explain.redaction_failed', {
+      by_repo: payload.pair_advice && payload.pair_advice[0] ? payload.pair_advice[0].by_repo : null,
+      surface: 'sharpening',
+      code: 'RIVAL_UNREACHABLE'
+    });
+  } else {
+    logger.warn('head-suite.explain.redaction_failed', {
+      by_repo: null,
+      surface: 'sharpening',
+      code: 'NO_DOMINANT_PAIR'
+    });
+  }
+  // the SURVIVOR ALLOWLIST doctrine, sharpening edition: the block is
+  // rival-authored wholesale, so everything the rival's content produced
+  // is withheld; the COUNTS survive (the pair legs keep counts too) and
+  // the note names what actually happened.
+  payload.sharpening = {
+    claim_tags: [],
+    head_terms: [],
+    rejected: [],
+    counts: {
+      claim_tags: Array.isArray(s.claim_tags) ? s.claim_tags.length : 0,
+      head_terms: Array.isArray(s.head_terms) ? s.head_terms.length : 0,
+      rejected: Array.isArray(s.rejected) ? s.rejected.length : 0
+    },
+    note:
+      dominantTraversable === false
+        ? 'the dominant rival is outside your access — the rival-authored sharpening terms are withheld'
+        : 'no identifiable dominant rival — the rival-authored sharpening terms are withheld',
+    withheld: true
+  };
 }
 
 async function getExplainFailures(repoId, suiteKey, runKey, opts = {}) {
   // #2332 baseline round — the family pre-flight (soft-deleted repos
   // must 404 here like everywhere else).
-  await repositoryService.getById(repoId, { authz: opts.authz });
+  await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   const db = await dbService.getConnection();
   await ensureCollection(db);
   if (explainInFlight.get(suiteKey) === runKey) {
@@ -3259,17 +3685,11 @@ async function getExplainFailures(repoId, suiteKey, runKey, opts = {}) {
  * self-subject and duplicate checks still apply, the veto simulation does not.
  */
 async function loadRivalLatestPositives(db, rivalRepoId) {
-  const rows = await (
-    await db.query(
-      'FOR r IN okf_head_test_runs FILTER r.repo_id == @rival && r.kind == "run" /* rival-latest-run */ ' +
-        'SORT r.created_at DESC LIMIT 1 RETURN r',
-      { rival: rivalRepoId }
-    )
-  ).all();
-  const run = rows[0];
-  return ((run && run.payload && run.payload.results) || [])
-    .filter((r) => r && r.kind === 'positive' && typeof r.query === 'string' && r.query)
-    .map((r) => r.query);
+  // the positives loader's canonical home is head-test-service (the veto's
+  // own input) — the suite leg reuses it rather than carrying a second AQL
+  // that drifts. Lazy require: this file's cross-service pattern.
+  const headTestService = require('./head-test-service');
+  return headTestService.latestRunPositives(db, rivalRepoId);
 }
 
 /**
@@ -3343,7 +3763,7 @@ async function forbiddenCollisionCards(repoId, opts = {}) {
   // REPO_NOT_FOUND 404 for missing/soft-deleted/out-of-authz repos (no
   // null path exists), and the caller's authz rides the read like every
   // sibling.
-  await repositoryService.getById(repoId, { authz: opts.authz });
+  await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   // #2332 /simplify — REAL concurrency: the run query RIDES the
   // Promise.all now (the old form awaited it before the Promise.all
   // started, so the two reads never actually overlapped).
@@ -3402,7 +3822,7 @@ async function stealMatrix(repoId, opts = {}) {
   await ensureCollection(db);
   // the family pre-flight: getById throws the canonical REPO_NOT_FOUND 404
   // (missing/soft-deleted/out-of-authz); the caller's authz rides the read.
-  await repositoryService.getById(repoId, { authz: opts.authz });
+  await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   const run = await loadFamilyRun(db, repoId, opts.runKey, 'steal');
   if (!run) {
     return {
@@ -3494,7 +3914,7 @@ async function explainSuiteFailures(repoId, suiteKey, opts = {}) {
       err.status = 404;
       throw err;
     }
-    const failing = (run.payload.results || []).filter((q) => q && q.kind && q.kind !== 'positive' && q.head_claimed);
+    const failing = (run.payload.results || []).filter((q) => claimedNegative(q));
     // Story 1-8d — the loop must see BOTH failure kinds. Killed positives
     // are the over-suppression signature: aggregate their veto attribution
     // so the advice is tag REMOVAL (one-click in the Lab), not addition.
@@ -3528,6 +3948,29 @@ async function explainSuiteFailures(repoId, suiteKey, opts = {}) {
         failureClassification.no_winner += 1;
       }
     }
+    // #2338 WI-7 — the six-class grouping: the run's rows partition into
+    // the per-row classes; the suite's boundary population (payload.boundary)
+    // feeds class 4. The suite doc is loaded FAIL-SOFT — a vanished suite is
+    // honest absence (count 0), never a broken explain.
+    let boundaryRows = [];
+    try {
+      const suiteDoc = await loadSuiteDoc(db, repoId, suiteKey);
+      boundaryRows = suiteBoundaryRows(suiteDoc);
+    } catch (e) {
+      logger.warn('head-suite.explain.boundary_load_failed', {
+        repo_id: repoId,
+        suite_key: suiteKey,
+        error: e.message
+      });
+    }
+    const classified = classifyFailureRows(run.payload.results || [], repoId, { boundaryRows });
+    span.setAttribute('okf.headsuite.failing_classified', classified.failing_total);
+    logger.info('head-suite.explain.failure_classes', {
+      repo_id: repoId,
+      suite_key: suiteKey,
+      classified: classified.failing_total,
+      counts: Object.fromEntries(FAILURE_CLASSES.map((k) => [k, classified.classes[k].count]))
+    });
     const removalSuggestions = Object.entries(vetoCounts)
       .map(([tag, killed]) => ({ tag, killed }))
       .sort((a, b) => b.killed - a.killed);
@@ -3569,6 +4012,10 @@ async function explainSuiteFailures(repoId, suiteKey, opts = {}) {
       // stays null when there were no positives at all: the accounting was
       // not measured, which is not the same claim as "nothing was stolen".
       failure_classification: failureClassification,
+      // #2338 WI-7 — the six-class grouping (additive; the four-way
+      // accounting above stays for every existing consumer).
+      failure_classes: classified.classes,
+      failure_rows: classified.failure_rows,
       // #2334 WI-3 — the deterministic collision cards (early warning on
       // PASSING queries too, not only the killed ones).
       forbidden_collision_cards: collisionCards,
@@ -3666,10 +4113,14 @@ subject tags over query-specific ones. Respond with ONLY a JSON object:
           .filter(Boolean);
         const guard = await headTestService.guardSuggestions(repoId, suggestionTags, {
           ...opts,
-          positiveQueries
+          positiveQueries,
+          // #2337 WI-6: the chip's upside number — the wrongly-claimed
+          // queries this proposal would suppress on SELF
+          recoverQueries: failing.map((q) => q && q.query).filter(Boolean)
         });
         out.suggested_tags = guard.accepted;
         out.rejected = guard.rejected;
+        if (guard.impacts && Object.keys(guard.impacts).length) out.impacts = guard.impacts;
         out.source = guard.accepted.length ? 'llm' : 'guardrail';
       }
     } else {
@@ -3763,17 +4214,28 @@ Propose UP TO 5 NEW forbidden tags for THE WINNING REPOSITORY (lowercase kebab-c
             .slice(0, 5);
           if (parsed && typeof parsed.notes === 'string') pair.llm_note = parsed.notes;
           if (tags.length) {
-            // the same one-click guardrail, run from the rival's side — the
-            // veto-impact simulation scores against the RIVAL's own positive
-            // tests, so a proposal that would silence the rival's subject
-            // never forms a chip
+            // the same one-click guardrail, run from the rival's side.
+            // #2337 WI-6: the rival's own positives moved OUT of the hard
+            // veto INTO the measured trade-off (silences) beside the
+            // recovery count (the stolen queries). A dangerous proposal
+            // now FORMS a warn chip the admin must confirm — the veto's
+            // hard reject remains the SELF-side poisoning guard, unchanged.
             const guard = await headTestService.guardSuggestions(pair.by_repo, tags, {
               ...opts,
-              positiveQueries: rivalPositives
+              recoverQueries: pair.queries,
+              silenceQueries: rivalPositives
             });
             pair.proposed_tags = guard.accepted;
             pair.rejected = guard.rejected;
+            if (guard.impacts && Object.keys(guard.impacts).length) pair.impacts = guard.impacts;
             pair.source = guard.accepted.length ? 'llm' : 'guardrail';
+            logger.info('head-suite.explain_failures.rival_impacts', {
+              repo_id: repoId,
+              suite_key: suiteKey,
+              rival: pair.by_repo,
+              tags: (guard.accepted || []).length,
+              measured: Object.keys(guard.impacts || {}).length
+            });
           } else {
             pair.proposed_tags = [];
             pair.source = 'llm';
@@ -4113,7 +4575,7 @@ async function recommendTagSet(repoId, payload = {}, opts = {}) {
     const runLimit = Math.max(1, Math.min(parseInt(payload.run_limit, 10) || 5, 20));
     const db = await dbService.getConnection();
     await ensureCollection(db);
-    const repo = await repositoryService.getById(repoId, { authz: opts.authz });
+    const repo = await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const fm = await frontmatterService.readFrontmatterFromRepoDoc(repoId);
     const head = repo.head;
     if (!head || !Array.isArray(head.vector)) {
@@ -4541,7 +5003,7 @@ async function beginRecommendTagSet(repoId, payload = {}, opts = {}) {
   await ensureCollection(db);
   // Synchronous pre-flight so the instant mistakes (no head, no runs)
   // stay 404/409 instead of becoming a 202 that fails on the first poll.
-  const repo = await repositoryService.getById(repoId, { authz: opts.authz });
+  const repo = await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   if (!repo.head || !Array.isArray(repo.head.vector)) {
     const err = new Error('repo has no vectorized head — rebuild it before asking for advice');
     err.code = 'NO_HEAD';
@@ -4632,7 +5094,7 @@ async function beginRecommendTagSet(repoId, payload = {}, opts = {}) {
  * {status:'failed', error}, or the finished advice in `payload`. */
 async function getRecommendJob(repoId, jobKey, opts = {}) {
   // #2332 baseline round — the family pre-flight.
-  await repositoryService.getById(repoId, { authz: opts.authz });
+  await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   const db = await dbService.getConnection();
   await ensureCollection(db);
   if (recommendInFlight.get(repoId) === jobKey) {
@@ -4696,7 +5158,7 @@ const XLSX_CLASS_CAPS = {
 async function exportSuiteXlsx(repoId, suiteKey, opts = {}) {
   return withSpan('okf.headsuite.export_xlsx', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
-    await repositoryService.getById(repoId, { authz: opts.authz });
+    await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const db = await dbService.getConnection();
     await ensureCollection(db);
     const suite = await loadSuiteDoc(db, repoId, suiteKey);
@@ -4761,7 +5223,7 @@ async function importSuiteXlsx(repoId, bytes, opts = {}) {
     span.setAttribute('okf.repo_id', repoId);
     // captured: the same doc stamps the suite's repo/head versions below —
     // one getById per import, not two (review round)
-    const repo = await repositoryService.getById(repoId, { authz: opts.authz });
+    const repo = await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const resp = await sidecar('/xlsx/import-suite', { body: bytes, contentType: 'application/octet-stream' });
     const parsed = await resp.json();
     const entries = Array.isArray(parsed.entries) ? parsed.entries : [];

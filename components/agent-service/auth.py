@@ -16,20 +16,15 @@ IdP outage), the #1636 issuer SET (the mint host stamps ``iss`` — the
 public and the internal host of the SAME deployment are both accepted,
 nothing else), and the signature/freshness checks.
 
-On top of that shape this module adds the operator's NEW refusal (the
-re-scope note of 2026-12-07): the asserted ``context.user_id`` must
-identify the token's subject. The BFF stamps ``iss_sub`` —
-``${tokenPayload.iss}#${tokenPayload.sub}``
-(``components/gov-chat-backend/middleware/keycloak-auth-middleware.js``) —
-so both that form and the bare ``sub`` are accepted; anything else is a
-caller asserting somebody else's identity.
+The run body carries NO identity: the ingress authenticates the bearer
+alone (the operator's ruling of 2026-12-08). The caller context the body
+carries stays what it was for the run itself; it is not compared against
+the token.
 
 Audience: NOT verified, mirroring the fleet validator
-(``options={"verify_aud": False}`` — the fleet's own test file asserts no
-audience behaviour). The realm mints its user tokens without an audience
-mapper, so enforcing ``aud`` would refuse every real token. The subject
-binding covers what an audience check would: a token minted for another
-client of the SAME realm carries a different ``sub`` and is refused.
+(``options={"verify_aud": False}``) — the operator's ruling of
+2026-12-08 keeps exactly the fleet's checks (signature, issuer set,
+freshness).
 
 Fail-closed at both ends of the trust decision: a missing, malformed,
 expired or foreign-issuer bearer raises ``UserUnauthorized`` (401); a
@@ -64,9 +59,8 @@ _jwks_locks: dict[int, asyncio.Lock] = {}
 
 
 class UserUnauthorized(Exception):
-    """The caller presented no bearer, a malformed one, one this realm did
-    not mint, or one whose subject does not match the asserted caller. The
-    ingress answers 401."""
+    """The caller presented no bearer, a malformed one, or one this realm
+    did not mint. The ingress answers 401."""
 
 
 class IdentityProviderUnavailable(Exception):
@@ -169,34 +163,6 @@ def _key_for_kid(keys: list[dict[str, Any]], kid: str | None) -> dict[str, Any] 
     return None
 
 
-def subject_of(claims: dict[str, Any]) -> str:
-    """The token's subject — the identity the caller proves."""
-    subject = claims.get("sub")
-    return subject if isinstance(subject, str) else ""
-
-
-def subject_matches(asserted_user_id: str | None, claims: dict[str, Any]) -> bool:
-    """Does the asserted caller identify the token's subject?
-
-    Two accepted forms, one identity: the bare ``sub`` (a direct caller
-    asserting the subject) and the issuer-prefixed ``${iss}#${sub}`` the
-    BFF stamps (``iss_sub`` — the shape ``context.user_id`` carries on
-    every run the product sends). Anything else is a caller asserting
-    somebody else's identity and is refused.
-    """
-    if not asserted_user_id:
-        return False
-    subject = subject_of(claims)
-    if not subject:
-        return False
-    if asserted_user_id == subject:
-        return True
-    issuer = claims.get("iss")
-    if isinstance(issuer, str) and issuer:
-        return asserted_user_id == f"{issuer}#{subject}"
-    return False
-
-
 async def validate_user_bearer(token: str | None) -> dict[str, Any]:
     """Validate the caller's own user bearer and return its claims.
 
@@ -242,14 +208,12 @@ async def validate_user_bearer(token: str | None) -> dict[str, Any]:
         # The refusal names the fact, never the deployment's issuer set:
         # a caller must not learn which hosts this deployment accepts.
         raise UserUnauthorized("bearer issuer is not this deployment's realm")
-    if not subject_of(payload):
-        raise UserUnauthorized("bearer carries no subject")
     return payload
 
 
-async def require_run_caller(bearer_header: str | None, asserted_user_id: str | None) -> str:
-    """The run ingress's gate: the caller's own user bearer, and the
-    asserted caller must be that bearer's subject. Returns the subject.
+async def require_run_caller(bearer_header: str | None) -> dict[str, Any]:
+    """The run ingress's gate: the caller's own user bearer. Returns its
+    claims.
 
     ``bearer_header`` is the Authorization header value the BFF forwards
     on the run body (``Bearer <jwt>``); the scheme is case-insensitive
@@ -260,14 +224,7 @@ async def require_run_caller(bearer_header: str | None, asserted_user_id: str | 
     scheme, _, token = bearer_header.partition(" ")
     if scheme.lower() != "bearer" or not token.strip():
         raise UserUnauthorized("bearer is not a Bearer-scheme credential")
-    return await _require_subject(token.strip(), asserted_user_id)
-
-
-async def _require_subject(token: str, asserted_user_id: str | None) -> str:
-    claims = await validate_user_bearer(token)
-    if not subject_matches(asserted_user_id, claims):
-        raise UserUnauthorized("the asserted caller is not this bearer's subject")
-    return subject_of(claims)
+    return await validate_user_bearer(token.strip())
 
 
 def _reset_for_testing() -> None:

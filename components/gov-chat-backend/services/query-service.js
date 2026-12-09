@@ -1,15 +1,41 @@
 require('dotenv').config();
 const { aql } = require('arangojs');
-const { logger, dbService } = require('../shared-lib');
+const { logger, dbService, parsePositiveInt } = require('../shared-lib');
 const { Worker } = require('worker_threads');
 const path = require('path');
-const { NotFoundError } = require('../middleware/errors');
+const { NotFoundError, ValidationError } = require('../middleware/errors');
 const { normalizeRequestedLanguage } = require('./translation/language-request');
 const { isAgentPathEnabled, agentRunUrl } = require('./agent-routing');
 const { runAgentJsonTurn } = require('./agent-json-result');
-const { clientFacingMetadata, clientFacingPause } = require('./agent-run-contract');
+const { clientFacingMetadata } = require('./agent-run-contract');
 const api = require('@opentelemetry/api');
-const { parsePositiveInt } = require('../shared-lib');
+
+// #2081 F5a — hard ceiling on the fan-out carrier (authorized_graph_names /
+// sticky_graph_names) handed to chatqna. Generous by default so a
+// crawl-scale deployment keeps working; an operator pins a smaller number
+// via OKF_CARRIER_MAX_GRAPHS. chatqna and the retriever clamp their own
+// copies (defense in depth) — this is the source-side bound.
+const CARRIER_MAX_GRAPHS_DEFAULT = 4096;
+// Parsed once per carrier attach; the pin is logged ONCE per process — a
+// per-query INFO would be steady-state noise that trains operators to
+// ignore the carrier signals.
+let carrierPinLogged = false;
+const carrierLimit = () => {
+  // Strict digits-only pre-check: a typo like "100abc" must fall back to the
+  // default, not prefix-parse as 100 — the Python siblings (int()) take the
+  // default on the same value, and the three layers must not silently run
+  // different caps on one deployment.
+  const raw = process.env.OKF_CARRIER_MAX_GRAPHS;
+  const limit =
+    raw && /^\d+$/.test(raw.trim())
+      ? parsePositiveInt(raw, CARRIER_MAX_GRAPHS_DEFAULT, { min: 1 })
+      : CARRIER_MAX_GRAPHS_DEFAULT;
+  if (limit !== CARRIER_MAX_GRAPHS_DEFAULT && !carrierPinLogged) {
+    carrierPinLogged = true;
+    logger.info('QueryService.carrier_limit_pinned', { limit });
+  }
+  return limit;
+};
 const retrievalConfigClient = require('./retrieval-config-client');
 
 // Pick the user-visible question to store in queries.text for the Query Inspector.
@@ -383,6 +409,43 @@ class QueryService {
     try {
       this.db = await this.dbService.getConnection('default');
       this.queries = this.db.collection('queries');
+      // #2434 — the sticky lookup full-scans this collection without the
+      // compound index (EXPLAIN on a 412-row local collection: estimated
+      // cost 4097 unindexed vs 14 indexed, NO SortNode on the indexed plan —
+      // the index serves the equality filter AND the timestamp DESC sort).
+      // Ensured at boot, the erased_key precedent (userProvisioningService):
+      // operators never re-run migrations, so the migration + schema entries
+      // alone would leave running deployments on the unbounded scan. NOT
+      // sparse: the AQL binds `userId || null`, and a sparse index may be
+      // skipped where the optimizer cannot prove the bound non-null.
+      // THE SAME five keys as the 002 migration entry and the schema
+      // snapshot — ensureIndex-by-name silently keeps a mismatched
+      // definition if the surfaces drift (002's own warning).
+      try {
+        await this.queries.ensureIndex({
+          type: 'persistent',
+          fields: ['sessionId', 'userId', 'timestamp'],
+          unique: false,
+          sparse: false,
+          deduplicate: false,
+          name: 'idx_queries_sessionId_userId_timestamp'
+        });
+      } catch (indexError) {
+        // A missing queries collection (fresh, not-yet-migrated database) or
+        // an unreachable ArangoDB must not crash the boot — initialize()
+        // never rejected for an index before. Only the lookup speed
+        // degrades until the next successful boot.
+        // On a grown collection the foreground build can outlive (or time
+        // out) this request while the SERVER-SIDE build keeps running — the
+        // next boot then confirms the index. Name both halves of that truth:
+        // the degraded reads now, AND the build that may still be completing.
+        logger.warn(
+          'QueryService.sticky_index_ensure_failed — sticky lookups full-scan until next boot (a server-side build may still be completing; the next boot confirms)',
+          {
+            error: indexError.message
+          }
+        );
+      }
       this.serviceCategories = this.db.collection('serviceCategories');
       this.serviceCategoryTranslations = this.db.collection('serviceCategoryTranslations');
       this.serviceTranslations = this.db.collection('serviceTranslations');
@@ -677,14 +740,16 @@ class QueryService {
    * Returns early without calling ChatQnA (caller handles the stream).
    * @param {Object} queryData - Query data from the request
    * @param {Object} authHeaders - Auth headers to forward to OPEA
-   * @param {Object} [opts] - `{ skipFanoutCarrier }`: the agentic
-   *   entry passes true — the frame writer resolves the SAME posture once for
-   *   its CallerContext assembly, so the carrier attach (a second upstream
-   *   read of a posture it would not use) is skipped there. The legacy entry
-   *   keeps the attach.
+   * @param {Object} [opts] - `{ skipFanoutCarrier, resumedFrom }`: the agentic
+   *   entry passes skipFanoutCarrier true — the frame writer resolves the SAME
+   *   posture once for its CallerContext assembly, so the carrier attach (a
+   *   second upstream read of a posture it would not use) is skipped there.
+   *   The legacy entry keeps the attach. `resumedFrom` is the origin
+   *   `queries` doc key of a resumed segment (ADR-017 D16) — passed by the
+   *   decision endpoint only, never read from the request body.
    * @returns {Promise<Object>} { queryId, opeaUrl, opeaPayload, authHeaders, queryData }
    */
-  async initStreamQuery(queryData, authHeaders, { skipFanoutCarrier = false } = {}) {
+  async initStreamQuery(queryData, authHeaders, { skipFanoutCarrier = false, resumedFrom } = {}) {
     logger.info('QueryService.init_stream_query_start');
 
     // Validation (reuse same logic as createQuery)
@@ -744,6 +809,14 @@ class QueryService {
     if (queryData.plan !== undefined) {
       basicQueryDoc.plan = queryData.plan;
     }
+    // The resume link (ADR-017 D16): the resumed segment is its own turn and
+    // its own doc, so the doc names the paused turn it continues. Additive —
+    // an ordinary question writes no key. Taken from the SERVER-side `opts`,
+    // never the request body (initStreamQuery is also the ordinary send
+    // path: a body-supplied origin would forge the link).
+    if (resumedFrom) {
+      basicQueryDoc.resumed_from = resumedFrom;
+    }
 
     const query = await this.queries.save(basicQueryDoc);
     const queryId = query._key;
@@ -780,7 +853,7 @@ class QueryService {
     // payload stays byte-identical to pre-1.1. The agentic entry skips it:
     // the frame writer resolves the same posture once.
     if (!skipFanoutCarrier) {
-      await this._attachFanoutCarrier(opeaPayload, authHeaders, queryId, queryData.sessionId);
+      await this._attachFanoutCarrier(opeaPayload, authHeaders, queryId, queryData);
     }
 
     return { queryId, opeaUrl, opeaPayload, authHeaders, queryData };
@@ -805,10 +878,11 @@ class QueryService {
    * request itself is invalid).
    *
    * @param {Object} authHeaders - {authorization: 'Bearer ...'} of the caller.
-   * @param {Object} opts - { queryId, sessionId, correlationId } for
+   * @param {Object} opts - { queryId, sessionId, userId, correlationId } for
    *   correlation + sticky. A caller that owns the correlation id (the
    *   carrier generates one before the resolution, so its fail-closed catch
-   *   can still log it) passes it in; absent, one is generated here.
+   *   can still log it) passes it in; absent, one is generated here. The
+   *   sticky lookup binds the caller's userId with its sessionId.
    * @returns {Promise<Object>} The posture:
    *   `{ available, mode, engaged, warnings, postureUnknown, authorizedGraphs,
    *      authz, stickyGraphs, legacyGraph, correlationId }`. `available` is
@@ -816,7 +890,7 @@ class QueryService {
    *   unreachable for such a caller) — the resolved fields then carry the
    *   legacy default.
    */
-  async resolveFanoutPosture(authHeaders, { queryId, sessionId = null, correlationId = null } = {}) {
+  async resolveFanoutPosture(authHeaders, { queryId, sessionId = null, userId = null, correlationId = null } = {}) {
     // The legacy graph the GRAPH-injection rule prepends — one computation
     // for both returns of this resolution (and the one `_fanoutGraphSet`
     // reads back — the carrier's `_fanoutGraphSet` and the agent's
@@ -889,7 +963,7 @@ class QueryService {
     let stickyGraphs = [];
     const stickyPromise =
       engaged && sessionId
-        ? this._loadStickyGraphs(sessionId, queryId).catch((stickyErr) => {
+        ? this._loadStickyGraphs(sessionId, userId, queryId).catch((stickyErr) => {
             // Sticky is an optimization — a lookup problem must never break the query.
             logger.warn('QueryService.sticky_load_failed', { queryId, correlationId, error: stickyErr?.message });
             return [];
@@ -1074,7 +1148,14 @@ class QueryService {
    * @param {string} queryId - For log correlation.
    * @returns {Promise<Object>} The same payload (mutated in place).
    */
-  async _attachFanoutCarrier(opeaPayload, authHeaders, queryId, sessionId = null) {
+  async _attachFanoutCarrier(opeaPayload, authHeaders, queryId, queryData = {}) {
+    // #2082 review round — the caller's whole queryData rides in, so a new
+    // carrier-relevant field can never be half-threaded: the sessionId/userId
+    // the sticky lookup binds are read HERE, from the same validated object
+    // both entry points hold (the loose-optional signature let createQuery
+    // miss the userId and silently kill non-stream sticky).
+    const sessionId = queryData?.sessionId || null;
+    const userId = queryData?.userId || null;
     const context = opeaPayload && opeaPayload.context;
     // single-message mode has no context object — nothing to carry.
     if (!context) {
@@ -1093,34 +1174,63 @@ class QueryService {
     // generating inside, so an early failure logged null).
     const correlationId = crypto.randomUUID();
     try {
-      const posture = await this.resolveFanoutPosture(authHeaders, { queryId, sessionId, correlationId });
+      const posture = await this.resolveFanoutPosture(authHeaders, { queryId, sessionId, userId, correlationId });
       const { mode, engaged, warnings, postureUnknown, authorizedGraphs, stickyGraphs, legacyGraph } = posture;
 
-      if (mode === 'hybrid') {
+      if (mode === 'hybrid' || mode === 'okf_only') {
         context.mode = mode;
-        context.authorized_graph_names = this._fanoutGraphSet(posture);
-        const stickyClean = stickyGraphs.filter((g) => authorizedGraphs.includes(g) && g !== legacyGraph);
+        // #2081 F5a — the carrier is capped (env OKF_CARRIER_MAX_GRAPHS,
+        // default 4096): a crawl-scale deployment can be authorized for
+        // thousands of graphs and the payload handed to chatqna must stay
+        // bounded. Head-clamp keeps the legacy graph (it rides FIRST in
+        // hybrid). ONE assembly for both OKF modes: F6 shipped precisely
+        // because the okf_only copy of this block drifted from the hybrid
+        // one — a second copy is how the next drift ships.
+        // The set comes from the shared `_fanoutGraphSet` (the GRAPH-injection
+        // rule), so the carrier and the agent CallerContext cannot drift.
+        const limit = carrierLimit();
+        const composed = this._fanoutGraphSet(posture);
+        const authorizedCapped = composed.slice(0, limit);
+        context.authorized_graph_names = authorizedCapped;
+        if (mode === 'okf_only') {
+          // okf_only LITERALLY means OKF only — the legacy free-form corpus
+          // is NEVER queried, regardless of engaged (resolved Open Question,
+          // 2026-10-06). The exclude_legacy signal enforces it retriever-side.
+          context.exclude_legacy = true;
+        }
+        // Story 1.3 / #2081 F6 — the sticky set: intersected with the CAPPED
+        // carrier (a sticky graph past the cap window is not in the carrier
+        // the retriever will honor — attaching it would make the routing
+        // diagnostics overstate the continuity set), the legacy graph is
+        // never sticky (the retriever searches sticky graphs UNCONDITIONALLY,
+        // so a sticky legacy name would defeat okf_only's own exclude_legacy;
+        // in hybrid the legacy leg is always searched anyway and never
+        // sticks).
+        const stickyCleared = stickyGraphs.filter((g) => authorizedGraphs.includes(g) && g !== legacyGraph);
+        const stickyClean = stickyCleared.filter((g) => authorizedCapped.includes(g));
         if (engaged && stickyClean.length) {
           context.sticky_graph_names = stickyClean;
           logger.info('QueryService.sticky_carrier_attached', { queryId, correlationId, sticky: stickyClean });
+        }
+        if (authorizedCapped.length < composed.length || stickyClean.length < stickyCleared.length) {
+          // ONE emission per query when the CAP bit (authorization drops are
+          // not clamping): the original/final counts tell the operator how
+          // much was dropped and how to size OKF_CARRIER_MAX_GRAPHS.
+          logger.warn('QueryService.carrier_clamped', {
+            queryId,
+            correlationId,
+            limit,
+            authorized_original: composed.length,
+            authorized_final: authorizedCapped.length,
+            sticky_original: stickyCleared.length,
+            sticky_final: stickyClean.length
+          });
         }
         // A REAL hybrid zero-serving response needs no warning (normal
         // free-form-only operation, per the okf-server's own engagement
         // comment); a degraded hybrid posture is covered by the single
         // posture_unknown emission above.
-      } else if (mode === 'okf_only') {
-        // okf_only LITERALLY means OKF only — the legacy free-form corpus is
-        // NEVER queried, regardless of engaged (resolved Open Question,
-        // 2026-10-06). The exclude_legacy signal enforces it retriever-side.
-        context.mode = mode;
-        context.authorized_graph_names = this._fanoutGraphSet(posture);
-        context.exclude_legacy = true;
-        const stickyClean = stickyGraphs.filter((g) => authorizedGraphs.includes(g));
-        if (engaged && stickyClean.length) {
-          context.sticky_graph_names = stickyClean;
-          logger.info('QueryService.sticky_carrier_attached', { queryId, correlationId, sticky: stickyClean });
-        }
-        if (!engaged && !postureUnknown) {
+        if (mode === 'okf_only' && !engaged && !postureUnknown) {
           // Structured telemetry for the admin dashboard (NOT surfaced to the
           // user chat): a REAL okf_only zero-serving response (the upstream
           // answered: the deployment genuinely serves zero graphs). A locally
@@ -1164,7 +1274,7 @@ class QueryService {
    * @param {string} queryId - Correlation for logs
    * @returns {Promise<string[]>} Sticky graph names (possibly empty)
    */
-  async _loadStickyGraphs(sessionId, queryId) {
+  async _loadStickyGraphs(sessionId, userId, queryId) {
     // The most recent query that has PERSISTED a routed set — an EMPTY set
     // counts. Sticky sets must reset when routing moves on: loading "most
     // recent NON-empty" glued a session to a graph that had stopped serving
@@ -1173,11 +1283,11 @@ class QueryService {
     // still authorized — review 2026-10-29).
     const cursor = await this.db.query(
       `FOR q IN queries
-         FILTER q.sessionId == @sessionId AND q.okfRoutedGraphs != null
+         FILTER q.sessionId == @sessionId AND q.userId == @userId AND q.okfRoutedGraphs != null
          SORT q.timestamp DESC
          LIMIT 1
          RETURN q.okfRoutedGraphs`,
-      { sessionId }
+      { sessionId, userId: userId || null }
     );
     const rows = await cursor.all();
     const sticky = Array.isArray(rows[0]) ? rows[0] : [];
@@ -1372,24 +1482,14 @@ class QueryService {
    *   messages.
    */
   async resolveAgentPause(queryId, userId, pauseId) {
-    let doc;
-    try {
-      doc = await this.queries.document(queryId);
-    } catch (error) {
-      // The driver's own not-found (ARANGO_DOCUMENT_NOT_FOUND, errorNum
-      // 1202) is the ONLY read failure that is a genuine miss — it shares
-      // the 404 with the ownership refusal below, existence never revealed.
-      // Anything else is a transport-class failure (an ArangoDB outage): it
-      // propagates unchanged (the route's error mapping answers 5xx), never
-      // disguised as a query that does not exist — an outage is not a
-      // not-found.
-      if (error.name === 'ArangoError' && error.errorNum === 1202) {
-        logger.warn('QueryService.agent_pause_query_unreadable', { queryId });
-        throw agentPauseError(404, 'QUERY_NOT_FOUND', 'query not found');
-      }
-      throw error;
-    }
-    if (!doc || doc.userId !== userId) {
+    // The ownership-filtered read: the comparison runs INSIDE the database,
+    // so a foreign query and a missing one both arrive as null and share
+    // ONE answer (#2423) — the read does the same work for both, so the
+    // 404 does not tell them apart. A transport-class failure (an ArangoDB
+    // outage) propagates unchanged (the route's error mapping answers
+    // 5xx), never disguised as a query that does not exist.
+    const doc = await this.getOwnedQuery(queryId, userId);
+    if (!doc) {
       logger.warn('QueryService.agent_pause_not_owned', { queryId });
       throw agentPauseError(404, 'QUERY_NOT_FOUND', 'query not found');
     }
@@ -1755,7 +1855,7 @@ class QueryService {
         // does (initStreamQuery): okf_only must not leak into the legacy
         // corpus and hybrid must fan out on this route too. Same 401
         // propagation / no-bearer-skip / fail-closed semantics.
-        await this._attachFanoutCarrier(opeaPayload, headers, queryId, queryData.sessionId);
+        await this._attachFanoutCarrier(opeaPayload, headers, queryId, queryData);
 
         logger.info('[DEBUG] Sending request to OPEA via Worker Thread...');
         logger.info(`[DEBUG] OPEA Payload: ${JSON.stringify(opeaPayload, null, 2)}`);
@@ -1834,12 +1934,19 @@ class QueryService {
         // keys ride beside the legacy shape, and the response is empty (a
         // paused turn is not an answer). The producer's return carries the
         // FULL block (the one persisted copy's twin); the display-safe
-        // projection is applied HERE, at the egress — the same
-        // producer-full/consumer-projected split the metadata field above
-        // follows. The signed `continuation` and the `decided` single-use
-        // fact never reach a client byte (AD-12).
+        // projection is applied HERE, at the egress. ONE projection, ONE
+        // policy: the pause carrier reads the metadata's already-projected
+        // copy (clientFacingMetadata above strips it), so both carriers can
+        // never disagree. The signed `continuation` and the `decided`
+        // single-use fact never reach a client byte (AD-12).
+        // A normalized-away payload (agentPauseBlock nulls non-objects)
+        // leaves the projection undefined: the block is withheld rather
+        // than rendered as a paused turn with nothing to act on.
         result.paused = true;
-        result.pause = clientFacingPause(jsonPausedPayload);
+        const displayPause = result.metadata?.agent_run?.pause;
+        if (displayPause !== undefined) {
+          result.pause = displayPause;
+        }
       }
       return result;
     } catch (error) {
@@ -1867,7 +1974,7 @@ class QueryService {
       // Ensure feedback has required fields
       if (feedback.rating === undefined) {
         logger.warn('QueryService.feedback_rating_required', { queryId });
-        throw new Error('Feedback rating is required');
+        throw new ValidationError('Feedback rating is required');
       }
 
       // Prepare feedback object
@@ -1917,33 +2024,47 @@ class QueryService {
   }
 
   /**
-   * Get a query by ID
-   * @param {String} queryId - Query ID
-   * @returns {Promise<Object>} The query
+   * The caller's OWN `queries` doc, or null.
+   *
+   * ONE ownership-filtered read: the comparison runs INSIDE the database, so
+   * a foreign doc and a missing one arrive as the SAME empty answer — and
+   * the work behind the two 404 paths is the same. The resolve-then-compare
+   * shape (#2423) fetched the whole document before the ownership
+   * comparison: the answers were byte-identical, the work was not, and the
+   * difference was observable in the response time.
+   *
+   * @param {String} queryId - The `queries` doc key the caller addresses.
+   * @param {String} userId - The authenticated caller (`req.user.iss_sub`).
+   * @returns {Promise<Object|null>} The caller's own doc, or null when the
+   *   doc does not exist or belongs to somebody else.
    */
-  async getQuery(queryId) {
+  async getOwnedQuery(queryId, userId) {
     const startTime = Date.now();
     try {
-      logger.info('QueryService.get_query_start', { queryId });
-      const query = await this.queries.document(queryId);
-      logger.info('QueryService.query_retrieved', {
+      logger.info('QueryService.get_owned_query_start', { queryId });
+      const cursor = await this.db.query(
+        // ONE FILTER clause: the arcade translator renders every FILTER as
+        // its own WHERE clause, and ArcadeDB rejects a second WHERE — the
+        // single-FILTER-with-AND form the ownership edges use.
+        `
+        FOR q IN queries
+          FILTER q._key == @queryId AND q.userId == @userId
+          RETURN q
+      `,
+        { queryId, userId }
+      );
+      const query = await cursor.next();
+      logger.info('QueryService.owned_query_retrieved', {
         queryId,
+        found: Boolean(query),
         durationMs: Date.now() - startTime
       });
-      return query;
+      return query || null;
     } catch (error) {
-      // The driver's own not-found (ARANGO_DOCUMENT_NOT_FOUND, errorNum
-      // 1202) is the ONLY read failure that is a genuine miss: it becomes
-      // the typed 404 this service already throws for the same collection
-      // (markQueryAsAnswered) — ONE rule home, not a per-route copy.
-      // Anything else is a transport-class failure (an ArangoDB outage):
-      // it propagates unchanged, never disguised as a query that does not
-      // exist — an outage is not a not-found.
-      if (error.name === 'ArangoError' && error.errorNum === 1202) {
-        logger.warn('QueryService.query_get_not_found', { queryId });
-        throw new NotFoundError('Query not found');
-      }
-      logger.error('QueryService.get_query_failed', {
+      // A transport-class failure (an ArangoDB outage) propagates
+      // unchanged, never disguised as a query that does not exist — an
+      // outage is not a not-found.
+      logger.error('QueryService.get_owned_query_failed', {
         queryId,
         error: error.message,
         stack: error.stack,
@@ -2573,9 +2694,12 @@ class QueryService {
    * Create a conversation from a query
    * @param {String} queryId - Query ID
    * @param {Object} options - Additional options
+   * @param {String} userId - Caller identity (`req.user.iss_sub`), forwarded so
+   *   ChatHistoryService's ownership gate decides on the CALLER, never on the
+   *   record's own userId (a foreign query then shares the missing one's 404)
    * @returns {Promise<Object>} Created conversation data
    */
-  async createConversationFromQuery(queryId, options = {}) {
+  async createConversationFromQuery(queryId, options = {}, userId) {
     const startTime = Date.now();
     try {
       logger.info('QueryService.create_conversation_from_query_start', { queryId });
@@ -2585,14 +2709,24 @@ class QueryService {
         throw new Error('Chat history service is not set');
       }
 
-      const query = await this.getQuery(queryId);
+      if (!userId) {
+        // Loud refusal instead of the silent owner-vs-undefined 404 the
+        // downstream gate would produce for a two-arg caller. Checked after
+        // the wiring fault so an unwired service is still diagnosed as one.
+        throw new Error('caller userId is required');
+      }
+
+      // The ownership-filtered read: a foreign query and a missing one both
+      // arrive as null and share ONE 404 (#2423) — the read does the same
+      // work for both, so the 404 does not tell them apart.
+      const query = await this.getOwnedQuery(queryId, userId);
 
       if (!query) {
         logger.warn('QueryService.query_not_found', { queryId });
         throw new NotFoundError('Query not found');
       }
 
-      const conversation = await this.chatHistoryService.createConversationFromQuery(queryId, query.userId, {
+      const conversation = await this.chatHistoryService.createConversationFromQuery(queryId, userId, {
         title: options.title || query.text,
         responseText: options.responseText,
         tags: options.tags || []
@@ -2632,12 +2766,11 @@ class QueryService {
 
       const relatedMessages = await this.chatHistoryService.findMessagesForQuery(queryId, userId);
 
-      // Handle ownership check returns
-      if (relatedMessages === null) {
-        return []; // Query not found
-      }
-      if (relatedMessages && relatedMessages.forbidden) {
-        throw new Error('Access denied');
+      // Ownership gate: a foreign query and a missing one share ONE typed 404
+      // (the #2401/#2416 idiom) — a 403 for the foreign one would confirm the
+      // id exists and belongs to someone else.
+      if (relatedMessages == null || relatedMessages.forbidden) {
+        throw new NotFoundError('Query not found');
       }
 
       const conversationMap = new Map();
@@ -2727,9 +2860,10 @@ class QueryService {
    * @param {String} queryId - Query ID
    * @param {String} messageId - Message ID
    * @param {Object} options - Additional options
+   * @param {String} userKey - Caller's ArangoDB user key (`req.user._key`): the message's conversation must be the caller's own
    * @returns {Promise<Object>} Link details
    */
-  async linkQueryToMessage(queryId, messageId, options = {}) {
+  async linkQueryToMessage(queryId, messageId, options = {}, userKey) {
     const startTime = Date.now();
     try {
       logger.info('QueryService.link_query_to_message_start', { queryId, messageId });
@@ -2739,6 +2873,19 @@ class QueryService {
         throw new Error('Chat history service is not set');
       }
 
+      // The message half of the ownership gate: the addressed message is
+      // reachable only through a conversation the caller owns. Ownership of
+      // a conversation is the userConversations edge (the conversation
+      // document carries no userId) — the same record getConversationOwnerId
+      // and deleteConversation read. A foreign message shares the missing
+      // one's 404 (existence never revealed) — without it, linking would
+      // surface the victim's message through findMessagesForQuery and let
+      // the link write into their conversation.
+      //
+      // Two plain single-FOR reads rather than one nested-FOR join: the
+      // arcade translator joins a nested FOR only on `docVar._id ==
+      // edgeVar._to|_from`, and a CONCAT-based join falls back to the core
+      // path as invalid SQL.
       const messageCursor = await this.db.query(
         `
       FOR msg IN messages
@@ -2758,6 +2905,39 @@ class QueryService {
         throw new NotFoundError('Message not found');
       }
 
+      // Normalize like chat-history-service does: addMessage persists the
+      // caller's conversationId verbatim, so a full 'conversations/<key>'
+      // value may be stored.
+      const convKey = String(message.conversationId).includes('/')
+        ? String(message.conversationId).split('/').pop()
+        : String(message.conversationId);
+      const ownerCursor = await this.db.query(
+        // ONE FILTER clause: the arcade translator renders every FILTER as
+        // its own WHERE clause, and ArcadeDB rejects a second WHERE — the
+        // single-FILTER-with-AND form getConversationOwnerId and
+        // deleteConversation use. (Other reads chain FILTERs across a
+        // nested FOR, which the translator handles differently.)
+        `
+        FOR edge IN userConversations
+          FILTER edge._to == @conversationId AND edge._from == @userFrom AND edge.role == 'owner'
+          LIMIT 1
+          RETURN 1
+      `,
+        { conversationId: `conversations/${convKey}`, userFrom: `users/${userKey}` }
+      );
+      const owned = (await ownerCursor.next()) != null;
+
+      if (!owned) {
+        // A foreign message shares the missing one's 404 — existence is
+        // never revealed.
+        logger.warn('QueryService.message_not_found', { messageId });
+        throw new NotFoundError('Message not found');
+      }
+
+      // Pass the RAW stored conversationId: linkQueryToConversation re-reads
+      // the message and compares against the stored value, so a full
+      // 'conversations/<key>' id must not arrive normalized (convKey above is
+      // only for the ownership edge).
       const link = await this.chatHistoryService.linkQueryToConversation(queryId, message.conversationId, messageId, {
         responseType: options.responseType || 'primary',
         confidenceScore: options.confidenceScore || 1.0
@@ -2863,7 +3043,15 @@ class QueryService {
       `;
 
       const cursor = await this.db.query(query);
-      const queries = await cursor.all();
+      const rawQueries = await cursor.all();
+      // The client-facing strip on every listed row: the pause block's
+      // server-side pair never leaves the server (the same projection every
+      // other `queries` carrier applies). Rows whose metadata has no pause
+      // ride through unchanged (clientFacingMetadata returns the reference).
+      const queries = rawQueries.map((q) => {
+        const metadata = clientFacingMetadata(q.metadata);
+        return metadata === q.metadata ? q : { ...q, metadata };
+      });
 
       const countQuery = aql`
         FOR q IN queries
@@ -2936,6 +3124,11 @@ class QueryService {
         success: true,
         data: {
           ...queryDoc,
+          // The client-facing strip: the pause block's server-side pair (the
+          // signed continuation and the decided single-use fact) never leaves
+          // the server, even to an admin session (ADR-015 D3) — the inspector
+          // stays functional, it just carries the display-safe projection.
+          metadata: clientFacingMetadata(queryDoc.metadata),
           userName
         }
       };

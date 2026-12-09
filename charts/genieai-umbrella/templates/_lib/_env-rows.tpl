@@ -68,6 +68,15 @@ with an explicit default for the unset case. The realm's env rows carry
 this in two dialects (a `ternary` over `kindIs "invalid"` and an `eq`
 over `default false`); both reduce to this, and the default is an
 argument so the two families keep their distinct values.
+
+The mapping is case-insensitive "true" — the SAME predicate every
+compose-side consumer applies (`X.lower() == "true"`, Keycloak's
+`Boolean.parseBoolean` agrees) — so a quoted `retrieverHybridRetrievalEnabled: "True"`
+renders `"true"` on the chart lane exactly as compose reads it. `"1"`
+and any other string map to `"false"` for the same reason: compose reads
+`=1` as OFF, and accepting it here would create the divergence the
+case-insensitivity removes. The schema types the boolean knobs as
+[boolean, string] for the same parity; numbers stay rejected outright.
 */}}
 {{/*
 genieai-umbrella.envRows — the container env list, normalized and checked.
@@ -221,7 +230,7 @@ operator override for the same name failed the install). */ -}}
 {{- define "genieai-umbrella.boolEnvValue" -}}
 {{- $v := .value -}}
 {{- if kindIs "invalid" $v -}}{{- $v = .default -}}{{- end -}}
-{{- ternary "true" "false" (eq ($v | toString) "true") -}}
+{{- ternary "true" "false" (eq (lower ($v | toString)) "true") -}}
 {{- end -}}
 {{- define "genieai-umbrella.strictBoolEnvValue" -}}
 {{- /* args: value (any), default (bool), path (string — names the knob in
@@ -239,4 +248,18 @@ operator override for the same name failed the install). */ -}}
 {{- end -}}
 {{- if kindIs "invalid" $v -}}{{- $v = .default -}}{{- end -}}
 {{- ternary "1" "0" $v -}}
+{{- end -}}
+{{- define "genieai-umbrella.numEnvValue" -}}
+{{- /* args: value (any), default (string). Renders the operator's value
+  VERBATIM when the key is present — Sprig's default/coalesce treat a
+  numeric 0 as empty, so a `| default` on a numeric knob silently
+  dropped an operator's zero (a legitimate tuning value: a 0 weight is
+  pure-lexical retrieval, a 0 temperature greedy reranking) — while the
+  compose lane honors the same value. ABSENT (kindIs "invalid" — the
+  key removed or the whole block cleared) falls back to the declared
+  default. An explicit empty string renders empty: the code default
+  applies on both surfaces, compose included. */ -}}
+{{- $v := .value -}}
+{{- if kindIs "invalid" $v -}}{{- $v = .default -}}{{- end -}}
+{{- $v | toString -}}
 {{- end -}}

@@ -117,6 +117,7 @@ Class | Method | HTTP request | Description
 *DatabaseOperationsApi* | [**apiDatabaseBackupPost**](doc//DatabaseOperationsApi.md#apidatabasebackuppost) | **POST** /api/database/backup | Backup Database
 *DatabaseOperationsApi* | [**apiDatabaseOptimizePost**](doc//DatabaseOperationsApi.md#apidatabaseoptimizepost) | **POST** /api/database/optimize | Optimize Database
 *OkfApi* | [**apiOkfConceptsResolveRepoGet**](doc//OkfApi.md#apiokfconceptsresolverepoget) | **GET** /api/okf/concepts/resolve-repo | Resolve the serving repository holding a concept
+*OkfApi* | [**apiOkfConceptsResolveReposPost**](doc//OkfApi.md#apiokfconceptsresolverepospost) | **POST** /api/okf/concepts/resolve-repos | Batch-resolve the serving repositories holding concepts
 *OkfApi* | [**apiOkfReposRepoIdConceptTreeGet**](doc//OkfApi.md#apiokfreposrepoidconcepttreeget) | **GET** /api/okf/repos/{repo_id}/concept-tree | Browse the repository's paginated concept-tree index
 *OkfApi* | [**apiOkfReposRepoIdConceptsConceptIdGet**](doc//OkfApi.md#apiokfreposrepoidconceptsconceptidget) | **GET** /api/okf/repos/{repo_id}/concepts/{concept_id} | Fetch a concept's citizen card
 *QueriesApi* | [**apiQueriesGet**](doc//QueriesApi.md#apiqueriesget) | **GET** /api/queries | Search queries
@@ -200,6 +201,8 @@ Class | Method | HTTP request | Description
  - [ApiDatabaseOptimizePost200ResponseResultsInner](doc//ApiDatabaseOptimizePost200ResponseResultsInner.md)
  - [ApiMeDeletePost200Response](doc//ApiMeDeletePost200Response.md)
  - [ApiMeResetDataPost200Response](doc//ApiMeResetDataPost200Response.md)
+ - [ApiOkfConceptsResolveReposPostRequest](doc//ApiOkfConceptsResolveReposPostRequest.md)
+ - [ApiOkfConceptsResolveReposPostRequestPairsInner](doc//ApiOkfConceptsResolveReposPostRequestPairsInner.md)
  - [ApiQueriesGet200Response](doc//ApiQueriesGet200Response.md)
  - [ApiQueriesGet200ResponsePagination](doc//ApiQueriesGet200ResponsePagination.md)
  - [ApiQueriesGet200ResponseQueriesInner](doc//ApiQueriesGet200ResponseQueriesInner.md)

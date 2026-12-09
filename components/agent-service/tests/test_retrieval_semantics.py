@@ -19,6 +19,7 @@ from conftest import BASELINES_FIXTURES, peer_missing
 from capabilities.adapters.arango_retrieval import (
     ArangoRetrievalAdapter,
     build_aql_filter_clause,
+    build_aql_repo_fence_clause,
     chunk_passes_label_filter,
     normalize_chunk_id,
     rrf_fuse,
@@ -44,14 +45,24 @@ def recorded_knobs():
     return fixtures()["measured"]["deployed_env"]["retriever"]
 
 
-def make_adapter(rows_per_query=None, views=(), config_env=None):
+def make_adapter(rows_per_query=None, views=None, config_env=None, graph_name=None):
     """An adapter over a fake python-arango database handle.
 
     ``rows_per_query`` maps a marker (a distinctive substring of the AQL) to
     the rows that query returns. Every executed query is captured.
+    ``graph_name`` selects the leg's graph (default: the env's legacy graph).
+    ``views`` names the ArangoSearch views the fake database carries; left
+    unset it is DERIVED from the graph (``<graph>_BM25_VIEW``), so the leg's
+    graph and its view stay one fact — a test that names only ``graph_name``
+    still sees its own view, never the legacy one.
     """
     executed: list[tuple[str, dict]] = []
     row_map = rows_per_query or {}
+    env = config_env if config_env is not None else {}
+    arango_config = ArangoConfig.load({**recorded_knobs_env(), **env})
+    hybrid = HybridConfig.load({**recorded_knobs_env(), **env})
+    leg = graph_name or arango_config.graph_name
+    view_names = views if views is not None else (f"{leg}_BM25_VIEW",)
 
     class FakeCursor:
         def __init__(self, rows, query=""):
@@ -77,7 +88,7 @@ def make_adapter(rows_per_query=None, views=(), config_env=None):
         aql = FakeAql()
 
         def views(self):
-            return [{"name": v} for v in views]
+            return [{"name": v} for v in view_names]
 
         def create_arangosearch_view(self, name, properties):
             created.append((name, properties))
@@ -85,10 +96,7 @@ def make_adapter(rows_per_query=None, views=(), config_env=None):
     created: list = []
     iterated_on: list = []
     db = FakeDb()
-    env = config_env if config_env is not None else {}
-    arango_config = ArangoConfig.load({**recorded_knobs_env(), **env})
-    hybrid = HybridConfig.load({**recorded_knobs_env(), **env})
-    adapter = ArangoRetrievalAdapter(db, arango_config, hybrid)
+    adapter = ArangoRetrievalAdapter(db, arango_config, hybrid, graph_name=graph_name)
     adapter.executed = executed
     adapter.created = created
     adapter.iterated_on = iterated_on
@@ -225,47 +233,53 @@ def test_bm25_leg_failure_returns_empty_and_flags_the_degradation():
     class FakeDb:
         aql = FakeAql()
 
+        def views(self):
+            return [{"name": "GRAPH_BM25_VIEW"}]
+
     config = ArangoConfig.load(recorded_knobs_env())
     adapter = ArangoRetrievalAdapter(FakeDb(), config, HybridConfig.load(recorded_knobs_env()))
     assert run(adapter.bm25_search("q", "GRAPH", [], "OR")) == []
     assert adapter.bm25_degraded is True
 
 
-def test_bm25_view_is_created_lazily_with_the_recorded_properties_and_cached_on_success():
+def test_bm25_view_is_never_created_and_a_present_view_is_cached(caplog):
+    """The view has ONE creator - dataprep, at ingest (ADR-017 D13): the
+    agent's least-privilege credential holds no schema rights, so the
+    adapter checks and never creates."""
+    adapter = make_adapter(views=["GRAPH_BM25_VIEW"])
+    run(adapter.bm25_search("q", "GRAPH", [], "OR"))
+    run(adapter.bm25_search("q", "GRAPH", [], "OR"))
+    assert adapter.created == []
+    # Cached on success: the second call does not re-list the views.
+    assert "GRAPH" in adapter._bm25_views_ensured
+    assert adapter._bm25_views_warned == set()
+
+
+def test_bm25_view_absence_warns_once_and_is_rechecked_every_request(caplog):
     adapter = make_adapter(views=[])
-    run(adapter.bm25_search("q", "GRAPH", [], "OR"))
-    name, properties = adapter.created[0]
-    assert name == "GRAPH_BM25_VIEW"
-    links = properties["links"]["GRAPH_SOURCE"]
-    assert links["analyzers"] == ["text_en"]
-    assert set(links["fields"]) == {"text", "chunk_labels"}
-    assert links["includeAllFields"] is False
-    # Cached: the second call creates nothing new.
-    run(adapter.bm25_search("q", "GRAPH", [], "OR"))
-    assert len(adapter.created) == 1
+    with caplog.at_level("WARNING"):
+        assert run(adapter.bm25_search("q", "GRAPH", [], "OR")) == []
+        assert run(adapter.bm25_search("q", "GRAPH", [], "OR")) == []
+    # Never created, never cached as present.
+    assert adapter.created == []
+    assert adapter._bm25_views_ensured == set()
+    # The warning is once per graph; the check itself re-runs (no negative
+    # caching), so a view dataprep creates later is picked up without a
+    # restart. The AQL is never sent to a non-existent view.
+    warnings = [r for r in caplog.records if "does not exist yet" in r.getMessage()]
+    assert len(warnings) == 1
+    assert all("_BM25_VIEW" not in query for query, _ in adapter.executed)
 
 
-def test_bm25_view_creation_failure_is_logged_and_never_cached():
+def test_bm25_view_check_failure_logs_once_and_never_caches():
     class FakeDb:
         def views(self):
-            return []
-
-        def create_arangosearch_view(self, name, properties):
-            raise RuntimeError("no permission")
-
-        class aql:
-            @staticmethod
-            def execute(query, count=False, batch_size=None, ttl=None, bind_vars=None, **_):
-                class C:
-                    def __iter__(self):
-                        return iter([])
-
-                return C()
+            raise RuntimeError("connection refused")
 
     config = ArangoConfig.load(recorded_knobs_env())
     adapter = ArangoRetrievalAdapter(FakeDb(), config, HybridConfig.load(recorded_knobs_env()))
-    run(adapter.bm25_search("q", "GRAPH", [], "OR"))
-    run(adapter.bm25_search("q", "GRAPH", [], "OR"))
+    assert run(adapter.bm25_search("q", "GRAPH", [], "OR")) == []
+    assert run(adapter.bm25_search("q", "GRAPH", [], "OR")) == []
     # Retried on the next request: the cache keeps failures out.
     assert adapter._bm25_views_ensured == set()
 
@@ -584,6 +598,149 @@ def test_cap1_join_is_the_recorded_graph_scoped_concept_join():
     assert "LET meta = FIRST(" in identity_aql
     _, bind_vars = next((a, b) for a, b in adapter.executed if "okf_concepts_meta" in a)
     assert bind_vars["graph_name"] == "GRAPH"
+
+
+# ---------------------------------------------------------------------
+# The interim per-repo content fence (ADR-017 D10)
+# ---------------------------------------------------------------------
+#
+# Until slice 11 moves corpus reads behind the retriever, the agent's chunk
+# query itself honours the rule the metadata card path enforces through
+# okf-server: a restricted or unpublished repository contributes nothing.
+# The fence is a query-side predicate on both legs (dense and BM25) of an
+# OKF leg; the legacy graph is not a repository and is never fenced.
+# These tests pin the predicate's PRESENCE and its SHAPE on each leg, and
+# its absence on the legacy leg and on a deployment without the OKF pillar.
+# It is deleted by slice 11, not kept.
+
+
+def _fence_clause(adapter, marker):
+    """The AQL of the one executed query containing ``marker``."""
+    matches = [aql for aql, _ in adapter.executed if marker in aql]
+    assert len(matches) == 1, f"expected one {marker} query, got {len(matches)}"
+    return matches[0]
+
+
+def _assert_owner_fence(aql):
+    """The fence's full contract, asserted on the RENDERED AQL.
+
+    The join and every gate are pinned on the rendered query; the two
+    fail-closed comparisons are pinned by VALUE on the clause, each with a
+    mutation that must break it:
+
+    * ``> 0 AND LENGTH(`` - the existence clause: a chunk with no meta row
+      is excluded (inverted to ``== 0`` it admits every unattributable
+      chunk);
+    * the clause ENDS with ``) == 0`` - the every-row clause: rows with no
+      permitted repository must number zero (inverted to ``> 0`` it admits
+      exactly the chunks that fail a gate);
+    * ``== 0`` appears twice (the inner repo check and the outer row
+      check) - flipping the inner one to ``> 0`` breaks the twin rule.
+
+    The inner ``LIMIT 1`` is an efficiency ceiling, not a semantic: it is
+    NOT pinned, so removing it does not fail the suite.
+    """
+    clause = build_aql_repo_fence_clause()
+    # Every gate the card path stacks, in the repository subquery.
+    assert "FOR fence IN okf_repositories" in aql
+    assert "fence.lifecycle_state == 'publish'" in aql
+    assert "fence.ingested_at != null" in aql
+    assert "fence.deleted_at == null" in aql
+    assert "fence.acl.restricted != true" in aql
+    # The join, PER CLAUSE: the existence clause and the every-row clause
+    # each bind this leg's graph and this chunk's file_id, then the row's
+    # repo_id. A whole-string check would hide a filter deleted from ONE
+    # clause (the token still matches the other): an existence clause
+    # without the concept filter admits every chunk as soon as the graph
+    # has any meta row, and without the graph filter it admits a chunk
+    # attributed in ANOTHER graph.
+    existence, every_row = clause.split(") > 0 AND LENGTH(")
+    for name, part in (("existence", existence), ("every-row", every_row)):
+        assert "m.graph_name == @fence_graph" in part, f"{name} clause lost the graph binding"
+        assert "m.concept_id == doc.file_id" in part, f"{name} clause lost the concept binding"
+    # The repository resolution lives in the every-row clause only.
+    assert "fence._key == m.repo_id" in every_row
+    assert "fence.acl.restricted != true" in every_row
+    # Fail-closed polarity, by value.
+    assert ") > 0 AND LENGTH(" in clause
+    assert clause.rstrip().endswith(") == 0")
+    assert clause.count("== 0") == 2
+    # No weaker terminal test: `FIRST(...) != null` admits a chunk on one
+    # permitted twin row whatever the rest say.
+    assert "FIRST(" not in clause
+    # It runs BEFORE the top-k cut: a fenced row must not consume a slot.
+    # Pinned against the leg's own LIMIT bind, not the fence's inner LIMIT 1.
+    assert aql.index("okf_repositories") < aql.rindex("LIMIT @")
+
+
+def test_dense_leg_carries_the_owner_fence_on_an_okf_graph():
+    adapter = make_adapter({"COSINE_SIMILARITY": []}, config_env={"OKF_ENABLED": "1"}, graph_name="OKF_gov_v1")
+    run(adapter.dense_search([0.1], [], "OR"))
+    aql = _fence_clause(adapter, "COSINE_SIMILARITY")
+    _assert_owner_fence(aql)
+    assert build_aql_repo_fence_clause() in aql
+    # And it reads THIS leg's graph, not the env default.
+    _, bind_vars = next((a, b) for a, b in adapter.executed if "COSINE_SIMILARITY" in a)
+    assert bind_vars["fence_graph"] == "OKF_gov_v1"
+
+
+def test_bm25_leg_carries_the_same_owner_fence():
+    adapter = make_adapter(
+        {"BM25_VIEW": []},
+        views=("OKF_gov_v1_BM25_VIEW",),
+        config_env={"OKF_ENABLED": "1"},
+        graph_name="OKF_gov_v1",
+    )
+    run(adapter.bm25_search("q", "OKF_gov_v1", [], "OR"))
+    aql = _fence_clause(adapter, "BM25(")
+    _assert_owner_fence(aql)
+    assert build_aql_repo_fence_clause() in aql
+
+
+def test_legacy_graph_leg_is_never_fenced():
+    """The legacy free-form corpus is not a repository: no repository doc
+    names its graph, so a fence there would empty it. The fence applies to
+    the OKF legs only (the pillar runs here, so the absence is the GRAPH
+    rule, not the flag)."""
+    adapter = make_adapter(
+        {"COSINE_SIMILARITY": [], "BM25_VIEW": []},
+        views=("GRAPH_BM25_VIEW",),
+        config_env={"OKF_ENABLED": "1"},
+    )
+    run(adapter.dense_search([0.1], [], "OR"))
+    run(adapter.bm25_search("q", "GRAPH", [], "OR"))
+    for aql, _ in adapter.executed:
+        assert "okf_repositories" not in aql
+
+
+def test_no_fence_on_a_deployment_without_the_okf_pillar(caplog):
+    """The fence reads the OKF control plane's collection: on a deployment
+    that does not run the pillar it would fail every query. The deployment's
+    own OKF_ENABLED gates it, exactly as it gates the CAP-1 join.
+
+    The skip is LOUD (once per graph per process): a content control that
+    silently stops applying is the misconfiguration this warning exists
+    for. Two legs, one warning."""
+    from capabilities.adapters.arango_retrieval import _report_fence_skipped
+
+    _report_fence_skipped.cache_clear()
+    adapter = make_adapter(
+        {"COSINE_SIMILARITY": [], "BM25_VIEW": []},
+        views=("OKF_gov_v1_BM25_VIEW",),
+        graph_name="OKF_gov_v1",
+    )
+    with caplog.at_level("WARNING"):
+        run(adapter.dense_search([0.1], [], "OR"))
+        run(adapter.dense_search([0.1], [], "OR"))
+        run(adapter.bm25_search("q", "OKF_gov_v1", [], "OR"))
+    dense_queries = [aql for aql, _ in adapter.executed if "COSINE_SIMILARITY" in aql]
+    assert len(dense_queries) == 2
+    bm25_queries = [aql for aql, _ in adapter.executed if "BM25(" in aql]
+    assert len(bm25_queries) == 1
+    for aql in dense_queries + bm25_queries:
+        assert "okf_repositories" not in aql
+    warnings = [record for record in caplog.records if "fence is NOT applied" in record.message]
+    assert len(warnings) == 1, "one warning per graph per process, not one per leg per request"
 
 
 # ---------------------------------------------------------------------

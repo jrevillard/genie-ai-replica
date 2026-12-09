@@ -745,6 +745,58 @@ services:
         delay: 5s
         max_attempts: 3
 
+  agent-run-store-migrations:
+    # The agent run store's provisioning (ADR-017 D2): the same migrations
+    # image, a second one-shot entry (scripts/run-store) - the database,
+    # the least-privilege 'agent-service' user, its collections and
+    # indexes, and the two-step credential (store write + the interim
+    # corpus read slice 11 revokes). The agent service fails fast when the
+    # store is missing and NEVER creates schema itself.
+    profiles: [agent]
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging: *fluent-logging
+    restart: "no"
+    depends_on:
+      arango-vector-db:
+        condition: service_healthy
+      db-migrations:
+        # The corpus database must exist before the interim read grant can
+        # land on it.
+        condition: service_completed_successfully
+    build:
+      context: .
+      dockerfile: components/gov-chat-backend/Dockerfile.migrations
+    # Same non-root pin as db-migrations (#1227): the image's USER is node.
+    user: node
+    entrypoint: ["node", "scripts/run-store/000-provision-agent-store.js"]
+    image: ${GENIE_AI_DB_MIGRATIONS_IMAGE:-${GENIE_AI_REGISTRY:-registry.gitlab.com/international-telecommunications-union/genie-ai}/genie-ai-db-migrations}:${GENIE_AI_DB_MIGRATIONS_IMAGE_TAG:-${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-latest}}}
+    networks:
+      - genieai_network
+    environment:
+      - ARANGO_URL=http://arango-vector-db:8529
+      # The corpus database the interim read grant TARGETS (the script
+      # itself runs in _system - grants are a _system API).
+      - ARANGO_DB=${ARANGO_DB:-genie-ai}
+      - ARANGO_USER=${ARANGO_USER:-root}
+      - ARANGO_PASSWORD=${ARANGO_PASSWORD}
+      - AGENT_ARANGO_PASSWORD=${AGENT_ARANGO_PASSWORD}
+    deploy:
+      # The activation gate, paired with the profile: Compose honors the
+      # profile, Swarm ignores it and honors this. A gateless one-shot would
+      # run on every deploy, crash-loop on the empty AGENT_ARANGO_PASSWORD an
+      # agent-disabled host renders, and paint a red task on every install.
+      replicas: ${AGENT_ENABLED:-0}
+      placement:
+        constraints:
+          - node.labels.genieai == true
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+
   backend:
     # least-privilege hardening (SAST wave-4): no capabilities beyond those listed
     cap_drop:
@@ -1307,6 +1359,12 @@ services:
       # 4/4 is a floor for a 24-core host, which measured ~18% utilisation.
       # Every import logs the capacity it got ("OKF import lane capacity").
       - OKF_IMPORT_CONCURRENCY=${OKF_IMPORT_CONCURRENCY:-4}
+      # #2430 tally guard — a rescan pass flagging more than this share of the
+      # scanned concepts fails PII_SCAN_FAILED instead of attesting compliance;
+      # the floor keeps a small repository's honest mixed verdicts unrefused.
+      # Unset = the code defaults (0.5 / 20).
+      - PII_SCAN_HIT_RATIO_CLAMP=${PII_SCAN_HIT_RATIO_CLAMP:-}
+      - PII_SCAN_CLAMP_MIN_SCANNED=${PII_SCAN_CLAMP_MIN_SCANNED:-}
       # ================================================================
       # !1073 — the knobs `env` documents as operator-facing but never
       # actually reached a container. There is NO env_file: anywhere in this
@@ -1713,11 +1771,16 @@ services:
       - TEI_EMBEDDING_ENDPOINT=${EMBEDDING_SERVICE_URL:-http://tei:80}
       - TEI_RERANKING_ENDPOINT=${RERANKER_SERVICE_URL:-http://tei_reranker:80}
       - ARANGO_URL=${ARANGO_URL:-http://arango-vector-db:8529}
-      - ARANGO_DB=${ARANGO_DB:-genie-ai}
-      # The database user the retrieval legs authenticate with: one
-      # spelling, ARANGO_USERNAME, everywhere the agent service reads.
-      - ARANGO_USERNAME=${ARANGO_USERNAME:-root}
-      - ARANGO_PASSWORD=${ARANGO_PASSWORD}
+      # Two databases, one credential (ADR-017 D2): ARANGO_DB is the
+      # agent's OWN run store (provisioned by agent-run-store-migrations),
+      # CORPUS_ARANGO_DB is where the corpus adapters read - the shared
+      # deployment database, where this credential holds only the interim
+      # read grant of slice 5.
+      - ARANGO_DB=${AGENT_ARANGO_DB:-genie-agent}
+      - CORPUS_ARANGO_DB=${ARANGO_DB:-genie-ai}
+      # The least-privilege user the migrate tier created: never root.
+      - ARANGO_USERNAME=${AGENT_ARANGO_USERNAME:-agent-service}
+      - ARANGO_PASSWORD=${AGENT_ARANGO_PASSWORD}
       - ARANGO_GRAPH_NAME=${ARANGO_GRAPH_NAME:-GRAPH}
       # The LLM endpoint the generation leg calls (the model discovery
       # probe and the completion call share it).
@@ -1768,6 +1831,45 @@ services:
       - OPENAI_API_KEY=${VLLM_API_KEY:-}
       - VLLM_API_KEY=${VLLM_API_KEY:-}
       - OPEA_SSL_SKIP_VERIFY=${OPEA_SSL_SKIP_VERIFY:-}
+      # The retrieval/rerank knob family — the SAME names, with the SAME
+      # defaults, the legacy query path reads (the retriever, chatqna and
+      # reranker blocks carry the identical rows), so one .env line tunes
+      # both lanes. The family, its defaults and its written waivers are
+      # pinned by the parity manifest (tests/config-validator/
+      # parity-manifest.json): the waived knobs (FETCH_K, DISTANCE_THRESHOLD,
+      # LAMBDA_MULT, the traversal and exact-scan/index-shape knobs) are
+      # deliberately NOT forwarded — the agent's env surface does not read
+      # them, and forwarding a dead knob would only pretend it is honored.
+      - RETRIEVER_ARANGO_SEARCH_MODE=${RETRIEVER_ARANGO_SEARCH_MODE:-vector}
+      - RETRIEVER_ARANGO_SEARCH_START=${RETRIEVER_ARANGO_SEARCH_START:-chunk}
+      - RETRIEVER_ARANGO_DISTANCE_STRATEGY=${RETRIEVER_ARANGO_DISTANCE_STRATEGY:-COSINE}
+      - RETRIEVER_ARANGO_FILTER_STRATEGY=${RETRIEVER_ARANGO_FILTER_STRATEGY:-OR}
+      - RETRIEVER_ARANGO_K=${RETRIEVER_ARANGO_K:-20}
+      - RETRIEVER_ARANGO_SCORE_THRESHOLD=${RETRIEVER_ARANGO_SCORE_THRESHOLD:-0.2}
+      - RETRIEVER_HYBRID_RETRIEVAL_ENABLED=${RETRIEVER_HYBRID_RETRIEVAL_ENABLED:-true}
+      - RETRIEVER_HYBRID_RRF_K=${RETRIEVER_HYBRID_RRF_K:-60}
+      - RETRIEVER_HYBRID_BM25_CANDIDATES=${RETRIEVER_HYBRID_BM25_CANDIDATES:-50}
+      - RETRIEVER_HYBRID_DENSE_WEIGHT=${RETRIEVER_HYBRID_DENSE_WEIGHT:-1.0}
+      - RETRIEVER_HYBRID_LEXICAL_WEIGHT=${RETRIEVER_HYBRID_LEXICAL_WEIGHT:-1.0}
+      - RETRIEVER_HYBRID_BM25_ANALYZER=${RETRIEVER_HYBRID_BM25_ANALYZER:-text_en}
+      - RERANKING_STRATEGY=${RERANKING_STRATEGY:-slice}
+      - RERANKING_THRESHOLD=${RERANKING_THRESHOLD:-0.75}
+      - RERANKER_TOP_N=${RERANKER_TOP_N:-3}
+      - RERANKER_SCORE_CALIBRATION=${RERANKER_SCORE_CALIBRATION:-none}
+      - RERANKER_SCORE_TEMPERATURE=${RERANKER_SCORE_TEMPERATURE:-1.0}
+      - NOVELTY_SIGMOID_A=${NOVELTY_SIGMOID_A:-20.0}
+      - NOVELTY_SIGMOID_B=${NOVELTY_SIGMOID_B:-0.25}
+      - CONTEXT_DECAY_FACTOR=${CONTEXT_DECAY_FACTOR:-0.0025}
+      - MIN_VALUE_THRESHOLD=${MIN_VALUE_THRESHOLD:--1.0}
+      - MODEL_RERANK_TIMEOUT_SECONDS=${MODEL_RERANK_TIMEOUT_SECONDS:-300}
+      - MODEL_CONNECT_TIMEOUT_SECONDS=${MODEL_CONNECT_TIMEOUT_SECONDS:-30}
+      - MODEL_HUB_EMBED_TIMEOUT_SECONDS=${MODEL_HUB_EMBED_TIMEOUT_SECONDS:-600}
+      # The embedding model the deployment serves — the SAME fact the
+      # embedding tier's EMBEDDING_MODEL_ID names — so the agent resolves
+      # the query instruction for the model actually served, not for the
+      # code default. One .env line moves every consumer.
+      - TEI_EMBED_MODEL=${EMBEDDING_MODEL_ID:-BAAI/bge-large-en-v1.5}
+      - EMBEDDING_QUERY_INSTRUCTIONS=${EMBEDDING_QUERY_INSTRUCTIONS:-}
     volumes:
       # The tool catalog — read-only: the service reads the deployment's
       # file and never writes it.
@@ -1803,6 +1905,12 @@ services:
         # entries for the whole process life. The mock's healthcheck is a
         # TCP probe — exactly the readiness the discovery dial needs.
         condition: service_healthy
+      agent-run-store-migrations:
+        # The run store must be provisioned before the service starts: it
+        # DEMANDS the schema at assembly and refuses a missing store
+        # (ADR-017 D2). Compose-only, like every depends_on (Swarm strips
+        # it: on Swarm the refusal is the honest 503 naming the store).
+        condition: service_completed_successfully
     networks:
       - genieai_network
     deploy:
@@ -2993,6 +3101,10 @@ services:
       # defaults on every ingest.
       RETRIEVER_ARANGO_DISTANCE_STRATEGY: ${RETRIEVER_ARANGO_DISTANCE_STRATEGY:-COSINE}
       RETRIEVER_ARANGO_NUM_CENTROIDS: ${RETRIEVER_ARANGO_NUM_CENTROIDS:-1}
+      # The BM25 view this service creates at ingest links THIS analyzer —
+      # the same variable the retriever's BM25 queries tokenize with
+      # (mismatch = zero rows for every BM25 query).
+      RETRIEVER_HYBRID_BM25_ANALYZER: ${RETRIEVER_HYBRID_BM25_ANALYZER:-text_en}
       DOCUMENT_REPOSITORY_URL: http://document-repository:3001
       BACKEND_SERVICE_URL: http://backend:3000
       # Content-only chunking — OKF concept completion callbacks
@@ -3213,6 +3325,13 @@ services:
       # Reranker strategy — "adaptive" makes the retriever fetch chunk embeddings
       # for the adaptive reranker (keep aligned with chatqna's RERANKING_STRATEGY).
       RERANKING_STRATEGY: ${RERANKING_STRATEGY:-slice}
+      # Query-instruction contract: the retriever prefixes each query
+      # embedding with the instruction its model's card specifies. Both
+      # rows derive from the embedding tier's own model id — the same
+      # derivation the agent block carries — so one EMBEDDING_MODEL_ID
+      # moves every consumer of the query-instruction contract.
+      TEI_EMBED_MODEL: ${EMBEDDING_MODEL_ID:-BAAI/bge-large-en-v1.5}
+      EMBEDDING_QUERY_INSTRUCTIONS: ${EMBEDDING_QUERY_INSTRUCTIONS:-}
       RETRIEVER_SUMMARIZER_ENABLED: ${RETRIEVER_SUMMARIZER_ENABLED:-false}
       # OKF routing head — graph affinity + the forbidden/noise gate
       # (read only by the retriever's graph routing; knob semantics + calibration
@@ -3285,6 +3404,18 @@ services:
       # needs OPENAI_API_KEY — a variable this service is not given, so on
       # every shipped topology that line is parsed and then unused here.
       MODEL_SUMMARIZER_TIMEOUT_SECONDS: ${MODEL_SUMMARIZER_TIMEOUT_SECONDS:-600}
+      # #2412 (ADR-017 D12) — the CAP-1 identity join rides the okf-server
+      # batch endpoint with the deployment service credential (client-
+      # credentials grant). ALL FOUR unset (the shipped default) = the
+      # enrichment skips with one warn: chunk citations lose repo_id/
+      # bundle_version, the leg never breaks. The client is NEVER a user:
+      # its service account carries the okf read scope (okf:*:*:read or an
+      # explicit repo list) provisioned in the realm; the endpoint's
+      # per-row gate stack is the real fence.
+      OKF_IDENTITY_JOIN_URL: ${OKF_IDENTITY_JOIN_URL:-}
+      OKF_IDENTITY_CLIENT_ID: ${OKF_IDENTITY_CLIENT_ID:-}
+      OKF_IDENTITY_CLIENT_SECRET: ${OKF_IDENTITY_CLIENT_SECRET:-}
+      OKF_KEYCLOAK_TOKEN_URL: ${OKF_KEYCLOAK_TOKEN_URL:-}
     networks:
       - genieai_network
     healthcheck:

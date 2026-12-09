@@ -40,6 +40,34 @@
       "note": "San Salvador is a place and the ministry is an organisation — neither is a natural person, so neither is personal data under GDPR Art. 4(1) on its own. A PERSON firing here is pure noise. Note also that '124000' is six digits, below every national-ID pattern length, so it should stay clean."
     },
     {
+      "id": "example-lookalike-crawl-job-id",
+      "text": "Migration job 99113095 completed on schedule. Batch 447112230 queued behind it. Session 8812345678910 logged out.",
+      "expect": [],
+      "must_not_flag": ["LS_NATIONAL_ID", "BD_NATIONAL_ID", "GM_NATIONAL_ID"],
+      "note": "THE #2252 FP CASE, verbatim from the complaint: bare numbers of every national-ID length on a crawl page. Since the context gate these must stay silent; a must-not-flag here is a regression of the false-positive flood."
+    },
+    {
+      "id": "example-handle-with-context",
+      "text": "username: @jdoe_99 reported the outage. Member @sarah.k posted the follow-up.",
+      "expect": [{ "entity": "ONLINE_HANDLE", "value": "@jdoe_99" }],
+      "must_not_flag": [],
+      "note": "#2253: a handle under an identity label fires (placeholder tier). @sarah.k rides 'member' context — whether the model lemmatises it into the window is model behavior; the PINNED expectation is the username: form. Drop the second handle from expect if the engine legitimately misses it, but never pin a bare mention as expected."
+    },
+    {
+      "id": "example-bare-mention-must-stay-clean",
+      "text": "Thanks @jdoe99 for the field report and @team for the review.",
+      "expect": [],
+      "must_not_flag": ["ONLINE_HANDLE"],
+      "note": "#2253's precision ruling: a bare @mention in prose is NOT personal data we flag — the FP flood desensitises curators (corpus README, finding 2). The residual risk (a pseudonymous handle with no identity context) is a documented steward-review duty."
+    },
+    {
+      "id": "example-email-under-identity-context",
+      "text": "Account owner john.smith@example.org was notified about the data request.",
+      "expect": [{ "entity": "EMAIL_ADDRESS", "value": "john.smith@example.org" }],
+      "must_not_flag": ["ONLINE_HANDLE"],
+      "note": "The altitude-review leak case: identity context ('account') sits directly before an address. The handle pattern must not fragment the address — the email is the finding, and redaction masks the WHOLE address."
+    },
+    {
       "id": "example-structured-identifier",
       "text": "Pago mediante IBAN ES91 2100 0418 4502 0005 1332, titular Sr. Juan Perez.",
       "expect": [

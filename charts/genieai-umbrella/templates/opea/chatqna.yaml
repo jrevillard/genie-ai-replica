@@ -40,9 +40,18 @@
   services.documentRepository.port / services.backend.port;
   keycloak-service:8080/auth). Container/listen port 8888; healthcheck
   hits `/health` on that port.
+
+  RERANKING_STRATEGY follows the retrieval tier's key
+  (opea.retriever.rerankingStrategy) — the same key the retriever and
+  agent templates read, so one values override moves the retriever,
+  agent and chatqna lanes. The
+  legacy opea.chatqna.rerankingStrategy key still wins for THIS lane
+  while the alias exists (one release), so an existing overlay keeps
+  tuning chatqna; leave it unset to follow the retrieval tier.
 */}}
 {{- $opea := .Values.opea | default dict -}}
 {{- $opeaChatqna := $opea.chatqna | default dict -}}
+{{- $opeaRetriever := $opea.retriever | default dict -}}
 {{- $opeaModels := $opea.models | default dict -}}
 {{- $opeaModelsLlm := $opeaModels.llm | default dict -}}
 {{- $opeaTranslation := $opea.translation | default dict -}}
@@ -72,12 +81,12 @@
     (dict "name" "VLLM_MODEL_ID" "value" "")
     (dict "name" "MODEL_DETECT_TTL" "value" "60")
     (dict "name" "VLLM_TRANSLATION_MODEL_ID" "value" ($opeaTranslation.modelId | default "google/gemma-3-4b-it" | toString))
-    (dict "name" "RERANKING_STRATEGY" "value" ($opeaChatqna.rerankingStrategy | default "slice" | toString))
-    (dict "name" "RERANKING_THRESHOLD" "value" ($opeaChatqna.rerankingThreshold | default "0.75" | toString))
-    (dict "name" "RERANKER_TOP_N" "value" ($opeaChatqna.rerankerTopN | default "3" | toString))
-    (dict "name" "RETRIEVER_ARANGO_K" "value" ($opeaChatqna.retrieverArangoK | default "20" | toString))
+    (dict "name" "RERANKING_STRATEGY" "value" ($opeaChatqna.rerankingStrategy | default ($opeaRetriever.rerankingStrategy | default "slice") | toString))
+    (dict "name" "RERANKING_THRESHOLD" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaChatqna.rerankingThreshold "default" "0.75")))
+    (dict "name" "RERANKER_TOP_N" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaChatqna.rerankerTopN "default" "3")))
+    (dict "name" "RETRIEVER_ARANGO_K" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaChatqna.retrieverArangoK "default" "20")))
     (dict "name" "RETRIEVER_ARANGO_FETCH_K" "value" ($opeaChatqna.retrieverArangoFetchK | default "30" | toString))
-    (dict "name" "RETRIEVER_ARANGO_SCORE_THRESHOLD" "value" ($opeaChatqna.retrieverArangoScoreThreshold | default "0.2" | toString))
+    (dict "name" "RETRIEVER_ARANGO_SCORE_THRESHOLD" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaChatqna.retrieverArangoScoreThreshold "default" "0.2")))
     (dict "name" "RETRIEVER_ARANGO_DISTANCE_THRESHOLD" "value" ($opeaChatqna.retrieverArangoDistanceThreshold | default "1" | toString))
     (dict "name" "RETRIEVER_ARANGO_LAMBDA_MULT" "value" ($opeaChatqna.retrieverArangoLambdaMult | default "0.5" | toString))
     (dict "name" "RETRIEVER_ARANGO_SEARCH_START" "value" ($opeaChatqna.retrieverArangoSearchStart | default "chunk" | toString))
@@ -87,7 +96,7 @@
     (dict "name" "RETRIEVER_ARANGO_TRAVERSAL_SCORE_THRESHOLD" "value" ($opeaChatqna.retrieverArangoTraversalScoreThreshold | default "0.7" | toString))
     (dict "name" "CONFIDENCE_RANK_DECAY" "value" ($opeaChatqna.confidenceRankDecay | default "0.5" | toString))
     (dict "name" "RERANKER_SCORE_CALIBRATION" "value" ($opeaChatqna.rerankerScoreCalibration | default "none" | toString))
-    (dict "name" "RERANKER_SCORE_TEMPERATURE" "value" ($opeaChatqna.rerankerScoreTemperature | default "1.0" | toString))
+    (dict "name" "RERANKER_SCORE_TEMPERATURE" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaChatqna.rerankerScoreTemperature "default" "1.0")))
     (dict "name" "LLM_SELF_CONFIDENCE_ENABLED" "value" ($opeaChatqna.llmSelfConfidenceEnabled | default "0" | toString))
     (dict "name" "MULTI_TURN_BLEND_ENABLED" "value" ($opeaChatqna.multiTurnBlendEnabled | default "false" | toString))
     (dict "name" "MULTI_TURN_BLEND_ALPHA" "value" ($opeaChatqna.multiTurnBlendAlpha | default "0.7" | toString))

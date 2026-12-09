@@ -221,6 +221,61 @@ describe('QueryService', () => {
       queryService.initialized = false;
       await expect(queryService.init()).rejects.toThrow('DB down');
     });
+    // #2434 — the sticky lookup (FOR q IN queries FILTER sessionId+userId ...
+    // SORT timestamp DESC LIMIT 1) full-scans the collection without this
+    // index: the EXPLAIN on the local build's 412-row queries collection
+    // estimated cost 4097 unindexed vs 14 indexed, with NO SortNode on the
+    // indexed plan — the compound index serves the equality filter AND the
+    // timestamp DESC sort. Ensured at boot (the erased_key precedent:
+    // operators never re-run migrations), NOT sparse — the AQL binds
+    // `userId || null`, and a sparse index may be skipped where the
+    // optimizer cannot prove the bound non-null.
+    it('ensures the sticky-lookup compound index at boot', async () => {
+      expect(mockQueriesCollection.ensureIndex).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'persistent',
+          fields: ['sessionId', 'userId', 'timestamp'],
+          unique: false,
+          sparse: false,
+          name: 'idx_queries_sessionId_userId_timestamp'
+        })
+      );
+    });
+
+    it('a failed index ensure degrades to a warn — a boot never crashes for an index', async () => {
+      jest.isolateModules(() => {
+        queryService = require('../../services/query-service');
+      });
+      queryService.initialized = false;
+      mockQueriesCollection.ensureIndex.mockRejectedValueOnce(new Error('arango down'));
+      await expect(queryService.init()).resolves.toBeUndefined();
+      expect(queryService.initialized).toBe(true);
+      const { logger } = require('../../shared-lib');
+      expect(logger.warn).toHaveBeenCalledWith(
+        'QueryService.sticky_index_ensure_failed — sticky lookups full-scan until next boot (a server-side build may still be completing; the next boot confirms)',
+        expect.objectContaining({ error: 'arango down' })
+      );
+    });
+
+    it('the boot ensure and the 002 migration declare the SAME index — ensureIndex-by-name silently keeps a mismatch', async () => {
+      const bootCall = mockQueriesCollection.ensureIndex.mock.calls
+        .map((c) => c[0])
+        .find((d) => d && d.name === 'idx_queries_sessionId_userId_timestamp');
+      expect(bootCall).toBeTruthy();
+      const migration = require('../../scripts/migrations/002-create-indexes');
+      const captured = [];
+      const fakeDb = {
+        collection: (name) => ({
+          ensureIndex: async (def) => {
+            captured.push({ name, def });
+          }
+        })
+      };
+      await migration.up(fakeDb);
+      const mig = captured.find((c) => c.name === 'queries');
+      expect(mig).toBeTruthy();
+      expect(mig.def).toEqual(bootCall);
+    });
   });
 
   describe('dependency injection', () => {
@@ -234,20 +289,6 @@ describe('QueryService', () => {
       const mockSvc = { getConversation: jest.fn() };
       await queryService.setChatHistoryService(mockSvc);
       expect(queryService.chatHistoryService).toBe(mockSvc);
-    });
-  });
-
-  describe('getQuery', () => {
-    it('should return query document by ID', async () => {
-      const result = await queryService.getQuery('query-1');
-      expect(mockQueriesCollection.document).toHaveBeenCalledWith('query-1');
-      expect(result).toBeDefined();
-      expect(result._key).toBe('query-1');
-    });
-
-    it('should propagate DB errors', async () => {
-      mockQueriesCollection.document.mockRejectedValueOnce(new Error('Not found'));
-      await expect(queryService.getQuery('invalid')).rejects.toThrow('Not found');
     });
   });
 
@@ -279,10 +320,16 @@ describe('QueryService', () => {
       expect(mockAnalyticsService.recordFeedback).toHaveBeenCalled();
     });
 
-    it('should throw if rating is missing', async () => {
-      await expect(queryService.addFeedback('query-1', { comment: 'no rating' })).rejects.toThrow(
-        'Feedback rating is required'
-      );
+    it('should throw a typed ValidationError if rating is missing', async () => {
+      // The TYPE is the contract: the route grades client errors through
+      // isClientError, so a plain Error here answers 500 instead of 400.
+      // Shape, not class identity: jest.isolateModules loads a second copy of
+      // middleware/errors.js, so instanceof would compare two distinct classes.
+      await expect(queryService.addFeedback('query-1', { comment: 'no rating' })).rejects.toMatchObject({
+        name: 'ValidationError',
+        statusCode: 400,
+        message: 'Feedback rating is required'
+      });
     });
 
     it('should continue if analytics update fails', async () => {
@@ -314,24 +361,34 @@ describe('QueryService', () => {
     });
   });
 
-  describe('getQuery', () => {
-    it('maps the driver not-found (1202) to the typed NotFoundError — one rule home with markQueryAsAnswered', async () => {
-      const error = new Error('document not found');
-      error.name = 'ArangoError';
-      error.errorNum = 1202;
-      mockQueriesCollection.document.mockRejectedValueOnce(error);
-      await expect(queryService.getQuery('invalid')).rejects.toThrow('Query not found');
+  // The ownership-filtered read (#2423): the comparison happens INSIDE the
+  // database, so a foreign doc and a missing one are the SAME empty answer
+  // and the work behind the two 404 paths is the same.
+  describe('getOwnedQuery', () => {
+    it("asks the database for the CALLER'S OWN doc — the owner is in the query, not in a comparison afterwards", async () => {
+      mockDb.query.mockResolvedValueOnce(createMockCursor([{ _key: 'q1', userId: 'user-1' }]));
+
+      const result = await queryService.getOwnedQuery('q1', 'user-1');
+
+      expect(result).toEqual({ _key: 'q1', userId: 'user-1' });
+      expect(mockDb.query).toHaveBeenCalledTimes(1);
+      const [statement, params] = mockDb.query.mock.calls[0];
+      // ONE filter clause, the owner among its predicates: the database
+      // refuses a foreign doc, the service never sees it.
+      expect(statement).toContain('q._key == @queryId AND q.userId == @userId');
+      expect(params).toEqual({ queryId: 'q1', userId: 'user-1' });
+    });
+
+    it('answers the SAME empty result for a foreign doc and for a missing one', async () => {
+      mockDb.query.mockResolvedValueOnce(createMockCursor([]));
+
+      await expect(queryService.getOwnedQuery('q1', 'user-1')).resolves.toBeNull();
     });
 
     it('propagates a transport-class failure unchanged — an outage is not a not-found', async () => {
-      mockQueriesCollection.document.mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
-      await expect(queryService.getQuery('query-1')).rejects.toThrow('connect ECONNREFUSED');
-    });
+      mockDb.query.mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
 
-    it('returns the query', async () => {
-      mockQueriesCollection.document.mockResolvedValueOnce({ _key: 'q1', text: 'test' });
-      const result = await queryService.getQuery('query-1');
-      expect(result.text).toBe('test');
+      await expect(queryService.getOwnedQuery('q1', 'user-1')).rejects.toThrow('connect ECONNREFUSED');
     });
   });
 
@@ -930,6 +987,44 @@ describe('QueryService', () => {
       expect('plan' in savedDoc).toBe(false);
     });
 
+    it('persists resumed_from linking a resumed segment to its origin query', async () => {
+      // ADR-017 D16: the resumed turn is a NEW queries doc (a new answer is
+      // a new turn), and without the link analytics count the paused doc and
+      // the resumed one as two independent queries. The origin's key rides
+      // the fresh doc additively, from the server-side opts.
+      const data = createMockQueryData();
+      mockQueriesCollection.save.mockResolvedValueOnce({ _key: 'stream-2' });
+
+      await queryService.initStreamQuery(data, {}, { resumedFrom: 'q-origin' });
+
+      const savedDoc = mockQueriesCollection.save.mock.calls[0][0];
+      expect(savedDoc.resumed_from).toBe('q-origin');
+    });
+
+    it('never persists a body-supplied resumedFrom — the link is server-derived', async () => {
+      // A client body cannot forge the lineage: only the decision endpoint's
+      // opts carry the origin, and an ordinary send's body is the client's.
+      const data = createMockQueryData({ resumedFrom: 'forged-origin' });
+      mockQueriesCollection.save.mockResolvedValueOnce({ _key: 'stream-1' });
+
+      await queryService.initStreamQuery(data, {});
+
+      const savedDoc = mockQueriesCollection.save.mock.calls[0][0];
+      expect('resumed_from' in savedDoc).toBe(false);
+    });
+
+    it('saves no resumed_from key on an ordinary question', async () => {
+      // Additive means additive: a turn that resumes nothing carries no
+      // link, so an ordinary doc keeps exactly its old shape.
+      const data = createMockQueryData();
+      mockQueriesCollection.save.mockResolvedValueOnce({ _key: 'stream-1' });
+
+      await queryService.initStreamQuery(data, {});
+
+      const savedDoc = mockQueriesCollection.save.mock.calls[0][0];
+      expect('resumed_from' in savedDoc).toBe(false);
+    });
+
     it('should throw when messages and text are both missing', async () => {
       const data = { userId: 'u1', sessionId: 's1' };
       await expect(queryService.initStreamQuery(data, {})).rejects.toThrow('Missing required query data');
@@ -1501,18 +1596,24 @@ describe('QueryService', () => {
       };
     });
 
-    it('should create conversation from query', async () => {
-      mockQueriesCollection.document.mockResolvedValueOnce({
-        _key: 'query-1',
-        text: 'test query',
-        userId: 'user-1'
-      });
-      const result = await queryService.createConversationFromQuery('query-1', {
-        title: 'Custom Title',
-        responseText: 'Response',
-        tags: ['tag1']
-      });
-      expect(queryService.chatHistoryService.createConversationFromQuery).toHaveBeenCalledWith('query-1', 'user-1', {
+    it('should create conversation from query and forward the CALLER id to the gate', async () => {
+      // The ownership-filtered read: the database answers with the caller's
+      // OWN doc, or with nothing (#2423).
+      mockDb.query.mockResolvedValueOnce(createMockCursor([{ _key: 'query-1', text: 'test query', userId: 'user-1' }]));
+      const result = await queryService.createConversationFromQuery(
+        'query-1',
+        {
+          title: 'Custom Title',
+          responseText: 'Response',
+          tags: ['tag1']
+        },
+        'caller-1'
+      );
+      // The forwarded id is the CALLER's, never the record's own userId —
+      // forwarding query.userId here would make the downstream ownership
+      // gate compare the owner against itself and let a foreign query
+      // materialize (the #2441 defect).
+      expect(queryService.chatHistoryService.createConversationFromQuery).toHaveBeenCalledWith('query-1', 'caller-1', {
         title: 'Custom Title',
         responseText: 'Response',
         tags: ['tag1']
@@ -1521,15 +1622,11 @@ describe('QueryService', () => {
     });
 
     it('should use query text as default title', async () => {
-      mockQueriesCollection.document.mockResolvedValueOnce({
-        _key: 'query-1',
-        text: 'test query',
-        userId: 'user-1'
-      });
-      await queryService.createConversationFromQuery('query-1');
+      mockDb.query.mockResolvedValueOnce(createMockCursor([{ _key: 'query-1', text: 'test query', userId: 'user-1' }]));
+      await queryService.createConversationFromQuery('query-1', {}, 'caller-1');
       expect(queryService.chatHistoryService.createConversationFromQuery).toHaveBeenCalledWith(
         'query-1',
-        'user-1',
+        'caller-1',
         expect.objectContaining({
           title: 'test query',
           tags: []
@@ -1539,14 +1636,36 @@ describe('QueryService', () => {
 
     it('should throw when chatHistoryService is not set', async () => {
       queryService.chatHistoryService = null;
-      await expect(queryService.createConversationFromQuery('query-1')).rejects.toThrow(
+      await expect(queryService.createConversationFromQuery('query-1', {}, 'caller-1')).rejects.toThrow(
+        'Chat history service is not set'
+      );
+    });
+
+    it('should refuse loudly when the caller id is missing', async () => {
+      // A two-arg caller would otherwise hit the downstream gate as
+      // owner-vs-undefined and 404 even the legitimate owner, silently.
+      await expect(queryService.createConversationFromQuery('query-1', {})).rejects.toThrow(
+        'caller userId is required'
+      );
+    });
+
+    it('should diagnose the wiring fault before the missing caller id', async () => {
+      // Precedence pin: an unwired chatHistoryService must be reported as
+      // the wiring fault even when the caller id is also absent — swapping
+      // the two guards would mask deployment defects behind the caller-id
+      // message.
+      queryService.chatHistoryService = null;
+      await expect(queryService.createConversationFromQuery('query-1', {})).rejects.toThrow(
         'Chat history service is not set'
       );
     });
 
     it('should throw NotFoundError when query does not exist', async () => {
-      mockQueriesCollection.document.mockResolvedValueOnce(null);
-      await expect(queryService.createConversationFromQuery('invalid')).rejects.toThrow('Query not found');
+      // The owned read is empty for a missing doc AND for a foreign one.
+      mockDb.query.mockResolvedValueOnce(createMockCursor([]));
+      await expect(queryService.createConversationFromQuery('invalid', {}, 'caller-1')).rejects.toThrow(
+        'Query not found'
+      );
     });
   });
 
@@ -1580,15 +1699,14 @@ describe('QueryService', () => {
       expect(queryService.chatHistoryService.findMessagesForQuery).toHaveBeenCalledWith('query-1', 'user-1');
     });
 
-    it('should return empty array when query not found', async () => {
+    it('should throw the typed 404 when query not found', async () => {
       queryService.chatHistoryService.findMessagesForQuery.mockResolvedValue(null);
-      const result = await queryService.getConversationsForQuery('missing', 'user-1');
-      expect(result).toEqual([]);
+      await expect(queryService.getConversationsForQuery('missing', 'user-1')).rejects.toThrow('Query not found');
     });
 
-    it('should throw Access denied when caller does not own the query', async () => {
+    it('should throw the same typed 404 when caller does not own the query', async () => {
       queryService.chatHistoryService.findMessagesForQuery.mockResolvedValue({ forbidden: true });
-      await expect(queryService.getConversationsForQuery('query-1', 'other-user')).rejects.toThrow('Access denied');
+      await expect(queryService.getConversationsForQuery('query-1', 'other-user')).rejects.toThrow('Query not found');
     });
 
     it('should throw when chatHistoryService is not set', async () => {
@@ -1665,14 +1783,16 @@ describe('QueryService', () => {
     });
 
     it('should link query to message', async () => {
-      mockDb.query.mockResolvedValueOnce(
-        createMockCursor([
-          {
-            _key: 'msg-1',
-            conversationId: 'conv-1'
-          }
-        ])
-      );
+      mockDb.query
+        .mockResolvedValueOnce(
+          createMockCursor([
+            {
+              _key: 'msg-1',
+              conversationId: 'conv-1'
+            }
+          ])
+        )
+        .mockResolvedValueOnce(createMockCursor([1]));
       const result = await queryService.linkQueryToMessage('query-1', 'msg-1', {
         responseType: 'primary',
         confidenceScore: 0.95
@@ -1690,7 +1810,9 @@ describe('QueryService', () => {
     });
 
     it('should use default options when not provided', async () => {
-      mockDb.query.mockResolvedValueOnce(createMockCursor([{ _key: 'msg-1', conversationId: 'conv-1' }]));
+      mockDb.query
+        .mockResolvedValueOnce(createMockCursor([{ _key: 'msg-1', conversationId: 'conv-1' }]))
+        .mockResolvedValueOnce(createMockCursor([1]));
       await queryService.linkQueryToMessage('query-1', 'msg-1');
       expect(queryService.chatHistoryService.linkQueryToConversation).toHaveBeenCalledWith(
         'query-1',
@@ -1713,6 +1835,30 @@ describe('QueryService', () => {
     it('should throw NotFoundError when message does not exist', async () => {
       mockDb.query.mockResolvedValueOnce(createMockCursor([]));
       await expect(queryService.linkQueryToMessage('query-1', 'invalid')).rejects.toThrow('Message not found');
+    });
+
+    it('should scope the message lookup to the caller-owned conversation', async () => {
+      // Ownership of a conversation is the userConversations edge, not a
+      // userId field on the conversation document (which createConversation
+      // never writes) — the gate must read the edge.
+      mockDb.query
+        .mockResolvedValueOnce(createMockCursor([{ _key: 'msg-1', conversationId: 'conv-1' }]))
+        .mockResolvedValueOnce(createMockCursor([1]));
+      await queryService.linkQueryToMessage('query-1', 'msg-1', {}, 'owner-key');
+      const [ownerAql, ownerBindVars] = mockDb.query.mock.calls[1];
+      expect(String(ownerAql)).toContain('FOR edge IN userConversations');
+      expect(String(ownerAql)).toContain("edge.role == 'owner'");
+      expect(ownerBindVars).toEqual({ conversationId: 'conversations/conv-1', userFrom: 'users/owner-key' });
+    });
+
+    it('should refuse a message whose conversation has no owner edge for the caller', async () => {
+      mockDb.query
+        .mockResolvedValueOnce(createMockCursor([{ _key: 'msg-1', conversationId: 'conv-1' }]))
+        .mockResolvedValueOnce(createMockCursor([]));
+      await expect(queryService.linkQueryToMessage('query-1', 'msg-1', {}, 'intruder-key')).rejects.toThrow(
+        'Message not found'
+      );
+      expect(queryService.chatHistoryService.linkQueryToConversation).not.toHaveBeenCalled();
     });
   });
 

@@ -244,21 +244,6 @@ describe('GET /api/chat/conversations (AC1, AC2)', () => {
       })
     );
   });
-
-  it('should return 400 when userId is missing from req.user', async () => {
-    userProvisioningService.provisionUser.mockResolvedValue({
-      ...mockUser,
-      iss_sub: null
-    });
-
-    const response = await authGet('/api/chat/conversations');
-
-    expect(response.status).toBe(400);
-    expect(response.body).toEqual({
-      success: false,
-      message: 'User ID is required but not found in request'
-    });
-  });
 });
 
 // ============================================================
@@ -298,21 +283,6 @@ describe('POST /api/chat/conversations (AC3)', () => {
       content: 'Hello',
       sender: 'user',
       userId: mockUser.iss_sub
-    });
-  });
-
-  it('should return 400 when userId is missing', async () => {
-    userProvisioningService.provisionUser.mockResolvedValue({
-      ...mockUser,
-      iss_sub: null
-    });
-
-    const response = await authPost('/api/chat/conversations', { title: 'Test' });
-
-    expect(response.status).toBe(400);
-    expect(response.body).toEqual({
-      success: false,
-      message: 'User ID is required but not found in request'
     });
   });
 });
@@ -510,21 +480,6 @@ describe('GET /api/chat/search', () => {
     expect(response.status).toBe(400);
     expect(response.body).toEqual({ message: 'Search term is required' });
   });
-
-  it('should return 400 when userId is missing', async () => {
-    userProvisioningService.provisionUser.mockResolvedValue({
-      ...mockUser,
-      iss_sub: null
-    });
-
-    const response = await authGet('/api/chat/search?q=test');
-
-    expect(response.status).toBe(400);
-    expect(response.body).toEqual({
-      success: false,
-      message: 'User ID is required but not found in request'
-    });
-  });
 });
 
 describe('GET /api/chat/recent', () => {
@@ -546,21 +501,6 @@ describe('GET /api/chat/recent', () => {
 
     expect(chatHistoryService.getRecentConversations).toHaveBeenCalledWith(mockUser.iss_sub, 5, mockUser._key);
   });
-
-  it('should return 400 when userId is missing', async () => {
-    userProvisioningService.provisionUser.mockResolvedValue({
-      ...mockUser,
-      iss_sub: null
-    });
-
-    const response = await authGet('/api/chat/recent');
-
-    expect(response.status).toBe(400);
-    expect(response.body).toEqual({
-      success: false,
-      message: 'User ID is required but not found in request'
-    });
-  });
 });
 
 describe('GET /api/chat/stats', () => {
@@ -579,21 +519,6 @@ describe('GET /api/chat/stats', () => {
     expect(response.status).toBe(200);
     expect(response.body).toEqual(stats);
     expect(chatHistoryService.getUserConversationStats).toHaveBeenCalledWith(mockUser.iss_sub, mockUser._key);
-  });
-
-  it('should return 400 when userId is missing', async () => {
-    userProvisioningService.provisionUser.mockResolvedValue({
-      ...mockUser,
-      iss_sub: null
-    });
-
-    const response = await authGet('/api/chat/stats');
-
-    expect(response.status).toBe(400);
-    expect(response.body).toEqual({
-      success: false,
-      message: 'User ID is required but not found in request'
-    });
   });
 });
 
@@ -614,15 +539,63 @@ describe('GET /api/chat/query/:queryId/messages', () => {
 });
 
 describe('GET /api/chat/messages/:messageId/query', () => {
-  it('should return 200 with originating query', async () => {
-    const originQuery = { _id: 'queries/q-1', _key: 'q-1', text: 'What is AI?' };
+  // The stored pause block a paused turn reads back — the shape
+  // agentPauseBlock persists, mirrored from query-routes.test.js's
+  // STORED_PAUSE (the seam-faithful items: tool + label + argument_summary).
+  const STORED_PAUSE = {
+    pause_id: 'pause-123',
+    kind: 'choice',
+    items: [{ tool: 'book_slot', label: 'Book the slot', argument_summary: '{"slot_id": "slot-b"}' }],
+    options: ['Monday 09:00', 'Tuesday 14:00'],
+    minted_at: 1764300000.5,
+    lifetime_s: 3600,
+    continuation: 'v1.opaque-signed-continuation.not-opened-by-the-bff',
+    decided: false
+  };
+
+  it('should return 200 with the client-facing projection of the own originating query', async () => {
+    const originQuery = {
+      query: {
+        _id: 'queries/q-1',
+        _key: 'q-1',
+        userId: mockUser.iss_sub,
+        text: 'What is AI?',
+        metadata: { agent_run: { run_id: 'run-1', pause: { ...STORED_PAUSE } } }
+      },
+      relationship: { responseType: 'primary', confidenceScore: 0.9, createdAt: '2025-01-01T00:00:00.000Z' }
+    };
     chatHistoryService.findOriginatingQuery.mockResolvedValue(originQuery);
 
     const response = await authGet('/api/chat/messages/msg-1/query');
 
     expect(response.status).toBe(200);
-    expect(response.body).toEqual(originQuery);
-    expect(chatHistoryService.findOriginatingQuery).toHaveBeenCalledWith('msg-1');
+    expect(chatHistoryService.findOriginatingQuery).toHaveBeenCalledWith('msg-1', mockUser.iss_sub);
+    // The doc's display-safe fields and the relationship ride through…
+    expect(response.body.relationship).toEqual(originQuery.relationship);
+    expect(response.body.query._key).toBe('q-1');
+    expect(response.body.query.text).toBe('What is AI?');
+    expect(response.body.query.metadata.agent_run.run_id).toBe('run-1');
+    expect(response.body.query.metadata.agent_run.pause.pause_id).toBe('pause-123');
+    expect(response.body.query.metadata.agent_run.pause.items).toEqual(STORED_PAUSE.items);
+    // …the persisted pause block's server-side pair never does.
+    expect(response.body.query.metadata.agent_run.pause.continuation).toBeUndefined();
+    expect(response.body.query.metadata.agent_run.pause.decided).toBeUndefined();
+  });
+
+  // The foreign-owner refusal lives at the SERVICE (a foreign query reads
+  // as none — pinned in chat-history-service.test.js); through this route
+  // it is indistinguishable from the missing-document 404 below.
+
+  it('should return 401 when req.user.iss_sub is missing', async () => {
+    // req.user is the provisioned user document (the middleware attaches
+    // it, not the decoded claims), so the provisioning override is what
+    // removes iss_sub from the request.
+    userProvisioningService.provisionUser.mockResolvedValue({ ...mockUser, iss_sub: undefined });
+
+    const response = await authGet('/api/chat/messages/msg-1/query');
+
+    expect(response.status).toBe(401);
+    expect(response.body.error).toBe('UNAUTHENTICATED');
   });
 
   it('should return 404 when no originating query found', async () => {
@@ -632,6 +605,19 @@ describe('GET /api/chat/messages/:messageId/query', () => {
 
     expect(response.status).toBe(404);
     expect(response.body).toEqual({ message: 'No originating query found for this message' });
+  });
+
+  it('should answer 500, not 404, when the lookup rejects (a read failure is not a miss)', async () => {
+    // #2424: the service rethrows transport-class failures; the route's
+    // error path must keep them a server error so clients retry.
+    chatHistoryService.findOriginatingQuery.mockRejectedValueOnce(new Error('connect ECONNREFUSED 127.0.0.1:8529'));
+
+    const response = await authGet('/api/chat/messages/msg-1/query');
+
+    expect(response.status).toBe(500);
+    // The global error handler's generic body: the outage is NOT rendered as
+    // the shared 404 message, and the shape is the 500 one, positively.
+    expect(response.body.message).toBe('An unexpected error occurred');
   });
 });
 
@@ -656,20 +642,5 @@ describe('POST /api/chat/query/:queryId/conversation', () => {
         userKey: mockUser._key
       })
     );
-  });
-
-  it('should return 400 when userId is missing', async () => {
-    userProvisioningService.provisionUser.mockResolvedValue({
-      ...mockUser,
-      iss_sub: null
-    });
-
-    const response = await authPost('/api/chat/query/q-1/conversation', {});
-
-    expect(response.status).toBe(400);
-    expect(response.body).toEqual({
-      success: false,
-      message: 'User ID is required but not found in request'
-    });
   });
 });

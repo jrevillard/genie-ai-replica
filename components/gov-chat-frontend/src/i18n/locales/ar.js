@@ -3769,6 +3769,7 @@ export default {
           when: 'التاريخ والوقت',
           passRate: 'نسبة النجاح',
           universe: 'الكون',
+          status: 'الحالة',
           headVersion: 'الرأس',
           tags: 'الوسوم',
           actions: 'تعديل',
@@ -3814,7 +3815,36 @@ export default {
         positiveFailuresTitle: 'لماذا توقف نجاح الإيجابيات',
         classification:
           'الإيجابيات المفقودة: {steal} سُرقت من منافس، {veto} رُفضت بوسومها الخاصة، {margin} قُتلت بالهامش، {nowin} بلا مدّعٍ.',
+        classes: {
+          rivalLexicalEcho: '{n} سؤال(ات) يفوز بها مستودع مجاور لأن كلماته متشابهة',
+          rivalLexicalEchoAction: 'علم المنافس الفائز الابتعاد — أضف وسومًا مميزة إلى قائمته المنهية.',
+          outOfFamilyAdvertising: '{n} سؤال(ات) طالبه هذا المستودع رغم أنها خارج ما يجب أن يجيب عنه',
+          outOfFamilyAdvertisingAction:
+            'أزل الوسوم الأوسع من اللازم أو أعد صياغتها — تلك التي تجعل المستودع يطالب بما لا ينبغي.',
+          victimForbiddenSelfSabotage: '{n} سؤال(ات) من أسئلته محجوبة بوسومه المنهية الخاصة',
+          victimForbiddenSelfSabotageAction: 'أعد صياغة الوسم المنهي المتصادم — الدليل أعلاه يسميه.',
+          aspirationalFrontmatter: '{n} سؤال(ات) عن موضوع لا يغطيه أي مستودع في النطاق المقيَّم',
+          aspirationalFrontmatterAction:
+            'صحِّح المواضيع المعلنة أو قسِّم المدونة — هذه الأسئلة انتقلت إلى المجموعة الحدودية للطقم.',
+          carrierAccessLeak: '{n} سؤال(ات) أُجيب عنها رغم أنها خارج النطاق المقيَّم',
+          carrierAccessLeakAction: 'صحِّح الوصول — امنح النطاق أو حدِّده من لوحة Access. لا ضبط للوسوم ينطبق هنا.',
+          marginNoise: '{n} سؤال(ات) خُسرت بفارق ضئيل — بلا سبب منهجي',
+          marginNoiseAction: 'إن تكتلت حول موضوع واحد، ففكر في تقسيم نطاق المستودع.',
+          evidenceStolen: 'فاز بها {name}',
+          evidenceMargin: 'هامش {m}',
+          evidenceBelongsTo: 'تعود إلى {repo}',
+          evidenceVeto: 'محجوبة بالوسم «{tag}»',
+          evidenceCosine: 'قرب الوسم {c}',
+          evidenceOutOfScope: 'خارج النطاق المقيَّم'
+        },
         pairAdviceTitle: 'الإيجابيات المسروقة — مرتبة بحسب الإخفاقات القابلة للاسترداد',
+        impactRecovers: 'يستعيد {n}',
+        impactSilences: 'يمنع {m}',
+        silenceConfirmTitle: 'تطبيق وسم يمنع الإيجابيات؟',
+        silenceConfirmBody:
+          'يقترح هذا الاقتراح كتم إيجابيات مقاسة في المستودع الهدف مع استعادة المسروقة. تطبيقه مقايضة متعمدة تتحملها الإدارة.',
+        silenceCancel: 'إلغاء',
+        silenceApply: 'التطبيق على أي حال',
         pairRecovers: 'إصلاح هذا الزوج يسترد {n} من {m} إيجابية مفقودة',
         sharpeningTitle: 'شحذ إضافي — وسوم claim ومصطلحات head لهذا المستودع',
         sharpeningRejected: 'مُستبعد — يجب ألا يخفي المصطلح إيجابيات هذا المستودع ولا يسرق إيجابيات المنافس.',
@@ -3826,6 +3856,10 @@ export default {
         removeTip: 'أزِل «{tag}» — أنهى الفيتو {n} من الاختبارات الإيجابية',
         tripwire: 'كسرت هذه الدورة {n} من الاختبارات الإيجابية — الوسوم المضافة تبالغ في الكبح. هل تريد التراجع؟',
         tripwireRevert: 'خيارات التراجع',
+        generationShortfall:
+          'تم توليد {got} من {want} من العبارات الإيجابية — قصّر المولّد عن المطلوب. أعد التوليد إذا كانت التغطية مهمة.',
+        generationShortfallStalled:
+          'تم توليد {got} من {want} من العبارات الإيجابية — توقف المولّد في منتصف التوليد. أعد التوليد إذا كانت التغطية مهمة.',
         staleSnapshot: 'تغيّرت الوسوم منذ توليد هذه المجموعة — أعد التوليد للحصول على صفوف منع حديثة.',
         ledger: {
           title: 'سجل التعديلات',

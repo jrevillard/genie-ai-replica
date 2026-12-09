@@ -3859,6 +3859,7 @@ export default {
           when: 'When',
           passRate: 'Pass rate',
           universe: 'Lefatše',
+          status: 'Seemo',
           headVersion: 'Head',
           tags: 'Matag',
           actions: 'Lokisa',
@@ -3907,7 +3908,41 @@ export default {
         positiveFailuresTitle: 'Hobaneng positive di sa fetile',
         classification:
           'Di-positive tse lahlehileng: {steal} di-swa ke ba qhog, {veto} di-hoile ke di-tags tsa bona, {margin} di-swa ke margin, {nowin} ha ho mo-claimi.',
+        classes: {
+          rivalLexicalEcho: 'Lipotso tse {n} setsi se maheng se hapang ka mantsoe a ts’oanang',
+          rivalLexicalEchoAction:
+            'Ithute kgaisano e hapileng ho icamtha — eketsa malaeng a aroahaneng lethathong la eona la thibelo.',
+          outOfFamilyAdvertising:
+            'Lipotso tse {n} setsi sena se tiile teng leha li ka tlase ho seo se lokelang ho araba',
+          outOfFamilyAdvertisingAction:
+            'Tlosa kapa ngola hape malaeng a phara haholo a etsang hore setsi se tiile tse ha se lokelang.',
+          victimForbiddenSelfSabotage: 'Lipotso tse {n} tsa bona tse thibetseng ke malaeng a bona a thibetseng',
+          victimForbiddenSelfSabotageAction:
+            'Ngola hape lehemu la thibelo le gamelanang — bopaki bo kaholimo bo le bitsa.',
+          aspirationalFrontmatter:
+            'Lipotso tse {n} ka taba eo setsi se seng le se seng se hlahlobileng se sa e akaretsa',
+          aspirationalFrontmatterAction:
+            'Lokisa lihlooho tse phatlalalitseng kapa arola korpuso — lipotso tsena li kentse sekhethla sa moeli sa suite.',
+          carrierAccessLeak: 'Lipotso tse {n} tse arajoileng leha li ka kantle ho seo se hlahlobileng',
+          carrierAccessLeakAction:
+            'Lokisa phihlelo — fa kapa eketsa seo ka panele ea Access. Tlhokomelo ea malaeng ha ea sebetsa mona.',
+          marginNoise: 'Lipotso tse {n} tse lahlehileng ka hohle — lebaka la tsamaiso ha le teng',
+          marginNoiseAction: 'Ha li kopane taba e le ’ngoe, nahanela ho arola seo sa setsi.',
+          evidenceStolen: 'le hapileng ke {name}',
+          evidenceMargin: 'meliwane {m}',
+          evidenceBelongsTo: 'ke ea {repo}',
+          evidenceVeto: 'e thibetsoe ke lehemu "{tag}"',
+          evidenceCosine: 'kgetheng ya lehemu {c}',
+          evidenceOutOfScope: 'kantle ho seo se hlahlobileng'
+        },
         pairAdviceTitle: 'Di-positive tse swaang — di phethahetsoeng ka di failures tse ka boetswang',
+        impactRecovers: 'e busetsa {n}',
+        impactSilences: 'e thibela {m}',
+        silenceConfirmTitle: 'Kenya tag e thibelsang tse ntlafalitseng?',
+        silenceConfirmBody:
+          'Tlhahiso ena e thibela tse ntlafalitseng tse lekanyilweng polokelong ea sepheo ha e busetsa tse bohlasoa. Ho e sebedisa ke leano la boikemisetso la molaoli.',
+        silenceCancel: 'HLAKOLA',
+        silenceApply: 'Kenya le ha ho le joalo',
         pairRecovers: 'Ho lokisa pillar ena e boetsa {n} tsa {m} tse lahlehileng',
         sharpeningTitle: 'Ho bwatsha ka ho eketsa — di-tags tsa claim le mantsoe a head bakeng sa polokelo ena',
         sharpeningRejected: 'Ho qhotsoa — lentsoe ha le pasi positive tsa polokelo ena kapa hona ho ba di tsa ba qhog.',
@@ -3919,6 +3954,10 @@ export default {
         removeTip: 'Tlosa "{tag}" — e behile veto holim\'a diteko {n} tsa positive',
         tripwire: 'Potong ena e robile diteko {n} tsa positive — ditag tse kentsoeng di thibela haholo. Khutlisa?',
         tripwireRevert: 'Likhetho tsa ho khutlisa',
+        generationShortfall:
+          'Hlahilwe {got} ea {want} tse ntle — mohlahisi o khutlisitse ka pele. Hlahisa hape haeba phehello ea bohlokoa.',
+        generationShortfallStalled:
+          'Hlahilwe {got} ea {want} tse ntle — mohlahisi o emetse hara pepelo. Hlahisa hape haeba phehello ea bohlokoa.',
         staleSnapshot:
           'Ditag li fetotsoe ho tloha ha suite ena e hlahisitsoe — hlahisa hape bakeng sa mela e ncha ea thibelo.',
         ledger: {

@@ -7,7 +7,7 @@ process.env.CHATQNA_STREAM_TIMEOUT = '5000';
 
 const { Readable } = require('stream');
 const translationService = require('../../services/translation-service');
-const { NotFoundError } = require('../../middleware/errors');
+const { AppError, NotFoundError } = require('../../middleware/errors');
 
 // Mock shared-lib — virtual because it only exists after Docker packaging
 jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });
@@ -32,7 +32,7 @@ jest.mock('../../services/query-service', () => ({
   finalizeStreamQuery: jest.fn(),
   parseChatQnASSELine: jest.fn(),
   createQuery: jest.fn(),
-  getQuery: jest.fn(),
+  getOwnedQuery: jest.fn(),
   addFeedback: jest.fn(),
   markQueryAsAnswered: jest.fn(),
   updateQueryResponseTime: jest.fn(),
@@ -139,6 +139,7 @@ afterAll(() => {
 const { createApp } = require('../../index');
 const request = require('supertest');
 const { createValidToken } = require('../fixtures/tokens');
+const { defaultUser } = require('../fixtures/users');
 
 const queryService = require('../../services/query-service');
 const axios = require('axios');
@@ -146,6 +147,8 @@ const { keycloakAuthMiddleware } = require('../../middleware/keycloak-auth-middl
 const { context, propagation, trace } = require('@opentelemetry/api');
 
 const validToken = createValidToken();
+// The caller the auth mock attaches (the `iss#sub` composite the BFF stores).
+const CALLER_ID = defaultUser.iss_sub;
 
 let app;
 beforeAll(() => {
@@ -154,8 +157,11 @@ beforeAll(() => {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  // clearAllMocks keeps implementations; every queryService mock resets so
+  // no test inherits a previous stub.
+  Object.values(queryService).forEach((fn) => fn.mockReset());
   keycloakAuthMiddleware.authenticate.mockImplementation((req, res, next) => {
-    req.user = { iss_sub: 'http://localhost:8080/realms/genie#user-123', _key: 'user-123' };
+    req.user = { iss_sub: CALLER_ID, _key: 'user-123' };
     next();
   });
   // The translator a resolved pair hands back. It delegates to the mocked
@@ -224,6 +230,41 @@ function authPatch(path, body) {
   return request(app).patch(path).set('Authorization', `Bearer ${validToken}`).send(body);
 }
 
+// The ownership contract, once: the gate asks for the CALLER'S OWN doc, so
+// the ownership comparison happens inside the read (a foreign doc never
+// reaches the route) and the addressed write never runs. All five queryId
+// routes share the ownedQueryOr404 gate; three of them — responsetime,
+// feedback, answered — pin it through this helper, so none can drift to a
+// different refusal shape unnoticed; GET /:queryId and the link route pin
+// the same contract inline, and the conversation/agent-pause gates pin it
+// at service level.
+async function expectOwnershipRefusal(request, writeMock) {
+  // A missing doc and a foreign doc are the same empty result, so the route
+  // sees one refusal shape and the two 404 paths cost the same (#2423).
+  queryService.getOwnedQuery.mockResolvedValue(null);
+  const refusal = await request();
+
+  // The read carries the owner: the route asks for ITS OWN doc, never for
+  // the addressed one.
+  expect(queryService.getOwnedQuery).toHaveBeenCalledWith('q1', CALLER_ID);
+
+  expect(refusal.status).toBe(404);
+  expect(refusal.body).toEqual({ message: 'Query not found' });
+  expect(writeMock).not.toHaveBeenCalled();
+}
+
+// The strip contract, once: the projected pause block carries everything the
+// stored block carried EXCEPT the server-side pair. toEqual treats an
+// undefined-valued key as absent, so the equality asserts the removal of
+// exactly `continuation` and `decided` — no more, no less.
+function expectPauseStripped(pause) {
+  expect(pause).toEqual({
+    ...STORED_PAUSE,
+    continuation: undefined,
+    decided: undefined
+  });
+}
+
 // ============================================================
 // AC1.1: Auth guard — all endpoints require authentication
 // ============================================================
@@ -279,6 +320,7 @@ describe('Auth guard', () => {
 // ============================================================
 describe('PATCH /:queryId/responsetime', () => {
   it('should return 200 on success', async () => {
+    queryService.getOwnedQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
     const updated = { _key: 'q1', responseTime: 250 };
     queryService.updateQueryResponseTime.mockResolvedValue(updated);
 
@@ -289,6 +331,26 @@ describe('PATCH /:queryId/responsetime', () => {
     expect(queryService.updateQueryResponseTime).toHaveBeenCalledWith('q1', 250);
   });
 
+  it('should strip the pause block from the returned document', async () => {
+    queryService.getOwnedQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
+    queryService.updateQueryResponseTime.mockResolvedValue({
+      _key: 'q1',
+      metadata: { agent_run: { pause: STORED_PAUSE } }
+    });
+
+    const response = await authPatch('/api/queries/q1/responsetime', { responseTime: 250 });
+
+    expect(response.status).toBe(200);
+    expectPauseStripped(response.body.metadata.agent_run.pause);
+  });
+
+  it('should answer a foreign query exactly as a missing one (404) and never write either', async () => {
+    await expectOwnershipRefusal(
+      () => authPatch('/api/queries/q1/responsetime', { responseTime: 250 }),
+      queryService.updateQueryResponseTime
+    );
+  });
+
   it('should return 400 when responseTime is missing', async () => {
     const response = await authPatch('/api/queries/q1/responsetime', {});
 
@@ -297,6 +359,7 @@ describe('PATCH /:queryId/responsetime', () => {
   });
 
   it('should accept responseTime of 0', async () => {
+    queryService.getOwnedQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
     const updated = { _key: 'q1', responseTime: 0 };
     queryService.updateQueryResponseTime.mockResolvedValue(updated);
 
@@ -308,6 +371,7 @@ describe('PATCH /:queryId/responsetime', () => {
   });
 
   it('should return 500 via next(error) on service failure', async () => {
+    queryService.getOwnedQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
     queryService.updateQueryResponseTime.mockRejectedValue(new Error('DB error'));
 
     const response = await authPatch('/api/queries/q1/responsetime', { responseTime: 250 });
@@ -1445,18 +1509,56 @@ describe('POST /', () => {
 // AC1.5: GET /:queryId
 // ============================================================
 describe('GET /:queryId', () => {
-  it('should return 200 with query', async () => {
-    const query = { _key: 'q1', text: 'test' };
-    queryService.getQuery.mockResolvedValue(query);
+  it('should return 200 with the client-facing projection of the own query', async () => {
+    // STORED_PAUSE (below, with the pause decision endpoint's tests) is the
+    // canonical persisted block this file pins against.
+    const query = {
+      _key: 'q1',
+      userId: 'http://localhost:8080/realms/genie#user-123',
+      text: 'test',
+      metadata: { agent_run: { run_id: 'run-1', pause: { ...STORED_PAUSE } } }
+    };
+    queryService.getOwnedQuery.mockResolvedValue(query);
 
     const response = await authGet('/api/queries/q1');
 
     expect(response.status).toBe(200);
-    expect(response.body).toEqual(query);
+    // The doc's display-safe fields ride through…
+    expect(response.body._key).toBe('q1');
+    expect(response.body.text).toBe('test');
+    expect(response.body.metadata.agent_run.run_id).toBe('run-1');
+    expect(response.body.metadata.agent_run.pause.pause_id).toBe(STORED_PAUSE.pause_id);
+    expect(response.body.metadata.agent_run.pause.items).toEqual(STORED_PAUSE.items);
+    // …the persisted pause block's server-side pair never does.
+    expect(response.body.metadata.agent_run.pause.continuation).toBeUndefined();
+    expect(response.body.metadata.agent_run.pause.decided).toBeUndefined();
+  });
+
+  it("should return 404 for another user's query — existence never revealed", async () => {
+    // The owned read is empty for a foreign doc: the comparison runs inside
+    // the database, so the route never sees the other user's document (#2423).
+    queryService.getOwnedQuery.mockResolvedValue(null);
+
+    const response = await authGet('/api/queries/q1');
+
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({ message: 'Query not found' });
+  });
+
+  it('should return 401 when req.user.iss_sub is missing', async () => {
+    keycloakAuthMiddleware.authenticate.mockImplementation((req, res, next) => {
+      req.user = { _key: 'user-123' }; // missing iss_sub
+      next();
+    });
+
+    const response = await authGet('/api/queries/q1');
+
+    expect(response.status).toBe(401);
+    expect(response.body.error).toBe('UNAUTHENTICATED');
   });
 
   it('should return 500 on service error', async () => {
-    queryService.getQuery.mockRejectedValue(new Error('Not found'));
+    queryService.getOwnedQuery.mockRejectedValue(new Error('Not found'));
 
     const response = await authGet('/api/queries/q1');
 
@@ -2153,6 +2255,7 @@ describe('query id correlation on the server span', () => {
 // ============================================================
 describe('POST /:queryId/feedback', () => {
   it('should return 200 on success', async () => {
+    queryService.getOwnedQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
     const updated = { _key: 'q1', feedback: { rating: 5 } };
     queryService.addFeedback.mockResolvedValue(updated);
 
@@ -2162,7 +2265,25 @@ describe('POST /:queryId/feedback', () => {
     expect(response.body).toEqual(updated);
   });
 
+  it('should strip the pause block from the returned document', async () => {
+    queryService.getOwnedQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
+    queryService.addFeedback.mockResolvedValue({
+      _key: 'q1',
+      metadata: { agent_run: { pause: { ...STORED_PAUSE, decided: true } } }
+    });
+
+    const response = await authPost('/api/queries/q1/feedback', { rating: 5 });
+
+    expect(response.status).toBe(200);
+    expectPauseStripped(response.body.metadata.agent_run.pause);
+  });
+
+  it('should answer a foreign query exactly as a missing one (404) and never write either', async () => {
+    await expectOwnershipRefusal(() => authPost('/api/queries/q1/feedback', { rating: 5 }), queryService.addFeedback);
+  });
+
   it('should return 500 via next(error) on service failure', async () => {
+    queryService.getOwnedQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
     queryService.addFeedback.mockRejectedValue(new Error('Feedback failed'));
 
     const response = await authPost('/api/queries/q1/feedback', { rating: 5 });
@@ -2176,6 +2297,7 @@ describe('POST /:queryId/feedback', () => {
 // ============================================================
 describe('PATCH /:queryId/answered', () => {
   it('should return 200 on success', async () => {
+    queryService.getOwnedQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
     const updated = { _key: 'q1', isAnswered: true, responseTime: 500 };
     queryService.markQueryAsAnswered.mockResolvedValue(updated);
 
@@ -2183,6 +2305,13 @@ describe('PATCH /:queryId/answered', () => {
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual(updated);
+  });
+
+  it('should answer a foreign query exactly as a missing one (404) and never write either', async () => {
+    await expectOwnershipRefusal(
+      () => authPatch('/api/queries/q1/answered', { responseTime: 500 }),
+      queryService.markQueryAsAnswered
+    );
   });
 
   it('should return 400 when responseTime is missing', async () => {
@@ -2205,6 +2334,25 @@ describe('GET /', () => {
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual(results);
+  });
+
+  it('should strip the pause block from every listed query', async () => {
+    queryService.searchQueries.mockResolvedValue({
+      queries: [
+        { _key: 'q1', metadata: { agent_run: { pause: STORED_PAUSE } } },
+        { _key: 'q2', metadata: { agent_run: { run_id: 'r1' } } },
+        { _key: 'q3' }
+      ],
+      pagination: { total: 3, limit: 20, offset: 0 }
+    });
+
+    const response = await authGet('/api/queries');
+
+    expect(response.status).toBe(200);
+    expectPauseStripped(response.body.queries[0].metadata.agent_run.pause);
+    expect(response.body.queries[1].metadata.agent_run).toEqual({ run_id: 'r1' });
+    expect(response.body.queries[2]).toEqual({ _key: 'q3' });
+    expect(response.body.pagination).toEqual({ total: 3, limit: 20, offset: 0 });
   });
 
   it('should pass query params: limit, offset, sessionId, text', async () => {
@@ -2247,16 +2395,16 @@ describe('GET /:queryId/conversations', () => {
     );
   });
 
-  it('should return 403 when caller does not own the query', async () => {
-    queryService.getConversationsForQuery.mockRejectedValue(new Error('Access denied'));
+  it('should answer a foreign query with the same 404 a missing one gets (no existence oracle)', async () => {
+    queryService.getConversationsForQuery.mockRejectedValue(new NotFoundError('Query not found'));
 
     const response = await authGet('/api/queries/q-other/conversations');
 
-    expect(response.status).toBe(403);
-    expect(response.body).toEqual({ success: false, message: 'Access denied' });
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({ message: 'Query not found' });
   });
 
-  it('should return 400 when userId is missing', async () => {
+  it('should return 401 when userId is missing', async () => {
     keycloakAuthMiddleware.authenticate.mockImplementation((req, res, next) => {
       req.user = { iss_sub: undefined, _key: 'user-123' };
       next();
@@ -2264,11 +2412,8 @@ describe('GET /:queryId/conversations', () => {
 
     const response = await authGet('/api/queries/q1/conversations');
 
-    expect(response.status).toBe(400);
-    expect(response.body).toEqual({
-      success: false,
-      message: 'User ID is required'
-    });
+    expect(response.status).toBe(401);
+    expect(response.body).toEqual({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
     expect(queryService.getConversationsForQuery).not.toHaveBeenCalled();
   });
 
@@ -2285,7 +2430,11 @@ describe('GET /:queryId/conversations', () => {
 // AC1.10: POST /:queryId/conversation
 // ============================================================
 describe('POST /:queryId/conversation', () => {
-  it('should return 201 on success', async () => {
+  afterEach(() => {
+    queryService.getOwnedQuery.mockReset();
+  });
+
+  it('should return 201 on success and pass the caller id down', async () => {
     const result = { conversation: { _key: 'c1' } };
     queryService.createConversationFromQuery.mockResolvedValue(result);
 
@@ -2293,6 +2442,34 @@ describe('POST /:queryId/conversation', () => {
 
     expect(response.status).toBe(201);
     expect(response.body).toEqual(result);
+    // The caller's id travels to the service gate — a foreign query is
+    // refused THERE (the ownership pin lives in the query-service suite).
+    expect(queryService.createConversationFromQuery).toHaveBeenCalledWith(
+      'q1',
+      { title: 'New chat' },
+      'http://localhost:8080/realms/genie#user-123'
+    );
+  });
+
+  it('should answer a service ownership refusal with the shared 404', async () => {
+    queryService.createConversationFromQuery.mockRejectedValue(new NotFoundError('Query not found'));
+
+    const response = await authPost('/api/queries/q1/conversation', {});
+
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({ message: 'Query not found' });
+  });
+
+  it('should return 401 when userId is missing', async () => {
+    keycloakAuthMiddleware.authenticate.mockImplementation((req, res, next) => {
+      req.user = { iss_sub: undefined, _key: 'user-123' };
+      next();
+    });
+
+    const response = await authPost('/api/queries/q1/conversation', {});
+
+    expect(response.status).toBe(401);
+    expect(queryService.createConversationFromQuery).not.toHaveBeenCalled();
   });
 
   it('should return 500 via next(error) on service failure', async () => {
@@ -2308,7 +2485,12 @@ describe('POST /:queryId/conversation', () => {
 // AC1.11: POST /:queryId/link/:messageId
 // ============================================================
 describe('POST /:queryId/link/:messageId', () => {
+  afterEach(() => {
+    queryService.getOwnedQuery.mockReset();
+  });
+
   it('should return 200 on success', async () => {
+    queryService.getOwnedQuery.mockResolvedValue({ _key: 'q1', userId: 'http://localhost:8080/realms/genie#user-123' });
     const result = { success: true };
     queryService.linkQueryToMessage.mockResolvedValue(result);
 
@@ -2316,10 +2498,21 @@ describe('POST /:queryId/link/:messageId', () => {
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual(result);
-    expect(queryService.linkQueryToMessage).toHaveBeenCalledWith('q1', 'm1', { responseType: 'primary' });
+    expect(queryService.linkQueryToMessage).toHaveBeenCalledWith('q1', 'm1', { responseType: 'primary' }, 'user-123');
+  });
+
+  it('refuses the shared 404 — a foreign query and a missing one are the same empty owned read — and never links', async () => {
+    queryService.getOwnedQuery.mockResolvedValue(null);
+
+    const response = await authPost('/api/queries/q1/link/m1', {});
+
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({ message: 'Query not found' });
+    expect(queryService.linkQueryToMessage).not.toHaveBeenCalled();
   });
 
   it('should return 500 via next(error) on service failure', async () => {
+    queryService.getOwnedQuery.mockResolvedValue({ _key: 'q1', userId: 'http://localhost:8080/realms/genie#user-123' });
     queryService.linkQueryToMessage.mockRejectedValue(new Error('Link failed'));
 
     const response = await authPost('/api/queries/q1/link/m1', {});
@@ -2952,6 +3145,10 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
       plan: 'errand',
       messages: [{ role: 'user', content: 'Book me a slot Tuesday' }]
     });
+    // ADR-017 D16: the fresh doc links back to the paused turn it resumes
+    // (server-side opts, never the request body).
+    expect(queryService.initStreamQuery.mock.calls[0][2]).toMatchObject({ resumedFrom: 'q1' });
+    expect(resumeData.resumedFrom).toBeUndefined();
 
     // The upstream run call carries the resume body VERBATIM: the stored
     // continuation exactly as persisted (never parsed or re-serialized) and
@@ -3063,9 +3260,13 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
 
   // ── the start-failure revert: the single-use decision is consumed BEFORE
   // the resumed run exists. A start failure before any SSE header (a proxy
-  // 502/429/503/504, a posture throw, a user abort) must revert the pause
-  // block, or every retry 409s forever. A failure AFTER the SSE headers is
-  // the relay's stream — the pause stays decided.
+  // 502/429/503/504, a posture throw, a user abort — and since ADR-017
+  // D3b, the agent's pre-stream resume refusal: a 4xx JSON answer) must
+  // revert the pause block, or every retry 409s forever. A failure AFTER
+  // the SSE headers is the relay's stream — the pause stays decided,
+  // EXCEPT the distinguishable refusal: a resumed run the agent refuses
+  // in-stream announces `resume_refused`, and that marker un-consumes the
+  // decision through the writer's hook.
   it('a 502 from the proxy start reverts the recorded decision — the pause stays decidable', async () => {
     setupPauseResolution();
     queryService.initStreamQuery.mockResolvedValue({
@@ -3099,6 +3300,45 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
 
     expect(response.status).toBe(500);
     expect(response.body.message).toBe('db down');
+    expect(queryService.revertAgentPauseDecision).toHaveBeenCalledWith('q1', 'pause-123');
+  });
+
+  it('the agent’s pre-stream resume_refused 422 reaches the client and reverts the recorded decision', async () => {
+    // ADR-017 D3b's headline path, end to end at the BFF: the agent refuses
+    // the resume BEFORE its stream opens (a 422 JSON body), the writer's
+    // refusal ladder answers it before any SSE header, and the route's
+    // start-failure revert un-consumes the decision — the pause is
+    // decidable again, and a repaired retry can succeed.
+    setupPauseResolution();
+    queryService.initStreamQuery.mockResolvedValue({
+      queryId: 'q-resumed',
+      opeaUrl: 'http://chatqna:8888/v1/chatqna',
+      opeaPayload: { messages: [] },
+      authHeaders: { authorization: `Bearer ${validToken}` },
+      queryData: { userId: 'user-123', sessionId: 's1', messages: [] }
+    });
+    queryService.revertAgentPauseDecision.mockResolvedValue({ status: 'reverted' });
+    const refusalStream = new Readable({ read() {} });
+    refusalStream.push(
+      JSON.stringify({
+        error: 'resume_refused',
+        message: 'the resume decisions cover call indices [] but the pending calls are [0]'
+      })
+    );
+    refusalStream.push(null);
+    axios.post.mockResolvedValue({ status: 422, headers: {}, data: refusalStream });
+
+    const response = await authDecide('q1', 'pause-123', { decision: DECISION });
+
+    // The refusal reaches the client verbatim (the passthrough), as JSON —
+    // no SSE 200 ever opened.
+    expect(response.status).toBe(422);
+    expect(response.headers['content-type']).toContain('application/json');
+    expect(response.body.error).toBe('resume_refused');
+    expect(response.body.message).toContain('[0]');
+    // The consumed decision was un-consumed through the start-failure
+    // revert: the strand #2402 kills is impossible on this path.
+    expect(queryService.revertAgentPauseDecision).toHaveBeenCalledTimes(1);
     expect(queryService.revertAgentPauseDecision).toHaveBeenCalledWith('q1', 'pause-123');
   });
 
@@ -3141,6 +3381,69 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
     // second decision.
     expect(queryService.revertAgentPauseDecision).not.toHaveBeenCalled();
   });
+
+  it('a mid-stream resume_refused marker DOES revert — the distinguishable refusal un-consumes the decision', async () => {
+    // ADR-017 D3b: a resume the agent refuses IN-STREAM (the pre-stream
+    // gate's expiry race) leaves the recorded decision consumed behind an
+    // OPENED 200, where the start-failure revert cannot fire. The
+    // `resume_refused` marker event is the distinguishable answer: the
+    // writer fires the route's revert hook once, and the run_error that
+    // follows ends the stream under the refusal's own terminal contract
+    // (#2419): code AGENT_RESUME_REFUSED, message the MARKER's reason (the
+    // clients map that code to "pause re-opened"). The marker itself
+    // writes no client frame.
+    setupPauseResolution();
+    queryService.initStreamQuery.mockResolvedValue({
+      queryId: 'q-resumed',
+      opeaUrl: 'http://chatqna:8888/v1/chatqna',
+      opeaPayload: { messages: [] },
+      authHeaders: { authorization: `Bearer ${validToken}` },
+      queryData: { userId: 'user-123', sessionId: 's1', messages: [] }
+    });
+    queryService.revertAgentPauseDecision.mockResolvedValue({ status: 'reverted' });
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
+
+    const responsePromise = authDecide('q1', 'pause-123', { decision: DECISION });
+    responsePromise.catch(() => {});
+    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+    mockStream.push(
+      `data: ${JSON.stringify(envelope('resume_refused', { message: 'the continuation expired' }, { seq: 0 }))}\n\n`
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    // The run_error carries a DIFFERENT text on purpose: the terminal frame
+    // must relay the marker's reason, never this generic run failure.
+    mockStream.push(
+      `data: ${JSON.stringify(envelope('run_error', { code: 'error', message: 'upstream died' }, { seq: 1 }))}\n\n`
+    );
+    const response = await responsePromise;
+    // The hook is fire-and-forget on the writer side: bounded wait until it
+    // reached the mock (a resolved mock, so the wait is short and bounded).
+    for (let i = 0; i < 500 && queryService.revertAgentPauseDecision.mock.calls.length === 0; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+
+    expect(response.status).toBe(200);
+    expect(response.headers['content-type']).toContain('text/event-stream');
+    const frames = response.text
+      .split('\n')
+      .filter((line) => line.startsWith('data: '))
+      .map((line) => JSON.parse(line.slice(6)));
+    // The marker rides no client frame of its own — the single error frame is
+    // the client's whole view, and it names the refusal so the clients can
+    // re-open the pause (#2419): the code is the refusal's, the message the
+    // MARKER's reason (not the run_error's own text).
+    expect(frames.map((f) => f.type)).toEqual(['error']);
+    expect(frames[0].code).toBe('AGENT_RESUME_REFUSED');
+    expect(frames[0].message).toBe('the continuation expired');
+    // The consumed decision was un-consumed through the marker: the pause is
+    // decidable again, on the SAME gates the record used, reversed.
+    expect(queryService.revertAgentPauseDecision).toHaveBeenCalledTimes(1);
+    expect(queryService.revertAgentPauseDecision).toHaveBeenCalledWith('q1', 'pause-123');
+  });
 });
 
 // ---------------------------------------------------------------------
@@ -3149,13 +3452,14 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
 // ---------------------------------------------------------------------
 
 describe('V05 §9 — the client contract dispositions', () => {
-  // Item 2: the SERVICE owns the 1202 → typed-404 rule (one home, beside
-  // markQueryAsAnswered's identical pin in query-service.test.js); the
-  // ROUTE renders a typed error through its own statusCode — so this pin
-  // drives the route with the error the live service throws.
+  // Item 2: the ROUTE renders a typed error through its own statusCode. The
+  // miss now reaches it as the owned read's EMPTY result — the service
+  // decides that a missing doc and a foreign one are the same answer
+  // (#2423) — and a service failure still reaches it as a failure, never
+  // disguised as a miss.
   describe('item 2 — GET /:queryId renders the typed miss and keeps the fault class', () => {
     it("answers 404 with the service's NotFoundError message", async () => {
-      queryService.getQuery.mockRejectedValue(new NotFoundError('Query not found'));
+      queryService.getOwnedQuery.mockResolvedValue(null);
 
       const response = await authGet('/api/queries/missing-id');
 
@@ -3163,8 +3467,16 @@ describe('V05 §9 — the client contract dispositions', () => {
       expect(response.body.message).toBe('Query not found');
     });
 
+    it('answers a 5xx AppError as the fault class (500), never as a client answer with its own status', async () => {
+      queryService.getOwnedQuery.mockRejectedValue(new AppError('upstream exploded', 503));
+
+      const response = await authGet('/api/queries/q1');
+
+      expect(response.status).toBe(500);
+    });
+
     it('still answers 500 on an ArangoError that is NOT the driver not-found — the boundary the 1202 check guards', async () => {
-      queryService.getQuery.mockRejectedValue(
+      queryService.getOwnedQuery.mockRejectedValue(
         Object.assign(new Error('timeout'), { name: 'ArangoError', errorNum: 1210 })
       );
 

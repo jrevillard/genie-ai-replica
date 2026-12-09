@@ -683,6 +683,12 @@
           - kc_dataprep_client_secret is defined and kc_dataprep_client_secret | length > 0
           - kc_mobile_client_id is defined and kc_mobile_client_id | length > 0
           - kc_mobile_redirect_scheme is defined and kc_mobile_redirect_scheme | length > 0
+          # The agent's own store credential (ADR-017 D2): required only when
+          # the agent runs - its absence is a crash-looping one-shot and, until
+          # the store is provisioned, corpus reads that come back empty (the
+          # agent's own store demand stays dark unless the deployment declares
+          # AGENT_MEMORY_ENABLED=1) - not a boot failure of the whole stack.
+          - agent_enabled | default('0') != '1' or (agent_arango_password | default('') | length > 0)
         fail_msg: >-
           Missing required vault variable(s).
           Edit the vault file for your environment (group_vars/&lt;env&gt;.vault) and set all secrets:
@@ -690,7 +696,8 @@
           postgres_password,
           kong_db_password, keycloak_admin_password, genie_admin_password, genie_admin_email,
           keycloak_db_password, keycloak_client_secret, keycloak_proxy_client_secret,
-          kc_dataprep_client_secret, kc_mobile_client_id, kc_mobile_redirect_scheme.
+          kc_dataprep_client_secret, kc_mobile_client_id, kc_mobile_redirect_scheme,
+          agent_arango_password (when agent_enabled=1).
         quiet: true
 
     - name: Initialize shared facts (registry URL, image tag)
@@ -728,6 +735,40 @@
           reranker; both flags set renders conflicting endpoints.
         quiet: true
 
+    - name: Refuse the retrieval knobs the agent lane cannot serve (#2425)
+      # The chart refuses these at render; this deployment path has no
+      # render step, so the refusal belongs here — otherwise the
+      # agent-service boots and every agentic run is refused with a 503
+      # naming the knob, while the legacy lane runs the same values fine.
+      # The four knobs are the agent adapter's OWN refused surface (the
+      # chart refuses the same four); the accepted spellings mirror the
+      # adapter, which uppercases the filter strategy before comparing it.
+      # default(..., true) fires on an EMPTY value too — the shipped
+      # compose row `${VAR:-default}` resolves it the same way, and an
+      # empty knob is not a refusal the deployment should stop for. The
+      # whole task is agent-only (when:), the way the completion check
+      # below is: with the tier off there is nothing to refuse.
+      ansible.builtin.assert:
+        that:
+          - retriever_arango_search_mode | default('vector', true) == 'vector'
+          - retriever_arango_search_start | default('chunk', true) == 'chunk'
+          - retriever_arango_distance_strategy | default('COSINE', true) == 'COSINE'
+          - retriever_arango_filter_strategy | default('OR', true) | trim | upper in ['AND', 'OR']
+        fail_msg: >-
+          The agent tier is enabled (agent_enabled=1) with a retrieval knob the
+          agent lane cannot serve. The agent's recorded retrieval surface serves
+          vector / chunk / COSINE / AND|OR only, and its adapter refuses every
+          other value at load: the agent-service boots and every agentic run is
+          refused with a 503 naming the knob. The knobs are
+          RETRIEVER_ARANGO_SEARCH_MODE, RETRIEVER_ARANGO_SEARCH_START,
+          RETRIEVER_ARANGO_DISTANCE_STRATEGY and RETRIEVER_ARANGO_FILTER_STRATEGY
+          (the failing one is named in the condition above). Set the knob to the
+          value above — the search-mode row is the legacy lane's own, and the
+          agent lane already runs hybrid retrieval by default while
+          RETRIEVER_HYBRID_RETRIEVAL_ENABLED is on — or switch the agent tier off.
+        quiet: true
+      when: agent_enabled | default('0') == '1'
+
     - name: Generate .env file from template
       ansible.builtin.template:
         src: env.j2
@@ -737,11 +778,21 @@
 
     - name: Build docker compose profiles list
       ansible.builtin.set_fact:
+        # The AGENT profile (#2437): `docker compose config` DROPS a
+        # profile-gated service unless the profile is active, so without
+        # the flag the whole agent tier (agent-service, its run-store
+        # one-shot, searxng, pii-service, mock-scheduler) never reaches
+        # the resolved compose file the stack deploys — the deployment
+        # runs green and serves no agent tier at all. Gated on the
+        # deployment's own `agent_enabled` (default "0"), like every
+        # profile above: a deployment that never opts in keeps today's
+        # service list.
         _compose_profiles: >-
           {% if deploy_opea is not defined or deploy_opea != '0' %}--profile opea {% endif %}
           {% if deploy_legacy_query is defined and deploy_legacy_query != '0' %}--profile legacy-query {% endif %}
           {% if certbot_replicas is defined and certbot_replicas != '0' %}--profile letsencrypt {% endif %}
           {% if enable_observability is defined and enable_observability == '1' %}--profile observability {% endif %}
+          {% if agent_enabled | default('0') == '1' %}--profile agent {% endif %}
 
     - name: Validate compose configuration
       ansible.builtin.shell: >
@@ -879,6 +930,13 @@
       # replicas (" 0/1"), anchored to the replicas column: a bare '0/'
       # substring also lives inside "10/10" or "20/30", which would wedge
       # the gate on any stack scaled to 10+ replicas.
+      # The agent's run-store one-shot (#2437) is exempted BY NAME below: it
+      # completes and sits at 0/1 forever, which this gate reads as an
+      # unhealthy service. The comments live HERE, outside the `until:`
+      # block scalar - YAML has no comments inside a scalar, so a comment
+      # line inside it becomes expression text, and a bare '#' is a Jinja
+      # syntax error at run time (the file still parses, and a syntax
+      # check still passes - only a real deploy reaches the break).
       until: >
         replica_check.stdout_lines
         | reject('search', 'kong-config')
@@ -892,6 +950,7 @@
         | reject('search', 'document-repository-init')
         | reject('search', 'backend-init')
         | reject('search', 'secrets-ssl-init')
+        | reject('search', 'agent-run-store-migrations')
         | reject('search', '0/0')
         | select('search', '(^|\s)0/\d')
         | length == 0
@@ -899,6 +958,30 @@
       delay: 30
       changed_when: false
       when: _compose_changed | bool
+
+    - name: Verify the agent run-store one-shot completed successfully (#2437)
+      # The replica gate above exempts the one-shot BY NAME (it completes and
+      # sits at 0/1 forever). That exemption cannot tell a COMPLETED
+      # one-shot from a FAILED one — both read 0/1 — so the completion is
+      # checked here, on the task's own state: a failed provisioning leaves
+      # the agent's store unprovisioned, and a green deployment must not
+      # hide that. The check reads the NEWEST task only (head -n 1):
+      # `docker service ps` keeps task history, so a previously-completed
+      # attempt must not vouch for a newer running or failed one. The
+      # expected string is the one Docker actually prints: the swarm task
+      # state is `complete` (api/types/swarm/task.go) and the CLI renders
+      # it capitalize-first — "Complete 30 seconds ago"; no task state is
+      # spelled "Completed", so matching that would never terminate. The
+      # wait is bounded by the deployment's own stabilization timeout.
+      ansible.builtin.shell: >
+        docker service ps {{ stack_name }}_agent-run-store-migrations
+        --format '{{ "{{" }}.CurrentState{{ "}}" }}' | head -n 1
+      register: agent_run_store_tasks
+      changed_when: false
+      until: agent_run_store_tasks.stdout | default('') is search('Complete')
+      retries: "{{ (deploy_stabilization_timeout | int) // 30 }}"
+      delay: 30
+      when: agent_enabled | default('0') == '1'
 
     - name: Smoke test - backend health
       ansible.builtin.uri:

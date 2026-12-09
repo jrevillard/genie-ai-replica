@@ -215,8 +215,9 @@ def run(
 ) -> dict:
     # The caller's realm bearer is resolved HERE, the eval layer that owns
     # the token machinery (the protocol layer stays bearer-agnostic): TTL
-    # refresh before each case, and the anchor's own 401 reaction (a forced
-    # refresh and ONE re-drive) lives in run_one_case_c's retry.
+    # refresh before each case. A 401 mid-case is recorded as the row's
+    # outcome — the token's TTL-bounded refresh is what keeps it from
+    # expiring mid-run, there is no per-row retry.
     rows: list[dict] = []
     for case in cases:
         started = time.time()

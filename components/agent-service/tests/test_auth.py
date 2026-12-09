@@ -186,3 +186,42 @@ def test_a_foreign_audience_is_accepted(service_auth):
     payload = _validate(service_auth.mint(claims))
     assert payload["sub"] == service_auth.subject()
     assert payload["aud"] == "some-other-service"
+
+
+def test_a_retired_kid_is_not_served_from_the_parsed_cache(service_auth, monkeypatch):
+    """A refresh replaces the parsed keys: a kid the new document no longer
+    carries must stop validating at once (the parsed cache follows the raw
+    document, it never outlives it)."""
+    import jwt
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    token = service_auth.mint(service_auth.claims())
+    _validate(token)  # warms the cache with the session key (kid test-key)
+
+    other = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    other_jwk = jwt.algorithms.RSAAlgorithm.to_jwk(other.public_key(), as_dict=True)
+
+    async def _without_the_session_key():
+        return [{**other_jwk, "use": "sig", "alg": "RS256", "kid": "another-key"}]
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _without_the_session_key)
+    auth._jwks_fetched_at -= auth._JWKS_CACHE_TTL_SECONDS + 1
+    with pytest.raises(auth.UserUnauthorized):
+        _validate(token)
+
+
+def test_an_empty_answer_keeps_a_warm_cache_serving(service_auth, monkeypatch):
+    """A realm mid-import can answer EMPTY: that is not a refresh. The warm
+    set keeps serving the same request (never a 401 because of one empty
+    answer)."""
+    token = service_auth.mint(service_auth.claims())
+    _validate(token)  # warms the cache
+    auth._jwks_fetched_at -= auth._JWKS_CACHE_TTL_SECONDS + 1
+
+    async def _empty_fetch():
+        return []
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _empty_fetch)
+    payload = _validate(token)
+    assert payload["sub"] == service_auth.subject()

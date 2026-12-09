@@ -52,7 +52,12 @@ class ChatHistoryService {
       // The conversation-store port's connector, shape-checked at wiring: a
       // connector missing a method must fail here, naming it, not 500 later.
       this.conversationStore = createConversationStore({ getDb: () => this.db });
-      for (const method of ['findConversationDetail', 'findConversationMessages']) {
+      for (const method of [
+        'findConversationDetail',
+        'findConversationMessages',
+        'findQueryOwner',
+        'findMessagesForQuery'
+      ]) {
         if (typeof this.conversationStore[method] !== 'function') {
           throw new TypeError(`conversationStore does not implement the conversation-store port (${method})`);
         }
@@ -802,8 +807,8 @@ class ChatHistoryService {
 
       // Ownership + existence check: the store reads the owner, the service
       // keeps the policy.
-      const ownerId = await this.conversationStore.findQueryOwner(queryId);
-      if (ownerId === undefined) {
+      const { found, ownerId } = await this.conversationStore.findQueryOwner(queryId);
+      if (!found) {
         logger.info(`Query ${queryId} not found`);
         return null;
       }

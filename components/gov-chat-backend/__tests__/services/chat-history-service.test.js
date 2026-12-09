@@ -184,10 +184,15 @@ describe('ChatHistoryService', () => {
       jest.dontMock('../../src/adapters/arangodb/conversation-store');
     });
 
-    it.each(['findConversationDetail', 'findConversationMessages'])(
+    it.each(['findConversationDetail', 'findConversationMessages', 'findQueryOwner', 'findMessagesForQuery'])(
       'refuses a connector without %s',
       async (missing) => {
-        const connector = { findConversationDetail: () => {}, findConversationMessages: () => {} };
+        const connector = {
+          findConversationDetail: () => {},
+          findConversationMessages: () => {},
+          findQueryOwner: () => {},
+          findMessagesForQuery: () => {}
+        };
         delete connector[missing];
         jest.doMock('../../src/adapters/arangodb/conversation-store', () => ({
           createConversationStore: () => connector

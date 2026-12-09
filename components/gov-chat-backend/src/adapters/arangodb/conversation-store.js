@@ -132,7 +132,9 @@ function createConversationStore({ getDb }) {
     async findQueryOwner(queryId) {
       const cursor = await getDb().query(aql`FOR q IN queries FILTER q._key == ${queryId} RETURN q.userId`);
       const ownerIds = await cursor.all();
-      return ownerIds[0];
+      // `found` is separate from the owner: a document without userId exists
+      // but has no owner to compare against.
+      return { found: ownerIds.length > 0, ownerId: ownerIds[0] };
     },
 
     async findMessagesForQuery(queryId) {

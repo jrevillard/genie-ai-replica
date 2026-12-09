@@ -145,14 +145,24 @@ describe('adapters/arangodb conversation-store', () => {
     expect(db.query.mock.calls[0][0].query).toContain('SORT msg.sequence DESC');
   });
 
-  it('reads the query owner, undefined when the query does not exist', async () => {
+  it('reads the query owner and whether the query exists', async () => {
     const db = fakeDb();
     db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue(['user-1']) });
 
-    await expect(createConversationStore({ getDb: () => db }).findQueryOwner('q1')).resolves.toBe('user-1');
+    await expect(createConversationStore({ getDb: () => db }).findQueryOwner('q1')).resolves.toEqual({
+      found: true,
+      ownerId: 'user-1'
+    });
+    const [template] = db.query.mock.calls[0];
+    expect(template.query).toMatch(/IN queries\b/);
+    expect(template.query).toContain('q._key == @');
+    expect(Object.values(template.bindVars)).toContain('q1');
 
     db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue([]) });
-    await expect(createConversationStore({ getDb: () => db }).findQueryOwner('nope')).resolves.toBeUndefined();
+    await expect(createConversationStore({ getDb: () => db }).findQueryOwner('nope')).resolves.toEqual({
+      found: false,
+      ownerId: undefined
+    });
   });
 
   it('joins a query to the messages it produced', async () => {

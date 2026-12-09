@@ -14,8 +14,9 @@
 // @property {(conversationId: string, page: {limit: number, offset: number, newestFirst?: boolean}) => Promise<{messages: Array<Object>, totalCount: number}>} findConversationMessages
 //   One page of a conversation's messages, each merged with its query info
 //   when a query produced it, plus the total count for the pagination block.
-// @property {(queryId: string) => Promise<string|undefined>} findQueryOwner
-//   The userId that owns a stored query, undefined when the query does not exist.
+// @property {(queryId: string) => Promise<{found: boolean, ownerId: string|undefined}>} findQueryOwner
+//   Whether the query exists and, when it does, the userId that owns it
+//   (itself possibly missing on a partial document).
 // @property {(queryId: string) => Promise<Array<Object>>} findMessagesForQuery
 //   The messages a query produced, each with its conversation and the
 //   relationship (response type, confidence, created at) that links them.

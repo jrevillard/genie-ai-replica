@@ -1372,9 +1372,7 @@ describe('ingestWorker._reapStuckParsed (2-9-5 atomicity — claim-stamp reaping
     const res = await worker._reapStuckParsed();
     expect(res).toEqual({ reaped: 0, victims: [] });
     expect(
-      mockDb.query.mock.calls
-        .map((c) => c[0])
-        .some((q) => String((q && q.query) || '').includes('UPDATE row WITH'))
+      mockDb.query.mock.calls.map((c) => c[0]).some((q) => String((q && q.query) || '').includes('UPDATE row WITH'))
     ).toBe(false);
   });
 

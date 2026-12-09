@@ -800,44 +800,19 @@ class ChatHistoryService {
     try {
       logger.info(`Finding messages related to query ${queryId} for user ${userId}`);
 
-      // Ownership + existence check: look up the query document first.
-      const lookupCursor = await this.db.query(aql`FOR q IN queries FILTER q._key == ${queryId} RETURN q.userId`);
-      const ownerIds = await lookupCursor.all();
-      if (ownerIds.length === 0) {
+      // Ownership + existence check: the store reads the owner, the service
+      // keeps the policy.
+      const ownerId = await this.conversationStore.findQueryOwner(queryId);
+      if (ownerId === undefined) {
         logger.info(`Query ${queryId} not found`);
         return null;
       }
-      if (ownerIds[0] !== userId) {
-        logger.warn(`User ${userId} attempted to access query ${queryId} owned by ${ownerIds[0]}`);
+      if (ownerId !== userId) {
+        logger.warn(`User ${userId} attempted to access query ${queryId} owned by ${ownerId}`);
         return { forbidden: true };
       }
 
-      const query = aql`
-        FOR edge IN queryMessages
-          FILTER edge._from == ${'queries/' + queryId}
-
-          FOR msg IN messages
-            FILTER msg._id == edge._to
-
-            LET conversation = (
-              FOR conv IN conversations
-                FILTER conv._key == msg.conversationId
-                RETURN conv
-            )[0]
-
-            RETURN {
-              message: msg,
-              conversation: conversation,
-              relationship: {
-                responseType: edge.responseType,
-                confidenceScore: edge.confidenceScore,
-                createdAt: edge.createdAt
-              }
-            }
-      `;
-
-      const cursor = await this.db.query(query);
-      const relatedMessages = await cursor.all();
+      const relatedMessages = await this.conversationStore.findMessagesForQuery(queryId);
       logger.info(`Found ${relatedMessages.length} messages related to query ${queryId}`);
 
       return relatedMessages;

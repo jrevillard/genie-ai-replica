@@ -14,6 +14,11 @@
 // @property {(conversationId: string, page: {limit: number, offset: number, newestFirst?: boolean}) => Promise<{messages: Array<Object>, totalCount: number}>} findConversationMessages
 //   One page of a conversation's messages, each merged with its query info
 //   when a query produced it, plus the total count for the pagination block.
+// @property {(queryId: string) => Promise<string|undefined>} findQueryOwner
+//   The userId that owns a stored query, undefined when the query does not exist.
+// @property {(queryId: string) => Promise<Array<Object>>} findMessagesForQuery
+//   The messages a query produced, each with its conversation and the
+//   relationship (response type, confidence, created at) that links them.
 //
 // Implemented by adapters/arangodb/conversation-store. Wired by the legacy
 // chat-history service during the migration; the host injects it once that

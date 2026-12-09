@@ -127,6 +127,38 @@ function createConversationStore({ getDb }) {
       const totalCount = (await countCursor.next()) || 0;
 
       return { messages: page, totalCount };
+    },
+
+    async findQueryOwner(queryId) {
+      const cursor = await getDb().query(aql`FOR q IN queries FILTER q._key == ${queryId} RETURN q.userId`);
+      const ownerIds = await cursor.all();
+      return ownerIds[0];
+    },
+
+    async findMessagesForQuery(queryId) {
+      return all(aql`
+        FOR edge IN queryMessages
+          FILTER edge._from == ${'queries/' + queryId}
+
+          FOR msg IN messages
+            FILTER msg._id == edge._to
+
+            LET conversation = (
+              FOR conv IN conversations
+                FILTER conv._key == msg.conversationId
+                RETURN conv
+            )[0]
+
+            RETURN {
+              message: msg,
+              conversation: conversation,
+              relationship: {
+                responseType: edge.responseType,
+                confidenceScore: edge.confidenceScore,
+                createdAt: edge.createdAt
+              }
+            }
+      `);
     }
   };
 }

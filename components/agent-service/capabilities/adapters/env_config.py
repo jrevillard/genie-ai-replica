@@ -13,10 +13,11 @@ surface). The values
 recorded as deployed are the ones the record measured; the values recorded as
 code defaults apply when the env does not set the knob.
 
-Configuration errors crash at adapter construction, exactly as the deployed
-retriever crashes at import for the same class of error: an invalid
-``RETRIEVER_ARANGO_FILTER_STRATEGY`` raises ``ValueError`` at import, the pod
-crash-loops, and the client sees 503 — never a request-time 400).
+Configuration errors fail closed at adapter construction, exactly as the
+deployed retriever crashes at import for the same class of error: an invalid
+``RETRIEVER_ARANGO_FILTER_STRATEGY`` raises ``ValueError`` when the runtime is
+assembled — the agent-service boots, and every run is refused with a 503
+naming the knob (never a request-time 400).
 
 Two knobs are read and deliberately unused, because that is what the record
 says about them:
@@ -82,7 +83,10 @@ class ArangoConfig:
         if search_mode != SEARCH_MODE:
             raise ValueError(
                 f"RETRIEVER_ARANGO_SEARCH_MODE must be {SEARCH_MODE!r} (the mode the record "
-                f"defines behavior for), got {search_mode!r}"
+                f"defines behavior for), got {search_mode!r}. The agent lane already runs "
+                "hybrid retrieval by default (while RETRIEVER_HYBRID_RETRIEVAL_ENABLED is on, "
+                "which it is by default) - the mode row is the legacy lane's own: leave it at "
+                "'vector' and no hybrid recall is lost, or fix the value the deployment sets."
             )
         search_start = str(source.get("RETRIEVER_ARANGO_SEARCH_START", SEARCH_START))
         if search_start != SEARCH_START:

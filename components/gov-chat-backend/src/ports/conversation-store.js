@@ -22,7 +22,7 @@
 //   relationship (response type, confidence, created at) that links them.
 // @property {(userKey: string, page: {limit: number, offset: number, includeArchived: boolean, filterStarred: boolean, searchTerm: string}) => Promise<{conversations: Array<Object>, totalCount: number}>} findUserConversations
 //   One page of a user's conversations (each with its message preview and
-//   the caller's role on the edge), filtered and counted with the same
+//   the caller's role in it), filtered and counted with the same
 //   criteria.
 //
 // @property {(folderId: string) => Promise<Object & {conversations: Array<Object>, owners: Array<Object>, childFolders: Array<Object>}>} findFolderDetail
@@ -30,11 +30,11 @@
 //   child folders. Rejects when the folder does not exist.
 // @property {(userKey: string, filters: {includeArchived?: boolean, parentFolderId?: string|null}) => Promise<Array<Object>>} findUserFolders
 //   The user's folders (archived ones only when asked, one parent level at a
-//   time), each with its conversation and child-folder counts and the
-//   caller's role on the edge.
+//   time), each with its conversation and child-folder counts and
+//   the caller's role in it.
 // @property {(conversationId: string) => Promise<Object|null>} findConversationFolder
-//   The folder containing a conversation (with the edge's addedAt/addedBy),
-//   null when it is in none.
+//   The folder containing a conversation (with when and by whom it was
+//   added), null when it is in none.
 // @property {(folderId: string) => Promise<Array<Object>>} findFolderPath
 //   The folder and its ancestors, root first. Rejects when the folder does
 //   not exist.

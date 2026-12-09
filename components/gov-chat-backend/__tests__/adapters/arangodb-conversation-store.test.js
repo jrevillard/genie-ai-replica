@@ -376,6 +376,28 @@ describe('adapters/arangodb conversation-store', () => {
     expect(path.map((folder) => folder._key)).toEqual(['root', 'mid', 'leaf']);
   });
 
+  it('rejects when an ancestor is missing', async () => {
+    const db = fakeDb();
+    db.collection = jest.fn(() => ({
+      document: jest.fn(() => Promise.reject(new Error('document not found')))
+    }));
+
+    await expect(createConversationStore({ getDb: () => db }).findFolderPath('leaf')).rejects.toThrow(
+      'document not found'
+    );
+  });
+
+  it('refuses a cyclic folder hierarchy instead of looping', async () => {
+    const db = fakeDb();
+    const byKey = {
+      a: { _key: 'a', parentFolderId: 'b' },
+      b: { _key: 'b', parentFolderId: 'a' }
+    };
+    db.collection = jest.fn(() => ({ document: jest.fn((key) => Promise.resolve(byKey[key])) }));
+
+    await expect(createConversationStore({ getDb: () => db }).findFolderPath('a')).rejects.toThrow(/cycle/);
+  });
+
   it('binds each query the identifier it filters on', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });

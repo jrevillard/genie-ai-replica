@@ -1764,7 +1764,7 @@ class ChatHistoryService {
         logger.info(`Conversation ${conversationId} is not in any folder`);
       }
 
-      return result;
+      return result || null;
     } catch (error) {
       logger.error(`Error finding folder for conversation ${conversationId}:`, error);
       return null;

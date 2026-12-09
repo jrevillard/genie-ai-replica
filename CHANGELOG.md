@@ -156,7 +156,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no-progress call ended generation. The positive section now carries per-call FACET ANCHORS
   — a rotating slice of the repository's own topics/entities, growing with the keywords
   earlier calls produced — and a no-progress call spends a bounded grace (2 freshly-seeded
-  retries) before the stall is declared; the kept-vs-requested tally stays honest.
+  retries) before the stall is declared; the kept-vs-requested tally stays honest — and an interleaved pattern that exhausts the
+  call cap with the ask unmet is flagged stalled too (`call_cap_unmet`), so a cap exit cannot
+  read as a clean success.
 
 - **Fixed** the sticky graph lookup full-scanning the `queries` collection on every engaged chat
   query (#2434, found by the !1313 efficiency review). The lookup had no supporting index and

@@ -711,6 +711,17 @@ function suiteBoundaryRows(suiteDoc) {
 // llm.keywords), passed as explicit facet anchors in the prompt.
 const POSITIVE_PIVOTS_PER_CALL = 6;
 
+// The largest common divisor — the pivot stride is chosen so it is
+// COPRIME with the pool length (see takePositivePivots).
+function gcd(a, b) {
+  while (b) {
+    const t = a % b;
+    a = b;
+    b = t;
+  }
+  return a;
+}
+
 function positivePivotPool(fm, producedKeywords) {
   const seen = new Set();
   const pool = [];
@@ -731,7 +742,15 @@ function positivePivotPool(fm, producedKeywords) {
 function takePositivePivots(pool, call, per) {
   if (!pool.length || per <= 0) return [];
   const n = Math.min(per, pool.length);
-  const start = (call * per) % pool.length;
+  // The stride must be COPRIME with the pool length, or start revisits
+  // the same positions forever: per=6 vs a pool of 1/2/3/6 pinned start
+  // at 0 — byte-identical anchors on every call, echo loop intact, both
+  // grace retries wasted. That is EXACTLY the narrow-topic habitat this
+  // seed exists for. per+1 misses only pool = per+1; pool.length - 1 is
+  // always coprime with pool.length, so the fallback covers the rest.
+  const primary = per + 1;
+  const stride = gcd(primary, pool.length) === 1 ? primary : pool.length - 1;
+  const start = (call * stride) % pool.length;
   const out = [];
   for (let i = 0; i < n; i += 1) out.push(pool[(start + i) % pool.length]);
   return out;
@@ -1058,11 +1077,33 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
           logger.warn('head-suite.generate.no_progress_retry', {
             repo_id: repoId,
             call,
-            stall_round: stallRounds
+            stall_rounds: stallRounds
           });
           continue;
         }
         stallRounds = 0;
+      }
+      // #2478 review — the grace declares only CONSECUTIVE no-progress
+      // rounds, so an interleaved pattern (one new row, echo, echo,
+      // repeat) drains MAX_CALLS without ever declaring and the loop
+      // exits "normally" with the ask unmet — the silent-shortfall shape
+      // a cap exit must not produce. A cap exit with unmet need IS a
+      // stall of the ask: declare it. (The early `!rowsInCall` break is
+      // NOT folded in — it predates the grace, and its tally already
+      // carries kept-vs-requested.)
+      if (!genStalled && genCalls >= MAX_CALLS) {
+        const unmet = {
+          p: Math.max(0, nPositive - llm.positive.length),
+          n: siblings.length ? Math.max(0, nNegative - llm.negative.length) : 0,
+          nm: Math.max(0, nNearMiss - llm.near_miss.length),
+          m: Math.max(0, nMeta - llm.meta.length),
+          r: Math.max(0, nRandom - llm.off_domain.length),
+          a: Math.max(0, nAbstention - llm.abstention.length)
+        };
+        if (unmet.p > 0 || unmet.n > 0 || unmet.nm > 0 || unmet.m > 0 || unmet.r > 0 || unmet.a > 0) {
+          genStalled = true;
+          logger.warn('head-suite.generate.call_cap_unmet', { repo_id: repoId, calls: genCalls, unmet });
+        }
       }
     } catch (e) {
       // #2476 — an exception ABORTS the loop (it is not the model repeating

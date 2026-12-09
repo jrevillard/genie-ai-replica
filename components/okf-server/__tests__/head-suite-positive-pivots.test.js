@@ -47,6 +47,7 @@ const svc = require('../services/head-suite-service');
 const frontmatterService = require('../services/frontmatter-service');
 const repositoryService = require('../services/repository-service');
 const { __mockDb } = require('../shared-lib/db-connection-service');
+const { logger } = require('../shared-lib/logger');
 
 // A NARROW-TOPIC head is the echo scenario's habitat — but rich enough that
 // the pivot rotation is observable (pool > pivots-per-call).
@@ -120,6 +121,26 @@ describe('#2478 — the positive ask is seeded per call', () => {
     const [, p2] = prompts();
     expect(anchorsLine(p2)).toContain('kangaroo-care');
   });
+
+  it('small pools rotate too: a pool of 6 (divides per=6) varies the anchors across calls', async () => {
+    // The degenerate class: pool.length divides per, so a naive
+    // (call * per) % pool.length pins start at 0 forever — byte-identical
+    // anchors on every call, echo loop intact, grace retries wasted. The
+    // stride must be coprime with the pool length. Keywords stay EMPTY so
+    // the pool is exactly 6 and the variation is order-rotation alone.
+    frontmatterService.readFrontmatterFromRepoDoc.mockResolvedValue({
+      ...FM,
+      topic: ['alpha', 'bravo', 'charlie', 'delta', 'echo'],
+      entity: ['foxtrot']
+    });
+    frontmatterService.vllmChatCompletions
+      .mockResolvedValueOnce(llmResponse({ positive: positives(30, 'one'), keywords: [] }))
+      .mockResolvedValueOnce(llmResponse({ positive: positives(10, 'two'), keywords: [] }));
+    await svc.generateSuite('me', ASK, { actor: { user_id: 'u1' } });
+    const [p1, p2] = prompts();
+    expect(anchorsLine(p1)).toContain('alpha');
+    expect(anchorsLine(p2)).not.toBe(anchorsLine(p1));
+  });
 });
 
 describe('#2478 — the bounded stall grace', () => {
@@ -151,5 +172,26 @@ describe('#2478 — the bounded stall grace', () => {
     expect(g.stalled).toBe(true);
     expect(g.kept.positive).toBe(2); // the honest shortfall
     expect(g.calls).toBe(4); // 1 productive + 3 seeded retries (grace = 2)
+    // the retry warn names the counter with the DECLARING warn's spelling —
+    // a consumer keying one field must see both events
+    const retries = logger.warn.mock.calls.filter((c) => c[0] === 'head-suite.generate.no_progress_retry');
+    expect(retries.length).toBeGreaterThan(0);
+    expect(retries.every((c) => 'stall_rounds' in c[1])).toBe(true);
+  });
+
+  it('a cap exit with unmet needs is flagged stalled (interleaved progress never silences it)', async () => {
+    // one NEW positive every call — progress each round, the consecutive
+    // echo grace never fires, and the loop exhausts MAX_CALLS (60) at 60
+    // kept of the 100 asked. The tally must still say stalled:true.
+    let n = 0;
+    frontmatterService.vllmChatCompletions.mockImplementation(async () =>
+      llmResponse({ positive: [{ query: 'dribble facet question ' + ++n, reason: 'r' }], keywords: [] })
+    );
+    const suite = await svc.generateSuite('me', { ...ASK, n_positive: 100 }, { actor: { user_id: 'u1' } });
+    const g = suite.payload.generation;
+    expect(g.calls).toBe(60);
+    expect(g.kept.positive).toBe(60);
+    expect(g.stalled).toBe(true);
+    expect(logger.warn.mock.calls.some((c) => c[0] === 'head-suite.generate.call_cap_unmet')).toBe(true);
   });
 });

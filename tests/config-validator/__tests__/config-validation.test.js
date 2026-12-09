@@ -1427,8 +1427,9 @@ describe('Configuration Validation Suite', () => {
 
     test('env.j2 renders OKF_ENABLED (default 0) and all.yml pins okf_enabled 0', () => {
       expect(ansibleVars.OKF_ENABLED).toBeDefined();
-      // `{{ okf_enabled | default('0') }}` is classified as literal default
-      // '0' (not a jinja expression) — same shape as ENABLE_OBSERVABILITY.
+      // `{{ okf_enabled | default('0') | string | trim }}` is classified as
+      // literal default '0' (not a jinja expression) — same shape as
+      // ENABLE_OBSERVABILITY.
       expect(ansibleVars.OKF_ENABLED.default).toBe('0');
       expect(ansibleVars.OKF_ENABLED.defaultIsJinja).toBe(false);
       expect(allVarsYml).toMatch(/^okf_enabled: "0"$/m);

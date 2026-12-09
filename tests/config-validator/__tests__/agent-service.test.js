@@ -500,7 +500,9 @@ describe('the web-search egress is deployed behind the pii service', () => {
     // render with default('') (or a pii_service_url group var at "") would
     // flip this line to EMPTY (jinja's default fires on undefined only).
     expect(envJ2).toMatch(/PII_SERVICE_URL=\{\{ pii_service_url \| default\('http:\/\/pii-service:8000'\) \}\}/);
-    expect(envJ2).toMatch(/AGENT_WEB_SEARCH_ENABLED=\{\{ agent_web_search_enabled \| default\('0'\) \| string \| trim \}\}/);
+    expect(envJ2).toMatch(
+      /AGENT_WEB_SEARCH_ENABLED=\{\{ agent_web_search_enabled \| default\('0'\) \| string \| trim \}\}/
+    );
     // The DERIVATION, not a passthrough: the pii service runs when EITHER
     // consumer needs it — the OKF pillar or the agent's web search.
     expect(envJ2).toMatch(

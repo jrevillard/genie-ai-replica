@@ -141,3 +141,28 @@ def test_the_same_continuation_without_a_bearer_is_refused_cleanly(service_auth)
         response = client.post("/v1/runs", json=_resume_body(_minted_continuation()))
     assert response.status_code == 401
     assert response.json()["error"] == "unauthorized"
+
+
+def test_the_run_request_carries_the_body_bearer(service_auth, monkeypatch, tmp_path):
+    """The validated bearer is handed to the run itself: the tool adapters'
+    egress reads it from the request, so dropping it would strip every
+    outbound leg of its credential."""
+    from agent.orchestrator import AgentRunRequest
+    from test_app_runs import _runtime, ScriptedLoopModel, multihop_turns
+
+    captured = {}
+    real_init = AgentRunRequest.__init__
+
+    def _capturing_init(self, *args, **kwargs):
+        real_init(self, *args, **kwargs)
+        captured["bearer"] = self.bearer
+
+    async def _fake_runtime():
+        return _runtime(ScriptedLoopModel(multihop_turns()), tmp_path)
+
+    monkeypatch.setattr(AgentRunRequest, "__init__", _capturing_init)
+    monkeypatch.setattr(app_module, "_runtime_off_loop", _fake_runtime)
+    body = _body_with_bearer(service_auth)
+    with TestClient(app_module.app) as client:
+        client.post("/v1/runs", json=body)
+    assert captured["bearer"] == body["bearer"]

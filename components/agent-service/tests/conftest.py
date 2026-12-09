@@ -994,8 +994,9 @@ class UserAuthHarness:
     """What an ingress-auth test drives: settled env, the patched Keycloak
     round trip serving the session JWKS, and the mint helper."""
 
-    def __init__(self, mint):
+    def __init__(self, mint, keys):
         self._mint = mint
+        self._keys = keys
 
     @staticmethod
     def public_issuer() -> str:
@@ -1011,6 +1012,10 @@ class UserAuthHarness:
 
     def mint(self, claims: dict, *, kid: str = "test-key") -> str:
         return self._mint(claims, kid=kid)
+
+    def keys(self) -> list:
+        """The session JWKS keys (what the patched Keycloak round trip serves)."""
+        return self._keys()
 
     def claims(self, **overrides) -> dict:
         """The default valid-claims shape (public issuer, a user subject,
@@ -1045,7 +1050,8 @@ def service_auth(monkeypatch, service_keypair):
     monkeypatch.setattr(auth_module, "_fetch_jwks_http", _fetch_http)
     auth_module._reset_for_testing()
     yield UserAuthHarness(
-        lambda claims, kid="test-key": jwt.encode(claims, pem, algorithm="RS256", headers={"kid": kid})
+        lambda claims, kid="test-key": jwt.encode(claims, pem, algorithm="RS256", headers={"kid": kid}),
+        lambda: jwks["keys"],
     )
     auth_module._reset_for_testing()
 

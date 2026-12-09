@@ -128,17 +128,64 @@ def test_the_jwks_unreachable_with_a_warm_cache_still_validates(service_auth, mo
     assert len(calls) == 1
 
 
-def test_a_cached_empty_document_does_not_refetch_on_every_request(service_auth, monkeypatch):
-    """A realm mid-import can serve an EMPTY key document. It is a fetched
-    fact: the TTL engages, and during an outage the failed refresh is
-    bounded to one per window (not one per request)."""
+def test_an_empty_document_is_never_a_warm_cache(service_auth, monkeypatch):
+    """The fleet's truthiness rule: an EMPTY answer is not a warm cache. A
+    recovered Keycloak is picked up on the NEXT request (no 5-minute 401
+    window), and an outage afterwards is the typed 503, never a bad-token
+    401."""
 
     async def _empty_fetch():
         return []
 
     monkeypatch.setattr(auth, "_fetch_jwks_http", _empty_fetch)
+    token = service_auth.mint(service_auth.claims())
+    with pytest.raises(auth.UserUnauthorized):  # no key matches
+        _validate(token)
+
+    # Keycloak recovers: the very next request fetches the real keys.
+    async def _real_fetch():
+        return service_auth.keys()
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _real_fetch)
+    assert _validate(token)["sub"] == service_auth.subject()
+
+    # Now an outage: the keys are warm, so the cached set serves (200).
+    async def _broken_fetch():
+        raise ConnectionError("keycloak unreachable")
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _broken_fetch)
+    auth._jwks_fetched_at -= auth._JWKS_CACHE_TTL_SECONDS + 1
+    assert _validate(token)["sub"] == service_auth.subject()
+
+
+def test_an_outage_with_only_an_empty_document_answers_the_typed_503(service_auth, monkeypatch):
+    """An empty cached document plus an outage is an IdP outage (503-class),
+    never a 401 that reads as a bad token."""
+
+    async def _empty_fetch():
+        return []
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _empty_fetch)
+    token = service_auth.mint(service_auth.claims())
     with pytest.raises(auth.UserUnauthorized):
-        _validate(service_auth.mint(service_auth.claims()))
+        _validate(token)
+
+    async def _broken_fetch():
+        raise ConnectionError("keycloak unreachable")
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _broken_fetch)
+    with pytest.raises(auth.IdentityProviderUnavailable):
+        _validate(token)
+
+
+def test_the_jwks_unreachable_with_a_warm_cache_still_validates(service_auth, monkeypatch):
+    """Keycloak down AFTER a successful fetch: the cached keys keep serving —
+    a rotation-less outage must not take the seam down with the IdP. The
+    cache is AGED first, so the stale-serving branch (not the fresh fast
+    path) is what answers."""
+    token = service_auth.mint(service_auth.claims())
+    _validate(token)  # warms the cache
+    auth._jwks_fetched_at -= auth._JWKS_CACHE_TTL_SECONDS + 1
 
     calls = []
 
@@ -147,12 +194,9 @@ def test_a_cached_empty_document_does_not_refetch_on_every_request(service_auth,
         raise ConnectionError("keycloak unreachable")
 
     monkeypatch.setattr(auth, "_fetch_jwks_http", _broken_fetch)
-    auth._jwks_fetched_at -= auth._JWKS_CACHE_TTL_SECONDS + 1  # the window expires
-    token = service_auth.mint(service_auth.claims())
-    for _ in range(5):
-        with pytest.raises(auth.UserUnauthorized):
-            _validate(token)
-    assert len(calls) == 1  # ONE failed refresh per window, not one per request
+    payload = _validate(token)
+    assert payload["sub"] == service_auth.subject()
+    assert len(calls) == 1
 
 
 def test_the_gate_returns_the_claims_of_a_valid_bearer(service_auth):
@@ -224,3 +268,60 @@ def test_an_empty_answer_keeps_a_warm_cache_serving(service_auth, monkeypatch):
     monkeypatch.setattr(auth, "_fetch_jwks_http", _empty_fetch)
     payload = _validate(token)
     assert payload["sub"] == service_auth.subject()
+
+
+def test_concurrent_cold_requests_share_one_fetch(service_auth, monkeypatch):
+    """Single-flight: N concurrent cold requests coalesce into ONE Keycloak GET."""
+
+    calls = []
+
+    async def _slow_fetch():
+        calls.append(1)
+        await asyncio.sleep(0.01)
+        return service_auth.keys()
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _slow_fetch)
+    token = service_auth.mint(service_auth.claims())
+
+    async def _many():
+        return await asyncio.gather(*(auth.validate_user_bearer(token) for _ in range(5)))
+
+    results = asyncio.run(_many())
+    assert len(results) == 5
+    assert len(calls) == 1
+
+
+def test_a_warm_cache_never_takes_the_lock(service_auth, monkeypatch):
+    """The fast path: a fresh cache answers without the lock (a lock-taking
+    fast path would serialize every authenticated request)."""
+    token = service_auth.mint(service_auth.claims())
+    _validate(token)  # warms the cache
+
+    async def _no_lock():
+        raise AssertionError("the warm fast path must not take the lock")
+
+    monkeypatch.setattr(auth, "_jwks_lock", _no_lock)
+    payload = _validate(token)
+    assert payload["sub"] == service_auth.subject()
+
+
+def test_an_issuer_that_merely_extends_the_real_one_is_refused(service_auth):
+    """The issuer check is EXACT membership, not a prefix match."""
+    near_miss = service_auth.claims(iss=service_auth.public_issuer() + "-evil")
+    with pytest.raises(auth.UserUnauthorized):
+        _validate(service_auth.mint(near_miss))
+
+
+def test_any_fetch_exception_is_an_idp_outage(service_auth, monkeypatch):
+    """The outage catch is broad by design: every transport failure class
+    (httpx timeouts included) maps to the typed 503, never an escape."""
+
+    class ConnectTimeout(Exception):
+        pass
+
+    async def _timeout_fetch():
+        raise ConnectTimeout("connect timeout")
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _timeout_fetch)
+    with pytest.raises(auth.IdentityProviderUnavailable):
+        _validate(service_auth.mint(service_auth.claims()))

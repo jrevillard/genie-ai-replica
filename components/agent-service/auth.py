@@ -133,11 +133,18 @@ async def _fetch_jwks_http() -> list[dict[str, Any]]:
         response = await client.get(_jwks_uri())
         response.raise_for_status()
         payload = response.json()
-    return payload.get("keys", [])
+    keys = payload.get("keys", []) if isinstance(payload, dict) else []
+    # A proxy page or a mid-import realm can answer a non-list: it is a
+    # malformed DOCUMENT, handled like an empty one (never an AttributeError
+    # on every request).
+    return [key for key in keys if isinstance(key, dict)] if isinstance(keys, list) else []
 
 
 def _cache_is_fresh(now: float) -> bool:
-    return _jwks_keys is not None and (now - _jwks_fetched_at) < _JWKS_CACHE_TTL_SECONDS
+    # Truthiness, the fleet validator's rule: an EMPTY set is not a warm
+    # cache (a realm mid-import answered empty; the next request must retry,
+    # and an outage with no keys is the typed 503, never a bad-token 401).
+    return bool(_jwks_keys) and (now - _jwks_fetched_at) < _JWKS_CACHE_TTL_SECONDS
 
 
 async def _fetch_jwks() -> list[dict[str, Any]]:
@@ -156,7 +163,7 @@ async def _fetch_jwks() -> list[dict[str, Any]]:
         try:
             keys = await _fetch_jwks_http()
         except Exception as exc:
-            if _jwks_keys is not None:
+            if _jwks_keys:
                 # The failed attempt still counts as an attempt: without
                 # moving the timestamp (read AFTER the awaited attempt), an
                 # outage re-fetches on every request instead of once per
@@ -166,7 +173,7 @@ async def _fetch_jwks() -> list[dict[str, Any]]:
                 return _jwks_keys
             logger.error("JWKS fetch failed and no cached keys: %s", exc)
             raise IdentityProviderUnavailable(str(exc)) from exc
-        if not keys and _jwks_keys is not None:
+        if not keys and _jwks_keys:
             # A realm mid-import can answer EMPTY: that is not a refresh
             # (the fleet validator's rule). The warm set keeps serving.
             _jwks_fetched_at = time.time()
@@ -222,7 +229,8 @@ async def validate_user_bearer(token: str | None) -> dict[str, Any]:
         raise UserUnauthorized("bearer failed validation") from exc
 
     issuers = _expected_issuers()
-    if payload.get("iss") not in issuers:
+    issuer = payload.get("iss")
+    if not isinstance(issuer, str) or issuer not in issuers:
         # The refusal names the fact, never the deployment's issuer set:
         # a caller must not learn which hosts this deployment accepts.
         raise UserUnauthorized("bearer issuer is not this deployment's realm")

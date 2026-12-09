@@ -214,10 +214,10 @@ def run(
     trace_timeout_s: float,
 ) -> dict:
     # The caller's realm bearer is resolved HERE, the eval layer that owns
-    # the token machinery (the protocol layer stays bearer-agnostic): TTL
-    # refresh before each case. A 401 mid-case is recorded as the row's
-    # outcome — the token's TTL-bounded refresh is what keeps it from
-    # expiring mid-run, there is no per-row retry.
+    # the token machinery (the protocol layer stays bearer-agnostic): a
+    # TTL-bounded refresh before each case (`_maybe_refresh_token` is a
+    # no-op until the margin is crossed). A 401 mid-case is recorded as the
+    # row's outcome — there is no per-row retry.
     rows: list[dict] = []
     for case in cases:
         started = time.time()

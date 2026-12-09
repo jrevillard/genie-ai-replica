@@ -337,6 +337,18 @@ describe('adapters/arangodb conversation-store', () => {
     expect(db.query.mock.calls[0][0].bindVars).toMatchObject({ value0: 'users/u1', value1: false, value2: null });
   });
 
+  it('guards the conversation list against dangling user edges', async () => {
+    const db = fakeDb();
+
+    await createConversationStore({ getDb: () => db }).findUserConversations('u1', { limit: 10, offset: 0 });
+
+    const [template] = db.query.mock.calls[0];
+    expect(template.query.indexOf('FILTER conversation != null')).toBeGreaterThan(-1);
+    expect(template.query.indexOf('FILTER conversation != null')).toBeLessThan(
+      template.query.indexOf('conversation.isArchived')
+    );
+  });
+
   it('binds each query the identifier it filters on', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });

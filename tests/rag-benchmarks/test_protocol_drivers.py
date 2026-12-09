@@ -2293,3 +2293,31 @@ def test_config_c_retries_once_on_401_with_a_forced_refresh(tmp_path, monkeypatc
     # (force=True for the retry; the per-case resolution before each open
     # calls it without force)
     assert refreshed[0] is True
+
+
+def test_config_c_records_a_persistent_401_after_one_retry(tmp_path, monkeypatch):
+    """The retry cannot mask a genuine refusal: a second 401 is recorded as
+    the seam's answer (two opens, no loop)."""
+    import sys
+    import types
+
+    fake_run_eval = types.ModuleType("run_eval")
+    fake_run_eval._refresh_configured = lambda: True
+    fake_run_eval._maybe_refresh_token = lambda force=False: True
+    monkeypatch.setitem(sys.modules, "run_eval", fake_run_eval)
+    monkeypatch.setenv("E2E_BEARER_TOKEN", "a-token")
+
+    class TwoRefusals:
+        def __init__(self):
+            self.requests = []
+
+        def open_run(self, url, payload, timeout, verify_tls=False):
+            self.requests.append(payload)
+            return FakeRunStream(status=401, error_body={"error": "unauthorized"})
+
+    transport = TwoRefusals()
+    case = {"id": "q1", "query": "What?", "case_class": "answerable"}
+    row = drivers.run_one_case_c(case, base_url="http://agent:8000", transport=transport, bearer="Bearer stale")
+    assert len(transport.requests) == 2
+    assert row["outcome"] == "http_error"
+    assert row["error"] == {"error": "unauthorized"}

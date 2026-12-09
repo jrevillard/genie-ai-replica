@@ -193,7 +193,6 @@ def test_a_retired_kid_is_not_served_from_the_parsed_cache(service_auth, monkeyp
     carries must stop validating at once (the parsed cache follows the raw
     document, it never outlives it)."""
     import jwt
-    from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
 
     token = service_auth.mint(service_auth.claims())

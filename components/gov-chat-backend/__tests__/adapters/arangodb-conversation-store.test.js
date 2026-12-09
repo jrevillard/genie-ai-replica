@@ -1,14 +1,22 @@
 // Unit test of the arangodb conversation-store adapter with a fake db: the
-// service suite mocks `aql` as a plain tag, so a mistyped collection name in
-// the moved AQL would stay green there. Here the tagged template is readable.
+// service suite mocks `aql` as a plain tag, so a mistyped collection name or a
+// swapped result field in the moved AQL would stay green there. Here each
+// query answers a marker derived from its own AQL text, so both mutations bite.
 const { createConversationStore } = require('../../src/adapters/arangodb/conversation-store');
 
-function cursorOf(values) {
-  return { all: jest.fn().mockResolvedValue(values) };
+// The first known collection a query reads, used as that query's answer.
+const COLLECTIONS = ['messages', 'conversationCategories', 'userConversations', 'conversationFiles'];
+
+function markerOf(queryText) {
+  return (
+    COLLECTIONS.find((name) => queryText.includes(`IN ${name} `) || queryText.includes(`IN ${name}\n`)) || 'unknown'
+  );
 }
 
 function fakeDb() {
-  const query = jest.fn((template) => Promise.resolve(cursorOf([template])));
+  const query = jest.fn((template) =>
+    Promise.resolve({ all: jest.fn().mockResolvedValue([markerOf(template.query)]) })
+  );
   return { query };
 }
 
@@ -33,34 +41,37 @@ describe('adapters/arangodb conversation-store', () => {
     expect(detail).toMatchObject({ _key: 'abc', title: 't' });
   });
 
-  it('merges the four related queries into the document', async () => {
+  it('puts each query result in its own field', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });
 
     const detail = await storeOn(db).findConversationDetail('abc');
 
     expect(db.query).toHaveBeenCalledTimes(4);
-    expect(Array.isArray(detail.messages)).toBe(true);
-    expect(Array.isArray(detail.categories)).toBe(true);
-    expect(Array.isArray(detail.owners)).toBe(true);
-    expect(Array.isArray(detail.files)).toBe(true);
+    expect(detail.messages).toEqual(['messages']);
+    expect(detail.categories).toEqual(['conversationCategories']);
+    expect(detail.owners).toEqual(['userConversations']);
+    expect(detail.files).toEqual(['conversationFiles']);
   });
 
-  it('queries the right collections in the right role', async () => {
+  it('reads every collection the detail composes', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });
 
     await storeOn(db).findConversationDetail('abc');
 
-    // The real aql tag yields { query, bindVars }: `query` is the AQL text.
-    const texts = db.query.mock.calls.map(([template]) => template.query);
-    const joined = texts.join('\n');
-    expect(joined).toContain('FOR msg IN messages');
-    expect(joined).toContain('FOR edge IN queryMessages');
-    expect(joined).toContain('FOR edge IN conversationCategories');
-    expect(joined).toContain('FOR edge IN userConversations');
-    expect(joined).toContain('FOR doc IN conversationFiles');
-    // The messages query is the one that joins the query link.
-    expect(texts.find((t) => t.includes('FOR msg IN messages'))).toContain('FOR q IN queries');
+    const joined = db.query.mock.calls.map(([template]) => template.query).join('\n');
+    for (const collection of [
+      'messages',
+      'queryMessages',
+      'queries',
+      'conversationCategories',
+      'serviceCategories',
+      'userConversations',
+      'users',
+      'conversationFiles'
+    ]) {
+      expect(joined).toMatch(new RegExp(`IN ${collection}\\b`));
+    }
   });
 });

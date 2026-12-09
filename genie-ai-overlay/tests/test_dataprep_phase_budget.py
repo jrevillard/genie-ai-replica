@@ -1589,6 +1589,10 @@ class TestTheGraphPhaseIsCeilinged:
         monkeypatch.setattr(dataprep, "DATAPREP_LLM_PHASE_TIMEOUT_SECONDS", 0.3)
         monkeypatch.setattr(dataprep, "DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS", 5.0)
         monkeypatch.setattr(dataprep, "DATAPREP_LLM_PROGRESS_INTERVAL_SECONDS", 60.0)
+        # The module-level gate caches a semaphore bound to whichever event
+        # loop first used it (an earlier test's, already closed): a stale one
+        # raises inside the batch and the ingest fails for the wrong reason.
+        monkeypatch.setattr(dataprep, "_BATCH_GATE", None)
         monkeypatch.setattr(dataprep, "_PHASE_CANCEL_GRACE_SECONDS", 0.2)
         monkeypatch.setattr(dataprep, "_GRAPH_WRITER_SETTLE_SECONDS", 0.05)
         monkeypatch.setattr(dataprep, "_global_batch_gate", lambda: asyncio.Semaphore(4))

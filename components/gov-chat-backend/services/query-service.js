@@ -8,20 +8,9 @@ const api = require('@opentelemetry/api');
 const { parsePositiveInt } = require('../shared-lib');
 const retrievalConfigClient = require('./retrieval-config-client');
 
-// Pick the user-visible question to store in queries.text for the Query Inspector.
-// Order of preference:
-//   1. `queryData.userQuestion` — the frontend's visibleText/typed text (the only
-//      value that matches what the user saw in the chat, even when the dual-prompt
-//      mechanism replaces the last user message in `messages` with a hidden
-//      persona/system prompt for OPEA). MUST be a string — non-string inputs
-//      (objects, arrays, numbers) would coerce to "[object Object]" and pollute
-//      the Inspector. We log + reject.
-//   2. The last user-role message in `messages` — correct for un-swapped flows.
-//   3. The tail of `messages` — defensive fallback for any shape we don't
-//      recognise. Skips empty/whitespace entries so a leftover streaming
-//      placeholder (isStreaming flag absent OR content empty) can never win.
+// The user-visible question stored in queries.text for the Query Inspector is
+// picked by src/domain/chat/pick-user-text (its header states the contract).
 //
-// Returned values are always trimmed strings (never raw, never null).
 // The OPEA upstream is deployment configuration. Compose and the Helm chart
 // both set OPEA_HOST; the fallback is the Compose service name so an unset
 // variable points at the documented topology rather than a hostname that

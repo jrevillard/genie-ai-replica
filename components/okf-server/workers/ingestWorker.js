@@ -1253,7 +1253,10 @@ async function _processOneJob() {
             : 'Ingest worker: stale-reclaim probe found a LIVE dataprep task — the defer did NOT land (the lease was lost)',
           { concept_id: conceptId, parked }
         );
-        recordJob('deferred_live', job.repo_id);
+        // The counter states what HAPPENED, like the log: a refused release
+        // (the lease was lost) did not defer this row — another replica owns
+        // it — and counting it as a defer would hide the loss.
+        recordJob(parked ? 'deferred_live' : 'lease_lost', job.repo_id);
         return { outcome: 'deferred_live', concept_id: conceptId };
       }
     }

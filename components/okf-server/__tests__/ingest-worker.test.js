@@ -10,8 +10,14 @@ jest.mock('../shared-lib/logger', () => ({
 jest.mock('../shared-lib/tracing', () => ({
   withSpan: jest.fn(async (name, fn) => fn({ setAttribute: jest.fn() }))
 }));
+// The job-outcome counter's adds are CAPTURED so a test can pin the bucket
+// a cycle was recorded under (a defer that never landed must not be counted
+// as one).
+const mockMetricAdds = [];
 jest.mock('../shared-lib/metrics', () => ({
-  getMeter: () => ({ createCounter: () => ({ add: jest.fn() }) })
+  getMeter: () => ({
+    createCounter: () => ({ add: (...args) => mockMetricAdds.push(args) })
+  })
 }));
 // LIVE-COUNT reader (settle reconciliation tests): counts the mock db store
 // exactly like the real service counts rows. Declared `mock`-prefixed so the
@@ -174,6 +180,7 @@ function releasePatches() {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockMetricAdds.length = 0;
   // mockReset drops persisted mockRejectedValue implementations (leak from
   // earlier tests) — then re-pin the default happy kick.
   authedAxios.post.mockReset();
@@ -2053,6 +2060,10 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     const info = logger.info.mock.calls.map((c) => String(c[0]));
     expect(info.some((m) => m.includes('the defer did NOT land'))).toBe(true);
     expect(info.some((m) => m.includes('extending defer'))).toBe(false);
+    // and the COUNTER says so too — the cycle is not recorded as a defer
+    const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
+    expect(buckets).toContain('lease_lost');
+    expect(buckets).not.toContain('deferred');
   });
 
   test('a refused stale-reclaim defer does NOT claim the row was deferred', async () => {
@@ -2084,6 +2095,9 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     const info = logger.info.mock.calls.map((c) => String(c[0]));
     expect(info.some((m) => m.includes('the defer did NOT land'))).toBe(true);
     expect(info.some((m) => m.includes('LIVE dataprep task — deferring'))).toBe(false);
+    const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
+    expect(buckets).toContain('lease_lost');
+    expect(buckets).not.toContain('deferred_live');
   });
 
   test('a refused window-expiry defer does NOT claim the row was parked', async () => {
@@ -2102,14 +2116,21 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
       return { status: 200 };
     });
     refuseReleases();
-    const res = await worker._processOneJob();
-    expect(res.outcome).toBe('deferred');
-    const info = logger.info.mock.calls.map((c) => String(c[0]));
-    expect(info.some((m) => m.includes('the defer did NOT land'))).toBe(true);
-    expect(info.some((m) => m.includes('deferred, no retract/re-kick'))).toBe(false);
-    delete process.env.OKF_JOB_WINDOW_ADAPTIVE;
-    delete process.env.OKF_JOB_WINDOW_FLOOR_MS;
-    delete process.env.OKF_JOB_WINDOW_SEC_PER_CHUNK_MS;
+    try {
+      const res = await worker._processOneJob();
+      expect(res.outcome).toBe('deferred');
+      const info = logger.info.mock.calls.map((c) => String(c[0]));
+      expect(info.some((m) => m.includes('the defer did NOT land'))).toBe(true);
+      expect(info.some((m) => m.includes('deferred, no retract/re-kick'))).toBe(false);
+      const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
+      expect(buckets).toContain('lease_lost');
+      expect(buckets).not.toContain('deferred');
+    } finally {
+      // The env knobs must not leak into the next test in this worker.
+      delete process.env.OKF_JOB_WINDOW_ADAPTIVE;
+      delete process.env.OKF_JOB_WINDOW_FLOOR_MS;
+      delete process.env.OKF_JOB_WINDOW_SEC_PER_CHUNK_MS;
+    }
   });
 
   test('a refused re-index reset does NOT claim the concept was reset', async () => {

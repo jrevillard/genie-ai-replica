@@ -89,11 +89,15 @@ spec:
       nodes — without it, a second replica buys nothing against a node
       loss. Absent for every other service (the knob is optional, and the
       render is byte-identical when it is).
-      The label selector is FILLED IN here unless the constraint carries
-      its own: it names the pods' labels, which carry the release name, and
-      an EMPTY selector matches NO pods upstream —
-      LabelSelectorAsSelector(nil) is labels.Nothing() — so a constraint
-      without one counts nothing and never binds. */}}
+      The release labels are MERGED into whatever label selector the
+      constraint carries — an ABSENT one, an explicitly null one, or a
+      partial one is completed with them. Upstream resolves a nil selector
+      to labels.Nothing(), which matches NO pods: such a constraint counts
+      nothing and never binds. And a constraint that does not carry the
+      release's labels would count pods this workload does not own — on a
+      multi-release cluster another release's pods would be spread against
+      this workload's disruption budget. An operator who names extra labels
+      narrows the constraint; nobody can empty it. */}}
       {{- with $svc.topologySpreadConstraints }}
       topologySpreadConstraints:
         {{- $spreadLabels := dict
@@ -103,11 +107,10 @@ spec:
         -}}
         {{- $filled := list -}}
         {{- range . -}}
-        {{- if hasKey . "labelSelector" -}}
-        {{- $filled = append $filled . -}}
-        {{- else -}}
-        {{- $filled = append $filled (merge (dict "labelSelector" (dict "matchLabels" $spreadLabels)) .) -}}
-        {{- end -}}
+        {{- $own := deepCopy (.labelSelector | default dict) -}}
+        {{- $match := mergeOverwrite $spreadLabels ($own.matchLabels | default dict) -}}
+        {{- $_ := set $own "matchLabels" $match -}}
+        {{- $filled = append $filled (merge (omit (deepCopy .) "labelSelector") (dict "labelSelector" $own)) -}}
         {{- end -}}
         {{- toYaml $filled | nindent 8 }}
       {{- end }}

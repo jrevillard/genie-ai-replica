@@ -1341,7 +1341,10 @@ expect_doc_contains_all "the OKF tier's budget keeps one pod standing" \
 #     label selector matches NO pods upstream (LabelSelectorAsSelector(nil)
 #     is labels.Nothing()), counts nothing and never binds - so the guard
 #     asserts the selector the factory fills in, beside the constraint's
-#     own fields.
+#     own fields. The component needle is the UNQUOTED spelling on purpose:
+#     the pod template's label block quotes that value, so only the
+#     constraint's selector can satisfy this needle - a guard satisfied by
+#     the pod labels would pass an inert or partial selector.
 expect_doc_contains_all "the OKF tier's replicas are spread apart" \
   "Deployment:test-genieai-umbrella-okf-server" \
   "topologySpreadConstraints:" \
@@ -1350,8 +1353,7 @@ expect_doc_contains_all "the OKF tier's replicas are spread apart" \
   "whenUnsatisfiable: ScheduleAnyway" \
   "labelSelector:" \
   "matchLabels:" \
-  "app.kubernetes.io/instance: test" \
-  "app.kubernetes.io/component: \"okf-server\"" \
+  "app.kubernetes.io/component: okf-server" \
   -- $(valid_flags) $(okf_flags)
 
 if [ "${fails}" -ne 0 ]; then

@@ -871,7 +871,7 @@
             },
             "topologySpreadConstraints": {
               "type": ["array", "null"],
-              "description": "The pods' spread constraints. The HA posture needs the replicas APART: without a spread constraint both can land on one node, and the second replica buys nothing against a node loss. The template fills in the label selector (it names the release)."
+              "description": "The pods' spread constraints. The HA posture needs the replicas APART: without a spread constraint both can land on one node, and the second replica buys nothing against a node loss. The template merges the release labels into whatever label selector a constraint carries - a nil selector matches no pods upstream."
             }
           }
         },

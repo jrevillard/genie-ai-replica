@@ -249,11 +249,14 @@ then 1). A null count is NOT an error — it is the chart's own "unset, the
 profile applies" spelling. */ -}}
 {{- $replicasRaw := $okfSvc.replicas -}}
 {{- if not (kindIs "invalid" $replicasRaw) -}}
+{{- /* The type check is the second line of defence (the schema types the
+count integer|null and refuses a non-integer first — the chart's other
+count guards work the same way). The "below the floor" case is NOT checked
+here: the schema's minimum 2 rejects it before the template runs, and the
+floor below judges the RESOLVED count (a profile can resolve an unset one
+to less). */ -}}
 {{- if not (or (kindIs "float64" $replicasRaw) (kindIs "int64" $replicasRaw)) -}}
 {{- fail (printf "okf-server: the replica count must be an integer, got %T (%v) — set okf.server.replicas (or services.okf-server.replicas)" $replicasRaw $replicasRaw) -}}
-{{- end -}}
-{{- if lt (int $replicasRaw) 1 -}}
-{{- fail (printf "okf-server: the replica count must be at least 1, got %d" (int $replicasRaw)) -}}
 {{- end -}}
 {{- end -}}
 {{- /* THE FLOOR (ADR agentic-018 T13: "replicas ≥ 2"): okf-server is the

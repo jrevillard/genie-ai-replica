@@ -230,11 +230,10 @@ function createConversationStore({ getDb }) {
     },
 
     async findFolderDetail(folderId) {
-      const db = getDb();
       // Accept a full document id like every sibling read: the relations
       // address folders/<key>, never folders/folders/<key>.
       const folderKey = documentKey(folderId);
-      const folder = await db.collection('folders').document(folderKey);
+      const folder = await getDb().collection('folders').document(folderKey);
       const folderFullId = `folders/${folderKey}`;
 
       const [conversations, owners, childFolders] = await Promise.all([

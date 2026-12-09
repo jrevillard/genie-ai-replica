@@ -315,8 +315,7 @@ the REALM the caller's own token was minted against (the PUBLIC issuer —
 the issuer the browser's session carries) and the container-reachable
 JWKS host (the in-cluster Keycloak Service; the ingress fetches the
 realm's keys there on a cold cache). No credential, no secret: the caller
-presents its OWN user token and the ingress refuses a run whose asserted
-caller is not that token's subject. The rows live inside the list literal
+presents its OWN user token. The rows live inside the list literal
 below, so their comment lives HERE — a comment inside list(...) is a parse
 error. */ -}}
 {{- $tuningEnv := list

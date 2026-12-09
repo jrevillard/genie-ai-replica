@@ -1626,8 +1626,7 @@ services:
       # browser's session carries) — and the container-reachable JWKS
       # host (empty by default: the validator falls back to the Compose
       # service DNS). No credential and no secret: the caller presents
-      # its OWN user token, and the ingress refuses a run whose asserted
-      # caller is not that token's subject.
+      # its OWN user token.
       - KEYCLOAK_URL=https://${NGINX_PUBLIC_DOMAIN:-localhost}${NGINX_HTTPS_PORT:+:${NGINX_HTTPS_PORT}}/auth
       - KEYCLOAK_INTERNAL_URL=${KEYCLOAK_INTERNAL_URL:-}
       - KC_REALM=${KEYCLOAK_REALM:-genie}

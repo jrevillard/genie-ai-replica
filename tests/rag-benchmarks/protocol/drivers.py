@@ -1059,6 +1059,22 @@ def eval_caller_bearer() -> str | None:
     return f"Bearer {token}"
 
 
+def _force_refresh_token() -> bool:
+    """Force ONE refresh of the eval's realm bearer (the A leg's 401
+    reaction). False when the toolchain is not configured for refresh or the
+    refresh fails: the row then records the 401 as it stands."""
+    try:
+        import run_eval
+    except ImportError:
+        return False
+    if not run_eval._refresh_configured():
+        return False
+    try:
+        return bool(run_eval._maybe_refresh_token(force=True))
+    except Exception:
+        return False
+
+
 def c_payload_for_case(case: dict, deadline_ms: int, bearer: str | None = None) -> dict:
     """The ``RunRequestBody`` shape: question, deadline, trusted caller context.
 
@@ -1163,6 +1179,12 @@ def run_one_case_c(
         # socket timeout) is a typed stream_error row for THIS case — the run
         # continues, it never dies untyped.
         stream = transport.open_run(url, c_payload_for_case(case, deadline_ms, bearer), timeout_s)
+        if stream.status == 401 and _force_refresh_token():
+            # The A leg's 401 reaction: an expired mid-run token must not be
+            # recorded as the seam's behaviour. Refresh once and re-open.
+            stream.close()
+            bearer = eval_caller_bearer()
+            stream = transport.open_run(url, c_payload_for_case(case, deadline_ms, bearer), timeout_s)
         if stream.status >= 400:
             body = stream.error_body or {}
             outcome = _outcome_for_http(stream.status, body)

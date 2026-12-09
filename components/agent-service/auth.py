@@ -144,6 +144,11 @@ async def _fetch_jwks() -> list[dict[str, Any]]:
             keys = await _fetch_jwks_http()
         except Exception as exc:
             if _jwks_keys is not None:
+                # The failed attempt still counts as an attempt: without
+                # moving the timestamp, an outage (or a cached EMPTY
+                # document) re-fetches on every request instead of once
+                # per TTL window.
+                _jwks_fetched_at = now
                 logger.warning("JWKS refresh failed, using cached keys: %s", exc)
                 return _jwks_keys
             logger.error("JWKS fetch failed and no cached keys: %s", exc)

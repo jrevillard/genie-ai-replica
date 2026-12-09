@@ -2203,15 +2203,6 @@ def test_default_a_query_redrives_once_on_403_after_a_forced_refresh(monkeypatch
 
 
 # ---------------------------------------------------------------------------
-# The config-C leg's CALLER identity (#2369)
-#
-# The run ingress authenticates the caller as the USER: the body carries
-# the realm bearer and the asserted caller IS its subject. The driver
-# therefore drives the seam with the eval's own realm identity.
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
 # The config-C leg's caller bearer (#2369)
 #
 # The run ingress authenticates the caller's own bearer (ADR agentic-015
@@ -2265,3 +2256,40 @@ def test_the_eval_caller_bearer_is_none_without_a_realm_token(monkeypatch):
     monkeypatch.delenv("E2E_BEARER_TOKEN", raising=False)
 
     assert drivers.eval_caller_bearer() is None
+
+
+def test_config_c_retries_once_on_401_with_a_forced_refresh(tmp_path, monkeypatch):
+    """The A leg's 401 reaction on the C leg: an expired mid-run token is
+    refreshed once and the run re-opened, so its 401 is never recorded as
+    the seam's behaviour."""
+    import sys
+    import types
+
+    refreshed = []
+    fake_run_eval = types.ModuleType("run_eval")
+    fake_run_eval._refresh_configured = lambda: True
+    fake_run_eval._maybe_refresh_token = lambda force=False: refreshed.append(force) or True
+    monkeypatch.setitem(sys.modules, "run_eval", fake_run_eval)
+    monkeypatch.setenv("E2E_BEARER_TOKEN", "a-fresh-token")
+
+    refused = FakeRunStream(status=401, error_body={"error": "unauthorized"})
+    served = FakeRunStream(events=_answered_events())
+
+    class TwoStreams:
+        def __init__(self):
+            self.streams = [refused, served]
+            self.requests = []
+
+        def open_run(self, url, payload, timeout, verify_tls=False):
+            self.requests.append(payload)
+            return self.streams.pop(0)
+
+    transport = TwoStreams()
+    case = {"id": "q1", "query": "What?", "case_class": "answerable"}
+    row = drivers.run_one_case_c(case, base_url="http://agent:8000", transport=transport, bearer="Bearer stale")
+    assert row["outcome"] == "answered"
+    assert len(transport.requests) == 2
+    assert transport.requests[1]["bearer"] == "Bearer a-fresh-token"
+    # (force=True for the retry; the per-case resolution before each open
+    # calls it without force)
+    assert refreshed[0] is True

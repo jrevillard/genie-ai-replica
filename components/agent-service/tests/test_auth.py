@@ -134,16 +134,50 @@ def test_an_empty_jwks_document_engages_the_cache(service_auth, monkeypatch):
 
 def test_the_jwks_unreachable_with_a_warm_cache_still_validates(service_auth, monkeypatch):
     """Keycloak down AFTER a successful fetch: the cached keys keep serving —
-    a rotation-less outage must not take the seam down with the IdP."""
+    a rotation-less outage must not take the seam down with the IdP. The
+    cache is AGED first, so the stale-serving branch (not the fresh fast
+    path) is what answers."""
     token = service_auth.mint(service_auth.claims())
     _validate(token)  # warms the cache
+    auth._jwks_fetched_at -= auth._JWKS_CACHE_TTL_SECONDS + 1
+
+    calls = []
 
     async def _broken_fetch():
+        calls.append(1)
         raise ConnectionError("keycloak unreachable")
 
     monkeypatch.setattr(auth, "_fetch_jwks_http", _broken_fetch)
     payload = _validate(token)
     assert payload["sub"] == service_auth.subject()
+    assert len(calls) == 1
+
+
+def test_a_cached_empty_document_does_not_refetch_on_every_request(service_auth, monkeypatch):
+    """A realm mid-import can serve an EMPTY key document. It is a fetched
+    fact: the TTL engages, and during an outage the failed refresh is
+    bounded to one per window (not one per request)."""
+
+    async def _empty_fetch():
+        return []
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _empty_fetch)
+    with pytest.raises(auth.UserUnauthorized):
+        _validate(service_auth.mint(service_auth.claims()))
+
+    calls = []
+
+    async def _broken_fetch():
+        calls.append(1)
+        raise ConnectionError("keycloak unreachable")
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _broken_fetch)
+    auth._jwks_fetched_at -= auth._JWKS_CACHE_TTL_SECONDS + 1  # the window expires
+    token = service_auth.mint(service_auth.claims())
+    for _ in range(5):
+        with pytest.raises(auth.UserUnauthorized):
+            _validate(token)
+    assert len(calls) == 1  # ONE failed refresh per window, not one per request
 
 
 def test_the_issuer_set_covers_both_hosts_of_the_same_deployment(service_auth):

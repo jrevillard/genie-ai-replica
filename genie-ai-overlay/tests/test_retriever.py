@@ -1123,6 +1123,52 @@ class TestCheckBm25View:
         assert retriever._check_bm25_view("GRAPH") is True
         assert retriever._check_bm25_view("GRAPH") is True  # good spec caches again
 
+    def test_cached_good_spec_within_ttl_is_not_rechecked(self):
+        # !1344 global review 2 — a confirmed-good spec is trusted inside the
+        # recheck TTL: the cache keeps doing its one-round-trip-per-window job.
+        db = _bm25_view_db(_linked_properties())
+        retriever = create_retriever(db_mock=db)
+        assert retriever._check_bm25_view("GRAPH") is True
+        assert retriever._check_bm25_view("GRAPH") is True  # fresh: cached
+        assert db.view.call_count == 1
+
+    def test_cached_good_spec_is_rechecked_after_the_ttl(self):
+        # !1344 global review 2 — drift landing AFTER a graph was cached good
+        # (the OKF retract cascade dropping <graph>_SOURCE, an operator
+        # re-link) must surface within one TTL, not silently until a restart.
+        db = _bm25_view_db(_linked_properties())
+        retriever = create_retriever(db_mock=db)
+        assert retriever._check_bm25_view("GRAPH") is True
+        retriever._bm25_views_ensured["GRAPH"] = 0  # age the verdict past any TTL
+        db.view.return_value = _linked_properties(analyzers=["text_fr"])  # later drift
+        with patch("retriever.genieai_retriever_arangodb.logger") as mock_logger:
+            assert retriever._check_bm25_view("GRAPH") is False
+        mock_logger.warning.assert_called_once()
+
+    def test_warning_re_fires_when_the_verdict_kind_changes(self):
+        # !1344 global review 2 — the warned-state memory is per KIND: a view
+        # missing at boot warns "does not exist yet"; when it comes back
+        # drifted, the drift diagnosis (the one naming the operator's repair)
+        # must re-fire, not be suppressed by the earlier missing warning.
+        db = MagicMock()
+        db.view.side_effect = [_missing_view_error(), _linked_properties(analyzers=["text_fr"])]
+        retriever = create_retriever(db_mock=db)
+        with patch("retriever.genieai_retriever_arangodb.logger") as mock_logger:
+            assert retriever._check_bm25_view("GRAPH") is False  # missing: warned
+            assert retriever._check_bm25_view("GRAPH") is False  # drifted: re-warned
+        assert mock_logger.warning.call_count == 2
+        assert "does not exist" in mock_logger.warning.call_args_list[0][0][0]
+        assert "drifted spec" in mock_logger.warning.call_args_list[1][0][0]
+
+    def test_includefields_link_satisfies_the_fields_requirement(self):
+        # !1344 global review 2 — a link with includeAllFields: true indexes
+        # every field with the link's analyzers, so the required analyzer
+        # alone answers the BM25 queries; demanding explicit text/chunk_labels
+        # entries there would degrade a WORKING channel.
+        db = _bm25_view_db(_linked_properties(fields=(), include_all_fields=True))
+        retriever = create_retriever(db_mock=db)
+        assert retriever._check_bm25_view("GRAPH") is True
+
     def test_availability_check_failure_not_cached_so_retries(self):
         # A transient check failure must NOT be cached (otherwise the channel
         # dies silently forever) — but its ERROR is reported once per graph
@@ -1149,7 +1195,7 @@ class TestCheckBm25View:
             sys_db.has_database.return_value = True
             client_cls.return_value.db.side_effect = [sys_db, MagicMock()]
             retriever = GenieaiArangoRetriever.__new__(GenieaiArangoRetriever)
-            retriever._bm25_views_ensured = set()
+            retriever._bm25_views_ensured = {}
             retriever._initialize_client()
         ensure.assert_called_once_with(ARANGO_GRAPH_NAME)
 
@@ -1163,7 +1209,7 @@ class TestCheckBm25View:
             sys_db.has_database.return_value = True
             client_cls.return_value.db.side_effect = [sys_db, MagicMock()]
             retriever = GenieaiArangoRetriever.__new__(GenieaiArangoRetriever)
-            retriever._bm25_views_ensured = set()
+            retriever._bm25_views_ensured = {}
             retriever._initialize_client()
         ensure.assert_not_called()
 
@@ -1179,7 +1225,9 @@ def _make_bm25_cursor(rows):
     return cursor
 
 
-def _linked_properties(analyzers=None, fields=("text", "chunk_labels"), link_collection="GRAPH_SOURCE"):
+def _linked_properties(
+    analyzers=None, fields=("text", "chunk_labels"), link_collection="GRAPH_SOURCE", include_all_fields=False
+):
     """The view properties dataprep links (the expected spec, #2420): the
     graph's _SOURCE collection, [HYBRID_BM25_ANALYZER], the text +
     chunk_labels fields the BM25 leg queries."""
@@ -1190,7 +1238,7 @@ def _linked_properties(analyzers=None, fields=("text", "chunk_labels"), link_col
             link_collection: {
                 "analyzers": analyzers if analyzers is not None else [HYBRID_BM25_ANALYZER],
                 "fields": {f: {} for f in fields},
-                "includeAllFields": False,
+                "includeAllFields": include_all_fields,
                 "storeValues": "none",
             }
         }

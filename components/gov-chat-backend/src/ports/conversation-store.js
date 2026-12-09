@@ -1,0 +1,18 @@
+// The conversation persistence the chat-history domain needs. One method per
+// real need, in business vocabulary: the AQL, the collection names and the
+// document-id format stay in the connector.
+//
+// @typedef {Object} ConversationStore
+// @property {(conversationId: string) => Promise<Object>} findConversationDetail
+//   The conversation document merged with its messages (each carrying its
+//   query id when a query produced it), its categories, its owners and its
+//   linked files. Rejects when the conversation does not exist.
+//   The conversation document is returned AS STORED, its ArangoDB fields
+//   (_key, _id) included: the HTTP surface addresses conversations by _key
+//   today, so shaping it to a transport-free DTO is a change to make with
+//   its consumers, not under them.
+//
+// Implemented by adapters/arangodb/conversation-store. Wired by the legacy
+// chat-history service during the migration; the host injects it once that
+// service moves.
+module.exports = {};

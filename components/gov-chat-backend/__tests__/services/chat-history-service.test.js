@@ -179,12 +179,41 @@ describe('ChatHistoryService', () => {
     });
   });
 
+  describe('conversation-store wiring', () => {
+    afterEach(() => {
+      jest.dontMock('../../src/adapters/arangodb/conversation-store');
+    });
+
+    it('refuses a connector that does not implement the port', async () => {
+      jest.doMock('../../src/adapters/arangodb/conversation-store', () => ({
+        createConversationStore: () => ({})
+      }));
+      let svc;
+      jest.isolateModules(() => {
+        // The fresh registry is the reset: this require yields a new instance.
+        svc = require('../../services/chat-history-service');
+      });
+      svc.initialized = false;
+      await expect(svc.init()).rejects.toThrow(/does not implement the conversation-store port/);
+    });
+  });
+
   describe('getConversation', () => {
-    it('should return conversation by ID', async () => {
+    it('should return the store detail for the conversation', async () => {
+      mockConversations.document.mockResolvedValue({ _key: 'conv-1', title: 't' });
       mockDb.query.mockResolvedValue(createMockCursor([]));
-      const result = await chatHistoryService.getConversation('conv-1');
+      const result = await chatHistoryService.getConversation('conversations/conv-1');
+      // The document id is normalized to its key before reaching the store.
       expect(mockConversations.document).toHaveBeenCalledWith('conv-1');
-      expect(result).toBeDefined();
+      expect(result).toMatchObject({ _key: 'conv-1', title: 't', messages: [], files: [] });
+    });
+
+    it('should propagate a store failure', async () => {
+      // The document read runs in parallel with the queries: a real db answers
+      // both, so the fixture must too, or the un-awaited rejection crashes.
+      mockDb.query.mockResolvedValue(createMockCursor([]));
+      mockConversations.document.mockRejectedValue(new Error('document not found'));
+      await expect(chatHistoryService.getConversation('missing')).rejects.toThrow('document not found');
     });
   });
 

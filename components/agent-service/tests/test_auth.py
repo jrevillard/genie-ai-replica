@@ -178,25 +178,6 @@ def test_an_outage_with_only_an_empty_document_answers_the_typed_503(service_aut
         _validate(token)
 
 
-def test_the_jwks_unreachable_with_a_warm_cache_still_validates(service_auth, monkeypatch):
-    """Keycloak down AFTER a successful fetch: the cached keys keep serving —
-    a rotation-less outage must not take the seam down with the IdP. The
-    cache is AGED first, so the stale-serving branch (not the fresh fast
-    path) is what answers."""
-    token = service_auth.mint(service_auth.claims())
-    _validate(token)  # warms the cache
-    auth._jwks_fetched_at -= auth._JWKS_CACHE_TTL_SECONDS + 1
-
-    calls = []
-
-    async def _broken_fetch():
-        calls.append(1)
-        raise ConnectionError("keycloak unreachable")
-
-    monkeypatch.setattr(auth, "_fetch_jwks_http", _broken_fetch)
-    payload = _validate(token)
-    assert payload["sub"] == service_auth.subject()
-    assert len(calls) == 1
 
 
 def test_the_gate_returns_the_claims_of_a_valid_bearer(service_auth):

@@ -147,8 +147,9 @@ def test_the_run_request_carries_the_body_bearer(service_auth, monkeypatch, tmp_
     """The validated bearer is handed to the run itself: the tool adapters'
     egress reads it from the request, so dropping it would strip every
     outbound leg of its credential."""
+    from test_app_runs import ScriptedLoopModel, _runtime, multihop_turns
+
     from agent.orchestrator import AgentRunRequest
-    from test_app_runs import _runtime, ScriptedLoopModel, multihop_turns
 
     captured = {}
     real_init = AgentRunRequest.__init__

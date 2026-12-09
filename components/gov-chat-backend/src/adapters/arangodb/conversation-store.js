@@ -368,13 +368,13 @@ function createConversationStore({ getDb }) {
         ${queryLinkTraversal(aql`${'messages/' + documentKey(messageId)}`)}
 
         RETURN {
-              query: q,
-              relationship: {
-                responseType: edge.responseType,
-                confidenceScore: edge.confidenceScore,
-                createdAt: edge.createdAt
-              }
-            }
+          query: q,
+          relationship: {
+            responseType: edge.responseType,
+            confidenceScore: edge.confidenceScore,
+            createdAt: edge.createdAt
+          }
+        }
       `);
       return (await cursor.next()) || null;
     },

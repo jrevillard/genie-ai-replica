@@ -357,6 +357,24 @@ def test_a_cold_outage_is_not_retried_per_request(service_auth, monkeypatch):
     assert _validate(token)["sub"] == service_auth.subject()
 
 
+def test_an_argless_outage_still_backs_off_and_names_itself(service_auth, monkeypatch):
+    """``str(exc)`` can be empty (a bare ConnectionError): the backoff is keyed
+    on the attempt's timestamp, and the typed outage always carries a message."""
+    calls = []
+
+    async def _silent_fetch():
+        calls.append(1)
+        raise ConnectionError()
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _silent_fetch)
+    token = service_auth.mint(service_auth.claims())
+    for _ in range(3):
+        with pytest.raises(auth.IdentityProviderUnavailable) as unavailable:
+            _validate(token)
+    assert len(calls) == 1
+    assert "ConnectionError" in str(unavailable.value)
+
+
 def test_a_non_string_iss_claim_is_refused_cleanly(service_auth):
     """A realm-signed token whose ``iss`` is not a string (a JSON list, say)
     is a clean 401, never a TypeError 500. The token is HAND-BUILT: PyJWT

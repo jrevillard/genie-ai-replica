@@ -158,7 +158,7 @@ def _failure_is_recent(now: float) -> bool:
     """A recent failure with no cached keys: answer the typed outage
     without fetching. A dead IdP must not be fetched per request (the
     single flight would serialize every caller on the dead provider)."""
-    return bool(_jwks_failure) and not _jwks_keys and (now - _jwks_failed_at) < _JWKS_FAILURE_BACKOFF_SECONDS
+    return bool(_jwks_failed_at) and not _jwks_keys and (now - _jwks_failed_at) < _JWKS_FAILURE_BACKOFF_SECONDS
 
 
 async def _fetch_jwks() -> list[dict[str, Any]]:
@@ -182,7 +182,9 @@ async def _fetch_jwks() -> list[dict[str, Any]]:
             keys = await _fetch_jwks_http()
         except Exception as exc:
             _jwks_failed_at = time.time()
-            _jwks_failure = str(exc)
+            # str() may be empty (an argless exception): the backoff is keyed
+            # on the timestamp, and the message always names something.
+            _jwks_failure = str(exc) or type(exc).__name__
             if _jwks_keys:
                 # A failed attempt still counts as an attempt for the WARM
                 # set: without moving the timestamp (read AFTER the awaited

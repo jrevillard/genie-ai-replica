@@ -378,6 +378,20 @@ describe('PATCH /:queryId/responsetime', () => {
 
     expect(response.status).toBe(500);
   });
+
+  it('answers 404, not 500, when the doc vanishes between the gate and the write (#2446)', async () => {
+    // The gate read the doc; the write re-fetches it. A concurrent purge in
+    // between surfaces from the service as the typed NotFoundError (the
+    // driver's 1202, mapped at the service boundary) and the route renders it
+    // as the same 404 the gate answers.
+    queryService.getOwnedQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
+    queryService.updateQueryResponseTime.mockRejectedValue(new NotFoundError('Query not found'));
+
+    const response = await authPatch('/api/queries/q1/responsetime', { responseTime: 250 });
+
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({ message: 'Query not found' });
+  });
 });
 
 // ============================================================
@@ -2290,6 +2304,16 @@ describe('POST /:queryId/feedback', () => {
 
     expect(response.status).toBe(500);
   });
+
+  it('answers 404, not 500, when the doc vanishes between the gate and the write (#2446)', async () => {
+    queryService.getOwnedQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
+    queryService.addFeedback.mockRejectedValue(new NotFoundError('Query not found'));
+
+    const response = await authPost('/api/queries/q1/feedback', { rating: 5 });
+
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({ message: 'Query not found' });
+  });
 });
 
 // ============================================================
@@ -2319,6 +2343,16 @@ describe('PATCH /:queryId/answered', () => {
 
     expect(response.status).toBe(400);
     expect(response.body.message).toContain('required');
+  });
+
+  it('answers 404, not 500, when the doc vanishes between the gate and the write (#2446)', async () => {
+    queryService.getOwnedQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
+    queryService.markQueryAsAnswered.mockRejectedValue(new NotFoundError('Query not found'));
+
+    const response = await authPatch('/api/queries/q1/answered', { responseTime: 500 });
+
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({ message: 'Query not found' });
   });
 });
 

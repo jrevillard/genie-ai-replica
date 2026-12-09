@@ -2,6 +2,8 @@
 
 require('../setup-env');
 
+const { NotFoundError } = require('../../middleware/errors');
+
 jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });
 jest.mock('../../shared-lib/validation-utils', () => require('../mocks/shared-lib'), { virtual: true });
 
@@ -621,6 +623,37 @@ describe('GET /api/chat/query/:queryId/messages', () => {
     expect(response.status).toBe(401);
     expect(response.body).toEqual({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
     expect(chatHistoryService.findMessagesForQuery).not.toHaveBeenCalled();
+  });
+});
+
+// ============================================================
+// POST /api/chat/query/:queryId/conversation
+// ============================================================
+describe('POST /api/chat/query/:queryId/conversation', () => {
+  it('should return 201 with the created conversation', async () => {
+    const created = { conversation: { _key: 'conv-1' }, userMessage: { _key: 'm-1' } };
+    chatHistoryService.createConversationFromQuery.mockResolvedValue(created);
+
+    const response = await authPost('/api/chat/query/q-1/conversation', {});
+
+    expect(response.status).toBe(201);
+    expect(response.body).toEqual(created);
+    // The route hands the CALLER identity down: the service's ownership read
+    // filters on it, never on the addressed record's own userId (#2468).
+    expect(chatHistoryService.createConversationFromQuery).toHaveBeenCalledWith(
+      'q-1',
+      mockUser.iss_sub,
+      expect.objectContaining({ userKey: mockUser._key })
+    );
+  });
+
+  it('should answer the service typed 404 for a foreign or missing query alike', async () => {
+    chatHistoryService.createConversationFromQuery.mockRejectedValue(new NotFoundError('Query not found'));
+
+    const response = await authPost('/api/chat/query/q-other/conversation', {});
+
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({ message: 'Query not found' });
   });
 });
 

@@ -31,6 +31,7 @@ describe('adapters/arangodb conversation-store', () => {
 
     const detail = await createConversationStore({ getDb: () => db }).findConversationDetail('conversations/abc');
 
+    expect(db.collection).toHaveBeenCalledWith('conversations');
     expect(conversations.document).toHaveBeenCalledWith('abc');
     expect(detail).toMatchObject({ _key: 'abc', title: 't' });
   });
@@ -67,5 +68,21 @@ describe('adapters/arangodb conversation-store', () => {
     ]) {
       expect(joined).toMatch(new RegExp(`IN ${collection}\\b`));
     }
+  });
+
+  it('binds each query the identifier it filters on', async () => {
+    const db = fakeDb();
+    conversations.document.mockResolvedValue({ _key: 'abc' });
+
+    await createConversationStore({ getDb: () => db }).findConversationDetail('abc');
+
+    const templateFor = (needle) =>
+      db.query.mock.calls.map(([template]) => template).find((template) => template.query.includes(needle));
+    // The messages and files queries filter on the bare key; the category and
+    // owner queries on the full conversations/<key> id.
+    expect(Object.values(templateFor('IN messages').bindVars)).toContain('abc');
+    expect(Object.values(templateFor('IN conversationFiles').bindVars)).toContain('abc');
+    expect(Object.values(templateFor('IN conversationCategories').bindVars)).toContain('conversations/abc');
+    expect(Object.values(templateFor('IN userConversations').bindVars)).toContain('conversations/abc');
   });
 });

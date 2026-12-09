@@ -20,10 +20,11 @@ function createConversationStore({ getDb }) {
       const convKey = documentKey(conversationId);
       const conversationIdFull = `conversations/${convKey}`;
 
-      // The document read is independent of the four queries: one round trip,
-      // not two.
-      const [conversation, messages, categories, owners, files] = await Promise.all([
-        conversations().document(convKey),
+      // The document read first: when the conversation does not exist (a
+      // stale link, a typo id) the four queries below would run for nothing.
+      const conversation = await conversations().document(convKey);
+
+      const [messages, categories, owners, files] = await Promise.all([
         all(aql`
           FOR msg IN messages
             FILTER msg.conversationId == ${convKey}

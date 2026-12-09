@@ -190,8 +190,7 @@ describe('ChatHistoryService', () => {
       }));
       let svc;
       jest.isolateModules(() => {
-        const ChatHistory = require('../../services/chat-history-service');
-        if (ChatHistory.instance) delete ChatHistory.instance;
+        // The fresh registry is the reset: this require yields a new instance.
         svc = require('../../services/chat-history-service');
       });
       svc.initialized = false;

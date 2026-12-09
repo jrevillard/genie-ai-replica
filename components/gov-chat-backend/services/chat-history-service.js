@@ -1221,7 +1221,7 @@ class ChatHistoryService {
       logger.info(`Getting folder with ID: ${folderId}`);
 
       const detail = await this.conversationStore.findFolderDetail(folderId);
-      logger.info(`Found ${detail.conversations.length} conversations for folder ${folderId}`);
+      logger.info(`Found ${detail.conversations?.length ?? 0} conversations for folder ${folderId}`);
 
       return detail;
     } catch (error) {

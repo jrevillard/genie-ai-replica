@@ -5,7 +5,15 @@
 const { createConversationStore } = require('../../src/adapters/arangodb/conversation-store');
 
 // The first known collection a query reads, used as that query's answer.
-const COLLECTIONS = ['messages', 'conversationCategories', 'userConversations', 'conversationFiles'];
+const COLLECTIONS = [
+  'messages',
+  'conversationCategories',
+  'userConversations',
+  'conversationFiles',
+  'folderConversations',
+  'userFolders',
+  'folders'
+];
 
 // The FIRST collection the query reads, in text order (the nested subqueries
 // read others later).
@@ -273,16 +281,25 @@ describe('adapters/arangodb conversation-store', () => {
     const folders = { document: jest.fn().mockResolvedValue({ _key: 'f1', name: 'n' }) };
     db.collection = jest.fn(() => folders);
 
-    const detail = await createConversationStore({ getDb: () => db }).findFolderDetail('f1');
+    const detail = await createConversationStore({ getDb: () => db }).findFolderDetail('folders/f1');
 
+    expect(db.collection).toHaveBeenCalledWith('folders');
+    // The full id is normalized before the relations are addressed.
     expect(folders.document).toHaveBeenCalledWith('f1');
     expect(detail).toMatchObject({ _key: 'f1', name: 'n' });
+    expect(detail.conversations).toEqual(['folderConversations']);
+    expect(detail.owners).toEqual(['userFolders']);
+    expect(detail.childFolders).toEqual(['folders']);
     expect(db.query).toHaveBeenCalledTimes(3);
     const joined = db.query.mock.calls.map(([template]) => template.query).join('\n');
     for (const collection of ['folderConversations', 'conversations', 'userFolders', 'users', 'folders']) {
       expect(joined).toMatch(new RegExp(`IN ${collection}\\b`));
     }
+    // Each relation query binds what it filters on: the folder id for the
+    // conversation and owner edges, the bare key for the children.
     expect(Object.values(db.query.mock.calls[0][0].bindVars)).toContain('folders/f1');
+    expect(Object.values(db.query.mock.calls[1][0].bindVars)).toContain('folders/f1');
+    expect(Object.values(db.query.mock.calls[2][0].bindVars)).toContain('f1');
   });
 
   it('binds each query the identifier it filters on', async () => {

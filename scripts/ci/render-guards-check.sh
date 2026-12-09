@@ -1356,6 +1356,51 @@ expect_doc_contains_all "the OKF tier's replicas are spread apart" \
   "app.kubernetes.io/component: okf-server" \
   -- $(valid_flags) $(okf_flags)
 
+#     Two constraints at once — the multi-constraint render no other gate
+#     sees. Two properties, both about the factory's fill-in:
+#     1. The RELEASE labels are authoritative: constraint 0 tries to
+#        override `component` with `other` — if the operator's value won,
+#        the constraint would select pods that do not exist and bind
+#        nothing (and the unquoted selector needle would go missing too).
+#     2. No leak BETWEEN constraints: constraint 1 carries no selector of
+#        its own and must NOT inherit constraint 0's operator extras
+#        (`pool: blue`). Sprig's merge functions mutate their destination
+#        in place — a shared dict passed as destination leaks the first
+#        constraint's labels into every later one.
+okf_spread_doc="$(helm template test "${CHART}" -n "${NS}" \
+  --kube-version "$(cat "$(dirname "${CHART}")/ci/kube-version")" \
+  $(valid_flags) $(okf_flags) \
+  --set 'okf.server.topologySpreadConstraints[0].maxSkew=1' \
+  --set 'okf.server.topologySpreadConstraints[0].topologyKey=kubernetes.io/hostname' \
+  --set 'okf.server.topologySpreadConstraints[0].whenUnsatisfiable=ScheduleAnyway' \
+  --set 'okf.server.topologySpreadConstraints[0].labelSelector.matchLabels.pool=blue' \
+  --set 'okf.server.topologySpreadConstraints[0].labelSelector.matchLabels.app\.kubernetes\.io/component=other' \
+  --set 'okf.server.topologySpreadConstraints[1].maxSkew=1' \
+  --set 'okf.server.topologySpreadConstraints[1].topologyKey=kubernetes.io/namespaces' \
+  --set 'okf.server.topologySpreadConstraints[1].whenUnsatisfiable=DoNotSchedule' 2>&1 \
+  | awk '
+      $0 == "---" {
+        if (f && matchname) exit
+        f=0; matchname=0; buf=""; next
+      }
+      $0 == "kind: Deployment" { f=1 }
+      f {
+        buf = buf $0 "\n"
+        if (index($0, "  name: test-genieai-umbrella-okf-server") == 1) matchname=1
+      }
+      END { if (f && matchname) printf "%s", buf }
+    ')"
+okf_component="$(printf '%s\n' "${okf_spread_doc}" | grep -cF 'app.kubernetes.io/component: okf-server')"
+okf_override="$(printf '%s\n' "${okf_spread_doc}" | grep -cF 'app.kubernetes.io/component: other')"
+okf_pool="$(printf '%s\n' "${okf_spread_doc}" | grep -cF 'pool: blue')"
+if [ "${okf_component:-0}" -lt 2 ] || [ "${okf_override:-0}" -ne 0 ] || [ "${okf_pool:-0}" -ne 1 ]; then
+  echo "FAIL: the OKF tier's spread fill-in — release labels must win the conflict (component: okf-server in BOTH selectors, got ${okf_component}), the operator override must lose (component: other x${okf_override}), and constraint 0's extras must NOT leak into constraint 1 (pool: blue x${okf_pool}):"
+  printf '%s\n' "${okf_spread_doc}" | grep -A12 "topologySpreadConstraints:" | head -30
+  fails=$((fails + 1))
+else
+  echo "PASS: the OKF tier's spread fill-in — release labels win the conflict, the operator override loses, and nothing leaks between constraints"
+fi
+
 if [ "${fails}" -ne 0 ]; then
   echo
   echo "${fails} render guard(s) did not behave as documented."

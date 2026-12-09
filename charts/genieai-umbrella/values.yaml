@@ -783,7 +783,9 @@ dependencyGraph:
 #     (a tier that runs several replicas declares it so the replicas land
 #     on DIFFERENT nodes - without it both can land on one node, and the
 #     second replica buys nothing against a node loss; the label selector
-#     is filled in by the template, since it names the release)
+#     is always completed with the release's labels (an absent, null or
+#     partial one is filled in; operator labels narrow it, they can never
+#     override the release's)
 #   podAnnotations: optional map merged into the pod template metadata
 #   workingDir: optional container working directory
 #   command / args: optional container command overrides

@@ -482,7 +482,7 @@
             },
             "topologySpreadConstraints": {
               "type": ["array", "null"],
-              "description": "The pods' spread constraints. The label selector is filled in by the template unless the constraint carries its own."
+              "description": "The pods' spread constraints. The label selector is always completed with the release's labels: an absent, null or partial one is filled in, and operator labels narrow it but can never override the release's."
             }
           }
         }

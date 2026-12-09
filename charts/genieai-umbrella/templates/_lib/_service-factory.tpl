@@ -108,7 +108,14 @@ spec:
         {{- $filled := list -}}
         {{- range . -}}
         {{- $own := deepCopy (.labelSelector | default dict) -}}
-        {{- $match := mergeOverwrite $spreadLabels ($own.matchLabels | default dict) -}}
+        {{- /* `merge` and a deepCopy of the destination: sprig's merge
+            functions mutate their first argument in place, and $spreadLabels
+            outlives this loop iteration — without the copy, a constraint
+            whose operator labels override a release label would leak that
+            override into every LATER constraint's selector. `merge` (not
+            `mergeOverwrite`) keeps the RELEASE labels authoritative on a
+            conflict: the operator narrows, never empties. */}}
+        {{- $match := merge (deepCopy $spreadLabels) ($own.matchLabels | default dict) -}}
         {{- $_ := set $own "matchLabels" $match -}}
         {{- $filled = append $filled (merge (omit (deepCopy .) "labelSelector") (dict "labelSelector" $own)) -}}
         {{- end -}}

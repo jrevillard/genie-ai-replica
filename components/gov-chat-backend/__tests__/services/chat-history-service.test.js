@@ -524,6 +524,14 @@ describe('ChatHistoryService', () => {
         const result = await chatHistoryService.findMessagesForQuery('query-1', 'other-user');
         expect(result).toEqual({ forbidden: true });
       });
+
+      it('should return forbidden, not null, when the query document has no userId', async () => {
+        // The query EXISTS but carries no owner: that is the forbidden branch
+        // (what the pre-port code answered), never "not found".
+        mockDb.query.mockResolvedValueOnce(createMockCursor([undefined]));
+        const result = await chatHistoryService.findMessagesForQuery('query-1', 'user-1');
+        expect(result).toEqual({ forbidden: true });
+      });
     });
 
     describe('findOriginatingQuery', () => {

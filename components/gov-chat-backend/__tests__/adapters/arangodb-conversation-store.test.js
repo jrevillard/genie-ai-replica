@@ -163,6 +163,13 @@ describe('adapters/arangodb conversation-store', () => {
       found: false,
       ownerId: undefined
     });
+
+    // A document that exists but has no userId: found, no owner.
+    db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue([undefined]) });
+    await expect(createConversationStore({ getDb: () => db }).findQueryOwner('partial')).resolves.toEqual({
+      found: true,
+      ownerId: undefined
+    });
   });
 
   it('joins a query to the messages it produced', async () => {

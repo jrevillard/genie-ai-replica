@@ -361,6 +361,10 @@ describe('adapters/arangodb conversation-store', () => {
     // The dangling-edge guard runs before the projection.
     expect(template.query.indexOf('FILTER folder != null')).toBeGreaterThan(-1);
     expect(template.query.indexOf('FILTER folder != null')).toBeLessThan(template.query.indexOf('RETURN {'));
+    expect(template.query).toContain('addedAt: edge.addedAt');
+    expect(template.query).toContain('addedBy: edge.addedBy');
+    expect(template.query).toContain('name: folder.name');
+    expect(template.query).toContain('parentFolderId: folder.parentFolderId');
 
     db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue([]) });
     await expect(store.findConversationFolder('c2')).resolves.toBeNull();
@@ -375,7 +379,7 @@ describe('adapters/arangodb conversation-store', () => {
     };
     db.collection = jest.fn(() => ({ document: jest.fn((key) => Promise.resolve(byKey[key])) }));
 
-    const path = await createConversationStore({ getDb: () => db }).findFolderPath('leaf');
+    const path = await createConversationStore({ getDb: () => db }).findFolderPath('folders/leaf');
 
     expect(path.map((folder) => folder._key)).toEqual(['root', 'mid', 'leaf']);
   });
@@ -400,10 +404,15 @@ describe('adapters/arangodb conversation-store', () => {
     ['a self parent', { a: { _key: 'a', parentFolderId: 'a' } }]
   ])('refuses %s instead of looping', async (label, byKey) => {
     const db = fakeDb();
-    // Yield on every read: without the guard the loop must time out cleanly,
-    // not starve the event loop.
+    // Yields AND is bounded: without the guard the walk fails by name after a
+    // few reads instead of starving the event loop until Jest's timeout.
+    let reads = 0;
     db.collection = jest.fn(() => ({
-      document: jest.fn((key) => new Promise((resolve) => setImmediate(() => resolve(byKey[key]))))
+      document: jest.fn((key) => {
+        reads += 1;
+        if (reads > 10) return Promise.reject(new Error('unbounded walk'));
+        return new Promise((resolve) => setImmediate(() => resolve(byKey[key])));
+      })
     }));
 
     await expect(createConversationStore({ getDb: () => db }).findFolderPath('a')).rejects.toThrow(/cycle/);

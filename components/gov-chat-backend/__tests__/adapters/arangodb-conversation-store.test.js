@@ -305,6 +305,50 @@ describe('adapters/arangodb conversation-store', () => {
     expect(bindsOf('parentFolderId')).toContain('f1');
   });
 
+  it('lists the user folders with one query', async () => {
+    const db = fakeDb();
+
+    const folders = await createConversationStore({ getDb: () => db }).findUserFolders('u1', {
+      includeArchived: true,
+      parentFolderId: 'p1'
+    });
+
+    expect(folders).toEqual(['userFolders']);
+    expect(db.query).toHaveBeenCalledTimes(1);
+    const [template] = db.query.mock.calls[0];
+    expect(template.query).toMatch(/IN userFolders\b/);
+    expect(template.query).toMatch(/IN folderConversations\b/);
+    // Position matters: the guard must run on the outer edge, before the
+    // filters that treat a null folder as passing.
+    expect(template.query.indexOf('FILTER folder != null')).toBeGreaterThan(-1);
+    expect(template.query.indexOf('FILTER folder != null')).toBeLessThan(template.query.indexOf('folder.isArchived'));
+    expect(template.query).toContain('conversationCount: conversationCount');
+    expect(template.query).toContain('childFolderCount: childFolderCount');
+    // By bind position, not by array length: arangojs dedupes the repeated
+    // includeArchived interpolation, and a swap of two values still shows.
+    expect(template.bindVars).toMatchObject({ value0: 'users/u1', value1: true, value2: 'p1' });
+  });
+
+  it('defaults to unarchived root folders', async () => {
+    const db = fakeDb();
+
+    await createConversationStore({ getDb: () => db }).findUserFolders('u1');
+
+    expect(db.query.mock.calls[0][0].bindVars).toMatchObject({ value0: 'users/u1', value1: false, value2: null });
+  });
+
+  it('guards the conversation list against dangling user edges', async () => {
+    const db = fakeDb();
+
+    await createConversationStore({ getDb: () => db }).findUserConversations('u1', { limit: 10, offset: 0 });
+
+    const [template] = db.query.mock.calls[0];
+    expect(template.query.indexOf('FILTER conversation != null')).toBeGreaterThan(-1);
+    expect(template.query.indexOf('FILTER conversation != null')).toBeLessThan(
+      template.query.indexOf('conversation.isArchived')
+    );
+  });
+
   it('binds each query the identifier it filters on', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });

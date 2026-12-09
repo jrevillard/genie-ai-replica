@@ -353,10 +353,15 @@ describe('adapters/arangodb conversation-store', () => {
     const db = fakeDb();
     const store = createConversationStore({ getDb: () => db });
 
-    await expect(store.findConversationFolder('c1')).resolves.toBe('folderConversations');
+    await expect(store.findConversationFolder('conversations/c1')).resolves.toBe('folderConversations');
     const [template] = db.query.mock.calls[0];
     expect(template.query).toMatch(/IN folderConversations\b/);
+    // A full document id is normalized, like every sibling read.
     expect(Object.values(template.bindVars)).toContain('conversations/c1');
+    expect(Object.values(template.bindVars)).not.toContain('conversations/conversations/c1');
+    // The dangling-edge guard runs before the projection.
+    expect(template.query.indexOf('FILTER folder != null')).toBeGreaterThan(-1);
+    expect(template.query.indexOf('FILTER folder != null')).toBeLessThan(template.query.indexOf('RETURN {'));
 
     db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(null) });
     await expect(store.findConversationFolder('c2')).resolves.toBeNull();
@@ -379,7 +384,11 @@ describe('adapters/arangodb conversation-store', () => {
   it('rejects when an ancestor is missing', async () => {
     const db = fakeDb();
     db.collection = jest.fn(() => ({
-      document: jest.fn(() => Promise.reject(new Error('document not found')))
+      document: jest.fn((key) =>
+        key === 'gone'
+          ? Promise.reject(new Error('document not found'))
+          : Promise.resolve({ _key: key, parentFolderId: 'gone' })
+      )
     }));
 
     await expect(createConversationStore({ getDb: () => db }).findFolderPath('leaf')).rejects.toThrow(
@@ -393,7 +402,20 @@ describe('adapters/arangodb conversation-store', () => {
       a: { _key: 'a', parentFolderId: 'b' },
       b: { _key: 'b', parentFolderId: 'a' }
     };
-    db.collection = jest.fn(() => ({ document: jest.fn((key) => Promise.resolve(byKey[key])) }));
+    // Yield on every read: without the guard the loop must time out cleanly,
+    // not starve the event loop.
+    db.collection = jest.fn(() => ({
+      document: jest.fn((key) => new Promise((resolve) => setImmediate(() => resolve(byKey[key]))))
+    }));
+
+    await expect(createConversationStore({ getDb: () => db }).findFolderPath('a')).rejects.toThrow(/cycle/);
+  });
+
+  it('refuses a folder that is its own parent', async () => {
+    const db = fakeDb();
+    db.collection = jest.fn(() => ({
+      document: jest.fn(() => new Promise((resolve) => setImmediate(() => resolve({ _key: 'a', parentFolderId: 'a' }))))
+    }));
 
     await expect(createConversationStore({ getDb: () => db }).findFolderPath('a')).rejects.toThrow(/cycle/);
   });

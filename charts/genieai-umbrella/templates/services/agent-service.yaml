@@ -345,8 +345,8 @@
   opea.reranker.* for the adaptive-selection math, opea.embedding.modelId
   for the embedding model the TEI tier serves). RERANKING_STRATEGY
   follows the RETRIEVAL tier's key (opea.retriever.rerankingStrategy) on
-  every lane that reads it — the retriever, the agent, and chatqna
-  (whose legacy opea.chatqna.rerankingStrategy key still wins for
+  every lane that reads it — the retriever, the agent, okf-server, and
+  chatqna (whose legacy opea.chatqna.rerankingStrategy key still wins for
   chatqna during its one-release deprecation window); RERANKING_THRESHOLD,
   RERANKER_TOP_N and the
   RERANKER_SCORE_* pair follow opea.chatqna.* because those keys exist

@@ -318,6 +318,39 @@ function createConversationStore({ getDb }) {
             lastAccessedAt: edge.lastAccessedAt || null
           }
       `);
+    },
+
+    async findConversationFolder(conversationId) {
+      const cursor = await getDb().query(aql`
+        FOR edge IN folderConversations
+          FILTER edge._to == ${'conversations/' + conversationId}
+
+          LET folder = DOCUMENT(edge._from)
+
+          RETURN {
+            _id: folder._id,
+            _key: folder._key,
+            name: folder.name,
+            parentFolderId: folder.parentFolderId,
+            relationship: {
+              addedAt: edge.addedAt,
+              addedBy: edge.addedBy
+            }
+          }
+      `);
+      return (await cursor.next()) || null;
+    },
+
+    async findFolderPath(folderId) {
+      const folders = getDb().collection('folders');
+      const path = [];
+      let currentId = folderId;
+      while (currentId) {
+        const folder = await folders.document(currentId);
+        path.unshift(folder);
+        currentId = folder.parentFolderId;
+      }
+      return path;
     }
   };
 }

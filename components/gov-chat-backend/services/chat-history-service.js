@@ -59,7 +59,9 @@ class ChatHistoryService {
         'findMessagesForQuery',
         'findUserConversations',
         'findFolderDetail',
-        'findUserFolders'
+        'findUserFolders',
+        'findConversationFolder',
+        'findFolderPath'
       ]) {
         if (typeof this.conversationStore[method] !== 'function') {
           throw new TypeError(`conversationStore does not implement the conversation-store port (${method})`);
@@ -1755,34 +1757,14 @@ class ChatHistoryService {
     try {
       logger.info(`Finding folder for conversation ${conversationId}`);
 
-      const query = aql`
-      FOR edge IN folderConversations
-        FILTER edge._to == ${'conversations/' + conversationId}
-
-        LET folder = DOCUMENT(edge._from)
-
-        RETURN {
-          _id: folder._id,
-          _key: folder._key,
-          name: folder.name,
-          parentFolderId: folder.parentFolderId,
-          relationship: {
-            addedAt: edge.addedAt,
-            addedBy: edge.addedBy
-          }
-        }
-    `;
-
-      const cursor = await this.db.query(query);
-      const result = await cursor.next();
-
+      const result = await this.conversationStore.findConversationFolder(conversationId);
       if (result) {
         logger.info(`Found folder ${result._key} containing conversation ${conversationId}`);
       } else {
         logger.info(`Conversation ${conversationId} is not in any folder`);
       }
 
-      return result || null;
+      return result;
     } catch (error) {
       logger.error(`Error finding folder for conversation ${conversationId}:`, error);
       return null;
@@ -1798,18 +1780,7 @@ class ChatHistoryService {
     try {
       logger.info(`Getting path for folder ${folderId}`);
 
-      const path = [];
-      let currentId = folderId;
-
-      // Loop to find all ancestors
-      while (currentId) {
-        // Get current folder
-        const folder = await this.db.collection('folders').document(currentId);
-        path.unshift(folder); // Add to beginning of array
-
-        // Move up to parent
-        currentId = folder.parentFolderId;
-      }
+      const path = await this.conversationStore.findFolderPath(folderId);
 
       logger.info(`Found path with ${path.length} folders for folder ${folderId}`);
       return path;

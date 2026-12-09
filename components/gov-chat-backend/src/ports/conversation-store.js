@@ -32,6 +32,12 @@
 //   The user's folders (archived ones only when asked, one parent level at a
 //   time), each with its conversation and child-folder counts and the
 //   caller's role on the edge.
+// @property {(conversationId: string) => Promise<Object|null>} findConversationFolder
+//   The folder containing a conversation (with the edge's addedAt/addedBy),
+//   null when it is in none.
+// @property {(folderId: string) => Promise<Array<Object>>} findFolderPath
+//   The folder and its ancestors, root first. Rejects when the folder does
+//   not exist.
 // Implemented by adapters/arangodb/conversation-store. Wired by the legacy
 // chat-history service during the migration; the host injects it once that
 // service moves.

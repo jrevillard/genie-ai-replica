@@ -349,6 +349,33 @@ describe('adapters/arangodb conversation-store', () => {
     );
   });
 
+  it('finds the folder containing a conversation, null when none', async () => {
+    const db = fakeDb();
+    const store = createConversationStore({ getDb: () => db });
+
+    await expect(store.findConversationFolder('c1')).resolves.toBe('folderConversations');
+    const [template] = db.query.mock.calls[0];
+    expect(template.query).toMatch(/IN folderConversations\b/);
+    expect(Object.values(template.bindVars)).toContain('conversations/c1');
+
+    db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(null) });
+    await expect(store.findConversationFolder('c2')).resolves.toBeNull();
+  });
+
+  it('walks the folder path root first', async () => {
+    const db = fakeDb();
+    const byKey = {
+      leaf: { _key: 'leaf', parentFolderId: 'mid' },
+      mid: { _key: 'mid', parentFolderId: 'root' },
+      root: { _key: 'root' }
+    };
+    db.collection = jest.fn(() => ({ document: jest.fn((key) => Promise.resolve(byKey[key])) }));
+
+    const path = await createConversationStore({ getDb: () => db }).findFolderPath('leaf');
+
+    expect(path.map((folder) => folder._key)).toEqual(['root', 'mid', 'leaf']);
+  });
+
   it('binds each query the identifier it filters on', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });

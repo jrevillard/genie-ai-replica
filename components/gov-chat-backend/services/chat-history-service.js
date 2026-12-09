@@ -331,10 +331,9 @@ class ChatHistoryService {
     try {
       logger.info(`Getting conversations for user ${userId}`);
 
-      // Use userKey for edge operations (ArangoDB document key)
+      // The document-id format is the connector's; the service logs the key.
       const userKey = options.userKey;
-      const userIdWithPrefix = `users/${userKey}`;
-      logger.info(`Using complete user path: ${userIdWithPrefix}`);
+      logger.info(`Using user key: ${userKey}`);
 
       const limit = options.limit || 20;
       const offset = options.offset || 0;
@@ -342,7 +341,7 @@ class ChatHistoryService {
       const filterStarred = options.filterStarred || false;
       const searchTerm = options.searchTerm || '';
 
-      logger.info(`Executing simplified query for user path: ${userIdWithPrefix}`);
+      logger.info(`Executing conversation list for user key: ${userKey}`);
       const { conversations, totalCount } = await traceQuery(
         () =>
           this.conversationStore.findUserConversations(userKey, {
@@ -354,7 +353,7 @@ class ChatHistoryService {
           }),
         { collection: 'conversations', operation: 'FOR' }
       );
-      logger.info(`Found ${conversations.length} conversations for user ${userIdWithPrefix}`);
+      logger.info(`Found ${conversations.length} conversations for user ${userKey}`);
 
       return {
         conversations,

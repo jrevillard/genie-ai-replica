@@ -219,7 +219,7 @@ describe('adapters/arangodb conversation-store', () => {
         expect(text).toContain('edge._from == @');
       }
       expect(page).toContain('LIMIT @');
-      expect(count).toContain('RETURN LENGTH(');
+      expect(count).toContain('COLLECT WITH COUNT INTO total');
       // Positional: the user path, includeArchived, filterStarred, then the
       // page window -- a swap of the two filters changes this tuple.
       expect(Object.values(db.query.mock.calls[0][0].bindVars)).toEqual(['users/u1', false, true, 20, 10]);

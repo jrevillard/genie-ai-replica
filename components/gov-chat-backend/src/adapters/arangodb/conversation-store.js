@@ -168,108 +168,60 @@ function createConversationStore({ getDb }) {
       const userIdWithPrefix = `users/${userKey}`;
 
       // The search filter cannot be a ternary inside aql (a falsy '' becomes a
-      // bind var that breaks AQL syntax), hence the branch.
-      const query = searchTerm
-        ? aql`
-          FOR edge IN userConversations
-            FILTER edge._from == ${userIdWithPrefix}
-            LET conversation = DOCUMENT(edge._to)
-            FILTER ${includeArchived} ? true : conversation.isArchived == false
-            FILTER ${filterStarred} ? conversation.isStarred == true : true
-            FILTER (
-              LIKE(LOWER(conversation.title), CONCAT("%", LOWER(${searchTerm}), "%")) OR
-              LIKE(LOWER(conversation.lastMessage), CONCAT("%", LOWER(${searchTerm}), "%")) OR
-              LIKE(LOWER(conversation.category), CONCAT("%", LOWER(${searchTerm}), "%"))
-            )
-            SORT conversation.updated DESC
-            LIMIT ${offset}, ${limit}
-            LET messagePreview = (
-              FOR msg IN messages
-                FILTER msg.conversationId == PARSE_IDENTIFIER(conversation._id).key
-                SORT msg.sequence DESC
-                LIMIT 1
-                RETURN msg
-            )[0]
-            RETURN {
-              _id: conversation._id,
-              _key: conversation._key,
-              title: conversation.title,
-              lastMessage: conversation.lastMessage,
-              created: conversation.created,
-              updated: conversation.updated,
-              messageCount: conversation.messageCount,
-              isStarred: conversation.isStarred,
-              isArchived: conversation.isArchived,
-              category: conversation.category,
-              tags: conversation.tags,
-              userRole: edge.role,
-              lastViewedAt: edge.lastViewedAt,
-              lastMessagePreview: messagePreview
-            }
-        `
-        : aql`
-          FOR edge IN userConversations
-            FILTER edge._from == ${userIdWithPrefix}
-            LET conversation = DOCUMENT(edge._to)
-            FILTER ${includeArchived} ? true : conversation.isArchived == false
-            FILTER ${filterStarred} ? conversation.isStarred == true : true
-            SORT conversation.updated DESC
-            LIMIT ${offset}, ${limit}
-            LET messagePreview = (
-              FOR msg IN messages
-                FILTER msg.conversationId == PARSE_IDENTIFIER(conversation._id).key
-                SORT msg.sequence DESC
-                LIMIT 1
-                RETURN msg
-            )[0]
-            RETURN {
-              _id: conversation._id,
-              _key: conversation._key,
-              title: conversation.title,
-              lastMessage: conversation.lastMessage,
-              created: conversation.created,
-              updated: conversation.updated,
-              messageCount: conversation.messageCount,
-              isStarred: conversation.isStarred,
-              isArchived: conversation.isArchived,
-              category: conversation.category,
-              tags: conversation.tags,
-              userRole: edge.role,
-              lastViewedAt: edge.lastViewedAt,
-              lastMessagePreview: messagePreview
-            }
-        `;
-      const cursor = await getDb().query(query);
-      const conversations = await cursor.all();
+      // bind var that breaks AQL syntax), hence the fragment: one filter chain,
+      // shared by the page and the count.
+      const searchFilter = searchTerm
+        ? aql`FILTER (
+            LIKE(LOWER(conversation.title), CONCAT("%", LOWER(${searchTerm}), "%")) OR
+            LIKE(LOWER(conversation.lastMessage), CONCAT("%", LOWER(${searchTerm}), "%")) OR
+            LIKE(LOWER(conversation.category), CONCAT("%", LOWER(${searchTerm}), "%"))
+          )`
+        : aql``;
+      const filterChain = aql`
+        FOR edge IN userConversations
+          FILTER edge._from == ${userIdWithPrefix}
+          LET conversation = DOCUMENT(edge._to)
+          FILTER ${includeArchived} ? true : conversation.isArchived == false
+          FILTER ${filterStarred} ? conversation.isStarred == true : true
+          ${searchFilter}
+      `;
 
-      const countQuery = searchTerm
-        ? aql`
-          RETURN LENGTH(
-            FOR edge IN userConversations
-              FILTER edge._from == ${userIdWithPrefix}
-              LET conversation = DOCUMENT(edge._to)
-              FILTER ${includeArchived} ? true : conversation.isArchived == false
-              FILTER ${filterStarred} ? conversation.isStarred == true : true
-              FILTER (
-                LIKE(LOWER(conversation.title), CONCAT("%", LOWER(${searchTerm}), "%")) OR
-                LIKE(LOWER(conversation.lastMessage), CONCAT("%", LOWER(${searchTerm}), "%")) OR
-                LIKE(LOWER(conversation.category), CONCAT("%", LOWER(${searchTerm}), "%"))
-              )
-              RETURN 1
-          )
-        `
-        : aql`
-          RETURN LENGTH(
-            FOR edge IN userConversations
-              FILTER edge._from == ${userIdWithPrefix}
-              LET conversation = DOCUMENT(edge._to)
-              FILTER ${includeArchived} ? true : conversation.isArchived == false
-              FILTER ${filterStarred} ? conversation.isStarred == true : true
-              RETURN 1
-          )
-        `;
-      const countCursor = await getDb().query(countQuery);
-      const totalCount = (await countCursor.next()) || 0;
+      // Page and count are independent: one latency unit, not two.
+      const [conversations, totalCount] = await Promise.all([
+        all(aql`
+          ${filterChain}
+          SORT conversation.updated DESC
+          LIMIT ${offset}, ${limit}
+          LET messagePreview = (
+            FOR msg IN messages
+              FILTER msg.conversationId == PARSE_IDENTIFIER(conversation._id).key
+              SORT msg.sequence DESC
+              LIMIT 1
+              RETURN msg
+          )[0]
+          RETURN {
+            _id: conversation._id,
+            _key: conversation._key,
+            title: conversation.title,
+            lastMessage: conversation.lastMessage,
+            created: conversation.created,
+            updated: conversation.updated,
+            messageCount: conversation.messageCount,
+            isStarred: conversation.isStarred,
+            isArchived: conversation.isArchived,
+            category: conversation.category,
+            tags: conversation.tags,
+            userRole: edge.role,
+            lastViewedAt: edge.lastViewedAt,
+            lastMessagePreview: messagePreview
+          }
+        `),
+        all(aql`
+          ${filterChain}
+          COLLECT WITH COUNT INTO total
+          RETURN total
+        `).then(([total]) => total || 0)
+      ]);
 
       return { conversations, totalCount };
     }

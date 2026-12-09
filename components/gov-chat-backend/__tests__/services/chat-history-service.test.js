@@ -407,14 +407,24 @@ describe('ChatHistoryService', () => {
     });
 
     describe('getFolder', () => {
-      it('should return folder by ID', async () => {
-        mockDb.query.mockResolvedValue(createMockCursor([]));
-        mockFolders.document.mockResolvedValueOnce({
-          _key: 'folder-1',
-          name: 'Test Folder'
-        });
+      it('delegates to the conversation store', async () => {
+        const detail = { _key: 'folder-1', name: 'Test Folder', conversations: [], owners: [], childFolders: [] };
+        const store = jest.spyOn(chatHistoryService.conversationStore, 'findFolderDetail').mockResolvedValue(detail);
+
         const result = await chatHistoryService.getFolder('folder-1');
-        expect(result).toBeDefined();
+
+        expect(store).toHaveBeenCalledWith('folder-1');
+        expect(result).toBe(detail);
+        store.mockRestore();
+      });
+
+      it('propagates a store failure', async () => {
+        const store = jest
+          .spyOn(chatHistoryService.conversationStore, 'findFolderDetail')
+          .mockRejectedValue(new Error('document not found'));
+
+        await expect(chatHistoryService.getFolder('missing')).rejects.toThrow('document not found');
+        store.mockRestore();
       });
     });
 

@@ -296,10 +296,13 @@ describe('adapters/arangodb conversation-store', () => {
       expect(joined).toMatch(new RegExp(`IN ${collection}\\b`));
     }
     // Each relation query binds what it filters on: the folder id for the
-    // conversation and owner edges, the bare key for the children.
-    expect(Object.values(db.query.mock.calls[0][0].bindVars)).toContain('folders/f1');
-    expect(Object.values(db.query.mock.calls[1][0].bindVars)).toContain('folders/f1');
-    expect(Object.values(db.query.mock.calls[2][0].bindVars)).toContain('f1');
+    // conversation and owner edges, the bare key for the children. Located by
+    // AQL text so a reorder of the Promise.all array stays green.
+    const bindsOf = (needle) =>
+      Object.values(db.query.mock.calls.map(([t]) => t).find((t) => t.query.includes(needle)).bindVars);
+    expect(bindsOf('IN folderConversations')).toContain('folders/f1');
+    expect(bindsOf('IN userFolders')).toContain('folders/f1');
+    expect(bindsOf('parentFolderId')).toContain('f1');
   });
 
   it('binds each query the identifier it filters on', async () => {

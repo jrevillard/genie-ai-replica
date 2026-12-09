@@ -479,6 +479,41 @@ Shared variables in `group_vars/all.yml`:
 | `docker_version_pin` | `5:28.5.*` | Docker package version pin |
 | `nvidia_version_pin` | `1.18.*` | NVIDIA toolkit version pin |
 
+### Agent Tier (agentic chat)
+
+The agent tier is dark by default; `agent_enabled: "1"` turns it on.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `agent_enabled` | `"0"` | Run the agent tier (agent-service, its run-store one-shot, mock-scheduler, and with web search on: searxng + the PII sidecar) |
+| `agent_web_search_enabled` | `"0"` | Run the agent's web-search sub-tier (searxng + the PII sidecar) |
+| `agent_arango_password` | — | The agent run store's own ArangoDB credential (required when `agent_enabled` is `"1"`) |
+
+Three facts the operator needs:
+
+- **The compose profile follows the flag.** The tier's services are
+  `profiles: [agent]`, and `docker compose config` drops a profile-gated
+  service unless the profile is active — so the deploy play adds
+  `--profile agent` to its compose commands when `agent_enabled` is `"1"`.
+  Without it the deployment runs green and ships no agent tier at all.
+- **Swarm carries no ordering.** The resolved compose file the stack
+  deploys has no `depends_on` (the play strips it — `docker stack deploy`
+  rejects it): the agent-service may start before the run-store one-shot
+  has provisioned the agent's database and credential. Until it has, the
+  agent's corpus reads are refused by ArangoDB and the retrieval comes
+  back empty (the leg logs the error). The deploy therefore checks that
+  the one-shot COMPLETED before it reports success — a failed
+  provisioning stops the deploy instead of leaving an unprovisioned store
+  behind a green deployment.
+- **The retrieval knobs stay at the agent's own values.**
+  `retriever_arango_search_mode` and its siblings tune the legacy
+  retriever; the agent's adapter serves `vector` / `chunk` / `COSINE` /
+  `AND|OR` only, so the deploy refuses a combination the agent lane
+  cannot serve (the chart refuses the same ones at render). The agent
+  lane runs hybrid retrieval by default while
+  `RETRIEVER_HYBRID_RETRIEVAL_ENABLED` is on (it is on by default), so
+  leaving the search mode at `vector` costs no hybrid recall.
+
 ## Playbook Tags
 
 | Tag | Description |

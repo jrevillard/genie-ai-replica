@@ -86,12 +86,15 @@ function createConversationStore({ getDb }) {
     },
 
     async findConversationMessages(conversationId, { limit, offset, newestFirst = false }) {
+      // Messages are stored under the bare key; accept a full document id the
+      // way the detail read does.
+      const convKey = documentKey(conversationId);
       // SORT direction must be a literal: ArangoDB does not accept bind vars
       // there, hence the two branches. Everything else is shared.
       const sort = newestFirst ? aql`SORT msg.sequence DESC` : aql`SORT msg.sequence ASC`;
       const messages = await all(aql`
         FOR msg IN messages
-          FILTER msg.conversationId == ${conversationId}
+          FILTER msg.conversationId == ${convKey}
           ${sort}
           LIMIT ${offset}, ${limit}
           LET queryInfo = (
@@ -112,7 +115,7 @@ function createConversationStore({ getDb }) {
 
       const countCursor = await getDb().query(aql`
         FOR msg IN messages
-          FILTER msg.conversationId == ${conversationId}
+          FILTER msg.conversationId == ${convKey}
           COLLECT WITH COUNT INTO total
           RETURN total
       `);

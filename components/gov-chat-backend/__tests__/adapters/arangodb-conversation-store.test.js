@@ -14,9 +14,13 @@ function markerOf(queryText) {
 const conversations = { document: jest.fn() };
 
 function fakeDb() {
+  // The cursor is exhaustible like the real one: next() pops a row.
   const query = jest.fn((template) => {
     const rows = [markerOf(template.query)];
-    return Promise.resolve({ all: jest.fn().mockResolvedValue(rows), next: jest.fn().mockResolvedValue(rows[0]) });
+    return Promise.resolve({
+      all: jest.fn().mockResolvedValue([...rows]),
+      next: jest.fn(() => Promise.resolve(rows.shift()))
+    });
   });
   return { query, collection: jest.fn(() => conversations) };
 }
@@ -73,6 +77,11 @@ describe('adapters/arangodb conversation-store', () => {
 
   it('pages messages with a literal sort direction', async () => {
     const db = fakeDb();
+    const rows = [42];
+    db.query.mockImplementationOnce((template) =>
+      Promise.resolve({ all: jest.fn().mockResolvedValue([markerOf(template.query)]) })
+    );
+    db.query.mockImplementationOnce(() => Promise.resolve({ next: jest.fn(() => Promise.resolve(rows.shift())) }));
 
     await createConversationStore({ getDb: () => db }).findConversationMessages('abc', { limit: 10, offset: 20 });
 
@@ -80,6 +89,21 @@ describe('adapters/arangodb conversation-store', () => {
     expect(texts[0]).toContain('SORT msg.sequence ASC');
     const binds = Object.values(db.query.mock.calls[0][0].bindVars);
     expect(binds).toEqual(expect.arrayContaining(['abc', 20, 10]));
+    // The second query is the total count over the same collection.
+    expect(db.query).toHaveBeenCalledTimes(2);
+    expect(texts[1]).toContain('FOR msg IN messages');
+    expect(texts[1]).toContain('COLLECT WITH COUNT INTO total');
+  });
+
+  it('accepts a full document id, like the detail read', async () => {
+    const db = fakeDb();
+
+    await createConversationStore({ getDb: () => db }).findConversationMessages('conversations/abc', {
+      limit: 10,
+      offset: 0
+    });
+
+    expect(Object.values(db.query.mock.calls[0][0].bindVars)).toContain('abc');
   });
 
   it('sorts newest first when asked', async () => {

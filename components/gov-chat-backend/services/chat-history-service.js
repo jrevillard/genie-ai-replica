@@ -52,10 +52,10 @@ class ChatHistoryService {
       // The conversation-store port's connector, shape-checked at wiring: a
       // connector missing a method must fail here, naming it, not 500 later.
       this.conversationStore = createConversationStore({ getDb: () => this.db });
-      if (typeof this.conversationStore.findConversationDetail !== 'function') {
-        throw new TypeError(
-          'conversationStore does not implement the conversation-store port (findConversationDetail)'
-        );
+      for (const method of ['findConversationDetail', 'findConversationMessages']) {
+        if (typeof this.conversationStore[method] !== 'function') {
+          throw new TypeError(`conversationStore does not implement the conversation-store port (${method})`);
+        }
       }
 
       this.initialized = true;
@@ -495,7 +495,7 @@ class ChatHistoryService {
   /**
    * Get conversation messages
    * @param {String} conversationId - Conversation ID
-   * @param {Object} options - Query options (limit, offset)
+   * @param {Object} options - Query options (limit, offset, newestFirst)
    * @returns {Promise<Object>} Messages with pagination
    */
   async getConversationMessages(conversationId, options = {}) {

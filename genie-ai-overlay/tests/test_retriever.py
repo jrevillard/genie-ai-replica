@@ -1284,7 +1284,10 @@ def _linked_properties(
         "links": {
             link_collection: {
                 "analyzers": analyzers if analyzers is not None else [HYBRID_BM25_ANALYZER],
-                "fields": {f: {} for f in fields},
+                # A dict passes through verbatim (per-field entries like
+                # {"text": {"analyzers": [...]}}); an iterable of names gets
+                # the default empty-options entry dataprep writes.
+                "fields": dict(fields) if isinstance(fields, dict) else {f: {} for f in fields},
                 "includeAllFields": include_all_fields,
                 "storeValues": "none",
             }

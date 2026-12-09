@@ -1067,7 +1067,10 @@ class GenieaiArangoRetriever(OpeaComponent):
                 # link's analyzers, which the membership check already covers).
                 for _field in (ARANGO_TEXT_FIELD, "chunk_labels"):
                     _entry = (link.get("fields") or {}).get(_field)
-                    if not _entry:
+                    if _entry is None:
+                        # An absent entry is drift; an EMPTY dict entry ({})
+                        # links the field with the link's analyzers — the
+                        # exact shape dataprep writes.
                         drift = f"missing fields [{_field}]"
                         break
                     _override = _entry.get("analyzers") if isinstance(_entry, dict) else None

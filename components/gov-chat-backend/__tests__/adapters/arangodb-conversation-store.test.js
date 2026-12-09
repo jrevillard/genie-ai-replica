@@ -7,8 +7,19 @@ const { createConversationStore } = require('../../src/adapters/arangodb/convers
 // The first known collection a query reads, used as that query's answer.
 const COLLECTIONS = ['messages', 'conversationCategories', 'userConversations', 'conversationFiles'];
 
+// The FIRST collection the query reads, in text order (the nested subqueries
+// read others later).
 function markerOf(queryText) {
-  return COLLECTIONS.find((name) => new RegExp(`IN ${name}\\b`).test(queryText)) || 'unknown';
+  let best = 'unknown';
+  let bestAt = Infinity;
+  for (const name of COLLECTIONS) {
+    const at = queryText.search(new RegExp(`IN ${name}\\b`));
+    if (at >= 0 && at < bestAt) {
+      best = name;
+      bestAt = at;
+    }
+  }
+  return best;
 }
 
 const conversations = { document: jest.fn() };
@@ -187,6 +198,47 @@ describe('adapters/arangodb conversation-store', () => {
     expect(template.query).toContain('createdAt: edge.createdAt');
     expect(template.query).toContain('responseType: edge.responseType');
     expect(Object.values(template.bindVars)).toContain('queries/q1');
+  });
+
+  describe('findUserConversations', () => {
+    it('lists and counts with the same filters', async () => {
+      const db = fakeDb();
+
+      const { conversations, totalCount } = await createConversationStore({ getDb: () => db }).findUserConversations(
+        'u1',
+        { limit: 10, offset: 20, includeArchived: false, filterStarred: false, searchTerm: '' }
+      );
+
+      expect(conversations).toEqual(['userConversations']);
+      expect(totalCount).toBe('userConversations');
+      expect(db.query).toHaveBeenCalledTimes(2);
+      const [page, count] = db.query.mock.calls.map(([template]) => template.query);
+      // Both legs read the edge collection from the caller's user id.
+      for (const text of [page, count]) {
+        expect(text).toMatch(/IN userConversations\b/);
+        expect(text).toContain('edge._from == @');
+      }
+      expect(page).toContain('LIMIT @');
+      expect(count).toContain('RETURN LENGTH(');
+      expect(Object.values(db.query.mock.calls[0][0].bindVars)).toContain('users/u1');
+    });
+
+    it('filters on the search term in both legs', async () => {
+      const db = fakeDb();
+
+      await createConversationStore({ getDb: () => db }).findUserConversations('u1', {
+        limit: 10,
+        offset: 0,
+        includeArchived: true,
+        filterStarred: true,
+        searchTerm: 'tax'
+      });
+
+      for (const [template] of db.query.mock.calls) {
+        expect(template.query).toContain('LIKE(LOWER(conversation.title)');
+        expect(Object.values(template.bindVars)).toContain('tax');
+      }
+    });
   });
 
   it('binds each query the identifier it filters on', async () => {

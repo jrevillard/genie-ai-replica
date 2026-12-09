@@ -56,7 +56,8 @@ class ChatHistoryService {
         'findConversationDetail',
         'findConversationMessages',
         'findQueryOwner',
-        'findMessagesForQuery'
+        'findMessagesForQuery',
+        'findUserConversations'
       ]) {
         if (typeof this.conversationStore[method] !== 'function') {
           throw new TypeError(`conversationStore does not implement the conversation-store port (${method})`);

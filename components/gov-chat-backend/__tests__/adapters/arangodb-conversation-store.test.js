@@ -204,27 +204,47 @@ describe('adapters/arangodb conversation-store', () => {
     it('lists and counts with the same filters', async () => {
       const db = fakeDb();
 
-      const { conversations, totalCount } = await createConversationStore({ getDb: () => db }).findUserConversations(
-        'u1',
-        { limit: 10, offset: 20, includeArchived: false, filterStarred: true, searchTerm: '' }
-      );
+      const { conversations: page, totalCount } = await createConversationStore({
+        getDb: () => db
+      }).findUserConversations('u1', {
+        limit: 10,
+        offset: 20,
+        includeArchived: false,
+        filterStarred: true,
+        searchTerm: ''
+      });
 
-      expect(conversations).toEqual(['userConversations']);
+      expect(page).toEqual(['userConversations']);
       expect(totalCount).toBe('userConversations');
       expect(db.query).toHaveBeenCalledTimes(2);
-      const [page, count] = db.query.mock.calls.map(([template]) => template.query);
+      const [pageAql, countAql] = db.query.mock.calls.map(([template]) => template.query);
       // Both legs read the edge collection from the caller's user id.
-      for (const text of [page, count]) {
+      for (const text of [pageAql, countAql]) {
         expect(text).toMatch(/IN userConversations\b/);
         expect(text).toContain('edge._from == @');
       }
-      expect(page).toContain('LIMIT @');
-      expect(count).toContain('COLLECT WITH COUNT INTO total');
+      expect(pageAql).toContain('LIMIT @');
+      expect(countAql).toContain('COLLECT WITH COUNT INTO total');
       // Positional: the user path, includeArchived, filterStarred, then the
       // page window -- a swap of the two filters changes this tuple.
       expect(Object.values(db.query.mock.calls[0][0].bindVars)).toEqual(['users/u1', false, true, 20, 10]);
       // The count leg carries the same filters, without the page window.
       expect(Object.values(db.query.mock.calls[1][0].bindVars)).toEqual(['users/u1', false, true]);
+    });
+
+    it.each([[[]], [[0]]])('falls back to a numeric 0 for an empty count (%p)', async (countRows) => {
+      const db = fakeDb();
+      db.query.mockImplementationOnce((template) =>
+        Promise.resolve({ all: jest.fn().mockResolvedValue([markerOf(template.query)]) })
+      );
+      db.query.mockImplementationOnce(() => Promise.resolve({ all: jest.fn().mockResolvedValue(countRows) }));
+
+      const { totalCount } = await createConversationStore({ getDb: () => db }).findUserConversations('u1', {
+        limit: 10,
+        offset: 0
+      });
+
+      expect(totalCount).toBe(0);
     });
 
     it('filters on the search term in both legs', async () => {

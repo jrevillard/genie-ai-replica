@@ -324,7 +324,9 @@ class ChatHistoryService {
   /**
    * Get all conversations for a user
    * @param {String} userId - User ID
-   * @param {Object} options - Query options (limit, offset, filters)
+   * @param {Object} options - Query options (limit, offset, filters).
+   *   `userKey` is REQUIRED (the ArangoDB document key): the user edge is
+   *   addressed as users/<userKey>, so a call without it matches nothing.
    * @returns {Promise<Object>} Conversations with pagination
    */
   async getUserConversations(userId, options = {}) {

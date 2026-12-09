@@ -164,7 +164,10 @@ function createConversationStore({ getDb }) {
       `);
     },
 
-    async findUserConversations(userKey, { limit, offset, includeArchived, filterStarred, searchTerm }) {
+    async findUserConversations(
+      userKey,
+      { limit = 20, offset = 0, includeArchived = false, filterStarred = false, searchTerm = '' } = {}
+    ) {
       const userIdWithPrefix = `users/${userKey}`;
 
       // The search filter cannot be a ternary inside aql (a falsy '' becomes a
@@ -187,7 +190,7 @@ function createConversationStore({ getDb }) {
       `;
 
       // Page and count are independent: one latency unit, not two.
-      const [conversations, totalCount] = await Promise.all([
+      const [page, totalCount] = await Promise.all([
         all(aql`
           ${filterChain}
           SORT conversation.updated DESC
@@ -223,7 +226,7 @@ function createConversationStore({ getDb }) {
         `).then(([total]) => total || 0)
       ]);
 
-      return { conversations, totalCount };
+      return { conversations: page, totalCount };
     }
   };
 }

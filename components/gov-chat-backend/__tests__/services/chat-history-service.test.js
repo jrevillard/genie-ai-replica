@@ -234,9 +234,36 @@ describe('ChatHistoryService', () => {
       mockDb.query
         .mockResolvedValueOnce(createMockCursor([{ _key: 'conv-1' }]))
         .mockResolvedValueOnce(createMockCursor([1]));
-      const result = await chatHistoryService.getUserConversations('user-1', { userKey: 'user-1' });
+      const result = await chatHistoryService.getUserConversations('user-1', {
+        userKey: 'user-1',
+        includeArchived: true,
+        filterStarred: false,
+        searchTerm: 'tax'
+      });
       expect(result.conversations).toBeDefined();
       expect(result.pagination).toBeDefined();
+    });
+
+    it('forwards every option to the store', async () => {
+      const store = jest
+        .spyOn(chatHistoryService.conversationStore, 'findUserConversations')
+        .mockResolvedValue({ conversations: [], totalCount: 0 });
+
+      await chatHistoryService.getUserConversations('user-1', {
+        userKey: 'user-1',
+        includeArchived: true,
+        filterStarred: false,
+        searchTerm: 'tax'
+      });
+
+      expect(store).toHaveBeenCalledWith('user-1', {
+        limit: 20,
+        offset: 0,
+        includeArchived: true,
+        filterStarred: false,
+        searchTerm: 'tax'
+      });
+      store.mockRestore();
     });
   });
 

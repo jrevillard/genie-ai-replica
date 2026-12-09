@@ -1172,6 +1172,57 @@ describe('size-adaptive job windows (spec #1020 §5.9 — OKF_JOB_WINDOW_ADAPTIV
     });
   });
 
+  // The lost-lease FRAGMENT (worker.leaseLostAql) — the predicate the
+  // reaper, the sweeps and the claims compose. It interpolates
+  // rowStaleCutoffAql OUTSIDE any aql tag, so it must carry the cutoff
+  // through .toAQL() by hand: arangojs's AqlLiteral has NO toString, and
+  // a plain template literal degrades the object to "[object Object]" —
+  // a parse error in EVERY writer this composes into (live-caught by the
+  // simplify round's scoped review: 3099 tests stayed green while all
+  // five sites were broken, because every pin below the writers stopped
+  // at the DATE_TIMESTAMP prefix).
+  describe('the lost-lease fragment (worker.leaseLostAql) renders through the function', () => {
+    test('adaptive OFF → the flat cutoff rides the fragment, no object degradation', () => {
+      process.env.OKF_INGEST_WORKER_JOB_TIMEOUT_MS = '123456';
+      const t = worker.leaseLostAql('m').toAQL();
+      expect(t).toBe('m.worker_claimed_at == null OR DATE_TIMESTAMP(m.worker_claimed_at) < DATE_NOW() - 123456');
+      expect(t).not.toContain('object Object');
+    });
+
+    test('adaptive ON → the row-own clamp rides the fragment', () => {
+      process.env.OKF_JOB_WINDOW_ADAPTIVE = 'true';
+      const t = worker.leaseLostAql('row').toAQL();
+      expect(t).toContain('row.worker_claimed_at == null OR DATE_TIMESTAMP(row.worker_claimed_at) < ');
+      expect(t).toContain('MAX([');
+      expect(t).not.toContain('object Object');
+    });
+
+    test('the fragment composes into an aql tag without degradation (the writers do exactly this)', () => {
+      process.env.OKF_INGEST_WORKER_JOB_TIMEOUT_MS = '123456';
+      const { aql } = require('arangojs/aql');
+      // An AqlLiteral interpolates as RAW TEXT inside an aql tag (not a
+      // bind param) — the composed string must be the predicate itself.
+      const q = aql`FILTER ${worker.leaseLostAql('m')}`;
+      expect(q.query).toBe(
+        'FILTER m.worker_claimed_at == null OR DATE_TIMESTAMP(m.worker_claimed_at) < DATE_NOW() - 123456'
+      );
+      expect(q.query).not.toContain('object Object');
+    });
+
+    test('the fifo CLAIM SCAN carries the fragment with its cutoff tail (the first site the drain runs)', async () => {
+      process.env.OKF_INGEST_WORKER_JOB_TIMEOUT_MS = '123456';
+      programQueries([{ repo_id: REPO, concept_id: 'a', graph_name: `OKF_${REPO}`, frontmatter: {}, body: '# a' }]);
+      authedAxios.post.mockRejectedValue(new Error('dataprep down'));
+      await worker._processOneJob();
+      const claim = mockDb.query.mock.calls
+        .map((c) => c[0])
+        .find((q) => String((q && q.query) || '').includes('worker_claimed_at == null OR DATE_TIMESTAMP'));
+      expect(claim).toBeDefined();
+      expect(claim.query).toContain('DATE_TIMESTAMP(m.worker_claimed_at) < DATE_NOW() - 123456');
+      expect(claim.query).not.toContain('object Object');
+    });
+  });
+
   test('expiry with an ALIVE dataprep task → deferred: parked one window, NO re-kick, NO retract', async () => {
     process.env.OKF_JOB_WINDOW_ADAPTIVE = 'true';
     process.env.OKF_JOB_WINDOW_FLOOR_MS = '60';
@@ -1459,6 +1510,11 @@ describe('ingestWorker._reapStuckParsed (2-9-5 atomicity — claim-stamp reaping
       .find((q) => String((q && q.query) || '').includes('UPDATE row WITH'));
     expect(dead).toBeDefined();
     expect(dead.query).toContain('row.worker_claimed_at == null OR DATE_TIMESTAMP');
+    // The tail must be the cutoff, not a degraded "[object Object]" — the
+    // fragment interpolates rowStaleCutoffAql OUTSIDE any aql tag, and a
+    // prefix-only pin let exactly that ship (see the leaseLostAql describe).
+    expect(dead.query).toContain('DATE_TIMESTAMP(row.worker_claimed_at) < DATE_NOW()');
+    expect(dead.query).not.toContain('object Object');
   });
 
   test('a row that was RE-CLAIMED under the reaper is not dead-lettered', async () => {
@@ -1628,6 +1684,11 @@ describe('directive (David, 2026-09-04): failures reach the ingestion log; orpha
     expect(dead).toBeDefined();
     expect(dead.query).toContain("index_status: 'failed'");
     expect(dead.query).toContain('row.worker_claimed_at == null OR DATE_TIMESTAMP');
+    // The tail must be the cutoff, not a degraded "[object Object]" — the
+    // fragment interpolates rowStaleCutoffAql OUTSIDE any aql tag, and a
+    // prefix-only pin let exactly that ship (see the leaseLostAql describe).
+    expect(dead.query).toContain('DATE_TIMESTAMP(row.worker_claimed_at) < DATE_NOW()');
+    expect(dead.query).not.toContain('object Object');
   });
 
   test('(b) the orphan dead-letter is IDEMPOTENT (re-run dead-letters nothing)', async () => {

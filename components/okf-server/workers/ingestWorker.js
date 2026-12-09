@@ -215,10 +215,15 @@ function rowStaleCutoffAql(row) {
  * window lost the lease. This is the definition the HA posture rests on —
  * every non-claiming writer composes it instead of restating it, so the
  * halves (the == null catch for never-claimed rows, the window expiry)
- * cannot drift apart across the reaper, the sweeps and the claims. */
+ * cannot drift apart across the reaper, the sweeps and the claims.
+ * The cutoff rides through `.toAQL()` on purpose: arangojs's AqlLiteral
+ * has NO toString — a plain template literal would stringify it as
+ * "[object Object]" and parse-error every writer this composes into
+ * (an AqlLiteral only degrades to raw text inside an `aql` tag, and
+ * this composition happens OUTSIDE one). */
 function leaseLostAql(row) {
   return literal(
-    `${row}.worker_claimed_at == null OR DATE_TIMESTAMP(${row}.worker_claimed_at) < ${rowStaleCutoffAql(row)}`
+    `${row}.worker_claimed_at == null OR DATE_TIMESTAMP(${row}.worker_claimed_at) < ${rowStaleCutoffAql(row).toAQL()}`
   );
 }
 /** §5.9 liveness probe — is dataprep actively running this fileId's
@@ -2130,5 +2135,6 @@ module.exports = {
   getBundleFileId,
   jobWindowMs,
   reapGraceMs,
-  rowStaleCutoffAql
+  rowStaleCutoffAql,
+  leaseLostAql
 };

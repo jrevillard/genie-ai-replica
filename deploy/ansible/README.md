@@ -194,6 +194,29 @@ Set in `group_vars/<env>/vars.yml`:
 | `grafana_alert_email` | `""` | Email address for Grafana alert notifications (empty = disabled) |
 | `gpu_env_file` | `env.t4` | GPU defaults file (empty = none). Loaded first; Ansible `.env` takes precedence. |
 
+### Flag values
+
+The deployment compares its flags as strings, and a value written as a
+bare YAML integer (`agent_enabled: 1`) is an integer: `1 == '1'` is
+false, so a gate that read it raw would take the OFF branch and the
+deployment would run green with the tier silently dropped. Every gate
+normalises the value it reads, so a quoted and an unquoted value behave
+identically.
+
+The deployment also **refuses a flag value it cannot interpret** — naming
+the flag and the values it accepts — instead of taking the wrong branch
+in silence:
+
+| Flag | Accepted values |
+|------|-----------------|
+| `agent_enabled`, `agent_web_search_enabled`, `enable_observability`, `okf_enabled` | `0` or `1` |
+| `deploy_opea`, `deploy_legacy_query`, `certbot_replicas` | a non-negative integer (`0` = not deployed) |
+
+Quote them in `group_vars/<env>/vars.yml`. The Compose side reads some of
+these same variables as a REPLICA count (`${OKF_ENABLED:-0}`); the
+Ansible gates are switches, so a count above 1 is refused rather than
+silently dropping the tier.
+
 ### API Gateway (NGINX)
 
 | Variable | Default | Description |

@@ -120,7 +120,7 @@ describe('the agent service is documented and wired', () => {
     expect(agent.tagVar).toBe('GENIE_AI_AGENT_SERVER_IMAGE_TAG');
 
     const envJ2 = fs.readFileSync(ENV_J2_PATH, 'utf-8');
-    expect(envJ2).toMatch(/AGENT_ENABLED=\{\{ agent_enabled \| default\('0'\) \}\}/);
+    expect(envJ2).toMatch(/AGENT_ENABLED=\{\{ agent_enabled \| default\('0'\) \| string \| trim \}\}/);
 
     const groupVars = fs.readFileSync(GROUP_VARS_PATH, 'utf-8');
     expect(groupVars).toMatch(/^agent_enabled: "0"$/m);
@@ -394,7 +394,7 @@ describe('the agent tool catalog is declared, mounted and seeded', () => {
     const varsMatch = task.match(/vars:\n(?:(?!- name:)[\s\S])*/);
     expect(varsMatch).not.toBeNull();
     expect(varsMatch[0]).toMatch(/_deploy_files_agent: "[^"]*configs\/agent\/tool-catalog\.json[^"]*"/);
-    expect(varsMatch[0]).toMatch(/agent_enabled \| default\('0'\) == '1'/);
+    expect(varsMatch[0]).toMatch(/agent_enabled \| default\('0'\) \| string \| trim\) == '1'/);
     expect(task).toMatch(/union\(_deploy_files_agent \| default\(\[\]\)\)/);
   });
 
@@ -500,11 +500,11 @@ describe('the web-search egress is deployed behind the pii service', () => {
     // render with default('') (or a pii_service_url group var at "") would
     // flip this line to EMPTY (jinja's default fires on undefined only).
     expect(envJ2).toMatch(/PII_SERVICE_URL=\{\{ pii_service_url \| default\('http:\/\/pii-service:8000'\) \}\}/);
-    expect(envJ2).toMatch(/AGENT_WEB_SEARCH_ENABLED=\{\{ agent_web_search_enabled \| default\('0'\) \}\}/);
+    expect(envJ2).toMatch(/AGENT_WEB_SEARCH_ENABLED=\{\{ agent_web_search_enabled \| default\('0'\) \| string \| trim \}\}/);
     // The DERIVATION, not a passthrough: the pii service runs when EITHER
     // consumer needs it — the OKF pillar or the agent's web search.
     expect(envJ2).toMatch(
-      /PII_SERVICE_ENABLED=\{\{ '1' if \(okf_enabled \| default\('0'\) == '1'\) or \(agent_web_search_enabled \| default\('0'\) == '1'\) else '0' \}\}/
+      /PII_SERVICE_ENABLED=\{\{ '1' if \(okf_enabled \| default\('0'\) \| string \| trim\) == '1' or \(agent_web_search_enabled \| default\('0'\) \| string \| trim\) == '1' else '0' \}\}/
     );
 
     const groupVars = fs.readFileSync(GROUP_VARS_PATH, 'utf-8');
@@ -526,7 +526,7 @@ describe('the web-search egress is deployed behind the pii service', () => {
     const varsMatch = task.match(/vars:\n(?:(?!- name:)[\s\S])*/);
     expect(varsMatch).not.toBeNull();
     expect(varsMatch[0]).toMatch(/_deploy_files_searxng: "[^"]*configs\/agent\/searxng-settings\.yml[^"]*"/);
-    expect(varsMatch[0]).toMatch(/agent_web_search_enabled \| default\('0'\) == '1'/);
+    expect(varsMatch[0]).toMatch(/agent_web_search_enabled \| default\('0'\) \| string \| trim\) == '1'/);
     expect(task).toMatch(/union\(_deploy_files_searxng \| default\(\[\]\)\)/);
   });
 

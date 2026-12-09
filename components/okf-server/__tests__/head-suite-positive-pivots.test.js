@@ -1,0 +1,155 @@
+'use strict';
+
+/**
+ * #2478 — per-call POSITIVE diversity pivots + the bounded stall grace.
+ * The old loop fed its per-call diversity seed to off_domain only; the
+ * positive ask was byte-identical every call, an instruct model echoed
+ * itself on narrow-topic heads, and the FIRST no-progress call ended
+ * generation at ~half the ask. Pinned here: the positive class gets its own
+ * rotating seed (the repository's material + earlier calls' keywords), and a
+ * no-progress round retries with fresh anchors before the stall is declared.
+ */
+
+jest.mock('../shared-lib/logger', () => ({
+  logger: { info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() }
+}));
+jest.mock('axios');
+jest.mock('../shared-lib/tracing', () => ({
+  withSpan: jest.fn(async (name, fn) => fn({ setAttribute: jest.fn() }))
+}));
+jest.mock('../shared-lib/db-connection-service', () => {
+  const mockDb = require('./mocks/arango-mock').createMockDb();
+  return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
+});
+jest.mock('../services/frontmatter-service', () => ({
+  readFrontmatterFromRepoDoc: jest.fn(),
+  vllmChatCompletions: jest.fn(),
+  teiEmbed: jest.fn()
+}));
+jest.mock('../services/repository-service', () => ({
+  getById: jest.fn()
+}));
+jest.mock('../services/head-test-service', () => ({
+  routingTest: jest.fn(),
+  guardSuggestions: jest.fn(),
+  latestRunPositives: jest.fn(async () => []),
+  guardRemovals: jest.fn(),
+  loadSiblings: jest.fn(async () => []),
+  embedQueryBatch: jest.fn(async (queries) => ({
+    vectors: queries.map(() => [0.1, 0.2, 0.3]),
+    prefixed: true,
+    model: 'test-model'
+  })),
+  embedQuery: jest.fn(async () => ({ vector: [0.1, 0.2, 0.3], prefixed: true, model: 'test-model' }))
+}));
+
+const svc = require('../services/head-suite-service');
+const frontmatterService = require('../services/frontmatter-service');
+const repositoryService = require('../services/repository-service');
+const { __mockDb } = require('../shared-lib/db-connection-service');
+
+// A NARROW-TOPIC head is the echo scenario's habitat — but rich enough that
+// the pivot rotation is observable (pool > pivots-per-call).
+const FM = {
+  topic: [
+    'maternal-health',
+    'antenatal-care',
+    'skilled-birth',
+    'immunization',
+    'nutrition-women',
+    'fp-methods',
+    'postnatal-care',
+    'danger-signs'
+  ],
+  entity: ['community-health-worker', 'rural-clinic', 'midwife'],
+  scope: 'primary healthcare',
+  forbidden: ['surgery', 'dental'],
+  summary: 'Community maternal and child health guidance.',
+  keyword: ['who']
+};
+
+function llmResponse(obj) {
+  return { data: { choices: [{ message: { content: JSON.stringify(obj) } }] } };
+}
+
+const positives = (n, tag) =>
+  Array.from({ length: n }, (_, i) => ({ query: tag + ' facet question number ' + (i + 1), reason: 'r' }));
+
+// Positives-only ask: with every other class zeroed the prompts can differ
+// ONLY through the new positive pivots.
+const ASK = { n_positive: 40, n_negative: 0, n_negative_random: 0, n_meta: 0, n_near_miss: 0 };
+
+const prompts = () => frontmatterService.vllmChatCompletions.mock.calls.map((c) => c[0][0].content);
+const anchorsLine = (p) => {
+  const m = p.match(/FACET ANCHORS[^\n]*/);
+  return m ? m[0] : '';
+};
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  __mockDb._reset();
+  repositoryService.getById.mockResolvedValue({
+    _key: 'me',
+    name: 'Maternal Health',
+    version: 3,
+    head: { version: 42 }
+  });
+  frontmatterService.readFrontmatterFromRepoDoc.mockResolvedValue(FM);
+  __mockDb.query.mockImplementation(async () => ({ all: async () => [] }));
+});
+
+describe('#2478 — the positive ask is seeded per call', () => {
+  it('call 2 injects DIFFERENT facet anchors than call 1 (rotation over the repo material)', async () => {
+    // GEN_BATCH=30 per call: call 1 satisfies 30 of 40, call 2 the rest.
+    frontmatterService.vllmChatCompletions
+      .mockResolvedValueOnce(llmResponse({ positive: positives(30, 'batch-one'), keywords: ['safemotherhood'] }))
+      .mockResolvedValueOnce(llmResponse({ positive: positives(10, 'batch-two'), keywords: [] }));
+    const suite = await svc.generateSuite('me', ASK, { actor: { user_id: 'u1' } });
+    expect(suite.payload.generation.kept.positive).toBe(40);
+    const [p1, p2] = prompts();
+    expect(anchorsLine(p1)).toBeTruthy(); // the positive ask carries anchors at all
+    expect(anchorsLine(p2)).toBeTruthy();
+    expect(anchorsLine(p2)).not.toBe(anchorsLine(p1)); // and they ROTATE
+  });
+
+  it('the seed pool GROWS: call 2 anchors include keywords call 1 produced', async () => {
+    frontmatterService.vllmChatCompletions
+      .mockResolvedValueOnce(llmResponse({ positive: positives(30, 'one'), keywords: ['kangaroo-care'] }))
+      .mockResolvedValueOnce(llmResponse({ positive: positives(10, 'two'), keywords: [] }));
+    await svc.generateSuite('me', ASK, { actor: { user_id: 'u1' } });
+    const [, p2] = prompts();
+    expect(anchorsLine(p2)).toContain('kangaroo-care');
+  });
+});
+
+describe('#2478 — the bounded stall grace', () => {
+  it('a no-progress call retries with a fresh seed instead of ending generation', async () => {
+    // ask 4: call 1 returns half, call 2 ECHOES exactly (no progress),
+    // call 3 returns the rest. The old loop stalled at call 2.
+    frontmatterService.vllmChatCompletions
+      .mockResolvedValueOnce(llmResponse({ positive: positives(2, 'half'), keywords: ['echo-keyword'] }))
+      .mockResolvedValueOnce(llmResponse({ positive: positives(2, 'half'), keywords: [] }))
+      .mockResolvedValueOnce(llmResponse({ positive: positives(2, 'rest'), keywords: [] }));
+    const suite = await svc.generateSuite('me', { ...ASK, n_positive: 4 }, { actor: { user_id: 'u1' } });
+    const g = suite.payload.generation;
+    expect(g.stalled).toBe(false);
+    expect(g.kept.positive).toBe(4);
+    expect(g.calls).toBe(3);
+    // the retry prompt is NOT the echo of call 1 — fresh anchors
+    const [p1, p2] = prompts();
+    expect(anchorsLine(p2)).not.toBe(anchorsLine(p1));
+  });
+
+  it('the stall still declares once the grace is exhausted (the tally stays honest)', async () => {
+    // a TRUE echo: the same normalized strings call 1 returned — dedup drops them all
+    const echo = llmResponse({ positive: positives(2, 'half'), keywords: [] });
+    frontmatterService.vllmChatCompletions
+      .mockResolvedValueOnce(llmResponse({ positive: positives(2, 'half'), keywords: [] }))
+      .mockResolvedValue(echo);
+    const suite = await svc.generateSuite('me', { ...ASK, n_positive: 4 }, { actor: { user_id: 'u1' } });
+    const g = suite.payload.generation;
+    expect(g.stalled).toBe(true);
+    expect(g.kept.positive).toBe(2); // the honest shortfall
+    expect(g.calls).toBe(4); // 1 productive + 3 seeded retries (grace = 2)
+  });
+});

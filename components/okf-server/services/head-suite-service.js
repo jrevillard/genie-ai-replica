@@ -366,7 +366,7 @@ function suitePrompt(
   // the extension tail as one object — positional params stopped scaling
   ext = { outSiblings: [], carrierMapText: '' }
 ) {
-  const { outSiblings = [], carrierMapText = '' } = ext;
+  const { outSiblings = [], carrierMapText = '', positivePivots = [] } = ext;
   const siblingText = siblings.length
     ? siblings.map((s) => `- "${s.name}"\n  ${String(s.text || '').slice(0, 400)}`).join('\n')
     : '(no other repository currently has a vectorized head)';
@@ -434,7 +434,7 @@ ${outSiblingsText}${carrierMapBlock}
 Generate:
 - ${nPositive} POSITIVE queries a real user would type when they want
   THIS repository's content. Use its topic/entity vocabulary. Vary the
-  phrasing (question, keyword list, sentence). 5-15 words each.
+  phrasing (question, keyword list, sentence). 5-15 words each.${positivePivots.length ? '\n  FACET ANCHORS for THIS batch — spread the positives across these (each query a DIFFERENT facet): ' + positivePivots.join(' | ') : ''}
 - ${nConfusable} NEGATIVE queries that a user might MISTAKE for this
   repository's domain but actually belong to a COMPETING repository
   above. Set "expected_repo" to the EXACT competing repository name
@@ -701,6 +701,42 @@ function suiteBoundaryRows(suiteDoc) {
   return (p && (p.boundary || p.out_set)) || [];
 }
 
+// ---------- #2478: per-call POSITIVE diversity pivots ----------
+// The per-call diversity seed fed only off_domain; the positive ask was
+// byte-identical across calls, the model echoed itself on narrow-topic
+// heads, and the FIRST no-progress call ended generation at ~half the ask.
+// The positive class gets its own rotating seed: the repository's OWN
+// material (frontmatter topics + entities) plus the keywords EARLIER CALLS
+// produced (the model's own 5-8 KEYWORDS output, collected in
+// llm.keywords), passed as explicit facet anchors in the prompt.
+const POSITIVE_PIVOTS_PER_CALL = 6;
+
+function positivePivotPool(fm, producedKeywords) {
+  const seen = new Set();
+  const pool = [];
+  for (const t of [
+    ...(Array.isArray(fm.topic) ? fm.topic : []),
+    ...(Array.isArray(fm.entity) ? fm.entity : []),
+    ...(Array.isArray(producedKeywords) ? producedKeywords : [])
+  ]) {
+    const k = String(t || '').trim();
+    const key = k.toLowerCase();
+    if (!k || seen.has(key)) continue;
+    seen.add(key);
+    pool.push(k);
+  }
+  return pool;
+}
+
+function takePositivePivots(pool, call, per) {
+  if (!pool.length || per <= 0) return [];
+  const n = Math.min(per, pool.length);
+  const start = (call * per) % pool.length;
+  const out = [];
+  for (let i = 0; i < n; i += 1) out.push(pool[(start + i) % pool.length]);
+  return out;
+}
+
 // ---------- public: generate ----------
 
 async function generateSuite(repoId, payload = {}, opts = {}) {
@@ -803,6 +839,10 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
     // invalid-row discards, the stall flag, the LLM call count.
     const discarded = [];
     let genStalled = false;
+    // #2478 — consecutive no-progress rounds tolerated before the stall is
+    // declared (each retry runs on FRESH positive anchors).
+    let stallRounds = 0;
+    const STALL_GRACE_ROUNDS = 2;
     let genCalls = 0;
     // #2476 — the ABORT state: an exception in the LLM leg (timeout /
     // connection / HTTP status) must never read as a clean stall — the old
@@ -924,6 +964,11 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
         const cM = Math.max(0, Math.min(needM, GEN_BATCH));
         const cA = Math.max(0, Math.min(needA, GEN_BATCH));
         const callTopics = takeTopics(sampleTopics(Math.max(needR, 0)));
+        // #2478 — the POSITIVE class gets the per-call diversity seed too
+        // (see positivePivotPool): a rotating slice of the repository's own
+        // material plus the keywords EARLIER CALLS produced.
+        const pivotPool = positivePivotPool(fm, llm.keywords);
+        const positivePivotsForCall = needP > 0 ? takePositivePivots(pivotPool, call, POSITIVE_PIVOTS_PER_CALL) : [];
         const rowsInCall = cP + cN + cNm + cM + cA + callTopics.length;
         if (!rowsInCall) break;
         // #2173 — count only the calls that actually reach the LLM (a
@@ -931,7 +976,8 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
         genCalls += 1;
         const callPrompt = suitePrompt(repo, fm, siblings, cP, cN, callTopics, cNm, cM, cA, {
           outSiblings,
-          carrierMapText
+          carrierMapText,
+          positivePivots: positivePivotsForCall
         });
         const resp = await frontmatterService.vllmChatCompletions([{ role: 'user', content: callPrompt }], {
           // ~34 tokens per row + JSON overhead, scaled to the chunk — a
@@ -975,31 +1021,48 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
           llm.off_domain.length +
           llm.abstention.length;
         if (after === before) {
-          genStalled = true;
-          // No progress this call (LLM repeated/exhausted) — stop; the
-          // per-class deterministic fallbacks fill the remainder honestly.
-          logger.warn('head-suite.generate.no_progress', {
+          // #2478 — a no-progress call no longer ends generation on the
+          // FIRST strike: the model echoes when its material is exhausted,
+          // and the NEXT call runs on FRESH positive anchors (the pool
+          // grows with the keywords earlier calls produced). A bounded
+          // grace spends a few freshly-seeded rounds before the stall is
+          // declared (MAX_CALLS still caps the whole loop).
+          stallRounds += 1;
+          if (stallRounds > STALL_GRACE_ROUNDS) {
+            genStalled = true;
+            // No progress this call (LLM repeated/exhausted) — stop; the
+            // per-class deterministic fallbacks fill the remainder honestly.
+            logger.warn('head-suite.generate.no_progress', {
+              repo_id: repoId,
+              call,
+              stall_rounds: stallRounds,
+              have: {
+                p: llm.positive.length,
+                n: llm.negative.length,
+                nm: llm.near_miss.length,
+                m: llm.meta.length,
+                r: llm.off_domain.length,
+                a: llm.abstention.length
+              },
+              want: {
+                p: nPositive,
+                n: siblings.length ? nNegative : 0,
+                nm: nNearMiss,
+                m: nMeta,
+                r: nRandom,
+                a: nAbstention
+              }
+            });
+            break;
+          }
+          logger.warn('head-suite.generate.no_progress_retry', {
             repo_id: repoId,
             call,
-            have: {
-              p: llm.positive.length,
-              n: llm.negative.length,
-              nm: llm.near_miss.length,
-              m: llm.meta.length,
-              r: llm.off_domain.length,
-              a: llm.abstention.length
-            },
-            want: {
-              p: nPositive,
-              n: siblings.length ? nNegative : 0,
-              nm: nNearMiss,
-              m: nMeta,
-              r: nRandom,
-              a: nAbstention
-            }
+            stall_round: stallRounds
           });
-          break;
+          continue;
         }
+        stallRounds = 0;
       }
     } catch (e) {
       // #2476 — an exception ABORTS the loop (it is not the model repeating

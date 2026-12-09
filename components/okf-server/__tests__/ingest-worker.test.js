@@ -75,7 +75,10 @@ const STAMPED_CLAIM = '2026-11-05T00:00:00.000Z';
 /** Program the mock db.query sequence (the worker queries by position:
  * 1st = claim read, then terminal polls; sweep = orphan query + per-orphan removes).
  * UNPOSITIONED side-writes are detected by shape and consume no programmed
- * result: the claim stamp (UPDATE m WITH + worker_claimed_at), the settle CAS
+ * result: the claim stamp (the fair strategy's fused UPDATE carrying
+ * ingest_attempts: (m.ingest_attempts), the lease-conditional release
+ * (nonce ==), the reaper / orphan dead-letter (UPDATE row WITH), the
+ * graph-missing bulk reset (ingest_attempts: 0), the settle CAS
  * (UPDATE r WITH + settle_claimed_at — reports the lease ACQUIRED), and the
  * fused rag_ingestion progress write (UPDATE r WITH + rag_ingestion).
  * Raw-string queries (lifecycle-service style) are matched by typeof. */
@@ -144,10 +147,6 @@ function programQueries(...results) {
   });
 }
 
-/** The patches the drain RELEASED. A release is an ATOMIC AQL CAS — the
- * lease token sits in the FILTER (ADR agentic-017 D7) and the patch travels
- * as a JSON literal in the UPDATE — so the test reads the patch back out of
- * the query text. */
 /** The lease-conditional release queries (the ownership filter is in
  * them — the release is a CAS on the lane's token). */
 function releaseQueries() {
@@ -170,10 +169,12 @@ function refuseReleases() {
   });
 }
 
+/** The patches the drain RELEASED. A release is an ATOMIC AQL CAS — the
+ * lease token sits in the FILTER (ADR agentic-017 D7) and the patch travels
+ * as a JSON literal in the UPDATE — so the test reads the patch back out of
+ * the query text. */
 function releasePatches() {
-  return mockDb.query.mock.calls
-    .map((c) => c[0])
-    .filter((q) => String((q && q.query) || '').includes('nonce =='))
+  return releaseQueries()
     .map((q) => Object.values(q.bindVars || {}).find((v) => v && typeof v === 'object' && !Array.isArray(v)))
     .filter(Boolean);
 }
@@ -1975,12 +1976,8 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     programQueries([JOB]);
     authedAxios.post.mockResolvedValueOnce({ status: 200 });
     authedAxios.post.mockRejectedValue(new Error('dataprep down'));
-    const programmed = mockDb.query.getMockImplementation();
-    mockDb.query.mockImplementation(async (q) => {
-      // The CAS matched nothing: another replica owns the row now.
-      if (String((q && q.query) || '').includes('nonce ==')) return { all: async () => [] };
-      return programmed(q);
-    });
+    // The CAS matched nothing: another replica owns the row now.
+    refuseReleases();
     const res = await worker._processOneJob();
     expect(res.outcome).toBe('error'); // the drain still reports its outcome
     const warned = logger.warn.mock.calls.map((c) => String(c[0]));
@@ -2152,12 +2149,8 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
       ],
       [{ index_status: 'failed', chunk_count: 0 }]
     );
-    const programmed = mockDb.query.getMockImplementation();
-    mockDb.query.mockImplementation(async (q) => {
-      // The CAS matched nothing: another replica owns the row now.
-      if (String((q && q.query) || '').includes('nonce ==')) return { all: async () => [] };
-      return programmed(q);
-    });
+    // The CAS matched nothing: another replica owns the row now.
+    refuseReleases();
     const res = await worker._processOneJob();
     expect(res.outcome).toBe('failed');
     const warned = logger.warn.mock.calls.map((c) => String(c[0]));

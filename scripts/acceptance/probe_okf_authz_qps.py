@@ -53,13 +53,13 @@ resolver: the first 1000 requests answer 200 and every later one answers
 exactly that reason — a limiter-shaped ceiling must never be recorded as the
 authorization authority's capacity.
 """
+import http.client
 import json
 import os
 import sys
 import threading
 import time
-import urllib.error
-import urllib.request
+from urllib.parse import urlparse
 
 OKF_SERVER = os.environ.get("OKF_SERVER", "http://okf-server:3002").rstrip("/")
 OKF_PATH = os.environ.get("OKF_PATH", "/api/okf/authz/graphs")
@@ -77,29 +77,48 @@ def bearer():
     if token:
         return token
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from _venue import mint  # noqa: E402  (the venue's temp-ROPC dance)
+    from _venue import (
+        mint,  # the venue's temp-ROPC dance (a late import: _venue mints through the venue, not at probe import time)
+    )
 
     return mint()
 
 
+def _connect():
+    """One keep-alive connection to the probe target."""
+    target = urlparse(OKF_SERVER)
+    if target.scheme == "https":
+        return http.client.HTTPSConnection(target.hostname, target.port, timeout=TIMEOUT)
+    return http.client.HTTPConnection(target.hostname, target.port, timeout=TIMEOUT)
+
+
 def one_worker(token, deadline, latencies, statuses, error_stats, error_samples, lock):
-    """One concurrent caller: hammer the derivation until the deadline."""
-    url = OKF_SERVER + OKF_PATH
+    """One concurrent caller: hammer the derivation until the deadline.
+
+    The connection is REUSED across requests (one keep-alive connection
+    per worker): the probe measures the resolver, not TCP/TLS handshakes —
+    a fresh connection per request would put connection setup inside every
+    latency sample and flood the venue host with TIME_WAIT sockets at
+    sustained QPS. A broken connection is discarded and recreated before
+    the next request.
+    """
+    conn = None
     while time.time() < deadline:
+        if conn is None:
+            conn = _connect()
         t0 = time.time()
-        req = urllib.request.Request(url, headers={"Authorization": "Bearer " + token, "Accept": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
-                r.read()
-                status = r.status
-        except urllib.error.HTTPError as e:
-            status = e.code
-            try:
-                e.read()
-            except Exception:
-                pass
+            conn.request("GET", OKF_PATH, headers={"Authorization": "Bearer " + token, "Accept": "application/json"})
+            resp = conn.getresponse()
+            resp.read()
+            status = resp.status
         except Exception as e:  # transport / timeout — a FAILED derivation
             status = "error"
+            try:
+                conn.close()
+            except Exception:
+                pass
+            conn = None
             with lock:
                 # The census counts EVERY failure, class by class (bounded by
                 # the number of distinct classes); only the samples are
@@ -115,10 +134,14 @@ def one_worker(token, deadline, latencies, statuses, error_stats, error_samples,
 
 
 def percentile(values, p):
+    """Nearest-rank percentile, index round(p/100 * (n-1)) — this probe's
+    own convention. Percentiles are NOT cross-tool comparable when the
+    index conventions differ (the rag-benchmark suite indexes int(n*p));
+    compare only within one tool."""
     if not values:
         return None
     ordered = sorted(values)
-    idx = min(len(ordered) - 1, max(0, int(round((p / 100.0) * (len(ordered) - 1)))))
+    idx = min(len(ordered) - 1, max(0, round((p / 100.0) * (len(ordered) - 1))))
     return round(ordered[idx] * 1000, 1)
 
 

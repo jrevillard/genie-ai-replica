@@ -210,6 +210,17 @@ function rowStaleCutoffAql(row) {
       `CEIL(LENGTH(${row}.body) / ${CHUNK_SIZE_ESTIMATE_CHARS})) * ${windowMsPerChunk()} * 1.5)])])`
   );
 }
+/** The LOST-LEASE test, stated once: a row whose claim field is null was
+ * never claimed, and a row whose claim is older than the row's own stale
+ * window lost the lease. This is the definition the HA posture rests on —
+ * every non-claiming writer composes it instead of restating it, so the
+ * halves (the == null catch for never-claimed rows, the window expiry)
+ * cannot drift apart across the reaper, the sweeps and the claims. */
+function leaseLostAql(row) {
+  return literal(
+    `${row}.worker_claimed_at == null OR DATE_TIMESTAMP(${row}.worker_claimed_at) < ${rowStaleCutoffAql(row)}`
+  );
+}
 /** §5.9 liveness probe — is dataprep actively running this fileId's
  * ingestion task? False on ANY failure (dead/unknown/transport = safe to
  * reclaim: the kick path re-parks under §5.5 when dataprep is unreachable). */
@@ -369,7 +380,7 @@ async function claimNextJob(db) {
       // An EMPTY-STRING claim also falls through here: DATE_TIMESTAMP('')
       // returns null and AQL orders null before numbers, so the staleness
       // comparison is true — the same reason the reaper guards != ''.
-      FILTER m.worker_claimed_at == null OR DATE_TIMESTAMP(m.worker_claimed_at) < ${rowStaleCutoffAql('m')}
+      FILTER ${leaseLostAql('m')}
       // Kick-backoff gate (spec #1020 §5.5): a row parked by a 5xx backoff is
       // not claimable until its next_attempt_after. Inert until the first
       // backoff write (all rows have the field null/absent).
@@ -774,7 +785,7 @@ async function claimNextJobFair(db) {
       LET cand = FIRST(
         FOR m IN okf_concepts_meta
           FILTER m.repo_id == pick.repo AND m.index_status == 'parsed'
-          FILTER m.worker_claimed_at == null OR DATE_TIMESTAMP(m.worker_claimed_at) < ${rowStaleCutoffAql('m')}
+          FILTER ${leaseLostAql('m')}
           FILTER m.next_attempt_after == null OR DATE_TIMESTAMP(m.next_attempt_after) <= DATE_NOW()
           SORT m.updated_at ASC
           LIMIT 1
@@ -1141,7 +1152,7 @@ async function _processOneJob() {
           // that replica is mid-drain, and clearing its claim would let a
           // third lane take the row (ADR agentic-017 D7). A row whose lease
           // has expired (its own window, rowStaleCutoffAql) is fair game.
-          FILTER m.worker_claimed_at == null OR DATE_TIMESTAMP(m.worker_claimed_at) < ${rowStaleCutoffAql('m')}
+          FILTER ${leaseLostAql('m')}
           UPDATE m WITH {
             index_status: 'parsed',
             worker_claimed_at: null,
@@ -1759,7 +1770,7 @@ async function _reapStuckParsed() {
           FILTER row.repo_id == ${m.repo_id} AND row.concept_id == ${m.concept_id}
           FILTER row.index_status == 'parsed'
           FILTER row.worker_claimed_at == ${claim}
-          FILTER row.worker_claimed_at == null OR DATE_TIMESTAMP(row.worker_claimed_at) < ${rowStaleCutoffAql('row')}
+          FILTER ${leaseLostAql('row')}
           UPDATE row WITH {
             index_status: 'failed',
             last_error: 'ingest drain stuck — no terminal callback within the grace window (reaper dead-letter; recovery = re-ingest)',
@@ -1837,7 +1848,7 @@ async function _deadLetterOrphanedRows() {
         await db.query(aql`
         FOR row IN okf_concepts_meta
           FILTER row.repo_id == ${m.repo_id} AND row.concept_id == ${m.concept_id}
-          FILTER row.worker_claimed_at == null OR DATE_TIMESTAMP(row.worker_claimed_at) < ${rowStaleCutoffAql('row')}
+          FILTER ${leaseLostAql('row')}
           UPDATE row WITH {
             index_status: 'failed',
             last_error: 'repository deleted before the drain ran — concept row orphaned (terminal; not recoverable)',

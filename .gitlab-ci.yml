@@ -1646,7 +1646,12 @@ container_scanning:
       # packages are frozen at build time and the monthly rebuild ships the
       # same ones forever. The dashboard surfaces that only weeks later, as
       # "detected but unshipped" — this check surfaces it at build time.
-      if grep -qE '(apt-get|apk)[[:space:]]+upgrade' "$DOCKERFILE" \
+      # Comments excluded (#2008 finding 8): a prose mention of `apk upgrade`
+      # used to force a CACHE_BUST on a Dockerfile that never upgrades, while
+      # `apt-get -y upgrade` / `apk --no-cache upgrade` passed silently. Every
+      # spelling is matched now, and only where it would actually run.
+      CODE_LINES=$(grep -vE '^[[:space:]]*#' "$DOCKERFILE" || true)
+      if echo "$CODE_LINES" | grep -qE '(apt-get|apt|apk)[^;&|]*[[:space:]]upgrade' \
           && ! grep -qE '^[[:space:]]*ARG[[:space:]]+CACHE_BUST' "$DOCKERFILE"; then
         echo "ERROR: $DOCKERFILE upgrades OS packages but declares no 'ARG CACHE_BUST' — the monthly rebuild would not refresh them"
         exit 1

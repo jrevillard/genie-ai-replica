@@ -1110,7 +1110,8 @@ async function repoBulkAction(repo_id, payload, actor, opts = {}) {
 // thing with zero feedback. The job wraps repoBulkAction and reports
 // processed-of-total per concept, on the SHARED createJobRegistry (the
 // suggest job in frontmatter-service uses the same one).
-const bulkPiiJobs = createJobRegistry({ prefix: 'bp' });
+// #2481: doc-backed registry — a poll on a second replica reads the job doc.
+const bulkPiiJobs = createJobRegistry({ prefix: 'bp', db: () => getDb() });
 
 /** Validate + arm. Throws the SAME piiError repoBulkAction throws for a bad
  * action, so the arm route answers 400 before any job exists. */
@@ -1128,6 +1129,7 @@ function startRepoBulkPiiJob(repo_id, payload, actor) {
         onProgress: (p) => {
           job.total = p.total;
           job.processed = p.processed;
+          bulkPiiJobs.settle(job); // #2481: coalesced mirror of the progress
         }
       });
       job.result = out;
@@ -1137,6 +1139,11 @@ function startRepoBulkPiiJob(repo_id, payload, actor) {
       job.error = (e && e.message) || String(e);
     } finally {
       job.finished_at = new Date().toISOString();
+      // #2481: the terminal mirror is awaited so any replica's poll reads the
+      // final state (the lease would otherwise read it as failed later).
+      if ((await bulkPiiJobs.settle(job, { immediate: true })) === false) {
+        logger.warn('OKF bulk PII: terminal state not yet mirrored to the shared doc', { job_id: job.job_id });
+      }
       logger.info('PII repo bulk job settled', {
         repo_id,
         action,
@@ -1150,7 +1157,7 @@ function startRepoBulkPiiJob(repo_id, payload, actor) {
   return { ...job };
 }
 
-function getRepoBulkPiiJob(id) {
+async function getRepoBulkPiiJob(id) {
   return bulkPiiJobs.get(id);
 }
 

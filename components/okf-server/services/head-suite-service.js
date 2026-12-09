@@ -2826,6 +2826,15 @@ async function getRunSuite(repoId, suiteKey, runKey, opts = {}) {
     const live = await loadSuiteDoc(db, repoId, runKey).catch(() => null);
     return { run_key: runKey, suite_key: suiteKey, status: 'running', progress: (live && live.progress) || null };
   }
+  // #2398 — the explain Map is consulted BEFORE the doc load, mirroring
+  // getExplainFailures' Map-first order: the Map is set before the
+  // placeholder save is awaited, so a client that adopted the job via the
+  // 409 EXPLAIN_IN_FLIGHT details.run_key and polls this endpoint in that
+  // ms window would otherwise 404 (loadSuiteDoc's not-found translation)
+  // while the job is generating. Only a Map miss loads the doc.
+  if (explainInFlight.get(suiteKey) === runKey) {
+    return { run_key: runKey, kind: 'explain', suite_key: suiteKey, status: 'running', payload: {} };
+  }
   const doc = await loadSuiteDoc(db, repoId, runKey); // same collection
   if (doc.repo_id !== repoId || doc.suite_key !== suiteKey) {
     const err = new Error(`run ${runKey} not found for suite ${suiteKey}`);
@@ -2847,7 +2856,7 @@ async function getRunSuite(repoId, suiteKey, runKey, opts = {}) {
     // from the doc. After a restart the Map is empty — a running explain
     // doc from a dead process IS an orphan and reaps exactly as before.
     if (doc.kind === 'explain' && explainInFlight.get(suiteKey) === runKey) {
-      return { run_key: runKey, kind: 'explain', status: 'running', payload: {} };
+      return { run_key: runKey, kind: 'explain', suite_key: suiteKey, status: 'running', payload: {} };
     }
     // #2373 — the third signal, cross-process: a FRESH FOREIGN lease means
     // another replica holds the generation. Skip (the poll keeps waiting);
@@ -3631,7 +3640,9 @@ async function getExplainFailures(repoId, suiteKey, runKey, opts = {}) {
   if (explainInFlight.get(suiteKey) === runKey) {
     // The live envelope comes from the Map, not the doc, so the very first
     // poll after the 202 cannot read a placeholder that has not landed yet.
-    return { run_key: runKey, kind: 'explain', status: 'running', payload: {} };
+    // suite_key rides every envelope the run endpoint returns for the same
+    // kind (#2398) — one shape per kind, whatever the liveness source.
+    return { run_key: runKey, kind: 'explain', suite_key: suiteKey, status: 'running', payload: {} };
   }
   let doc;
   try {

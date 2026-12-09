@@ -10,7 +10,8 @@
  * params merge over reqDefaults.params; body/query/headers/okfScopes come
  * from the per-call override; okfIsSuperAdmin is the suite's default
  * authority and the fence tests pass explicit false through the override;
- * user merges reqDefaults.user then over.user over the sub:'u1' base;
+ * user merges reqDefaults.user then over.user over the sub:'u1' base
+ * (an explicit over.user: null models the internal call with NO user);
  * suite-only keys (ip, preferred_username) ride in reqDefaults.user /
  * reqDefaults.extra — extra spreads FIRST so an extra can never clobber
  * the merged keys. Suites assert through res.statusCode / res.body;
@@ -29,7 +30,7 @@ function createDriver(reqDefaults = {}) {
       // The suite's default authority preserves the pre-fence privileged
       // caller; the fence tests pass explicit false to exercise the gate.
       okfIsSuperAdmin: over.okfIsSuperAdmin !== undefined ? over.okfIsSuperAdmin : reqDefaults.okfIsSuperAdmin,
-      user: { sub: 'u1', ...(reqDefaults.user || {}), ...(over.user || {}) }
+      user: over.user === null ? undefined : { sub: 'u1', ...(reqDefaults.user || {}), ...(over.user || {}) }
     };
   }
 

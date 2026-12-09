@@ -30,6 +30,11 @@ const DELIMITER = '---';
 function declaredLanguage(content) {
   const text = String(content == null ? '' : content).replace(/^\uFEFF/, '');
   if (!text.startsWith(DELIMITER)) return '';
+  // gray-matter's own delimiter rule (index.js:77): a character from the
+  // delimiter right after the opening one means it is NOT front matter
+  // ("----\n…" is content) — mirror it, or a 4-dash horizontal rule reads as
+  // a language "-" and throws (#2033).
+  if (text.charAt(DELIMITER.length) === DELIMITER.slice(-1)) return '';
   const after = text.slice(DELIMITER.length);
   const newline = after.search(/\r?\n/);
   const line = newline === -1 ? after : after.slice(0, newline);
@@ -42,7 +47,11 @@ const ALLOWED_LANGUAGES = new Set(['', 'yaml', 'yml', 'json']);
 // default engines with the caller's, so `false` here replaces the eval-based
 // ones and their dispatch throws instead of evaluating.
 function safeEngines(options) {
-  return { ...(options.engines || {}), javascript: false, coffee: false };
+  // Every eval()-capable engine under its own key AND its aliases
+  // (engine.js aliase(): js→javascript, coffee|coffeescript|cson→coffee):
+  // getEngine() resolves options.engines[name] BEFORE the alias, so a
+  // caller-supplied `js` key would re-enable eval (#2008 finding 1).
+  return { ...(options.engines || {}), javascript: false, js: false, coffee: false, coffeescript: false, cson: false };
 }
 
 // The options we forward: the caller's, minus the ones that would select an
@@ -52,6 +61,7 @@ function safeOptions(options) {
   const forwarded = { ...options };
   delete forwarded.language;
   delete forwarded.lang;
+  delete forwarded.parsers;
   forwarded.engines = safeEngines(options);
   return forwarded;
 }
@@ -82,7 +92,13 @@ export function safeMatter(content, options = {}) {
  * @returns {string} the document, front matter included
  */
 export function safeStringify(content, data, options = {}) {
-  return matter.stringify(content, data, safeOptions(options));
+  // A pre-parsed file object, never the raw string: gray-matter's stringify
+  // wrapper parses a STRING content first (`if (typeof file === 'string')
+  // file = matter(file, options)`), which silently consumed and merged the
+  // body's own front matter into the written one and selected an engine from
+  // the body's `---js` line past the whitelist (#2008 finding 3). The body is
+  // kept verbatim by handing over {content, data}.
+  return matter.stringify({ content: String(content == null ? '' : content), data: {} }, data, safeOptions(options));
 }
 
 export { declaredLanguage };

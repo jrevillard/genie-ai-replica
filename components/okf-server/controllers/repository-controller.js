@@ -1598,7 +1598,7 @@ async function startRepoBulkPii(req, res, next) {
 async function getRepoBulkPiiJob(req, res, next) {
   try {
     const { repo_id, job_id: jobId } = req.params;
-    const job = piiService.getRepoBulkPiiJob(jobId);
+    const job = await piiService.getRepoBulkPiiJob(jobId);
     if (!job || job.repo_id !== repo_id) {
       return res.status(404).json({ error: 'BULK_PII_JOB_NOT_FOUND', message: `no bulk PII job ${jobId}` });
     }
@@ -1970,8 +1970,8 @@ async function dedupAnalyze(req, res, next) {
 }
 
 /** #2232 — GET .../dedup/analyze/:job_id — the poll (404 for a foreign id). */
-function dedupPoll(req, res) {
-  const job = dedupService.getAnalysisJob(req.params.job_id);
+async function dedupPoll(req, res) {
+  const job = await dedupService.getAnalysisJob(req.params.job_id);
   if (!job || job.repo_id !== req.params.repo_id) {
     return res.status(404).json({
       error: 'DEDUP_JOB_NOT_FOUND',

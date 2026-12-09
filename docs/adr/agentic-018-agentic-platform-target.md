@@ -412,11 +412,12 @@ so it is not a per-tool-call dependency.
 plus a per-claim nonce on the claimed row (ADR agentic-017 D7's shape) — and every write that
 releases or re-queues a claimed row is conditional on still holding it: a lane whose lease was
 taken over can no longer clear the new owner's claim. The chart runs TWO replicas behind a
-PodDisruptionBudget whose `minAvailable` is the ARITHMETIC `replicas - 1`, and SPREADS the two
-pods apart (without a spread constraint both can land on one node, and the second replica then
-buys nothing against a node loss); the render refuses a budget that is not that number and
-refuses a replica count it cannot interpret (`charts/genieai-umbrella/templates/opea/okf-server.yaml`,
-the knobs under `okf.server.*`).
+PodDisruptionBudget whose `minAvailable` is the ARITHMETIC `replicas - 1`, and STEERS the two
+pods onto different nodes (`topologySpreadConstraints`, `ScheduleAnyway` — a preference the
+scheduler honours when another node has room, not a guarantee; without it both pods can land on
+one node and the second replica then buys nothing against a node loss). The floor of two is
+enforced at render: a count below it, and a budget that is not `replicas - 1`, are refused
+(`charts/genieai-umbrella/templates/opea/okf-server.yaml`, the knobs under `okf.server.*`).
 
 The authorization-QPS SLO: the resolver answers every derivation at the fleet's peak concurrency
 with no 5xx — a failure degrades the run to the fail-closed default, and the run refuses rather
@@ -426,12 +427,15 @@ contention it must not carry). The CEILING — the QPS the resolver sustains at 
 is measured on the venue with `scripts/acceptance/probe_okf_authz_qps.py` and recorded here when
 that run lands; the measurement needs a deployment entitled to serve the fleet's concurrency.
 
-The ceiling today is NOT the resolver's: okf-server applies a GLOBAL rate limit — 1000 requests
-per 15 minutes per client IP (`components/okf-server/index.js:38`) — and in-cluster every caller
-shares one bucket, so a fleet-scale run measures THAT limiter rather than the resolver. The probe
-therefore treats a 429 (and every other 4xx) as a FAILED objective: a limiter-shaped ceiling must
-never be recorded as the authorization authority's capacity. Lifting the limit for the derivation
-path — and then measuring the resolver's own ceiling — is the next slice of this admission work.
+The ceiling today is NOT the resolver's: okf-server applies a GLOBAL rate limit of 1000 requests
+per 15 minutes PER CLIENT IP (`components/okf-server/index.js:38`). The bucket is per caller, so
+the shape of the measurement depends on the topology: the probe drives N workers from ONE host
+and shares one bucket with itself — the first 1000 requests answer 200 and every later one
+answers 429 — while a fleet of caller pods holds one bucket per caller pod. Either way the
+limiter, not the resolver, is what the run hits first. The probe therefore treats a 429 (and
+every other 4xx) as a FAILED objective: a limiter-shaped ceiling must never be recorded as the
+authorization authority's capacity. Lifting the limit for the derivation path — and then
+measuring the resolver's own ceiling — is the next slice of this admission work (#2486).
 
 **T18 — The scope default stays `open` (ruling R4).** `OKF_SCOPE_MODE` defaults to `open` — a
 recorded product decision (`components/okf-server/services/scope-authz-service.js:19`) — and

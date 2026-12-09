@@ -82,7 +82,7 @@ def bearer():
     return mint()
 
 
-def one_worker(token, deadline, latencies, statuses, errors, lock):
+def one_worker(token, deadline, latencies, statuses, error_stats, error_samples, lock):
     """One concurrent caller: hammer the derivation until the deadline."""
     url = OKF_SERVER + OKF_PATH
     while time.time() < deadline:
@@ -101,9 +101,13 @@ def one_worker(token, deadline, latencies, statuses, errors, lock):
         except Exception as e:  # transport / timeout — a FAILED derivation
             status = "error"
             with lock:
-                errors.append(f"{type(e).__name__}: {str(e)[:120]}")
-                if len(errors) > 200:  # the census counts, the samples stay bounded
-                    del errors[:-200]
+                # The census counts EVERY failure, class by class (bounded by
+                # the number of distinct classes); only the samples are
+                # capped, so a long run against a dead server reports the
+                # true count instead of the last N.
+                error_stats[type(e).__name__] = error_stats.get(type(e).__name__, 0) + 1
+                if len(error_samples) < 200:
+                    error_samples.append(f"{type(e).__name__}: {str(e)[:120]}")
         elapsed = time.time() - t0
         with lock:
             statuses[str(status)] = statuses.get(str(status), 0) + 1
@@ -122,10 +126,14 @@ def main():
     token = bearer()
     latencies = []
     statuses = {}
-    errors = []
+    error_stats = {}     # class -> count: the census counts EVERY failure
+    error_samples = []   # capped, for the human-readable report
     lock = threading.Lock()
     deadline = time.time() + DURATION
-    threads = [threading.Thread(target=one_worker, args=(token, deadline, latencies, statuses, errors, lock)) for _ in range(N)]
+    threads = [
+        threading.Thread(target=one_worker, args=(token, deadline, latencies, statuses, error_stats, error_samples, lock))
+        for _ in range(N)
+    ]
     t0 = time.time()
     for t in threads:
         t.start()
@@ -149,8 +157,9 @@ def main():
         },
         "p99_budget_ms": P99_BUDGET_MS,
         "status_counts": statuses,
-        "errors": len(errors),
-        "error_samples": errors[:5],
+        "errors": sum(error_stats.values()),
+        "error_classes": error_stats,
+        "error_samples": error_samples[:5],
         # The objective, judged from the census — not from the throughput:
         #   - a 5xx means the resolver degraded the runs to the fail-closed
         #     default, so the ceiling is NOT met whatever the throughput
@@ -162,7 +171,7 @@ def main():
         "objective": {
             "no_5xx": not any(s.startswith("5") for s in statuses),
             "no_4xx": not any(s.startswith("4") for s in statuses),
-            "no_transport_error": not errors,
+            "no_transport_error": not error_stats,
             "p99_within_budget": p99 is not None and p99 <= P99_BUDGET_MS,
         },
     }

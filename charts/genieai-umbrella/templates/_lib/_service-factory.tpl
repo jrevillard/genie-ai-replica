@@ -88,10 +88,28 @@ spec:
       runs several replicas declares it so the replicas land on DIFFERENT
       nodes — without it, a second replica buys nothing against a node
       loss. Absent for every other service (the knob is optional, and the
-      render is byte-identical when it is). */}}
+      render is byte-identical when it is).
+      The label selector is FILLED IN here unless the constraint carries
+      its own: it names the pods' labels, which carry the release name, and
+      an EMPTY selector matches NO pods upstream —
+      LabelSelectorAsSelector(nil) is labels.Nothing() — so a constraint
+      without one counts nothing and never binds. */}}
       {{- with $svc.topologySpreadConstraints }}
       topologySpreadConstraints:
-        {{- toYaml . | nindent 8 }}
+        {{- $spreadLabels := dict
+            "app.kubernetes.io/name" (include "genieai-common.name" $ctx)
+            "app.kubernetes.io/instance" $ctx.Release.Name
+            "app.kubernetes.io/component" $component
+        -}}
+        {{- $filled := list -}}
+        {{- range . -}}
+        {{- if hasKey . "labelSelector" -}}
+        {{- $filled = append $filled . -}}
+        {{- else -}}
+        {{- $filled = append $filled (merge (dict "labelSelector" (dict "matchLabels" $spreadLabels)) .) -}}
+        {{- end -}}
+        {{- end -}}
+        {{- toYaml $filled | nindent 8 }}
       {{- end }}
       {{- with $global.imagePullSecrets }}
       imagePullSecrets:

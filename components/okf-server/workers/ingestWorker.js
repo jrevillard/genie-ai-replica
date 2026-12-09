@@ -557,9 +557,10 @@ async function _stampClaim(db, repoId, conceptId, priorClaimedAt, owner) {
  * The patch rides as a BIND PARAMETER (not an inlined literal): the values
  * are the caller's fields (an upstream error message among them), and one
  * query text per distinct message would fill the plan cache with one-off
- * statements. The fixed fields — and updated_at, which the DB clock stamps
- * (the FIFO queue's sort key must never depend on the app host's clock) —
- * are MERGED in as an AQL expression.
+ * statements. The fixed fields — and updated_at, which the DB clock stamps,
+ * following this file's own rule for its clocks — are MERGED in as an AQL
+ * expression, and they come LAST: AQL's MERGE merges later arguments OVER
+ * earlier ones, so a patch key can never undo the claim clear.
  *
  * @param {object} db
  * @param {string} repoId
@@ -591,7 +592,7 @@ async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}
       FILTER m.repo_id == ${repoId} AND m.concept_id == ${conceptId}
       FILTER m.worker_claimed_by != null AND m.worker_claimed_by.nonce == ${nonce}
       FILTER ${requiredStatus} == null OR m.index_status == ${requiredStatus}
-      UPDATE m WITH MERGE({ worker_claimed_at: null, worker_claimed_by: null, updated_at: DATE_ISO8601(DATE_NOW()) }, ${patch}) IN okf_concepts_meta
+      UPDATE m WITH MERGE(${patch}, { worker_claimed_at: null, worker_claimed_by: null, updated_at: DATE_ISO8601(DATE_NOW()) }) IN okf_concepts_meta
       RETURN OLD._key
   `)
   ).all();
@@ -1191,10 +1192,10 @@ async function _processOneJob() {
       } catch {
         /* best-effort */
       }
-      recordJob('deferred', job.repo_id);
-      // The log states what HAPPENED: a refused release (the lease was lost
-      // — another replica owns the row) did not extend the park, and saying
-      // it did would hide the loss behind a defer that never landed.
+      // The log and the counter state what HAPPENED: a refused release (the
+      // lease was lost — another replica owns the row) did not extend the
+      // park, and recording it as a defer would hide the loss.
+      recordJob(extended ? 'deferred' : 'lease_lost', job.repo_id);
       logger.info(
         extended
           ? 'Ingest worker: expired park re-probed ALIVE — extending defer (no retract/re-kick)'
@@ -1494,9 +1495,10 @@ async function _processOneJob() {
           } catch {
             /* best-effort */
           }
-          recordJob('deferred', job.repo_id);
-          // The log states what HAPPENED: a refused release (the lease was
-          // lost — another replica owns the row) did not park the row.
+          // The log and the counter state what HAPPENED: a refused release
+          // (the lease was lost — another replica owns the row) did not park
+          // the row.
+          recordJob(parked ? 'deferred' : 'lease_lost', job.repo_id);
           logger.info(
             parked
               ? 'Ingest worker: window expired but dataprep task ALIVE — deferred, no retract/re-kick'

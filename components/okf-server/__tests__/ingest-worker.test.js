@@ -154,6 +154,16 @@ function releaseClearsClaim() {
   return releaseQueries().some((q) => String(q.query).includes('worker_claimed_at: null'));
 }
 
+/** Program every lease-conditional release to MISS (the CAS matched
+ * nothing — another replica owns the row). */
+function refuseReleases() {
+  const programmed = mockDb.query.getMockImplementation();
+  mockDb.query.mockImplementation(async (q) => {
+    if (String((q && q.query) || '').includes('nonce ==')) return { all: async () => [] };
+    return programmed(q);
+  });
+}
+
 function releasePatches() {
   return mockDb.query.mock.calls
     .map((c) => c[0])
@@ -1989,6 +1999,117 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     expect(patch).toBeDefined();
     expect(patch.last_worker_error).toContain('dataprep POST failed');
     expect(release.query).not.toContain('dataprep POST failed');
+  });
+
+  test('the release MERGES the patch FIRST and the fixed fields LAST — a patch key cannot undo the claim clear', async () => {
+    // AQL's MERGE merges later arguments OVER earlier ones: the fixed
+    // fields (the claim clear, the DB clock) must come LAST, or a patch key
+    // that ever collided would silently undo the lease clear — the one
+    // invariant this whole change is about.
+    programQueries([JOB]);
+    authedAxios.post.mockResolvedValueOnce({ status: 200 });
+    authedAxios.post.mockRejectedValue(new Error('dataprep down'));
+    await worker._processOneJob();
+    const release = releaseQueries()[0];
+    expect(release).toBeDefined();
+    const bindNames = Object.keys(release.bindVars || {});
+    const patchBind = bindNames.find((n) => {
+      const v = release.bindVars[n];
+      return v && typeof v === 'object' && !Array.isArray(v);
+    });
+    expect(patchBind).toBeDefined();
+    const mergeAt = release.query.indexOf('MERGE(');
+    const patchAt = release.query.indexOf('@' + patchBind);
+    const fixedAt = release.query.indexOf('worker_claimed_at: null');
+    expect(mergeAt).toBeGreaterThanOrEqual(0);
+    expect(patchAt).toBeGreaterThan(mergeAt); // the patch is the FIRST argument
+    expect(fixedAt).toBeGreaterThan(patchAt); // the fixed fields come LAST — they win
+  });
+
+  test('a refused park extension does NOT claim the park was extended', async () => {
+    // The expired-park path: the probe says ALIVE, so the lane re-parks the
+    // row — unless the release was refused (another replica owns it), in
+    // which case the park never landed and the log must say so.
+    programQueries(
+      [
+        {
+          repo_id: REPO,
+          concept_id: 'parked-lease',
+          graph_name: `OKF_${REPO}`,
+          frontmatter: {},
+          body: '# p',
+          next_attempt_after: new Date(Date.now() - 1000).toISOString() // the park EXPIRED
+        }
+      ],
+      [{ index_status: 'indexed', chunk_count: 1 }]
+    );
+    authedAxios.post.mockImplementation(async (url) => {
+      if (String(url).includes('/v1/dataprep/task_status')) return { status: 200, data: { alive: true } };
+      return { status: 200 };
+    });
+    refuseReleases();
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('deferred');
+    const info = logger.info.mock.calls.map((c) => String(c[0]));
+    expect(info.some((m) => m.includes('the defer did NOT land'))).toBe(true);
+    expect(info.some((m) => m.includes('extending defer'))).toBe(false);
+  });
+
+  test('a refused stale-reclaim defer does NOT claim the row was deferred', async () => {
+    // The stale-reclaim path probes dataprep before touching anything: a
+    // LIVE task means the lane defers instead of retracting. When the
+    // release is refused, the row was NOT deferred by this lane — another
+    // replica owns it — and the log must say so.
+    programQueries(
+      [
+        {
+          repo_id: REPO,
+          concept_id: 'stale-reclaimed',
+          graph_name: `OKF_${REPO}`,
+          frontmatter: {},
+          body: '# s',
+          worker_claimed_at: '2026-09-01T00:00:00.000Z',
+          was_stale_reclaim: true
+        }
+      ],
+      [{ index_status: 'parsed' }]
+    );
+    authedAxios.post.mockImplementation(async (url) => {
+      if (String(url).includes('/v1/dataprep/task_status')) return { status: 200, data: { alive: true } };
+      return { status: 200 };
+    });
+    refuseReleases();
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('deferred_live');
+    const info = logger.info.mock.calls.map((c) => String(c[0]));
+    expect(info.some((m) => m.includes('the defer did NOT land'))).toBe(true);
+    expect(info.some((m) => m.includes('LIVE dataprep task — deferring'))).toBe(false);
+  });
+
+  test('a refused window-expiry defer does NOT claim the row was parked', async () => {
+    // The adaptive-window expiry path probes dataprep before parking: an
+    // ALIVE task means the lane parks the row for another window. When the
+    // release is refused, the park never landed.
+    process.env.OKF_JOB_WINDOW_ADAPTIVE = 'true';
+    process.env.OKF_JOB_WINDOW_FLOOR_MS = '60';
+    process.env.OKF_JOB_WINDOW_SEC_PER_CHUNK_MS = '10';
+    programQueries(
+      [{ repo_id: REPO, concept_id: 'window-expired', graph_name: `OKF_${REPO}`, frontmatter: {}, body: '# w' }],
+      [{ index_status: 'parsed' }]
+    );
+    authedAxios.post.mockImplementation(async (url) => {
+      if (String(url).includes('/v1/dataprep/task_status')) return { status: 200, data: { alive: true } };
+      return { status: 200 };
+    });
+    refuseReleases();
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('deferred');
+    const info = logger.info.mock.calls.map((c) => String(c[0]));
+    expect(info.some((m) => m.includes('the defer did NOT land'))).toBe(true);
+    expect(info.some((m) => m.includes('deferred, no retract/re-kick'))).toBe(false);
+    delete process.env.OKF_JOB_WINDOW_ADAPTIVE;
+    delete process.env.OKF_JOB_WINDOW_FLOOR_MS;
+    delete process.env.OKF_JOB_WINDOW_SEC_PER_CHUNK_MS;
   });
 
   test('a refused re-index reset does NOT claim the concept was reset', async () => {

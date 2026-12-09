@@ -1251,11 +1251,13 @@ okf:
     # authorization resolver down). The chart REFUSES a budget that is not
     # replicas - 1, and refuses a replica count it cannot interpret.
     #
-    # The spread constraint keeps the two pods APART: without it both can
-    # land on one node, and the second replica then buys nothing against a
-    # node loss. ScheduleAnyway (not DoNotSchedule) — a single-node
-    # cluster still runs both pods, which is the best a one-node cluster
-    # can do.
+    # The spread constraint STEERS the two pods onto different nodes:
+    # without it both can land on one node, and the second replica then
+    # buys nothing against a node loss. ScheduleAnyway (not
+    # DoNotSchedule) — it is a preference the scheduler honours when
+    # another node has room, not a guarantee: a single-node cluster still
+    # runs both pods, which is the best a one-node cluster can do. The
+    # label selector is filled in by the template (it names the release).
     #
     # PREREQUISITE: the tier is DARK by default (okf.enabled), and the
     # Studio's detached async jobs (suggest tags, dedup analysis, bulk PII)

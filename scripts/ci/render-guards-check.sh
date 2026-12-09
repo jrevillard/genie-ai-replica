@@ -1302,9 +1302,23 @@ expect_fail "the OKF tier with a replica count the schema cannot interpret" \
   "at '/okf/server/replicas': got string, want null or integer" \
   $(valid_flags) $(okf_flags) --set okf.server.replicas=abc
 
-expect_fail "the OKF tier with a replica count below one" \
-  "at '/okf/server/replicas': minimum: got 0, want 1" \
+expect_fail "the OKF tier with a replica count below the HA floor" \
+  "at '/okf/server/replicas': minimum: got 0, want 2" \
   $(valid_flags) $(okf_flags) --set okf.server.replicas=0
+
+# The FLOOR is judged on the RESOLVED count (ADR agentic-018 T13: replicas
+# >= 2): an unset count resolves through the cluster profile, and the tier
+# renders nothing less than two - the single authorization authority must
+# answer while a pod is lost. Both spellings of "unset" are refused here.
+expect_fail "the OKF tier with an unset per-service replica count" \
+  "the HA posture needs at least 2 replicas" \
+  $(valid_flags) $(okf_flags) --set services.okf-server.replicas=null
+
+#     An explicit 1 is refused by the SCHEMA (the floor is typed too); the
+#     case above proves the render-time floor on the RESOLVED count.
+expect_fail "the OKF tier with an explicit single replica" \
+  "at '/services/okf-server/replicas': minimum: got 1, want 2" \
+  $(valid_flags) $(okf_flags) --set services.okf-server.replicas=1
 
 #     The shipped posture renders: two replicas, and the budget beside
 #     them. The values are asserted per DOCUMENT (the render carries
@@ -1323,20 +1337,22 @@ expect_doc_contains_all "the OKF tier's budget keeps one pod standing" \
 #     The replicas are APART: without a spread constraint both pods can
 #     land on one node, and the second replica then buys nothing against a
 #     node loss - the whole point of the HA posture.
+#     The constraint must be a LIVE one: a spread constraint without a
+#     label selector matches NO pods upstream (LabelSelectorAsSelector(nil)
+#     is labels.Nothing()), counts nothing and never binds - so the guard
+#     asserts the selector the factory fills in, beside the constraint's
+#     own fields.
 expect_doc_contains_all "the OKF tier's replicas are spread apart" \
   "Deployment:test-genieai-umbrella-okf-server" \
   "topologySpreadConstraints:" \
   "maxSkew: 1" \
   "topologyKey: kubernetes.io/hostname" \
   "whenUnsatisfiable: ScheduleAnyway" \
+  "labelSelector:" \
+  "matchLabels:" \
+  "app.kubernetes.io/instance: test" \
+  "app.kubernetes.io/component: \"okf-server\"" \
   -- $(valid_flags) $(okf_flags)
-
-#     The chart's own "unset lets the cluster profile apply" spelling stays
-#     legal for this service too: a null count resolves to the profile's
-#     (one, with no profile entry) and the tier renders without a budget -
-#     the render must not refuse the pattern every other service uses.
-expect_ok "the OKF tier with an unset replica count renders" \
-  $(valid_flags) $(okf_flags) --set services.okf-server.replicas=null
 
 if [ "${fails}" -ne 0 ]; then
   echo

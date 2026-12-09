@@ -213,25 +213,21 @@ variant suffix (this image has no slim build). */ -}}
 Deployment, the budget and the gate all read ONE value: the tier's block
 (okf.server.*) is the default, and an operator's services.okf-server entry
 overrides it field by field (the mergeOverwrite below). */ -}}
-{{- /* The spread constraint's label selector is FILLED IN here: it names
-the pods' labels, which carry the release name — a selector written in the
-values would pin one release's name. The constraint keeps the tier's own
-fields (maxSkew, topologyKey, whenUnsatisfiable) and gets the selector
-attached; an operator's own selector in the constraint wins (mergeOverwrite). */ -}}
-{{- $spreadLabels := dict
-    "app.kubernetes.io/name" (include "genieai-common.name" .)
-    "app.kubernetes.io/instance" .Release.Name
-    "app.kubernetes.io/component" "okf-server"
--}}
-{{- $spreadOut := list -}}
-{{- range ($okfServer.topologySpreadConstraints | default list) -}}
-{{- $spreadOut = append $spreadOut (mergeOverwrite (dict "labelSelector" (dict "matchLabels" $spreadLabels)) .) -}}
-{{- end -}}
+{{- /* The count: the tier's value, with null or ABSENT meaning "unset" —
+the cluster profile applies (resolveReplicas), and the floor below judges
+whatever the profile resolves to. NO template literal default here: the
+gate's type check reads what an OPERATOR wrote, and a template's literal 2
+would arrive as a Go int and fail it. The spread constraint passes through
+as the tier wrote it — the FACTORY fills its label selector in (one place,
+for every service that declares the knob; a constraint that carries its own
+selector keeps it). */ -}}
 {{- $okfSvcDefaults := dict
-    "replicas" ($okfServer.replicas | default 2)
     "podDisruptionBudget" ($okfServer.podDisruptionBudget | default dict)
-    "topologySpreadConstraints" $spreadOut
+    "topologySpreadConstraints" ($okfServer.topologySpreadConstraints | default list)
 -}}
+{{- if not (kindIs "invalid" $okfServer.replicas) -}}
+{{- $_ := set $okfSvcDefaults "replicas" $okfServer.replicas -}}
+{{- end -}}
 {{- $valsServices := $vals.services | default dict -}}
 {{- $_ := set $valsServices "okf-server" (mergeOverwrite (mergeOverwrite $svcVals $okfSvcDefaults) (index $valsServices "okf-server" | default dict)) -}}
 {{- $_ := set $vals "services" $valsServices -}}
@@ -260,8 +256,14 @@ profile applies" spelling. */ -}}
 {{- fail (printf "okf-server: the replica count must be at least 1, got %d" (int $replicasRaw)) -}}
 {{- end -}}
 {{- end -}}
+{{- /* THE FLOOR (ADR agentic-018 T13: "replicas ≥ 2"): okf-server is the
+single authorization authority and must answer while a pod is lost, so a
+count below two — an explicit 1, or an unset count a profile resolves to 1
+— is refused BY NAME. The budget is therefore always required here. */ -}}
 {{- $replicas := include "genieai-umbrella.resolveReplicas" (dict "Values" $vals "service" "okf-server") | int -}}
-{{- if ge $replicas 2 -}}
+{{- if lt $replicas 2 -}}
+{{- fail (printf "okf-server: the HA posture needs at least 2 replicas — the single authorization authority must answer while a pod is lost (ADR agentic-018 T13); resolved to %d. Set okf.server.replicas (or services.okf-server.replicas), or add okf-server to clusterProfileReplicas." $replicas) -}}
+{{- end -}}
 {{- $pdb := $okfSvc.podDisruptionBudget | default dict -}}
 {{- if not (hasKey $pdb "minAvailable") -}}
 {{- fail (printf "okf-server: podDisruptionBudget.minAvailable is required at %d replicas — the budget is what keeps ONE pod standing through a voluntary disruption" $replicas) -}}
@@ -272,7 +274,6 @@ profile applies" spelling. */ -}}
 {{- end -}}
 {{- if ne (int $minRaw) (sub $replicas 1) -}}
 {{- fail (printf "okf-server: podDisruptionBudget.minAvailable must be replicas - 1 (%d), got %d" (sub $replicas 1) (int $minRaw)) -}}
-{{- end -}}
 {{- end -}}
 {{- $ctx := dict "name" "okf-server" "component" "okf-server" "Values" $vals "Chart" .Chart "Release" .Release -}}
 {{- include "genieai-umbrella.serviceDeployment" $ctx }}

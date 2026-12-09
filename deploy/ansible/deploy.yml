@@ -86,12 +86,12 @@
           # An UNSET flag is the deployment's own default; a flag set to
           # an empty value is a value no gate can read, and is refused
           # like any other.
-          - (lookup('vars', item.key, default='__UNSET__') | string | trim) == '__UNSET__'
-            or (lookup('vars', item.key, default='__UNSET__') | string | trim) is match(item.value.pattern)
+          - item.key not in hostvars[inventory_hostname]
+            or (lookup('vars', item.key) | string | trim) is match(item.value.pattern)
         fail_msg: >-
-          {{ item.key }} is set to "{{ lookup('vars', item.key, default='__UNSET__') }}",
+          {{ item.key }} is set to "{{ lookup('vars', item.key, default='') }}",
           which this deployment cannot interpret. Accepted: {{ item.value.accepted }}.
-          Set it in group_vars/<env>/vars.yml, quoted.
+          Set it to an accepted value in group_vars/<env>/vars.yml.
         quiet: true
       loop: "{{ profile_flag_domains | dict2items }}"
       loop_control:

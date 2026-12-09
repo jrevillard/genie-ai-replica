@@ -215,10 +215,10 @@ in silence:
 An UNSET flag keeps the deployment's own default. A flag set to an EMPTY
 value is refused like any other unreadable value.
 
-Quote them in `group_vars/<env>/vars.yml`. The Compose side reads some of
-these same variables as a REPLICA count (`${OKF_ENABLED:-0}`); the
-Ansible gates are switches, so a count above 1 is refused rather than
-silently dropping the tier.
+Set them to one of the accepted values in `group_vars/<env>/vars.yml`.
+The Compose side reads some of these same variables as a REPLICA count
+(`${OKF_ENABLED:-0}`); the Ansible gates are switches, so a count above
+1 is refused rather than silently dropping the tier.
 
 ### API Gateway (NGINX)
 

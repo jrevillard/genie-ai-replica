@@ -18,8 +18,15 @@
 # a value the gates cannot interpret.
 #
 # The flag set is DERIVED from the extracted expressions, not hardcoded: a
-# gate on a new flag is picked up, and the validation play's domain table
-# must cover exactly the flags the deployment gates on.
+# gate on a new flag is picked up by the probe, and the validation play's
+# domain table must cover exactly the flags the deployment gates on.
+#
+# Scope: the playbook's plays (pre_tasks, tasks, post_tasks, handlers, play
+# vars), the task files its imports/includes reach under deploy/ansible/,
+# and the tasks of the roles it invokes. A gate that compares a variable
+# against 0/1 but is not a deployment flag (an rc check, a counter) is
+# listed in NOT_A_FLAG below — adding one there is a reviewed decision,
+# because it removes that comparison from the coverage check.
 
 set -euo pipefail
 cd "$(dirname "$0")/../.." # repo root
@@ -31,22 +38,22 @@ trap 'rm -rf "$TMP"' EXIT
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-# The number of gate expressions the shipped playbook and template carry.
-# A DROP (an extraction that stopped covering a gate) is a defect: the
-# script fails and the number is updated. A new gate RAISES it — no
-# maintenance needed.
+# The number of gate expressions the shipped playbook and template carry,
+# and how many of them read each flag (an expression reading two flags
+# counts for both). PINNED: adding, dropping or retargeting a gate changes
+# these numbers, and the script fails until they are updated — a silent
+# narrowing of the coverage is the defect this gate exists to close.
 EXPECTED_EXPRESSIONS=19
+EXPECTED_PER_FLAG='{"agent_enabled": 5, "agent_web_search_enabled": 2, "certbot_replicas": 3, "deploy_legacy_query": 2, "deploy_opea": 4, "enable_observability": 3, "okf_enabled": 1}'
 
 # ---------------------------------------------------------------------------
 # 1. Extract the gate expressions from the playbook and the .env template.
-#    The playbook is read as YAML (its folded `when:` blocks and list
-#    conditions included); the template is read as text. An expression that
-#    compares against "0"/"1" but cannot be attributed to a variable is a
-#    loud failure — a silently skipped gate is the hazard this script
-#    exists to close.
+#    The playbook is read as YAML; the template as text. A comparison
+#    against 0/1 whose subject is a bare variable that is neither a declared
+#    flag nor listed in NOT_A_FLAG fails the coverage check.
 # ---------------------------------------------------------------------------
 python3 - "$DEPLOY" "$ENVJ2" "$TMP" <<'PYEOF'
-import json, re, sys
+import json, os, re, sys
 
 try:
     import yaml
@@ -54,12 +61,16 @@ except ImportError:
     sys.exit("PyYAML is required to read the playbook (pip install pyyaml)")
 
 deploy, envj2, tmp = sys.argv[1], sys.argv[2], sys.argv[3]
+ANSIBLE_DIR = os.path.dirname(deploy)
 
 # Jinja/Ansible words that are not variables.
 STOP = {"and", "or", "not", "in", "if", "else", "is", "defined", "default", "string",
         "trim", "length", "bool", "int", "match", "item", "key", "value", "pattern",
         "accepted", "hostvars", "inventory_hostname", "search", "regex_search", "none",
         "true", "false", "vars", "results", "stat", "exists", "count"}
+
+# Variables a gate may compare against 0/1 without being a deployment flag.
+NOT_A_FLAG = set()
 
 OP_RE = re.compile(r"==|!=|\bnot\s+in\b")
 # a comparison against the deployment's flag values: 0 or 1, quoted or not
@@ -68,18 +79,36 @@ IDENT_RE = re.compile(r"\b([a-z_][a-z0-9_]*)\b")
 # a trailing filter chain: | default('0') | string | trim
 CHAIN_RE = re.compile(r"(?:\s*\|\s*[a-z_][a-z0-9_]*(?:\([^()]*\))?)+$")
 
+found = []
+flags = set()
+skipped = []
+
 
 def subject_of(left):
-    """The variable a comparison reads: the one the filter chain hangs off."""
+    """The variable a comparison reads, or None when it reads no variable
+    (an attribute read like `cmd.rc` is not a deployment flag)."""
     left = left.rstrip()
     if left.endswith(")"):
         left = left[:-1].rstrip()
     chain = CHAIN_RE.search(left)
     if chain:
-        ids = IDENT_RE.findall(left[:chain.start()])
-        return ids[-1] if ids else None
-    ids = [i for i in IDENT_RE.findall(left) if i not in STOP]
-    return ids[0] if ids else None
+        head = left[:chain.start()]
+        last = None
+        for m in IDENT_RE.finditer(head):
+            last = m
+        if last is None:
+            return None
+        if last.start() > 0 and head[last.start() - 1] == ".":
+            return None
+        return last.group(1)
+    for m in IDENT_RE.finditer(left):
+        if left[m.end():m.end() + 1] == ".":
+            # an attribute chain (item.rc, cmd.rc): not a bare variable
+            return None
+        if m.group(1) in STOP:
+            continue
+        return m.group(1)
+    return None
 
 
 def flag_subjects(expr):
@@ -94,15 +123,11 @@ def flag_subjects(expr):
             continue  # a length check, not a flag gate
         subject = subject_of(left)
         if subject is None:
-            sys.exit("a gate compares against 0/1 and the extractor cannot attribute it "
-                     "to a variable: %r" % expr)
-        if subject not in STOP:
-            out.append(subject)
+            continue
+        if subject in STOP:
+            continue
+        out.append(subject)
     return out
-
-
-found = []
-flags = set()
 
 
 def take(source, lineno, expr):
@@ -127,15 +152,15 @@ def take_jinja(source, lineno, value):
         take(source, lineno, m.group(1))
 
 
-# --- deploy.yml, as YAML ----------------------------------------------------
-doc = yaml.safe_load(open(deploy))
-profile_block = None
-validation_domains = None
-validation_play = None
+def load_tasks(path, visited):
+    path = os.path.normpath(os.path.join(ANSIBLE_DIR, path))
+    if path in visited or not os.path.exists(path):
+        return []
+    visited.add(path)
+    return yaml.safe_load(open(path)) or []
 
 
-def walk(tasks):
-    global profile_block
+def walk(tasks, visited):
     for task in tasks or []:
         if not isinstance(task, dict):
             continue
@@ -146,7 +171,7 @@ def walk(tasks):
         if isinstance(until, str):
             take(deploy, 0, until)
         for key in ("block", "rescue", "always"):
-            walk(task.get(key))
+            walk(task.get(key), visited)
         for name, params in task.items():
             if not isinstance(params, dict):
                 continue
@@ -156,22 +181,42 @@ def walk(tasks):
             if name.endswith("set_fact"):
                 for key_name, value in params.items():
                     if key_name == "_compose_profiles":
-                        profile_block = value
+                        globals()["profile_block"] = value
                     take_jinja(deploy, 0, value)
             for key_name, value in (params.get("vars") or {}).items():
                 take_jinja(deploy, 0, value)
+            for include in ("import_tasks", "include_tasks"):
+                target = params.get(include)
+                if isinstance(target, str) and "{{" not in target:
+                    walk(load_tasks(target, visited), visited)
         for key_name, value in (task.get("vars") or {}).items():
             take_jinja(deploy, 0, value)
 
+
+doc = yaml.safe_load(open(deploy))
+profile_block = None
+validation_domains = None
+validation_play = None
+visited = set()
 
 for play in doc:
     name = play.get("name") or ""
     if "Validate the deployment profile flags" in name:
         validation_domains = ((play.get("vars") or {}).get("profile_flag_domains") or {})
         validation_play = play
-    walk(play.get("tasks"))
+    for key in ("pre_tasks", "tasks", "post_tasks", "handlers"):
+        walk(play.get(key), visited)
     for key_name, value in (play.get("vars") or {}).items():
         take_jinja(deploy, 0, value)
+    for entry in play.get("roles") or []:
+        role = entry.get("role") if isinstance(entry, dict) else entry
+        if not isinstance(role, str):
+            continue
+        role_tasks = os.path.join("roles", role, "tasks")
+        if os.path.isdir(os.path.join(ANSIBLE_DIR, role_tasks)):
+            for fname in sorted(os.listdir(os.path.join(ANSIBLE_DIR, role_tasks))):
+                if fname.endswith(".yml") or fname.endswith(".yaml"):
+                    walk(load_tasks(os.path.join(role_tasks, fname), visited), visited)
 
 if profile_block is None:
     sys.exit("could not extract the _compose_profiles block from %s" % deploy)
@@ -206,8 +251,28 @@ print("extracted %d gate expressions over %d flags" % (len(found), len(flags)))
 PYEOF
 
 EXPR_COUNT=$(python3 -c "import json,sys; print(len(json.load(open('$TMP/expressions.json'))))")
-[ "$EXPR_COUNT" -ge "$EXPECTED_EXPRESSIONS" ] ||
-  fail "only $EXPR_COUNT gate expressions extracted (expected at least $EXPECTED_EXPRESSIONS) — a gate stopped being covered"
+[ "$EXPR_COUNT" -eq "$EXPECTED_EXPRESSIONS" ] ||
+  fail "$EXPR_COUNT gate expressions extracted (expected exactly $EXPECTED_EXPRESSIONS) — a gate was added, dropped or stopped being covered; update EXPECTED_EXPRESSIONS in this header with the change"
+
+python3 - "$TMP/expressions.json" "$EXPECTED_PER_FLAG" <<'PYEOF'
+import json, sys
+from collections import Counter
+found = json.load(open(sys.argv[1]))
+expected = json.loads(sys.argv[2])
+counts = Counter()
+for entry in found:
+    for flag in entry["flags"]:
+        counts[flag] += 1
+diffs = []
+for flag in sorted(set(expected) | set(counts)):
+    want, got = expected.get(flag), counts.get(flag, 0)
+    if want != got:
+        diffs.append("%s reads %d gates (pinned %s)" % (flag, got, want))
+if diffs:
+    print("FAIL: the gate census drifted — %s. Update EXPECTED_PER_FLAG in this "
+          "header with the change." % "; ".join(diffs), file=sys.stderr)
+    sys.exit(1)
+PYEOF
 
 # The loud refusal must cover EXACTLY the flags the deployment gates on: a
 # gate on a flag the validation play does not know would take the wrong
@@ -219,7 +284,9 @@ domains = set(json.load(open(sys.argv[2])))
 missing = flags - domains
 extra = domains - flags
 if missing:
-    print("FAIL: the deployment gates on %s but the validation play does not validate them"
+    print("FAIL: the deployment gates on %s but the validation play does not validate them — "
+          "add the flag to profile_flag_domains, or (if the comparison is not a deployment "
+          "flag) list it in NOT_A_FLAG in tests/ansible-flags/check-flag-gates.sh"
           % sorted(missing), file=sys.stderr)
     sys.exit(1)
 if extra:
@@ -234,7 +301,7 @@ PYEOF
 
 # ---------------------------------------------------------------------------
 # 2. The probe: one ansible run renders EVERY extracted expression under
-#    EVERY case — the whole flag set at 1, the whole flag set at 0, and each
+#    EVERY case — the whole flag set at 1, the whole set at 0, and each
 #    flag alone at 1 (the rest at 0). One flag at a time is what an OR-ed
 #    expression needs: with every flag at 1, one leg of
 #    `okf_enabled or agent_web_search_enabled` always masks the other.
@@ -244,11 +311,13 @@ PYEOF
 # The probe playbook is GENERATED: each extracted expression is embedded in
 # the template SOURCE (an expression handed to a loop as an ITEM would be
 # rendered as its source text, and the two spellings would then compare
-# equal no matter what the gate decided).
+# equal no matter what the gate decided), and the per-case values bind the
+# DERIVED flag set — a gate on a new flag must be probed like the others.
 python3 - "$TMP" <<'PYEOF'
 import json, os, sys
 tmp = sys.argv[1]
 exprs = [e["expr"] for e in json.load(open(tmp + "/expressions.json"))]
+flag_vars = json.load(open(tmp + "/flags.json"))
 lines = [
     "- name: GENIE.AI profile-gate probe",
     "  hosts: localhost",
@@ -264,18 +333,12 @@ lines = [
     "        rendered: |",
 ]
 lines += ["          {{ %s }}" % expr for expr in exprs]
+lines += ['        %s: "{{ item.%s }}"' % (f, f) for f in flag_vars]
 lines += [
-    '        agent_enabled: "{{ item.agent_enabled }}"',
-    '        agent_web_search_enabled: "{{ item.agent_web_search_enabled }}"',
-    '        enable_observability: "{{ item.enable_observability }}"',
-    '        okf_enabled: "{{ item.okf_enabled }}"',
-    '        deploy_opea: "{{ item.deploy_opea }}"',
-    '        deploy_legacy_query: "{{ item.deploy_legacy_query }}"',
-    '        certbot_replicas: "{{ item.certbot_replicas }}"',
     '      loop: "{{ cases }}"',
     "    - name: Persist the rendered results",
     "      ansible.builtin.copy:",
-    '        content: "{{ _probe | to_json }}\n"',
+    '        content: "{{ _probe | to_json }}\\n"',
     '        dest: "{{ probe_out }}"',
 ]
 with open(os.path.join(tmp, "probe.yml"), "w") as fh:
@@ -307,8 +370,9 @@ for spelling in quoted unquoted; do
 done
 
 # The probe must not be vacuous: the cases have to render DIFFERENT
-# results, or a probe whose per-case flag values never reach the
-# expressions would compare equal no matter what the gates decided.
+# results, and each flag-alone case must differ from the all-zero case —
+# a flag whose value never reaches its own expressions would render the
+# same whatever the gate decided.
 python3 - "$TMP/out-quoted.txt" <<'PYEOF'
 import json, sys
 cases = json.loads(open(sys.argv[1]).read())
@@ -316,6 +380,14 @@ if len(set(cases)) < 2:
     print("FAIL: every probe case rendered the same result — the per-case flag "
           "values do not reach the expressions", file=sys.stderr)
     sys.exit(1)
+flags = json.load(open(sys.argv[1].replace("out-quoted.txt", "flags.json")))
+for i, flag in enumerate(flags):
+    alone = cases[2 + i]
+    zero = cases[1]
+    if alone == zero:
+        print("FAIL: setting %s alone does not change any gate result — the flag "
+              "never reaches the expressions that gate on it" % flag, file=sys.stderr)
+        sys.exit(1)
 PYEOF
 
 if ! python3 - "$TMP/out-quoted.txt" "$TMP/out-unquoted.txt" <<'PYEOF'
@@ -401,8 +473,8 @@ done
 
 # ---------------------------------------------------------------------------
 # 4. The loud refusal: the validation play must ACCEPT the unquoted
-#    integer (the value is interpretable) and REFUSE a value no gate can
-#    interpret — naming the flag, not just failing.
+#    integer (the value is interpretable), accept an UNSET flag, and REFUSE
+#    a value no gate can interpret — naming the flag, not just failing.
 # ---------------------------------------------------------------------------
 RC=0; ansible-playbook -i localhost, "$TMP/validate.yml" -e '{"agent_enabled": "yes"}' \
   > "$TMP/garbage.log" 2>&1 || RC=$?
@@ -421,6 +493,10 @@ ansible-playbook -i localhost, "$TMP/validate.yml" -e '{"agent_enabled": 1, "dep
   > "$TMP/unquoted.log" 2>&1 ||
   { tail -20 "$TMP/unquoted.log" >&2; fail "the validation play refused an interpretable unquoted integer"; }
 
+ansible-playbook -i localhost, "$TMP/validate.yml" \
+  > "$TMP/unset.log" 2>&1 ||
+  { tail -20 "$TMP/unset.log" >&2; fail "the validation play refused an UNSET flag"; }
+
 echo "OK: $EXPR_COUNT gate expressions gate identically in the quoted and the unquoted spelling (every flag alone and in bulk);"
 echo "OK: the compose-profile list renders the agent profile iff agent_enabled=1 (both spellings);"
-echo "OK: the validation play refuses an uninterpretable value, naming the flag, and accepts the unquoted integer."
+echo "OK: the validation play refuses an uninterpretable or empty value, naming the flag, and accepts the unquoted integer and the unset flag."

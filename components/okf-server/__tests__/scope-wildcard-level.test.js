@@ -73,6 +73,7 @@ const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 const retrievalConfigService = require('../services/retrieval-config-service');
 const { deriveScopeAuthz, resolveGraphSet } = require('../services/authz-resolver-service');
 const { callerMayTraverseRepo } = require('../services/access-control-service');
+const { createDriver } = require('./helpers/controller-driver');
 const controller = require('../controllers/repository-controller');
 const repoService = require('../services/repository-service');
 
@@ -94,49 +95,10 @@ function seedServing(rows) {
   mockDb.query.mockResolvedValueOnce({ all: async () => rows });
 }
 
-function fakeReq(over = {}) {
-  return {
-    params: { repo_id: 'r1', concept_id: 'c1', ...(over.params || {}) },
-    body: over.body || {},
-    query: over.query || {},
-    headers: over.headers || {},
-    okfScopes: over.okfScopes || [],
-    okfIsSuperAdmin: over.okfIsSuperAdmin !== undefined ? over.okfIsSuperAdmin : false,
-    user: { sub: 'u1' }
-  };
-}
-
-function fakeRes() {
-  const res = { statusCode: 0, body: undefined, headers: {} };
-  res.status = jest.fn((c) => {
-    res.statusCode = c;
-    return res;
-  });
-  res.json = jest.fn((b) => {
-    res.body = b;
-    return res;
-  });
-  res.setHeader = jest.fn((k, v) => {
-    res.headers[k.toLowerCase()] = v;
-  });
-  res.set = jest.fn((k, v) => {
-    res.headers[k.toLowerCase()] = v;
-    return res;
-  });
-  res.send = jest.fn((b) => {
-    res.body = b;
-    return res;
-  });
-  return res;
-}
-
-async function drive(handler, over = {}) {
-  const req = fakeReq(over);
-  const res = fakeRes();
-  const next = jest.fn();
-  await handler(req, res, next);
-  return { req, res, next };
-}
+// The req/res/next driver is the shared controller-driver helper (#2413).
+// This suite's default authority is FALSE — the read-wildcard boundary is
+// what the suite pins, so a privileged-by-default driver would hide it.
+const { drive } = createDriver({ params: { repo_id: 'r1', concept_id: 'c1' }, okfIsSuperAdmin: false });
 
 const READ_WILDCARD = ['okf:itu:*:read'];
 const ADMIN_WILDCARD = ['okf:itu:*:admin'];

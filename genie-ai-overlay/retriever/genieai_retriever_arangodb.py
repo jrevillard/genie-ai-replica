@@ -340,6 +340,14 @@ ARANGO_TEXT_FIELD = "text"
 ARANGO_EMBEDDING_FIELD = "embedding"
 ARANGO_FILE_ID_FIELD = "file_id"
 
+# How long a confirmed-good BM25 view link spec is trusted before the
+# availability check re-reads the properties (#2420): drift landing AFTER a
+# graph was cached good — the OKF retract cascade dropping <graph>_SOURCE, an
+# operator re-link — must surface within one TTL, not silently until a
+# restart. Observability cadence, not a deployment knob: 60 s costs one
+# properties fetch per graph per minute.
+BM25_VIEW_SPEC_RECHECK_TTL_S = 60
+
 # CAP-1 (chat-source resolution spec): OKF chunk citations carry repo_id +
 # bundle_version as FIRST-CLASS data — resolved through the okf-server batch
 # identity endpoint on (graph_name, concept_id), never by parsing OKF_ graph-
@@ -825,15 +833,17 @@ class GenieaiArangoRetriever(OpeaComponent):
     def __init__(self, name: str, description: str, config: dict = None):
         super().__init__(name, ServiceType.RETRIEVER.name.lower(), description, config)
 
-        # Cache of graph_names whose BM25 ArangoSearch view is confirmed
-        # present (Contextual Retrieval Part B). graph_name is per-request, so
-        # the availability check is per-graph; this set avoids repeated
-        # ArangoDB round-trips for known-good graphs.
-        self._bm25_views_ensured: set[str] = set()
-        # graph_names whose BM25-channel problem was already REPORTED once
-        # (missing view or failed availability check): the degradation stays
-        # observable without spamming one line per request.
-        self._bm25_views_warned: set[str] = set()
+        # Cache of graph_names whose BM25 ArangoSearch view spec was confirmed
+        # good (Contextual Retrieval Part B): graph_name -> the monotonic time
+        # of the last spec verification. Trusted for BM25_VIEW_SPEC_RECHECK_TTL_S,
+        # then re-read — drift landing after a graph was cached good surfaces
+        # within one TTL.
+        self._bm25_views_ensured: dict[str, float] = {}
+        # graph_name -> the reported failure SIGNATURE ('missing' /
+        # 'check_error', or 'drift: <reason>'); popped on a good check — a
+        # recovery closes the episode, a changed signature re-fires, an
+        # unchanged state never spams per request.
+        self._bm25_views_warned: dict[str, str] = {}
 
         self._initialize_client()
 
@@ -992,41 +1002,120 @@ class GenieaiArangoRetriever(OpeaComponent):
                 self._check_bm25_view(ARANGO_GRAPH_NAME)
 
     def _check_bm25_view(self, graph_name: str) -> bool:
-        """Verify the ArangoSearch BM25 view over <graph_name>_SOURCE exists.
+        """Verify the ArangoSearch BM25 view over <graph_name>_SOURCE is usable.
 
         The view has ONE creator — dataprep, at ingest (see ADR-017, D13);
         the retriever never writes schema. A missing view degrades the BM25
-        channel fail-soft to dense-only, reported once per graph per process.
-        Missing views are re-checked on every request (no negative caching),
-        so a view dataprep creates at its next ingest is picked up without a
-        restart. Returns True when the view is available. Never raises.
+        channel fail-soft to dense-only. Missing views are re-checked on
+        every request (no negative caching), so a view dataprep creates at
+        its next ingest is picked up without a restart. Returns True when
+        the view is available. Never raises.
+
+        Availability is the LINK SPEC, not just the name (#2420): a view
+        linked without the configured analyzer, missing fields (unless
+        ``includeAllFields`` indexes them all with the link's analyzers), or
+        standing WITHOUT its link (the debris a dropped <graph>_SOURCE leaves
+        behind) answers _bm25_search with zero rows — indistinguishable from
+        "no lexical hits" when only the name is checked. The spec verified
+        here is what the BM25 queries need: the <graph_name>_SOURCE
+        collection, the shared HYBRID_BM25_ANALYZER analyzer (env
+        RETRIEVER_HYBRID_BM25_ANALYZER; extra analyzers or extra fields are
+        harmless, a wrong per-field override is not), and the ``text`` +
+        ``chunk_labels`` fields. A drifted view degrades dense-only with the
+        same warning discipline and is never cached as good — once the view
+        is dropped or re-linked to the expected spec it is picked up without
+        a restart. Drift is observability, not repair: dataprep is the
+        single writer and SKIPS an existing view, so it never repairs drift
+        on its own (D13) — dropping the view is the operator's move.
+
+        A confirmed-good spec is trusted for BM25_VIEW_SPEC_RECHECK_TTL_S and
+        re-read after that: drift landing AFTER a graph was cached good
+        surfaces within one TTL, not silently until a restart. Each verdict
+        KIND ('missing' / 'drift' / 'check_error') is reported once per
+        EPISODE — a good check closes the episode, so a same-kind failure
+        after a recovery re-announces — and a changed drift reason re-fires
+        within an episode (a different diagnosis for the operator); an
+        unchanged state never spams per request.
         """
-        if graph_name in self._bm25_views_ensured:
+        verified_at = self._bm25_views_ensured.get(graph_name)
+        if verified_at is not None and (time.monotonic() - verified_at) < BM25_VIEW_SPEC_RECHECK_TTL_S:
             return True
 
         view_name = f"{graph_name}_BM25_VIEW"
         collection = f"{graph_name}_SOURCE"
         try:
-            # python-arango StandardDatabase has no has_view(); use views().
-            _existing_views = {v.get("name") for v in (self.db.views() or [])}
-            if view_name not in _existing_views:
-                if graph_name not in self._bm25_views_warned:
-                    self._bm25_views_warned.add(graph_name)
+            # ONE fetch answers existence AND spec (#2420): db.view() returns
+            # the view's properties and raises ViewGetError (HTTP 404) when
+            # the view is absent — no separate views() listing round trip.
+            properties = self.db.view(view_name) or {}
+            link = (properties.get("links") or {}).get(collection)
+            drift = None
+            if not link:
+                drift = f"no link on '{collection}'"
+            elif HYBRID_BM25_ANALYZER not in (link.get("analyzers") or []):
+                # Membership, not list equality: extra analyzers (or another
+                # order) still answer every query with the required one —
+                # drift is the analyzer's ABSENCE, like the fields below.
+                drift = f"required analyzer '{HYBRID_BM25_ANALYZER}' not in analyzers {link.get('analyzers')}"
+            elif not link.get("includeAllFields"):
+                # With includeAllFields the link indexes EVERY field with the
+                # link's analyzers — the two named fields are covered without
+                # explicit entries. Without it, the queries need them linked —
+                # and a field entry carrying its OWN analyzers tokenizes with
+                # those at index time: a wrong per-field override zeroes BM25
+                # rows, the same silent shape (a missing entry inherits the
+                # link's analyzers, which the membership check already covers).
+                for _field in (ARANGO_TEXT_FIELD, "chunk_labels"):
+                    _entry = (link.get("fields") or {}).get(_field)
+                    if _entry is None:
+                        # An absent entry is drift; an EMPTY dict entry ({})
+                        # links the field with the link's analyzers — the
+                        # exact shape dataprep writes.
+                        drift = f"missing fields [{_field}]"
+                        break
+                    _override = _entry.get("analyzers") if isinstance(_entry, dict) else None
+                    if _override and HYBRID_BM25_ANALYZER not in _override:
+                        drift = f"field '{_field}' overrides its analyzers to {_override}"
+                        break
+            if drift:
+                # The memory holds the reported SIGNATURE (kind + drift
+                # reason): a changed reason is a different diagnosis for the
+                # operator and re-fires.
+                _signature = f"drift: {drift}"
+                if self._bm25_views_warned.get(graph_name) != _signature:
+                    self._bm25_views_warned[graph_name] = _signature
+                    logger.warning(
+                        f"BM25 view '{view_name}' is linked with a drifted spec ({drift}) — "
+                        f"degrading to dense-only for '{collection}'. Dataprep skips an existing "
+                        f"view (the single writer, ADR-017 D13): drop or re-link the view to "
+                        f"restore the channel — the retriever never writes schema."
+                    )
+                return False
+            # Cache on success only (timestamped: re-read after the TTL). A
+            # failure leaves the graph uncached so the next request retries
+            # instead of dying silently.
+            self._bm25_views_ensured[graph_name] = time.monotonic()
+            # A recovery closes the episode: the next failure re-announces
+            # instead of being suppressed by the stale first-episode memory.
+            self._bm25_views_warned.pop(graph_name, None)
+            return True
+        except Exception as e:
+            # ViewGetError (HTTP 404) = the view is absent — the "missing"
+            # verdict (dataprep creates it at ingest), not a check failure:
+            # same once-per-episode WARNING as before, re-checked per request.
+            if getattr(getattr(e, "response", None), "status_code", None) == 404:
+                if self._bm25_views_warned.get(graph_name) != "missing":
+                    self._bm25_views_warned[graph_name] = "missing"
                     logger.warning(
                         f"BM25 view '{view_name}' does not exist yet (dataprep creates it at ingest) — "
                         f"degrading to dense-only for '{collection}'."
                     )
                 return False
-            # Cache on success only. A failure leaves the graph uncached so
-            # the next request retries instead of dying silently.
-            self._bm25_views_ensured.add(graph_name)
-            return True
-        except Exception as e:
-            # Same once-per-graph reporting discipline as the missing-view
+            # Same once-per-episode reporting discipline as the missing-view
             # warning: an ArangoDB outage must not log one ERROR per hybrid
             # request. The check itself keeps re-running (not cached).
-            if graph_name not in self._bm25_views_warned:
-                self._bm25_views_warned.add(graph_name)
+            if self._bm25_views_warned.get(graph_name) != "check_error":
+                self._bm25_views_warned[graph_name] = "check_error"
                 logger.error(f"Failed to check BM25 view '{view_name}': {e}")
             return False
 
@@ -1049,8 +1138,8 @@ class GenieaiArangoRetriever(OpeaComponent):
         match identities across channels. Never raises — logs and returns [].
         """
         if not self._check_bm25_view(graph_name):
-            # View absent — dense-only, without querying a non-existent view;
-            # the availability check reported the degradation once.
+            # View absent or drifted — dense-only, without querying a broken
+            # view; the availability check reported which verdict, once.
             return []
         view_name = f"{graph_name}_BM25_VIEW"
 

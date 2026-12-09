@@ -25,8 +25,8 @@
 const Joi = require('joi');
 const keycloakAccess = require('../services/keycloak-access-service');
 const holdersService = require('../services/access-holders-service');
-const { deriveScopeAuthz, parseOkfScope } = require('../services/scope-authz-service');
-const { callerMayTraverseRepo } = require('../services/access-control-service');
+const { parseOkfScope } = require('../services/scope-authz-service');
+const { assertRepoReadable } = require('../services/repo-read-fence');
 const { writeAudit } = require('../services/audit-service');
 const { logger } = require('../shared-lib/logger');
 const dbService = require('../shared-lib/db-connection-service');
@@ -105,21 +105,12 @@ function usernameList(body) {
  * gets the anti-enumeration 404, same envelope as the serving reads.
  */
 function assertRepoReadableForPanel(req, repo) {
-  const { isSuperAdmin } = deriveScopeAuthz(req.okfScopes, req.okfIsSuperAdmin);
-  if (callerMayTraverseRepo(repo, req.okfScopes, isSuperAdmin)) return;
-  // Same denial contract as the serving fence (repository-controller's
-  // assertRepoReadableByCaller): the refusal is an authz denial and is
-  // audited, then denied with the anti-enumeration 404. Best-effort write —
-  // an audit outage must not turn a 404 into a 500.
-  writeAudit({
-    action: 'authz.denied.repo',
-    actor: (req.user && req.user.sub) || null,
-    repo_id: repo.repo_id,
-    source_ip: req.ip
-  }).catch(() => {
-    /* best-effort */
-  });
-  throw new AccessError('REPO_NOT_FOUND', `Repository ${repo.repo_id} not found`, 404);
+  // The shared 6-1c fence (repo-read-fence.js) — the same denial contract
+  // as the serving fence (repository-controller's assertRepoReadableByCaller):
+  // the refusal is an authz denial and is audited, then denied with the
+  // anti-enumeration 404. The denial envelope (AccessError) stays this
+  // surface's own.
+  assertRepoReadable({ req, repo, ErrorClass: AccessError });
 }
 
 async function loadRepo(repoId) {

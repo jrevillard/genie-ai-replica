@@ -1204,6 +1204,18 @@ class TestCheckBm25View:
         retriever = create_retriever(db_mock=db)
         assert retriever._check_bm25_view("GRAPH") is True
 
+    def test_per_field_analyzer_override_is_drift(self):
+        # !1344 global review 3 — a field entry carrying its OWN analyzers
+        # tokenizes with those at index time: a wrong per-field override
+        # zeroes BM25 rows while the link-level check passes — the same
+        # silent-zero-rows shape the check exists to make observable.
+        db = _bm25_view_db(_linked_properties(fields={"text": {"analyzers": ["text_fr"]}, "chunk_labels": {}}))
+        retriever = create_retriever(db_mock=db)
+        with patch("retriever.genieai_retriever_arangodb.logger") as mock_logger:
+            assert retriever._check_bm25_view("GRAPH") is False
+        mock_logger.warning.assert_called_once()
+        assert "text" in mock_logger.warning.call_args[0][0]
+
     def test_availability_check_failure_not_cached_so_retries(self):
         # A transient check failure must NOT be cached (otherwise the channel
         # dies silently forever) — but its ERROR is reported once per graph

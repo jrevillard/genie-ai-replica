@@ -1018,8 +1018,9 @@ class GenieaiArangoRetriever(OpeaComponent):
         behind) answers _bm25_search with zero rows — indistinguishable from
         "no lexical hits" when only the name is checked. The spec verified
         here is what the BM25 queries need: the <graph_name>_SOURCE
-        collection, the shared RETRIEVER_HYBRID_BM25_ANALYZER analyzer
-        (extra analyzers or extra fields are harmless), and the ``text`` +
+        collection, the shared HYBRID_BM25_ANALYZER analyzer (env
+        RETRIEVER_HYBRID_BM25_ANALYZER; extra analyzers or extra fields are
+        harmless, a wrong per-field override is not), and the ``text`` +
         ``chunk_labels`` fields. A drifted view degrades dense-only with the
         same warning discipline and is never cached as good — once the view
         is dropped or re-linked to the expected spec it is picked up without
@@ -1059,12 +1060,20 @@ class GenieaiArangoRetriever(OpeaComponent):
             elif not link.get("includeAllFields"):
                 # With includeAllFields the link indexes EVERY field with the
                 # link's analyzers — the two named fields are covered without
-                # explicit entries. Without it, the queries need them linked.
-                _missing_fields = [
-                    f for f in (ARANGO_TEXT_FIELD, "chunk_labels") if f not in (link.get("fields") or {})
-                ]
-                if _missing_fields:
-                    drift = f"missing fields {_missing_fields}"
+                # explicit entries. Without it, the queries need them linked —
+                # and a field entry carrying its OWN analyzers tokenizes with
+                # those at index time: a wrong per-field override zeroes BM25
+                # rows, the same silent shape (a missing entry inherits the
+                # link's analyzers, which the membership check already covers).
+                for _field in (ARANGO_TEXT_FIELD, "chunk_labels"):
+                    _entry = (link.get("fields") or {}).get(_field)
+                    if not _entry:
+                        drift = f"missing fields [{_field}]"
+                        break
+                    _override = _entry.get("analyzers") if isinstance(_entry, dict) else None
+                    if _override and HYBRID_BM25_ANALYZER not in _override:
+                        drift = f"field '{_field}' overrides its analyzers to {_override}"
+                        break
             if drift:
                 # The memory holds the reported SIGNATURE (kind + drift
                 # reason): a changed reason is a different diagnosis for the

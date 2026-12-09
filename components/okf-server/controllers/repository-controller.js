@@ -6,7 +6,7 @@
 const repoService = require('../services/repository-service');
 const sendConditional = require('../lib/conditional-get'); // #2191 — explicit 304 on matched If-None-Match
 const { RepoError } = repoService;
-const accessControlService = require('../services/access-control-service');
+const { assertRepoReadable } = require('../services/repo-read-fence');
 const conceptMetaService = require('../services/concept-meta-service');
 const piiService = require('../services/pii-service');
 const ingestService = require('../services/ingest-service');
@@ -158,20 +158,11 @@ function readAuthzForService(req) {
  * exact confusion is what the 6-1c integration test caught.
  */
 async function assertRepoReadableByCaller(req, repoDoc) {
-  const { isSuperAdmin } = callerAuthz(req);
-  const privileged = isSuperAdmin;
-  if (accessControlService.callerMayTraverseRepo(repoDoc, req.okfScopes, privileged)) return;
-  auditService
-    .writeAudit({
-      action: 'authz.denied.repo',
-      actor: (req.user && req.user.sub) || null,
-      repo_id: repoDoc && repoDoc.repo_id,
-      source_ip: req.ip
-    })
-    .catch(() => {
-      /* best-effort */
-    });
-  throw new RepoError('REPO_NOT_FOUND', `Repository ${(repoDoc && repoDoc.repo_id) || 'unknown'} not found`, 404);
+  // The shared 6-1c fence (repo-read-fence.js): it derives the privilege
+  // from the request authority itself, audits best-effort, and denies with
+  // the anti-enumeration 404 — the denial envelope (RepoError) stays this
+  // surface's own.
+  assertRepoReadable({ req, repo: repoDoc, ErrorClass: RepoError });
 }
 
 function validate(schema, body) {

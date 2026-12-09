@@ -236,7 +236,7 @@ docker run -d --name li-a-nginx --network living-intelligence_genieai_network \
   -p 9444:443 -e NGINX_PUBLIC_DOMAIN=localhost -e NGINX_HTTPS_PORT=9444 \
   -e NGINX_FRONTEND_HOST=li-a-frontend -e NGINX_FRONTEND_PORT=8090 \
   -e KONG_PROXY_HOST=living-intelligence-kong-1 \
-  registry.opensource.unicc.org/un/itu/genie-ai/genie-ai-nginx:latest
+  registry.gitlab.com/international-telecommunications-union/genie-ai/genie-ai-nginx:latest
 ```
 
 The override the shared stack needs — save it as `/tmp/docker-compose.li.yml`; the compose file sets neither key,

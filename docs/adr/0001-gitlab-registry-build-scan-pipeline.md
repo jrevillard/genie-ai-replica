@@ -14,9 +14,10 @@ during deploy (`deploy/ansible/deploy.yml:501-538`). GitLab CI built the
 frontend image ephemerally for E2E tests (`.gitlab-ci.yml:131`) but never
 published anything.
 
-The project's GitLab instance (`opensource.unicc.org`, **17.5.2-ee**, project ID
-90) has the Container Registry feature enabled at
-`registry.opensource.unicc.org` (was empty before this change). We want every
+The project's GitLab instance at the time (self-hosted, **17.5.2-ee**,
+project ID 90) had the Container Registry feature enabled (it was empty
+before this change). The project has since moved to GitLab.com
+(`international-telecommunications-union/genie-ai`). We want every
 MR / `main` commit / tag to publish all 15 images, scanned, to the GitLab
 registry — and progressively retire the local Swarm registry.
 
@@ -26,8 +27,9 @@ registry — and progressively retire the local Swarm registry.
   filtering) on a tcp endpoint. E2E jobs run only on merge trains, and only
   when the project variable `E2E_ENABLED=1` is set (suspended since
   2026-11-03 — no e2e runner capacity; see §3).
-- **Self-hosted GitLab** — `opensource.unicc.org` is not a trusted OIDC issuer
-  for public Sigstore Fulcio.
+- **Self-hosted GitLab at the time** (the project has since moved to
+  GitLab.com) — the instance was not a trusted OIDC issuer for public
+  Sigstore Fulcio.
 - **Sovereign public-sector project** — roots of trust should be self-owned.
 
 ### The userns-remap × buildkit conflict (architectural finding)
@@ -252,7 +254,7 @@ this file, rewrites image names from `tmp/<image>:<candidate>` →
 
 **Gate mechanism**: the blocking gate is the security approval policy
 (`.gitlab/security-policies/policy.yml` in the security policy project
-`un/itu/genie-ai-security-policy-project`, `scan_finding` / `container_scanning`),
+`international-telecommunications-union/genie-ai-security-policy-project`, `scan_finding` / `container_scanning`),
 not `trivy --exit-code 1`. Scan jobs are `allow_failure: true`.
 
 One `scan_finding` rule covers the four scanners (`sast`, `dependency_scanning`,

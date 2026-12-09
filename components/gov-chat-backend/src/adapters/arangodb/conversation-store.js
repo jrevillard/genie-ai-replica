@@ -276,6 +276,9 @@ function createConversationStore({ getDb }) {
           FILTER edge._from == ${userIdWithPrefix}
 
           LET folder = DOCUMENT(edge._to)
+          // A dangling edge (folder deleted, edge survived) must not render
+          // a phantom all-null row.
+          FILTER folder != null
 
           LET archiveCondition = ${includeArchived} ? true : (folder.isArchived == false || folder.isArchived == null)
           LET parentCondition = ${parentFolderId} != null ? folder.parentFolderId == ${parentFolderId} : (folder.parentFolderId == null || !HAS(folder, "parentFolderId"))

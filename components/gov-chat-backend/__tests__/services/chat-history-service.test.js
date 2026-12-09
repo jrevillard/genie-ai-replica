@@ -634,11 +634,20 @@ describe('ChatHistoryService', () => {
   });
 
   describe('getUserFolders', () => {
-    it('should return user folders', async () => {
-      mockDb.query.mockResolvedValue(createMockCursor([{ _key: 'folder-1', name: 'Folder 1' }]));
-      const result = await chatHistoryService.getUserFolders('user-1');
-      expect(result).toBeDefined();
-      expect(Array.isArray(result)).toBe(true);
+    it('delegates to the conversation store with the key and filters', async () => {
+      const store = jest
+        .spyOn(chatHistoryService.conversationStore, 'findUserFolders')
+        .mockResolvedValue([{ _key: 'folder-1' }]);
+
+      const result = await chatHistoryService.getUserFolders('user-1', {
+        userKey: 'user-1',
+        includeArchived: true,
+        parentFolderId: 'p1'
+      });
+
+      expect(store).toHaveBeenCalledWith('user-1', { includeArchived: true, parentFolderId: 'p1' });
+      expect(result).toEqual([{ _key: 'folder-1' }]);
+      store.mockRestore();
     });
   });
 

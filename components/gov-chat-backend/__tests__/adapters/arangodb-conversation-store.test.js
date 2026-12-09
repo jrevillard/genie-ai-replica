@@ -318,7 +318,20 @@ describe('adapters/arangodb conversation-store', () => {
     const [template] = db.query.mock.calls[0];
     expect(template.query).toMatch(/IN userFolders\b/);
     expect(template.query).toMatch(/IN folderConversations\b/);
-    expect(Object.values(template.bindVars)).toEqual(expect.arrayContaining(['users/u1', true, 'p1']));
+    expect(template.query).toContain('FILTER folder != null');
+    expect(template.query).toContain('conversationCount: conversationCount');
+    expect(template.query).toContain('childFolderCount: childFolderCount');
+    // Exact order: user path, includeArchived, parentFolderId (the second
+    // includeArchived interpolation is deduped by arangojs onto @value1).
+    expect(Object.values(template.bindVars)).toEqual(['users/u1', true, 'p1']);
+  });
+
+  it('defaults to unarchived root folders', async () => {
+    const db = fakeDb();
+
+    await createConversationStore({ getDb: () => db }).findUserFolders('u1');
+
+    expect(Object.values(db.query.mock.calls[0][0].bindVars)).toEqual(['users/u1', false, null]);
   });
 
   it('binds each query the identifier it filters on', async () => {

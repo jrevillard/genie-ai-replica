@@ -55,6 +55,13 @@ _jwks_keys: list[dict[str, Any]] | None = None
 # request (the RSA rebuild is the expensive part of a cache hit).
 _jwks_parsed: dict[str, Any] = {}
 _jwks_fetched_at: float = 0.0
+# The last FAILED attempt (an outage is not retried per request): with no
+# cached keys, a failure inside this short window answers the typed
+# outage without a fetch; the window is much shorter than the TTL so a
+# recovered IdP is picked up quickly.
+_JWKS_FAILURE_BACKOFF_SECONDS = 30
+_jwks_failed_at: float = 0.0
+_jwks_failure: str = ""
 # One lock per running event loop (an ``asyncio.Lock`` binds to the loop
 # that created it; keying by ``id(loop)`` keeps the cold-start single-flight
 # correct across tests that spawn fresh loops).
@@ -147,47 +154,81 @@ def _cache_is_fresh(now: float) -> bool:
     return bool(_jwks_keys) and (now - _jwks_fetched_at) < _JWKS_CACHE_TTL_SECONDS
 
 
+def _failure_is_recent(now: float) -> bool:
+    """A recent failure with no cached keys: answer the typed outage
+    without fetching. A dead IdP must not be fetched per request (the
+    single flight would serialize every caller on the dead provider)."""
+    return bool(_jwks_failure) and not _jwks_keys and (now - _jwks_failed_at) < _JWKS_FAILURE_BACKOFF_SECONDS
+
+
 async def _fetch_jwks() -> list[dict[str, Any]]:
     """The cached JWKS set: fresh cache wins, one fetch per expiry
     boundary, and a stale cache serves an IdP outage."""
-    global _jwks_keys, _jwks_fetched_at
+    global _jwks_keys, _jwks_fetched_at, _jwks_failed_at, _jwks_failure
 
     now = time.time()
     if _cache_is_fresh(now):
         return _jwks_keys
+    if _failure_is_recent(now):
+        raise IdentityProviderUnavailable(_jwks_failure)
 
     async with _jwks_lock():
         now = time.time()
         if _cache_is_fresh(now):
             return _jwks_keys
+        if _failure_is_recent(now):
+            raise IdentityProviderUnavailable(_jwks_failure)
         try:
             keys = await _fetch_jwks_http()
         except Exception as exc:
+            _jwks_failed_at = time.time()
+            _jwks_failure = str(exc)
             if _jwks_keys:
-                # The failed attempt still counts as an attempt: without
-                # moving the timestamp (read AFTER the awaited attempt), an
-                # outage re-fetches on every request instead of once per
-                # TTL window.
-                _jwks_fetched_at = time.time()
+                # A failed attempt still counts as an attempt for the WARM
+                # set: without moving the timestamp (read AFTER the awaited
+                # attempt), an outage re-fetches on every request instead of
+                # once per TTL window.
+                _jwks_fetched_at = _jwks_failed_at
                 logger.warning("JWKS refresh failed, using cached keys: %s", exc)
                 return _jwks_keys
             logger.error("JWKS fetch failed and no cached keys: %s", exc)
             raise IdentityProviderUnavailable(str(exc)) from exc
+        # The IdP answered: the failure window is over, whatever the answer.
+        _jwks_failure = ""
+        _jwks_failed_at = 0.0
         if not keys and _jwks_keys:
             # A realm mid-import can answer EMPTY: that is not a refresh
             # (the fleet validator's rule). The warm set keeps serving.
             _jwks_fetched_at = time.time()
             logger.warning("JWKS answered empty, keeping the cached keys")
             return _jwks_keys
-        _jwks_keys = keys
-        _jwks_parsed.clear()
+        # Build the parsed map FIRST, and commit only when it parsed: a
+        # document whose every key fails to parse must not freeze the old
+        # (known-good) set out for a TTL — the raw/parsed pair is committed
+        # together or not at all.
+        parsed = {}
         for key_data in keys:
             kid = key_data.get("kid")
-            if kid:
-                try:
-                    _jwks_parsed[kid] = jwt.algorithms.RSAAlgorithm.from_jwk(json.dumps(key_data))
-                except Exception:
-                    continue
+            if not kid:
+                logger.warning("JWKS carries a key without a kid: skipped")
+                continue
+            try:
+                parsed[kid] = jwt.algorithms.RSAAlgorithm.from_jwk(json.dumps(key_data))
+            except Exception:
+                logger.warning("JWKS carries a key that failed to parse: kid %s skipped", kid)
+                continue
+        if not parsed:
+            # An answer that yields no usable key is not a refresh (the
+            # empty-document rule, generalized): the raw/parsed pair is
+            # committed together or not at all, so a malformed document
+            # never freezes a known-good set out for a TTL beside an empty
+            # parsed map.
+            logger.warning("JWKS answered but no usable key, keeping the cached keys")
+            _jwks_fetched_at = time.time()
+            return _jwks_keys
+        _jwks_keys = keys
+        _jwks_parsed.clear()
+        _jwks_parsed.update(parsed)
         _jwks_fetched_at = time.time()
         logger.info("JWKS refreshed from %s (%d keys)", _jwks_uri(), len(keys))
         return _jwks_keys
@@ -255,9 +296,11 @@ async def require_run_caller(bearer_header: str | None) -> dict[str, Any]:
 
 def _reset_for_testing() -> None:
     """Clear the process-global cache and memo (the tests' seam)."""
-    global _jwks_keys, _jwks_fetched_at, _issuers_memo
+    global _jwks_keys, _jwks_fetched_at, _jwks_failed_at, _jwks_failure, _issuers_memo
     _jwks_keys = None
     _jwks_parsed.clear()
     _jwks_fetched_at = 0.0
+    _jwks_failed_at = 0.0
+    _jwks_failure = ""
     _issuers_memo = None
     _jwks_locks.clear()

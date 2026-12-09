@@ -306,6 +306,57 @@ def test_any_fetch_exception_is_an_idp_outage(service_auth, monkeypatch):
         _validate(service_auth.mint(service_auth.claims()))
 
 
+def test_a_refresh_whose_keys_all_fail_to_parse_keeps_the_warm_set(service_auth, monkeypatch):
+    """A malformed document is not a refresh either: the raw/parsed pair is
+    committed together or not at all, so the known-good key keeps serving
+    instead of being frozen out beside an empty parsed map for a TTL."""
+    token = service_auth.mint(service_auth.claims())
+    _validate(token)  # warms the cache with the session key (kid test-key)
+    auth._jwks_fetched_at -= auth._JWKS_CACHE_TTL_SECONDS + 1
+
+    async def _garbage_fetch():
+        # No modulus: RSAAlgorithm.from_jwk raises on it.
+        return [{"kid": "test-key", "kty": "RSA", "e": "AQAB"}]
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _garbage_fetch)
+    payload = _validate(token)
+    assert payload["sub"] == service_auth.subject()
+    assert "test-key" in auth._jwks_parsed
+
+
+def test_a_cold_outage_is_not_retried_per_request(service_auth, monkeypatch):
+    """A dead IdP with no cached keys: ONE fetch per backoff window, every
+    request in it answers the typed 503 (single-flight would otherwise
+    serialize every caller on the dead provider), and a recovered IdP is
+    picked up once the window lapses."""
+    calls = []
+
+    async def _broken_fetch():
+        calls.append(1)
+        raise ConnectionError("keycloak unreachable")
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _broken_fetch)
+    token = service_auth.mint(service_auth.claims())
+    for _ in range(3):
+        with pytest.raises(auth.IdentityProviderUnavailable):
+            _validate(token)
+    assert len(calls) == 1
+
+    # The window lapses: the next request tries the IdP again.
+    auth._jwks_failed_at -= auth._JWKS_FAILURE_BACKOFF_SECONDS + 1
+    with pytest.raises(auth.IdentityProviderUnavailable):
+        _validate(token)
+    assert len(calls) == 2
+
+    # And a recovered IdP is picked up on the next attempt.
+    async def _real_fetch():
+        return service_auth.keys()
+
+    auth._jwks_failed_at -= auth._JWKS_FAILURE_BACKOFF_SECONDS + 1
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _real_fetch)
+    assert _validate(token)["sub"] == service_auth.subject()
+
+
 def test_a_non_string_iss_claim_is_refused_cleanly(service_auth):
     """A realm-signed token whose ``iss`` is not a string (a JSON list, say)
     is a clean 401, never a TypeError 500. The token is HAND-BUILT: PyJWT

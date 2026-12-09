@@ -65,6 +65,9 @@ const { norm } = require('./ragas-attribution-service');
 const normText = norm; // legacy name at the collapse-order call sites
 
 const frontmatterService = require('./frontmatter-service');
+// #2476 — the call-budget home: the generation grant is 5x the EFFECTIVE
+// default (env-tunable), read from the same module the call resolves through.
+const modelCache = require('./vllm-model-cache');
 const { slugify } = require('./slug');
 const repositoryService = require('./repository-service');
 const headTestService = require('./head-test-service');
@@ -94,6 +97,37 @@ const HEAD_TEST_RUNS_COLLECTION = 'okf_head_test_runs';
 // these bound the DOC, not the model output.
 const CLASS_MAX = { positive: 1000, negative: 500, random: 500, meta: 500, nearMiss: 500, abstention: 500 };
 const GEN_BATCH = 30;
+// #2476 — the generation call's budget: 5x the EFFECTIVE default call
+// budget (60000 -> 300000 unless OKF_LLM_CALL_BUDGET_MS tunes it). A large
+// ask batches ~50 rows into ONE guided-JSON call (~2,000+ completion
+// tokens), which a shared/loaded endpoint can hold past the 60s default —
+// and withVllmRetry's phase budget equals the same number, so a first
+// attempt that burns it leaves NO room for a retry: the exception used to
+// reach the catch, which proceeded to a positives-free suite stamped
+// success. The multiplier rides the deployment's tuned default, never a
+// hardcoded 300000; a bigger ask spans several calls, EACH of which gets
+// the full grant.
+const SUITE_GEN_CALL_BUDGET_MULTIPLIER = 5;
+// #2476 — the instructive guidance an aborted generation carries: what to
+// do (retry under less load; check endpoint health if it repeats; smaller
+// asks under constrained capacity) and what NOT to do (no tight retry
+// loops; a fallback-only suite is not scored coverage; never raise lane
+// counts to "speed up" a shared endpoint — it is call-count-bound and more
+// concurrency slows every caller).
+const SUITE_ABORT_GUIDANCE =
+  "Retry generation once the model endpoint is less loaded; if it fails repeatedly, check the endpoint's health first. A smaller per-generation ask keeps more of the suite on deterministic footing while capacity is constrained. Do NOT retry in a tight loop — the endpoint stays equally loaded; do NOT treat a fallback-only suite as scored coverage (its negatives are deterministic fillers and its positives are absent); do NOT raise lane counts to speed up a shared endpoint — it is call-count-bound and more concurrency slows every caller.";
+// #2476 — the error CLASS the abort record names (timeout / connection /
+// http_<status>), so a failed generation's doc says WHAT died without
+// grepping logs. axios timeouts surface as ECONNABORTED + "timeout of Nms".
+function classifyLlmFailure(e) {
+  const msg = String((e && e.message) || e || '');
+  const code = (e && e.code) || '';
+  if (code === 'ECONNABORTED' || /timeout of \d+ms|timed?\s?out/i.test(msg)) return 'timeout';
+  if (['ECONNREFUSED', 'ENOTFOUND', 'ECONNRESET', 'EAI_AGAIN'].includes(code)) return 'connection';
+  const status = e && e.response && e.response.status;
+  if (status) return 'http_' + status;
+  return 'error';
+}
 // Story 1-8d — the advisor predicts the production gate LOCALLY (embed +
 // cosine), so it can simulate tag-set changes before recommending them.
 // #2061 phase 1b: the thresholds come from the ONE shared loader
@@ -770,6 +804,11 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
     const discarded = [];
     let genStalled = false;
     let genCalls = 0;
+    // #2476 — the ABORT state: an exception in the LLM leg (timeout /
+    // connection / HTTP status) must never read as a clean stall — the old
+    // catch left stalled:false and a fallback-only suite stamped success.
+    let genAborted = false;
+    let genError = null;
     try {
       // temperature 0.7 (not the extraction default 0.0) — adversarial
       // negatives must VARY generation to generation. Story 1-8f: the ask
@@ -898,7 +937,12 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
           // ~34 tokens per row + JSON overhead, scaled to the chunk — a
           // fixed budget truncated large asks mid-JSON.
           maxTokens: Math.min(6000, 500 + 34 * rowsInCall),
-          temperature: 0.7
+          temperature: 0.7,
+          // #2476 — 5x the effective default call budget (see
+          // SUITE_GEN_CALL_BUDGET_MULTIPLIER): the phase budget rides the
+          // same number, so the whole attempt+retry window holds 5 minutes
+          // of wall time instead of dying at 60s on a loaded endpoint.
+          timeoutMs: SUITE_GEN_CALL_BUDGET_MULTIPLIER * modelCache.defaultCallBudget()
         });
         if (resp.model) genModels.add(resp.model);
         const content = resp.data && resp.data.choices && resp.data.choices[0] && resp.data.choices[0].message;
@@ -958,9 +1002,14 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
         }
       }
     } catch (e) {
-      // The forbidden-derived + fallback negatives + curator additions
-      // still make a usable suite; record the failure honestly.
-      logger.warn('head-suite.generate.llm_failed', { repo_id: repoId, error: e.message });
+      // #2476 — an exception ABORTS the loop (it is not the model repeating
+      // itself): the tally records aborted:true with the error class named,
+      // so no surface can mistake this for a clean stall. The forbidden-
+      // derived + fallback negatives still make a usable suite WHEN
+      // positives survived earlier calls; a hollow one is gated below.
+      genAborted = true;
+      genError = classifyLlmFailure(e) + ': ' + String((e && e.message) || e || 'unknown').slice(0, 200);
+      logger.warn('head-suite.generate.llm_failed', { repo_id: repoId, error: genError });
     }
 
     // ONE cap, unconditional: the gate partitions the SCORED ask —
@@ -1148,6 +1197,12 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
     // loop stalled and how many LLM calls it made. Positives have NO
     // deterministic fallback, so a silent shortfall overstates the suite's
     // own coverage; the panel reads this field and says so.
+    // #2476 — the HOLLOW-SUITE gate: the LLM leg aborted outright AND zero
+    // positives survived. The negatives are deterministic fillers; the
+    // positives — the rows the run scores — are absent. The doc persists
+    // (the record is worth keeping) but reads as FAILED everywhere it
+    // renders, so no Saved-suites list can offer it as valid coverage.
+    const hollowAborted = genAborted && dedupedPositives.length === 0;
     const generation = {
       requested: {
         positive: nPositive,
@@ -1169,6 +1224,13 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
       },
       discarded_invalid: discarded.length,
       stalled: genStalled,
+      // #2476 — abort != stall: stalled says the model stopped making
+      // progress; aborted says the CALL THREW. The error (class + message)
+      // and the guidance ride the tally only on an abort; status:'failed'
+      // stamps only the HOLLOW abort (the gate above).
+      aborted: genAborted,
+      ...(genAborted ? { error: genError, guidance: SUITE_ABORT_GUIDANCE } : {}),
+      ...(hollowAborted ? { status: 'failed' } : {}),
       calls: genCalls
     };
     const suiteDoc = {

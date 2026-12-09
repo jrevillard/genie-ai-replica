@@ -227,6 +227,44 @@ function createConversationStore({ getDb }) {
       ]);
 
       return { conversations: page, totalCount };
+    },
+
+    async findFolderDetail(folderId) {
+      const db = getDb();
+      const folder = await db.collection('folders').document(folderId);
+      const folderFullId = `folders/${folderId}`;
+
+      const [conversations, owners, childFolders] = await Promise.all([
+        all(aql`
+          FOR edge IN folderConversations
+            FILTER edge._from == ${folderFullId}
+            FOR conv IN conversations
+              FILTER conv._id == edge._to
+              SORT conv.updated DESC
+              RETURN conv
+        `),
+        all(aql`
+          FOR edge IN userFolders
+            FILTER edge._to == ${folderFullId}
+            FOR user IN users
+              FILTER user._id == edge._from
+              RETURN {
+                _id: user._id,
+                _key: user._key,
+                iss_sub: user.iss_sub,
+                role: edge.role,
+                lastAccessedAt: edge.lastAccessedAt
+              }
+        `),
+        all(aql`
+          FOR folder IN folders
+            FILTER folder.parentFolderId == ${folderId}
+            SORT folder.order ASC, folder.created ASC
+            RETURN folder
+        `)
+      ]);
+
+      return { ...folder, conversations, owners, childFolders };
     }
   };
 }

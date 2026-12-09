@@ -25,6 +25,10 @@
 //   the caller's role on the edge), filtered and counted with the same
 //   criteria.
 //
+// @property {(folderId: string) => Promise<Object>} findFolderDetail
+//   The folder document merged with its conversations, its owners and its
+//   child folders. Rejects when the folder does not exist.
+//
 // Implemented by adapters/arangodb/conversation-store. Wired by the legacy
 // chat-history service during the migration; the host injects it once that
 // service moves.

@@ -268,6 +268,23 @@ describe('adapters/arangodb conversation-store', () => {
     });
   });
 
+  it('reads a folder with its conversations, owners and child folders', async () => {
+    const db = fakeDb();
+    const folders = { document: jest.fn().mockResolvedValue({ _key: 'f1', name: 'n' }) };
+    db.collection = jest.fn(() => folders);
+
+    const detail = await createConversationStore({ getDb: () => db }).findFolderDetail('f1');
+
+    expect(folders.document).toHaveBeenCalledWith('f1');
+    expect(detail).toMatchObject({ _key: 'f1', name: 'n' });
+    expect(db.query).toHaveBeenCalledTimes(3);
+    const joined = db.query.mock.calls.map(([template]) => template.query).join('\n');
+    for (const collection of ['folderConversations', 'conversations', 'userFolders', 'users', 'folders']) {
+      expect(joined).toMatch(new RegExp(`IN ${collection}\\b`));
+    }
+    expect(Object.values(db.query.mock.calls[0][0].bindVars)).toContain('folders/f1');
+  });
+
   it('binds each query the identifier it filters on', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });

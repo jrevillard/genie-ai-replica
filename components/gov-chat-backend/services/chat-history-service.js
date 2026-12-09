@@ -57,7 +57,8 @@ class ChatHistoryService {
         'findConversationMessages',
         'findQueryOwner',
         'findMessagesForQuery',
-        'findUserConversations'
+        'findUserConversations',
+        'findFolderDetail'
       ]) {
         if (typeof this.conversationStore[method] !== 'function') {
           throw new TypeError(`conversationStore does not implement the conversation-store port (${method})`);
@@ -1219,65 +1220,10 @@ class ChatHistoryService {
     try {
       logger.info(`Getting folder with ID: ${folderId}`);
 
-      // Get folder main document first
-      const folder = await this.db.collection('folders').document(folderId);
+      const detail = await this.conversationStore.findFolderDetail(folderId);
+      logger.info(`Found ${detail.conversations.length} conversations for folder ${folderId}`);
 
-      // OPTIMIZATION: Run independent queries in PARALLEL
-      const [conversations, owners, childFolders] = await Promise.all([
-        // 1. Get conversations
-        this.db
-          .query(
-            aql`
-          FOR edge IN folderConversations
-            FILTER edge._from == ${'folders/' + folderId}
-            FOR conv IN conversations
-              FILTER conv._id == edge._to
-              SORT conv.updated DESC
-              RETURN conv
-        `
-          )
-          .then((c) => c.all()),
-
-        // 2. Get owners
-        this.db
-          .query(
-            aql`
-          FOR edge IN userFolders
-            FILTER edge._to == ${'folders/' + folderId}
-            FOR user IN users
-              FILTER user._id == edge._from
-              RETURN {
-                _id: user._id,
-                _key: user._key,
-                iss_sub: user.iss_sub,
-                role: edge.role,
-                lastAccessedAt: edge.lastAccessedAt
-              }
-        `
-          )
-          .then((c) => c.all()),
-
-        // 3. Get child folders
-        this.db
-          .query(
-            aql`
-          FOR folder IN folders
-            FILTER folder.parentFolderId == ${folderId}
-            SORT folder.order ASC, folder.created ASC
-            RETURN folder
-        `
-          )
-          .then((c) => c.all())
-      ]);
-
-      logger.info(`Found ${conversations.length} conversations for folder ${folderId}`);
-
-      return {
-        ...folder,
-        conversations,
-        owners,
-        childFolders
-      };
+      return detail;
     } catch (error) {
       logger.error(`Error getting folder ${folderId}:`, error);
       throw error;

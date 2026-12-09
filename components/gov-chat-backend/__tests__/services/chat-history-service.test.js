@@ -189,7 +189,8 @@ describe('ChatHistoryService', () => {
       'findConversationMessages',
       'findQueryOwner',
       'findMessagesForQuery',
-      'findUserConversations'
+      'findUserConversations',
+      'findFolderDetail'
     ];
 
     it.each(PORT_METHODS)('refuses a connector without %s', async (missing) => {

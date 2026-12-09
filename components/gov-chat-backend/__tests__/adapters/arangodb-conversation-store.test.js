@@ -145,6 +145,50 @@ describe('adapters/arangodb conversation-store', () => {
     expect(db.query.mock.calls[0][0].query).toContain('SORT msg.sequence DESC');
   });
 
+  it('reads the query owner and whether the query exists', async () => {
+    const db = fakeDb();
+    db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue(['user-1']) });
+
+    await expect(createConversationStore({ getDb: () => db }).findQueryOwner('q1')).resolves.toEqual({
+      found: true,
+      ownerId: 'user-1'
+    });
+    const [template] = db.query.mock.calls[0];
+    expect(template.query).toMatch(/IN queries\b/);
+    expect(template.query).toContain('q._key == @');
+    expect(template.query).toContain('RETURN q.userId');
+    expect(Object.values(template.bindVars)).toContain('q1');
+
+    db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue([]) });
+    await expect(createConversationStore({ getDb: () => db }).findQueryOwner('nope')).resolves.toEqual({
+      found: false,
+      ownerId: undefined
+    });
+
+    // A document that exists but has no userId: found, no owner (AQL yields
+    // null for a missing attribute).
+    db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue([null]) });
+    await expect(createConversationStore({ getDb: () => db }).findQueryOwner('partial')).resolves.toEqual({
+      found: true,
+      ownerId: null
+    });
+  });
+
+  it('joins a query to the messages it produced', async () => {
+    const db = fakeDb();
+
+    const related = await createConversationStore({ getDb: () => db }).findMessagesForQuery('q1');
+
+    expect(related).toEqual(['messages']);
+    const [template] = db.query.mock.calls[0];
+    expect(template.query).toMatch(/IN queryMessages\b/);
+    expect(template.query).toMatch(/IN messages\b/);
+    expect(template.query).toMatch(/IN conversations\b/);
+    expect(template.query).toContain('createdAt: edge.createdAt');
+    expect(template.query).toContain('responseType: edge.responseType');
+    expect(Object.values(template.bindVars)).toContain('queries/q1');
+  });
+
   it('binds each query the identifier it filters on', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });

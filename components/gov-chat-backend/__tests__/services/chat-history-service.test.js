@@ -184,25 +184,29 @@ describe('ChatHistoryService', () => {
       jest.dontMock('../../src/adapters/arangodb/conversation-store');
     });
 
-    it.each(['findConversationDetail', 'findConversationMessages'])(
-      'refuses a connector without %s',
-      async (missing) => {
-        const connector = { findConversationDetail: () => {}, findConversationMessages: () => {} };
-        delete connector[missing];
-        jest.doMock('../../src/adapters/arangodb/conversation-store', () => ({
-          createConversationStore: () => connector
-        }));
-        let svc;
-        jest.isolateModules(() => {
-          // The fresh registry is the reset: this require yields a new instance.
-          svc = require('../../services/chat-history-service');
-        });
-        svc.initialized = false;
-        await expect(svc.init()).rejects.toThrow(
-          new RegExp(`does not implement the conversation-store port \\(${missing}\\)`)
-        );
-      }
-    );
+    const PORT_METHODS = [
+      'findConversationDetail',
+      'findConversationMessages',
+      'findQueryOwner',
+      'findMessagesForQuery'
+    ];
+
+    it.each(PORT_METHODS)('refuses a connector without %s', async (missing) => {
+      const connector = Object.fromEntries(PORT_METHODS.map((method) => [method, () => {}]));
+      delete connector[missing];
+      jest.doMock('../../src/adapters/arangodb/conversation-store', () => ({
+        createConversationStore: () => connector
+      }));
+      let svc;
+      jest.isolateModules(() => {
+        // The fresh registry is the reset: this require yields a new instance.
+        svc = require('../../services/chat-history-service');
+      });
+      svc.initialized = false;
+      await expect(svc.init()).rejects.toThrow(
+        new RegExp(`does not implement the conversation-store port \\(${missing}\\)`)
+      );
+    });
   });
 
   describe('getConversation', () => {
@@ -517,6 +521,14 @@ describe('ChatHistoryService', () => {
       it('should return forbidden when caller does not own the query', async () => {
         mockDb.query.mockResolvedValueOnce(createMockCursor(['owner-user'])); // different owner
         const result = await chatHistoryService.findMessagesForQuery('query-1', 'other-user');
+        expect(result).toEqual({ forbidden: true });
+      });
+
+      it('should return forbidden, not null, when the query document has no userId', async () => {
+        // The query EXISTS but carries no owner: that is the forbidden branch
+        // (what the pre-port code answered), never "not found".
+        mockDb.query.mockResolvedValueOnce(createMockCursor([undefined]));
+        const result = await chatHistoryService.findMessagesForQuery('query-1', 'user-1');
         expect(result).toEqual({ forbidden: true });
       });
     });

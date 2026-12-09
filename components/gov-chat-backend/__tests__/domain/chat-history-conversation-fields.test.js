@@ -1,18 +1,8 @@
 // The pure chat-history shaping helpers.
-const { documentKey, pickAllowedFields, paginationOf } = require('../../src/domain/chat/history/conversation-fields');
+const { pickAllowedFields } = require('../../src/domain/chat/history/conversation-fields');
+const { paginationOf } = require('../../src/domain/pagination');
 
 describe('chat-history conversation fields', () => {
-  describe('documentKey', () => {
-    it('returns the bare key of a full document id', () => {
-      expect(documentKey('conversations/abc')).toBe('abc');
-      expect(documentKey('messages/m1/x')).toBe('x');
-    });
-
-    it('returns a bare key unchanged', () => {
-      expect(documentKey('abc')).toBe('abc');
-    });
-  });
-
   describe('pickAllowedFields', () => {
     it('keeps only allowed fields', () => {
       expect(pickAllowedFields({ title: 't', evil: 1 }, ['title'])).toEqual({ title: 't' });

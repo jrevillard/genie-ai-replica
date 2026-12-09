@@ -4,7 +4,9 @@ const { aql } = require('arangojs');
 const { logger, dbService } = require('../shared-lib');
 const { NotFoundError, ForbiddenError } = require('../middleware/errors');
 const { traceQuery } = require('../src/adapters/arangodb/tracing');
-const { documentKey, pickAllowedFields, paginationOf } = require('../src/domain/chat/history/conversation-fields');
+const { pickAllowedFields } = require('../src/domain/chat/history/conversation-fields');
+const { documentKey } = require('../src/adapters/arangodb/document-key');
+const { paginationOf } = require('../src/domain/pagination');
 
 //const initDB = dbService.getConnection();
 
@@ -675,25 +677,19 @@ class ChatHistoryService {
 
       const allowedFields = ['title', 'isStarred', 'isArchived', 'tags', 'category'];
 
-      // Filter out non-allowed fields, and treat null exactly like absent.
-      //
-      // Several clients serialise *every* optional field, writing null for the
-      // ones the caller did not set (the Flutter OpenAPI client's generated
-      // toJson() does this — see api_chat_conversations_conversation_id_patch_request.dart
-      // which emits "isArchived": null on a body that only meant to set a title).
-      // Letting null through wrote `isArchived: null` over a stored `false`, and
-      // the list queries filter on `isArchived == false` — in AQL `null == false`
-      // is false, so the record vanished from the user's own list. A partial
-      // update must never erase a field the caller did not intend to set.
+      // Filter out non-allowed fields, and treat null exactly like absent
+      // (conversation-fields.pickAllowedFields states why).
       const filteredData = pickAllowedFields(updateData, allowedFields);
 
-      // Always update the 'updated' timestamp
-      filteredData.updated = new Date().toISOString();
-
+      // The guard tests the PICKED fields: stamped first, `updated` would
+      // always make the object non-empty and the guard could never fire.
       if (Object.keys(filteredData).length === 0) {
         logger.warn('No valid fields to update');
         throw new Error('No valid fields to update');
       }
+
+      // Always update the 'updated' timestamp
+      filteredData.updated = new Date().toISOString();
 
       // Update the conversation
       const updatedConv = await this.conversations.update(conversationId, filteredData, { returnNew: true });
@@ -1712,25 +1708,19 @@ class ChatHistoryService {
 
       const allowedFields = ['name', 'description', 'isArchived', 'color', 'icon', 'parentFolderId', 'order'];
 
-      // Filter out non-allowed fields, and treat null exactly like absent.
-      //
-      // Several clients serialise *every* optional field, writing null for the
-      // ones the caller did not set (the Flutter OpenAPI client's generated
-      // toJson() does this — see api_chat_conversations_conversation_id_patch_request.dart
-      // which emits "isArchived": null on a body that only meant to set a title).
-      // Letting null through wrote `isArchived: null` over a stored `false`, and
-      // the list queries filter on `isArchived == false` — in AQL `null == false`
-      // is false, so the record vanished from the user's own list. A partial
-      // update must never erase a field the caller did not intend to set.
+      // Filter out non-allowed fields, and treat null exactly like absent
+      // (conversation-fields.pickAllowedFields states why).
       const filteredData = pickAllowedFields(updateData, allowedFields);
 
-      // Always update the 'updated' timestamp
-      filteredData.updated = new Date().toISOString();
-
+      // The guard tests the PICKED fields: stamped first, `updated` would
+      // always make the object non-empty and the guard could never fire.
       if (Object.keys(filteredData).length === 0) {
         logger.warn('No valid fields to update');
         throw new Error('No valid fields to update');
       }
+
+      // Always update the 'updated' timestamp
+      filteredData.updated = new Date().toISOString();
 
       // Update the folder
       const updatedFolder = await this.db.collection('folders').update(folderId, filteredData, { returnNew: true });

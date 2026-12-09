@@ -1,14 +1,5 @@
-// Pure request-shaping for the conversation and folder updates: which fields
-// a partial update may carry, and the key a full document id names.
-
-/**
- * The bare key of a document id: 'conversations/abc' -> 'abc', 'abc' -> 'abc'.
- * @param {string} id
- * @returns {string}
- */
-function documentKey(id) {
-  return id.includes('/') ? id.split('/').pop() : id;
-}
+// Pure request-shaping for the conversation and folder updates: which
+// fields a partial update may carry.
 
 /**
  * Keep only the allowed fields, treating null exactly like absent.
@@ -34,21 +25,4 @@ function pickAllowedFields(updateData, allowedFields) {
   return picked;
 }
 
-/**
- * The pagination block a list response carries.
- * @param {number} totalCount
- * @param {number} limit
- * @param {number} offset
- * @returns {{total: number, limit: number, offset: number, pages: number, currentPage: number}}
- */
-function paginationOf(totalCount, limit, offset) {
-  return {
-    total: totalCount,
-    limit,
-    offset,
-    pages: Math.ceil(totalCount / limit),
-    currentPage: Math.floor(offset / limit) + 1
-  };
-}
-
-module.exports = { documentKey, pickAllowedFields, paginationOf };
+module.exports = { pickAllowedFields };

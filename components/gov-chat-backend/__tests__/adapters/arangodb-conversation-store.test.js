@@ -77,11 +77,6 @@ describe('adapters/arangodb conversation-store', () => {
 
   it('pages messages with a literal sort direction', async () => {
     const db = fakeDb();
-    const rows = [42];
-    db.query.mockImplementationOnce((template) =>
-      Promise.resolve({ all: jest.fn().mockResolvedValue([markerOf(template.query)]) })
-    );
-    db.query.mockImplementationOnce(() => Promise.resolve({ next: jest.fn(() => Promise.resolve(rows.shift())) }));
 
     await createConversationStore({ getDb: () => db }).findConversationMessages('abc', { limit: 10, offset: 20 });
 
@@ -89,10 +84,28 @@ describe('adapters/arangodb conversation-store', () => {
     expect(texts[0]).toContain('SORT msg.sequence ASC');
     const binds = Object.values(db.query.mock.calls[0][0].bindVars);
     expect(binds).toEqual(expect.arrayContaining(['abc', 20, 10]));
-    // The second query is the total count over the same collection.
+    // The second query is the total count over the same collection, filtered
+    // on the same key -- an unfiltered count would total the whole collection.
     expect(db.query).toHaveBeenCalledTimes(2);
     expect(texts[1]).toContain('FOR msg IN messages');
+    expect(texts[1]).toContain('FILTER msg.conversationId == @');
     expect(texts[1]).toContain('COLLECT WITH COUNT INTO total');
+    expect(Object.values(db.query.mock.calls[1][0].bindVars)).toContain('abc');
+  });
+
+  it('returns the count as the numeric total, consuming its cursor once', async () => {
+    const db = fakeDb();
+    db.query.mockImplementationOnce((template) =>
+      Promise.resolve({ all: jest.fn().mockResolvedValue([markerOf(template.query)]) })
+    );
+    db.query.mockImplementationOnce(() => Promise.resolve({ next: jest.fn(() => Promise.resolve(42)) }));
+
+    const { totalCount } = await createConversationStore({ getDb: () => db }).findConversationMessages('abc', {
+      limit: 10,
+      offset: 0
+    });
+
+    expect(totalCount).toBe(42);
   });
 
   it('accepts a full document id, like the detail read', async () => {

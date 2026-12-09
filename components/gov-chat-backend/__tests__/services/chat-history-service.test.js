@@ -184,18 +184,25 @@ describe('ChatHistoryService', () => {
       jest.dontMock('../../src/adapters/arangodb/conversation-store');
     });
 
-    it('refuses a connector that does not implement the port', async () => {
-      jest.doMock('../../src/adapters/arangodb/conversation-store', () => ({
-        createConversationStore: () => ({})
-      }));
-      let svc;
-      jest.isolateModules(() => {
-        // The fresh registry is the reset: this require yields a new instance.
-        svc = require('../../services/chat-history-service');
-      });
-      svc.initialized = false;
-      await expect(svc.init()).rejects.toThrow(/does not implement the conversation-store port/);
-    });
+    it.each(['findConversationDetail', 'findConversationMessages'])(
+      'refuses a connector without %s',
+      async (missing) => {
+        const connector = { findConversationDetail: () => {}, findConversationMessages: () => {} };
+        delete connector[missing];
+        jest.doMock('../../src/adapters/arangodb/conversation-store', () => ({
+          createConversationStore: () => connector
+        }));
+        let svc;
+        jest.isolateModules(() => {
+          // The fresh registry is the reset: this require yields a new instance.
+          svc = require('../../services/chat-history-service');
+        });
+        svc.initialized = false;
+        await expect(svc.init()).rejects.toThrow(
+          new RegExp(`does not implement the conversation-store port \\(${missing}\\)`)
+        );
+      }
+    );
   });
 
   describe('getConversation', () => {

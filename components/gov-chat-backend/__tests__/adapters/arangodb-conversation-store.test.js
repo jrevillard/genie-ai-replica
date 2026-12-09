@@ -14,9 +14,10 @@ function markerOf(queryText) {
 const conversations = { document: jest.fn() };
 
 function fakeDb() {
-  const query = jest.fn((template) =>
-    Promise.resolve({ all: jest.fn().mockResolvedValue([markerOf(template.query)]) })
-  );
+  const query = jest.fn((template) => {
+    const rows = [markerOf(template.query)];
+    return Promise.resolve({ all: jest.fn().mockResolvedValue(rows), next: jest.fn().mockResolvedValue(rows[0]) });
+  });
   return { query, collection: jest.fn(() => conversations) };
 }
 
@@ -68,6 +69,29 @@ describe('adapters/arangodb conversation-store', () => {
     ]) {
       expect(joined).toMatch(new RegExp(`IN ${collection}\\b`));
     }
+  });
+
+  it('pages messages with a literal sort direction', async () => {
+    const db = fakeDb();
+
+    await createConversationStore({ getDb: () => db }).findConversationMessages('abc', { limit: 10, offset: 20 });
+
+    const texts = db.query.mock.calls.map(([template]) => template.query);
+    expect(texts[0]).toContain('SORT msg.sequence ASC');
+    const binds = Object.values(db.query.mock.calls[0][0].bindVars);
+    expect(binds).toEqual(expect.arrayContaining(['abc', 20, 10]));
+  });
+
+  it('sorts newest first when asked', async () => {
+    const db = fakeDb();
+
+    await createConversationStore({ getDb: () => db }).findConversationMessages('abc', {
+      limit: 10,
+      offset: 0,
+      newestFirst: true
+    });
+
+    expect(db.query.mock.calls[0][0].query).toContain('SORT msg.sequence DESC');
   });
 
   it('binds each query the identifier it filters on', async () => {

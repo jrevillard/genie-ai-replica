@@ -505,65 +505,11 @@ class ChatHistoryService {
       const limit = options.limit || 50;
       const offset = options.offset || 0;
 
-      // SORT direction must be a literal — ArangoDB does not accept bind vars in SORT
-      let messageQuery;
-      if (options.newestFirst) {
-        messageQuery = aql`
-          FOR msg IN messages
-            FILTER msg.conversationId == ${conversationId}
-            SORT msg.sequence DESC
-            LIMIT ${offset}, ${limit}
-            LET queryInfo = (
-              FOR edge IN queryMessages
-                FILTER edge._to == CONCAT('messages/', msg._key)
-                FOR q IN queries
-                  FILTER q._id == edge._from
-                  RETURN {
-                    _id: q._id,
-                    _key: q._key,
-                    text: q.text,
-                    responseType: edge.responseType,
-                    confidenceScore: edge.confidenceScore
-                  }
-            )[0]
-            RETURN MERGE(msg, { queryInfo: queryInfo })
-        `;
-      } else {
-        messageQuery = aql`
-          FOR msg IN messages
-            FILTER msg.conversationId == ${conversationId}
-            SORT msg.sequence ASC
-            LIMIT ${offset}, ${limit}
-            LET queryInfo = (
-              FOR edge IN queryMessages
-                FILTER edge._to == CONCAT('messages/', msg._key)
-                FOR q IN queries
-                  FILTER q._id == edge._from
-                  RETURN {
-                    _id: q._id,
-                    _key: q._key,
-                    text: q.text,
-                    responseType: edge.responseType,
-                    confidenceScore: edge.confidenceScore
-                  }
-            )[0]
-            RETURN MERGE(msg, { queryInfo: queryInfo })
-        `;
-      }
-
-      const messageCursor = await this.db.query(messageQuery);
-      const messages = await messageCursor.all();
-
-      // Count total messages
-      const countQuery = aql`
-        FOR msg IN messages
-          FILTER msg.conversationId == ${conversationId}
-          COLLECT WITH COUNT INTO total
-          RETURN total
-      `;
-
-      const countCursor = await this.db.query(countQuery);
-      const totalCount = (await countCursor.next()) || 0;
+      const { messages, totalCount } = await this.conversationStore.findConversationMessages(conversationId, {
+        limit,
+        offset,
+        newestFirst: Boolean(options.newestFirst)
+      });
 
       logger.info(`Found ${messages.length} messages for conversation ${conversationId}`);
 

@@ -11,6 +11,9 @@
 //   (_key, _id) included: the HTTP surface addresses conversations by _key
 //   today, so shaping it to a transport-free DTO is a change to make with
 //   its consumers, not under them.
+// @property {(conversationId: string, page: {limit: number, offset: number, newestFirst?: boolean}) => Promise<{messages: Array<Object>, totalCount: number}>} findConversationMessages
+//   One page of a conversation's messages, each merged with its query info
+//   when a query produced it, plus the total count for the pagination block.
 //
 // Implemented by adapters/arangodb/conversation-store. Wired by the legacy
 // chat-history service during the migration; the host injects it once that

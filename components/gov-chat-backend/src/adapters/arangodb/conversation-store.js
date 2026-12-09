@@ -83,6 +83,42 @@ function createConversationStore({ getDb }) {
       ]);
 
       return { ...conversation, messages, categories, owners, files };
+    },
+
+    async findConversationMessages(conversationId, { limit, offset, newestFirst = false }) {
+      // SORT direction must be a literal: ArangoDB does not accept bind vars
+      // there, hence the two branches. Everything else is shared.
+      const sort = newestFirst ? aql`SORT msg.sequence DESC` : aql`SORT msg.sequence ASC`;
+      const messages = await all(aql`
+        FOR msg IN messages
+          FILTER msg.conversationId == ${conversationId}
+          ${sort}
+          LIMIT ${offset}, ${limit}
+          LET queryInfo = (
+            FOR edge IN queryMessages
+              FILTER edge._to == CONCAT('messages/', msg._key)
+              FOR q IN queries
+                FILTER q._id == edge._from
+                RETURN {
+                  _id: q._id,
+                  _key: q._key,
+                  text: q.text,
+                  responseType: edge.responseType,
+                  confidenceScore: edge.confidenceScore
+                }
+          )[0]
+          RETURN MERGE(msg, { queryInfo: queryInfo })
+      `);
+
+      const countCursor = await getDb().query(aql`
+        FOR msg IN messages
+          FILTER msg.conversationId == ${conversationId}
+          COLLECT WITH COUNT INTO total
+          RETURN total
+      `);
+      const totalCount = (await countCursor.next()) || 0;
+
+      return { messages, totalCount };
     }
   };
 }

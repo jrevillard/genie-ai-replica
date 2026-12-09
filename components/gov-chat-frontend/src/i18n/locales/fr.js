@@ -3941,6 +3941,7 @@ export default {
           '{got} positifs générés sur {want} — le générateur est tombé court. Régénérez si la couverture compte.',
         generationShortfallStalled:
           '{got} positifs générés sur {want} — le générateur s’est arrêté en cours de génération. Régénérez si la couverture compte.',
+        generationFailed: 'Génération ÉCHOUÉE — l’appel au modèle ne s’est pas terminé ({error}).',
         staleSnapshot:
           'Les tags ont changé depuis la génération de cette suite — régénérez pour des lignes interdites à jour.',
         ledger: {

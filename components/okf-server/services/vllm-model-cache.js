@@ -628,8 +628,18 @@ async function resolveForeignModel(opts) {
  * would become NaN downstream — and axios DROPS a NaN timeout (no timer is
  * armed), so the request would hang instead of failing on its budget. */
 const DEFAULT_CALL_BUDGET_MS = 60000;
+/** The EFFECTIVE default call budget, env-tunable (#2476): a deployment
+ * on a shared/loaded endpoint raises the default for every budget-less
+ * leg at once (OKF_LLM_CALL_BUDGET_MS); the suite-generation call grants
+ * 5x THIS value, so the grant scales with the deployment's tuning instead
+ * of pinning a hardcoded 300000. Read at CALL time, not module load — a
+ * test (or a config reload) can retune it without a restart. */
+function defaultCallBudget() {
+  const v = Number(process.env.OKF_LLM_CALL_BUDGET_MS);
+  return Number.isFinite(v) && v > 0 ? v : DEFAULT_CALL_BUDGET_MS;
+}
 function callBudget(budgetMs) {
-  return Number.isFinite(budgetMs) && budgetMs > 0 ? budgetMs : DEFAULT_CALL_BUDGET_MS;
+  return Number.isFinite(budgetMs) && budgetMs > 0 ? budgetMs : defaultCallBudget();
 }
 
 /** The probe's share of the call budget: the caller's own cap when it gave
@@ -817,6 +827,8 @@ module.exports = {
   requireOptedInBase,
   requireServedModelId,
   resolveCallModel,
+  callBudget,
+  defaultCallBudget,
   resolveDeploymentModel,
   resolveVllmModelId,
   sameOrigin,

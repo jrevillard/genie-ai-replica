@@ -3937,6 +3937,7 @@ export default {
           'Se generaron {got} de {want} positivas — el generador se quedó corto. Regenere si la cobertura importa.',
         generationShortfallStalled:
           'Se generaron {got} de {want} positivas — el generador se detuvo a mitad de generación. Regenere si la cobertura importa.',
+        generationFailed: 'Generación FALLIDA — la llamada al modelo no se completó ({error}).',
         staleSnapshot:
           'Las etiquetas cambiaron desde que se generó esta suite — regenere para obtener filas prohibidas actualizadas.',
         ledger: {

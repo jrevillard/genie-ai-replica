@@ -8,22 +8,16 @@ const { createConversationStore } = require('../../src/adapters/arangodb/convers
 const COLLECTIONS = ['messages', 'conversationCategories', 'userConversations', 'conversationFiles'];
 
 function markerOf(queryText) {
-  return (
-    COLLECTIONS.find((name) => queryText.includes(`IN ${name} `) || queryText.includes(`IN ${name}\n`)) || 'unknown'
-  );
+  return COLLECTIONS.find((name) => new RegExp(`IN ${name}\\b`).test(queryText)) || 'unknown';
 }
+
+const conversations = { document: jest.fn() };
 
 function fakeDb() {
   const query = jest.fn((template) =>
     Promise.resolve({ all: jest.fn().mockResolvedValue([markerOf(template.query)]) })
   );
-  return { query };
-}
-
-const conversations = { document: jest.fn() };
-
-function storeOn(db) {
-  return createConversationStore({ getDb: () => db, getCollections: () => ({ conversations }) });
+  return { query, collection: jest.fn(() => conversations) };
 }
 
 describe('adapters/arangodb conversation-store', () => {
@@ -35,7 +29,7 @@ describe('adapters/arangodb conversation-store', () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc', title: 't' });
 
-    const detail = await storeOn(db).findConversationDetail('conversations/abc');
+    const detail = await createConversationStore({ getDb: () => db }).findConversationDetail('conversations/abc');
 
     expect(conversations.document).toHaveBeenCalledWith('abc');
     expect(detail).toMatchObject({ _key: 'abc', title: 't' });
@@ -45,7 +39,7 @@ describe('adapters/arangodb conversation-store', () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });
 
-    const detail = await storeOn(db).findConversationDetail('abc');
+    const detail = await createConversationStore({ getDb: () => db }).findConversationDetail('abc');
 
     expect(db.query).toHaveBeenCalledTimes(4);
     expect(detail.messages).toEqual(['messages']);
@@ -58,7 +52,7 @@ describe('adapters/arangodb conversation-store', () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });
 
-    await storeOn(db).findConversationDetail('abc');
+    await createConversationStore({ getDb: () => db }).findConversationDetail('abc');
 
     const joined = db.query.mock.calls.map(([template]) => template.query).join('\n');
     for (const collection of [

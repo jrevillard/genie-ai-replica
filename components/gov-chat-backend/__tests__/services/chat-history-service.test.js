@@ -210,6 +210,9 @@ describe('ChatHistoryService', () => {
     });
 
     it('should propagate a store failure', async () => {
+      // The document read runs in parallel with the queries: a real db answers
+      // both, so the fixture must too, or the un-awaited rejection crashes.
+      mockDb.query.mockResolvedValue(createMockCursor([]));
       mockConversations.document.mockRejectedValue(new Error('document not found'));
       await expect(chatHistoryService.getConversation('missing')).rejects.toThrow('document not found');
     });

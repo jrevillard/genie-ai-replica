@@ -5,24 +5,26 @@ const { aql } = require('arangojs');
 const { documentKey } = require('./document-key');
 
 /**
- * @param {{getDb: () => Object, getCollections: () => Object}} deps
- *   getDb resolves the live Arango handle; getCollections the bound handles
- *   the service initialized (conversations, ...).
+ * @param {{getDb: () => Object}} deps - resolves the live Arango handle on
+ *   each call (the service may reconnect)
  */
-function createConversationStore({ getDb, getCollections }) {
+function createConversationStore({ getDb }) {
+  const conversations = () => getDb().collection('conversations');
+  const all = (query) =>
+    getDb()
+      .query(query)
+      .then((cursor) => cursor.all());
+
   return {
     async findConversationDetail(conversationId) {
-      const db = getDb();
-      const { conversations } = getCollections();
       const convKey = documentKey(conversationId);
       const conversationIdFull = `conversations/${convKey}`;
 
-      const conversation = await conversations.document(convKey);
-
-      const [messages, categories, owners, files] = await Promise.all([
-        db
-          .query(
-            aql`
+      // The document read is independent of the four queries: one round trip,
+      // not two.
+      const [conversation, messages, categories, owners, files] = await Promise.all([
+        conversations().document(convKey),
+        all(aql`
           FOR msg IN messages
             FILTER msg.conversationId == ${convKey}
             SORT msg.sequence ASC
@@ -34,13 +36,8 @@ function createConversationStore({ getDb, getCollections }) {
                   RETURN q._key
             )[0]
             RETURN MERGE(msg, { queryId: queryLink })
-        `
-          )
-          .then((cursor) => cursor.all()),
-
-        db
-          .query(
-            aql`
+        `),
+        all(aql`
           FOR edge IN conversationCategories
             FILTER edge._from == ${conversationIdFull}
             FOR cat IN serviceCategories
@@ -53,13 +50,8 @@ function createConversationStore({ getDb, getCollections }) {
                 nameSW: cat.nameSW,
                 relevanceScore: edge.relevanceScore
               }
-        `
-          )
-          .then((cursor) => cursor.all()),
-
-        db
-          .query(
-            aql`
+        `),
+        all(aql`
           FOR edge IN userConversations
             FILTER edge._to == ${conversationIdFull}
             FOR user IN users
@@ -70,13 +62,8 @@ function createConversationStore({ getDb, getCollections }) {
                 role: edge.role,
                 lastViewedAt: edge.lastViewedAt
               }
-        `
-          )
-          .then((cursor) => cursor.all()),
-
-        db
-          .query(
-            aql`
+        `),
+        all(aql`
           FOR doc IN conversationFiles
             FILTER doc.conversationId == ${convKey}
             SORT doc.createdAt DESC
@@ -91,9 +78,7 @@ function createConversationStore({ getDb, getCollections }) {
               fileName: doc.fileName || fileDoc.file_name || fileDoc.name || "Unknown File",
               url: doc.url || fileDoc.source_url || fileDoc.url || null
             }
-        `
-          )
-          .then((cursor) => cursor.all())
+        `)
       ]);
 
       return { ...conversation, messages, categories, owners, files };

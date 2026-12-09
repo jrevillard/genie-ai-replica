@@ -3924,6 +3924,7 @@ export default {
           'Hlahilwe {got} ea {want} tse ntle — mohlahisi o khutlisitse ka pele. Hlahisa hape haeba phehello ea bohlokoa.',
         generationShortfallStalled:
           'Hlahilwe {got} ea {want} tse ntle — mohlahisi o emetse hara pepelo. Hlahisa hape haeba phehello ea bohlokoa.',
+        generationFailed: 'Papelofetso E FETOSETSE — ketsetso ea mohlala ha e ea phethahala ({error}).',
         staleSnapshot:
           'Ditag li fetotsoe ho tloha ha suite ena e hlahisitsoe — hlahisa hape bakeng sa mela e ncha ea thibelo.',
         ledger: {

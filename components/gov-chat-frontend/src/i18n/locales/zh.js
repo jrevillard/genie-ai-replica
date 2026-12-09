@@ -3733,6 +3733,7 @@ export default {
         generationShortfall: '已生成 {got}/{want} 条正向用例——生成器未达目标。若覆盖重要请重新生成。',
         generationShortfallStalled: '已生成 {got}/{want} 条正向用例——生成器中途停滞。若覆盖重要请重新生成。',
         staleSnapshot: '自该测试集生成以来标签已发生变更——请重新生成以获得最新的禁用行。',
+        generationFailed: '生成失败 — 模型调用未完成({error})。',
         ledger: {
           title: '修改台账',
           tip: '每一条已应用的 frontmatter 修改都会连同证据与理由记录在案。机器可读的 TSV 导出走仓库端点；回滚仍在上方面板。',

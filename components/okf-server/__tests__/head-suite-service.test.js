@@ -1036,6 +1036,17 @@ describe('listRuns', () => {
     expect(aql).not.toContain('@kind');
     expect(bindVars).not.toHaveProperty('kind');
   });
+
+  it('#2476 review — the projection carries the generation status (a hollow aborted suite cannot read clean in the list)', async () => {
+    __mockDb.query.mockResolvedValue({ all: async () => [] });
+    await svc.listRuns('me', { kind: 'all' });
+    const aql = __mockDb.query.mock.calls[0][0];
+    // The Saved-suites list must be able to badge a FAILED generation —
+    // the hollow suite (0 positives, the model call threw) used to ride
+    // the same row shape as a clean one.
+    expect(aql).toContain('generation_status');
+    expect(aql).toContain('HAS(d.payload, "generation")');
+  });
 });
 
 // ---------- #2338 WI-7: explain carries the six-class failure grouping ----------

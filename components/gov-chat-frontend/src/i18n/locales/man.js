@@ -3833,6 +3833,7 @@ export default {
           'An samu {got} daga {want} masu tabbatarwa — mai tsarawa ya ragu. Sake tsarawa idan yaduwa ta da muhimmanci.',
         generationShortfallStalled:
           'An samu {got} daga {want} masu tabbatarwa — mai tsarawa ya tsaya tsakanin aiki. Sake tsarawa idan yaduwa ta da muhimmanci.',
+        generationFailed: 'An kasa tsarawa — kiran tsarin ya gaza kammalawa ({error}).',
         staleSnapshot: 'Tagolu yailamata suite generate koto — forbidden row kura lafiya a regenerate.',
         ledger: {
           title: 'Deftere baydi',

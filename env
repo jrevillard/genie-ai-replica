@@ -2097,6 +2097,14 @@ GENIE_AI_TEMPO_PROXY_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-late
 #   and the next start may resume it.
 #   Compose: yes (empty passthrough). Ansible: guarded.
 
+# OKF_LLM_CALL_BUDGET_MS=60000
+#   Default: 60000 — the DEFAULT per-call LLM budget every okf-server model
+#   call is charged against (#2476 review round). Suite generation grants 5x
+#   this number per call, so when a loaded endpoint times out the big
+#   generation ask, raise THIS, not the code. Compose: yes (empty
+#   passthrough). Ansible: yes (default('') — set okf_llm_call_budget_ms in
+#   group_vars to pin).
+
 # --- okf-server: TEI embedding + the vectorized head (Story 1.7a / 1-8) ---
 # TEI_EMBED_HOST=https://GPU_HOST:444
 #   Default: http://tei:80 (local full stack). The TEI embed service runs

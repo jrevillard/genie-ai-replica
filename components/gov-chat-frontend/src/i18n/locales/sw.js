@@ -3898,6 +3898,7 @@ export default {
           'Zimetengenezwa {got} kati ya {want} chanya — kizazi kimepungwa. Tengeneza tena ikiwa utambulisho ni muhimu.',
         generationShortfallStalled:
           'Zimetengenezwa {got} kati ya {want} chanya — kizazi kimesimama katikati. Tengeneza tena ikiwa utambulisho ni muhimu.',
+        generationFailed: 'Utengenezaji UMEFELI — mwito wa modeli haukukamilika ({error}).',
         staleSnapshot: 'Lebo zimebadilika tangu suite hii itengenezwe — tengeneza upya kwa safu mpya za zuio.',
         ledger: {
           title: 'Rekodi ya marekebisho',

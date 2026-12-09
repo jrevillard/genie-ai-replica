@@ -360,6 +360,86 @@ function createConversationStore({ getDb }) {
         currentId = folder.parentFolderId;
       }
       return path;
+    },
+
+    async findOriginatingQuery(messageId) {
+      const cursor = await getDb().query(aql`
+        FOR edge IN queryMessages
+          FILTER edge._to == ${'messages/' + documentKey(messageId)}
+
+          FOR q IN queries
+            FILTER q._id == edge._from
+
+            RETURN {
+              query: q,
+              relationship: {
+                responseType: edge.responseType,
+                confidenceScore: edge.confidenceScore,
+                createdAt: edge.createdAt
+              }
+            }
+      `);
+      return (await cursor.next()) || null;
+    },
+
+    async getConversationStats(userKey) {
+      const cursor = await getDb().query(aql`
+        LET userConvs = (
+          FOR edge IN userConversations
+            FILTER edge._from == ${'users/' + userKey}
+            FOR conv IN conversations
+              FILTER conv._id == edge._to
+              RETURN conv
+        )
+
+        LET totalCount = LENGTH(userConvs)
+        LET activeCount = LENGTH(FOR c IN userConvs FILTER c.isArchived == false RETURN c)
+        LET archivedCount = LENGTH(FOR c IN userConvs FILTER c.isArchived == true RETURN c)
+        LET starredCount = LENGTH(FOR c IN userConvs FILTER c.isStarred == true RETURN c)
+
+        LET messageCount = (
+          FOR conv IN userConvs
+            FOR msg IN messages
+              FILTER msg.conversationId == conv._key
+              COLLECT WITH COUNT INTO count
+              RETURN count
+        )[0] OR 0
+
+        LET categoryDistribution = (
+          FOR conv IN userConvs
+            COLLECT category = conv.category WITH COUNT INTO count
+            FILTER category != null AND category != ""
+            SORT count DESC
+            RETURN {
+              category: category,
+              count: count
+            }
+        )
+
+        LET timeDistribution = (
+          FOR conv IN userConvs
+            LET hour = DATE_HOUR(DATE_ISO8601(conv.created))
+            COLLECT timeSlot = hour WITH COUNT INTO count
+            SORT timeSlot ASC
+            RETURN {
+              hour: timeSlot,
+              count: count
+            }
+        )
+
+        RETURN {
+          total: totalCount,
+          active: activeCount,
+          archived: archivedCount,
+          starred: starredCount,
+          messageCount: messageCount,
+          avgMessagesPerConversation: totalCount > 0 ? messageCount / totalCount : 0,
+          categoryDistribution: categoryDistribution,
+          timeDistribution: timeDistribution,
+          lastUpdated: DATE_ISO8601(DATE_NOW())
+        }
+      `);
+      return await cursor.next();
     }
   };
 }

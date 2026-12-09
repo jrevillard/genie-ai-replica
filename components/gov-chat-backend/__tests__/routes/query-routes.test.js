@@ -32,7 +32,7 @@ jest.mock('../../services/query-service', () => ({
   finalizeStreamQuery: jest.fn(),
   parseChatQnASSELine: jest.fn(),
   createQuery: jest.fn(),
-  getQuery: jest.fn(),
+  getOwnedQuery: jest.fn(),
   addFeedback: jest.fn(),
   markQueryAsAnswered: jest.fn(),
   updateQueryResponseTime: jest.fn(),
@@ -149,8 +149,6 @@ const { context, propagation, trace } = require('@opentelemetry/api');
 const validToken = createValidToken();
 // The caller the auth mock attaches (the `iss#sub` composite the BFF stores).
 const CALLER_ID = defaultUser.iss_sub;
-// Another user's id, for the ownership refusals.
-const FOREIGN_ID = 'http://localhost:8080/realms/genie#other';
 
 let app;
 beforeAll(() => {
@@ -232,22 +230,26 @@ function authPatch(path, body) {
   return request(app).patch(path).set('Authorization', `Bearer ${validToken}`).send(body);
 }
 
-// The ownership contract, once: a foreign query answers EXACTLY as a missing
-// one (the shared 404) and the addressed write never runs. Every gate-bearing
-// route pins it through this helper, so a route cannot drift to a different
-// refusal shape unnoticed.
+// The ownership contract, once: the gate asks for the CALLER'S OWN doc, so
+// the ownership comparison happens inside the read (a foreign doc never
+// reaches the route) and the addressed write never runs. All five queryId
+// routes share the ownedQueryOr404 gate; three of them — responsetime,
+// feedback, answered — pin it through this helper, so none can drift to a
+// different refusal shape unnoticed; GET /:queryId and the link route pin
+// the same contract inline, and the conversation/agent-pause gates pin it
+// at service level.
 async function expectOwnershipRefusal(request, writeMock) {
-  queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: FOREIGN_ID });
-  const foreign = await request();
+  // A missing doc and a foreign doc are the same empty result, so the route
+  // sees one refusal shape and the two 404 paths cost the same (#2423).
+  queryService.getOwnedQuery.mockResolvedValue(null);
+  const refusal = await request();
 
-  queryService.getQuery.mockRejectedValue(new NotFoundError('Query not found'));
-  const missing = await request();
+  // The read carries the owner: the route asks for ITS OWN doc, never for
+  // the addressed one.
+  expect(queryService.getOwnedQuery).toHaveBeenCalledWith('q1', CALLER_ID);
 
-  expect(foreign.status).toBe(404);
-  expect(foreign.body).toEqual({ message: 'Query not found' });
-  // The equality IS the contract: no existence oracle.
-  expect(missing.status).toBe(foreign.status);
-  expect(missing.body).toEqual(foreign.body);
+  expect(refusal.status).toBe(404);
+  expect(refusal.body).toEqual({ message: 'Query not found' });
   expect(writeMock).not.toHaveBeenCalled();
 }
 
@@ -318,7 +320,7 @@ describe('Auth guard', () => {
 // ============================================================
 describe('PATCH /:queryId/responsetime', () => {
   it('should return 200 on success', async () => {
-    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
+    queryService.getOwnedQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
     const updated = { _key: 'q1', responseTime: 250 };
     queryService.updateQueryResponseTime.mockResolvedValue(updated);
 
@@ -330,7 +332,7 @@ describe('PATCH /:queryId/responsetime', () => {
   });
 
   it('should strip the pause block from the returned document', async () => {
-    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
+    queryService.getOwnedQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
     queryService.updateQueryResponseTime.mockResolvedValue({
       _key: 'q1',
       metadata: { agent_run: { pause: STORED_PAUSE } }
@@ -357,7 +359,7 @@ describe('PATCH /:queryId/responsetime', () => {
   });
 
   it('should accept responseTime of 0', async () => {
-    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
+    queryService.getOwnedQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
     const updated = { _key: 'q1', responseTime: 0 };
     queryService.updateQueryResponseTime.mockResolvedValue(updated);
 
@@ -369,7 +371,7 @@ describe('PATCH /:queryId/responsetime', () => {
   });
 
   it('should return 500 via next(error) on service failure', async () => {
-    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
+    queryService.getOwnedQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
     queryService.updateQueryResponseTime.mockRejectedValue(new Error('DB error'));
 
     const response = await authPatch('/api/queries/q1/responsetime', { responseTime: 250 });
@@ -1516,7 +1518,7 @@ describe('GET /:queryId', () => {
       text: 'test',
       metadata: { agent_run: { run_id: 'run-1', pause: { ...STORED_PAUSE } } }
     };
-    queryService.getQuery.mockResolvedValue(query);
+    queryService.getOwnedQuery.mockResolvedValue(query);
 
     const response = await authGet('/api/queries/q1');
 
@@ -1533,11 +1535,9 @@ describe('GET /:queryId', () => {
   });
 
   it("should return 404 for another user's query — existence never revealed", async () => {
-    queryService.getQuery.mockResolvedValue({
-      _key: 'q1',
-      userId: 'http://localhost:8080/realms/genie#someone-else',
-      text: "another user's question"
-    });
+    // The owned read is empty for a foreign doc: the comparison runs inside
+    // the database, so the route never sees the other user's document (#2423).
+    queryService.getOwnedQuery.mockResolvedValue(null);
 
     const response = await authGet('/api/queries/q1');
 
@@ -1558,7 +1558,7 @@ describe('GET /:queryId', () => {
   });
 
   it('should return 500 on service error', async () => {
-    queryService.getQuery.mockRejectedValue(new Error('Not found'));
+    queryService.getOwnedQuery.mockRejectedValue(new Error('Not found'));
 
     const response = await authGet('/api/queries/q1');
 
@@ -2255,7 +2255,7 @@ describe('query id correlation on the server span', () => {
 // ============================================================
 describe('POST /:queryId/feedback', () => {
   it('should return 200 on success', async () => {
-    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
+    queryService.getOwnedQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
     const updated = { _key: 'q1', feedback: { rating: 5 } };
     queryService.addFeedback.mockResolvedValue(updated);
 
@@ -2266,7 +2266,7 @@ describe('POST /:queryId/feedback', () => {
   });
 
   it('should strip the pause block from the returned document', async () => {
-    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
+    queryService.getOwnedQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
     queryService.addFeedback.mockResolvedValue({
       _key: 'q1',
       metadata: { agent_run: { pause: { ...STORED_PAUSE, decided: true } } }
@@ -2283,7 +2283,7 @@ describe('POST /:queryId/feedback', () => {
   });
 
   it('should return 500 via next(error) on service failure', async () => {
-    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
+    queryService.getOwnedQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
     queryService.addFeedback.mockRejectedValue(new Error('Feedback failed'));
 
     const response = await authPost('/api/queries/q1/feedback', { rating: 5 });
@@ -2297,7 +2297,7 @@ describe('POST /:queryId/feedback', () => {
 // ============================================================
 describe('PATCH /:queryId/answered', () => {
   it('should return 200 on success', async () => {
-    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
+    queryService.getOwnedQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
     const updated = { _key: 'q1', isAnswered: true, responseTime: 500 };
     queryService.markQueryAsAnswered.mockResolvedValue(updated);
 
@@ -2431,7 +2431,7 @@ describe('GET /:queryId/conversations', () => {
 // ============================================================
 describe('POST /:queryId/conversation', () => {
   afterEach(() => {
-    queryService.getQuery.mockReset();
+    queryService.getOwnedQuery.mockReset();
   });
 
   it('should return 201 on success and pass the caller id down', async () => {
@@ -2486,11 +2486,11 @@ describe('POST /:queryId/conversation', () => {
 // ============================================================
 describe('POST /:queryId/link/:messageId', () => {
   afterEach(() => {
-    queryService.getQuery.mockReset();
+    queryService.getOwnedQuery.mockReset();
   });
 
   it('should return 200 on success', async () => {
-    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: 'http://localhost:8080/realms/genie#user-123' });
+    queryService.getOwnedQuery.mockResolvedValue({ _key: 'q1', userId: 'http://localhost:8080/realms/genie#user-123' });
     const result = { success: true };
     queryService.linkQueryToMessage.mockResolvedValue(result);
 
@@ -2501,18 +2501,8 @@ describe('POST /:queryId/link/:messageId', () => {
     expect(queryService.linkQueryToMessage).toHaveBeenCalledWith('q1', 'm1', { responseType: 'primary' }, 'user-123');
   });
 
-  it('should refuse a foreign query with the shared 404 and never link', async () => {
-    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: 'http://localhost:8080/realms/genie#other' });
-
-    const response = await authPost('/api/queries/q1/link/m1', {});
-
-    expect(response.status).toBe(404);
-    expect(response.body).toEqual({ message: 'Query not found' });
-    expect(queryService.linkQueryToMessage).not.toHaveBeenCalled();
-  });
-
-  it('should answer a missing query with the same 404 as a foreign one', async () => {
-    queryService.getQuery.mockRejectedValue(new NotFoundError('Query not found'));
+  it('refuses the shared 404 — a foreign query and a missing one are the same empty owned read — and never links', async () => {
+    queryService.getOwnedQuery.mockResolvedValue(null);
 
     const response = await authPost('/api/queries/q1/link/m1', {});
 
@@ -2522,7 +2512,7 @@ describe('POST /:queryId/link/:messageId', () => {
   });
 
   it('should return 500 via next(error) on service failure', async () => {
-    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: 'http://localhost:8080/realms/genie#user-123' });
+    queryService.getOwnedQuery.mockResolvedValue({ _key: 'q1', userId: 'http://localhost:8080/realms/genie#user-123' });
     queryService.linkQueryToMessage.mockRejectedValue(new Error('Link failed'));
 
     const response = await authPost('/api/queries/q1/link/m1', {});
@@ -3462,13 +3452,14 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
 // ---------------------------------------------------------------------
 
 describe('V05 §9 — the client contract dispositions', () => {
-  // Item 2: the SERVICE owns the 1202 → typed-404 rule (one home, beside
-  // markQueryAsAnswered's identical pin in query-service.test.js); the
-  // ROUTE renders a typed error through its own statusCode — so this pin
-  // drives the route with the error the live service throws.
+  // Item 2: the ROUTE renders a typed error through its own statusCode. The
+  // miss now reaches it as the owned read's EMPTY result — the service
+  // decides that a missing doc and a foreign one are the same answer
+  // (#2423) — and a service failure still reaches it as a failure, never
+  // disguised as a miss.
   describe('item 2 — GET /:queryId renders the typed miss and keeps the fault class', () => {
     it("answers 404 with the service's NotFoundError message", async () => {
-      queryService.getQuery.mockRejectedValue(new NotFoundError('Query not found'));
+      queryService.getOwnedQuery.mockResolvedValue(null);
 
       const response = await authGet('/api/queries/missing-id');
 
@@ -3477,7 +3468,7 @@ describe('V05 §9 — the client contract dispositions', () => {
     });
 
     it('answers a 5xx AppError as the fault class (500), never as a client answer with its own status', async () => {
-      queryService.getQuery.mockRejectedValue(new AppError('upstream exploded', 503));
+      queryService.getOwnedQuery.mockRejectedValue(new AppError('upstream exploded', 503));
 
       const response = await authGet('/api/queries/q1');
 
@@ -3485,7 +3476,7 @@ describe('V05 §9 — the client contract dispositions', () => {
     });
 
     it('still answers 500 on an ArangoError that is NOT the driver not-found — the boundary the 1202 check guards', async () => {
-      queryService.getQuery.mockRejectedValue(
+      queryService.getOwnedQuery.mockRejectedValue(
         Object.assign(new Error('timeout'), { name: 'ArangoError', errorNum: 1210 })
       );
 

@@ -22,11 +22,14 @@
 # domain table must cover exactly the flags the deployment gates on.
 #
 # Scope: the playbook's plays (pre_tasks, tasks, post_tasks, handlers, play
-# vars), the task files its imports/includes reach under deploy/ansible/,
-# and the tasks of the roles it invokes. A gate that compares a variable
-# against 0/1 but is not a deployment flag (an rc check, a counter) is
-# listed in NOT_A_FLAG below — adding one there is a reviewed decision,
-# because it removes that comparison from the coverage check.
+# vars), the task files its imports/includes reach under deploy/ansible/
+# (string-form and dict-form, FQCN or short module name), and the tasks of
+# the roles it invokes. A gate that compares a variable against 0/1 but is
+# not a deployment flag (an rc check, a counter) is listed in NOT_A_FLAG
+# below — adding one there is a reviewed decision, because it removes that
+# comparison from the coverage check. A gate that reads a NORMALISED flag
+# against an UNQUOTED integer literal (`== 1`) is dead in both spellings
+# and fails the run outright.
 
 set -euo pipefail
 cd "$(dirname "$0")/../.." # repo root
@@ -112,8 +115,13 @@ def subject_of(left):
 
 
 def flag_subjects(expr):
-    """The flag variables this expression gates on."""
+    """The flag variables this expression gates on, and any of them a
+    comparison reads against an UNQUOTED integer literal. After the
+    normalisation the flag is a STRING, so `== 1` is dead in both
+    spellings — the gate renders the same answer whatever the operator
+    wrote, which is the defect this script exists to close."""
     out = []
+    dead = []
     for m in OP_RE.finditer(expr):
         left, right = expr[:m.start()], expr[m.end():]
         if not VALUE_RE.search(right[:32]):
@@ -127,17 +135,20 @@ def flag_subjects(expr):
         if subject in STOP:
             continue
         out.append(subject)
-    return out
+        if not re.search(r"(?<![\w.])['\"][01]['\"]", right[:32]):
+            dead.append(subject)
+    return out, dead
 
 
 def take(source, lineno, expr):
     if not isinstance(expr, str):
         return
     expr = expr.strip()
-    subjects = flag_subjects(expr)
+    subjects, dead = flag_subjects(expr)
     if subjects:
         found.append({"source": source, "line": lineno, "expr": expr,
-                      "flags": sorted(set(subjects))})
+                      "flags": sorted(set(subjects)),
+                      "dead_literal": sorted(set(dead))})
         flags.update(subjects)
 
 
@@ -173,6 +184,14 @@ def walk(tasks, visited):
         for key in ("block", "rescue", "always"):
             walk(task.get(key), visited)
         for name, params in task.items():
+            # the import itself is the module: string-form
+            # (`- ansible.builtin.import_tasks: tasks/x.yml`) or dict-form.
+            # The module name may carry the FQCN — match the suffix.
+            if (isinstance(params, str)
+                    and name.split(".")[-1] in ("import_tasks", "include_tasks")
+                    and "{{" not in params):
+                walk(load_tasks(params, visited), visited)
+                continue
             if not isinstance(params, dict):
                 continue
             if name.endswith("assert"):
@@ -183,10 +202,8 @@ def walk(tasks, visited):
                     if key_name == "_compose_profiles":
                         globals()["profile_block"] = value
                     take_jinja(deploy, 0, value)
-            for key_name, value in (params.get("vars") or {}).items():
-                take_jinja(deploy, 0, value)
-            for include in ("import_tasks", "include_tasks"):
-                target = params.get(include)
+            if name.split(".")[-1] in ("import_tasks", "include_tasks"):
+                target = params.get(name.split(".")[-1])
                 if isinstance(target, str) and "{{" not in target:
                     walk(load_tasks(target, visited), visited)
         for key_name, value in (task.get("vars") or {}).items():
@@ -236,6 +253,19 @@ for i, line in enumerate(open(envj2).read().split("\n"), 1):
     m = re.match(r"^(?:\{%[^%]*%\}\s*)*([A-Z][A-Z0-9_]+)=\{\{(.*)\}\}\s*$", stripped)
     if m:
         take(envj2, i, m.group(2))
+
+# a gate that reads a NORMALISED flag against an unquoted integer literal is
+# dead in both spellings — the normalisation always produces a string, so
+# `== 1` never matches and the gate takes its else-branch whatever the
+# operator wrote. That is the silent-wrong-branch class itself.
+dead = []
+for entry in found:
+    for subject in entry["dead_literal"]:
+        if subject in validation_domains:
+            dead.append("%s (%s)" % (subject, entry["expr"][:80]))
+if dead:
+    sys.exit("a gate compares a NORMALISED flag against an unquoted integer literal "
+             "— dead in both spellings: %s. Quote the literal." % "; ".join(dead))
 
 with open(tmp + "/expressions.json", "w") as fh:
     json.dump(found, fh, indent=1)

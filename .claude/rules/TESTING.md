@@ -96,6 +96,7 @@ an unwired, undocumented directory is how the drift starts.
 | Entry | What it is | Run by |
 |---|---|---|
 | `ansible-non-root/` | render+tokenize gate for the ansible probe/heal commands | CI `docs:validate` |
+| `ansible-flags/` | the profile/flag coercion gate (`check-flag-gates.sh`) — a quoted and an unquoted value must gate identically, and an uninterpretable value must be refused | CI `docs:validate` |
 | `ci-provisioning/` | CI provisioning harness (venue fixtures for pipelines) | CI `config:provisioning-harness` |
 | `compose-non-root/` | the #1227 no-root RUNTIME gate (`check-runtime.sh`) — rules 1–3 against a converged stack | manual (`bash tests/compose-non-root/check-runtime.sh <project>`); CI runs it once via `.e2e_integration_base`; static half in config-validator |
 | `config/ssl/` | `genie_ssl_patch` unit tests | CI `test:sitecustomize` |

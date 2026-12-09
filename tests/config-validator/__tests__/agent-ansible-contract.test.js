@@ -70,7 +70,7 @@ describe('the Ansible agent-tier contract', () => {
     expect(block).toContain('--profile agent');
     // The gate is the deployment's own var, defaulted off: a deployment
     // that never opts in keeps today's service list.
-    expect(block).toMatch(/agent_enabled\s*\|\s*default\('0'\)\s*==\s*'1'/);
+    expect(block).toMatch(/agent_enabled\s*\|\s*default\('0'\)\s*\|\s*string\s*\|\s*trim\s*\)\s*==\s*'1'/);
   });
 
   it('passes the profile list to BOTH compose invocations', () => {
@@ -121,7 +121,7 @@ describe('the Ansible agent-tier contract', () => {
     expect(refusal).toBeDefined();
     // The whole task is agent-only: the gate rides a `when:`, the way the
     // completion check does.
-    expect(refusal).toMatch(/when:\s*agent_enabled\s*\|\s*default\('0'\)\s*==\s*'1'/);
+    expect(refusal).toMatch(/when:\s*\(agent_enabled\s*\|\s*default\('0'\)\s*\|\s*string\s*\|\s*trim\)\s*==\s*'1'/);
     const conditions = refusal.split('\n').filter((line) => line.trim().startsWith('- '));
     for (const knob of REFUSED_KNOBS) {
       const parsed = surface.get(knob.name);

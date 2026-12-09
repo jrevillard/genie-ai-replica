@@ -508,7 +508,7 @@ class ChatHistoryService {
       const { messages, totalCount } = await this.conversationStore.findConversationMessages(conversationId, {
         limit,
         offset,
-        newestFirst: Boolean(options.newestFirst)
+        newestFirst: options.newestFirst
       });
 
       logger.info(`Found ${messages.length} messages for conversation ${conversationId}`);

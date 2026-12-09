@@ -14,15 +14,18 @@ function markerOf(queryText) {
 const conversations = { document: jest.fn() };
 
 function fakeDb() {
-  // The cursor is exhaustible like the real one: next() pops a row.
+  // The cursor answers one row per next(), like the real one.
+  const cursors = [];
   const query = jest.fn((template) => {
     const rows = [markerOf(template.query)];
-    return Promise.resolve({
-      all: jest.fn().mockResolvedValue([...rows]),
-      next: jest.fn(() => Promise.resolve(rows.shift()))
-    });
+    const cursor = {
+      all: jest.fn().mockResolvedValue(rows),
+      next: jest.fn().mockResolvedValueOnce(rows[0])
+    };
+    cursors.push(cursor);
+    return Promise.resolve(cursor);
   });
-  return { query, collection: jest.fn(() => conversations) };
+  return { query, cursors, collection: jest.fn(() => conversations) };
 }
 
 describe('adapters/arangodb conversation-store', () => {
@@ -95,10 +98,15 @@ describe('adapters/arangodb conversation-store', () => {
 
   it('returns the count as the numeric total, consuming its cursor once', async () => {
     const db = fakeDb();
-    db.query.mockImplementationOnce((template) =>
-      Promise.resolve({ all: jest.fn().mockResolvedValue([markerOf(template.query)]) })
-    );
-    db.query.mockImplementationOnce(() => Promise.resolve({ next: jest.fn(() => Promise.resolve(42)) }));
+    const cursors = [];
+    db.query.mockImplementation((template) => {
+      const cursor = {
+        all: jest.fn().mockResolvedValue([markerOf(template.query)]),
+        next: jest.fn().mockResolvedValueOnce(42)
+      };
+      cursors.push(cursor);
+      return Promise.resolve(cursor);
+    });
 
     const { totalCount } = await createConversationStore({ getDb: () => db }).findConversationMessages('abc', {
       limit: 10,
@@ -106,6 +114,9 @@ describe('adapters/arangodb conversation-store', () => {
     });
 
     expect(totalCount).toBe(42);
+    // The count cursor is read exactly once: a second next() would yield
+    // undefined and turn the total into 0.
+    expect(cursors[1].next).toHaveBeenCalledTimes(1);
   });
 
   it('accepts a full document id, like the detail read', async () => {

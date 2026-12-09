@@ -180,11 +180,18 @@ describe('ChatHistoryService', () => {
   });
 
   describe('getConversation', () => {
-    it('should return conversation by ID', async () => {
+    it('should return the store detail for the conversation', async () => {
+      mockConversations.document.mockResolvedValue({ _key: 'conv-1', title: 't' });
       mockDb.query.mockResolvedValue(createMockCursor([]));
-      const result = await chatHistoryService.getConversation('conv-1');
+      const result = await chatHistoryService.getConversation('conversations/conv-1');
+      // The document id is normalized to its key before reaching the store.
       expect(mockConversations.document).toHaveBeenCalledWith('conv-1');
-      expect(result).toBeDefined();
+      expect(result).toMatchObject({ _key: 'conv-1', title: 't', messages: [], files: [] });
+    });
+
+    it('should propagate a store failure', async () => {
+      mockConversations.document.mockRejectedValue(new Error('document not found'));
+      await expect(chatHistoryService.getConversation('missing')).rejects.toThrow('document not found');
     });
   });
 

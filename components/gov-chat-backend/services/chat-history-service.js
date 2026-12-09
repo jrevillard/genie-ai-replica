@@ -5,6 +5,7 @@ const { logger, dbService } = require('../shared-lib');
 const { NotFoundError, ForbiddenError } = require('../middleware/errors');
 const { traceQuery } = require('../src/adapters/arangodb/tracing');
 const { pickAllowedFields } = require('../src/domain/chat/history/conversation-fields');
+const { createConversationStore } = require('../src/adapters/arangodb/conversation-store');
 const { documentKey } = require('../src/adapters/arangodb/document-key');
 const { paginationOf } = require('../src/domain/pagination');
 
@@ -16,6 +17,7 @@ class ChatHistoryService {
       return ChatHistoryService.instance;
     }
     this.dbService = dbService; // Store the service reference instead of the promise
+    this.conversationStore = null;
     this.initialized = false;
     logger.info('ChatHistoryService constructor called');
     ChatHistoryService.instance = this;
@@ -46,6 +48,12 @@ class ChatHistoryService {
       this.folders = this.db.collection('folders');
       this.userFolders = this.db.collection('userFolders');
       this.folderConversations = this.db.collection('folderConversations');
+
+      // The conversation-store port's connector.
+      this.conversationStore = createConversationStore({
+        getDb: () => this.db,
+        getCollections: () => ({ conversations: this.conversations })
+      });
 
       this.initialized = true;
       logger.info('ChatHistoryService initialized successfully');
@@ -287,111 +295,12 @@ class ChatHistoryService {
     try {
       logger.info(`Getting conversation with ID: ${conversationId}`);
 
-      const convKey = documentKey(conversationId);
-      const conversationIdFull = `conversations/${convKey}`;
+      const detail = await this.conversationStore.findConversationDetail(conversationId);
+      logger.info(
+        `Found ${detail.messages.length} messages and ${detail.files.length} files for conversation ${conversationId}`
+      );
 
-      // Get conversation main document
-      const conversation = await this.conversations.document(convKey);
-
-      // OPTIMIZATION: Run independent queries in PARALLEL
-      const [messages, categories, owners, files] = await Promise.all([
-        // 1. Get Messages
-        this.db
-          .query(
-            aql`
-          FOR msg IN messages
-            FILTER msg.conversationId == ${convKey}
-            SORT msg.sequence ASC
-            LET queryLink = (
-              FOR edge IN queryMessages
-                FILTER edge._to == CONCAT('messages/', msg._key)
-                FOR q IN queries
-                  FILTER q._id == edge._from
-                  RETURN q._key
-            )[0]
-            RETURN MERGE(msg, { queryId: queryLink })
-        `
-          )
-          .then((cursor) => cursor.all()),
-
-        // 2. Get Categories
-        this.db
-          .query(
-            aql`
-          FOR edge IN conversationCategories
-            FILTER edge._from == ${conversationIdFull}
-            FOR cat IN serviceCategories
-              FILTER cat._id == edge._to
-              RETURN {
-                _id: cat._id,
-                _key: cat._key,
-                nameEN: cat.nameEN,
-                nameFR: cat.nameFR,
-                nameSW: cat.nameSW,
-                relevanceScore: edge.relevanceScore
-              }
-        `
-          )
-          .then((cursor) => cursor.all()),
-
-        // 3. Get Owners
-        this.db
-          .query(
-            aql`
-          FOR edge IN userConversations
-            FILTER edge._to == ${conversationIdFull}
-            FOR user IN users
-              FILTER user._id == edge._from
-              RETURN {
-                _id: user._id,
-                _key: user._key,
-                role: edge.role,
-                lastViewedAt: edge.lastViewedAt
-              }
-        `
-          )
-          .then((cursor) => cursor.all()),
-
-        // 4. NEW: Get Linked Files (Standard Document Query with Schema Fix)
-        this.db
-          .query(
-            aql`
-          FOR doc IN conversationFiles
-            FILTER doc.conversationId == ${convKey}
-            SORT doc.createdAt DESC
-            
-            // Safe lookup of the file document
-            LET fileDoc = DOCUMENT(doc.fileId) || {}
-            
-            RETURN {
-              id: PARSE_IDENTIFIER(doc.fileId).key, 
-              labels: doc.labels,
-              categoryLabel: doc.categoryLabel,
-              score: doc.confidenceScore,
-              createdAt: doc.createdAt,
-              
-              // SCHEMA FIX: Map 'file_name' from files collection to 'documentName' for UI
-              // Priority: 1. Snapshot name, 2. file_name (DB schema), 3. name (fallback), 4. default
-              documentName: doc.documentName || fileDoc.file_name || fileDoc.name || "Unknown Document",
-              fileName: doc.fileName || fileDoc.file_name || fileDoc.name || "Unknown File",
-              
-              // SCHEMA FIX: Map 'source_url' from files collection
-              url: doc.url || fileDoc.source_url || fileDoc.url || null
-            }
-        `
-          )
-          .then((cursor) => cursor.all())
-      ]);
-
-      logger.info(`Found ${messages.length} messages and ${files.length} files for conversation ${conversationId}`);
-
-      return {
-        ...conversation,
-        messages,
-        categories,
-        owners,
-        files
-      };
+      return detail;
     } catch (error) {
       logger.error(`Error getting conversation ${conversationId}:`, error);
       throw error;

@@ -141,6 +141,44 @@ describe('#2478 — the positive ask is seeded per call', () => {
     expect(anchorsLine(p1)).toContain('alpha');
     expect(anchorsLine(p2)).not.toBe(anchorsLine(p1));
   });
+
+  it('the stride FALLBACK fires at pool = per+1 (7): the window moves onto the tail', async () => {
+    // gcd(7, 7) != 1, so the primary stride (per+1 = 7) would pin start
+    // at 0 forever — the fallback takes pool.length - 1 = 6, which is
+    // always coprime with the length. The pool-6 test cannot reach this
+    // branch; here the window visibly moves onto the LAST pool entry.
+    frontmatterService.readFrontmatterFromRepoDoc.mockResolvedValue({
+      ...FM,
+      topic: ['a1', 'a2', 'a3', 'a4', 'a5', 'a6'],
+      entity: ['a7']
+    });
+    frontmatterService.vllmChatCompletions
+      .mockResolvedValueOnce(llmResponse({ positive: positives(30, 'one'), keywords: [] }))
+      .mockResolvedValueOnce(llmResponse({ positive: positives(10, 'two'), keywords: [] }));
+    await svc.generateSuite('me', ASK, { actor: { user_id: 'u1' } });
+    const [p1, p2] = prompts();
+    expect(anchorsLine(p1)).not.toContain('a7'); // call 1: window [a1..a6]
+    expect(anchorsLine(p2)).toContain('a7'); // call 2: window moved to [a7, a1..a5]
+    expect(anchorsLine(p2)).not.toBe(anchorsLine(p1));
+  });
+
+  it('the pool dedup key is norm() — whitespace variants are ONE anchor', async () => {
+    // norm() is the canonical normalizer every other dedup key in the
+    // service uses; a hand-rolled toLowerCase() let internal-whitespace
+    // variants through as distinct anchors, diluting the rotation.
+    frontmatterService.readFrontmatterFromRepoDoc.mockResolvedValue({
+      ...FM,
+      topic: ['alpha beta', 'alpha  beta', 'gamma'],
+      entity: []
+    });
+    frontmatterService.vllmChatCompletions
+      .mockResolvedValueOnce(llmResponse({ positive: positives(30, 'one'), keywords: [] }))
+      .mockResolvedValueOnce(llmResponse({ positive: positives(10, 'two'), keywords: [] }));
+    await svc.generateSuite('me', ASK, { actor: { user_id: 'u1' } });
+    const [p1] = prompts();
+    expect(anchorsLine(p1)).toContain('alpha beta');
+    expect(anchorsLine(p1)).not.toContain('alpha  beta'); // the variant is deduped
+  });
 });
 
 describe('#2478 — the bounded stall grace', () => {

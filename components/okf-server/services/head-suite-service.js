@@ -731,7 +731,10 @@ function positivePivotPool(fm, producedKeywords) {
     ...(Array.isArray(producedKeywords) ? producedKeywords : [])
   ]) {
     const k = String(t || '').trim();
-    const key = k.toLowerCase();
+    // norm() is the canonical query-normalization this file already
+    // imports for every other dedup key — a hand-rolled toLowerCase()
+    // let whitespace variants through as distinct anchors
+    const key = norm(k);
     if (!k || seen.has(key)) continue;
     seen.add(key);
     pool.push(k);
@@ -743,11 +746,11 @@ function takePositivePivots(pool, call, per) {
   if (!pool.length || per <= 0) return [];
   const n = Math.min(per, pool.length);
   // The stride must be COPRIME with the pool length, or start revisits
-  // the same positions forever: per=6 vs a pool of 1/2/3/6 pinned start
-  // at 0 — byte-identical anchors on every call, echo loop intact, both
-  // grace retries wasted. That is EXACTLY the narrow-topic habitat this
-  // seed exists for. per+1 misses only pool = per+1; pool.length - 1 is
-  // always coprime with pool.length, so the fallback covers the rest.
+  // the same positions forever: per=6 vs a pool of 1/2/3/6 pins start
+  // at 0 — byte-identical anchors on every call. The primary stride
+  // (per+1) misses every pool sharing a factor with it (7, 14, ...);
+  // pool.length - 1 is always coprime with the length, so the fallback
+  // covers all of them.
   const primary = per + 1;
   const stride = gcd(primary, pool.length) === 1 ? primary : pool.length - 1;
   const start = (call * stride) % pool.length;
@@ -969,13 +972,33 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
         ];
       };
       const MAX_CALLS = 60;
+      // ONE spelling of the per-class ask: the loop's needs, the stall
+      // warn's want and the cap-exit unmet all derive from it — a seventh
+      // class or a changed negative rule edits one place, not three.
+      const ask = {
+        p: nPositive,
+        n: siblings.length ? nNegative : 0,
+        nm: nNearMiss,
+        m: nMeta,
+        r: nRandom,
+        a: nAbstention
+      };
+      const have = () => ({
+        p: llm.positive.length,
+        n: llm.negative.length,
+        nm: llm.near_miss.length,
+        m: llm.meta.length,
+        r: llm.off_domain.length,
+        a: llm.abstention.length
+      });
       for (let call = 0; call < MAX_CALLS; call += 1) {
-        const needP = nPositive - llm.positive.length;
-        const needN = siblings.length ? nNegative - llm.negative.length : 0;
-        const needNm = nNearMiss - llm.near_miss.length;
-        const needM = nMeta - llm.meta.length;
-        const needR = nRandom - llm.off_domain.length;
-        const needA = nAbstention - llm.abstention.length;
+        const h = have();
+        const needP = ask.p - h.p;
+        const needN = ask.n - h.n;
+        const needNm = ask.nm - h.nm;
+        const needM = ask.m - h.m;
+        const needR = ask.r - h.r;
+        const needA = ask.a - h.a;
         if (needP <= 0 && needN <= 0 && needNm <= 0 && needM <= 0 && needR <= 0 && needA <= 0) break;
         const cP = Math.max(0, Math.min(needP, GEN_BATCH));
         const cN = Math.max(0, Math.min(needN, GEN_BATCH));
@@ -983,11 +1006,9 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
         const cM = Math.max(0, Math.min(needM, GEN_BATCH));
         const cA = Math.max(0, Math.min(needA, GEN_BATCH));
         const callTopics = takeTopics(sampleTopics(Math.max(needR, 0)));
-        // #2478 — the POSITIVE class gets the per-call diversity seed too
-        // (see positivePivotPool): a rotating slice of the repository's own
-        // material plus the keywords EARLIER CALLS produced.
-        const pivotPool = positivePivotPool(fm, llm.keywords);
-        const positivePivotsForCall = needP > 0 ? takePositivePivots(pivotPool, call, POSITIVE_PIVOTS_PER_CALL) : [];
+        // #2478 — the positive class gets the per-call seed too (see positivePivotPool).
+        const positivePivotsForCall =
+          needP > 0 ? takePositivePivots(positivePivotPool(fm, llm.keywords), call, POSITIVE_PIVOTS_PER_CALL) : [];
         const rowsInCall = cP + cN + cNm + cM + cA + callTopics.length;
         if (!rowsInCall) break;
         // #2173 — count only the calls that actually reach the LLM (a
@@ -1040,12 +1061,9 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
           llm.off_domain.length +
           llm.abstention.length;
         if (after === before) {
-          // #2478 — a no-progress call no longer ends generation on the
-          // FIRST strike: the model echoes when its material is exhausted,
-          // and the NEXT call runs on FRESH positive anchors (the pool
-          // grows with the keywords earlier calls produced). A bounded
-          // grace spends a few freshly-seeded rounds before the stall is
-          // declared (MAX_CALLS still caps the whole loop).
+          // #2478 — no-progress rounds retry on FRESH positive anchors
+          // before the stall is declared (see the pivots block); the
+          // cap-exit check below closes the grace's blind spot.
           stallRounds += 1;
           if (stallRounds > STALL_GRACE_ROUNDS) {
             genStalled = true;
@@ -1055,22 +1073,8 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
               repo_id: repoId,
               call,
               stall_rounds: stallRounds,
-              have: {
-                p: llm.positive.length,
-                n: llm.negative.length,
-                nm: llm.near_miss.length,
-                m: llm.meta.length,
-                r: llm.off_domain.length,
-                a: llm.abstention.length
-              },
-              want: {
-                p: nPositive,
-                n: siblings.length ? nNegative : 0,
-                nm: nNearMiss,
-                m: nMeta,
-                r: nRandom,
-                a: nAbstention
-              }
+              have: have(),
+              want: ask
             });
             break;
           }
@@ -1092,15 +1096,9 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
       // NOT folded in — it predates the grace, and its tally already
       // carries kept-vs-requested.)
       if (!genStalled && genCalls >= MAX_CALLS) {
-        const unmet = {
-          p: Math.max(0, nPositive - llm.positive.length),
-          n: siblings.length ? Math.max(0, nNegative - llm.negative.length) : 0,
-          nm: Math.max(0, nNearMiss - llm.near_miss.length),
-          m: Math.max(0, nMeta - llm.meta.length),
-          r: Math.max(0, nRandom - llm.off_domain.length),
-          a: Math.max(0, nAbstention - llm.abstention.length)
-        };
-        if (unmet.p > 0 || unmet.n > 0 || unmet.nm > 0 || unmet.m > 0 || unmet.r > 0 || unmet.a > 0) {
+        const atCap = have();
+        const unmet = Object.fromEntries(Object.entries(ask).map(([k, v]) => [k, Math.max(0, v - atCap[k])]));
+        if (Object.values(unmet).some((v) => v > 0)) {
           genStalled = true;
           logger.warn('head-suite.generate.call_cap_unmet', { repo_id: repoId, calls: genCalls, unmet });
         }

@@ -349,6 +349,75 @@ describe('adapters/arangodb conversation-store', () => {
     );
   });
 
+  it('finds the folder containing a conversation, null when none', async () => {
+    const db = fakeDb();
+    const store = createConversationStore({ getDb: () => db });
+
+    await expect(store.findConversationFolder('conversations/c1')).resolves.toBe('folderConversations');
+    const [template] = db.query.mock.calls[0];
+    expect(template.query).toMatch(/IN folderConversations\b/);
+    // A full document id is normalized, like every sibling read.
+    expect(Object.values(template.bindVars)).toContain('conversations/c1');
+    // The dangling-edge guard runs before the projection.
+    expect(template.query.indexOf('FILTER folder != null')).toBeGreaterThan(-1);
+    expect(template.query.indexOf('FILTER folder != null')).toBeLessThan(template.query.indexOf('RETURN {'));
+    expect(template.query).toContain('addedAt: edge.addedAt');
+    expect(template.query).toContain('addedBy: edge.addedBy');
+    expect(template.query).toContain('name: folder.name');
+    expect(template.query).toContain('parentFolderId: folder.parentFolderId');
+
+    db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue([]) });
+    await expect(store.findConversationFolder('c2')).resolves.toBeNull();
+  });
+
+  it('walks the folder path root first', async () => {
+    const db = fakeDb();
+    const byKey = {
+      leaf: { _key: 'leaf', parentFolderId: 'mid' },
+      mid: { _key: 'mid', parentFolderId: 'root' },
+      root: { _key: 'root' }
+    };
+    db.collection = jest.fn(() => ({ document: jest.fn((key) => Promise.resolve(byKey[key])) }));
+
+    const path = await createConversationStore({ getDb: () => db }).findFolderPath('folders/leaf');
+
+    expect(path.map((folder) => folder._key)).toEqual(['root', 'mid', 'leaf']);
+  });
+
+  it('rejects when an ancestor is missing', async () => {
+    const db = fakeDb();
+    db.collection = jest.fn(() => ({
+      document: jest.fn((key) =>
+        key === 'gone'
+          ? Promise.reject(new Error('document not found'))
+          : Promise.resolve({ _key: key, parentFolderId: 'gone' })
+      )
+    }));
+
+    await expect(createConversationStore({ getDb: () => db }).findFolderPath('leaf')).rejects.toThrow(
+      'document not found'
+    );
+  });
+
+  it.each([
+    ['a two-node cycle', { a: { _key: 'a', parentFolderId: 'b' }, b: { _key: 'b', parentFolderId: 'a' } }],
+    ['a self parent', { a: { _key: 'a', parentFolderId: 'a' } }]
+  ])('refuses %s instead of looping', async (label, byKey) => {
+    const db = fakeDb();
+    // Yields AND is bounded: without the guard the walk fails by name after a
+    // few reads instead of starving the event loop until Jest's timeout.
+    let reads = 0;
+    db.collection = jest.fn(() => ({
+      document: jest.fn((key) => {
+        reads += 1;
+        if (reads > 10) return Promise.reject(new Error('unbounded walk'));
+        return new Promise((resolve) => setImmediate(() => resolve(byKey[key])));
+      })
+    }));
+
+    await expect(createConversationStore({ getDb: () => db }).findFolderPath('a')).rejects.toThrow(/cycle/);
+  });
+
   it('binds each query the identifier it filters on', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });

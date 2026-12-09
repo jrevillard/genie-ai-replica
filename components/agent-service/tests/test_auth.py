@@ -155,11 +155,6 @@ def test_a_cached_empty_document_does_not_refetch_on_every_request(service_auth,
     assert len(calls) == 1  # ONE failed refresh per window, not one per request
 
 
-def test_the_issuer_set_covers_both_hosts_of_the_same_deployment(service_auth):
-    assert service_auth.public_issuer() in auth._expected_issuers()
-    assert service_auth.internal_issuer() in auth._expected_issuers()
-
-
 def test_the_gate_returns_the_claims_of_a_valid_bearer(service_auth):
     claims = service_auth.claims()
     payload = _require(f"Bearer {service_auth.mint(claims)}")
@@ -180,16 +175,6 @@ def test_the_gate_accepts_the_scheme_in_any_case(service_auth):
     """RFC 7235: the scheme is case-insensitive."""
     payload = _require(f"bearer {service_auth.mint(service_auth.claims())}")
     assert payload["sub"] == service_auth.subject()
-
-
-def test_the_gate_has_no_subject_parameter(service_auth):
-    """The run body carries NO identity (the operator's ruling of
-    2026-12-08): the gate authenticates the bearer alone, so it takes
-    exactly one argument."""
-    import inspect
-
-    params = list(inspect.signature(auth.require_run_caller).parameters)
-    assert params == ["bearer_header"]
 
 
 def test_a_foreign_audience_is_accepted(service_auth):

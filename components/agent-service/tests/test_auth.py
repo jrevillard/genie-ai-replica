@@ -178,8 +178,6 @@ def test_an_outage_with_only_an_empty_document_answers_the_typed_503(service_aut
         _validate(token)
 
 
-
-
 def test_the_gate_returns_the_claims_of_a_valid_bearer(service_auth):
     claims = service_auth.claims()
     payload = _require(f"Bearer {service_auth.mint(claims)}")
@@ -333,6 +331,7 @@ def test_a_non_string_iss_claim_is_refused_cleanly(service_auth):
     original_fetch = auth._fetch_jwks_http
     auth._fetch_jwks_http = _serve
     try:
+
         def _segment(value: dict) -> str:
             raw = json.dumps(value).encode()
             return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")

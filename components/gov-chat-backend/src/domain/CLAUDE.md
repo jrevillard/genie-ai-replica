@@ -18,6 +18,7 @@ Decides, computes, validates. Knows nobody outside itself and `ports/`.
 | `security/path-sanitizer.js`        | `sanitizePath` (traversal guard), `isValidDateStr`                                           |
 | `user/jit-fields.js`                | JIT-managed field sets and the reset-preserved sets                                          |
 | `analytics/satisfaction-periods.js` | week-axis keys of the satisfaction series                                                    |
+| `chat/pick-user-text.js`            | which request text is the user's question                                                    |
 
 ## Adding to the domain
 

@@ -3954,6 +3954,7 @@ export default {
           '{got} von {want} Positiven erzeugt — der Generator hat das Ziel verfehlt. Neu erzeugen, wenn die Abdeckung zählt.',
         generationShortfallStalled:
           '{got} von {want} Positiven erzeugt — der Generator ist mittendrin stecken geblieben. Neu erzeugen, wenn die Abdeckung zählt.',
+        generationFailed: 'Generierung FEHLGESCHLAGEN — der Modellaufruf wurde nicht abgeschlossen ({error}).',
         staleSnapshot:
           'Die Tags wurden seit der Erzeugung dieser Suite geändert — für aktuelle verbotene Zeilen neu erzeugen.',
         ledger: {

@@ -2371,6 +2371,7 @@ export default {
           'Generated {got} of {want} positives — the generator came up short. Regenerate if the coverage matters.',
         generationShortfallStalled:
           'Generated {got} of {want} positives — the generator stalled mid-generation. Regenerate if the coverage matters.',
+        generationFailed: 'Generation FAILED — the model call did not complete ({error}).',
         staleSnapshot: 'Tags changed since this suite was generated — regenerate for fresh forbidden rows.',
         ledger: {
           title: 'Applied-edit ledger',

@@ -119,3 +119,49 @@ describe('TestingLabDialog — #2173 the generation shortfall is visible', () =>
     expect(w.vm.suiteShortfall).toBeNull();
   });
 });
+
+describe('TestingLabDialog — #2476 an ABORTED generation reads as FAILED', () => {
+  it('renders the FAILED banner with the error class and the guidance', async () => {
+    const w = mountDialog({ initialTab: 'suites' });
+    await w.vm.$nextTick();
+    w.vm.suite = {
+      suite_key: 's5',
+      payload: {
+        positive: [],
+        negative: [],
+        generation: {
+          requested: { positive: 50 },
+          kept: { positive: 0 },
+          discarded_invalid: 0,
+          stalled: false,
+          aborted: true,
+          error: 'timeout: timeout of 60000ms exceeded',
+          guidance: 'Retry generation once the model endpoint is less loaded. Do NOT retry in a tight loop.',
+          status: 'failed',
+          calls: 1
+        }
+      }
+    };
+    await w.vm.$nextTick();
+    const text = w.element.textContent || '';
+    expect(text).toContain('FAILED');
+    expect(text).toContain('timeout of 60000ms exceeded');
+    expect(text).toContain('Retry generation once the model endpoint is less loaded');
+  });
+
+  it('a clean generation renders no failure banner (the banner is abort-only)', async () => {
+    const w = mountDialog({ initialTab: 'suites' });
+    await w.vm.$nextTick();
+    w.vm.suite = {
+      suite_key: 's6',
+      payload: {
+        positive: [{ query: 'q1', kind: 'positive' }],
+        negative: [],
+        generation: { requested: { positive: 1 }, kept: { positive: 1 }, stalled: false, aborted: false, calls: 1 }
+      }
+    };
+    await w.vm.$nextTick();
+    expect(w.vm.suiteGenerationFailure).toBeNull();
+    expect(w.element.textContent || '').not.toContain('FAILED');
+  });
+});

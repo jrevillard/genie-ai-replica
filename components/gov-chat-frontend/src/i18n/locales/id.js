@@ -3901,6 +3901,7 @@ export default {
           'Menghasilkan {got} dari {want} positif — generator berhenti sebelum target. Buat ulang jika cakupan penting.',
         generationShortfallStalled:
           'Menghasilkan {got} dari {want} positif — generator berhenti di tengah proses. Buat ulang jika cakupan penting.',
+        generationFailed: 'Generasi GAGAL — panggilan model tidak selesai ({error}).',
         staleSnapshot: 'Tag berubah sejak suite ini dibuat — buat ulang untuk baris terlarang yang terbaru.',
         ledger: {
           title: 'Buku besar suntingan',

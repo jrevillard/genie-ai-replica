@@ -761,6 +761,23 @@
                 )
               }}
             </span>
+            <!-- #2476: an ABORTED generation (the model call threw) is
+                 LOUDER than a shortfall — the record names the error class
+                 and carries the retry guidance (what to do / what NOT to
+                 do), so a hollow suite can never read as success. -->
+            <span
+              v-if="suiteGenerationFailure"
+              class="okf-headtest__stale-suite"
+              data-test-id="suite-generation-failed"
+            >
+              {{
+                translate(
+                  'okf.testingLab.suites.generationFailed',
+                  'Generation FAILED — the model call did not complete ({error}).'
+                ).replace('{error}', suiteGenerationFailure.error)
+              }}
+              {{ suiteGenerationFailure.guidance }}
+            </span>
             <!-- #2173: the suite record says the generator came up SHORT of
                  the requested positives (that class has no deterministic
                  fallback) — say it, don't overstate the coverage. -->
@@ -3079,6 +3096,16 @@ export default {
       const got = g.kept.positive || 0;
       if (!(want > 0) || got >= want) return null;
       return { want, got, stalled: !!g.stalled };
+    },
+    /** #2476: the generation ABORTED — the LLM leg threw (timeout /
+     * connection / HTTP status) and the old catch proceeded silently,
+     * stamping a 0-positive suite as success. The record now says so:
+     * the banner names the error class and carries the retry guidance.
+     * Null when the generation completed (or a legacy suite predates it). */
+    suiteGenerationFailure() {
+      const g = this.suite && this.suite.payload && this.suite.payload.generation;
+      if (!g || !g.aborted) return null;
+      return { error: g.error || '', guidance: g.guidance || '', failed: g.status === 'failed' };
     },
     /** 1-8d: the Revert panel's entries, display-capped at 10 (the server
      * already bounds its history at 10 — the slice is belt and braces). */

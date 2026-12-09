@@ -30,7 +30,7 @@ a bad token.
 No deployment step is needed for the realm configuration: the shipped
 Compose file carries `KEYCLOAK_URL` (the public issuer), the
 container-reachable `KEYCLOAK_INTERNAL_URL` and `KC_REALM`, and the
-chart (0.2.234+) renders the same three rows for the agent service.
+chart (0.2.235+) renders the same three rows for the agent service.
 A deployment that reaches the agent only through the backend sees no
 change; the web and mobile clients are unaffected.
 

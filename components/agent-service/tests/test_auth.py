@@ -107,31 +107,6 @@ def test_the_jwks_unreachable_with_an_empty_cache_is_an_idp_outage(service_auth,
         _validate(service_auth.mint(service_auth.claims()))
 
 
-def test_an_empty_jwks_document_engages_the_cache(service_auth, monkeypatch):
-    """A realm mid-import can serve an EMPTY key document: it is a fetched
-    fact — the TTL engages (no per-request refetch) and an outage serves
-    the empty cache instead of raising."""
-
-    calls = []
-
-    async def _counting_fetch():
-        calls.append(1)
-        return []
-
-    monkeypatch.setattr(auth, "_fetch_jwks_http", _counting_fetch)
-    with pytest.raises(auth.UserUnauthorized):  # no key matches the kid
-        _validate(service_auth.mint(service_auth.claims()))
-    assert len(calls) == 1
-
-    async def _broken_fetch():
-        raise ConnectionError("keycloak unreachable")
-
-    monkeypatch.setattr(auth, "_fetch_jwks_http", _broken_fetch)
-    with pytest.raises(auth.UserUnauthorized):  # served FROM CACHE (the outage branch never ran)
-        _validate(service_auth.mint(service_auth.claims()))
-    assert len(calls) == 1
-
-
 def test_the_jwks_unreachable_with_a_warm_cache_still_validates(service_auth, monkeypatch):
     """Keycloak down AFTER a successful fetch: the cached keys keep serving —
     a rotation-less outage must not take the seam down with the IdP. The

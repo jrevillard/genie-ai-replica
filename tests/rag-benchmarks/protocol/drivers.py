@@ -1019,62 +1019,6 @@ class UrllibCTransport:
         return UrllibRunStream(url, payload, timeout)
 
 
-_BEARER_WARNING_SHOWN = False
-
-
-def eval_caller_bearer() -> str | None:
-    """The eval's own user bearer — the realm token the toolchain already
-    holds (``E2E_BEARER_TOKEN``, refreshed in-run from the ``EVAL_KC_*``
-    ROPC credentials).
-
-    The #2369 ingress authenticates the caller's own bearer (ADR
-    agentic-015 Decision 2): the run body carries it, in the header form
-    the BFF forwards. The body carries no other identity.
-
-    ``None`` when the toolchain holds no realm bearer: the rows then
-    record the seam's honest refusal, and the warning names the env.
-    """
-    global _BEARER_WARNING_SHOWN
-    try:
-        import run_eval
-    except ImportError:
-        # The protocol toolchain runs WITHOUT the eval package (the
-        # suite's own environment): no realm bearer is reachable here.
-        return None
-    try:
-        run_eval._maybe_refresh_token()
-    except Exception:
-        pass
-    token = os.getenv("E2E_BEARER_TOKEN", "").strip()
-    if not token:
-        if not _BEARER_WARNING_SHOWN:
-            _BEARER_WARNING_SHOWN = True
-            print(
-                "config C: no realm bearer (E2E_BEARER_TOKEN / EVAL_KC_URL + EVAL_KC_PASSWORD) — "
-                "the run ingress refuses every row (401). Set the eval's ROPC credentials to drive "
-                "the seam as a real user.",
-                file=sys.stderr,
-            )
-        return None
-    return f"Bearer {token}"
-
-
-def _force_refresh_token() -> bool:
-    """Force ONE refresh of the eval's realm bearer (the A leg's 401
-    reaction). False when the toolchain is not configured for refresh or the
-    refresh fails: the row then records the 401 as it stands."""
-    try:
-        import run_eval
-    except ImportError:
-        return False
-    if not run_eval._refresh_configured():
-        return False
-    try:
-        return bool(run_eval._maybe_refresh_token(force=True))
-    except Exception:
-        return False
-
-
 def c_payload_for_case(case: dict, deadline_ms: int, bearer: str | None = None) -> dict:
     """The ``RunRequestBody`` shape: question, deadline, trusted caller context.
 
@@ -1155,11 +1099,6 @@ def run_one_case_c(
     """
     transport = transport or UrllibCTransport()
     is_cancellation = case.get("case_class") == "cancellation"
-    # The caller's bearer (the #2369 ingress authenticates the CALLER):
-    # resolved per case, the anchor leg's per-entry refresh for the same
-    # reason — a realm bearer's TTL is minutes, an eval run is longer.
-    if bearer is None:
-        bearer = eval_caller_bearer()
 
     url = f"{base_url.rstrip('/')}/v1/runs"
     timeout_s = deadline_ms / 1000.0 + 60  # the margin over the run's own deadline
@@ -1179,12 +1118,6 @@ def run_one_case_c(
         # socket timeout) is a typed stream_error row for THIS case — the run
         # continues, it never dies untyped.
         stream = transport.open_run(url, c_payload_for_case(case, deadline_ms, bearer), timeout_s)
-        if stream.status == 401 and _force_refresh_token():
-            # The A leg's 401 reaction: an expired mid-run token must not be
-            # recorded as the seam's behaviour. Refresh once and re-open.
-            stream.close()
-            bearer = eval_caller_bearer()
-            stream = transport.open_run(url, c_payload_for_case(case, deadline_ms, bearer), timeout_s)
         if stream.status >= 400:
             body = stream.error_body or {}
             outcome = _outcome_for_http(stream.status, body)

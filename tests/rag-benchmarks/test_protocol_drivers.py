@@ -2232,92 +2232,23 @@ def test_config_c_without_a_bearer_sends_none(tmp_path):
     assert "bearer" not in sent
 
 
-def test_the_eval_caller_bearer_is_the_realm_token(monkeypatch):
-    """The bearer is the toolchain's own realm token, in the BFF's header
-    form."""
-    import sys
-    import types
-
-    fake_run_eval = types.ModuleType("run_eval")
-    fake_run_eval._maybe_refresh_token = lambda *a, **k: False
-    monkeypatch.setitem(sys.modules, "run_eval", fake_run_eval)
-    monkeypatch.setenv("E2E_BEARER_TOKEN", "a-real-token")
-
-    assert drivers.eval_caller_bearer() == "Bearer a-real-token"
-
-
-def test_the_eval_caller_bearer_is_none_without_a_realm_token(monkeypatch):
-    import sys
-    import types
-
-    fake_run_eval = types.ModuleType("run_eval")
-    fake_run_eval._maybe_refresh_token = lambda *a, **k: False
-    monkeypatch.setitem(sys.modules, "run_eval", fake_run_eval)
-    monkeypatch.delenv("E2E_BEARER_TOKEN", raising=False)
-
-    assert drivers.eval_caller_bearer() is None
-
-
-def test_config_c_retries_once_on_401_with_a_forced_refresh(tmp_path, monkeypatch):
-    """The A leg's 401 reaction on the C leg: an expired mid-run token is
-    refreshed once and the run re-opened, so its 401 is never recorded as
-    the seam's behaviour."""
-    import sys
-    import types
-
-    refreshed = []
-    fake_run_eval = types.ModuleType("run_eval")
-    fake_run_eval._refresh_configured = lambda: True
-    fake_run_eval._maybe_refresh_token = lambda force=False: refreshed.append(force) or True
-    monkeypatch.setitem(sys.modules, "run_eval", fake_run_eval)
-    monkeypatch.setenv("E2E_BEARER_TOKEN", "a-fresh-token")
-
+def test_config_c_records_a_401_as_the_seams_answer(tmp_path):
+    """The bearer's refresh-and-retry lives in the eval caller (the layer
+    that owns the token machinery); the protocol driver is bearer-agnostic
+    and records a 401 as it stands."""
     refused = FakeRunStream(status=401, error_body={"error": "unauthorized"})
-    served = FakeRunStream(events=_answered_events())
 
-    class TwoStreams:
-        def __init__(self):
-            self.streams = [refused, served]
-            self.requests = []
-
-        def open_run(self, url, payload, timeout, verify_tls=False):
-            self.requests.append(payload)
-            return self.streams.pop(0)
-
-    transport = TwoStreams()
-    case = {"id": "q1", "query": "What?", "case_class": "answerable"}
-    row = drivers.run_one_case_c(case, base_url="http://agent:8000", transport=transport, bearer="Bearer stale")
-    assert row["outcome"] == "answered"
-    assert len(transport.requests) == 2
-    assert transport.requests[1]["bearer"] == "Bearer a-fresh-token"
-    # (force=True for the retry; the per-case resolution before each open
-    # calls it without force)
-    assert refreshed[0] is True
-
-
-def test_config_c_records_a_persistent_401_after_one_retry(tmp_path, monkeypatch):
-    """The retry cannot mask a genuine refusal: a second 401 is recorded as
-    the seam's answer (two opens, no loop)."""
-    import sys
-    import types
-
-    fake_run_eval = types.ModuleType("run_eval")
-    fake_run_eval._refresh_configured = lambda: True
-    fake_run_eval._maybe_refresh_token = lambda force=False: True
-    monkeypatch.setitem(sys.modules, "run_eval", fake_run_eval)
-    monkeypatch.setenv("E2E_BEARER_TOKEN", "a-token")
-
-    class TwoRefusals:
+    class OneStream:
         def __init__(self):
             self.requests = []
 
         def open_run(self, url, payload, timeout, verify_tls=False):
             self.requests.append(payload)
-            return FakeRunStream(status=401, error_body={"error": "unauthorized"})
+            return refused
 
-    transport = TwoRefusals()
+    transport = OneStream()
     case = {"id": "q1", "query": "What?", "case_class": "answerable"}
-    row = drivers.run_one_case_c(case, base_url="http://agent:8000", transport=transport, bearer="Bearer stale")
-    assert len(transport.requests) == 2
+    row = drivers.run_one_case_c(case, base_url="http://agent:8000", transport=transport, bearer="Bearer a-token")
+    assert len(transport.requests) == 1
     assert row["outcome"] == "http_error"
     assert row["error"] == {"error": "unauthorized"}

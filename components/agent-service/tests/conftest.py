@@ -972,8 +972,6 @@ _USER_AUTH_SUBJECT = "b3f1c0de-6a1b-4f2e-9a55-0f4a2b6c7d81"
 def service_keypair():
     """The session RSA keypair and the JWKS document built from its public
     numbers — what the patched Keycloak round trip serves."""
-    import base64
-
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
 
@@ -983,23 +981,12 @@ def service_keypair():
         serialization.PrivateFormat.PKCS8,
         serialization.NoEncryption(),
     ).decode("ascii")
-    numbers = key.public_key().public_numbers()
 
-    def _b64u(raw: int) -> str:
-        return base64.urlsafe_b64encode(raw.to_bytes((raw.bit_length() + 7) // 8, "big")).rstrip(b"=").decode("ascii")
+    import jwt
 
-    jwks = {
-        "keys": [
-            {
-                "kty": "RSA",
-                "use": "sig",
-                "alg": "RS256",
-                "kid": "test-key",
-                "n": _b64u(numbers.n),
-                "e": _b64u(numbers.e),
-            }
-        ]
-    }
+    # PyJWT's own JWK encoder, not a hand-rolled base64url of n/e.
+    jwk = jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key(), as_dict=True)
+    jwks = {"keys": [{**jwk, "use": "sig", "alg": "RS256", "kid": "test-key"}]}
     return pem, jwks
 
 

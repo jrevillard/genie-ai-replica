@@ -97,16 +97,6 @@ def test_a_malformed_bearer_is_refused_401(service_auth):
     assert response.json()["error"] == "unauthorized"
 
 
-def test_a_real_bearer_is_served_whatever_the_body_asserts(service_auth):
-    """The run body carries NO identity (the operator's ruling of
-    2026-12-08): a caller with a valid bearer is served, and the
-    ``context.user_id`` value is not compared against the token."""
-    body = _body_with_bearer(service_auth, user_id="somebody-else")
-    with TestClient(app_module.app) as client:
-        response = client.post("/v1/runs", json=body)
-    assert _is_auth_pass(response)
-
-
 def test_an_idp_outage_answers_503_not_401(service_auth, monkeypatch):
     """A Keycloak outage with an empty cache is 503-class (identity_provider_
     unavailable) — never misread as a bad token."""

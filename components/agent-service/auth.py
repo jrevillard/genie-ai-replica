@@ -51,6 +51,9 @@ logger = logging.getLogger(__name__)
 # `_reset_for_testing` clears it.
 _JWKS_CACHE_TTL_SECONDS = 300
 _jwks_keys: list[dict[str, Any]] | None = None
+# The parsed public keys, one per kid: built once per JWKS refresh, not per
+# request (the RSA rebuild is the expensive part of a cache hit).
+_jwks_parsed: dict[str, Any] = {}
 _jwks_fetched_at: float = 0.0
 # One lock per running event loop (an ``asyncio.Lock`` binds to the loop
 # that created it; keying by ``id(loop)`` keeps the cold-start single-flight
@@ -87,18 +90,24 @@ def _realm() -> str:
     return os.getenv("KC_REALM") or "genie"
 
 
-def _expected_issuers() -> list[str]:
+_issuers_memo: set[str] | None = None
+
+
+def _expected_issuers() -> set[str]:
     """The issuer SET this deployment accepts (#1636): the realm runs
     without a pinned frontendUrl, so Keycloak stamps the MINT HOST into
     ``iss``. A token minted through the public host and one minted through
     the internal host are both this deployment's; a foreign issuer never
-    is. Sorted for a stable order (the set is compared, never printed)."""
-    realm = _realm()
-    issuers = {
-        f"{_public_base()}/realms/{realm}",
-        f"{_internal_base()}/realms/{realm}",
-    }
-    return sorted(issuers)
+    is. Memoized: it is a process constant (``_reset_for_testing`` is the
+    invalidation seam)."""
+    global _issuers_memo
+    if _issuers_memo is None:
+        realm = _realm()
+        _issuers_memo = {
+            f"{_public_base()}/realms/{realm}",
+            f"{_internal_base()}/realms/{realm}",
+        }
+    return _issuers_memo
 
 
 def _jwks_uri() -> str:
@@ -127,45 +136,54 @@ async def _fetch_jwks_http() -> list[dict[str, Any]]:
     return payload.get("keys", [])
 
 
+def _cache_is_fresh(now: float) -> bool:
+    return _jwks_keys is not None and (now - _jwks_fetched_at) < _JWKS_CACHE_TTL_SECONDS
+
+
 async def _fetch_jwks() -> list[dict[str, Any]]:
     """The cached JWKS set: fresh cache wins, one fetch per expiry
     boundary, and a stale cache serves an IdP outage."""
     global _jwks_keys, _jwks_fetched_at
 
     now = time.time()
-    if _jwks_keys is not None and (now - _jwks_fetched_at) < _JWKS_CACHE_TTL_SECONDS:
+    if _cache_is_fresh(now):
         return _jwks_keys
 
     async with _jwks_lock():
         now = time.time()
-        if _jwks_keys is not None and (now - _jwks_fetched_at) < _JWKS_CACHE_TTL_SECONDS:
+        if _cache_is_fresh(now):
             return _jwks_keys
         try:
             keys = await _fetch_jwks_http()
         except Exception as exc:
             if _jwks_keys is not None:
                 # The failed attempt still counts as an attempt: without
-                # moving the timestamp, an outage (or a cached EMPTY
-                # document) re-fetches on every request instead of once
-                # per TTL window.
-                _jwks_fetched_at = now
+                # moving the timestamp (read AFTER the awaited attempt), an
+                # outage re-fetches on every request instead of once per
+                # TTL window.
+                _jwks_fetched_at = time.time()
                 logger.warning("JWKS refresh failed, using cached keys: %s", exc)
                 return _jwks_keys
             logger.error("JWKS fetch failed and no cached keys: %s", exc)
             raise IdentityProviderUnavailable(str(exc)) from exc
+        if not keys and _jwks_keys is not None:
+            # A realm mid-import can answer EMPTY: that is not a refresh
+            # (the fleet validator's rule). The warm set keeps serving.
+            _jwks_fetched_at = time.time()
+            logger.warning("JWKS answered empty, keeping the cached keys")
+            return _jwks_keys
         _jwks_keys = keys
-        _jwks_fetched_at = now
+        _jwks_parsed.clear()
+        for key_data in keys:
+            kid = key_data.get("kid")
+            if kid:
+                try:
+                    _jwks_parsed[kid] = jwt.algorithms.RSAAlgorithm.from_jwk(json.dumps(key_data))
+                except Exception:
+                    continue
+        _jwks_fetched_at = time.time()
         logger.info("JWKS refreshed from %s (%d keys)", _jwks_uri(), len(keys))
         return _jwks_keys
-
-
-def _key_for_kid(keys: list[dict[str, Any]], kid: str | None) -> dict[str, Any] | None:
-    if not kid:
-        return None
-    for key in keys:
-        if key.get("kid") == kid:
-            return key
-    return None
 
 
 async def validate_user_bearer(token: str | None) -> dict[str, Any]:
@@ -186,15 +204,10 @@ async def validate_user_bearer(token: str | None) -> dict[str, Any]:
     if not kid:
         raise UserUnauthorized("bearer carries no kid header")
 
-    keys = await _fetch_jwks()
-    key_data = _key_for_kid(keys, kid)
-    if key_data is None:
+    await _fetch_jwks()
+    public_key = _jwks_parsed.get(kid)
+    if public_key is None:
         raise UserUnauthorized("bearer was signed by a key this realm does not serve")
-
-    try:
-        public_key = jwt.algorithms.RSAAlgorithm.from_jwk(json.dumps(key_data))
-    except Exception as exc:
-        raise UserUnauthorized("bearer key material is unusable") from exc
 
     try:
         payload = jwt.decode(
@@ -233,7 +246,10 @@ async def require_run_caller(bearer_header: str | None) -> dict[str, Any]:
 
 
 def _reset_for_testing() -> None:
-    """Clear the process-global JWKS cache (the tests' seam)."""
-    global _jwks_keys, _jwks_fetched_at
+    """Clear the process-global cache and memo (the tests' seam)."""
+    global _jwks_keys, _jwks_fetched_at, _issuers_memo
     _jwks_keys = None
+    _jwks_parsed.clear()
     _jwks_fetched_at = 0.0
+    _issuers_memo = None
+    _jwks_locks.clear()

@@ -34,6 +34,7 @@
 {{- $agentServer := $agent.server | default dict -}}
 {{- $vals := deepCopy .Values -}}
 {{- $data := .Values.data | default dict -}}
+{{- $dataKeycloak := $data.keycloak | default dict -}}
 {{- $dataArangodb := $data.arangodb | default dict -}}
 {{- $okf := .Values.okf | default dict -}}
 {{- $opea := .Values.opea | default dict -}}
@@ -325,7 +326,7 @@ error. */ -}}
     (dict "name" "AGENT_TOOL_CATALOG_PATH" "value" "/app/config/tool-catalog.json")
     (dict "name" "KEYCLOAK_URL" "value" (include "genieai-umbrella.keycloakPublicIssuer" .))
     (dict "name" "KEYCLOAK_INTERNAL_URL" "value" (include "genieai-umbrella.keycloakInternalURL" .))
-    (dict "name" "KC_REALM" "value" (index ($data.keycloak | default dict) "realm" | default "genie" | toString))
+    (dict "name" "KC_REALM" "value" ($dataKeycloak.realm | default "genie" | toString))
     (dict "name" "AGENT_PAUSE_TTL" "value" "86400")
     (dict "name" "AGENT_WEB_SEARCH_ENABLED" "value" $wsEnabledRow)
     (dict "name" "AGENT_SEARXNG_URL" "value" $wsSearxngRow)
@@ -609,14 +610,18 @@ spec:
           port: 8080
     {{- end }}
     # Keycloak (8080): the realm's JWKS fetch the run ingress's
-    # validation makes on a cold cache. Port-scoped any-destination, the
-    # same convention as the backend's Keycloak row — the realm's pods
-    # are the operator's, their labels are not this chart's to assert.
-    # The peer half lives in the keycloak policy (the agent-service
-    # consumer row): one half without the other drops the fetch.
+    # validation makes on a cold cache. The peer is the Keycloak pods the
+    # chart's own keycloak policy selects (the same labels: the operator's
+    # CR renders them, the keycloak-operator manages them) — the egress
+    # half mirrors its ingress half instead of a blanket grant on a port
+    # searxng also serves. The ingress half is the keycloak policy's
+    # agent-service consumer row: one half without the other drops the
+    # fetch.
     - to:
-        - ipBlock:
-            cidr: 0.0.0.0/0
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: keycloak
+              app.kubernetes.io/managed-by: keycloak-operator
       ports:
         - protocol: TCP
           port: 8080

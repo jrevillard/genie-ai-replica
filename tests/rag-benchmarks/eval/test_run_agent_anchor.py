@@ -54,7 +54,7 @@ def _drive(monkeypatch, trace_payload, outcome: str = "answered", trace_id="abc1
     monkeypatch.setattr(
         runner,
         "run_one_case_c",
-        lambda case, base_url=None, deadline_ms=None: {
+        lambda case, base_url=None, deadline_ms=None, bearer=None: {
             "id": case["id"],
             "outcome": outcome,
             "trace_id": trace_id,
@@ -120,7 +120,7 @@ def _driver_only(monkeypatch, outcome: str = "answered"):
     monkeypatch.setattr(
         runner,
         "run_one_case_c",
-        lambda case, base_url=None, deadline_ms=None: {
+        lambda case, base_url=None, deadline_ms=None, bearer=None: {
             "id": case["id"],
             "outcome": outcome,
             "trace_id": "abc123",
@@ -410,3 +410,17 @@ def test_the_exit_code_of_a_run_that_did_not_answer_is_six(monkeypatch, tmp_path
         _exit_code(monkeypatch, tmp_path, _trace("agent.model_call"), outcome="error")
         == 6
     )
+
+
+def test_the_eval_bearer_is_the_realm_token(monkeypatch):
+    """The anchor resolves the caller's bearer at the eval layer, in the
+    header form the BFF forwards."""
+    monkeypatch.setattr(runner.run_eval, "_maybe_refresh_token", lambda *a, **k: False)
+    monkeypatch.setenv("E2E_BEARER_TOKEN", "a-real-token")
+    assert runner.eval_bearer() == "Bearer a-real-token"
+
+
+def test_the_eval_bearer_is_none_without_a_realm_token(monkeypatch):
+    monkeypatch.setattr(runner.run_eval, "_maybe_refresh_token", lambda *a, **k: False)
+    monkeypatch.delenv("E2E_BEARER_TOKEN", raising=False)
+    assert runner.eval_bearer() is None

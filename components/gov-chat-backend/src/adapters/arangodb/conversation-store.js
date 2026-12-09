@@ -267,6 +267,55 @@ function createConversationStore({ getDb }) {
       ]);
 
       return { ...folder, conversations, owners, childFolders };
+    },
+
+    async findUserFolders(userKey, { includeArchived = false, parentFolderId = null } = {}) {
+      const userIdWithPrefix = `users/${userKey}`;
+      return all(aql`
+        FOR edge IN userFolders
+          FILTER edge._from == ${userIdWithPrefix}
+
+          LET folder = DOCUMENT(edge._to)
+
+          LET archiveCondition = ${includeArchived} ? true : (folder.isArchived == false || folder.isArchived == null)
+          LET parentCondition = ${parentFolderId} != null ? folder.parentFolderId == ${parentFolderId} : (folder.parentFolderId == null || !HAS(folder, "parentFolderId"))
+
+          FILTER archiveCondition
+          FILTER parentCondition
+
+          LET conversationCount = LENGTH(
+            FOR convEdge IN folderConversations
+              FILTER convEdge._from == folder._id
+              RETURN 1
+          )
+
+          LET childFolderCount = LENGTH(
+            FOR childFolder IN folders
+              FILTER childFolder.parentFolderId == PARSE_IDENTIFIER(folder._id).key
+              FILTER ${includeArchived} ? true : (childFolder.isArchived == false || childFolder.isArchived == null)
+              RETURN 1
+          )
+
+          SORT folder.order ASC, folder.name ASC
+
+          RETURN {
+            _id: folder._id,
+            _key: folder._key,
+            name: folder.name,
+            description: folder.description || "",
+            created: folder.created || null,
+            updated: folder.updated || null,
+            isArchived: folder.isArchived || false,
+            color: folder.color || "#808080",
+            icon: folder.icon || "folder",
+            parentFolderId: folder.parentFolderId || null,
+            order: folder.order || 0,
+            conversationCount: conversationCount,
+            childFolderCount: childFolderCount,
+            userRole: edge.role || "owner",
+            lastAccessedAt: edge.lastAccessedAt || null
+          }
+      `);
     }
   };
 }

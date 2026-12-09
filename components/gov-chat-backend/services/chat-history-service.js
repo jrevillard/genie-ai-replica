@@ -58,7 +58,8 @@ class ChatHistoryService {
         'findQueryOwner',
         'findMessagesForQuery',
         'findUserConversations',
-        'findFolderDetail'
+        'findFolderDetail',
+        'findUserFolders'
       ]) {
         if (typeof this.conversationStore[method] !== 'function') {
           throw new TypeError(`conversationStore does not implement the conversation-store port (${method})`);
@@ -1240,147 +1241,18 @@ class ChatHistoryService {
     try {
       logger.info(`Getting folders for user ${userId}`);
 
-      // Use userKey for edge operations (ArangoDB document key)
+      // Edge operations address the user document by key; see #2490 for the
+      // userId/userKey mismatch.
       const userKey = options.userKey;
-      const userIdWithPrefix = `users/${userKey}`;
+      const folders = await this.conversationStore.findUserFolders(userKey, {
+        includeArchived: options.includeArchived || false,
+        parentFolderId: options.parentFolderId || null
+      });
 
-      // Log collection name and the key format being used
-      logger.info(`DEBUG - Collection: userFolders | Searching with _from key: '${userIdWithPrefix}'`);
-
-      // Parse options
-      const includeArchived = options.includeArchived || false;
-      const parentFolderId = options.parentFolderId || null;
-
-      // Create the base query to check what's available
-      const baseQuery = aql`
-      FOR edge IN userFolders
-        FILTER edge._from == ${userIdWithPrefix}
-        LET folder = DOCUMENT(edge._to)
-        RETURN {
-          _id: folder._id,
-          _key: folder._key,
-          _from: edge._from,
-          _to: edge._to,
-          collection: "folders"
-        }
-      `;
-
-      // Execute the base query to see what edge relationships exist
-      logger.info(`DEBUG - Executing base query to check edges: ${baseQuery}`);
-      const baseCursor = await this.db.query(baseQuery);
-      const edges = await baseCursor.all();
-      logger.info(`DEBUG - Found ${edges.length} edges in userFolders where _from='${userIdWithPrefix}'`);
-
-      // Log details about each edge relationship
-      if (edges.length > 0) {
-        edges.forEach((edge, index) => {
-          logger.info(`DEBUG - Edge ${index + 1} details: _from='${edge._from}', _to='${edge._to}'`);
-        });
-
-        // Now fetch the actual folder documents to check their properties
-        const folderIds = edges.map((edge) => edge._to);
-        const folderKeysQuery = aql`
-        FOR folder IN folders
-          FILTER folder._id IN ${folderIds}
-          RETURN {
-            _id: folder._id,
-            _key: folder._key,
-            name: folder.name,
-            isArchived: folder.isArchived,
-            parentFolderId: folder.parentFolderId,
-            properties: ATTRIBUTES(folder)
-          }
-        `;
-
-        logger.info(`DEBUG - Checking folder properties with query: ${folderKeysQuery}`);
-        const folderCursor = await this.db.query(folderKeysQuery);
-        const folders = await folderCursor.all();
-
-        folders.forEach((folder, index) => {
-          logger.info(`DEBUG - Folder ${index + 1} document details:`);
-          logger.info(`  _id: ${folder._id}`);
-          logger.info(`  _key: ${folder._key}`);
-          logger.info(`  name: ${folder.name}`);
-          logger.info(`  isArchived: ${folder.isArchived} (${typeof folder.isArchived})`);
-          logger.info(`  parentFolderId: ${folder.parentFolderId} (${typeof folder.parentFolderId})`);
-          logger.info(`  All properties: ${JSON.stringify(folder.properties)}`);
-        });
-      }
-
-      // Create the actual query with filters and verbose debug information
-      logger.info(
-        `DEBUG - Using filters: includeArchived=${includeArchived}, parentFolderId=${parentFolderId || 'null'}`
-      );
-
-      const query = aql`
-      FOR edge IN userFolders
-        FILTER edge._from == ${userIdWithPrefix}
-
-        LET folder = DOCUMENT(edge._to)
-
-        // Debug information about each folder and filter conditions
-        LET archiveCondition = ${includeArchived} ? true : (folder.isArchived == false || folder.isArchived == null)
-        LET parentCondition = ${parentFolderId} != null ? folder.parentFolderId == ${parentFolderId} : (folder.parentFolderId == null || !HAS(folder, "parentFolderId"))
-
-        // Filter based on conditions
-        FILTER archiveCondition
-        FILTER parentCondition
-
-        // Count conversations in each folder
-        LET conversationCount = LENGTH(
-          FOR convEdge IN folderConversations
-            FILTER convEdge._from == folder._id
-            RETURN 1
-        )
-
-        // Get child folders count
-        LET childFolderCount = LENGTH(
-          FOR childFolder IN folders
-            FILTER childFolder.parentFolderId == PARSE_IDENTIFIER(folder._id).key
-            FILTER ${includeArchived} ? true : (childFolder.isArchived == false || childFolder.isArchived == null)
-            RETURN 1
-        )
-
-        SORT folder.order ASC, folder.name ASC
-
-        RETURN {
-          _id: folder._id,
-          _key: folder._key,
-          name: folder.name,
-          description: folder.description || "",
-          created: folder.created || null,
-          updated: folder.updated || null,
-          isArchived: folder.isArchived || false,
-          color: folder.color || "#808080",
-          icon: folder.icon || "folder",
-          parentFolderId: folder.parentFolderId || null,
-          order: folder.order || 0,
-          conversationCount: conversationCount,
-          childFolderCount: childFolderCount,
-          userRole: edge.role || "owner",
-          lastAccessedAt: edge.lastAccessedAt || null
-        }
-      `;
-
-      logger.info(`Executing query for user path: ${userId}`);
-      const cursor = await this.db.query(query);
-      const folders = await cursor.all();
       logger.info(`Found ${folders.length} folders for user ${userId}`);
-
-      // Log the final results
-      if (folders.length > 0) {
-        logger.info(`DEBUG - Final result folders:`);
-        folders.forEach((folder, index) => {
-          logger.info(`  Folder ${index + 1}: ${folder._id} (${folder.name})`);
-        });
-      } else {
-        logger.info(`DEBUG - No folders passed the filter conditions`);
-      }
-
       return folders;
     } catch (error) {
       logger.error(`Error getting folders for user ${userId}:`, error);
-      logger.error(`DEBUG - Stack trace: ${error.stack}`);
       throw error;
     }
   }

@@ -28,6 +28,10 @@
 // @property {(folderId: string) => Promise<Object & {conversations: Array<Object>, owners: Array<Object>, childFolders: Array<Object>}>} findFolderDetail
 //   The folder document merged with its conversations, its owners and its
 //   child folders. Rejects when the folder does not exist.
+// @property {(userKey: string, filters: {includeArchived?: boolean, parentFolderId?: string|null}) => Promise<Array<Object>>} findUserFolders
+//   The user's folders (archived ones only when asked, one parent level at a
+//   time), each with its conversation and child-folder counts and the
+//   caller's role on the edge.
 // Implemented by adapters/arangodb/conversation-store. Wired by the legacy
 // chat-history service during the migration; the host injects it once that
 // service moves.

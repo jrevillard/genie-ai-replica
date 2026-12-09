@@ -305,6 +305,22 @@ describe('adapters/arangodb conversation-store', () => {
     expect(bindsOf('parentFolderId')).toContain('f1');
   });
 
+  it('lists the user folders with one query', async () => {
+    const db = fakeDb();
+
+    const folders = await createConversationStore({ getDb: () => db }).findUserFolders('u1', {
+      includeArchived: true,
+      parentFolderId: 'p1'
+    });
+
+    expect(folders).toEqual(['userFolders']);
+    expect(db.query).toHaveBeenCalledTimes(1);
+    const [template] = db.query.mock.calls[0];
+    expect(template.query).toMatch(/IN userFolders\b/);
+    expect(template.query).toMatch(/IN folderConversations\b/);
+    expect(Object.values(template.bindVars)).toEqual(expect.arrayContaining(['users/u1', true, 'p1']));
+  });
+
   it('binds each query the identifier it filters on', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });

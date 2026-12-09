@@ -19,6 +19,7 @@ const QUERY_LINK_TRAVERSAL = aql`
  */
 function createConversationStore({ getDb }) {
   const conversations = () => getDb().collection('conversations');
+  const userDocId = (userKey) => `users/${userKey}`;
   const all = (query) =>
     getDb()
       .query(query)
@@ -168,7 +169,7 @@ function createConversationStore({ getDb }) {
       userKey,
       { limit = 20, offset = 0, includeArchived = false, filterStarred = false, searchTerm = '' } = {}
     ) {
-      const userIdWithPrefix = `users/${userKey}`;
+      const userIdWithPrefix = userDocId(userKey);
 
       // The search filter cannot be a ternary inside aql (a falsy '' becomes a
       // bind var that breaks AQL syntax), hence the fragment: one filter chain,
@@ -184,6 +185,7 @@ function createConversationStore({ getDb }) {
         FOR edge IN userConversations
           FILTER edge._from == ${userIdWithPrefix}
           LET conversation = DOCUMENT(edge._to)
+          FILTER conversation != null
           FILTER ${includeArchived} ? true : conversation.isArchived == false
           FILTER ${filterStarred} ? conversation.isStarred == true : true
           ${searchFilter}
@@ -270,7 +272,7 @@ function createConversationStore({ getDb }) {
     },
 
     async findUserFolders(userKey, { includeArchived = false, parentFolderId = null } = {}) {
-      const userIdWithPrefix = `users/${userKey}`;
+      const userIdWithPrefix = userDocId(userKey);
       return all(aql`
         FOR edge IN userFolders
           FILTER edge._from == ${userIdWithPrefix}
@@ -280,11 +282,8 @@ function createConversationStore({ getDb }) {
           // a phantom all-null row.
           FILTER folder != null
 
-          LET archiveCondition = ${includeArchived} ? true : (folder.isArchived == false || folder.isArchived == null)
-          LET parentCondition = ${parentFolderId} != null ? folder.parentFolderId == ${parentFolderId} : (folder.parentFolderId == null || !HAS(folder, "parentFolderId"))
-
-          FILTER archiveCondition
-          FILTER parentCondition
+          FILTER ${includeArchived} ? true : (folder.isArchived == false || folder.isArchived == null)
+          FILTER ${parentFolderId} != null ? folder.parentFolderId == ${parentFolderId} : (folder.parentFolderId == null || !HAS(folder, "parentFolderId"))
 
           LET conversationCount = LENGTH(
             FOR convEdge IN folderConversations
@@ -294,7 +293,7 @@ function createConversationStore({ getDb }) {
 
           LET childFolderCount = LENGTH(
             FOR childFolder IN folders
-              FILTER childFolder.parentFolderId == PARSE_IDENTIFIER(folder._id).key
+              FILTER childFolder.parentFolderId == folder._key
               FILTER ${includeArchived} ? true : (childFolder.isArchived == false || childFolder.isArchived == null)
               RETURN 1
           )

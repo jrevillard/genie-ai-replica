@@ -1244,9 +1244,10 @@ class ChatHistoryService {
       // Edge operations address the user document by key; see #2490 for the
       // userId/userKey mismatch.
       const userKey = options.userKey;
+      // The connector owns the option defaults (src/adapters/arangodb).
       const folders = await this.conversationStore.findUserFolders(userKey, {
-        includeArchived: options.includeArchived || false,
-        parentFolderId: options.parentFolderId || null
+        includeArchived: options.includeArchived,
+        parentFolderId: options.parentFolderId
       });
 
       logger.info(`Found ${folders.length} folders for user ${userId}`);

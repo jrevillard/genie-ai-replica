@@ -321,12 +321,12 @@ describe('adapters/arangodb conversation-store', () => {
     // Position matters: the guard must run on the outer edge, before the
     // filters that treat a null folder as passing.
     expect(template.query.indexOf('FILTER folder != null')).toBeGreaterThan(-1);
-    expect(template.query.indexOf('FILTER folder != null')).toBeLessThan(template.query.indexOf('archiveCondition'));
+    expect(template.query.indexOf('FILTER folder != null')).toBeLessThan(template.query.indexOf('folder.isArchived'));
     expect(template.query).toContain('conversationCount: conversationCount');
     expect(template.query).toContain('childFolderCount: childFolderCount');
-    // Exact order: user path, includeArchived, parentFolderId (the second
-    // includeArchived interpolation is deduped by arangojs onto @value1).
-    expect(Object.values(template.bindVars)).toEqual(['users/u1', true, 'p1']);
+    // By bind position, not by array length: arangojs dedupes the repeated
+    // includeArchived interpolation, and a swap of two values still shows.
+    expect(template.bindVars).toMatchObject({ value0: 'users/u1', value1: true, value2: 'p1' });
   });
 
   it('defaults to unarchived root folders', async () => {
@@ -334,7 +334,7 @@ describe('adapters/arangodb conversation-store', () => {
 
     await createConversationStore({ getDb: () => db }).findUserFolders('u1');
 
-    expect(Object.values(db.query.mock.calls[0][0].bindVars)).toEqual(['users/u1', false, null]);
+    expect(db.query.mock.calls[0][0].bindVars).toMatchObject({ value0: 'users/u1', value1: false, value2: null });
   });
 
   it('binds each query the identifier it filters on', async () => {

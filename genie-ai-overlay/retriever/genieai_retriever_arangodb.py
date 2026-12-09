@@ -839,10 +839,10 @@ class GenieaiArangoRetriever(OpeaComponent):
         # then re-read — drift landing after a graph was cached good surfaces
         # within one TTL.
         self._bm25_views_ensured: dict[str, float] = {}
-        # graph_name -> the verdict KIND already reported ('missing' | 'drift'
-        # | 'check_error'): the degradation stays observable without spamming
-        # one line per request, and a CHANGE of verdict re-fires — a view that
-        # comes back in a different broken state must announce the new state.
+        # graph_name -> the reported failure SIGNATURE ('missing' /
+        # 'check_error', or 'drift: <reason>'); popped on a good check — a
+        # recovery closes the episode, a changed signature re-fires, an
+        # unchanged state never spams per request.
         self._bm25_views_warned: dict[str, str] = {}
 
         self._initialize_client()

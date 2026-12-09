@@ -1158,6 +1158,7 @@ class TestCheckBm25View:
             assert retriever._check_bm25_view("GRAPH") is False  # drifted: re-warned
         assert mock_logger.warning.call_count == 2
         assert "does not exist" in mock_logger.warning.call_args_list[0][0][0]
+        assert "drifted spec" in mock_logger.warning.call_args_list[1][0][0]
 
     def test_same_kind_recurrence_after_recovery_re_warns(self):
         # !1344 fix review chain 2 — a recovery closes the episode: missing at
@@ -1193,7 +1194,6 @@ class TestCheckBm25View:
         assert mock_logger.warning.call_count == 2
         assert "analyzer" in mock_logger.warning.call_args_list[0][0][0]
         assert "missing fields" in mock_logger.warning.call_args_list[1][0][0]
-        assert "drifted spec" in mock_logger.warning.call_args_list[1][0][0]
 
     def test_includefields_link_satisfies_the_fields_requirement(self):
         # !1344 global review 2 — a link with includeAllFields: true indexes

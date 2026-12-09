@@ -9,16 +9,19 @@ const { normalizeRequestedLanguage } = require('../translation/language-request'
 
 /**
  * @param {{language?: *}|undefined} context - the request's context field
- * @param {{warn: Function}} logger - where a dropped non-string value is reported
+ * @param {{warn: Function}|null} logger - where a dropped non-string value is
+ *   reported; optional, the domain never reaches for a platform logger
  * @returns {string|undefined} the canonical language, undefined when none was asked
  */
-function pickLanguage(context, logger) {
-  const language = context ? context.language : undefined;
+function pickLanguage(context, logger = null) {
+  const language = context?.language;
   if (language != null && typeof language !== 'string') {
-    logger.warn('pickLanguage.ignored_non_string_language', {
-      type: typeof language,
-      isArray: Array.isArray(language)
-    });
+    if (logger) {
+      logger.warn('pickLanguage.ignored_non_string_language', {
+        type: typeof language,
+        isArray: Array.isArray(language)
+      });
+    }
   }
   // An empty language means "no language asked for", which is a normal
   // request and not something to warn about.

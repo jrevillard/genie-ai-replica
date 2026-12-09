@@ -1,4 +1,6 @@
-// The pure chat-domain helper: which language the caller asked for.
+// The pure chat-domain helper's own decisions: the undefined-vs-empty
+// convention and the warn contract. The normalization itself (trim, case,
+// length bound) is owned by __tests__/services/translation/language-request.
 const { pickLanguage } = require('../../src/domain/chat/pick-language');
 
 const logger = { warn: jest.fn() };
@@ -6,15 +8,15 @@ const logger = { warn: jest.fn() };
 beforeEach(() => logger.warn.mockClear());
 
 describe('pickLanguage', () => {
-  it('returns the canonical (trimmed, lower-case) language', () => {
-    expect(pickLanguage({ language: '  FR ' }, logger)).toBe('fr');
-  });
-
   it('returns undefined when no language was asked for', () => {
     expect(pickLanguage(undefined, logger)).toBeUndefined();
     expect(pickLanguage({}, logger)).toBeUndefined();
     expect(pickLanguage({ language: '' }, logger)).toBeUndefined();
     expect(pickLanguage({ language: '   ' }, logger)).toBeUndefined();
+  });
+
+  it('forwards the canonical language', () => {
+    expect(pickLanguage({ language: 'fr' }, logger)).toBe('fr');
   });
 
   it('drops a non-string language, warns without logging the value', () => {
@@ -28,7 +30,7 @@ describe('pickLanguage', () => {
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
-  it('bounds the length of a huge language', () => {
-    expect(pickLanguage({ language: 'x'.repeat(100000) }, logger)).toHaveLength(32);
+  it('works without a logger (the domain never reaches for the platform one)', () => {
+    expect(pickLanguage({ language: 42 })).toBeUndefined();
   });
 });

@@ -19,6 +19,7 @@ Decides, computes, validates. Knows nobody outside itself and `ports/`.
 | `user/jit-fields.js`                | JIT-managed field sets and the reset-preserved sets                                          |
 | `analytics/satisfaction-periods.js` | week-axis keys of the satisfaction series                                                    |
 | `chat/pick-user-text.js`            | which request text is the user's question                                                    |
+| `chat/pick-language.js`             | which language the caller asked for                                                          |
 
 ## Adding to the domain
 

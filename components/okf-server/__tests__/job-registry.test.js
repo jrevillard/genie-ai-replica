@@ -323,7 +323,10 @@ describe('#2481 — the doc-backed job registry', () => {
       // match nothing and leave the foreign lease intact.
       db._stores.okf_async_jobs[job.job_id].owner = { instance: 'other:9', at: '2020-01-01T00:00:00.000Z' };
       await jest.advanceTimersByTimeAsync(10000);
-      expect(db._stores.okf_async_jobs[job.job_id].owner).toEqual({ instance: 'other:9', at: '2020-01-01T00:00:00.000Z' });
+      expect(db._stores.okf_async_jobs[job.job_id].owner).toEqual({
+        instance: 'other:9',
+        at: '2020-01-01T00:00:00.000Z'
+      });
       expect(own).not.toBe('other:9');
     } finally {
       jest.useRealTimers();

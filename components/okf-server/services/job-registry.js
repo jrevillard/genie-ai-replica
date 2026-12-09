@@ -198,10 +198,12 @@ function createJobRegistry({ prefix, cap = 100, db = null }) {
         timers.delete(job.job_id);
         const done = writeDoc(job);
         if (job.status !== 'running') {
-          done.then((ok) => {
-            if (!ok) unmirrored.set(job.job_id, TERMINAL_MIRROR_RETRIES);
-            return renewLeases();
-          }).catch(() => {});
+          done
+            .then((ok) => {
+              if (!ok) unmirrored.set(job.job_id, TERMINAL_MIRROR_RETRIES);
+              return renewLeases();
+            })
+            .catch(() => {});
         }
         return done;
       }

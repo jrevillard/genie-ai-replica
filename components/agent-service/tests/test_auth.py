@@ -306,3 +306,54 @@ def test_any_fetch_exception_is_an_idp_outage(service_auth, monkeypatch):
     monkeypatch.setattr(auth, "_fetch_jwks_http", _timeout_fetch)
     with pytest.raises(auth.IdentityProviderUnavailable):
         _validate(service_auth.mint(service_auth.claims()))
+
+
+def test_a_non_string_iss_claim_is_refused_cleanly(service_auth):
+    """A realm-signed token whose ``iss`` is not a string (a JSON list, say)
+    is a clean 401, never a TypeError 500. The token is HAND-BUILT: PyJWT
+    refuses to mint a non-string iss, which is exactly why the production
+    path can still meet one and why this pin builds it by hand."""
+    import base64
+    import json
+
+    import jwt
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    )
+    jwk = jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key(), as_dict=True)
+
+    async def _serve():
+        return [{**jwk, "use": "sig", "alg": "RS256", "kid": "hand-key"}]
+
+    import asyncio
+
+    auth._jwks_keys = None
+    auth._jwks_parsed.clear()
+    auth._jwks_fetched_at = 0.0
+    original_fetch = auth._fetch_jwks_http
+    auth._fetch_jwks_http = _serve
+    try:
+        def _segment(value: dict) -> str:
+            raw = json.dumps(value).encode()
+            return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+        header = _segment({"alg": "RS256", "kid": "hand-key", "typ": "JWT"})
+        payload = _segment({"iss": [service_auth.public_issuer()], "sub": service_auth.subject(), "exp": 9999999999})
+        signing_input = f"{header}.{payload}".encode("ascii")
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import padding
+
+        signature = key.sign(signing_input, padding.PKCS1v15(), hashes.SHA256())
+        token = f"{header}.{payload}." + base64.urlsafe_b64encode(signature).rstrip(b"=").decode("ascii")
+
+        with pytest.raises(auth.UserUnauthorized):
+            asyncio.run(auth.validate_user_bearer(token))
+    finally:
+        auth._fetch_jwks_http = original_fetch
+        auth._jwks_keys = None
+        auth._jwks_parsed.clear()
+        auth._jwks_fetched_at = 0.0

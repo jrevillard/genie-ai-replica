@@ -222,12 +222,19 @@ describe('generateSuite', () => {
       expect(off12.length).toBe(new Set(off12.map((q) => q.query.trim().toLowerCase())).size);
       expect(off12.length).toBeLessThan(99);
       expect(sDefault.payload.negative.filter((q) => q.cls === 'off-domain')).toHaveLength(4); // default
-      // the prompt lists the sampled topics + asks for the adversarial
-      // off-domain class; the call passes adversarial temperature
-      const prompt = frontmatterService.vllmChatCompletions.mock.calls[2][0][0].content;
-      expect(prompt).toContain('geography, sports, cooking, music');
+      // The prompt lists the sampled topics + asks for the adversarial
+      // off-domain class; the call passes adversarial temperature.
+      // #2478: under the stall grace an empty-LLM generation makes several
+      // calls and only a generation's FIRST prompt still carries the sampled
+      // topics (later ones are consumed by topicSeen) — select the call by
+      // its content, not by index.
+      const sampledCall = frontmatterService.vllmChatCompletions.mock.calls.findIndex((c) =>
+        c[0][0].content.includes('geography, sports, cooking, music')
+      );
+      expect(sampledCall).toBeGreaterThanOrEqual(0);
+      const prompt = frontmatterService.vllmChatCompletions.mock.calls[sampledCall][0][0].content;
       expect(prompt).toContain('completely UNRELATED');
-      expect(frontmatterService.vllmChatCompletions.mock.calls[2][1]).toMatchObject({ temperature: 0.7 });
+      expect(frontmatterService.vllmChatCompletions.mock.calls[sampledCall][1]).toMatchObject({ temperature: 0.7 });
     } finally {
       randSpy.mockRestore();
     }
@@ -4946,9 +4953,11 @@ describe('#2173 — the generation tally', () => {
     const randSpy = jest.spyOn(nodeCrypto, 'randomInt').mockReturnValue(0);
     try {
       // Call 1: 2 of the requested 3 positives (progress). Call 2+: THE SAME
-      // rows — dedupe kills them, no progress, the loop stops. The suite
-      // record must say 2-of-3, stalled, 2 calls — the silent-shortfall bug
-      // (live 2026-11-25: 24 of 25, no signal).
+      // rows — dedupe kills them, no progress. #2478: the loop no longer
+      // stops on the FIRST no-progress call — it spends the bounded grace
+      // (2 freshly-seeded retries) and only then declares the stall. The
+      // suite record must say 2-of-3, stalled, 4 calls — the
+      // silent-shortfall bug (live 2026-11-25: 24 of 25, no signal).
       const two = llmResponse({
         positive: [
           { query: 'breast cancer screening age recommendations', reason: 'a' },
@@ -4967,7 +4976,9 @@ describe('#2173 — the generation tally', () => {
       expect(g.requested).toMatchObject({ positive: 3, negative: 0 });
       expect(g.kept.positive).toBe(2);
       expect(g.stalled).toBe(true);
-      expect(g.calls).toBe(2);
+      // #2478: 1 productive call + 2 freshly-seeded retries + the declaring
+      // call — the grace is BOUNDED, the tally stays honest.
+      expect(g.calls).toBe(4);
     } finally {
       randSpy.mockRestore();
     }

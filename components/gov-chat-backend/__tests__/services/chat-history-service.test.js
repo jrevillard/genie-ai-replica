@@ -184,30 +184,29 @@ describe('ChatHistoryService', () => {
       jest.dontMock('../../src/adapters/arangodb/conversation-store');
     });
 
-    it.each(['findConversationDetail', 'findConversationMessages', 'findQueryOwner', 'findMessagesForQuery'])(
-      'refuses a connector without %s',
-      async (missing) => {
-        const connector = {
-          findConversationDetail: () => {},
-          findConversationMessages: () => {},
-          findQueryOwner: () => {},
-          findMessagesForQuery: () => {}
-        };
-        delete connector[missing];
-        jest.doMock('../../src/adapters/arangodb/conversation-store', () => ({
-          createConversationStore: () => connector
-        }));
-        let svc;
-        jest.isolateModules(() => {
-          // The fresh registry is the reset: this require yields a new instance.
-          svc = require('../../services/chat-history-service');
-        });
-        svc.initialized = false;
-        await expect(svc.init()).rejects.toThrow(
-          new RegExp(`does not implement the conversation-store port \\(${missing}\\)`)
-        );
-      }
-    );
+    const PORT_METHODS = [
+      'findConversationDetail',
+      'findConversationMessages',
+      'findQueryOwner',
+      'findMessagesForQuery'
+    ];
+
+    it.each(PORT_METHODS)('refuses a connector without %s', async (missing) => {
+      const connector = Object.fromEntries(PORT_METHODS.map((method) => [method, () => {}]));
+      delete connector[missing];
+      jest.doMock('../../src/adapters/arangodb/conversation-store', () => ({
+        createConversationStore: () => connector
+      }));
+      let svc;
+      jest.isolateModules(() => {
+        // The fresh registry is the reset: this require yields a new instance.
+        svc = require('../../services/chat-history-service');
+      });
+      svc.initialized = false;
+      await expect(svc.init()).rejects.toThrow(
+        new RegExp(`does not implement the conversation-store port \\(${missing}\\)`)
+      );
+    });
   });
 
   describe('getConversation', () => {

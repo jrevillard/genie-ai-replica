@@ -130,17 +130,18 @@ function createConversationStore({ getDb }) {
     },
 
     async findQueryOwner(queryId) {
-      const cursor = await getDb().query(aql`FOR q IN queries FILTER q._key == ${queryId} RETURN q.userId`);
-      const ownerIds = await cursor.all();
+      const queryKey = documentKey(queryId);
+      const ownerIds = await all(aql`FOR q IN queries FILTER q._key == ${queryKey} RETURN q.userId`);
       // `found` is separate from the owner: a document without userId exists
       // but has no owner to compare against.
       return { found: ownerIds.length > 0, ownerId: ownerIds[0] };
     },
 
-    async findMessagesForQuery(queryId) {
+    findMessagesForQuery(queryId) {
+      const queryKey = documentKey(queryId);
       return all(aql`
         FOR edge IN queryMessages
-          FILTER edge._from == ${'queries/' + queryId}
+          FILTER edge._from == ${'queries/' + queryKey}
 
           FOR msg IN messages
             FILTER msg._id == edge._to

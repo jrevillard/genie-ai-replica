@@ -1,0 +1,570 @@
+#!/usr/bin/env bash
+# check-flag-gates.sh — the coercion gate for the deployment's profile/flag
+# gates. The playbook and the .env template compare their flags against a
+# STRING literal ("0"/"1"), so an operator who writes the value UNQUOTED in
+# group_vars (agent_enabled: 1) hands the gate an INTEGER — and Jinja does
+# not coerce an int to a string for equality (`1 == '1'` is False). The gate
+# then takes the wrong branch SILENTLY: the agent profile is dropped (the
+# deployment runs green and serves no agent tier), the observability profile
+# with it, the opea/legacy-query/letsencrypt profiles come ON when they
+# should be off, and the agent's unservable-search-mode refusal never fires.
+#
+# This script closes that class the way check-command-render.sh closes the
+# probe/heal command class: it EXTRACTS the gate expressions from deploy.yml
+# and env.j2 (never copies them — a copy would drift exactly the way the
+# original bug did), renders them through a real ansible run, and asserts
+# that a quoted value and an unquoted value gate IDENTICALLY. It also
+# renders the compose-profile list and runs the validation play that refuses
+# a value the gates cannot interpret.
+#
+# The flag set is DERIVED from the extracted expressions, not hardcoded: a
+# gate on a new flag is picked up by the probe, and the validation play's
+# domain table must cover exactly the flags the deployment gates on.
+#
+# Scope: the playbook's plays (pre_tasks, tasks, post_tasks, handlers, play
+# vars), the task files its imports/includes reach under deploy/ansible/
+# (string-form and dict-form `{file: ...}`, FQCN or short module name), and
+# the tasks of the roles it invokes. KNOWN BLIND SPOTS: a templated import
+# target and an include_role/import_role target are not walked — a gate
+# behind either is invisible to this gate. A gate that compares a variable
+# against 0/1 but is not a deployment flag (an rc check, a counter) is
+# listed in NOT_A_FLAG below — adding one there is a reviewed decision,
+# because it removes that comparison from the coverage check. A gate that
+# reads a NORMALISED flag against an UNQUOTED integer literal (`== 1`) is
+# dead in both spellings and fails the run outright.
+
+set -euo pipefail
+cd "$(dirname "$0")/../.." # repo root
+
+DEPLOY=deploy/ansible/deploy.yml
+ENVJ2=deploy/ansible/templates/env.j2
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+# The number of gate expressions the shipped playbook and template carry,
+# and how many of them read each flag (an expression reading two flags
+# counts for both). PINNED: adding, dropping or retargeting a gate changes
+# these numbers, and the script fails until they are updated — a silent
+# narrowing of the coverage is the defect this gate exists to close.
+EXPECTED_EXPRESSIONS=19
+EXPECTED_PER_FLAG='{"agent_enabled": 5, "agent_web_search_enabled": 2, "certbot_replicas": 3, "deploy_legacy_query": 2, "deploy_opea": 4, "enable_observability": 3, "okf_enabled": 1}'
+
+# ---------------------------------------------------------------------------
+# 1. Extract the gate expressions from the playbook and the .env template.
+#    The playbook is read as YAML; the template as text. A comparison
+#    against 0/1 whose subject is a bare variable that is neither a declared
+#    flag nor listed in NOT_A_FLAG fails the coverage check.
+# ---------------------------------------------------------------------------
+python3 - "$DEPLOY" "$ENVJ2" "$TMP" <<'PYEOF'
+import json, os, re, sys
+
+try:
+    import yaml
+except ImportError:
+    sys.exit("PyYAML is required to read the playbook (pip install pyyaml)")
+
+deploy, envj2, tmp = sys.argv[1], sys.argv[2], sys.argv[3]
+ANSIBLE_DIR = os.path.dirname(deploy)
+
+# Jinja/Ansible words that are not variables.
+STOP = {"and", "or", "not", "in", "if", "else", "is", "defined", "default", "string",
+        "trim", "length", "bool", "int", "match", "item", "key", "value", "pattern",
+        "accepted", "hostvars", "inventory_hostname", "search", "regex_search", "none",
+        "true", "false", "vars", "results", "stat", "exists", "count"}
+
+# Variables a gate may compare against 0/1 without being a deployment flag.
+NOT_A_FLAG = set()
+
+OP_RE = re.compile(r"==|!=|\bnot\s+in\b")
+# a comparison against the deployment's flag values: 0 or 1, quoted or not
+VALUE_RE = re.compile(r"(?<![\w.])['\"]?(0|1)['\"]?(?![0-9])")
+IDENT_RE = re.compile(r"\b([a-z_][a-z0-9_]*)\b")
+# a trailing filter chain: | default('0') | string | trim
+CHAIN_RE = re.compile(r"(?:\s*\|\s*[a-z_][a-z0-9_]*(?:\([^()]*\))?)+$")
+
+found = []
+flags = set()
+
+
+def subject_of(left):
+    """The variable a comparison reads, or None when it reads no variable
+    (an attribute read like `cmd.rc` is not a deployment flag)."""
+    left = left.rstrip()
+    if left.endswith(")"):
+        left = left[:-1].rstrip()
+    chain = CHAIN_RE.search(left)
+    if chain:
+        head = left[:chain.start()]
+        last = None
+        for m in IDENT_RE.finditer(head):
+            last = m
+        if last is None:
+            return None
+        if last.start() > 0 and head[last.start() - 1] == ".":
+            return None
+        return last.group(1)
+    for m in IDENT_RE.finditer(left):
+        if left[m.end():m.end() + 1] == ".":
+            # an attribute chain (item.rc, cmd.rc): not a bare variable
+            return None
+        if m.group(1) in STOP:
+            continue
+        return m.group(1)
+    return None
+
+
+def operand_of(expr, op_end):
+    """The comparison operand: the text after the operator, cut at the next
+    comparison and at the Jinja keywords that end the clause — so a quoted
+    literal belonging to a LATER leg of the same expression is never read
+    as this comparison's operand."""
+    tail = expr[op_end:]
+    cut = re.search(r"==|!=|\bnot\s+in\b|\b(?:if|else|or|and)\b", tail)
+    return tail[:cut.start()] if cut else tail
+
+
+def flag_subjects(expr):
+    """The flag variables this expression gates on, and any of them a
+    comparison reads against an UNQUOTED integer literal. After the
+    normalisation the flag is a STRING, so `== 1` is dead in both
+    spellings — the gate renders the same answer whatever the operator
+    wrote, which is the defect this script exists to close."""
+    out = []
+    dead = []
+    for m in OP_RE.finditer(expr):
+        left = expr[:m.start()]
+        operand = operand_of(expr, m.end())
+        if not VALUE_RE.search(operand[:32]):
+            continue
+        chain = CHAIN_RE.search(left.rstrip().rstrip(")").rstrip())
+        if chain and re.search(r"\|\s*(length|count)\b", chain.group(0)):
+            continue  # a length check, not a flag gate
+        subject = subject_of(left)
+        if subject is None:
+            continue
+        if subject in STOP or subject in NOT_A_FLAG:
+            continue
+        out.append(subject)
+        if not re.search(r"(?<![\w.])['\"][01]['\"]", operand[:32]):
+            dead.append(subject)
+    return out, dead
+
+
+def take(source, expr):
+    if not isinstance(expr, str):
+        return
+    expr = expr.strip()
+    subjects, dead = flag_subjects(expr)
+    if subjects:
+        found.append({"source": source, "expr": expr,
+                      "flags": sorted(set(subjects)),
+                      "dead_literal": sorted(set(dead))})
+        flags.update(subjects)
+
+
+def take_jinja(source, value):
+    """A vars entry holding a Jinja expression: {{ ... }} or {% if ... %}."""
+    if not isinstance(value, str):
+        return
+    m = re.search(r"\{\{\s*(.*?)\s*\}\}", value, re.S)
+    if m:
+        take(source, m.group(1))
+    for m in re.finditer(r"\{%\s*if\s+(.+?)\s*%\}", value, re.S):
+        take(source, m.group(1))
+
+
+def load_tasks(path, visited):
+    path = os.path.normpath(os.path.join(ANSIBLE_DIR, path))
+    if path in visited or not os.path.exists(path):
+        return []
+    visited.add(path)
+    try:
+        return yaml.safe_load(open(path)) or []
+    except yaml.composer.ComposerError:
+        sys.exit("task file %s carries more than one YAML document — this gate "
+                 "reads a single document; split the file or select the "
+                 "document explicitly" % path)
+
+
+def walk(tasks, visited):
+    for task in tasks or []:
+        if not isinstance(task, dict):
+            continue
+        when = task.get("when")
+        for cond in ([when] if isinstance(when, str) else (when or [])):
+            take(deploy, cond)
+        until = task.get("until")
+        if isinstance(until, str):
+            take(deploy, until)
+        for key in ("block", "rescue", "always"):
+            walk(task.get(key), visited)
+        for name, params in task.items():
+            # the import itself is the module: string-form
+            # (`- ansible.builtin.import_tasks: tasks/x.yml`) or dict-form.
+            # The module name may carry the FQCN — match the suffix.
+            if (isinstance(params, str)
+                    and name.split(".")[-1] in ("import_tasks", "include_tasks")
+                    and "{{" not in params):
+                walk(load_tasks(params, visited), visited)
+                continue
+            if not isinstance(params, dict):
+                continue
+            if name.endswith("assert"):
+                for cond in params.get("that") or []:
+                    take(deploy, cond)
+            if name.endswith("set_fact"):
+                for key_name, value in params.items():
+                    if key_name == "_compose_profiles":
+                        globals()["profile_block"] = value
+                    take_jinja(deploy, value)
+            if name.split(".")[-1] in ("import_tasks", "include_tasks"):
+                target = params.get("file")
+                if isinstance(target, str) and "{{" not in target:
+                    walk(load_tasks(target, visited), visited)
+        for key_name, value in (task.get("vars") or {}).items():
+            take_jinja(deploy, value)
+
+
+doc = yaml.safe_load(open(deploy))
+profile_block = None
+validation_domains = None
+validation_play = None
+visited = set()
+
+for play in doc:
+    name = play.get("name") or ""
+    if "Validate the deployment profile flags" in name:
+        validation_domains = ((play.get("vars") or {}).get("profile_flag_domains") or {})
+        validation_play = play
+    for key in ("pre_tasks", "tasks", "post_tasks", "handlers"):
+        walk(play.get(key), visited)
+    for key_name, value in (play.get("vars") or {}).items():
+        take_jinja(deploy, value)
+    for entry in play.get("roles") or []:
+        role = entry.get("role") if isinstance(entry, dict) else entry
+        if not isinstance(role, str):
+            continue
+        role_tasks = os.path.join("roles", role, "tasks")
+        if os.path.isdir(os.path.join(ANSIBLE_DIR, role_tasks)):
+            for fname in sorted(os.listdir(os.path.join(ANSIBLE_DIR, role_tasks))):
+                if fname.endswith(".yml") or fname.endswith(".yaml"):
+                    walk(load_tasks(os.path.join(role_tasks, fname), visited), visited)
+
+if profile_block is None:
+    sys.exit("could not extract the _compose_profiles block from %s" % deploy)
+if not validation_domains:
+    sys.exit("could not extract the profile_flag_domains table from %s" % deploy)
+if validation_play is None:
+    sys.exit("could not extract the validation play from %s" % deploy)
+
+# --- env.j2, as text -------------------------------------------------------
+for line in open(envj2).read().split("\n"):
+    stripped = line.strip()
+    if stripped.startswith("#"):
+        continue
+    m = re.search(r"\{%\s*if\s+(.+?)\s*%\}", line)
+    if m:
+        take(envj2, m.group(1))
+    m = re.match(r"^(?:\{%[^%]*%\}\s*)*([A-Z][A-Z0-9_]+)=\{\{(.*)\}\}\s*$", stripped)
+    if m:
+        take(envj2, m.group(2))
+
+# a gate that reads a NORMALISED flag against an unquoted integer literal is
+# dead in both spellings — the normalisation always produces a string, so
+# `== 1` never matches and the gate takes its else-branch whatever the
+# operator wrote. That is the silent-wrong-branch class itself.
+dead = []
+for entry in found:
+    for subject in entry["dead_literal"]:
+        if subject in validation_domains:
+            dead.append("%s (%s)" % (subject, entry["expr"][:80]))
+if dead:
+    sys.exit("a gate compares a NORMALISED flag against an unquoted integer literal "
+             "— dead in both spellings: %s. Quote the literal. (A gate that "
+             "normalises with `| int` is live with an unquoted literal — do not "
+             "convert it to this spelling; refactor the gate or document an "
+             "exception.)" % "; ".join(dead))
+
+with open(tmp + "/expressions.json", "w") as fh:
+    json.dump(found, fh, indent=1)
+with open(tmp + "/flags.json", "w") as fh:
+    json.dump(sorted(flags), fh)
+with open(tmp + "/domains.json", "w") as fh:
+    json.dump(sorted(validation_domains.keys()), fh)
+with open(tmp + "/profiles.j2", "w") as fh:
+    fh.write(profile_block if profile_block.endswith("\n") else profile_block + "\n")
+with open(tmp + "/validate.yml", "w") as fh:
+    yaml.safe_dump([validation_play], fh, default_flow_style=False, sort_keys=False)
+print("extracted %d gate expressions over %d flags" % (len(found), len(flags)))
+PYEOF
+
+EXPR_COUNT=$(python3 -c "import json,sys; print(len(json.load(open('$TMP/expressions.json'))))")
+[ "$EXPR_COUNT" -eq "$EXPECTED_EXPRESSIONS" ] ||
+  fail "$EXPR_COUNT gate expressions extracted (expected exactly $EXPECTED_EXPRESSIONS) — a gate was added, dropped or stopped being covered; update EXPECTED_EXPRESSIONS in this header with the change"
+
+python3 - "$TMP/expressions.json" "$EXPECTED_PER_FLAG" <<'PYEOF'
+import json, sys
+from collections import Counter
+found = json.load(open(sys.argv[1]))
+expected = json.loads(sys.argv[2])
+counts = Counter()
+for entry in found:
+    for flag in entry["flags"]:
+        counts[flag] += 1
+diffs = []
+for flag in sorted(set(expected) | set(counts)):
+    want, got = expected.get(flag), counts.get(flag, 0)
+    if want != got:
+        diffs.append("%s reads %d gates (pinned %s)" % (flag, got, want))
+if diffs:
+    print("FAIL: the gate census drifted — %s. Update EXPECTED_PER_FLAG in this "
+          "header with the change." % "; ".join(diffs), file=sys.stderr)
+    sys.exit(1)
+PYEOF
+
+# The loud refusal must cover EXACTLY the flags the deployment gates on: a
+# gate on a flag the validation play does not know would take the wrong
+# branch in silence — the defect this script exists to close.
+python3 - "$TMP/flags.json" "$TMP/domains.json" <<'PYEOF'
+import json, sys
+flags = set(json.load(open(sys.argv[1])))
+domains = set(json.load(open(sys.argv[2])))
+missing = flags - domains
+extra = domains - flags
+if missing:
+    print("FAIL: the deployment gates on %s but the validation play does not validate them — "
+          "add the flag to profile_flag_domains, or (if the comparison is not a deployment "
+          "flag) list it in NOT_A_FLAG in tests/ansible-flags/check-flag-gates.sh"
+          % sorted(missing), file=sys.stderr)
+    sys.exit(1)
+if extra:
+    print("FAIL: the validation play validates %s but no gate reads them" % sorted(extra),
+          file=sys.stderr)
+    sys.exit(1)
+PYEOF
+
+# The README's accepted-value table hand-copies the domain contract — the
+# one copy in this branch the extraction doctrine does not cover — so pin
+# it: every flag the validation play validates must be listed there.
+python3 - "$TMP/domains.json" <<'PYEOF'
+import json, sys
+domains = json.load(open(sys.argv[1]))
+readme = open("deploy/ansible/README.md").read()
+missing = [f for f in domains if "`%s`" % f not in readme]
+if missing:
+    print("FAIL: the README's Flag values table does not list %s — the accepted-value "
+          "contract lives in deploy.yml's profile_flag_domains and in the README, and "
+          "one of them drifted" % missing, file=sys.stderr)
+    sys.exit(1)
+PYEOF
+
+# ---------------------------------------------------------------------------
+# 2. The probe: one ansible run renders EVERY extracted expression under
+#    EVERY case — the whole flag set at 1, the whole set at 0, and each
+#    flag alone at 1 (the rest at 0). One flag at a time is what an OR-ed
+#    expression needs: with every flag at 1, one leg of
+#    `okf_enabled or agent_web_search_enabled` always masks the other.
+#    The probe runs twice — the quoted and the unquoted spelling — and the
+#    two must render EXACTLY the same.
+# ---------------------------------------------------------------------------
+# The probe playbook is GENERATED: each extracted expression is embedded in
+# the template SOURCE (an expression handed to a loop as an ITEM would be
+# rendered as its source text, and the two spellings would then compare
+# equal no matter what the gate decided), and the per-case values bind the
+# DERIVED flag set — a gate on a new flag must be probed like the others.
+python3 - "$TMP" <<'PYEOF'
+import json, os, sys
+tmp = sys.argv[1]
+expressions = json.load(open(tmp + "/expressions.json"))
+flags = json.load(open(tmp + "/flags.json"))
+
+# the probe playbook: each extracted expression is embedded in the template
+# SOURCE (an expression handed to a loop as an ITEM would be rendered as its
+# source text, and the two spellings would then compare equal no matter what
+# the gate decided), and the per-case values bind the DERIVED flag set — a
+# gate on a new flag must be probed like the others.
+lines = [
+    "- name: GENIE.AI profile-gate probe",
+    "  hosts: localhost",
+    "  connection: local",
+    "  gather_facts: false",
+    "  vars:",
+    "    deploy_dir: /opt/genieai",
+    "  tasks:",
+    "    - name: Render the extracted gate expressions under each case",
+    "      ansible.builtin.set_fact:",
+    '        _probe: "{{ _probe | default([]) + [rendered] }}"',
+    "      vars:",
+    "        rendered: |",
+]
+lines += ["          {{ %s }}" % e["expr"] for e in expressions]
+lines += ['        %s: "{{ item.%s }}"' % (f, f) for f in flags]
+lines += [
+    '      loop: "{{ cases }}"',
+    "    - name: Persist the rendered results",
+    "      ansible.builtin.copy:",
+    '        content: "{{ _probe | to_json }}\\n"',
+    '        dest: "{{ probe_out }}"',
+]
+with open(os.path.join(tmp, "probe.yml"), "w") as fh:
+    fh.write("\n".join(lines) + "\n")
+
+# the case matrix: the whole flag set at 1, the whole set at 0, and each
+# flag alone at 1 (the rest at 0) — one flag at a time is what an OR-ed
+# expression needs, or one leg always masks the other.
+for spelling in ("quoted", "unquoted"):
+    def value(flag, on):
+        return ("1" if on else "0") if spelling == "quoted" else (1 if on else 0)
+    cases = []
+    for on_all in (True, False):
+        cases.append({f: value(f, on_all) for f in flags})
+    for flag in flags:
+        cases.append({f: value(f, f == flag) for f in flags})
+    with open(os.path.join(tmp, "cases-%s.json" % spelling), "w") as fh:
+        json.dump({"cases": cases,
+                   "probe_out": os.path.join(tmp, "out-%s.txt" % spelling)}, fh)
+PYEOF
+
+for spelling in quoted unquoted; do
+  ansible-playbook -i localhost, "$TMP/probe.yml" -e "@$TMP/cases-$spelling.json" \
+    > "$TMP/probe-$spelling.log" 2>&1 ||
+    { tail -20 "$TMP/probe-$spelling.log" >&2; fail "probe run ($spelling) failed"; }
+done
+
+# The probe must not be vacuous: the cases have to render DIFFERENT
+# results, and each flag-alone case must differ from the all-zero case —
+# a flag whose value never reaches its own expressions would render the
+# same whatever the gate decided.
+python3 - "$TMP/out-quoted.txt" <<'PYEOF'
+import json, sys
+cases = json.loads(open(sys.argv[1]).read())
+if len(set(cases)) < 2:
+    print("FAIL: every probe case rendered the same result — the per-case flag "
+          "values do not reach the expressions", file=sys.stderr)
+    sys.exit(1)
+flags = json.load(open(sys.argv[1].replace("out-quoted.txt", "flags.json")))
+for i, flag in enumerate(flags):
+    alone = cases[2 + i]
+    zero = cases[1]
+    if alone == zero:
+        print("FAIL: setting %s alone does not change any gate result — the flag "
+              "never reaches the expressions that gate on it" % flag, file=sys.stderr)
+        sys.exit(1)
+PYEOF
+
+if ! python3 - "$TMP/out-quoted.txt" "$TMP/out-unquoted.txt" <<'PYEOF'
+import json, sys
+quoted = json.loads(open(sys.argv[1]).read())
+unquoted = json.loads(open(sys.argv[2]).read())
+if quoted == unquoted:
+    sys.exit(0)
+print("--- the gate results differ between the quoted and the unquoted spelling ---",
+      file=sys.stderr)
+if len(quoted) != len(unquoted):
+    print("  case counts differ: %d vs %d" % (len(quoted), len(unquoted)), file=sys.stderr)
+for index, (a, b) in enumerate(zip(quoted, unquoted)):
+    if a == b:
+        continue
+    print("  case %d:" % (index + 1), file=sys.stderr)
+    for line, (x, y) in enumerate(zip(a.splitlines(), b.splitlines()), 1):
+        if x != y:
+            print("    expression %d: quoted %r vs unquoted %r" % (line, x, y), file=sys.stderr)
+sys.exit(1)
+PYEOF
+then
+  fail "a gate reads the flag's raw type — the quoted and the unquoted value do not gate identically"
+fi
+
+# ---------------------------------------------------------------------------
+# 3. The compose-profile list: the agent profile must be present when
+#    agent_enabled is 1 (in BOTH spellings) and absent when it is 0, and
+#    the opea profile must be absent when deploy_opea is 0 (in BOTH
+#    spellings — the unquoted 0 used to leave the profile ON).
+# ---------------------------------------------------------------------------
+cat > "$TMP/profile.yml" <<YAML
+- name: GENIE.AI compose-profile render
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    deploy_legacy_query: "0"
+    certbot_replicas: "0"
+    enable_observability: "0"
+  tasks:
+    - name: Render the extracted profile list under each case
+      ansible.builtin.template:
+        src: $TMP/profiles.j2
+        dest: "{{ profile_out }}"
+      vars:
+        agent_enabled: "{{ item.agent_enabled }}"
+        deploy_opea: "{{ item.deploy_opea }}"
+        profile_out: "{{ item.profile_out }}"
+      loop: "{{ cases }}"
+YAML
+
+python3 - "$TMP" <<'PYEOF'
+import json, os, sys
+tmp = sys.argv[1]
+cases = []
+for spelling in ("quoted", "unquoted"):
+    def value(on):
+        return ("1" if on else "0") if spelling == "quoted" else (1 if on else 0)
+    for name, (agent_on, opea_on) in (("agent-on", (True, True)),
+                                      ("agent-off", (False, True)),
+                                      ("opea-off", (False, False))):
+        cases.append({"name": name + ("-unquoted" if spelling == "unquoted" else ""),
+                      "agent_enabled": value(agent_on),
+                      "deploy_opea": value(opea_on),
+                      "profile_out": os.path.join(tmp, "profile-%s-%s.txt" % (name, spelling))})
+with open(os.path.join(tmp, "profile-cases.json"), "w") as fh:
+    json.dump({"cases": cases}, fh)
+PYEOF
+
+ansible-playbook -i localhost, "$TMP/profile.yml" -e "@$TMP/profile-cases.json" \
+  > "$TMP/profile.log" 2>&1 ||
+  { tail -20 "$TMP/profile.log" >&2; fail "profile render failed"; }
+
+for case in agent-on-quoted agent-on-unquoted; do
+  grep -q -- "--profile agent" "$TMP/profile-$case.txt" ||
+    fail "the agent profile is missing with agent_enabled=1 ($case)"
+done
+for case in agent-off-quoted agent-off-unquoted; do
+  grep -q -- "--profile agent" "$TMP/profile-$case.txt" &&
+    fail "the agent profile is present with agent_enabled=0 ($case)"
+done
+for case in opea-off-quoted opea-off-unquoted; do
+  grep -q -- "--profile opea" "$TMP/profile-$case.txt" &&
+    fail "the opea profile is present with deploy_opea=0 ($case)"
+done
+
+# ---------------------------------------------------------------------------
+# 4. The loud refusal: the validation play must ACCEPT the unquoted
+#    integer (the value is interpretable), accept an UNSET flag, and REFUSE
+#    a value no gate can interpret — naming the flag, not just failing.
+# ---------------------------------------------------------------------------
+RC=0; ansible-playbook -i localhost, "$TMP/validate.yml" -e '{"agent_enabled": "yes"}' \
+  > "$TMP/garbage.log" 2>&1 || RC=$?
+[ "$RC" -ne 0 ] || fail "the validation play accepted a value no gate can interpret"
+grep -q "agent_enabled" "$TMP/garbage.log" ||
+  { tail -20 "$TMP/garbage.log" >&2; fail "the refusal does not name the offending flag"; }
+
+# An EMPTY value is a value no gate can read either: the two gate families
+# would disagree about it (the count gates read it as "on", the .env rows
+# as "absent"), so it is refused like any other unreadable value.
+RC=0; ansible-playbook -i localhost, "$TMP/validate.yml" -e '{"agent_enabled": ""}' \
+  > "$TMP/empty.log" 2>&1 || RC=$?
+[ "$RC" -ne 0 ] || fail "the validation play accepted an EMPTY flag value"
+
+ansible-playbook -i localhost, "$TMP/validate.yml" -e '{"agent_enabled": 1, "deploy_opea": 1}' \
+  > "$TMP/unquoted.log" 2>&1 ||
+  { tail -20 "$TMP/unquoted.log" >&2; fail "the validation play refused an interpretable unquoted integer"; }
+
+ansible-playbook -i localhost, "$TMP/validate.yml" \
+  > "$TMP/unset.log" 2>&1 ||
+  { tail -20 "$TMP/unset.log" >&2; fail "the validation play refused an UNSET flag"; }
+
+echo "OK: $EXPR_COUNT gate expressions gate identically in the quoted and the unquoted spelling (every flag alone and in bulk);"
+echo "OK: the compose-profile list renders the agent profile iff agent_enabled=1 (both spellings);"
+echo "OK: the validation play refuses an uninterpretable or empty value, naming the flag, and accepts the unquoted integer and the unset flag."

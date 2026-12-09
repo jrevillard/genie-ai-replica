@@ -28,6 +28,75 @@
       ansible.builtin.debug:
         msg: "Deploying to {{ inventory_hostname }} (groups: {{ group_names | join(', ') }})"
 
+# The profile/flag gates of this playbook read their flag through ONE
+# spelling — `| string | trim` before every comparison — and this play
+# refuses a value that spelling cannot interpret BEFORE any gate runs.
+# An operator who writes the value UNQUOTED in group_vars
+# (agent_enabled: 1) hands the gate an INTEGER, and Jinja does not
+# coerce an int to a string for equality (`1 == '1'` is False): a bare
+# comparison against the string literal then takes the wrong branch
+# SILENTLY — the agent profile is dropped (the deployment runs green and
+# serves no agent tier), the observability profile is dropped with it,
+# the opea/legacy-query profiles come ON when they should be off, and
+# the agent's unservable-search-mode refusal never fires. A value no
+# gate can read must stop the deployment, not park a tier in silence.
+- name: GENIE.AI - Validate the deployment profile flags
+  hosts: all
+  gather_facts: false
+  # `always`: the gates live in TAGGED plays (install, prepare, deploy),
+  # and a tagged re-run (--tags install) would otherwise skip this
+  # validation and gate on an uninterpretable value again.
+  tags: always
+  vars:
+    # flag -> the value spellings its gate can interpret.
+    # A switch (gated `== '1'`): 0 or 1 — the compose side reads the
+    # same variable as a replica count, so a value above 1 would say
+    # "on" there and "off" here.
+    # A count (gated `!= '0'`): a non-negative integer — the replica
+    # count the compose side reads.
+    profile_flag_domains:
+      agent_enabled:
+        pattern: '^(0|1)$'
+        accepted: '0 (off) or 1 (on)'
+      agent_web_search_enabled:
+        pattern: '^(0|1)$'
+        accepted: '0 (off) or 1 (on)'
+      enable_observability:
+        pattern: '^(0|1)$'
+        accepted: '0 (off) or 1 (on)'
+      okf_enabled:
+        pattern: '^(0|1)$'
+        accepted: '0 (off) or 1 (on)'
+      deploy_opea:
+        pattern: '^[0-9]+$'
+        accepted: 'a non-negative integer (0 = not deployed)'
+      deploy_legacy_query:
+        pattern: '^[0-9]+$'
+        accepted: 'a non-negative integer (0 = not deployed)'
+      certbot_replicas:
+        pattern: '^[0-9]+$'
+        accepted: 'a non-negative integer (0 = not deployed)'
+  tasks:
+    - name: Refuse a profile flag value this deployment cannot interpret
+      ansible.builtin.assert:
+        that:
+          # the flag is read the way the gates read it — the plain
+          # variable, with the whole precedence chain (extra vars, play
+          # vars, facts) — so the validated value is the consumed one.
+          # An UNSET flag is the deployment's own default; a flag set to
+          # an empty value is a value no gate can read, and is refused
+          # like any other.
+          - item.key not in hostvars[inventory_hostname]
+            or (lookup('vars', item.key) | string | trim) is match(item.value.pattern)
+        fail_msg: >-
+          {{ item.key }} is set to "{{ lookup('vars', item.key, default='') }}",
+          which this deployment cannot interpret. Accepted: {{ item.value.accepted }}.
+          Set it to an accepted value in group_vars/<env>/vars.yml.
+        quiet: true
+      loop: "{{ profile_flag_domains | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+
 - name: GENIE.AI - System preparation and Docker installation
   hosts: all
   tags: [install]
@@ -43,7 +112,7 @@
     - name: Skip NVIDIA toolkit when deploy_opea is 0
       ansible.builtin.debug:
         msg: "DEPLOY_OPEA=0 — skipping NVIDIA Container Toolkit installation"
-      when: deploy_opea == "0"
+      when: (deploy_opea | default('1') | string | trim) == "0"
 
     - block:
         - name: Ensure NVIDIA Container Toolkit GPG key
@@ -149,7 +218,7 @@
           failed_when: "'nvidia' not in nvidia_verify.stdout"
           changed_when: false
 
-      when: deploy_opea != "0"
+      when: (deploy_opea | default('1') | string | trim) != "0"
 
   handlers:
     - name: Restart Docker
@@ -299,18 +368,18 @@
             dest: "{{ deploy_dir }}/{{ compose_file }}"
         # otel-collector is always-on — config bind-mount ships in every deploy; grafana dashboards stay gated.
         _deploy_files_obs: [{'src': 'configs/otel/otel-collector-config.yaml', 'dest': '{{ deploy_dir }}/configs/otel/otel-collector-config.yaml'}]
-        _deploy_files_certbot: "{{ [{'src': 'api-gateway-solution/certbot/entrypoint.sh', 'dest': deploy_dir + '/api-gateway-solution/certbot/entrypoint.sh', 'mode': '0755'}] if certbot_replicas | default('0') != '0' else [] }}"
+        _deploy_files_certbot: "{{ [{'src': 'api-gateway-solution/certbot/entrypoint.sh', 'dest': deploy_dir + '/api-gateway-solution/certbot/entrypoint.sh', 'mode': '0755'}] if (certbot_replicas | default('0') | string | trim) != '0' else [] }}"
         # The tool catalog — the agent's deployment file. Seeded only when
         # the agent service is enabled: the bind mount's source has to
         # exist on the node (swarmkit silently creates a missing bind
         # source ROOT-owned, and the service then reads a directory).
-        _deploy_files_agent: "{{ [{'src': 'configs/agent/tool-catalog.json', 'dest': deploy_dir + '/configs/agent/tool-catalog.json'}] if agent_enabled | default('0') == '1' else [] }}"
+        _deploy_files_agent: "{{ [{'src': 'configs/agent/tool-catalog.json', 'dest': deploy_dir + '/configs/agent/tool-catalog.json'}] if (agent_enabled | default('0') | string | trim) == '1' else [] }}"
         # The searxng settings — the agent's web-search deployment file. The
         # JSON API rides THIS file; seeded only when web search is enabled
         # (the bind mount's source has to exist on the node — swarmkit
         # silently creates a missing bind source ROOT-owned, and the
         # service then serves the upstream default, whose JSON API is off).
-        _deploy_files_searxng: "{{ [{'src': 'configs/agent/searxng-settings.yml', 'dest': deploy_dir + '/configs/agent/searxng-settings.yml'}] if agent_web_search_enabled | default('0') == '1' else [] }}"
+        _deploy_files_searxng: "{{ [{'src': 'configs/agent/searxng-settings.yml', 'dest': deploy_dir + '/configs/agent/searxng-settings.yml'}] if (agent_web_search_enabled | default('0') | string | trim) == '1' else [] }}"
 
     - name: Ensure deploy directory exists
       become_user: root
@@ -363,7 +432,7 @@
         label: "{{ item.src }}"
 
     - name: Download Grafana dashboards (observability)
-      when: enable_observability | default('0') == '1'
+      when: (enable_observability | default('0') | string | trim) == '1'
       block:
         - name: Ensure grafana provisioning dir exists
           ansible.builtin.file:
@@ -688,7 +757,7 @@
           # the store is provisioned, corpus reads that come back empty (the
           # agent's own store demand stays dark unless the deployment declares
           # AGENT_MEMORY_ENABLED=1) - not a boot failure of the whole stack.
-          - agent_enabled | default('0') != '1' or (agent_arango_password | default('') | length > 0)
+          - (agent_enabled | default('0') | string | trim) != '1' or (agent_arango_password | default('') | length > 0)
         fail_msg: >-
           Missing required vault variable(s).
           Edit the vault file for your environment (group_vars/&lt;env&gt;.vault) and set all secrets:
@@ -767,7 +836,7 @@
           agent lane already runs hybrid retrieval by default while
           RETRIEVER_HYBRID_RETRIEVAL_ENABLED is on — or switch the agent tier off.
         quiet: true
-      when: agent_enabled | default('0') == '1'
+      when: (agent_enabled | default('0') | string | trim) == '1'
 
     - name: Generate .env file from template
       ansible.builtin.template:
@@ -788,11 +857,11 @@
         # profile above: a deployment that never opts in keeps today's
         # service list.
         _compose_profiles: >-
-          {% if deploy_opea is not defined or deploy_opea != '0' %}--profile opea {% endif %}
-          {% if deploy_legacy_query is defined and deploy_legacy_query != '0' %}--profile legacy-query {% endif %}
-          {% if certbot_replicas is defined and certbot_replicas != '0' %}--profile letsencrypt {% endif %}
-          {% if enable_observability is defined and enable_observability == '1' %}--profile observability {% endif %}
-          {% if agent_enabled | default('0') == '1' %}--profile agent {% endif %}
+          {% if (deploy_opea | default('1') | string | trim) != '0' %}--profile opea {% endif %}
+          {% if (deploy_legacy_query | default('0') | string | trim) != '0' %}--profile legacy-query {% endif %}
+          {% if (certbot_replicas | default('0') | string | trim) != '0' %}--profile letsencrypt {% endif %}
+          {% if (enable_observability | default('0') | string | trim) == '1' %}--profile observability {% endif %}
+          {% if (agent_enabled | default('0') | string | trim) == '1' %}--profile agent {% endif %}
 
     - name: Validate compose configuration
       ansible.builtin.shell: >
@@ -981,7 +1050,7 @@
       until: agent_run_store_tasks.stdout | default('') is search('Complete')
       retries: "{{ (deploy_stabilization_timeout | int) // 30 }}"
       delay: 30
-      when: agent_enabled | default('0') == '1'
+      when: (agent_enabled | default('0') | string | trim) == '1'
 
     - name: Smoke test - backend health
       ansible.builtin.uri:

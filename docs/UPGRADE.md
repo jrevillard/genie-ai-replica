@@ -8,6 +8,21 @@ change requires manual action from deployers.
 
 ## Unreleased
 
+### Deployment flags are validated: a value outside the accepted set stops the deployment
+
+The Ansible deployment now validates its profile flags before any gate
+runs (`agent_enabled`, `agent_web_search_enabled`, `enable_observability`,
+`okf_enabled` accept `0` or `1`; `deploy_opea`, `deploy_legacy_query`,
+`certbot_replicas` accept a non-negative integer). A deployment that sets
+one of them to a value outside its accepted set — a replica count on a
+switch, an empty value, a boolean (`agent_enabled: yes`) — now STOPS the
+deployment with the flag named, where before the gate silently took the
+wrong branch and the deployment ran green in a half-state.
+
+**Manual step required.** At upgrade, check the values in
+`group_vars/<env>/vars.yml`: any flag outside the accepted set must be
+corrected before the deployment runs. Quoting is optional — an unquoted
+`agent_enabled: 1` now gates identically to `agent_enabled: "1"`.
 ### The agent service's run surface now authenticates the caller
 
 `POST /v1/runs` on the agent service refuses every caller that cannot

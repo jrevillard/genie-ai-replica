@@ -179,6 +179,26 @@ describe('ChatHistoryService', () => {
     });
   });
 
+  describe('conversation-store wiring', () => {
+    afterEach(() => {
+      jest.dontMock('../../src/adapters/arangodb/conversation-store');
+    });
+
+    it('refuses a connector that does not implement the port', async () => {
+      jest.doMock('../../src/adapters/arangodb/conversation-store', () => ({
+        createConversationStore: () => ({})
+      }));
+      let svc;
+      jest.isolateModules(() => {
+        const ChatHistory = require('../../services/chat-history-service');
+        if (ChatHistory.instance) delete ChatHistory.instance;
+        svc = require('../../services/chat-history-service');
+      });
+      svc.initialized = false;
+      await expect(svc.init()).rejects.toThrow(/does not implement the conversation-store port/);
+    });
+  });
+
   describe('getConversation', () => {
     it('should return the store detail for the conversation', async () => {
       mockConversations.document.mockResolvedValue({ _key: 'conv-1', title: 't' });

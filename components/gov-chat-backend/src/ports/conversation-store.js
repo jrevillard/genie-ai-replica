@@ -7,6 +7,12 @@
 //   The conversation document merged with its messages (each carrying its
 //   query id when a query produced it), its categories, its owners and its
 //   linked files. Rejects when the conversation does not exist.
+//   The conversation document is returned AS STORED, its ArangoDB fields
+//   (_key, _id) included: the HTTP surface addresses conversations by _key
+//   today, so shaping it to a transport-free DTO is a change to make with
+//   its consumers, not under them.
 //
-// Implemented by adapters/arangodb/conversation-store; injected by host.
+// Implemented by adapters/arangodb/conversation-store. Wired by the legacy
+// chat-history service during the migration; the host injects it once that
+// service moves.
 module.exports = {};

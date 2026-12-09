@@ -318,7 +318,10 @@ describe('adapters/arangodb conversation-store', () => {
     const [template] = db.query.mock.calls[0];
     expect(template.query).toMatch(/IN userFolders\b/);
     expect(template.query).toMatch(/IN folderConversations\b/);
-    expect(template.query).toContain('FILTER folder != null');
+    // Position matters: the guard must run on the outer edge, before the
+    // filters that treat a null folder as passing.
+    expect(template.query.indexOf('FILTER folder != null')).toBeGreaterThan(-1);
+    expect(template.query.indexOf('FILTER folder != null')).toBeLessThan(template.query.indexOf('archiveCondition'));
     expect(template.query).toContain('conversationCount: conversationCount');
     expect(template.query).toContain('childFolderCount: childFolderCount');
     // Exact order: user path, includeArchived, parentFolderId (the second

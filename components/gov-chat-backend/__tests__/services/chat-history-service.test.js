@@ -634,6 +634,8 @@ describe('ChatHistoryService', () => {
   });
 
   describe('getUserFolders', () => {
+    afterEach(() => jest.restoreAllMocks());
+
     it('delegates to the conversation store with the key and filters', async () => {
       const store = jest
         .spyOn(chatHistoryService.conversationStore, 'findUserFolders')
@@ -647,7 +649,6 @@ describe('ChatHistoryService', () => {
 
       expect(store).toHaveBeenCalledWith('user-1', { includeArchived: true, parentFolderId: 'p1' });
       expect(result).toEqual([{ _key: 'folder-1' }]);
-      store.mockRestore();
     });
   });
 

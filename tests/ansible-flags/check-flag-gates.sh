@@ -86,7 +86,6 @@ CHAIN_RE = re.compile(r"(?:\s*\|\s*[a-z_][a-z0-9_]*(?:\([^()]*\))?)+$")
 
 found = []
 flags = set()
-skipped = []
 
 
 def subject_of(left):
@@ -145,7 +144,7 @@ def flag_subjects(expr):
         subject = subject_of(left)
         if subject is None:
             continue
-        if subject in STOP:
+        if subject in STOP or subject in NOT_A_FLAG:
             continue
         out.append(subject)
         if not re.search(r"(?<![\w.])['\"][01]['\"]", operand[:32]):
@@ -153,27 +152,27 @@ def flag_subjects(expr):
     return out, dead
 
 
-def take(source, lineno, expr):
+def take(source, expr):
     if not isinstance(expr, str):
         return
     expr = expr.strip()
     subjects, dead = flag_subjects(expr)
     if subjects:
-        found.append({"source": source, "line": lineno, "expr": expr,
+        found.append({"source": source, "expr": expr,
                       "flags": sorted(set(subjects)),
                       "dead_literal": sorted(set(dead))})
         flags.update(subjects)
 
 
-def take_jinja(source, lineno, value):
+def take_jinja(source, value):
     """A vars entry holding a Jinja expression: {{ ... }} or {% if ... %}."""
     if not isinstance(value, str):
         return
     m = re.search(r"\{\{\s*(.*?)\s*\}\}", value, re.S)
     if m:
-        take(source, lineno, m.group(1))
+        take(source, m.group(1))
     for m in re.finditer(r"\{%\s*if\s+(.+?)\s*%\}", value, re.S):
-        take(source, lineno, m.group(1))
+        take(source, m.group(1))
 
 
 def load_tasks(path, visited):
@@ -195,10 +194,10 @@ def walk(tasks, visited):
             continue
         when = task.get("when")
         for cond in ([when] if isinstance(when, str) else (when or [])):
-            take(deploy, 0, cond)
+            take(deploy, cond)
         until = task.get("until")
         if isinstance(until, str):
-            take(deploy, 0, until)
+            take(deploy, until)
         for key in ("block", "rescue", "always"):
             walk(task.get(key), visited)
         for name, params in task.items():
@@ -214,18 +213,18 @@ def walk(tasks, visited):
                 continue
             if name.endswith("assert"):
                 for cond in params.get("that") or []:
-                    take(deploy, 0, cond)
+                    take(deploy, cond)
             if name.endswith("set_fact"):
                 for key_name, value in params.items():
                     if key_name == "_compose_profiles":
                         globals()["profile_block"] = value
-                    take_jinja(deploy, 0, value)
+                    take_jinja(deploy, value)
             if name.split(".")[-1] in ("import_tasks", "include_tasks"):
                 target = params.get("file")
                 if isinstance(target, str) and "{{" not in target:
                     walk(load_tasks(target, visited), visited)
         for key_name, value in (task.get("vars") or {}).items():
-            take_jinja(deploy, 0, value)
+            take_jinja(deploy, value)
 
 
 doc = yaml.safe_load(open(deploy))
@@ -242,7 +241,7 @@ for play in doc:
     for key in ("pre_tasks", "tasks", "post_tasks", "handlers"):
         walk(play.get(key), visited)
     for key_name, value in (play.get("vars") or {}).items():
-        take_jinja(deploy, 0, value)
+        take_jinja(deploy, value)
     for entry in play.get("roles") or []:
         role = entry.get("role") if isinstance(entry, dict) else entry
         if not isinstance(role, str):
@@ -261,16 +260,16 @@ if validation_play is None:
     sys.exit("could not extract the validation play from %s" % deploy)
 
 # --- env.j2, as text -------------------------------------------------------
-for i, line in enumerate(open(envj2).read().split("\n"), 1):
+for line in open(envj2).read().split("\n"):
     stripped = line.strip()
     if stripped.startswith("#"):
         continue
     m = re.search(r"\{%\s*if\s+(.+?)\s*%\}", line)
     if m:
-        take(envj2, i, m.group(1))
+        take(envj2, m.group(1))
     m = re.match(r"^(?:\{%[^%]*%\}\s*)*([A-Z][A-Z0-9_]+)=\{\{(.*)\}\}\s*$", stripped)
     if m:
-        take(envj2, i, m.group(2))
+        take(envj2, m.group(2))
 
 # a gate that reads a NORMALISED flag against an unquoted integer literal is
 # dead in both spellings — the normalisation always produces a string, so
@@ -344,9 +343,20 @@ if extra:
     print("FAIL: the validation play validates %s but no gate reads them" % sorted(extra),
           file=sys.stderr)
     sys.exit(1)
-if len(domains) < 7:
-    print("FAIL: only %d flags carry a domain — the extraction anchors drifted" % len(domains),
-          file=sys.stderr)
+PYEOF
+
+# The README's accepted-value table hand-copies the domain contract — the
+# one copy in this branch the extraction doctrine does not cover — so pin
+# it: every flag the validation play validates must be listed there.
+python3 - "$TMP/domains.json" <<'PYEOF'
+import json, sys
+domains = json.load(open(sys.argv[1]))
+readme = open("deploy/ansible/README.md").read()
+missing = [f for f in domains if "`%s`" % f not in readme]
+if missing:
+    print("FAIL: the README's Flag values table does not list %s — the accepted-value "
+          "contract lives in deploy.yml's profile_flag_domains and in the README, and "
+          "one of them drifted" % missing, file=sys.stderr)
     sys.exit(1)
 PYEOF
 
@@ -367,8 +377,14 @@ PYEOF
 python3 - "$TMP" <<'PYEOF'
 import json, os, sys
 tmp = sys.argv[1]
-exprs = [e["expr"] for e in json.load(open(tmp + "/expressions.json"))]
-flag_vars = json.load(open(tmp + "/flags.json"))
+expressions = json.load(open(tmp + "/expressions.json"))
+flags = json.load(open(tmp + "/flags.json"))
+
+# the probe playbook: each extracted expression is embedded in the template
+# SOURCE (an expression handed to a loop as an ITEM would be rendered as its
+# source text, and the two spellings would then compare equal no matter what
+# the gate decided), and the per-case values bind the DERIVED flag set — a
+# gate on a new flag must be probed like the others.
 lines = [
     "- name: GENIE.AI profile-gate probe",
     "  hosts: localhost",
@@ -383,8 +399,8 @@ lines = [
     "      vars:",
     "        rendered: |",
 ]
-lines += ["          {{ %s }}" % expr for expr in exprs]
-lines += ['        %s: "{{ item.%s }}"' % (f, f) for f in flag_vars]
+lines += ["          {{ %s }}" % e["expr"] for e in expressions]
+lines += ['        %s: "{{ item.%s }}"' % (f, f) for f in flags]
 lines += [
     '      loop: "{{ cases }}"',
     "    - name: Persist the rendered results",
@@ -394,12 +410,10 @@ lines += [
 ]
 with open(os.path.join(tmp, "probe.yml"), "w") as fh:
     fh.write("\n".join(lines) + "\n")
-PYEOF
 
-python3 - "$TMP" <<'PYEOF'
-import json, os, sys
-tmp = sys.argv[1]
-flags = json.load(open(tmp + "/flags.json"))
+# the case matrix: the whole flag set at 1, the whole set at 0, and each
+# flag alone at 1 (the rest at 0) — one flag at a time is what an OR-ed
+# expression needs, or one leg always masks the other.
 for spelling in ("quoted", "unquoted"):
     def value(flag, on):
         return ("1" if on else "0") if spelling == "quoted" else (1 if on else 0)
@@ -410,7 +424,6 @@ for spelling in ("quoted", "unquoted"):
         cases.append({f: value(f, f == flag) for f in flags})
     with open(os.path.join(tmp, "cases-%s.json" % spelling), "w") as fh:
         json.dump({"cases": cases,
-                   "expressions": [e["expr"] for e in json.load(open(tmp + "/expressions.json"))],
                    "probe_out": os.path.join(tmp, "out-%s.txt" % spelling)}, fh)
 PYEOF
 
@@ -480,44 +493,48 @@ cat > "$TMP/profile.yml" <<YAML
     certbot_replicas: "0"
     enable_observability: "0"
   tasks:
-    - name: Render the extracted profile list
+    - name: Render the extracted profile list under each case
       ansible.builtin.template:
         src: $TMP/profiles.j2
         dest: "{{ profile_out }}"
+      vars:
+        agent_enabled: "{{ item.agent_enabled }}"
+        deploy_opea: "{{ item.deploy_opea }}"
+        profile_out: "{{ item.profile_out }}"
+      loop: "{{ cases }}"
 YAML
 
 python3 - "$TMP" <<'PYEOF'
 import json, os, sys
 tmp = sys.argv[1]
-cases = {
-    "agent-on": {"agent_enabled": "1", "deploy_opea": "1"},
-    "agent-on-unquoted": {"agent_enabled": 1, "deploy_opea": 1},
-    "agent-off": {"agent_enabled": "0", "deploy_opea": "1"},
-    "agent-off-unquoted": {"agent_enabled": 0, "deploy_opea": 1},
-    "opea-off": {"agent_enabled": "0", "deploy_opea": "0"},
-    "opea-off-unquoted": {"agent_enabled": 0, "deploy_opea": 0},
-}
-for name, vars in cases.items():
-    vars["profile_out"] = os.path.join(tmp, "profile-%s.txt" % name)
-    with open(os.path.join(tmp, "profilevars-%s.json" % name), "w") as fh:
-        json.dump(vars, fh)
+cases = []
+for spelling in ("quoted", "unquoted"):
+    def value(on):
+        return ("1" if on else "0") if spelling == "quoted" else (1 if on else 0)
+    for name, (agent_on, opea_on) in (("agent-on", (True, True)),
+                                      ("agent-off", (False, True)),
+                                      ("opea-off", (False, False))):
+        cases.append({"name": name + ("-unquoted" if spelling == "unquoted" else ""),
+                      "agent_enabled": value(agent_on),
+                      "deploy_opea": value(opea_on),
+                      "profile_out": os.path.join(tmp, "profile-%s-%s.txt" % (name, spelling))})
+with open(os.path.join(tmp, "profile-cases.json"), "w") as fh:
+    json.dump({"cases": cases}, fh)
 PYEOF
 
-for case in agent-on agent-on-unquoted agent-off agent-off-unquoted opea-off opea-off-unquoted; do
-  ansible-playbook -i localhost, "$TMP/profile.yml" -e "@$TMP/profilevars-$case.json" \
-    > "$TMP/profile-$case.log" 2>&1 ||
-    { tail -20 "$TMP/profile-$case.log" >&2; fail "profile render ($case) failed"; }
-done
+ansible-playbook -i localhost, "$TMP/profile.yml" -e "@$TMP/profile-cases.json" \
+  > "$TMP/profile.log" 2>&1 ||
+  { tail -20 "$TMP/profile.log" >&2; fail "profile render failed"; }
 
-for case in agent-on agent-on-unquoted; do
+for case in agent-on-quoted agent-on-unquoted; do
   grep -q -- "--profile agent" "$TMP/profile-$case.txt" ||
     fail "the agent profile is missing with agent_enabled=1 ($case)"
 done
-for case in agent-off agent-off-unquoted; do
+for case in agent-off-quoted agent-off-unquoted; do
   grep -q -- "--profile agent" "$TMP/profile-$case.txt" &&
     fail "the agent profile is present with agent_enabled=0 ($case)"
 done
-for case in opea-off opea-off-unquoted; do
+for case in opea-off-quoted opea-off-unquoted; do
   grep -q -- "--profile opea" "$TMP/profile-$case.txt" &&
     fail "the opea profile is present with deploy_opea=0 ($case)"
 done

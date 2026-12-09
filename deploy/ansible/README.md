@@ -199,9 +199,9 @@ Set in `group_vars/<env>/vars.yml`:
 The deployment compares its flags as strings, and a value written as a
 bare YAML integer (`agent_enabled: 1`) is an integer: `1 == '1'` is
 false, so a gate that read it raw would take the OFF branch and the
-deployment would run green with the tier silently dropped. Every gate
-normalises the value it reads, so a quoted and an unquoted value behave
-identically.
+deployment would run green with the tier silently dropped. Every
+profile-flag gate normalises the value it reads, so a quoted and an
+unquoted value behave identically.
 
 The deployment also **refuses a flag value it cannot interpret** — naming
 the flag and the values it accepts — instead of taking the wrong branch

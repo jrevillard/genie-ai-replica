@@ -91,7 +91,7 @@ function createConversationStore({ getDb }) {
       return { ...conversation, messages, categories, owners, files };
     },
 
-    async findConversationMessages(conversationId, { limit, offset, newestFirst = false }) {
+    async findConversationMessages(conversationId, { limit = 50, offset = 0, newestFirst = false } = {}) {
       // Messages are stored under the bare key; accept a full document id the
       // way the detail read does.
       const convKey = documentKey(conversationId);

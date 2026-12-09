@@ -177,10 +177,15 @@ class ChatHistoryService {
         throw new Error('conversationId, content, and sender are required');
       }
 
+      // Messages are stored under the bare key (the read port normalizes the
+      // same way); a full document id from a client must not create rows the
+      // reader can never find.
+      const convKey = documentKey(messageData.conversationId);
+
       // Get the latest sequence number for this conversation
       const sequenceCursor = await this.db.query(aql`
         FOR msg IN messages
-          FILTER msg.conversationId == ${messageData.conversationId}
+          FILTER msg.conversationId == ${convKey}
           SORT msg.sequence DESC
           LIMIT 1
           RETURN msg.sequence
@@ -191,7 +196,7 @@ class ChatHistoryService {
 
       // Prepare message document
       const messageDoc = {
-        conversationId: messageData.conversationId,
+        conversationId: convKey,
         content: messageData.content,
         timestamp: messageData.timestamp || new Date().toISOString(),
         sender: messageData.sender,

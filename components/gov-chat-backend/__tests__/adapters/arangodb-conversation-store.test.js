@@ -85,8 +85,8 @@ describe('adapters/arangodb conversation-store', () => {
 
     const texts = db.query.mock.calls.map(([template]) => template.query);
     expect(texts[0]).toContain('SORT msg.sequence ASC');
-    const binds = Object.values(db.query.mock.calls[0][0].bindVars);
-    expect(binds).toEqual(expect.arrayContaining(['abc', 20, 10]));
+    // Pinned in position: LIMIT is (offset, limit), the classic swap.
+    expect(Object.values(db.query.mock.calls[0][0].bindVars)).toEqual(['abc', 20, 10]);
     // The second query is the total count over the same collection, filtered
     // on the same key -- an unfiltered count would total the whole collection.
     expect(db.query).toHaveBeenCalledTimes(2);
@@ -127,7 +127,10 @@ describe('adapters/arangodb conversation-store', () => {
       offset: 0
     });
 
-    expect(Object.values(db.query.mock.calls[0][0].bindVars)).toContain('abc');
+    // Both the page and the count filter on the bare key.
+    for (const [template] of db.query.mock.calls) {
+      expect(Object.values(template.bindVars)).toContain('abc');
+    }
   });
 
   it('sorts newest first when asked', async () => {

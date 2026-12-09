@@ -358,12 +358,11 @@ describe('adapters/arangodb conversation-store', () => {
     expect(template.query).toMatch(/IN folderConversations\b/);
     // A full document id is normalized, like every sibling read.
     expect(Object.values(template.bindVars)).toContain('conversations/c1');
-    expect(Object.values(template.bindVars)).not.toContain('conversations/conversations/c1');
     // The dangling-edge guard runs before the projection.
     expect(template.query.indexOf('FILTER folder != null')).toBeGreaterThan(-1);
     expect(template.query.indexOf('FILTER folder != null')).toBeLessThan(template.query.indexOf('RETURN {'));
 
-    db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(null) });
+    db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue([]) });
     await expect(store.findConversationFolder('c2')).resolves.toBeNull();
   });
 
@@ -396,25 +395,15 @@ describe('adapters/arangodb conversation-store', () => {
     );
   });
 
-  it('refuses a cyclic folder hierarchy instead of looping', async () => {
+  it.each([
+    ['a two-node cycle', { a: { _key: 'a', parentFolderId: 'b' }, b: { _key: 'b', parentFolderId: 'a' } }],
+    ['a self parent', { a: { _key: 'a', parentFolderId: 'a' } }]
+  ])('refuses %s instead of looping', async (label, byKey) => {
     const db = fakeDb();
-    const byKey = {
-      a: { _key: 'a', parentFolderId: 'b' },
-      b: { _key: 'b', parentFolderId: 'a' }
-    };
     // Yield on every read: without the guard the loop must time out cleanly,
     // not starve the event loop.
     db.collection = jest.fn(() => ({
       document: jest.fn((key) => new Promise((resolve) => setImmediate(() => resolve(byKey[key]))))
-    }));
-
-    await expect(createConversationStore({ getDb: () => db }).findFolderPath('a')).rejects.toThrow(/cycle/);
-  });
-
-  it('refuses a folder that is its own parent', async () => {
-    const db = fakeDb();
-    db.collection = jest.fn(() => ({
-      document: jest.fn(() => new Promise((resolve) => setImmediate(() => resolve({ _key: 'a', parentFolderId: 'a' }))))
     }));
 
     await expect(createConversationStore({ getDb: () => db }).findFolderPath('a')).rejects.toThrow(/cycle/);

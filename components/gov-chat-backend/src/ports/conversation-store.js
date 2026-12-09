@@ -37,7 +37,8 @@
 //   added), null when it is in none.
 // @property {(folderId: string) => Promise<Array<Object>>} findFolderPath
 //   The folder and its ancestors, root first. Rejects when the folder does
-//   not exist.
+//   not exist, and when the stored hierarchy is cyclic (the message names
+//   the cycle).
 // Implemented by adapters/arangodb/conversation-store. Wired by the legacy
 // chat-history service during the migration; the host injects it once that
 // service moves.

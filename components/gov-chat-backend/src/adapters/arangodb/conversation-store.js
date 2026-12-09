@@ -321,7 +321,7 @@ function createConversationStore({ getDb }) {
     },
 
     async findConversationFolder(conversationId) {
-      const cursor = await getDb().query(aql`
+      const rows = await all(aql`
         FOR edge IN folderConversations
           FILTER edge._to == ${'conversations/' + documentKey(conversationId)}
 
@@ -341,7 +341,7 @@ function createConversationStore({ getDb }) {
             }
           }
       `);
-      return (await cursor.next()) || null;
+      return rows[0] || null;
     },
 
     async findFolderPath(folderId) {

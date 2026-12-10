@@ -176,6 +176,12 @@ describe('conversion sweep vocabulary', () => {
       expect(aql).not.toMatch(/status IN @active/);
       expect(bind.terminal).toEqual(expect.arrayContaining(['done', 'failed']));
       expect(bind).not.toHaveProperty('active');
+      // The boot sweep is WHOLE-COLLECTION: a fresh latch carries target null
+      // (#1770's re-armed form is targeted to one repo — only at boot does the
+      // empty-registry argument make the wholesale sweep safe). Dropping the
+      // `|| null` normalization would leave an undefined bind — ArangoDB
+      // rejects it at runtime, where no unit test here would see it.
+      expect(bind.target).toBeNull();
     });
 
     it('leaves a finished conversion untouched and reaps an in-flight one', async () => {

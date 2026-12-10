@@ -955,8 +955,9 @@ function createConversationStore({ getDb }) {
       const db = getDb();
       const convKey = documentKey(conversationId);
       const convFullId = conversationDocId(convKey);
-      const trx = await db.beginTransaction({
-        write: [
+      return inTransaction(
+        db,
+        [
           'messages',
           'queryMessages',
           'userConversations',
@@ -964,60 +965,47 @@ function createConversationStore({ getDb }) {
           'conversations',
           'conversationFiles',
           'folderConversations'
-        ]
-      });
-      try {
-        await trx.step(() =>
-          db.query(aql`
-            FOR msg IN messages
-              FILTER msg.conversationId == ${convKey}
-              FOR edge IN queryMessages
-                FILTER edge._to == msg._id
-                REMOVE edge IN queryMessages
-          `)
-        );
+        ],
+        async (trx) => {
+          await trx.step(() =>
+            db.query(aql`
+              FOR msg IN messages
+                FILTER msg.conversationId == ${convKey}
+                FOR edge IN queryMessages
+                  FILTER edge._to == msg._id
+                  REMOVE edge IN queryMessages
+            `)
+          );
 
-        // Batched: each step is one arangojs call and its cursor never needs
-        // a second round trip (only the first call in a step carries the
-        // transaction id).
-        let messagesDeleted = 0;
-        for (;;) {
-          const removed = await trx.step(async () => {
-            // batchSize == the LIMIT: the cursor is one batch by construction,
-            // not by the server's default.
-            const cursor = await db.query(
-              aql`
+          // One statement for the whole removal: the aggregation runs
+          // server-side, so the cursor is a single row whatever the count --
+          // no paging, no second round trip outside the transaction id.
+          const messagesDeleted = await trx.step(async () => {
+            const cursor = await db.query(aql`
+              LET removed = (
                 FOR msg IN messages
                   FILTER msg.conversationId == ${convKey}
-                  LIMIT 500
                   REMOVE msg IN messages
-                  RETURN OLD._key
-              `,
-              {},
-              { batchSize: 500 }
-            );
-            return (await cursor.all()).length;
+                  RETURN 1
+              )
+              RETURN LENGTH(removed)
+            `);
+            return cursor.next();
           });
-          messagesDeleted += removed;
-          if (removed === 0) break;
-        }
 
-        for (const query of [
-          aql`FOR edge IN userConversations FILTER edge._to == ${convFullId} REMOVE edge IN userConversations`,
-          aql`FOR edge IN conversationCategories FILTER edge._from == ${convFullId} REMOVE edge IN conversationCategories`,
-          aql`FOR edge IN folderConversations FILTER edge._to == ${convFullId} REMOVE edge IN folderConversations`,
-          aql`FOR doc IN conversationFiles FILTER doc.conversationId == ${convKey} REMOVE doc IN conversationFiles`
-        ]) {
-          await trx.step(() => db.query(query));
-        }
+          for (const query of [
+            aql`FOR edge IN userConversations FILTER edge._to == ${convFullId} REMOVE edge IN userConversations`,
+            aql`FOR edge IN conversationCategories FILTER edge._from == ${convFullId} REMOVE edge IN conversationCategories`,
+            aql`FOR edge IN folderConversations FILTER edge._to == ${convFullId} REMOVE edge IN folderConversations`,
+            aql`FOR doc IN conversationFiles FILTER doc.conversationId == ${convKey} REMOVE doc IN conversationFiles`
+          ]) {
+            await trx.step(() => db.query(query));
+          }
 
-        await trx.step(() => conversations().remove(convKey));
-        await trx.commit();
-        return messagesDeleted;
-      } catch (error) {
-        await trx.abort().catch(() => {});
-        throw error;
-      }
+          await trx.step(() => conversations().remove(convKey));
+          return messagesDeleted;
+        }
+      );
     }
   };
 }

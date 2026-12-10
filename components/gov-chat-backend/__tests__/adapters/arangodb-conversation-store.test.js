@@ -1003,11 +1003,9 @@ describe('adapters/arangodb conversation-store', () => {
     db.collection = jest.fn(() => convs);
     const trx = fakeTransaction();
     db.beginTransaction = jest.fn().mockResolvedValue(trx);
-    const batchAnswers = [['m1', 'm2'], []];
     db.query.mockImplementation((template) => {
-      const text = template.query;
-      const rows = text.includes('REMOVE msg IN messages') ? batchAnswers.shift() : [];
-      return Promise.resolve({ all: jest.fn().mockResolvedValue(rows) });
+      const rows = template.query.includes('LENGTH(removed)') ? [2] : [];
+      return Promise.resolve({ all: jest.fn().mockResolvedValue(rows), next: jest.fn().mockResolvedValue(rows[0]) });
     });
 
     const deleted = await createConversationStore({ getDb: () => db }).deleteConversationGraph('conversations/c1');

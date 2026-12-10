@@ -757,6 +757,60 @@ function createConversationStore({ getDb }) {
 
     async removeFolderConversation(edgeKey) {
       await getDb().collection('folderConversations').remove(edgeKey);
+    },
+
+    async moveConversationMembership({ conversationId, targetFolderId, addedBy }) {
+      const db = getDb();
+      const convFullId = `conversations/${documentKey(conversationId)}`;
+      const targetFullId = targetFolderId ? `folders/${documentKey(targetFolderId)}` : null;
+
+      const trx = await db.beginTransaction({ write: ['folderConversations'] });
+      try {
+        const existingCursor = await db.query(aql`
+          FOR edge IN folderConversations
+            FILTER edge._to == ${convFullId}
+            RETURN edge
+        `);
+        const existing = await existingCursor.next();
+        const sourceFolderId = existing ? existing._from.split('/')[1] : null;
+
+        if (existing) {
+          if (!targetFullId) {
+            await trx.step(() => db.collection('folderConversations').remove(existing._key));
+          } else if (existing._from === targetFullId) {
+            await trx.commit();
+            return { moved: false, noChangesNeeded: true, sourceFolderId };
+          } else {
+            await trx.step(() => db.collection('folderConversations').remove(existing._key));
+            await trx.step(() =>
+              db.collection('folderConversations').save({
+                _from: targetFullId,
+                _to: convFullId,
+                addedAt: new Date().toISOString(),
+                addedBy
+              })
+            );
+          }
+        } else if (targetFullId) {
+          await trx.step(() =>
+            db.collection('folderConversations').save({
+              _from: targetFullId,
+              _to: convFullId,
+              addedAt: new Date().toISOString(),
+              addedBy
+            })
+          );
+        } else {
+          await trx.commit();
+          return { moved: false, noChangesNeeded: true, sourceFolderId };
+        }
+
+        await trx.commit();
+        return { moved: true, noChangesNeeded: false, sourceFolderId };
+      } catch (error) {
+        await trx.abort();
+        throw error;
+      }
     }
   };
 }

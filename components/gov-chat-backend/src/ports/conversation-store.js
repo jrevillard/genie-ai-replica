@@ -91,6 +91,9 @@
 //   Creates the membership edge (added time stamped by the store).
 // @property {(edgeKey: string) => Promise<void>} removeFolderConversation
 //   Deletes the membership edge.
+// @property {(move: {conversationId: string, targetFolderId: string|null, addedBy: string}) => Promise<{moved: boolean, noChangesNeeded: boolean, sourceFolderId: string|null}>} moveConversationMembership
+//   Moves a conversation's folder membership in one transaction (to root when
+//   targetFolderId is null): reports whether anything changed and where it was.
 // Implemented by adapters/arangodb/conversation-store. Wired by the legacy
 // chat-history service during the migration; the host injects it once that
 // service moves.

@@ -707,6 +707,38 @@ describe('adapters/arangodb conversation-store', () => {
     });
   });
 
+  it('moves the membership in a transaction, committing or aborting', async () => {
+    const db = fakeDb();
+    const edges = { save: jest.fn(), remove: jest.fn().mockResolvedValue(undefined) };
+    db.collection = jest.fn(() => edges);
+    const trx = { step: jest.fn(async (fn) => fn()), commit: jest.fn(), abort: jest.fn() };
+    db.beginTransaction = jest.fn().mockResolvedValue(trx);
+    const store = createConversationStore({ getDb: () => db });
+
+    // from folder f1 to f2
+    db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue({ _key: 'e1', _from: 'folders/f1' }) });
+    await expect(
+      store.moveConversationMembership({ conversationId: 'c1', targetFolderId: 'f2', addedBy: 'u1' })
+    ).resolves.toEqual({ moved: true, noChangesNeeded: false, sourceFolderId: 'f1' });
+    expect(edges.remove).toHaveBeenCalledWith('e1');
+    expect(edges.save).toHaveBeenCalledWith(expect.objectContaining({ _from: 'folders/f2', _to: 'conversations/c1' }));
+    expect(trx.commit).toHaveBeenCalled();
+
+    // already there: no change
+    db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue({ _key: 'e2', _from: 'folders/f2' }) });
+    await expect(
+      store.moveConversationMembership({ conversationId: 'c1', targetFolderId: 'f2', addedBy: 'u1' })
+    ).resolves.toMatchObject({ noChangesNeeded: true });
+
+    // a step failure aborts
+    db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue({ _key: 'e3', _from: 'folders/f1' }) });
+    edges.remove.mockRejectedValueOnce(new Error('boom'));
+    await expect(
+      store.moveConversationMembership({ conversationId: 'c1', targetFolderId: 'f2', addedBy: 'u1' })
+    ).rejects.toThrow('boom');
+    expect(trx.abort).toHaveBeenCalled();
+  });
+
   it('binds each query the identifier it filters on', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });

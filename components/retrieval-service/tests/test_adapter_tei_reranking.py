@@ -140,17 +140,3 @@ def test_adaptive_selects_by_utility():
         query_embedding=query_vec,
     )
     assert [c.text for c in out] == ["a"]
-
-
-def test_calibrate_none_returns_raw_and_sigmoid_maps():
-    adapter = _adapter(lambda request: _tei_response([]), strategy="slice")
-    assert adapter.calibrate(0.42) == pytest.approx(0.42)
-    sigmoid = TeiRerankingAdapter(
-        "http://tei-reranker.test",
-        config=RerankingConfig.load({"RERANKER_SCORE_CALIBRATION": "sigmoid"}),
-        transport=httpx.MockTransport(lambda request: _tei_response([])),
-    )
-    assert sigmoid.calibrate(0.0) == pytest.approx(0.5)
-    assert sigmoid.calibrate(10_000.0) == 1.0  # overflow saturates high
-    assert sigmoid.calibrate(-10_000.0) == 0.0
-    assert sigmoid.calibrate("junk") == 0.0

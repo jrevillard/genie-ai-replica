@@ -24,7 +24,7 @@ def _pin_default_embed_model(monkeypatch):
 
 def _run_embed(handler, bearer=""):
     adapter = TeiEmbeddingAdapter("http://tei.test/embed", transport=httpx.MockTransport(handler), bearer=bearer)
-    return asyncio.run(adapter.embed("renal failure rates"))
+    return asyncio.run(adapter.embed_query("renal failure rates"))
 
 
 def test_bge_model_resolves_the_built_in_instruction():

@@ -85,7 +85,13 @@
 {{- $existingRows := include "genieai-umbrella.envMapRows" ($retrievalServer.env | default dict) | fromJsonArray -}}
 {{- /* The tuning constants — Compose's own defaults, carried as literals.
   Only the stages the service carries are forwarded: the traversal,
-  fan-out, routing and summarizer knobs stay the legacy lane's own. */ -}}
+  fan-out, routing and summarizer knobs stay the legacy lane's own.
+
+  ARANGO_USERNAME renders the corpus credential the other corpus readers
+  render (the least-privilege per-service user lands with slice #2457); a
+  deployment that names a dedicated user today overrides the row through
+  retrieval.server.env — the only override surface, the same rule the
+  agent tier's agent.server.env rows carry. */ -}}
 {{- $derivedEnv := list
     (dict "name" "LOG_LEVEL" "value" "INFO")
     (dict "name" "ENABLE_OBSERVABILITY" "value" (include "genieai-umbrella.observabilityEnabledFlag" .))
@@ -117,8 +123,6 @@
     (dict "name" "RERANKING_STRATEGY" "value" ($opeaRetriever.rerankingStrategy | default "slice" | toString))
     (dict "name" "RERANKING_THRESHOLD" "value" "0.75")
     (dict "name" "RERANKER_TOP_N" "value" "3")
-    (dict "name" "RERANKER_SCORE_CALIBRATION" "value" "none")
-    (dict "name" "RERANKER_SCORE_TEMPERATURE" "value" "1.0")
     (dict "name" "NOVELTY_SIGMOID_A" "value" "20.0")
     (dict "name" "NOVELTY_SIGMOID_B" "value" "0.25")
     (dict "name" "CONTEXT_DECAY_FACTOR" "value" "0.0025")

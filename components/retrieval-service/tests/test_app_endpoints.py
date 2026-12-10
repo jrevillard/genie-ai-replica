@@ -76,7 +76,16 @@ class FakeDb:
     pass
 
 
-def _assembly(corpus=None, reranker=None, db=FakeDb(), embedder=FakeEmbedder()) -> Assembly:
+_UNSET = object()
+
+
+def _assembly(corpus=None, reranker=None, db=_UNSET, embedder=_UNSET) -> Assembly:
+    # An explicit None MEANS absent (the 503 tests); the defaults build the
+    # working fakes.
+    if db is _UNSET:
+        db = FakeDb()
+    if embedder is _UNSET:
+        embedder = FakeEmbedder()
     return Assembly(
         arango=ArangoConfig.load({}),
         hybrid=HybridConfig.load({}),
@@ -309,3 +318,131 @@ def test_read_503_without_corpus_connection():
     with TestClient(application) as c:
         response = c.post("/v1/read", json={"graph_name": "GRAPH", "file_id": "f1"})
     assert response.status_code == 503
+
+
+# ---------------------------------------------------------------------------
+# The correction chain (global review #1): the production-path refusals the
+# fake-adapter tests could not see.
+# ---------------------------------------------------------------------------
+
+
+def test_retrieve_uses_the_real_tei_adapter_end_to_end():
+    """The REAL TeiEmbeddingAdapter behind a mocked transport, driven through
+    the handler: the embedder-port wiring is the subject, not the adapter's
+    own contract (its unit tests cover that)."""
+    import json as _json
+
+    import httpx as _httpx
+
+    from retrieval_service.adapters.tei_embedding import TeiEmbeddingAdapter
+
+    def handler(request: _httpx.Request) -> _httpx.Response:
+        assert _json.loads(request.content)["inputs"]  # a prefixed query arrived
+        return _httpx.Response(200, json=[[0.5, 0.5]])
+
+    embedder = TeiEmbeddingAdapter("http://tei.test/embed", transport=_httpx.MockTransport(handler))
+    corpus = FakeCorpus()
+    corpus.set_retrieval([RetrievedChunk(key="k1", text="t", score=0.9, graph_name="GRAPH")])
+    application = create_app(assembly=_assembly(corpus=corpus, embedder=embedder))
+    with TestClient(application) as c:
+        response = c.post("/v1/retrieve", json={"query": "q", "graph_names": ["GRAPH"]})
+    assert response.status_code == 200
+    assert response.json()["results"][0]["query_embedding"] == [0.5, 0.5]
+
+
+def test_unknown_filter_strategy_refused_422_not_500(client):
+    response = client.post(
+        "/v1/retrieve",
+        json={"query": "q", "graph_names": ["GRAPH"], "filter_strategy": "XOR"},
+    )
+    assert response.status_code == 422
+
+
+def test_rerank_without_reranker_503_naming_the_knob():
+    asm = _assembly(reranker=None)
+    application = create_app(assembly=asm)
+    with TestClient(application) as c:
+        response = c.post("/v1/retrieve", json={"query": "q", "graph_names": ["GRAPH"], "rerank": True})
+    assert response.status_code == 503
+    assert "TEI_RERANKING_ENDPOINT" in response.json()["missing"]
+
+
+def test_rerank_with_empty_candidates_skips_tei_and_answers_200():
+    """No candidates -> nothing to rerank: TEI is never dialed (its 422 on an
+    empty input would misread as input-too-long)."""
+    import httpx as _httpx
+
+    from retrieval_service.adapters.tei_reranking import TeiRerankingAdapter
+    from retrieval_service.config import AdaptiveConfig, RerankingConfig
+
+    calls = []
+
+    def handler(request: _httpx.Request) -> _httpx.Response:
+        calls.append(request)
+        return _httpx.Response(422, json={"error": "empty", "error_type": "Validation"})
+
+    reranker = TeiRerankingAdapter(
+        "http://tei-reranker.test",
+        config=RerankingConfig.load({}),
+        adaptive_config=AdaptiveConfig.load({}),
+        transport=_httpx.MockTransport(handler),
+    )
+    corpus = FakeCorpus()
+    corpus.set_retrieval([])
+    application = create_app(assembly=_assembly(corpus=corpus, reranker=reranker))
+    with TestClient(application) as c:
+        response = c.post("/v1/retrieve", json={"query": "q", "graph_names": ["GRAPH"], "rerank": True})
+    assert response.status_code == 200
+    assert response.json()["results"] == []
+    assert calls == []  # TEI never dialed
+
+
+def test_reranker_input_too_long_maps_to_a_named_422():
+    """An over-window rerank input surfaces as the named failure, never an
+    undifferentiated 500 — the error class exists to be legible."""
+    import httpx as _httpx
+
+    from retrieval_service.adapters.tei_reranking import TeiRerankingAdapter
+    from retrieval_service.config import AdaptiveConfig, RerankingConfig
+
+    def handler(request: _httpx.Request) -> _httpx.Response:
+        return _httpx.Response(
+            422,
+            json={"error": "Input size (9000) exceeds maximum allowed (8192)", "error_type": "Validation"},
+        )
+
+    reranker = TeiRerankingAdapter(
+        "http://tei-reranker.test",
+        config=RerankingConfig.load({}),
+        adaptive_config=AdaptiveConfig.load({}),
+        transport=_httpx.MockTransport(handler),
+    )
+    corpus = FakeCorpus()
+    corpus.set_retrieval(
+        [RetrievedChunk(key=f"k{i}", text="x" * 100, score=0.9, graph_name="GRAPH") for i in range(100)]
+    )
+    application = create_app(assembly=_assembly(corpus=corpus, reranker=reranker))
+    with TestClient(application) as c:
+        response = c.post("/v1/retrieve", json={"query": "q", "graph_names": ["GRAPH"], "rerank": True})
+    assert response.status_code == 422
+    assert response.json()["error"] == "reranker_input_too_long"
+
+
+def test_read_identity_failure_503_naming_the_leg():
+    """The ceiling's identity resolution failing is a named 503, never a bare
+    500 — the same outage on /v1/retrieve degrades and reports; a read
+    cannot degrade (the fence is fail-closed), so it names the leg."""
+
+    class FailingIdentityCorpus(FakeCorpus):
+        async def resolve_identity(self, graph_name, file_ids):
+            raise RuntimeError("okf-server unreachable")
+
+    corpus = FailingIdentityCorpus()
+    application = create_app(assembly=_assembly(corpus=corpus))
+    with TestClient(application) as c:
+        response = c.post(
+            "/v1/read",
+            json={"graph_name": "GRAPH", "file_id": "f1", "allowed_repos": ["repo-1"]},
+        )
+    assert response.status_code == 503
+    assert response.json()["error"] == "identity_unavailable"

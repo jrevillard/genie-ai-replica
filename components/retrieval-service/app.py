@@ -24,6 +24,13 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from assembly import build_assembly
+from retrieval_service.adapters.tei_reranking import RerankerInputTooLongError
+from tracing import setup_tracing
+
+# The telemetry wiring, before the surface builds (the agent-service
+# pattern): a no-op unless ENABLE_OBSERVABILITY=1 — the compose rows and
+# the chart's OTLP egress row ship for this call.
+setup_tracing()
 from retrieval_service.config import (
     AdaptiveConfig,
     ArangoConfig,
@@ -91,7 +98,7 @@ def create_app(assembly=None, assembly_factory=None) -> FastAPI:
     @app.post("/v1/retrieve")
     async def retrieve(body: RetrieveRequest, request: Request):
         asm = request.app.state.assembly
-        missing = _retrieve_unmet(asm)
+        missing = _retrieve_unmet(asm, body.rerank)
         if missing:
             return JSONResponse(status_code=503, content={"error": "service_unconfigured", "missing": missing})
         if body.embedding is not None:
@@ -139,8 +146,16 @@ def create_app(assembly=None, assembly_factory=None) -> FastAPI:
             )
         chunks = [entry["chunk"] for entry in merged_items]
 
-        if body.rerank:
-            chunks = await _rerank(asm, body, chunks, query_embedding)
+        if body.rerank and chunks:
+            try:
+                chunks = await _rerank(asm, body, chunks, query_embedding)
+            except RerankerInputTooLongError as e:
+                # The named failure, never an undifferentiated 500: the
+                # candidate texts exceed the reranker's window.
+                return JSONResponse(
+                    status_code=422,
+                    content={"error": "reranker_input_too_long", "message": str(e)},
+                )
 
         rows = [_to_row(c) for c in chunks]
         # The embedding round-trip rides the FIRST row only (the legacy rule),
@@ -162,7 +177,13 @@ def create_app(assembly=None, assembly_factory=None) -> FastAPI:
         # missing read — no signal about foreign repos (the per-row fence's
         # anti-oracle rule).
         if body.allowed_repos:
-            identities = await asm.corpus.resolve_identity(body.graph_name, [body.file_id])
+            try:
+                identities = await asm.corpus.resolve_identity(body.graph_name, [body.file_id])
+            except Exception as e:
+                # A read cannot degrade (the fence is fail-closed), so the
+                # outage names the leg instead of surfacing as a bare 500.
+                logger.error(f"identity resolution failed on read: {e}")
+                return JSONResponse(status_code=503, content={"error": "identity_unavailable"})
             resolved = identities.get(body.file_id)
             if resolved is not None and resolved.repo_id not in body.allowed_repos:
                 return JSONResponse(status_code=404, content={"error": "read_refused"})
@@ -178,13 +199,18 @@ def create_app(assembly=None, assembly_factory=None) -> FastAPI:
     return app
 
 
-def _retrieve_unmet(asm) -> list[str]:
-    """The knobs a RETRIEVE needs; /ready's superset minus the reranker."""
+def _retrieve_unmet(asm, rerank: bool = False) -> list[str]:
+    """The knobs THIS request needs: the corpus leg and the embedder always,
+    the reranker exactly when the request asks for reranking (a deployment
+    that never wired TEI_RERANKING_ENDPOINT answers an un-reranked retrieve
+    normally and names the knob on a reranked one)."""
     unmet = []
     if asm.db is None:
         unmet.append("ARANGO connection")
     if asm.embedder is None:
         unmet.append("TEI_EMBEDDING_ENDPOINT")
+    if rerank and asm.reranker is None:
+        unmet.append("TEI_RERANKING_ENDPOINT")
     return unmet
 
 

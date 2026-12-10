@@ -369,23 +369,3 @@ class TeiRerankingAdapter:
                     )
                 )
         return results
-
-    def calibrate(self, score: float) -> float:
-        """Map a raw reranker score for CONFIDENCE use only, as the record measures it.
-
-        ``none`` (deployed) returns the raw score; ``sigmoid`` returns
-        ``1/(1+exp(-score/temperature))`` with overflow saturation. The
-        calibration is never applied to selection comparisons or ordering —
-        only to a confidence number derived from the selected scores.
-        """
-        try:
-            score = float(score)
-        except (TypeError, ValueError):
-            return 0.0
-        if self._config.calibration != "sigmoid":
-            return score
-        temperature = self._config.temperature or 1.0
-        try:
-            return 1.0 / (1.0 + math.exp(-score / temperature))
-        except OverflowError:
-            return 0.0 if score < 0 else 1.0

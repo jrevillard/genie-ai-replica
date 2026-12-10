@@ -15,7 +15,7 @@ least-privilege per-service user is slice #2457's.
 """
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from arango import ArangoClient
 
@@ -52,7 +52,7 @@ class Assembly:
     embedder: EmbeddingSource | None
     reranker: RerankingSource | None
     db: object = None
-    missing: list[str] = None
+    missing: list[str] = field(default_factory=list)
 
     def unmet_readiness(self) -> list[str]:
         """Every knob the surface still cannot answer without.

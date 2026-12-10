@@ -62,7 +62,7 @@ class TeiEmbeddingAdapter:
 
         return get_query_instruction(model_id if model_id is not None else resolve_embed_model())
 
-    async def embed(self, text: str) -> "EmbeddedQuery":
+    async def embed_query(self, text: str) -> "EmbeddedQuery":
         """Embed one prepared query with the model-specific prefix applied.
 
         The prefix applies to the QUERY only; ``raw_text`` is echoed for the

@@ -136,7 +136,6 @@ def _install_comps_stub():
     comps.ServiceType = type("ServiceType", (), {"RETRIEVER": type("R", (), {"name": "RETRIEVER"})})
 
     proto = types.ModuleType("comps.cores.proto")
-    api_proto = types.ModuleType("comps.cores.proto.api_protocol")
     genie_proto = types.ModuleType("comps.cores.proto.genieai_api_protocol")
 
     class RetrievalRequest(pydantic.BaseModel):
@@ -285,7 +284,7 @@ def _seed_corpus(db):
     }
     for graph, (chunks, with_view) in corpus.items():
         source = db.create_collection(f"{graph}_SOURCE")
-        links = db.create_collection(f"{graph}_LINKS_TO", edge=True)
+        db.create_collection(f"{graph}_LINKS_TO", edge=True)
         entities = db.create_collection(f"{graph}_ENTITY")
         has_source = db.create_collection(f"{graph}_HAS_SOURCE", edge=True)
         graph_handle = db.create_graph(graph)

@@ -173,8 +173,6 @@ class RerankingConfig:
     strategy: str
     threshold: float
     top_n: int
-    calibration: str
-    temperature: float
     rerank_timeout_seconds: float
     connect_timeout_seconds: float
 
@@ -185,8 +183,6 @@ class RerankingConfig:
             strategy=str(source.get("RERANKING_STRATEGY", "slice")),
             threshold=float(source.get("RERANKING_THRESHOLD", 0.75)),
             top_n=int(source.get("RERANKER_TOP_N", 3)),
-            calibration=str(source.get("RERANKER_SCORE_CALIBRATION", "none")).strip().lower(),
-            temperature=float(source.get("RERANKER_SCORE_TEMPERATURE", "1.0") or "1.0"),
             # The shared model HTTP policy the deployed reranker reads
             # (the legacy core/model_http_policy.py): the rerank budget is
             # 300 s total, the connect timeout 30 s, no retry.

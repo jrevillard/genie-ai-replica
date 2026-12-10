@@ -47,8 +47,6 @@ def test_reranking_defaults_match_the_record():
     assert cfg.strategy == "slice"
     assert cfg.threshold == 0.75
     assert cfg.top_n == 3
-    assert cfg.calibration == "none"
-    assert cfg.temperature == 1.0
     assert cfg.rerank_timeout_seconds == 300.0
     assert cfg.connect_timeout_seconds == 30.0
 

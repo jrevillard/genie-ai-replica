@@ -62,6 +62,19 @@ class RetrieveRequest(BaseModel):
             validate_graph_name(name, "request")
         return value
 
+    @field_validator("filter_strategy")
+    @classmethod
+    def _filter_strategy_is_served(cls, value: str | None) -> str | None:
+        """The per-request override rides the same closed set the deployment
+        default validates at load: an unknown value is a 422, never a
+        request-time ValueError from the AQL clause builder."""
+        if value is None:
+            return None
+        normalized = value.strip().upper()
+        if normalized not in ("AND", "OR"):
+            raise ValueError(f"filter_strategy must be one of AND, OR, got {value!r}")
+        return normalized
+
     @field_validator("allowed_repos")
     @classmethod
     def _allowed_repos_are_nonempty_strings(cls, value: list[str] | None) -> list[str] | None:

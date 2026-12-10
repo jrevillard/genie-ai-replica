@@ -165,22 +165,24 @@ class TestResourceAttributes:
             assert resource.attributes["service.version"] == "1.0.0"
 
 
-class TestSigtermHandler:
-    """Tests for _sigterm_handler."""
+class TestSignalOwnership:
+    """The runtime owns SIGTERM/SIGINT, not this module.
 
-    def test_calls_shutdown_and_exits(self, monkeypatch):
-        """_sigterm_handler must call shutdown() then sys.exit(0)."""
+    The services run under uvicorn/comps launchers that install their own
+    handlers around ``serve()``; a handler of ours racing that install
+    would either lose to it (harmless) or win over it (``sys.exit(0)`` on
+    the event-loop thread — the graceful shutdown lost, in-flight
+    requests cut). The flush rides the process's normal exit through the
+    ``atexit`` registration instead.
+    """
+
+    def test_setup_installs_no_signal_handler(self, monkeypatch):
+        """setup_tracing() must never claim a signal — not even best-effort."""
         monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4318")
-        with (
-            patch.object(tracing, "OTLPSpanExporter"),
-        ):
-            tracing.setup_tracing("test-service")
-
-        with patch.object(tracing, "shutdown") as mock_shutdown:
-            with pytest.raises(SystemExit) as exc_info:
-                tracing._sigterm_handler(None, None)
-            mock_shutdown.assert_called_once()
-            assert exc_info.value.code == 0
+        installed = []
+        monkeypatch.setattr("signal.signal", lambda num, handler: installed.append(num))
+        tracing.setup_tracing("test-service")
+        assert installed == []
 
 
 # ---------------------------------------------------------------------------
@@ -245,16 +247,16 @@ class TestGetMeter:
         meter = tracing.get_meter()
         assert meter is not None
 
-    def test_scope_name_follows_otel_service_name(self, monkeypatch):
-        """The instrumentation scope must carry the same name as the resource.
-
-        Compose sets only ``OTEL_SERVICE_NAME``. Reading ``SERVICE_NAME``
-        alone left every Python service with the scope name ``"unknown"``
-        while its traces carried the real name, so per-service metric
-        attribution was impossible.
-        """
-        monkeypatch.delenv("SERVICE_NAME", raising=False)
-        monkeypatch.setenv("OTEL_SERVICE_NAME", "genieai-chatqna")
+    def test_scope_carries_the_setup_service_name(self, monkeypatch):
+        """The instrumentation scope carries the same fixed identity as the
+        resource: the service name the setup was given, never an environment
+        override. An env-renamed scope would split a service's metrics from
+        its traces — the drift the fixed-identity decision exists to
+        prevent."""
+        monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4318")
+        monkeypatch.setenv("OTEL_SERVICE_NAME", "impostor")
+        monkeypatch.setenv("SERVICE_NAME", "legacy-impostor")
+        tracing.setup_tracing("genieai-chatqna")
 
         captured = {}
         monkeypatch.setattr(
@@ -266,10 +268,11 @@ class TestGetMeter:
 
         assert captured["name"] == "genieai-chatqna"
 
-    def test_scope_name_falls_back_to_service_name(self, monkeypatch):
-        """With neither OTel-spec var set, the legacy var still applies."""
-        monkeypatch.delenv("OTEL_SERVICE_NAME", raising=False)
-        monkeypatch.setenv("SERVICE_NAME", "legacy-service")
+    def test_scope_version_is_pinned(self, monkeypatch):
+        """The scope version mirrors the resource's: pinned, never an env override."""
+        monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4318")
+        monkeypatch.setenv("OTEL_SERVICE_VERSION", "9.9.9")
+        tracing.setup_tracing("genieai-chatqna")
 
         captured = {}
         monkeypatch.setattr(
@@ -279,22 +282,24 @@ class TestGetMeter:
         )
         tracing.get_meter()
 
-        assert captured["name"] == "legacy-service"
+        assert captured["version"] == "1.0.0"
 
-    def test_version_follows_otel_service_version(self, monkeypatch):
-        """Version resolution mirrors the name: OTel-spec var wins."""
-        monkeypatch.setenv("OTEL_SERVICE_NAME", "svc")
-        monkeypatch.setenv("OTEL_SERVICE_VERSION", "2.3.4")
-
+    def test_scope_is_unknown_before_setup(self):
+        """Before any setup there is no service name — the no-op floor stands."""
         captured = {}
-        monkeypatch.setattr(
-            tracing.metrics,
-            "get_meter",
-            lambda name, version: captured.update(name=name, version=version),
-        )
-        tracing.get_meter()
+        monkeypatch = pytest.MonkeyPatch()
+        try:
+            monkeypatch.setattr(
+                tracing.metrics,
+                "get_meter",
+                lambda name, version: captured.update(name=name, version=version),
+            )
+            tracing.get_meter()
+        finally:
+            monkeypatch.undo()
 
-        assert captured["version"] == "2.3.4"
+        assert captured["name"] == "unknown"
+        assert captured["version"] == "1.0.0"
 
 
 class TestMeterShutdown:

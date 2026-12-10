@@ -81,13 +81,42 @@ describe('stringify', () => {
     expect(out).toContain('The body.');
   });
 
-  it('never evaluates a string content (gray-matter parses it first)', () => {
+  it('never evaluates a string content: the body is written, never parsed', () => {
     // gray-matter PARSES a string content before writing it (index.js:161),
     // so the payload can travel in the BODY: the whitelist of safeMatter
-    // does not apply to this path.
+    // does not apply to this path. The wrapper hands over a pre-parsed file
+    // object (#2008 finding 3), so no parse runs at all and the body is
+    // kept verbatim.
     const attack = '---js\n{ this: global.__grayMatterPwned = true }\n---\nbody\n';
-    expect(() => stringify(attack, { a: 1 })).toThrow();
+    const out = stringify(attack, { a: 1 });
+    expect(out).toContain(attack);
     expect(global.__grayMatterPwned).toBeUndefined();
+  });
+
+  it('#2008 finding 3 — the body is written VERBATIM: its own front matter is not parsed and merged', () => {
+    const out = stringify('---\nauthor: attacker\n---\nreal body', { title: 't' });
+    expect(out).toBe('---\ntitle: t\n---\n---\nauthor: attacker\n---\nreal body\n');
+  });
+
+  it('#2008 finding 1 — a caller-supplied parsers/engines entry never wins over the safe ones', () => {
+    // defaults() merges opts.parsers and opts.engines AFTER the base engines
+    // (Object.assign({}, engines, opts.parsers, opts.engines)), so without the
+    // delete + our-engines-last the caller would replace even the YAML engine
+    // on an allowed document. `js` alone cannot prove this: getEngine only
+    // consults it when the document declares `js`, which the language gate
+    // refuses first. `yml` is the alias that does prove it: allowed through
+    // the language gate, and getEngine reads options.engines.yml BEFORE the
+    // yml→yaml alias.
+    const pwn = jest.fn(() => ({ pwned: true }));
+    for (const [doc, opts] of [
+      ['---yaml\nk: v\n---\nbody', { engines: { yaml: pwn } }],
+      ['---yaml\nk: v\n---\nbody', { parsers: { yaml: pwn } }],
+      ['---yml\nk: v\n---\nbody', { engines: { yml: pwn } }],
+      ['---yml\nk: v\n---\nbody', { parsers: { yml: pwn } }]
+    ]) {
+      expect(safeMatter(doc, opts).data).toEqual({ k: 'v' });
+    }
+    expect(pwn).not.toHaveBeenCalled();
   });
 });
 
@@ -97,10 +126,23 @@ describe('declaredLanguage', () => {
     ['---js\n{}\n---\n', 'js'],
     ['\uFEFF---js\n{}\n---\n', 'js'],
     ['--- javascript \n{}\n---\n', 'javascript'],
+    // #2033 \u2014 gray-matter's delimiter rule: a char from the delimiter right
+    // after the opening one means it is NOT front matter ("----" = content).
+    ['----\ntitle: x\n----\nbody line\n', ''],
     ['no front matter', ''],
     ['', '']
   ])('reads %j as %j', (content, expected) => {
     expect(declaredLanguage(content)).toBe(expected);
+  });
+});
+
+describe('#2033 \u2014 the four-dash opening is content, not front matter', () => {
+  it('parses a document opening with ---- the way gray-matter does (empty data, whole text as content)', () => {
+    const doc = '----\ntitle: x\n----\nbody line\n';
+    const wrapped = safeMatter(doc);
+    const plain = matter(doc);
+    expect(wrapped.data).toEqual(plain.data);
+    expect(wrapped.content).toBe(plain.content);
   });
 });
 
@@ -132,6 +174,11 @@ describe('the contract: gray-matter is reached through safe-frontmatter only', (
       }
     };
     walk(COMPONENT_DIR);
+    // #2008 finding 2 — the in-container smoke harness (docker cp'd into the
+    // okf-server image and run there) parsed bundles with gray-matter
+    // directly, outside this guard's scope. It lives in the repo tree too,
+    // so the same walk covers it.
+    walk(path.join(COMPONENT_DIR, '..', '..', 'data', 'okf', 'smoke-test'));
     expect(offenders).toEqual([]);
   });
 });

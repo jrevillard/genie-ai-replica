@@ -231,7 +231,7 @@ services:
 
   nginx-gpu:
     restart: unless-stopped
-    image: {{ nginx_image | default('nginx:1.28-alpine') }}
+    image: {{ nginx_image | default('nginx:1.30-alpine') }}
     ports:
       - "{{ gpu_https_port | default('443') }}:443"
       - "80:80"

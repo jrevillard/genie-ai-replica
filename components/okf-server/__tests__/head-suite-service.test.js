@@ -2706,6 +2706,57 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
     expect(stored.error.message).toContain('final save failed');
   });
 
+  it('#2398 — the run poll inside the placeholder-save window: the explain Map answers before the doc load, no 404', async () => {
+    const suite = await seedSuite({ positive: 1 });
+    const handle = runHandle();
+    await handle.save({
+      _key: 'rPrior398',
+      repo_id: 'me',
+      kind: 'run',
+      status: 'done',
+      suite_key: suite._key,
+      created_at: '2026-10-11T00:00:00.000Z',
+      payload: { results: [] }
+    });
+    // Park the placeholder SAVE itself: the Map is set before the awaited
+    // save (beginExplainFailures), so this is exactly the ms window the
+    // client can poll in after adopting the 409's details.run_key.
+    let releaseSave;
+    const saveGate = new Promise((r) => {
+      releaseSave = r;
+    });
+    const realSave = handle.save.getMockImplementation();
+    let runKey;
+    handle.save.mockImplementationOnce(async (doc) => {
+      runKey = doc._key; // the placeholder never lands: parked below the gate
+      await saveGate;
+      return realSave(doc);
+    });
+    const prevImpl = __mockDb.query.getMockImplementation();
+    __mockDb.query.mockImplementation(async (aql, vars) => {
+      if (aql.includes('RETURN r._key')) return { all: async () => [{ _key: 'rPrior398' }] };
+      if (aql.includes('LIMIT 1 RETURN r')) return new Promise(() => {}); // the generation is minutes of GPU work
+      return prevImpl ? prevImpl(aql, vars) : { all: async () => [] };
+    });
+    try {
+      const begun = svc.beginExplainFailures('me', suite._key, {});
+      // The Map holds the key, the save is parked: wait until the poll answer
+      // proves the Map-first branch (no doc exists yet, so only the Map can
+      // answer 'running' instead of the 404).
+      while (!runKey) await new Promise((r) => setImmediate(r));
+      expect(runKey).toBeTruthy();
+      // The poll in the window: before the fix this 404s (loadSuiteDoc's
+      // not-found translation) while the job is generating.
+      const out = await svc.getRunSuite('me', suite._key, runKey);
+      expect(out).toMatchObject({ run_key: runKey, kind: 'explain', suite_key: suite._key, status: 'running' });
+      releaseSave();
+      await begun.catch(() => {});
+    } finally {
+      releaseSave();
+      __mockDb.query.mockImplementation(prevImpl || (() => Promise.resolve({ all: async () => [] })));
+    }
+  });
+
   it('#2358 — an in-flight explain is NOT reaped by the run poll: the flight map is the liveness the run reader was missing', async () => {
     const suite = await seedSuite({ positive: 1 });
     const handle = runHandle();
@@ -2744,6 +2795,9 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
       // NO doc payload rides the keep-waiting answer
       expect(out.kind).toBe('explain');
       expect(out.payload).toEqual({});
+      // #2398 — one shape per kind: the in-flight envelope carries suite_key
+      // like every other envelope the run endpoint returns.
+      expect(out.suite_key).toBe(suite._key);
       const stored = __mockDb._stores.okf_head_test_runs[run_key];
       expect(stored.status).toBe('running');
       expect(stored.error).toBeUndefined();

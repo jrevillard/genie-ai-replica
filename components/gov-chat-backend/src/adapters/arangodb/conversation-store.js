@@ -2,7 +2,6 @@
 // collection names and the document-id format; the chat-history service keeps
 // its logging and error policy.
 const { aql } = require('arangojs');
-const { randomInt } = require('crypto');
 const { documentKey } = require('./document-key');
 
 // One transaction lifecycle for the connector's multi-write operations.
@@ -48,6 +47,7 @@ function createConversationStore({ getDb }) {
   // missing key stays null so the filter matches nothing (the old answer)
   // instead of throwing.
   const userDocId = (userKey) => (userKey == null ? null : `users/${documentKey(userKey)}`);
+  const conversationDocId = (conversationId) => `conversations/${documentKey(conversationId)}`;
   const all = (query) =>
     getDb()
       .query(query)
@@ -775,7 +775,7 @@ function createConversationStore({ getDb }) {
 
     async moveConversationMembership({ conversationId, targetFolderId, addedBy }) {
       const db = getDb();
-      const convFullId = `conversations/${documentKey(conversationId)}`;
+      const convFullId = conversationDocId(conversationId);
       const targetFullId = targetFolderId ? `folders/${documentKey(targetFolderId)}` : null;
 
       return inTransaction(db, ['folderConversations'], async (trx) => {
@@ -892,16 +892,10 @@ function createConversationStore({ getDb }) {
     },
 
     async saveConversation(fields) {
-      // The key is the storage's: time plus a crypto-random suffix.
-      const generatedKey = `${Date.now()}${randomInt(0, 100000000).toString().padStart(8, '0')}`;
+      // Arango mints the key (createFolder's policy: a hand-made Date.now()
+      // key collides and weakens id-based lookups).
       const saved = await conversations().save(
-        {
-          ...fields,
-          // The caller's count (the route knows whether an initial message
-          // was stored); 0 when it says nothing.
-          messageCount: fields.messageCount ?? 0,
-          _key: generatedKey
-        },
+        { ...fields, messageCount: fields.messageCount ?? 0 },
         { returnNew: true }
       );
       // save() answers metadata only; the callers echo the document.
@@ -913,7 +907,7 @@ function createConversationStore({ getDb }) {
         .collection('userConversations')
         .save({
           _from: userDocId(userKey),
-          _to: `conversations/${documentKey(conversationKey)}`,
+          _to: conversationDocId(conversationKey),
           role: role || 'owner',
           lastViewedAt: new Date().toISOString()
         });
@@ -923,22 +917,20 @@ function createConversationStore({ getDb }) {
       return getDb()
         .collection('conversationCategories')
         .save({
-          _from: `conversations/${documentKey(conversationKey)}`,
+          _from: conversationDocId(conversationKey),
           _to: `serviceCategories/${documentKey(categoryId)}`,
           relevanceScore
         });
     },
 
     async updateConversationFields(conversationId, fields) {
-      const updated = await getDb()
-        .collection('conversations')
-        .update(documentKey(conversationId), fields, { returnNew: true });
+      const updated = await conversations().update(documentKey(conversationId), fields, { returnNew: true });
       return updated.new;
     },
 
     async replaceConversationCategory({ conversationId, categoryId, relevanceScore = 1.0 }) {
       const db = getDb();
-      const convFullId = `conversations/${documentKey(conversationId)}`;
+      const convFullId = conversationDocId(conversationId);
       // Both writes or neither: a failed save must not leave the conversation
       // uncategorized.
       return inTransaction(db, ['conversationCategories'], async (trx) => {

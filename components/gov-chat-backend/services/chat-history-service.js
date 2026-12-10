@@ -116,10 +116,9 @@ class ChatHistoryService {
         throw new Error('User ID is required');
       }
 
-      const categoryName = conversationData.categoryId
-        ? (await this.conversationStore.findCategoryName(conversationData.categoryId)) || ''
-        : '';
+      let categoryName = '';
       if (conversationData.categoryId) {
+        categoryName = (await this.conversationStore.findCategoryName(conversationData.categoryId)) || '';
         logger.info(`Resolved categoryId ${conversationData.categoryId} to name: ${categoryName}`);
       }
 
@@ -130,7 +129,7 @@ class ChatHistoryService {
         updated: conversationData.updated || new Date().toISOString(),
         isStarred: Boolean(conversationData.isStarred) || false,
         isArchived: Boolean(conversationData.isArchived) || false,
-        category: categoryName || '',
+        category: categoryName,
         tags: Array.isArray(conversationData.tags) ? conversationData.tags : [],
         messageCount: conversationData.messageCount
       });
@@ -147,7 +146,7 @@ class ChatHistoryService {
         await this.conversationStore.saveConversationCategory({
           conversationKey: conversation._key,
           categoryId: conversationData.categoryId,
-          relevanceScore: conversationData.relevanceScore || 1.0
+          relevanceScore: conversationData.relevanceScore
         });
         logger.info(`Conversation ${conversation._key} linked to category ${conversationData.categoryId}`);
       }
@@ -405,7 +404,7 @@ class ChatHistoryService {
         await this.conversationStore.replaceConversationCategory({
           conversationId,
           categoryId: updateData.categoryId,
-          relevanceScore: updateData.relevanceScore || 1.0
+          relevanceScore: updateData.relevanceScore
         });
         logger.info(`Conversation ${conversationId} category updated to ${updateData.categoryId}`);
       }
@@ -981,11 +980,6 @@ class ChatHistoryService {
       // Filter out non-allowed fields, and treat null exactly like absent
       // (conversation-fields.pickAllowedFields states why).
       const filteredData = pickAllowedFields(updateData, allowedFields);
-
-      // A categoryId patch replaces the edge AND the displayed name.
-      if (updateData.categoryId) {
-        filteredData.category = (await this.conversationStore.findCategoryName(updateData.categoryId)) || '';
-      }
 
       // The guard tests the PICKED fields: stamped first, `updated` would
       // always make the object non-empty and the guard could never fire.

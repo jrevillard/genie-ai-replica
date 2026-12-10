@@ -890,18 +890,19 @@ describe('adapters/arangodb conversation-store', () => {
   });
 
   describe('conversation writes', () => {
-    it('saves the conversation with a minted key and returns the stored document', async () => {
+    it('saves the conversation and returns the stored document', async () => {
       const db = fakeDb();
       const convs = {
-        save: jest.fn((doc) => Promise.resolve({ _key: doc._key, _id: `conversations/${doc._key}`, new: { ...doc } }))
+        save: jest.fn((doc) => Promise.resolve({ _key: 'k1', _id: 'conversations/k1', new: { _key: 'k1', ...doc } }))
       };
       db.collection = jest.fn(() => convs);
 
       const saved = await createConversationStore({ getDb: () => db }).saveConversation({ title: 't' });
 
-      expect(saved._key).toMatch(/^\d{21}$/);
       // The document, not just the metadata the driver answers by default.
-      expect(saved).toMatchObject({ title: 't', messageCount: 0 });
+      expect(saved).toMatchObject({ _key: 'k1', title: 't', messageCount: 0 });
+      // The key is the database's: nothing pre-minted in the payload.
+      expect(convs.save.mock.calls[0][0]).not.toHaveProperty('_key');
       expect(convs.save).toHaveBeenCalledWith(expect.objectContaining({ title: 't', messageCount: 0 }), {
         returnNew: true
       });

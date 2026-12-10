@@ -104,7 +104,7 @@
 // @property {(categoryId: string) => Promise<string|undefined>} findCategoryName
 //   The English name of a service category.
 // @property {(fields: Object) => Promise<Object>} saveConversation
-//   Stores a new conversation (the store mints the key and starts messageCount at 0).
+//   Stores a new conversation (the store mints the key; messageCount defaults to 0 when not given).
 // @property {(owner: {userKey: string, conversationKey: string, role?: string}) => Promise<Object>} saveUserConversation
 //   Creates the user's ownership edge on a conversation.
 // @property {(link: {conversationKey: string, categoryId: string, relevanceScore?: number}) => Promise<Object>} saveConversationCategory

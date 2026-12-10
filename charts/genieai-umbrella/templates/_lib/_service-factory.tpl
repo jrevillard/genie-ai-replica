@@ -84,6 +84,43 @@ spec:
       volumes:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- /* The pod spread constraint (a per-service knob): a tier that
+      runs several replicas declares it so the replicas land on DIFFERENT
+      nodes — without it, a second replica buys nothing against a node
+      loss. Absent for every other service (the knob is optional, and the
+      render is byte-identical when it is).
+      The release labels are MERGED into whatever label selector the
+      constraint carries — an ABSENT one, an explicitly null one, or a
+      partial one is completed with them. Upstream resolves a nil selector
+      to labels.Nothing(), which matches NO pods: such a constraint counts
+      nothing and never binds. And a constraint that does not carry the
+      release's labels would count pods this workload does not own — on a
+      multi-release cluster another release's pods would be spread against
+      this workload's disruption budget. An operator who names extra labels
+      narrows the constraint; nobody can empty it. */}}
+      {{- with $svc.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- $spreadLabels := dict
+            "app.kubernetes.io/name" (include "genieai-common.name" $ctx)
+            "app.kubernetes.io/instance" $ctx.Release.Name
+            "app.kubernetes.io/component" $component
+        -}}
+        {{- $filled := list -}}
+        {{- range . -}}
+        {{- $own := deepCopy (.labelSelector | default dict) -}}
+        {{- /* `merge` and a deepCopy of the destination: sprig's merge
+            functions mutate their first argument in place, and $spreadLabels
+            outlives this loop iteration — without the copy, a constraint
+            whose operator labels override a release label would leak that
+            override into every LATER constraint's selector. `merge` (not
+            `mergeOverwrite`) keeps the RELEASE labels authoritative on a
+            conflict: the operator narrows, never empties. */}}
+        {{- $match := merge (deepCopy $spreadLabels) ($own.matchLabels | default dict) -}}
+        {{- $_ := set $own "matchLabels" $match -}}
+        {{- $filled = append $filled (merge (omit (deepCopy .) "labelSelector") (dict "labelSelector" $own)) -}}
+        {{- end -}}
+        {{- toYaml $filled | nindent 8 }}
+      {{- end }}
       {{- with $global.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}

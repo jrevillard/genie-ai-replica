@@ -146,6 +146,19 @@ describe('resolveGraphSet (serving ∩ authorized)', () => {
     expect(out.graph_names).toEqual([]);
   });
 
+  test('the resolver REFUSES when the store is unreachable — it never answers an empty set', async () => {
+    // ADR agentic-017 D15 (fail-closed): on a posture-resolver failure the
+    // DERIVED set is empty, never the legacy graph. The first half of that
+    // contract lives HERE: an empty graph list is a LEGITIMATE answer ("this
+    // caller may read nothing"), so a resolver that swallowed a store
+    // failure into an empty list would make an outage indistinguishable
+    // from "no access" — and the caller would proceed as if the caller had
+    // been told. The failure must SURFACE (the route answers 5xx, and the
+    // consumer's fail-closed default takes over).
+    mockDb.query.mockRejectedValueOnce(new Error('connection refused'));
+    await expect(resolveGraphSet({ okfScopes: [], isSuperAdmin: true })).rejects.toThrow('connection refused');
+  });
+
   test('serving-set memo: repeat calls reuse the cache until reset', async () => {
     seedServing([servingRow()]);
     const first = await resolveGraphSet({ okfScopes: [], isSuperAdmin: true });

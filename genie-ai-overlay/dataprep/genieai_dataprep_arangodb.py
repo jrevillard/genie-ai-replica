@@ -690,20 +690,14 @@ def _warn_if_phase_ceiling_too_low(
     if graph_budget <= graph_needed:
         # No fallback in the graph phase: the warning says FAIL, not degrade.
         logger.warning(
-            "DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS (%.0f s) does not exceed what one graph phase "
-            "needs for the %d-chunk reference document: %d chunks / the global batch gate (%d) "
-            "x (1 + MODEL_LLM_MAX_RETRIES=%d) x MODEL_LLM_TIMEOUT_SECONDS (%.0f s) = %.0f s. "
+            f"DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS ({graph_budget:.0f} s) does not exceed what one graph "
+            f"phase needs for the {_PHASE_REFERENCE_CHUNKS}-chunk reference document: "
+            f"{_PHASE_REFERENCE_CHUNKS} chunks / the global batch gate ({MAX_CONCURRENT_BATCHES}) "
+            f"x (1 + MODEL_LLM_MAX_RETRIES={retries}) x MODEL_LLM_TIMEOUT_SECONDS "
+            f"({per_call_seconds:.0f} s) = {graph_needed:.0f} s. "
             "A graph phase that expires FAILS the ingest and retracts the partial graph (it has "
-            "no fallback) — raise DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS above %.0f s, or lower "
-            "DATAPREP_GRAPH_BATCH_SIZE / raise the gate to shorten the queue.",
-            graph_budget,
-            _PHASE_REFERENCE_CHUNKS,
-            _PHASE_REFERENCE_CHUNKS,
-            MAX_CONCURRENT_BATCHES,
-            retries,
-            per_call_seconds,
-            graph_needed,
-            graph_needed,
+            f"no fallback) — raise DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS above {graph_needed:.0f} s, "
+            "or lower DATAPREP_GRAPH_BATCH_SIZE / raise the gate to shorten the queue."
         )
         graph_warned = True
     else:

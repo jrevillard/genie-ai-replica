@@ -664,6 +664,99 @@ function createConversationStore({ getDb }) {
               role: edge.role
             }
       `);
+    },
+
+    async createFolder({ userId, userKey, role, ...fields }) {
+      const db = getDb();
+      // No hand-made key: Date.now() collided for two creates in one
+      // millisecond, and a predictable key weakens every id-based lookup.
+      const folderDoc = { userId };
+      for (const [name, value] of Object.entries(fields)) {
+        if (value !== undefined) folderDoc[name] = value;
+      }
+      if (folderDoc.parentFolderId != null) folderDoc.parentFolderId = documentKey(folderDoc.parentFolderId);
+
+      const folder = await db.collection('folders').save(folderDoc);
+      try {
+        await db.collection('userFolders').save({
+          _from: userDocId(userKey),
+          _to: `folders/${folder._key}`,
+          role: role || 'owner',
+          lastAccessedAt: new Date().toISOString()
+        });
+      } catch (error) {
+        // The folder without its edge is invisible everywhere: remove it.
+        await db
+          .collection('folders')
+          .remove(folder._key)
+          .catch(() => {});
+        throw error;
+      }
+      return { ...folderDoc, ...folder };
+    },
+
+    async updateFolder(folderId, fields) {
+      const normalized = { ...fields };
+      if (normalized.parentFolderId != null) normalized.parentFolderId = documentKey(normalized.parentFolderId);
+      const updated = await getDb()
+        .collection('folders')
+        .update(documentKey(folderId), normalized, { returnNew: true });
+      return updated.new;
+    },
+
+    async hasFolderAccess(folderId, userKey) {
+      const cursor = await getDb().query(aql`
+        FOR edge IN userFolders
+          FILTER edge._to == ${'folders/' + documentKey(folderId)} AND edge._from == ${userDocId(userKey)}
+          LIMIT 1
+          RETURN 1
+      `);
+      return Boolean(await cursor.next());
+    },
+
+    async hasConversationAccess(conversationId, userKey) {
+      const cursor = await getDb().query(aql`
+        FOR edge IN userConversations
+          FILTER edge._to == ${'conversations/' + documentKey(conversationId)} AND edge._from == ${userDocId(userKey)}
+          LIMIT 1
+          RETURN 1
+      `);
+      return Boolean(await cursor.next());
+    },
+
+    async findMembershipEdgeByConversation(conversationId) {
+      const cursor = await getDb().query(aql`
+        FOR edge IN folderConversations
+          FILTER edge._to == ${'conversations/' + documentKey(conversationId)}
+          LIMIT 1
+          RETURN edge
+      `);
+      return (await cursor.next()) || null;
+    },
+
+    async findMembershipEdgeInFolder(folderId, conversationId) {
+      const cursor = await getDb().query(aql`
+        FOR edge IN folderConversations
+          FILTER edge._from == ${'folders/' + documentKey(folderId)} AND edge._to == ${'conversations/' + documentKey(conversationId)}
+          LIMIT 1
+          RETURN edge
+      `);
+      return (await cursor.next()) || null;
+    },
+
+    async saveFolderConversation({ folderId, conversationId, addedBy }) {
+      return getDb()
+        .collection('folderConversations')
+        .save({
+          _from: `folders/${documentKey(folderId)}`,
+          _to: `conversations/${documentKey(conversationId)}`,
+          addedAt: new Date().toISOString(),
+          addedBy
+        });
+    },
+
+    async removeFolderConversation(edgeKey) {
+      await getDb().collection('folderConversations').remove(edgeKey);
     }
   };
 }

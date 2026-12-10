@@ -204,7 +204,15 @@ describe('ChatHistoryService', () => {
       'appendMessage',
       'linkReferenceDocuments',
       'markMessagesAsRead',
-      'touchUserConversation'
+      'touchUserConversation',
+      'createFolder',
+      'updateFolder',
+      'hasFolderAccess',
+      'hasConversationAccess',
+      'findMembershipEdgeByConversation',
+      'findMembershipEdgeInFolder',
+      'saveFolderConversation',
+      'removeFolderConversation'
     ];
 
     it.each(PORT_METHODS)('refuses a connector without %s', async (missing) => {
@@ -504,14 +512,26 @@ describe('ChatHistoryService', () => {
         mockFolders.save.mockResolvedValueOnce({ _key: 'folder-1' });
         const result = await chatHistoryService.createFolder({
           userId: 'user-1',
-          name: 'My Folder'
+          userKey: 'user-1',
+          name: 'My Folder',
+          parentFolderId: 'parent-1'
         });
+        // The parent travels: dropping it stored a subfolder as a root one.
+        expect(mockFolders.save).toHaveBeenCalledWith(expect.objectContaining({ parentFolderId: 'parent-1' }));
         expect(mockFolders.save).toHaveBeenCalledWith(expect.objectContaining({ name: 'My Folder', userId: 'user-1' }));
         expect(result).toBeDefined();
       });
 
       it('should throw when userId is missing', async () => {
         await expect(chatHistoryService.createFolder({ name: 'No User' })).rejects.toThrow();
+      });
+
+      it('should throw when the user key is missing, before any write', async () => {
+        mockFolders.save.mockClear();
+        await expect(chatHistoryService.createFolder({ userId: 'user-1', name: 'n' })).rejects.toThrow(
+          'User key is required'
+        );
+        expect(mockFolders.save).not.toHaveBeenCalled();
       });
     });
 
@@ -539,11 +559,21 @@ describe('ChatHistoryService', () => {
 
     describe('updateFolder', () => {
       it('should update folder properties', async () => {
-        mockConversations.update.mockResolvedValueOnce({
+        mockDb.query.mockResolvedValueOnce(createMockCursor([1])); // access edge
+        mockFolders.update.mockResolvedValueOnce({
           new: { _key: 'folder-1', name: 'Updated Folder' }
         });
-        const result = await chatHistoryService.updateFolder('folder-1', { name: 'Updated Folder' });
+        const result = await chatHistoryService.updateFolder('folder-1', { name: 'Updated Folder' }, 'user-1');
         expect(result).toBeDefined();
+      });
+
+      it('should refuse a caller without access, without writing', async () => {
+        mockDb.query.mockResolvedValueOnce(createMockCursor([])); // no access edge
+        mockFolders.update.mockClear();
+        await expect(chatHistoryService.updateFolder('folder-1', { name: 'Hijack' }, 'user-2')).rejects.toThrow(
+          /permission/
+        );
+        expect(mockFolders.update).not.toHaveBeenCalled();
       });
     });
 
@@ -565,6 +595,27 @@ describe('ChatHistoryService', () => {
         const result = await chatHistoryService.addConversationToFolder('folder-1', 'conv-1', 'user-1', 'user-1');
         expect(result).toBeDefined();
         expect(mockFolderConversations.save).toHaveBeenCalled();
+      });
+
+      it('returns the existing link when the conversation is already there, prefixed id included', async () => {
+        const existing = { _key: 'fc-1', _from: 'folders/folder-1' };
+        mockDb.query
+          .mockResolvedValueOnce(createMockCursor([{ _key: 'uf-1' }])) // folder permission
+          .mockResolvedValueOnce(createMockCursor([{ _key: 'uc-1' }])) // conv permission
+          .mockResolvedValueOnce(createMockCursor([existing])); // existing link check
+        mockFolderConversations.save.mockClear();
+        mockFolderConversations.remove.mockClear();
+
+        const result = await chatHistoryService.addConversationToFolder(
+          'folders/folder-1',
+          'conv-1',
+          'user-1',
+          'user-1'
+        );
+
+        expect(result).toBe(existing);
+        expect(mockFolderConversations.remove).not.toHaveBeenCalled();
+        expect(mockFolderConversations.save).not.toHaveBeenCalled();
       });
     });
 

@@ -387,7 +387,8 @@ describe('PATCH /api/chat/folders/:folderId', () => {
     expect(response.status).toBe(200);
     expect(chatHistoryService.updateFolder).toHaveBeenCalledWith(
       'f-1',
-      expect.objectContaining({ name: 'Updated', userId: mockUser.iss_sub })
+      expect.objectContaining({ name: 'Updated', userId: mockUser.iss_sub }),
+      mockUser._key
     );
   });
 

@@ -641,6 +641,72 @@ describe('adapters/arangodb conversation-store', () => {
     expect(Object.values(touchAql.bindVars)).toEqual(expect.arrayContaining(['conversations/c1']));
   });
 
+  describe('folder membership', () => {
+    it('creates the folder and its user edge', async () => {
+      const db = fakeDb();
+      const folders = { save: jest.fn().mockResolvedValue({ _key: 'k1', name: 'normalized' }) };
+      const userFolders = { save: jest.fn().mockResolvedValue({ _key: 'e1' }) };
+      db.collection = jest.fn((name) => (name === 'folders' ? folders : userFolders));
+
+      const folder = await createConversationStore({ getDb: () => db }).createFolder({
+        userId: 'u1',
+        userKey: 'u1',
+        name: 'n',
+        order: 2
+      });
+
+      // The stored document wins: save answered _key k1.
+      expect(folder).toMatchObject({ _key: 'k1', userId: 'u1', name: 'normalized', order: 2 });
+      expect(folders.save).toHaveBeenCalledWith(expect.objectContaining({ userId: 'u1', name: 'n', order: 2 }));
+      expect(userFolders.save).toHaveBeenCalledWith(
+        expect.objectContaining({ _from: 'users/u1', _to: 'folders/k1', role: 'owner' })
+      );
+    });
+
+    it('updates a folder and answers the access questions', async () => {
+      const db = fakeDb();
+      const folders = { update: jest.fn().mockResolvedValue({ new: { _key: 'f1', name: 'x' } }) };
+      db.collection = jest.fn(() => folders);
+      const store = createConversationStore({ getDb: () => db });
+
+      await expect(store.updateFolder('folders/f1', { name: 'x' })).resolves.toEqual({ _key: 'f1', name: 'x' });
+      expect(folders.update).toHaveBeenCalledWith('f1', { name: 'x' }, { returnNew: true });
+
+      db.query.mockResolvedValue({ next: jest.fn().mockResolvedValue(1) });
+      await expect(store.hasFolderAccess('f1', 'u1')).resolves.toBe(true);
+      await expect(store.hasConversationAccess('c1', 'u1')).resolves.toBe(true);
+      expect(Object.values(db.query.mock.calls[0][0].bindVars)).toEqual(['folders/f1', 'users/u1']);
+      expect(Object.values(db.query.mock.calls[1][0].bindVars)).toEqual(['conversations/c1', 'users/u1']);
+
+      db.query.mockResolvedValue({ next: jest.fn().mockResolvedValue(null) });
+      await expect(store.hasFolderAccess('f1', 'u1')).resolves.toBe(false);
+    });
+
+    it('finds, saves and removes the membership edges', async () => {
+      const db = fakeDb();
+      const folderConversations = { save: jest.fn().mockResolvedValue({ _key: 'e2' }), remove: jest.fn() };
+      db.collection = jest.fn(() => folderConversations);
+      const store = createConversationStore({ getDb: () => db });
+
+      db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue({ _key: 'e1', _from: 'folders/f1' }) });
+      await expect(store.findMembershipEdgeByConversation('c1')).resolves.toMatchObject({ _key: 'e1' });
+      db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(null) });
+      await expect(store.findMembershipEdgeInFolder('f1', 'c1')).resolves.toBeNull();
+
+      await expect(
+        store.saveFolderConversation({ folderId: 'f1', conversationId: 'c1', addedBy: 'u1' })
+      ).resolves.toEqual({
+        _key: 'e2'
+      });
+      expect(folderConversations.save).toHaveBeenCalledWith(
+        expect.objectContaining({ _from: 'folders/f1', _to: 'conversations/c1', addedBy: 'u1' })
+      );
+
+      await store.removeFolderConversation('e2');
+      expect(folderConversations.remove).toHaveBeenCalledWith('e2');
+    });
+  });
+
   it('binds each query the identifier it filters on', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });

@@ -522,7 +522,7 @@ module.exports = (chatHistoryService) => {
 
       if (sender === 'assistant' && queryId) {
         try {
-          await chatHistoryService.db.collection('queries').document(queryId);
+          // linkQueryToConversation resolves the query itself (one read, not two).
           await chatHistoryService.linkQueryToConversation(queryId, conversationId, message._key, {
             responseType: 'primary'
           });

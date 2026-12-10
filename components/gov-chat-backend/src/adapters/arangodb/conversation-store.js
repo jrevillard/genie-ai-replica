@@ -3,6 +3,7 @@
 // its logging and error policy.
 const { aql } = require('arangojs');
 const { documentKey } = require('./document-key');
+const { NotFoundError } = require('../../domain/errors');
 
 // One transaction lifecycle for the connector's multi-write operations.
 async function inTransaction(db, write, action) {
@@ -581,7 +582,17 @@ function createConversationStore({ getDb }) {
     },
 
     async findQuery(queryId) {
-      return getDb().collection('queries').document(documentKey(queryId));
+      // Only the queries/ prefix names this collection: a foreign prefix
+      // (messages/abc) is kept whole so it cannot resolve to another query.
+      const key = typeof queryId === 'string' && queryId.startsWith('queries/') ? queryId.slice(8) : queryId;
+      try {
+        return await getDb().collection('queries').document(key);
+      } catch (error) {
+        if (error.code === 404 || error.errorNum === 1202) {
+          throw new NotFoundError(`Query ${key} not found`);
+        }
+        throw error;
+      }
     },
 
     async ensureMessageQueryLink({ queryId, messageId, responseType, confidenceScore }) {

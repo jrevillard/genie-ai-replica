@@ -20,7 +20,8 @@ const queryLinkTraversal = (messageRef) => aql`
  */
 function createConversationStore({ getDb }) {
   const conversations = () => getDb().collection('conversations');
-  const userDocId = (userKey) => `users/${userKey}`;
+  // A caller may hand a full document id ('users/u1') or the bare key.
+  const userDocId = (userKey) => `users/${documentKey(userKey)}`;
   const all = (query) =>
     getDb()
       .query(query)
@@ -365,7 +366,7 @@ function createConversationStore({ getDb }) {
 
     async findOriginatingQuery(messageId) {
       const cursor = await getDb().query(aql`
-        ${queryLinkTraversal(aql`${'messages/' + documentKey(messageId)}`)}
+        ${queryLinkTraversal('messages/' + documentKey(messageId))}
 
         RETURN {
           query: q,
@@ -380,7 +381,7 @@ function createConversationStore({ getDb }) {
     },
 
     async getConversationStats(userKey) {
-      const userDoc = userDocId(documentKey(userKey));
+      const userDoc = userDocId(userKey);
       const cursor = await getDb().query(aql`
         LET userConvs = (
           FOR edge IN userConversations

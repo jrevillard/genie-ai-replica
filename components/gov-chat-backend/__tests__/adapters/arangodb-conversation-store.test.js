@@ -445,8 +445,9 @@ describe('adapters/arangodb conversation-store', () => {
       total: 2
     });
 
+    const store = createConversationStore({ getDb: () => db });
     // A full document id is normalized: never users/users/<key>.
-    await createConversationStore({ getDb: () => db }).getConversationStats('users/u1');
+    await store.getConversationStats('users/u1');
     const [template] = db.query.mock.calls[0];
     expect(template.query).toMatch(/IN userConversations\b/);
     expect(Object.values(template.bindVars)).toContain('users/u1');

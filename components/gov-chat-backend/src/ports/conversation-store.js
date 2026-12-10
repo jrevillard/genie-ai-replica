@@ -42,8 +42,9 @@
 // @property {(messageId: string) => Promise<Object|null>} findOriginatingQuery
 //   The query a message answers, with the relationship that links them,
 //   null when the message answers none.
-// @property {(userKey: string) => Promise<Object|null>} getConversationStats
-//   Totals, per-category and per-hour distributions of a user's conversations.
+// @property {(userKey: string) => Promise<{total: number, active: number, archived: number, starred: number, messageCount: number, avgMessagesPerConversation: number, categoryDistribution: Array<{category: string, count: number}>, timeDistribution: Array<{hour: number, count: number}>, lastUpdated: string}|null>} getConversationStats
+//   Totals, per-category and per-hour distributions of a user's
+//   conversations. `lastUpdated` is stamped at read time by the store.
 // Implemented by adapters/arangodb/conversation-store. Wired by the legacy
 // chat-history service during the migration; the host injects it once that
 // service moves.

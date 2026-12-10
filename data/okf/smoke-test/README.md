@@ -9,7 +9,7 @@ mints the scoped smoke tokens.
 | Script | What it proves |
 |---|---|
 | `run-smoke.js` | The whole write-side control plane end-to-end: import, publish, ingest, labels, ACL, PII, cleanup (and both scoped and scopeless token paths). |
-| `run-smoke-happy.js` | Happy path only — ingest `kenya-bundle-clean` (5 conforming concepts), publish, approve. |
+| `run-smoke-happy.js` | Happy path only — import `kenya-bundle-clean` (5 conforming concepts), publish, approve. |
 | `run-smoke-building-gate.js` | The building gate: mutations refused while a conversion/indexing run is active. |
 | `run-smoke-import-documents.js` | The document→OKF import pipeline (mode B). |
 | `run-smoke-lifecycle.js` | The lifecycle state machine: submit → review → approve, per-transition refusals. |

@@ -596,6 +596,7 @@ retirement R3 conditions on it, are step 13 and come after.
 | 12 | The Testing Lab answers through the agent run API, and the RAGAS suite's default follows (`ragas-suite-service.js:555` names chatqna today). Needs 10. | #2460 |
 | 12b | The whole E2E suite is re-run on the result to be merged, completed where a slice left no spec. After 12. The last gate before the merge to `main`. | #2461 |
 | 13 | After the merge to `main`: `release/el-salvador` has its own answering leg; then the legacy retirement per R3. | new, not filed |
+| after the merge | Audience restriction of the access tokens (RFC 9700 §4.10.2). No service checks it today; it is one slice for every resource server, never one for the agent alone (T12). Decided by the operator on 2026-12-10: the strict form, one token per resource, exchanged by the backend. Not on the path to the merge. | #2479 |
 
 ## Ratchets
 
@@ -686,10 +687,6 @@ passes.
 - Translation for small or offline deployments.
 - Caller authentication on the internal data plane — retrieval-service, `pii-service`, searxng
   — which `NetworkPolicy` protects only today.
-- Audience restriction of the access tokens across the fleet (RFC 9700 §4.10.2). No service checks
-  it today; it is one slice for every resource server, never one for the agent alone (T12). Its
-  design brief, filed for later: #2479. The operator chose the strict form, one token per
-  resource (2026-12-10).
 
 ## Consequences
 

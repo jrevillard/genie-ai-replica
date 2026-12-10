@@ -144,10 +144,14 @@ class AqlToSqlTranslator {
     if (match) {
       const edgeVar = match[1];
       const edgeColl = match[2];
-      let filter1 = this._translateExpression(match[3]);
+      const filter1 = this._translateExpression(match[3]);
       const docVar = match[4];
       const docColl = match[5];
-      let filter2 = this._translateExpression(match[6]);
+      // The second FILTER stays RAW here: the join/AND/LIMIT/FILTER split
+      // below works on AQL text, and translating first paid a full
+      // expression pass whose result the per-clause translation then
+      // recomputed anyway (simplify pass).
+      let filter2 = match[6];
       const ret =
         match[7] || `{ _id: ${docVar}._id, nameEN: ${docVar}.nameEN, relevanceScore: ${edgeVar}.relevanceScore }`;
       const joinCondition = filter2.match(
@@ -155,35 +159,128 @@ class AqlToSqlTranslator {
       );
       if (joinCondition) {
         const direction = joinCondition[1];
-        filter1 = filter1.replaceAll(`${edgeVar}.`, `${edgeVar}.`);
-        filter2 = filter2.replace(joinCondition[0], '');
-        if (filter2.trim().startsWith('AND')) {
-          filter2 = filter2.trim().substring(3).trim();
+        // What follows the join inside the second FILTER is a sequence of
+        // further FILTER clauses and/or a trailing LIMIT (#2445). The old
+        // translation concatenated that remainder verbatim — producing
+        // "AND  FILTER q.userId == 'user-1' LIMIT 1" inside the WHERE —
+        // so the ownership filter was untranslatable SQL. Split the
+        // clauses instead: every FILTER becomes an AND of the WHERE, the
+        // LIMIT becomes the SQL LIMIT clause.
+        filter2 = filter2.replace(joinCondition[0], '').trim();
+        if (/^AND\s/i.test(filter2)) {
+          filter2 = filter2.slice(4).trim();
         }
-        filter2 = filter2.replaceAll(`${docVar}.`, `${docVar}.`); // nosemgrep: eslint.detect-non-literal-regexp
-        const whereClause = filter2 ? ` AND ${filter2}` : '';
-        let returnProcessed = this._translateExpression(ret);
-        returnProcessed = returnProcessed.replace(/\{([^}]+)\}/, (m, fields) => {
-          return fields
-            .split(',')
-            .map((f) => {
-              const split = f
-                .trim()
-                .split(':')
-                .map((s) => s.trim());
-              const alias = split[0];
-              const val = split[1] || alias;
-              return `${val} AS ${alias}`;
-            })
-            .join(', ');
-        });
-        const finalSql = `SELECT ${returnProcessed} FROM ${edgeColl} AS ${edgeVar} JOIN ${docColl} AS ${docVar} ON ${docVar}._id = ${edgeVar}._${direction} WHERE ${filter1}${whereClause}`;
+        let limitClause = '';
+        // Only a numeric or bind-var operand is a LIMIT clause: a filter
+        // value whose string literal happens to end in "LIMIT 1" must stay
+        // string content, never become the LIMIT operand (review #2445).
+        const limitMatch = filter2.match(/(?:^|\s+)LIMIT\s+(\d+|:\w+)(?:\s*,\s*(\d+|:\w+))?\s*$/i);
+        if (limitMatch) {
+          limitClause =
+            limitMatch[2] !== undefined ? ` LIMIT ${limitMatch[2]} OFFSET ${limitMatch[1]}` : ` LIMIT ${limitMatch[1]}`;
+          filter2 = filter2.slice(0, limitMatch.index);
+        }
+        const extraFilters = filter2
+          .replace(/^FILTER\s+/i, '')
+          .split(/\s+FILTER\s+/i)
+          .map((f) => f.trim())
+          .filter(Boolean)
+          .map((f) => this._translateExpression(f));
+        const whereClause = extraFilters.length ? ` AND ${extraFilters.join(' AND ')}` : '';
+        const returnProcessed = this._translateReturnProjection(ret);
+        const finalSql = `SELECT ${returnProcessed} FROM ${edgeColl} AS ${edgeVar} JOIN ${docColl} AS ${docVar} ON ${docVar}._id = ${edgeVar}._${direction} WHERE ${filter1}${whereClause}${limitClause}`;
         logger.debug(`[AQL_TRANSLATE_NESTED_FOR] Translated to: ${finalSql}`);
         return { sql: finalSql, params, type: 'select' };
       }
     }
     logger.warn(`[AQL_TRANSLATE_NESTED_FOR] No matching pattern for: ${sql}`);
     return this._translateCoreForLoop(sql, params);
+  }
+
+  /**
+   * Split an expression list on top-level commas (paren/brace/bracket
+   * depth 0), so a comma inside a nested object or a function call never
+   * splits a field. A comma inside a quoted string is content too — quote
+   * state ('…' and "…") gates the depth counter (#2445 review).
+   */
+  _splitTopLevel(list) {
+    const parts = [];
+    let depth = 0;
+    let quote = null;
+    let current = '';
+    for (const char of list) {
+      current += char;
+      if (quote) {
+        if (char === quote) quote = null;
+      } else if (char === "'" || char === '"') {
+        quote = char;
+      } else if (char === '(' || char === '{' || char === '[') {
+        depth++;
+      } else if (char === ')' || char === '}' || char === ']') {
+        depth--;
+      } else if (char === ',' && depth === 0) {
+        parts.push(current.slice(0, -1).trim());
+        current = '';
+      }
+    }
+    if (current.trim()) parts.push(current.trim());
+    return parts;
+  }
+
+  /**
+   * Translate one RETURN projection value. A nested object becomes an
+   * ArcadeDB map literal (#2445) — the old translation flattened the
+   * inner object and emitted its first key and value swapped
+   * ("{ responseType AS relationship }"). Plain expressions go through
+   * the function translator. A colon-less entry is AQL shorthand for
+   * `name: name` — its alias must survive whole (review #2445).
+   */
+  _translateProjectionValue(value) {
+    const trimmed = value.trim();
+    if (!trimmed.startsWith('{')) {
+      return this._translateExpression(trimmed);
+    }
+    const literal = this._splitProjectionEntries(trimmed)
+      .map(({ alias, value }) => `"${alias}": ${this._translateProjectionValue(value || alias)}`)
+      .join(', ');
+    return `{${literal}}`;
+  }
+
+  /**
+   * Parse an AQL RETURN object into its projection entries. A `field:
+   * value` pair yields {alias, value}; a colon-less shorthand entry
+   * (`{ extra }` — AQL shorthand for `extra: extra`) yields a null value
+   * so the caller reads the alias twice; the shorthand rule lives HERE,
+   * once (fix review, #2445). Returns null when the expression is not an
+   * object.
+   */
+  _splitProjectionEntries(expr) {
+    const trimmed = expr.trim();
+    if (!trimmed.startsWith('{')) {
+      return null;
+    }
+    const inner = trimmed.slice(1, trimmed.lastIndexOf('}'));
+    return this._splitTopLevel(inner).map((entry) => {
+      const colon = entry.indexOf(':');
+      return {
+        alias: (colon === -1 ? entry : entry.slice(0, colon)).trim(),
+        value: colon === -1 ? null : entry.slice(colon + 1).trim()
+      };
+    });
+  }
+
+  /**
+   * Translate an AQL RETURN projection into the SQL select list: each
+   * `field: value` pair becomes a `value AS field` column.
+   */
+  _translateReturnProjection(expr) {
+    const entries = this._splitProjectionEntries(expr);
+    if (!entries) {
+      return this._translateExpression(expr.trim());
+    }
+    return entries
+      .map(({ alias, value }) => `${this._translateProjectionValue(value || alias)} AS ${alias}`)
+      .join(', ');
   }
 
   _translateTopLet(sql, params) {

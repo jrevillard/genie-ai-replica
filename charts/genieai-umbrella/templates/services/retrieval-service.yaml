@@ -1,0 +1,307 @@
+{{- /*
+  The retrieval service — the in-house retrieval service (ADR agentic-018 T5,
+  issue #2411): the ported retrieval stages behind POST /v1/retrieve and
+  POST /v1/read on :7010. It carries no comps, no OpeaComponent, no OPEA
+  protocol, and imports nothing from genie-ai-overlay.
+
+  Gated on agent.enabled — the SAME switch the Compose block reads (the
+  `agent` profile is the tier's, and its deploy gate is AGENT_ENABLED): the
+  service deploys with the tier and serves NO consumer until #2464 (the
+  corpus split) wires the agent to it. There is deliberately no separate
+  enabled flag: a second switch would let the tier render half-activated,
+  and #2464 makes the service required exactly when the agent serves.
+
+  NOTHING IS SWITCHED by this template: the NetworkPolicy's ingress admits
+  no caller — default-deny holds until #2464 adds the agent's egress row
+  and this policy's ingress half. The legacy retriever keeps serving the
+  legacy line; the agent keeps its own adapters.
+
+  Environment: transcribed from the Compose service block, with the same
+  effective defaults — the parity gate pairs this service and compares
+  every row.
+*/ -}}
+{{- if eq true (index (.Values.agent | default dict) "enabled") -}}
+{{- $retrieval := .Values.retrieval | default dict -}}
+{{- $retrievalServer := $retrieval.server | default dict -}}
+{{- $vals := deepCopy .Values -}}
+{{- $data := .Values.data | default dict -}}
+{{- $dataArangodb := $data.arangodb | default dict -}}
+{{- $okf := .Values.okf | default dict -}}
+{{- $opea := .Values.opea | default dict -}}
+{{- $opeaRetriever := index $opea "retriever" | default dict -}}
+{{- $opeaEmbedding := index $opea "embedding" | default dict -}}
+{{- $opeaChatqna := index $opea "chatqna" | default dict -}}
+{{- $opeaReranker := index $opea "reranker" | default dict -}}
+{{- $gpu := $opea.gpu | default dict -}}
+{{- $gpuMode := $gpu.mode | default "" -}}
+{{- $gpuNodeHost := $gpu.nodeHost | default "" -}}
+{{- $services := $vals.services | default dict -}}
+{{- /* The port is the IMAGE's, not a knob: the image's entrypoint binds
+  7010 unconditionally (its Dockerfile's `uvicorn app:app --port 7010`) and
+  no code in the service reads PORT — the same contract as the Compose
+  service, whose healthcheck dials 7010 too. */ -}}
+{{- $port := 7010 -}}
+{{- /* The model endpoints ride the OPEA tier's GPU block, so the service
+  reaches the same models the other lanes reach — one nodeHost, one set of
+  paths, no second spelling of the GPU address. The helper FAILS BY NAME
+  when the GPU block is not configured: a retrieval service with no
+  reachable model is the half-activated deployment the tier switch exists
+  to prevent. */ -}}
+{{- /* The endpoint derivation is DEFENSIVE, deliberately: the helper
+  fails by name on an unconfigured GPU block, and this file evaluates
+  BEFORE the agent's own template — a first-evaluated fail here would
+  mask the tier guard the render is supposed to name (the document
+  repository, the replica pin). The agent template's own derivation
+  refuses the unconfigured GPU block for the WHOLE tier, so the render
+  still fails loudly by name — by the tier's own guard, exactly once.
+  Empty rows here only ever render in a render that fails elsewhere. */ -}}
+{{- $embeddingEndpoint := "" -}}
+{{- $rerankerEndpoint := "" -}}
+{{- if or (eq $gpuMode "in-cluster") ($gpuNodeHost) -}}
+{{- $embeddingEndpoint = include "genieai-umbrella.opeaGpuEndpoint" (dict "root" . "path" "embedding") -}}
+{{- $rerankerEndpoint = include "genieai-umbrella.opeaGpuEndpoint" (dict "root" . "path" "reranker") -}}
+{{- end -}}
+{{- /* The OKF pillar's posture — the tier's OWN flag, the same variable the
+  backend, the frontend and the legacy retriever read: 0 = the pillar is
+  not deployed, the identity join is not attempted and the okf-server URL
+  is not required. The URL row and the flag agree BY CONSTRUCTION. */ -}}
+{{- $okfEnabled := eq true (index $okf "enabled") -}}
+{{- $okfUrl := "" -}}
+{{- if $okfEnabled -}}
+{{- $okfUrl = printf "%s/api/okf/concepts/resolve-repos" (include "genieai-umbrella.okfServerURL" .) -}}
+{{- end -}}
+{{- /* The identity-join client credential (#2412, #2435): an
+  operator-provided Secret (okf-identity-secret, key
+  OKF_IDENTITY_CLIENT_SECRET), optional — the enrichment stays
+  fail-soft-skipped until an overlay materializes it. The same Secret the
+  legacy retriever's template reads. */ -}}
+{{- $okfIdentitySecretEnv := list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "OKF_IDENTITY_CLIENT_SECRET" "secret" "okf-identity-secret" "key" "OKF_IDENTITY_CLIENT_SECRET" "optional" true) | fromJson) -}}
+{{- /* The corpus credential: the deployment service credential the whole
+  serving set is scoped to. The least-privilege per-service user lands with
+  slice #2457; until then the corpus credential the other corpus readers
+  use (the same Secret row the legacy retriever's template carries). */ -}}
+{{- $arangoSecretEnv := list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "ARANGO_PASSWORD" "secret" "arango-root-secret" "key" "password" "optional" true) | fromJson) -}}
+{{- $gpuSecretEnv := include "genieai-umbrella.gpuApiKeyEnv" (dict "keys" (list "OPENAI_API_KEY" "VLLM_API_KEY")) | fromJsonArray -}}
+{{- /* The operator's own env rows (retrieval.server.env): the surface every
+  override is set through, merged LAST (the operator's row wins). */ -}}
+{{- $existingRows := include "genieai-umbrella.envMapRows" ($retrievalServer.env | default dict) | fromJsonArray -}}
+{{- /* The tuning constants — Compose's own defaults, carried as literals.
+  Only the stages the service carries are forwarded: the traversal,
+  fan-out, routing and summarizer knobs stay the legacy lane's own.
+
+  ARANGO_USERNAME renders the corpus credential the other corpus readers
+  render (the least-privilege per-service user lands with slice #2457); a
+  deployment that names a dedicated user today overrides the row through
+  retrieval.server.env — the only override surface, the same rule the
+  agent tier's agent.server.env rows carry. */ -}}
+{{- $derivedEnv := list
+    (dict "name" "LOG_LEVEL" "value" "INFO")
+    (dict "name" "ENABLE_OBSERVABILITY" "value" (include "genieai-umbrella.observabilityEnabledFlag" .))
+    (dict "name" "OTEL_EXPORTER_OTLP_ENDPOINT" "value" (include "genieai-umbrella.otlpEndpoint" .))
+    (dict "name" "OTEL_SERVICE_NAME" "value" "retrieval-service")
+    (dict "name" "ARANGO_URL" "value" (include "genieai-umbrella.arangoURL" .))
+    (dict "name" "ARANGO_USERNAME" "value" "root")
+    (dict "name" "ARANGO_DB" "value" ($dataArangodb.database | default "_system" | toString))
+    (dict "name" "TEI_EMBEDDING_ENDPOINT" "value" $embeddingEndpoint)
+    (dict "name" "TEI_RERANKING_ENDPOINT" "value" $rerankerEndpoint)
+    (dict "name" "OPEA_SSL_SKIP_VERIFY" "value" (include "genieai-umbrella.opeaSslSkipVerify" .))
+    (dict "name" "TEI_EMBED_MODEL" "value" ($opeaEmbedding.modelId | default "BAAI/bge-large-en-v1.5" | toString))
+    (dict "name" "EMBEDDING_QUERY_INSTRUCTIONS" "value" "")
+    (dict "name" "OKF_ENABLED" "value" (ternary "1" "0" $okfEnabled))
+    (dict "name" "OKF_IDENTITY_JOIN_URL" "value" $okfUrl)
+    (dict "name" "OKF_IDENTITY_CLIENT_ID" "value" ($opeaRetriever.okfIdentityClientId | default "" | toString))
+    (dict "name" "OKF_KEYCLOAK_TOKEN_URL" "value" ($opeaRetriever.okfKeycloakTokenUrl | default "" | toString))
+    (dict "name" "RETRIEVER_ARANGO_SEARCH_MODE" "value" "vector")
+    (dict "name" "RETRIEVER_ARANGO_SEARCH_START" "value" "chunk")
+    (dict "name" "RETRIEVER_ARANGO_DISTANCE_STRATEGY" "value" ($opeaRetriever.retrieverArangoDistanceStrategy | default "COSINE" | toString))
+    (dict "name" "RETRIEVER_ARANGO_FILTER_STRATEGY" "value" ($opeaRetriever.retrieverArangoFilterStrategy | default "OR" | toString))
+    (dict "name" "RETRIEVER_HYBRID_RETRIEVAL_ENABLED" "value" (include "genieai-umbrella.boolEnvValue" (dict "value" $opeaRetriever.retrieverHybridRetrievalEnabled "default" true)))
+    (dict "name" "RETRIEVER_HYBRID_RRF_K" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverHybridRrfK "default" "60")))
+    (dict "name" "RETRIEVER_HYBRID_BM25_CANDIDATES" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverHybridBm25Candidates "default" "50")))
+    (dict "name" "RETRIEVER_HYBRID_DENSE_WEIGHT" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverHybridDenseWeight "default" "1.0")))
+    (dict "name" "RETRIEVER_HYBRID_LEXICAL_WEIGHT" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverHybridLexicalWeight "default" "1.0")))
+    (dict "name" "RETRIEVER_HYBRID_BM25_ANALYZER" "value" ($opeaRetriever.retrieverHybridBm25Analyzer | default "text_en" | toString))
+    (dict "name" "RERANKING_STRATEGY" "value" ($opeaRetriever.rerankingStrategy | default "slice" | toString))
+    (dict "name" "RERANKING_THRESHOLD" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaChatqna.rerankingThreshold "default" "0.75")))
+    (dict "name" "RERANKER_TOP_N" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaChatqna.rerankerTopN "default" "3")))
+    (dict "name" "NOVELTY_SIGMOID_A" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaReranker.noveltySigmoidA "default" "20.0")))
+    (dict "name" "NOVELTY_SIGMOID_B" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaReranker.noveltySigmoidB "default" "0.25")))
+    (dict "name" "CONTEXT_DECAY_FACTOR" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaReranker.contextDecayFactor "default" "0.0025")))
+    (dict "name" "MIN_VALUE_THRESHOLD" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaReranker.minValueThreshold "default" "-1.0")))
+    (dict "name" "MODEL_RERANK_TIMEOUT_SECONDS" "value" "300")
+    (dict "name" "MODEL_CONNECT_TIMEOUT_SECONDS" "value" "30")
+    (dict "name" "MODEL_HUB_EMBED_TIMEOUT_SECONDS" "value" "600")
+-}}
+{{- /* The final env: derived rows + secret refs + the operator's rows,
+  deduped by name (the LAST wins — helm-controller applies with
+  server-side apply, which merges `env` as a list of dicts keyed by
+  `name`; a duplicate name is a hard install error there, not the
+  last-wins merge plain kubectl performs, issue #1362). */ -}}
+{{- $finalEnv := include "genieai-umbrella.envRowsDedupe" (concat $derivedEnv $arangoSecretEnv $okfIdentitySecretEnv $gpuSecretEnv $existingRows | toJson) | fromJsonArray -}}
+{{- /* The knobs the service's config refuses at load, judged on the FINAL
+  merged env: the ported surface accepts ONE value for two of the shared
+  keys (search mode vector, search start chunk), a closed set for the
+  distance strategy (COSINE, EUCLIDEAN_DISTANCE) and for the filter
+  strategy (AND, OR) — config.py refuses every other value with a boot
+  error naming the knob, and the operator's own retrieval.server.env rows
+  win the merge above, so a guard on the values keys alone would let a
+  documented override install a pod that crash-loops. The sweep reads the
+  row that actually ships, whatever surface set it, and refuses the
+  render by name. */ -}}
+{{- range $row := $finalEnv -}}
+{{- $name := index $row "name" -}}
+{{- if not (hasKey $row "value") -}}
+{{- if has $name (list "RETRIEVER_ARANGO_SEARCH_MODE" "RETRIEVER_ARANGO_SEARCH_START") -}}
+{{- fail (printf "%s is carried by a Secret reference, but the retrieval-service's config reads it as a literal and refuses every value but its one ported one - these knobs must ride a literal row." $name) -}}
+{{- end -}}
+{{- continue -}}
+{{- end -}}
+{{- $value := toString (index $row "value") -}}
+{{- if and (eq $name "RETRIEVER_ARANGO_SEARCH_MODE") (ne $value "vector") -}}
+{{- fail (printf "the retrieval-service pod would receive RETRIEVER_ARANGO_SEARCH_MODE=%q, but the ported surface serves vector only (the config refuses every other mode at load) - fix the winning row (a retrieval.server.env override), or switch the agent tier off." $value) -}}
+{{- end -}}
+{{- if and (eq $name "RETRIEVER_ARANGO_SEARCH_START") (ne $value "chunk") -}}
+{{- fail (printf "the retrieval-service pod would receive RETRIEVER_ARANGO_SEARCH_START=%q, but the ported surface starts every search at chunk (the config refuses every other start at load) - fix the winning row (a retrieval.server.env override), or switch the agent tier off." $value) -}}
+{{- end -}}
+{{- if and (eq $name "RETRIEVER_ARANGO_DISTANCE_STRATEGY") (not (or (eq $value "COSINE") (eq $value "EUCLIDEAN_DISTANCE"))) -}}
+{{- fail (printf "the retrieval-service pod would receive RETRIEVER_ARANGO_DISTANCE_STRATEGY=%q, but the ported surface measures distance by COSINE or EUCLIDEAN_DISTANCE only (the config refuses every other strategy at load) - fix the winning row, or switch the agent tier off." $value) -}}
+{{- end -}}
+{{- if and (eq $name "RETRIEVER_ARANGO_FILTER_STRATEGY") (not (or (eq $value "AND") (eq $value "OR"))) -}}
+{{- fail (printf "the retrieval-service pod would receive RETRIEVER_ARANGO_FILTER_STRATEGY=%q, but the ported surface accepts AND or OR only (the config refuses every other strategy at load) - fix the winning row, or switch the agent tier off." $value) -}}
+{{- end -}}
+{{- end -}}
+{{- $svcVals := dict
+    "enabled" true
+    "image" (merge (deepCopy ($retrievalServer.image | default dict)) (dict "tag" (include "genieai-umbrella.imageTag" (dict "root" . "serviceTag" (($retrievalServer.image).tag | default "")))))
+    "port" $port
+    "replicas" (int ($retrievalServer.replicas | default 1))
+    "resources" ($retrievalServer.resources | default dict)
+    "securityContext" ($retrievalServer.securityContext | default dict)
+    "env" $finalEnv
+    "probes" (dict
+      "readiness" (dict "httpGet" (dict "path" "/ready" "port" $port) "initialDelaySeconds" 10 "periodSeconds" 30 "timeoutSeconds" 10 "failureThreshold" 3)
+      "liveness" (dict "httpGet" (dict "path" "/ready" "port" $port) "initialDelaySeconds" 30 "periodSeconds" 30 "timeoutSeconds" 10 "failureThreshold" 3)
+      "startup" (dict "httpGet" (dict "path" "/ready" "port" $port) "periodSeconds" 10 "timeoutSeconds" 10 "failureThreshold" 30)
+    )
+-}}
+{{- /* The operator's surface is `retrieval.server.*` - and ONLY that: the
+  values are read from there into $svcVals, so a second surface
+  (`services.retrievalService.*`) would be an undeclared, ungated way to
+  override the tier. The values key is camelCase like every core service
+  (the Deployment reads `genieai-umbrella-retrievalservice`), while the
+  COMPONENT label stays `retrieval-service`. */ -}}
+{{- $_ := set $services "retrievalService" $svcVals -}}
+{{- $_ := set $vals "services" $services -}}
+{{- $ctx := dict "name" "retrievalService" "component" "retrieval-service" "Values" $vals "Chart" .Chart "Release" .Release -}}
+{{- include "genieai-umbrella.serviceDeployment" $ctx }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: retrieval-service
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "retrieval-service") | nindent 4 }}
+spec:
+  ports:
+    - name: http
+      port: {{ $port }}
+      targetPort: {{ $port }}
+  selector:
+    {{- include "genieai-common.serviceSelector" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "retrieval-service") | nindent 4 }}
+---
+# Default-deny; the service answers NOTHING until #2464 wires a caller:
+# the ingress admits no peer (the empty list is deliberate — a caller row
+# without a consumer is exactly the half-wired declaration this issue must
+# not ship), and the egress rows name the peers the ported stages dial:
+# the corpus store and okf-server (the identity join's two legs — the
+# endpoint and its token issuer), the model tier, DNS and the collector.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: retrieval-service
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "retrieval-service") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      genieai.io/component: retrieval-service
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  egress:
+    # DNS resolution to kube-system.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # LEG 1 — the corpus store (ARANGO_URL): the dense/BM25 legs, the
+    # enrichment and the chunk read. Port-scoped ipBlock pending verified
+    # peer labels — the same convention the agent's data-tier row carries.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: 8529
+    {{- if $okfEnabled }}
+    # LEG 2 — okf-server (OKF_IDENTITY_JOIN_URL): the CAP-1 identity join's
+    # batched endpoint (#2412), gated on the pillar's own flag — the URL
+    # row and this row render together or not at all.
+    - to:
+        - podSelector:
+            matchLabels:
+              genieai.io/component: okf-server
+      ports:
+        - protocol: TCP
+          port: 3002
+    # The identity join's token issuer (OKF_KEYCLOAK_TOKEN_URL): the
+    # client-credentials mint the endpoint call rides. The peer is the
+    # Keycloak pods the chart's own keycloak policy selects — the same
+    # selector the agent's JWKS row carries.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: keycloak
+              app.kubernetes.io/managed-by: keycloak-operator
+      ports:
+        - protocol: TCP
+          port: 8080
+    {{- end }}
+    # The model tier (TEI_EMBEDDING_ENDPOINT, TEI_RERANKING_ENDPOINT).
+    {{- if and (eq $gpuMode "external") $gpuNodeHost }}
+{{- include "genieai-umbrella.opeaGpuEgressRule" . | nindent 4 }}
+    {{- else if eq $gpuMode "in-cluster" }}
+    # In-cluster GPU models. The model Deployments carry `app: <name>` pod
+    # labels, not the genieai.io/component convention.
+    - to:
+        - podSelector:
+            matchLabels:
+              app: tei
+      ports:
+        - protocol: TCP
+          port: 80
+    - to:
+        - podSelector:
+            matchLabels:
+              app: tei-reranker
+      ports:
+        - protocol: TCP
+          port: 80
+    {{- end }}
+    # OTLP exporter. Required for the observability pipeline; without
+    # this port the default-deny policy drops the service's telemetry.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: {{ include "genieai-umbrella.otlpPort" . }}
+{{- end -}}

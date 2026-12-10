@@ -101,8 +101,9 @@ function sseFulfill(route, body) {
 
 /**
  * One frame LINE — the `data: ` prefix and the payload, without the
- * terminator. The legacy body dialect joins those lines with a single
- * newline, so the line is the unit the body is built from.
+ * terminator. The body dialect terminates every line with a blank line
+ * (the backend's one writer, services/sse-frame.js), so the line is the
+ * unit the body is built from.
  */
 function frameLine(payload) {
   return `data: ${JSON.stringify(payload)}`;

@@ -331,14 +331,65 @@ const testSuite = [
     expectedSql: `SELECT q.userId FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc'`
   },
   {
-    description: '[CHS-23b] findOriginatingQuery document fetch - KNOWN GAP (#2445)',
-    // The second query of the same service function (the LIMIT 1 fetch).
-    // expectedSql is the translator's CURRENT output, not correct SQL: the
-    // second post-join FILTER leaks verbatim as "AND  FILTER ..." and the
-    // nested RETURN object is mangled too. Pinned so the gap is visible;
-    // rewrite this row when #2445 lands. Its 4 sub-cases are the same gap.
+    description: '[CHS-23b] findOriginatingQuery document fetch - REFINED (#2445)',
+    // The second query of the same service function (the LIMIT 1 fetch),
+    // verbatim: the post-join FILTER lands in the SQL WHERE, the trailing
+    // LIMIT becomes a SQL LIMIT clause, and the nested RETURN object is
+    // projected as an ArcadeDB map literal aliased to its key.
     aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.userId == 'user-1' LIMIT 1 RETURN { query: q, relationship: { responseType: edge.responseType, confidenceScore: edge.confidenceScore, createdAt: edge.createdAt } }`,
-    expectedSql: `SELECT q AS query, { responseType AS relationship, edge.confidenceScore AS confidenceScore, edge.createdAt AS createdAt } FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND  FILTER q.userId == 'user-1' LIMIT 1`
+    expectedSql: `SELECT q AS query, {"responseType": edge.responseType, "confidenceScore": edge.confidenceScore, "createdAt": edge.createdAt} AS relationship FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND q.userId == 'user-1' LIMIT 1`
+  },
+  {
+    description: '[CHS-23c] nested FOR post-join FILTER only (#2445)',
+    // The second FILTER after the join must be translated into the WHERE
+    // clause, never concatenated verbatim ("AND  FILTER ..." was the #2445
+    // defect — an inert or invalid filter).
+    aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.userId == 'user-1' RETURN q.userId`,
+    expectedSql: `SELECT q.userId FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND q.userId == 'user-1'`
+  },
+  {
+    description: '[CHS-23d] nested FOR trailing LIMIT carried to SQL (#2445)',
+    // A trailing LIMIT must become the SQL LIMIT clause, not ride inside
+    // the WHERE text.
+    aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from LIMIT 1 RETURN q`,
+    expectedSql: `SELECT q FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' LIMIT 1`
+  },
+  {
+    description: '[CHS-23e] nested FOR nested RETURN object only (#2445)',
+    // A nested object in RETURN projects as a map literal aliased to its
+    // key (the old output flattened the inner object and swapped its key
+    // and value: "{ responseType AS relationship }").
+    aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from RETURN { query: q, relationship: { responseType: edge.responseType } }`,
+    expectedSql: `SELECT q AS query, {"responseType": edge.responseType} AS relationship FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc'`
+  },
+  {
+    description: '[CHS-23f] nested RETURN shorthand entry keeps its name (#2445 review)',
+    // A colon-less entry inside a NESTED object is AQL shorthand for
+    // `extra: extra`; the nested projection must not slice the alias.
+    aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from RETURN { relationship: { responseType: edge.responseType, extra } }`,
+    expectedSql: `SELECT {"responseType": edge.responseType, "extra": extra} AS relationship FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc'`
+  },
+  {
+    description: '[CHS-23g] post-join FILTER string ending in LIMIT stays a literal (#2445 review)',
+    // A filter value that happens to end in "LIMIT 1" is string content,
+    // not a clause: the trailing-LIMIT extraction must not split it.
+    aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.text == 'please LIMIT 1' RETURN q`,
+    expectedSql: `SELECT q FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND q.text == 'please LIMIT 1'`
+  },
+  {
+    description: '[CHS-23h] RETURN object string value keeps its comma (#2445 review)',
+    // A comma inside a quoted projection value is content, not a field
+    // separator.
+    aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from RETURN { query: q, label: 'admin, user' }`,
+    expectedSql: `SELECT q AS query, 'admin, user' AS label FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc'`
+  },
+  {
+    description: '[CHS-23i] post-join FILTER string with LIMIT pair stays a literal (fix review)',
+    // The comma form of the in-string LIMIT was VISIBLY corrupt before the
+    // capture restriction (the WHERE ate the string, LIMIT ate the pair) —
+    // the real regression guard for the numeric/bind-only capture.
+    aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.text == 'say LIMIT 2, 5' RETURN q`,
+    expectedSql: `SELECT q FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND q.text == 'say LIMIT 2, 5'`
   },
   {
     description: '[CHS-24] linkQueryToConversation existing link check',

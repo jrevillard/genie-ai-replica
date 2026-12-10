@@ -1,0 +1,136 @@
+# GENIE.AI retrieval-service
+
+The in-house retrieval service (ADR agentic-018 T5, issue #2411): the
+retrieval stages — dense + BM25 + weighted RRF fusion, query embedding, TEI
+reranking with the recorded selection policies, corpus enrichment — behind
+a versioned HTTP contract, in a hexagon of its own.
+
+It carries **no `comps`, no `OpeaComponent`, no OPEA protocol**, and imports
+nothing from `genie-ai-overlay` (the architecture test refuses a planted
+violation). The retrieval logic is PORTED from
+`genie-ai-overlay/retriever/genieai_retriever_arangodb.py`; the TEI
+embedding/reranking contracts and the selection policies are ported from the
+recorded query path (`components/agent-service/capabilities/adapters/`). The
+legacy retriever keeps serving the legacy line; the agent keeps its own
+adapters until #2464.
+
+## The contract
+
+FastAPI on `:7010`. No caller authentication: this is an internal data-plane
+surface behind the NetworkPolicy — caller authentication on the internal
+data plane is the ADR's recorded NOT-settled item.
+
+### `GET /healthz`, `GET /ready`
+
+`/ready` fails (503) until the assembly resolves: the corpus credential, the
+ArangoDB connection and `TEI_EMBEDDING_ENDPOINT`, each named in the answer.
+
+### `POST /v1/retrieve`
+
+```json
+{
+  "query": "...",                      // required
+  "graph_names": ["GRAPH"],            // 1..64, ^[A-Za-z0-9_-]+$
+  "allowed_repos": ["repo-1"],         // the ceiling; optional
+  "k": 10, "score_threshold": null,
+  "labels": [], "filter_strategy": "OR",
+  "embedding": null,                   // the caller's own query embedding
+  "rerank": false
+}
+```
+
+→ `{"results": [row...], "degraded": {"bm25": ["g1"], "identity": ["g1"]}}`
+
+Each row is the D11 result shape: `chunk_key`, `text`, `score`,
+`chunk_labels`, `file_ids`, `graph_name`, `concept_id`, `repo_id`,
+`bundle_version`, and the embedding round-trip (`query_embedding` on the
+first row when the service computed the embedding; `chunk_embedding` on
+every row when the adaptive selection ran).
+
+Authorization follows ADR agentic-018 T5: the CALLER derives its scope and
+passes the allowed repositories as a filter; the service treats the filter
+as a **ceiling** — it may narrow, never widen. A chunk whose resolved
+repository sits outside the ceiling is dropped. A chunk with NO identity
+row is unattributable — no fence can be applied to what cannot be
+attributed — so it serves (the same rule `apply_ceiling` applies on
+retrieve); this is the legacy free-form corpus's contract, not a gap.
+
+The `score_threshold` applies AFTER the top-k cut (the recorded order —
+reordering changes the result set).
+
+**Recorded quirk (parity, not a defect here):** the dense leg projects
+`key/text/score` only — the exact row shape `langchain-arangodb` 1.2.0
+returns, whose metadata is empty — so dense rows carry no `chunk_labels`.
+Under an active label filter the defense-in-depth post-filter therefore
+drops every dense row and only BM25 rows survive, on this service AND on
+the legacy retriever it ports (the two answer identically by
+construction). Retiring the quirk means changing both lanes together
+(#2464's corpus split is the natural vehicle); changing only one would
+break the port's parity proof.
+
+### `POST /v1/read`
+
+```json
+{"graph_name": "GRAPH", "file_id": "f1", "max_chunks": 40, "allowed_repos": ["repo-1"]}
+```
+
+→ `{"graph_name", "file_id", "content", "truncated", "chunk_count"}` — the
+chunk texts of one file, joined with blank lines, sorted by `_key`, capped
+by the AQL `LIMIT`. A ceiling refusal is a 404 `{"error": "read_refused"}`,
+indistinguishable from a missing read.
+
+## The credential model
+
+Two deployment credentials, never a caller token:
+
+- **Corpus**: `ARANGO_URL` / `ARANGO_USERNAME` / `ARANGO_PASSWORD` — the
+  deployment service credential scoped to the whole serving set
+  (ADR agentic-017 D12). The least-privilege per-service user lands with
+  slice #2457; until then the deployment wires the corpus credential it
+  has (Compose carries `RETRIEVAL_SERVICE_ARANGO_USERNAME`/`_PASSWORD`
+  overrides over the shared corpus credential).
+- **Identity join**: `OKF_IDENTITY_*` — a client-credentials service
+  account for the okf-server batched endpoint
+  (`POST /api/okf/concepts/resolve-repos`, #2412). Unset = the enrichment
+  is SKIPPED with one warn (a config state, not a leg failure).
+
+## The knob family
+
+Every `RETRIEVER_*` / `RERANKING_*` / `TEI_*` / `ARANGO_*` /
+`OKF_IDENTITY_*` knob the ported stages read is read under the SAME name
+with the SAME code default the legacy retriever reads. A deployment that
+tunes the legacy path tunes this service identically. Invalid values are
+load-time refusals naming the knob (the pod crash-loops — the legacy
+convention).
+
+## What is NOT carried
+
+Deliberately — these stay the legacy retriever's machinery until the
+legacy retirement (ADR agentic-018 R3):
+
+- the graph traversal (`RETRIEVER_ARANGO_TRAVERSAL_*` — the search modes
+  `node`/`edge` are refused; the service serves `chunk` only),
+- the multi-graph fan-out governance and its routing/sticky machinery
+  (`RETRIEVER_FANOUT_*`, `RETRIEVER_ROUTE_*` — the service merges N graph
+  legs with the Level-2 RRF only),
+- the summarizer (`RETRIEVER_SUMMARIZER_ENABLED`),
+- the approximate-search flip (`RETRIEVER_ARANGO_USE_APPROX_SEARCH=true`
+  is refused at request time — the flip is gated on a measured recall
+  delta, ADR agentic-018 T16, slice #2459).
+
+The parity manifest of the `RETRIEVER_*` / `RERANKING_*` family stays with
+the agent and the legacy retriever (#2403); it becomes this service's with
+#2464.
+
+## Development
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements-test.txt
+python -m pytest tests/ -q
+ruff check . && ruff format --check .
+```
+
+The parity harness (`tests/test_parity_legacy_retriever.py`) proves the
+port against the legacy retriever on a live corpus; see its module
+docstring for the env it needs.

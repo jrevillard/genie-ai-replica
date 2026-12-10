@@ -61,6 +61,9 @@ spec:
               genieai.io/component: agent-service
         - podSelector:
             matchLabels:
+              genieai.io/component: retrieval-service
+        - podSelector:
+            matchLabels:
               genieai.io/component: chatqna
         - podSelector:
             matchLabels:

@@ -1021,11 +1021,11 @@ describe('producer-service — startDocumentsConversion + run', () => {
     const dbService = require('../shared-lib/db-connection-service');
     let closeWriteFailures = 0; // armed at the queued patch: the next N CLOSE WRITES fail
     let closeAttempts = 0;
-    const sweepTargets = []; // the target bind of each sweep execution (null = whole collection)
+    const sweepTargets = []; // the targets bind of each sweep execution (null = whole collection)
     const programQueryImpl = mockDb.query.getMockImplementation();
     mockDb.query.mockImplementation(async (q, bind) => {
       const text = typeof q === 'string' ? q : q && q.query;
-      if (text && text.includes('MERGE(r.conversion')) sweepTargets.push(bind && bind.target);
+      if (text && text.includes('MERGE(r.conversion')) sweepTargets.push(bind && bind.targets);
       const isClose =
         text && text.includes('UPDATE doc WITH { conversion') && bind && typeof bind.mergeObjects === 'boolean';
       if (isClose) {
@@ -1062,7 +1062,9 @@ describe('producer-service — startDocumentsConversion + run', () => {
       const sweepsBefore = sweepTargets.length;
       await producer.startDocumentsConversion({ repo_id: RID, file_ids: ['f1'], requested_name: 'x' }).catch(() => {}); // the second start fails in the stamp again — irrelevant here
       expect(sweepTargets.length).toBe(sweepsBefore + 1);
-      expect(sweepTargets[sweepTargets.length - 1]).toBe(RID);
+      // The re-armed form is TARGETED: the bind carries THIS repo (an outage
+      // that double-fails several repos arms several — a Set, not a slot).
+      expect(sweepTargets[sweepTargets.length - 1]).toEqual([RID]);
     } finally {
       dbService.getConnection.mockImplementation(() => Promise.resolve(mockDb));
       mockDb.query.mockImplementation(programQueryImpl);

@@ -176,12 +176,12 @@ describe('conversion sweep vocabulary', () => {
       expect(aql).not.toMatch(/status IN @active/);
       expect(bind.terminal).toEqual(expect.arrayContaining(['done', 'failed']));
       expect(bind).not.toHaveProperty('active');
-      // The boot sweep is WHOLE-COLLECTION: a fresh latch carries target null
-      // (#1770's re-armed form is targeted to one repo — only at boot does the
-      // empty-registry argument make the wholesale sweep safe). The assertion
-      // pins the fresh-latch bind carrying target NULL — not an absent or
-      // undefined key; ArangoDB rejects undefined binds at runtime.
-      expect(bind.target).toBeNull();
+      // The boot sweep is WHOLE-COLLECTION: a fresh latch carries targets null
+      // (#1770's re-armed form is targeted to the armed repositories — only at
+      // boot does the empty-registry argument make the wholesale sweep safe).
+      // The assertion pins the fresh-latch bind carrying targets NULL — not an
+      // absent or undefined key; ArangoDB rejects undefined binds at runtime.
+      expect(bind.targets).toBeNull();
     });
 
     it('leaves a finished conversion untouched and reaps an in-flight one', async () => {

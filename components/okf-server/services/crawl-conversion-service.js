@@ -121,7 +121,7 @@ const live = new Map();
 const waiting = [];
 let running = 0;
 let swept = false;
-let rearmTarget = null;
+const rearmTargets = new Set();
 
 /**
  * Claim the shared conversion slot for a repo SYNCHRONOUSLY — the guard's
@@ -183,12 +183,12 @@ async function sweepInterruptedOnce() {
   swept = true;
   // A mid-process re-run (armInterruptedSweep, #1770) must stay TARGETED: the
   // "empty registry" safety argument — every non-terminal record has no live
-  // worker — holds only at boot. Scoped to one repo, the re-run closes just
-  // the strand it was armed for and can never flip a concurrent conversion's
-  // live record. Boot sweeps with target=null (the latch is fresh) keep the
-  // whole-collection sweep.
-  const target = rearmTarget;
-  rearmTarget = null;
+  // worker — holds only at boot. Scoped to the armed repositories, the re-run
+  // closes just the strands it was armed for and can never flip a concurrent
+  // conversion's live record. Boot sweeps with targets=null (the latch is
+  // fresh) keep the whole-collection sweep.
+  const targets = [...rearmTargets];
+  rearmTargets.clear();
   try {
     const db = await getDb();
     await db.query(
@@ -197,7 +197,7 @@ async function sweepInterruptedOnce() {
         FILTER r.conversion != null
           && r.conversion.status != null
           && r.conversion.status NOT IN @terminal
-          && (@target == null OR r.repo_id == @target)
+          && (@targets == null OR r.repo_id IN @targets)
         UPDATE r WITH { conversion: MERGE(r.conversion, {
           status: 'failed',
           stage: 'failed',
@@ -207,10 +207,10 @@ async function sweepInterruptedOnce() {
           finished_at: DATE_ISO8601(DATE_NOW())
         })} IN ${COLLECTION}
     `,
-      { terminal: TERMINAL_STATES, target: target || null }
+      { terminal: TERMINAL_STATES, targets: targets.length ? targets : null }
     );
   } catch (err) {
-    logger.warn('Conversion sweep failed (non-fatal)', { error: err.message, target: target || null });
+    logger.warn('Conversion sweep failed (non-fatal)', { error: err.message, targets });
   }
 }
 
@@ -219,14 +219,16 @@ async function sweepInterruptedOnce() {
  * fails AND a failed-start record whose close write fails too) leaves the
  * repository's conversion stranded at 'queued' — the sweep already ran this
  * process, and nothing else would close the record before the next restart.
- * Re-arming makes the NEXT start run the sweep's query again, TARGETED to
- * this one repository (a whole-collection re-run mid-process could flip a
+ * Re-arming makes the NEXT start run the sweep's query again, TARGETED to the
+ * armed repositories (a whole-collection re-run mid-process could flip a
  * concurrent conversion's live record — the boot-time safety argument does
- * not hold mid-process). The stranded repo itself has no in-process runner:
- * its start already failed and released its reservation.
+ * not hold mid-process). A SET, not a slot: an outage that double-fails
+ * several repositories' starts arms several strands, and each is remembered.
+ * The stranded repos themselves have no in-process runner: their starts
+ * already failed and released their reservations.
  */
 function armInterruptedSweep(repoId) {
-  rearmTarget = repoId;
+  rearmTargets.add(repoId);
   swept = false;
 }
 

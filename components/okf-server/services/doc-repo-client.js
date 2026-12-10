@@ -76,13 +76,8 @@ function docRepoFileFields(f) {
     // crawlWorker — #1743); the `size`/`size_bytes` fallbacks only matter for
     // an older doc-repo build. Without the `file_size` read every size_bytes
     // stamp is null on the wire and the size caps never fire from metadata.
-    size_bytes: Number.isFinite(f.file_size)
-      ? f.file_size
-      : Number.isFinite(f.size)
-        ? f.size
-        : Number.isFinite(f.size_bytes)
-          ? f.size_bytes
-          : null,
+    // Precedence = array order: the first numeric-looking value wins.
+    size_bytes: [f.file_size, f.size, f.size_bytes].find(Number.isFinite) ?? null,
     uploaded_date: f.uploaded_date || null
   };
 }

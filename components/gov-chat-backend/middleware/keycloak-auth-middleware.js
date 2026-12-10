@@ -164,8 +164,7 @@ const keycloakAuthMiddleware = {
             token &&
             tokenIssuer &&
             tokenPayload &&
-            err.details &&
-            err.details.signatureVerified === true &&
+            err.details?.signatureVerified === true &&
             keycloakAuthService.getConfiguredIssuers().includes(tokenIssuer)
           ) {
             const statusResult = await keycloakAuthService.checkUserStatusInKeycloak(token, tokenIssuer);

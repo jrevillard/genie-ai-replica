@@ -302,12 +302,21 @@ def caller_identity_from_claims(claims: dict[str, Any]) -> str:
     """The identity the run carries, derived ONCE at the ingress from the
     validated claims: ``iss#sub`` — the composite the backend stores as
     the user's identity. Fail-closed: a bearer without a usable subject
-    is a bad token (401), never an anonymous run."""
+    is a bad token (401), never an anonymous run.
+
+    The issuer is NORMALIZED to the public mint host: the validator
+    accepts both of #1636's issuer forms (the public and the internal
+    host of the SAME deployment), and the backend stores the public
+    composite — an un-normalized internal form would split the user's
+    memory into two compartments and refuse their own pauses."""
     issuer = claims.get("iss")
     subject = claims.get("sub")
     if not isinstance(issuer, str) or not isinstance(subject, str) or not subject.strip():
         raise UserUnauthorized("bearer carries no usable identity (iss/sub)")
-    return f"{issuer}#{subject}"
+    internal = _internal_base()
+    if issuer.startswith(internal + "/"):
+        issuer = _public_base() + issuer[len(internal) :]
+    return f"{issuer}#{subject.strip()}"
 
 
 def _reset_for_testing() -> None:

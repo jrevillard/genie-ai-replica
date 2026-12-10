@@ -421,3 +421,22 @@ def test_a_non_string_iss_claim_is_refused_cleanly(service_auth):
         auth._jwks_keys = None
         auth._jwks_parsed.clear()
         auth._jwks_fetched_at = 0.0
+
+
+def test_the_derived_identity_normalizes_the_internal_issuer(service_auth):
+    """#2502: the derived identity is the composite the BACKEND stores,
+    which pins the PUBLIC mint host. A bearer minted through the internal
+    host (#1636's second issuer form — the same deployment, the same
+    human) would otherwise compose a second compartment: the user's
+    memories would split, and a pause bound to the public composite would
+    refuse the same user's internal-issuer bearer."""
+    claims = service_auth.claims(iss=service_auth.internal_issuer())
+    assert auth.caller_identity_from_claims(claims) == service_auth.identity()
+
+
+def test_the_derived_identity_strips_the_subject(service_auth):
+    """A subject with surrounding whitespace composes from the STRIPPED
+    value — the check and the composition agree on what the usable
+    subject is, and no compartment name ever carries padding."""
+    claims = service_auth.claims(sub=f"  {service_auth.subject()}  ")
+    assert auth.caller_identity_from_claims(claims) == service_auth.identity()

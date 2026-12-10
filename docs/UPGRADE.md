@@ -72,6 +72,14 @@ the same `iss#sub` composite the derived identity uses. A continuation
 bound to a different identity is refused before the stream opens with
 a clean client-facing message — never a hang, never a silent failure.
 
+**Rollout ordering.** Until the backend pod itself runs this change, it
+still sends `context.user_id` — and the upgraded agent service refuses
+it (`422`), so every agentic turn and pause resume fails for the
+minutes between the two pods' restarts. On compose and Ansible the two
+services recreate in the same `up`/play; on Kubernetes the chart rolls
+both Deployments in one release — expect the brief window, and roll the
+backend first if the rollout is staged by hand.
+
 ### The legacy-query chat pipeline is retired from the default deployment
 
 The `opea` profile / `DEPLOY_OPEA` gate no longer deploys the ChatQnA

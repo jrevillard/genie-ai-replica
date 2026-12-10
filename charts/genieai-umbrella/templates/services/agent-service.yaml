@@ -34,6 +34,7 @@
 {{- $agentServer := $agent.server | default dict -}}
 {{- $vals := deepCopy .Values -}}
 {{- $data := .Values.data | default dict -}}
+{{- $dataKeycloak := $data.keycloak | default dict -}}
 {{- $dataArangodb := $data.arangodb | default dict -}}
 {{- $okf := .Values.okf | default dict -}}
 {{- $opea := .Values.opea | default dict -}}
@@ -310,11 +311,22 @@
 {{- $wsSearxngRow = "http://searxng:8080" -}}
 {{- $wsPiiRow = "http://pii-service:8000" -}}
 {{- end -}}
+{{- /* Three rows carry the run ingress's authentication config (#2369):
+the REALM the caller's own token was minted against (the PUBLIC issuer —
+the issuer the browser's session carries) and the container-reachable
+JWKS host (the in-cluster Keycloak Service; the ingress fetches the
+realm's keys there on a cold cache). No credential, no secret: the caller
+presents its OWN user token. The rows live inside the list literal
+below, so their comment lives HERE — a comment inside list(...) is a parse
+error. */ -}}
 {{- $tuningEnv := list
     (dict "name" "LOG_LEVEL" "value" "INFO")
     (dict "name" "OTEL_SERVICE_NAME" "value" "agent-service")
     (dict "name" "AGENT_ENABLED" "value" "1")
     (dict "name" "AGENT_TOOL_CATALOG_PATH" "value" "/app/config/tool-catalog.json")
+    (dict "name" "KEYCLOAK_URL" "value" (include "genieai-umbrella.keycloakPublicIssuer" .))
+    (dict "name" "KEYCLOAK_INTERNAL_URL" "value" (include "genieai-umbrella.keycloakInternalURL" .))
+    (dict "name" "KC_REALM" "value" ($dataKeycloak.realm | default "genie" | toString))
     (dict "name" "AGENT_PAUSE_TTL" "value" "86400")
     (dict "name" "AGENT_WEB_SEARCH_ENABLED" "value" $wsEnabledRow)
     (dict "name" "AGENT_SEARXNG_URL" "value" $wsSearxngRow)
@@ -597,6 +609,22 @@ spec:
         - protocol: TCP
           port: 8080
     {{- end }}
+    # Keycloak (8080): the realm's JWKS fetch the run ingress's
+    # validation makes on a cold cache. The peer is the Keycloak pods the
+    # chart's own keycloak policy selects (the same labels: the operator's
+    # CR renders them, the keycloak-operator manages them) — the egress
+    # half mirrors its ingress half instead of a blanket grant on a port
+    # searxng also serves. The ingress half is the keycloak policy's
+    # agent-service consumer row: one half without the other drops the
+    # fetch.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: keycloak
+              app.kubernetes.io/managed-by: keycloak-operator
+      ports:
+        - protocol: TCP
+          port: 8080
     # Data tier: ArangoDB (8529) — pending verified peer labels.
     # Same port-scoped pattern as the backend's data-tier egress.
     - to:

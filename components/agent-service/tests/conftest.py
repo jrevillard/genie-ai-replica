@@ -951,3 +951,124 @@ async def wait_for_record(recorder, key, timeout=5.0):
         if loop.time() > deadline:
             pytest.fail(f"the recorded key {key!r} never landed within {timeout}s (recorder: {sorted(recorder)})")
         await asyncio.sleep(0.01)
+
+
+# ---------------------------------------------------------------------------
+# The run ingress's authentication harness (#2369)
+#
+# The validator's own tests drive it (a session RSA keypair signs every
+# token, the JWKS document built from its public numbers is what the
+# patched round trip serves). The app-level suites bypass the gate through
+# the `service_auth_bypass` fixture — the real door stays wired in app.py.
+# ---------------------------------------------------------------------------
+
+_USER_AUTH_PUBLIC_BASE = "https://kc.example/auth"
+_USER_AUTH_INTERNAL_BASE = "http://keycloak:8080/auth"
+_USER_AUTH_REALM = "genie"
+_USER_AUTH_SUBJECT = "b3f1c0de-6a1b-4f2e-9a55-0f4a2b6c7d81"
+
+
+@pytest.fixture(scope="session")
+def service_keypair():
+    """The session RSA keypair and the JWKS document built from its public
+    numbers — what the patched Keycloak round trip serves."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode("ascii")
+
+    import jwt
+
+    # PyJWT's own JWK encoder, not a hand-rolled base64url of n/e.
+    jwk = jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key(), as_dict=True)
+    jwks = {"keys": [{**jwk, "use": "sig", "alg": "RS256", "kid": "test-key"}]}
+    return pem, jwks
+
+
+class UserAuthHarness:
+    """What an ingress-auth test drives: settled env, the patched Keycloak
+    round trip serving the session JWKS, and the mint helper."""
+
+    def __init__(self, mint, keys):
+        self._mint = mint
+        self._keys = keys
+
+    @staticmethod
+    def public_issuer() -> str:
+        return f"{_USER_AUTH_PUBLIC_BASE}/realms/{_USER_AUTH_REALM}"
+
+    @staticmethod
+    def internal_issuer() -> str:
+        return f"{_USER_AUTH_INTERNAL_BASE}/realms/{_USER_AUTH_REALM}"
+
+    @staticmethod
+    def subject() -> str:
+        return _USER_AUTH_SUBJECT
+
+    def mint(self, claims: dict, *, kid: str = "test-key") -> str:
+        return self._mint(claims, kid=kid)
+
+    def keys(self) -> list:
+        """The session JWKS keys (what the patched Keycloak round trip serves)."""
+        return self._keys()
+
+    def claims(self, **overrides) -> dict:
+        """The default valid-claims shape (public issuer, a user subject,
+        fresh exp) — ONE home for both auth test files."""
+        claims = {
+            "iss": self.public_issuer(),
+            "sub": self.subject(),
+            "exp": int(time.time()) + 60,
+            "iat": int(time.time()),
+        }
+        claims.update(overrides)
+        return claims
+
+
+@pytest.fixture
+def service_auth(monkeypatch, service_keypair):
+    """The validator's world: lazy env settled, fresh cache, the Keycloak
+    round trip replaced by the session JWKS. Yields the harness (mint +
+    the deployment's constants)."""
+    import jwt
+
+    import auth as auth_module
+
+    pem, jwks = service_keypair
+    monkeypatch.setenv("KEYCLOAK_URL", _USER_AUTH_PUBLIC_BASE)
+    monkeypatch.setenv("KEYCLOAK_INTERNAL_URL", _USER_AUTH_INTERNAL_BASE)
+    monkeypatch.setenv("KC_REALM", _USER_AUTH_REALM)
+
+    async def _fetch_http():
+        return jwks["keys"]
+
+    monkeypatch.setattr(auth_module, "_fetch_jwks_http", _fetch_http)
+    auth_module._reset_for_testing()
+    yield UserAuthHarness(
+        lambda claims, kid="test-key": jwt.encode(claims, pem, algorithm="RS256", headers={"kid": kid}),
+        lambda: jwks["keys"],
+    )
+    auth_module._reset_for_testing()
+
+
+@pytest.fixture
+def service_auth_bypass(monkeypatch):
+    """The app-level run suites exercise the run machinery, not the #2369
+    ingress: the real door stays wired in app.py, this override stands in
+    for a presented user bearer. The gate is an ASGI middleware-free
+    module-level call in app.py, so the patch target is the app module's
+    imported name. The door's own behaviors live in test_auth.py and
+    test_app_runs_user_auth.py."""
+
+    async def _admitted(_bearer_header):
+        return {"sub": _USER_AUTH_SUBJECT}
+
+    import app as app_module
+
+    monkeypatch.setattr(app_module, "require_run_caller", _admitted)
+    yield

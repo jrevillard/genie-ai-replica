@@ -60,6 +60,7 @@ from agent.sources import (
 )
 from agent.version_record import IMPLEMENTATION_VERSION
 from assembly import build_mcp_server_adapter, build_stateless_adapters, build_web_search_port, mcp_server_url_knob
+from auth import IdentityProviderUnavailable, UserUnauthorized, require_run_caller
 from capabilities.adapters.httpx import HttpxTransport
 from capabilities.adapters.vllm import VllmModelClient
 from capabilities.contract import CallerContext
@@ -737,10 +738,28 @@ async def runs(body: RunRequestBody):
     """One governed agent run: the SEAM stream over SSE + the terminal
     usage record.
 
+    Authentication precedes every stream byte: the ingress proves the
+    CALLER'S OWN user bearer (#2369, ADR agentic-015 Decision 2). The
+    body carries no identity beyond that bearer. An unauthenticated
+    caller answers ``401`` and never reaches the admission lane, so it
+    never consumes a slot.
+
     Admission precedes every stream byte: the claim is taken HERE, so a
     saturated lane answers ``429`` before any stage runs, and unconfigured
     budget knobs answer ``503`` naming the knobs — no run starts unbounded.
     """
+    try:
+        await require_run_caller(body.bearer)
+    except UserUnauthorized as refused:
+        logger.info("run refused at the ingress: %s", refused)
+        return JSONResponse(
+            {"error": "unauthorized"},
+            status_code=401,
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    except IdentityProviderUnavailable as unavailable:
+        logger.error("run refused at the ingress: the identity provider is unavailable: %s", unavailable)
+        return JSONResponse({"error": "identity_provider_unavailable"}, status_code=503)
     try:
         runtime = await _runtime_off_loop()
     except MissingKnobsError as missing:

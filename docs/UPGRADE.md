@@ -23,6 +23,31 @@ wrong branch and the deployment ran green in a half-state.
 `group_vars/<env>/vars.yml`: any flag outside the accepted set must be
 corrected before the deployment runs. Quoting is optional — an unquoted
 `agent_enabled: 1` now gates identically to `agent_enabled: "1"`.
+### The agent service's run surface now authenticates the caller
+
+`POST /v1/runs` on the agent service refuses every caller that cannot
+present a valid Keycloak user token on the run body's `bearer` field
+(#2369, ADR agentic-015). The token is the caller's own, the value the
+backend already forwards for the tool adapters' egress, so no new
+client, secret or grant is provisioned.
+
+**Manual step required.** Only for a caller that drives the agent
+surface DIRECTLY, outside the backend:
+
+- Present a real user token on the run body, in the `bearer` field, as
+  `Bearer <jwt>` (the same value the backend forwards).
+
+Without it, the run is refused with `401 {"error":"unauthorized"}`. An
+unreachable identity provider answers `503
+{"error":"identity_provider_unavailable"}` — never a 401 that reads as
+a bad token.
+
+No deployment step is needed for the realm configuration: the shipped
+Compose file carries `KEYCLOAK_URL` (the public issuer), the
+container-reachable `KEYCLOAK_INTERNAL_URL` and `KC_REALM`, and the
+chart (0.2.235+) renders the same three rows for the agent service.
+A deployment that reaches the agent only through the backend sees no
+change; the web and mobile clients are unaffected.
 
 ### The legacy-query chat pipeline is retired from the default deployment
 

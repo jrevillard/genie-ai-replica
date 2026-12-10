@@ -200,7 +200,6 @@ class ChatHistoryService {
       const convKey = documentKey(messageData.conversationId);
 
       const message = await this.conversationStore.appendMessage(messageData);
-      const messageDoc = message;
       logger.info(`Message created with key: ${message._key}`);
 
       // ---------------------------------------------------------
@@ -269,7 +268,7 @@ class ChatHistoryService {
 
       const updateStatsQuery = aql`
         FOR doc IN conversations
-          FILTER doc._key == ${messageData.conversationId}
+          FILTER doc._key == ${convKey}
           UPDATE doc WITH {
             messageCount: doc.messageCount + 1,
             lastMessage: ${snippet},
@@ -279,7 +278,7 @@ class ChatHistoryService {
 
       this.db.query(updateStatsQuery).catch((err) => logger.warn(`Background stats update failed: ${err.message}`));
 
-      return { ...message, ...messageDoc };
+      return message;
     } catch (error) {
       logger.error(`Error adding message to conversation ${messageData.conversationId}:`, error);
       throw error;

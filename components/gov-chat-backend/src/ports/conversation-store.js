@@ -63,8 +63,9 @@
 //   it is a change to make with those consumers.
 // @property {(message: {conversationId: string, content: string, sender: string, timestamp?: string, readStatus?: boolean, metadata?: Object}) => Promise<Object>} appendMessage
 //   Stores a message as the next one of its conversation (sequence assigned
-//   by the store) and returns the stored document. The conversation id is
-//   normalized to its key.
+//   by the store) and returns the saved document AS STORED (its _key/_id
+//   included). Defaults: timestamp now, readStatus true, metadata {}. The
+//   conversation id is normalized to its key.
 // Implemented by adapters/arangodb/conversation-store. Wired by the legacy
 // chat-history service during the migration; the host injects it once that
 // service moves.

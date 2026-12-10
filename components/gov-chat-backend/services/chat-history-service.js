@@ -65,7 +65,8 @@ class ChatHistoryService {
         'findOriginatingQuery',
         'getConversationStats',
         'searchConversations',
-        'searchFolders'
+        'searchFolders',
+        'findRecentConversations'
       ]) {
         if (typeof this.conversationStore[method] !== 'function') {
           throw new TypeError(`conversationStore does not implement the conversation-store port (${method})`);
@@ -1007,39 +1008,7 @@ class ChatHistoryService {
     try {
       logger.info(`Getting ${limit} recent conversations for user ${userId}`);
 
-      const cursor = await this.db.query(aql`
-        FOR edge IN userConversations
-          FILTER edge._from == ${'users/' + userKey}
-          
-          FOR conv IN conversations
-            FILTER conv._id == edge._to
-            FILTER conv.isArchived == false
-            
-            SORT conv.updated DESC
-            LIMIT ${limit}
-            
-            LET lastMessage = (
-              FOR msg IN messages
-                FILTER msg.conversationId == conv._key
-                SORT msg.sequence DESC
-                LIMIT 1
-                RETURN msg
-            )[0]
-            
-            RETURN {
-              _id: conv._id,
-              _key: conv._key,
-              title: conv.title,
-              lastMessage: conv.lastMessage,
-              updated: conv.updated,
-              messageCount: conv.messageCount,
-              isStarred: conv.isStarred,
-              category: conv.category,
-              lastMessageDetails: lastMessage
-            }
-      `);
-
-      const conversations = await cursor.all();
+      const conversations = await this.conversationStore.findRecentConversations(userKey, limit);
       logger.info(`Found ${conversations.length} recent conversations for user ${userId}`);
 
       return conversations;

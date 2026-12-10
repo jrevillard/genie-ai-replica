@@ -443,6 +443,40 @@ function createConversationStore({ getDb }) {
       return (await cursor.next()) || null;
     },
 
+    async findRecentConversations(userKey, limit = 5) {
+      return all(aql`
+        FOR edge IN userConversations
+          FILTER edge._from == ${userDocId(userKey)}
+
+          FOR conv IN conversations
+            FILTER conv._id == edge._to
+            FILTER conv.isArchived == false
+
+            SORT conv.updated DESC
+            LIMIT ${limit}
+
+            LET lastMessage = (
+              FOR msg IN messages
+                FILTER msg.conversationId == conv._key
+                SORT msg.sequence DESC
+                LIMIT 1
+                RETURN msg
+            )[0]
+
+            RETURN {
+              _id: conv._id,
+              _key: conv._key,
+              title: conv.title,
+              lastMessage: conv.lastMessage,
+              updated: conv.updated,
+              messageCount: conv.messageCount,
+              isStarred: conv.isStarred,
+              category: conv.category,
+              lastMessageDetails: lastMessage
+            }
+      `);
+    },
+
     async searchConversations(userKey, searchTerm, page = {}) {
       // ?? not a destructuring default: nullish is normalized too, and a
       // legal limit of 0 stays 0.

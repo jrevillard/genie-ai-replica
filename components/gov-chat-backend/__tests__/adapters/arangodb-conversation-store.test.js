@@ -489,6 +489,19 @@ describe('adapters/arangodb conversation-store', () => {
     if (binds.length > 3) expect(values.slice(-2)).toEqual(binds.slice(-2));
   });
 
+  it('lists the recent unarchived conversations', async () => {
+    const db = fakeDb();
+
+    const recent = await createConversationStore({ getDb: () => db }).findRecentConversations('u1', 7);
+
+    expect(recent).toEqual(['userConversations']);
+    const [template] = db.query.mock.calls[0];
+    expect(template.query).toMatch(/IN userConversations\b/);
+    expect(template.query).toContain('conv.isArchived == false');
+    expect(template.query).toContain('lastMessageDetails: lastMessage');
+    expect(Object.values(template.bindVars)).toEqual(['users/u1', 7]);
+  });
+
   it('binds each query the identifier it filters on', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });

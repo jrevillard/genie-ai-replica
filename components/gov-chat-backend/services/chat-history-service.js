@@ -80,7 +80,9 @@ class ChatHistoryService {
         'saveFolderConversation',
         'removeFolderConversation',
         'moveConversationMembership',
-        'applyFolderOrder'
+        'applyFolderOrder',
+        'findFolderConversationLinks',
+        'findChildFolderKeys'
       ]) {
         if (typeof this.conversationStore[method] !== 'function') {
           throw new TypeError(`conversationStore does not implement the conversation-store port (${method})`);
@@ -1048,34 +1050,19 @@ class ChatHistoryService {
    * @param {Boolean} deleteContents - Whether to delete conversations in the folder
    * @returns {Promise<Object>} Result with deleted counts
    */
-  async deleteFolder(folderId, userId, deleteContents = false, userKey) {
+  async deleteFolder(folderId, userId, deleteContents = false, userKey, visited = new Set()) {
     try {
       logger.info(`Deleting folder ${folderId} for user ${userId}, deleteContents: ${deleteContents}`);
 
       // Verify the user has permission to delete this folder
-      const permissionQuery = aql`
-      FOR edge IN userFolders
-        FILTER edge._to == ${'folders/' + folderId} AND edge._from == ${'users/' + userKey}
-        RETURN edge
-    `;
-
-      const permissionCursor = await this.db.query(permissionQuery);
-      const permission = await permissionCursor.next();
+      const permission = await this.conversationStore.hasFolderAccess(folderId, userKey);
 
       if (!permission) {
         logger.warn(`User ${userId} does not have permission to delete folder ${folderId}`);
         throw new ForbiddenError('You do not have permission to delete this folder');
       }
 
-      // Get all conversation links for this folder
-      const conversationLinkQuery = aql`
-      FOR edge IN folderConversations
-        FILTER edge._from == ${'folders/' + folderId}
-        RETURN edge
-    `;
-
-      const conversationLinkCursor = await this.db.query(conversationLinkQuery);
-      const conversationLinks = await conversationLinkCursor.all();
+      const conversationLinks = await this.conversationStore.findFolderConversationLinks(folderId);
 
       // Start a transaction to ensure atomicity
       const trx = await this.db.beginTransaction({
@@ -1086,18 +1073,17 @@ class ChatHistoryService {
         // Delete conversation links
         for (const link of conversationLinks) {
           await trx.step(() => {
-            return this.db.collection('folderConversations').remove(link._key);
+            return this.db.collection('folderConversations').remove(link.edgeKey);
           });
         }
 
         // If deleteContents is true and we're not at the root folder, delete conversations too
         if (deleteContents) {
           for (const link of conversationLinks) {
-            const conversationId = link._to.split('/')[1];
+            const conversationId = link.conversationId;
             try {
-              // Only try to delete if the conversation exists
-              await this.getConversation(conversationId);
-              await this.deleteConversation(conversationId, userId);
+              // deleteConversation checks existence and permission itself.
+              await this.deleteConversation(conversationId, userId, userKey);
             } catch (error) {
               // If conversation not found or deletion fails, continue with other deletions
               logger.warn(`Error deleting conversation ${conversationId}: ${error.message}`);
@@ -1114,22 +1100,19 @@ class ChatHistoryService {
 
         await trx.step(() => this.db.query(deleteUserEdgeQuery));
 
-        // Check if there are child folders
-        const childFoldersQuery = aql`
-        FOR folder IN folders
-          FILTER folder.parentFolderId == ${folderId}
-          RETURN folder._key
-      `;
-
-        const childFoldersCursor = await this.db.query(childFoldersQuery);
-        const childFolders = await childFoldersCursor.all();
+        const childFolders = await this.conversationStore.findChildFolderKeys(folderId);
 
         // Delete or reassign child folders
         for (const childKey of childFolders) {
+          if (visited.has(childKey)) {
+            logger.warn(`Folder cycle at ${childKey}: skipping its recursive deletion`);
+            continue;
+          }
+          visited.add(childKey);
           if (deleteContents) {
             // Recursively delete child folders
             try {
-              await this.deleteFolder(childKey, userId, deleteContents);
+              await this.deleteFolder(childKey, userId, deleteContents, userKey, visited);
             } catch (error) {
               logger.warn(`Error deleting child folder ${childKey}: ${error.message}`);
             }

@@ -701,29 +701,17 @@ describe('ChatHistoryService', () => {
 
   describe('createConversationFromQuery', () => {
     it('should create conversation from query', async () => {
-      const mockQueriesColl = createMockCollection();
-      mockQueriesColl.document.mockResolvedValueOnce({
-        _key: 'query-1',
-        userId: 'user-1',
-        text: 'Tax question',
-        timestamp: '2026-01-01T00:00:00.000Z',
-        categoryId: 'cat-1'
-      });
-      mockDb.collection.mockImplementation((name) => {
-        if (name === 'queries') return mockQueriesColl;
-        const map = {
-          conversations: mockConversations,
-          messages: mockMessages,
-          userConversations: mockUserConversations,
-          conversationCategories: mockConversationCategories,
-          queryMessages: mockQueryMessages,
-          conversationFiles: mockConversationFiles,
-          folders: mockFolders,
-          userFolders: mockUserFolders,
-          folderConversations: mockFolderConversations
-        };
-        return map[name] || createMockCollection();
-      });
+      mockDb.query.mockResolvedValueOnce(
+        createMockCursor([
+          {
+            _key: 'query-1',
+            userId: 'user-1',
+            text: 'Tax question',
+            timestamp: '2026-01-01T00:00:00.000Z',
+            categoryId: 'cat-1'
+          }
+        ])
+      );
       mockDb.query.mockResolvedValue(createMockCursor([]));
       const result = await chatHistoryService.createConversationFromQuery('query-1', 'user-1');
       expect(mockConversations.save).toHaveBeenCalled();
@@ -731,30 +719,26 @@ describe('ChatHistoryService', () => {
     });
 
     it('should throw NotFoundError when query not found', async () => {
-      const mockQueriesColl = createMockCollection();
-      mockQueriesColl.document.mockRejectedValueOnce(new Error('Not found'));
-      mockDb.collection.mockImplementation((name) => {
-        if (name === 'queries') return mockQueriesColl;
-        return createMockCollection();
-      });
-      await expect(chatHistoryService.createConversationFromQuery('missing', 'user-1')).rejects.toThrow();
+      mockDb.query.mockResolvedValue(createMockCursor([]));
+      await expect(chatHistoryService.createConversationFromQuery('missing', 'user-1')).rejects.toThrow(
+        'Query not found'
+      );
     });
 
-    it('should refuse a foreign query with the same NotFoundError and never create', async () => {
-      const mockQueriesColl = createMockCollection();
-      mockQueriesColl.document.mockResolvedValueOnce({
-        _key: 'query-2',
-        userId: 'victim-user',
-        text: 'The victim question',
-        timestamp: '2026-01-01T00:00:00.000Z'
-      });
-      mockDb.collection.mockImplementation((name) => {
-        if (name === 'queries') return mockQueriesColl;
-        return createMockCollection();
-      });
+    it("reads the CALLER'S OWN doc in ONE filter clause — a foreign id and a missing one do the same work (#2468)", async () => {
+      // The #2423 oracle's twin: resolve-then-compare fetched the whole
+      // document before the ownership comparison, so a foreign id did more
+      // work behind the byte-identical 404. The read now carries the owner
+      // among its predicates, and the collection is never read directly.
+      mockDb.query.mockResolvedValue(createMockCursor([]));
       await expect(chatHistoryService.createConversationFromQuery('query-2', 'attacker')).rejects.toThrow(
         'Query not found'
       );
+
+      expect(mockDb.query).toHaveBeenCalledTimes(1);
+      const statement = mockDb.query.mock.calls[0][0];
+      expect(statement.strings.join('?')).toContain('FILTER q._key == ? AND q.userId == ?');
+      expect(statement.values).toEqual(['query-2', 'attacker']);
       expect(mockConversations.save).not.toHaveBeenCalled();
       expect(mockMessages.save).not.toHaveBeenCalled();
     });

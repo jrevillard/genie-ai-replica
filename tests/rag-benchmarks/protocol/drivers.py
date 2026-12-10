@@ -1019,8 +1019,13 @@ class UrllibCTransport:
         return UrllibRunStream(url, payload, timeout)
 
 
-def c_payload_for_case(case: dict, deadline_ms: int) -> dict:
+def c_payload_for_case(case: dict, deadline_ms: int, bearer: str | None = None) -> dict:
     """The ``RunRequestBody`` shape: question, deadline, trusted caller context.
+
+    ``bearer`` is the eval's own user bearer (the #2369 ingress
+    authenticates the caller's own token; the body carries no other
+    identity). Without one the seam refuses the run (401) and the row
+    records the honest refusal.
 
     The context fields come from the case's ``context`` block (the same shape
     config B's driver reads); the defaults give a public-access eval caller
@@ -1034,7 +1039,7 @@ def c_payload_for_case(case: dict, deadline_ms: int) -> dict:
     # driver's copy is forced by its standalone in-container contract; the
     # orchestrator side reuses it so the two legs cannot drift).
     graphs = list(raw.get("authorized_graph_names") or []) or [config_b_default_graph()]
-    return {
+    payload = {
         "question": case["query"],
         "deadline_ms": deadline_ms,
         "context": {
@@ -1054,6 +1059,9 @@ def c_payload_for_case(case: dict, deadline_ms: int) -> dict:
             "requested_labels": as_label_list(raw.get("requested_labels")),
         },
     }
+    if bearer:
+        payload["bearer"] = bearer
+    return payload
 
 
 def _outcome_for_http(status: int, body: dict) -> str:
@@ -1077,6 +1085,7 @@ def run_one_case_c(
     base_url: str,
     transport=None,
     deadline_ms: int = 600_000,
+    bearer: str | None = None,
 ) -> dict:
     """One case through the ``/v1/runs`` seam; the row records the honest terminal state.
 
@@ -1108,7 +1117,7 @@ def run_one_case_c(
         # The open is INSIDE the try: a venue-down transport failure (URLError,
         # socket timeout) is a typed stream_error row for THIS case — the run
         # continues, it never dies untyped.
-        stream = transport.open_run(url, c_payload_for_case(case, deadline_ms), timeout_s)
+        stream = transport.open_run(url, c_payload_for_case(case, deadline_ms, bearer), timeout_s)
         if stream.status >= 400:
             body = stream.error_body or {}
             outcome = _outcome_for_http(stream.status, body)

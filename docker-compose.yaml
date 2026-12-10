@@ -1621,6 +1621,15 @@ services:
       - ENABLE_OBSERVABILITY=${ENABLE_OBSERVABILITY:-0}
       - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4318}
       - OTEL_SERVICE_NAME=agent-service
+      # The run ingress's authentication (#2369): the REALM the caller's
+      # own token was minted against — the PUBLIC origin (the issuer the
+      # browser's session carries) — and the container-reachable JWKS
+      # host (empty by default: the validator falls back to the Compose
+      # service DNS). No credential and no secret: the caller presents
+      # its OWN user token.
+      - KEYCLOAK_URL=https://${NGINX_PUBLIC_DOMAIN:-localhost}${NGINX_HTTPS_PORT:+:${NGINX_HTTPS_PORT}}/auth
+      - KEYCLOAK_INTERNAL_URL=${KEYCLOAK_INTERNAL_URL:-}
+      - KC_REALM=${KEYCLOAK_REALM:-genie}
       # Run-budget knobs — REQUIRED for the run surface, read
       # fail-closed: a run request against a deployment that has not set
       # one is answered 503 naming every missing knob (no numeric default

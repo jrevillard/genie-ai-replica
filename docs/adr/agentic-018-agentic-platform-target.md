@@ -673,7 +673,8 @@ passes.
 - Caller authentication on the internal data plane — retrieval-service, `pii-service`, searxng
   — which `NetworkPolicy` protects only today.
 - Audience restriction of the access tokens across the fleet (RFC 9700 §4.10.2). No service checks
-  it today; it is one slice for every resource server, never one for the agent alone (T12).
+  it today; it is one slice for every resource server, never one for the agent alone (T12). Its
+  design brief, filed for later: #2479.
 
 ## Consequences
 

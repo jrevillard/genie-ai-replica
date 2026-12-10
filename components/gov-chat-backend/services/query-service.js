@@ -1,6 +1,6 @@
 require('dotenv').config();
 const { aql } = require('arangojs');
-const { logger, dbService, parsePositiveInt } = require('../shared-lib');
+const { logger, dbService, parsePositiveInt, isExpectedAbsence } = require('../shared-lib');
 const { Worker } = require('worker_threads');
 const path = require('path');
 const { NotFoundError, ValidationError } = require('../middleware/errors');
@@ -2019,6 +2019,17 @@ class QueryService {
         stack: error.stack,
         durationMs: Date.now() - startTime
       });
+
+      // The write re-fetches the doc the route's ownership gate already read:
+      // if it vanished in between (concurrent purge/cleanup) the driver
+      // answers an expected absence. That is the missing query, not a server
+      // fault, so it shares markQueryAsAnswered's typed 404 instead of a
+      // bare 500. The predicate is the canonical shared one: every miss
+      // shape the driver produces is classified in one place.
+      if (isExpectedAbsence(error)) {
+        throw new NotFoundError('Query not found');
+      }
+
       throw error;
     }
   }
@@ -2148,6 +2159,17 @@ class QueryService {
         stack: error.stack,
         durationMs: Date.now() - startTime
       });
+
+      // The write re-fetches the doc the route's ownership gate already read:
+      // if it vanished in between (concurrent purge/cleanup) the driver
+      // answers an expected absence. That is the missing query, not a server
+      // fault, so it shares markQueryAsAnswered's typed 404 instead of a
+      // bare 500. The predicate is the canonical shared one: every miss
+      // shape the driver produces is classified in one place.
+      if (isExpectedAbsence(error)) {
+        throw new NotFoundError('Query not found');
+      }
+
       throw error;
     }
   }

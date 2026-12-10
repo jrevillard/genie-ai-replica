@@ -15,7 +15,7 @@ here, by the preparation module's own env surface (:mod:`preparation.config`)
 and by the search adapters' env surface
 (:mod:`capabilities.adapters.env_config`); the translation and the probe
 knobs the two paths share are read here AND by :mod:`preparation.config`.
-Those duplications pre-date this class (#2499 tracks the bearer/TLS pair) —
+Those duplications pre-date this class (#2499 tracks all four rows) —
 the one-reader rule holds for the model, window and lane knobs this class
 owns alone.
 
@@ -26,7 +26,28 @@ with the class. The serving path reads the model and lane knobs from the
 SAME class: the model client through :meth:`NoAgentConfig.model_config`, the
 admission lane through ``AdmissionLane.from_config``. The config-B-only
 knobs leave the service with config B when config B leaves it — a departure
-no slice in this record has scheduled.
+no slice in ADR agentic-018 has scheduled.
+
+Deployed knobs keep their deployed names and defaults, so a deployment that
+tunes the deployed chat path tunes this pipeline identically:
+
+* the generation endpoint follows the deployed remote-vs-compose rule —
+  ``VLLM_LLM_ENDPOINT`` set (the remote GPU node) → that base URL is used
+  directly; unset → ``VLLM_ENDPOINT`` (the compose knob this repo ships) →
+  else the compose-internal vLLM at ``http://{LLM_SERVER_HOST_IP}:{LLM_SERVER_PORT}``
+  (deployed chatqna names, deployed defaults);
+* the model id is discovered from ``{endpoint}/v1/models`` with the
+  ``VLLM_LLM_MODEL_ID`` override (the deployed two-tier resolution);
+* the prompt overrides (``CHATQNA_SYSTEM_PROMPT``,
+  ``CHATQNA_ABSTENTION_INSTRUCTIONS``, ``CHATQNA_ENFORCE_ABSTENTION``) carry
+  the deployed defaults verbatim.
+
+New knobs follow the component's conventions: the model-call budget reads
+the shared ``MODEL_LLM_TIMEOUT_SECONDS`` (180 s), the lane reads
+``AGENT_LANE_*``
+and the answer-translation gate reads ``AGENT_ANSWER_TRANSLATION_ENABLED``
+(default OFF — the answer language stays BFF-owned in deployment; the gate
+exists for the evaluation mode to turn on deliberately).
 """
 
 import logging

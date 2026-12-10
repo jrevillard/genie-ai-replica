@@ -23,8 +23,10 @@ Modules:
 
 Two modules the pipeline uses live in the CORE, not here: the frozen
 env-knob surface (:mod:`agent.config`) and the admission lane's port
-(:mod:`agent.lane`) — the serving path reads the same knobs and the same
-lane, so a knob has ONE reader and a lane has ONE port.
+(:mod:`agent.lane`) — the serving path reads the same model, window and lane
+knobs through the same class, so those knobs have one reader (the bearer,
+TLS and translation knobs are read elsewhere too, see that module's
+docstring), and the lane has ONE port.
 
 The pipeline calls the capability DIRECTLY — never the executor: config A
 has no executor, and the capability's own authorized-set check already

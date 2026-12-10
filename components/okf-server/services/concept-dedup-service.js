@@ -262,7 +262,7 @@ async function runAnalysis(job, repo_id) {
   }
 }
 
-/** Start (or cache-hit) an analysis job. Returns the live job snapshot. */
+/** Start (or cache-hit) an analysis job. Returns a snapshot copy of the job. */
 function startAnalysis(repo_id) {
   const job = dedupJobs.create({ repo_id });
   // Detached: the route answers 202 immediately; the poll reports progress.

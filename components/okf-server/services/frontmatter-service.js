@@ -892,12 +892,10 @@ function screenForbiddenAgainstCorpus(forbidden, histogram) {
 // timeout: gateway, proxy and browser each impose their own shorter
 // clock. Suggest therefore runs as the Lab's standard 202+poll job: the
 // route starts the job, the UI polls, and the model gets minutes, not
-// seconds. Jobs live in the SHARED in-memory registry (job-registry.js —
-// single-replica service; the bulk-PII job uses the same one).
-// Jobs live in the SHARED registry (job-registry.js). #2481: the registry is
-// backed by the job DOC in ArangoDB, so a poll on a second replica reads the
-// same job instead of 404ing; the doc handle resolves lazily (the service's
-// db connection is async).
+// seconds. Jobs live in the SHARED registry (job-registry.js). #2481: the
+// registry is backed by the job DOC in ArangoDB, so a poll on a second
+// replica reads the same job instead of 404ing; the doc handle resolves
+// lazily (the service's db connection is async).
 const suggestJobs = createJobRegistry({ prefix: 'sg', db: () => dbService.getConnection() });
 const SUGGEST_LLM_TIMEOUT_MS = 300000; // 5 min — thinking models get room
 

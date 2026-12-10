@@ -440,3 +440,28 @@ def test_the_derived_identity_strips_the_subject(service_auth):
     subject is, and no compartment name ever carries padding."""
     claims = service_auth.claims(sub=f"  {service_auth.subject()}  ")
     assert auth.caller_identity_from_claims(claims) == service_auth.identity()
+
+
+def test_the_derived_identity_leaves_a_path_extension_issuer_untouched(service_auth, monkeypatch):
+    """The normalization rewrites EXACTLY the accepted internal issuer form,
+    never a prefix of it: an issuer that EXTENDS the internal base's path
+    is not that form and composes unmangled. Pin for the exact-form anchor
+    — the prefix anchor it replaced mangled this shape (the f=1 review's
+    near-miss)."""
+    import auth as auth_module
+
+    issuer = f"{service_auth.internal_issuer()}/auth"
+    claims = {"iss": issuer, "sub": service_auth.subject()}
+    assert auth_module.caller_identity_from_claims(claims) == f"{issuer}#{service_auth.subject()}"
+
+
+def test_the_derived_identity_is_idempotent_when_the_bases_are_equal(service_auth, monkeypatch):
+    """A deployment whose public and internal bases are the same host (the
+    chart's shape) composes the same composite either way — the rewrite is
+    the identity there, never a doubling of the path."""
+    import auth as auth_module
+
+    monkeypatch.setenv("KEYCLOAK_URL", "http://keycloak:8080")
+    issuer = "http://keycloak:8080/realms/genie"
+    claims = {"iss": issuer, "sub": service_auth.subject()}
+    assert auth_module.caller_identity_from_claims(claims) == f"{issuer}#{service_auth.subject()}"

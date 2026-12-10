@@ -212,7 +212,8 @@ describe('ChatHistoryService', () => {
       'findMembershipEdgeByConversation',
       'findMembershipEdgeInFolder',
       'saveFolderConversation',
-      'removeFolderConversation'
+      'removeFolderConversation',
+      'moveConversationMembership'
     ];
 
     it.each(PORT_METHODS)('refuses a connector without %s', async (missing) => {
@@ -640,7 +641,30 @@ describe('ChatHistoryService', () => {
           ) // existing link
           .mockResolvedValue(createMockCursor([])); // transaction queries
         const result = await chatHistoryService.moveConversation('conv-1', 'folder-1', 'folder-2', 'user-1', 'user-1');
-        expect(result).toBeDefined();
+        // The response reports the folder the move actually read, not the
+        // caller's stale source id.
+        expect(result).toMatchObject({
+          conversationId: 'conv-1',
+          sourceFolderId: 'folder-1',
+          targetFolderId: 'folder-2',
+          success: true
+        });
+      });
+
+      it('reports the no-change outcome as such', async () => {
+        const store = jest.spyOn(chatHistoryService.conversationStore, 'hasConversationAccess').mockResolvedValue(true);
+        const folder = jest.spyOn(chatHistoryService.conversationStore, 'hasFolderAccess').mockResolvedValue(true);
+        const move = jest
+          .spyOn(chatHistoryService.conversationStore, 'moveConversationMembership')
+          .mockResolvedValue({ noChangesNeeded: true, sourceFolderId: 'folder-2' });
+
+        const result = await chatHistoryService.moveConversation('conv-1', 'folder-1', 'folder-2', 'user-1', 'u1');
+
+        expect(move).toHaveBeenCalledWith({ conversationId: 'conv-1', targetFolderId: 'folder-2', addedBy: 'user-1' });
+        expect(result).toMatchObject({ noChangesNeeded: true, sourceFolderId: 'folder-2' });
+        store.mockRestore();
+        folder.mockRestore();
+        move.mockRestore();
       });
     });
   });

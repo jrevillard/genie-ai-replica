@@ -6,7 +6,8 @@
  * @returns {string}
  */
 function documentKey(id) {
-  return id.split('/').pop();
+  if (id == null) return null;
+  return String(id).split('/').pop();
 }
 
 module.exports = { documentKey };

@@ -78,7 +78,8 @@ class ChatHistoryService {
         'findMembershipEdgeByConversation',
         'findMembershipEdgeInFolder',
         'saveFolderConversation',
-        'removeFolderConversation'
+        'removeFolderConversation',
+        'moveConversationMembership'
       ]) {
         if (typeof this.conversationStore[method] !== 'function') {
           throw new TypeError(`conversationStore does not implement the conversation-store port (${method})`);
@@ -1285,113 +1286,39 @@ class ChatHistoryService {
         `Moving conversation ${conversationId} from folder ${sourceFolderId || 'root'} to ${targetFolderId || 'root'}`
       );
 
-      const convPermissionQuery = aql`
-        FOR edge IN userConversations
-          FILTER edge._to == ${`conversations/${conversationId}`} AND edge._from == ${`users/${userKey}`}
-          RETURN edge
-      `;
-      const convPermissionCursor = await this.db.query(convPermissionQuery);
-      const convPermission = await convPermissionCursor.next();
-
-      if (!convPermission) {
+      if (!(await this.conversationStore.hasConversationAccess(conversationId, userKey))) {
         logger.warn(`User ${userId} does not have permission to access conversation ${conversationId}`);
         throw new ForbiddenError('You do not have permission to access this conversation');
       }
-
-      if (targetFolderId) {
-        const folderPermissionQuery = aql`
-          FOR edge IN userFolders
-            FILTER edge._to == ${`folders/${targetFolderId}`} AND edge._from == ${`users/${userKey}`}
-            RETURN edge
-        `;
-        const folderPermissionCursor = await this.db.query(folderPermissionQuery);
-        const folderPermission = await folderPermissionCursor.next();
-
-        if (!folderPermission) {
-          logger.warn(`User ${userId} does not have permission to access folder ${targetFolderId}`);
-          throw new ForbiddenError('You do not have permission to access the target folder');
-        }
+      if (targetFolderId && !(await this.conversationStore.hasFolderAccess(targetFolderId, userKey))) {
+        logger.warn(`User ${userId} does not have permission to access folder ${targetFolderId}`);
+        throw new ForbiddenError('You do not have permission to access the target folder');
       }
 
-      const trx = await this.db.beginTransaction({
-        write: ['folderConversations']
-      });
-
-      try {
-        const existingLinkQuery = aql`
-          FOR edge IN folderConversations
-            FILTER edge._to == ${`conversations/${conversationId}`}
-            RETURN edge
-        `;
-        const existingLinkCursor = await this.db.query(existingLinkQuery);
-        const existingLink = await existingLinkCursor.next();
-
-        if (existingLink) {
-          if (!targetFolderId) {
-            await trx.step(() => this.db.collection('folderConversations').remove(existingLink._key));
-            logger.info(`Conversation ${conversationId} removed from folder and moved to root`);
-          } else if (existingLink._from === `folders/${targetFolderId}`) {
-            logger.info(`Conversation ${conversationId} is already in folder ${targetFolderId}`);
-            await trx.commit();
-            return {
-              conversationId,
-              sourceFolderId,
-              targetFolderId,
-              success: true,
-              noChangesNeeded: true
-            };
-          } else {
-            await trx.step(() => this.db.collection('folderConversations').remove(existingLink._key));
-            await trx.step(() =>
-              this.db.collection('folderConversations').save({
-                _from: `folders/${targetFolderId}`,
-                _to: `conversations/${conversationId}`,
-                addedAt: new Date().toISOString(),
-                addedBy: userId
-              })
-            );
-            logger.info(
-              `Conversation ${conversationId} moved from folder ${existingLink._from.split('/')[1]} to ${targetFolderId}`
-            );
-          }
-        } else if (targetFolderId) {
-          await trx.step(() =>
-            this.db.collection('folderConversations').save({
-              _from: `folders/${targetFolderId}`,
-              _to: `conversations/${conversationId}`,
-              addedAt: new Date().toISOString(),
-              addedBy: userId
-            })
-          );
-          logger.info(`Conversation ${conversationId} moved from root to folder ${targetFolderId}`);
-        } else {
-          logger.info(`Conversation ${conversationId} is already in root, no change needed`);
-          await trx.commit();
-          return {
-            conversationId,
-            sourceFolderId,
-            targetFolderId,
-            success: true,
-            noChangesNeeded: true
-          };
-        }
-
-        await trx.commit();
-
-        // Temporarily skip analytics tracking to focus on the core issue
-        logger.info(`Skipping analytics tracking for conversation move`);
-
-        return {
+      const { noChangesNeeded, sourceFolderId: previousFolderId } =
+        await this.conversationStore.moveConversationMembership({
           conversationId,
-          sourceFolderId: existingLink ? existingLink._from.split('/')[1] : null,
-          targetFolderId,
-          success: true
-        };
-      } catch (error) {
-        await trx.abort();
-        logger.error(`Transaction error moving conversation ${conversationId}:`, error);
-        throw error;
+          targetFolderId: targetFolderId || null,
+          addedBy: userId
+        });
+
+      if (noChangesNeeded) {
+        logger.info(`Conversation ${conversationId}: no change needed`);
+      } else if (!targetFolderId) {
+        logger.info(`Conversation ${conversationId} removed from folder and moved to root`);
+      } else if (previousFolderId) {
+        logger.info(`Conversation ${conversationId} moved from folder ${previousFolderId} to ${targetFolderId}`);
+      } else {
+        logger.info(`Conversation ${conversationId} moved from root to folder ${targetFolderId}`);
       }
+
+      return {
+        conversationId,
+        sourceFolderId: previousFolderId,
+        targetFolderId,
+        success: true,
+        ...(noChangesNeeded ? { noChangesNeeded: true } : {})
+      };
     } catch (error) {
       logger.error(`Error moving conversation ${conversationId}:`, error.stack || error);
       throw error;

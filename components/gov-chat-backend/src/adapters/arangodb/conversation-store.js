@@ -536,31 +536,26 @@ function createConversationStore({ getDb }) {
         throw new TypeError('messageIds must be an array when provided');
       }
       const ids = messageIds || [];
-      // The filter runs BEFORE the update: after it, it would only hide rows
-      // from the result while still writing them (the AQL gotcha).
-      const updated = ids.length
-        ? await all(aql`
-            FOR msg IN messages
-              FILTER msg._key IN ${ids} AND msg.conversationId == ${convKey} AND msg.readStatus == false
-              UPDATE msg WITH { readStatus: true } IN messages
-              RETURN NEW
-          `)
-        : await all(aql`
-            FOR msg IN messages
-              FILTER msg.conversationId == ${convKey} AND msg.readStatus == false
-              UPDATE msg WITH { readStatus: true } IN messages
-              RETURN NEW
-          `);
-      return { count: updated.length, ids: updated.map((msg) => msg._key) };
+      // One update statement: an empty id list means the whole conversation.
+      // The filter runs BEFORE the update (after it, it would only hide rows
+      // from the result while still writing them).
+      const updated = await all(aql`
+        FOR msg IN messages
+          FILTER (LENGTH(${ids}) == 0 OR msg._key IN ${ids}) AND msg.conversationId == ${convKey} AND msg.readStatus == false
+          UPDATE msg WITH { readStatus: true } IN messages
+          RETURN NEW._key
+      `);
+      return { count: updated.length, ids: updated };
     },
 
-    async touchUserConversation(userKey, conversationId) {
-      const cursor = await getDb().query(aql`
+    async touchUserConversation(conversationId) {
+      // The owner edge is resolved here: the caller knows a conversation, not
+      // a user document id. One round trip, no owner lookup in the service.
+      await all(aql`
         FOR edge IN userConversations
-          FILTER edge._from == ${userDocId(userKey)} AND edge._to == ${'conversations/' + documentKey(conversationId)}
+          FILTER edge._to == ${'conversations/' + documentKey(conversationId)} AND edge.role == 'owner'
           UPDATE edge WITH { lastViewedAt: ${new Date().toISOString()} } IN userConversations
       `);
-      await cursor.all();
     },
 
     async ensureMessageQueryLink({ queryId, messageId, responseType, confidenceScore }) {

@@ -605,7 +605,8 @@ describe('adapters/arangodb conversation-store', () => {
 
   it('marks the named messages read, or all of them', async () => {
     const db = fakeDb();
-    db.query.mockResolvedValue({ all: jest.fn().mockResolvedValue([{ _key: 'm1' }]) });
+    // RETURN NEW._key: the rows are ids.
+    db.query.mockResolvedValue({ all: jest.fn().mockResolvedValue(['m1']) });
     const store = createConversationStore({ getDb: () => db });
 
     await expect(store.markMessagesAsRead('conversations/c1', ['m1'])).resolves.toEqual({
@@ -621,8 +622,9 @@ describe('adapters/arangodb conversation-store', () => {
 
     await store.markMessagesAsRead('c1', null);
     expect(db.query.mock.calls[1][0].query).toContain('msg.conversationId == @');
-    // The "all" branch, not the named one.
-    expect(db.query.mock.calls[1][0].query).not.toContain('msg._key IN @');
+    // The "all" branch: the key filter is short-circuited by an empty list.
+    expect(db.query.mock.calls[1][0].query).toContain('LENGTH(@');
+    expect(Object.values(db.query.mock.calls[1][0].bindVars)).toContainEqual([]);
 
     await expect(store.markMessagesAsRead('c1', 'm1')).rejects.toThrow(/must be an array/);
   });
@@ -631,10 +633,12 @@ describe('adapters/arangodb conversation-store', () => {
     const db = fakeDb();
     const store = createConversationStore({ getDb: () => db });
 
-    await store.touchUserConversation('u1', 'c1');
+    await store.touchUserConversation('conversations/c1');
     const touchAql = db.query.mock.calls[0][0];
     expect(touchAql.query).toMatch(/IN userConversations\b/);
-    expect(Object.values(touchAql.bindVars)).toEqual(expect.arrayContaining(['users/u1', 'conversations/c1']));
+    // The owner edge is resolved inside the store from the conversation id.
+    expect(touchAql.query).toContain("edge.role == 'owner'");
+    expect(Object.values(touchAql.bindVars)).toEqual(expect.arrayContaining(['conversations/c1']));
   });
 
   it('binds each query the identifier it filters on', async () => {

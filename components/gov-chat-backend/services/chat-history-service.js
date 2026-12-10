@@ -360,12 +360,6 @@ class ChatHistoryService {
   }
 
   /**
-   * Update the response time of a query
-   * @param {String} queryId - The ID of the query to update
-   * @param {Number} responseTime - The response time in milliseconds
-   * @returns {Promise<Object>} The updated query document
-   */
-  /**
    * Get conversation messages
    * @param {String} conversationId - Conversation ID
    * @param {Object} options - Query options (limit, offset, newestFirst)
@@ -466,10 +460,8 @@ class ChatHistoryService {
 
       // Fire and forget: the timestamp update must not slow the response.
       if (result.count > 0) {
-        this.getConversationOwnerId(conversationId)
-          .then((ownerKey) =>
-            ownerKey ? this.conversationStore.touchUserConversation(ownerKey, conversationId) : null
-          )
+        this.conversationStore
+          .touchUserConversation(conversationId)
           .then(() => logger.info(`Updated lastViewedAt for conversation ${conversationId} (background)`))
           .catch((err) => {
             logger.warn(`Background Task Failed: Could not update lastViewedAt for ${conversationId}: ${err.message}`);
@@ -481,27 +473,6 @@ class ChatHistoryService {
     } catch (error) {
       logger.error(`Error marking messages as read in conversation ${conversationId}:`, error);
       throw error;
-    }
-  }
-
-  /**
-   * Get the owner ID of a conversation
-   * @param {String} conversationId - Conversation ID
-   * @returns {Promise<String|null>} User ID or null if not found
-   * @private
-   */
-  async getConversationOwnerId(conversationId) {
-    try {
-      const cursor = await this.db.query(aql`
-        FOR edge IN userConversations
-          FILTER edge._to == ${'conversations/' + documentKey(conversationId)} AND edge.role == 'owner'
-          RETURN SUBSTRING(edge._from, 6)
-      `);
-
-      return (await cursor.next()) || null;
-    } catch (error) {
-      logger.error(`Error getting owner ID for conversation ${conversationId}:`, error);
-      return null;
     }
   }
 

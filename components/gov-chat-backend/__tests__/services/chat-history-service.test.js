@@ -812,30 +812,6 @@ describe('ChatHistoryService', () => {
     });
   });
 
-  describe('getConversationOwnerId', () => {
-    it('should return owner user key, normalizing a full document id', async () => {
-      mockDb.query.mockResolvedValue(createMockCursor(['user-1']));
-      const result = await chatHistoryService.getConversationOwnerId('conversations/conv-1');
-      expect(result).toBe('user-1');
-      // The edge carries conversations/<key>, never the doubled prefix.
-      const template = mockDb.query.mock.calls[0][0];
-      expect(template.values).toContain('conversations/conv-1');
-      expect(template.values).not.toContain('conversations/conversations/conv-1');
-    });
-
-    it('should return null when no owner found', async () => {
-      mockDb.query.mockResolvedValue(createMockCursor([]));
-      const result = await chatHistoryService.getConversationOwnerId('conv-1');
-      expect(result).toBeNull();
-    });
-
-    it('should return null on database error', async () => {
-      mockDb.query.mockRejectedValue(new Error('DB error'));
-      const result = await chatHistoryService.getConversationOwnerId('conv-1');
-      expect(result).toBeNull();
-    });
-  });
-
   describe('findConversationFolder', () => {
     it('should return folder containing the conversation', async () => {
       mockDb.query.mockResolvedValue(

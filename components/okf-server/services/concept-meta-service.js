@@ -50,6 +50,10 @@ const LIFECYCLE_STATUSES = require('./okf-vocabulary').STATUS_VALUES;
 const DRAIN_CLAIM_RESET = {
   next_attempt_after: null,
   worker_claimed_at: null,
+  // The lease owner goes with the claim: a requeued row is unowned, so the
+  // lane that held it before the requeue cannot release it afterwards (its
+  // token must not match anything).
+  worker_claimed_by: null,
   ingest_attempts: 0,
   reindex_retry: 0,
   last_error: null
@@ -414,6 +418,7 @@ async function requeueRepoForRedrain(repo_id, opts = {}) {
          index_status: 'parsed',
          graph_name: @gname != null ? @gname : m.graph_name,
          worker_claimed_at: null,
+         worker_claimed_by: null,
          ingest_attempts: 0,
          reindex_retry: 0,
          last_good_index_at: null,
@@ -468,6 +473,7 @@ async function requeueFailedForReingest(repo_id, opts = {}) {
        UPDATE m WITH {
          index_status: 'parsed',
          worker_claimed_at: null,
+         worker_claimed_by: null,
          ingest_attempts: 0,
          reindex_retry: 0,
          last_good_index_at: null,

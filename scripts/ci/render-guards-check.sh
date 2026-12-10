@@ -295,20 +295,43 @@ expect_route_match() {
   echo "PASS: ${label} — the backend route carries an Exact match on ${value}"
 }
 
+# doc_for <kind[:name-substring]>
+#   Slice the FIRST matching document out of GUARD_OUTPUT (a previous
+#   render_capture call). The selector is `kind` — first document of that
+#   kind — or `kind:name-substring` — first document of that kind whose
+#   `name:` carries the substring (the render carries one NetworkPolicy
+#   per service, so a bare kind would always land on whichever one renders
+#   first). Prints the document body on stdout, empty when nothing matches.
+doc_for() {
+  local spec="$1"
+  local kind="${spec%%:*}" namesub=""
+  [ "${spec}" != "${kind}" ] && namesub="${spec#*:}"
+  printf '%s' "${GUARD_OUTPUT}" | awk -v k="${kind}" -v n="${namesub}" '
+    $0 == "---" {
+      if (f && (n == "" || matchname)) { printf "%s", buf; done=1; exit }
+      f=0; matchname=0; buf=""; next
+    }
+    $0 == "kind: " k { f=1 }
+    f {
+      buf = buf $0 "\n"
+      if (n != "" && index($0, "  name: ") == 1 && index($0, n) > 0) matchname=1
+    }
+    # `exit` still runs END (awk semantics): without the done flag the
+    # matched document would print TWICE — harmless for a presence
+    # assertion, fatal for a count.
+    END { if (!done && f && (n == "" || matchname)) printf "%s", buf }
+  '
+}
+
 # expect_doc_contains_all <label> <kind[:name-substring]> [needle...] -- [flags...]
 #   The render must SUCCEED and the FIRST document matching the selector
 #   must carry EVERY needle. Render-global needles are blind when a
 #   value also appears in unrelated workloads (`cpu: 500m` matches the
 #   frontend and keycloak blocks too); scoping the search to one
-#   document makes each needle discriminate on its own. The selector is
-#   `kind` — first document of that kind — or `kind:name-substring` —
-#   first document of that kind whose `name:` carries the substring
-#   (the render carries one NetworkPolicy per service, so a bare kind
-#   would always land on whichever one renders first).
+#   document makes each needle discriminate on its own.
 expect_doc_contains_all() {
   local label="$1" spec="$2"; shift 2
-  local kind="${spec%%:*}" namesub=""
-  [ "${spec}" != "${kind}" ] && namesub="${spec#*:}"
+  local kind="${spec%%:*}"
   local needles=()
   while [ "${1:-}" != "--" ]; do needles+=("$1"); shift; done
   shift
@@ -320,18 +343,7 @@ expect_doc_contains_all() {
     fails=$((fails + 1))
     return
   fi
-  doc="$(printf '%s' "${GUARD_OUTPUT}" | awk -v k="${kind}" -v n="${namesub}" '
-    $0 == "---" {
-      if (f && (n == "" || matchname)) { printf "%s", buf; exit }
-      f=0; matchname=0; buf=""; next
-    }
-    $0 == "kind: " k { f=1 }
-    f {
-      buf = buf $0 "\n"
-      if (n != "" && index($0, "  name: ") == 1 && index($0, n) > 0) matchname=1
-    }
-    END { if (f && (n == "" || matchname)) printf "%s", buf }
-  ')"
+  doc="$(doc_for "${spec}")"
   if [ -z "${doc}" ]; then
     echo "FAIL: ${label} — the render carries no ${spec} document"
     fails=$((fails + 1))
@@ -1274,6 +1286,127 @@ expect_fail "a numeric boolean knob is still refused" \
 expect_env_values "a quoted capitalized smtp flag renders ON" \
   test-genieai-umbrella-keycloak-convergence EMAIL_SMTP_STARTTLS "true" \
   -- $(valid_flags) --set-string data.keycloak.smtp.starttls=True
+
+# 38. The OKF tier's HIGH-AVAILABILITY posture (ADR agentic-018 T13, ruling
+#     R1): okf-server is the single authorization authority and must answer
+#     while a pod is lost, so it runs TWO replicas behind a
+#     PodDisruptionBudget. The budget is not "present" — its minAvailable
+#     is the ARITHMETIC replicas - 1, so a voluntary disruption (a node
+#     drain) can never take the resolver down. The gate reads the
+#     arithmetic and refuses anything else BY NAME.
+#
+#     The tier is dark by default (okf.enabled), so these cases switch it
+#     on; the GPU endpoint is what the tier's sibling templates require.
+okf_flags() {
+  echo "--set okf.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444"
+}
+
+expect_fail "the OKF tier with a budget that is not replicas - 1" \
+  "podDisruptionBudget.minAvailable must be replicas - 1 (1), got 2" \
+  $(valid_flags) $(okf_flags) --set okf.server.podDisruptionBudget.minAvailable=2
+
+# The schema types the replica count (integer|null, minimum 1), so a value
+# it cannot interpret is refused BEFORE the template reads it - with the
+# path that names it. The template's own check stays as the second line of
+# defence (the chart's other count guards work the same way: the schema
+# refuses the nonsense, the template refuses the wrong arithmetic).
+expect_fail "the OKF tier with a replica count the schema cannot interpret" \
+  "at '/okf/server/replicas': got string, want null or integer" \
+  $(valid_flags) $(okf_flags) --set okf.server.replicas=abc
+
+expect_fail "the OKF tier with a replica count below the HA floor" \
+  "at '/okf/server/replicas': minimum: got 0, want 2" \
+  $(valid_flags) $(okf_flags) --set okf.server.replicas=0
+
+# The FLOOR is judged on the RESOLVED count (ADR agentic-018 T13: replicas
+# >= 2): an unset count resolves through the cluster profile, and the tier
+# renders nothing less than two - the single authorization authority must
+# answer while a pod is lost. Both spellings of "unset" are refused here.
+expect_fail "the OKF tier with an unset per-service replica count" \
+  "the HA posture needs at least 2 replicas" \
+  $(valid_flags) $(okf_flags) --set services.okf-server.replicas=null
+
+#     An explicit 1 is refused by the SCHEMA (the floor is typed too); the
+#     case above proves the render-time floor on the RESOLVED count.
+expect_fail "the OKF tier with an explicit single replica" \
+  "at '/services/okf-server/replicas': minimum: got 1, want 2" \
+  $(valid_flags) $(okf_flags) --set services.okf-server.replicas=1
+
+#     The shipped posture renders: two replicas, and the budget beside
+#     them. The values are asserted per DOCUMENT (the render carries
+#     several replicas: lines and several budgets), so each needle
+#     discriminates on its own.
+expect_doc_contains_all "the OKF tier's budget keeps one pod standing" \
+  "PodDisruptionBudget:test-genieai-umbrella-okf-server" \
+  "minAvailable: 1" \
+  -- $(valid_flags) $(okf_flags)
+
+#     The replicas are APART: without a spread constraint both pods can
+#     land on one node, and the second replica then buys nothing against a
+#     node loss - the whole point of the HA posture. The two-replicas
+#     needle rides this same document/render (one render serves all three
+#     Deployment assertions).
+#     The constraint must be a LIVE one: a spread constraint without a
+#     label selector matches NO pods upstream (LabelSelectorAsSelector(nil)
+#     is labels.Nothing()), counts nothing and never binds - so the guard
+#     asserts the selector the factory fills in, beside the constraint's
+#     own fields. The component needle is the UNQUOTED spelling on purpose:
+#     the pod template's label block quotes that value, so only the
+#     constraint's selector can satisfy this needle - a guard satisfied by
+#     the pod labels would pass an inert or partial selector.
+expect_doc_contains_all "the OKF tier's replicas are spread apart" \
+  "Deployment:test-genieai-umbrella-okf-server" \
+  "replicas: 2" \
+  "topologySpreadConstraints:" \
+  "maxSkew: 1" \
+  "topologyKey: kubernetes.io/hostname" \
+  "whenUnsatisfiable: ScheduleAnyway" \
+  "labelSelector:" \
+  "matchLabels:" \
+  "app.kubernetes.io/component: okf-server" \
+  -- $(valid_flags) $(okf_flags)
+
+#     Two constraints at once — the multi-constraint render no other gate
+#     sees. Two properties, both about the factory's fill-in:
+#     1. The RELEASE labels are authoritative: constraint 0 tries to
+#        override `component` with `other` — if the operator's value won,
+#        the constraint would select pods that do not exist and bind
+#        nothing (and the unquoted selector needle would go missing too).
+#     2. No leak BETWEEN constraints: constraint 1 carries no selector of
+#        its own and must NOT inherit constraint 0's operator extras
+#        (`pool: blue`). Sprig's merge functions mutate their destination
+#        in place — a shared dict passed as destination leaks the first
+#        constraint's labels into every later one.
+#     The counts are a different API from expect_doc_contains_all's
+#     presence-only needles (>=2 present, ==0 override, ==1 extra), so the
+#     case keeps its own arithmetic — but the render goes through
+#     render_capture and the document through the SHARED doc_for slicer,
+#     so the mechanics stay in one copy.
+render_capture $(valid_flags) $(okf_flags) \
+  --set 'okf.server.topologySpreadConstraints[0].maxSkew=1' \
+  --set 'okf.server.topologySpreadConstraints[0].topologyKey=kubernetes.io/hostname' \
+  --set 'okf.server.topologySpreadConstraints[0].whenUnsatisfiable=ScheduleAnyway' \
+  --set 'okf.server.topologySpreadConstraints[0].labelSelector.matchLabels.pool=blue' \
+  --set 'okf.server.topologySpreadConstraints[0].labelSelector.matchLabels.app\.kubernetes\.io/component=other' \
+  --set 'okf.server.topologySpreadConstraints[1].maxSkew=1' \
+  --set 'okf.server.topologySpreadConstraints[1].topologyKey=kubernetes.io/namespaces' \
+  --set 'okf.server.topologySpreadConstraints[1].whenUnsatisfiable=DoNotSchedule'
+okf_spread_doc=""
+if [ "${GUARD_RC}" -eq 0 ]; then okf_spread_doc="$(doc_for "Deployment:test-genieai-umbrella-okf-server")"; fi
+okf_component="$(printf '%s\n' "${okf_spread_doc}" | grep -cF 'app.kubernetes.io/component: okf-server')"
+okf_override="$(printf '%s\n' "${okf_spread_doc}" | grep -cF 'app.kubernetes.io/component: other')"
+okf_pool="$(printf '%s\n' "${okf_spread_doc}" | grep -cF 'pool: blue')"
+if [ "${GUARD_RC}" -ne 0 ]; then
+  echo "FAIL: the OKF tier's spread fill-in — the two-constraint render FAILED:"
+  printf '%s\n' "${GUARD_OUTPUT}" | head -6
+  fails=$((fails + 1))
+elif [ "${okf_component:-0}" -lt 2 ] || [ "${okf_override:-0}" -ne 0 ] || [ "${okf_pool:-0}" -ne 1 ]; then
+  echo "FAIL: the OKF tier's spread fill-in — release labels must win the conflict (component: okf-server in BOTH selectors, got ${okf_component}), the operator override must lose (component: other x${okf_override}), and constraint 0's extras must NOT leak into constraint 1 (pool: blue x${okf_pool}):"
+  printf '%s\n' "${okf_spread_doc}" | grep -A12 "topologySpreadConstraints:" | head -30
+  fails=$((fails + 1))
+else
+  echo "PASS: the OKF tier's spread fill-in — release labels win the conflict, the operator override loses, and nothing leaks between constraints"
+fi
 
 if [ "${fails}" -ne 0 ]; then
   echo

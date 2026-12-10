@@ -29,13 +29,13 @@ RUN CACHE_BUST=$CACHE_BUST apt-get update -y -o Acquire::Retries=5 && \
 # The capability layer: the port implementation and its adapters
 # are carried into the image beside the service modules. The preparation
 # module rides beside them: the loop-side query preparation and
-# its vendored language registry. The noagent package rides
-# beside both: config B, the fixed single-pass pipeline. The agent package
-# rides beside all of them: the runtime seam and the probe.
-COPY app.py tracing.py lane.py assembly.py tool_catalog.py skills_catalog.py ./
+# its vendored language registry. The agent package rides beside both:
+# the runtime seam, the knob surface and the lane's port. The measurement
+# package rides beside them too: the probe, the harnesses, and config B —
+# the fixed single-pass pipeline.
+COPY app.py auth.py tracing.py lane.py assembly.py tool_catalog.py skills_catalog.py ./
 COPY capabilities/ ./capabilities/
 COPY preparation/ ./preparation/
-COPY noagent/ ./noagent/
 COPY agent/ ./agent/
 COPY pipelines/ ./pipelines/
 COPY measurement/ ./measurement/

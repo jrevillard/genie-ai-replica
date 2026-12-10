@@ -34,6 +34,12 @@ from capabilities.contract import CallerContext, OperationBudget
 from capabilities.model import ModelTurn
 from tool_catalog import load_catalog
 
+# The #2369 ingress: this suite exercises the run machinery, not the door.
+# The real gate stays wired in app.py — the door's own behaviors live in
+# test_app_runs_user_auth.py.
+pytestmark = pytest.mark.usefixtures("service_auth_bypass")
+
+
 CONTEXT = {"user_id": "u-1", "authorized_graph_names": ["GRAPH"]}
 BODY = {"question": "What slots are free?", "deadline_ms": 30000, "context": CONTEXT}
 

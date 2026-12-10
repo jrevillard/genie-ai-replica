@@ -42,7 +42,7 @@ const AUTH_BUDGET_MS = 30000;
 // The answer wait must cover the agent's OWN model-call budget, not just an
 // idle venue: the agent's generation call is bounded by
 // MODEL_LLM_TIMEOUT_SECONDS (default 180 s — components/agent-service/
-// noagent/config.py), so a surface budget under it lets the CLIENT give up
+// agent/config.py), so a surface budget under it lets the CLIENT give up
 // first on a busy venue and abandons a run that was still inside its own
 // bounds (#2181). Today: the 180 s model budget plus the retrieval, rerank
 // and translation stages and the UI render on top of them — the gate

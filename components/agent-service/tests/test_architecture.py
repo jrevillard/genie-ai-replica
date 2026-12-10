@@ -2,14 +2,17 @@
 # SPDX-License-Identifier: Apache-2.0
 """The dependency rules of the agent service.
 
-Every module of the service belongs to one of four layers:
+Every module of the service belongs to one of five layers:
 
 * HOST — ``app.py`` composes; ``tracing.py`` wires the telemetry SDK.
-* CORE — decides: ``agent/``, ``noagent/``, ``preparation/`` and the contract
+* CORE — decides: ``agent/``, ``preparation/`` and the contract
   modules of ``capabilities/``.
 * LEAF ADAPTERS — ``capabilities/adapters/``: reach the corpus.
 * CAPABILITY — ``capabilities/search_knowledge.py``: the search capability,
   which builds its own adapters today.
+* MEASUREMENT — ``measurement/``: the surfaces that verify a deployment
+  (the probe, the harnesses, the config-B pipeline). They reach the core
+  and the host; the core never reaches them.
 
 Seven rules keep the layers apart:
 
@@ -77,14 +80,14 @@ class Layout(NamedTuple):
 
 
 SERVICE_LAYOUT = Layout(
-    host=("app", "tracing", "lane", "assembly", "tool_catalog", "repo_layout", "skills_catalog"),
+    host=("app", "auth", "tracing", "lane", "assembly", "tool_catalog", "repo_layout", "skills_catalog"),
     # "pipelines" — core code above the runtime port (ADR agentic-006):
     # imports agent.*; the ONE agent.* module that imports pipelines is
     # agent.orchestrator (the plan-resolution edge, sanctioned by
     # ADR-006 — the dependency direction orchestrator > pipelines >
     # agent is by design, and no agent.* module besides the
     # orchestrator may import pipelines)
-    core_packages=("agent", "noagent", "preparation", "pipelines"),
+    core_packages=("agent", "preparation", "pipelines"),
     core_modules=(
         "capabilities",
         "capabilities.__init__",
@@ -232,6 +235,9 @@ KNOWN_MEASUREMENT_EDGES = {
     ("measurement.s05_pipeline_comparison", "assembly"),
     ("measurement.s05_pipeline_comparison", "capabilities.adapters"),
     ("measurement.s05_pipeline_comparison", "repo_layout"),
+    # The config-B pipeline (a measurement surface) traces its own spans
+    # through the telemetry facade — the same facade the core may use.
+    ("measurement.noagent.pipeline", "tracing"),
 }
 
 # R4 — the platform vocabulary the core's TEXT carries.

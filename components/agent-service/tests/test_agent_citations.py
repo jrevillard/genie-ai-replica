@@ -20,7 +20,7 @@ from types import SimpleNamespace
 
 from conftest import FakeConceptSource, FakeMetadataSource
 
-import noagent.pipeline as noagent_pipeline
+import measurement.noagent.pipeline as noagent_pipeline
 from agent.verification import RetrievalLedger, check_reference_validity
 from capabilities.citations import (
     SourceRecords,

@@ -2200,3 +2200,55 @@ def test_default_a_query_redrives_once_on_403_after_a_forced_refresh(monkeypatch
     assert calls["drive"] == 1
     assert calls["refresh"] == [False]
     assert row["http_status"] == 403
+
+
+# ---------------------------------------------------------------------------
+# The config-C leg's caller bearer (#2369)
+#
+# The run ingress authenticates the caller's own bearer (ADR agentic-015
+# Decision 2). The body carries that bearer and NO other identity.
+# ---------------------------------------------------------------------------
+
+
+def test_config_c_carries_the_caller_bearer_on_the_wire(tmp_path):
+    """The run body carries the bearer; the caller label stays the case's own."""
+    case = {"id": "q1", "query": "What?", "case_class": "answerable"}
+    transport = FakeCTransport(FakeRunStream(events=_answered_events()))
+    drivers.run_one_case_c(
+        case, base_url="http://agent:8000", transport=transport, bearer="Bearer the-token"
+    )
+    sent = transport.requests[0]["payload"]
+    assert sent["bearer"] == "Bearer the-token"
+    assert sent["context"]["user_id"] == "eval-config-c"
+
+
+def test_config_c_without_a_bearer_sends_none(tmp_path):
+    """No realm bearer reachable: the body carries none and the seam refuses
+    the run; the row records the honest refusal."""
+    case = {"id": "q1", "query": "What?", "case_class": "answerable"}
+    transport = FakeCTransport(FakeRunStream(events=_answered_events()))
+    drivers.run_one_case_c(case, base_url="http://agent:8000", transport=transport, bearer="")
+    sent = transport.requests[0]["payload"]
+    assert "bearer" not in sent
+
+
+def test_config_c_records_a_401_as_the_seams_answer(tmp_path):
+    """The bearer's refresh-and-retry lives in the eval caller (the layer
+    that owns the token machinery); the protocol driver is bearer-agnostic
+    and records a 401 as it stands."""
+    refused = FakeRunStream(status=401, error_body={"error": "unauthorized"})
+
+    class OneStream:
+        def __init__(self):
+            self.requests = []
+
+        def open_run(self, url, payload, timeout, verify_tls=False):
+            self.requests.append(payload)
+            return refused
+
+    transport = OneStream()
+    case = {"id": "q1", "query": "What?", "case_class": "answerable"}
+    row = drivers.run_one_case_c(case, base_url="http://agent:8000", transport=transport, bearer="Bearer a-token")
+    assert len(transport.requests) == 1
+    assert row["outcome"] == "http_error"
+    assert row["error"] == {"error": "unauthorized"}

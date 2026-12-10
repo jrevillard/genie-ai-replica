@@ -58,10 +58,16 @@ BODY = {"question": "How are complaints handled?", "deadline_ms": 5000, "context
 # The app under test assembles over the SHIPPED tool catalog (a repository
 # peer, resolved by the conftest's layout discovery): a component-only
 # checkout has no catalog, and the whole file skips (#2309).
-pytestmark = pytest.mark.skipif(
-    peer_missing(SHIPPED_CATALOG),
-    reason="the shipped tool catalog is absent from this checkout (component-only layout)",
-)
+pytestmark = [
+    pytest.mark.skipif(
+        peer_missing(SHIPPED_CATALOG),
+        reason="the shipped tool catalog is absent from this checkout (component-only layout)",
+    ),
+    # The #2369 ingress: these suites exercise the run machinery, not the
+    # door. The real gate stays wired in app.py — the door's own behaviors
+    # live in test_app_runs_user_auth.py.
+    pytest.mark.usefixtures("service_auth_bypass"),
+]
 
 
 def _runtime(model, tmp_path, lane=None, memory_store=None, legacy_graph_name=""):

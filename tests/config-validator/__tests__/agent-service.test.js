@@ -717,7 +717,7 @@ describe('the admission lane knobs are declared in the deployment surface', () =
     groupVars = fs.readFileSync(GROUP_VARS_PATH, 'utf-8');
     // A commented-out statement is not code: it reads nothing. The scan is
     // textual, so the comment lines must go before the reads are found.
-    configPy = stripCommentLines(fs.readFileSync(path.join(AGENT_DIR, 'noagent/config.py'), 'utf-8'));
+    configPy = stripCommentLines(fs.readFileSync(path.join(AGENT_DIR, 'agent/config.py'), 'utf-8'));
     laneKnobs = parseLaneKnobs(configPy);
   });
 

@@ -216,7 +216,7 @@ behaviour stands, and `acl.restricted` stays a decision taken per repository
 governed run end to end — the surface the *Keeps* column below lists. There is no "platform
 service" beside it. The composition root is host, not kernel: `app`, `assembly`,
 `tool_catalog`, `lane`, `tracing`, `repo_layout` and `skills_catalog` are declared `host` by the
-architecture test (`tests/test_architecture.py:80`), and that is the only part a new capability
+architecture test (`tests/test_architecture.py:83`), and that is the only part a new capability
 may edit.
 
 **T2 — One door for every tool.** A static, deployment-owned catalog
@@ -408,6 +408,35 @@ before it joins the admission critical path (ingest worker split behind a lease,
 a PodDisruptionBudget, a measured authorization-QPS SLO). The scope is derived once per run,
 so it is not a per-tool-call dependency.
 
+*State (2026-12-09, issue #2456).* The drain claim is a LEASE in the database — the replica id
+plus a per-claim nonce on the claimed row (ADR agentic-017 D7's shape) — and every write that
+releases or re-queues a claimed row is conditional on still holding it: a lane whose lease was
+taken over can no longer clear the new owner's claim. The chart runs TWO replicas behind a
+PodDisruptionBudget whose `minAvailable` is the ARITHMETIC `replicas - 1`, and STEERS the two
+pods onto different nodes (`topologySpreadConstraints`, `ScheduleAnyway` — a preference the
+scheduler honours when another node has room, not a guarantee; without it both pods can land on
+one node and the second replica then buys nothing against a node loss). The floor of two is
+enforced at render: a count below it, and a budget that is not `replicas - 1`, are refused
+(`charts/genieai-umbrella/templates/opea/okf-server.yaml`, the knobs under `okf.server.*`).
+
+The authorization-QPS SLO: the resolver answers every derivation at the fleet's peak concurrency
+with no 5xx — a failure degrades the run to the fail-closed default, and the run refuses rather
+than proceeding unguarded — and with a p99 of 100 ms or less (the serving set is memoized for
+30 s, so a p99 in the hundreds of milliseconds means the derivation is inheriting store
+contention it must not carry). The CEILING — the QPS the resolver sustains at that concurrency —
+is measured on the venue with `scripts/acceptance/probe_okf_authz_qps.py` and recorded here when
+that run lands; the measurement needs a deployment entitled to serve the fleet's concurrency.
+
+The ceiling today is NOT the resolver's: okf-server applies a GLOBAL rate limit of 1000 requests
+per 15 minutes PER CLIENT IP (`components/okf-server/index.js:38`). The bucket is per caller, so
+the shape of the measurement depends on the topology: the probe drives N workers from ONE host
+and shares one bucket with itself — the first 1000 requests answer 200 and every later one
+answers 429 — while a fleet of caller pods holds one bucket per caller pod. Either way the
+limiter, not the resolver, is what the run hits first. The probe therefore treats a 429 (and
+every other 4xx) as a FAILED objective: a limiter-shaped ceiling must never be recorded as the
+authorization authority's capacity. Lifting the limit for the derivation path — and then
+measuring the resolver's own ceiling — is the next slice of this admission work (#2486).
+
 **T18 — The scope default stays `open` (ruling R4).** `OKF_SCOPE_MODE` defaults to `open` — a
 recorded product decision (`components/okf-server/services/scope-authz-service.js:19`) — and
 stays there: self-registration is on by default (`values.yaml:518`), a self-registering user
@@ -459,6 +488,16 @@ is a declared core package (`tests/test_architecture.py:87`), so the layout chan
 and the benchmark's config-B arm — the one that drives `noagent.pipeline`
 (`tests/rag-benchmarks/protocol/config_b_driver.py`) — keeps running from `measurement/`.
 
+**Landed (slice 1a, #2453).** The paragraph above describes the PRE-MOVE tree: the import
+sites it names are where the kernel imported `noagent` then, and `noagent` was a declared
+core package then. The knob surface and the lane's port are the kernel's now:
+`agent/config.py` and `agent/lane.py`. The config-B pipeline is `measurement/noagent/`, and
+the benchmark's config-B arm drives it from there. The config-B-only knobs (the prompt
+overrides, the abstention and answer-translation gates, the confidence decay) ride in the
+kernel's knob surface, and leave the service with config B when config B leaves it — a
+departure no slice in this record schedules (step 8 is the corpus split; the legacy
+retirement of step 13 is the `legacy-query` family, not config B).
+
 ## What agent-service keeps, loses, gains
 
 | Keeps (kernel) | Loses | Gains |
@@ -509,7 +548,8 @@ decision kernels. They are listed once, by slice, so none is lost.
   validated as the fleet does — signature, issuer, expiry, no audience check; the body's
   `context.user_id` removed — the BFF stops sending it, the agent's four reads take the identity
   derived at ingress, and the contract refuses the field; the benchmark's config-C leg presents a
-  real user bearer.
+  real user bearer. The merge left the field and its four reads in place: **#2502 carries that
+  part**, before #2407.
 - **#2407 — the scope and the posture, on that identity.** The partition gate, when a partition
   is first built: two realms, same `sub`, disjoint partitions.
 - **The first `external` pack.** The locale check at the loader; the source-to-egress table and
@@ -544,7 +584,7 @@ retirement R3 conditions on it, are step 13 and come after.
 | 3 | BM25 view creation in dataprep — merged (017 slice 4) | #2404, done |
 | 4 | Store-backed admission lane, then the 2-replica posture with its PodDisruptionBudget, which lifts the chart refusal (017 slice 6) | #2406 |
 | 5 | okf-server availability (017 slice 11's dependency). The batched identity endpoint is on this branch: #2412 merged on `main`, and the prd branch has absorbed it | #2412 done; #2456 |
-| 6 | Identity at ingress (#2369), then the bimodal scope and the posture (017 slice 7) | #2369, #2407 |
+| 6 | Identity at ingress (#2369, completed by #2502), then the bimodal scope and the posture (017 slice 7) | #2369, #2502, #2407 |
 | 7 | Pause in the store (#2408); audit, single-writer usage and the run-event trace per R2 and R9 (#2409); `resumed_from` and the interim per-repo fence (#2410) — 017 slices 8, 9, 10 | #2408, #2409; #2410 done |
 | 8 | retrieval-service skeleton, then the corpus split (017 slice 11). The skeleton has no dependency. The split needs 5 and 6, and deletes the agent's corpus adapters, its lazy view creation and the interim fence. | #2411 (the skeleton), #2464 (the split) |
 | 9 | Least privilege for every service | #2457 |
@@ -595,7 +635,7 @@ passes.
   `testuser`.
 - **Retrieval.** retrieval-service carries its own architecture test; the agent's
   `capabilities.adapters` loses its corpus modules (`assembly` and `app` stay listed as its
-  importers, `tests/test_architecture.py:217`).
+  importers, `tests/test_architecture.py:220`).
 
 ## Alternatives rejected
 
@@ -628,7 +668,9 @@ passes.
   regulation asks otherwise.
 - The grant model of a `closed` deployment, decided with its first slice.
 - The ANN recall delta and its SLO owner.
-- The okf-server authorization-QPS ceiling under fleet scale.
+- The okf-server authorization-QPS CEILING under fleet scale — the SLO and the measurement
+  procedure are settled (T13); the measured number awaits the venue run
+  (`scripts/acceptance/probe_okf_authz_qps.py`).
 - The ArangoDB single-to-cluster cutover, and the contention threshold for a separate run-store
   instance.
 - Whether the audit needs a regulation-grade export.
@@ -643,7 +685,8 @@ passes.
   — which `NetworkPolicy` protects only today.
 - Audience restriction of the access tokens across the fleet (RFC 9700 §4.10.2). No service checks
   it today; it is one slice for every resource server, never one for the agent alone (T12). Its
-  design brief, filed for later: #2479.
+  design brief, filed for later: #2479. The operator chose the strict form, one token per
+  resource (2026-12-10).
 
 ## Consequences
 

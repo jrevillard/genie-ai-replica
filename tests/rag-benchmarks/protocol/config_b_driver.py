@@ -4,11 +4,11 @@
 
 The harness ships this file into the agent-service container (via the
 docker-exec transport, see ``drivers.run_config_b``) and runs it there, where
-``noagent.pipeline`` and the component's dependency set are importable and
+``measurement.noagent.pipeline`` and the component's dependency set are importable and
 the vLLM/TEI/doc-repo network position is the serving position. The driver is
 the caller the harness defined — it NEVER re-implements noagent behavior:
 
-* it imports ``noagent.pipeline`` (:class:`NoAgentPipeline`,
+* it imports ``measurement.noagent.pipeline`` (:class:`NoAgentPipeline`,
   :class:`NoAgentResult`) and consumes the result's fields verbatim;
 * it assembles the pipeline through the same knobs config C's seam reads
   (``NoAgentConfig.load`` for the lane, ``OrchestratorConfig.load`` for the
@@ -53,7 +53,7 @@ row and the run CONTINUES — one broken case never loses the set.
 
 The module-level helpers (row assembly, atomic write, argument shaping) are
 importable WITHOUT the agent-service tree — the protocol suite exercises them
-against a fake pipeline — while the imports of ``noagent.pipeline`` and the
+against a fake pipeline — while the imports of ``measurement.noagent.pipeline`` and the
 assembly stay inside :func:`build_pipeline`, executed only in-container.
 """
 
@@ -296,8 +296,8 @@ def build_pipeline():
     from assembly import build_stateless_adapters
     from capabilities.adapters.httpx import HttpxTransport
     from lane import AdmissionLane
-    from noagent.config import NoAgentConfig
-    from noagent.pipeline import NoAgentPipeline
+    from agent.config import NoAgentConfig
+    from measurement.noagent.pipeline import NoAgentPipeline
 
     env = dict(os.environ)
     # The corpus bearer, checked BEFORE anything is built: a leg without

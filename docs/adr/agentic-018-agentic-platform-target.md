@@ -538,7 +538,8 @@ decision kernels. They are listed once, by slice, so none is lost.
   validated as the fleet does — signature, issuer, expiry, no audience check; the body's
   `context.user_id` removed — the BFF stops sending it, the agent's four reads take the identity
   derived at ingress, and the contract refuses the field; the benchmark's config-C leg presents a
-  real user bearer.
+  real user bearer. The merge left the field and its four reads in place: **#2502 carries that
+  part**, before #2407.
 - **#2407 — the scope and the posture, on that identity.** The partition gate, when a partition
   is first built: two realms, same `sub`, disjoint partitions.
 - **The first `external` pack.** The locale check at the loader; the source-to-egress table and
@@ -573,7 +574,7 @@ retirement R3 conditions on it, are step 13 and come after.
 | 3 | BM25 view creation in dataprep — merged (017 slice 4) | #2404, done |
 | 4 | Store-backed admission lane, then the 2-replica posture with its PodDisruptionBudget, which lifts the chart refusal (017 slice 6) | #2406 |
 | 5 | okf-server availability (017 slice 11's dependency). The batched identity endpoint is on this branch: #2412 merged on `main`, and the prd branch has absorbed it | #2412 done; #2456 |
-| 6 | Identity at ingress (#2369), then the bimodal scope and the posture (017 slice 7) | #2369, #2407 |
+| 6 | Identity at ingress (#2369, completed by #2502), then the bimodal scope and the posture (017 slice 7) | #2369, #2502, #2407 |
 | 7 | Pause in the store (#2408); audit, single-writer usage and the run-event trace per R2 and R9 (#2409); `resumed_from` and the interim per-repo fence (#2410) — 017 slices 8, 9, 10 | #2408, #2409; #2410 done |
 | 8 | retrieval-service skeleton, then the corpus split (017 slice 11). The skeleton has no dependency. The split needs 5 and 6, and deletes the agent's corpus adapters, its lazy view creation and the interim fence. | #2411 (the skeleton), #2464 (the split) |
 | 9 | Least privilege for every service | #2457 |
@@ -674,7 +675,8 @@ passes.
   — which `NetworkPolicy` protects only today.
 - Audience restriction of the access tokens across the fleet (RFC 9700 §4.10.2). No service checks
   it today; it is one slice for every resource server, never one for the agent alone (T12). Its
-  design brief, filed for later: #2479.
+  design brief, filed for later: #2479. The operator chose the strict form, one token per
+  resource (2026-12-10).
 
 ## Consequences
 

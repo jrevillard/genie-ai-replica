@@ -495,7 +495,7 @@ function createConversationStore({ getDb }) {
 
           FOR folder IN folders
             FILTER folder._id == edge._to
-            FILTER ${includeArchived} OR folder.isArchived == false
+            FILTER ${includeArchived} OR folder.isArchived == false OR folder.isArchived == null
 
             FILTER (
               LIKE(LOWER(folder.name), CONCAT("%", LOWER(${searchTerm}), "%")) OR
@@ -511,6 +511,7 @@ function createConversationStore({ getDb }) {
             LET childFolderCount = LENGTH(
               FOR childFolder IN folders
                 FILTER childFolder.parentFolderId == folder._key
+                FILTER ${includeArchived} ? true : (childFolder.isArchived == false || childFolder.isArchived == null)
                 RETURN 1
             )
 

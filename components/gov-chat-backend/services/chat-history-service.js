@@ -862,12 +862,12 @@ class ChatHistoryService {
    */
   async searchConversations(userId, searchTerm, options = {}) {
     try {
-      logger.info(`Searching conversations for user ${userId} with term: "${searchTerm}"`);
+      logger.info(`Searching conversations for user ${userId} (term length=${String(searchTerm).length})`);
 
-      // The connector owns the option defaults (and tolerates nullish).
+      // The connector owns the option defaults (and tolerates nullish VALUES).
       const results = await this.conversationStore.searchConversations(options.userKey, searchTerm, options);
 
-      logger.info(`Found ${results.length} conversations matching term "${searchTerm}" for user ${userId}`);
+      logger.info(`Found ${results.length} conversations matching the term for user ${userId}`);
 
       return results;
     } catch (error) {
@@ -1455,11 +1455,11 @@ class ChatHistoryService {
    */
   async searchFolders(userId, searchTerm, options = {}) {
     try {
-      logger.info(`Searching folders for user ${userId} with term: "${searchTerm}"`);
+      logger.info(`Searching folders for user ${userId} (term length=${String(searchTerm).length})`);
 
       const results = await this.conversationStore.searchFolders(options.userKey, searchTerm, options);
 
-      logger.info(`Found ${results.length} folders matching term "${searchTerm}" for user ${userId}`);
+      logger.info(`Found ${results.length} folders matching the term for user ${userId}`);
 
       return results;
     } catch (error) {

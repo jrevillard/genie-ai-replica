@@ -899,7 +899,7 @@ describe('adapters/arangodb conversation-store', () => {
 
       const saved = await createConversationStore({ getDb: () => db }).saveConversation({ title: 't' });
 
-      expect(saved._key).toMatch(/^\d{17}$/);
+      expect(saved._key).toMatch(/^\d{21}$/);
       // The document, not just the metadata the driver answers by default.
       expect(saved).toMatchObject({ title: 't', messageCount: 0 });
       expect(convs.save).toHaveBeenCalledWith(expect.objectContaining({ title: 't', messageCount: 0 }), {
@@ -937,15 +937,33 @@ describe('adapters/arangodb conversation-store', () => {
       });
       expect(convs.update).toHaveBeenCalledWith('c1', { title: 'x' }, { returnNew: true });
 
-      const trx = fakeTransaction();
+      // The writes must run WHILE the step is active: asserting it makes the
+      // "both or neither" contract real.
+      let active = false;
+      const trx = fakeTransaction({
+        step: jest.fn(async (fn) => {
+          active = true;
+          try {
+            return await fn();
+          } finally {
+            active = false;
+          }
+        })
+      });
       db.beginTransaction = jest.fn().mockResolvedValue(trx);
-      db.query.mockResolvedValueOnce({});
+      db.query = jest.fn(() => {
+        expect(active).toBe(true);
+        return Promise.resolve({});
+      });
+      cats.save = jest.fn(() => {
+        expect(active).toBe(true);
+        return Promise.resolve({ _key: 'e2' });
+      });
       await store.replaceConversationCategory({ conversationId: 'c1', categoryId: 'cat1' });
       expect(db.query.mock.calls[0][0].query).toContain('REMOVE edge IN conversationCategories');
       expect(cats.save).toHaveBeenCalledWith(
         expect.objectContaining({ _from: 'conversations/c1', _to: 'serviceCategories/cat1' })
       );
-      // Both writes went through the transaction.
       expect(trx.step).toHaveBeenCalledTimes(2);
       expect(trx.commit).toHaveBeenCalled();
     });

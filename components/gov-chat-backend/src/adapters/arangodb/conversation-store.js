@@ -893,12 +893,13 @@ function createConversationStore({ getDb }) {
 
     async saveConversation(fields) {
       // The key is the storage's: time plus a crypto-random suffix.
-      const generatedKey = `${Date.now()}${randomInt(0, 10000).toString().padStart(4, '0')}`;
+      const generatedKey = `${Date.now()}${randomInt(0, 100000000).toString().padStart(8, '0')}`;
       const saved = await conversations().save(
         {
           ...fields,
-          // A conversation born with this key cannot already have messages.
-          messageCount: 0,
+          // The caller's count (the route knows whether an initial message
+          // was stored); 0 when it says nothing.
+          messageCount: fields.messageCount ?? 0,
           _key: generatedKey
         },
         { returnNew: true }
@@ -912,7 +913,7 @@ function createConversationStore({ getDb }) {
         .collection('userConversations')
         .save({
           _from: userDocId(userKey),
-          _to: `conversations/${conversationKey}`,
+          _to: `conversations/${documentKey(conversationKey)}`,
           role: role || 'owner',
           lastViewedAt: new Date().toISOString()
         });
@@ -922,7 +923,7 @@ function createConversationStore({ getDb }) {
       return getDb()
         .collection('conversationCategories')
         .save({
-          _from: `conversations/${conversationKey}`,
+          _from: `conversations/${documentKey(conversationKey)}`,
           _to: `serviceCategories/${documentKey(categoryId)}`,
           relevanceScore
         });

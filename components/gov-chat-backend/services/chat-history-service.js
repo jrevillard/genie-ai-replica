@@ -131,7 +131,8 @@ class ChatHistoryService {
         isStarred: Boolean(conversationData.isStarred) || false,
         isArchived: Boolean(conversationData.isArchived) || false,
         category: categoryName || '',
-        tags: Array.isArray(conversationData.tags) ? conversationData.tags : []
+        tags: Array.isArray(conversationData.tags) ? conversationData.tags : [],
+        messageCount: conversationData.messageCount
       });
       logger.info(`Conversation created with key: ${conversation._key}`);
 
@@ -381,6 +382,11 @@ class ChatHistoryService {
       // Filter out non-allowed fields, and treat null exactly like absent
       // (conversation-fields.pickAllowedFields states why).
       const filteredData = pickAllowedFields(updateData, allowedFields);
+
+      // A categoryId patch replaces the edge AND the displayed name.
+      if (updateData.categoryId) {
+        filteredData.category = (await this.conversationStore.findCategoryName(updateData.categoryId)) || '';
+      }
 
       // The guard tests the PICKED fields: stamped first, `updated` would
       // always make the object non-empty and the guard could never fire.
@@ -975,6 +981,11 @@ class ChatHistoryService {
       // Filter out non-allowed fields, and treat null exactly like absent
       // (conversation-fields.pickAllowedFields states why).
       const filteredData = pickAllowedFields(updateData, allowedFields);
+
+      // A categoryId patch replaces the edge AND the displayed name.
+      if (updateData.categoryId) {
+        filteredData.category = (await this.conversationStore.findCategoryName(updateData.categoryId)) || '';
+      }
 
       // The guard tests the PICKED fields: stamped first, `updated` would
       // always make the object non-empty and the guard could never fire.

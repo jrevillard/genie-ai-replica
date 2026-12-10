@@ -26,6 +26,31 @@ module.exports = (chatHistoryService) => {
     return userId;
   }
 
+  // The id-addressed routes' ownership gate (#2466): the addressed record
+  // must belong to the caller before the route reads or writes it. A
+  // foreign id and a missing one share the route's ONE 404 — neither the
+  // service action nor its answer distinguishes them. The gate answers
+  // the default body; the routes whose 404 body differs (the
+  // not-in-folder lookup, the re-parent target) read
+  // getOwnedConversation/getOwnedFolder directly and keep their own.
+  async function ownedConversationOr404(req, res, conversationId) {
+    const owned = await chatHistoryService.getOwnedConversation(conversationId, req.user._key);
+    if (!owned) {
+      res.status(404).json({ message: 'Conversation not found' });
+      return false;
+    }
+    return true;
+  }
+
+  async function ownedFolderOr404(req, res, folderId, message = 'Folder not found') {
+    const owned = await chatHistoryService.getOwnedFolder(folderId, req.user._key);
+    if (!owned) {
+      res.status(404).json({ message });
+      return false;
+    }
+    return true;
+  }
+
   // Apply authentication middleware to all routes
   router.use(keycloakAuthMiddleware.authenticate);
 
@@ -136,6 +161,13 @@ module.exports = (chatHistoryService) => {
   router.get('/conversations/:conversationId', async (req, res, next) => {
     try {
       const { conversationId } = req.params;
+
+      const userId = callerIdOr401(req, res);
+
+      if (userId === null) return;
+
+      if (!(await ownedConversationOr404(req, res, conversationId))) return;
+
       logger.info(`Getting conversation ${conversationId}`);
 
       const conversation = await chatHistoryService.getConversation(conversationId);
@@ -291,6 +323,8 @@ module.exports = (chatHistoryService) => {
 
       const updateData = { ...req.body, userId: userId };
 
+      if (!(await ownedConversationOr404(req, res, conversationId))) return;
+
       logger.info(`Updating conversation ${conversationId} with data:`, updateData);
 
       const updatedConversation = await chatHistoryService.updateConversation(conversationId, updateData);
@@ -396,6 +430,13 @@ module.exports = (chatHistoryService) => {
   router.get('/conversations/:conversationId/messages', async (req, res, next) => {
     try {
       const { conversationId } = req.params;
+
+      const userId = callerIdOr401(req, res);
+
+      if (userId === null) return;
+
+      if (!(await ownedConversationOr404(req, res, conversationId))) return;
+
       const limit = parsePositiveInt(req.query.limit, 50, { min: 1, max: 100 });
       const offset = parsePositiveInt(req.query.offset, 0, { min: 0 });
       const newestFirst = req.query.newestFirst === 'true';
@@ -561,6 +602,13 @@ module.exports = (chatHistoryService) => {
   router.post('/conversations/:conversationId/messages/read', async (req, res, next) => {
     try {
       const { conversationId } = req.params;
+
+      const userId = callerIdOr401(req, res);
+
+      if (userId === null) return;
+
+      if (!(await ownedConversationOr404(req, res, conversationId))) return;
+
       const { messageIds } = req.body;
 
       logger.info(`Marking messages as read in conversation ${conversationId}`);
@@ -1213,6 +1261,13 @@ module.exports = (chatHistoryService) => {
   router.get('/folders/:folderId', async (req, res, next) => {
     try {
       const { folderId } = req.params;
+
+      const userId = callerIdOr401(req, res);
+
+      if (userId === null) return;
+
+      if (!(await ownedFolderOr404(req, res, folderId))) return;
+
       logger.info(`Getting folder ${folderId}`);
 
       const folder = await chatHistoryService.getFolder(folderId);
@@ -1288,6 +1343,8 @@ module.exports = (chatHistoryService) => {
 
       const updateData = { ...req.body, userId: userId };
 
+      if (!(await ownedFolderOr404(req, res, folderId))) return;
+
       logger.info(`Updating folder ${folderId} with data:`, updateData);
 
       if (updateData.parentFolderId !== undefined) {
@@ -1298,6 +1355,10 @@ module.exports = (chatHistoryService) => {
         }
 
         if (updateData.parentFolderId) {
+          // The re-parent target is addressed by id too (#2466): moving a
+          // folder under another user's folder mutates that user's tree.
+          if (!(await ownedFolderOr404(req, res, updateData.parentFolderId, 'Target parent folder not found'))) return;
+
           try {
             const folderPath = await chatHistoryService.getFolderPath(updateData.parentFolderId);
             if (folderPath.some((f) => f._key === folderId)) {
@@ -1399,6 +1460,13 @@ module.exports = (chatHistoryService) => {
   router.get('/folders/:folderId/path', async (req, res, next) => {
     try {
       const { folderId } = req.params;
+
+      const userId = callerIdOr401(req, res);
+
+      if (userId === null) return;
+
+      if (!(await ownedFolderOr404(req, res, folderId))) return;
+
       logger.info(`Getting path for folder ${folderId}`);
 
       const path = await chatHistoryService.getFolderPath(folderId);
@@ -1530,6 +1598,8 @@ module.exports = (chatHistoryService) => {
    *     responses:
    *       200:
    *         description: Folder information
+   *       401:
+   *         description: Unauthorized
    *       404:
    *         description: Conversation not found or not in any folder
    *       500:
@@ -1538,6 +1608,21 @@ module.exports = (chatHistoryService) => {
   router.get('/conversations/:conversationId/folder', async (req, res, next) => {
     try {
       const { conversationId } = req.params;
+
+      const userId = callerIdOr401(req, res);
+
+      if (userId === null) return;
+
+      // This route's 404 answers "not in any folder" — a foreign
+      // conversation shares that body rather than the default one (#2466).
+      const owned = await chatHistoryService.getOwnedConversation(conversationId, req.user._key);
+      if (!owned) {
+        return res.status(404).json({
+          message: 'Conversation not found or not in any folder',
+          inFolder: false
+        });
+      }
+
       logger.info(`Finding folder for conversation ${conversationId}`);
 
       const folder = await chatHistoryService.findConversationFolder(conversationId);

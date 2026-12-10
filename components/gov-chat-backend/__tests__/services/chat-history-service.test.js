@@ -1101,6 +1101,35 @@ describe('ChatHistoryService', () => {
   });
 
   describe('deleteFolder', () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    it('checks the child folder with the caller user key', async () => {
+      const store = chatHistoryService.conversationStore;
+      jest.spyOn(store, 'findFolderConversationLinks').mockResolvedValue([]);
+      jest.spyOn(store, 'findChildFolderKeys').mockResolvedValueOnce(['child-1']).mockResolvedValue([]);
+      const mockTrx = {
+        step: jest.fn().mockImplementation(async (fn) => fn()),
+        commit: jest.fn().mockResolvedValue(undefined),
+        abort: jest.fn().mockResolvedValue(undefined)
+      };
+      mockDb.beginTransaction.mockResolvedValue(mockTrx);
+      // Every permission check answers "yes" and its bind values are kept.
+      const checked = [];
+      mockDb.query.mockImplementation((template) => {
+        checked.push(template.values);
+        return Promise.resolve(createMockCursor([{ _key: 'edge' }]));
+      });
+
+      await chatHistoryService.deleteFolder('folder-1', 'user-1', true, 'key-9');
+
+      // The recursion used to omit the key, so the child check queried
+      // users/undefined and the child was silently left behind.
+      const childCheck = checked.find((values) => values.includes('folders/child-1'));
+      expect(childCheck).toBeDefined();
+      expect(childCheck).toContain('users/key-9');
+      expect(checked.flat()).not.toContain('users/undefined');
+    });
+
     // DW-215: Verify cascade side effects (folderConversations.remove, deleteConversation, folders.remove)
     it('should cascade-remove conversation links and conversations when deleteContents=true', async () => {
       const mockTrx = {

@@ -1091,7 +1091,7 @@ class ChatHistoryService {
             try {
               // Only try to delete if the conversation exists
               await this.getConversation(conversationId);
-              await this.deleteConversation(conversationId, userId);
+              await this.deleteConversation(conversationId, userId, userKey);
             } catch (error) {
               // If conversation not found or deletion fails, continue with other deletions
               logger.warn(`Error deleting conversation ${conversationId}: ${error.message}`);

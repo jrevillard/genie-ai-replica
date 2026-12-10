@@ -51,7 +51,7 @@
 //   A null user key yields no rows.
 // @property {(userKey: string|null, searchTerm: string, filters?: {includeArchived?: boolean}) => Promise<Array<Object>>} searchFolders
 //   The user's folders matching the term in name/description, with their
-//   conversation and child-folder counts.
+//   conversation and child-folder counts. A null user key yields no rows.
 // Implemented by adapters/arangodb/conversation-store. Wired by the legacy
 // chat-history service during the migration; the host injects it once that
 // service moves.

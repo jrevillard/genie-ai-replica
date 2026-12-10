@@ -867,9 +867,10 @@ class ChatHistoryService {
       // Uncoerced: a legal limit of 0 must stay 0; the connector defaults
       // undefined.
       const results = await this.conversationStore.searchConversations(options.userKey, searchTerm, {
-        limit: options.limit,
-        offset: options.offset,
-        includeArchived: options.includeArchived
+        // ?? keeps a legal 0 while mapping null to the connector default.
+        limit: options.limit ?? undefined,
+        offset: options.offset ?? undefined,
+        includeArchived: options.includeArchived ?? undefined
       });
 
       logger.info(`Found ${results.length} conversations matching term "${searchTerm}" for user ${userId}`);
@@ -1463,7 +1464,7 @@ class ChatHistoryService {
       logger.info(`Searching folders for user ${userId} with term: "${searchTerm}"`);
 
       const results = await this.conversationStore.searchFolders(options.userKey, searchTerm, {
-        includeArchived: options.includeArchived
+        includeArchived: options.includeArchived ?? undefined
       });
 
       logger.info(`Found ${results.length} folders matching term "${searchTerm}" for user ${userId}`);

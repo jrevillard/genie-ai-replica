@@ -133,6 +133,9 @@ def branch_fork_point():
         )
     ]
     if len(maximal) > 1:
+        # The chain walk is bounded; a true parent tip that sits deeper
+        # than the bound than HEAD is invisible here, and the date
+        # tie-break below decides instead.
         rc, chain = git("rev-list", "--first-parent", "--max-count=200", "HEAD")
         if rc == 0 and chain:
             on_chain = [sha for sha in maximal if sha in set(chain.split("\n"))]

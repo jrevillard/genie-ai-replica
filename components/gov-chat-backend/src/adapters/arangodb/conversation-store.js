@@ -532,7 +532,10 @@ function createConversationStore({ getDb }) {
 
     async markMessagesAsRead(conversationId, messageIds) {
       const convKey = documentKey(conversationId);
-      const ids = Array.isArray(messageIds) ? messageIds : [];
+      if (messageIds != null && !Array.isArray(messageIds)) {
+        throw new TypeError('messageIds must be an array when provided');
+      }
+      const ids = messageIds || [];
       // The filter runs BEFORE the update: after it, it would only hide rows
       // from the result while still writing them (the AQL gotcha).
       const updated = ids.length

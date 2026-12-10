@@ -621,6 +621,10 @@ describe('adapters/arangodb conversation-store', () => {
 
     await store.markMessagesAsRead('c1', null);
     expect(db.query.mock.calls[1][0].query).toContain('msg.conversationId == @');
+    // The "all" branch, not the named one.
+    expect(db.query.mock.calls[1][0].query).not.toContain('msg._key IN @');
+
+    await expect(store.markMessagesAsRead('c1', 'm1')).rejects.toThrow(/must be an array/);
   });
 
   it('touches the user conversation edge', async () => {

@@ -146,6 +146,13 @@ const keycloakAuthMiddleware = {
 
         if (err.code === 'TOKEN_EXPIRED') {
           // Check user status in Keycloak via UserInfo to determine if disabled/deleted.
+          // The probe runs ONLY for an expiry the VERIFIER reported — jose
+          // raises JWTExpired after the signature verified, and that branch
+          // marks the error `details.signatureVerified` (#1766). A forged
+          // token with a past `exp` is classified TOKEN_EXPIRED from the
+          // UNVERIFIED payload (the client contract pins that ordering) but
+          // carries no marker: probing it would turn an unauthenticated flood
+          // into one outbound Keycloak GET per request.
           // tokenIssuer comes from the UNVERIFIED payload. Today the shared
           // verifier resolves the issuer map BEFORE reporting expiry, so a
           // TOKEN_EXPIRED error always names an already-trusted iss — this
@@ -157,6 +164,8 @@ const keycloakAuthMiddleware = {
             token &&
             tokenIssuer &&
             tokenPayload &&
+            err.details &&
+            err.details.signatureVerified === true &&
             keycloakAuthService.getConfiguredIssuers().includes(tokenIssuer)
           ) {
             const statusResult = await keycloakAuthService.checkUserStatusInKeycloak(token, tokenIssuer);

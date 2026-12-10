@@ -140,6 +140,42 @@ describe('keycloakAuthService', () => {
       });
     });
 
+    it('marks a JWTExpired rejection as SIGNATURE-VERIFIED — jose only raises it after the signature checked out (#1766)', async () => {
+      // The middleware consumes this marker: the Keycloak UserInfo probe may
+      // run ONLY for an expiry jose itself reported (signature verified). An
+      // expiry classified from the UNVERIFIED payload is a forger's lever —
+      // the marker is what keeps that branch from probing.
+      const jwtExpiredError = new Error('exp check failed');
+      jwtExpiredError.name = 'JWTExpired';
+      mockJwtVerify.mockRejectedValue(jwtExpiredError);
+
+      const token = generateMockJwtString(mockExpiredPayload);
+
+      await expect(keycloakAuthService.verifyToken(token)).rejects.toMatchObject({
+        code: 'TOKEN_EXPIRED',
+        details: { signatureVerified: true }
+      });
+    });
+
+    it('does NOT mark an expiry classified from the UNVERIFIED payload (#1766)', async () => {
+      // A forged token: trusted issuer, `exp` in the past, signature that
+      // fails. The classification stays TOKEN_EXPIRED (expiry outranks the
+      // signature failure for the CLIENT — the pinned ordering above), but
+      // the error must NOT carry the probe precondition: the middleware reads
+      // it and would otherwise GET Keycloak's UserInfo once per forged request.
+      const signatureError = new Error('Signature verification failed');
+      mockJwtVerify.mockRejectedValue(signatureError);
+
+      const forgedPayload = { ...mockJwtPayload, exp: Math.floor(Date.now() / 1000) - 3600 };
+      const token = generateMockJwtString(forgedPayload);
+
+      const rejection = await keycloakAuthService.verifyToken(token).catch((e) => e);
+      expect(rejection.code).toBe('TOKEN_EXPIRED');
+      // The marker must be ABSENT (a `details: {}` literal in toMatchObject
+      // would match any details bag, so the key is asserted directly).
+      expect(rejection.details && rejection.details.signatureVerified).toBeUndefined();
+    });
+
     it('should throw TOKEN_INVALID for issuer not in discovery map (no Keycloak URL exposed)', async () => {
       const wrongIssPayload = {
         ...mockJwtPayload,

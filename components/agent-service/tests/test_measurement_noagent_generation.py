@@ -16,8 +16,8 @@ import pytest
 from conftest import PreparationFakeTransport
 from conftest import preparation_model_entry as _model_entry
 
-from noagent.config import NoAgentConfig
-from noagent.generation import (
+from agent.config import NoAgentConfig
+from measurement.noagent.generation import (
     GenerationClient,
     GenerationTransientError,
     TokenCounter,

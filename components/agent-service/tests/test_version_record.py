@@ -24,6 +24,7 @@ from conftest import (
     peer_missing,
 )
 
+from agent.config import NoAgentConfig
 from agent.events import AgentEvent
 from agent.orchestrator import AgentRunRequest, RequestOrchestrator
 from agent.prompt import PRODUCTION_SYSTEM_PROMPT
@@ -40,7 +41,6 @@ from agent.version_record import (
 from capabilities.adapters.vllm import VllmModelClient, VllmTransientError
 from capabilities.model import ModelTurn
 from lane import AdmissionLane
-from noagent.config import NoAgentConfig
 from tool_catalog import DeclaredSource, build_tool_source_factory, load_catalog
 
 # ---------------------------------------------------------------------

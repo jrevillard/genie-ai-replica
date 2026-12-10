@@ -48,7 +48,7 @@ What the loop owns, and the invariants it keeps:
   belongs to the orchestrator (design §3.2).
 
 The message list is the loop's own state, in the OpenAI-compatible shape
-its model clients speak (the conventions ``noagent.generation`` records):
+its model clients speak (the conventions ``capabilities.model`` records):
 system + user, assistant tool-call turns, role-``tool`` results.
 """
 

@@ -30,11 +30,11 @@ The assembly, as deployed:
 
 import logging
 
+from agent.config import DEFAULT_MAX_ANSWER_TOKENS, WINDOW_BUFFER_TOKENS, NoAgentConfig
 from capabilities.contract import (
     RERANKER_INPUT_TOO_LONG_ABSTENTION_TEXT as RERANKER_INPUT_TOO_LONG_ABSTENTION_TEXT,
 )
 
-from .config import DEFAULT_MAX_ANSWER_TOKENS, WINDOW_BUFFER_TOKENS, NoAgentConfig
 from .generation import window_fits
 
 logger = logging.getLogger(__name__)
@@ -153,7 +153,7 @@ async def truncate_history(
     so paying a ``/tokenize`` round trip for it every turn would be a
     regression the deployed code does not have. ``count_tokens`` is an
     async callable text→int (the generation endpoint's real tokenizer —
-    :class:`noagent.generation.TokenCounter`); the numbers are its business,
+    :class:`measurement.noagent.generation.TokenCounter`); the numbers are its business,
     the drop policy is this function's and is the recorded behavior.
     """
     skeleton = build_user_content(user_context, "", knowledge_base_section)

@@ -22,6 +22,8 @@ import tempfile
 import pytest
 from conftest import VENDORED_REGISTRY_PATH, FakeConceptSource, FakeMetadataSource, PreparationFakeTransport
 
+from agent.config import NoAgentConfig
+from agent.lane import LaneBusyError
 from capabilities.citations import SourceRecords
 from capabilities.contract import (
     CallerContext,
@@ -35,17 +37,15 @@ from capabilities.contract import (
     SearchKnowledgeResult,
 )
 from lane import AdmissionLane
-from noagent.config import NoAgentConfig
-from noagent.generation import GenerationTransientError
-from noagent.lane import LaneBusyError
-from noagent.pipeline import (
+from measurement.noagent.generation import GenerationTransientError
+from measurement.noagent.pipeline import (
     PREPARATION_DEGRADED,
     AnswerTranslator,
     NoAgentPipeline,
     NoAgentResult,
     source_document_envelope,
 )
-from noagent.prompt import DEFAULT_ABSTENTION_INSTRUCTIONS, RERANKER_INPUT_TOO_LONG_ABSTENTION_TEXT
+from measurement.noagent.prompt import DEFAULT_ABSTENTION_INSTRUCTIONS, RERANKER_INPUT_TOO_LONG_ABSTENTION_TEXT
 from preparation.prepare import PreparationResult
 from preparation.registry import LanguageRegistry
 
@@ -225,7 +225,7 @@ def test_a_run_without_a_caller_token_names_the_consequence(caplog):
         concept_source=FakeConceptSource(),
     )
 
-    with caplog.at_level(logging.WARNING, logger="noagent.pipeline"):
+    with caplog.at_level(logging.WARNING, logger="measurement.noagent.pipeline"):
         asyncio.run(pipeline.run(["USER: How does Geneva manage transport?"], _context()))
 
     assert any("no caller token" in record.message for record in caplog.records)
@@ -239,7 +239,7 @@ def test_a_run_with_a_caller_token_logs_no_warning(caplog):
         concept_source=FakeConceptSource(),
     )
 
-    with caplog.at_level(logging.WARNING, logger="noagent.pipeline"):
+    with caplog.at_level(logging.WARNING, logger="measurement.noagent.pipeline"):
         asyncio.run(pipeline.run(["USER: How does Geneva manage transport?"], _context(), bearer="tok-1"))
 
     assert not [record for record in caplog.records if "no caller token" in record.message]

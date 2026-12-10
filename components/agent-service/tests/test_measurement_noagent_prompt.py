@@ -17,8 +17,8 @@ import dataclasses
 import pytest
 from conftest import REPO_ROOT, peer_missing
 
-from noagent.config import NoAgentConfig
-from noagent.prompt import (
+from agent.config import NoAgentConfig
+from measurement.noagent.prompt import (
     DEFAULT_ABSTENTION_INSTRUCTIONS,
     DEFAULT_SYSTEM_PROMPT,
     EN_ONLY_PREFIX,

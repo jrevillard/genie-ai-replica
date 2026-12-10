@@ -14,8 +14,8 @@ import os
 
 import pytest
 
+from agent.lane import LaneBusyError, LaneConfigError
 from lane import AdmissionLane
-from noagent.lane import LaneBusyError, LaneConfigError
 
 
 @pytest.fixture()
@@ -319,7 +319,7 @@ def test_from_config_wires_the_env_values(lane_dir):
     and refuses the fifth, at the configured base path."""
     import asyncio
 
-    from noagent.config import NoAgentConfig
+    from agent.config import NoAgentConfig
 
     config = NoAgentConfig.load(env={"AGENT_LANE_SLOTS": "4", "AGENT_LANE_LOCK_PATH": lane_dir})
     lane = AdmissionLane.from_config(config)
@@ -349,7 +349,7 @@ def test_separate_instances_over_one_config_share_one_pool(lane_dir):
     config, and one holding every slot saturates the other (
     the same-lane contract is satisfied by the shared files, with the
     pipeline's acquire untouched)."""
-    from noagent.config import NoAgentConfig
+    from agent.config import NoAgentConfig
 
     config = NoAgentConfig.load(env={"AGENT_LANE_SLOTS": "2", "AGENT_LANE_LOCK_PATH": lane_dir})
     surface_lane = AdmissionLane.from_config(config)

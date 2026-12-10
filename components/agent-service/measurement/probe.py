@@ -16,7 +16,7 @@ smoke run. The real budgets are a deployment decision, owned by the
 request orchestrator.
 
 The model client mirrors the component's recorded conventions
-(``noagent.generation``: non-streaming, the fixed sampling params,
+(``measurement.noagent.generation``: non-streaming, the fixed sampling params,
 ``/v1/models`` discovery with the ``VLLM_LLM_MODEL_ID`` override) and is
 SHARED with the run surface: the request orchestrator reuses the same
 client class and the same port assembly (one model client, one port
@@ -45,6 +45,7 @@ from dataclasses import asdict, dataclass, replace
 
 from agent.budget import RunBudget, RunBudgetMonitor
 from agent.cancellation import CancellationToken
+from agent.config import NoAgentConfig
 from agent.events import EventEmitter
 from agent.governance import governed_run
 from agent.loop import AgentLoop
@@ -68,7 +69,6 @@ from capabilities.contract import AuthorizedRepo, CallerContext, DocumentCapabil
 from capabilities.model import (
     LoopModelClient,
 )
-from noagent.config import NoAgentConfig
 
 logger = logging.getLogger(__name__)
 

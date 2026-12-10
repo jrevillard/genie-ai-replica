@@ -12,7 +12,7 @@ checking/verdict/result assembly. No agent loop, no tool calls, no
 multi-step reasoning.
 
 Every run is admitted through the flock slot-pool lane; when all slots are
-busy the run is refused with :class:`noagent.lane.LaneBusyError` before any
+busy the run is refused with :class:`agent.lane.LaneBusyError` before any
 stage runs. ``asyncio.CancelledError`` propagates untouched everywhere —
 no handler in this module catches it and none maps it to a status.
 
@@ -51,6 +51,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import tracing
+from agent.config import NoAgentConfig
+from agent.lane import Lane
 
 # The ``source_documents`` projection lives in capabilities.citations (the
 # shared home both lanes import — the governed path projects its delivered
@@ -86,9 +88,7 @@ from preparation.registry import LanguageRegistry
 from preparation.translation import ModelEndpointCache
 
 from . import prompt as prompt_module
-from .config import NoAgentConfig
 from .generation import GenerationClient, TokenCounter
-from .lane import Lane
 
 logger = logging.getLogger(__name__)
 

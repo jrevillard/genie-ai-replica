@@ -1055,14 +1055,7 @@ class ChatHistoryService {
       logger.info(`Deleting folder ${folderId} for user ${userId}, deleteContents: ${deleteContents}`);
 
       // Verify the user has permission to delete this folder
-      const permissionQuery = aql`
-      FOR edge IN userFolders
-        FILTER edge._to == ${'folders/' + folderId} AND edge._from == ${'users/' + userKey}
-        RETURN edge
-    `;
-
-      const permissionCursor = await this.db.query(permissionQuery);
-      const permission = await permissionCursor.next();
+      const permission = await this.conversationStore.hasFolderAccess(folderId, userKey);
 
       if (!permission) {
         logger.warn(`User ${userId} does not have permission to delete folder ${folderId}`);
@@ -1080,17 +1073,16 @@ class ChatHistoryService {
         // Delete conversation links
         for (const link of conversationLinks) {
           await trx.step(() => {
-            return this.db.collection('folderConversations').remove(link._key);
+            return this.db.collection('folderConversations').remove(link.edgeKey);
           });
         }
 
         // If deleteContents is true and we're not at the root folder, delete conversations too
         if (deleteContents) {
           for (const link of conversationLinks) {
-            const conversationId = link._to.split('/')[1];
+            const conversationId = link.conversationId;
             try {
-              // Only try to delete if the conversation exists
-              await this.getConversation(conversationId);
+              // deleteConversation checks existence and permission itself.
               await this.deleteConversation(conversationId, userId, userKey);
             } catch (error) {
               // If conversation not found or deletion fails, continue with other deletions

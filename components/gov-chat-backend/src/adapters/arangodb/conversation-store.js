@@ -865,10 +865,11 @@ function createConversationStore({ getDb }) {
     },
 
     async findFolderConversationLinks(folderId) {
+      // Only what the callers use: the edge key and the conversation.
       return all(aql`
         FOR edge IN folderConversations
           FILTER edge._from == ${'folders/' + documentKey(folderId)}
-          RETURN edge
+          RETURN { edgeKey: edge._key, conversationId: PARSE_IDENTIFIER(edge._to).key }
       `);
     },
 

@@ -129,6 +129,7 @@ beforeEach(() => {
 });
 
 describe('ChatHistoryService', () => {
+  afterEach(() => jest.restoreAllMocks());
   beforeEach(async () => {
     await chatHistoryService.init();
   });
@@ -295,8 +296,6 @@ describe('ChatHistoryService', () => {
   });
 
   describe('addMessage', () => {
-    afterEach(() => jest.restoreAllMocks());
-
     it('should add message to conversation', async () => {
       mockDb.query.mockResolvedValue(createMockCursor([{ sequence: 0 }]));
       const result = await chatHistoryService.addMessage({
@@ -402,8 +401,6 @@ describe('ChatHistoryService', () => {
   });
 
   describe('markMessagesAsRead', () => {
-    afterEach(() => jest.restoreAllMocks());
-
     it('swallows a failing lastViewedAt touch', async () => {
       mockDb.query.mockResolvedValue(createMockCursor([{ _key: 'msg-1' }]));
       jest
@@ -873,8 +870,6 @@ describe('ChatHistoryService', () => {
   });
 
   describe('getRecentConversations', () => {
-    afterEach(() => jest.restoreAllMocks());
-
     it('forwards the key and the limit to the store', async () => {
       const store = jest
         .spyOn(chatHistoryService.conversationStore, 'findRecentConversations')
@@ -888,8 +883,6 @@ describe('ChatHistoryService', () => {
   });
 
   describe('getUserFolders', () => {
-    afterEach(() => jest.restoreAllMocks());
-
     it('delegates to the conversation store with the key and filters', async () => {
       const store = jest
         .spyOn(chatHistoryService.conversationStore, 'findUserFolders')
@@ -1101,8 +1094,6 @@ describe('ChatHistoryService', () => {
   });
 
   describe('deleteFolder', () => {
-    afterEach(() => jest.restoreAllMocks());
-
     it('checks the child folder with the caller user key', async () => {
       const store = chatHistoryService.conversationStore;
       jest.spyOn(store, 'findFolderConversationLinks').mockResolvedValue([]);

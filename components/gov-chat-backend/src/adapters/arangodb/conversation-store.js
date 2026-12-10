@@ -783,14 +783,14 @@ function createConversationStore({ getDb }) {
             )
             .then((cursor) => cursor.next())
         );
-        const sourceFolderId = existing ? existing._from.split('/')[1] : null;
+        const sourceFolderId = existing ? documentKey(existing._from) : null;
 
         if (existing) {
           if (!targetFullId) {
             await trx.step(() => db.collection('folderConversations').remove(existing._key));
           } else if (existing._from === targetFullId) {
             await trx.commit();
-            return { moved: false, noChangesNeeded: true, sourceFolderId };
+            return { noChangesNeeded: true, sourceFolderId };
           } else {
             await trx.step(() => db.collection('folderConversations').remove(existing._key));
             await trx.step(() =>
@@ -813,11 +813,11 @@ function createConversationStore({ getDb }) {
           );
         } else {
           await trx.commit();
-          return { moved: false, noChangesNeeded: true, sourceFolderId };
+          return { noChangesNeeded: true, sourceFolderId };
         }
 
         await trx.commit();
-        return { moved: true, noChangesNeeded: false, sourceFolderId };
+        return { noChangesNeeded: false, sourceFolderId };
       } catch (error) {
         await trx.abort().catch(() => {});
         throw error;

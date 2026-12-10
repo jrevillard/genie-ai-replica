@@ -738,11 +738,11 @@ describe('adapters/arangodb conversation-store', () => {
     }
 
     it('moves an existing edge to the target folder', async () => {
-      const { edges, trx, state, store } = setUp({ _key: 'e1', _from: 'folders/f1' });
+      const { db, edges, trx, state, store } = setUp({ _key: 'e1', _from: 'folders/f1' });
 
       await expect(
         store.moveConversationMembership({ conversationId: 'c1', targetFolderId: 'f2', addedBy: 'u1' })
-      ).resolves.toEqual({ moved: true, noChangesNeeded: false, sourceFolderId: 'f1' });
+      ).resolves.toEqual({ noChangesNeeded: false, sourceFolderId: 'f1' });
 
       expect(edges.remove).toHaveBeenCalledWith('e1');
       expect(edges.save).toHaveBeenCalledWith(
@@ -750,8 +750,11 @@ describe('adapters/arangodb conversation-store', () => {
       );
       expect(trx.commit).toHaveBeenCalled();
       expect(trx.abort).not.toHaveBeenCalled();
-      // The membership read ran INSIDE the transaction.
+      // The membership read ran INSIDE the transaction, on ONE batch: the
+      // step callback's single arangojs call must never need a second round
+      // trip, which would run without the transaction id.
       expect(state.readDepth).toBe(1);
+      expect(db.query.mock.calls[0][0].query).toContain('LIMIT 1');
     });
 
     it('is a no-op when the edge is already in the target folder', async () => {
@@ -770,10 +773,33 @@ describe('adapters/arangodb conversation-store', () => {
 
       await expect(
         store.moveConversationMembership({ conversationId: 'c1', targetFolderId: null, addedBy: 'u1' })
-      ).resolves.toMatchObject({ moved: true, sourceFolderId: 'f1' });
+      ).resolves.toMatchObject({ sourceFolderId: 'f1' });
 
       expect(edges.remove).toHaveBeenCalledWith('e3');
       expect(edges.save).not.toHaveBeenCalled();
+      expect(trx.commit).toHaveBeenCalled();
+    });
+
+    it('creates the edge when the conversation is at root', async () => {
+      const { edges, trx, store } = setUp(null);
+
+      await expect(
+        store.moveConversationMembership({ conversationId: 'c1', targetFolderId: 'f2', addedBy: 'u1' })
+      ).resolves.toEqual({ noChangesNeeded: false, sourceFolderId: null });
+
+      expect(edges.save).toHaveBeenCalledWith(expect.objectContaining({ _from: 'folders/f2' }));
+      expect(trx.commit).toHaveBeenCalled();
+    });
+
+    it('is a no-op for a root conversation moved to root', async () => {
+      const { edges, trx, store } = setUp(null);
+
+      await expect(
+        store.moveConversationMembership({ conversationId: 'c1', targetFolderId: null, addedBy: 'u1' })
+      ).resolves.toEqual({ noChangesNeeded: true, sourceFolderId: null });
+
+      expect(edges.save).not.toHaveBeenCalled();
+      expect(edges.remove).not.toHaveBeenCalled();
       expect(trx.commit).toHaveBeenCalled();
     });
 
@@ -785,6 +811,7 @@ describe('adapters/arangodb conversation-store', () => {
       await expect(
         store.moveConversationMembership({ conversationId: 'c1', targetFolderId: 'f2', addedBy: 'u1' })
       ).rejects.toThrow('commit-failed');
+      expect(trx.abort).toHaveBeenCalled();
     });
 
     it('aborts and rethrows the original failure', async () => {

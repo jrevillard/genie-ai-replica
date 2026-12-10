@@ -6,7 +6,12 @@ COPY components/gov-chat-backend/scripts/migrations/run-migrations.js .
 # own (scripts/run-store/000-provision-agent-store.js + manifest.json),
 # run by the same image from a second container/Job.
 COPY components/gov-chat-backend/scripts/run-store ./scripts/run-store
-RUN npm install arangojs dotenv
+# Pinned, not floating: a bare `npm install arangojs dotenv` resolves whatever
+# the registry serves at build time, so the migration runner could change under
+# a rebuild with no diff anywhere (and the layer caches until the line itself
+# changes). These are the versions the backend's own lockfile pins; bump them
+# together with components/gov-chat-backend/package.json.
+RUN npm install --no-save arangojs@8 dotenv@16
 
 # Non-root (#1227): the runner only reads its own files and talks to
 # ArangoDB over the network — no writable path, no privileged port.

@@ -159,7 +159,8 @@ function groupDuplicates(rows, opts = {}) {
 
 // ── the job layer ─────────────────────────────────────────────────────────
 
-const dedupJobs = createJobRegistry({ prefix: 'dd' });
+// #2481: doc-backed registry — a poll on a second replica reads the job doc.
+const dedupJobs = createJobRegistry({ prefix: 'dd', db: () => dbService.getConnection('default') });
 // repo_id -> { version, result } — invalidated by the version stamp and by
 // any prune (the corpus changed; the panel must not render stale groups).
 const resultCache = new Map();
@@ -246,18 +247,32 @@ async function runAnalysis(job, repo_id) {
     job.status = 'error';
     job.error = err.message;
     logger.error('OKF dedup analysis failed', { repo_id, error: err.message });
+  } finally {
+    // #2481: the terminal mirror is awaited so any replica's poll reads the
+    // final state (the lease would otherwise read it as failed later).
+    job.finished_at = new Date().toISOString();
+    // A failed terminal mirror leaves a running doc until the registry's
+    // retries land (or give up): say so at the worker, the only place that
+    // knows the job itself succeeded.
+    if ((await dedupJobs.settle(job, { immediate: true })) === false) {
+      logger.warn('OKF dedup analysis: terminal state not yet mirrored to the shared doc', {
+        job_id: job.job_id
+      });
+    }
   }
 }
 
-/** Start (or cache-hit) an analysis job. Returns the live job snapshot. */
+/** Start (or cache-hit) an analysis job. Returns a snapshot copy of the job. */
 function startAnalysis(repo_id) {
   const job = dedupJobs.create({ repo_id });
   // Detached: the route answers 202 immediately; the poll reports progress.
   runAnalysis(job, repo_id);
-  return dedupJobs.get(job.job_id);
+  // The arm answer is the live snapshot (the poll's get() is the async,
+  // cross-replica read).
+  return { ...job };
 }
 
-function getAnalysisJob(job_id) {
+async function getAnalysisJob(job_id) {
   return dedupJobs.get(job_id);
 }
 

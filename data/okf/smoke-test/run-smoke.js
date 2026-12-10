@@ -619,7 +619,13 @@ async function ingestPhase(db) {
     console.log('NOTICE: ingest phase skipped (needs ADMIN+SCOPED tokens — run via mint-tokens.mjs)');
     return;
   }
-  const matter = require('gray-matter');
+  // The front-matter reader is the wrapper, not gray-matter itself: this
+  // harness runs INSIDE the okf-server container on imported/crawled corpora,
+  // so a fixture replaced by a real bundle would put the eval-capable
+  // library's dispatch on the path (#2008 finding 2). parseConcept is the
+  // same reader the ingest uses.
+  const readFrontmatter = async (file) =>
+    parserService.parseConcept(await fs.promises.readFile(file, 'utf8'), { path: file });
   const BASE = process.env.OKF_SMOKE_BASE_URL || 'http://localhost:3002';
   const DOCREPO = process.env.OKF_SMOKE_DOCREPO_URL || 'http://document-repository:3001';
   const GRAPH = process.env.ARANGO_GRAPH_NAME || 'GRAPH';
@@ -742,9 +748,9 @@ async function ingestPhase(db) {
   // bundle are one named association, not an anonymous UUID. The repo is created
   // through the same POST /api/okf/repos endpoint the Admin UI will use (the repo
   // is stored in the DB first; the bundle is created + ingested later).
-  const idxMatter = matter(fs.readFileSync(path.join(BUNDLE_DIR, 'index.md'), 'utf8'));
-  const bundleTitle = (idxMatter.data && idxMatter.data.title) || 'Kenya Government Services Knowledge Base';
-  const bundleOkfVersion = (idxMatter.data && idxMatter.data.okf_version) || '0.2';
+  const idxMatter = await readFrontmatter(path.join(BUNDLE_DIR, 'index.md'));
+  const bundleTitle = (idxMatter.frontmatter && idxMatter.frontmatter.title) || 'Kenya Government Services Knowledge Base';
+  const bundleOkfVersion = (idxMatter.frontmatter && idxMatter.frontmatter.okf_version) || '0.2';
   const repos = db.collection('okf_repositories');
   const createRes = await call('POST', BASE + '/api/okf/repos', ADMIN, {
     name: REPO_NAME,
@@ -1176,7 +1182,7 @@ async function ingestPhase(db) {
   const piiBulkJob = piiService.startRepoBulkPiiJob(INGEST_REPO, { action: 'accept' }, { sub: 'smoke-run' });
   let piiBulk = null;
   for (let i = 0; i < 60; i++) {
-    piiBulk = piiService.getRepoBulkPiiJob(piiBulkJob.job_id);
+    piiBulk = await piiService.getRepoBulkPiiJob(piiBulkJob.job_id);
     if (piiBulk && (piiBulk.status === 'done' || piiBulk.status === 'failed')) break;
     await new Promise((r2) => setTimeout(r2, 1000));
   }
@@ -1186,14 +1192,16 @@ async function ingestPhase(db) {
   // Lifecycle-phase content comes from the CLEAN bundle (the sad bundle's
   // concepts would inject bad_concept into the happy repo and trip the gate).
   const happyBundleDir = '/app/kenya-bundle-clean';
-  let concepts = fs
-    .readdirSync(happyBundleDir)
-    .filter((f) => f.endsWith('.md'))
-    .sort()
-    .map((f) => {
-      const { data, content } = matter(fs.readFileSync(path.join(happyBundleDir, f), 'utf8'));
-      return { path: f, frontmatter: data, body: content.trim() };
-    });
+  let concepts = await Promise.all(
+    fs
+      .readdirSync(happyBundleDir)
+      .filter((f) => f.endsWith('.md'))
+      .sort()
+      .map(async (f) => {
+        const { frontmatter, body } = await readFrontmatter(path.join(happyBundleDir, f));
+        return { path: f, frontmatter, body: body.trim() };
+      })
+  );
   const HAPPY_BUNDLE_CONCEPTS = concepts.map((c) => c.path.replace(/\.md$/, ''));
 
   // ── THE LIFECYCLE WALK (#1568): an import NEVER drains — the drain arms

@@ -465,7 +465,7 @@ vllm_translation_image: vllm/vllm-openai:v0.29.0
 tei_embedding_image: ghcr.io/huggingface/text-embeddings-inference:1.9.3
 tei_reranker_image: ghcr.io/huggingface/text-embeddings-inference:1.9.3
 docling_serve_image: ghcr.io/docling-project/docling-serve:v1.21.0
-nginx_image: nginx:1.28-alpine
+nginx_image: nginx:1.30-alpine
 
 # Leave vllm_llm_model_id UNDEFINED for auto-discovery (recommended): the
 # services discover whatever model the LLM endpoint serves at /v1/models.

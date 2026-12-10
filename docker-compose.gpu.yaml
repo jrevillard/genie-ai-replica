@@ -315,7 +315,7 @@ services:
     security_opt:
       - no-new-privileges:true
     restart: unless-stopped
-    image: nginx:1.28-alpine
+    image: nginx:1.30-alpine
     ports:
       - "${GPU_HTTPS_PORT:-443}:443"
       # The HTTP row was hardcoded "80:80" — which is why the ROCm overlay

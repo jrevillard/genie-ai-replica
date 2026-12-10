@@ -347,6 +347,11 @@ import DsFormGroup from '../../ds/FormGroup.vue';
 import conceptService from '../../../services/conceptService';
 import { patchFrontmatter as patchRepoFrontmatter } from '../../../services/frontmatterService';
 import OkfPiiOccurrences from './PiiOccurrences.vue';
+// #2008 finding 13 — ONE module system for the security wrapper: a
+// require() call site breaks the day the build goes strict ESM (vite,
+// outputModule), while the ESM call site in OkfMarkdownEditor.vue keeps
+// working. Static ESM here too.
+import { safeMatter, safeStringify } from '../../../services/safeMatter';
 
 const AUTOSAVE_DEBOUNCE_MS = 1500;
 // PERSISTENT PII FINDINGS (David, 2026-09-13): scan results survive reloads
@@ -738,8 +743,7 @@ export default {
       // with (parser-service), so no fidelity loss.
       // The safe wrapper, not gray-matter directly: stringify PARSES a
       // string content before writing it, so the raw body would be
-      // evaluated (CVE-2026-78847).
-      const { safeStringify } = require('@/services/safeMatter');
+      // evaluated (CVE-2026-78847). Imported at the top (#2008 finding 13).
       return safeStringify(body || '', frontmatter || {});
     },
     onEdit(value) {
@@ -1283,7 +1287,7 @@ export default {
         // The safe wrapper, not gray-matter directly: a document whose
         // front matter declares the JavaScript engine would be eval()'d
         // (CVE-2026-78847) — in the steward's browser, with the session.
-        const { safeMatter } = require('@/services/safeMatter');
+        // Imported at the top (#2008 finding 13).
         return safeMatter(md || '');
       } catch {
         return null; // malformed fm — fall back to the full-markdown PATCH

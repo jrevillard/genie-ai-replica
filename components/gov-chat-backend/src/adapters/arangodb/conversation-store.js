@@ -480,8 +480,7 @@ function createConversationStore({ getDb }) {
     async appendMessage({ conversationId, content, sender, timestamp, readStatus, metadata }) {
       const convKey = documentKey(conversationId);
       // The next sequence is read then written: two concurrent appends can
-      // pick the same number (no unique index on it) -- pre-existing, see
-      // the eventual store slice.
+      // pick the same number (no unique index on it) -- tracked in #2497.
       const sequenceCursor = await getDb().query(aql`
         FOR msg IN messages
           FILTER msg.conversationId == ${convKey}

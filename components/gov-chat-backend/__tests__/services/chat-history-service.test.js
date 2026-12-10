@@ -290,6 +290,22 @@ describe('ChatHistoryService', () => {
       expect(result).toBeDefined();
     });
 
+    it('filters the background stats update on the normalized conversation key', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([{ sequence: 0 }]));
+
+      await chatHistoryService.addMessage({
+        conversationId: 'conversations/conv-1',
+        content: 'Hello',
+        sender: 'user'
+      });
+
+      // The stats UPDATE is the last AQL the method runs; its interpolated
+      // values carry the bare key, never the full document id.
+      const statsCall = mockDb.query.mock.calls[mockDb.query.mock.calls.length - 1][0];
+      expect(statsCall.values).toContain('conv-1');
+      expect(statsCall.values).not.toContain('conversations/conv-1');
+    });
+
     it('should throw when conversationId is missing', async () => {
       await expect(chatHistoryService.addMessage({ content: 'Hello', sender: 'user' })).rejects.toThrow();
     });

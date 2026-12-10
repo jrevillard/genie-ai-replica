@@ -217,7 +217,13 @@ describe('ChatHistoryService', () => {
       'moveConversationMembership',
       'applyFolderOrder',
       'findFolderConversationLinks',
-      'findChildFolderKeys'
+      'findChildFolderKeys',
+      'findCategoryName',
+      'saveConversation',
+      'saveUserConversation',
+      'saveConversationCategory',
+      'updateConversationFields',
+      'replaceConversationCategory'
     ];
 
     it.each(PORT_METHODS)('refuses a connector without %s', async (missing) => {

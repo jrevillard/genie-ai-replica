@@ -879,6 +879,71 @@ function createConversationStore({ getDb }) {
           FILTER folder.parentFolderId == ${documentKey(folderId)}
           RETURN folder._key
       `);
+    },
+
+    async findCategoryName(categoryId) {
+      const cursor = await getDb().query(aql`
+        FOR cat IN serviceCategories
+          FILTER cat._key == ${documentKey(categoryId)}
+          RETURN cat.nameEN
+      `);
+      return cursor.next();
+    },
+
+    async saveConversation(fields) {
+      const db = getDb();
+      // The key is the storage's: time plus a crypto-random suffix.
+      const generatedKey = `${Date.now()}${require('crypto').randomInt(0, 10000).toString().padStart(4, '0')}`;
+      const conversation = await db.collection('conversations').save({
+        ...fields,
+        // A conversation born with this key cannot already have messages.
+        messageCount: 0,
+        _key: generatedKey
+      });
+      return conversation;
+    },
+
+    async saveUserConversation({ userKey, conversationKey, role }) {
+      return getDb()
+        .collection('userConversations')
+        .save({
+          _from: userDocId(userKey),
+          _to: `conversations/${conversationKey}`,
+          role: role || 'owner',
+          lastViewedAt: new Date().toISOString()
+        });
+    },
+
+    async saveConversationCategory({ conversationKey, categoryId, relevanceScore = 1.0 }) {
+      return getDb()
+        .collection('conversationCategories')
+        .save({
+          _from: `conversations/${conversationKey}`,
+          _to: `serviceCategories/${categoryId}`,
+          relevanceScore
+        });
+    },
+
+    async updateConversationFields(conversationId, fields) {
+      const updated = await getDb()
+        .collection('conversations')
+        .update(documentKey(conversationId), fields, { returnNew: true });
+      return updated.new;
+    },
+
+    async replaceConversationCategory({ conversationId, categoryId, relevanceScore = 1.0 }) {
+      const db = getDb();
+      const convFullId = `conversations/${documentKey(conversationId)}`;
+      await db.query(aql`
+        FOR edge IN conversationCategories
+          FILTER edge._from == ${convFullId}
+          REMOVE edge IN conversationCategories
+      `);
+      return db.collection('conversationCategories').save({
+        _from: convFullId,
+        _to: `serviceCategories/${categoryId}`,
+        relevanceScore
+      });
     }
   };
 }

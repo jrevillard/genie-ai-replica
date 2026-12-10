@@ -8,7 +8,7 @@ const { stripCommentLines } = require('../validators/parse-env-template');
 
 const ROOT = path.resolve(__dirname, '..', '..', '..');
 const CHATBOT_HELPER = path.join(ROOT, 'tests/e2e/helpers/chatbot.js');
-const AGENT_CONFIG = path.join(ROOT, 'components/agent-service/noagent/config.py');
+const AGENT_CONFIG = path.join(ROOT, 'components/agent-service/agent/config.py');
 
 // The e2e chat specs' answer wait must never expire before a run that is
 // still inside its own bounds (#2181): the WHY and the stage list live at
@@ -70,7 +70,7 @@ describe('e2e answer budget vs agent model budget (#2315)', () => {
       MODEL_TIMEOUT_RE,
       'Cannot find the MODEL_LLM_TIMEOUT_SECONDS default ' +
         '(_env_float(..., "MODEL_LLM_TIMEOUT_SECONDS", <seconds>)) in ' +
-        'components/agent-service/noagent/config.py — the gate watches the live ' +
+        'components/agent-service/agent/config.py — the gate watches the live ' +
         'default; update the parse in ' +
         __filename +
         ' if the read moved.'
@@ -89,7 +89,7 @@ describe('e2e answer budget vs agent model budget (#2315)', () => {
           'no longer covers the agent model budget MODEL_LLM_TIMEOUT_SECONDS ' +
           '(' +
           modelTimeoutSeconds +
-          ' s in components/agent-service/noagent/config.py) ' +
+          ' s in components/agent-service/agent/config.py) ' +
           '+ ' +
           STAGE_MARGIN_MS +
           ' ms stage margin — the client gives up first on a busy venue (#2181). ' +

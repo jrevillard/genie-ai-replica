@@ -11,6 +11,7 @@ governed run and the probe read the same corpus.
 import os
 from dataclasses import dataclass
 
+from agent.config import tolerant_flag, tolerant_positive_int
 from capabilities.adapters.arango_retrieval import ArangoRetrievalAdapter
 from capabilities.adapters.chunks import LegacyChunkAdapter
 from capabilities.adapters.docrepo import DocRepoAdapter
@@ -32,7 +33,6 @@ from capabilities.contract import CallerContext, DocumentCapabilityPort, Operati
 from capabilities.executor import AuthorizedExecutor
 from capabilities.search_knowledge import SearchKnowledgeCapability
 from capabilities.sources import ConceptSource
-from noagent.config import tolerant_flag, tolerant_positive_int
 
 # The driver's per-call HTTP bound, applied to the STORE's client only (the
 # rationale lives in _arango_db_factory's docstring).

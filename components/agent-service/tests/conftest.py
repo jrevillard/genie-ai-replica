@@ -24,6 +24,7 @@ from langdetect import DetectorFactory
 
 from agent.budget import RunBudget, RunBudgetMonitor
 from agent.cancellation import CancellationToken
+from agent.config import NoAgentConfig
 from agent.events import EventEmitter
 from agent.governance import governed_run
 from agent.loop import AgentLoop
@@ -44,7 +45,6 @@ from capabilities.contract import (
 )
 from capabilities.model import ModelTurn, ToolCallRequest
 from measurement.probe import PROBE_OPERATION_BUDGET
-from noagent.config import NoAgentConfig
 from repo_layout import discover_repo_root
 
 

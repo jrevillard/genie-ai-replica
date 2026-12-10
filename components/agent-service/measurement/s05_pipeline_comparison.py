@@ -35,7 +35,7 @@ cannot establish its identity leaves a JSON failure record and exits 1
 
 Environment: the probe's model knobs (``VLLM_LLM_ENDPOINT`` or
 ``VLLM_ENDPOINT``, ``VLLM_LLM_MODEL_ID``, ``VLLM_API_KEY``,
-``OPEA_SSL_SKIP_VERIFY`` — the reads ``noagent.config`` already makes)
+``OPEA_SSL_SKIP_VERIFY`` — the reads ``agent.config`` already makes)
 plus ``AGENT_VERIFICATION_VENUE`` (the venue label, the V06 harness's
 knob) plus the web source's trio (``AGENT_WEB_SEARCH_ENABLED=1``,
 ``PII_SERVICE_URL``, ``AGENT_SEARXNG_URL``). The questions come from
@@ -59,6 +59,7 @@ from pathlib import Path
 
 from agent.budget import RunBudgetMonitor
 from agent.cancellation import CancellationToken
+from agent.config import NoAgentConfig
 from agent.events import MESSAGE_TRUNCATION, EventEmitter
 from agent.governance import governed_run
 from agent.loop import AgentLoop
@@ -72,7 +73,6 @@ from capabilities.adapters.vllm import VllmModelClient
 from capabilities.contract import CallerContext, OperationBudget, OperationName, TransientError, WebSearchPort
 from measurement.probe import PROBE_OPERATION_BUDGET, PROBE_RUN_BUDGET, RUNTIME_ID
 from measurement.v06_harness import VerificationTransientError, _error_preview, read_endpoint_identity
-from noagent.config import NoAgentConfig
 from pipelines.base import SEGMENT_STEP_RESERVE
 from pipelines.driver import PipelineDriver, build_executors, resolve_pipeline
 from pipelines.extended_research import EXTENDED_RESEARCH

@@ -233,7 +233,7 @@ class ToolRegistry:
         """The model-facing definitions, in the OpenAI function-tool shape.
 
         The shape mirrors the OpenAI-compatible request convention the
-        component's model clients already speak (``noagent.generation``):
+        component's model clients already speak (``measurement.noagent.generation``):
         the loop hands these to the model call verbatim.
         """
         return tuple(

@@ -9,7 +9,8 @@
 It is the CORE layer: it DECIDES. No I/O library is imported here (rule R1
 of `tests/test_architecture.py`), no adapter is imported here (R2) except
 through the host's injection. Everything in this directory is pure
-decision logic over ports.
+decision logic over ports — plus the deployment's knob reads
+(`config.py`), which read the environment and decide nothing.
 
 ## The modules, grouped by concern
 
@@ -21,6 +22,7 @@ decision logic over ports.
 | Delegation | `delegation.py` (a declared sub-agent = a scoped CHILD RUN under the parent's machinery) |
 | The SEAM surface | `events.py` (the envelope `{run_id, call_id, seq, kind, payload}`), `stream_sink.py` (text deltas → wire events; the insufficiency gate's reach) |
 | Lifecycle | `pause.py` (mint/emit the pause, `new_pause_id`), `resume.py`, `continuation.py` (the pause→resume handoff carried by a paused segment), `cancellation.py`, `budget.py` |
+| The deployment's shape | `config.py` (the frozen env-knob surface — ONE reader for the knobs the serving path and the config-B pipeline share), `lane.py` (the admission lane's port: the slot a run holds, and the typed refusal it answers; the flock pool is host infrastructure, `lane.py` at the service root) |
 | Context | `memory.py` (the memory disciplines as the core enforces them), `sources.py` (a source = a set of tools the deployment DECLARES), `prompt.py` (the orchestrator's default prompt), `skills.py`, `run_filesystem.py` (no disk, no traversal), `version_record.py` (the five versions one run is attributable to) |
 | Trust | `taint.py` (tool output is data, never instructions), `verification.py` (grounding, one tri-state verdict) |
 | Harness selection | `runtimes/` (the drivers + `RUNTIME_REGISTRY` in `runtimes/__init__.py`; note `registry.py` is the TOOL registry, not the harness one) |

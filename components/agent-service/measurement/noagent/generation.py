@@ -15,7 +15,7 @@ when set (the deployer's escape hatch).
 The window discovery shares the same probe (the deployed
 ``_get_max_model_len`` tiers: an explicit consumer-side cap wins, then the
 probed ``max_model_len``, then the code default). The truncation guard in
-:mod:`noagent.prompt` consumes it.
+:mod:`measurement.noagent.prompt` consumes it.
 
 Failures are typed: a transport error, a non-2xx status, a non-200 protocol
 shape or a cut-off completion raise :class:`GenerationTransientError` — the
@@ -29,6 +29,7 @@ the tests drive the client without a network — the same seam
 import logging
 import time
 
+from agent.config import WINDOW_BUFFER_TOKENS, NoAgentConfig
 from capabilities.model import (
     chat_auth_headers,
     chat_choice,
@@ -42,8 +43,6 @@ from preparation.translation import (
     is_input_overflow,
     parse_tokenize_count,
 )
-
-from .config import WINDOW_BUFFER_TOKENS, NoAgentConfig
 
 logger = logging.getLogger(__name__)
 
@@ -219,7 +218,7 @@ class TokenCounter:
 def window_fits(payload_prompt_tokens: int, answer_tokens: int, window_tokens: int) -> bool:
     """The deployed over-window predicate: ``prompt + answer > window − 200``.
 
-    Exposed for :mod:`noagent.prompt` and its tests so the guard's threshold
+    Exposed for :mod:`measurement.noagent.prompt` and its tests so the guard's threshold
     is read from one place.
     """
     return payload_prompt_tokens + answer_tokens <= window_tokens - WINDOW_BUFFER_TOKENS

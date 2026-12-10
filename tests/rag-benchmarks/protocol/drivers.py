@@ -12,7 +12,7 @@
   agent-service container over the venue's exec transport (``docker exec``,
   or ``kubectl exec`` on a Kubernetes venue — ``EVAL_EXEC_BACKEND``) and
   runs it there
-  (where ``noagent.pipeline`` and the serving network position live); the
+  (where ``measurement.noagent.pipeline`` and the serving network position live); the
   driver consumes ``NoAgentResult`` unchanged. In tests the transport is a
   fake — the same calls, no docker.
 * **Config C** — the governed agent seam: a ``POST /v1/runs`` SSE client

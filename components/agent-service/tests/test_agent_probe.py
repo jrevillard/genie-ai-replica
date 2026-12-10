@@ -34,6 +34,7 @@ from conftest import (
 )
 
 from agent.cancellation import CancellationToken
+from agent.config import NoAgentConfig
 from agent.runtime import (
     OUTCOME_ANSWERED,
     OUTCOME_BUDGET_EXHAUSTED,
@@ -52,7 +53,6 @@ from measurement.probe import (
     build_port,
     run_probe,
 )
-from noagent.config import NoAgentConfig
 from preparation.translation import MAX_SANE_TOKENS
 
 PROBE_CONTEXT = CallerContext(user_id="u-1", authorized_graph_names=("GRAPH",))

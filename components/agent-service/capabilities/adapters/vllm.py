@@ -218,7 +218,7 @@ class VllmModelClient:
 
     async def _window_tokens(self) -> int:
         """The window one call must fit — the deployed three tiers of
-        :func:`noagent.generation.resolve_window_tokens`, resolved once per
+        :func:`measurement.noagent.generation.resolve_window_tokens`, resolved once per
         client like the model id; the probed tier is this client's own
         single-discovery capture."""
         if self._window is None:

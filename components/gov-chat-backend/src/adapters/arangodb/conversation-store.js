@@ -512,7 +512,8 @@ function createConversationStore({ getDb }) {
       );
       const failed = [];
       results.forEach((result, i) => {
-        if (result.status === 'rejected') failed.push({ fileId: snapshots[i].fileId, reason: result.reason?.message });
+        if (result.status === 'rejected')
+          failed.push({ fileId: snapshots[i].fileId, reason: result.reason?.message || String(result.reason) });
       });
       return { stored: snapshots.length - failed.length, failed };
     },

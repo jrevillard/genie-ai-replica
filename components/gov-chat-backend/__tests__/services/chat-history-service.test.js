@@ -75,7 +75,6 @@ let mockMessages;
 let mockUserConversations;
 let mockConversationCategories;
 let mockQueryMessages;
-let mockConversationFiles;
 let mockFolders;
 let mockUserFolders;
 let mockFolderConversations;
@@ -94,7 +93,6 @@ beforeEach(() => {
   mockUserConversations = createMockCollection();
   mockConversationCategories = createMockCollection();
   mockQueryMessages = createMockCollection();
-  mockConversationFiles = createMockCollection();
   mockFolders = createMockCollection();
   mockUserFolders = createMockCollection();
   mockFolderConversations = createMockCollection();
@@ -107,7 +105,6 @@ beforeEach(() => {
         userConversations: mockUserConversations,
         conversationCategories: mockConversationCategories,
         queryMessages: mockQueryMessages,
-        conversationFiles: mockConversationFiles,
         folders: mockFolders,
         userFolders: mockUserFolders,
         folderConversations: mockFolderConversations
@@ -284,6 +281,8 @@ describe('ChatHistoryService', () => {
   });
 
   describe('addMessage', () => {
+    afterEach(() => jest.restoreAllMocks());
+
     it('should add message to conversation', async () => {
       mockDb.query.mockResolvedValue(createMockCursor([{ sequence: 0 }]));
       const result = await chatHistoryService.addMessage({
@@ -319,8 +318,18 @@ describe('ChatHistoryService', () => {
       // The id-less doc is skipped; a bare id gets the files/ prefix.
       expect(snapshots.map((snapshot) => snapshot.fileId)).toEqual(['files/a', 'files/bad']);
       expect(snapshots[1]).toMatchObject({ documentName: 'Bad', confidenceScore: 0.4 });
+      // Display fallbacks for a doc that carries none of them.
+      expect(snapshots[0]).toMatchObject({
+        documentName: 'Unknown Document',
+        fileName: 'Unknown File',
+        url: null,
+        labels: [],
+        categoryLabel: ''
+      });
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('files/bad: boom'));
-      store.mockRestore();
+      // The info line claims only the success that happened.
+      expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('Linked 1 reference documents'));
+      expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining('Linked 2 reference documents'));
     });
 
     it('does not fail the message when the store rejects the link', async () => {
@@ -329,6 +338,7 @@ describe('ChatHistoryService', () => {
         .spyOn(chatHistoryService.conversationStore, 'linkReferenceDocuments')
         .mockRejectedValue(new Error('stale handle'));
 
+      const { logger } = require('../../shared-lib');
       await expect(
         chatHistoryService.addMessage({
           conversationId: 'conv-1',
@@ -337,7 +347,8 @@ describe('ChatHistoryService', () => {
           metadata: { source_documents: [{ document_id: 'a' }] }
         })
       ).resolves.toBeDefined();
-      store.mockRestore();
+      expect(store).toHaveBeenCalled();
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('stale handle'));
     });
 
     it('filters the background stats update on the normalized conversation key', async () => {
@@ -623,7 +634,6 @@ describe('ChatHistoryService', () => {
             userConversations: mockUserConversations,
             conversationCategories: mockConversationCategories,
             queryMessages: mockQueryMessages,
-            conversationFiles: mockConversationFiles,
             folders: mockFolders,
             userFolders: mockUserFolders,
             folderConversations: mockFolderConversations
@@ -741,7 +751,6 @@ describe('ChatHistoryService', () => {
           userConversations: mockUserConversations,
           conversationCategories: mockConversationCategories,
           queryMessages: mockQueryMessages,
-          conversationFiles: mockConversationFiles,
           folders: mockFolders,
           userFolders: mockUserFolders,
           folderConversations: mockFolderConversations
@@ -813,7 +822,6 @@ describe('ChatHistoryService', () => {
           userConversations: mockUserConversations,
           conversationCategories: mockConversationCategories,
           queryMessages: mockQueryMessages,
-          conversationFiles: mockConversationFiles,
           folders: mockFolders,
           userFolders: mockUserFolders,
           folderConversations: mockFolderConversations

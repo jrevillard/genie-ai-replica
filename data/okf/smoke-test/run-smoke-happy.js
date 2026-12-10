@@ -104,6 +104,17 @@ async function aqlAll(query, bind) {
 /** Remove every smoke-happy repo + its physical graph, then assert zero leftovers. */
 async function cleanupHappyRepos(db) {
   const repos = await aqlAll(`FOR r IN okf_repositories FILTER r.domain == '${DOMAIN}' RETURN KEEP(r, ['repo_id'])`);
+  // Enumerate the versioned graph names BEFORE the cascade: the remove and
+  // the belt-and-braces purge below delete the meta rows this enumeration
+  // reads — listing them after would always yield an empty set and the
+  // leftover probe would only ever cover OKF_<repo_id>*.
+  const graphNamesByRepo = {};
+  for (const r of repos) {
+    graphNamesByRepo[r.repo_id] = await aqlAll(
+      'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.graph_name != null COLLECT g = m.graph_name RETURN g',
+      { r: r.repo_id }
+    );
+  }
   for (const r of repos) {
     try {
       await repositoryService.remove(r.repo_id, { sub: 'smoke-run' });
@@ -121,15 +132,11 @@ async function cleanupHappyRepos(db) {
   }
   // Physically-dropped proof per repo graph (a removed repo's collections are
   // gone). Versioned serving graphs are named OKF_<slug(name)>_v<N> — derived
-  // from the repo NAME, never the repo_id — so the names are enumerated from
-  // the meta rows BEFORE the cascade removes them.
+  // from the repo NAME, never the repo_id — so the names come from the meta
+  // enumeration taken before the cascade.
   const leftovers = [];
   for (const r of repos) {
-    const graphNames = await aqlAll(
-      'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.graph_name != null COLLECT g = m.graph_name RETURN g',
-      { r: r.repo_id }
-    );
-    const names = [...graphNames, 'OKF_' + r.repo_id];
+    const names = [...(graphNamesByRepo[r.repo_id] || []), 'OKF_' + r.repo_id];
     for (const g of names) {
       for (const suffix of ['_SOURCE', '_ENTITY', '_HAS_SOURCE', '_LINKS_TO']) {
         try {
@@ -400,8 +407,11 @@ async function main() {
       ? pass('re-entry: ingest armed the v2 drain')
       : fail('re-entry ingest -> ' + resp.status + ' ' + JSON.stringify(resp.body).substring(0, 300));
 
-    // Settle-wait v2: the modified concept goes parsed -> indexed (worker +
-    // callback, draining into the v2 graph).
+    // Settle-wait v2: the modified concept goes parsed -> indexed AND the
+    // worker promotes the serving graph (ingested_at set, drain disarmed).
+    // Both conditions matter: ingested_graph_name is written ONLY by the
+    // promote (_settleIngest) and retract nulled it — a row-indexed read
+    // that lands before the promote would find no graph name at all.
     let versionedSettled = false;
     let versionedTerminal = null;
     for (let i = 0; i < 100 && !versionedSettled && !versionedTerminal; i++) {
@@ -413,20 +423,21 @@ async function main() {
           { r: happyRepo }
         )
       )[0];
-      versionedSettled = !!row && row.index_status === 'indexed';
+      const doc = await db.collection('okf_repositories').document(happyRepo);
+      versionedSettled = !!row && row.index_status === 'indexed' && !!doc.ingested_at && doc.rag_drain_active !== true;
       if (row && ['failed', 'rejected'].includes(row.index_status)) versionedTerminal = row.index_status;
     }
     versionedSettled
-      ? pass('version threading: the v2 re-drain re-indexed the modified concept')
+      ? pass('version threading: the v2 re-drain re-indexed the modified concept and the serving graph settled')
       : fail(
           versionedTerminal
             ? 'versioned concept reached terminal ' + versionedTerminal + ' without re-indexing'
-            : 'versioned concept did not re-index in 25 min'
+            : 'versioned concept did not re-index (or the v2 graph never settled) in 25 min'
         );
 
-    // Chunk-stamp check against the SERVING graph (the name is stamped at
-    // ingest-arm; graphs are versioned by repo NAME — OKF_<slug>_v<N> — never
-    // OKF_<repo_id>).
+    // Chunk-stamp check against the SERVING graph (the name is written by the
+    // settle promote; graphs are versioned by repo NAME — OKF_<slug>_v<N> —
+    // never OKF_<repo_id>).
     const servingDoc = await db.collection('okf_repositories').document(happyRepo);
     const servingGraph = servingDoc.ingested_graph_name;
     if (!servingGraph) {

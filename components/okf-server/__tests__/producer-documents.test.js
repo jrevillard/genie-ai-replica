@@ -1007,22 +1007,25 @@ describe('producer-service — startDocumentsConversion + run', () => {
     expect(authedAxios.get.mock.calls.filter((c) => String(c[0]).endsWith('/download'))).toHaveLength(0);
   });
 
-  it('a double database failure retries the close once, then re-arms the sweep for the next start (#1770)', async () => {
+  it('a double database failure retries the close once, then re-arms a TARGETED sweep for the next start (#1770)', async () => {
     // The start fails AND the failed-start close write fails too — the
     // repository would keep a 'queued' conversion no worker will ever run.
     // The close is retried once (a transient blip closes the record right
-    // away); on a second failure the interrupted-conversion sweep is RE-ARMED,
-    // so the next start closes the strand instead of a restart being needed.
+    // away); on a second failure the interrupted-conversion sweep is RE-ARMED
+    // TARGETED to this repository, so the next start closes the strand without
+    // a restart. The targeting matters: the sweep's whole-collection form is
+    // only safe at boot (an empty registry) — a mid-process re-run over every
+    // repository could flip a CONCURRENT conversion's live record to failed.
     mockDocs({ f1: 'alpha.md' });
     await mockDb.collection('okf_repositories').save({ _key: RID, repo_id: RID, name: 'Mine', domain: 'general' });
     const dbService = require('../shared-lib/db-connection-service');
     let closeWriteFailures = 0; // armed at the queued patch: the next N CLOSE WRITES fail
     let closeAttempts = 0;
-    let sweepRuns = 0; // executions of the sweep's MERGE(r.conversion …) statement
+    const sweepTargets = []; // the target bind of each sweep execution (null = whole collection)
     const programQueryImpl = mockDb.query.getMockImplementation();
     mockDb.query.mockImplementation(async (q, bind) => {
       const text = typeof q === 'string' ? q : q && q.query;
-      if (text && text.includes('MERGE(r.conversion')) sweepRuns += 1;
+      if (text && text.includes('MERGE(r.conversion')) sweepTargets.push(bind && bind.target);
       const isClose =
         text && text.includes('UPDATE doc WITH { conversion') && bind && typeof bind.mergeObjects === 'boolean';
       if (isClose) {
@@ -1054,10 +1057,12 @@ describe('producer-service — startDocumentsConversion + run', () => {
       // The close was attempted TWICE (initial + one retry) before giving up.
       expect(closeAttempts).toBe(2);
       // The strand must not outlive the failure: the NEXT start re-runs the
-      // sweep (no restart needed), and the sweep closes the stranded record.
-      const sweepRunsBefore = sweepRuns;
+      // sweep (no restart needed), TARGETED to this repository — a later
+      // re-arm for another repo must never sweep this one wholesale.
+      const sweepsBefore = sweepTargets.length;
       await producer.startDocumentsConversion({ repo_id: RID, file_ids: ['f1'], requested_name: 'x' }).catch(() => {}); // the second start fails in the stamp again — irrelevant here
-      expect(sweepRuns).toBe(sweepRunsBefore + 1);
+      expect(sweepTargets.length).toBe(sweepsBefore + 1);
+      expect(sweepTargets[sweepTargets.length - 1]).toBe(RID);
     } finally {
       dbService.getConnection.mockImplementation(() => Promise.resolve(mockDb));
       mockDb.query.mockImplementation(programQueryImpl);

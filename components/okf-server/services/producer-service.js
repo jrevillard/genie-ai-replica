@@ -1306,23 +1306,25 @@ async function startDocumentsConversion({ repo_id, file_ids, requested_name, cla
       if (!written) {
         logger.warn("Conversion record is not this run's — left untouched", { repo_id });
       }
-    } catch {
+    } catch (patchErr) {
       // The request is already an error; this is the SECOND failure — the
       // repository keeps a 'queued' record it never closes, which blocks its
       // transitions. It must not be a quiet warning.
       // One retry first: a transient blip (a pooled connection dropped) closes
       // the record right here. On a second failure the interrupted-conversion
-      // sweep is RE-ARMED (#1770): it is a one-shot latch that has already run
-      // this process, so without this the strand would survive until the next
-      // restart — the next start re-runs the sweep's query and closes it.
+      // sweep is RE-ARMED for THIS repository (#1770): it is a one-shot latch
+      // that has already run this process, so without this the strand would
+      // survive until the next restart — the next start re-runs the sweep's
+      // query, targeted to this repo, and closes it.
+      logger.warn('Failed-start record write failed once — retrying', { repo_id, error: patchErr.message });
       try {
         await closeConversionIfOwned(repo_id, queued.started_at, close, restore);
       } catch (retryErr) {
-        logger.error('Failed-start record could not be written — the repository keeps a queued conversion', {
-          repo_id,
-          error: retryErr.message
-        });
-        crawlConversion.armInterruptedSweep();
+        logger.error(
+          'Failed-start record could not be written twice — the repository keeps a queued conversion until the next start re-sweeps it',
+          { repo_id, first_error: patchErr.message, retry_error: retryErr.message }
+        );
+        crawlConversion.armInterruptedSweep(repo_id);
       }
     }
     // The reservation must not outlive a failed start — the repo is free again.

@@ -477,6 +477,32 @@ function createConversationStore({ getDb }) {
       `);
     },
 
+    async appendMessage({ conversationId, content, sender, timestamp, readStatus, metadata }) {
+      const convKey = documentKey(conversationId);
+      // The next sequence is read then written: two concurrent appends can
+      // pick the same number (no unique index on it) -- tracked in #2497.
+      const [latest] = await all(lastMessageOf(aql`${convKey}`));
+      // ?? 0: a legacy row without the field must not poison the sequence to NaN.
+      const latestSequence = latest?.sequence ?? 0;
+
+      const saved = await getDb()
+        .collection('messages')
+        .save(
+          {
+            conversationId: convKey,
+            content,
+            timestamp: timestamp || new Date().toISOString(),
+            sender,
+            sequence: latestSequence + 1,
+            readStatus: readStatus ?? true,
+            metadata: metadata || {}
+          },
+          { returnNew: true }
+        );
+      // save() answers metadata only; the port promises the stored document.
+      return saved.new;
+    },
+
     async ensureMessageQueryLink({ queryId, messageId, responseType, confidenceScore }) {
       const from = `queries/${documentKey(queryId)}`;
       const to = `messages/${documentKey(messageId)}`;

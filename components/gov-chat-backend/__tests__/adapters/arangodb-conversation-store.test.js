@@ -557,6 +557,26 @@ describe('adapters/arangodb conversation-store', () => {
     });
   });
 
+  it('appends a message as the next sequence of its conversation', async () => {
+    const db = fakeDb();
+    // The driver answers metadata plus `new` when asked (returnNew).
+    const messages = {
+      save: jest.fn((doc) => Promise.resolve({ _key: 'm2', _id: 'messages/m2', new: { _key: 'm2', ...doc } }))
+    };
+    db.collection = jest.fn(() => messages);
+    db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue([{ sequence: 4 }]) });
+
+    const saved = await createConversationStore({ getDb: () => db }).appendMessage({
+      conversationId: 'conversations/c1',
+      content: 'hi',
+      sender: 'user'
+    });
+
+    expect(saved).toMatchObject({ _key: 'm2', conversationId: 'c1', sequence: 5, readStatus: true, metadata: {} });
+    expect(messages.save.mock.calls[0][1]).toEqual({ returnNew: true });
+    expect(Object.values(db.query.mock.calls[0][0].bindVars)).toContain('c1');
+  });
+
   it('binds each query the identifier it filters on', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });

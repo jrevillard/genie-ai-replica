@@ -39,7 +39,12 @@ jest.mock('../../middleware/errors', () => ({
 
 function createMockCollection() {
   return {
-    save: jest.fn().mockResolvedValue({ _key: 'doc-1' }),
+    // Like arangojs: metadata only, plus `new` when asked for it.
+    save: jest
+      .fn()
+      .mockImplementation(async (doc, opts) =>
+        opts && opts.returnNew ? { _key: 'doc-1', new: { ...doc, _key: 'doc-1' } } : { _key: 'doc-1' }
+      ),
     update: jest.fn().mockImplementation(async (_id, data, opts) => {
       if (opts && opts.returnNew) {
         return { new: { _key: _id, ...data } };
@@ -199,7 +204,8 @@ describe('ChatHistoryService', () => {
       'searchConversations',
       'searchFolders',
       'findRecentConversations',
-      'ensureMessageQueryLink'
+      'ensureMessageQueryLink',
+      'appendMessage'
     ];
 
     it.each(PORT_METHODS)('refuses a connector without %s', async (missing) => {
@@ -287,6 +293,24 @@ describe('ChatHistoryService', () => {
       });
       expect(mockMessages.save).toHaveBeenCalled();
       expect(result).toBeDefined();
+    });
+
+    it('filters the background stats update on the normalized conversation key', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([{ sequence: 0 }]));
+
+      await chatHistoryService.addMessage({
+        conversationId: 'conversations/conv-1',
+        content: 'Hello',
+        sender: 'user'
+      });
+
+      // The stats UPDATE, found by its own text (not by call order); its
+      // interpolated values carry the bare key, never the full document id.
+      const statsCall = mockDb.query.mock.calls
+        .map(([template]) => template)
+        .find((template) => template.strings.join('?').includes('UPDATE doc WITH'));
+      expect(statsCall.values).toContain('conv-1');
+      expect(statsCall.values).not.toContain('conversations/conv-1');
     });
 
     it('should throw when conversationId is missing', async () => {

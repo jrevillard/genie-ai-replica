@@ -61,6 +61,10 @@
 //   and returns created=true. The link is returned AS STORED (its ArangoDB
 //   fields included) because the HTTP layer echoes it to the caller; shaping
 //   it is a change to make with those consumers.
+// @property {(message: {conversationId: string, content: string, sender: string, timestamp?: string, readStatus?: boolean, metadata?: Object}) => Promise<Object>} appendMessage
+//   Stores a message as the next one of its conversation (sequence assigned
+//   by the store) and returns the stored document. The conversation id is
+//   normalized to its key.
 // Implemented by adapters/arangodb/conversation-store. Wired by the legacy
 // chat-history service during the migration; the host injects it once that
 // service moves.

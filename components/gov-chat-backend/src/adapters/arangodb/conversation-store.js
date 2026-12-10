@@ -477,6 +477,33 @@ function createConversationStore({ getDb }) {
       `);
     },
 
+    async appendMessage({ conversationId, content, sender, timestamp, readStatus, metadata }) {
+      const convKey = documentKey(conversationId);
+      // The next sequence is read then written: two concurrent appends can
+      // pick the same number (no unique index on it) -- pre-existing, see
+      // the eventual store slice.
+      const sequenceCursor = await getDb().query(aql`
+        FOR msg IN messages
+          FILTER msg.conversationId == ${convKey}
+          SORT msg.sequence DESC
+          LIMIT 1
+          RETURN msg.sequence
+      `);
+      const latestSequence = (await sequenceCursor.next()) || 0;
+
+      return getDb()
+        .collection('messages')
+        .save({
+          conversationId: convKey,
+          content,
+          timestamp: timestamp || new Date().toISOString(),
+          sender,
+          sequence: latestSequence + 1,
+          readStatus: readStatus !== undefined ? readStatus : true,
+          metadata: metadata || {}
+        });
+    },
+
     async ensureMessageQueryLink({ queryId, messageId, responseType, confidenceScore }) {
       const from = `queries/${documentKey(queryId)}`;
       const to = `messages/${documentKey(messageId)}`;

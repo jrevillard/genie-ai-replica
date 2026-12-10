@@ -313,12 +313,14 @@ def caller_identity_from_claims(claims: dict[str, Any]) -> str:
     subject = claims.get("sub")
     if not isinstance(issuer, str) or not isinstance(subject, str) or not subject.strip():
         raise UserUnauthorized("bearer carries no usable identity (iss/sub)")
-    # Rewrite EXACTLY the accepted internal issuer form — the validator's
-    # own second set member — never a prefix of it: a host that merely
-    # extends the internal base's path passes through untouched.
-    realm = _realm()
-    if issuer == f"{_internal_base()}/realms/{realm}":
-        issuer = f"{_public_base()}/realms/{realm}"
+    # The validator's accepted-issuer set is the ONE home of the accepted
+    # forms: the canonical composite pins the PUBLIC member, and a token
+    # stamped with any OTHER accepted member (the internal mint host) is
+    # rewritten onto it. A host that merely extends a base's path is not a
+    # set member and passes through untouched.
+    canonical = f"{_public_base()}/realms/{_realm()}"
+    if issuer != canonical and issuer in _expected_issuers():
+        issuer = canonical
     return f"{issuer}#{subject.strip()}"
 
 

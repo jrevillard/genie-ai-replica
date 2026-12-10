@@ -24,6 +24,7 @@ import json
 
 import pytest
 from conftest import (
+    CALLER_IDENTITY,
     ENDPOINT,
     AgentFakePort,
     FakeConceptSource,
@@ -67,7 +68,6 @@ from preparation.registry import LanguageRegistry
 from preparation.translation import TranslationClient, TranslationInputTooLongError
 
 CONTEXT = CallerContext(authorized_graph_names=("GRAPH",))
-CALLER_IDENTITY = "u-1"
 
 
 class FakePreparer:

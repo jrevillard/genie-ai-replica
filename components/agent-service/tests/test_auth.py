@@ -449,7 +449,7 @@ def test_the_derived_identity_leaves_a_path_extension_issuer_untouched(service_a
     — the prefix anchor it replaced mangled this shape (the f=1 review's
     near-miss)."""
     issuer = f"{service_auth.internal_issuer()}/auth"
-    claims = {"iss": issuer, "sub": service_auth.subject()}
+    claims = service_auth.claims(iss=issuer)
     assert auth.caller_identity_from_claims(claims) == f"{issuer}#{service_auth.subject()}"
 
 
@@ -463,6 +463,5 @@ def test_the_derived_identity_is_idempotent_when_the_bases_are_equal(service_aut
     the extension pin's catch)."""
     monkeypatch.setenv("KEYCLOAK_URL", "http://keycloak:8080")
     monkeypatch.setenv("KEYCLOAK_INTERNAL_URL", "http://keycloak:8080")
-    issuer = "http://keycloak:8080/realms/genie"
-    claims = {"iss": issuer, "sub": service_auth.subject()}
-    assert auth.caller_identity_from_claims(claims) == f"{issuer}#{service_auth.subject()}"
+    claims = service_auth.claims(iss="http://keycloak:8080/realms/genie")
+    assert auth.caller_identity_from_claims(claims) == f"http://keycloak:8080/realms/genie#{service_auth.subject()}"

@@ -1118,10 +1118,6 @@ class QueryService {
     }
     const labels = Array.isArray(queryData?.context?.serviceLabels) ? queryData.context.serviceLabels : [];
     const requestedLabels = [...new Set(labels.filter((label) => typeof label === 'string' && label.trim()))];
-    // NO identity here (#2502, ADR agentic-018 P9/T12): the agent service
-    // derives the caller's identity from the validated bearer at its own
-    // ingress — a user_id in this context would be refused as an unknown
-    // field, never honored.
     return {
       authorized_graph_names: graphSet,
       authorized_repos: authorizedRepos,

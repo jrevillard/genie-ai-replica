@@ -167,8 +167,9 @@ def build_context(case: dict):
 
     raw = case.get("context") or {}
     graphs = tuple(raw.get("authorized_graph_names") or ()) or (default_graph(),)
-    # AUTHORIZATION only (#2502): the context carries NO identity — the
-    # serving seam derives it from the validated bearer at its ingress.
+    # AUTHORIZATION only (#2502): the context carries NO identity. Config B
+    # runs below the serving seam (no run request, no bearer-derived
+    # identity); its bearer is the corpus-read credential only.
     return CallerContext(
         authorized_graph_names=graphs,
         # The repo→graph mapping the contract carries — the OKF read scope

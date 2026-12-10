@@ -14,6 +14,7 @@ import asyncio
 
 import pytest
 from conftest import (
+    CALLER_IDENTITY,
     GOVERNED_CONTEXT,
     FakeConceptSource,
     FakeMemoryStore,
@@ -35,10 +36,6 @@ from capabilities.memory import MemoryItem, MemoryKind, MemoryProvenance, Memory
 from lane import AdmissionLane
 
 _ANSWER_SCRIPT = multihop_turns(answer="the answer", judge_reply='{"verdict": "grounded"}')
-
-# The caller identity the ingress derives (#2502) — the request carries it
-# outside the body's context.
-CALLER_IDENTITY = "u-1"
 
 
 def _episode(

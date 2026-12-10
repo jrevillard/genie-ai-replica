@@ -19,6 +19,7 @@ from types import SimpleNamespace
 
 import pytest
 from conftest import (
+    CALLER_IDENTITY,
     PAUSE_SECRET,
     FakeConceptSource,
     FakeMetadataSource,
@@ -49,7 +50,6 @@ from pipelines.errand import ERRAND, ERRAND_PATIENT_NAME, bind_executors
 
 QUESTION = "book the earliest slot"
 CONTEXT = CallerContext(authorized_graph_names=("GRAPH",))
-CALLER_IDENTITY = "u-1"
 PAUSE_TEMPLATE = {"slot_id": PAUSE_SLOT_MARKER, "patient_name": ERRAND_PATIENT_NAME}
 
 
@@ -229,7 +229,7 @@ def test_the_resume_dispatches_the_write_once_and_confirms_by_reading(tmp_path):
                 bearer="tok-1",
                 plan="errand",
                 resume=ResumeBody(continuation=raw, decisions=(PauseDecision(call_index=0, chosen_option="s2"),)),
-                caller_identity="u-1",
+                caller_identity=CALLER_IDENTITY,
             ),
             sink=events.append,
         )
@@ -309,7 +309,7 @@ def test_a_refused_booking_settles_as_the_declined_answer_without_a_read(tmp_pat
                 bearer="tok-1",
                 plan="errand",
                 resume=ResumeBody(continuation=raw, decisions=(PauseDecision(call_index=0, approve=False),)),
-                caller_identity="u-1",
+                caller_identity=CALLER_IDENTITY,
             ),
             sink=events.append,
         )
@@ -375,7 +375,7 @@ def test_an_option_outside_the_found_slots_is_refused_before_any_dispatch(tmp_pa
                 bearer="tok-1",
                 plan="errand",
                 resume=ResumeBody(continuation=raw, decisions=(PauseDecision(call_index=0, chosen_option="s9"),)),
-                caller_identity="u-1",
+                caller_identity=CALLER_IDENTITY,
             ),
             sink=events.append,
         )

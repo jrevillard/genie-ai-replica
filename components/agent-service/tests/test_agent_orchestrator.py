@@ -21,6 +21,7 @@ from functools import partial
 
 import pytest
 from conftest import (
+    CALLER_IDENTITY,
     PAUSE_SECRET,
     REQUIRED_KNOBS,
     AgentFakePort,
@@ -76,9 +77,6 @@ from lane import AdmissionLane
 from measurement.probe import PROBE_SYSTEM_PROMPT
 
 CONTEXT = CallerContext(authorized_graph_names=("GRAPH",))
-# The caller identity the ingress derives (#2502) — the request carries it
-# outside the body's context.
-CALLER_IDENTITY = "u-1"
 
 
 def _orchestrator(model, port, lane_dir, *, config=None, slots=1, approval=None):

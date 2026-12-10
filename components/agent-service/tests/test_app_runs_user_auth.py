@@ -131,21 +131,14 @@ def test_an_idp_outage_answers_503_not_401(service_auth, monkeypatch):
 
 
 def test_a_pre_deploy_continuation_resumes_over_the_authenticated_leg(service_auth):
-    """Acceptance (b) of #2369, the authenticated half: a continuation
-    minted by the pre-#2502 code — its binding is the ``iss#sub`` composite
-    the old body field carried — crosses the gate on a resume; the ingress
-    treats a resume like any run."""
-    body = _resume_body(_minted_continuation(service_auth), bearer=_bearer(service_auth))
-    with TestClient(app_module.app) as client:
-        response = client.post("/v1/runs", json=body)
-    assert _is_auth_pass(response)
-
-
-def test_the_same_continuation_with_a_bearer_reaches_the_resume_chain(service_auth):
-    """Acceptance (b) of #2369, the served half: the pre-deploy continuation
-    with a valid bearer crosses the ingress and reaches the orchestrator's
-    own resume validation (the continuation's user binding stays a
-    consistency check there, not an ingress decision)."""
+    """Acceptance (b) of #2369: a continuation minted by the pre-#2502
+    code — its binding is the ``iss#sub`` composite the old body field
+    carried — crosses the ingress on a resume and reaches the
+    orchestrator's own resume validation (the binding stays a consistency
+    check there, not an ingress decision); the ingress treats a resume
+    like any run. The forged-identity variant this test used to carry is
+    impossible since #2502: a body that names a user is refused at the
+    parse (``test_a_body_carrying_context_user_id_is_refused_422``)."""
     body = _resume_body(_minted_continuation(service_auth), bearer=_bearer(service_auth))
     with TestClient(app_module.app) as client:
         response = client.post("/v1/runs", json=body)
@@ -185,4 +178,4 @@ def test_the_run_request_carries_the_bearer_and_the_derived_identity(service_aut
     with TestClient(app_module.app) as client:
         client.post("/v1/runs", json=body)
     assert captured["bearer"] == body["bearer"]
-    assert captured["caller_identity"] == f"{service_auth.public_issuer()}#{service_auth.subject()}"
+    assert captured["caller_identity"] == service_auth.identity()

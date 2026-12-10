@@ -13,6 +13,7 @@ from functools import partial
 
 import pytest
 from conftest import (
+    CALLER_IDENTITY,
     SHIPPED_CATALOG,
     FakeConceptSource,
     FakeMetadataSource,
@@ -246,9 +247,6 @@ def _orchestrator_with(model, port, tmp_path):
         metadata_source=FakeMetadataSource(),
         concept_source=FakeConceptSource(),
     )
-
-
-CALLER_IDENTITY = "u-1"
 
 
 def _request(**overrides):

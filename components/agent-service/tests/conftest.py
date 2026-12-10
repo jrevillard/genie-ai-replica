@@ -257,6 +257,11 @@ def verifier_config(**overrides) -> "VllmModelConfig":
 GOVERNED_CONTEXT = CallerContext(authorized_graph_names=("GRAPH",))
 """The one caller context the governed-answer-path suites share."""
 
+CALLER_IDENTITY = "u-1"
+"""The caller identity the orchestrator-level suites carry on their
+requests — the value the ingress derives in production (#2502); the
+request-level suites mint their own composite from the auth harness."""
+
 
 class LoopRunner:
     """The loop over the runtime port, with the run's inputs built per call.

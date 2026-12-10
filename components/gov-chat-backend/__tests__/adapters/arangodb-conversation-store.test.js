@@ -224,9 +224,9 @@ describe('adapters/arangodb conversation-store', () => {
 
       expect(page).toEqual(['userConversations']);
       expect(totalCount).toBe('userConversations');
-      expect(pageAql).toContain('msg.conversationId == PARSE_IDENTIFIER(conversation._id).key');
       expect(db.query).toHaveBeenCalledTimes(2);
       const [pageAql, countAql] = db.query.mock.calls.map(([template]) => template.query);
+      expect(pageAql).toContain('msg.conversationId == PARSE_IDENTIFIER(conversation._id).key');
       // Both legs read the edge collection from the caller's user id.
       for (const text of [pageAql, countAql]) {
         expect(text).toMatch(/IN userConversations\b/);

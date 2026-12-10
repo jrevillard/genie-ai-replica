@@ -784,12 +784,19 @@ class ChatHistoryService {
         throw new Error('Message does not belong to the specified conversation');
       }
 
-      // '' responseType means absent (||); a confidence of 0 is legal (??).
+      // '' responseType means absent (||); a confidence of 0 is legal but a
+      // non-numeric value is junk, not a score.
+      const rawConfidence = options.confidenceScore;
+      // Number('') is 0 and finite: an empty field is junk, not a score.
+      const confidenceScore =
+        rawConfidence != null && rawConfidence !== '' && Number.isFinite(Number(rawConfidence))
+          ? Number(rawConfidence)
+          : 1.0;
       const { created, link: edge } = await this.conversationStore.ensureMessageQueryLink({
         queryId,
         messageId,
         responseType: options.responseType || 'primary',
-        confidenceScore: options.confidenceScore ?? 1.0
+        confidenceScore
       });
 
       if (!created) {

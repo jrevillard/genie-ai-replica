@@ -9,7 +9,7 @@ mints the scoped smoke tokens.
 | Script | What it proves |
 |---|---|
 | `run-smoke.js` | The whole write-side control plane end-to-end: import, publish, ingest, labels, ACL, PII, cleanup (and both scoped and scopeless token paths). |
-| `run-smoke-happy.js` | Happy path only — import `kenya-bundle-clean` (5 conforming concepts), publish, approve. |
+| `run-smoke-happy.js` | The full clean-bundle lifecycle on a dedicated repo: zip import (`kenya-bundle-clean`, 5 conforming concepts), the lifecycle walk (submit → approve → publish v1 → ingest), the RAG drain, then the version-threading re-entry (modified re-import → retract → publish v2 → ingest) and the chunk `bundle_version=1` stamps. |
 | `run-smoke-building-gate.js` | The building gate: mutations refused while a conversion/indexing run is active. |
 | `run-smoke-import-documents.js` | The document→OKF import pipeline (mode B). |
 | `run-smoke-lifecycle.js` | The lifecycle state machine: submit → review → approve, per-transition refusals. |
@@ -39,6 +39,17 @@ Tokens: `node mint-tokens.mjs` prints the `OKF_SMOKE_TOKEN_*` values
 (scoped `okf:smoke:{repo}:read` on the smoke repo, plus the admin token).
 Bundles live on the container at `/app/<name>` — the script headers show
 the exact `docker cp` set per script.
+
+## Venue-run requirement (2026-12-10 re-anchor, #1945)
+
+`run-smoke-happy.js` was re-anchored to the lifecycle walk (the #1568
+pattern run-smoke.js already follows) and **has not executed live since**:
+the re-anchor shipped from a venue with no okf-server (no docker, and the
+shared k8s stack runs `OKF_ENABLED=0`). Only static checks covered it
+(`node --check`, prettier, and source-verified contracts for every route,
+gate and response shape it asserts). First run needs a venue with a live
+okf-server + worker + dataprep drain; budget ~30–60 min for the two drains
+plus the settle windows.
 
 ## Removed one-shots (2026-11-02 review round)
 

@@ -592,6 +592,7 @@ describe('adapters/arangodb conversation-store', () => {
       documents: [{ fileId: 'a' }, { fileId: 'files/bad' }]
     });
 
+    expect(db.collection).toHaveBeenCalledWith('conversationFiles');
     expect(result).toEqual({ stored: 1, failed: [{ fileId: 'files/bad', reason: 'boom' }] });
     expect(conversationFiles.save).toHaveBeenCalledTimes(2);
     // A bare id is stored as a full document id; the batch ids are stamped.

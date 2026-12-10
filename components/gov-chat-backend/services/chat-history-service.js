@@ -208,6 +208,8 @@ class ChatHistoryService {
       if (messageData.metadata && Array.isArray(messageData.metadata.source_documents)) {
         const documents = [];
         for (const doc of messageData.metadata.source_documents) {
+          // A malformed entry must not fail the already-stored message.
+          if (!doc || typeof doc !== 'object') continue;
           const rawId = doc.document_id || doc.id;
           if (!rawId) continue;
           documents.push({

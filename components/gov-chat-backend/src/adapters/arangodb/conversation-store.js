@@ -443,7 +443,12 @@ function createConversationStore({ getDb }) {
       return (await cursor.next()) || null;
     },
 
-    async searchConversations(userKey, searchTerm, { limit = 20, offset = 0, includeArchived = false } = {}) {
+    async searchConversations(userKey, searchTerm, page = {}) {
+      // ?? not a destructuring default: nullish is normalized too, and a
+      // legal limit of 0 stays 0.
+      const limit = page.limit ?? 20;
+      const offset = page.offset ?? 0;
+      const includeArchived = page.includeArchived ?? false;
       return all(aql`
         FOR edge IN userConversations
           FILTER edge._from == ${userDocId(userKey)}
@@ -482,7 +487,8 @@ function createConversationStore({ getDb }) {
       `);
     },
 
-    async searchFolders(userKey, searchTerm, { includeArchived = false } = {}) {
+    async searchFolders(userKey, searchTerm, filters = {}) {
+      const includeArchived = filters.includeArchived ?? false;
       return all(aql`
         FOR edge IN userFolders
           FILTER edge._from == ${userDocId(userKey)}

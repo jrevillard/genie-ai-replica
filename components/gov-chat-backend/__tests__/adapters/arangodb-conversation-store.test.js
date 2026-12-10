@@ -455,24 +455,30 @@ describe('adapters/arangodb conversation-store', () => {
   });
 
   it.each([
-    ['searchConversations', { limit: 5, offset: 10, includeArchived: true }, ['users/u1', true, 'tax', 10, 5]],
-    ['searchFolders', { includeArchived: false }, ['users/u1', false, 'tax']]
-  ])('%s searches the user edges and binds its filters', async (method, options, binds) => {
+    [
+      'searchConversations',
+      'userConversations',
+      { limit: 5, offset: 10, includeArchived: true },
+      ['users/u1', true, 'tax', 10, 5],
+      ['conv.title', 'conv.lastMessage', 'conv.category', 'conv.tags', 'msg.content']
+    ],
+    [
+      'searchFolders',
+      'userFolders',
+      { includeArchived: false },
+      ['users/u1', false, 'tax'],
+      ['folder.name', 'folder.description', 'parentFolderId == folder._key']
+    ]
+  ])('%s searches %s and binds its filters', async (method, collection, options, binds, predicates) => {
     const db = fakeDb();
 
     await createConversationStore({ getDb: () => db })[method]('u1', 'tax', options);
 
     expect(db.query).toHaveBeenCalledTimes(1);
     const [template] = db.query.mock.calls[0];
-    expect(template.query).toMatch(/IN user(Conversations|Folders)\b/);
-    if (method === 'searchConversations') {
-      for (const predicate of ['conv.title', 'conv.lastMessage', 'conv.category', 'conv.tags', 'msg.content']) {
-        expect(template.query).toContain(predicate);
-      }
-    } else {
-      for (const predicate of ['folder.name', 'folder.description', 'parentFolderId == folder._key']) {
-        expect(template.query).toContain(predicate);
-      }
+    expect(template.query).toMatch(new RegExp(`IN ${collection}\\b`));
+    for (const predicate of predicates) {
+      expect(template.query).toContain(predicate);
     }
     expect(Object.values(template.bindVars)).toEqual(binds);
   });

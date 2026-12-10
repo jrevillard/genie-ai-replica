@@ -138,9 +138,7 @@ function createJobRegistry({ prefix, cap = 100, db = null }) {
       // delays no sibling's renewal toward the stale window.
       await Promise.all(
         running.map((job) =>
-          handle
-            .query(LEASE_RENEW_AQL, { key: job.job_id, instance: OWNER_INSTANCE, at: nowIso() })
-            .catch(() => {})
+          handle.query(LEASE_RENEW_AQL, { key: job.job_id, instance: OWNER_INSTANCE, at: nowIso() }).catch(() => {})
         )
       );
     }

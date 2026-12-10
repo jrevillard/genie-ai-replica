@@ -530,6 +530,42 @@ function createConversationStore({ getDb }) {
       return { stored: rows.length - failed.length, failed };
     },
 
+    async markMessagesAsRead(conversationId, messageIds) {
+      const convKey = documentKey(conversationId);
+      if (messageIds != null && !Array.isArray(messageIds)) {
+        throw new TypeError('messageIds must be an array when provided');
+      }
+      const ids = messageIds || [];
+      // Two statements on purpose: a `LENGTH(@ids) == 0 OR msg._key IN @ids`
+      // filter may stop ArangoDB from using the _key primary index, and the
+      // named case is exactly the indexed one. Both filter BEFORE the update
+      // (after it, they would only hide rows while still writing them).
+      const updated = ids.length
+        ? await all(aql`
+            FOR msg IN messages
+              FILTER msg._key IN ${ids} AND msg.conversationId == ${convKey} AND msg.readStatus == false
+              UPDATE msg WITH { readStatus: true } IN messages
+              RETURN NEW._key
+          `)
+        : await all(aql`
+            FOR msg IN messages
+              FILTER msg.conversationId == ${convKey} AND msg.readStatus == false
+              UPDATE msg WITH { readStatus: true } IN messages
+              RETURN NEW._key
+          `);
+      return { count: updated.length, ids: updated };
+    },
+
+    async touchUserConversation(conversationId) {
+      // The owner edge is resolved here: the caller knows a conversation, not
+      // a user document id. One round trip, no owner lookup in the service.
+      await all(aql`
+        FOR edge IN userConversations
+          FILTER edge._to == ${'conversations/' + documentKey(conversationId)} AND edge.role == 'owner'
+          UPDATE edge WITH { lastViewedAt: ${new Date().toISOString()} } IN userConversations
+      `);
+    },
+
     async ensureMessageQueryLink({ queryId, messageId, responseType, confidenceScore }) {
       const from = `queries/${documentKey(queryId)}`;
       const to = `messages/${documentKey(messageId)}`;

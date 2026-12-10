@@ -603,6 +603,44 @@ describe('adapters/arangodb conversation-store', () => {
     });
   });
 
+  it('marks the named messages read, or all of them', async () => {
+    const db = fakeDb();
+    // RETURN NEW._key: the rows are ids.
+    db.query.mockResolvedValue({ all: jest.fn().mockResolvedValue(['m1']) });
+    const store = createConversationStore({ getDb: () => db });
+
+    await expect(store.markMessagesAsRead('conversations/c1', ['m1'])).resolves.toEqual({
+      count: 1,
+      ids: ['m1']
+    });
+    const named = db.query.mock.calls[0][0];
+    // The key is normalized: the stored field carries the bare key.
+    expect(Object.values(named.bindVars)).toEqual(expect.arrayContaining([['m1'], 'c1']));
+    expect(Object.values(named.bindVars)).not.toContain('conversations/c1');
+    // The filter (both ends) runs before the update.
+    expect(named.query.indexOf('FILTER msg._key IN @')).toBeLessThan(named.query.indexOf('UPDATE msg'));
+    expect(named.query.indexOf('msg.conversationId == @')).toBeLessThan(named.query.indexOf('UPDATE msg'));
+
+    await store.markMessagesAsRead('c1', null);
+    expect(db.query.mock.calls[1][0].query).toContain('msg.conversationId == @');
+    // The "all" branch, not the named one.
+    expect(db.query.mock.calls[1][0].query).not.toContain('msg._key IN @');
+
+    await expect(store.markMessagesAsRead('c1', 'm1')).rejects.toThrow(/must be an array/);
+  });
+
+  it('touches the user conversation edge', async () => {
+    const db = fakeDb();
+    const store = createConversationStore({ getDb: () => db });
+
+    await store.touchUserConversation('conversations/c1');
+    const touchAql = db.query.mock.calls[0][0];
+    expect(touchAql.query).toMatch(/IN userConversations\b/);
+    // The owner edge is resolved inside the store from the conversation id.
+    expect(touchAql.query).toContain("edge.role == 'owner'");
+    expect(Object.values(touchAql.bindVars)).toEqual(expect.arrayContaining(['conversations/c1']));
+  });
+
   it('binds each query the identifier it filters on', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });

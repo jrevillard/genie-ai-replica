@@ -202,7 +202,9 @@ describe('ChatHistoryService', () => {
       'findRecentConversations',
       'ensureMessageQueryLink',
       'appendMessage',
-      'linkReferenceDocuments'
+      'linkReferenceDocuments',
+      'markMessagesAsRead',
+      'touchUserConversation'
     ];
 
     it.each(PORT_METHODS)('refuses a connector without %s', async (missing) => {
@@ -388,6 +390,22 @@ describe('ChatHistoryService', () => {
   });
 
   describe('markMessagesAsRead', () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    it('swallows a failing lastViewedAt touch', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([{ _key: 'msg-1' }]));
+      jest
+        .spyOn(chatHistoryService.conversationStore, 'touchUserConversation')
+        .mockRejectedValue(new Error('db hiccup'));
+      const { logger } = require('../../shared-lib');
+
+      await expect(chatHistoryService.markMessagesAsRead('conv-1', ['msg-1'])).resolves.toMatchObject({ count: 1 });
+
+      // The rejection is handled by the chain's catch, not left unhandled.
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('db hiccup'));
+    });
+
     it('should mark messages as read', async () => {
       mockDb.query.mockResolvedValue(createMockCursor([{ _key: 'msg-1' }]));
       const result = await chatHistoryService.markMessagesAsRead('conv-1', ['msg-1']);
@@ -810,79 +828,6 @@ describe('ChatHistoryService', () => {
     });
   });
 
-  describe('updateQueryResponseTime', () => {
-    it('should update response time for a query', async () => {
-      const mockQueries = createMockCollection();
-      mockQueries.update.mockResolvedValueOnce({
-        new: { _key: 'query-1', responseTime: 2500 }
-      });
-      mockDb.collection.mockImplementation((name) => {
-        if (name === 'queries') return mockQueries;
-        const map = {
-          conversations: mockConversations,
-          messages: mockMessages,
-          userConversations: mockUserConversations,
-          conversationCategories: mockConversationCategories,
-          queryMessages: mockQueryMessages,
-          folders: mockFolders,
-          userFolders: mockUserFolders,
-          folderConversations: mockFolderConversations
-        };
-        return map[name] || createMockCollection();
-      });
-
-      const result = await chatHistoryService.updateQueryResponseTime('query-1', 2500);
-      expect(result.responseTime).toBe(2500);
-      expect(mockQueries.update).toHaveBeenCalledWith('query-1', expect.objectContaining({ responseTime: 2500 }), {
-        returnNew: true
-      });
-    });
-
-    it('should throw when queryId is missing', async () => {
-      await expect(chatHistoryService.updateQueryResponseTime(null, 1000)).rejects.toThrow(
-        'queryId and responseTime are required'
-      );
-    });
-
-    it('should throw when responseTime is missing', async () => {
-      await expect(chatHistoryService.updateQueryResponseTime('query-1')).rejects.toThrow(
-        'queryId and responseTime are required'
-      );
-    });
-
-    it('should accept zero as valid responseTime', async () => {
-      const mockQueries = createMockCollection();
-      mockQueries.update.mockResolvedValueOnce({ new: { _key: 'query-1', responseTime: 0 } });
-      mockDb.collection.mockImplementation((name) => {
-        if (name === 'queries') return mockQueries;
-        return createMockCollection();
-      });
-
-      const result = await chatHistoryService.updateQueryResponseTime('query-1', 0);
-      expect(result.responseTime).toBe(0);
-    });
-  });
-
-  describe('getConversationOwnerId', () => {
-    it('should return owner user key', async () => {
-      mockDb.query.mockResolvedValue(createMockCursor(['user-1']));
-      const result = await chatHistoryService.getConversationOwnerId('conv-1');
-      expect(result).toBe('user-1');
-    });
-
-    it('should return null when no owner found', async () => {
-      mockDb.query.mockResolvedValue(createMockCursor([]));
-      const result = await chatHistoryService.getConversationOwnerId('conv-1');
-      expect(result).toBeNull();
-    });
-
-    it('should return null on database error', async () => {
-      mockDb.query.mockRejectedValue(new Error('DB error'));
-      const result = await chatHistoryService.getConversationOwnerId('conv-1');
-      expect(result).toBeNull();
-    });
-  });
-
   describe('findConversationFolder', () => {
     it('should return folder containing the conversation', async () => {
       mockDb.query.mockResolvedValue(
@@ -1098,9 +1043,9 @@ describe('ChatHistoryService', () => {
         .mockResolvedValueOnce(createMockCursor([{ _key: 'uf-1' }])) // permission check
         .mockResolvedValueOnce(createMockCursor(conversationLinks)) // folder conversations
         .mockResolvedValueOnce(createMockCursor([])) // child folders (none)
-        .mockResolvedValueOnce(createMockCursor([{ _key: 'conv-1' }])) // getConversationOwnerId (conv-1 exists)
-        .mockResolvedValueOnce(createMockCursor([{ _key: 'conv-2' }])) // getConversationOwnerId (conv-2 exists)
-        .mockResolvedValueOnce(createMockCursor([{ _key: 'conv-3' }])) // getConversationOwnerId (conv-3 exists)
+        .mockResolvedValueOnce(createMockCursor([{ _key: 'conv-1' }])) // permission check for conv-1
+        .mockResolvedValueOnce(createMockCursor([{ _key: 'conv-2' }])) // permission check for conv-2
+        .mockResolvedValueOnce(createMockCursor([{ _key: 'conv-3' }])) // permission check for conv-3
         .mockResolvedValue(createMockCursor([])); // remaining queries (userFolders edge removal, etc.)
 
       const result = await chatHistoryService.deleteFolder('folder-1', 'user-1', true, 'user-1');

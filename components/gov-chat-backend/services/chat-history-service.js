@@ -788,7 +788,7 @@ class ChatHistoryService {
         queryId,
         messageId,
         responseType: options.responseType || 'primary',
-        confidenceScore: options.confidenceScore || 1.0,
+        confidenceScore: options.confidenceScore ?? 1.0,
         createdAt: new Date().toISOString()
       });
 

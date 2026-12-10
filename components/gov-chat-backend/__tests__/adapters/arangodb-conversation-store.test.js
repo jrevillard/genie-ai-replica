@@ -537,6 +537,8 @@ describe('adapters/arangodb conversation-store', () => {
     db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue({ _key: 'old' }) });
     await expect(store.ensureMessageQueryLink(link)).resolves.toEqual({ created: false, link: { _key: 'old' } });
     expect(queryMessages.save).not.toHaveBeenCalled();
+    // The probe filters both ends of the edge.
+    expect(Object.values(db.query.mock.calls[0][0].bindVars)).toEqual(['queries/q1', 'messages/m1']);
 
     db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(null) });
     await expect(store.ensureMessageQueryLink(link)).resolves.toEqual({ created: true, link: { _key: 'e1' } });

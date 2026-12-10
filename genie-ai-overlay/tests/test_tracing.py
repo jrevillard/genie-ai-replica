@@ -284,19 +284,15 @@ class TestGetMeter:
 
         assert captured["version"] == "1.0.0"
 
-    def test_scope_is_unknown_before_setup(self):
+    def test_scope_is_unknown_before_setup(self, monkeypatch):
         """Before any setup there is no service name — the no-op floor stands."""
         captured = {}
-        monkeypatch = pytest.MonkeyPatch()
-        try:
-            monkeypatch.setattr(
-                tracing.metrics,
-                "get_meter",
-                lambda name, version: captured.update(name=name, version=version),
-            )
-            tracing.get_meter()
-        finally:
-            monkeypatch.undo()
+        monkeypatch.setattr(
+            tracing.metrics,
+            "get_meter",
+            lambda name, version: captured.update(name=name, version=version),
+        )
+        tracing.get_meter()
 
         assert captured["name"] == "unknown"
         assert captured["version"] == "1.0.0"

@@ -58,7 +58,7 @@ class TestInitOrder:
     "unknown" while its traces carry the real name."""
 
     def test_setup_tracing_precedes_the_metrics_import(self):
-        source = (Path(__file__).resolve().parent.parent / "chatqna" / "genieai_chatqna.py").read_text(encoding="utf-8")
+        source = Path(chatqna_module.__file__).read_text(encoding="utf-8")
         tree = ast.parse(source)
 
         metrics_import_line = None

@@ -238,9 +238,7 @@ async function check() {
     // (its own slots, prose no English slot carries), the probe boots it
     // through the same localStorage record the language selector writes,
     // and every figure must read that language in BOTH attributes.
-    const probeBundleMatch = html.match(/<script id="deck-i18n" type="application\/json">([\s\S]*?)<\/script>/);
-    assert.ok(probeBundleMatch, "the served deck carries the deck-i18n bundle");
-    const probeBundle = JSON.parse(probeBundleMatch[1]);
+    const probeBundle = structuredClone(bundle);
     const figureKeys = [...html.matchAll(/data-i18n-aria="(diagram\.[0-9]+\.[a-z]+)"/g)].map((m) => m[1]);
     assert.ok(figureKeys.length > 0, "the served deck bakes data-i18n-aria diagram keys");
     probeBundle.languages.push({ code: "zz", label: "Probe", dir: "ltr" });
@@ -259,11 +257,14 @@ async function check() {
     await probePage.waitForFunction(() => document.querySelector(".reveal.ready") && document.fonts.status === "loaded");
     assert.equal(await probePage.locator("html").getAttribute("lang"), "zz");
     const described = await probePage.locator("figure.diagram-paper svg").evaluateAll((figures) =>
-      figures.map((figure) => ({
-        key: figure.getAttribute("data-i18n-aria"),
-        label: figure.getAttribute("aria-label"),
-        desc: figure.querySelector("desc") ? figure.querySelector("desc").textContent : null
-      }))
+      figures.map((figure) => {
+        const desc = figure.querySelector("desc");
+        return {
+          key: figure.getAttribute("data-i18n-aria"),
+          label: figure.getAttribute("aria-label"),
+          desc: desc ? desc.textContent : null
+        };
+      })
     );
     assert.equal(described.length, figureKeys.length);
     for (const figure of described) {

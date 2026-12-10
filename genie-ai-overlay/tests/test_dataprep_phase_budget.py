@@ -1593,6 +1593,12 @@ class TestTheGraphPhaseIsCeilinged:
         # loop first used it (an earlier test's, already closed): a stale one
         # raises inside the batch and the ingest fails for the wrong reason.
         monkeypatch.setattr(dataprep, "_BATCH_GATE", None)
+        # The retry ladder's storm cool-down is module state another test may
+        # have pushed into the future: the batch would park in it and burn this
+        # test's 5 s budget before its first call (the same reason _cool_llm_env
+        # exists for the purge tests).
+        monkeypatch.setattr(dataprep, "_LLM_STORM_UNTIL", 0.0)
+        monkeypatch.setattr(dataprep, "_LLM_STORM_STRIKES", 0)
         monkeypatch.setattr(dataprep, "_PHASE_CANCEL_GRACE_SECONDS", 0.2)
         monkeypatch.setattr(dataprep, "_GRAPH_WRITER_SETTLE_SECONDS", 0.05)
         monkeypatch.setattr(dataprep, "_global_batch_gate", lambda: asyncio.Semaphore(4))

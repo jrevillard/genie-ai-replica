@@ -983,13 +983,19 @@ function createConversationStore({ getDb }) {
         let messagesDeleted = 0;
         for (;;) {
           const removed = await trx.step(async () => {
-            const cursor = await db.query(aql`
-              FOR msg IN messages
-                FILTER msg.conversationId == ${convKey}
-                LIMIT 500
-                REMOVE msg IN messages
-                RETURN OLD._key
-            `);
+            // batchSize == the LIMIT: the cursor is one batch by construction,
+            // not by the server's default.
+            const cursor = await db.query(
+              aql`
+                FOR msg IN messages
+                  FILTER msg.conversationId == ${convKey}
+                  LIMIT 500
+                  REMOVE msg IN messages
+                  RETURN OLD._key
+              `,
+              {},
+              { batchSize: 500 }
+            );
             return (await cursor.all()).length;
           });
           messagesDeleted += removed;

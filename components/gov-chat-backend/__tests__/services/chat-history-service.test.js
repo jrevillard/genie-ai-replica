@@ -522,7 +522,6 @@ describe('ChatHistoryService', () => {
       mockDb.beginTransaction.mockResolvedValue(mockTrx);
       mockDb.query
         .mockResolvedValueOnce(createMockCursor([{ _key: 'edge-1' }]))
-        .mockResolvedValueOnce(createMockCursor(['messages/msg-1']))
         .mockResolvedValue(createMockCursor([]));
       await expect(chatHistoryService.deleteConversation('conv-1', 'user-1', 'user-1')).rejects.toThrow();
       expect(mockTrx.abort).toHaveBeenCalled();

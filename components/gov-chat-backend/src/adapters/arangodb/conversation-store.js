@@ -766,12 +766,16 @@ function createConversationStore({ getDb }) {
 
       const trx = await db.beginTransaction({ write: ['folderConversations'] });
       try {
-        const existingCursor = await db.query(aql`
-          FOR edge IN folderConversations
-            FILTER edge._to == ${convFullId}
-            RETURN edge
-        `);
-        const existing = await existingCursor.next();
+        // The read must run INSIDE the transaction, or the read/remove/save
+        // sequence is not atomic and two moves can both see the same state.
+        const existing = await trx.step(async () => {
+          const cursor = await db.query(aql`
+            FOR edge IN folderConversations
+              FILTER edge._to == ${convFullId}
+              RETURN edge
+          `);
+          return cursor.next();
+        });
         const sourceFolderId = existing ? existing._from.split('/')[1] : null;
 
         if (existing) {
@@ -808,7 +812,7 @@ function createConversationStore({ getDb }) {
         await trx.commit();
         return { moved: true, noChangesNeeded: false, sourceFolderId };
       } catch (error) {
-        await trx.abort();
+        await trx.abort().catch(() => {});
         throw error;
       }
     }

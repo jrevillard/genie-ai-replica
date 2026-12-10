@@ -1295,15 +1295,12 @@ class ChatHistoryService {
         throw new ForbiddenError('You do not have permission to access the target folder');
       }
 
-      const {
-        moved,
-        noChangesNeeded,
-        sourceFolderId: previousFolderId
-      } = await this.conversationStore.moveConversationMembership({
-        conversationId,
-        targetFolderId: targetFolderId || null,
-        addedBy: userId
-      });
+      const { noChangesNeeded, sourceFolderId: previousFolderId } =
+        await this.conversationStore.moveConversationMembership({
+          conversationId,
+          targetFolderId: targetFolderId || null,
+          addedBy: userId
+        });
 
       if (noChangesNeeded) {
         logger.info(`Conversation ${conversationId}: no change needed`);
@@ -1320,7 +1317,7 @@ class ChatHistoryService {
         sourceFolderId: previousFolderId,
         targetFolderId,
         success: true,
-        ...(moved ? {} : { noChangesNeeded: true })
+        ...(noChangesNeeded ? { noChangesNeeded: true } : {})
       };
     } catch (error) {
       logger.error(`Error moving conversation ${conversationId}:`, error.stack || error);

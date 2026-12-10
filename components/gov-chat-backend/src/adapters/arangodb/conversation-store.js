@@ -4,10 +4,8 @@
 const { aql } = require('arangojs');
 const { documentKey } = require('./document-key');
 
-// How a message links to the query that produced it. One copy: the predicate
-// is the part that must not drift between the readers. `messageRef` is an AQL
-// fragment naming the message document id (a loop variable or a bound value).
 // The last message of a conversation, used by both list readers.
+// `convRef` is an AQL fragment naming the conversation key.
 const lastMessageOf = (convRef) => aql`
   FOR msg IN messages
     FILTER msg.conversationId == ${convRef}
@@ -16,6 +14,9 @@ const lastMessageOf = (convRef) => aql`
     RETURN msg
 `;
 
+// How a message links to the query that produced it. One copy: the predicate
+// is the part that must not drift between the readers. `messageRef` is an AQL
+// fragment naming the message document id (a loop variable or a bound value).
 const queryLinkTraversal = (messageRef) => aql`
   FOR edge IN queryMessages
     FILTER edge._to == ${messageRef}

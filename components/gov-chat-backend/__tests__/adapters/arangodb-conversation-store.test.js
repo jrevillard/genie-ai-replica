@@ -224,6 +224,7 @@ describe('adapters/arangodb conversation-store', () => {
 
       expect(page).toEqual(['userConversations']);
       expect(totalCount).toBe('userConversations');
+      expect(pageAql).toContain('msg.conversationId == PARSE_IDENTIFIER(conversation._id).key');
       expect(db.query).toHaveBeenCalledTimes(2);
       const [pageAql, countAql] = db.query.mock.calls.map(([template]) => template.query);
       // Both legs read the edge collection from the caller's user id.
@@ -502,6 +503,9 @@ describe('adapters/arangodb conversation-store', () => {
     // The ordering is what makes the list 'recent'.
     expect(template.query).toContain('SORT conv.updated DESC');
     expect(template.query).toContain('SORT msg.sequence DESC');
+    // The last-message subquery filters on the conversation KEY, which is
+    // what messages store in conversationId.
+    expect(template.query).toContain('msg.conversationId == conv._key');
     expect(Object.values(template.bindVars)).toEqual(['users/u1', 7]);
   });
 

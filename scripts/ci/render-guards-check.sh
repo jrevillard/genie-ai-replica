@@ -329,13 +329,20 @@ doc_for() {
 #   value also appears in unrelated workloads (`cpu: 500m` matches the
 #   frontend and keycloak blocks too); scoping the search to one
 #   document makes each needle discriminate on its own.
+#
+#   A needle prefixed "N:" (a count, then a colon) requires EXACTLY N
+#   matching lines instead of at least one — the form that pins a
+#   per-field assignment (one readiness path, two /health paths) where a
+#   presence check would pass a document that moved the field somewhere
+#   else. The count is grep -c's own unit: LINES with a match — two
+#   needles on one line count once.
 expect_doc_contains_all() {
   local label="$1" spec="$2"; shift 2
   local kind="${spec%%:*}"
   local needles=()
   while [ "${1:-}" != "--" ]; do needles+=("$1"); shift; done
   shift
-  local doc misses=0 needle count
+  local doc misses=0 needle count exact
   render_capture "$@"
   if [ "${GUARD_RC}" -ne 0 ]; then
     echo "FAIL: ${label} — the render FAILED:"
@@ -350,8 +357,18 @@ expect_doc_contains_all() {
     return
   fi
   for needle in "${needles[@]}"; do
+    exact=""
+    if [[ "${needle}" =~ ^([0-9]+):(.*)$ ]]; then
+      exact="${BASH_REMATCH[1]}"
+      needle="${BASH_REMATCH[2]}"
+    fi
     count="$(printf '%s' "${doc}" | grep -cF -- "${needle}")" || true
-    if [ "${count:-0}" -lt 1 ]; then
+    if [ -n "${exact}" ]; then
+      if [ "${count:-0}" -ne "${exact}" ]; then
+        echo "FAIL: ${label} — the ${kind} document carries ${count:-0} matching lines for: ${needle} (expected exactly ${exact})"
+        misses=1
+      fi
+    elif [ "${count:-0}" -lt 1 ]; then
       echo "FAIL: ${label} — the ${kind} document does not contain: ${needle}"
       misses=1
     fi
@@ -1064,7 +1081,7 @@ expect_fail "the agent tier with a second replica" \
 expect_fail "the agent tier without its mandatory knobs" \
   "AGENT_RUN_MAX_STEPS, AGENT_RUN_MAX_MODEL_CALLS, AGENT_RUN_MAX_TOOL_CALLS, AGENT_RUN_MAX_TOTAL_TOKENS, AGENT_RUN_MAX_EVIDENCE_BYTES, AGENT_RUN_MAX_WALL_CLOCK_SECONDS, AGENT_TOOL_TIMEOUT_MS, AGENT_TOOL_MAX_RESULTS, AGENT_TOOL_MAX_RESULT_BYTES, AGENT_VERDICT_JUDGE_TIMEOUT_MS, AGENT_AUTHORIZED_GRAPHS." \
   $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
-  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep 'backend.env.AGENT_TRANSLATION')
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -E 'backend.env.AGENT_TRANSLATION|agent.runtime.id')
 
 expect_fail "the agent tier with ten of its mandatory knobs names only the missing one" \
   "mandatory agent knobs are not set (agent.server.env): AGENT_AUTHORIZED_GRAPHS." \
@@ -1074,6 +1091,64 @@ expect_fail "the agent tier with ten of its mandatory knobs names only the missi
 expect_ok "the agent tier with its complete knob set renders" \
   $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
   $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
+
+# 34d. The runtime the deployment serves (ADR agentic-018 R5): ONE value
+#      carries the runtime id AND the image suffix, and there is NO default
+#      when the tier is served - a deployment that names no runtime serves
+#      the base loop in silence, on any image. The render refuses the
+#      ABSENCE, refuses a DISSONANT pair (an id and a suffix naming two
+#      different runtimes), and refuses an operator row that contradicts the
+#      value (the operator's rows merge LAST, so a leftover row would
+#      silently replace the row the value renders).
+expect_fail "the agent tier without a runtime" \
+  "agent.runtime.id is required when the agent tier is served" \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'agent.runtime.id')
+
+expect_fail "the agent tier with a dissonant runtime pair" \
+  "agent.runtime names a dissonant pair" \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'agent.runtime.id') \
+  --set agent.runtime.id=deep-agents --set agent.runtime.imageTagSuffix=-pydantic-ai
+
+expect_fail "the agent tier with a harness id on the base image" \
+  "agent.runtime names a dissonant pair" \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'agent.runtime.id') \
+  --set agent.runtime.id=pydantic-ai
+
+# 34d-2. The probe split and the runtime row, pinned on ONE render of the
+#      base pair, BY COUNT: readiness judges the runtime (/ready, exactly
+#      one) and liveness and startup judge the process (/health, exactly
+#      two) — a presence check would pass a render that moved /ready onto
+#      a sibling probe (re-arming the crash loop a configuration refusal
+#      used to ride), so the counts are what catch a single-probe revert.
+#      The case's render also IS the base-pair acceptance (a failed render
+#      fails the case before any needle is counted), so no separate
+#      expect_ok rides beside it. The row assertion keeps the chart
+#      rendering AGENT_RUNTIME_ID from the value (the parity gate no
+#      longer compares the literal: after the mayDiffer move, no other
+#      gate reads the rendered row).
+expect_doc_contains_all "the agent tier's probes split and the runtime row renders" \
+  "Deployment:agentservice" \
+  "1:path: /ready" \
+  "2:path: /health" \
+  "1:name: AGENT_RUNTIME_ID" \
+  "1:value: custom-minimal-loop" \
+  -- $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'agent.runtime.id') \
+  --set agent.runtime.id=custom-minimal-loop
+
+expect_fail "the agent tier with a contradicting operator runtime row" \
+  "agent.server.env sets AGENT_RUNTIME_ID" \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'agent.runtime.id') \
+  --set agent.runtime.id=custom-minimal-loop --set agent.server.env.AGENT_RUNTIME_ID=deep-agents
+
+expect_ok "the agent tier with a variant runtime pair renders" \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'agent.runtime.id') \
+  --set agent.runtime.id=deep-agents --set agent.runtime.imageTagSuffix=-deep-agents
 
 # 34e. The backend translation leg's knobs (issue #2353 — the #2348 class,
 #      one service over): the two REQUIRED agentic translation knobs are

@@ -3,17 +3,22 @@
 """The runtime registry — the seam's selection surface.
 
 ``AGENT_RUNTIME_ID`` names the driver the orchestrator serves; the name
-resolves through :data:`RUNTIME_REGISTRY` at assembly, so a deployment
-switches harness by configuration and an unknown name REFUSES at that
-assembly — a typo must never serve the default runtime the operator did
-not choose (the same fail-closed shape the translation backend's mandatory
-mode uses).
+resolves through :data:`RUNTIME_REGISTRY`, so a deployment switches harness
+by configuration and an unknown name REFUSES — a typo must never serve a
+runtime the operator did not choose (the same fail-closed shape the
+translation backend's mandatory mode uses).
 
-WHEN that assembly happens is the service's own: the orchestrator is built
-lazily, on the first run request (the infra-only surface — /health,
-/ready — never needs it), so a refusal lands on that request, BEFORE any
-run executes. It is not a boot-time refusal, and nothing here claims it
-is.
+The knob is REQUIRED: an unset or blank value REFUSES, naming the knob and
+the runtimes this image serves. There is no default runtime to fall back to
+— a deployment that serves the agent names the runtime it serves, and the
+base loop is named like any other.
+
+WHEN the selection happens is the service's own: the runtime is RESOLVED at
+startup, where the readiness gate refuses the deployment that names none (or
+names one this image cannot carry), so the refusal lands BEFORE the pod
+reports itself ready and long before any run executes. The orchestrator
+itself stays lazily built, on the first run request — the resolution is
+cheap (a name and a presence probe), the build is not.
 
 The harness drivers live in this package — one module per harness
 (:mod:`agent.runtimes.deep_agents`, :mod:`agent.runtimes.pydantic_ai`) —
@@ -64,7 +69,7 @@ from collections.abc import Callable
 from ..orchestrator import default_runtime_factory
 from ..runtime import RuntimeDriver
 
-DEFAULT_RUNTIME_ID = "custom-minimal-loop"
+BASE_RUNTIME_ID = "custom-minimal-loop"
 DEEP_AGENTS_RUNTIME_ID = "deep-agents"
 PYDANTIC_AI_RUNTIME_ID = "pydantic-ai"
 
@@ -113,7 +118,7 @@ def pydantic_ai_runtime_factory() -> RuntimeDriver:
 
 
 RUNTIME_REGISTRY: dict[str, Callable[[], RuntimeDriver]] = {
-    DEFAULT_RUNTIME_ID: default_runtime_factory,
+    BASE_RUNTIME_ID: default_runtime_factory,
     DEEP_AGENTS_RUNTIME_ID: deep_agents_runtime_factory,
     PYDANTIC_AI_RUNTIME_ID: pydantic_ai_runtime_factory,
 }
@@ -158,19 +163,25 @@ def _require_dependency(runtime_id: str) -> None:
 
 
 def runtime_factory_from_env(env):
-    """The factory the deployment chose, or the default when the knob is
-    unset or blank. An unknown name refuses naming what was asked and what
-    is served; a runtime whose dependency this image lacks refuses naming
-    the dependency."""
+    """The factory the deployment chose. The knob is REQUIRED: an unset or
+    blank value refuses, naming the knob and the runtimes this image serves
+    — there is no default runtime to fall back to, so a deployment that
+    serves the agent names the runtime it serves. An unknown name refuses
+    naming what was asked and what is served; a runtime whose dependency
+    this image lacks refuses naming the dependency."""
+    served = ", ".join(sorted(RUNTIME_REGISTRY))
     requested = str(env.get("AGENT_RUNTIME_ID", "")).strip()
     if not requested:
-        return RUNTIME_REGISTRY[DEFAULT_RUNTIME_ID]
+        raise ValueError(
+            "AGENT_RUNTIME_ID is not set: the deployment must name the runtime it "
+            f"serves ({served}) — there is no default runtime to fall back to"
+        )
     try:
         factory = RUNTIME_REGISTRY[requested]
     except KeyError:
         raise ValueError(
             f"AGENT_RUNTIME_ID={requested!r} names no runtime this image serves"
-            f" ({', '.join(sorted(RUNTIME_REGISTRY))}) — the deployment refuses"
+            f" ({served}) — the deployment refuses"
             " to boot into a runtime the operator did not choose"
         ) from None
     _require_dependency(requested)

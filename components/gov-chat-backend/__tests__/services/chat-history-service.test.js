@@ -1116,9 +1116,7 @@ describe('ChatHistoryService', () => {
       // The recursion used to omit the key, so the child check queried
       // users/undefined and the child was silently left behind.
       const childCheck = checked.find((values) => values.includes('folders/child-1'));
-      expect(childCheck).toBeDefined();
-      expect(childCheck).toContain('users/key-9');
-      expect(checked.flat()).not.toContain('users/undefined');
+      expect(childCheck).toEqual(expect.arrayContaining(['folders/child-1', 'users/key-9']));
     });
 
     // DW-215: Verify cascade side effects (folderConversations.remove, deleteConversation, folders.remove)
@@ -1132,9 +1130,9 @@ describe('ChatHistoryService', () => {
 
       // 3 conversation links returned from folderConversations query
       const conversationLinks = [
-        { _key: 'fc-1', _to: 'conversations/conv-1' },
-        { _key: 'fc-2', _to: 'conversations/conv-2' },
-        { _key: 'fc-3', _to: 'conversations/conv-3' }
+        { edgeKey: 'fc-1', conversationId: 'conv-1' },
+        { edgeKey: 'fc-2', conversationId: 'conv-2' },
+        { edgeKey: 'fc-3', conversationId: 'conv-3' }
       ];
 
       mockDb.query
@@ -1152,12 +1150,17 @@ describe('ChatHistoryService', () => {
       expect(result.success).toBe(true);
       expect(result.conversationLinksDeleted).toBe(3);
 
-      // Verify folderConversations.remove called for each link (3 times)
-      const removeCalls = mockFolderConversations.remove.mock.calls;
-      expect(removeCalls.length).toBeGreaterThanOrEqual(3);
+      // Verify folderConversations.remove called for each link, by key
+      const removedKeys = mockFolderConversations.remove.mock.calls.map(([key]) => key);
+      expect(removedKeys).toEqual(expect.arrayContaining(['fc-1', 'fc-2', 'fc-3']));
 
       // Verify folders.remove called once for the folder itself
       expect(mockFolders.remove).toHaveBeenCalledWith('folder-1');
+      // Every conversation deletion checked permission with the caller's key
+      // (a missing key silently skipped all of them).
+      const permissionValues = mockDb.query.mock.calls.map(([template]) => template && template.values).flat();
+      expect(permissionValues).toContain('users/user-1');
+      expect(permissionValues).not.toContain('users/undefined');
     });
 
     it('should remove links but not conversations when deleteContents=false', async () => {

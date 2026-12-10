@@ -1050,7 +1050,7 @@ class ChatHistoryService {
    * @param {Boolean} deleteContents - Whether to delete conversations in the folder
    * @returns {Promise<Object>} Result with deleted counts
    */
-  async deleteFolder(folderId, userId, deleteContents = false, userKey) {
+  async deleteFolder(folderId, userId, deleteContents = false, userKey, visited = new Set()) {
     try {
       logger.info(`Deleting folder ${folderId} for user ${userId}, deleteContents: ${deleteContents}`);
 
@@ -1104,10 +1104,15 @@ class ChatHistoryService {
 
         // Delete or reassign child folders
         for (const childKey of childFolders) {
+          if (visited.has(childKey)) {
+            logger.warn(`Folder cycle at ${childKey}: skipping its recursive deletion`);
+            continue;
+          }
+          visited.add(childKey);
           if (deleteContents) {
             // Recursively delete child folders
             try {
-              await this.deleteFolder(childKey, userId, deleteContents, userKey);
+              await this.deleteFolder(childKey, userId, deleteContents, userKey, visited);
             } catch (error) {
               logger.warn(`Error deleting child folder ${childKey}: ${error.message}`);
             }

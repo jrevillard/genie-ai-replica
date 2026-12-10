@@ -877,7 +877,12 @@ describe('adapters/arangodb conversation-store', () => {
     const store = createConversationStore({ getDb: () => db });
 
     await expect(store.findFolderConversationLinks('folders/f1')).resolves.toEqual(['folderConversations']);
-    expect(Object.values(db.query.mock.calls[0][0].bindVars)).toContain('folders/f1');
+    const [linksAql] = db.query.mock.calls[0];
+    expect(Object.values(linksAql.bindVars)).toContain('folders/f1');
+    // The edge is filtered on its source and projected to business fields.
+    expect(linksAql.query).toContain('FILTER edge._from ==');
+    expect(linksAql.query).toContain('edgeKey: edge._key');
+    expect(linksAql.query).toContain('conversationId: PARSE_IDENTIFIER(edge._to).key');
 
     await expect(store.findChildFolderKeys('folders/f1')).resolves.toEqual(['folders']);
     expect(Object.values(db.query.mock.calls[1][0].bindVars)).toContain('f1');

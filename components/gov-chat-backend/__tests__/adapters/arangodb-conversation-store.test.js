@@ -837,6 +837,8 @@ describe('adapters/arangodb conversation-store', () => {
 
     db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue('parent-1') });
     await expect(store.findFolderParent('folders/f1')).resolves.toBe('parent-1');
+    expect(db.query.mock.calls[0][0].query).toMatch(/FOR folder IN folders\b/);
+    expect(db.query.mock.calls[0][0].query).toContain('FILTER folder._key == @');
     expect(Object.values(db.query.mock.calls[0][0].bindVars)).toContain('f1');
 
     await store.applyFolderOrder([

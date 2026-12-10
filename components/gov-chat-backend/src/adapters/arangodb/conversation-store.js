@@ -830,7 +830,8 @@ function createConversationStore({ getDb }) {
           FILTER folder._key == ${documentKey(folderId)}
           RETURN folder.parentFolderId
       `);
-      return (await cursor.next()) ?? null;
+      // || not ??: a stored empty-string parent means root, like everywhere.
+      return (await cursor.next()) || null;
     },
 
     async applyFolderOrder(orders) {

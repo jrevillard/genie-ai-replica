@@ -50,10 +50,23 @@ every row when the adaptive selection ran).
 Authorization follows ADR agentic-018 T5: the CALLER derives its scope and
 passes the allowed repositories as a filter; the service treats the filter
 as a **ceiling** — it may narrow, never widen. A chunk whose resolved
-repository sits outside the ceiling is dropped, never served unattributed.
+repository sits outside the ceiling is dropped. A chunk with NO identity
+row is unattributable — no fence can be applied to what cannot be
+attributed — so it serves (the same rule `apply_ceiling` applies on
+retrieve); this is the legacy free-form corpus's contract, not a gap.
 
 The `score_threshold` applies AFTER the top-k cut (the recorded order —
 reordering changes the result set).
+
+**Recorded quirk (parity, not a defect here):** the dense leg projects
+`key/text/score` only — the exact row shape `langchain-arangodb` 1.2.0
+returns, whose metadata is empty — so dense rows carry no `chunk_labels`.
+Under an active label filter the defense-in-depth post-filter therefore
+drops every dense row and only BM25 rows survive, on this service AND on
+the legacy retriever it ports (the two answer identically by
+construction). Retiring the quirk means changing both lanes together
+(#2464's corpus split is the natural vehicle); changing only one would
+break the port's parity proof.
 
 ### `POST /v1/read`
 

@@ -131,7 +131,8 @@ class RetrieveResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     results: list[RetrievedRow] = Field(default_factory=list)
-    # Per-graph degradation report: {"bm25": [graph...], "identity": true}.
+    # Per-graph degradation report: every value is the LIST of graphs whose
+    # channel degraded, e.g. {"bm25": ["GRAPH_A"], "identity": ["GRAPH_B"]}.
     # A channel that degraded is named, never silent.
     degraded: dict = Field(default_factory=dict)
 

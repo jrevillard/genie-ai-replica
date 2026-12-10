@@ -189,10 +189,17 @@ def create_app(assembly=None) -> FastAPI:
                 status_code=503,
                 content={"error": "service_unconfigured", "missing": ["ARANGO connection"]},
             )
-        # The ceiling on a read: the chunk's resolved repository must sit
-        # inside the caller's set. A refusal is INDISTINGUISHABLE from a
-        # missing read — no signal about foreign repos (the per-row fence's
-        # anti-oracle rule).
+        # The ceiling on a read: a RESOLVED repository outside the caller's
+        # set refuses. A chunk with NO identity row is unattributable (the
+        # legacy free-form corpus — most chunks carry no meta identity), and
+        # no fence can be applied to what cannot be attributed: it serves,
+        # exactly as apply_ceiling passes repo_id None on retrieve. A
+        # refusal is INDISTINGUISHABLE from a missing read — no signal
+        # about foreign repos (the per-row fence's anti-oracle rule). The
+        # identity credential is the DEPLOYMENT's service credential
+        # (never a caller token), so okf-server's answer does not vary
+        # with the caller: an identity is withheld from this service only
+        # when the concept is genuinely unattributable.
         if body.allowed_repos:
             try:
                 identities = await asm.corpus.resolve_identity(body.graph_name, [body.file_id])

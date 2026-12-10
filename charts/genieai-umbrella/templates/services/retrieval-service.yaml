@@ -30,6 +30,8 @@
 {{- $opea := .Values.opea | default dict -}}
 {{- $opeaRetriever := index $opea "retriever" | default dict -}}
 {{- $opeaEmbedding := index $opea "embedding" | default dict -}}
+{{- $opeaChatqna := index $opea "chatqna" | default dict -}}
+{{- $opeaReranker := index $opea "reranker" | default dict -}}
 {{- $gpu := $opea.gpu | default dict -}}
 {{- $gpuMode := $gpu.mode | default "" -}}
 {{- $gpuNodeHost := $gpu.nodeHost | default "" -}}
@@ -111,8 +113,8 @@
     (dict "name" "OKF_KEYCLOAK_TOKEN_URL" "value" ($opeaRetriever.okfKeycloakTokenUrl | default "" | toString))
     (dict "name" "RETRIEVER_ARANGO_SEARCH_MODE" "value" "vector")
     (dict "name" "RETRIEVER_ARANGO_SEARCH_START" "value" "chunk")
-    (dict "name" "RETRIEVER_ARANGO_DISTANCE_STRATEGY" "value" "COSINE")
-    (dict "name" "RETRIEVER_ARANGO_FILTER_STRATEGY" "value" "OR")
+    (dict "name" "RETRIEVER_ARANGO_DISTANCE_STRATEGY" "value" ($opeaRetriever.retrieverArangoDistanceStrategy | default "COSINE" | toString))
+    (dict "name" "RETRIEVER_ARANGO_FILTER_STRATEGY" "value" ($opeaRetriever.retrieverArangoFilterStrategy | default "OR" | toString))
     (dict "name" "RETRIEVER_HYBRID_RETRIEVAL_ENABLED" "value" (include "genieai-umbrella.boolEnvValue" (dict "value" $opeaRetriever.retrieverHybridRetrievalEnabled "default" true)))
     (dict "name" "RETRIEVER_HYBRID_RRF_K" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverHybridRrfK "default" "60")))
     (dict "name" "RETRIEVER_HYBRID_BM25_CANDIDATES" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverHybridBm25Candidates "default" "50")))
@@ -120,12 +122,12 @@
     (dict "name" "RETRIEVER_HYBRID_LEXICAL_WEIGHT" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverHybridLexicalWeight "default" "1.0")))
     (dict "name" "RETRIEVER_HYBRID_BM25_ANALYZER" "value" ($opeaRetriever.retrieverHybridBm25Analyzer | default "text_en" | toString))
     (dict "name" "RERANKING_STRATEGY" "value" ($opeaRetriever.rerankingStrategy | default "slice" | toString))
-    (dict "name" "RERANKING_THRESHOLD" "value" "0.75")
-    (dict "name" "RERANKER_TOP_N" "value" "3")
-    (dict "name" "NOVELTY_SIGMOID_A" "value" "20.0")
-    (dict "name" "NOVELTY_SIGMOID_B" "value" "0.25")
-    (dict "name" "CONTEXT_DECAY_FACTOR" "value" "0.0025")
-    (dict "name" "MIN_VALUE_THRESHOLD" "value" "-1.0")
+    (dict "name" "RERANKING_THRESHOLD" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaChatqna.rerankingThreshold "default" "0.75")))
+    (dict "name" "RERANKER_TOP_N" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaChatqna.rerankerTopN "default" "3")))
+    (dict "name" "NOVELTY_SIGMOID_A" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaReranker.noveltySigmoidA "default" "20.0")))
+    (dict "name" "NOVELTY_SIGMOID_B" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaReranker.noveltySigmoidB "default" "0.25")))
+    (dict "name" "CONTEXT_DECAY_FACTOR" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaReranker.contextDecayFactor "default" "0.0025")))
+    (dict "name" "MIN_VALUE_THRESHOLD" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaReranker.minValueThreshold "default" "-1.0")))
     (dict "name" "MODEL_RERANK_TIMEOUT_SECONDS" "value" "300")
     (dict "name" "MODEL_CONNECT_TIMEOUT_SECONDS" "value" "30")
     (dict "name" "MODEL_HUB_EMBED_TIMEOUT_SECONDS" "value" "600")

@@ -60,6 +60,7 @@ derived defaults. */ -}}
 {{- $redisCache := $services.redisCache | default dict -}}
 {{- $agentTier := .Values.agent | default dict -}}
 {{- $agentStore := $agentTier.store | default dict -}}
+{{- $okfTier := .Values.okf | default dict -}}
 {{- $ingress := .Values.ingress | default dict -}}
 {{- $ingressTls := $ingress.tls | default dict -}}
 {{- /* The OPEA tier's vllm-api-key consumers, each under its OWN
@@ -96,10 +97,9 @@ derived defaults. */ -}}
 {{- /* The agent and OKF tiers' single switches: each renders a workload
        mounting vllm-api-key non-optionally (agent-service; okf-server and
        ragas-service). */ -}}
-{{- $agentTierOn := eq true $agentTier.enabled -}}
-{{- $okfTierOn := eq true (index (.Values.okf | default dict) "enabled") -}}
-{{- $vllmApiKeyRequired := or $gpuSecretOn $agentTierOn $okfTierOn (and $backend.enabled $translation.endpoint) -}}
-{{- $agentSecretRequired := eq true $agentTier.enabled }}
+{{- $agentSecretRequired := eq true $agentTier.enabled -}}
+{{- $okfTierOn := eq true $okfTier.enabled -}}
+{{- $vllmApiKeyRequired := or $gpuSecretOn $agentSecretRequired $okfTierOn (and $backend.enabled $translation.endpoint) -}}
 {{- $agentSecretName := include "genieai-umbrella.validatedSecretName" (dict "name" ($agentStore.secretName | default "agent-arango-secret") "key" "agent.store.secretName") }}
 {{- if or $arangodb.enabled $keycloak.enabled $postgres.enabled $redisCache.enabled $vllmApiKeyRequired $agentSecretRequired (and $ingress.enabled $ingressTls.enabled $ingressTls.secretName) }}
 ---

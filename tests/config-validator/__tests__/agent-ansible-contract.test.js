@@ -41,6 +41,7 @@ describe('the Ansible agent-tier contract', () => {
   let playbook;
   let code;
   let surface;
+  let composeProfilesBlock;
 
   beforeAll(() => {
     // The playbook must be VALID YAML before any text-level contract is
@@ -51,6 +52,11 @@ describe('the Ansible agent-tier contract', () => {
     playbook = yaml.parse(fs.readFileSync(PLAYBOOK, 'utf8'));
     code = stripCommentLines(fs.readFileSync(PLAYBOOK, 'utf8'));
     surface = parseAdapterSurface(fs.readFileSync(path.join(ROOT, ENV_CONFIG_FILE), 'utf8')).surface;
+    // The profile-list fact, sliced once: both gates below read it, and a
+    // slice per test silently drifts if one re-anchors.
+    const factStart = code.indexOf('_compose_profiles:');
+    expect(factStart).toBeGreaterThan(-1);
+    composeProfilesBlock = code.slice(factStart, code.indexOf('- name:', factStart + 1));
   });
 
   it('the playbook parses as YAML (a text gate cannot see a structural break)', () => {
@@ -65,13 +71,10 @@ describe('the Ansible agent-tier contract', () => {
   });
 
   it('builds the compose profile list with the agent profile gated on agent_enabled', () => {
-    const factStart = code.indexOf('_compose_profiles:');
-    expect(factStart).toBeGreaterThan(-1);
-    const block = code.slice(factStart, code.indexOf('- name:', factStart + 1));
-    expect(block).toContain('--profile agent');
+    expect(composeProfilesBlock).toContain('--profile agent');
     // The gate is the deployment's own var, defaulted off: a deployment
     // that never opts in keeps today's service list.
-    expect(block).toMatch(/agent_enabled\s*\|\s*default\('0'\)\s*\|\s*string\s*\|\s*trim\s*\)\s*==\s*'1'/);
+    expect(composeProfilesBlock).toMatch(/agent_enabled\s*\|\s*default\('0'\)\s*\|\s*string\s*\|\s*trim\s*\)\s*==\s*'1'/);
   });
 
   it('builds the compose profile list with the okf profile gated on okf_enabled (#2465)', () => {
@@ -79,11 +82,8 @@ describe('the Ansible agent-tier contract', () => {
     // drops okf-server and ragas-service unless the okf profile is
     // active, so a venue with okf_enabled=1 deployed every OKF surface
     // except the containers themselves.
-    const factStart = code.indexOf('_compose_profiles:');
-    expect(factStart).toBeGreaterThan(-1);
-    const block = code.slice(factStart, code.indexOf('- name:', factStart + 1));
-    expect(block).toContain('--profile okf');
-    expect(block).toMatch(/okf_enabled\s*\|\s*default\('0'\)\s*\|\s*string\s*\|\s*trim\s*\)\s*==\s*'1'/);
+    expect(composeProfilesBlock).toContain('--profile okf');
+    expect(composeProfilesBlock).toMatch(/okf_enabled\s*\|\s*default\('0'\)\s*\|\s*string\s*\|\s*trim\s*\)\s*==\s*'1'/);
   });
 
   it('passes the profile list to BOTH compose invocations', () => {

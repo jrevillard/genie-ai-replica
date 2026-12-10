@@ -757,6 +757,71 @@ function createConversationStore({ getDb }) {
 
     async removeFolderConversation(edgeKey) {
       await getDb().collection('folderConversations').remove(edgeKey);
+    },
+
+    async moveConversationMembership({ conversationId, targetFolderId, addedBy }) {
+      const db = getDb();
+      const convFullId = `conversations/${documentKey(conversationId)}`;
+      const targetFullId = targetFolderId ? `folders/${documentKey(targetFolderId)}` : null;
+
+      const trx = await db.beginTransaction({ write: ['folderConversations'] });
+      try {
+        // The read must run INSIDE the transaction, or the read/remove/save
+        // sequence is not atomic and two moves can both see the same state.
+        // LIMIT 1 keeps the read to one batch: inside a step callback only
+        // the first arangojs call carries the transaction id, so the cursor
+        // must never need a second round trip.
+        const existing = await trx.step(() =>
+          db
+            .query(
+              aql`
+            FOR edge IN folderConversations
+              FILTER edge._to == ${convFullId}
+              LIMIT 1
+              RETURN edge
+          `
+            )
+            .then((cursor) => cursor.next())
+        );
+        const sourceFolderId = existing ? documentKey(existing._from) : null;
+
+        if (existing) {
+          if (!targetFullId) {
+            await trx.step(() => db.collection('folderConversations').remove(existing._key));
+          } else if (existing._from === targetFullId) {
+            await trx.commit();
+            return { noChangesNeeded: true, sourceFolderId };
+          } else {
+            await trx.step(() => db.collection('folderConversations').remove(existing._key));
+            await trx.step(() =>
+              db.collection('folderConversations').save({
+                _from: targetFullId,
+                _to: convFullId,
+                addedAt: new Date().toISOString(),
+                addedBy
+              })
+            );
+          }
+        } else if (targetFullId) {
+          await trx.step(() =>
+            db.collection('folderConversations').save({
+              _from: targetFullId,
+              _to: convFullId,
+              addedAt: new Date().toISOString(),
+              addedBy
+            })
+          );
+        } else {
+          await trx.commit();
+          return { noChangesNeeded: true, sourceFolderId };
+        }
+
+        await trx.commit();
+        return { noChangesNeeded: false, sourceFolderId };
+      } catch (error) {
+        await trx.abort().catch(() => {});
+        throw error;
+      }
     }
   };
 }

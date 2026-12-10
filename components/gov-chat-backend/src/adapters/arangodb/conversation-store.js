@@ -482,7 +482,8 @@ function createConversationStore({ getDb }) {
       // The next sequence is read then written: two concurrent appends can
       // pick the same number (no unique index on it) -- tracked in #2497.
       const [latest] = await all(lastMessageOf(aql`${convKey}`));
-      const latestSequence = latest ? latest.sequence : 0;
+      // ?? 0: a legacy row without the field must not poison the sequence to NaN.
+      const latestSequence = latest?.sequence ?? 0;
 
       const saved = await getDb()
         .collection('messages')
@@ -493,7 +494,7 @@ function createConversationStore({ getDb }) {
             timestamp: timestamp || new Date().toISOString(),
             sender,
             sequence: latestSequence + 1,
-            readStatus: readStatus !== undefined ? readStatus : true,
+            readStatus: readStatus ?? true,
             metadata: metadata || {}
           },
           { returnNew: true }

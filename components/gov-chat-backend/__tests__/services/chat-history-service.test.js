@@ -304,9 +304,11 @@ describe('ChatHistoryService', () => {
         sender: 'user'
       });
 
-      // The stats UPDATE is the last AQL the method runs; its interpolated
-      // values carry the bare key, never the full document id.
-      const statsCall = mockDb.query.mock.calls[mockDb.query.mock.calls.length - 1][0];
+      // The stats UPDATE, found by its own text (not by call order); its
+      // interpolated values carry the bare key, never the full document id.
+      const statsCall = mockDb.query.mock.calls
+        .map(([template]) => template)
+        .find((template) => template.strings.join('?').includes('UPDATE doc WITH'));
       expect(statsCall.values).toContain('conv-1');
       expect(statsCall.values).not.toContain('conversations/conv-1');
     });

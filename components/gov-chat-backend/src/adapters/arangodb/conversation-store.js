@@ -664,6 +664,82 @@ function createConversationStore({ getDb }) {
               role: edge.role
             }
       `);
+    },
+
+    async createFolder({ userId, userKey, name, order, role }) {
+      const db = getDb();
+      // The key is the storage's: date-based, like the legacy code made it.
+      const folderDoc = { _key: Date.now().toString(), userId, name };
+      if (order !== undefined) folderDoc.order = order;
+
+      const folder = await db.collection('folders').save(folderDoc);
+      await db.collection('userFolders').save({
+        _from: userDocId(userKey),
+        _to: `folders/${folder._key}`,
+        role: role || 'owner',
+        lastAccessedAt: new Date().toISOString()
+      });
+      return { ...folder, ...folderDoc };
+    },
+
+    async updateFolder(folderId, fields) {
+      const updated = await getDb().collection('folders').update(documentKey(folderId), fields, { returnNew: true });
+      return updated.new;
+    },
+
+    async hasFolderAccess(folderId, userKey) {
+      const cursor = await getDb().query(aql`
+        FOR edge IN userFolders
+          FILTER edge._to == ${'folders/' + documentKey(folderId)} AND edge._from == ${userDocId(userKey)}
+          LIMIT 1
+          RETURN 1
+      `);
+      return Boolean(await cursor.next());
+    },
+
+    async hasConversationAccess(conversationId, userKey) {
+      const cursor = await getDb().query(aql`
+        FOR edge IN userConversations
+          FILTER edge._to == ${'conversations/' + documentKey(conversationId)} AND edge._from == ${userDocId(userKey)}
+          LIMIT 1
+          RETURN 1
+      `);
+      return Boolean(await cursor.next());
+    },
+
+    async findConversationFolderEdge(conversationId) {
+      const cursor = await getDb().query(aql`
+        FOR edge IN folderConversations
+          FILTER edge._to == ${'conversations/' + documentKey(conversationId)}
+          LIMIT 1
+          RETURN edge
+      `);
+      return (await cursor.next()) || null;
+    },
+
+    async findFolderConversation(folderId, conversationId) {
+      const cursor = await getDb().query(aql`
+        FOR edge IN folderConversations
+          FILTER edge._from == ${'folders/' + documentKey(folderId)} AND edge._to == ${'conversations/' + documentKey(conversationId)}
+          LIMIT 1
+          RETURN edge
+      `);
+      return (await cursor.next()) || null;
+    },
+
+    async saveFolderConversation({ folderId, conversationId, addedBy }) {
+      return getDb()
+        .collection('folderConversations')
+        .save({
+          _from: `folders/${documentKey(folderId)}`,
+          _to: `conversations/${documentKey(conversationId)}`,
+          addedAt: new Date().toISOString(),
+          addedBy
+        });
+    },
+
+    async removeFolderConversation(edgeKey) {
+      await getDb().collection('folderConversations').remove(edgeKey);
     }
   };
 }

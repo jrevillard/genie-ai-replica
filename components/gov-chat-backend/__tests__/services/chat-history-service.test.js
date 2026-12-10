@@ -204,7 +204,15 @@ describe('ChatHistoryService', () => {
       'appendMessage',
       'linkReferenceDocuments',
       'markMessagesAsRead',
-      'touchUserConversation'
+      'touchUserConversation',
+      'createFolder',
+      'updateFolder',
+      'hasFolderAccess',
+      'hasConversationAccess',
+      'findConversationFolderEdge',
+      'findFolderConversation',
+      'saveFolderConversation',
+      'removeFolderConversation'
     ];
 
     it.each(PORT_METHODS)('refuses a connector without %s', async (missing) => {

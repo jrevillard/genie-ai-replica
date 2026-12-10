@@ -70,7 +70,15 @@ class ChatHistoryService {
         'appendMessage',
         'linkReferenceDocuments',
         'markMessagesAsRead',
-        'touchUserConversation'
+        'touchUserConversation',
+        'createFolder',
+        'updateFolder',
+        'hasFolderAccess',
+        'hasConversationAccess',
+        'findConversationFolderEdge',
+        'findFolderConversation',
+        'saveFolderConversation',
+        'removeFolderConversation'
       ]) {
         if (typeof this.conversationStore[method] !== 'function') {
           throw new TypeError(`conversationStore does not implement the conversation-store port (${method})`);
@@ -915,43 +923,22 @@ class ChatHistoryService {
     try {
       logger.info('Creating new folder with data:', folderData);
 
-      // Ensure minimum required data
       if (!folderData.userId) {
         logger.warn('Missing required user ID');
         throw new Error('User ID is required');
       }
 
-      // Use userKey for edge operations (ArangoDB document key)
-      const userKey = folderData.userKey;
-
-      // Create a folder document following the schema exactly
-      const folderDoc = {
-        _key: Date.now().toString(),
+      const folder = await this.conversationStore.createFolder({
         userId: folderData.userId,
-        name: folderData.name || 'New Folder'
-      };
-
-      // Add order if provided
-      if (folderData.order !== undefined) {
-        folderDoc.order = Number(folderData.order);
-      }
-
-      // Create folder
-      const folder = await this.db.collection('folders').save(folderDoc);
+        userKey: folderData.userKey,
+        name: folderData.name || 'New Folder',
+        order: folderData.order !== undefined ? Number(folderData.order) : undefined,
+        role: folderData.role
+      });
       logger.info(`Folder created with key: ${folder._key}`);
-
-      // Link user to folder - use "users/" prefix for the edge
-      const userFolderEdge = {
-        _from: `users/${userKey}`,
-        _to: `folders/${folder._key}`,
-        role: folderData.role || 'owner',
-        lastAccessedAt: new Date().toISOString()
-      };
-
-      await this.db.collection('userFolders').save(userFolderEdge);
       logger.info(`User ${folderData.userId} linked to folder ${folder._key}`);
 
-      return { ...folder, ...folderDoc };
+      return folder;
     } catch (error) {
       logger.error('Error creating folder:', error);
       throw error;
@@ -1031,11 +1018,10 @@ class ChatHistoryService {
       // Always update the 'updated' timestamp
       filteredData.updated = new Date().toISOString();
 
-      // Update the folder
-      const updatedFolder = await this.db.collection('folders').update(folderId, filteredData, { returnNew: true });
+      const updatedFolder = await this.conversationStore.updateFolder(folderId, filteredData);
       logger.info(`Folder ${folderId} updated successfully`);
 
-      return updatedFolder.new;
+      return updatedFolder;
     } catch (error) {
       logger.error(`Error updating folder ${folderId}:`, error);
       throw error;
@@ -1178,63 +1164,31 @@ class ChatHistoryService {
     try {
       logger.info(`Adding conversation ${conversationId} to folder ${folderId}`);
 
-      // Verify the user has permission to access both folder and conversation
-      const folderPermissionQuery = aql`
-      FOR edge IN userFolders
-        FILTER edge._to == ${'folders/' + folderId} AND edge._from == ${'users/' + userKey}
-        RETURN edge
-    `;
-
-      const convPermissionQuery = aql`
-      FOR edge IN userConversations
-        FILTER edge._to == ${'conversations/' + conversationId} AND edge._from == ${'users/' + userKey}
-        RETURN edge
-    `;
-
-      const folderPermissionCursor = await this.db.query(folderPermissionQuery);
-      const conversationPermissionCursor = await this.db.query(convPermissionQuery);
-
-      const folderPermission = await folderPermissionCursor.next();
-      const conversationPermission = await conversationPermissionCursor.next();
-
-      if (!folderPermission) {
+      // Permissions: the store reads, the service decides.
+      if (!(await this.conversationStore.hasFolderAccess(folderId, userKey))) {
         logger.warn(`User ${userId} does not have permission to access folder ${folderId}`);
         throw new ForbiddenError('You do not have permission to access this folder');
       }
-
-      if (!conversationPermission) {
+      if (!(await this.conversationStore.hasConversationAccess(conversationId, userKey))) {
         logger.warn(`User ${userId} does not have permission to access conversation ${conversationId}`);
         throw new ForbiddenError('You do not have permission to access this conversation');
       }
 
-      // Check if the conversation already exists in any folder
-      const existingLinkQuery = aql`
-      FOR edge IN folderConversations
-        FILTER edge._to == ${'conversations/' + conversationId}
-        RETURN edge
-    `;
-
-      const existingLinkCursor = await this.db.query(existingLinkQuery);
-      const existingLink = await existingLinkCursor.next();
-
-      // If the conversation is already in a folder, move it
+      // A conversation lives in at most one folder: move it when it is in
+      // another one already.
+      const existingLink = await this.conversationStore.findConversationFolderEdge(conversationId);
       if (existingLink) {
-        // If it's already in the same folder, just return the existing link
         if (existingLink._from === `folders/${folderId}`) {
           logger.info(`Conversation ${conversationId} is already in folder ${folderId}`);
           return existingLink;
         }
-
-        // Otherwise, remove from the old folder
-        await this.db.collection('folderConversations').remove(existingLink._key);
+        await this.conversationStore.removeFolderConversation(existingLink._key);
         logger.info(`Conversation ${conversationId} removed from folder ${existingLink._from.split('/')[1]}`);
       }
 
-      // Create the new folder-conversation edge
-      const edge = await this.db.collection('folderConversations').save({
-        _from: `folders/${folderId}`,
-        _to: `conversations/${conversationId}`,
-        addedAt: new Date().toISOString(),
+      const edge = await this.conversationStore.saveFolderConversation({
+        folderId,
+        conversationId,
         addedBy: userId
       });
 
@@ -1258,38 +1212,18 @@ class ChatHistoryService {
     try {
       logger.info(`Removing conversation ${conversationId} from folder ${folderId}`);
 
-      // Verify the user has permission to access the folder
-      const permissionQuery = aql`
-      FOR edge IN userFolders
-        FILTER edge._to == ${'folders/' + folderId} AND edge._from == ${'users/' + userKey}
-        RETURN edge
-    `;
-
-      const permissionCursor = await this.db.query(permissionQuery);
-      const permission = await permissionCursor.next();
-
-      if (!permission) {
+      if (!(await this.conversationStore.hasFolderAccess(folderId, userKey))) {
         logger.warn(`User ${userId} does not have permission to access folder ${folderId}`);
         throw new ForbiddenError('You do not have permission to access this folder');
       }
 
-      // Find the folder-conversation edge
-      const linkQuery = aql`
-      FOR edge IN folderConversations
-        FILTER edge._from == ${'folders/' + folderId} AND edge._to == ${'conversations/' + conversationId}
-        RETURN edge
-    `;
-
-      const linkCursor = await this.db.query(linkQuery);
-      const link = await linkCursor.next();
-
+      const link = await this.conversationStore.findFolderConversation(folderId, conversationId);
       if (!link) {
         logger.warn(`Conversation ${conversationId} not found in folder ${folderId}`);
         throw new NotFoundError('Conversation not found in this folder');
       }
 
-      // Delete the edge
-      await this.db.collection('folderConversations').remove(link._key);
+      await this.conversationStore.removeFolderConversation(link._key);
       logger.info(`Conversation ${conversationId} removed from folder ${folderId}`);
 
       return {

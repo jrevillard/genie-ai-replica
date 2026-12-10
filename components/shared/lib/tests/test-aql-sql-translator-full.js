@@ -384,6 +384,14 @@ const testSuite = [
     expectedSql: `SELECT q AS query, 'admin, user' AS label FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc'`
   },
   {
+    description: '[CHS-23i] post-join FILTER string with LIMIT pair stays a literal (fix review)',
+    // The comma form of the in-string LIMIT was VISIBLY corrupt before the
+    // capture restriction (the WHERE ate the string, LIMIT ate the pair) —
+    // the real regression guard for the numeric/bind-only capture.
+    aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.text == 'say LIMIT 2, 5' RETURN q`,
+    expectedSql: `SELECT q FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND q.text == 'say LIMIT 2, 5'`
+  },
+  {
     description: '[CHS-24] linkQueryToConversation existing link check',
     aql: `FOR edge IN queryMessages FILTER edge._from == @queryId AND edge._to == @messageId RETURN edge`,
     expectedSql: `SELECT edge FROM queryMessages LET edge = @this WHERE edge._from == :queryId AND edge._to == :messageId`

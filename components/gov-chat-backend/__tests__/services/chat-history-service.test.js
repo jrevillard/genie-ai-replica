@@ -137,13 +137,12 @@ describe('ChatHistoryService', () => {
   });
 
   describe('init', () => {
-    it('should initialize all 9 collections', async () => {
+    it('should initialize the collections it uses', async () => {
       expect(mockDb.collection).toHaveBeenCalledWith('conversations');
       expect(mockDb.collection).toHaveBeenCalledWith('messages');
       expect(mockDb.collection).toHaveBeenCalledWith('userConversations');
       expect(mockDb.collection).toHaveBeenCalledWith('conversationCategories');
       expect(mockDb.collection).toHaveBeenCalledWith('queryMessages');
-      expect(mockDb.collection).toHaveBeenCalledWith('conversationFiles');
       expect(mockDb.collection).toHaveBeenCalledWith('folders');
       expect(mockDb.collection).toHaveBeenCalledWith('userFolders');
       expect(mockDb.collection).toHaveBeenCalledWith('folderConversations');
@@ -294,6 +293,51 @@ describe('ChatHistoryService', () => {
       });
       expect(mockMessages.save).toHaveBeenCalled();
       expect(result).toBeDefined();
+    });
+
+    it('builds the reference snapshots and reports a link failure without failing the message', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([{ sequence: 0 }]));
+      const { logger } = require('../../shared-lib');
+      const store = jest
+        .spyOn(chatHistoryService.conversationStore, 'linkReferenceDocuments')
+        .mockResolvedValue({ stored: 1, failed: [{ fileId: 'files/bad', reason: 'boom' }] });
+
+      await chatHistoryService.addMessage({
+        conversationId: 'conversations/conv-1',
+        content: 'Hello',
+        sender: 'user',
+        metadata: {
+          source_documents: [
+            { document_id: 'a' },
+            { document_id: 'files/bad', document_name: 'Bad', score: 0.4 },
+            { title: 'no id' }
+          ]
+        }
+      });
+
+      const snapshots = store.mock.calls[0][0];
+      // The id-less doc is skipped; a bare id gets the files/ prefix.
+      expect(snapshots.map((snapshot) => snapshot.fileId)).toEqual(['files/a', 'files/bad']);
+      expect(snapshots[1]).toMatchObject({ documentName: 'Bad', confidenceScore: 0.4 });
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('files/bad: boom'));
+      store.mockRestore();
+    });
+
+    it('does not fail the message when the store rejects the link', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([{ sequence: 0 }]));
+      const store = jest
+        .spyOn(chatHistoryService.conversationStore, 'linkReferenceDocuments')
+        .mockRejectedValue(new Error('stale handle'));
+
+      await expect(
+        chatHistoryService.addMessage({
+          conversationId: 'conv-1',
+          content: 'Hello',
+          sender: 'user',
+          metadata: { source_documents: [{ document_id: 'a' }] }
+        })
+      ).resolves.toBeDefined();
+      store.mockRestore();
     });
 
     it('filters the background stats update on the normalized conversation key', async () => {

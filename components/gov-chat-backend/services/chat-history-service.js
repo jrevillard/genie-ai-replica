@@ -44,7 +44,6 @@ class ChatHistoryService {
       this.userConversations = this.db.collection('userConversations');
       this.conversationCategories = this.db.collection('conversationCategories');
       this.queryMessages = this.db.collection('queryMessages');
-      this.conversationFiles = this.db.collection('conversationFiles');
       this.folders = this.db.collection('folders');
       this.userFolders = this.db.collection('userFolders');
       this.folderConversations = this.db.collection('folderConversations');
@@ -228,11 +227,21 @@ class ChatHistoryService {
         }
 
         if (snapshots.length > 0) {
-          const { stored, failed } = await this.conversationStore.linkReferenceDocuments(snapshots);
-          for (const fileId of failed) {
-            logger.warn(`Failed to save conversationFile mapping for ${fileId}`);
+          // The message is already stored: a link failure is reported, never
+          // propagated as a failed message.
+          try {
+            const { stored, failed } = await this.conversationStore.linkReferenceDocuments(snapshots);
+            for (const { fileId, reason } of failed) {
+              logger.warn(`Failed to save conversationFile mapping for ${fileId}: ${reason}`);
+            }
+            if (stored > 0) {
+              logger.info(`Linked ${stored} reference documents to conversation ${messageData.conversationId}`);
+            }
+          } catch (linkError) {
+            logger.warn(
+              `Reference-document linking failed for conversation ${messageData.conversationId}: ${linkError.message}`
+            );
           }
-          logger.info(`Linked ${stored} reference documents to conversation ${messageData.conversationId}`);
         }
       }
       // ---------------------------------------------------------

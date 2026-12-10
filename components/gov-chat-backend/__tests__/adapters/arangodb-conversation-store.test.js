@@ -591,7 +591,7 @@ describe('adapters/arangodb conversation-store', () => {
       { conversationId: 'c1', fileId: 'files/bad', messageId: 'm1' }
     ]);
 
-    expect(result).toEqual({ stored: 1, failed: ['files/bad'] });
+    expect(result).toEqual({ stored: 1, failed: [{ fileId: 'files/bad', reason: 'boom' }] });
     expect(conversationFiles.save).toHaveBeenCalledTimes(2);
     expect(conversationFiles.save.mock.calls[0][0]).toMatchObject({ conversationId: 'c1', messageId: 'm1' });
   });

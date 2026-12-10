@@ -510,7 +510,10 @@ function createConversationStore({ getDb }) {
       const results = await Promise.allSettled(
         snapshots.map((snapshot) => conversationFiles.save({ ...snapshot, createdAt: new Date().toISOString() }))
       );
-      const failed = snapshots.filter((_, i) => results[i].status === 'rejected').map((snapshot) => snapshot.fileId);
+      const failed = [];
+      results.forEach((result, i) => {
+        if (result.status === 'rejected') failed.push({ fileId: snapshots[i].fileId, reason: result.reason?.message });
+      });
       return { stored: snapshots.length - failed.length, failed };
     },
 

@@ -770,8 +770,9 @@ def test_boot_validation_rejects_out_of_record_values():
 
 
 def test_invalid_filter_strategy_boot_error_matches_the_recorded_pattern():
-    """An invalid env strategy is a boot ValueError (crash-loop),
-    never a request-time HTTP error."""
+    """An invalid env strategy is a ValueError from the adapter's
+    fail-closed load — the host's lazy assembly turns it into a per-run
+    503 naming the knob (the pod itself boots and stays up)."""
     env = dict(recorded_knobs_env())
     env["RETRIEVER_ARANGO_FILTER_STRATEGY"] = "not-a-strategy"
     with pytest.raises(ValueError, match="RETRIEVER_ARANGO_FILTER_STRATEGY"):

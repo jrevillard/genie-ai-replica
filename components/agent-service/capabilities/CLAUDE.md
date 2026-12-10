@@ -52,8 +52,12 @@ store), `query_instruction.py` (embedding-instruction contract: reads
   `tests/config-validator/parity-manifest.json` (#2403, ADR-017 D18) with
   three gates (compose forward parity, agent-code defaults, chart render).
   A new knob = a manifest row + compose + chart forwarding.
-- Configuration errors crash at adapter construction (the deployed
-  retriever's import-time behaviour): the pod crash-loops and the client
-  sees 503, never a request-time 400.
+- Configuration errors are the adapter's fail-closed load, caught by the
+  host's LAZY runtime assembly (first request — the pod boots and stays
+  up): every agentic run is refused with a 503 `run_surface_unconfigured`
+  naming the knob, never a request-time 400, and the failed build is not
+  cached — the corrected value is picked up at the next assembly. (The deployed
+  retriever's import-time crash-loop is the legacy behaviour, not this
+  tier's.)
 - An adapter never decides the policy: the strategy (weights, selection
   strategy, thresholds) arrives as config values; the adapter applies them.

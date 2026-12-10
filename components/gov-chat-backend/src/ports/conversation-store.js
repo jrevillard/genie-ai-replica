@@ -101,6 +101,18 @@
 //   The membership edges out of a folder (edge key + conversation only).
 // @property {(folderId: string) => Promise<Array<string>>} findChildFolderKeys
 //   The keys of the folders directly under it.
+// @property {(categoryId: string) => Promise<string|undefined>} findCategoryName
+//   The English name of a service category.
+// @property {(fields: Object) => Promise<Object>} saveConversation
+//   Stores a new conversation (the store mints the key; messageCount defaults to 0 when not given).
+// @property {(owner: {userKey: string, conversationKey: string, role?: string}) => Promise<Object>} saveUserConversation
+//   Creates the user's ownership edge on a conversation.
+// @property {(link: {conversationKey: string, categoryId: string, relevanceScore?: number}) => Promise<Object>} saveConversationCategory
+//   Links a conversation to a service category.
+// @property {(conversationId: string, fields: Object) => Promise<Object>} updateConversationFields
+//   Applies the fields to a conversation, returning the updated document.
+// @property {(link: {conversationId: string, categoryId: string, relevanceScore?: number}) => Promise<Object>} replaceConversationCategory
+//   Drops every category link of the conversation, then links the given one.
 // Implemented by adapters/arangodb/conversation-store. Wired by the legacy
 // chat-history service during the migration; the host injects it once that
 // service moves.

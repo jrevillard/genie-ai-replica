@@ -47,6 +47,7 @@ function createConversationStore({ getDb }) {
   // missing key stays null so the filter matches nothing (the old answer)
   // instead of throwing.
   const userDocId = (userKey) => (userKey == null ? null : `users/${documentKey(userKey)}`);
+  const conversationDocId = (conversationId) => `conversations/${documentKey(conversationId)}`;
   const all = (query) =>
     getDb()
       .query(query)
@@ -774,7 +775,7 @@ function createConversationStore({ getDb }) {
 
     async moveConversationMembership({ conversationId, targetFolderId, addedBy }) {
       const db = getDb();
-      const convFullId = `conversations/${documentKey(conversationId)}`;
+      const convFullId = conversationDocId(conversationId);
       const targetFullId = targetFolderId ? `folders/${documentKey(targetFolderId)}` : null;
 
       return inTransaction(db, ['folderConversations'], async (trx) => {
@@ -879,6 +880,75 @@ function createConversationStore({ getDb }) {
           FILTER folder.parentFolderId == ${documentKey(folderId)}
           RETURN folder._key
       `);
+    },
+
+    async findCategoryName(categoryId) {
+      const cursor = await getDb().query(aql`
+        FOR cat IN serviceCategories
+          FILTER cat._key == ${documentKey(categoryId)}
+          RETURN cat.nameEN
+      `);
+      return cursor.next();
+    },
+
+    async saveConversation(fields) {
+      // Arango mints the key (createFolder's policy: a hand-made Date.now()
+      // key collides and weakens id-based lookups).
+      const saved = await conversations().save(
+        { ...fields, messageCount: fields.messageCount ?? 0 },
+        { returnNew: true }
+      );
+      // save() answers metadata only; the callers echo the document.
+      return saved.new;
+    },
+
+    async saveUserConversation({ userKey, conversationKey, role }) {
+      return getDb()
+        .collection('userConversations')
+        .save({
+          _from: userDocId(userKey),
+          _to: conversationDocId(conversationKey),
+          role: role || 'owner',
+          lastViewedAt: new Date().toISOString()
+        });
+    },
+
+    async saveConversationCategory({ conversationKey, categoryId, relevanceScore = 1.0 }) {
+      return getDb()
+        .collection('conversationCategories')
+        .save({
+          _from: conversationDocId(conversationKey),
+          _to: `serviceCategories/${documentKey(categoryId)}`,
+          relevanceScore
+        });
+    },
+
+    async updateConversationFields(conversationId, fields) {
+      const updated = await conversations().update(documentKey(conversationId), fields, { returnNew: true });
+      return updated.new;
+    },
+
+    async replaceConversationCategory({ conversationId, categoryId, relevanceScore = 1.0 }) {
+      const db = getDb();
+      const convFullId = conversationDocId(conversationId);
+      // Both writes or neither: a failed save must not leave the conversation
+      // uncategorized.
+      return inTransaction(db, ['conversationCategories'], async (trx) => {
+        await trx.step(() =>
+          db.query(aql`
+            FOR edge IN conversationCategories
+              FILTER edge._from == ${convFullId}
+              REMOVE edge IN conversationCategories
+          `)
+        );
+        return trx.step(() =>
+          db.collection('conversationCategories').save({
+            _from: convFullId,
+            _to: `serviceCategories/${documentKey(categoryId)}`,
+            relevanceScore
+          })
+        );
+      });
     }
   };
 }

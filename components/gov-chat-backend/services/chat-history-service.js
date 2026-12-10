@@ -1,5 +1,4 @@
 require('dotenv').config();
-const nodeCrypto = require('crypto');
 const { aql } = require('arangojs');
 const { logger, dbService } = require('../shared-lib');
 const { NotFoundError, ForbiddenError } = require('../middleware/errors');
@@ -82,7 +81,13 @@ class ChatHistoryService {
         'moveConversationMembership',
         'applyFolderOrder',
         'findFolderConversationLinks',
-        'findChildFolderKeys'
+        'findChildFolderKeys',
+        'findCategoryName',
+        'saveConversation',
+        'saveUserConversation',
+        'saveConversationCategory',
+        'updateConversationFields',
+        'replaceConversationCategory'
       ]) {
         if (typeof this.conversationStore[method] !== 'function') {
           throw new TypeError(`conversationStore does not implement the conversation-store port (${method})`);
@@ -106,88 +111,53 @@ class ChatHistoryService {
     try {
       logger.info('Creating new conversation with data:', conversationData);
 
-      // Ensure minimum required data
       if (!conversationData.userId) {
         logger.warn('Missing required user ID');
         throw new Error('User ID is required');
       }
+      if (!conversationData.userKey) {
+        // The ownership edge needs the document key; failing here beats a
+        // saved conversation nobody can see (the edge save would reject).
+        logger.warn('Missing required user key');
+        throw new Error('User key is required');
+      }
 
-      // Fetch category name if categoryId is provided
       let categoryName = '';
       if (conversationData.categoryId) {
-        const categoryQuery = await traceQuery(
-          () =>
-            this.db.query(aql`
-              FOR cat IN serviceCategories
-                FILTER cat._key == ${conversationData.categoryId}
-                RETURN cat.nameEN
-            `),
-          { collection: 'serviceCategories', operation: 'FILTER' }
-        );
-        categoryName = (await categoryQuery.next()) || '';
+        categoryName = (await this.conversationStore.findCategoryName(conversationData.categoryId)) || '';
         logger.info(`Resolved categoryId ${conversationData.categoryId} to name: ${categoryName}`);
       }
 
-      // Generate _key in a format similar to existing documents (numeric string).
-      // crypto.randomInt: unpredictable and race-safe versus Math.random.
-      const timestamp = Date.now().toString();
-      const randomSuffix = nodeCrypto.randomInt(0, 10000).toString().padStart(4, '0');
-      const generatedKey = `${timestamp}${randomSuffix}`; // e.g., "1747653190597"
-
-      // Compute messageCount by counting existing messages for this conversation
-      const messageCountQuery = await traceQuery(
-        () =>
-          this.db.query(aql`
-            FOR msg IN messages
-              FILTER msg.conversationId == ${generatedKey}
-              RETURN msg
-          `),
-        { collection: 'messages', operation: 'FILTER' }
-      );
-      const messages = await messageCountQuery.all();
-      const messageCount = messages.length;
-      logger.info(`Computed messageCount for conversation ${generatedKey}: ${messageCount}`);
-
-      // Prepare conversation document
-      const conversationDoc = {
-        _key: generatedKey,
+      const conversation = await this.conversationStore.saveConversation({
         title: conversationData.title || 'New Conversation',
         lastMessage: conversationData.initialMessage || '',
         created: conversationData.created || new Date().toISOString(),
         updated: conversationData.updated || new Date().toISOString(),
-        messageCount: messageCount, // Use computed value
         isStarred: Boolean(conversationData.isStarred) || false,
         isArchived: Boolean(conversationData.isArchived) || false,
-        category: categoryName || '',
-        tags: Array.isArray(conversationData.tags) ? conversationData.tags : []
-      };
-
-      logger.info('Document to save:', JSON.stringify(conversationDoc, null, 2));
-
-      // Create conversation
-      const conversation = await this.conversations.save(conversationDoc);
+        category: categoryName,
+        tags: Array.isArray(conversationData.tags) ? conversationData.tags : [],
+        messageCount: conversationData.messageCount
+      });
       logger.info(`Conversation created with key: ${conversation._key}`);
 
-      // Link user to conversation
-      await this.userConversations.save({
-        _from: `users/${conversationData.userKey}`,
-        _to: `conversations/${conversation._key}`,
-        role: conversationData.role || 'owner',
-        lastViewedAt: new Date().toISOString()
+      await this.conversationStore.saveUserConversation({
+        userKey: conversationData.userKey,
+        conversationKey: conversation._key,
+        role: conversationData.role
       });
       logger.info(`User ${conversationData.userId} linked to conversation ${conversation._key}`);
 
-      // Link conversation to category if provided
       if (conversationData.categoryId) {
-        await this.conversationCategories.save({
-          _from: `conversations/${conversation._key}`,
-          _to: `serviceCategories/${conversationData.categoryId}`,
-          relevanceScore: conversationData.relevanceScore || 1.0
+        await this.conversationStore.saveConversationCategory({
+          conversationKey: conversation._key,
+          categoryId: conversationData.categoryId,
+          relevanceScore: conversationData.relevanceScore
         });
         logger.info(`Conversation ${conversation._key} linked to category ${conversationData.categoryId}`);
       }
 
-      return { ...conversation, ...conversationDoc };
+      return conversation;
     } catch (error) {
       logger.error('Error creating conversation:', error);
       throw error;
@@ -418,6 +388,13 @@ class ChatHistoryService {
       // (conversation-fields.pickAllowedFields states why).
       const filteredData = pickAllowedFields(updateData, allowedFields);
 
+      // A categoryId patch replaces the edge AND the displayed name.
+      if (updateData.categoryId) {
+        const name = await this.conversationStore.findCategoryName(updateData.categoryId);
+        // An unknown id must not erase the stored name.
+        if (name) filteredData.category = name;
+      }
+
       // The guard tests the PICKED fields: stamped first, `updated` would
       // always make the object non-empty and the guard could never fire.
       if (Object.keys(filteredData).length === 0) {
@@ -428,30 +405,19 @@ class ChatHistoryService {
       // Always update the 'updated' timestamp
       filteredData.updated = new Date().toISOString();
 
-      // Update the conversation
-      const updatedConv = await this.conversations.update(conversationId, filteredData, { returnNew: true });
+      const updatedConv = await this.conversationStore.updateConversationFields(conversationId, filteredData);
       logger.info(`Conversation ${conversationId} updated successfully`);
 
-      // If category changed and categoryId is provided, update the relationship
       if (updateData.categoryId) {
-        // First, remove any existing category relationships
-        await this.db.query(aql`
-          FOR edge IN conversationCategories
-            FILTER edge._from == ${'conversations/' + conversationId}
-            REMOVE edge IN conversationCategories
-        `);
-
-        // Then create new relationship
-        await this.conversationCategories.save({
-          _from: `conversations/${conversationId}`,
-          _to: `serviceCategories/${updateData.categoryId}`,
-          relevanceScore: updateData.relevanceScore || 1.0
+        await this.conversationStore.replaceConversationCategory({
+          conversationId,
+          categoryId: updateData.categoryId,
+          relevanceScore: updateData.relevanceScore
         });
-
         logger.info(`Conversation ${conversationId} category updated to ${updateData.categoryId}`);
       }
 
-      return updatedConv.new;
+      return updatedConv;
     } catch (error) {
       logger.error(`Error updating conversation ${conversationId}:`, error);
       throw error;

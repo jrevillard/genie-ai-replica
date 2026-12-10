@@ -889,6 +889,114 @@ describe('adapters/arangodb conversation-store', () => {
     expect(Object.values(db.query.mock.calls[1][0].bindVars)).not.toContain('folders/folders/f1');
   });
 
+  describe('conversation writes', () => {
+    it('saves the conversation and returns the stored document', async () => {
+      const db = fakeDb();
+      const convs = {
+        save: jest.fn((doc) => Promise.resolve({ _key: 'k1', _id: 'conversations/k1', new: { _key: 'k1', ...doc } }))
+      };
+      db.collection = jest.fn(() => convs);
+
+      const saved = await createConversationStore({ getDb: () => db }).saveConversation({ title: 't' });
+
+      // The document, not just the metadata the driver answers by default.
+      expect(saved).toMatchObject({ _key: 'k1', title: 't', messageCount: 0 });
+      // The key is the database's: nothing pre-minted in the payload.
+      expect(convs.save.mock.calls[0][0]).not.toHaveProperty('_key');
+      expect(convs.save).toHaveBeenCalledWith(expect.objectContaining({ title: 't', messageCount: 0 }), {
+        returnNew: true
+      });
+    });
+
+    it('wires the owner and category edges', async () => {
+      const db = fakeDb();
+      const edges = { save: jest.fn().mockResolvedValue({ _key: 'e1' }) };
+      db.collection = jest.fn(() => edges);
+      const store = createConversationStore({ getDb: () => db });
+
+      await store.saveUserConversation({ userKey: 'u1', conversationKey: 'c1' });
+      expect(edges.save).toHaveBeenCalledWith(
+        expect.objectContaining({ _from: 'users/u1', _to: 'conversations/c1', role: 'owner' })
+      );
+
+      await store.saveConversationCategory({ conversationKey: 'c1', categoryId: 'cat1' });
+      expect(edges.save).toHaveBeenCalledWith(
+        expect.objectContaining({ _from: 'conversations/c1', _to: 'serviceCategories/cat1', relevanceScore: 1 })
+      );
+    });
+
+    it('updates fields and replaces the category link', async () => {
+      const db = fakeDb();
+      const convs = { update: jest.fn().mockResolvedValue({ new: { _key: 'c1', title: 'x' } }) };
+      const cats = { save: jest.fn().mockResolvedValue({ _key: 'e2' }) };
+      db.collection = jest.fn((name) => (name === 'conversations' ? convs : cats));
+      const store = createConversationStore({ getDb: () => db });
+
+      await expect(store.updateConversationFields('conversations/c1', { title: 'x' })).resolves.toEqual({
+        _key: 'c1',
+        title: 'x'
+      });
+      expect(convs.update).toHaveBeenCalledWith('c1', { title: 'x' }, { returnNew: true });
+
+      // The writes must run WHILE the step is active: asserting it makes the
+      // "both or neither" contract real.
+      let active = false;
+      const trx = fakeTransaction({
+        step: jest.fn(async (fn) => {
+          active = true;
+          try {
+            return await fn();
+          } finally {
+            active = false;
+          }
+        })
+      });
+      db.beginTransaction = jest.fn().mockResolvedValue(trx);
+      db.query = jest.fn(() => {
+        expect(active).toBe(true);
+        return Promise.resolve({});
+      });
+      cats.save = jest.fn(() => {
+        expect(active).toBe(true);
+        return Promise.resolve({ _key: 'e2' });
+      });
+      await store.replaceConversationCategory({ conversationId: 'c1', categoryId: 'cat1' });
+      expect(db.query.mock.calls[0][0].query).toContain('REMOVE edge IN conversationCategories');
+      expect(Object.values(db.query.mock.calls[0][0].bindVars)).toContain('conversations/c1');
+      expect(cats.save).toHaveBeenCalledWith(
+        expect.objectContaining({ _from: 'conversations/c1', _to: 'serviceCategories/cat1' })
+      );
+      expect(trx.step).toHaveBeenCalledTimes(2);
+      expect(trx.commit).toHaveBeenCalled();
+    });
+
+    it('aborts the category replacement when the new edge cannot be saved', async () => {
+      const db = fakeDb();
+      const cats = { save: jest.fn().mockRejectedValue(new Error('lock')) };
+      db.collection = jest.fn(() => cats);
+      const trx = fakeTransaction();
+      db.beginTransaction = jest.fn().mockResolvedValue(trx);
+      db.query.mockResolvedValueOnce({});
+
+      await expect(
+        createConversationStore({ getDb: () => db }).replaceConversationCategory({
+          conversationId: 'c1',
+          categoryId: 'cat1'
+        })
+      ).rejects.toThrow('lock');
+
+      expect(trx.abort).toHaveBeenCalled();
+      expect(trx.commit).not.toHaveBeenCalled();
+    });
+
+    it('reads a category name by key', async () => {
+      const db = fakeDb();
+      db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue('Health') });
+
+      await expect(createConversationStore({ getDb: () => db }).findCategoryName('cat1')).resolves.toBe('Health');
+    });
+  });
+
   it('binds each query the identifier it filters on', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });

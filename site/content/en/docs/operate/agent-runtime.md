@@ -44,10 +44,12 @@ The selection is **fail-closed**, in three steps:
 
 **When** the refusal lands is the startup: the runtime is resolved when
 the service starts, and `/ready` answers 503 (naming the refusal) until
-it resolves — the chart's readiness, liveness and startup probes all call
-`/ready`, so a deployment that names no runtime never reports itself
-ready. The orchestrator itself stays lazily built (on the first run
-request); it is the SELECTION that moved to startup, so the refusal
+it resolves — the chart's readiness probe calls `/ready`, so a deployment
+that names no runtime never reports itself ready (the liveness and
+startup probes judge the process at `/health`: a configuration refusal
+leaves the pod unready against the old, working revision, it does not
+restart-loop it). The orchestrator itself stays lazily built (on the first
+run request); it is the SELECTION that moved to startup, so the refusal
 never waits for a run to arrive.
 
 On Kubernetes, the deployment states the runtime in ONE value —

@@ -331,11 +331,11 @@ doc_for() {
 #   document makes each needle discriminate on its own.
 #
 #   A needle prefixed "N:" (a count, then a colon) requires EXACTLY N
-#   occurrences instead of at least one — the form that pins a per-field
-#   assignment (one readiness path, two /health paths) where a presence
-#   check would pass a document that moved the field somewhere else. A
-#   needle that itself begins with digits and a colon escapes with a
-#   leading backslash.
+#   matching lines instead of at least one — the form that pins a
+#   per-field assignment (one readiness path, two /health paths) where a
+#   presence check would pass a document that moved the field somewhere
+#   else. The count is grep -c's own unit: LINES with a match — two
+#   needles on one line count once.
 expect_doc_contains_all() {
   local label="$1" spec="$2"; shift 2
   local kind="${spec%%:*}"
@@ -365,7 +365,7 @@ expect_doc_contains_all() {
     count="$(printf '%s' "${doc}" | grep -cF -- "${needle}")" || true
     if [ -n "${exact}" ]; then
       if [ "${count:-0}" -ne "${exact}" ]; then
-        echo "FAIL: ${label} — the ${kind} document carries ${count:-0} occurrences of: ${needle} (expected exactly ${exact})"
+        echo "FAIL: ${label} — the ${kind} document carries ${count:-0} matching lines for: ${needle} (expected exactly ${exact})"
         misses=1
       fi
     elif [ "${count:-0}" -lt 1 ]; then
@@ -1117,20 +1117,18 @@ expect_fail "the agent tier with a harness id on the base image" \
   $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'agent.runtime.id') \
   --set agent.runtime.id=pydantic-ai
 
-expect_ok "the agent tier with the base pair renders" \
-  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
-  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'agent.runtime.id') \
-  --set agent.runtime.id=custom-minimal-loop
-
 # 34d-2. The probe split and the runtime row, pinned on ONE render of the
 #      base pair, BY COUNT: readiness judges the runtime (/ready, exactly
 #      one) and liveness and startup judge the process (/health, exactly
 #      two) — a presence check would pass a render that moved /ready onto
 #      a sibling probe (re-arming the crash loop a configuration refusal
 #      used to ride), so the counts are what catch a single-probe revert.
-#      The row assertion keeps the chart rendering AGENT_RUNTIME_ID from
-#      the value (the parity gate no longer compares the literal: after
-#      the mayDiffer move, no other gate reads the rendered row).
+#      The case's render also IS the base-pair acceptance (a failed render
+#      fails the case before any needle is counted), so no separate
+#      expect_ok rides beside it. The row assertion keeps the chart
+#      rendering AGENT_RUNTIME_ID from the value (the parity gate no
+#      longer compares the literal: after the mayDiffer move, no other
+#      gate reads the rendered row).
 expect_doc_contains_all "the agent tier's probes split and the runtime row renders" \
   "Deployment:agentservice" \
   "1:path: /ready" \

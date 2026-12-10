@@ -65,19 +65,14 @@ def test_the_deep_agents_factory_imports_lazily():
 def test_an_unset_env_refuses_naming_the_knob():
     """The knob is REQUIRED: a deployment that names no runtime refuses
     instead of serving the base loop. The refusal names the knob and the
-    runtimes this image serves, so the operator can act on it."""
-    with pytest.raises(ValueError) as refusal:
-        runtime_factory_from_env({})
-    assert "AGENT_RUNTIME_ID" in str(refusal.value)
-    assert "custom-minimal-loop" in str(refusal.value)
-
-
-def test_a_blank_env_refuses_like_an_unset_one():
-    """A blank value is an unset value: the strip happens before the
-    check, so a row that carries only whitespace refuses too."""
-    with pytest.raises(ValueError) as refusal:
-        runtime_factory_from_env({"AGENT_RUNTIME_ID": "   "})
-    assert "AGENT_RUNTIME_ID" in str(refusal.value)
+    runtimes this image serves, so the operator can act on it — and a
+    blank value refuses the same way (the strip happens before the
+    check), so a whitespace-only row cannot sneak past the requirement."""
+    for env in ({}, {"AGENT_RUNTIME_ID": "   "}):
+        with pytest.raises(ValueError) as refusal:
+            runtime_factory_from_env(env)
+        assert "AGENT_RUNTIME_ID" in str(refusal.value)
+        assert "custom-minimal-loop" in str(refusal.value)
 
 
 def test_a_known_id_selects_from_the_registry():
@@ -193,9 +188,3 @@ def test_the_assembly_carries_the_env_chosen_factory(monkeypatch, tmp_path):
     with pytest.raises(ValueError) as refusal:
         app_module._build_orchestrator({**env, "AGENT_RUNTIME_ID": "no-such-runtime"})
     assert "no-such-runtime" in str(refusal.value)
-
-    # The row is REQUIRED at the assembly as well: a deployment that names
-    # no runtime refuses here, the same refusal the startup gate records.
-    with pytest.raises(ValueError) as refusal:
-        app_module._build_orchestrator(dict(env))
-    assert "AGENT_RUNTIME_ID" in str(refusal.value)

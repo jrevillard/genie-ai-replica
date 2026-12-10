@@ -169,19 +169,19 @@ def runtime_factory_from_env(env):
     serves the agent names the runtime it serves. An unknown name refuses
     naming what was asked and what is served; a runtime whose dependency
     this image lacks refuses naming the dependency."""
+    served = ", ".join(sorted(RUNTIME_REGISTRY))
     requested = str(env.get("AGENT_RUNTIME_ID", "")).strip()
     if not requested:
         raise ValueError(
             "AGENT_RUNTIME_ID is not set: the deployment must name the runtime it "
-            f"serves ({', '.join(sorted(RUNTIME_REGISTRY))}) — there is no default "
-            "runtime to fall back to"
+            f"serves ({served}) — there is no default runtime to fall back to"
         )
     try:
         factory = RUNTIME_REGISTRY[requested]
     except KeyError:
         raise ValueError(
             f"AGENT_RUNTIME_ID={requested!r} names no runtime this image serves"
-            f" ({', '.join(sorted(RUNTIME_REGISTRY))}) — the deployment refuses"
+            f" ({served}) — the deployment refuses"
             " to boot into a runtime the operator did not choose"
         ) from None
     _require_dependency(requested)

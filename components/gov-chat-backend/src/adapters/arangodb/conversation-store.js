@@ -4,6 +4,16 @@
 const { aql } = require('arangojs');
 const { documentKey } = require('./document-key');
 
+// The last message of a conversation, used by both list readers.
+// `convRef` is an AQL fragment naming the conversation key.
+const lastMessageOf = (convRef) => aql`
+  FOR msg IN messages
+    FILTER msg.conversationId == ${convRef}
+    SORT msg.sequence DESC
+    LIMIT 1
+    RETURN msg
+`;
+
 // How a message links to the query that produced it. One copy: the predicate
 // is the part that must not drift between the readers. `messageRef` is an AQL
 // fragment naming the message document id (a loop variable or a bound value).
@@ -201,13 +211,7 @@ function createConversationStore({ getDb }) {
           ${filterChain}
           SORT conversation.updated DESC
           LIMIT ${offset}, ${limit}
-          LET messagePreview = (
-            FOR msg IN messages
-              FILTER msg.conversationId == PARSE_IDENTIFIER(conversation._id).key
-              SORT msg.sequence DESC
-              LIMIT 1
-              RETURN msg
-          )[0]
+          LET messagePreview = (${lastMessageOf(aql`PARSE_IDENTIFIER(conversation._id).key`)})[0]
           RETURN {
             _id: conversation._id,
             _key: conversation._key,
@@ -441,6 +445,36 @@ function createConversationStore({ getDb }) {
         }
       `);
       return (await cursor.next()) || null;
+    },
+
+    async findRecentConversations(userKey, limit) {
+      // ?? keeps a legal limit of 0 and defaults only nullish values.
+      const n = limit ?? 5;
+      return all(aql`
+        FOR edge IN userConversations
+          FILTER edge._from == ${userDocId(userKey)}
+
+          FOR conv IN conversations
+            FILTER conv._id == edge._to
+            FILTER conv.isArchived == false
+
+            SORT conv.updated DESC
+            LIMIT ${n}
+
+            LET lastMessage = (${lastMessageOf(aql`conv._key`)})[0]
+
+            RETURN {
+              _id: conv._id,
+              _key: conv._key,
+              title: conv.title,
+              lastMessage: conv.lastMessage,
+              updated: conv.updated,
+              messageCount: conv.messageCount,
+              isStarred: conv.isStarred,
+              category: conv.category,
+              lastMessageDetails: lastMessage
+            }
+      `);
     },
 
     async searchConversations(userKey, searchTerm, page = {}) {

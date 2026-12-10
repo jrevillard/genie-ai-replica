@@ -65,7 +65,8 @@ class ChatHistoryService {
         'findOriginatingQuery',
         'getConversationStats',
         'searchConversations',
-        'searchFolders'
+        'searchFolders',
+        'findRecentConversations'
       ]) {
         if (typeof this.conversationStore[method] !== 'function') {
           throw new TypeError(`conversationStore does not implement the conversation-store port (${method})`);
@@ -1000,46 +1001,18 @@ class ChatHistoryService {
   /**
    * Get recent conversations
    * @param {String} userId - User ID
-   * @param {Number} limit - Maximum number of conversations to return
+   * @param {Number} [limit] - Maximum number of conversations to return (the
+   *   connector defaults 5)
+   * @param {String} userKey - ArangoDB _key for edge operations. In practice
+   *   required: the connector treats a null key as "match nothing" and the
+   *   list comes back empty (see #2490).
    * @returns {Promise<Array>} Recent conversations
    */
-  async getRecentConversations(userId, limit = 5, userKey) {
+  async getRecentConversations(userId, limit, userKey) {
     try {
-      logger.info(`Getting ${limit} recent conversations for user ${userId}`);
+      logger.info(`Getting recent conversations for user ${userId}`);
 
-      const cursor = await this.db.query(aql`
-        FOR edge IN userConversations
-          FILTER edge._from == ${'users/' + userKey}
-          
-          FOR conv IN conversations
-            FILTER conv._id == edge._to
-            FILTER conv.isArchived == false
-            
-            SORT conv.updated DESC
-            LIMIT ${limit}
-            
-            LET lastMessage = (
-              FOR msg IN messages
-                FILTER msg.conversationId == conv._key
-                SORT msg.sequence DESC
-                LIMIT 1
-                RETURN msg
-            )[0]
-            
-            RETURN {
-              _id: conv._id,
-              _key: conv._key,
-              title: conv.title,
-              lastMessage: conv.lastMessage,
-              updated: conv.updated,
-              messageCount: conv.messageCount,
-              isStarred: conv.isStarred,
-              category: conv.category,
-              lastMessageDetails: lastMessage
-            }
-      `);
-
-      const conversations = await cursor.all();
+      const conversations = await this.conversationStore.findRecentConversations(userKey, limit);
       logger.info(`Found ${conversations.length} recent conversations for user ${userId}`);
 
       return conversations;

@@ -197,7 +197,8 @@ describe('ChatHistoryService', () => {
       'findOriginatingQuery',
       'getConversationStats',
       'searchConversations',
-      'searchFolders'
+      'searchFolders',
+      'findRecentConversations'
     ];
 
     it.each(PORT_METHODS)('refuses a connector without %s', async (missing) => {
@@ -648,11 +649,17 @@ describe('ChatHistoryService', () => {
   });
 
   describe('getRecentConversations', () => {
-    it('should return recent conversations for user', async () => {
-      mockDb.query.mockResolvedValue(createMockCursor([{ _key: 'conv-1', title: 'Recent' }]));
-      const result = await chatHistoryService.getRecentConversations('user-1', 5, 'user-1');
-      expect(result).toBeDefined();
-      expect(Array.isArray(result)).toBe(true);
+    afterEach(() => jest.restoreAllMocks());
+
+    it('forwards the key and the limit to the store', async () => {
+      const store = jest
+        .spyOn(chatHistoryService.conversationStore, 'findRecentConversations')
+        .mockResolvedValue([{ _key: 'conv-1' }]);
+
+      const result = await chatHistoryService.getRecentConversations('user-1', 7, 'key-9');
+
+      expect(store).toHaveBeenCalledWith('key-9', 7);
+      expect(result).toEqual([{ _key: 'conv-1' }]);
     });
   });
 

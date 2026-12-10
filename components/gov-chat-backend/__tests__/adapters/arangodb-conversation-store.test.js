@@ -226,6 +226,7 @@ describe('adapters/arangodb conversation-store', () => {
       expect(totalCount).toBe('userConversations');
       expect(db.query).toHaveBeenCalledTimes(2);
       const [pageAql, countAql] = db.query.mock.calls.map(([template]) => template.query);
+      expect(pageAql).toContain('msg.conversationId == PARSE_IDENTIFIER(conversation._id).key');
       // Both legs read the edge collection from the caller's user id.
       for (const text of [pageAql, countAql]) {
         expect(text).toMatch(/IN userConversations\b/);
@@ -487,6 +488,37 @@ describe('adapters/arangodb conversation-store', () => {
     const values = Object.values(template.bindVars);
     expect(values).toEqual(expect.arrayContaining(binds.slice(0, -2)));
     if (binds.length > 3) expect(values.slice(-2)).toEqual(binds.slice(-2));
+  });
+
+  it('lists the recent unarchived conversations', async () => {
+    const db = fakeDb();
+
+    const recent = await createConversationStore({ getDb: () => db }).findRecentConversations('u1', 7);
+
+    expect(recent).toEqual(['userConversations']);
+    const [template] = db.query.mock.calls[0];
+    expect(template.query).toMatch(/IN userConversations\b/);
+    expect(template.query).toContain('conv.isArchived == false');
+    expect(template.query).toContain('lastMessageDetails: lastMessage');
+    // The ordering is what makes the list 'recent'.
+    expect(template.query).toContain('SORT conv.updated DESC');
+    expect(template.query).toContain('SORT msg.sequence DESC');
+    // The last-message subquery filters on the conversation KEY, which is
+    // what messages store in conversationId.
+    expect(template.query).toContain('msg.conversationId == conv._key');
+    expect(Object.values(template.bindVars)).toEqual(['users/u1', 7]);
+  });
+
+  it.each([
+    [0, 0],
+    [null, 5],
+    [undefined, 5]
+  ])('normalizes a limit of %p to %p', async (limit, expected) => {
+    const db = fakeDb();
+
+    await createConversationStore({ getDb: () => db }).findRecentConversations('u1', limit);
+
+    expect(Object.values(db.query.mock.calls[0][0].bindVars)).toEqual(['users/u1', expected]);
   });
 
   it('binds each query the identifier it filters on', async () => {

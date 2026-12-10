@@ -457,8 +457,9 @@ def test_the_derived_identity_is_idempotent_when_the_bases_are_equal(service_aut
     """A deployment whose public and internal bases are the same host (the
     chart's shape) composes the same composite either way — the rewrite
     fires (the issuer is the exact internal form) and is the identity
-    there, never a doubling of the path. Delete the rewrite branch and
-    this pin goes RED: the composite would carry the internal host."""
+    there, never a doubling of the path. Deleting the rewrite branch
+    leaves this pin green (the identity holds either way at equal bases);
+    a DOUBLING or prefix-mangling of the rewrite turns it RED."""
     monkeypatch.setenv("KEYCLOAK_URL", "http://keycloak:8080")
     monkeypatch.setenv("KEYCLOAK_INTERNAL_URL", "http://keycloak:8080")
     issuer = "http://keycloak:8080/realms/genie"

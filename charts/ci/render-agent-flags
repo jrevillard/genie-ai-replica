@@ -11,3 +11,4 @@
 --set agent.server.env.AGENT_AUTHORIZED_GRAPHS=GRAPH
 --set services.backend.env.AGENT_TRANSLATION_MAX_TOKENS=20000
 --set services.backend.env.AGENT_TRANSLATION_MAX_CALLS=30
+--set agent.runtime.id=custom-minimal-loop

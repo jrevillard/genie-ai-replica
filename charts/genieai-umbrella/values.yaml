@@ -1373,18 +1373,37 @@ agent:
   # venue that runs an E2E suite next to a human tester needs more — a
   # refused run answers 429 and no answer is streamed (issue #2388).
   laneSlots: 1
-  # The VARIANT suffix for the agent-server image's tag — the runtime
-  # variant the CI publishes per harness (the per-target lanes of the
-  # publishing tier):
+  # The runtime this deployment serves — the ONE value that carries BOTH
+  # facts of the agent's image: the runtime id (AGENT_RUNTIME_ID) and the
+  # VARIANT suffix the CI publishes per harness (the per-target lanes of
+  # the publishing tier):
   #   ""             = the default build (the base runtime)
   #   "-pydantic-ai" = the pydantic-ai runtime build
   #   "-deep-agents" = the deep-agents runtime build
-  # It applies to THIS ONE image and to nothing else — the CI publishes a
-  # variant build for exactly one agent image, so the set is a build fact,
-  # not a knob (the same rule opea.imageTagSuffix follows for the slim
-  # builds). The suffix composes onto the version tag; a per-service pin
-  # (agent.server.image.tag) names the EXACT tag and never receives it.
-  imageTagSuffix: ""
+  #
+  # There is NO default when the tier is served: the render refuses an
+  # absent runtime and a dissonant pair. A deployment that names no
+  # runtime serves the base loop in silence — the image says one thing,
+  # the service another — and that silence is the defect this value
+  # exists to remove.
+  #
+  # The pair must agree with the image it pulls:
+  #   id "custom-minimal-loop" + suffix ""            = the base image
+  #   id "pydantic-ai"        + suffix "-pydantic-ai" = the pydantic-ai build
+  #   id "deep-agents"        + suffix "-deep-agents" = the deep-agents build
+  # The render refuses every other shape: the suffix is the id, prefixed,
+  # and the empty suffix is the BASE image — which serves the reference
+  # loop, so any other id on it is a dissonant pair too. The suffix
+  # vocabulary is a BUILD FACT (the CI publishes exactly those variants),
+  # so the schema enums it. The runtime ids are the CODE's registry
+  # (components/agent-service/agent/runtimes/__init__.py), so this chart
+  # names only the base image's build fact: it checks the pair's SHAPE and
+  # the code checks the MEANING (the image carries the runtime's
+  # dependency). The suffix composes onto the version tag; a per-service
+  # pin (agent.server.image.tag) names the EXACT tag and never receives it.
+  runtime:
+    id: ""
+    imageTagSuffix: ""
   server:
     # The image this service runs. The tag is the chart's global
     # `imageTag` (one line to bump the whole stack); a literal tag here

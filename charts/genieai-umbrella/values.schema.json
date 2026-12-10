@@ -802,14 +802,25 @@
           "minimum": 1,
           "description": "The admission lane's slot count (AGENT_LANE_SLOTS): how many agent runs may be in flight at once. One slot is enough for one user. A shared venue that runs an E2E suite next to a human tester needs more — a refused run answers 429 and no answer is streamed (issue #2388)."
         },
-        "imageTagSuffix": {
-          "type": "string",
-          "description": "The VARIANT suffix for the agent-server image's tag \u2014 the runtime variant the CI publishes per harness: \"\" (the default build), \"-pydantic-ai\", \"-deep-agents\". Applies to this ONE image; a per-service pin (agent.server.image.tag) names the exact tag and never receives it. The pull policy judges the BASE tag. The enum keeps the OPEA and agent vocabularies tail-disjoint (a custom suffix that is a TAIL of the other tier's would flip the strip).",
-          "enum": [
-            "",
-            "-pydantic-ai",
-            "-deep-agents"
-          ]
+        "runtime": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The runtime this deployment serves \u2014 the ONE value that carries both facts of the agent's image: the runtime id (AGENT_RUNTIME_ID) and the VARIANT suffix the CI publishes per harness. NO default when the tier is served: the render refuses an absent runtime and a dissonant pair, because a deployment that names no runtime serves the base loop in silence. The runtime ids are the CODE's registry, so this schema names none of them; the suffix vocabulary is a BUILD FACT (the CI publishes exactly those variants), so it is enums.",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "The runtime id the service serves (AGENT_RUNTIME_ID) \u2014 the code's registry names them (components/agent-service/agent/runtimes/__init__.py). Empty = the deployment names no runtime: the render refuses it when the tier is served."
+            },
+            "imageTagSuffix": {
+              "type": "string",
+              "description": "The VARIANT suffix for the agent-server image's tag \u2014 the runtime variant the CI publishes per harness: \"\" (the default build), \"-pydantic-ai\", \"-deep-agents\". Applies to this ONE image; a per-service pin (agent.server.image.tag) names the exact tag and never receives it. The pull policy judges the BASE tag. The enum keeps the OPEA and agent vocabularies tail-disjoint (a custom suffix that is a TAIL of the other tier's would flip the strip).",
+              "enum": [
+                "",
+                "-pydantic-ai",
+                "-deep-agents"
+              ]
+            }
+          }
         },
         "server": {
           "type": "object",

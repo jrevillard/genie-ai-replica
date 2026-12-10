@@ -1,9 +1,10 @@
 # Copyright (C) 2026 International Telecommunication Union (ITU)
 # SPDX-License-Identifier: Apache-2.0
 """The runtime-selection surface: ``AGENT_RUNTIME_ID`` names the driver the
-orchestrator serves, and an unknown name refuses at assembly — a deployment
-that asks for a runtime the image does not carry must not boot into the
-default one silently."""
+orchestrator serves. The knob is REQUIRED — an unset value refuses, there is
+no default runtime to fall back to — and an unknown name refuses too, so a
+deployment that asks for a runtime the image does not carry must not boot
+into another one silently."""
 
 import json
 import sys
@@ -61,8 +62,17 @@ def test_the_deep_agents_factory_imports_lazily():
     assert result.returncode == 0, result.stderr or result.stdout
 
 
-def test_unset_env_selects_the_custom_loop():
-    assert runtime_factory_from_env({}) is default_runtime_factory
+def test_an_unset_env_refuses_naming_the_knob():
+    """The knob is REQUIRED: a deployment that names no runtime refuses
+    instead of serving the base loop. The refusal names the knob and the
+    runtimes this image serves, so the operator can act on it — and a
+    blank value refuses the same way (the strip happens before the
+    check), so a whitespace-only row cannot sneak past the requirement."""
+    for env in ({}, {"AGENT_RUNTIME_ID": "   "}):
+        with pytest.raises(ValueError) as refusal:
+            runtime_factory_from_env(env)
+        assert "AGENT_RUNTIME_ID" in str(refusal.value)
+        assert "custom-minimal-loop" in str(refusal.value)
 
 
 def test_a_known_id_selects_from_the_registry():

@@ -74,7 +74,9 @@ describe('the Ansible agent-tier contract', () => {
     expect(composeProfilesBlock).toContain('--profile agent');
     // The gate is the deployment's own var, defaulted off: a deployment
     // that never opts in keeps today's service list.
-    expect(composeProfilesBlock).toMatch(/agent_enabled\s*\|\s*default\('0'\)\s*\|\s*string\s*\|\s*trim\s*\)\s*==\s*'1'/);
+    expect(composeProfilesBlock).toMatch(
+      /agent_enabled\s*\|\s*default\('0'\)\s*\|\s*string\s*\|\s*trim\s*\)\s*==\s*'1'/
+    );
   });
 
   it('builds the compose profile list with the okf profile gated on okf_enabled (#2465)', () => {

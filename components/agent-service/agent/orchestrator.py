@@ -51,8 +51,6 @@ from dataclasses import asdict, dataclass
 
 from capabilities.contract import CallerContext, OperationBudget
 from capabilities.model import LoopModelClient
-from noagent.config import required_positive_float, required_positive_int, tolerant_flag, tolerant_positive_int
-from noagent.lane import Lane, LaneBusyError
 from pipelines.base import PAUSE_STEP_KIND, RESUME_PENDING_CALLS, SEGMENT_STEP_RESERVE
 from pipelines.driver import PipelineDriver, PipelineResume, build_executors, resolve_pipeline
 from preparation.config import PreparationConfig
@@ -62,6 +60,7 @@ from preparation.translation import ModelEndpointCache, TranslationClient
 
 from .budget import RunBudget, RunBudgetMonitor
 from .cancellation import CancellationToken
+from .config import required_positive_float, required_positive_int, tolerant_flag, tolerant_positive_int
 from .continuation import (
     Continuation,
     ResumeBody,
@@ -72,6 +71,7 @@ from .continuation import (
 )
 from .events import MESSAGE_TRUNCATION, EventEmitter, EventKind, EventSink, run_started_payload
 from .governance import governed_run
+from .lane import Lane, LaneBusyError
 from .loop import AgentLoop
 from .memory import episodic_item_for_run, memory_block_for_run, persist_run_episode
 from .pause import PAUSE_PIPELINE_SIMPLE, emit_pause, mint_continuation, new_pause_id

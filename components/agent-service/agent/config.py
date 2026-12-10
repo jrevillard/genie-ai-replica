@@ -1,6 +1,34 @@
 # Copyright (C) 2026 International Telecommunication Union (ITU)
 # SPDX-License-Identifier: Apache-2.0
-"""The frozen env-knob surface of the no-agent pipeline (config B).
+"""The frozen env-knob surface — the model, the window and the lane knobs
+the serving path and the config-B pipeline read.
+
+The deployment's chat path and the config-B pipeline (a measurement surface:
+``measurement/noagent/``) read the same model endpoint, the same model id,
+the same call budget and the same lane slots, and this class parses them.
+The generic readers (:func:`tolerant_positive_int`, :func:`tolerant_flag`,
+:func:`required_positive_int`, :func:`required_positive_float`) are the
+deployment's knob grammar for the reads that speak (a warning, or a collected failure); the
+silent int/float reads come from the preparation module's own surface
+(:mod:`preparation.config`), and the two homes together are the grammar.
+
+Not every knob here has one reader. The bearer and the TLS skip are read
+here, by the preparation module's own env surface (:mod:`preparation.config`)
+and by the search adapters' env surface
+(:mod:`capabilities.adapters.env_config`); the translation and the probe
+knobs the two paths share are read here AND by :mod:`preparation.config`.
+Those duplications pre-date this class (#2499 tracks all four rows) —
+the one-reader rule holds for the model, window and lane knobs this class
+owns alone.
+
+:class:`NoAgentConfig` keeps the name it has always had: it is the config-B
+pipeline's surface, and the config-B-only knobs (the prompt overrides, the
+abstention gate, the answer-translation gate, the confidence decay) ride
+with the class. The serving path reads the model and lane knobs from the
+SAME class: the model client through :meth:`NoAgentConfig.model_config`, the
+admission lane through ``AdmissionLane.from_config``. The config-B-only
+knobs leave the service with config B when config B leaves it — a departure
+no slice in ADR agentic-018 has scheduled.
 
 Deployed knobs keep their deployed names and defaults, so a deployment that
 tunes the deployed chat path tunes this pipeline identically:

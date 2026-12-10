@@ -4,8 +4,8 @@
 
 Host infrastructure: the pool takes file locks on the host filesystem, so
 the implementation lives beside the composition root. The core names the port
-(:class:`noagent.lane.Lane`) and the refusal
-(:class:`noagent.lane.LaneBusyError`), never this class.
+(:class:`agent.lane.Lane`) and the refusal
+(:class:`agent.lane.LaneBusyError`), never this class.
 
 Ported from the dataprep ingest-lane
 (``genieai_dataprep_microservice.py:118-147``): N slot files derived from one
@@ -37,8 +37,8 @@ from contextlib import asynccontextmanager
 
 import anyio
 
-from noagent.config import NoAgentConfig
-from noagent.lane import LaneBusyError, LaneConfigError
+from agent.config import NoAgentConfig
+from agent.lane import LaneBusyError, LaneConfigError
 
 logger = logging.getLogger(__name__)
 

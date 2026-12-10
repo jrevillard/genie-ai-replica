@@ -37,8 +37,10 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from agent.cancellation import cancel_and_join
+from agent.config import NoAgentConfig, tolerant_flag
 from agent.continuation import ResumeBody
 from agent.events import AgentEvent, terminal_kinds
+from agent.lane import LaneConfigError
 from agent.orchestrator import (
     AdmissionRefused,
     AgentRunRequest,
@@ -65,8 +67,6 @@ from capabilities.adapters.httpx import HttpxTransport
 from capabilities.adapters.vllm import VllmModelClient
 from capabilities.contract import CallerContext
 from lane import AdmissionLane
-from noagent.config import NoAgentConfig, tolerant_flag
-from noagent.lane import LaneConfigError
 from skills_catalog import load_skills, skills_catalogue_text
 from tool_catalog import DeclaredSource, build_tool_source_factory, load_catalog, read_catalog_json
 from tracing import setup_tracing

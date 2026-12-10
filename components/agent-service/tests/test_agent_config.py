@@ -11,8 +11,8 @@ import logging
 
 import pytest
 
-from noagent.config import DEFAULT_MAX_ANSWER_TOKENS, NoAgentConfig, tolerant_positive_int
-from noagent.prompt import DEFAULT_ABSTENTION_INSTRUCTIONS, DEFAULT_SYSTEM_PROMPT
+from agent.config import DEFAULT_MAX_ANSWER_TOKENS, NoAgentConfig, tolerant_positive_int
+from measurement.noagent.prompt import DEFAULT_ABSTENTION_INSTRUCTIONS, DEFAULT_SYSTEM_PROMPT
 
 
 def test_unset_env_answers_the_documented_defaults():
@@ -138,7 +138,7 @@ def test_answer_reserve_uses_the_deployed_default():
     """The guard plans against 3896 when no max_tokens is configured, and
     against the configured one when it is — the generation request itself
     carries max_tokens only when configured."""
-    from noagent.prompt import answer_reserve
+    from measurement.noagent.prompt import answer_reserve
 
     assert answer_reserve(NoAgentConfig.load(env={})) == DEFAULT_MAX_ANSWER_TOKENS == 3896
     configured = NoAgentConfig.load(env={"AGENT_ANSWER_MAX_TOKENS": "512"})

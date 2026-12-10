@@ -25,9 +25,10 @@ leak goes red and closing a leak goes red until the list shrinks with it.
 | Layer | What it is | Where |
 |---|---|---|
 | **HOST** | composition root + telemetry wiring | `app.py`, `assembly.py`, `lane.py`, `tracing.py`, `tool_catalog.py`, `skills_catalog.py`, `repo_layout.py` |
-| **CORE** | decides | `agent/`, `noagent/`, `pipelines/`, `preparation/`, and the contract modules of `capabilities/` |
+| **CORE** | decides | `agent/`, `pipelines/`, `preparation/`, and the contract modules of `capabilities/` |
 | **CAPABILITY** | the search capability | `capabilities/search_knowledge.py` |
 | **LEAF ADAPTERS** | reach the outside | `capabilities/adapters/` |
+| **MEASUREMENT** | verifies a deployment | `measurement/` — the probe, the harnesses, the config-B pipeline |
 
 The import rules (R1–R6, T, L1, L2): core imports no I/O library and no
 other layer; the telemetry SDK is imported by `tracing` only; a leaf
@@ -42,10 +43,9 @@ only the ports. The code that DECIDES never imports the code that REACHES
 | `agent/` | the agentic core: loop, orchestrator, dispatcher, governance, budget, cancellation, pause/resume, memory, the SEAM event surface (`events.py`), and `runtimes/` (the harness registry). See `agent/CLAUDE.md`. |
 | `capabilities/` | the hexagon's boundary: driven ports as Protocols, the search capability, and the adapters. See `capabilities/CLAUDE.md`. |
 | `capabilities/adapters/` | one adapter per external system, plus `env_config.py` — the single env-knob surface of the search adapters. |
-| `noagent/` | the single-pass no-agent pipeline (Config B): preparation → search_knowledge → prompt → one generation → verdict. The comparison baseline; the lane refusal lives in `noagent/lane.py`. |
 | `pipelines/` | pipeline-as-runtime: `driver.py` implements the runtime port, `errand.py`/`extended_research.py` are the pipeline shapes, steps run through `runner.py`. Runtime-agnostic by construction (ADR agentic-006). |
 | `preparation/` | query preparation: language resolution, detection, translation, bounds, config. |
-| `measurement/` | the bounded smoke probe and comparison harnesses (evidence producers, not production paths). The architecture test names these surfaces as their own layer: a harness that assembles its own runtime to verify a deployment is NOT core. |
+| `measurement/` | the bounded smoke probe, the comparison harnesses and the config-B pipeline (evidence producers, not production paths). The architecture test names these surfaces as their own layer: a harness that assembles its own runtime to verify a deployment is NOT core. Config B — preparation → search_knowledge → prompt → one generation → verdict — lives in `measurement/noagent/`: it has no serving caller, so the core may not import it. |
 | `tests/` | pytest suite mirroring the module names. |
 | `app.py` | FastAPI surface: admission, stream, cancellation. Lazy per-process assembly. |
 | `assembly.py` | the port assembly: builds the adapters and binds a caller's context to them. |

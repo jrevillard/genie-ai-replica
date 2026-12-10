@@ -4,7 +4,7 @@
 
 Verification tooling beside ``probe.py``, NOT production loop code: it shares
 the seam's primitives (the loop, the cancellation token, the registry shape)
-and the recorded payload conventions (``noagent.generation``), and owns only
+and the recorded payload conventions (``measurement.noagent.generation``), and owns only
 the pieces the verification needs that nothing else has — the streaming SSE read and the
 per-cell judgment.
 
@@ -55,6 +55,7 @@ import httpx
 
 from agent.budget import RunBudgetMonitor
 from agent.cancellation import CancellationToken
+from agent.config import NoAgentConfig
 from agent.events import EventEmitter, EventKind
 from agent.governance import governed_run
 from agent.loop import AgentLoop
@@ -72,7 +73,6 @@ from capabilities.model import (
     coerce_sane_int,
 )
 from measurement.probe import PROBE_RUN_BUDGET
-from noagent.config import NoAgentConfig
 
 logger = logging.getLogger(__name__)
 

@@ -167,7 +167,10 @@ class AqlToSqlTranslator {
           filter2 = filter2.slice(4).trim();
         }
         let limitClause = '';
-        const limitMatch = filter2.match(/(?:^|\s+)LIMIT\s+(\S+)(?:\s*,\s*(\S+))?\s*$/i);
+        // Only a numeric or bind-var operand is a LIMIT clause: a filter
+        // value whose string literal happens to end in "LIMIT 1" must stay
+        // string content, never become the LIMIT operand (review #2445).
+        const limitMatch = filter2.match(/(?:^|\s+)LIMIT\s+(\d+|:\w+)(?:\s*,\s*(\d+|:\w+))?\s*$/i);
         if (limitMatch) {
           limitClause =
             limitMatch[2] !== undefined ? ` LIMIT ${limitMatch[2]} OFFSET ${limitMatch[1]}` : ` LIMIT ${limitMatch[1]}`;
@@ -193,20 +196,27 @@ class AqlToSqlTranslator {
   /**
    * Split an expression list on top-level commas (paren/brace/bracket
    * depth 0), so a comma inside a nested object or a function call never
-   * splits a field.
+   * splits a field. A comma inside a quoted string is content too — quote
+   * state ('…' and "…") gates the depth counter (#2445 review).
    */
   _splitTopLevel(list) {
     const parts = [];
     let depth = 0;
+    let quote = null;
     let current = '';
     for (const char of list) {
-      if (char === '(' || char === '{' || char === '[') depth++;
-      if (char === ')' || char === '}' || char === ']') depth--;
-      if (char === ',' && depth === 0) {
-        parts.push(current.trim());
+      current += char;
+      if (quote) {
+        if (char === quote) quote = null;
+      } else if (char === "'" || char === '"') {
+        quote = char;
+      } else if (char === '(' || char === '{' || char === '[') {
+        depth++;
+      } else if (char === ')' || char === '}' || char === ']') {
+        depth--;
+      } else if (char === ',' && depth === 0) {
+        parts.push(current.slice(0, -1).trim());
         current = '';
-      } else {
-        current += char;
       }
     }
     if (current.trim()) parts.push(current.trim());
@@ -218,7 +228,8 @@ class AqlToSqlTranslator {
    * ArcadeDB map literal (#2445) — the old translation flattened the
    * inner object and emitted its first key and value swapped
    * ("{ responseType AS relationship }"). Plain expressions go through
-   * the function translator.
+   * the function translator. A colon-less entry is AQL shorthand for
+   * `name: name` — its alias must survive whole (review #2445).
    */
   _translateProjectionValue(value) {
     const trimmed = value.trim();
@@ -229,8 +240,8 @@ class AqlToSqlTranslator {
     const literal = this._splitTopLevel(inner)
       .map((entry) => {
         const colon = entry.indexOf(':');
-        const alias = entry.slice(0, colon).trim();
-        const entryValue = entry.slice(colon + 1).trim();
+        const alias = (colon === -1 ? entry : entry.slice(0, colon)).trim();
+        const entryValue = colon === -1 ? alias : entry.slice(colon + 1).trim();
         return `"${alias}": ${this._translateProjectionValue(entryValue)}`;
       })
       .join(', ');

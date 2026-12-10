@@ -1171,6 +1171,15 @@ describe('The ownership gates (#2466)', () => {
       expect(edge).toBeNull();
     });
 
+    it('normalizes a full document id to its key, like its conversation twin', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([]));
+
+      await chatHistoryService.getOwnedFolder('folders/f-1', 'user-1');
+
+      const [, bindVars] = mockDb.query.mock.calls[0];
+      expect(bindVars.folderId).toBe('folders/f-1');
+    });
+
     it('rejects on a transport failure instead of answering null', async () => {
       mockDb.query.mockRejectedValue(new Error('connection refused'));
 

@@ -917,6 +917,7 @@ class ChatHistoryService {
    */
   async getOwnedFolder(folderId, userKey) {
     try {
+      const folderKey = folderId.includes('/') ? folderId.split('/').pop() : folderId;
       const cursor = await this.db.query(
         // ONE FILTER clause — see getOwnedConversation.
         `
@@ -925,7 +926,7 @@ class ChatHistoryService {
           LIMIT 1
           RETURN edge
       `,
-        { folderId: `folders/${folderId}`, userId: `users/${userKey}` }
+        { folderId: `folders/${folderKey}`, userId: `users/${userKey}` }
       );
 
       return (await cursor.next()) || null;

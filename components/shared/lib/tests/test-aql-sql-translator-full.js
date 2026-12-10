@@ -363,6 +363,27 @@ const testSuite = [
     expectedSql: `SELECT q AS query, {"responseType": edge.responseType} AS relationship FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc'`
   },
   {
+    description: '[CHS-23f] nested RETURN shorthand entry keeps its name (#2445 review)',
+    // A colon-less entry inside a NESTED object is AQL shorthand for
+    // `extra: extra`; the nested projection must not slice the alias.
+    aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from RETURN { relationship: { responseType: edge.responseType, extra } }`,
+    expectedSql: `SELECT {"responseType": edge.responseType, "extra": extra} AS relationship FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc'`
+  },
+  {
+    description: '[CHS-23g] post-join FILTER string ending in LIMIT stays a literal (#2445 review)',
+    // A filter value that happens to end in "LIMIT 1" is string content,
+    // not a clause: the trailing-LIMIT extraction must not split it.
+    aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.text == 'please LIMIT 1' RETURN q`,
+    expectedSql: `SELECT q FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND q.text == 'please LIMIT 1'`
+  },
+  {
+    description: '[CHS-23h] RETURN object string value keeps its comma (#2445 review)',
+    // A comma inside a quoted projection value is content, not a field
+    // separator.
+    aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from RETURN { query: q, label: 'admin, user' }`,
+    expectedSql: `SELECT q AS query, 'admin, user' AS label FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc'`
+  },
+  {
     description: '[CHS-24] linkQueryToConversation existing link check',
     aql: `FOR edge IN queryMessages FILTER edge._from == @queryId AND edge._to == @messageId RETURN edge`,
     expectedSql: `SELECT edge FROM queryMessages LET edge = @this WHERE edge._from == :queryId AND edge._to == :messageId`

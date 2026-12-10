@@ -32,7 +32,7 @@ For purposes of this definition, "submitted" means any form of electronic, verba
 
 **1.3 "Legal Entity"** means the union of the acting entity and all other entities that control, are controlled by, or are under common control with that entity. For the purposes of this definition, "control" means (i) the power, direct or indirect, to cause the direction or management of such entity, whether by contract or otherwise, or (ii) ownership of fifty percent (50%) or more of the outstanding shares, or (iii) beneficial ownership of such entity.
 
-**1.4 "Project"** means the GENIE.AI open source initiative hosted by the International Telecommunication Union (ITU) and the United Nations International Computing Centre (UNICC), including the "GenAI for Good Challenge" conducted in partnership with IEEE Humanitarian Technologies (IEEE HT) and ITU.
+**1.4 "Project"** means the GENIE.AI open source initiative hosted by the International Telecommunication Union (ITU), including the "GenAI for Good Challenge" conducted in partnership with IEEE Humanitarian Technologies (IEEE HT) and ITU.
 
 **1.5 "You" or "Your"** means an individual or Legal Entity exercising permissions granted by this CLA.
 
@@ -40,7 +40,7 @@ For purposes of this definition, "submitted" means any form of electronic, verba
 
 ## 2. Copyright License Grant
 
-**2.1 Grant of License.** Subject to the terms and conditions of this CLA, You hereby grant to the Project, ITU, UNICC, and all recipients of the Project a perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable copyright license to reproduce, prepare derivative works of, publicly display, publicly perform, sublicense, and distribute Your Contribution and such derivative works in Source or Object form.
+**2.1 Grant of License.** Subject to the terms and conditions of this CLA, You hereby grant to the Project, ITU, and all recipients of the Project a perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable copyright license to reproduce, prepare derivative works of, publicly display, publicly perform, sublicense, and distribute Your Contribution and such derivative works in Source or Object form.
 
 **2.2 License Terms.** All Contributions shall be licensed under the Apache License, Version 2.0 (the "Project License"), a copy of which is included in the LICENSE files throughout the Project structure. By submitting Your Contribution, You agree that Your Contribution is licensed under the Project License.
 
@@ -48,7 +48,7 @@ For purposes of this definition, "submitted" means any form of electronic, verba
 
 ## 3. Patent License Grant
 
-**3.1 Grant of Patent License.** Subject to the terms and conditions of this CLA, You hereby grant to the Project, ITU, UNICC, and all recipients of the Project a perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable (except as stated in this section) patent license to make, have made, use, offer to sell, sell, import, and otherwise transfer the Project, where such license applies only to those patent claims licensable by You that are necessarily infringed by Your Contribution(s) alone or by combination of Your Contribution(s) with the Project to which such Contribution(s) was submitted.
+**3.1 Grant of Patent License.** Subject to the terms and conditions of this CLA, You hereby grant to the Project, ITU, and all recipients of the Project a perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable (except as stated in this section) patent license to make, have made, use, offer to sell, sell, import, and otherwise transfer the Project, where such license applies only to those patent claims licensable by You that are necessarily infringed by Your Contribution(s) alone or by combination of Your Contribution(s) with the Project to which such Contribution(s) was submitted.
 
 **3.2 Patent Retaliation.** If You institute patent litigation against any entity (including a cross-claim or counterclaim in a lawsuit) alleging that the Project or a Contribution incorporated within the Project constitutes direct or contributory patent infringement, then any patent licenses granted to You under this CLA for the Project shall terminate as of the date such litigation is filed.
 
@@ -77,7 +77,7 @@ For purposes of this definition, "submitted" means any form of electronic, verba
   - Security standards
   - Logging standards
 
-- **UNICC-ITU-Genie-AI Code Management Process.md:** The code management process covering:
+- **ITU-Genie-AI Code Management Process.md:** The code management process covering:
   - Repository access and branching strategy
   - Development workflow and testing requirements
   - Code review process
@@ -102,7 +102,7 @@ For purposes of this definition, "submitted" means any form of electronic, verba
   - Deployment instructions
   - Documentation structure and navigation
 
-- **site/content/en/docs/deployment/install-guide.md:** Technical setup and configuration requirements, including:
+- **site/content/en/docs/deploy/install-guide.md:** Technical setup and configuration requirements, including:
   - Detailed installation and configuration instructions
   - Environment setup and prerequisites
   - Docker and Kubernetes deployment guides
@@ -110,7 +110,7 @@ For purposes of this definition, "submitted" means any form of electronic, verba
   - Troubleshooting and best practices
   - Configuration management and customization
 
-- **site/content/en/docs/rag/data-labeling.md:** Data labeling and enrichment guidelines for RAG systems, including:
+- **site/content/en/docs/rag-pipeline/data-labeling.md:** Data labeling and enrichment guidelines for RAG systems, including:
   - Domain-specific labeling schemas
   - Knowledge graph enrichment strategies
   - Hybrid retrieval patterns (vector + graph + labels)
@@ -211,7 +211,7 @@ For purposes of this definition, "submitted" means any form of electronic, verba
 
 ## 9. Submission and Review Process
 
-**9.1 Submission.** All Contributions must be submitted through the Project's established channels as defined in UNICC-ITU-Genie-AI Code Management Process.md, including:
+**9.1 Submission.** All Contributions must be submitted through the Project's established channels as defined in ITU-Genie-AI Code Management Process.md, including:
 - GitLab merge requests
 - GitLab issues
 - Designated feature branches
@@ -227,13 +227,13 @@ For purposes of this definition, "submitted" means any form of electronic, verba
 
 ## 10. Trademark License
 
-**10.1 No Trademark Rights.** This CLA does not grant You any right to use the trade names, trademarks, service marks, or product names of ITU, UNICC, or the Project, except as required for reasonable and customary use in describing the origin of Your Contributions.
+**10.1 No Trademark Rights.** This CLA does not grant You any right to use the trade names, trademarks, service marks, or product names of ITU or the Project, except as required for reasonable and customary use in describing the origin of Your Contributions.
 
 ---
 
 ## 11. Governing Law and Jurisdiction
 
-**11.1 Governing Law.** This CLA shall be governed by and construed in accordance with the laws of Switzerland (home of ITU) and the laws applicable to the United Nations (for UNICC).
+**11.1 Governing Law.** This CLA shall be governed by and construed in accordance with the laws of Switzerland (home of ITU).
 
 **11.2 Dispute Resolution.** Any disputes arising under or in connection with this CLA shall be resolved through good faith negotiations. If negotiations fail, disputes shall be resolved through the appropriate dispute resolution mechanisms available to United Nations organizations.
 
@@ -260,11 +260,11 @@ For purposes of this definition, "submitted" means any form of electronic, verba
 1. You have read and understand the following mandatory project documentation:
    - **CONTRIBUTING.md** - Contribution guidelines and submission processes
    - **STANDARDS.md** - Complete coding standards specification
-   - **UNICC-ITU-Genie-AI Code Management Process.md** - Development workflow and branching strategy
+   - **ITU-Genie-AI Code Management Process.md** - Development workflow and branching strategy
    - **THIRD_PARTY.md** - Third-party integration and licensing requirements
    - **README.md** - Project overview and architecture
-   - **site/content/en/docs/deployment/install-guide.md** - Technical setup and configuration
-   - **site/content/en/docs/rag/data-labeling.md** - Data labeling and RAG system guidelines (if contributing data or models)
+   - **site/content/en/docs/deploy/install-guide.md** - Technical setup and configuration
+   - **site/content/en/docs/rag-pipeline/data-labeling.md** - Data labeling and RAG system guidelines (if contributing data or models)
 
 2. Your Contributions will be licensed under the Apache License 2.0
 3. You are granting the Project the copyright and patent licenses described in this CLA
@@ -283,10 +283,8 @@ For questions regarding this CLA, please contact:
 **GenAI for Good Challenge**
 IEEE Humanitarian Technologies (IEEE HT)
 International Telecommunication Union (ITU)
-United Nations International Computing Centre (UNICC)
 
-**Challenge Website:** https://ieeeht.org/get-involved/funding-opportunities/genai-for-good/
-**Repository:** https://os.unicc.biz/un/itu/genie-ai
+**Repository:** https://gitlab.com/international-telecommunications-union/genie-ai
 **Email:** [To be provided]
 
 ---

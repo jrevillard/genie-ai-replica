@@ -2884,7 +2884,7 @@ git commit -m "test(tracing): sweep span attributes for leaks; parity-check the 
 
 ```bash
 git push -u origin worktree-issue-1090-tracing-gaps
-GITLAB_HOST=opensource.unicc.org glab mr create \
+GITLAB_HOST=gitlab.com glab mr create \
   --source-branch worktree-issue-1090-tracing-gaps \
   --target-branch main \
   --title "feat(tracing): close the six RAG tracing gaps from issue 1090" \
@@ -2905,7 +2905,7 @@ the push.
 - [ ] **Step 9: Post the verification follow-up on issue 1090**
 
 ```bash
-GITLAB_HOST=opensource.unicc.org glab api "projects/90/issues/1090/notes" \
+GITLAB_HOST=gitlab.com glab api "projects/90/issues/1090/notes" \
   --method POST --field "body=$(cat /tmp/1090-verification.md)"
 ```
 

@@ -1,7 +1,7 @@
 # Issue 1090 — Tracing gaps: design
 
 **Date:** 2026-10-16
-**Issue:** [!1090](https://opensource.unicc.org/un/itu/genie-ai/-/issues/1090)
+**Issue:** [!1090](https://gitlab.com/international-telecommunications-union/genie-ai/-/issues/1090)
 **Branch:** `worktree-issue-1090-tracing-gaps` (off `origin/main` @ `86fe49b70`)
 **Delivery:** Path 1 — local test suites, MR to `main`
 

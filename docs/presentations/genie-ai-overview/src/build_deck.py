@@ -42,8 +42,8 @@ DEFAULT_OUTPUT = {
     "full": WORK.parents[3] / "site/static/presentations/genie-ai/index.html",
     "light": WORK.parents[3] / "site/static/presentations/genie-ai-30/index.html",
 }
-DOC = "https://genie-ai-7e342b.opensource.unicc.org"
-REPO = "https://opensource.unicc.org/un/itu/genie-ai"
+DOC = "https://international-telecommunications-union.gitlab.io/genie-ai"
+REPO = "https://gitlab.com/international-telecommunications-union/genie-ai"
 
 LOCALES = loads((WORK / "languages.json").read_text(encoding="utf-8"))
 CODES = [locale["code"] for locale in LOCALES]

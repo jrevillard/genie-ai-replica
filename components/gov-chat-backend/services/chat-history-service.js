@@ -1008,7 +1008,7 @@ class ChatHistoryService {
    */
   async getRecentConversations(userId, limit = 5, userKey) {
     try {
-      logger.info(`Getting ${limit} recent conversations for user ${userId}`);
+      logger.info(`Getting recent conversations for user ${userId}`);
 
       const conversations = await this.conversationStore.findRecentConversations(userKey, limit);
       logger.info(`Found ${conversations.length} recent conversations for user ${userId}`);

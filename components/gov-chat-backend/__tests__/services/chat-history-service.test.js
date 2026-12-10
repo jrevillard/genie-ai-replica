@@ -654,9 +654,9 @@ describe('ChatHistoryService', () => {
         .spyOn(chatHistoryService.conversationStore, 'findRecentConversations')
         .mockResolvedValue([{ _key: 'conv-1' }]);
 
-      const result = await chatHistoryService.getRecentConversations('user-1', 7, 'user-1');
+      const result = await chatHistoryService.getRecentConversations('user-1', 7, 'key-9');
 
-      expect(store).toHaveBeenCalledWith('user-1', 7);
+      expect(store).toHaveBeenCalledWith('key-9', 7);
       expect(result).toEqual([{ _key: 'conv-1' }]);
       store.mockRestore();
     });

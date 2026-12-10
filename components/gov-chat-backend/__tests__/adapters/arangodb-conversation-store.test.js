@@ -505,6 +505,18 @@ describe('adapters/arangodb conversation-store', () => {
     expect(Object.values(template.bindVars)).toEqual(['users/u1', 7]);
   });
 
+  it.each([
+    [0, 0],
+    [null, 5],
+    [undefined, 5]
+  ])('normalizes a limit of %p to %p', async (limit, expected) => {
+    const db = fakeDb();
+
+    await createConversationStore({ getDb: () => db }).findRecentConversations('u1', limit);
+
+    expect(Object.values(db.query.mock.calls[0][0].bindVars)).toEqual(['users/u1', expected]);
+  });
+
   it('binds each query the identifier it filters on', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });

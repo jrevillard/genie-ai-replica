@@ -66,7 +66,8 @@ class ChatHistoryService {
         'getConversationStats',
         'searchConversations',
         'searchFolders',
-        'findRecentConversations'
+        'findRecentConversations',
+        'ensureMessageQueryLink'
       ]) {
         if (typeof this.conversationStore[method] !== 'function') {
           throw new TypeError(`conversationStore does not implement the conversation-store port (${method})`);
@@ -783,28 +784,18 @@ class ChatHistoryService {
         throw new Error('Message does not belong to the specified conversation');
       }
 
-      // Check if the link already exists
-      const existingCursor = await this.db.query(aql`
-        FOR edge IN queryMessages
-          FILTER edge._from == ${'queries/' + queryId} AND edge._to == ${'messages/' + messageId}
-          RETURN edge
-      `);
-
-      const existingLink = await existingCursor.next();
-
-      if (existingLink) {
-        logger.info(`Link between query ${queryId} and message ${messageId} already exists`);
-        return existingLink;
-      }
-
-      // Create the edge
-      const edge = await this.queryMessages.save({
-        _from: `queries/${queryId}`,
-        _to: `messages/${messageId}`,
+      const { created, link: edge } = await this.conversationStore.ensureMessageQueryLink({
+        queryId,
+        messageId,
         responseType: options.responseType || 'primary',
         confidenceScore: options.confidenceScore || 1.0,
         createdAt: new Date().toISOString()
       });
+
+      if (!created) {
+        logger.info(`Link between query ${queryId} and message ${messageId} already exists`);
+        return edge;
+      }
 
       logger.info(`Created link between query ${queryId} and message ${messageId}`);
 

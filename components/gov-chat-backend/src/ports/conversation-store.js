@@ -55,6 +55,9 @@
 // @property {(userKey: string|null, limit?: number) => Promise<Array<Object>>} findRecentConversations
 //   The user's most recently updated unarchived conversations, each with its
 //   last message details. A null user key yields no rows.
+// @property {(link: {queryId: string, messageId: string, responseType: string, confidenceScore: number, createdAt: string}) => Promise<{created: boolean, link: Object}>} ensureMessageQueryLink
+//   Idempotently links a message to the query it answers: returns the existing
+//   link with created=false, or creates it and returns created=true.
 // Implemented by adapters/arangodb/conversation-store. Wired by the legacy
 // chat-history service during the migration; the host injects it once that
 // service moves.

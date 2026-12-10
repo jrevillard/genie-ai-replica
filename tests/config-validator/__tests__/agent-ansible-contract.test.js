@@ -7,7 +7,8 @@
 //
 //   1. the compose profile list carries the `agent` profile, gated on the
 //      deployment's own `agent_enabled` (default "0" — today's behavior is
-//      unchanged). `docker compose config` DROPS a profile-gated service
+//      unchanged), and the `okf` profile, gated on `okf_enabled` (#2465).
+//      `docker compose config` DROPS a profile-gated service
 //      unless the profile is active, so without the flag the whole agent
 //      tier (agent-service, its run-store one-shot, searxng, pii-service)
 //      silently never reaches the resolved compose file the stack deploys;
@@ -71,6 +72,18 @@ describe('the Ansible agent-tier contract', () => {
     // The gate is the deployment's own var, defaulted off: a deployment
     // that never opts in keeps today's service list.
     expect(block).toMatch(/agent_enabled\s*\|\s*default\('0'\)\s*\|\s*string\s*\|\s*trim\s*\)\s*==\s*'1'/);
+  });
+
+  it('builds the compose profile list with the okf profile gated on okf_enabled (#2465)', () => {
+    // Same defect class as the agent profile: `docker compose config`
+    // drops okf-server and ragas-service unless the okf profile is
+    // active, so a venue with okf_enabled=1 deployed every OKF surface
+    // except the containers themselves.
+    const factStart = code.indexOf('_compose_profiles:');
+    expect(factStart).toBeGreaterThan(-1);
+    const block = code.slice(factStart, code.indexOf('- name:', factStart + 1));
+    expect(block).toContain('--profile okf');
+    expect(block).toMatch(/okf_enabled\s*\|\s*default\('0'\)\s*\|\s*string\s*\|\s*trim\s*\)\s*==\s*'1'/);
   });
 
   it('passes the profile list to BOTH compose invocations', () => {

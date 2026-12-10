@@ -75,11 +75,13 @@ derived defaults. */ -}}
        list names the OPEA orchestrators whose Deployment mounts the
        vllm-api-key Secret through a NON-optional secretKeyRef
        (gpuApiKeyEnv); translation is a family member that mounts no
-       Secret, so it is not here. Scope: the OPEA tier ONLY. The agent
-       and OKF tiers mount the same Secret under their own switches
-       (agent-service, okf-server, the ragas sidecar) and are NOT
-       covered by this list — a separate gap, tracked in #2393, not an
-       OPEA membership question. Adding an OPEA consumer = add it to
+       Secret, so it is not here. This list covers the OPEA tier ONLY.
+       Two more tiers mount the same Secret through NON-optional
+       secretKeyRefs under their own SINGLE switches (not opeaGate
+       nodes, so the loop cannot cover them): the agent tier
+       (agent-service, when agent.enabled) and the OKF tier (okf-server
+       and the ragas sidecar, when okf.enabled) — joined to the gate as
+       disjuncts below (#2393). Adding an OPEA consumer = add it to
        THIS list AND to the assertion block below (the file-top
        contract holds: the gate and the assertions are two halves of
        one contract). */ -}}
@@ -91,7 +93,12 @@ derived defaults. */ -}}
 {{- end -}}
 {{- end -}}
 {{- $dataprepOn := eq (include "genieai-umbrella.opeaGate" (dict "name" "dataprep" "Values" .Values)) "true" -}}
-{{- $vllmApiKeyRequired := or $gpuSecretOn (and $backend.enabled $translation.endpoint) -}}
+{{- /* The agent and OKF tiers' single switches: each renders a workload
+       mounting vllm-api-key non-optionally (agent-service; okf-server and
+       ragas-service). */ -}}
+{{- $agentTierOn := eq true $agentTier.enabled -}}
+{{- $okfTierOn := eq true (index (.Values.okf | default dict) "enabled") -}}
+{{- $vllmApiKeyRequired := or $gpuSecretOn $agentTierOn $okfTierOn (and $backend.enabled $translation.endpoint) -}}
 {{- $agentSecretRequired := eq true $agentTier.enabled }}
 {{- $agentSecretName := include "genieai-umbrella.validatedSecretName" (dict "name" ($agentStore.secretName | default "agent-arango-secret") "key" "agent.store.secretName") }}
 {{- if or $arangodb.enabled $keycloak.enabled $postgres.enabled $redisCache.enabled $vllmApiKeyRequired $agentSecretRequired (and $ingress.enabled $ingressTls.enabled $ingressTls.secretName) }}
@@ -183,16 +190,19 @@ metadata:
           # The vllm-api-key Secret is mounted through NON-optional
           # secretKeyRefs by every GPU consumer — dataprep and the
           # legacy-query family's chatqna/embedding/retriever/reranker
-          # (each under its OWN two-switch gate, opeaGate) — and by the
-          # backend when a translation endpoint is EXPLICITLY named (its
-          # only non-OPEA consumer: the named API is mandatory and
-          # authenticated). A missing Secret is a
+          # (each under its OWN two-switch gate, opeaGate), the agent
+          # tier (agent-service, under agent.enabled) and the OKF tier
+          # (okf-server and the ragas sidecar, under okf.enabled) — and
+          # by the backend when a translation endpoint is EXPLICITLY
+          # named (its only non-OPEA consumer: the named API is
+          # mandatory and authenticated). A missing Secret is a
           # CreateContainerConfigError at first pod start, so the
           # install must fail here instead — and the legacy-only posture
-          # (tier off, family on) asserts what the family mounts (#2385).
-          # With no consumer rendered and no named endpoint nothing
-          # consumes the Secret, and asserting it would be a false
-          # positive.
+          # (tier off, family on) asserts what the family mounts (#2385),
+          # the agent-only and OKF-only postures what those tiers mount
+          # (#2393). With no consumer rendered and no named endpoint
+          # nothing consumes the Secret, and asserting it would be a
+          # false positive.
           required_secrets="$required_secrets vllm-api-key"
           {{- end }}
           {{- if $agentSecretRequired }}

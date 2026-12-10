@@ -32,8 +32,9 @@ incident held an ingest thread 30+ min with no log line).
 TEI_EMBED_MODEL and EMBEDDING_QUERY_INSTRUCTIONS carry the query-instruction
 contract: the retriever prefixes each query embedding with the instruction
 its model's card specifies. TEI_EMBED_MODEL derives from the embedding
-tier's own modelId — the same derivation the agent template renders — so
-one opea.embedding.modelId moves every consumer. */ -}}
+tier's own modelId and EMBEDDING_QUERY_INSTRUCTIONS from its
+queryInstructions key — the same reads the agent template renders — so
+one opea.embedding.* key moves every consumer. */ -}}
 {{- $tuningEnv := list
     (dict "name" "ARANGO_GRAPH_NAME" "value" ($opeaRetriever.arangoGraphName | default "GRAPH" | toString))
     (dict "name" "MODEL_DETECT_TTL" "value" "60")
@@ -94,7 +95,7 @@ one opea.embedding.modelId moves every consumer. */ -}}
     (dict "name" "ENABLE_OBSERVABILITY" "value" (include "genieai-umbrella.observabilityEnabledFlag" .))
     (dict "name" "OTEL_EXPORTER_OTLP_ENDPOINT" "value" (include "genieai-umbrella.otlpEndpoint" .))
     (dict "name" "TEI_EMBED_MODEL" "value" ($opeaEmbedding.modelId | default "BAAI/bge-large-en-v1.5" | toString))
-    (dict "name" "EMBEDDING_QUERY_INSTRUCTIONS" "value" "")
+    (dict "name" "EMBEDDING_QUERY_INSTRUCTIONS" "value" ($opeaEmbedding.queryInstructions | default "" | toString))
 -}}
 {{- /* The identity-join client credential (#2412, #2435): an operator-provided
 Secret (okf-identity-secret, key OKF_IDENTITY_CLIENT_SECRET), optional — the

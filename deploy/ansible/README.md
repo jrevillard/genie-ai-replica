@@ -540,6 +540,22 @@ Three facts the operator needs:
   `RETRIEVER_HYBRID_RETRIEVAL_ENABLED` is on (it is on by default), so
   leaving the search mode at `vector` costs no hybrid recall.
 
+### OKF Tier (knowledge base)
+
+The OKF tier is dark by default; `okf_enabled: "1"` turns it on.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `okf_enabled` | `"0"` | Run the OKF tier (okf-server, ragas-service; the PII sidecar runs when this OR `agent_web_search_enabled` is `"1"`) |
+
+**The compose profile follows the flag, exactly like the agent tier.**
+The tier's services are `profiles: [okf]`, and `docker compose config`
+drops a profile-gated service unless the profile is active — so the
+deploy play adds `--profile okf` to its compose commands when
+`okf_enabled` is `"1"`. Without it the deployment runs green, every OKF
+surface outside the containers answers, and the containers themselves
+are absent.
+
 ## Playbook Tags
 
 | Tag | Description |

@@ -802,6 +802,24 @@ expect_render_contains \
   'required_secrets="$required_secrets kc-dataprep-client-secret"' \
   $(valid_flags) --set data.keycloak.convergence.enabled=false --set opea.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
 
+# 33g. The agent-only posture (#2393): agent.enabled renders the
+#      agent-service, which mounts vllm-api-key through NON-optional
+#      secretKeyRefs - while the OPEA tier is off and no translation
+#      endpoint is named. The gate must read the tier's own switch.
+expect_render_contains \
+  "the GPU Secret is asserted in the agent-only posture" \
+  'required_secrets="$required_secrets vllm-api-key"' \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
+
+# 33h. The OKF-only posture (#2393): okf.enabled renders okf-server and
+#      the ragas sidecar, both mounting vllm-api-key non-optionally -
+#      with the OPEA and agent tiers off and no translation endpoint.
+expect_render_contains \
+  "the GPU Secret is asserted in the OKF-only posture" \
+  'required_secrets="$required_secrets vllm-api-key"' \
+  $(valid_flags) --set okf.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
+
 # 34. An operator-supplied Secret name reaches the test pods' shell:
 #     a value that is not a Kubernetes Secret name fails the RENDER
 #     naming the values key, never the shell inside the pod. One case

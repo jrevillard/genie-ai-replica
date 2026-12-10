@@ -28,6 +28,7 @@ leak goes red and closing a leak goes red until the list shrinks with it.
 | **CORE** | decides | `agent/`, `pipelines/`, `preparation/`, and the contract modules of `capabilities/` |
 | **CAPABILITY** | the search capability | `capabilities/search_knowledge.py` |
 | **LEAF ADAPTERS** | reach the outside | `capabilities/adapters/` |
+| **MEASUREMENT** | verifies a deployment | `measurement/` — the probe, the harnesses, the config-B pipeline |
 
 The import rules (R1–R6, T, L1, L2): core imports no I/O library and no
 other layer; the telemetry SDK is imported by `tracing` only; a leaf

@@ -488,6 +488,13 @@ is a declared core package (`tests/test_architecture.py:87`), so the layout chan
 and the benchmark's config-B arm — the one that drives `noagent.pipeline`
 (`tests/rag-benchmarks/protocol/config_b_driver.py`) — keeps running from `measurement/`.
 
+**Landed (slice 1a, #2453).** The knob surface and the lane's port are the kernel's now:
+`agent/config.py` and `agent/lane.py`. The config-B pipeline is `measurement/noagent/`, and
+the benchmark's config-B arm drives it from there. The config-B-only knobs (the prompt
+overrides, the abstention and answer-translation gates, the confidence decay) ride in the
+kernel's knob surface — one reader per knob — and leave the service with config B when
+config B leaves it (step 8).
+
 ## What agent-service keeps, loses, gains
 
 | Keeps (kernel) | Loses | Gains |

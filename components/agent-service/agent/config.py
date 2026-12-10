@@ -1,22 +1,30 @@
 # Copyright (C) 2026 International Telecommunication Union (ITU)
 # SPDX-License-Identifier: Apache-2.0
 """The frozen env-knob surface — the knobs the serving path and the config-B
-pipeline share, read by ONE class so a knob is parsed once.
+pipeline share, read by one class.
 
 The deployment's chat path and the config-B pipeline (a measurement surface:
 ``measurement/noagent/``) read the same model endpoint, the same timeouts and
-the same lane slots. Two readers of one knob are two chances to disagree
-about the same deployment, so both read them here. The generic readers
-(:func:`tolerant_positive_int`, :func:`tolerant_flag`,
-:func:`required_positive_int`, :func:`required_positive_float`) are the
-deployment's knob grammar, shared by the same readers for the same reason.
+the same lane slots. One class parses them, so a knob cannot be read two ways
+and answer two things. The generic readers (:func:`tolerant_positive_int`,
+:func:`tolerant_flag`, :func:`required_positive_int`,
+:func:`required_positive_float`) are the deployment's knob grammar, shared by
+the same readers for the same reason.
+
+Two knobs are NOT this class's alone: the bearer and the TLS skip are read
+by the search adapters' own env surface
+(:mod:`capabilities.adapters.env_config`) — the adapters own their env, and
+that surface spells the reads its own way. The one-home rule covers the
+knobs this class owns.
 
 :class:`NoAgentConfig` keeps the name it has always had: it is the config-B
 pipeline's surface, and the config-B-only knobs (the prompt overrides, the
-abstention gate, the answer-translation gate, the confidence decay) are its
-own. The serving path reads the model and lane knobs from the SAME class —
-the model client through :meth:`NoAgentConfig.model_config`, the admission
-lane through ``AdmissionLane.from_config``.
+abstention gate, the answer-translation gate, the confidence decay) ride
+with the class — one reader, not two. The serving path reads the model and
+lane knobs from the SAME class: the model client through
+:meth:`NoAgentConfig.model_config`, the admission lane through
+``AdmissionLane.from_config``. The config-B-only knobs leave the service with
+config B when config B leaves it (ADR agentic-018, step 8).
 
 Deployed knobs keep their deployed names and defaults, so a deployment that
 tunes the deployed chat path tunes this pipeline identically:

@@ -63,7 +63,9 @@ class ChatHistoryService {
         'findConversationFolder',
         'findFolderPath',
         'findOriginatingQuery',
-        'getConversationStats'
+        'getConversationStats',
+        'searchConversations',
+        'searchFolders'
       ]) {
         if (typeof this.conversationStore[method] !== 'function') {
           throw new TypeError(`conversationStore does not implement the conversation-store port (${method})`);
@@ -860,54 +862,12 @@ class ChatHistoryService {
    */
   async searchConversations(userId, searchTerm, options = {}) {
     try {
-      logger.info(`Searching conversations for user ${userId} with term: "${searchTerm}"`);
+      logger.info(`Searching conversations for user ${userId} (term length=${String(searchTerm).length})`);
 
-      const limit = options.limit || 20;
-      const offset = options.offset || 0;
-      const includeArchived = options.includeArchived || false;
-      const userKey = options.userKey;
+      // The connector owns the option defaults (and tolerates nullish VALUES).
+      const results = await this.conversationStore.searchConversations(options.userKey, searchTerm, options);
 
-      const query = aql`
-        FOR edge IN userConversations
-          FILTER edge._from == ${'users/' + userKey}
-
-          FOR conv IN conversations
-            FILTER conv._id == edge._to
-            FILTER ${includeArchived} OR conv.isArchived == false
-
-            FILTER (
-              LIKE(LOWER(conv.title), CONCAT("%", LOWER(${searchTerm}), "%")) OR
-              LIKE(LOWER(conv.lastMessage), CONCAT("%", LOWER(${searchTerm}), "%")) OR
-              LIKE(LOWER(conv.category), CONCAT("%", LOWER(${searchTerm}), "%")) OR
-              ${searchTerm} IN conv.tags
-            )
-
-            // Also search in messages content
-            LET matchingMessages = (
-              FOR msg IN messages
-                FILTER msg.conversationId == conv._key
-                FILTER LIKE(LOWER(msg.content), CONCAT("%", LOWER(${searchTerm}), "%"))
-                SORT msg.timestamp DESC
-                LIMIT 3
-                RETURN msg
-            )
-
-            SORT LENGTH(matchingMessages) > 0 ? 1 : 0 DESC, // Prioritize conversations with matching messages
-                 conv.updated DESC
-
-            LIMIT ${offset}, ${limit}
-
-            RETURN {
-              conversation: conv,
-              matchingMessages: matchingMessages,
-              role: edge.role
-            }
-      `;
-
-      const cursor = await this.db.query(query);
-      const results = await cursor.all();
-
-      logger.info(`Found ${results.length} conversations matching term "${searchTerm}" for user ${userId}`);
+      logger.info(`Found ${results.length} conversations matching the term for user ${userId}`);
 
       return results;
     } catch (error) {
@@ -1495,50 +1455,11 @@ class ChatHistoryService {
    */
   async searchFolders(userId, searchTerm, options = {}) {
     try {
-      logger.info(`Searching folders for user ${userId} with term: "${searchTerm}"`);
+      logger.info(`Searching folders for user ${userId} (term length=${String(searchTerm).length})`);
 
-      const includeArchived = options.includeArchived || false;
-      const userKey = options.userKey;
+      const results = await this.conversationStore.searchFolders(options.userKey, searchTerm, options);
 
-      const query = aql`
-      FOR edge IN userFolders
-        FILTER edge._from == ${'users/' + userKey}
-
-        FOR folder IN folders
-          FILTER folder._id == edge._to
-          FILTER ${includeArchived} OR folder.isArchived == false
-
-          FILTER (
-            LIKE(LOWER(folder.name), CONCAT("%", LOWER(${searchTerm}), "%")) OR
-            LIKE(LOWER(folder.description), CONCAT("%", LOWER(${searchTerm}), "%"))
-          )
-
-          LET conversationCount = LENGTH(
-            FOR convEdge IN folderConversations
-              FILTER convEdge._from == folder._id
-              RETURN 1
-          )
-
-          LET childFolderCount = LENGTH(
-            FOR childFolder IN folders
-              FILTER childFolder.parentFolderId == PARSE_IDENTIFIER(folder._id).key
-              RETURN 1
-          )
-
-          SORT folder.name ASC
-
-          RETURN {
-            folder: folder,
-            conversationCount: conversationCount,
-            childFolderCount: childFolderCount,
-            role: edge.role
-          }
-    `;
-
-      const cursor = await this.db.query(query);
-      const results = await cursor.all();
-
-      logger.info(`Found ${results.length} folders matching term "${searchTerm}" for user ${userId}`);
+      logger.info(`Found ${results.length} folders matching the term for user ${userId}`);
 
       return results;
     } catch (error) {

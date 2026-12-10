@@ -61,7 +61,9 @@ class ChatHistoryService {
         'findFolderDetail',
         'findUserFolders',
         'findConversationFolder',
-        'findFolderPath'
+        'findFolderPath',
+        'findOriginatingQuery',
+        'getConversationStats'
       ]) {
         if (typeof this.conversationStore[method] !== 'function') {
           throw new TypeError(`conversationStore does not implement the conversation-store port (${method})`);
@@ -740,24 +742,7 @@ class ChatHistoryService {
     try {
       logger.info(`Finding originating query for message ${messageId}`);
 
-      const cursor = await this.db.query(aql`
-        FOR edge IN queryMessages
-          FILTER edge._to == ${'messages/' + messageId}
-          
-          FOR q IN queries
-            FILTER q._id == edge._from
-            
-            RETURN {
-              query: q,
-              relationship: {
-                responseType: edge.responseType,
-                confidenceScore: edge.confidenceScore,
-                createdAt: edge.createdAt
-              }
-            }
-      `);
-
-      const result = await cursor.next();
+      const result = await this.conversationStore.findOriginatingQuery(messageId);
 
       if (result) {
         logger.info(`Found originating query ${result.query._key} for message ${messageId}`);
@@ -765,7 +750,7 @@ class ChatHistoryService {
         logger.info(`No originating query found for message ${messageId}`);
       }
 
-      return result || null;
+      return result;
     } catch (error) {
       logger.error(`Error finding originating query for message ${messageId}:`, error);
       return null;
@@ -940,65 +925,7 @@ class ChatHistoryService {
     try {
       logger.info(`Getting conversation statistics for user ${userId}`);
 
-      const query = aql`
-        LET userConvs = (
-          FOR edge IN userConversations
-            FILTER edge._from == ${'users/' + userKey}
-            FOR conv IN conversations
-              FILTER conv._id == edge._to
-              RETURN conv
-        )
-
-        LET totalCount = LENGTH(userConvs)
-        LET activeCount = LENGTH(FOR c IN userConvs FILTER c.isArchived == false RETURN c)
-        LET archivedCount = LENGTH(FOR c IN userConvs FILTER c.isArchived == true RETURN c)
-        LET starredCount = LENGTH(FOR c IN userConvs FILTER c.isStarred == true RETURN c)
-
-        LET messageCount = (
-          FOR conv IN userConvs
-            FOR msg IN messages
-              FILTER msg.conversationId == conv._key
-              COLLECT WITH COUNT INTO count
-              RETURN count
-        )[0] OR 0
-
-        LET categoryDistribution = (
-          FOR conv IN userConvs
-            COLLECT category = conv.category WITH COUNT INTO count
-            FILTER category != null AND category != ""
-            SORT count DESC
-            RETURN {
-              category: category,
-              count: count
-            }
-        )
-
-        LET timeDistribution = (
-          FOR conv IN userConvs
-            LET hour = DATE_HOUR(DATE_ISO8601(conv.created))
-            COLLECT timeSlot = hour WITH COUNT INTO count
-            SORT timeSlot ASC
-            RETURN {
-              hour: timeSlot,
-              count: count
-            }
-        )
-
-        RETURN {
-          total: totalCount,
-          active: activeCount,
-          archived: archivedCount,
-          starred: starredCount,
-          messageCount: messageCount,
-          avgMessagesPerConversation: totalCount > 0 ? messageCount / totalCount : 0,
-          categoryDistribution: categoryDistribution,
-          timeDistribution: timeDistribution,
-          lastUpdated: DATE_ISO8601(DATE_NOW())
-        }
-      `;
-
-      const cursor = await this.db.query(query);
-      const stats = await cursor.next();
+      const stats = await this.conversationStore.getConversationStats(userKey);
       logger.info(`Retrieved conversation statistics for user ${userId}`);
 
       return (

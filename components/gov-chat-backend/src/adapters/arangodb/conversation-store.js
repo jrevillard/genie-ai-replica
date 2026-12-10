@@ -5,10 +5,11 @@ const { aql } = require('arangojs');
 const { documentKey } = require('./document-key');
 
 // How a message links to the query that produced it. One copy: the predicate
-// is the part that must not drift between the readers below.
-const QUERY_LINK_TRAVERSAL = aql`
+// is the part that must not drift between the readers. `messageRef` is an AQL
+// fragment naming the message document id (a loop variable or a bound value).
+const queryLinkTraversal = (messageRef) => aql`
   FOR edge IN queryMessages
-    FILTER edge._to == CONCAT('messages/', msg._key)
+    FILTER edge._to == ${messageRef}
     FOR q IN queries
       FILTER q._id == edge._from
 `;
@@ -19,7 +20,10 @@ const QUERY_LINK_TRAVERSAL = aql`
  */
 function createConversationStore({ getDb }) {
   const conversations = () => getDb().collection('conversations');
-  const userDocId = (userKey) => `users/${userKey}`;
+  // A caller may hand a full document id ('users/u1') or the bare key; a
+  // missing key stays null so the filter matches nothing (the old answer)
+  // instead of throwing.
+  const userDocId = (userKey) => (userKey == null ? null : `users/${documentKey(userKey)}`);
   const all = (query) =>
     getDb()
       .query(query)
@@ -40,7 +44,7 @@ function createConversationStore({ getDb }) {
             FILTER msg.conversationId == ${convKey}
             SORT msg.sequence ASC
             LET queryLink = (
-              ${QUERY_LINK_TRAVERSAL}
+              ${queryLinkTraversal(aql`CONCAT('messages/', msg._key)`)}
               RETURN q._key
             )[0]
             RETURN MERGE(msg, { queryId: queryLink })
@@ -107,7 +111,7 @@ function createConversationStore({ getDb }) {
             ${sort}
             LIMIT ${offset}, ${limit}
             LET queryInfo = (
-              ${QUERY_LINK_TRAVERSAL}
+              ${queryLinkTraversal(aql`CONCAT('messages/', msg._key)`)}
               RETURN {
                 _id: q._id,
                 _key: q._key,
@@ -360,6 +364,83 @@ function createConversationStore({ getDb }) {
         currentId = folder.parentFolderId;
       }
       return path;
+    },
+
+    async findOriginatingQuery(messageId) {
+      const cursor = await getDb().query(aql`
+        ${queryLinkTraversal('messages/' + documentKey(messageId))}
+
+        RETURN {
+          query: q,
+          relationship: {
+            responseType: edge.responseType,
+            confidenceScore: edge.confidenceScore,
+            createdAt: edge.createdAt
+          }
+        }
+      `);
+      return (await cursor.next()) || null;
+    },
+
+    async getConversationStats(userKey) {
+      const userDoc = userDocId(userKey);
+      const cursor = await getDb().query(aql`
+        LET userConvs = (
+          FOR edge IN userConversations
+            FILTER edge._from == ${userDoc}
+            FOR conv IN conversations
+              FILTER conv._id == edge._to
+              RETURN conv
+        )
+
+        LET totalCount = LENGTH(userConvs)
+        LET activeCount = LENGTH(FOR c IN userConvs FILTER c.isArchived == false RETURN c)
+        LET archivedCount = LENGTH(FOR c IN userConvs FILTER c.isArchived == true RETURN c)
+        LET starredCount = LENGTH(FOR c IN userConvs FILTER c.isStarred == true RETURN c)
+
+        LET messageCount = (
+          FOR conv IN userConvs
+            FOR msg IN messages
+              FILTER msg.conversationId == conv._key
+              COLLECT WITH COUNT INTO count
+              RETURN count
+        )[0] OR 0
+
+        LET categoryDistribution = (
+          FOR conv IN userConvs
+            COLLECT category = conv.category WITH COUNT INTO count
+            FILTER category != null AND category != ""
+            SORT count DESC
+            RETURN {
+              category: category,
+              count: count
+            }
+        )
+
+        LET timeDistribution = (
+          FOR conv IN userConvs
+            LET hour = DATE_HOUR(DATE_ISO8601(conv.created))
+            COLLECT timeSlot = hour WITH COUNT INTO count
+            SORT timeSlot ASC
+            RETURN {
+              hour: timeSlot,
+              count: count
+            }
+        )
+
+        RETURN {
+          total: totalCount,
+          active: activeCount,
+          archived: archivedCount,
+          starred: starredCount,
+          messageCount: messageCount,
+          avgMessagesPerConversation: totalCount > 0 ? messageCount / totalCount : 0,
+          categoryDistribution: categoryDistribution,
+          timeDistribution: timeDistribution,
+          lastUpdated: DATE_ISO8601(DATE_NOW())
+        }
+      `);
+      return (await cursor.next()) || null;
     }
   };
 }

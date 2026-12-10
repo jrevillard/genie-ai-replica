@@ -441,6 +441,82 @@ function createConversationStore({ getDb }) {
         }
       `);
       return (await cursor.next()) || null;
+    },
+
+    async searchConversations(userKey, searchTerm, { limit = 20, offset = 0, includeArchived = false } = {}) {
+      return all(aql`
+        FOR edge IN userConversations
+          FILTER edge._from == ${userDocId(userKey)}
+
+          FOR conv IN conversations
+            FILTER conv._id == edge._to
+            FILTER ${includeArchived} OR conv.isArchived == false
+
+            FILTER (
+              LIKE(LOWER(conv.title), CONCAT("%", LOWER(${searchTerm}), "%")) OR
+              LIKE(LOWER(conv.lastMessage), CONCAT("%", LOWER(${searchTerm}), "%")) OR
+              LIKE(LOWER(conv.category), CONCAT("%", LOWER(${searchTerm}), "%")) OR
+              ${searchTerm} IN conv.tags
+            )
+
+            // Also search in messages content
+            LET matchingMessages = (
+              FOR msg IN messages
+                FILTER msg.conversationId == conv._key
+                FILTER LIKE(LOWER(msg.content), CONCAT("%", LOWER(${searchTerm}), "%"))
+                SORT msg.timestamp DESC
+                LIMIT 3
+                RETURN msg
+            )
+
+            SORT LENGTH(matchingMessages) > 0 ? 1 : 0 DESC,
+                 conv.updated DESC
+
+            LIMIT ${offset}, ${limit}
+
+            RETURN {
+              conversation: conv,
+              matchingMessages: matchingMessages,
+              role: edge.role
+            }
+      `);
+    },
+
+    async searchFolders(userKey, searchTerm, { includeArchived = false } = {}) {
+      return all(aql`
+        FOR edge IN userFolders
+          FILTER edge._from == ${userDocId(userKey)}
+
+          FOR folder IN folders
+            FILTER folder._id == edge._to
+            FILTER ${includeArchived} OR folder.isArchived == false
+
+            FILTER (
+              LIKE(LOWER(folder.name), CONCAT("%", LOWER(${searchTerm}), "%")) OR
+              LIKE(LOWER(folder.description), CONCAT("%", LOWER(${searchTerm}), "%"))
+            )
+
+            LET conversationCount = LENGTH(
+              FOR convEdge IN folderConversations
+                FILTER convEdge._from == folder._id
+                RETURN 1
+            )
+
+            LET childFolderCount = LENGTH(
+              FOR childFolder IN folders
+                FILTER childFolder.parentFolderId == folder._key
+                RETURN 1
+            )
+
+            SORT folder.name ASC
+
+            RETURN {
+              folder: folder,
+              conversationCount: conversationCount,
+              childFolderCount: childFolderCount,
+              role: edge.role
+            }
+      `);
     }
   };
 }

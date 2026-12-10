@@ -454,6 +454,21 @@ describe('adapters/arangodb conversation-store', () => {
     expect(Object.values(template.bindVars)).not.toContain('users/users/u1');
   });
 
+  it.each([
+    ['searchConversations', { limit: 5, offset: 10, includeArchived: true }, ['users/u1', true, 'tax', 10, 5]],
+    ['searchFolders', { includeArchived: false }, ['users/u1', false, 'tax']]
+  ])('%s searches the user edges and binds its filters', async (method, options, binds) => {
+    const db = fakeDb();
+
+    await createConversationStore({ getDb: () => db })[method]('u1', 'tax', options);
+
+    expect(db.query).toHaveBeenCalledTimes(1);
+    const [template] = db.query.mock.calls[0];
+    expect(template.query).toMatch(/IN user(Conversations|Folders)\b/);
+    expect(template.query).toContain('LIKE(LOWER(');
+    expect(Object.values(template.bindVars)).toEqual(binds);
+  });
+
   it('binds each query the identifier it filters on', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });

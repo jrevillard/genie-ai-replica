@@ -45,6 +45,12 @@
 // @property {(userKey: string) => Promise<{total: number, active: number, archived: number, starred: number, messageCount: number, avgMessagesPerConversation: number, categoryDistribution: Array<{category: string, count: number}>, timeDistribution: Array<{hour: number, count: number}>, lastUpdated: string}|null>} getConversationStats
 //   Totals, per-category and per-hour distributions of a user's
 //   conversations. `lastUpdated` is stamped at read time by the store.
+// @property {(userKey: string, searchTerm: string, page: {limit?: number, offset?: number, includeArchived?: boolean}) => Promise<Array<Object>>} searchConversations
+//   The user's conversations matching the term in title/lastMessage/category/tags
+//   or message content, each with its matching messages and the caller's role.
+// @property {(userKey: string, searchTerm: string, filters: {includeArchived?: boolean}) => Promise<Array<Object>>} searchFolders
+//   The user's folders matching the term in name/description, with their
+//   conversation and child-folder counts.
 // Implemented by adapters/arangodb/conversation-store. Wired by the legacy
 // chat-history service during the migration; the host injects it once that
 // service moves.

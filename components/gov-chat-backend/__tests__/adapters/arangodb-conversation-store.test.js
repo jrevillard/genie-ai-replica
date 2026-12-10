@@ -1003,7 +1003,18 @@ describe('adapters/arangodb conversation-store', () => {
     db.collection = jest.fn(() => convs);
     const trx = fakeTransaction();
     db.beginTransaction = jest.fn().mockResolvedValue(trx);
+    let active = false;
+    trx.step.mockImplementation(async (fn) => {
+      active = true;
+      try {
+        return await fn();
+      } finally {
+        active = false;
+      }
+    });
     db.query.mockImplementation((template) => {
+      // Every write runs while its step is active.
+      expect(active).toBe(true);
       const rows = template.query.includes('LENGTH(removed)') ? [2] : [];
       return Promise.resolve({ all: jest.fn().mockResolvedValue(rows), next: jest.fn().mockResolvedValue(rows[0]) });
     });
@@ -1021,8 +1032,7 @@ describe('adapters/arangodb conversation-store', () => {
         'userConversations',
         'conversationCategories',
         'conversations',
-        'conversationFiles',
-        'folderConversations'
+        'conversationFiles'
       ])
     );
 
@@ -1032,7 +1042,6 @@ describe('adapters/arangodb conversation-store', () => {
       'REMOVE msg IN messages',
       'REMOVE edge IN userConversations',
       'REMOVE edge IN conversationCategories',
-      'REMOVE edge IN folderConversations',
       'REMOVE doc IN conversationFiles'
     ]) {
       expect(texts).toContain(fragment);

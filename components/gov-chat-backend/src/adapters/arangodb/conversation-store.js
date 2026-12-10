@@ -957,14 +957,16 @@ function createConversationStore({ getDb }) {
       const convFullId = conversationDocId(convKey);
       return inTransaction(
         db,
+        // No folderConversations: deleteFolder calls this while its own
+        // transaction holds that collection, so writing it here deadlocks.
+        // The folder edges belong to the deletion-flow redesign.
         [
           'messages',
           'queryMessages',
           'userConversations',
           'conversationCategories',
           'conversations',
-          'conversationFiles',
-          'folderConversations'
+          'conversationFiles'
         ],
         async (trx) => {
           await trx.step(() =>
@@ -981,7 +983,8 @@ function createConversationStore({ getDb }) {
           // server-side, so the cursor is a single row whatever the count --
           // no paging, no second round trip outside the transaction id.
           const messagesDeleted = await trx.step(async () => {
-            const cursor = await db.query(aql`
+            const cursor = await db.query(
+              aql`
               LET removed = (
                 FOR msg IN messages
                   FILTER msg.conversationId == ${convKey}
@@ -989,14 +992,17 @@ function createConversationStore({ getDb }) {
                   RETURN 1
               )
               RETURN LENGTH(removed)
-            `);
+            `,
+              {},
+              // The aggregate answers exactly one row: one batch, always.
+              { batchSize: 1 }
+            );
             return cursor.next();
           });
 
           for (const query of [
             aql`FOR edge IN userConversations FILTER edge._to == ${convFullId} REMOVE edge IN userConversations`,
             aql`FOR edge IN conversationCategories FILTER edge._from == ${convFullId} REMOVE edge IN conversationCategories`,
-            aql`FOR edge IN folderConversations FILTER edge._to == ${convFullId} REMOVE edge IN folderConversations`,
             aql`FOR doc IN conversationFiles FILTER doc.conversationId == ${convKey} REMOVE doc IN conversationFiles`
           ]) {
             await trx.step(() => db.query(query));

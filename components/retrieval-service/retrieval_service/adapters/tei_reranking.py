@@ -7,10 +7,12 @@ timeouts, no retry — the recorded no-Authorization call stays the shape for
 an internal TEI; a configured deployment credential rides a bearer header),
 the five selection strategies
 (``slice`` deployed; ``threshold``, ``slice_threshold``, ``knee_threshold``,
-``adaptive``), the failure-mode mapping (one behavior per failure mode), and
-the confidence-time score calibration. The selected passages keep the
-reranker's score-descending order — there is no explicit tie-break: equal
-scores keep TEI's relative order.
+``adaptive``) and the failure-mode mapping (one behavior per failure mode).
+The selected passages keep the reranker's score-descending order — there is
+no explicit tie-break: equal scores keep TEI's relative order. The
+confidence-time score calibration is NOT carried: no consumer computes a
+confidence in this component (the recorded ``calibrate`` returns with the
+consumer that needs it).
 
 The recorded TEI call: ``POST {base_url}/rerank`` with
 ``{"query", "texts", "truncate": false}`` — ``truncate=False`` forces TEI's

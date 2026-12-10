@@ -1,7 +1,7 @@
 # Copyright (C) 2026 International Telecommunication Union (ITU)
 # SPDX-License-Identifier: Apache-2.0
 """The TEI reranking adapter: the recorded TEI call, the five selection
-strategies, the failure-mode mapping, the confidence calibration."""
+strategies, the failure-mode mapping."""
 
 import asyncio
 import json

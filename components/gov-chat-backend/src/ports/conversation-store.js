@@ -94,6 +94,9 @@
 // @property {(move: {conversationId: string, targetFolderId: string|null, addedBy: string}) => Promise<{noChangesNeeded: boolean, sourceFolderId: string|null}>} moveConversationMembership
 //   Moves a conversation's folder membership in one transaction (to root when
 //   targetFolderId is null): reports whether anything changed and where it was.
+// @property {(orders: Array<{folderId: string, order: number}>, parentFolderId?: string|null) => Promise<void>} applyFolderOrder
+//   Applies the new ordering of several folders in one transaction, rejecting
+//   when one no longer belongs to the given parent.
 // Implemented by adapters/arangodb/conversation-store. Wired by the legacy
 // chat-history service during the migration; the host injects it once that
 // service moves.

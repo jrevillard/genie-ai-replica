@@ -32,6 +32,15 @@ function markerOf(queryText) {
 
 const conversations = { document: jest.fn() };
 
+function fakeTransaction(overrides = {}) {
+  return {
+    step: jest.fn(async (fn) => fn()),
+    commit: jest.fn(),
+    abort: jest.fn().mockResolvedValue(undefined),
+    ...overrides
+  };
+}
+
 function fakeDb() {
   // The cursor answers one row per next(), like the real one.
   const cursors = [];
@@ -717,7 +726,7 @@ describe('adapters/arangodb conversation-store', () => {
       db.collection = jest.fn(() => edges);
       // The depth counter records whether the read ran while a step was active.
       const state = { depth: 0, readDepth: null };
-      const trx = {
+      const trx = fakeTransaction({
         step: jest.fn(async (fn) => {
           state.depth += 1;
           try {
@@ -725,10 +734,8 @@ describe('adapters/arangodb conversation-store', () => {
           } finally {
             state.depth -= 1;
           }
-        }),
-        commit: jest.fn(),
-        abort: jest.fn().mockResolvedValue(undefined)
-      };
+        })
+      });
       db.beginTransaction = jest.fn().mockResolvedValue(trx);
       db.query.mockImplementationOnce(() => {
         state.readDepth = state.depth;
@@ -825,6 +832,44 @@ describe('adapters/arangodb conversation-store', () => {
       expect(trx.abort).toHaveBeenCalled();
       expect(trx.commit).not.toHaveBeenCalled();
     });
+  });
+
+  it('applies the folder order in one batched statement, parent re-checked', async () => {
+    const db = fakeDb();
+    const trx = fakeTransaction();
+    db.beginTransaction = jest.fn().mockResolvedValue(trx);
+    db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue(['f1', 'f2']) });
+    const store = createConversationStore({ getDb: () => db });
+
+    await store.applyFolderOrder(
+      [
+        { folderId: 'f1', order: 0 },
+        { folderId: 'f2', order: 1 }
+      ],
+      'p1'
+    );
+
+    expect(trx.step).toHaveBeenCalledTimes(1);
+    const [template] = db.query.mock.calls[0];
+    expect(template.query).toContain('FOR f IN folders');
+    expect(template.query).toContain('FILTER f.parentFolderId == @');
+    expect(template.query).toContain('UPDATE f WITH { order: o.order } IN folders');
+    expect(Object.values(template.bindVars)).toEqual(
+      expect.arrayContaining([
+        [
+          { folderId: 'f1', order: 0 },
+          { folderId: 'f2', order: 1 }
+        ],
+        'p1'
+      ])
+    );
+    expect(trx.commit).toHaveBeenCalled();
+
+    // The parent moved between the caller's check and the write: fewer rows
+    // updated than asked, so the transaction aborts.
+    db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue([]) });
+    await expect(store.applyFolderOrder([{ folderId: 'f3', order: 2 }], 'p1')).rejects.toThrow(/f3 no longer belong/);
+    expect(trx.abort).toHaveBeenCalled();
   });
 
   it('binds each query the identifier it filters on', async () => {

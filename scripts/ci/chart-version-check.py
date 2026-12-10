@@ -139,7 +139,8 @@ def branch_fork_point():
         # candidate is on the chain.
         rc, chain = git("rev-list", "--first-parent", "--max-count=200", "HEAD")
         if rc == 0 and chain:
-            on_chain = [sha for sha in maximal if sha in set(chain.split("\n"))]
+            chain_set = set(chain.split("\n"))
+            on_chain = [sha for sha in maximal if sha in chain_set]
             if on_chain:
                 maximal = on_chain
     if len(maximal) > 1:

@@ -74,6 +74,27 @@ def _init_repo(repo):
     _git(repo, "commit", "-qm", "base")
 
 
+def _commit_step(repo, kind, version, value, message):
+    """One fixture step: a chart commit (content always moves; only
+    CHART_BUMP moves the version with it) or a non-chart commit. Returns
+    the (version, value) state after the step."""
+    if kind in (CHART_NOBUMP, CHART_BUMP):
+        value += 1
+        _write(repo, f"{CHART}/values.yaml", f"a: {value}\n")
+        if kind == CHART_BUMP:
+            version += 1
+            _write(
+                repo,
+                f"{CHART}/Chart.yaml",
+                f"name: genieai-umbrella\nversion: 0.2.{version}\n",
+            )
+    else:
+        _write(repo, "README.md", f"readme {message}\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", message)
+    return version, value
+
+
 def _history(repo, steps, main_count, origin_main=True, origin_at_head=False):
     """A git history shaped like the pipeline the gate runs in.
 
@@ -98,20 +119,9 @@ def _history(repo, steps, main_count, origin_main=True, origin_at_head=False):
         if index == main_count and not origin_at_head:
             # The branch forks here: the remaining steps are its own.
             _git(repo, "checkout", "-q", "-b", "feature", "HEAD")
-        if kind in (CHART_NOBUMP, CHART_BUMP):
-            value += 1
-            _write(repo, f"{CHART}/values.yaml", f"a: {value}\n")
-            if kind == CHART_BUMP:
-                version += 1
-                _write(
-                    repo,
-                    f"{CHART}/Chart.yaml",
-                    f"name: genieai-umbrella\nversion: 0.2.{version}\n",
-                )
-        else:
-            _write(repo, "README.md", f"readme line {index}\n")
-        _git(repo, "add", "-A")
-        _git(repo, "commit", "-qm", f"step {index} {kind}")
+        version, value = _commit_step(
+            repo, kind, version, value, f"step {index} {kind}"
+        )
         shas.append(_git(repo, "rev-parse", "HEAD"))
 
     if origin_at_head:
@@ -146,20 +156,7 @@ def _stacked_history(repo, main_steps, parent_steps, branch_steps):
     def _apply(steps):
         nonlocal version, value
         for kind in steps:
-            if kind in (CHART_NOBUMP, CHART_BUMP):
-                value += 1
-                _write(repo, f"{CHART}/values.yaml", f"a: {value}\n")
-                if kind == CHART_BUMP:
-                    version += 1
-                    _write(
-                        repo,
-                        f"{CHART}/Chart.yaml",
-                        f"name: genieai-umbrella\nversion: 0.2.{version}\n",
-                    )
-            else:
-                _write(repo, "README.md", f"readme {kind}\n")
-            _git(repo, "add", "-A")
-            _git(repo, "commit", "-qm", kind)
+            version, value = _commit_step(repo, kind, version, value, kind)
 
     _apply(main_steps)
     _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")

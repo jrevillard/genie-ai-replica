@@ -3,6 +3,8 @@ const fs = require('fs');
 const os = require('os');
 const { execFileSync, execSync } = require('child_process');
 const { parseEnvTemplate, getRequiredSecrets } = require('../validators/parse-env');
+const { findTrailingDoubleStarGlobs } = require('../validators/rules-changes-globs');
+const { gitlabGlobMatches, expandBraces } = require('../validators/gitlab-glob');
 const { findUnwiredDocumented, findDuplicatedDocumented } = require('../validators/unwired-documented');
 const { parseAnsibleEnvVars } = require('../validators/parse-ansible');
 const {
@@ -5190,5 +5192,76 @@ describe('the slim build lane cache contract (#2031)', () => {
       expect(slimArm.includes('if [ "${FORCE_IMAGE_REBUILD:-}" = "true" ]; then')).toBe(true);
       expect(CACHE_BUST_ARG_RE.test(slimArm)).toBe(true);
     }
+  });
+});
+
+// --- rules:changes trailing-** pin (#2039): a glob whose last segment is
+// exactly `**` matches ONE path segment under GitLab's fnmatch semantics,
+// not the subtree it reads as — two entries shipped that way and silently
+// skipped the gated jobs on subdirectory-only changes. The validator
+// keeps the class out of the pipeline; the matcher pins the semantics. ---
+describe('rules:changes trailing-** pin (#2039)', () => {
+  const CI_YML = path.join(ROOT, '.gitlab-ci.yml');
+  const ciText = fs.readFileSync(CI_YML, 'utf8');
+
+  test('no rules:changes entry ends in a bare ** segment', () => {
+    const findings = findTrailingDoubleStarGlobs(ciText, expandBraces);
+    expect(findings).toEqual([]);
+  });
+
+  test('the validator rejects the trap spelling and accepts the tree spelling', () => {
+    const oneJob = [
+      'job-a:',
+      '  rules:',
+      '    - if: "$CI_PIPELINE_SOURCE == \\"merge_request_event\\""',
+      '      changes:',
+      '        - "components/x/**"',
+      '    - if: "$CI_COMMIT_BRANCH"',
+    ].join('\n');
+    const bad = findTrailingDoubleStarGlobs(oneJob, expandBraces);
+    expect(bad).toEqual([{ job: 'job-a', glob: 'components/x/**' }]);
+
+    const good = oneJob.replace('components/x/**', 'components/x/**/*');
+    expect(findTrailingDoubleStarGlobs(good, expandBraces)).toEqual([]);
+  });
+
+  test('the trap spelling provably misses a subdirectory file, the tree spelling matches it', () => {
+    const file = 'components/gov-chat-backend/__tests__/integration/api/arango.test.js';
+    expect(gitlabGlobMatches('components/gov-chat-backend/__tests__/integration/**/*', file)).toBe(true);
+    expect(gitlabGlobMatches('components/gov-chat-backend/__tests__/integration/**', file)).toBe(false);
+  });
+
+  test('the paths: spelling of changes is checked the same way', () => {
+    const withPaths = [
+      'job-b:',
+      '  rules:',
+      '    - if: "$CI_PIPELINE_SOURCE == \\"merge_request_event\\""',
+      '      changes:',
+      '        paths:',
+      '          - "components/y/**"',
+    ].join('\n');
+    expect(findTrailingDoubleStarGlobs(withPaths, expandBraces)).toEqual([
+      { job: 'job-b', glob: 'components/y/**' },
+    ]);
+  });
+
+  test('workflow-level rules are covered too', () => {
+    const withWorkflow = [
+      'workflow:',
+      '  rules:',
+      '    - if: "$CI_PIPELINE_SOURCE == \\"schedule\\""',
+      '      changes:',
+      '        - "site/**"',
+    ].join('\n');
+    expect(findTrailingDoubleStarGlobs(withWorkflow, expandBraces)).toEqual([
+      { job: 'workflow', glob: 'site/**' },
+    ]);
+  });
+
+  test('non-changes settings with the same spelling are out of scope', () => {
+    // SAST_EXCLUDED_PATHS carries trailing-** globs under a different
+    // engine with different semantics — the validator must not flag it.
+    const excluded = ['sast_excluded_paths: ["**/*.spec.js", "vendor/**"]'].join('\n');
+    expect(findTrailingDoubleStarGlobs(excluded, expandBraces)).toEqual([]);
   });
 });

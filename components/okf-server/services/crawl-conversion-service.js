@@ -198,6 +198,12 @@ async function sweepInterruptedOnce() {
           && r.conversion.status != null
           && r.conversion.status NOT IN @terminal
           && (@targets == null OR r.repo_id IN @targets)
+        // The targeted form may close only a 'queued' record — the strand a
+        // failed start leaves behind. A record in any other in-flight status
+        // (a zip run's 'adding', which takes no reservation and is invisible
+        // to the registry) is a LIVE conversion in this slot and must survive
+        // the re-run.
+          && (@targets == null OR r.conversion.status == 'queued')
         UPDATE r WITH { conversion: MERGE(r.conversion, {
           status: 'failed',
           stage: 'failed',
@@ -211,6 +217,15 @@ async function sweepInterruptedOnce() {
     );
   } catch (err) {
     logger.warn('Conversion sweep failed (non-fatal)', { error: err.message, targets });
+    // The armed strands must survive a failed sweep execution: a database
+    // blip at exactly this moment would otherwise consume them with the
+    // strand still in place (#1770). The TARGETED form re-arms itself. The
+    // boot form does NOT — re-running the whole-collection sweep mid-process
+    // is not safe (issue #2520).
+    if (targets.length) {
+      targets.forEach((t) => rearmTargets.add(t));
+      swept = false;
+    }
   }
 }
 

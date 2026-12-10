@@ -204,5 +204,34 @@ describe('conversion sweep vocabulary', () => {
       expect(swept).toEqual(expect.arrayContaining(['converting', 'classifying', 'linking-topics']));
       expect(swept).not.toContain('done');
     });
+
+    it('the re-armed (targeted) form may close only a QUEUED record — a live zip run is not a strand', async () => {
+      // The armed strand is what a FAILED START leaves behind: status 'queued',
+      // no worker, no reservation. The zip-ingest path writes 'adding' into the
+      // SAME slot with no reservation either — a targeted sweep that matched it
+      // would flip a LIVE conversion to failed mid-run. The targeted form is
+      // therefore restricted to 'queued'; the boot form (targets null) keeps
+      // its whole-collection reach.
+      const captured = [];
+      const db = {
+        query: jest.fn(async (aql, bind) => {
+          captured.push({ aql, bind });
+          return { all: async () => [] };
+        }),
+        collection: jest.fn(() => ({ document: jest.fn(async () => ({})), update: jest.fn() }))
+      };
+
+      const fresh = await withMockedDb(db);
+      // A boot sweep ran (captured[0], targets null). Now arm one repository
+      // and re-run: the targeted statement must carry BOTH the repo list and
+      // the queued-only restriction.
+      fresh.armInterruptedSweep('r-zip');
+      await fresh.sweepInterruptedOnce();
+
+      expect(captured).toHaveLength(2);
+      const { aql, bind } = captured[1];
+      expect(bind.targets).toEqual(['r-zip']);
+      expect(aql).toMatch(/r\.conversion\.status == 'queued'/);
+    });
   });
 });

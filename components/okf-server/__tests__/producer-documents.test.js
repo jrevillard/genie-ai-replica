@@ -1070,8 +1070,11 @@ describe('producer-service — startDocumentsConversion + run', () => {
       // The re-armed form is TARGETED: the bind carries BOTH armed repos.
       expect(sweepTargets[sweepTargets.length - 1]).toEqual(expect.arrayContaining([RID, 'rid-other']));
     } finally {
-      dbService.getConnection.mockImplementation(() => Promise.resolve(mockDb));
       mockDb.query.mockImplementation(programQueryImpl);
+      dbService.getConnection.mockImplementation(() => Promise.resolve(mockDb));
+      // Drain this test's armed latch: the module singleton must not leak a
+      // targeted arm into this file's later tests (order dependence).
+      await crawlConversion.sweepInterruptedOnce();
     }
   });
 

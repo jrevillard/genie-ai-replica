@@ -768,14 +768,21 @@ function createConversationStore({ getDb }) {
       try {
         // The read must run INSIDE the transaction, or the read/remove/save
         // sequence is not atomic and two moves can both see the same state.
-        const existing = await trx.step(async () => {
-          const cursor = await db.query(aql`
+        // LIMIT 1 keeps the read to one batch: inside a step callback only
+        // the first arangojs call carries the transaction id, so the cursor
+        // must never need a second round trip.
+        const existing = await trx.step(() =>
+          db
+            .query(
+              aql`
             FOR edge IN folderConversations
               FILTER edge._to == ${convFullId}
+              LIMIT 1
               RETURN edge
-          `);
-          return cursor.next();
-        });
+          `
+            )
+            .then((cursor) => cursor.next())
+        );
         const sourceFolderId = existing ? existing._from.split('/')[1] : null;
 
         if (existing) {

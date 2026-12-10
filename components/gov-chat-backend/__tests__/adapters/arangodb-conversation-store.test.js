@@ -715,18 +715,30 @@ describe('adapters/arangodb conversation-store', () => {
         remove: jest.fn().mockResolvedValue(undefined)
       };
       db.collection = jest.fn(() => edges);
+      // The depth counter records whether the read ran while a step was active.
+      const state = { depth: 0, readDepth: null };
       const trx = {
-        step: jest.fn(async (fn) => fn()),
+        step: jest.fn(async (fn) => {
+          state.depth += 1;
+          try {
+            return await fn();
+          } finally {
+            state.depth -= 1;
+          }
+        }),
         commit: jest.fn(),
         abort: jest.fn().mockResolvedValue(undefined)
       };
       db.beginTransaction = jest.fn().mockResolvedValue(trx);
-      db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(existingEdge) });
-      return { db, edges, trx, store: createConversationStore({ getDb: () => db }) };
+      db.query.mockImplementationOnce(() => {
+        state.readDepth = state.depth;
+        return Promise.resolve({ next: jest.fn().mockResolvedValue(existingEdge) });
+      });
+      return { db, edges, trx, state, store: createConversationStore({ getDb: () => db }) };
     }
 
     it('moves an existing edge to the target folder', async () => {
-      const { edges, trx, store } = setUp({ _key: 'e1', _from: 'folders/f1' });
+      const { edges, trx, state, store } = setUp({ _key: 'e1', _from: 'folders/f1' });
 
       await expect(
         store.moveConversationMembership({ conversationId: 'c1', targetFolderId: 'f2', addedBy: 'u1' })
@@ -738,6 +750,8 @@ describe('adapters/arangodb conversation-store', () => {
       );
       expect(trx.commit).toHaveBeenCalled();
       expect(trx.abort).not.toHaveBeenCalled();
+      // The membership read ran INSIDE the transaction.
+      expect(state.readDepth).toBe(1);
     });
 
     it('is a no-op when the edge is already in the target folder', async () => {
@@ -761,6 +775,16 @@ describe('adapters/arangodb conversation-store', () => {
       expect(edges.remove).toHaveBeenCalledWith('e3');
       expect(edges.save).not.toHaveBeenCalled();
       expect(trx.commit).toHaveBeenCalled();
+    });
+
+    it('rethrows the commit error even when the abort also fails', async () => {
+      const { trx, store } = setUp({ _key: 'e5', _from: 'folders/f1' });
+      trx.commit.mockRejectedValueOnce(new Error('commit-failed'));
+      trx.abort.mockRejectedValueOnce(new Error('abort-failed'));
+
+      await expect(
+        store.moveConversationMembership({ conversationId: 'c1', targetFolderId: 'f2', addedBy: 'u1' })
+      ).rejects.toThrow('commit-failed');
     });
 
     it('aborts and rethrows the original failure', async () => {

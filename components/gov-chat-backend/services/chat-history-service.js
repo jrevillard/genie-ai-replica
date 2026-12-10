@@ -869,6 +869,74 @@ class ChatHistoryService {
   }
 
   /**
+   * The caller's own conversation, read through ONE ownership-filtered
+   * query (#2466): the addressed id and the caller's owner edge compare
+   * inside the database, so a foreign id and a missing one arrive as the
+   * same empty answer and the response cannot tell them apart. The
+   * userConversations edge — not a document field — is the ownership
+   * record: it is what every already-guarded method in this service
+   * checks, and it stays true for conversations shared to the caller.
+   *
+   * @param {String} conversationId - The `conversations` doc key addressed.
+   * @param {String} userKey - The authenticated caller's `users` doc key.
+   * @returns {Promise<Object|null>} The caller's owner-edge row, or null.
+   */
+  async getOwnedConversation(conversationId, userKey) {
+    try {
+      const convKey = conversationId.includes('/') ? conversationId.split('/').pop() : conversationId;
+      const cursor = await this.db.query(
+        // ONE FILTER clause: the arcade translator renders every FILTER as
+        // its own WHERE clause, and ArcadeDB rejects a second WHERE — the
+        // single-FILTER-with-AND form the ownership edges use.
+        `
+        FOR edge IN userConversations
+          FILTER edge._to == @conversationId AND edge._from == @userId
+          LIMIT 1
+          RETURN edge
+      `,
+        { conversationId: `conversations/${convKey}`, userId: `users/${userKey}` }
+      );
+
+      return (await cursor.next()) || null;
+    } catch (error) {
+      // A transport-class failure (an ArangoDB outage) propagates
+      // unchanged, never disguised as a record that does not exist — an
+      // outage is not a not-found.
+      logger.error(`Error checking conversation ownership for ${conversationId}:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * The caller's own folder — the folder twin of getOwnedConversation
+   * (#2466), reading the userFolders edge as the ownership record.
+   *
+   * @param {String} folderId - The `folders` doc key addressed.
+   * @param {String} userKey - The authenticated caller's `users` doc key.
+   * @returns {Promise<Object|null>} The caller's owner-edge row, or null.
+   */
+  async getOwnedFolder(folderId, userKey) {
+    try {
+      const cursor = await this.db.query(
+        // ONE FILTER clause — see getOwnedConversation.
+        `
+        FOR edge IN userFolders
+          FILTER edge._to == @folderId AND edge._from == @userId
+          LIMIT 1
+          RETURN edge
+      `,
+        { folderId: `folders/${folderId}`, userId: `users/${userKey}` }
+      );
+
+      return (await cursor.next()) || null;
+    } catch (error) {
+      // A transport-class failure propagates — see getOwnedConversation.
+      logger.error(`Error checking folder ownership for ${folderId}:`, error);
+      throw error;
+    }
+  }
+
+  /**
    * Delete a conversation and all related messages
    * @param {String} conversationId - Conversation ID
    * @param {String} userId - User ID requesting the deletion (for validation)

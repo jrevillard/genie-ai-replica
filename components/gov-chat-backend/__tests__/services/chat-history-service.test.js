@@ -1098,3 +1098,83 @@ describe('ChatHistoryService', () => {
     });
   });
 });
+
+// ============================================================
+// The ownership gates behind the id-addressed routes (#2466)
+//
+// ONE ownership-filtered read: the addressed id and the caller's owner
+// edge compare inside the database, so a foreign id and a missing one
+// arrive as the same empty answer. A transport failure rejects — an
+// outage is never disguised as a record that does not exist.
+// ============================================================
+describe('The ownership gates (#2466)', () => {
+  beforeEach(async () => {
+    await chatHistoryService.init();
+  });
+
+  describe('getOwnedConversation', () => {
+    it('filters the owner edge against the caller in one query', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([{ _from: 'users/user-1' }]));
+
+      const edge = await chatHistoryService.getOwnedConversation('conv-1', 'user-1');
+
+      expect(edge).toEqual({ _from: 'users/user-1' });
+      expect(mockDb.query).toHaveBeenCalledTimes(1);
+      const [queryText, bindVars] = mockDb.query.mock.calls[0];
+      expect(queryText).toContain('FOR edge IN userConversations');
+      expect(queryText).toContain('FILTER edge._to == @conversationId AND edge._from == @userId');
+      expect(bindVars).toEqual({ conversationId: 'conversations/conv-1', userId: 'users/user-1' });
+    });
+
+    it('normalizes a full document id to its key', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([]));
+
+      await chatHistoryService.getOwnedConversation('conversations/conv-1', 'user-1');
+
+      const [, bindVars] = mockDb.query.mock.calls[0];
+      expect(bindVars.conversationId).toBe('conversations/conv-1');
+    });
+
+    it('returns null when no owner edge matches (foreign or missing id)', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([]));
+
+      const edge = await chatHistoryService.getOwnedConversation('conv-1', 'user-1');
+
+      expect(edge).toBeNull();
+    });
+
+    it('rejects on a transport failure instead of answering null', async () => {
+      mockDb.query.mockRejectedValue(new Error('connection refused'));
+
+      await expect(chatHistoryService.getOwnedConversation('conv-1', 'user-1')).rejects.toThrow('connection refused');
+    });
+  });
+
+  describe('getOwnedFolder', () => {
+    it('filters the folder owner edge against the caller in one query', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([{ _from: 'users/user-1' }]));
+
+      const edge = await chatHistoryService.getOwnedFolder('f-1', 'user-1');
+
+      expect(edge).toEqual({ _from: 'users/user-1' });
+      const [queryText, bindVars] = mockDb.query.mock.calls[0];
+      expect(queryText).toContain('FOR edge IN userFolders');
+      expect(queryText).toContain('FILTER edge._to == @folderId AND edge._from == @userId');
+      expect(bindVars).toEqual({ folderId: 'folders/f-1', userId: 'users/user-1' });
+    });
+
+    it('returns null when no owner edge matches (foreign or missing id)', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([]));
+
+      const edge = await chatHistoryService.getOwnedFolder('f-1', 'user-1');
+
+      expect(edge).toBeNull();
+    });
+
+    it('rejects on a transport failure instead of answering null', async () => {
+      mockDb.query.mockRejectedValue(new Error('connection refused'));
+
+      await expect(chatHistoryService.getOwnedFolder('f-1', 'user-1')).rejects.toThrow('connection refused');
+    });
+  });
+});

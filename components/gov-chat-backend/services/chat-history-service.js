@@ -68,7 +68,10 @@ class ChatHistoryService {
         'findRecentConversations',
         'ensureMessageQueryLink',
         'appendMessage',
-        'linkReferenceDocuments'
+        'linkReferenceDocuments',
+        'markMessagesAsRead',
+        'touchUserConversation',
+        'updateQueryResponseTime'
       ]) {
         if (typeof this.conversationStore[method] !== 'function') {
           throw new TypeError(`conversationStore does not implement the conversation-store port (${method})`);
@@ -371,17 +374,10 @@ class ChatHistoryService {
         throw new Error('queryId and responseTime are required');
       }
 
-      const updatedQuery = await this.db.collection('queries').update(
-        queryId,
-        {
-          responseTime: Number(responseTime),
-          updatedAt: new Date().toISOString()
-        },
-        { returnNew: true }
-      );
+      const updated = await this.conversationStore.updateQueryResponseTime(queryId, responseTime);
 
       logger.info(`Successfully updated response time for query ${queryId}`);
-      return updatedQuery.new;
+      return updated;
     } catch (error) {
       logger.error(`Error updating response time for query ${queryId}:`, error);
       throw error;
@@ -485,57 +481,15 @@ class ChatHistoryService {
     try {
       logger.info(`Marking messages as read for conversation ${conversationId}`);
 
-      let result;
+      const result = await this.conversationStore.markMessagesAsRead(conversationId, messageIds);
 
-      // If specific message IDs are provided
-      if (messageIds && messageIds.length > 0) {
-        logger.info(`Marking ${messageIds.length} specific messages as read`);
-
-        // Update only the specified messages
-        const updateQuery = aql`
-          FOR msgId IN ${messageIds}
-            UPDATE { _key: msgId, readStatus: true } IN messages
-            FILTER OLD.conversationId == ${conversationId} AND OLD.readStatus == false
-            RETURN NEW
-        `;
-
-        const updateCursor = await this.db.query(updateQuery);
-        const updatedMessages = await updateCursor.all();
-        result = { count: updatedMessages.length, ids: updatedMessages.map((msg) => msg._key) };
-      } else {
-        // Update all unread messages in the conversation
-        logger.info(`Marking all unread messages as read in conversation ${conversationId}`);
-
-        const updateQuery = aql`
-          FOR msg IN messages
-            FILTER msg.conversationId == ${conversationId} AND msg.readStatus == false
-            UPDATE msg WITH { readStatus: true } IN messages
-            RETURN NEW
-        `;
-
-        const updateCursor = await this.db.query(updateQuery);
-        const updatedMessages = await updateCursor.all();
-        result = { count: updatedMessages.length, ids: updatedMessages.map((msg) => msg._key) };
-      }
-
-      // OPTIMIZATION: Fire and Forget Timestamp Update
-      // We do not await this. It happens in background to speed up response.
+      // Fire and forget: the timestamp update must not slow the response.
       if (result.count > 0) {
         this.getConversationOwnerId(conversationId)
-          .then((ownerKey) => {
-            if (ownerKey) {
-              const currentTime = new Date().toISOString();
-              const updateViewedQuery = aql`
-              FOR edge IN userConversations
-                FILTER edge._from == ${'users/' + ownerKey} AND edge._to == ${'conversations/' + conversationId}
-                UPDATE edge WITH { lastViewedAt: ${currentTime} } IN userConversations
-            `;
-              return this.db.query(updateViewedQuery);
-            }
-          })
-          .then(() => {
-            logger.info(`Updated lastViewedAt for conversation ${conversationId} (background)`);
-          })
+          .then((ownerKey) =>
+            ownerKey ? this.conversationStore.touchUserConversation(ownerKey, conversationId) : null
+          )
+          .then(() => logger.info(`Updated lastViewedAt for conversation ${conversationId} (background)`))
           .catch((err) => {
             logger.warn(`Background Task Failed: Could not update lastViewedAt for ${conversationId}: ${err.message}`);
           });

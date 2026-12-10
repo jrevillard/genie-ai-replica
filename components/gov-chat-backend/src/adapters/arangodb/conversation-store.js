@@ -530,6 +530,44 @@ function createConversationStore({ getDb }) {
       return { stored: rows.length - failed.length, failed };
     },
 
+    async markMessagesAsRead(conversationId, messageIds = []) {
+      const convKey = documentKey(conversationId);
+      const updated = messageIds.length
+        ? await all(aql`
+            FOR msgId IN ${messageIds}
+              UPDATE { _key: msgId, readStatus: true } IN messages
+              FILTER OLD.conversationId == ${convKey} AND OLD.readStatus == false
+              RETURN NEW
+          `)
+        : await all(aql`
+            FOR msg IN messages
+              FILTER msg.conversationId == ${convKey} AND msg.readStatus == false
+              UPDATE msg WITH { readStatus: true } IN messages
+              RETURN NEW
+          `);
+      return { count: updated.length, ids: updated.map((msg) => msg._key) };
+    },
+
+    async touchUserConversation(userKey, conversationId) {
+      const cursor = await getDb().query(aql`
+        FOR edge IN userConversations
+          FILTER edge._from == ${userDocId(userKey)} AND edge._to == ${'conversations/' + documentKey(conversationId)}
+          UPDATE edge WITH { lastViewedAt: ${new Date().toISOString()} } IN userConversations
+      `);
+      await cursor.all();
+    },
+
+    async updateQueryResponseTime(queryId, responseTime) {
+      const updated = await getDb()
+        .collection('queries')
+        .update(
+          documentKey(queryId),
+          { responseTime: Number(responseTime), updatedAt: new Date().toISOString() },
+          { returnNew: true }
+        );
+      return updated.new;
+    },
+
     async ensureMessageQueryLink({ queryId, messageId, responseType, confidenceScore }) {
       const from = `queries/${documentKey(queryId)}`;
       const to = `messages/${documentKey(messageId)}`;

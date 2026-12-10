@@ -202,7 +202,10 @@ describe('ChatHistoryService', () => {
       'findRecentConversations',
       'ensureMessageQueryLink',
       'appendMessage',
-      'linkReferenceDocuments'
+      'linkReferenceDocuments',
+      'markMessagesAsRead',
+      'touchUserConversation',
+      'updateQueryResponseTime'
     ];
 
     it.each(PORT_METHODS)('refuses a connector without %s', async (missing) => {

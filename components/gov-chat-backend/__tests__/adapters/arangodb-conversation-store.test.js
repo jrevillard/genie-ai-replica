@@ -603,6 +603,39 @@ describe('adapters/arangodb conversation-store', () => {
     });
   });
 
+  it('marks the named messages read, or all of them', async () => {
+    const db = fakeDb();
+    db.query.mockResolvedValue({ all: jest.fn().mockResolvedValue([{ _key: 'm1' }]) });
+    const store = createConversationStore({ getDb: () => db });
+
+    await expect(store.markMessagesAsRead('conversations/c1', ['m1'])).resolves.toEqual({
+      count: 1,
+      ids: ['m1']
+    });
+    expect(db.query.mock.calls[0][0].query).toContain('FOR msgId IN @');
+    expect(db.query.mock.calls[0][0].query).toContain('OLD.conversationId == @');
+
+    await store.markMessagesAsRead('c1');
+    expect(db.query.mock.calls[1][0].query).toContain('msg.conversationId == @');
+  });
+
+  it('touches the user conversation edge and updates the query response time', async () => {
+    const db = fakeDb();
+    const queries = { update: jest.fn().mockResolvedValue({ new: { _key: 'q1', responseTime: 42 } }) };
+    db.collection = jest.fn(() => queries);
+    const store = createConversationStore({ getDb: () => db });
+
+    await store.touchUserConversation('u1', 'c1');
+    const touchAql = db.query.mock.calls[0][0];
+    expect(touchAql.query).toMatch(/IN userConversations\b/);
+    expect(Object.values(touchAql.bindVars)).toEqual(expect.arrayContaining(['users/u1', 'conversations/c1']));
+
+    await expect(store.updateQueryResponseTime('q1', 42)).resolves.toEqual({ _key: 'q1', responseTime: 42 });
+    expect(queries.update).toHaveBeenCalledWith('q1', expect.objectContaining({ responseTime: 42 }), {
+      returnNew: true
+    });
+  });
+
   it('binds each query the identifier it filters on', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });

@@ -822,6 +822,30 @@ function createConversationStore({ getDb }) {
         await trx.abort().catch(() => {});
         throw error;
       }
+    },
+
+    async findFolderParent(folderId) {
+      const cursor = await getDb().query(aql`
+        FOR folder IN folders
+          FILTER folder._key == ${documentKey(folderId)}
+          RETURN folder.parentFolderId
+      `);
+      return (await cursor.next()) ?? null;
+    },
+
+    async applyFolderOrder(orders) {
+      const db = getDb();
+      const folders = db.collection('folders');
+      const trx = await db.beginTransaction({ write: ['folders'] });
+      try {
+        for (const { folderId, order } of orders) {
+          await trx.step(() => folders.update(documentKey(folderId), { order }));
+        }
+        await trx.commit();
+      } catch (error) {
+        await trx.abort().catch(() => {});
+        throw error;
+      }
     }
   };
 }

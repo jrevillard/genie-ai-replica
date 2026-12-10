@@ -79,7 +79,9 @@ class ChatHistoryService {
         'findMembershipEdgeInFolder',
         'saveFolderConversation',
         'removeFolderConversation',
-        'moveConversationMembership'
+        'moveConversationMembership',
+        'findFolderParent',
+        'applyFolderOrder'
       ]) {
         if (typeof this.conversationStore[method] !== 'function') {
           throw new TypeError(`conversationStore does not implement the conversation-store port (${method})`);
@@ -1382,65 +1384,30 @@ class ChatHistoryService {
         throw new Error('Invalid folder orders array');
       }
 
-      // Verify user has permission for each folder
+      // The checks stay here; the reads and the writing transaction are the store's.
       for (const item of folderOrders) {
-        const permissionQuery = aql`
-        FOR edge IN userFolders
-          FILTER edge._to == ${'folders/' + item.folderId} AND edge._from == ${'users/' + userKey}
-          RETURN edge
-      `;
-
-        const permissionCursor = await this.db.query(permissionQuery);
-        const permission = await permissionCursor.next();
-
-        if (!permission) {
+        if (!(await this.conversationStore.hasFolderAccess(item.folderId, userKey))) {
           logger.warn(`User ${userId} does not have permission to access folder ${item.folderId}`);
           throw new ForbiddenError(`You do not have permission to access folder ${item.folderId}`);
         }
 
-        // Verify folder belongs to correct parent
-        const folderQuery = aql`
-        FOR folder IN folders
-          FILTER folder._key == ${item.folderId}
-          RETURN folder.parentFolderId
-      `;
-
-        const folderCursor = await this.db.query(folderQuery);
-        const folderParentId = await folderCursor.next();
-
-        // Convert null/undefined to null string for comparison
-        const currentParentId = folderParentId || null;
+        const currentParentId = await this.conversationStore.findFolderParent(item.folderId);
         const targetParentId = parentFolderId || null;
-
         if (currentParentId !== targetParentId) {
           logger.warn(`Folder ${item.folderId} does not belong to parent ${parentFolderId || 'root'}`);
           throw new Error(`Folder ${item.folderId} does not belong to the specified parent folder`);
         }
       }
 
-      // Update order for each folder
-      const trx = await this.db.beginTransaction({
-        write: ['folders']
-      });
+      await this.conversationStore.applyFolderOrder(
+        folderOrders.map((item) => ({ folderId: item.folderId, order: item.order }))
+      );
+      logger.info(`Successfully reordered ${folderOrders.length} folders`);
 
-      try {
-        for (const item of folderOrders) {
-          await trx.step(() => {
-            return this.db.collection('folders').update(item.folderId, { order: item.order });
-          });
-        }
-
-        await trx.commit();
-        logger.info(`Successfully reordered ${folderOrders.length} folders`);
-
-        return {
-          updatedFolders: folderOrders.length,
-          success: true
-        };
-      } catch (error) {
-        await trx.abort();
-        throw error;
-      }
+      return {
+        updatedFolders: folderOrders.length,
+        success: true
+      };
     } catch (error) {
       logger.error(`Error reordering folders for user ${userId}:`, error);
       throw error;

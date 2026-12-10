@@ -827,6 +827,31 @@ describe('adapters/arangodb conversation-store', () => {
     });
   });
 
+  it('reads a folder parent and applies the order transactionally', async () => {
+    const db = fakeDb();
+    const folders = { update: jest.fn().mockResolvedValue({}) };
+    db.collection = jest.fn(() => folders);
+    const trx = { step: jest.fn(async (fn) => fn()), commit: jest.fn(), abort: jest.fn().mockResolvedValue(undefined) };
+    db.beginTransaction = jest.fn().mockResolvedValue(trx);
+    const store = createConversationStore({ getDb: () => db });
+
+    db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue('parent-1') });
+    await expect(store.findFolderParent('folders/f1')).resolves.toBe('parent-1');
+    expect(Object.values(db.query.mock.calls[0][0].bindVars)).toContain('f1');
+
+    await store.applyFolderOrder([
+      { folderId: 'f1', order: 0 },
+      { folderId: 'f2', order: 1 }
+    ]);
+    expect(folders.update).toHaveBeenNthCalledWith(1, 'f1', { order: 0 });
+    expect(folders.update).toHaveBeenNthCalledWith(2, 'f2', { order: 1 });
+    expect(trx.commit).toHaveBeenCalled();
+
+    folders.update.mockRejectedValueOnce(new Error('boom'));
+    await expect(store.applyFolderOrder([{ folderId: 'f3', order: 2 }])).rejects.toThrow('boom');
+    expect(trx.abort).toHaveBeenCalled();
+  });
+
   it('binds each query the identifier it filters on', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });

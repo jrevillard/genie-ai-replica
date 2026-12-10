@@ -213,7 +213,9 @@ describe('ChatHistoryService', () => {
       'findMembershipEdgeInFolder',
       'saveFolderConversation',
       'removeFolderConversation',
-      'moveConversationMembership'
+      'moveConversationMembership',
+      'findFolderParent',
+      'applyFolderOrder'
     ];
 
     it.each(PORT_METHODS)('refuses a connector without %s', async (missing) => {

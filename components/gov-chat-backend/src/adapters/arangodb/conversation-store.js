@@ -949,6 +949,69 @@ function createConversationStore({ getDb }) {
           })
         );
       });
+    },
+
+    async deleteConversationGraph(conversationId) {
+      const db = getDb();
+      const convKey = documentKey(conversationId);
+      const convFullId = conversationDocId(convKey);
+      return inTransaction(
+        db,
+        // No folderConversations: deleteFolder calls this while its own
+        // transaction holds that collection, so writing it here deadlocks.
+        // The folder edges belong to the deletion-flow redesign.
+        [
+          'messages',
+          'queryMessages',
+          'userConversations',
+          'conversationCategories',
+          'conversations',
+          'conversationFiles'
+        ],
+        async (trx) => {
+          await trx.step(() =>
+            db.query(aql`
+              FOR msg IN messages
+                FILTER msg.conversationId == ${convKey}
+                FOR edge IN queryMessages
+                  FILTER edge._to == msg._id
+                  REMOVE edge IN queryMessages
+            `)
+          );
+
+          // One statement for the whole removal: the aggregation runs
+          // server-side, so the cursor is a single row whatever the count --
+          // no paging, no second round trip outside the transaction id.
+          const messagesDeleted = await trx.step(async () => {
+            const cursor = await db.query(
+              aql`
+              LET removed = (
+                FOR msg IN messages
+                  FILTER msg.conversationId == ${convKey}
+                  REMOVE msg IN messages
+                  RETURN 1
+              )
+              RETURN LENGTH(removed)
+            `,
+              {},
+              // The aggregate answers exactly one row: one batch, always.
+              { batchSize: 1 }
+            );
+            return cursor.next();
+          });
+
+          for (const query of [
+            aql`FOR edge IN userConversations FILTER edge._to == ${convFullId} REMOVE edge IN userConversations`,
+            aql`FOR edge IN conversationCategories FILTER edge._from == ${convFullId} REMOVE edge IN conversationCategories`,
+            aql`FOR doc IN conversationFiles FILTER doc.conversationId == ${convKey} REMOVE doc IN conversationFiles`
+          ]) {
+            await trx.step(() => db.query(query));
+          }
+
+          await trx.step(() => conversations().remove(convKey));
+          return messagesDeleted;
+        }
+      );
     }
   };
 }

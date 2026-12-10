@@ -151,7 +151,7 @@ default?*
 **Required**, on three conditions. One chart value, without a default when the agent is served,
 carries the image suffix and the runtime id; the render refuses its absence and a dissonant
 pair. The refusal also lands at startup — `/ready` fails until the runtime is resolved — because
-the assembly is lazy today (`app.py:571-577`) and the chart's readiness probe calls `/ready`,
+the assembly is lazy today (`app.py:586`) and the chart's readiness probe calls `/ready`,
 while the liveness and startup probes judge the process (`/health`) — a configuration refusal
 must leave the pod unready against the old, working revision, not restart-loop it (the runtime
 slice corrected this mechanism sentence: the original draft had all three probes on `/ready`).

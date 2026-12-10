@@ -329,13 +329,20 @@ doc_for() {
 #   value also appears in unrelated workloads (`cpu: 500m` matches the
 #   frontend and keycloak blocks too); scoping the search to one
 #   document makes each needle discriminate on its own.
+#
+#   A needle prefixed "N:" (a count, then a colon) requires EXACTLY N
+#   occurrences instead of at least one — the form that pins a per-field
+#   assignment (one readiness path, two /health paths) where a presence
+#   check would pass a document that moved the field somewhere else. A
+#   needle that itself begins with digits and a colon escapes with a
+#   leading backslash.
 expect_doc_contains_all() {
   local label="$1" spec="$2"; shift 2
   local kind="${spec%%:*}"
   local needles=()
   while [ "${1:-}" != "--" ]; do needles+=("$1"); shift; done
   shift
-  local doc misses=0 needle count
+  local doc misses=0 needle count exact
   render_capture "$@"
   if [ "${GUARD_RC}" -ne 0 ]; then
     echo "FAIL: ${label} — the render FAILED:"
@@ -350,8 +357,18 @@ expect_doc_contains_all() {
     return
   fi
   for needle in "${needles[@]}"; do
+    exact=""
+    if [[ "${needle}" =~ ^([0-9]+):(.*)$ ]]; then
+      exact="${BASH_REMATCH[1]}"
+      needle="${BASH_REMATCH[2]}"
+    fi
     count="$(printf '%s' "${doc}" | grep -cF -- "${needle}")" || true
-    if [ "${count:-0}" -lt 1 ]; then
+    if [ -n "${exact}" ]; then
+      if [ "${count:-0}" -ne "${exact}" ]; then
+        echo "FAIL: ${label} — the ${kind} document carries ${count:-0} occurrences of: ${needle} (expected exactly ${exact})"
+        misses=1
+      fi
+    elif [ "${count:-0}" -lt 1 ]; then
       echo "FAIL: ${label} — the ${kind} document does not contain: ${needle}"
       misses=1
     fi
@@ -1106,19 +1123,20 @@ expect_ok "the agent tier with the base pair renders" \
   --set agent.runtime.id=custom-minimal-loop
 
 # 34d-2. The probe split and the runtime row, pinned on ONE render of the
-#      base pair: readiness judges the runtime (/ready), liveness and
-#      startup judge the process (/health) — a revert of either probe to
-#      /ready re-arms the crash loop a configuration refusal used to ride,
-#      and this is the gate that would catch it. The row assertion keeps
-#      the chart rendering AGENT_RUNTIME_ID from the value (the parity gate
-#      no longer compares the literal: after the mayDiffer move, no other
-#      gate reads the rendered row).
+#      base pair, BY COUNT: readiness judges the runtime (/ready, exactly
+#      one) and liveness and startup judge the process (/health, exactly
+#      two) — a presence check would pass a render that moved /ready onto
+#      a sibling probe (re-arming the crash loop a configuration refusal
+#      used to ride), so the counts are what catch a single-probe revert.
+#      The row assertion keeps the chart rendering AGENT_RUNTIME_ID from
+#      the value (the parity gate no longer compares the literal: after
+#      the mayDiffer move, no other gate reads the rendered row).
 expect_doc_contains_all "the agent tier's probes split and the runtime row renders" \
   "Deployment:agentservice" \
-  "path: /ready" \
-  "path: /health" \
-  "name: AGENT_RUNTIME_ID" \
-  "value: custom-minimal-loop" \
+  "1:path: /ready" \
+  "2:path: /health" \
+  "1:name: AGENT_RUNTIME_ID" \
+  "1:value: custom-minimal-loop" \
   -- $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
   $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'agent.runtime.id') \
   --set agent.runtime.id=custom-minimal-loop

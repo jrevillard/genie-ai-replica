@@ -997,6 +997,57 @@ describe('adapters/arangodb conversation-store', () => {
     });
   });
 
+  it('deletes the conversation graph in one transaction', async () => {
+    const db = fakeDb();
+    const convs = { remove: jest.fn().mockResolvedValue(undefined) };
+    db.collection = jest.fn(() => convs);
+    const trx = fakeTransaction();
+    db.beginTransaction = jest.fn().mockResolvedValue(trx);
+    let active = false;
+    trx.step.mockImplementation(async (fn) => {
+      active = true;
+      try {
+        return await fn();
+      } finally {
+        active = false;
+      }
+    });
+    db.query.mockImplementation((template) => {
+      // Every write runs while its step is active.
+      expect(active).toBe(true);
+      const rows = template.query.includes('LENGTH(removed)') ? [2] : [];
+      return Promise.resolve({ all: jest.fn().mockResolvedValue(rows), next: jest.fn().mockResolvedValue(rows[0]) });
+    });
+
+    const deleted = await createConversationStore({ getDb: () => db }).deleteConversationGraph('conversations/c1');
+
+    expect(deleted).toBe(2);
+    expect(trx.commit).toHaveBeenCalled();
+    expect(convs.remove).toHaveBeenCalledWith('c1');
+    // The collection list is the transaction's contract.
+    expect(db.beginTransaction.mock.calls[0][0].write).toEqual(
+      expect.arrayContaining([
+        'messages',
+        'queryMessages',
+        'userConversations',
+        'conversationCategories',
+        'conversations',
+        'conversationFiles'
+      ])
+    );
+
+    const texts = db.query.mock.calls.map(([template]) => template.query).join('\n');
+    for (const fragment of [
+      'REMOVE edge IN queryMessages',
+      'REMOVE msg IN messages',
+      'REMOVE edge IN userConversations',
+      'REMOVE edge IN conversationCategories',
+      'REMOVE doc IN conversationFiles'
+    ]) {
+      expect(texts).toContain(fragment);
+    }
+  });
+
   it('binds each query the identifier it filters on', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });

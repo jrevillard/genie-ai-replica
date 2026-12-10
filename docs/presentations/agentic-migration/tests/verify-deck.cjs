@@ -238,7 +238,9 @@ async function check() {
     // (its own slots, prose no English slot carries), the probe boots it
     // through the same localStorage record the language selector writes,
     // and every figure must read that language in BOTH attributes.
-    const probeBundle = JSON.parse(html.match(/<script id="deck-i18n" type="application\/json">([\s\S]*?)<\/script>/)[1]);
+    const probeBundleMatch = html.match(/<script id="deck-i18n" type="application\/json">([\s\S]*?)<\/script>/);
+    assert.ok(probeBundleMatch, "the served deck carries the deck-i18n bundle");
+    const probeBundle = JSON.parse(probeBundleMatch[1]);
     const figureKeys = [...html.matchAll(/data-i18n-aria="(diagram\.[0-9]+\.[a-z]+)"/g)].map((m) => m[1]);
     assert.ok(figureKeys.length > 0, "the served deck bakes data-i18n-aria diagram keys");
     probeBundle.languages.push({ code: "zz", label: "Probe", dir: "ltr" });

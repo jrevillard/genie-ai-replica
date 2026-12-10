@@ -15,13 +15,6 @@ from datetime import date, datetime
 from functools import lru_cache
 from urllib.parse import urlparse
 
-from metrics import (
-    chat_rag_duration_seconds,
-    chat_requests_total,
-    history_truncation_total,
-    sanitize_attributes,
-)
-
 from core.embedding_backend import embeddings_backend_active, resolved_embed_model
 from core.embedding_query_prefix import TEI_EMBED_MODEL, get_query_instruction
 from core.label_contract import build_filter_labels, carrier_max_graphs, encode_filter_labels
@@ -63,8 +56,19 @@ from tracing import (
 
 setup_tracing("genieai-chatqna")
 
+# Below the setup on purpose: chatqna/metrics.py creates its instruments at
+# module level from get_meter(), and the scope they carry is the one the
+# moment of the import resolves — the fixed per-service name only
+# setup_tracing stores. Above the setup, every chatqna instrument is pinned
+# to the scope "unknown" while its traces carry the real name.
 import aiohttp  # for async http requests
 import httpx
+from metrics import (
+    chat_rag_duration_seconds,
+    chat_requests_total,
+    history_truncation_total,
+    sanitize_attributes,
+)
 from opentelemetry import context as otel_context
 from opentelemetry import trace as otel_trace
 from opentelemetry.instrumentation.aiohttp_client import AioHttpClientInstrumentor

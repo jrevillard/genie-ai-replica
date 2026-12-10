@@ -4,6 +4,19 @@
 const { aql } = require('arangojs');
 const { documentKey } = require('./document-key');
 
+// One transaction lifecycle for the connector's multi-write operations.
+async function inTransaction(db, write, action) {
+  const trx = await db.beginTransaction({ write });
+  try {
+    const result = await action(trx);
+    await trx.commit();
+    return result;
+  } catch (error) {
+    await trx.abort().catch(() => {});
+    throw error;
+  }
+}
+
 // The last message of a conversation, used by both list readers.
 // `convRef` is an AQL fragment naming the conversation key.
 const lastMessageOf = (convRef) => aql`
@@ -764,8 +777,7 @@ function createConversationStore({ getDb }) {
       const convFullId = `conversations/${documentKey(conversationId)}`;
       const targetFullId = targetFolderId ? `folders/${documentKey(targetFolderId)}` : null;
 
-      const trx = await db.beginTransaction({ write: ['folderConversations'] });
-      try {
+      return inTransaction(db, ['folderConversations'], async (trx) => {
         // The read must run INSIDE the transaction, or the read/remove/save
         // sequence is not atomic and two moves can both see the same state.
         // LIMIT 1 keeps the read to one batch: inside a step callback only
@@ -789,7 +801,6 @@ function createConversationStore({ getDb }) {
           if (!targetFullId) {
             await trx.step(() => db.collection('folderConversations').remove(existing._key));
           } else if (existing._from === targetFullId) {
-            await trx.commit();
             return { noChangesNeeded: true, sourceFolderId };
           } else {
             await trx.step(() => db.collection('folderConversations').remove(existing._key));
@@ -812,23 +823,17 @@ function createConversationStore({ getDb }) {
             })
           );
         } else {
-          await trx.commit();
           return { noChangesNeeded: true, sourceFolderId };
         }
 
-        await trx.commit();
         return { noChangesNeeded: false, sourceFolderId };
-      } catch (error) {
-        await trx.abort().catch(() => {});
-        throw error;
-      }
+      });
     },
 
     async applyFolderOrder(orders, parentFolderId = null) {
       const db = getDb();
       const parentKey = parentFolderId == null ? null : documentKey(parentFolderId);
-      const trx = await db.beginTransaction({ write: ['folders'] });
-      try {
+      await inTransaction(db, ['folders'], async (trx) => {
         // One statement owns the invariant: it re-checks the parent at write
         // time (a folder moved since the caller's check would otherwise be
         // reordered at the wrong level) and applies every order at once.
@@ -849,11 +854,7 @@ function createConversationStore({ getDb }) {
         if (updated !== orders.length) {
           throw new Error(`a folder no longer belongs to parent ${parentKey || 'root'}`);
         }
-        await trx.commit();
-      } catch (error) {
-        await trx.abort().catch(() => {});
-        throw error;
-      }
+      });
     }
   };
 }

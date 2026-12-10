@@ -32,6 +32,15 @@ function markerOf(queryText) {
 
 const conversations = { document: jest.fn() };
 
+function fakeTransaction(overrides = {}) {
+  return {
+    step: jest.fn(async (fn) => fn()),
+    commit: jest.fn(),
+    abort: jest.fn().mockResolvedValue(undefined),
+    ...overrides
+  };
+}
+
 function fakeDb() {
   // The cursor answers one row per next(), like the real one.
   const cursors = [];
@@ -717,7 +726,7 @@ describe('adapters/arangodb conversation-store', () => {
       db.collection = jest.fn(() => edges);
       // The depth counter records whether the read ran while a step was active.
       const state = { depth: 0, readDepth: null };
-      const trx = {
+      const trx = fakeTransaction({
         step: jest.fn(async (fn) => {
           state.depth += 1;
           try {
@@ -725,10 +734,8 @@ describe('adapters/arangodb conversation-store', () => {
           } finally {
             state.depth -= 1;
           }
-        }),
-        commit: jest.fn(),
-        abort: jest.fn().mockResolvedValue(undefined)
-      };
+        })
+      });
       db.beginTransaction = jest.fn().mockResolvedValue(trx);
       db.query.mockImplementationOnce(() => {
         state.readDepth = state.depth;
@@ -829,7 +836,7 @@ describe('adapters/arangodb conversation-store', () => {
 
   it('applies the folder order in one batched statement, parent re-checked', async () => {
     const db = fakeDb();
-    const trx = { step: jest.fn(async (fn) => fn()), commit: jest.fn(), abort: jest.fn().mockResolvedValue(undefined) };
+    const trx = fakeTransaction();
     db.beginTransaction = jest.fn().mockResolvedValue(trx);
     db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(2) });
     const store = createConversationStore({ getDb: () => db });

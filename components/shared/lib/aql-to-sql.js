@@ -147,7 +147,11 @@ class AqlToSqlTranslator {
       const filter1 = this._translateExpression(match[3]);
       const docVar = match[4];
       const docColl = match[5];
-      let filter2 = this._translateExpression(match[6]);
+      // The second FILTER stays RAW here: the join/AND/LIMIT/FILTER split
+      // below works on AQL text, and translating first paid a full
+      // expression pass whose result the per-clause translation then
+      // recomputed anyway (simplify pass).
+      let filter2 = match[6];
       const ret =
         match[7] || `{ _id: ${docVar}._id, nameEN: ${docVar}.nameEN, relevanceScore: ${edgeVar}.relevanceScore }`;
       const joinCondition = filter2.match(
@@ -163,7 +167,7 @@ class AqlToSqlTranslator {
         // clauses instead: every FILTER becomes an AND of the WHERE, the
         // LIMIT becomes the SQL LIMIT clause.
         filter2 = filter2.replace(joinCondition[0], '').trim();
-        if (filter2.toUpperCase().startsWith('AND ')) {
+        if (/^AND\s/i.test(filter2)) {
           filter2 = filter2.slice(4).trim();
         }
         let limitClause = '';
@@ -236,16 +240,33 @@ class AqlToSqlTranslator {
     if (!trimmed.startsWith('{')) {
       return this._translateExpression(trimmed);
     }
-    const inner = trimmed.slice(1, trimmed.lastIndexOf('}'));
-    const literal = this._splitTopLevel(inner)
-      .map((entry) => {
-        const colon = entry.indexOf(':');
-        const alias = (colon === -1 ? entry : entry.slice(0, colon)).trim();
-        const entryValue = colon === -1 ? alias : entry.slice(colon + 1).trim();
-        return `"${alias}": ${this._translateProjectionValue(entryValue)}`;
-      })
+    const literal = this._splitProjectionEntries(trimmed)
+      .map(({ alias, value }) => `"${alias}": ${this._translateProjectionValue(value || alias)}`)
       .join(', ');
     return `{${literal}}`;
+  }
+
+  /**
+   * Parse an AQL RETURN object into its projection entries. A `field:
+   * value` pair yields {alias, value}; a colon-less shorthand entry
+   * (`{ extra }` — AQL shorthand for `extra: extra`) yields a null value
+   * so the caller reads the alias twice; the shorthand rule lives HERE,
+   * once (fix review, #2445). Returns null when the expression is not an
+   * object.
+   */
+  _splitProjectionEntries(expr) {
+    const trimmed = expr.trim();
+    if (!trimmed.startsWith('{')) {
+      return null;
+    }
+    const inner = trimmed.slice(1, trimmed.lastIndexOf('}'));
+    return this._splitTopLevel(inner).map((entry) => {
+      const colon = entry.indexOf(':');
+      return {
+        alias: (colon === -1 ? entry : entry.slice(0, colon)).trim(),
+        value: colon === -1 ? null : entry.slice(colon + 1).trim()
+      };
+    });
   }
 
   /**
@@ -253,18 +274,12 @@ class AqlToSqlTranslator {
    * `field: value` pair becomes a `value AS field` column.
    */
   _translateReturnProjection(expr) {
-    const trimmed = expr.trim();
-    if (!trimmed.startsWith('{')) {
-      return this._translateExpression(trimmed);
+    const entries = this._splitProjectionEntries(expr);
+    if (!entries) {
+      return this._translateExpression(expr.trim());
     }
-    const inner = trimmed.slice(1, trimmed.lastIndexOf('}'));
-    return this._splitTopLevel(inner)
-      .map((field) => {
-        const colon = field.indexOf(':');
-        const alias = (colon === -1 ? field : field.slice(0, colon)).trim();
-        const value = colon === -1 ? alias : field.slice(colon + 1).trim();
-        return `${this._translateProjectionValue(value)} AS ${alias}`;
-      })
+    return entries
+      .map(({ alias, value }) => `${this._translateProjectionValue(value || alias)} AS ${alias}`)
       .join(', ');
   }
 

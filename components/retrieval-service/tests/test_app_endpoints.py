@@ -252,6 +252,10 @@ def test_retrieve_rerank_reorders_and_rescores():
         response = c.post("/v1/retrieve", json={"query": "q", "graph_names": ["GRAPH"], "rerank": True})
     payload = response.json()
     assert reranker.calls[0]["texts"] == ["t1", "t2"]
+    # The host resolves the strategy ONCE and passes it (the resolve-once
+    # contract — the adapter's config is the same object, but the caller owns
+    # the resolution because the adaptive branch needs the value first).
+    assert reranker.calls[0]["strategy"] == "slice"
     assert [r["chunk_key"] for r in payload["results"]] == ["k2"]
     assert payload["results"][0]["score"] == pytest.approx(0.99)
 

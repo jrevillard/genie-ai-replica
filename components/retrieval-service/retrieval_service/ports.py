@@ -125,7 +125,9 @@ class EmbeddingSource(Protocol):
 
 
 class RerankingSource(Protocol):
-    """The TEI rerank call and the selection policy."""
+    """The TEI rerank call and the selection policy. ``strategy`` is the
+    caller's once-resolved value (None = the adapter resolves from its own
+    config)."""
 
     async def rerank(
         self,
@@ -133,4 +135,5 @@ class RerankingSource(Protocol):
         texts: list[str],
         chunk_embeddings: list[list[float]] | None = None,
         query_embedding: list[float] | None = None,
+        strategy: str | None = None,
     ) -> list[ScoredCandidate]: ...

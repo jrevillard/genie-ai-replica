@@ -49,7 +49,6 @@ OKF_GRAPH_NAME = "OKF_energy-policy_v3"
 
 def a_caller_context() -> CallerContext:
     return CallerContext(
-        user_id="user-1",
         authorized_graph_names=("GRAPH", OKF_GRAPH_NAME),
         authorized_repos=(AuthorizedRepo(repo_id=OKF_REPO_ID, graph_name=OKF_GRAPH_NAME),),
         requested_labels=("theme:energy",),
@@ -215,15 +214,23 @@ def test_a_provenance_carries_no_extra_field():
 def test_the_caller_context_carries_the_authorized_set_and_the_repo_mapping():
     context = a_caller_context()
 
-    assert context.user_id == "user-1"
     assert OKF_GRAPH_NAME in context.authorized_graph_names
     assert context.authorized_repos[0].repo_id == OKF_REPO_ID
     assert context.authorized_repos[0].graph_name == OKF_GRAPH_NAME
 
 
+def test_a_context_carrying_user_id_is_refused():
+    """#2502: the run body carries NO identity — the ingress derives it
+    from the validated bearer. ``extra="forbid"`` makes an identity in the
+    context an UNKNOWN FIELD: the planted violation is a 422 at the parse,
+    never a silently honored field."""
+    with pytest.raises(ValidationError):
+        CallerContext(user_id="user-1", authorized_graph_names=())
+
+
 def test_the_caller_context_rejects_an_unknown_field():
     with pytest.raises(ValidationError):
-        CallerContext(user_id="user-1", authorized_graph_names=(), role="admin")
+        CallerContext(authorized_graph_names=(), role="admin")
 
 
 def test_the_authorized_set_keeps_its_two_namespaces_apart():
@@ -449,7 +456,6 @@ def test_an_authorized_repository_may_not_name_a_graph_outside_the_set():
     """The mapping resolves inside the authorized set — never past it."""
     with pytest.raises(ValidationError):
         CallerContext(
-            user_id="user-1",
             authorized_graph_names=("GRAPH",),
             authorized_repos=(AuthorizedRepo(repo_id=OKF_REPO_ID, graph_name="SOME_OTHER_GRAPH"),),
         )
@@ -458,7 +464,6 @@ def test_an_authorized_repository_may_not_name_a_graph_outside_the_set():
 def test_a_repository_id_may_appear_once():
     with pytest.raises(ValidationError):
         CallerContext(
-            user_id="user-1",
             authorized_graph_names=("GRAPH", OKF_GRAPH_NAME),
             authorized_repos=(
                 AuthorizedRepo(repo_id=OKF_REPO_ID, graph_name=OKF_GRAPH_NAME),

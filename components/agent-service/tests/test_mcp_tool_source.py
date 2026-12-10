@@ -40,7 +40,7 @@ from capabilities.adapters.mcp import McpServerAdapter
 from capabilities.contract import CallerContext, OperationBudget, TransientError
 from tool_catalog import load_catalog
 
-CONTEXT = CallerContext(user_id="u-1", authorized_graph_names=("GRAPH",))
+CONTEXT = CallerContext(authorized_graph_names=("GRAPH",))
 CEILING = OperationBudget(timeout_ms=30000, max_results=10, max_result_bytes=262144)
 CALL_TIMEOUT = 10.0
 

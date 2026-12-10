@@ -40,7 +40,7 @@ from tool_catalog import load_catalog
 pytestmark = pytest.mark.usefixtures("service_auth_bypass")
 
 
-CONTEXT = {"user_id": "u-1", "authorized_graph_names": ["GRAPH"]}
+CONTEXT = {"authorized_graph_names": ["GRAPH"]}
 BODY = {"question": "What slots are free?", "deadline_ms": 30000, "context": CONTEXT}
 
 
@@ -337,7 +337,7 @@ def test_an_approval_entry_rides_the_chain_to_the_registry(scheduler_server, mon
 
 
 def _bundle():
-    context = CallerContext(user_id="u-1", authorized_graph_names=("GRAPH",))
+    context = CallerContext(authorized_graph_names=("GRAPH",))
     return ToolSourceContext(
         context=context,
         bearer=None,

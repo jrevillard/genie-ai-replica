@@ -293,8 +293,10 @@ describe('POST /api/queries — the agentic success contract', () => {
       _internals.DEFAULT_UPSTREAM_TIMEOUT_MS - _internals.TRANSLATION_RESERVE_MS - _internals.FINALIZATION_MARGIN_MS
     );
     expect(body.question).toBe('What is the tax rate?');
+    // The context carries AUTHORIZATION only (#2502): no identity rides
+    // the body — toEqual pins the exact shape, so a user_id key here
+    // would fail this expectation.
     expect(body.context).toEqual({
-      user_id: 'http://localhost:8080/realms/genie#user-123',
       authorized_graph_names: ['GRAPH'],
       authorized_repos: [],
       requested_labels: []
@@ -941,7 +943,6 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
     // fail-closes on it: every answer would be the insufficiency statement.
     expect(axios.post).toHaveBeenCalledTimes(1);
     expect(axios.post.mock.calls[0][1].context).toEqual({
-      user_id: 'http://localhost:8080/realms/genie#user-123',
       authorized_graph_names: ['GRAPH'],
       authorized_repos: [],
       requested_labels: []

@@ -506,7 +506,9 @@ def test_the_composition_root_wires_the_store_into_the_orchestrator(monkeypatch,
     monkeypatch.setattr(app_module, "VllmModelClient", lambda config, transport=None: scripted)
 
     orchestrator = app_module._build_orchestrator()
-    request = AgentRunRequest(question="q", deadline_ms=5000, context=GOVERNED_CONTEXT, bearer="tok-1")
+    request = AgentRunRequest(
+        question="q", deadline_ms=5000, context=GOVERNED_CONTEXT, caller_identity="u-1", bearer="tok-1"
+    )
     record = asyncio.run(orchestrator.run(request, sink=lambda _event: None))
     assert record.outcome == "answered"
     assert store.recall_calls and store.written

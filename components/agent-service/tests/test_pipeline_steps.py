@@ -689,9 +689,14 @@ def test_a_pause_step_pipeline_pauses_through_the_core_home(tmp_path, monkeypatc
         approval={},
     )
     events = []
-    context = CallerContext(user_id="u-1", authorized_graph_names=("GRAPH",))
+    context = CallerContext(authorized_graph_names=("GRAPH",))
     request = AgentRunRequest(
-        question="book a slot", deadline_ms=5000, context=context, bearer="tok-1", plan="pause_probe"
+        question="book a slot",
+        deadline_ms=5000,
+        context=context,
+        caller_identity="u-1",
+        bearer="tok-1",
+        plan="pause_probe",
     )
     record = asyncio.run(orchestrator.run(request, sink=events.append))
 
@@ -826,9 +831,14 @@ def test_an_agent_step_approval_pause_reaches_the_pause_pair(tmp_path, monkeypat
             approval={"book_slot": None},
         )
         events = []
-        context = CallerContext(user_id="u-1", authorized_graph_names=("GRAPH",))
+        context = CallerContext(authorized_graph_names=("GRAPH",))
         request = AgentRunRequest(
-            question="book slot s9", deadline_ms=5000, context=context, bearer="tok-1", plan="approval_probe"
+            question="book slot s9",
+            deadline_ms=5000,
+            context=context,
+            caller_identity="u-1",
+            bearer="tok-1",
+            plan="approval_probe",
         )
         record = await orchestrator.run(request, sink=events.append)
 
@@ -960,11 +970,16 @@ def test_a_second_consecutive_pause_step_pauses_again_on_the_resume(tmp_path, mo
             concept_source=FakeConceptSource(),
             approval={},
         )
-        context = CallerContext(user_id="u-1", authorized_graph_names=("GRAPH",))
+        context = CallerContext(authorized_graph_names=("GRAPH",))
         first_events: list = []
         first = await orchestrator.run(
             AgentRunRequest(
-                question="book a slot", deadline_ms=5000, context=context, bearer="tok-1", plan="two_pause_probe"
+                question="book a slot",
+                deadline_ms=5000,
+                context=context,
+                caller_identity="u-1",
+                bearer="tok-1",
+                plan="two_pause_probe",
             ),
             sink=first_events.append,
         )
@@ -979,6 +994,7 @@ def test_a_second_consecutive_pause_step_pauses_again_on_the_resume(tmp_path, mo
                 question="book a slot",
                 deadline_ms=5000,
                 context=context,
+                caller_identity="u-1",
                 bearer="tok-1",
                 plan="two_pause_probe",
                 resume=ResumeBody(continuation=raw, decisions=(PauseDecision(call_index=0, chosen_option="s1"),)),

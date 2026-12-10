@@ -221,6 +221,8 @@ class AuthorizedIdentities:
 
 class CallerContext(BaseModel):
     """The trusted caller context — assembled server-side, never by the model.
+    It carries the caller's AUTHORIZATION only: the identity is derived once
+    at the ingress from the validated bearer and never rides the context.
 
     `authorized_graph_names` is the set the port may query: enforcement by
     construction means the port queries this set and nothing else.
@@ -234,7 +236,6 @@ class CallerContext(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    user_id: str
     authorized_graph_names: tuple[str, ...]
     authorized_repos: tuple[AuthorizedRepo, ...] = ()
     requested_labels: tuple[str, ...] = ()

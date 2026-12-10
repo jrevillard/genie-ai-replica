@@ -53,7 +53,7 @@ from capabilities.contract import (
 from capabilities.model import ModelTurn, ToolCallRequest
 from measurement.probe import PROBE_OPERATION_BUDGET
 
-PROBE_CONTEXT = CallerContext(user_id="u-1", authorized_graph_names=("GRAPH",))
+PROBE_CONTEXT = CallerContext(authorized_graph_names=("GRAPH",))
 
 
 DEFAULT_BUDGET = run_budget()

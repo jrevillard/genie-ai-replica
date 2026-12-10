@@ -273,7 +273,6 @@ def build_port(config: ProbeConfig, env=None) -> tuple[DocumentCapabilityPort, C
         repos.append((repo_id, graph_name))
 
     context = CallerContext(
-        user_id="probe-smoke",
         authorized_graph_names=graphs,
         authorized_repos=tuple(AuthorizedRepo(repo_id=repo_id, graph_name=graph_name) for repo_id, graph_name in repos),
     )

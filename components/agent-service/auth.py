@@ -17,9 +17,11 @@ public and the internal host of the SAME deployment are both accepted,
 nothing else), and the signature/freshness checks.
 
 The run body carries NO identity: the ingress authenticates the bearer
-alone (the operator's ruling of 2026-12-08). The caller context the body
-carries stays what it was for the run itself; it is not compared against
-the token.
+alone and derives the caller's identity from the validated claims — the
+``iss#sub`` composite, the same form the backend stores as the user's
+identity (the operator's ruling of 2026-12-08, delivered by #2502). The
+context the body carries is AUTHORIZATION only: a body that names a
+``user_id`` is refused as an unknown field before the ingress runs.
 
 Audience: NOT verified, mirroring the fleet validator
 (``options={"verify_aud": False}``) — the operator's ruling of
@@ -294,6 +296,32 @@ async def require_run_caller(bearer_header: str | None) -> dict[str, Any]:
     if scheme.lower() != "bearer" or not token.strip():
         raise UserUnauthorized("bearer is not a Bearer-scheme credential")
     return await validate_user_bearer(token.strip())
+
+
+def caller_identity_from_claims(claims: dict[str, Any]) -> str:
+    """The identity the run carries, derived ONCE at the ingress from the
+    validated claims: ``iss#sub`` — the composite the backend stores as
+    the user's identity. Fail-closed: a bearer without a usable subject
+    is a bad token (401), never an anonymous run.
+
+    The issuer is NORMALIZED to the public mint host: the validator
+    accepts both of #1636's issuer forms (the public and the internal
+    host of the SAME deployment), and the backend stores the public
+    composite — an un-normalized internal form would split the user's
+    memory into two compartments and refuse their own pauses."""
+    issuer = claims.get("iss")
+    subject = claims.get("sub")
+    if not isinstance(issuer, str) or not isinstance(subject, str) or not subject.strip():
+        raise UserUnauthorized("bearer carries no usable identity (iss/sub)")
+    # The validator's accepted-issuer set is the ONE home of the accepted
+    # forms: the canonical composite pins the PUBLIC member, and a token
+    # stamped with any OTHER accepted member (the internal mint host) is
+    # rewritten onto it. A host that merely extends a base's path is not a
+    # set member and passes through untouched.
+    canonical = f"{_public_base()}/realms/{_realm()}"
+    if issuer != canonical and issuer in _expected_issuers():
+        issuer = canonical
+    return f"{issuer}#{subject.strip()}"
 
 
 def _reset_for_testing() -> None:

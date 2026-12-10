@@ -303,7 +303,10 @@ class OrchestratorConfig:
 class AgentRunRequest:
     """One governed run request: the question, its agent-phase deadline and
     the trusted caller context (assembled server-side by the BFF — never by
-    the model), plus the caller bearer the port forwards only to the
+    the model; AUTHORIZATION only), the caller identity the ingress derived
+    from the validated bearer (``iss#sub`` — the memory scope, the pause
+    binding and the episodic record all read it; no body field carries an
+    identity), plus the caller bearer the port forwards only to the
     services that validate their own callers. ``language`` is the UI locale
     the caller asked the answer in (optional): the orchestrator does not
     answer in it — the BFF's translation leg does — and records it on the
@@ -328,6 +331,7 @@ class AgentRunRequest:
     question: str
     deadline_ms: int
     context: CallerContext
+    caller_identity: str
     bearer: str | None = None
     language: str | None = None
     turns: tuple[dict, ...] = ()
@@ -340,6 +344,10 @@ class AgentRunRequest:
             raise ValueError("a run request carries a non-empty question")
         if not isinstance(self.deadline_ms, int) or isinstance(self.deadline_ms, bool) or self.deadline_ms <= 0:
             raise ValueError(f"deadline_ms must be a positive integer, got {self.deadline_ms!r}")
+        # Fail-closed on the derived identity: an identity-less run would
+        # scope memories and pause bindings to nothing (ADR agentic-018 P9).
+        if not isinstance(self.caller_identity, str) or not self.caller_identity.strip():
+            raise ValueError("a run request carries a non-empty caller identity")
 
 
 @dataclass(frozen=True)
@@ -431,7 +439,7 @@ def _validate_resume(request: AgentRunRequest, *, secret: str = "") -> ResumedSe
             f"the continuation expired: its carried lifetime is {continuation.lifetime_s}s — "
             "re-run the turn to mint a new pause"
         )
-    refusal = continuation.refuses_user(request.context.user_id)
+    refusal = continuation.refuses_user(request.caller_identity)
     if refusal is not None:
         raise ResumeRefused(refusal)
     expected = request.plan or PAUSE_PIPELINE_SIMPLE
@@ -947,6 +955,7 @@ class RequestOrchestrator:
                 memory_block = await memory_block_for_run(
                     self._memory_store,
                     context=request.context,
+                    user_id=request.caller_identity,
                     recall_limit=self._config.memory_recall_limit,
                     block_max_bytes=self._config.memory_block_max_bytes,
                     budget=self._config.memory_budget(),
@@ -1095,7 +1104,7 @@ class RequestOrchestrator:
                 step_index=trigger.step_index,
                 pending_calls=result.pending_calls,
                 question=request.question,
-                user_id=request.context.user_id,
+                user_id=request.caller_identity,
                 run_id=run_id,
                 lifetime_s=self._config.pause_ttl_s,
                 kind=trigger.kind,
@@ -1148,7 +1157,7 @@ class RequestOrchestrator:
                 question=request.question,
                 monitor=monitor,
                 ledger_entries=verifier.ledger.entries,
-                user_id=request.context.user_id,
+                user_id=request.caller_identity,
                 legacy_graph_name=self._legacy_graph_name,
                 item_max_bytes=self._config.memory_item_max_bytes,
             )

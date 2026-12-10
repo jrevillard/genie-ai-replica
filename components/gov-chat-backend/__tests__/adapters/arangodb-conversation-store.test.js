@@ -997,6 +997,39 @@ describe('adapters/arangodb conversation-store', () => {
     });
   });
 
+  it('deletes the conversation graph in one transaction', async () => {
+    const db = fakeDb();
+    const convs = { remove: jest.fn().mockResolvedValue(undefined) };
+    db.collection = jest.fn(() => convs);
+    const trx = fakeTransaction();
+    db.beginTransaction = jest.fn().mockResolvedValue(trx);
+    db.query.mockImplementation((template) => {
+      const text = template.query;
+      return Promise.resolve({
+        all: jest.fn().mockResolvedValue(text.includes('REMOVE msg IN messages') ? ['m1', 'm2'] : [])
+      });
+    });
+
+    const deleted = await createConversationStore({ getDb: () => db }).deleteConversationGraph('conversations/c1');
+
+    expect(deleted).toBe(2);
+    expect(trx.commit).toHaveBeenCalled();
+    expect(convs.remove).toHaveBeenCalledWith('c1');
+    // Every write went through the transaction.
+    expect(trx.step).toHaveBeenCalledTimes(6);
+
+    const texts = db.query.mock.calls.map(([template]) => template.query).join('\n');
+    for (const fragment of [
+      'REMOVE edge IN queryMessages',
+      'REMOVE msg IN messages',
+      'REMOVE edge IN userConversations',
+      'REMOVE edge IN conversationCategories',
+      'REMOVE doc IN conversationFiles'
+    ]) {
+      expect(texts).toContain(fragment);
+    }
+  });
+
   it('binds each query the identifier it filters on', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });

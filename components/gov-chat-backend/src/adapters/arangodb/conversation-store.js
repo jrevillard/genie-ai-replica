@@ -949,6 +949,78 @@ function createConversationStore({ getDb }) {
           })
         );
       });
+    },
+
+    async findConversationMessageIds(conversationId) {
+      return all(aql`
+        FOR msg IN messages
+          FILTER msg.conversationId == ${documentKey(conversationId)}
+          RETURN msg._id
+      `);
+    },
+
+    async deleteConversationGraph(conversationId) {
+      const db = getDb();
+      const convKey = documentKey(conversationId);
+      const convFullId = conversationDocId(convKey);
+      const trx = await db.beginTransaction({
+        write: [
+          'messages',
+          'queryMessages',
+          'userConversations',
+          'conversationCategories',
+          'conversations',
+          'conversationFiles'
+        ]
+      });
+      try {
+        // msg edges first (they reference the message ids about to go)
+        await trx.step(() =>
+          db.query(aql`
+            FOR msg IN messages
+              FILTER msg.conversationId == ${convKey}
+              FOR edge IN queryMessages
+                FILTER edge._to == msg._id
+                REMOVE edge IN queryMessages
+          `)
+        );
+        const deleted = await trx.step(async () => {
+          const cursor = await db.query(aql`
+            FOR msg IN messages
+              FILTER msg.conversationId == ${convKey}
+              REMOVE msg IN messages
+              RETURN OLD._key
+          `);
+          return cursor.all();
+        });
+        await trx.step(() =>
+          db.query(aql`
+            FOR edge IN userConversations
+              FILTER edge._to == ${convFullId}
+              REMOVE edge IN userConversations
+          `)
+        );
+        await trx.step(() =>
+          db.query(aql`
+            FOR edge IN conversationCategories
+              FILTER edge._from == ${convFullId}
+              REMOVE edge IN conversationCategories
+          `)
+        );
+        await trx.step(() =>
+          db.query(aql`
+            FOR doc IN conversationFiles
+              FILTER doc.conversationId == ${convKey}
+              REMOVE doc IN conversationFiles
+          `)
+        );
+        await trx.step(() => conversations().remove(convKey));
+        await trx.commit();
+        return deleted.length;
+      } catch (error) {
+        await trx.abort().catch(() => {});
+        throw error;
+      }
     }
   };
 }

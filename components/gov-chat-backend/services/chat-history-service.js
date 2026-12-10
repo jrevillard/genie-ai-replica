@@ -86,6 +86,8 @@ class ChatHistoryService {
         'saveConversation',
         'saveUserConversation',
         'saveConversationCategory',
+        'findConversationMessageIds',
+        'deleteConversationGraph',
         'updateConversationFields',
         'replaceConversationCategory'
       ]) {
@@ -464,99 +466,14 @@ class ChatHistoryService {
     try {
       logger.info(`Deleting conversation ${conversationId} for user ${userId}`);
 
-      const convKey = documentKey(conversationId);
-      const conversationIdFull = `conversations/${convKey}`;
-
-      // Verify permission
-      const permissionQuery = aql`
-        FOR edge IN userConversations
-          FILTER edge._to == ${conversationIdFull} AND edge._from == ${'users/' + userKey}
-          RETURN edge
-      `;
-      const permissionCursor = await this.db.query(permissionQuery);
-      const permission = await permissionCursor.next();
-
-      if (!permission) {
+      if (!(await this.conversationStore.hasConversationAccess(conversationId, userKey))) {
         throw new ForbiddenError('You do not have permission to delete this conversation');
       }
 
-      // Get messages
-      const messageQuery = aql`
-        FOR msg IN messages
-          FILTER msg.conversationId == ${convKey}
-          RETURN msg._id
-      `;
-      const messageCursor = await this.db.query(messageQuery);
-      const messageIds = await messageCursor.all();
+      const messagesDeleted = await this.conversationStore.deleteConversationGraph(conversationId);
+      logger.info(`Conversation ${conversationId} deleted with ${messagesDeleted} messages`);
 
-      const trx = await this.db.beginTransaction({
-        write: [
-          'messages',
-          'queryMessages',
-          'userConversations',
-          'conversationCategories',
-          'conversations',
-          'conversationFiles'
-        ]
-      });
-
-      try {
-        // Delete message-query edges
-        for (const messageId of messageIds) {
-          await trx.step(() => {
-            const deleteEdgeQuery = aql`
-              FOR edge IN queryMessages
-                FILTER edge._to == ${messageId}
-                REMOVE edge IN queryMessages
-            `;
-            return this.db.query(deleteEdgeQuery);
-          });
-        }
-
-        // Delete messages
-        const deleteMessageQuery = aql`
-          FOR msg IN messages
-            FILTER msg.conversationId == ${convKey}
-            REMOVE msg IN messages
-            RETURN OLD
-        `;
-        const deleteMessageResult = await trx.step(() => this.db.query(deleteMessageQuery));
-        const messagesDeleted = await deleteMessageResult.all();
-
-        // Delete user links
-        const deleteUserEdgeQuery = aql`
-          FOR edge IN userConversations
-            FILTER edge._to == ${conversationIdFull}
-            REMOVE edge IN userConversations
-        `;
-        await trx.step(() => this.db.query(deleteUserEdgeQuery));
-
-        // Delete category links
-        const deleteCategoryEdgeQuery = aql`
-          FOR edge IN conversationCategories
-            FILTER edge._from == ${conversationIdFull}
-            REMOVE edge IN conversationCategories
-        `;
-        await trx.step(() => this.db.query(deleteCategoryEdgeQuery));
-
-        // NEW: Delete file mappings (Standard Document Delete)
-        // Note: Using 'doc.conversationId' instead of '_from'
-        const deleteFileDocQuery = aql`
-          FOR doc IN conversationFiles
-            FILTER doc.conversationId == ${convKey}
-            REMOVE doc IN conversationFiles
-        `;
-        await trx.step(() => this.db.query(deleteFileDocQuery));
-
-        // Delete conversation
-        await trx.step(() => this.conversations.remove(convKey));
-
-        await trx.commit();
-        return { conversationId, messagesDeleted: messagesDeleted.length, success: true };
-      } catch (error) {
-        await trx.abort();
-        throw error;
-      }
+      return { conversationId, messagesDeleted, success: true };
     } catch (error) {
       logger.error(`Error deleting conversation ${conversationId}:`, error);
       throw error;

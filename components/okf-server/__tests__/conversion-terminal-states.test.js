@@ -178,9 +178,9 @@ describe('conversion sweep vocabulary', () => {
       expect(bind).not.toHaveProperty('active');
       // The boot sweep is WHOLE-COLLECTION: a fresh latch carries target null
       // (#1770's re-armed form is targeted to one repo — only at boot does the
-      // empty-registry argument make the wholesale sweep safe). Dropping the
-      // `|| null` normalization would leave an undefined bind — ArangoDB
-      // rejects it at runtime, where no unit test here would see it.
+      // empty-registry argument make the wholesale sweep safe). The assertion
+      // pins the fresh-latch bind carrying target NULL — not an absent or
+      // undefined key; ArangoDB rejects undefined binds at runtime.
       expect(bind.target).toBeNull();
     });
 

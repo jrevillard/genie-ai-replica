@@ -470,9 +470,10 @@ def diagram_figure(n):
     """
     svg = (WORK / "mermaid-svg" / f"{n:02}.svg").read_text(encoding="utf-8")
     key = f"diagram.{n:02}.description"
-    # ONE description source: the i18n slot replaces both the aria-label
-    # AND the <desc> the renderer baked from diagrams.json, so the two
-    # never drift apart on a published figure.
+    # ONE description source: the build bakes the i18n slot into BOTH the
+    # aria-label and the <desc> (replacing what the renderer baked from
+    # diagrams.json), and the runtime's language switch rewrites both from
+    # the same slot — the two never drift apart on a published figure.
     text = e(T(key))
     # The figure must carry exactly one aria-label and one <desc> for the
     # substitution to own — a stale SVG missing either is a build error,

@@ -66,6 +66,10 @@
 //   by the store) and returns the saved document AS STORED (its _key/_id
 //   included). Defaults: timestamp now, readStatus true, metadata {}. The
 //   conversation id is normalized to its key.
+// @property {(snapshots: Array<{conversationId: string, fileId: string, messageId: string, documentName: string, fileName: string, url: string|null, labels: Array<string>, categoryLabel: string, confidenceScore: number}>) => Promise<number>} linkReferenceDocuments
+//   Stores the reference-document snapshots of a message, each with the
+//   display info captured at link time. Returns the stored count and the
+//   file ids that failed; one failing snapshot does not abort the others.
 // Implemented by adapters/arangodb/conversation-store. Wired by the legacy
 // chat-history service during the migration; the host injects it once that
 // service moves.

@@ -68,7 +68,8 @@ class ChatHistoryService {
         'searchFolders',
         'findRecentConversations',
         'ensureMessageQueryLink',
-        'appendMessage'
+        'appendMessage',
+        'linkReferenceDocuments'
       ]) {
         if (typeof this.conversationStore[method] !== 'function') {
           throw new TypeError(`conversationStore does not implement the conversation-store port (${method})`);
@@ -207,37 +208,31 @@ class ChatHistoryService {
       // ---------------------------------------------------------
       if (messageData.metadata && Array.isArray(messageData.metadata.source_documents)) {
         const docs = messageData.metadata.source_documents;
-
+        const snapshots = [];
         for (const doc of docs) {
           const rawId = doc.document_id || doc.id;
-          if (rawId) {
-            const fileId = rawId.includes('/') ? rawId : `files/${rawId}`;
-
-            try {
-              // FIX: Save as standard fields since this is a Document collection
-              await this.conversationFiles.save({
-                conversationId: convKey, // Standard field link
-                fileId: fileId, // Standard field link
-                messageId: message._key,
-
-                // SNAPSHOT: Store display info directly to prevent "Unknown Document"
-                documentName: doc.document_name || doc.title || 'Unknown Document',
-                fileName: doc.file_name || doc.document_name || 'Unknown File',
-                url: doc.url || null,
-
-                labels: doc.serviceLabels || doc.labels || [],
-                categoryLabel: doc.categoryLabel || '',
-                confidenceScore: doc.score || 0,
-                createdAt: new Date().toISOString()
-              });
-              logger.info(`[DEBUG] Saved file mapping: conversation ${convKey} -> file ${fileId}`);
-            } catch (saveError) {
-              logger.warn(`Failed to save conversationFile mapping for ${fileId}: ${saveError.message}`);
-            }
-          }
+          if (!rawId) continue;
+          snapshots.push({
+            conversationId: convKey,
+            fileId: rawId.includes('/') ? rawId : `files/${rawId}`,
+            messageId: message._key,
+            // SNAPSHOT: display info stored at link time so the UI never
+            // shows "Unknown Document".
+            documentName: doc.document_name || doc.title || 'Unknown Document',
+            fileName: doc.file_name || doc.document_name || 'Unknown File',
+            url: doc.url || null,
+            labels: doc.serviceLabels || doc.labels || [],
+            categoryLabel: doc.categoryLabel || '',
+            confidenceScore: doc.score || 0
+          });
         }
-        if (docs.length > 0) {
-          logger.info(`Linked ${docs.length} reference documents to conversation ${messageData.conversationId}`);
+
+        if (snapshots.length > 0) {
+          const { stored, failed } = await this.conversationStore.linkReferenceDocuments(snapshots);
+          for (const fileId of failed) {
+            logger.warn(`Failed to save conversationFile mapping for ${fileId}`);
+          }
+          logger.info(`Linked ${stored} reference documents to conversation ${messageData.conversationId}`);
         }
       }
       // ---------------------------------------------------------

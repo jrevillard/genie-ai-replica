@@ -577,6 +577,25 @@ describe('adapters/arangodb conversation-store', () => {
     expect(Object.values(db.query.mock.calls[0][0].bindVars)).toContain('c1');
   });
 
+  it('stores every reference snapshot, reporting the failures', async () => {
+    const db = fakeDb();
+    const conversationFiles = {
+      save: jest.fn((snapshot) =>
+        snapshot.fileId === 'files/bad' ? Promise.reject(new Error('boom')) : Promise.resolve({ _key: snapshot.fileId })
+      )
+    };
+    db.collection = jest.fn(() => conversationFiles);
+
+    const result = await createConversationStore({ getDb: () => db }).linkReferenceDocuments([
+      { conversationId: 'c1', fileId: 'files/a', messageId: 'm1' },
+      { conversationId: 'c1', fileId: 'files/bad', messageId: 'm1' }
+    ]);
+
+    expect(result).toEqual({ stored: 1, failed: ['files/bad'] });
+    expect(conversationFiles.save).toHaveBeenCalledTimes(2);
+    expect(conversationFiles.save.mock.calls[0][0]).toMatchObject({ conversationId: 'c1', messageId: 'm1' });
+  });
+
   it('binds each query the identifier it filters on', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });

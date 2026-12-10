@@ -503,6 +503,17 @@ function createConversationStore({ getDb }) {
       return saved.new;
     },
 
+    async linkReferenceDocuments(snapshots) {
+      const conversationFiles = getDb().collection('conversationFiles');
+      // One failing snapshot must not abort the others (the message is
+      // already stored); the caller reports what failed.
+      const results = await Promise.allSettled(
+        snapshots.map((snapshot) => conversationFiles.save({ ...snapshot, createdAt: new Date().toISOString() }))
+      );
+      const failed = snapshots.filter((_, i) => results[i].status === 'rejected').map((snapshot) => snapshot.fileId);
+      return { stored: snapshots.length - failed.length, failed };
+    },
+
     async ensureMessageQueryLink({ queryId, messageId, responseType, confidenceScore }) {
       const from = `queries/${documentKey(queryId)}`;
       const to = `messages/${documentKey(messageId)}`;

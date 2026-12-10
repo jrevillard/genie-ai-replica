@@ -74,11 +74,13 @@ a clean client-facing message — never a hang, never a silent failure.
 
 **Rollout ordering.** Until the backend pod itself runs this change, it
 still sends `context.user_id` — and the upgraded agent service refuses
-it (`422`), so every agentic turn and pause resume fails for the
-minutes between the two pods' restarts. On compose and Ansible the two
-services recreate in the same `up`/play; on Kubernetes the chart rolls
-both Deployments in one release — expect the brief window, and roll the
-backend first if the rollout is staged by hand.
+it (`422`). The reverse stage fails too: a new backend against an old
+agent service refuses as well (the old contract declared `user_id`
+required), so NO staged order avoids the window — every agentic turn
+and pause resume fails for the minutes between the two pods'
+restarts. Move both in the same maintenance window: on compose and
+Ansible the two services recreate in the same `up`/play; on Kubernetes
+the chart rolls both Deployments in one release.
 
 ### The legacy-query chat pipeline is retired from the default deployment
 

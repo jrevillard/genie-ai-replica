@@ -950,6 +950,25 @@ describe('adapters/arangodb conversation-store', () => {
       expect(trx.commit).toHaveBeenCalled();
     });
 
+    it('aborts the category replacement when the new edge cannot be saved', async () => {
+      const db = fakeDb();
+      const cats = { save: jest.fn().mockRejectedValue(new Error('lock')) };
+      db.collection = jest.fn(() => cats);
+      const trx = fakeTransaction();
+      db.beginTransaction = jest.fn().mockResolvedValue(trx);
+      db.query.mockResolvedValueOnce({});
+
+      await expect(
+        createConversationStore({ getDb: () => db }).replaceConversationCategory({
+          conversationId: 'c1',
+          categoryId: 'cat1'
+        })
+      ).rejects.toThrow('lock');
+
+      expect(trx.abort).toHaveBeenCalled();
+      expect(trx.commit).not.toHaveBeenCalled();
+    });
+
     it('reads a category name by key', async () => {
       const db = fakeDb();
       db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue('Health') });

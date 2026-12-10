@@ -9,9 +9,10 @@ the pipeline shape it runs in:
 
   * a merge-request pipeline compares the diff-base range (the change's
     own commits);
-  * a branch pipeline compares the merge-base range with the default
-    branch (the branch's own commits);
-  * a checkout WITHOUT the default branch compares the last two
+  * a branch pipeline compares the merge-base range with the branch's
+    own fork point (the branch's commits since it forked — from its
+    parent, whatever branch that is, not the default branch);
+  * a checkout WITHOUT a usable fork point compares the last two
     chart-touching commits of HEAD (the last resort).
 
 Each of those is a VERDICT, so each is pinned here. A gate that starts
@@ -42,9 +43,12 @@ CHART_BUMP = "chart-bump"
 OTHER = "other"
 
 
-def _git(repo, *args):
+def _git(repo, *args, date=None):
+    env = dict(os.environ)
+    if date:
+        env["GIT_COMMITTER_DATE"] = date
     proc = subprocess.run(
-        ["git", *args], cwd=repo, capture_output=True, text=True, check=False
+        ["git", *args], cwd=repo, capture_output=True, text=True, check=False, env=env
     )
     assert proc.returncode == 0, f"git {' '.join(args)} failed: {proc.stderr}"
     return proc.stdout.strip()
@@ -54,6 +58,41 @@ def _write(repo, name, text):
     path = repo / name
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
+
+
+def _init_repo(repo):
+    """The shared base every fixture starts from: a main branch with the
+    chart at 0.2.1 and one committed tree."""
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "config", "user.email", "gate@example.org")
+    _git(repo, "config", "user.name", "Gate")
+    _git(repo, "config", "commit.gpgsign", "false")
+    _write(repo, f"{CHART}/Chart.yaml", "name: genieai-umbrella\nversion: 0.2.1\n")
+    _write(repo, f"{CHART}/values.yaml", "a: 0\n")
+    _write(repo, "README.md", "readme\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "base")
+
+
+def _commit_step(repo, kind, version, value, message):
+    """One fixture step: a chart commit (content always moves; only
+    CHART_BUMP moves the version with it) or a non-chart commit. Returns
+    the (version, value) state after the step."""
+    if kind in (CHART_NOBUMP, CHART_BUMP):
+        value += 1
+        _write(repo, f"{CHART}/values.yaml", f"a: {value}\n")
+        if kind == CHART_BUMP:
+            version += 1
+            _write(
+                repo,
+                f"{CHART}/Chart.yaml",
+                f"name: genieai-umbrella\nversion: 0.2.{version}\n",
+            )
+    else:
+        _write(repo, "README.md", f"readme {message}\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", message)
+    return version, value
 
 
 def _history(repo, steps, main_count, origin_main=True, origin_at_head=False):
@@ -73,35 +112,16 @@ def _history(repo, steps, main_count, origin_main=True, origin_at_head=False):
     branch pipelines compare from, and the diff base a merge-request
     pipeline compares from.
     """
-    _git(repo, "init", "-q", "-b", "main")
-    _git(repo, "config", "user.email", "gate@example.org")
-    _git(repo, "config", "user.name", "Gate")
-    _git(repo, "config", "commit.gpgsign", "false")
-    _write(repo, f"{CHART}/Chart.yaml", "name: genieai-umbrella\nversion: 0.2.1\n")
-    _write(repo, f"{CHART}/values.yaml", "a: 0\n")
-    _write(repo, "README.md", "readme\n")
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-qm", "base")
+    _init_repo(repo)
     shas = [_git(repo, "rev-parse", "HEAD")]
     version, value = 1, 0
     for index, kind in enumerate(steps):
         if index == main_count and not origin_at_head:
             # The branch forks here: the remaining steps are its own.
             _git(repo, "checkout", "-q", "-b", "feature", "HEAD")
-        if kind in (CHART_NOBUMP, CHART_BUMP):
-            value += 1
-            _write(repo, f"{CHART}/values.yaml", f"a: {value}\n")
-            if kind == CHART_BUMP:
-                version += 1
-                _write(
-                    repo,
-                    f"{CHART}/Chart.yaml",
-                    f"name: genieai-umbrella\nversion: 0.2.{version}\n",
-                )
-        else:
-            _write(repo, "README.md", f"readme line {index}\n")
-        _git(repo, "add", "-A")
-        _git(repo, "commit", "-qm", f"step {index} {kind}")
+        version, value = _commit_step(
+            repo, kind, version, value, f"step {index} {kind}"
+        )
         shas.append(_git(repo, "rev-parse", "HEAD"))
 
     if origin_at_head:
@@ -119,6 +139,33 @@ def _history(repo, steps, main_count, origin_main=True, origin_at_head=False):
     if origin_main:
         _git(repo, "branch", "origin/main", split)
     return split
+
+
+def _stacked_history(repo, main_steps, parent_steps, branch_steps):
+    """A history stacked TWO deep, shaped like a branch pipeline of a
+    branch forked from a NON-default parent (#2396): main carries
+    `main_steps`, the parent branch (`prd`) forks from main's tip and
+    carries `parent_steps`, the change (`feature`) forks from the
+    parent's tip and carries `branch_steps`. The runner's remote refs
+    are modelled for all three, so the gate's fork-point scan sees the
+    same refs a real checkout carries."""
+    _init_repo(repo)
+
+    version, value = 1, 0
+
+    def _apply(steps):
+        nonlocal version, value
+        for kind in steps:
+            version, value = _commit_step(repo, kind, version, value, kind)
+
+    _apply(main_steps)
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _git(repo, "checkout", "-q", "-b", "prd")
+    _apply(parent_steps)
+    _git(repo, "update-ref", "refs/remotes/origin/prd", "HEAD")
+    _git(repo, "checkout", "-q", "-b", "feature")
+    _apply(branch_steps)
+    _git(repo, "update-ref", "refs/remotes/origin/feature", "HEAD")
 
 
 def _merge_result(repo):
@@ -165,6 +212,21 @@ def gate(tmp_path):
     return _drive
 
 
+@pytest.fixture
+def stacked_gate(tmp_path):
+    """Drive the gate over a TWO-deep stacked history (main -> prd ->
+    feature). Same per-call directory policy as `gate`."""
+    made = itertools.count()
+
+    def _drive_stacked(main_steps, parent_steps, branch_steps):
+        repo = tmp_path / f"history-{next(made)}"
+        repo.mkdir()
+        _stacked_history(repo, main_steps, parent_steps, branch_steps)
+        return _run(repo)
+
+    return _drive_stacked
+
+
 def test_a_branch_change_that_touches_no_chart_is_not_judged_on_older_commits(gate):
     """The branch pipeline's merge-base range holds no chart commit: the
     change made none, so the gate says so. Before #2381 it fell through
@@ -198,6 +260,109 @@ def test_a_branch_change_that_bumps_the_version_passes(gate):
     code, first = gate([OTHER, CHART_BUMP], main_count=1)
     assert code == 0
     assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
+
+
+def test_a_branch_stacked_on_a_non_default_parent_is_not_judged_on_the_parent_stack(stacked_gate):
+    """The #2396 shape: the change (`feature`) forks from a non-default
+    parent (`prd`), whose own stack ends in an UNBUMPED chart pair. The
+    change touches no chart, so its range — from ITS fork point, the
+    parent's tip — holds zero chart commits and the gate says so.
+    Merged against origin/main instead, the range reaches back to the
+    default branch's fork point and swallows the parent's stack: the
+    gate would FAIL on a pair the change never made."""
+    code, first = stacked_gate(
+        main_steps=[CHART_BUMP],
+        parent_steps=[CHART_NOBUMP, CHART_NOBUMP],
+        branch_steps=[OTHER],
+    )
+    assert code == 0
+    assert first == "no chart commits in this change — nothing to check"
+
+
+def test_a_branch_stacked_on_a_non_default_parent_with_a_bumped_stack(stacked_gate):
+    """Same shape with the parent's pair BUMPED: the verdict must still
+    be the range-empty answer, not a pass that silently validated the
+    parent's pair — the change made nothing, and the words say so."""
+    code, first = stacked_gate(
+        main_steps=[CHART_BUMP],
+        parent_steps=[CHART_BUMP, CHART_BUMP],
+        branch_steps=[OTHER],
+    )
+    assert code == 0
+    assert first == "no chart commits in this change — nothing to check"
+
+
+def test_a_stacked_branch_still_fails_its_own_unbumped_change(stacked_gate):
+    """The fork-point fix must not neuter the gate on stacked branches:
+    a change that touches the chart from its parent's tip and leaves the
+    version behind still FAILS — the pair it judges is its own commit
+    against the parent's tip, the state the change starts from."""
+    code, first = stacked_gate(
+        main_steps=[CHART_BUMP],
+        parent_steps=[CHART_BUMP],
+        branch_steps=[CHART_NOBUMP],
+    )
+    assert code == 1
+    assert first.startswith("FAIL: the chart's content changed without a version bump.")
+
+
+def test_a_stacked_branch_that_bumps_its_own_change_passes(stacked_gate):
+    """A stacked change that moves the version with its content passes —
+    judged against its parent's tip, exactly the pair it made."""
+    code, first = stacked_gate(
+        main_steps=[CHART_BUMP],
+        parent_steps=[CHART_NOBUMP],
+        branch_steps=[CHART_BUMP],
+    )
+    assert code == 0
+    assert first == "the chart's version moved 0.2.2 -> 0.2.3 with its content"
+
+
+def test_a_side_lineage_merged_into_the_branch_is_not_the_fork_point(tmp_path):
+    """A NEWER lineage merged into the branch produces a second maximal
+    fork-point candidate whose tip is NOT a fork point: it entered
+    through a merge's SECOND parent, so it is not on HEAD's first-parent
+    chain and must lose to the real parent's tip. The parent's stack
+    ends unbumped, so the wrong candidate (newest-date tie-break alone)
+    picks the merged lineage's tip and the range swallows the parent's
+    pair — a FAIL on a change that touched no chart at all."""
+    repo = tmp_path / "history-side-lineage"
+    repo.mkdir()
+    _init_repo(repo)
+    _git(repo, "checkout", "-q", "-b", "feature")
+    _write(repo, f"{CHART}/values.yaml", "a: 1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "main bump", date="2026-12-01T10:00:00 +0000")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    # The parent stack: two unbumped chart commits, dated EARLIER.
+    _git(repo, "checkout", "-q", "-b", "prd", "main")
+    _write(repo, f"{CHART}/values.yaml", "a: 2\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "prd one", date="2026-12-02T10:00:00 +0000")
+    _write(repo, f"{CHART}/values.yaml", "a: 3\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "prd two", date="2026-12-02T11:00:00 +0000")
+    _git(repo, "update-ref", "refs/remotes/origin/prd", "HEAD")
+    # The side lineage: forks from main's tip, commits LATER than the
+    # parent's tip, and is merged into the branch as its first act.
+    _git(repo, "checkout", "-q", "-b", "side", "main")
+    _write(repo, "README.md", "side one\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "side one", date="2026-12-03T10:00:00 +0000")
+    _write(repo, "README.md", "side two\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "side two", date="2026-12-03T11:00:00 +0000")
+    _git(repo, "update-ref", "refs/remotes/origin/side", "HEAD")
+    _git(repo, "checkout", "-q", "feature")
+    _git(repo, "reset", "-q", "--hard", "prd")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "merge side", "side")
+    _write(repo, "README.md", "branch work\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "branch work", date="2026-12-04T10:00:00 +0000")
+    _git(repo, "update-ref", "refs/remotes/origin/feature", "HEAD")
+    code, first = _run(repo)
+    assert code == 0
+    assert first == "no chart commits in this change — nothing to check"
 
 
 def test_the_merge_request_range_is_judged_on_its_own_commits(gate):

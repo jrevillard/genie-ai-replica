@@ -1,4 +1,6 @@
 {
+  "name": "genie-ai",
+  "private": true,
   "scripts": {
     "prepare": "husky",
     "test:e2e": "npx playwright test tests/e2e/",

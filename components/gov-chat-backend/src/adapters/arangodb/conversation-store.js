@@ -444,6 +444,9 @@ function createConversationStore({ getDb }) {
     },
 
     async findRecentConversations(userKey, limit = 5) {
+      // ?? not a destructuring default: nullish is normalized too, and a
+      // legal limit of 0 stays 0.
+      const n = limit ?? 5;
       return all(aql`
         FOR edge IN userConversations
           FILTER edge._from == ${userDocId(userKey)}
@@ -453,7 +456,7 @@ function createConversationStore({ getDb }) {
             FILTER conv.isArchived == false
 
             SORT conv.updated DESC
-            LIMIT ${limit}
+            LIMIT ${n}
 
             LET lastMessage = (
               FOR msg IN messages

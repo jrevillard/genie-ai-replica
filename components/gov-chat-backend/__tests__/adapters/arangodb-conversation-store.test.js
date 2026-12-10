@@ -499,6 +499,9 @@ describe('adapters/arangodb conversation-store', () => {
     expect(template.query).toMatch(/IN userConversations\b/);
     expect(template.query).toContain('conv.isArchived == false');
     expect(template.query).toContain('lastMessageDetails: lastMessage');
+    // The ordering is what makes the list 'recent'.
+    expect(template.query).toContain('SORT conv.updated DESC');
+    expect(template.query).toContain('SORT msg.sequence DESC');
     expect(Object.values(template.bindVars)).toEqual(['users/u1', 7]);
   });
 

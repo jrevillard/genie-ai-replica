@@ -1002,6 +1002,8 @@ class ChatHistoryService {
    * Get recent conversations
    * @param {String} userId - User ID
    * @param {Number} limit - Maximum number of conversations to return
+   * @param {String} userKey - ArangoDB _key for edge operations (REQUIRED: a
+   *   missing key matches nothing and answers []; see #2490)
    * @returns {Promise<Array>} Recent conversations
    */
   async getRecentConversations(userId, limit = 5, userKey) {

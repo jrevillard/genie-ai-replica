@@ -8,6 +8,41 @@ change requires manual action from deployers.
 
 ## Unreleased
 
+### A deployment that serves the agent must name the runtime it serves
+
+The agent service no longer falls back to the reference loop when
+`AGENT_RUNTIME_ID` is unset: an unset value refuses the deployment, and
+the refusal lands at startup — the service resolves the runtime when it
+starts and `/ready` answers `503` (naming the refusal) until it
+resolves, so a pod that names no runtime never reports itself ready.
+
+**Manual step required** for every deployment that serves the agent:
+
+- **Compose and Ansible**: set `AGENT_RUNTIME_ID` to the runtime the
+  image carries — `custom-minimal-loop` for the base image,
+  `pydantic-ai` for the `pydantic-ai` build, `deep-agents` for the
+  `deep-agents` build. The shipped `.env` template carries the base
+  image's pair (`AGENT_RUNTIME_ID=custom-minimal-loop`), and the Ansible
+  deployment defaults to the same value (`agent_runtime_id`).
+
+- **Kubernetes**: the chart carries the runtime in ONE value,
+  `agent.runtime`, which holds the runtime id and the image variant
+  suffix together:
+
+  ```yaml
+  agent:
+    runtime:
+      id: custom-minimal-loop
+      imageTagSuffix: ""
+  ```
+
+  The old `agent.imageTagSuffix` knob is gone — it is now
+  `agent.runtime.imageTagSuffix` — and the render refuses a deployment
+  that names no runtime (`agent.runtime.id` is required when the tier is
+  served) and a pair whose two halves disagree (the suffix is the id,
+  prefixed). Overlays that still carry `agent.imageTagSuffix` are refused
+  by the chart's schema until they move to the new value.
+
 ### Deployment flags are validated: a value outside the accepted set stops the deployment
 
 The Ansible deployment now validates its profile flags before any gate

@@ -1064,7 +1064,7 @@ expect_fail "the agent tier with a second replica" \
 expect_fail "the agent tier without its mandatory knobs" \
   "AGENT_RUN_MAX_STEPS, AGENT_RUN_MAX_MODEL_CALLS, AGENT_RUN_MAX_TOOL_CALLS, AGENT_RUN_MAX_TOTAL_TOKENS, AGENT_RUN_MAX_EVIDENCE_BYTES, AGENT_RUN_MAX_WALL_CLOCK_SECONDS, AGENT_TOOL_TIMEOUT_MS, AGENT_TOOL_MAX_RESULTS, AGENT_TOOL_MAX_RESULT_BYTES, AGENT_VERDICT_JUDGE_TIMEOUT_MS, AGENT_AUTHORIZED_GRAPHS." \
   $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
-  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep 'backend.env.AGENT_TRANSLATION')
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -E 'backend.env.AGENT_TRANSLATION|agent.runtime.id')
 
 expect_fail "the agent tier with ten of its mandatory knobs names only the missing one" \
   "mandatory agent knobs are not set (agent.server.env): AGENT_AUTHORIZED_GRAPHS." \
@@ -1074,6 +1074,36 @@ expect_fail "the agent tier with ten of its mandatory knobs names only the missi
 expect_ok "the agent tier with its complete knob set renders" \
   $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
   $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
+
+# 34d. The runtime the deployment serves (ADR agentic-018 R5): ONE value
+#      carries the runtime id AND the image suffix, and there is NO default
+#      when the tier is served - a deployment that names no runtime serves
+#      the base loop in silence, on any image. The render refuses the
+#      ABSENCE, refuses a DISSONANT pair (an id and a suffix naming two
+#      different runtimes), and refuses an operator row that contradicts the
+#      value (the operator's rows merge LAST, so a leftover row would
+#      silently replace the row the value renders).
+expect_fail "the agent tier without a runtime" \
+  "agent.runtime.id is required when the agent tier is served" \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'agent.runtime.id')
+
+expect_fail "the agent tier with a dissonant runtime pair" \
+  "agent.runtime names a dissonant pair" \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'agent.runtime.id') \
+  --set agent.runtime.id=deep-agents --set agent.runtime.imageTagSuffix=-pydantic-ai
+
+expect_fail "the agent tier with a contradicting operator runtime row" \
+  "agent.server.env sets AGENT_RUNTIME_ID" \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'agent.runtime.id') \
+  --set agent.runtime.id=custom-minimal-loop --set agent.server.env.AGENT_RUNTIME_ID=deep-agents
+
+expect_ok "the agent tier with a variant runtime pair renders" \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'agent.runtime.id') \
+  --set agent.runtime.id=deep-agents --set agent.runtime.imageTagSuffix=-deep-agents
 
 # 34e. The backend translation leg's knobs (issue #2353 — the #2348 class,
 #      one service over): the two REQUIRED agentic translation knobs are

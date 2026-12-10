@@ -86,6 +86,37 @@
 {{- range $_ := $existingRows -}}
 {{- $_ := set $operatorRows (index . "name") (index . "value") -}}
 {{- end -}}
+{{- /* The runtime this deployment serves (ADR agentic-018 R5): ONE value
+  carrying BOTH facts of the agent's image — the runtime id (the row the
+  service reads) and the VARIANT suffix (the image the CI publishes per
+  harness). There is NO default when the tier is served: a deployment
+  that names no runtime serves the base loop in silence, on any image —
+  the image says one thing, the service another. The render refuses
+  THAT, and refuses a pair that names two different things.
+
+  The refusals split by what each layer can know. The chart knows the
+  suffix vocabulary (a build fact: the CI publishes exactly those
+  variants) and the pair's SHAPE — the suffix is the id, prefixed. The
+  chart knows NO runtime id: those are the code's registry
+  (components/agent-service/agent/runtimes/__init__.py), so the code owns
+  the MEANING (the image carries the runtime's dependency) and refuses it
+  at startup, where /ready reports it.
+
+  The operator's own AGENT_RUNTIME_ID row is refused when it contradicts
+  the value: the operator's rows merge LAST (they win the merge), so a
+  leftover row would silently replace the row this value renders. */ -}}
+{{- $runtime := index $agent "runtime" | default dict -}}
+{{- $runtimeId := trim (index $runtime "id" | default "" | toString) -}}
+{{- $runtimeSuffix := index $runtime "imageTagSuffix" | default "" | toString -}}
+{{- if eq $runtimeId "" -}}
+{{- fail "agent.runtime.id is required when the agent tier is served: the deployment must name the runtime it serves (AGENT_RUNTIME_ID) — an unset value serves the base loop on any image, in silence. Set agent.runtime.id, with the agent.runtime.imageTagSuffix that matches the image it pulls." -}}
+{{- end -}}
+{{- if and (ne $runtimeSuffix "") (ne $runtimeSuffix (printf "-%s" $runtimeId)) -}}
+{{- fail (printf "agent.runtime names a dissonant pair: the id %q and the image suffix %q are two different runtimes (the suffix is the id, prefixed). One deployment serves one runtime — set both to the pair that matches the image it pulls." $runtimeId $runtimeSuffix) -}}
+{{- end -}}
+{{- if and (hasKey $operatorRows "AGENT_RUNTIME_ID") (ne (trim (index $operatorRows "AGENT_RUNTIME_ID" | default "")) $runtimeId) -}}
+{{- fail (printf "agent.server.env sets AGENT_RUNTIME_ID=%q while agent.runtime.id names %q: the operator's row wins the merge, so the pod would serve a runtime the value does not name. Drop the row — the chart renders it from the value." (index $operatorRows "AGENT_RUNTIME_ID" | toString) $runtimeId) -}}
+{{- end -}}
 {{- /* The tier's mandatory knobs, enforced at render (issue #2348):
   the ten budget knobs the run surface reads fail-closed (a run against
   a deployment missing one is answered 503 naming every missing knob) and
@@ -323,6 +354,7 @@ error. */ -}}
     (dict "name" "LOG_LEVEL" "value" "INFO")
     (dict "name" "OTEL_SERVICE_NAME" "value" "agent-service")
     (dict "name" "AGENT_ENABLED" "value" "1")
+    (dict "name" "AGENT_RUNTIME_ID" "value" $runtimeId)
     (dict "name" "AGENT_TOOL_CATALOG_PATH" "value" "/app/config/tool-catalog.json")
     (dict "name" "KEYCLOAK_URL" "value" (include "genieai-umbrella.keycloakPublicIssuer" .))
     (dict "name" "KEYCLOAK_INTERNAL_URL" "value" (include "genieai-umbrella.keycloakInternalURL" .))

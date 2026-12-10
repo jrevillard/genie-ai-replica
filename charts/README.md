@@ -117,9 +117,11 @@ job.
   for exactly those three), so it lives in the template helper, not in the values. A per-service
   pin names the EXACT tag and never gets the suffix. The pull policy judges the tag's BASE
   (`main-slim` is mutable like `main`; `v2.1.0-slim` is immutable like `v2.1.0`).
-  The agentic tier carries the same rule on its own knob: `agent.imageTagSuffix` appends the
-  runtime variant (`-pydantic-ai` / `-deep-agents`) to the agent-server image's tag, the same
-  build-fact / pin-exempt / base-tag-policy trio.
+  The agentic tier carries the same rule on its own knob: `agent.runtime.imageTagSuffix` appends
+  the runtime variant (`-pydantic-ai` / `-deep-agents`) to the agent-server image's tag, the same
+  build-fact / pin-exempt / base-tag-policy trio. `agent.runtime` is ONE value carrying both facts
+  of that image — the runtime id the service serves and the variant suffix — and the tier refuses
+  to render without it: a deployment that names no runtime would serve the base loop in silence.
 
 ## Other directories
 

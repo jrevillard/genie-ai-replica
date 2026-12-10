@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """The agent service surface: liveness, readiness and the activation flag."""
 
+import sys
+
 from fastapi.testclient import TestClient
 
 import app as app_module
@@ -53,6 +55,37 @@ def test_ready_reflects_the_activation_flag(monkeypatch):
 
     assert live["agent_enabled"] is True
     assert parked["agent_enabled"] is False
+
+
+def test_ready_refuses_a_deployment_that_names_no_runtime(monkeypatch):
+    """The refusal lands at STARTUP: a deployment that names no runtime
+    never reports itself ready. The chart's three probes call /ready, so
+    the pod stays unready — a deployment that served the base loop because
+    nobody named a runtime is exactly the defect the required knob removes.
+    """
+    monkeypatch.delenv("AGENT_RUNTIME_ID", raising=False)
+    with TestClient(app_module.app) as client:
+        response = client.get("/ready")
+
+    assert response.status_code == 503
+    assert response.json()["error"] == "runtime_unresolved"
+    assert "AGENT_RUNTIME_ID" in response.json()["message"]
+
+
+def test_ready_refuses_a_runtime_this_image_cannot_carry(monkeypatch):
+    """The runtime the deployment names must be one this image can serve:
+    a base image asked for the pydantic-ai runtime refuses at startup,
+    naming the package it does not carry — the same refusal the selection
+    makes, moved to the gate every probe reads.
+    """
+    monkeypatch.setenv("AGENT_RUNTIME_ID", "pydantic-ai")
+    monkeypatch.setitem(sys.modules, "pydantic_ai", None)
+    with TestClient(app_module.app) as client:
+        response = client.get("/ready")
+
+    assert response.status_code == 503
+    assert response.json()["error"] == "runtime_unresolved"
+    assert "pydantic_ai" in response.json()["message"]
 
 
 def test_the_route_surface_is_pinned():

@@ -1609,6 +1609,14 @@ services:
       # deployment gate is the deploy.replicas value below; the service
       # reports the value it sees in its readiness answer.
       - AGENT_ENABLED=${AGENT_ENABLED:-0}
+      # The runtime this deployment serves (AGENT_RUNTIME_ID): the knob is
+      # REQUIRED — the service resolves the runtime at startup and /ready
+      # answers 503 until it resolves, so an unset value refuses the
+      # deployment instead of serving the base loop in silence. This block
+      # ships the BASE image (the build target below), and the base image
+      # serves the reference loop — the pair that matches the image. A
+      # deployment that pulls a VARIANT image names that runtime here.
+      - AGENT_RUNTIME_ID=${AGENT_RUNTIME_ID:-custom-minimal-loop}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       # OpenTelemetry — the compose↔source pair: the
       # SDK in tracing.py is a no-op unless ENABLE_OBSERVABILITY=1 (the

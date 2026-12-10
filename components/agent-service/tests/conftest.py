@@ -132,6 +132,20 @@ def seeded_langdetect():
     yield
 
 
+@pytest.fixture(autouse=True)
+def the_deployment_names_a_runtime(monkeypatch):
+    """The runtime the deployment serves is NAMED in every deployment: the
+    knob is required, so the suite's environment carries the row the
+    shipped base image serves. A test that wants the refusal deletes it
+    (the readiness suite does).
+
+    AUTOLSE because the requirement is a property of the DEPLOYMENT, not
+    of a suite: a suite that forgets the row would otherwise fail on the
+    runtime's refusal instead of on what it means to prove.
+    """
+    monkeypatch.setenv("AGENT_RUNTIME_ID", "custom-minimal-loop")
+
+
 def assert_module_aql_fakes_faithful(module_path: Path) -> None:
     """Every test double named ``execute`` that carries a ``bind_vars``
     parameter must take it where the real driver defines it, and every

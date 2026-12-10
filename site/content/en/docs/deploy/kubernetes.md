@@ -340,15 +340,21 @@ images the suffix applies to is a build fact, not a value: the CI's slim
 lanes exist for exactly those three. See
 [Slim Image Variants](/docs/deploy/slim-images/).
 
-**`agent.imageTagSuffix`** — the runtime variant of the agent-server
-image, the same rule on the agentic tier's own knob: `""` is the default
-build (the base runtime), `-pydantic-ai` and `-deep-agents` are the
-runtime variants the CI publishes per harness. The set of images it
-applies to is a build fact (the publishing tier's variant lanes exist for
-exactly one image), a per-service pin (`agent.server.image.tag`) names
-the exact tag and never receives the suffix, and the pull policy judges
-the base tag like every variant. On Compose there is no suffix knob: set
-`GENIE_AI_AGENT_SERVER_IMAGE_TAG=v1.2.3-deep-agents` directly.
+**`agent.runtime`** — the runtime this deployment serves, in ONE value
+carrying both facts of the agent-server image: `id` (the runtime the
+service runs — `custom-minimal-loop`, `pydantic-ai`, `deep-agents`) and
+`imageTagSuffix` (the runtime variant of the image: `""` is the base
+build, `-pydantic-ai` and `-deep-agents` are the runtime variants the CI
+publishes per harness). **The tier refuses to render without it**: a
+deployment that names no runtime would serve the base loop in silence on
+any image, and a pair whose two halves name different runtimes is refused
+by name. The set of images the suffix applies to is a build fact (the
+publishing tier's variant lanes exist for exactly one image), a
+per-service pin (`agent.server.image.tag`) names the exact tag and never
+receives the suffix, and the pull policy judges the base tag like every
+variant. On Compose there is no suffix knob: set
+`GENIE_AI_AGENT_SERVER_IMAGE_TAG=v1.2.3-deep-agents` directly, and name
+the runtime in `AGENT_RUNTIME_ID` so it matches the image.
 
 **`opea.enabled`** and **`opea.gpu.mode`** — enable the six OPEA
 orchestrators (chatqna, retriever, dataprep, reranker, embedding,

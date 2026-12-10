@@ -376,12 +376,20 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
         # dependency the image does not carry) refuses at the assembly,
         # BEFORE any run executes — never mid-run. The assembly itself is
         # lazy: _runtime_off_loop() builds it on the first run request (off
-        # the loop, once), so the refusal lands on that request, not at boot.
+        # the loop, once), so the build lands on that request; the SELECTION
+        # is not lazy — the lifespan resolves it at startup and /ready
+        # refuses the deployment that names no runtime.
         runtime_factory=runtime_factory_from_env(env),
     )
 
 
 _RUNTIME: RequestOrchestrator | None = None
+
+# The runtime refusal the lifespan's startup pass recorded: empty when the
+# deployment named a runtime this image can serve, the refusal's text when
+# it did not. /ready answers 503 with it — the refusal lands at startup, not
+# on the first run.
+_RUNTIME_REFUSAL = ""
 
 # The MCP discovery cache: the lifespan's startup pass fills it (the run
 # surface's assembly is SYNC and built lazily inside a running loop, where
@@ -601,6 +609,24 @@ async def lifespan(app: fastapi.FastAPI):
         "agent service started (AGENT_ENABLED=%s)",
         os.getenv("AGENT_ENABLED", "0"),
     )
+    # The runtime the deployment serves, RESOLVED here and not at the first
+    # run: the chart's three probes call /ready, so a deployment that names
+    # no runtime — or names one this image cannot carry — must be refused
+    # BEFORE the pod reports itself ready. A refusal that waits for the
+    # first run is a refusal the deployment never sees (the image would
+    # serve the base loop in silence).
+    global _RUNTIME_REFUSAL
+    _RUNTIME_REFUSAL = ""
+    try:
+        runtime_factory_from_env(os.environ)
+    except ValueError as refusal:
+        _RUNTIME_REFUSAL = str(refusal)
+        logger.error("agent runtime refused at startup: %s", _RUNTIME_REFUSAL)
+    else:
+        logger.info(
+            "agent runtime resolved: %s",
+            os.environ.get("AGENT_RUNTIME_ID", "").strip(),
+        )
     # The MCP discovery: the ONE async piece of the run assembly, run here
     # where an event loop is guaranteed — the sync assembly (built lazily
     # on the first request, inside a running loop) cannot discover, so it
@@ -641,8 +667,16 @@ async def health() -> dict:
 
 
 @app.get("/ready")
-async def ready() -> dict:
-    """Readiness - the service can serve. No dependency to be ready for yet."""
+async def ready():
+    """Readiness - the service can serve. The runtime the deployment serves
+    is resolved at startup: a deployment that names no runtime (or names one
+    this image cannot carry) is answered 503 here, naming the refusal, so
+    the pod never reports itself ready."""
+    if _RUNTIME_REFUSAL:
+        return JSONResponse(
+            {"error": "runtime_unresolved", "message": _RUNTIME_REFUSAL},
+            status_code=503,
+        )
     return {"status": "ready", "agent_enabled": os.getenv("AGENT_ENABLED", "0") == "1"}
 
 

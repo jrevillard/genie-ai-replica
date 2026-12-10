@@ -784,12 +784,12 @@ class ChatHistoryService {
         throw new Error('Message does not belong to the specified conversation');
       }
 
+      // '' responseType means absent (||); a confidence of 0 is legal (??).
       const { created, link: edge } = await this.conversationStore.ensureMessageQueryLink({
         queryId,
         messageId,
         responseType: options.responseType || 'primary',
-        confidenceScore: options.confidenceScore ?? 1.0,
-        createdAt: new Date().toISOString()
+        confidenceScore: options.confidenceScore ?? 1.0
       });
 
       if (!created) {

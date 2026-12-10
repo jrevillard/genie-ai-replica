@@ -477,7 +477,7 @@ function createConversationStore({ getDb }) {
       `);
     },
 
-    async ensureMessageQueryLink({ queryId, messageId, responseType, confidenceScore, createdAt }) {
+    async ensureMessageQueryLink({ queryId, messageId, responseType, confidenceScore }) {
       const from = `queries/${documentKey(queryId)}`;
       const to = `messages/${documentKey(messageId)}`;
       const existingCursor = await getDb().query(aql`
@@ -490,7 +490,7 @@ function createConversationStore({ getDb }) {
 
       const link = await getDb()
         .collection('queryMessages')
-        .save({ _from: from, _to: to, responseType, confidenceScore, createdAt });
+        .save({ _from: from, _to: to, responseType, confidenceScore, createdAt: new Date().toISOString() });
       return { created: true, link };
     },
 

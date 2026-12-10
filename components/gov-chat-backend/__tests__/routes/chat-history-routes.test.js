@@ -968,6 +968,10 @@ describe('Ownership gate (#2466)', () => {
       chatHistoryService.getOwnedFolder
         .mockResolvedValueOnce({ _key: 'f-1' }) // the addressed folder is the caller's
         .mockResolvedValueOnce(null); // the target parent is not
+      // A resolvable cycle-check path: without it the route's own
+      // try/catch answered the same 404 for an unrelated reason and this
+      // test passed with the gate deleted.
+      chatHistoryService.getFolderPath.mockResolvedValue([{ _key: 'f-root' }]);
 
       const response = await authPatch('/api/chat/folders/f-1', { parentFolderId: 'f-2' });
 

@@ -150,7 +150,8 @@ spec:
       {{- $opeaVals := $ctx.Values.opea | default dict }}
       {{- $baseTag := include "genieai-umbrella.imageTagBase" (dict "tag" $imgTag "suffix" ($opeaVals.imageTagSuffix | default "")) }}
       {{- $agentVals := $ctx.Values.agent | default dict }}
-      {{- $baseTag := include "genieai-umbrella.imageTagBase" (dict "tag" $baseTag "suffix" ($agentVals.imageTagSuffix | default "")) }}
+      {{- $agentRuntime := index $agentVals "runtime" | default dict }}
+      {{- $baseTag := include "genieai-umbrella.imageTagBase" (dict "tag" $baseTag "suffix" (index $agentRuntime "imageTagSuffix" | default "")) }}
       containers:
         - name: {{ $objectName }}
           image: {{- if $registry }} {{ $registry }}/{{ $svc.image.repository }}{{ else }} {{ $svc.image.repository }}{{ end }}:{{ $imgTag }}

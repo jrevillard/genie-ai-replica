@@ -5953,7 +5953,7 @@ chart:lint:
       $(cat charts/ci/render-agent-flags)
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       --set imageTag=v2.1.0 --set opea.imageTagSuffix=-slim
-      --set agent.imageTagSuffix=-deep-agents
+      --set agent.runtime.id=deep-agents --set agent.runtime.imageTagSuffix=-deep-agents
       > /tmp/rendered-tag-variant.yaml
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
@@ -5968,7 +5968,7 @@ chart:lint:
       --set okf.pii.image.tag=v1.9.5
       --set okf.ragas.image.tag=v1.9.4
       --set opea.reranker.image.tag=v1.9.3
-      --set agent.imageTagSuffix=-deep-agents
+      --set agent.runtime.id=deep-agents --set agent.runtime.imageTagSuffix=-deep-agents
       --set agent.server.image.tag=v1.9.2
       > /tmp/rendered-tag-pinned.yaml
     - >-
@@ -5977,7 +5977,7 @@ chart:lint:
       $(cat charts/ci/render-agent-flags)
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       --set imageTag=main --set opea.imageTagSuffix=-slim
-      --set agent.imageTagSuffix=-pydantic-ai
+      --set agent.runtime.id=pydantic-ai --set agent.runtime.imageTagSuffix=-pydantic-ai
       > /tmp/rendered-tag-mutable.yaml
     - python3 scripts/ci/image-tag-check.py /tmp/rendered-tag-global.yaml /tmp/rendered-tag-variant.yaml /tmp/rendered-tag-pinned.yaml /tmp/rendered-tag-mutable.yaml
     - >-
@@ -6441,7 +6441,15 @@ chart:parity:
     # moved the row to a per-deployment variable chain; both surfaces
     # still default it to `agent-service`): 416 + 5 − 1 = 420, the
     # pre-change tree's measured count. +2 of this change = 422.
-    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=422
+    # The agent's runtime row (ADR agentic-018 R5) moved it 423 → 424,
+    # then back to 423: the row is REQUIRED on both surfaces with no
+    # shipped default (the chart's render refuses an unset agent.runtime.id,
+    # the service refuses an empty row at startup), so it left the compared
+    # set for mayDiffer — the two surfaces agree on the contract, not on a
+    # literal, the same posture the budget knobs ship. The floor was one
+    # below its own count (the tree that recorded 422 measures 423) —
+    # 423 is the measured count.
+    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=423
     # Gate (c) of the parity manifest (the chart-CI half — the
     # config-validator suite is static and renders nothing): the agent
     # render above carries every non-waived agent-read knob under the

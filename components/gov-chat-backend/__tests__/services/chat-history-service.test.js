@@ -75,7 +75,6 @@ let mockMessages;
 let mockUserConversations;
 let mockConversationCategories;
 let mockQueryMessages;
-let mockConversationFiles;
 let mockFolders;
 let mockUserFolders;
 let mockFolderConversations;
@@ -94,7 +93,6 @@ beforeEach(() => {
   mockUserConversations = createMockCollection();
   mockConversationCategories = createMockCollection();
   mockQueryMessages = createMockCollection();
-  mockConversationFiles = createMockCollection();
   mockFolders = createMockCollection();
   mockUserFolders = createMockCollection();
   mockFolderConversations = createMockCollection();
@@ -107,7 +105,6 @@ beforeEach(() => {
         userConversations: mockUserConversations,
         conversationCategories: mockConversationCategories,
         queryMessages: mockQueryMessages,
-        conversationFiles: mockConversationFiles,
         folders: mockFolders,
         userFolders: mockUserFolders,
         folderConversations: mockFolderConversations
@@ -137,13 +134,12 @@ describe('ChatHistoryService', () => {
   });
 
   describe('init', () => {
-    it('should initialize all 9 collections', async () => {
+    it('should initialize the collections it uses', async () => {
       expect(mockDb.collection).toHaveBeenCalledWith('conversations');
       expect(mockDb.collection).toHaveBeenCalledWith('messages');
       expect(mockDb.collection).toHaveBeenCalledWith('userConversations');
       expect(mockDb.collection).toHaveBeenCalledWith('conversationCategories');
       expect(mockDb.collection).toHaveBeenCalledWith('queryMessages');
-      expect(mockDb.collection).toHaveBeenCalledWith('conversationFiles');
       expect(mockDb.collection).toHaveBeenCalledWith('folders');
       expect(mockDb.collection).toHaveBeenCalledWith('userFolders');
       expect(mockDb.collection).toHaveBeenCalledWith('folderConversations');
@@ -205,7 +201,8 @@ describe('ChatHistoryService', () => {
       'searchFolders',
       'findRecentConversations',
       'ensureMessageQueryLink',
-      'appendMessage'
+      'appendMessage',
+      'linkReferenceDocuments'
     ];
 
     it.each(PORT_METHODS)('refuses a connector without %s', async (missing) => {
@@ -284,6 +281,8 @@ describe('ChatHistoryService', () => {
   });
 
   describe('addMessage', () => {
+    afterEach(() => jest.restoreAllMocks());
+
     it('should add message to conversation', async () => {
       mockDb.query.mockResolvedValue(createMockCursor([{ sequence: 0 }]));
       const result = await chatHistoryService.addMessage({
@@ -293,6 +292,65 @@ describe('ChatHistoryService', () => {
       });
       expect(mockMessages.save).toHaveBeenCalled();
       expect(result).toBeDefined();
+    });
+
+    it('builds the reference snapshots and reports a link failure without failing the message', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([{ sequence: 0 }]));
+      const { logger } = require('../../shared-lib');
+      const store = jest
+        .spyOn(chatHistoryService.conversationStore, 'linkReferenceDocuments')
+        .mockResolvedValue({ stored: 1, failed: [{ fileId: 'files/bad', reason: 'boom' }] });
+
+      await chatHistoryService.addMessage({
+        conversationId: 'conversations/conv-1',
+        content: 'Hello',
+        sender: 'user',
+        metadata: {
+          source_documents: [
+            { document_id: 'a' },
+            { document_id: 'files/bad', document_name: 'Bad', score: 0.4 },
+            { title: 'no id' }
+          ]
+        }
+      });
+
+      // The id-less doc is skipped; ids go to the store as the caller sent
+      // them (the adapter owns the storage format).
+      const batch = store.mock.calls[0][0];
+      expect(batch).toMatchObject({ conversationId: 'conv-1', messageId: expect.any(String) });
+      expect(batch.documents.map((document) => document.fileId)).toEqual(['a', 'files/bad']);
+      expect(batch.documents[1]).toMatchObject({ documentName: 'Bad', confidenceScore: 0.4 });
+      // Display fallbacks for a doc that carries none of them.
+      expect(batch.documents[0]).toMatchObject({
+        documentName: 'Unknown Document',
+        fileName: 'Unknown File',
+        url: null,
+        labels: [],
+        categoryLabel: ''
+      });
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('files/bad: boom'));
+      // The info line claims only the success that happened.
+      expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('Linked 1 reference documents'));
+      expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining('Linked 2 reference documents'));
+    });
+
+    it('does not fail the message when the store rejects the link', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([{ sequence: 0 }]));
+      const store = jest
+        .spyOn(chatHistoryService.conversationStore, 'linkReferenceDocuments')
+        .mockRejectedValue(new Error('stale handle'));
+
+      const { logger } = require('../../shared-lib');
+      await expect(
+        chatHistoryService.addMessage({
+          conversationId: 'conv-1',
+          content: 'Hello',
+          sender: 'user',
+          metadata: { source_documents: [{ document_id: 'a' }] }
+        })
+      ).resolves.toBeDefined();
+      expect(store).toHaveBeenCalled();
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('stale handle'));
     });
 
     it('filters the background stats update on the normalized conversation key', async () => {
@@ -578,7 +636,6 @@ describe('ChatHistoryService', () => {
             userConversations: mockUserConversations,
             conversationCategories: mockConversationCategories,
             queryMessages: mockQueryMessages,
-            conversationFiles: mockConversationFiles,
             folders: mockFolders,
             userFolders: mockUserFolders,
             folderConversations: mockFolderConversations
@@ -696,7 +753,6 @@ describe('ChatHistoryService', () => {
           userConversations: mockUserConversations,
           conversationCategories: mockConversationCategories,
           queryMessages: mockQueryMessages,
-          conversationFiles: mockConversationFiles,
           folders: mockFolders,
           userFolders: mockUserFolders,
           folderConversations: mockFolderConversations
@@ -768,7 +824,6 @@ describe('ChatHistoryService', () => {
           userConversations: mockUserConversations,
           conversationCategories: mockConversationCategories,
           queryMessages: mockQueryMessages,
-          conversationFiles: mockConversationFiles,
           folders: mockFolders,
           userFolders: mockUserFolders,
           folderConversations: mockFolderConversations

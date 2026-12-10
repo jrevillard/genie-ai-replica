@@ -503,6 +503,33 @@ function createConversationStore({ getDb }) {
       return saved.new;
     },
 
+    async linkReferenceDocuments({ conversationId, messageId, documents }) {
+      const conversationFiles = getDb().collection('conversationFiles');
+      const rows = documents.map((document) => {
+        const fileId = String(document.fileId);
+        return {
+          ...document,
+          // The readers resolve fileId as a full document id.
+          fileId: fileId.includes('/') ? fileId : `files/${fileId}`,
+          conversationId,
+          messageId,
+          createdAt: new Date().toISOString()
+        };
+      });
+      // One failing snapshot must not abort the others (the message is
+      // already stored); the caller reports what failed.
+      // The async arrow turns a synchronous driver throw into a rejection,
+      // so one bad row never drops the others.
+      const results = await Promise.allSettled(rows.map(async (row) => conversationFiles.save(row)));
+      const failed = [];
+      results.forEach((result, i) => {
+        if (result.status === 'rejected') {
+          failed.push({ fileId: rows[i].fileId, reason: result.reason?.message || String(result.reason) });
+        }
+      });
+      return { stored: rows.length - failed.length, failed };
+    },
+
     async ensureMessageQueryLink({ queryId, messageId, responseType, confidenceScore }) {
       const from = `queries/${documentKey(queryId)}`;
       const to = `messages/${documentKey(messageId)}`;

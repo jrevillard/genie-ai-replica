@@ -44,7 +44,6 @@ class ChatHistoryService {
       this.userConversations = this.db.collection('userConversations');
       this.conversationCategories = this.db.collection('conversationCategories');
       this.queryMessages = this.db.collection('queryMessages');
-      this.conversationFiles = this.db.collection('conversationFiles');
       this.folders = this.db.collection('folders');
       this.userFolders = this.db.collection('userFolders');
       this.folderConversations = this.db.collection('folderConversations');
@@ -68,7 +67,8 @@ class ChatHistoryService {
         'searchFolders',
         'findRecentConversations',
         'ensureMessageQueryLink',
-        'appendMessage'
+        'appendMessage',
+        'linkReferenceDocuments'
       ]) {
         if (typeof this.conversationStore[method] !== 'function') {
           throw new TypeError(`conversationStore does not implement the conversation-store port (${method})`);
@@ -206,38 +206,43 @@ class ChatHistoryService {
       // NEW: Link Reference Documents (Document Collection Compatible)
       // ---------------------------------------------------------
       if (messageData.metadata && Array.isArray(messageData.metadata.source_documents)) {
-        const docs = messageData.metadata.source_documents;
-
-        for (const doc of docs) {
+        const documents = [];
+        for (const doc of messageData.metadata.source_documents) {
+          // A malformed entry must not fail the already-stored message.
+          if (!doc || typeof doc !== 'object') continue;
           const rawId = doc.document_id || doc.id;
-          if (rawId) {
-            const fileId = rawId.includes('/') ? rawId : `files/${rawId}`;
-
-            try {
-              // FIX: Save as standard fields since this is a Document collection
-              await this.conversationFiles.save({
-                conversationId: convKey, // Standard field link
-                fileId: fileId, // Standard field link
-                messageId: message._key,
-
-                // SNAPSHOT: Store display info directly to prevent "Unknown Document"
-                documentName: doc.document_name || doc.title || 'Unknown Document',
-                fileName: doc.file_name || doc.document_name || 'Unknown File',
-                url: doc.url || null,
-
-                labels: doc.serviceLabels || doc.labels || [],
-                categoryLabel: doc.categoryLabel || '',
-                confidenceScore: doc.score || 0,
-                createdAt: new Date().toISOString()
-              });
-              logger.info(`[DEBUG] Saved file mapping: conversation ${convKey} -> file ${fileId}`);
-            } catch (saveError) {
-              logger.warn(`Failed to save conversationFile mapping for ${fileId}: ${saveError.message}`);
-            }
-          }
+          if (!rawId) continue;
+          documents.push({
+            fileId: rawId,
+            // SNAPSHOT: display info stored at link time so the UI never
+            // shows "Unknown Document".
+            documentName: doc.document_name || doc.title || 'Unknown Document',
+            fileName: doc.file_name || doc.document_name || 'Unknown File',
+            url: doc.url || null,
+            labels: doc.serviceLabels || doc.labels || [],
+            categoryLabel: doc.categoryLabel || '',
+            confidenceScore: doc.score || 0
+          });
         }
-        if (docs.length > 0) {
-          logger.info(`Linked ${docs.length} reference documents to conversation ${messageData.conversationId}`);
+
+        // The message is already stored: a link failure is reported, never
+        // propagated as a failed message.
+        try {
+          const { stored, failed } = await this.conversationStore.linkReferenceDocuments({
+            conversationId: convKey,
+            messageId: message._key,
+            documents
+          });
+          for (const { fileId, reason } of failed) {
+            logger.warn(`Failed to save conversationFile mapping for ${fileId}: ${reason}`);
+          }
+          if (stored > 0) {
+            logger.info(`Linked ${stored} reference documents to conversation ${messageData.conversationId}`);
+          }
+        } catch (linkError) {
+          logger.warn(
+            `Reference-document linking failed for conversation ${messageData.conversationId}: ${linkError.message}`
+          );
         }
       }
       // ---------------------------------------------------------

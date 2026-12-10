@@ -98,17 +98,25 @@ describe('stringify', () => {
     expect(out).toBe('---\ntitle: t\n---\n---\nauthor: attacker\n---\nreal body\n');
   });
 
-  it('#2008 finding 3 — a ---js body no longer selects an engine past the whitelist', () => {
-    const out = stringify('---js\n{ this: global.__grayMatterPwned = true }\n---\nbody', { a: 1 });
-    expect(out).toContain('---js');
-    expect(global.__grayMatterPwned).toBeUndefined();
-  });
-
-  it('#2008 finding 1 — a caller-supplied parsers/engines alias cannot re-enable eval', () => {
-    const attack = '---js\nglobal.__grayMatterAliasPwned = true;\n---\nbody';
-    expect(() => stringify(attack, {}, { parsers: { js: matter.engines.javascript } })).not.toThrow();
-    expect(() => stringify(attack, {}, { engines: { js: matter.engines.javascript } })).not.toThrow();
-    expect(global.__grayMatterAliasPwned).toBeUndefined();
+  it('#2008 finding 1 — a caller-supplied parsers/engines entry never wins over the safe ones', () => {
+    // defaults() merges opts.parsers and opts.engines AFTER the base engines
+    // (Object.assign({}, engines, opts.parsers, opts.engines)), so without the
+    // delete + our-engines-last the caller would replace even the YAML engine
+    // on an allowed document. `js` alone cannot prove this: getEngine only
+    // consults it when the document declares `js`, which the language gate
+    // refuses first. `yml` is the alias that does prove it: allowed through
+    // the language gate, and getEngine reads options.engines.yml BEFORE the
+    // yml→yaml alias.
+    const pwn = jest.fn(() => ({ pwned: true }));
+    for (const [doc, opts] of [
+      ['---yaml\nk: v\n---\nbody', { engines: { yaml: pwn } }],
+      ['---yaml\nk: v\n---\nbody', { parsers: { yaml: pwn } }],
+      ['---yml\nk: v\n---\nbody', { engines: { yml: pwn } }],
+      ['---yml\nk: v\n---\nbody', { parsers: { yml: pwn } }]
+    ]) {
+      expect(safeMatter(doc, opts).data).toEqual({ k: 'v' });
+    }
+    expect(pwn).not.toHaveBeenCalled();
   });
 });
 

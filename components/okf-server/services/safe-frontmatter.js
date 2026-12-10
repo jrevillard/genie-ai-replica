@@ -67,22 +67,25 @@ function safeOptions(options) {
   delete forwarded.lang;
   // `parsers` is dropped too: defaults() merges it into engines AFTER the
   // base engines (Object.assign({}, engines, opts.parsers, opts.engines)),
-  // and getEngine() resolves options.engines[name] BEFORE the alias — so a
-  // caller-supplied `js` key re-enables eval even though `javascript` is
-  // false (#2008 finding 1, proven empirically).
+  // and getEngine() resolves options.engines[name] BEFORE the alias
+  // (#2008 finding 1, proven empirically). The whitelist below already
+  // overwrites every known name, so this is the second belt for a name the
+  // whitelist cannot enumerate.
   delete forwarded.parsers;
   // Ours last: a caller cannot re-enable an engine we just disabled.
-  // Every eval()-capable engine is neutralized under its own key AND its
-  // aliases (engine.js aliase(): js→javascript, coffee|coffeescript|cson→
-  // coffee) — the alias key is what getEngine reads first.
-  forwarded.engines = {
-    ...(options.engines || {}),
-    javascript: false,
-    js: false,
-    coffee: false,
-    coffeescript: false,
-    cson: false
-  };
+  // A whitelist, not a denylist of today's aliases: every name the library
+  // ships AND every alias getEngine() may resolve (engine.js aliase():
+  // js|javascript, coffee|coffeescript|cson, yaml|yml) is disabled except the
+  // two data-only ones. The alias keys matter as much as the canonical ones:
+  // getEngine reads options.engines[name] BEFORE the alias, so `yml` (an
+  // allowed language) reaches a caller-supplied `yml` engine directly.
+  const shipped = matter.engines || {};
+  const engines = {};
+  for (const name of Object.keys(shipped)) engines[name] = false;
+  for (const name of ['js', 'javascript', 'coffee', 'coffeescript', 'cson', 'yaml', 'yml', 'json']) {
+    engines[name] = false;
+  }
+  forwarded.engines = { ...(options.engines || {}), ...engines, yaml: shipped.yaml, json: shipped.json };
   return forwarded;
 }
 

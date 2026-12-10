@@ -40,8 +40,9 @@ const JOBS_COLLECTION = 'okf_async_jobs';
 // the cross-replica protection silently a no-op).
 const LEASE_HEARTBEAT_MS = 10000;
 const LEASE_FRESH_MS = 60000;
-// The running-state mirror cadence: progress writes coalesce to one doc write
-// per beat (the same beat as the lease, one interval serves both).
+// The running-state mirror cadence: progress writes coalesce on a short
+// debounce, independent of the 10 s lease beat (a burst of progress updates
+// becomes one doc write; the lease is what the heartbeat owns).
 const MIRROR_DEBOUNCE_MS = 1000;
 
 const OWNER_INSTANCE = os.hostname() + ':' + process.pid;
@@ -107,10 +108,10 @@ function createJobRegistry({ prefix, cap = 100, db = null }) {
     return next;
   };
 
-  // How many beats a failed terminal mirror is retried for. One beat is
-  // LEASE_HEARTBEAT_MS, so the default covers the lease window: past it the
-  // stale-lease verdict is the honest one.
-  const TERMINAL_MIRROR_RETRIES = 6;
+  // How many beats a failed terminal mirror is retried for: enough to outlive
+  // the lease window (derived, so raising the window cannot silently outgrow
+  // the retries), past which the stale-lease verdict is the honest one.
+  const TERMINAL_MIRROR_RETRIES = Math.ceil(LEASE_FRESH_MS / LEASE_HEARTBEAT_MS);
 
   const renewLeases = async () => {
     const running = [...jobs.values()].filter((j) => j.status === 'running');
@@ -133,11 +134,15 @@ function createJobRegistry({ prefix, cap = 100, db = null }) {
     const handle = await dbHandle().catch(() => null);
     if (!handle) return;
     if (typeof handle.query === 'function') {
-      for (const job of running) {
-        await handle
-          .query(LEASE_RENEW_AQL, { key: job.job_id, instance: OWNER_INSTANCE, at: nowIso() })
-          .catch(() => {});
-      }
+      // Independent renewals, one round trip each: in parallel, a slow query
+      // delays no sibling's renewal toward the stale window.
+      await Promise.all(
+        running.map((job) =>
+          handle
+            .query(LEASE_RENEW_AQL, { key: job.job_id, instance: OWNER_INSTANCE, at: nowIso() })
+            .catch(() => {})
+        )
+      );
     }
     // The terminal write is what tells the other replicas the job ended: a
     // failed one leaves a running doc whose owner stops beating, and the

@@ -47,11 +47,20 @@ const ALLOWED_LANGUAGES = new Set(['', 'yaml', 'yml', 'json']);
 // default engines with the caller's, so `false` here replaces the eval-based
 // ones and their dispatch throws instead of evaluating.
 function safeEngines(options) {
-  // Every eval()-capable engine under its own key AND its aliases
-  // (engine.js aliase(): js→javascript, coffee|coffeescript|cson→coffee):
-  // getEngine() resolves options.engines[name] BEFORE the alias, so a
-  // caller-supplied `js` key would re-enable eval (#2008 finding 1).
-  return { ...(options.engines || {}), javascript: false, js: false, coffee: false, coffeescript: false, cson: false };
+  // A whitelist, not a denylist of today's aliases: every name the library
+  // ships AND every alias getEngine() may resolve (js|javascript,
+  // coffee|coffeescript|cson, yaml|yml) is disabled except the two data-only
+  // ones, so a key added upstream or a caller alias cannot re-enable eval
+  // (#2008 finding 1). The alias keys matter as much as the canonical ones:
+  // getEngine reads options.engines[name] BEFORE the alias, so `yml` (an
+  // allowed language) reaches a caller-supplied `yml` engine directly.
+  const shipped = matter.engines || {};
+  const engines = {};
+  for (const name of Object.keys(shipped)) engines[name] = false;
+  for (const name of ['js', 'javascript', 'coffee', 'coffeescript', 'cson', 'yaml', 'yml', 'json']) {
+    engines[name] = false;
+  }
+  return { ...(options.engines || {}), ...engines, yaml: shipped.yaml, json: shipped.json };
 }
 
 // The options we forward: the caller's, minus the ones that would select an

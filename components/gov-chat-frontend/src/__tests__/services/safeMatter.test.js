@@ -97,28 +97,33 @@ describe('safeStringify', () => {
     expect(safeMatter(out).data).toEqual(data);
   });
 
-  it('a date-like string stays a string across write and read (the writer schema matches the reader)', () => {
+  it.each([
     // yaml@1 wrote '2026-12-09' unquoted; gray-matter's js-yaml 3 reader then
     // turns it into a Date, so a later string compare failed and a re-save
     // wrote an ISO timestamp. The writer must quote what the reader would type.
-    const data = { at: '2026-12-09', flag: 'yes' };
-    const parsed = safeMatter(safeStringify('body', data)).data;
-    expect(parsed).toEqual(data);
-  });
-
-  it('a value that looks like a number or a date is quoted, so it reads back as the same string', () => {
-    // The writer and the reader are the same engine family here, which is the
-    // point: '1_000' and '2026-12-09' stay strings across the cycle.
-    const data = { version: '1_000', at: '2026-12-09', flag: 'yes' };
+    [{ at: '2026-12-09', flag: 'yes' }],
+    // number-lookalikes go the same way: '1_000' must not read back as 1000.
+    [{ version: '1_000', at: '2026-12-09', flag: 'yes' }]
+  ])('the writer schema matches the reader: %j round-trips as the same strings', (data) => {
     expect(safeMatter(safeStringify('body', data)).data).toEqual(data);
   });
 
-  it('#2008 finding 1 — a caller-supplied parsers/engines alias cannot re-enable eval', () => {
-    const matter = require('gray-matter');
-    const attack = '---js\nglobal.__grayMatterAliasPwned = true;\n---\nbody';
-    expect(() => safeStringify(attack, {}, { parsers: { js: matter.engines.javascript } })).not.toThrow();
-    expect(() => safeStringify(attack, {}, { engines: { js: matter.engines.javascript } })).not.toThrow();
-    expect(global.__grayMatterAliasPwned).toBeUndefined();
+  it('#2008 finding 1 — a caller-supplied parsers/engines entry never wins over the safe ones', () => {
+    // defaults() merges opts.parsers and opts.engines AFTER the base engines,
+    // so without the delete + our-engines-last the caller would replace even
+    // the YAML engine on an allowed document. `yml` is the alias that proves
+    // the alias keys are covered too: allowed through the language gate, and
+    // getEngine reads options.engines.yml BEFORE the yml→yaml alias.
+    const pwn = jest.fn(() => ({ pwned: true }));
+    for (const [doc, opts] of [
+      ['---yaml\nk: v\n---\nbody', { engines: { yaml: pwn } }],
+      ['---yaml\nk: v\n---\nbody', { parsers: { yaml: pwn } }],
+      ['---yml\nk: v\n---\nbody', { engines: { yml: pwn } }],
+      ['---yml\nk: v\n---\nbody', { parsers: { yml: pwn } }]
+    ]) {
+      expect(safeMatter(doc, opts).data).toEqual({ k: 'v' });
+    }
+    expect(pwn).not.toHaveBeenCalled();
   });
 });
 

@@ -27,8 +27,12 @@ decision logic over ports.
 
 ## `runtimes/` — the harness registry
 
-`AGENT_RUNTIME_ID` names the driver; `RUNTIME_REGISTRY` resolves it at
-assembly and an unknown name REFUSES (fail-closed). Drivers:
+`AGENT_RUNTIME_ID` names the driver and is REQUIRED — an unset (or blank)
+value refuses (no default runtime to fall back to), an unknown name
+refuses, and the runtime whose dependency the image lacks refuses. The
+SELECTION is resolved at startup (the readiness gate reports the refusal);
+the assembly itself stays lazy. `RUNTIME_REGISTRY` is the resolver.
+Drivers:
 `deep_agents.py` (the deepagents harness), `pydantic_ai.py` (the second
 in-tree driver). The harness reaches the model only through the core's
 bounded client; its tool calls come back as deferred requests the

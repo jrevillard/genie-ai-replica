@@ -1360,14 +1360,16 @@ agent:
   #   id "custom-minimal-loop" + suffix ""            = the base image
   #   id "pydantic-ai"        + suffix "-pydantic-ai" = the pydantic-ai build
   #   id "deep-agents"        + suffix "-deep-agents" = the deep-agents build
-  # The suffix vocabulary is a BUILD FACT (the CI publishes exactly those
-  # variants), so the schema enums it. The runtime ids are the CODE's
-  # registry (components/agent-service/agent/runtimes/__init__.py), so
-  # this chart names NONE of them: it checks the pair's SHAPE (the suffix
-  # is the id, prefixed) and the code checks the MEANING (the image
-  # carries the runtime's dependency). The suffix composes onto the
-  # version tag; a per-service pin (agent.server.image.tag) names the
-  # EXACT tag and never receives it.
+  # The render refuses every other shape: the suffix is the id, prefixed,
+  # and the empty suffix is the BASE image — which serves the reference
+  # loop, so any other id on it is a dissonant pair too. The suffix
+  # vocabulary is a BUILD FACT (the CI publishes exactly those variants),
+  # so the schema enums it. The runtime ids are the CODE's registry
+  # (components/agent-service/agent/runtimes/__init__.py), so this chart
+  # names only the base image's build fact: it checks the pair's SHAPE and
+  # the code checks the MEANING (the image carries the runtime's
+  # dependency). The suffix composes onto the version tag; a per-service
+  # pin (agent.server.image.tag) names the EXACT tag and never receives it.
   runtime:
     id: ""
     imageTagSuffix: ""

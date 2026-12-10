@@ -1094,6 +1094,17 @@ expect_fail "the agent tier with a dissonant runtime pair" \
   $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'agent.runtime.id') \
   --set agent.runtime.id=deep-agents --set agent.runtime.imageTagSuffix=-pydantic-ai
 
+expect_fail "the agent tier with a harness id on the base image" \
+  "agent.runtime names a dissonant pair" \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'agent.runtime.id') \
+  --set agent.runtime.id=pydantic-ai
+
+expect_ok "the agent tier with the base pair renders" \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'agent.runtime.id') \
+  --set agent.runtime.id=custom-minimal-loop
+
 expect_fail "the agent tier with a contradicting operator runtime row" \
   "agent.server.env sets AGENT_RUNTIME_ID" \
   $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \

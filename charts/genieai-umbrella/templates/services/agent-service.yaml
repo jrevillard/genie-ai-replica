@@ -96,11 +96,13 @@
 
   The refusals split by what each layer can know. The chart knows the
   suffix vocabulary (a build fact: the CI publishes exactly those
-  variants) and the pair's SHAPE — the suffix is the id, prefixed. The
-  chart knows NO runtime id: those are the code's registry
-  (components/agent-service/agent/runtimes/__init__.py), so the code owns
-  the MEANING (the image carries the runtime's dependency) and refuses it
-  at startup, where /ready reports it.
+  variants) and the pair's SHAPE — the suffix is the id, prefixed, and
+  the empty suffix is the BASE image, which serves exactly the runtimes
+  with no dependency: the base loop. That base image's build fact is the
+  one runtime id this template names; every OTHER id is the code's
+  registry (components/agent-service/agent/runtimes/__init__.py), so the
+  code owns the MEANING (the image carries the runtime's dependency) and
+  refuses it at startup, where the readiness answer reports it.
 
   The operator's own AGENT_RUNTIME_ID row is refused when it contradicts
   the value: the operator's rows merge LAST (they win the merge), so a
@@ -108,11 +110,13 @@
 {{- $runtime := index $agent "runtime" | default dict -}}
 {{- $runtimeId := trim (index $runtime "id" | default "" | toString) -}}
 {{- $runtimeSuffix := index $runtime "imageTagSuffix" | default "" | toString -}}
+{{- $baseRuntimeId := "custom-minimal-loop" -}}
 {{- if eq $runtimeId "" -}}
 {{- fail "agent.runtime.id is required when the agent tier is served: the deployment must name the runtime it serves (AGENT_RUNTIME_ID) — an unset value serves the base loop on any image, in silence. Set agent.runtime.id, with the agent.runtime.imageTagSuffix that matches the image it pulls." -}}
 {{- end -}}
-{{- if and (ne $runtimeSuffix "") (ne $runtimeSuffix (printf "-%s" $runtimeId)) -}}
-{{- fail (printf "agent.runtime names a dissonant pair: the id %q and the image suffix %q are two different runtimes (the suffix is the id, prefixed). One deployment serves one runtime — set both to the pair that matches the image it pulls." $runtimeId $runtimeSuffix) -}}
+{{- $pairAgrees := or (eq $runtimeSuffix (printf "-%s" $runtimeId)) (and (eq $runtimeSuffix "") (eq $runtimeId $baseRuntimeId)) -}}
+{{- if not $pairAgrees -}}
+{{- fail (printf "agent.runtime names a dissonant pair: the id %q and the image suffix %q are two different runtimes (the suffix is the id, prefixed; the empty suffix pulls the BASE image, which serves %q). One deployment serves one runtime — set both to the pair that matches the image it pulls." $runtimeId $runtimeSuffix $baseRuntimeId) -}}
 {{- end -}}
 {{- if and (hasKey $operatorRows "AGENT_RUNTIME_ID") (ne (trim (index $operatorRows "AGENT_RUNTIME_ID" | default "")) $runtimeId) -}}
 {{- fail (printf "agent.server.env sets AGENT_RUNTIME_ID=%q while agent.runtime.id names %q: the operator's row wins the merge, so the pod would serve a runtime the value does not name. Drop the row — the chart renders it from the value." (index $operatorRows "AGENT_RUNTIME_ID" | toString) $runtimeId) -}}
@@ -487,7 +491,17 @@ error. */ -}}
   NON-EMPTY existing value, so an operator's tag wins verbatim and the
   composed tag lands only when the values' tag is empty — the same
   over-empty mechanism every OPEA image row rides. Changing this merge
-  to mergeOverwrite would compose the suffix ONTO the pin. */ -}}
+  to mergeOverwrite would compose the suffix ONTO the pin.
+
+  The probes split by what each judges: READINESS is the runtime gate —
+  /ready answers 503 naming the refusal until the deployment names a
+  runtime this image can serve, so a misconfigured deployment never
+  reports itself Ready and its rollout stalls against the old, working
+  revision. LIVENESS and STARTUP judge the PROCESS (/health): a
+  configuration refusal is not a process-health failure — killing the
+  container for one restarts the same refusal forever (a crash loop that
+  buries the refusal's text under restart noise) instead of leaving one
+  unready pod carrying the answer in its logs. */ -}}
 {{- $svcVals := dict
     "image" (merge (deepCopy ($agentServer.image | default dict)) (dict "tag" (include "genieai-umbrella.agentImageTag" (dict "root" . "serviceTag" (($agentServer.image).tag | default "")))))
     "port" $port
@@ -499,8 +513,8 @@ error. */ -}}
     "env" $finalEnv
     "probes" (dict
       "readiness" (dict "httpGet" (dict "path" "/ready" "port" $port) "initialDelaySeconds" 10 "periodSeconds" 30 "timeoutSeconds" 10 "failureThreshold" 3)
-      "liveness" (dict "httpGet" (dict "path" "/ready" "port" $port) "initialDelaySeconds" 30 "periodSeconds" 30 "timeoutSeconds" 10 "failureThreshold" 3)
-      "startup" (dict "httpGet" (dict "path" "/ready" "port" $port) "periodSeconds" 10 "timeoutSeconds" 10 "failureThreshold" 30)
+      "liveness" (dict "httpGet" (dict "path" "/health" "port" $port) "initialDelaySeconds" 30 "periodSeconds" 30 "timeoutSeconds" 10 "failureThreshold" 3)
+      "startup" (dict "httpGet" (dict "path" "/health" "port" $port) "periodSeconds" 10 "timeoutSeconds" 10 "failureThreshold" 30)
     )
 -}}
 {{- /* The operator's surface is `agent.server.*` - and ONLY that: the

@@ -6441,13 +6441,15 @@ chart:parity:
     # moved the row to a per-deployment variable chain; both surfaces
     # still default it to `agent-service`): 416 + 5 − 1 = 420, the
     # pre-change tree's measured count. +2 of this change = 422.
-    # The agent's runtime row (ADR agentic-018 R5) moved it 423 → 424:
-    # the compose agent block and the chart's render carry the same row
-    # (the base loop the compose image ships, the value the chart's
-    # runtime carries), so it compares equal and counts. The floor was
-    # one below its own count (the tree that recorded 422 measures 423) —
-    # 424 is the measured count.
-    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=424
+    # The agent's runtime row (ADR agentic-018 R5) moved it 423 → 424,
+    # then back to 423: the row is REQUIRED on both surfaces with no
+    # shipped default (the chart's render refuses an unset agent.runtime.id,
+    # the service refuses an empty row at startup), so it left the compared
+    # set for mayDiffer — the two surfaces agree on the contract, not on a
+    # literal, the same posture the budget knobs ship. The floor was one
+    # below its own count (the tree that recorded 422 measures 423) —
+    # 423 is the measured count.
+    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=423
     # Gate (c) of the parity manifest (the chart-CI half — the
     # config-validator suite is static and renders nothing): the agent
     # render above carries every non-waived agent-read knob under the

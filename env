@@ -1506,17 +1506,19 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 # AGENT_ENABLED=1
 #
 # The runtime the agent service serves (AGENT_RUNTIME_ID) — REQUIRED when
-# the agent tier runs. The service resolves the runtime at startup and its
-# readiness answer is a 503 (naming the refusal) until it resolves, so an
-# unset value refuses the deployment instead of serving the base loop in
-# silence. The values are the code's registry:
+# the agent tier runs, like the budget knobs beside it: NO default ships,
+# and an unset value refuses the deployment (the service resolves the
+# runtime at startup and its readiness answer is a 503 naming the refusal
+# until it resolves) instead of serving the base loop in silence. The
+# values are the code's registry:
 #   custom-minimal-loop — the reference loop (the base image's runtime)
 #   pydantic-ai        — the pydantic-ai harness (the pydantic-ai build)
 #   deep-agents        — the deep-agents harness (the deep-agents build)
 # The value must match the IMAGE the deployment pulls: a base image serves
 # the reference loop, a harness build serves its harness (the service
 # refuses a runtime whose dependency the image does not carry). The shipped
-# compose block builds the BASE image — the pair below is that image's.
+# compose block builds the BASE image — the pair below is that image's;
+# uncomment it, or set the runtime the image your deployment pulls serves.
 # AGENT_RUNTIME_ID=custom-minimal-loop
 #
 # Agent run-budget knobs — REQUIRED for the run surface. Read

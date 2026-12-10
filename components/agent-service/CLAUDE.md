@@ -95,8 +95,12 @@ only the ports. The code that DECIDES never imports the code that REACHES
   deployment flags `replicas` 0/1. Scaling beyond one replica needs shared
   coordination (ADR-017 moves this to a database-backed bound).
 - **Runtime selection**: `AGENT_RUNTIME_ID` names the driver in
-  `agent/runtimes/`; an unknown name REFUSES at assembly (fail-closed, never
-  the default runtime the operator did not choose).
+  `agent/runtimes/` and is REQUIRED — an unset (or blank) value refuses,
+  there is no default runtime to fall back to. The runtime is resolved at
+  STARTUP: a deployment that names no runtime (or names one the image does
+  not carry) is answered 503 by `/ready`, so the pod never reports itself
+  ready; an unknown name refuses too, naming what was asked and what is
+  served.
 - **Deployment-owned catalogs**: the tool catalog (`configs/agent/*.json`)
   and the skills directory are read by the HOST at assembly; the core never
   learns what a catalog is.

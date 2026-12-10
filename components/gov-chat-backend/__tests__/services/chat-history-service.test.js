@@ -649,6 +649,8 @@ describe('ChatHistoryService', () => {
   });
 
   describe('getRecentConversations', () => {
+    afterEach(() => jest.restoreAllMocks());
+
     it('forwards the key and the limit to the store', async () => {
       const store = jest
         .spyOn(chatHistoryService.conversationStore, 'findRecentConversations')
@@ -658,7 +660,6 @@ describe('ChatHistoryService', () => {
 
       expect(store).toHaveBeenCalledWith('key-9', 7);
       expect(result).toEqual([{ _key: 'conv-1' }]);
-      store.mockRestore();
     });
   });
 

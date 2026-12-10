@@ -7,6 +7,15 @@ const { documentKey } = require('./document-key');
 // How a message links to the query that produced it. One copy: the predicate
 // is the part that must not drift between the readers. `messageRef` is an AQL
 // fragment naming the message document id (a loop variable or a bound value).
+// The last message of a conversation, used by both list readers.
+const lastMessageOf = (convRef) => aql`
+  FOR msg IN messages
+    FILTER msg.conversationId == ${convRef}
+    SORT msg.sequence DESC
+    LIMIT 1
+    RETURN msg
+`;
+
 const queryLinkTraversal = (messageRef) => aql`
   FOR edge IN queryMessages
     FILTER edge._to == ${messageRef}
@@ -201,13 +210,7 @@ function createConversationStore({ getDb }) {
           ${filterChain}
           SORT conversation.updated DESC
           LIMIT ${offset}, ${limit}
-          LET messagePreview = (
-            FOR msg IN messages
-              FILTER msg.conversationId == PARSE_IDENTIFIER(conversation._id).key
-              SORT msg.sequence DESC
-              LIMIT 1
-              RETURN msg
-          )[0]
+          LET messagePreview = (${lastMessageOf(aql`PARSE_IDENTIFIER(conversation._id).key`)})[0]
           RETURN {
             _id: conversation._id,
             _key: conversation._key,
@@ -443,9 +446,8 @@ function createConversationStore({ getDb }) {
       return (await cursor.next()) || null;
     },
 
-    async findRecentConversations(userKey, limit = 5) {
-      // ?? not a destructuring default: nullish is normalized too, and a
-      // legal limit of 0 stays 0.
+    async findRecentConversations(userKey, limit) {
+      // ?? keeps a legal limit of 0 and defaults only nullish values.
       const n = limit ?? 5;
       return all(aql`
         FOR edge IN userConversations
@@ -458,13 +460,7 @@ function createConversationStore({ getDb }) {
             SORT conv.updated DESC
             LIMIT ${n}
 
-            LET lastMessage = (
-              FOR msg IN messages
-                FILTER msg.conversationId == conv._key
-                SORT msg.sequence DESC
-                LIMIT 1
-                RETURN msg
-            )[0]
+            LET lastMessage = (${lastMessageOf(aql`conv._key`)})[0]
 
             RETURN {
               _id: conv._id,

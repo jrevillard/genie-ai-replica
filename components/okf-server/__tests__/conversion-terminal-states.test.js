@@ -212,26 +212,46 @@ describe('conversion sweep vocabulary', () => {
       // would flip a LIVE conversion to failed mid-run. The targeted form is
       // therefore restricted to 'queued'; the boot form (targets null) keeps
       // its whole-collection reach.
-      const captured = [];
+      const sweptByRun = [];
+      const rows = [
+        { repo_id: 'r-zip', status: 'queued' }, // the armed strand itself
+        { repo_id: 'r-zip', status: 'adding' }, // a LIVE zip import in the same slot
+        { repo_id: 'r-other', status: 'queued' }, // another repo's strand — not armed
+        { repo_id: 'r-zip', status: 'done' } // terminal — never touched
+      ];
       const db = {
-        query: jest.fn(async (aql, bind) => {
-          captured.push({ aql, bind });
+        // Model the AQL server-side, per row, exactly as written: the terminal
+        // exclusion, then the targeting, then the queued-only restriction.
+        query: jest.fn(async (_aql, bind) => {
+          const terminal = bind.terminal || [];
+          const targets = bind.targets;
+          const sweptNow = [];
+          for (const r of rows) {
+            if (r.status == null || terminal.includes(r.status)) continue;
+            if (targets != null && !(targets.includes(r.repo_id) && r.status === 'queued')) continue;
+            sweptNow.push(`${r.repo_id}:${r.status}`);
+          }
+          sweptByRun.push(sweptNow);
           return { all: async () => [] };
         }),
         collection: jest.fn(() => ({ document: jest.fn(async () => ({})), update: jest.fn() }))
       };
 
       const fresh = await withMockedDb(db);
-      // A boot sweep ran (captured[0], targets null). Now arm one repository
-      // and re-run: the targeted statement must carry BOTH the repo list and
-      // the queued-only restriction.
+      // The boot sweep (targets null) is whole-collection: it reaps the armed
+      // strand AND the live 'adding' record — a zip import surviving a process
+      // restart is exactly what it exists to close — and never the terminal row.
+      expect(sweptByRun).toHaveLength(1);
+      expect(sweptByRun[0]).toEqual(expect.arrayContaining(['r-zip:queued', 'r-zip:adding', 'r-other:queued']));
+      expect(sweptByRun[0]).not.toContain('r-zip:done');
+
       fresh.armInterruptedSweep('r-zip');
       await fresh.sweepInterruptedOnce();
 
-      expect(captured).toHaveLength(2);
-      const { aql, bind } = captured[1];
-      expect(bind.targets).toEqual(['r-zip']);
-      expect(aql).toMatch(/r\.conversion\.status == 'queued'/);
+      // The targeted run sweeps ONLY the armed repo's queued strand: the live
+      // 'adding' record survives it, and so does another repo's strand.
+      expect(sweptByRun).toHaveLength(2);
+      expect(sweptByRun[1]).toEqual(['r-zip:queued']);
     });
   });
 });

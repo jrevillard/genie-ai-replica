@@ -8,7 +8,9 @@ The deployment's chat path and the config-B pipeline (a measurement surface:
 the same call budget and the same lane slots, and this class parses them.
 The generic readers (:func:`tolerant_positive_int`, :func:`tolerant_flag`,
 :func:`required_positive_int`, :func:`required_positive_float`) are the
-deployment's knob grammar, shared by the same readers for the same reason.
+deployment's knob grammar for the boolean and bounded-integer reads; the
+silent int/float reads come from the preparation module's own surface
+(:mod:`preparation.config`), and the two homes together are the grammar.
 
 Not every knob here has one reader. The bearer and the TLS skip are read
 here, by the preparation module's own env surface (:mod:`preparation.config`)

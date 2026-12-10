@@ -1322,6 +1322,37 @@ okf:
 # agentic branch to it (AD-9). Two knobs for one activation is the
 # half-activated deployment that decision forbids — the backend's
 # AGENT_ENABLED row is DERIVED from this one, never a second switch.
+retrieval:
+  # The retrieval service (ADR agentic-018 T5, issue #2411): the ported
+  # retrieval stages behind POST /v1/retrieve and POST /v1/read on :7010.
+  # It has NO enabled flag of its own: it renders with the agent tier
+  # (`agent.enabled`), the same switch the Compose block's `agent` profile
+  # and AGENT_ENABLED gate carry — one knob for the tier, and #2464 (the
+  # corpus split) makes the service required exactly when the agent
+  # serves. NOTHING IS SWITCHED until then: the service answers no caller,
+  # and its NetworkPolicy's ingress admits no peer by design.
+  server:
+    # The image this service runs. The tag is the chart's global
+    # `imageTag` (one line to bump the whole stack); a literal tag here
+    # pins this one image.
+    image: { repository: genie-ai-retrieval-service, tag: "" }
+    # Stateless, one replica: the service holds no store of its own (the
+    # corpus is ArangoDB's; the legacy retriever runs the same posture).
+    replicas: 1
+    # The image's runtime user is `rtsvc` (uid 10002) — the same non-root
+    # identity the Compose service runs as.
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 10002
+      allowPrivilegeEscalation: false
+      capabilities: { drop: ["ALL"] }
+    resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { cpu: "1", memory: 1Gi } }
+    # opea-style env override map — rows here win over the template's
+    # derived rows of the same name. The identity-join credential
+    # (OKF_IDENTITY_CLIENT_SECRET) rides the okf-identity-secret Secret,
+    # NOT an override row (a credential never renders as a literal).
+    env: {}
+
 agent:
   enabled: false
   # The agent's OWN run store (ADR-017 D2): database, least-privilege user

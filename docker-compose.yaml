@@ -1935,6 +1935,121 @@ services:
         delay: 5s
         max_attempts: 10
 
+  retrieval-service:
+    # The in-house retrieval service (ADR agentic-018 T5, issue #2411): the
+    # ported retrieval stages — dense + BM25 + RRF fusion + enrichment —
+    # behind a versioned contract (POST /v1/retrieve, POST /v1/read) on
+    # :7010. It carries no comps, no OpeaComponent, no OPEA protocol.
+    # NOTHING IS SWITCHED (#2464 wires the caller): the service deploys
+    # with the agent tier (the profile is the tier's) and serves no
+    # consumer until the corpus split lands. The legacy retriever keeps
+    # serving the legacy line; the agent keeps its own adapters.
+    profiles: [agent]
+    logging: *fluent-logging
+    # least-privilege hardening (same convention as the other Python
+    # sidecars): no capabilities at all — uvicorn binds a high port and
+    # writes nothing outside its own filesystem.
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    environment:
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      # OpenTelemetry — the compose↔source pair: the SDK in tracing.py is a
+      # no-op unless ENABLE_OBSERVABILITY=1 (the single gate).
+      - ENABLE_OBSERVABILITY=${ENABLE_OBSERVABILITY:-0}
+      - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4318}
+      - OTEL_SERVICE_NAME=retrieval-service
+      # The corpus credential: a DEPLOYMENT SERVICE credential of its own,
+      # scoped to the whole serving set — never a caller token, never
+      # user-issuable (ADR agentic-017 D12). The overrides let a deployment
+      # name a dedicated user today; the least-privilege per-service user
+      # and its provisioning land with slice #2457. Until then the default
+      # is the deployment's corpus credential (the same default every
+      # corpus reader carries).
+      - ARANGO_URL=${ARANGO_URL:-http://arango-vector-db:8529}
+      - ARANGO_USERNAME=${RETRIEVAL_SERVICE_ARANGO_USERNAME:-${ARANGO_USERNAME:-root}}
+      - ARANGO_PASSWORD=${RETRIEVAL_SERVICE_ARANGO_PASSWORD:-${ARANGO_PASSWORD}}
+      - ARANGO_DB=${ARANGO_DB:-genie-ai}
+      # The model-service endpoints, the SAME spellings the agent lane and
+      # the legacy retriever carry, so one .env line moves all three.
+      - TEI_EMBEDDING_ENDPOINT=${EMBEDDING_SERVICE_URL:-http://tei:80}
+      - TEI_RERANKING_ENDPOINT=${RERANKER_SERVICE_URL:-http://tei_reranker:80}
+      - OPEA_SSL_SKIP_VERIFY=${OPEA_SSL_SKIP_VERIFY:-}
+      - OPENAI_API_KEY=${VLLM_API_KEY:-}
+      - VLLM_API_KEY=${VLLM_API_KEY:-}
+      # The embedding model the deployment serves — the SAME fact the
+      # embedding tier's EMBEDDING_MODEL_ID names — so the service resolves
+      # the query instruction for the model actually served.
+      - TEI_EMBED_MODEL=${EMBEDDING_MODEL_ID:-BAAI/bge-large-en-v1.5}
+      - EMBEDDING_QUERY_INSTRUCTIONS=${EMBEDDING_QUERY_INSTRUCTIONS:-}
+      # The CAP-1 identity join rides the okf-server batched endpoint
+      # (#2412) with the deployment service credential (client-credentials
+      # grant). Unset = the enrichment is SKIPPED with one warn — a config
+      # state, not a leg failure.
+      - OKF_ENABLED=${OKF_ENABLED:-0}
+      - OKF_IDENTITY_JOIN_URL=${OKF_IDENTITY_JOIN_URL:-}
+      - OKF_IDENTITY_CLIENT_ID=${OKF_IDENTITY_CLIENT_ID:-}
+      - OKF_IDENTITY_CLIENT_SECRET=${OKF_IDENTITY_CLIENT_SECRET:-}
+      - OKF_KEYCLOAK_TOKEN_URL=${OKF_KEYCLOAK_TOKEN_URL:-}
+      # The retrieval/rerank knob family — the SAME names, with the SAME
+      # defaults, the legacy query path reads. Only the stages the service
+      # carries are forwarded: the traversal, fan-out, routing and
+      # summarizer knobs stay the legacy lane's own.
+      - RETRIEVER_ARANGO_SEARCH_MODE=${RETRIEVER_ARANGO_SEARCH_MODE:-vector}
+      - RETRIEVER_ARANGO_SEARCH_START=${RETRIEVER_ARANGO_SEARCH_START:-chunk}
+      - RETRIEVER_ARANGO_DISTANCE_STRATEGY=${RETRIEVER_ARANGO_DISTANCE_STRATEGY:-COSINE}
+      - RETRIEVER_ARANGO_FILTER_STRATEGY=${RETRIEVER_ARANGO_FILTER_STRATEGY:-OR}
+      - RETRIEVER_HYBRID_RETRIEVAL_ENABLED=${RETRIEVER_HYBRID_RETRIEVAL_ENABLED:-true}
+      - RETRIEVER_HYBRID_RRF_K=${RETRIEVER_HYBRID_RRF_K:-60}
+      - RETRIEVER_HYBRID_BM25_CANDIDATES=${RETRIEVER_HYBRID_BM25_CANDIDATES:-50}
+      - RETRIEVER_HYBRID_DENSE_WEIGHT=${RETRIEVER_HYBRID_DENSE_WEIGHT:-1.0}
+      - RETRIEVER_HYBRID_LEXICAL_WEIGHT=${RETRIEVER_HYBRID_LEXICAL_WEIGHT:-1.0}
+      - RETRIEVER_HYBRID_BM25_ANALYZER=${RETRIEVER_HYBRID_BM25_ANALYZER:-text_en}
+      - RERANKING_STRATEGY=${RERANKING_STRATEGY:-slice}
+      - RERANKING_THRESHOLD=${RERANKING_THRESHOLD:-0.75}
+      - RERANKER_TOP_N=${RERANKER_TOP_N:-3}
+      - NOVELTY_SIGMOID_A=${NOVELTY_SIGMOID_A:-20.0}
+      - NOVELTY_SIGMOID_B=${NOVELTY_SIGMOID_B:-0.25}
+      - CONTEXT_DECAY_FACTOR=${CONTEXT_DECAY_FACTOR:-0.0025}
+      - MIN_VALUE_THRESHOLD=${MIN_VALUE_THRESHOLD:--1.0}
+      - MODEL_RERANK_TIMEOUT_SECONDS=${MODEL_RERANK_TIMEOUT_SECONDS:-300}
+      - MODEL_CONNECT_TIMEOUT_SECONDS=${MODEL_CONNECT_TIMEOUT_SECONDS:-30}
+      - MODEL_HUB_EMBED_TIMEOUT_SECONDS=${MODEL_HUB_EMBED_TIMEOUT_SECONDS:-600}
+    build:
+      context: components/retrieval-service/
+      dockerfile: Dockerfile
+    image: ${GENIE_AI_RETRIEVAL_SERVICE_IMAGE:-${GENIE_AI_REGISTRY:-registry.opensource.unicc.org/un/itu/genie-ai}/genie-ai-retrieval-service}:${GENIE_AI_RETRIEVAL_SERVICE_IMAGE_TAG:-${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-latest}}}
+    # Non-root (#1227): the image's runtime user is rtsvc (uid 10002) —
+    # the Dockerfile USER is the numeric source of truth.
+    user: "10002:10002"
+    # Internal only — never publicly routed, and NO host port: reachable
+    # container-to-container on genieai_network only. No caller
+    # authentication: the internal data plane's authentication question is
+    # the ADR's recorded NOT-settled item, and the NetworkPolicy is the
+    # only boundary today.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7010/ready', timeout=8)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    networks:
+      - genieai_network
+    deploy:
+      # The activation gate: 0 (the default) parks the service, 1 runs it.
+      # ONE gate for the tier (the same variable agent-service reads): the
+      # corpus split (#2464) flips the tier to the service.
+      replicas: ${AGENT_ENABLED:-0}
+      placement:
+        constraints:
+          - node.labels.genieai == true
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 10
+
   searxng:
     # The meta-search backend of the agent's web_search tool (ADR agentic-008:
     # SearXNG as an unmodified upstream image, consumed over its HTTP API).

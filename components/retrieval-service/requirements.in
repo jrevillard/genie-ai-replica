@@ -1,0 +1,25 @@
+# GENIE.AI retrieval-service — runtime dependency sources.
+#
+# Compiled to requirements.txt (uv pip compile). The tree is the agent-service
+# runtime tree MINUS the agent-only deps (the MCP door, the JWT validation, the
+# language registry, the SSE surface) — this service is an internal data-plane
+# surface behind the NetworkPolicy, with no caller authentication (the ADR
+# agentic-018 "NOT settled" item records that posture) and no stream.
+#
+# The primaries are pinned at the agent-service tree's versions so the two
+# Python services move together: fastapi / pydantic / httpx / opentelemetry /
+# numpy / kneed / python-arango at the SAME versions, one licence audit story
+# per family. A fresh resolve drifts (numpy 2.x, fastapi 0.166) — the pins
+# below are deliberate.
+fastapi==0.141.1
+uvicorn==0.52.1
+httpx==0.28.1
+pydantic==2.14.4
+python-arango==8.3.7
+numpy==1.26.4
+kneed==0.9.0
+scipy==1.17.1
+opentelemetry-sdk==1.45.2
+opentelemetry-exporter-otlp-proto-http==1.45.2
+opentelemetry-instrumentation-fastapi==0.66b2
+opentelemetry-instrumentation-httpx==0.66b2

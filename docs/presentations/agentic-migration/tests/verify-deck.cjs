@@ -44,9 +44,10 @@ async function check() {
   // the deck's own title rather than the last language the build ended on.
   assert.equal(unescapeHtml(staticTitle), bundle.slots.en["chrome.deck.title"],
     "the served " + variant + " deck carries its title in its own language");
+  let served = html;
   const server = createServer((request, response) => {
     response.setHeader("Content-Type", "text/html; charset=utf-8");
-    response.end(html);
+    response.end(served);
   });
   const browser = await chromium.launch({
     executablePath: process.env.GENIE_MIGRATION_CHROMIUM || process.env.GENIE_OVERVIEW_CHROMIUM || undefined,
@@ -227,7 +228,50 @@ async function check() {
     await page.getByRole("button", { name: "Resume motion", exact: true }).waitFor();
     assert.equal(await page.locator("#slide-06.present .diagram-idle").first().evaluate(edge => getComputedStyle(edge).animationName), "none");
     assert.deepEqual(errors, []);
-    console.log("Checked all " + spec.slides + " slides of the " + variant + " deck, entry and idle motion, pause, notes, offline assets, reduced-motion navigation and bounds");
+
+    // The language-switch probe. The deck ships one language, so the switch
+    // path is never exercised by the checks above — and the switch is where
+    // the diagrams' long descriptions live: a diagram's aria-label and its
+    // SVG <desc> come from ONE slot, so a switch that rewrites the label but
+    // not the description describes the same figure twice, in two languages.
+    // A synthetic second language rides a rewritten copy of the served file
+    // (its own slots, prose no English slot carries), the probe boots it
+    // through the same localStorage record the language selector writes,
+    // and every figure must read that language in BOTH attributes.
+    const probeBundle = JSON.parse(html.match(/<script id="deck-i18n" type="application\/json">([\s\S]*?)<\/script>/)[1]);
+    const figureKeys = [...html.matchAll(/data-i18n-aria="(diagram\.[0-9]+\.[a-z]+)"/g)].map((m) => m[1]);
+    assert.ok(figureKeys.length > 0, "the served deck bakes data-i18n-aria diagram keys");
+    probeBundle.languages.push({ code: "zz", label: "Probe", dir: "ltr" });
+    probeBundle.slots.zz = Object.fromEntries(
+      figureKeys.map((key, i) => [key, "Prose de contrôle du schéma " + (i + 1) + ", aucun emplacement anglais ne porte ce texte."])
+    );
+    probeBundle.slots.zz["chrome.deck.title"] = "Titre de contrôle";
+    const probeJson = JSON.stringify(probeBundle).replaceAll("<", "\\u003c");
+    served = html.replace(/(<script id="deck-i18n" type="application\/json">)[\s\S]*?(<\/script>)/, `$1${probeJson}$2`);
+    const probeContext = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    await probeContext.addInitScript(() => window.localStorage.setItem("genie-deck-language", "zz"));
+    const probePage = await probeContext.newPage();
+    const probeErrors = [];
+    probePage.on("pageerror", (error) => probeErrors.push(error.message));
+    await probePage.goto(url);
+    await probePage.waitForFunction(() => document.querySelector(".reveal.ready") && document.fonts.status === "loaded");
+    assert.equal(await probePage.locator("html").getAttribute("lang"), "zz");
+    const described = await probePage.locator("figure.diagram-paper svg").evaluateAll((figures) =>
+      figures.map((figure) => ({
+        key: figure.getAttribute("data-i18n-aria"),
+        label: figure.getAttribute("aria-label"),
+        desc: figure.querySelector("desc") ? figure.querySelector("desc").textContent : null
+      }))
+    );
+    assert.equal(described.length, figureKeys.length);
+    for (const figure of described) {
+      const expected = probeBundle.slots.zz[figure.key];
+      assert.equal(figure.label, expected, figure.key + " reads another language than its probe slot");
+      assert.equal(figure.desc, expected, figure.key + ": the <desc> kept another language than its aria-label");
+    }
+    assert.deepEqual(probeErrors, []);
+    await probeContext.close();
+    console.log("Checked all " + spec.slides + " slides of the " + variant + " deck, entry and idle motion, pause, notes, offline assets, reduced-motion navigation, bounds and the language switch");
   } finally {
     await browser.close();
     server.close();

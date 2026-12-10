@@ -668,27 +668,39 @@ function createConversationStore({ getDb }) {
 
     async createFolder({ userId, userKey, role, ...fields }) {
       const db = getDb();
-      // The key is the storage's: date-based, like the legacy code made it.
+      // No hand-made key: Date.now() collided for two creates in one
+      // millisecond, and a predictable key weakens every id-based lookup.
       const folderDoc = { userId };
       for (const [name, value] of Object.entries(fields)) {
         if (value !== undefined) folderDoc[name] = value;
       }
-      // The storage key wins over anything the payload carried.
-      folderDoc._key = Date.now().toString();
+      if (folderDoc.parentFolderId != null) folderDoc.parentFolderId = documentKey(folderDoc.parentFolderId);
 
       const folder = await db.collection('folders').save(folderDoc);
-      await db.collection('userFolders').save({
-        _from: userDocId(userKey),
-        _to: `folders/${folder._key}`,
-        role: role || 'owner',
-        lastAccessedAt: new Date().toISOString()
-      });
-      // The stored document wins over the pre-save values.
+      try {
+        await db.collection('userFolders').save({
+          _from: userDocId(userKey),
+          _to: `folders/${folder._key}`,
+          role: role || 'owner',
+          lastAccessedAt: new Date().toISOString()
+        });
+      } catch (error) {
+        // The folder without its edge is invisible everywhere: remove it.
+        await db
+          .collection('folders')
+          .remove(folder._key)
+          .catch(() => {});
+        throw error;
+      }
       return { ...folderDoc, ...folder };
     },
 
     async updateFolder(folderId, fields) {
-      const updated = await getDb().collection('folders').update(documentKey(folderId), fields, { returnNew: true });
+      const normalized = { ...fields };
+      if (normalized.parentFolderId != null) normalized.parentFolderId = documentKey(normalized.parentFolderId);
+      const updated = await getDb()
+        .collection('folders')
+        .update(documentKey(folderId), normalized, { returnNew: true });
       return updated.new;
     },
 
@@ -712,7 +724,7 @@ function createConversationStore({ getDb }) {
       return Boolean(await cursor.next());
     },
 
-    async findConversationFolderEdge(conversationId) {
+    async findMembershipEdgeByConversation(conversationId) {
       const cursor = await getDb().query(aql`
         FOR edge IN folderConversations
           FILTER edge._to == ${'conversations/' + documentKey(conversationId)}
@@ -722,7 +734,7 @@ function createConversationStore({ getDb }) {
       return (await cursor.next()) || null;
     },
 
-    async findFolderConversation(folderId, conversationId) {
+    async findMembershipEdgeInFolder(folderId, conversationId) {
       const cursor = await getDb().query(aql`
         FOR edge IN folderConversations
           FILTER edge._from == ${'folders/' + documentKey(folderId)} AND edge._to == ${'conversations/' + documentKey(conversationId)}

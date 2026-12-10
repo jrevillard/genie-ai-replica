@@ -657,6 +657,7 @@ describe('adapters/arangodb conversation-store', () => {
 
       // The stored document wins: save answered _key k1.
       expect(folder).toMatchObject({ _key: 'k1', userId: 'u1', name: 'normalized', order: 2 });
+      expect(folders.save).toHaveBeenCalledWith(expect.objectContaining({ userId: 'u1', name: 'n', order: 2 }));
       expect(userFolders.save).toHaveBeenCalledWith(
         expect.objectContaining({ _from: 'users/u1', _to: 'folders/k1', role: 'owner' })
       );
@@ -675,6 +676,7 @@ describe('adapters/arangodb conversation-store', () => {
       await expect(store.hasFolderAccess('f1', 'u1')).resolves.toBe(true);
       await expect(store.hasConversationAccess('c1', 'u1')).resolves.toBe(true);
       expect(Object.values(db.query.mock.calls[0][0].bindVars)).toEqual(['folders/f1', 'users/u1']);
+      expect(Object.values(db.query.mock.calls[1][0].bindVars)).toEqual(['conversations/c1', 'users/u1']);
 
       db.query.mockResolvedValue({ next: jest.fn().mockResolvedValue(null) });
       await expect(store.hasFolderAccess('f1', 'u1')).resolves.toBe(false);
@@ -687,9 +689,9 @@ describe('adapters/arangodb conversation-store', () => {
       const store = createConversationStore({ getDb: () => db });
 
       db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue({ _key: 'e1', _from: 'folders/f1' }) });
-      await expect(store.findConversationFolderEdge('c1')).resolves.toMatchObject({ _key: 'e1' });
+      await expect(store.findMembershipEdgeByConversation('c1')).resolves.toMatchObject({ _key: 'e1' });
       db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(null) });
-      await expect(store.findFolderConversation('f1', 'c1')).resolves.toBeNull();
+      await expect(store.findMembershipEdgeInFolder('f1', 'c1')).resolves.toBeNull();
 
       await expect(
         store.saveFolderConversation({ folderId: 'f1', conversationId: 'c1', addedBy: 'u1' })

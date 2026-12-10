@@ -1374,7 +1374,7 @@ module.exports = (chatHistoryService) => {
         }
       }
 
-      const updatedFolder = await chatHistoryService.updateFolder(folderId, updateData);
+      const updatedFolder = await chatHistoryService.updateFolder(folderId, updateData, req.user?._key);
       res.json(updatedFolder);
     } catch (error) {
       logger.error(`Error updating folder ${req.params.folderId}: ${error.message}`, { stack: error.stack });

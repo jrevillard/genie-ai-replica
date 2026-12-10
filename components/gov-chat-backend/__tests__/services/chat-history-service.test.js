@@ -209,8 +209,8 @@ describe('ChatHistoryService', () => {
       'updateFolder',
       'hasFolderAccess',
       'hasConversationAccess',
-      'findConversationFolderEdge',
-      'findFolderConversation',
+      'findMembershipEdgeByConversation',
+      'findMembershipEdgeInFolder',
       'saveFolderConversation',
       'removeFolderConversation'
     ];
@@ -559,11 +559,21 @@ describe('ChatHistoryService', () => {
 
     describe('updateFolder', () => {
       it('should update folder properties', async () => {
-        mockConversations.update.mockResolvedValueOnce({
+        mockDb.query.mockResolvedValueOnce(createMockCursor([1])); // access edge
+        mockFolders.update.mockResolvedValueOnce({
           new: { _key: 'folder-1', name: 'Updated Folder' }
         });
-        const result = await chatHistoryService.updateFolder('folder-1', { name: 'Updated Folder' });
+        const result = await chatHistoryService.updateFolder('folder-1', { name: 'Updated Folder' }, 'user-1');
         expect(result).toBeDefined();
+      });
+
+      it('should refuse a caller without access, without writing', async () => {
+        mockDb.query.mockResolvedValueOnce(createMockCursor([])); // no access edge
+        mockFolders.update.mockClear();
+        await expect(chatHistoryService.updateFolder('folder-1', { name: 'Hijack' }, 'user-2')).rejects.toThrow(
+          /permission/
+        );
+        expect(mockFolders.update).not.toHaveBeenCalled();
       });
     });
 

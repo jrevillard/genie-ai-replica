@@ -75,8 +75,8 @@ class ChatHistoryService {
         'updateFolder',
         'hasFolderAccess',
         'hasConversationAccess',
-        'findConversationFolderEdge',
-        'findFolderConversation',
+        'findMembershipEdgeByConversation',
+        'findMembershipEdgeInFolder',
         'saveFolderConversation',
         'removeFolderConversation'
       ]) {
@@ -1002,9 +1002,16 @@ class ChatHistoryService {
    * @param {Object} updateData - Properties to update
    * @returns {Promise<Object>} Updated folder
    */
-  async updateFolder(folderId, updateData) {
+  async updateFolder(folderId, updateData, userKey) {
     try {
       logger.info(`Updating folder ${folderId} with data:`, updateData);
+
+      // Ownership: the route authenticates, the service decides (unlike
+      // deleteFolder and the membership writes, this path used to trust the id).
+      if (!(await this.conversationStore.hasFolderAccess(folderId, userKey))) {
+        logger.warn(`User key ${userKey} has no access to folder ${folderId}`);
+        throw new ForbiddenError('You do not have permission to access this folder');
+      }
 
       const allowedFields = ['name', 'description', 'isArchived', 'color', 'icon', 'parentFolderId', 'order'];
 
@@ -1180,7 +1187,7 @@ class ChatHistoryService {
 
       // A conversation lives in at most one folder: move it when it is in
       // another one already.
-      const existingLink = await this.conversationStore.findConversationFolderEdge(conversationId);
+      const existingLink = await this.conversationStore.findMembershipEdgeByConversation(conversationId);
       if (existingLink) {
         if (existingLink._from === `folders/${documentKey(folderId)}`) {
           logger.info(`Conversation ${conversationId} is already in folder ${folderId}`);
@@ -1221,7 +1228,7 @@ class ChatHistoryService {
         throw new ForbiddenError('You do not have permission to access this folder');
       }
 
-      const link = await this.conversationStore.findFolderConversation(folderId, conversationId);
+      const link = await this.conversationStore.findMembershipEdgeInFolder(folderId, conversationId);
       if (!link) {
         logger.warn(`Conversation ${conversationId} not found in folder ${folderId}`);
         throw new NotFoundError('Conversation not found in this folder');

@@ -258,9 +258,10 @@ GOVERNED_CONTEXT = CallerContext(authorized_graph_names=("GRAPH",))
 """The one caller context the governed-answer-path suites share."""
 
 CALLER_IDENTITY = "u-1"
-"""The caller identity the orchestrator-level suites carry on their
-requests — the value the ingress derives in production (#2502); the
-request-level suites mint their own composite from the auth harness."""
+"""The stand-in for the identity field the ingress derives (#2502); the
+orchestrator-level suites carry it on their requests, and the
+request-level suites mint the real iss#sub composite from the auth
+harness."""
 
 
 class LoopRunner:

@@ -455,12 +455,15 @@ def test_the_derived_identity_leaves_a_path_extension_issuer_untouched(service_a
 
 def test_the_derived_identity_is_idempotent_when_the_bases_are_equal(service_auth, monkeypatch):
     """A deployment whose public and internal bases are the same host (the
-    chart's shape) composes the same composite either way — the rewrite
-    fires (the issuer is the exact internal form) and is the identity
-    there, never a doubling of the path. Deleting the rewrite branch
-    leaves this pin green (the identity holds either way at equal bases);
-    a DOUBLING of the rewrite turns it RED (the prefix-mangling shape is
-    the extension pin's catch)."""
+    chart's shape) composes the same composite — at equal bases the issuer
+    IS the canonical member, so the rewrite guard short-circuits before
+    firing and the identity holds however the guard is anchored. This
+    pin's RED is a DOUBLING OF THE CANONICAL COMPOSITION (the public form
+    built doubled): the composite would carry the path twice. Deleting the
+    rewrite branch leaves this pin green (nothing it guards is reachable
+    at equal bases); a doubling of the rewrite TARGET turns the
+    normalizes pin red, and the prefix-mangling shape is the extension
+    pin's catch."""
     monkeypatch.setenv("KEYCLOAK_URL", "http://keycloak:8080")
     monkeypatch.setenv("KEYCLOAK_INTERNAL_URL", "http://keycloak:8080")
     claims = service_auth.claims(iss="http://keycloak:8080/realms/genie")

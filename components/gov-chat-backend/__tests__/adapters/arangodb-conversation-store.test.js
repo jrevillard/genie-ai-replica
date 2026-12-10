@@ -890,15 +890,21 @@ describe('adapters/arangodb conversation-store', () => {
   });
 
   describe('conversation writes', () => {
-    it('saves the conversation with a minted key', async () => {
+    it('saves the conversation with a minted key and returns the stored document', async () => {
       const db = fakeDb();
-      const convs = { save: jest.fn((doc) => Promise.resolve({ _key: doc._key })) };
+      const convs = {
+        save: jest.fn((doc) => Promise.resolve({ _key: doc._key, _id: `conversations/${doc._key}`, new: { ...doc } }))
+      };
       db.collection = jest.fn(() => convs);
 
       const saved = await createConversationStore({ getDb: () => db }).saveConversation({ title: 't' });
 
       expect(saved._key).toMatch(/^\d{17}$/);
-      expect(convs.save).toHaveBeenCalledWith(expect.objectContaining({ title: 't', messageCount: 0 }));
+      // The document, not just the metadata the driver answers by default.
+      expect(saved).toMatchObject({ title: 't', messageCount: 0 });
+      expect(convs.save).toHaveBeenCalledWith(expect.objectContaining({ title: 't', messageCount: 0 }), {
+        returnNew: true
+      });
     });
 
     it('wires the owner and category edges', async () => {
@@ -931,12 +937,17 @@ describe('adapters/arangodb conversation-store', () => {
       });
       expect(convs.update).toHaveBeenCalledWith('c1', { title: 'x' }, { returnNew: true });
 
+      const trx = fakeTransaction();
+      db.beginTransaction = jest.fn().mockResolvedValue(trx);
       db.query.mockResolvedValueOnce({});
       await store.replaceConversationCategory({ conversationId: 'c1', categoryId: 'cat1' });
       expect(db.query.mock.calls[0][0].query).toContain('REMOVE edge IN conversationCategories');
       expect(cats.save).toHaveBeenCalledWith(
         expect.objectContaining({ _from: 'conversations/c1', _to: 'serviceCategories/cat1' })
       );
+      // Both writes went through the transaction.
+      expect(trx.step).toHaveBeenCalledTimes(2);
+      expect(trx.commit).toHaveBeenCalled();
     });
 
     it('reads a category name by key', async () => {

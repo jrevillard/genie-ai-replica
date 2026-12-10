@@ -2,6 +2,7 @@
 // collection names and the document-id format; the chat-history service keeps
 // its logging and error policy.
 const { aql } = require('arangojs');
+const { randomInt } = require('crypto');
 const { documentKey } = require('./document-key');
 
 // One transaction lifecycle for the connector's multi-write operations.
@@ -891,16 +892,19 @@ function createConversationStore({ getDb }) {
     },
 
     async saveConversation(fields) {
-      const db = getDb();
       // The key is the storage's: time plus a crypto-random suffix.
-      const generatedKey = `${Date.now()}${require('crypto').randomInt(0, 10000).toString().padStart(4, '0')}`;
-      const conversation = await db.collection('conversations').save({
-        ...fields,
-        // A conversation born with this key cannot already have messages.
-        messageCount: 0,
-        _key: generatedKey
-      });
-      return conversation;
+      const generatedKey = `${Date.now()}${randomInt(0, 10000).toString().padStart(4, '0')}`;
+      const saved = await conversations().save(
+        {
+          ...fields,
+          // A conversation born with this key cannot already have messages.
+          messageCount: 0,
+          _key: generatedKey
+        },
+        { returnNew: true }
+      );
+      // save() answers metadata only; the callers echo the document.
+      return saved.new;
     },
 
     async saveUserConversation({ userKey, conversationKey, role }) {
@@ -919,7 +923,7 @@ function createConversationStore({ getDb }) {
         .collection('conversationCategories')
         .save({
           _from: `conversations/${conversationKey}`,
-          _to: `serviceCategories/${categoryId}`,
+          _to: `serviceCategories/${documentKey(categoryId)}`,
           relevanceScore
         });
     },
@@ -934,15 +938,23 @@ function createConversationStore({ getDb }) {
     async replaceConversationCategory({ conversationId, categoryId, relevanceScore = 1.0 }) {
       const db = getDb();
       const convFullId = `conversations/${documentKey(conversationId)}`;
-      await db.query(aql`
-        FOR edge IN conversationCategories
-          FILTER edge._from == ${convFullId}
-          REMOVE edge IN conversationCategories
-      `);
-      return db.collection('conversationCategories').save({
-        _from: convFullId,
-        _to: `serviceCategories/${categoryId}`,
-        relevanceScore
+      // Both writes or neither: a failed save must not leave the conversation
+      // uncategorized.
+      return inTransaction(db, ['conversationCategories'], async (trx) => {
+        await trx.step(() =>
+          db.query(aql`
+            FOR edge IN conversationCategories
+              FILTER edge._from == ${convFullId}
+              REMOVE edge IN conversationCategories
+          `)
+        );
+        return trx.step(() =>
+          db.collection('conversationCategories').save({
+            _from: convFullId,
+            _to: `serviceCategories/${documentKey(categoryId)}`,
+            relevanceScore
+          })
+        );
       });
     }
   };

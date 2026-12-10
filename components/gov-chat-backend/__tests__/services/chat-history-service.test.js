@@ -166,7 +166,9 @@ describe('ChatHistoryService', () => {
         userId: 'user-1',
         title: 'New Chat'
       });
-      expect(mockConversations.save).toHaveBeenCalledWith(expect.objectContaining({ title: 'New Chat' }));
+      expect(mockConversations.save).toHaveBeenCalledWith(expect.objectContaining({ title: 'New Chat' }), {
+        returnNew: true
+      });
       expect(result).toBeDefined();
     });
 

@@ -951,14 +951,6 @@ function createConversationStore({ getDb }) {
       });
     },
 
-    async findConversationMessageIds(conversationId) {
-      return all(aql`
-        FOR msg IN messages
-          FILTER msg.conversationId == ${documentKey(conversationId)}
-          RETURN msg._id
-      `);
-    },
-
     async deleteConversationGraph(conversationId) {
       const db = getDb();
       const convKey = documentKey(conversationId);
@@ -970,11 +962,11 @@ function createConversationStore({ getDb }) {
           'userConversations',
           'conversationCategories',
           'conversations',
-          'conversationFiles'
+          'conversationFiles',
+          'folderConversations'
         ]
       });
       try {
-        // msg edges first (they reference the message ids about to go)
         await trx.step(() =>
           db.query(aql`
             FOR msg IN messages
@@ -984,39 +976,38 @@ function createConversationStore({ getDb }) {
                 REMOVE edge IN queryMessages
           `)
         );
-        const deleted = await trx.step(async () => {
-          const cursor = await db.query(aql`
-            FOR msg IN messages
-              FILTER msg.conversationId == ${convKey}
-              REMOVE msg IN messages
-              RETURN OLD._key
-          `);
-          return cursor.all();
-        });
-        await trx.step(() =>
-          db.query(aql`
-            FOR edge IN userConversations
-              FILTER edge._to == ${convFullId}
-              REMOVE edge IN userConversations
-          `)
-        );
-        await trx.step(() =>
-          db.query(aql`
-            FOR edge IN conversationCategories
-              FILTER edge._from == ${convFullId}
-              REMOVE edge IN conversationCategories
-          `)
-        );
-        await trx.step(() =>
-          db.query(aql`
-            FOR doc IN conversationFiles
-              FILTER doc.conversationId == ${convKey}
-              REMOVE doc IN conversationFiles
-          `)
-        );
+
+        // Batched: each step is one arangojs call and its cursor never needs
+        // a second round trip (only the first call in a step carries the
+        // transaction id).
+        let messagesDeleted = 0;
+        for (;;) {
+          const removed = await trx.step(async () => {
+            const cursor = await db.query(aql`
+              FOR msg IN messages
+                FILTER msg.conversationId == ${convKey}
+                LIMIT 500
+                REMOVE msg IN messages
+                RETURN OLD._key
+            `);
+            return (await cursor.all()).length;
+          });
+          messagesDeleted += removed;
+          if (removed === 0) break;
+        }
+
+        for (const query of [
+          aql`FOR edge IN userConversations FILTER edge._to == ${convFullId} REMOVE edge IN userConversations`,
+          aql`FOR edge IN conversationCategories FILTER edge._from == ${convFullId} REMOVE edge IN conversationCategories`,
+          aql`FOR edge IN folderConversations FILTER edge._to == ${convFullId} REMOVE edge IN folderConversations`,
+          aql`FOR doc IN conversationFiles FILTER doc.conversationId == ${convKey} REMOVE doc IN conversationFiles`
+        ]) {
+          await trx.step(() => db.query(query));
+        }
+
         await trx.step(() => conversations().remove(convKey));
         await trx.commit();
-        return deleted.length;
+        return messagesDeleted;
       } catch (error) {
         await trx.abort().catch(() => {});
         throw error;

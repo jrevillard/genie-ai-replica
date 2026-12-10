@@ -86,7 +86,6 @@ class ChatHistoryService {
         'saveConversation',
         'saveUserConversation',
         'saveConversationCategory',
-        'findConversationMessageIds',
         'deleteConversationGraph',
         'updateConversationFields',
         'replaceConversationCategory'

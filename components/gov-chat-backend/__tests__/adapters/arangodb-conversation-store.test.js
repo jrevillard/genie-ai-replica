@@ -1003,11 +1003,11 @@ describe('adapters/arangodb conversation-store', () => {
     db.collection = jest.fn(() => convs);
     const trx = fakeTransaction();
     db.beginTransaction = jest.fn().mockResolvedValue(trx);
+    const batchAnswers = [['m1', 'm2'], []];
     db.query.mockImplementation((template) => {
       const text = template.query;
-      return Promise.resolve({
-        all: jest.fn().mockResolvedValue(text.includes('REMOVE msg IN messages') ? ['m1', 'm2'] : [])
-      });
+      const rows = text.includes('REMOVE msg IN messages') ? batchAnswers.shift() : [];
+      return Promise.resolve({ all: jest.fn().mockResolvedValue(rows) });
     });
 
     const deleted = await createConversationStore({ getDb: () => db }).deleteConversationGraph('conversations/c1');
@@ -1015,8 +1015,18 @@ describe('adapters/arangodb conversation-store', () => {
     expect(deleted).toBe(2);
     expect(trx.commit).toHaveBeenCalled();
     expect(convs.remove).toHaveBeenCalledWith('c1');
-    // Every write went through the transaction.
-    expect(trx.step).toHaveBeenCalledTimes(6);
+    // The collection list is the transaction's contract.
+    expect(db.beginTransaction.mock.calls[0][0].write).toEqual(
+      expect.arrayContaining([
+        'messages',
+        'queryMessages',
+        'userConversations',
+        'conversationCategories',
+        'conversations',
+        'conversationFiles',
+        'folderConversations'
+      ])
+    );
 
     const texts = db.query.mock.calls.map(([template]) => template.query).join('\n');
     for (const fragment of [
@@ -1024,6 +1034,7 @@ describe('adapters/arangodb conversation-store', () => {
       'REMOVE msg IN messages',
       'REMOVE edge IN userConversations',
       'REMOVE edge IN conversationCategories',
+      'REMOVE edge IN folderConversations',
       'REMOVE doc IN conversationFiles'
     ]) {
       expect(texts).toContain(fragment);

@@ -113,12 +113,10 @@
 //   Applies the fields to a conversation, returning the updated document.
 // @property {(link: {conversationId: string, categoryId: string, relevanceScore?: number}) => Promise<Object>} replaceConversationCategory
 //   Drops every category link of the conversation, then links the given one.
-// @property {(conversationId: string) => Promise<Array<string>>} findConversationMessageIds
-//   The document ids of a conversation's messages.
 // @property {(conversationId: string) => Promise<number>} deleteConversationGraph
 //   Removes, in one transaction, the conversation's messages and message-query
-//   edges, its ownership and category edges, its file mappings and the
-//   document itself. Returns the number of messages removed.
+//   edges, its ownership, category and folder edges, its file mappings and
+//   the document itself. Returns the number of messages removed.
 // Implemented by adapters/arangodb/conversation-store. Wired by the legacy
 // chat-history service during the migration; the host injects it once that
 // service moves.

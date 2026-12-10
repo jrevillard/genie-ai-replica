@@ -76,6 +76,62 @@ def chart_version(ref, chart):
     return (yaml.safe_load(out) or {}).get("version")
 
 
+def branch_fork_point():
+    """The merge-base of HEAD with the branch it was forked from.
+
+    A branch pipeline carries no MR context, so no CI variable names the
+    parent branch. The checkout does carry the remote branches' tips, and
+    the parent is the one whose fork point is the CLOSEST: its merge-base
+    with HEAD is the candidate commit no other candidate is newer than
+    (every other candidate is an ancestor of it — a branch stacked on a
+    non-default parent, a hotfix off a release branch, has its default-
+    branch fork point BELOW the parent's tip). Merging against
+    `origin/main` instead resolves to the DEFAULT branch's fork point
+    (#2396), and the range then swallows the whole parent stack: the gate
+    judges chart pairs this change never made.
+
+    Candidates whose merge-base is HEAD itself (the branch pushed to its
+    own remote ref) are skipped. Incomparable candidates (two sibling
+    branches that forked from each other mid-history) tie-break on the
+    newest commit date. When no remote ref yields a usable base — a
+    checkout without remote refs — `origin/main` is the fallback: for
+    every branch it actually fits, it IS the parent.
+
+    Returns None when even the fallback has no usable base (the caller's
+    last-resort path).
+    """
+    _, head = git("rev-parse", "HEAD")
+    candidates = set()
+    rc, refs = git("for-each-ref", "--format=%(refname)", "refs/remotes/origin/")
+    if rc == 0:
+        for ref in refs.split("\n"):
+            if not ref or ref.endswith("/HEAD"):
+                continue
+            rc, base = git("merge-base", "HEAD", ref)
+            if rc == 0 and base and base != head:
+                candidates.add(base)
+    if not candidates:
+        rc, base = git("merge-base", "HEAD", "origin/main")
+        if rc == 0 and base and base != head:
+            candidates.add(base)
+    if not candidates:
+        return None
+    maximal = [
+        sha
+        for sha in candidates
+        if not any(
+            other != sha and git("merge-base", "--is-ancestor", sha, other)[0] == 0
+            for other in candidates
+        )
+    ]
+    if len(maximal) > 1:
+        maximal.sort(
+            key=lambda sha: git("show", "-s", "--format=%ct", sha)[1] or "0",
+            reverse=True,
+        )
+    return maximal[0]
+
+
 def chart_commits():
     """The chart-touching commits of THIS change, newest first.
 
@@ -115,30 +171,29 @@ def chart_commits():
     # chart-touching commits of HEAD" can then be one branch commit and
     # one from the other side — the exact laundering the MR path above
     # exists to prevent (a bump on the other side makes an unbumped
-    # change here read as bumped). The merge-base with the default
-    # branch is the same boundary the MR path uses.
-    rc, out = git("merge-base", "HEAD", "origin/main")
-    if rc == 0 and out:
-        _, head_sha = git("rev-parse", "HEAD")
-        if out != head_sha:
-            rc, log = git(
-                "log", "--no-merges", "--format=%H", f"{out}..HEAD", "--", *WATCHED
-            )
-            if rc == 0:
-                # Zero chart commits in the merge-base range IS the answer
-                # (#2381), the same shape as the diff-base range above: the
-                # branch's older chart commits are already in the default
-                # branch, so comparing them would judge a pair this change
-                # never touched.
-                return log.split("\n") if log else None
-    # No merge-base either (a shallow checkout without the default
-    # branch) — or HEAD is already inside the default branch (the push
-    # to it, or a fully-merged branch being re-pushed): there the
-    # merge-base range is empty BY CONSTRUCTION and says nothing about
-    # the push, so the last two chart commits of HEAD are exactly the
-    # pair the gate must judge. Weaker than a bounded range, but the
-    # gate still compares two commits of THIS history rather than
-    # nothing.
+    # change here read as bumped). The fork point of the branch's own
+    # parent is that boundary — the DEFAULT branch's fork point would
+    # swallow a non-default parent's whole stack (#2396).
+    base = branch_fork_point()
+    if base:
+        rc, log = git(
+            "log", "--no-merges", "--format=%H", f"{base}..HEAD", "--", *WATCHED
+        )
+        if rc == 0:
+            # Zero chart commits in the merge-base range IS the answer
+            # (#2381), the same shape as the diff-base range above: the
+            # branch's older chart commits are already in its parent, so
+            # comparing them would judge a pair this change never
+            # touched.
+            return log.split("\n") if log else None
+    # No fork point either (a shallow checkout without remote refs) —
+    # or HEAD is already the tip of every remote branch it descends
+    # from (the push to the default branch itself, or a fully-merged
+    # branch being re-pushed): there the merge-base range is empty BY
+    # CONSTRUCTION and says nothing about the push, so the last two
+    # chart commits of HEAD are exactly the pair the gate must judge.
+    # Weaker than a bounded range, but the gate still compares two
+    # commits of THIS history rather than nothing.
     rc, out = git("log", "--no-merges", "-2", "--format=%H", "--", *WATCHED)
     return out.split("\n") if rc == 0 and out else []
 

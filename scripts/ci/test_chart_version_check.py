@@ -9,9 +9,10 @@ the pipeline shape it runs in:
 
   * a merge-request pipeline compares the diff-base range (the change's
     own commits);
-  * a branch pipeline compares the merge-base range with the default
-    branch (the branch's own commits);
-  * a checkout WITHOUT the default branch compares the last two
+  * a branch pipeline compares the merge-base range with the branch's
+    own fork point (the branch's commits since it forked — from its
+    parent, whatever branch that is, not the default branch);
+  * a checkout WITHOUT a usable fork point compares the last two
     chart-touching commits of HEAD (the last resort).
 
 Each of those is a VERDICT, so each is pinned here. A gate that starts
@@ -121,6 +122,53 @@ def _history(repo, steps, main_count, origin_main=True, origin_at_head=False):
     return split
 
 
+def _stacked_history(repo, main_steps, parent_steps, branch_steps):
+    """A history stacked TWO deep, shaped like a branch pipeline of a
+    branch forked from a NON-default parent (#2396): main carries
+    `main_steps`, the parent branch (`prd`) forks from main's tip and
+    carries `parent_steps`, the change (`feature`) forks from the
+    parent's tip and carries `branch_steps`. The runner's remote refs
+    are modelled for all three, so the gate's fork-point scan sees the
+    same refs a real checkout carries."""
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "config", "user.email", "gate@example.org")
+    _git(repo, "config", "user.name", "Gate")
+    _git(repo, "config", "commit.gpgsign", "false")
+    _write(repo, f"{CHART}/Chart.yaml", "name: genieai-umbrella\nversion: 0.2.1\n")
+    _write(repo, f"{CHART}/values.yaml", "a: 0\n")
+    _write(repo, "README.md", "readme\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "base")
+
+    version, value = 1, 0
+
+    def _apply(steps):
+        nonlocal version, value
+        for kind in steps:
+            if kind in (CHART_NOBUMP, CHART_BUMP):
+                value += 1
+                _write(repo, f"{CHART}/values.yaml", f"a: {value}\n")
+                if kind == CHART_BUMP:
+                    version += 1
+                    _write(
+                        repo,
+                        f"{CHART}/Chart.yaml",
+                        f"name: genieai-umbrella\nversion: 0.2.{version}\n",
+                    )
+            else:
+                _write(repo, "README.md", f"readme {kind}\n")
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "-qm", kind)
+
+    _apply(main_steps)
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _git(repo, "checkout", "-q", "-b", "prd")
+    _apply(parent_steps)
+    _git(repo, "update-ref", "refs/remotes/origin/prd", "HEAD")
+    _git(repo, "checkout", "-q", "-b", "feature")
+    _apply(branch_steps)
+    _git(repo, "update-ref", "refs/remotes/origin/feature", "HEAD")
+
 def _merge_result(repo):
     """The merge-result checkout a merge-request pipeline tests against:
     a merge commit whose second parent is the branch — unless the branch
@@ -165,6 +213,21 @@ def gate(tmp_path):
     return _drive
 
 
+@pytest.fixture
+def stacked_gate(tmp_path):
+    """Drive the gate over a TWO-deep stacked history (main -> prd ->
+    feature). Same per-call directory policy as `gate`."""
+    made = itertools.count()
+
+    def _drive_stacked(main_steps, parent_steps, branch_steps):
+        repo = tmp_path / f"history-{next(made)}"
+        repo.mkdir()
+        _stacked_history(repo, main_steps, parent_steps, branch_steps)
+        return _run(repo)
+
+    return _drive_stacked
+
+
 def test_a_branch_change_that_touches_no_chart_is_not_judged_on_older_commits(gate):
     """The branch pipeline's merge-base range holds no chart commit: the
     change made none, so the gate says so. Before #2381 it fell through
@@ -198,6 +261,62 @@ def test_a_branch_change_that_bumps_the_version_passes(gate):
     code, first = gate([OTHER, CHART_BUMP], main_count=1)
     assert code == 0
     assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
+
+
+def test_a_branch_stacked_on_a_non_default_parent_is_not_judged_on_the_parent_stack(stacked_gate):
+    """The #2396 shape: the change (`feature`) forks from a non-default
+    parent (`prd`), whose own stack ends in an UNBUMPED chart pair. The
+    change touches no chart, so its range — from ITS fork point, the
+    parent's tip — holds zero chart commits and the gate says so.
+    Merged against origin/main instead, the range reaches back to the
+    default branch's fork point and swallows the parent's stack: the
+    gate would FAIL on a pair the change never made."""
+    code, first = stacked_gate(
+        main_steps=[CHART_BUMP],
+        parent_steps=[CHART_NOBUMP, CHART_NOBUMP],
+        branch_steps=[OTHER],
+    )
+    assert code == 0
+    assert first == "no chart commits in this change — nothing to check"
+
+
+def test_a_branch_stacked_on_a_non_default_parent_with_a_bumped_stack(stacked_gate):
+    """Same shape with the parent's pair BUMPED: the verdict must still
+    be the range-empty answer, not a pass that silently validated the
+    parent's pair — the change made nothing, and the words say so."""
+    code, first = stacked_gate(
+        main_steps=[CHART_BUMP],
+        parent_steps=[CHART_BUMP, CHART_BUMP],
+        branch_steps=[OTHER],
+    )
+    assert code == 0
+    assert first == "no chart commits in this change — nothing to check"
+
+
+def test_a_stacked_branch_still_fails_its_own_unbumped_change(stacked_gate):
+    """The fork-point fix must not neuter the gate on stacked branches:
+    a change that touches the chart from its parent's tip and leaves the
+    version behind still FAILS — the pair it judges is its own commit
+    against the parent's tip, the state the change starts from."""
+    code, first = stacked_gate(
+        main_steps=[CHART_BUMP],
+        parent_steps=[CHART_BUMP],
+        branch_steps=[CHART_NOBUMP],
+    )
+    assert code == 1
+    assert first.startswith("FAIL: the chart's content changed without a version bump.")
+
+
+def test_a_stacked_branch_that_bumps_its_own_change_passes(stacked_gate):
+    """A stacked change that moves the version with its content passes —
+    judged against its parent's tip, exactly the pair it made."""
+    code, first = stacked_gate(
+        main_steps=[CHART_BUMP],
+        parent_steps=[CHART_NOBUMP],
+        branch_steps=[CHART_BUMP],
+    )
+    assert code == 0
+    assert first == "the chart's version moved 0.2.2 -> 0.2.3 with its content"
 
 
 def test_the_merge_request_range_is_judged_on_its_own_commits(gate):

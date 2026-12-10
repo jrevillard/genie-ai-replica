@@ -19,8 +19,6 @@ import contextlib
 import logging
 import os
 import re
-import signal
-import sys
 from contextlib import contextmanager
 from urllib.parse import urlparse
 
@@ -36,6 +34,9 @@ from opentelemetry.trace import Status, StatusCode
 
 _provider = None
 _meter_provider = None
+# The per-service identity the setup was given — the meter scope reads it,
+# so a service's metrics and its traces carry the same name.
+_SERVICE_NAME = ""
 
 # Shared PII keys — import from here in all services to avoid duplication
 # PII key patterns — case-insensitive regex. Mirrors the Node side
@@ -576,7 +577,8 @@ def setup_tracing(service_name: str) -> None:
     docker-compose always provides a value, so it cannot be used as
     the gate.
     """
-    global _provider, _meter_provider
+    global _provider, _meter_provider, _SERVICE_NAME
+    _SERVICE_NAME = service_name
 
     if os.getenv("ENABLE_OBSERVABILITY") != "1":
         return
@@ -731,26 +733,13 @@ def setup_tracing(service_name: str) -> None:
     except Exception as exc:
         logging.getLogger(__name__).warning("Failed to initialize OTel MeterProvider — metrics disabled: %s", exc)
 
+    # The flush rides the process's normal exit: the server owns SIGTERM
+    # and SIGINT, finishes the requests in flight, and the process then
+    # exits — and `atexit` runs the flush. Installing a handler of our own
+    # would either lose to the server's (the flush promise kept, the
+    # graceful shutdown kept) or win over it (the flush promise kept, the
+    # graceful shutdown lost, the in-flight requests cut).
     atexit.register(shutdown)
-
-    # Handle SIGTERM (Docker/Swarm sends SIGTERM on stop) and SIGINT
-    # (interactive Ctrl+C). `signal.signal()` is only valid in the main
-    # thread of the main interpreter — uvicorn's worker-thread model
-    # raises ValueError if init runs in a worker. `atexit` already
-    # handles shutdown on normal exit; the signal hooks are best-effort
-    # and degrade silently if the thread model forbids it.
-    for _signame in (signal.SIGTERM, signal.SIGINT):
-        try:
-            signal.signal(_signame, _sigterm_handler)
-        except (ValueError, OSError):
-            # Worker thread or non-main interpreter — atexit still
-            # handles graceful shutdown. Log at debug level to avoid
-            # noisy warnings in multi-worker deployments.
-            logging.getLogger(__name__).debug(
-                f"signal.signal({_signame}) unavailable in this thread "
-                "(likely a uvicorn worker); falling back to atexit-only "
-                "shutdown."
-            )
 
 
 def get_tracer(name: str = __name__):
@@ -847,21 +836,11 @@ class _SpanContext:
 def get_meter() -> metrics.Meter:
     """Return a meter from the global MeterProvider for creating custom instruments.
 
-    Safe to call before ``setup_tracing()`` — returns a no-op meter.
-
-    The instrumentation-scope name resolves with the same precedence
-    ``setup_tracing`` uses for the resource's ``service.name``:
-    ``OTEL_SERVICE_NAME`` first, then the legacy ``SERVICE_NAME``. This
-    function takes no arguments — ``setup_tracing`` is what accepts a
-    per-service default, and compose supplies the OTel-spec var instead.
-    Reading ``SERVICE_NAME`` alone gave every Python service the scope
-    name ``"unknown"`` while its traces carried the real name, so
-    instruments could not be attributed per service.
+    Safe to call before ``setup_tracing()`` — returns a no-op meter. The scope
+    carries the same fixed identity as the resource: the service name the
+    setup was given and the fixed version, never an environment override.
     """
-    return metrics.get_meter(
-        os.getenv("OTEL_SERVICE_NAME") or os.getenv("SERVICE_NAME", "unknown"),
-        os.getenv("OTEL_SERVICE_VERSION") or os.getenv("SERVICE_VERSION", "1.0.0"),
-    )
+    return metrics.get_meter(_SERVICE_NAME or "unknown", "1.0.0")
 
 
 def shutdown() -> None:
@@ -890,11 +869,7 @@ def shutdown() -> None:
 
 def _reset() -> None:
     """Reset module state. Only for testing."""
-    global _provider, _meter_provider
+    global _provider, _meter_provider, _SERVICE_NAME
     _provider = None
     _meter_provider = None
-
-
-def _sigterm_handler(signum, frame):
-    shutdown()
-    sys.exit(0)
+    _SERVICE_NAME = ""

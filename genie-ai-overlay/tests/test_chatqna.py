@@ -5,6 +5,7 @@ import contextlib
 import copy
 import json
 from datetime import date
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -39,6 +40,47 @@ def _translation_count_capability_available():
     chatqna_module._TRANSLATION_COUNT_UNAVAILABLE = False
     yield
     chatqna_module._TRANSLATION_COUNT_UNAVAILABLE = original
+
+
+# ---------------------------------------------------------------------------
+# Entry-module init order
+# ---------------------------------------------------------------------------
+
+
+class TestInitOrder:
+    """chatqna/metrics.py creates its instruments at module level from
+    `get_meter()`, so the instrumentation scope those instruments carry is
+    the one `get_meter` resolves at the moment the import runs. The entry
+    module must therefore run `setup_tracing("genieai-chatqna")` — which
+    stores the fixed per-service name the scope reads — BEFORE the
+    `from metrics import ...`; an import auto-sorter that hoists the metrics
+    import back to the top pins every chatqna instrument to the scope
+    "unknown" while its traces carry the real name."""
+
+    def test_setup_tracing_precedes_the_metrics_import(self):
+        source = Path(chatqna_module.__file__).read_text(encoding="utf-8")
+        tree = ast.parse(source)
+
+        metrics_import_line = None
+        setup_line = None
+        for node in tree.body:
+            if metrics_import_line is None and isinstance(node, ast.ImportFrom) and node.module == "metrics":
+                metrics_import_line = node.lineno
+            if (
+                setup_line is None
+                and isinstance(node, ast.Expr)
+                and isinstance(node.value, ast.Call)
+                and isinstance(node.value.func, ast.Name)
+                and node.value.func.id == "setup_tracing"
+            ):
+                setup_line = node.lineno
+        assert metrics_import_line is not None, "the entry module stopped importing metrics"
+        assert setup_line is not None, "the entry module stopped calling setup_tracing"
+        assert setup_line < metrics_import_line, (
+            f"setup_tracing (line {setup_line}) must run before the metrics import (line "
+            f"{metrics_import_line}): the import creates chatqna's instruments with the scope "
+            "get_meter resolves at that moment"
+        )
 
 
 # ---------------------------------------------------------------------------

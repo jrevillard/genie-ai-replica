@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 import urllib.error
@@ -55,6 +56,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import run_eval
 from protocol.drivers import run_one_case_c
 
 # The agent's span names — ONE place names them (the span-name config the
@@ -192,6 +194,18 @@ def _services(trace: dict) -> set[str]:
     }
 
 
+def eval_bearer() -> str | None:
+    """The eval's own user bearer, in the header form the BFF forwards.
+
+    ``run_eval`` refreshes ``E2E_BEARER_TOKEN`` in-run from the ``EVAL_KC_*``
+    ROPC credentials when configured; ``None`` when no token is available
+    (the rows then record the seam's honest 401).
+    """
+    run_eval._maybe_refresh_token()
+    token = os.getenv("E2E_BEARER_TOKEN", "").strip()
+    return f"Bearer {token}" if token else None
+
+
 def run(
     agent_url: str,
     traces_url: str,
@@ -199,10 +213,16 @@ def run(
     deadline_ms: int,
     trace_timeout_s: float,
 ) -> dict:
+    # The caller's realm bearer is resolved HERE, the eval layer that owns
+    # the token machinery (the protocol layer stays bearer-agnostic): a
+    # TTL-bounded refresh before each case (`_maybe_refresh_token` is a
+    # no-op until the margin is crossed). A 401 mid-case is recorded as the
+    # row's outcome — there is no per-row retry.
     rows: list[dict] = []
     for case in cases:
         started = time.time()
-        row = run_one_case_c(case, base_url=agent_url, deadline_ms=deadline_ms)
+        bearer = eval_bearer()
+        row = run_one_case_c(case, base_url=agent_url, deadline_ms=deadline_ms, bearer=bearer)
         row["wall_s"] = round(time.time() - started, 1)
         trace_id = row.get("trace_id")
         row["trace_id"] = trace_id

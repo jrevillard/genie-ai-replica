@@ -54,7 +54,7 @@ def _drive(monkeypatch, trace_payload, outcome: str = "answered", trace_id="abc1
     monkeypatch.setattr(
         runner,
         "run_one_case_c",
-        lambda case, base_url=None, deadline_ms=None: {
+        lambda case, base_url=None, deadline_ms=None, bearer=None: {
             "id": case["id"],
             "outcome": outcome,
             "trace_id": trace_id,
@@ -120,7 +120,7 @@ def _driver_only(monkeypatch, outcome: str = "answered"):
     monkeypatch.setattr(
         runner,
         "run_one_case_c",
-        lambda case, base_url=None, deadline_ms=None: {
+        lambda case, base_url=None, deadline_ms=None, bearer=None: {
             "id": case["id"],
             "outcome": outcome,
             "trace_id": "abc123",
@@ -410,3 +410,41 @@ def test_the_exit_code_of_a_run_that_did_not_answer_is_six(monkeypatch, tmp_path
         _exit_code(monkeypatch, tmp_path, _trace("agent.model_call"), outcome="error")
         == 6
     )
+
+
+def test_the_eval_bearer_is_the_realm_token(monkeypatch):
+    """The anchor resolves the caller's bearer at the eval layer, in the
+    header form the BFF forwards."""
+    monkeypatch.setattr(runner.run_eval, "_maybe_refresh_token", lambda *a, **k: False)
+    monkeypatch.setenv("E2E_BEARER_TOKEN", "a-real-token")
+    assert runner.eval_bearer() == "Bearer a-real-token"
+
+
+def test_the_eval_bearer_is_none_without_a_realm_token(monkeypatch):
+    monkeypatch.setattr(runner.run_eval, "_maybe_refresh_token", lambda *a, **k: False)
+    monkeypatch.delenv("E2E_BEARER_TOKEN", raising=False)
+    assert runner.eval_bearer() is None
+
+
+def test_the_bearer_resolution_refreshes_the_token(monkeypatch):
+    """eval_bearer asks run_eval to refresh (the TTL check lives there)."""
+    calls = []
+    monkeypatch.setattr(runner.run_eval, "_maybe_refresh_token", lambda *a, **k: calls.append(1))
+    monkeypatch.setenv("E2E_BEARER_TOKEN", "a-token")
+    assert runner.eval_bearer() == "Bearer a-token"
+    assert calls == [1]
+
+
+def test_the_run_hands_the_bearer_to_every_case(monkeypatch):
+    """The resolved bearer reaches the shipped driver: a run that resolved it
+    and dropped it would 401 every row."""
+    seen = []
+    monkeypatch.setattr(runner, "eval_bearer", lambda: "Bearer the-token")
+    def _record(case, base_url=None, deadline_ms=None, bearer=None):
+        seen.append(bearer)
+        return {"id": case["id"], "outcome": "error"}
+
+    monkeypatch.setattr(runner, "run_one_case_c", _record)
+    monkeypatch.setattr(runner, "_fetch_json", lambda url, timeout=60.0: {"data": []})
+    runner.run("http://agent", "http://traces", [{"id": "q1", "query": "q"}], 1000, 0.05)
+    assert seen == ["Bearer the-token"]

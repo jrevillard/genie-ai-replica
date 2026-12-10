@@ -12,8 +12,8 @@ through three rules:
     "main";
   * the VARIANT  — `opea.imageTagSuffix` on the three model-serving
     images (the reranker, the retriever, the dataprep), and
-    `agent.imageTagSuffix` on the agent-server image (the runtime
-    variants the CI publishes per harness: "-pydantic-ai",
+    `agent.runtime.imageTagSuffix` on the agent-server image (the
+    runtime variants the CI publishes per harness: "-pydantic-ai",
     "-deep-agents") — each on its tier and to nothing else (the
     variant render sets BOTH knobs, so the scoping rules are proven
     together);

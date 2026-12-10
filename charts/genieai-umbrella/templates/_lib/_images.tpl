@@ -87,7 +87,7 @@ suffix resolves to "" instead of crashing the template engine. */ -}}
 {{/*
 genieai-umbrella.agentImageTag — the tag the agent-server image is
 pulled with: the version tag, plus the VARIANT suffix for the runtime
-variant the CI publishes per harness (agent.imageTagSuffix — the
+variant the CI publishes per harness (agent.runtime.imageTagSuffix — the
 "-pydantic-ai" / "-deep-agents" builds).
 
 The same three rules the opeaImageTag helper enforces, on the agent
@@ -107,7 +107,11 @@ tag, and the pull policy keeps judging the BASE tag.
 {{- /* Parent-first: a CLEARED `agent` (null) reads as an empty map, so
 the suffix resolves to "" instead of crashing the template engine. */ -}}
 {{- $agentVals := $root.Values.agent | default dict -}}
-{{- $suffix := $agentVals.imageTagSuffix | default "" -}}
+{{- /* The suffix rides the tier's ONE runtime value (agent.runtime) —
+the value that carries the image's variant AND the runtime the
+deployment serves. */ -}}
+{{- $agentRuntime := index $agentVals "runtime" | default dict -}}
+{{- $suffix := index $agentRuntime "imageTagSuffix" | default "" -}}
 {{- printf "%s%s" $tag $suffix -}}
 {{- end -}}
 {{- end -}}

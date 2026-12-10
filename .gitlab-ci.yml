@@ -7497,6 +7497,7 @@ config:validate:
         # extensible) plus the manifest itself, which is an input to the gate.
         - "components/agent-service/**/*"
         - "components/mock-scheduler/**/*"
+        - "components/retrieval-service/**/*"
         - "scripts/ci/agent-path-packages.json"
         # The tool catalog (configs/agent/tool-catalog.json) is the
         # deployment file the suite pins (the shipped-catalog reads, the

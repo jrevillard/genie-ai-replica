@@ -610,10 +610,10 @@ async def lifespan(app: fastapi.FastAPI):
         os.getenv("AGENT_ENABLED", "0"),
     )
     # The runtime the deployment serves, RESOLVED here and not at the first
-    # run: the chart's three probes call /ready, so a deployment that names
-    # no runtime — or names one this image cannot carry — must be refused
-    # BEFORE the pod reports itself ready. A refusal that waits for the
-    # first run is a refusal the deployment never sees (the image would
+    # run: the chart's readiness probe calls /ready, so a deployment that
+    # names no runtime — or names one this image cannot carry — must be
+    # refused BEFORE the pod reports itself ready. A refusal that waits for
+    # the first run is a refusal the deployment never sees (the image would
     # serve the base loop in silence).
     global _RUNTIME_REFUSAL
     _RUNTIME_REFUSAL = ""

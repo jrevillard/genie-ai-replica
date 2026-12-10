@@ -151,8 +151,11 @@ default?*
 **Required**, on three conditions. One chart value, without a default when the agent is served,
 carries the image suffix and the runtime id; the render refuses its absence and a dissonant
 pair. The refusal also lands at startup — `/ready` fails until the runtime is resolved — because
-the assembly is lazy today (`app.py:571-577`) and the chart's three probes all call `/ready`
-(`agent-service.yaml:448-451`). And R5 names no runtime: which runtime the platform serves is not
+the assembly is lazy today (`app.py:571-577`) and the chart's readiness probe calls `/ready`,
+while the liveness and startup probes judge the process (`/health`) — a configuration refusal
+must leave the pod unready against the old, working revision, not restart-loop it (the runtime
+slice corrected this mechanism sentence: the original draft had all three probes on `/ready`).
+And R5 names no runtime: which runtime the platform serves is not
 decided here.
 
 **R6 — The pydantic-ai image.** *Ruled by the operator (2026-12-08): the image keeps being

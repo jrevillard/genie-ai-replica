@@ -1105,6 +1105,24 @@ expect_ok "the agent tier with the base pair renders" \
   $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'agent.runtime.id') \
   --set agent.runtime.id=custom-minimal-loop
 
+# 34d-2. The probe split and the runtime row, pinned on ONE render of the
+#      base pair: readiness judges the runtime (/ready), liveness and
+#      startup judge the process (/health) — a revert of either probe to
+#      /ready re-arms the crash loop a configuration refusal used to ride,
+#      and this is the gate that would catch it. The row assertion keeps
+#      the chart rendering AGENT_RUNTIME_ID from the value (the parity gate
+#      no longer compares the literal: after the mayDiffer move, no other
+#      gate reads the rendered row).
+expect_doc_contains_all "the agent tier's probes split and the runtime row renders" \
+  "Deployment:agentservice" \
+  "path: /ready" \
+  "path: /health" \
+  "name: AGENT_RUNTIME_ID" \
+  "value: custom-minimal-loop" \
+  -- $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'agent.runtime.id') \
+  --set agent.runtime.id=custom-minimal-loop
+
 expect_fail "the agent tier with a contradicting operator runtime row" \
   "agent.server.env sets AGENT_RUNTIME_ID" \
   $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \

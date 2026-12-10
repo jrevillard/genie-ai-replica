@@ -59,9 +59,10 @@ def test_ready_reflects_the_activation_flag(monkeypatch):
 
 def test_ready_refuses_a_deployment_that_names_no_runtime(monkeypatch):
     """The refusal lands at STARTUP: a deployment that names no runtime
-    never reports itself ready. The chart's three probes call /ready, so
-    the pod stays unready — a deployment that served the base loop because
-    nobody named a runtime is exactly the defect the required knob removes.
+    never reports itself ready. The chart's readiness probe calls /ready,
+    so the pod stays unready — a deployment that served the base loop
+    because nobody named a runtime is exactly the defect the required knob
+    removes.
     """
     monkeypatch.delenv("AGENT_RUNTIME_ID", raising=False)
     with TestClient(app_module.app) as client:

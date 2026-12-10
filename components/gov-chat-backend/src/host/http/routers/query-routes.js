@@ -1364,7 +1364,8 @@ module.exports = (queryService) => {
   router.post('/:queryId/conversation', async (req, res, next) => {
     try {
       const { queryId } = req.params;
-      const options = req.body;
+      // The ownership edge needs the user document key; the body does not carry it.
+      const options = { ...req.body, userKey: req.user?._key };
 
       logger.info(`Creating conversation from query ${queryId} with options: ${JSON.stringify(options)}`);
 

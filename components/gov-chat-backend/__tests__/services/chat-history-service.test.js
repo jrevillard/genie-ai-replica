@@ -164,6 +164,7 @@ describe('ChatHistoryService', () => {
       mockDb.query.mockResolvedValue(createMockCursor([]));
       const result = await chatHistoryService.createConversation({
         userId: 'user-1',
+        userKey: 'user-1',
         title: 'New Chat'
       });
       expect(mockConversations.save).toHaveBeenCalledWith(expect.objectContaining({ title: 'New Chat' }), {
@@ -176,10 +177,15 @@ describe('ChatHistoryService', () => {
       mockDb.query.mockResolvedValueOnce(createMockCursor(['Taxes'])).mockResolvedValue(createMockCursor([]));
       const result = await chatHistoryService.createConversation({
         userId: 'user-1',
+        userKey: 'user-1',
         categoryId: 'cat-1'
       });
+      // The resolved name reaches the document and the edge is written.
+      expect(mockConversations.save.mock.calls[0][0]).toMatchObject({ category: 'Taxes' });
+      expect(mockConversationCategories.save).toHaveBeenCalledWith(
+        expect.objectContaining({ _to: 'serviceCategories/cat-1' })
+      );
       expect(result).toBeDefined();
-      expect(mockDb.query).toHaveBeenCalled();
     });
   });
 
@@ -861,7 +867,7 @@ describe('ChatHistoryService', () => {
         return map[name] || createMockCollection();
       });
       mockDb.query.mockResolvedValue(createMockCursor([]));
-      const result = await chatHistoryService.createConversationFromQuery('query-1', 'user-1');
+      const result = await chatHistoryService.createConversationFromQuery('query-1', 'user-1', { userKey: 'user-1' });
       expect(mockConversations.save).toHaveBeenCalled();
       expect(result).toBeDefined();
     });

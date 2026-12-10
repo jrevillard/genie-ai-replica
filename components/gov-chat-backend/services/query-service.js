@@ -1800,7 +1800,8 @@ class QueryService {
       const conversation = await this.chatHistoryService.createConversationFromQuery(queryId, query.userId, {
         title: options.title || query.text,
         responseText: options.responseText,
-        tags: options.tags || []
+        tags: options.tags || [],
+        userKey: options.userKey
       });
 
       logger.info('QueryService.conversation_created', {

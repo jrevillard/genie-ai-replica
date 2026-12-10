@@ -962,6 +962,7 @@ describe('adapters/arangodb conversation-store', () => {
       });
       await store.replaceConversationCategory({ conversationId: 'c1', categoryId: 'cat1' });
       expect(db.query.mock.calls[0][0].query).toContain('REMOVE edge IN conversationCategories');
+      expect(Object.values(db.query.mock.calls[0][0].bindVars)).toContain('conversations/c1');
       expect(cats.save).toHaveBeenCalledWith(
         expect.objectContaining({ _from: 'conversations/c1', _to: 'serviceCategories/cat1' })
       );

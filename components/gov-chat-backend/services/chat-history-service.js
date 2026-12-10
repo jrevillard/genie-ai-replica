@@ -115,6 +115,12 @@ class ChatHistoryService {
         logger.warn('Missing required user ID');
         throw new Error('User ID is required');
       }
+      if (!conversationData.userKey) {
+        // The ownership edge needs the document key; failing here beats a
+        // saved conversation nobody can see (the edge save would reject).
+        logger.warn('Missing required user key');
+        throw new Error('User key is required');
+      }
 
       let categoryName = '';
       if (conversationData.categoryId) {
@@ -384,7 +390,9 @@ class ChatHistoryService {
 
       // A categoryId patch replaces the edge AND the displayed name.
       if (updateData.categoryId) {
-        filteredData.category = (await this.conversationStore.findCategoryName(updateData.categoryId)) || '';
+        const name = await this.conversationStore.findCategoryName(updateData.categoryId);
+        // An unknown id must not erase the stored name.
+        if (name) filteredData.category = name;
       }
 
       // The guard tests the PICKED fields: stamped first, `updated` would

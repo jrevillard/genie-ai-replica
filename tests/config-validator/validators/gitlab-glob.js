@@ -119,4 +119,4 @@ function gitlabGlobMatches(glob, repoPath) {
   return expandBraces(glob).some((expanded) => matchesSegments(expanded.split('/'), 0, parts, 0));
 }
 
-module.exports = { gitlabGlobMatches };
+module.exports = { gitlabGlobMatches, expandBraces };

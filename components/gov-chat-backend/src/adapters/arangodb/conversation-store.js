@@ -4,6 +4,19 @@
 const { aql } = require('arangojs');
 const { documentKey } = require('./document-key');
 
+// One transaction lifecycle for the connector's multi-write operations.
+async function inTransaction(db, write, action) {
+  const trx = await db.beginTransaction({ write });
+  try {
+    const result = await action(trx);
+    await trx.commit();
+    return result;
+  } catch (error) {
+    await trx.abort().catch(() => {});
+    throw error;
+  }
+}
+
 // The last message of a conversation, used by both list readers.
 // `convRef` is an AQL fragment naming the conversation key.
 const lastMessageOf = (convRef) => aql`
@@ -291,7 +304,7 @@ function createConversationStore({ getDb }) {
           FILTER folder != null
 
           FILTER ${includeArchived} ? true : (folder.isArchived == false || folder.isArchived == null)
-          FILTER ${parentFolderId} != null ? folder.parentFolderId == ${parentFolderId} : (folder.parentFolderId == null || !HAS(folder, "parentFolderId"))
+          FILTER ${parentFolderId} != null ? folder.parentFolderId == ${parentFolderId} : (folder.parentFolderId == null || folder.parentFolderId == "" || !HAS(folder, "parentFolderId"))
 
           LET conversationCount = LENGTH(
             FOR convEdge IN folderConversations
@@ -764,8 +777,7 @@ function createConversationStore({ getDb }) {
       const convFullId = `conversations/${documentKey(conversationId)}`;
       const targetFullId = targetFolderId ? `folders/${documentKey(targetFolderId)}` : null;
 
-      const trx = await db.beginTransaction({ write: ['folderConversations'] });
-      try {
+      return inTransaction(db, ['folderConversations'], async (trx) => {
         // The read must run INSIDE the transaction, or the read/remove/save
         // sequence is not atomic and two moves can both see the same state.
         // LIMIT 1 keeps the read to one batch: inside a step callback only
@@ -789,7 +801,6 @@ function createConversationStore({ getDb }) {
           if (!targetFullId) {
             await trx.step(() => db.collection('folderConversations').remove(existing._key));
           } else if (existing._from === targetFullId) {
-            await trx.commit();
             return { noChangesNeeded: true, sourceFolderId };
           } else {
             await trx.step(() => db.collection('folderConversations').remove(existing._key));
@@ -812,16 +823,45 @@ function createConversationStore({ getDb }) {
             })
           );
         } else {
-          await trx.commit();
           return { noChangesNeeded: true, sourceFolderId };
         }
 
-        await trx.commit();
         return { noChangesNeeded: false, sourceFolderId };
-      } catch (error) {
-        await trx.abort().catch(() => {});
-        throw error;
+      });
+    },
+
+    async applyFolderOrder(orders, parentFolderId = null) {
+      if (!Array.isArray(orders)) {
+        throw new TypeError('orders must be an array');
       }
+      // An entry without an order would write null over the stored value.
+      const entries = orders
+        .filter((item) => item && item.order != null)
+        .map((item) => ({ folderId: documentKey(item.folderId), order: item.order }));
+      if (entries.length === 0) return;
+
+      const db = getDb();
+      const parentKey = parentFolderId == null ? null : documentKey(parentFolderId);
+      await inTransaction(db, ['folders'], async (trx) => {
+        // One statement owns the invariant: it re-checks the parent at write
+        // time (a folder moved since the caller's check would otherwise be
+        // reordered at the wrong level) and applies every order at once.
+        const touched = await trx.step(async () => {
+          const cursor = await db.query(aql`
+            FOR o IN ${entries}
+              FOR f IN folders
+                FILTER f._key == o.folderId
+                FILTER f.parentFolderId == ${parentKey} OR (f.parentFolderId == '' AND ${parentKey} == null)
+                UPDATE f WITH { order: o.order } IN folders
+                RETURN NEW._key
+          `);
+          return cursor.all();
+        });
+        if (touched.length !== entries.length) {
+          const missed = entries.map((entry) => entry.folderId).filter((key) => !touched.includes(key));
+          throw new Error(`folder(s) ${missed.join(', ')} no longer belong to parent ${parentKey || 'root'}`);
+        }
+      });
     }
   };
 }

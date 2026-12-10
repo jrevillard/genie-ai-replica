@@ -779,6 +779,13 @@ dependencyGraph:
 #     would make the global knob inert for exactly these services — the
 #     backend among them.
 #   podDisruptionBudget: optional PDB; null disables
+#   topologySpreadConstraints: optional list of pod spread constraints
+#     (a tier that runs several replicas declares it so the replicas land
+#     on DIFFERENT nodes - without it both can land on one node, and the
+#     second replica buys nothing against a node loss; the label selector
+#     is always completed with the release's labels (an absent, null or
+#     partial one is filled in; operator labels narrow it, they can never
+#     override the release's)
 #   podAnnotations: optional map merged into the pod template metadata
 #   workingDir: optional container working directory
 #   command / args: optional container command overrides
@@ -1231,6 +1238,45 @@ okf:
     # pins this one image, and it is honoured exactly — it never receives
     # the variant suffix, because this image has no slim build.
     image: { repository: genie-ai-okf-server, tag: "" }   # "" = the global imageTag (a literal tag here pins this one image)
+    # The tier's HIGH-AVAILABILITY posture (ADR agentic-018 T13: okf-server
+    # becomes highly available BEFORE it joins the admission critical path,
+    # where it is the single authorization authority).
+    #
+    # TWO replicas: the resolver must answer while a pod is lost. The drain
+    # that runs beside it claims rows through a LEASE in the database (the
+    # owner token on the claim), so the replicas drain the same queue without
+    # claiming each other's rows.
+    #
+    # The PodDisruptionBudget is ARITHMETIC, not decorative: its
+    # minAvailable must be replicas - 1 — the budget keeps ONE pod standing
+    # through a voluntary disruption (a node drain must never take the
+    # authorization resolver down). The chart REFUSES a budget that is not
+    # replicas - 1, and refuses a replica count it cannot interpret.
+    #
+    # The spread constraint STEERS the two pods onto different nodes:
+    # without it both can land on one node, and the second replica then
+    # buys nothing against a node loss. ScheduleAnyway (not
+    # DoNotSchedule) — it is a preference the scheduler honours when
+    # another node has room, not a guarantee: a single-node cluster still
+    # runs both pods, which is the best a one-node cluster can do. The
+    # release labels are MERGED into whatever selector a constraint
+    # carries (an absent, null or partial one is completed - a nil
+    # selector matches NO pods upstream, and a constraint without the
+    # release's labels would count pods this workload does not own).
+    #
+    # PREREQUISITE: the tier is DARK by default (okf.enabled), and the
+    # Studio's detached async jobs (suggest tags, dedup analysis, bulk PII)
+    # keep their state in the pod that started them — they must move to a
+    # shared store before the OKF tier is enabled on a fleet.
+    replicas: 2
+    podDisruptionBudget: { minAvailable: 1 }
+    # The label selector is NOT here: it names the pods' labels, which
+    # carry the RELEASE name — the template fills it in, so the constraint
+    # matches whatever release installs the chart.
+    topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: ScheduleAnyway
   retrievalConfig:
     ttlMs: "30000"
     timeoutMs: "3000"

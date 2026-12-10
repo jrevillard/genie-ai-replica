@@ -56,6 +56,8 @@ jest.mock('../../services/chat-history-service', () => {
     getFolderPath: jest.fn(),
     moveConversation: jest.fn(),
     findConversationFolder: jest.fn(),
+    getOwnedConversation: jest.fn(),
+    getOwnedFolder: jest.fn(),
     db: { collection: jest.fn(() => ({ document: jest.fn() })) }
   };
 });
@@ -156,6 +158,9 @@ beforeAll(() => {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  // The ownership gate (#2466) is OPEN by default in these AC tests.
+  chatHistoryService.getOwnedConversation.mockResolvedValue({ _key: 'conv-1' });
+  chatHistoryService.getOwnedFolder.mockResolvedValue({ _key: 'f-1' });
 
   // Default: middleware passes through with valid user
   keycloakAuthService.verifyToken.mockResolvedValue({

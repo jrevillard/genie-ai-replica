@@ -53,6 +53,8 @@ jest.mock('../../services/chat-history-service', () => {
     getFolderPath: jest.fn(),
     moveConversation: jest.fn(),
     findConversationFolder: jest.fn(),
+    getOwnedConversation: jest.fn(),
+    getOwnedFolder: jest.fn(),
     db: { collection: jest.fn(() => ({ document: jest.fn() })) }
   };
 });
@@ -124,6 +126,10 @@ beforeAll(() => {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  // The ownership gate (#2466) is OPEN by default: these are wiring
+  // tests, and each gate test below overrides it for its own scenario.
+  chatHistoryService.getOwnedConversation.mockResolvedValue({ _key: 'conv-1' });
+  chatHistoryService.getOwnedFolder.mockResolvedValue({ _key: 'f-1' });
   keycloakAuthService.verifyToken.mockResolvedValue({
     sub: 'user-123',
     iss: 'http://localhost:8080/realms/genie',
@@ -769,7 +775,11 @@ describe('The identity guard answers the same 401 on every guarded route (#2426)
     ['post', '/api/chat/conversations', { title: 'Test' }],
     ['patch', '/api/chat/conversations/conv-1', { title: 'X' }],
     ['delete', '/api/chat/conversations/conv-1', null],
+    ['get', '/api/chat/conversations/conv-1', null],
+    ['get', '/api/chat/conversations/conv-1/messages', null],
     ['post', '/api/chat/conversations/conv-1/messages', { content: 'hi', sender: 'assistant' }],
+    ['post', '/api/chat/conversations/conv-1/messages/read', {}],
+    ['get', '/api/chat/conversations/conv-1/folder', null],
     ['get', '/api/chat/query/q1/messages', null],
     ['get', '/api/chat/messages/m1/query', null],
     ['post', '/api/chat/query/q1/conversation', {}],
@@ -777,6 +787,8 @@ describe('The identity guard answers the same 401 on every guarded route (#2426)
     ['get', '/api/chat/recent', null],
     ['get', '/api/chat/stats', null],
     ['get', '/api/chat/folders', null],
+    ['get', '/api/chat/folders/f-1', null],
+    ['get', '/api/chat/folders/f-1/path', null],
     ['post', '/api/chat/folders', { name: 'Test' }],
     ['get', '/api/chat/folders/search?q=test', null],
     ['post', '/api/chat/folders/reorder', { folderOrders: [{ folderId: 'f-1', order: 1 }] }],
@@ -797,5 +809,206 @@ describe('The identity guard answers the same 401 on every guarded route (#2426)
 
     expect(response.status).toBe(401);
     expect(response.body).toEqual({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
+  });
+});
+
+// ============================================================
+// The ownership gate on the id-addressed routes (#2466)
+//
+// Every id-addressed read/write verifies, before the action, that the
+// addressed record belongs to the caller (the userConversations /
+// userFolders owner edge). A foreign id and a missing one share the
+// route's one 404 — neither the service action nor its answer may
+// distinguish them.
+// ============================================================
+describe('Ownership gate (#2466)', () => {
+  beforeEach(() => {
+    chatHistoryService.getOwnedConversation.mockResolvedValue({ _key: 'conv-1' });
+    chatHistoryService.getOwnedFolder.mockResolvedValue({ _key: 'f-1' });
+  });
+
+  describe('GET /conversations/:conversationId', () => {
+    it('answers 404 and skips the read for a foreign conversation', async () => {
+      chatHistoryService.getOwnedConversation.mockResolvedValue(null);
+
+      const response = await authGet('/api/chat/conversations/conv-1');
+
+      expect(response.status).toBe(404);
+      expect(response.body).toEqual({ message: 'Conversation not found' });
+      expect(chatHistoryService.getConversation).not.toHaveBeenCalled();
+    });
+
+    it('gates with the caller user key, then reads', async () => {
+      chatHistoryService.getConversation.mockResolvedValue({ _key: 'conv-1' });
+
+      const response = await authGet('/api/chat/conversations/conv-1');
+
+      expect(response.status).toBe(200);
+      expect(chatHistoryService.getOwnedConversation).toHaveBeenCalledWith('conv-1', mockUser._key);
+      expect(chatHistoryService.getConversation).toHaveBeenCalledWith('conv-1');
+    });
+  });
+
+  describe('PATCH /conversations/:conversationId', () => {
+    it('answers 404 and skips the update for a foreign conversation', async () => {
+      chatHistoryService.getOwnedConversation.mockResolvedValue(null);
+
+      const response = await authPatch('/api/chat/conversations/conv-1', { title: 'X' });
+
+      expect(response.status).toBe(404);
+      expect(chatHistoryService.updateConversation).not.toHaveBeenCalled();
+    });
+
+    it('gates with the caller user key, then updates', async () => {
+      chatHistoryService.updateConversation.mockResolvedValue({ _key: 'conv-1', title: 'X' });
+
+      const response = await authPatch('/api/chat/conversations/conv-1', { title: 'X' });
+
+      expect(response.status).toBe(200);
+      expect(chatHistoryService.getOwnedConversation).toHaveBeenCalledWith('conv-1', mockUser._key);
+    });
+  });
+
+  describe('GET /conversations/:conversationId/messages', () => {
+    it('answers 404 and skips the read for a foreign conversation', async () => {
+      chatHistoryService.getOwnedConversation.mockResolvedValue(null);
+
+      const response = await authGet('/api/chat/conversations/conv-1/messages');
+
+      expect(response.status).toBe(404);
+      expect(chatHistoryService.getConversationMessages).not.toHaveBeenCalled();
+    });
+
+    it('gates, then reads the messages', async () => {
+      chatHistoryService.getConversationMessages.mockResolvedValue({ messages: [] });
+
+      const response = await authGet('/api/chat/conversations/conv-1/messages');
+
+      expect(response.status).toBe(200);
+      expect(chatHistoryService.getOwnedConversation).toHaveBeenCalledWith('conv-1', mockUser._key);
+      expect(chatHistoryService.getConversationMessages).toHaveBeenCalled();
+    });
+  });
+
+  describe('POST /conversations/:conversationId/messages/read', () => {
+    it('answers 404 and skips the write for a foreign conversation', async () => {
+      chatHistoryService.getOwnedConversation.mockResolvedValue(null);
+
+      const response = await authPost('/api/chat/conversations/conv-1/messages/read', {});
+
+      expect(response.status).toBe(404);
+      expect(chatHistoryService.markMessagesAsRead).not.toHaveBeenCalled();
+    });
+
+    it('gates, then marks as read', async () => {
+      chatHistoryService.markMessagesAsRead.mockResolvedValue({ count: 1 });
+
+      const response = await authPost('/api/chat/conversations/conv-1/messages/read', {});
+
+      expect(response.status).toBe(200);
+      expect(chatHistoryService.getOwnedConversation).toHaveBeenCalledWith('conv-1', mockUser._key);
+      expect(chatHistoryService.markMessagesAsRead).toHaveBeenCalled();
+    });
+  });
+
+  describe('GET /conversations/:conversationId/folder', () => {
+    it('answers the not-in-folder 404 body for a foreign conversation', async () => {
+      chatHistoryService.getOwnedConversation.mockResolvedValue(null);
+
+      const response = await authGet('/api/chat/conversations/conv-1/folder');
+
+      expect(response.status).toBe(404);
+      expect(response.body).toEqual({ message: 'Conversation not found or not in any folder', inFolder: false });
+      expect(chatHistoryService.findConversationFolder).not.toHaveBeenCalled();
+    });
+
+    it('gates, then finds the folder', async () => {
+      chatHistoryService.findConversationFolder.mockResolvedValue({ _key: 'f-1' });
+
+      const response = await authGet('/api/chat/conversations/conv-1/folder');
+
+      expect(response.status).toBe(200);
+      expect(chatHistoryService.getOwnedConversation).toHaveBeenCalledWith('conv-1', mockUser._key);
+      expect(response.body).toEqual({ folder: { _key: 'f-1' }, inFolder: true });
+    });
+  });
+
+  describe('GET /folders/:folderId', () => {
+    it('answers 404 and skips the read for a foreign folder', async () => {
+      chatHistoryService.getOwnedFolder.mockResolvedValue(null);
+
+      const response = await authGet('/api/chat/folders/f-1');
+
+      expect(response.status).toBe(404);
+      expect(response.body).toEqual({ message: 'Folder not found' });
+      expect(chatHistoryService.getFolder).not.toHaveBeenCalled();
+    });
+
+    it('gates with the caller user key, then reads', async () => {
+      chatHistoryService.getFolder.mockResolvedValue({ _key: 'f-1' });
+
+      const response = await authGet('/api/chat/folders/f-1');
+
+      expect(response.status).toBe(200);
+      expect(chatHistoryService.getOwnedFolder).toHaveBeenCalledWith('f-1', mockUser._key);
+    });
+  });
+
+  describe('PATCH /folders/:folderId', () => {
+    it('answers 404 and skips the update for a foreign folder', async () => {
+      chatHistoryService.getOwnedFolder.mockResolvedValue(null);
+
+      const response = await authPatch('/api/chat/folders/f-1', { name: 'X' });
+
+      expect(response.status).toBe(404);
+      expect(chatHistoryService.updateFolder).not.toHaveBeenCalled();
+    });
+
+    it('answers 404 when the re-parent target is a foreign folder', async () => {
+      chatHistoryService.getOwnedFolder
+        .mockResolvedValueOnce({ _key: 'f-1' }) // the addressed folder is the caller's
+        .mockResolvedValueOnce(null); // the target parent is not
+      // A resolvable cycle-check path: without it the route's own
+      // try/catch answered the same 404 for an unrelated reason and this
+      // test passed with the gate deleted.
+      chatHistoryService.getFolderPath.mockResolvedValue([{ _key: 'f-root' }]);
+
+      const response = await authPatch('/api/chat/folders/f-1', { parentFolderId: 'f-2' });
+
+      expect(response.status).toBe(404);
+      expect(chatHistoryService.updateFolder).not.toHaveBeenCalled();
+    });
+
+    it('gates both the folder and the re-parent target, then updates', async () => {
+      chatHistoryService.getFolderPath.mockResolvedValue([{ _key: 'f-root' }]);
+      chatHistoryService.updateFolder.mockResolvedValue({ _key: 'f-1', name: 'X' });
+
+      const response = await authPatch('/api/chat/folders/f-1', { parentFolderId: 'f-2' });
+
+      expect(response.status).toBe(200);
+      expect(chatHistoryService.getOwnedFolder).toHaveBeenNthCalledWith(1, 'f-1', mockUser._key);
+      expect(chatHistoryService.getOwnedFolder).toHaveBeenNthCalledWith(2, 'f-2', mockUser._key);
+    });
+  });
+
+  describe('GET /folders/:folderId/path', () => {
+    it('answers 404 and skips the read for a foreign folder', async () => {
+      chatHistoryService.getOwnedFolder.mockResolvedValue(null);
+
+      const response = await authGet('/api/chat/folders/f-1/path');
+
+      expect(response.status).toBe(404);
+      expect(chatHistoryService.getFolderPath).not.toHaveBeenCalled();
+    });
+
+    it('gates, then reads the path', async () => {
+      chatHistoryService.getFolderPath.mockResolvedValue([{ _key: 'f-1' }]);
+
+      const response = await authGet('/api/chat/folders/f-1/path');
+
+      expect(response.status).toBe(200);
+      expect(chatHistoryService.getOwnedFolder).toHaveBeenCalledWith('f-1', mockUser._key);
+      expect(chatHistoryService.getFolderPath).toHaveBeenCalledWith('f-1');
+    });
   });
 });

@@ -5216,7 +5216,7 @@ describe('rules:changes trailing-** pin (#2039)', () => {
       '    - if: "$CI_PIPELINE_SOURCE == \\"merge_request_event\\""',
       '      changes:',
       '        - "components/x/**"',
-      '    - if: "$CI_COMMIT_BRANCH"',
+      '    - if: "$CI_COMMIT_BRANCH"'
     ].join('\n');
     const bad = findTrailingDoubleStarGlobs(oneJob, expandBraces);
     expect(bad).toEqual([{ job: 'job-a', glob: 'components/x/**' }]);
@@ -5238,11 +5238,9 @@ describe('rules:changes trailing-** pin (#2039)', () => {
       '    - if: "$CI_PIPELINE_SOURCE == \\"merge_request_event\\""',
       '      changes:',
       '        paths:',
-      '          - "components/y/**"',
+      '          - "components/y/**"'
     ].join('\n');
-    expect(findTrailingDoubleStarGlobs(withPaths, expandBraces)).toEqual([
-      { job: 'job-b', glob: 'components/y/**' },
-    ]);
+    expect(findTrailingDoubleStarGlobs(withPaths, expandBraces)).toEqual([{ job: 'job-b', glob: 'components/y/**' }]);
   });
 
   test('workflow-level rules are covered too', () => {
@@ -5251,11 +5249,9 @@ describe('rules:changes trailing-** pin (#2039)', () => {
       '  rules:',
       '    - if: "$CI_PIPELINE_SOURCE == \\"schedule\\""',
       '      changes:',
-      '        - "site/**"',
+      '        - "site/**"'
     ].join('\n');
-    expect(findTrailingDoubleStarGlobs(withWorkflow, expandBraces)).toEqual([
-      { job: 'workflow', glob: 'site/**' },
-    ]);
+    expect(findTrailingDoubleStarGlobs(withWorkflow, expandBraces)).toEqual([{ job: 'workflow', glob: 'site/**' }]);
   });
 
   test('non-changes settings with the same spelling are out of scope', () => {

@@ -454,6 +454,41 @@ describe('adapters/arangodb conversation-store', () => {
     expect(Object.values(template.bindVars)).not.toContain('users/users/u1');
   });
 
+  it.each([
+    [
+      'searchConversations',
+      'userConversations',
+      { limit: 5, offset: 10, includeArchived: true },
+      ['users/u1', true, 'tax', 10, 5],
+      ['conv.title', 'conv.lastMessage', 'conv.category', 'conv.tags', 'msg.content']
+    ],
+    [
+      'searchFolders',
+      'userFolders',
+      { includeArchived: false },
+      ['users/u1', false, 'tax'],
+      ['folder.name', 'folder.description', 'parentFolderId == folder._key']
+    ]
+  ])('%s searches %s and binds its filters', async (method, collection, options, binds, predicates) => {
+    const db = fakeDb();
+
+    await createConversationStore({ getDb: () => db })[method]('u1', 'tax', options);
+
+    expect(db.query).toHaveBeenCalledTimes(1);
+    const [template] = db.query.mock.calls[0];
+    expect(template.query).toMatch(new RegExp(`IN ${collection}\\b`));
+    for (const predicate of predicates) {
+      expect(template.query).toContain(predicate);
+    }
+    // The RETURN projection, so a swapped result field goes red.
+    expect(template.query).toContain('role: edge.role');
+    // The page window is the tail of the bind list, in (offset, limit) order;
+    // the leading values are asserted by presence (arangojs dedupes equals).
+    const values = Object.values(template.bindVars);
+    expect(values).toEqual(expect.arrayContaining(binds.slice(0, -2)));
+    if (binds.length > 3) expect(values.slice(-2)).toEqual(binds.slice(-2));
+  });
+
   it('binds each query the identifier it filters on', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });

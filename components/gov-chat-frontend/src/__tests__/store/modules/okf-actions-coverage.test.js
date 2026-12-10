@@ -127,10 +127,23 @@ jest.mock('@/services/frontmatterMerge', () => ({
   __esModule: true,
   mergeFrontmatterIntoIndexMarkdown: jest.fn((md) => md)
 }));
-jest.mock('gray-matter', () => ({
-  __esModule: true,
-  default: { stringify: (body) => `---\n---\n${body}` }
-}));
+jest.mock('gray-matter', () => {
+  // The real module is CALLABLE (parse) and carries .stringify: the callable
+  // half is what safeMatter's round-trip guard reads with.
+  const matter = (text) => {
+    const m = /^---\n([\s\S]*?)\n---\n/.exec(text);
+    return { data: m ? require('js-yaml').load(m[1]) || {} : {}, content: m ? text.slice(m[0].length) : text };
+  };
+  // The real signature is (file, data) with file = {content, data}: a mock
+  // taking the body alone hides exactly the object-shape regression (#2008).
+  matter.stringify = (file, data) => {
+    const yaml = require('js-yaml')
+      .dump(data || {})
+      .trim();
+    return `---\n${yaml}\n---\n${typeof file === 'string' ? file : file.content}`;
+  };
+  return { __esModule: true, default: matter };
+});
 
 const headTestService = require('@/services/headTestService').default;
 const studioService = require('@/services/studioService').default;

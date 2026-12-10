@@ -1,0 +1,335 @@
+// Copyright (C) 2026 International Telecommunication Union (ITU)
+// SPDX-License-Identifier: Apache-2.0
+// #2481 — the detached Studio jobs survive a second replica: the job DOC in
+// ArangoDB is the cross-replica truth, the owner lease keeps a dead
+// replica's 'running' doc from running forever.
+const { createJobRegistry, LEASE_FRESH_MS } = require('../services/job-registry');
+
+function fakeDb() {
+  const dbState = { outage: false };
+  const handles = {};
+  const stores = {};
+  return {
+    collection(name) {
+      stores[name] = stores[name] || {};
+      if (handles[name]) return handles[name];
+      const store = () => (stores[name] = stores[name] || {});
+      handles[name] = {
+        save: jest.fn(async (doc, opts) => {
+          const s = store();
+          const prev = s[doc._key] || {};
+          s[doc._key] = opts && opts.overwriteMode === 'update' ? { ...prev, ...doc } : { ...doc };
+          return { ...s[doc._key] };
+        }),
+        document: jest.fn(async (k) => {
+          if (dbState.outage) {
+            const e = new Error('connect ECONNREFUSED');
+            e.code = 'ECONNREFUSED';
+            throw e;
+          }
+          const s = stores[name];
+          if (!s || !s[k]) {
+            const e = new Error('not found');
+            e.code = 404;
+            e.errorNum = 1202;
+            throw e;
+          }
+          return { ...s[k] };
+        })
+      };
+      return handles[name];
+    },
+    query: jest.fn(async (aql, vars) => {
+      // the LEASE RENEWAL: the predicate is READ FROM THE QUERY, like the real
+      // engine reads it (a mock that renews unconditionally would pass even
+      // with the ownership filter removed from the AQL).
+      const owned = aql.includes('d.owner.instance == @instance');
+      for (const s of Object.values(stores)) {
+        const d = s[vars.key];
+        if (d && (!owned || (d.owner && d.owner.instance === vars.instance))) {
+          d.owner = { instance: vars.instance, at: vars.at };
+        }
+      }
+      return { all: async () => [] };
+    }),
+    _stores: stores,
+    _state: dbState
+  };
+}
+
+const flushMirror = () => new Promise((r) => setTimeout(r, 5));
+
+describe('#2481 — the doc-backed job registry', () => {
+  test('a poll from a SECOND replica (a fresh registry, empty Map) reads the job the first one started', async () => {
+    const db = fakeDb();
+    const replicaA = createJobRegistry({ prefix: 'sg', db });
+    const replicaB = createJobRegistry({ prefix: 'sg', db });
+    const job = replicaA.create({ repo_id: 'r1' });
+    job.suggested = { topic: ['t'] };
+    job.status = 'done';
+    await replicaA.settle(job, { immediate: true });
+    // B never saw A's Map
+    const polled = await replicaB.get(job.job_id);
+    expect(polled).not.toBeNull();
+    expect(polled.status).toBe('done');
+    expect(polled.suggested).toEqual({ topic: ['t'] });
+    expect(polled.repo_id).toBe('r1');
+    // the store plumbing is not part of the payload
+    expect(polled._key).toBeUndefined();
+    expect(polled.owner).toBeUndefined();
+  });
+
+  test("a 'running' doc whose owner lease is STALE reads as failed, not running forever", async () => {
+    const db = fakeDb();
+    const replicaA = createJobRegistry({ prefix: 'bp', db });
+    const replicaB = createJobRegistry({ prefix: 'bp', db });
+    const job = replicaA.create({ repo_id: 'r1' });
+    await flushMirror();
+    // A died: its lease stops refreshing and is now older than the window
+    const doc = db._stores.okf_async_jobs[job.job_id];
+    doc.owner = { instance: 'dead-replica:1', at: new Date(Date.now() - LEASE_FRESH_MS - 1000).toISOString() };
+    const polled = await replicaB.get(job.job_id);
+    expect(polled.status).toBe('failed');
+    expect(polled.error).toBe('the replica that ran this job is gone');
+  });
+
+  test("a 'running' doc whose owner lease is FRESH reads as running", async () => {
+    const db = fakeDb();
+    const replicaA = createJobRegistry({ prefix: 'dd', db });
+    const replicaB = createJobRegistry({ prefix: 'dd', db });
+    const job = replicaA.create({ repo_id: 'r1' });
+    await flushMirror();
+    const polled = await replicaB.get(job.job_id);
+    expect(polled.status).toBe('running');
+  });
+
+  test('without a db handle the registry keeps the in-memory behavior', async () => {
+    const local = createJobRegistry({ prefix: 'sg' });
+    const job = local.create({ repo_id: 'r1' });
+    expect(await local.get(job.job_id)).toMatchObject({ job_id: job.job_id, status: 'running' });
+    expect(await local.get('sg-nope')).toBeNull();
+  });
+
+  test('a running doc with NO owner reads as failed (a pre-lease doc, or a replica that died before its first renewal)', async () => {
+    const db = fakeDb();
+    const replicaA = createJobRegistry({ prefix: 'bp', db });
+    const replicaB = createJobRegistry({ prefix: 'bp', db });
+    const job = replicaA.create({ repo_id: 'r1' });
+    await flushMirror();
+    delete db._stores.okf_async_jobs[job.job_id].owner;
+    const polled = await replicaB.get(job.job_id);
+    expect(polled.status).toBe('failed');
+    expect(polled.error).toBe('the replica that ran this job is gone');
+  });
+
+  test('a db outage on the read does NOT answer "job absent": the local Map answers instead', async () => {
+    const db = fakeDb();
+    const replicaA = createJobRegistry({ prefix: 'bp', db });
+    const job = replicaA.create({ repo_id: 'r1' });
+    await flushMirror();
+    db._state.outage = true;
+    const polled = await replicaA.get(job.job_id);
+    expect(polled).not.toBeNull();
+    expect(polled.job_id).toBe(job.job_id);
+    // ...and an unknown id is still null, not a thrown outage.
+    expect(await replicaA.get('bp-unknown')).toBeNull();
+  });
+
+  test('a rejecting db resolver on the FLOATING writes is contained (create and the debounce)', async () => {
+    const seen = [];
+    const onUnhandled = (reason) => seen.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      let fails = false;
+      const db = fakeDb();
+      const registry = createJobRegistry({
+        prefix: 'bp',
+        db: async () => {
+          if (fails) throw new Error('connect ECONNREFUSED');
+          return db;
+        }
+      });
+      const job = registry.create({ repo_id: 'r1' });
+      fails = true; // the database goes away before the progress mirror
+      job.processed = 3;
+      registry.settle(job);
+      await flushMirror();
+      await Promise.resolve();
+      expect(seen).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
+  test('a rejecting SAVE on the floating writes is contained too (create and the debounce)', async () => {
+    const seen = [];
+    const onUnhandled = (reason) => seen.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const db = fakeDb();
+      const realCollection = db.collection.bind(db);
+      let fails = false;
+      db.collection = (name) => {
+        const real = realCollection(name);
+        return {
+          ...real,
+          save: (...a) => (fails ? Promise.reject(new Error('write unavailable')) : real.save(...a))
+        };
+      };
+      const registry = createJobRegistry({ prefix: 'bp', db });
+      const job = registry.create({ repo_id: 'r1' });
+      fails = true;
+      job.processed = 3;
+      registry.settle(job);
+      await flushMirror();
+      await Promise.resolve();
+      expect(seen).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
+  test('a failed TERMINAL mirror is retried on the next beats instead of stranding a running doc', async () => {
+    jest.useFakeTimers();
+    try {
+      const db = fakeDb();
+      let fails = false;
+      const registry = createJobRegistry({
+        prefix: 'bp',
+        db: async () => {
+          if (fails) throw new Error('connect ECONNREFUSED');
+          return db;
+        }
+      });
+      const job = registry.create({ repo_id: 'r1' });
+      await jest.advanceTimersByTimeAsync(0); // the create mirror
+      fails = true;
+      job.status = 'done';
+      // The terminal write fails inside the outage; it must not reject outward.
+      await expect(registry.settle(job, { immediate: true })).resolves.toBe(false);
+      expect(db._stores.okf_async_jobs[job.job_id].status).toBe('running');
+      fails = false; // the database answers again
+      await jest.advanceTimersByTimeAsync(10000); // one beat: the retry lands
+      expect(db._stores.okf_async_jobs[job.job_id].status).toBe('done');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('the heartbeat survives an outage longer than one beat: the terminal retry still lands', async () => {
+    jest.useFakeTimers();
+    try {
+      const db = fakeDb();
+      let fails = false;
+      const registry = createJobRegistry({
+        prefix: 'bp',
+        db: async () => {
+          if (fails) throw new Error('connect ECONNREFUSED');
+          return db;
+        }
+      });
+      const job = registry.create({ repo_id: 'r1' });
+      await jest.advanceTimersByTimeAsync(0); // the create mirror
+      fails = true;
+      job.status = 'done';
+      await registry.settle(job, { immediate: true });
+      // Four more failing beats: a heartbeat that disarms when the Map has no
+      // running job would stop retrying here and never write the terminal doc.
+      for (let i = 0; i < 4; i++) await jest.advanceTimersByTimeAsync(10000);
+      fails = false;
+      await jest.advanceTimersByTimeAsync(10000);
+      expect(db._stores.okf_async_jobs[job.job_id].status).toBe('done');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('a slow CREATE write landing after the terminal one cannot revert it (writes are sequenced)', async () => {
+    const db = fakeDb();
+    const realCollection = db.collection.bind(db);
+    let release;
+    const gate = new Promise((r) => {
+      release = r;
+    });
+    let first = true;
+    db.collection = (name) => {
+      const real = realCollection(name);
+      return {
+        ...real,
+        save: async (...a) => {
+          if (first) {
+            first = false;
+            await gate; // the create write is slow (cold pool)
+            // ...and its SNAPSHOT was taken before the park: the doc it carries
+            // still says running, whatever the live object says now.
+            return real.save({ ...a[0], status: 'running' }, a[1]);
+          }
+          return real.save(...a);
+        }
+      };
+    };
+    const registry = createJobRegistry({ prefix: 'bp', db });
+    const job = registry.create({ repo_id: 'r1' }); // its write parks
+    job.status = 'done';
+    const terminal = registry.settle(job, { immediate: true });
+    await flushMirror();
+    release(); // the stale create snapshot resolves
+    await terminal; // the terminal write lands
+    await flushMirror();
+    expect(db._stores.okf_async_jobs[job.job_id].status).toBe('done');
+  });
+
+  test('a db failure inside the heartbeat is contained: no unhandled rejection, the process survives', async () => {
+    jest.useFakeTimers();
+    const seen = [];
+    const onUnhandled = (reason) => seen.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const db = fakeDb();
+      let fails = false;
+      const registry = createJobRegistry({
+        prefix: 'bp',
+        db: async () => {
+          if (fails) throw new Error('connect ECONNREFUSED');
+          return db;
+        }
+      });
+      registry.create({ repo_id: 'r1' });
+      await jest.advanceTimersByTimeAsync(0);
+      fails = true; // the database goes away under the running job
+      await jest.advanceTimersByTimeAsync(10000);
+      // flush microtasks: an unhandled rejection is reported on the next turn
+      await Promise.resolve();
+      expect(seen).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+      jest.useRealTimers();
+    }
+  });
+
+  test('the heartbeat renewal is CONDITIONAL on the owner (ADR-017 D7): a doc held by another instance is not stamped', async () => {
+    jest.useFakeTimers();
+    try {
+      const db = fakeDb();
+      const replicaA = createJobRegistry({ prefix: 'bp', db });
+      const job = replicaA.create({ repo_id: 'r1' });
+      await jest.advanceTimersByTimeAsync(0); // the create mirror
+      const own = db._stores.okf_async_jobs[job.job_id].owner.instance;
+      // One beat: the owner's lease timestamp moves.
+      const before = db._stores.okf_async_jobs[job.job_id].owner.at;
+      await jest.advanceTimersByTimeAsync(10000);
+      expect(db._stores.okf_async_jobs[job.job_id].owner.at).not.toBe(before);
+      // The doc is now held by ANOTHER instance (a takeover): A's beat must
+      // match nothing and leave the foreign lease intact.
+      db._stores.okf_async_jobs[job.job_id].owner = { instance: 'other:9', at: '2020-01-01T00:00:00.000Z' };
+      await jest.advanceTimersByTimeAsync(10000);
+      expect(db._stores.okf_async_jobs[job.job_id].owner).toEqual({
+        instance: 'other:9',
+        at: '2020-01-01T00:00:00.000Z'
+      });
+      expect(own).not.toBe('other:9');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});

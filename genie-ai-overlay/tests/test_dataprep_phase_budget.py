@@ -18,6 +18,7 @@ import asyncio
 import contextlib
 import gc
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -1109,7 +1110,11 @@ class TestThePhaseCeilingMustOutliveTheRetryLadder:
         ],
     )
     def test_the_warning_fires_exactly_when_the_ceiling_is_too_low(self, retries, per_call, phase, ceiling_ok):
-        warned = dataprep._warn_if_phase_ceiling_too_low(phase, retries, per_call)
+        # This table is about the LABEL unit: the graph budget is passed fresh so
+        # its own warning (pinned by the next test) cannot leak into the verdict.
+        warned = dataprep._warn_if_phase_ceiling_too_low(
+            phase, retries, per_call, graph_seconds=dataprep._graph_phase_worst_case_seconds() + 1.0
+        )
         waves = dataprep._phase_waves_for_reference_document()
         ladder = dataprep._one_batched_call_worst_case(retries, per_call)
         needed = max(ladder, waves * per_call)
@@ -1119,6 +1124,40 @@ class TestThePhaseCeilingMustOutliveTheRetryLadder:
         )
         assert warned is not ceiling_ok, (
             f"warned={warned} for ceiling {phase}s needing {needed}s, expected warned={not ceiling_ok}"
+        )
+
+    def test_the_graph_warning_fires_exactly_when_its_ceiling_is_too_low(self):
+        """The graph unit is ~10x the label one: its warning is its own condition.
+
+        The label table above cannot see it (both warnings share one function),
+        and the graph phase has no fallback, so a budget under its worst case is
+        a FAILED ingest, not a degraded one.
+        """
+        needed = dataprep._graph_phase_worst_case_seconds()
+        for graph, expected in [(needed - 1.0, False), (needed, False), (needed + 1.0, True)]:
+            warned = dataprep._warn_if_phase_ceiling_too_low(
+                dataprep.DATAPREP_LLM_PHASE_TIMEOUT_SECONDS,
+                dataprep.LLM_MAX_RETRIES,
+                dataprep.LLM_TIMEOUT_SECONDS,
+                graph_seconds=graph,
+            )
+            assert warned is not expected, f"graph budget {graph}s vs needed {needed}s: warned={warned}"
+
+    def test_the_graph_worst_case_is_sized_on_the_batch_unit(self):
+        """The gate bounds BATCHES: one wave costs a full batch's ladder, not one chunk's.
+
+        A chunk-unit estimate (chunks / gate) under-counts by the batch size, so a
+        budget between the two numbers passes the startup warning and still fails
+        the ingest.
+        """
+        batch_size = max(1, int(os.getenv("DATAPREP_GRAPH_BATCH_SIZE", "10")))
+        per_chunk = dataprep._one_batched_call_worst_case(dataprep.LLM_MAX_RETRIES, dataprep.LLM_TIMEOUT_SECONDS)
+        batches = -(-dataprep._PHASE_REFERENCE_CHUNKS // batch_size)
+        waves = -(-batches // max(1, dataprep.MAX_CONCURRENT_BATCHES))
+        assert dataprep._graph_phase_worst_case_seconds() == waves * batch_size * per_chunk
+        assert (
+            dataprep._graph_phase_worst_case_seconds()
+            > (-(-dataprep._PHASE_REFERENCE_CHUNKS // dataprep.MAX_CONCURRENT_BATCHES)) * per_chunk
         )
 
     def test_the_wave_count_is_what_binds_at_the_defaults(self):
@@ -1165,6 +1204,7 @@ class TestThePhaseCeilingMustOutliveTheRetryLadder:
             "DATAPREP_LLM_PHASE_TIMEOUT_SECONDS",
             "LLM_MAX_RETRIES",
             "LLM_TIMEOUT_SECONDS",
+            "graph_seconds",
         }, f"the import-time check reads {passed}, not this service's own budget knobs"
 
     def test_the_defaults_are_inside_the_constraint(self):
@@ -1529,6 +1569,64 @@ class TestTheGraphPhaseIsCeilinged:
     existed to prevent.
     """
 
+    def test_the_graph_phase_reads_its_own_budget_not_the_labelling_one(self, monkeypatch):
+        """The phase passes its own budget; the labelling ceiling stays its own (#2008 finding 5).
+
+        The graph unit is ~10x the labelling one (one sequential call per
+        chunk, no fallback) and the two budgets have opposite costs of being
+        wrong: too low on labelling degrades to file labels, too low on the
+        graph FAILS the ingest and retracts the partial graph. A single
+        ceiling forces one to be mis-sized for the other. The observable
+        contract: a graph phase runs past the labelling ceiling without
+        expiring, and expires on its own.
+        """
+        monkeypatch.setenv("VLLM_API_KEY", "test-key")
+        monkeypatch.setenv("VLLM_ENDPOINT", "http://localhost:8000")
+        monkeypatch.setenv("VLLM_MODEL_ID", "test-model")
+        # The labelling ceiling is the SHORTER one: if the graph phase read it,
+        # the already-finished call below would be cancelled and the ingest
+        # would fail.
+        monkeypatch.setattr(dataprep, "DATAPREP_LLM_PHASE_TIMEOUT_SECONDS", 0.3)
+        monkeypatch.setattr(dataprep, "DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS", 5.0)
+        monkeypatch.setattr(dataprep, "DATAPREP_LLM_PROGRESS_INTERVAL_SECONDS", 60.0)
+        # The module-level gate caches a semaphore bound to whichever event
+        # loop first used it (an earlier test's, already closed): a stale one
+        # raises inside the batch and the ingest fails for the wrong reason.
+        monkeypatch.setattr(dataprep, "_BATCH_GATE", None)
+        # The retry ladder's storm cool-down is module state another test may
+        # have pushed into the future: the batch would park in it and burn this
+        # test's 5 s budget before its first call (the same reason _cool_llm_env
+        # exists for the purge tests).
+        monkeypatch.setattr(dataprep, "_LLM_STORM_UNTIL", 0.0)
+        monkeypatch.setattr(dataprep, "_LLM_STORM_STRIKES", 0)
+        monkeypatch.setattr(dataprep, "_PHASE_CANCEL_GRACE_SECONDS", 0.2)
+        monkeypatch.setattr(dataprep, "_GRAPH_WRITER_SETTLE_SECONDS", 0.05)
+        monkeypatch.setattr(dataprep, "_global_batch_gate", lambda: asyncio.Semaphore(4))
+
+        async def scenario():
+            dp = _stub_dataprep()
+            _stub_graph_phase_ingest(dp)
+
+            def slow_but_bounded_conversion(_docs):
+                # Past the 0.3 s labelling ceiling, inside the 5 s graph budget.
+                time.sleep(0.8)
+                return []
+
+            dp.llm_transformer.convert_to_graph_documents = slow_but_bounded_conversion
+            inp = _graph_ingest_input()
+            with _patched_graph_ingest():
+                try:
+                    await dp.ingest_file_with_guardrail(inp, lock_file=None)
+                except Exception as exc:  # noqa: BLE001 - the failure mode is the assertion
+                    return exc
+            return None
+
+        failure = _run(scenario())
+        assert failure is None or "budget" not in str(getattr(failure, "__cause__", "")), (
+            f"the graph phase expired on the labelling ceiling: {failure!r} — it must read "
+            "DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS"
+        )
+
     def test_a_hung_graph_extraction_fails_the_ingest_within_the_budget(self, monkeypatch):
         from unittest.mock import AsyncMock
 
@@ -1537,7 +1635,9 @@ class TestTheGraphPhaseIsCeilinged:
         monkeypatch.setenv("VLLM_API_KEY", "test-key")
         monkeypatch.setenv("VLLM_ENDPOINT", "http://localhost:8000")
         monkeypatch.setenv("VLLM_MODEL_ID", "test-model")
-        monkeypatch.setattr(dataprep, "DATAPREP_LLM_PHASE_TIMEOUT_SECONDS", 0.4)
+        # The graph phase is sized on its OWN budget (#2008 finding 5): pinning
+        # the labelling ceiling no longer bounds it.
+        monkeypatch.setattr(dataprep, "DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS", 0.4)
         monkeypatch.setattr(dataprep, "DATAPREP_LLM_PROGRESS_INTERVAL_SECONDS", 60.0)
         monkeypatch.setattr(dataprep, "_PHASE_CANCEL_GRACE_SECONDS", 0.2)
         monkeypatch.setattr(dataprep, "_GRAPH_WRITER_SETTLE_SECONDS", 0.1)
@@ -1603,8 +1703,8 @@ class TestTheGraphPhaseIsCeilinged:
             f"the failure message is {len(cause)} chars — the status budget truncates it at "
             "500, which would cut the remedy the operator needs"
         )
-        assert "DATAPREP_LLM_PHASE_TIMEOUT_SECONDS" in cause, cause
-        assert any("DATAPREP_LLM_PHASE_TIMEOUT_SECONDS" in str(e) for e in error_texts), error_texts
+        assert "DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS" in cause, cause
+        assert any("DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS" in str(e) for e in error_texts), error_texts
         # The auto-retract is what clears the partial graph and the file's
         # Pending state. Re-ingest is manual for a legacy file; the automatic
         # re-ingest covers OKF re-indexes only.
@@ -1690,7 +1790,8 @@ class TestTheGraphPhaseIsCeilinged:
         monkeypatch.setenv("VLLM_API_KEY", "test-key")
         monkeypatch.setenv("VLLM_ENDPOINT", "http://localhost:8000")
         monkeypatch.setenv("VLLM_MODEL_ID", "test-model")
-        monkeypatch.setattr(dataprep, "DATAPREP_LLM_PHASE_TIMEOUT_SECONDS", 0.4)
+        # The graph phase's own budget (#2008 finding 5).
+        monkeypatch.setattr(dataprep, "DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS", 0.4)
         monkeypatch.setattr(dataprep, "DATAPREP_LLM_PROGRESS_INTERVAL_SECONDS", 60.0)
         monkeypatch.setattr(dataprep, "_PHASE_CANCEL_GRACE_SECONDS", 0.2)
         monkeypatch.setattr(dataprep, "_GRAPH_WRITER_SETTLE_SECONDS", 0.5)
@@ -3707,7 +3808,9 @@ class TestTheLateGraphWriteIsPurged:
         Only the tests that drive the graph phase need them; the ones that
         fail before it keep the module's own values.
         """
-        monkeypatch.setattr(dataprep, "DATAPREP_LLM_PHASE_TIMEOUT_SECONDS", phase_timeout)
+        # The GRAPH phase's budget: these tests all drive the graph phase, and
+        # since #2008 finding 5 it no longer reads the labelling ceiling.
+        monkeypatch.setattr(dataprep, "DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS", phase_timeout)
         monkeypatch.setattr(dataprep, "DATAPREP_LLM_PROGRESS_INTERVAL_SECONDS", 60.0)
         monkeypatch.setattr(dataprep, "_PHASE_CANCEL_GRACE_SECONDS", 0.2)
         monkeypatch.setattr(dataprep, "_GRAPH_WRITER_SETTLE_SECONDS", 0.05)

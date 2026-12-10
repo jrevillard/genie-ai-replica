@@ -206,10 +206,10 @@ describe('runAnalysis — the job carries the analysis result (live finding 2026
     });
 
     const job = service.startAnalysis('repo-live');
-    let snap = service.getAnalysisJob(job.job_id);
+    let snap = await service.getAnalysisJob(job.job_id);
     for (let i = 0; i < 100 && snap && snap.status === 'running'; i += 1) {
       await new Promise((r) => setTimeout(r, 5));
-      snap = service.getAnalysisJob(job.job_id);
+      snap = await service.getAnalysisJob(job.job_id);
     }
 
     expect(snap).not.toBeNull();

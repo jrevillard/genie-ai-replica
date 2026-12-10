@@ -517,6 +517,14 @@ def _is_acl_label(label: Any) -> bool:
 # budget for a slower model DOES cross one: 300 s per call is 4 x 300 = 1200 s
 # of waves, over the ceiling.
 DATAPREP_LLM_PHASE_TIMEOUT_SECONDS = positive_float_env("DATAPREP_LLM_PHASE_TIMEOUT_SECONDS", default=900.0)
+# The GRAPH phase's own budget (#2008 finding 5): its unit is the CHUNK (one
+# sequential call per chunk inside a batch thread), ~10x the labelling unit, and
+# it has NO degradation path — an expiry fails the ingest and retracts the
+# partial graph. Sharing the labelling ceiling made a shared-GPU graph phase
+# fail on documents that ingested fine while the phase was unbounded. Default:
+# the graph worst case for the reference document at the shipped knobs, with
+# the same headroom the labelling default carries over its 720 s waves.
+DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS = positive_float_env("DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS", default=1800.0)
 
 # Why a phase degraded. A phase can stop early for reasons that have DIFFERENT
 # fixes — an expired budget is fixed by raising the budget, a vLLM client that
@@ -636,12 +644,35 @@ def _phase_waves_for_reference_document(chunks: int | None = None) -> int:
     return -(-batches // max(1, MAX_CONCURRENT_BATCHES))
 
 
-def _warn_if_phase_ceiling_too_low(phase_seconds: float, retries: int, per_call_seconds: float) -> bool:
+def _graph_phase_worst_case_seconds(chunks: int | None = None) -> float:
+    """What one graph-insertion phase can cost: every batch at the full ladder.
+
+    Unlike labelling, the graph phase has NO degradation path: an expiry fails
+    the ingest and retracts the partial graph. The gate bounds BATCHES, not
+    chunks: each batch thread makes one vLLM call per chunk SEQUENTIALLY, so one
+    wave of batches costs a full batch's ladder (batch size x per-chunk call),
+    and the waves are the batch count over the gate.
+    """
+    if chunks is None:
+        chunks = _PHASE_REFERENCE_CHUNKS
+    batch_size = max(1, int(os.getenv("DATAPREP_GRAPH_BATCH_SIZE", "10")))
+    per_batch = batch_size * _one_batched_call_worst_case(LLM_MAX_RETRIES, LLM_TIMEOUT_SECONDS)
+    batches = -(-chunks // batch_size)
+    waves = -(-batches // max(1, MAX_CONCURRENT_BATCHES))
+    return waves * per_batch
+
+
+def _warn_if_phase_ceiling_too_low(
+    phase_seconds: float, retries: int, per_call_seconds: float, graph_seconds: float | None = None
+) -> bool:
     """Warn when the phase ceiling cannot outlast one call's retry ladder.
 
     Takes its arguments rather than reading the module globals so the condition
     is testable: at import time the values are already fixed, and the case worth
     testing is the one the shipped defaults never take.
+
+    ``graph_seconds`` is the graph phase's separate budget; omitted, the graph
+    unit is checked against ``phase_seconds`` (the pre-split behaviour).
 
     Returns whether it warned.
     """
@@ -652,8 +683,27 @@ def _warn_if_phase_ceiling_too_low(phase_seconds: float, retries: int, per_call_
     # large document whose calls each finish inside their own budget, because the
     # waves run back to back and share the one ceiling.
     needed = max(worst, waves * per_call_seconds)
+    graph_needed = _graph_phase_worst_case_seconds()
+    graph_budget = graph_seconds if graph_seconds is not None else phase_seconds
+    # <= not <: a budget equal to the worst case leaves zero margin for the
+    # per-wave overhead, so it is not "above" it.
+    if graph_budget <= graph_needed:
+        # No fallback in the graph phase: the warning says FAIL, not degrade.
+        logger.warning(
+            f"DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS ({graph_budget:.0f} s) does not exceed what one graph "
+            f"phase needs for the {_PHASE_REFERENCE_CHUNKS}-chunk reference document: "
+            f"{_PHASE_REFERENCE_CHUNKS} chunks / the global batch gate ({MAX_CONCURRENT_BATCHES}) "
+            f"x (1 + MODEL_LLM_MAX_RETRIES={retries}) x MODEL_LLM_TIMEOUT_SECONDS "
+            f"({per_call_seconds:.0f} s) = {graph_needed:.0f} s. "
+            "A graph phase that expires FAILS the ingest and retracts the partial graph (it has "
+            f"no fallback) — raise DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS above {graph_needed:.0f} s, "
+            "or lower DATAPREP_GRAPH_BATCH_SIZE / raise the gate to shorten the queue."
+        )
+        graph_warned = True
+    else:
+        graph_warned = False
     if phase_seconds > needed:
-        return False
+        return graph_warned
     logger.warning(
         "DATAPREP_LLM_PHASE_TIMEOUT_SECONDS (%.0f s) does not exceed what one "
         "LLM phase needs: %d waves of the %d-chunk reference document x "
@@ -678,7 +728,12 @@ def _warn_if_phase_ceiling_too_low(phase_seconds: float, retries: int, per_call_
     return True
 
 
-_warn_if_phase_ceiling_too_low(DATAPREP_LLM_PHASE_TIMEOUT_SECONDS, LLM_MAX_RETRIES, LLM_TIMEOUT_SECONDS)
+_warn_if_phase_ceiling_too_low(
+    DATAPREP_LLM_PHASE_TIMEOUT_SECONDS,
+    LLM_MAX_RETRIES,
+    LLM_TIMEOUT_SECONDS,
+    graph_seconds=DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS,
+)
 # How often a still-running phase reports progress to the ingestion log. The log
 # is the only channel an operator watches during an ingest (the admin UI reads
 # it), so a phase that is alive but slow has to say so — silence is what made
@@ -1577,7 +1632,14 @@ _LATE_WRITE_PURGE_RETRY_SECONDS = 2
 
 
 async def _gather_with_phase_budget(
-    tasks: list, *, phase: str, phase_label: str, total: int, file_id: str, write_ingestion_log
+    tasks: list,
+    *,
+    phase: str,
+    phase_label: str,
+    total: int,
+    file_id: str,
+    write_ingestion_log,
+    budget_seconds: float | None = None,
 ) -> tuple[list, bool]:
     """Run *tasks* concurrently under a wall-clock bound, reporting progress.
 
@@ -1603,7 +1665,9 @@ async def _gather_with_phase_budget(
         "dataprep.llm.phase",
         attributes={
             ATTRIBUTE_NAMES["dataprep_llm_phase"]: phase_label,
-            ATTRIBUTE_NAMES["dataprep_llm_timeout_seconds"]: DATAPREP_LLM_PHASE_TIMEOUT_SECONDS,
+            ATTRIBUTE_NAMES["dataprep_llm_timeout_seconds"]: (
+                budget_seconds if budget_seconds is not None else DATAPREP_LLM_PHASE_TIMEOUT_SECONDS
+            ),
             ATTRIBUTE_NAMES["dataprep_llm_timed_out"]: False,
         },
     ) as span:
@@ -1614,13 +1678,21 @@ async def _gather_with_phase_budget(
             total=total,
             file_id=file_id,
             write_ingestion_log=write_ingestion_log,
+            budget_seconds=budget_seconds,
         )
         span.set_attribute(ATTRIBUTE_NAMES["dataprep_llm_timed_out"], timed_out)
     return results, timed_out
 
 
 async def _gather_with_phase_budget_inner(
-    tasks: list, *, phase: str, phase_label: str, total: int, file_id: str, write_ingestion_log
+    tasks: list,
+    *,
+    phase: str,
+    phase_label: str,
+    total: int,
+    file_id: str,
+    write_ingestion_log,
+    budget_seconds: float | None = None,
 ) -> tuple[list, bool]:
     """Run *tasks* concurrently under a wall-clock bound, reporting progress.
 
@@ -1648,6 +1720,9 @@ async def _gather_with_phase_budget_inner(
         return [], False
 
     started = time.monotonic()
+    # The phase's own budget: the labelling/context phases share the LLM ceiling,
+    # the graph phase passes its own (#2008 finding 5).
+    budget = budget_seconds if budget_seconds is not None else DATAPREP_LLM_PHASE_TIMEOUT_SECONDS
     # Wrapped in submission order so a failed batch can be picked
     # deterministically: asyncio.wait hands back a set, and iterating one would
     # make "which exception aborts the ingest" depend on set ordering.
@@ -1674,7 +1749,7 @@ async def _gather_with_phase_budget_inner(
             # the shorter of the two, this single wait IS the phase deadline —
             # which is why the reporting below forces a tick whenever
             # remaining_phase <= 0 rather than relying on the interval alone.
-            remaining_phase = DATAPREP_LLM_PHASE_TIMEOUT_SECONDS - (time.monotonic() - started)
+            remaining_phase = budget - (time.monotonic() - started)
 
             settled = {t for t in pending if t.done()}
             pending -= settled
@@ -1699,7 +1774,7 @@ async def _gather_with_phase_budget_inner(
                 # whether to break lets the phase overshoot its own deadline by
                 # up to one tick, which is the difference between a bound and
                 # an approximation of one.
-                remaining_phase = DATAPREP_LLM_PHASE_TIMEOUT_SECONDS - (time.monotonic() - started)
+                remaining_phase = budget - (time.monotonic() - started)
 
             for task in sorted(done, key=lambda t: order[id(t)]):
                 # Propagate a raised task exactly as gather would — but record it
@@ -1747,7 +1822,7 @@ async def _gather_with_phase_budget_inner(
                 message = (
                     f"{phase} in progress: {len(results)}/{total} batches completed, "
                     f"{len(pending)} in flight, {now - started:.0f}s elapsed "
-                    f"(budget {DATAPREP_LLM_PHASE_TIMEOUT_SECONDS:g}s)"
+                    f"(budget {budget:g}s)"
                 )
                 logger.info(message)
                 await _safe_log(write_ingestion_log, file_id, "INFO", phase, message)
@@ -1756,7 +1831,7 @@ async def _gather_with_phase_budget_inner(
                 # longest thing in the tick. Testing the deadline against the
                 # value from before it lets the phase run another whole tick
                 # past its budget.
-                remaining_phase = DATAPREP_LLM_PHASE_TIMEOUT_SECONDS - (time.monotonic() - started)
+                remaining_phase = budget - (time.monotonic() - started)
 
                 # The log write yields the event loop for a full ingestion-log
                 # round trip. A batch that answers during it holds a complete
@@ -1862,7 +1937,7 @@ async def _gather_with_phase_budget_inner(
         # sub-second budget as "0s", which reads as a misconfiguration rather
         # than the fast test deadline it is.
         message = (
-            f"{phase} exceeded its {DATAPREP_LLM_PHASE_TIMEOUT_SECONDS:g}s budget after "
+            f"{phase} exceeded its {budget:g}s budget after "
             f"{time.monotonic() - started:.1f}s: {len(results)}/{total} batches completed, "
             f"{abandoned} abandoned."
         )
@@ -4961,6 +5036,10 @@ class GenieArangoDataprep(OpeaArangoDataprep):
                                 total=len(tasks),
                                 file_id=input.file_id,
                                 write_ingestion_log=self._write_ingestion_log,
+                                # The graph phase is sized on its own unit (#2008
+                                # finding 5): one sequential call per chunk, no
+                                # fallback.
+                                budget_seconds=DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS,
                             )
                         except Exception:
                             # A batch raised: a sibling may still be inside an
@@ -4991,13 +5070,13 @@ class GenieArangoDataprep(OpeaArangoDataprep):
                         # partial graph.
                         await self._settle_graph_writers()
                         raise Exception(
-                            f"Graph insertion exceeded its {DATAPREP_LLM_PHASE_TIMEOUT_SECONDS:g}s budget "
+                            f"Graph insertion exceeded its {DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS:g}s budget "
                             "with batches still running — the ingest failed rather than degraded a "
                             "partial graph; the document is retracted and needs a re-kick (the "
                             "automatic re-ingest covers OKF re-indexes only). A batch makes one call per "
                             "chunk sequentially (10 chunks per batch by default) and the retry "
                             "ladder repeats it, so a wedged endpoint burns far more than the ceiling: "
-                            "fix the endpoint, or raise DATAPREP_LLM_PHASE_TIMEOUT_SECONDS."
+                            "fix the endpoint, or raise DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS."
                         )
 
                     # Empty-graph refusal (P0, David 2026-09-09): a batch/model

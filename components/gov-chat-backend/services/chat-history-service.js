@@ -87,6 +87,7 @@ class ChatHistoryService {
         'saveUserConversation',
         'saveConversationCategory',
         'deleteConversationGraph',
+        'findQuery',
         'updateConversationFields',
         'replaceConversationCategory'
       ]) {
@@ -554,7 +555,7 @@ class ChatHistoryService {
       logger.info(`Linking query ${queryId} to conversation ${conversationId} via message ${messageId}`);
 
       // Ensure all IDs exist
-      const query = await this.db.collection('queries').document(queryId);
+      const query = await this.conversationStore.findQuery(queryId);
       await this.conversations.document(conversationId);
       const message = await this.messages.document(messageId);
 
@@ -698,7 +699,7 @@ class ChatHistoryService {
       logger.info(`Creating conversation from query ${queryId} for user ${userId}`);
 
       // Get the query
-      const query = await this.db.collection('queries').document(queryId);
+      const query = await this.conversationStore.findQuery(queryId);
 
       if (!query) {
         logger.warn(`Query ${queryId} not found`);

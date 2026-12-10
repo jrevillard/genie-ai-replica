@@ -231,6 +231,7 @@ describe('ChatHistoryService', () => {
       'saveUserConversation',
       'saveConversationCategory',
       'deleteConversationGraph',
+      'findQuery',
       'updateConversationFields',
       'replaceConversationCategory'
     ];

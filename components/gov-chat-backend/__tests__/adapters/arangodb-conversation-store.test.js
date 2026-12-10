@@ -1048,6 +1048,18 @@ describe('adapters/arangodb conversation-store', () => {
     }
   });
 
+  it('reads a query document by key', async () => {
+    const db = fakeDb();
+    const queries = { document: jest.fn().mockResolvedValue({ _key: 'q1', text: 't' }) };
+    db.collection = jest.fn(() => queries);
+
+    await expect(createConversationStore({ getDb: () => db }).findQuery('queries/q1')).resolves.toEqual({
+      _key: 'q1',
+      text: 't'
+    });
+    expect(queries.document).toHaveBeenCalledWith('q1');
+  });
+
   it('binds each query the identifier it filters on', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });

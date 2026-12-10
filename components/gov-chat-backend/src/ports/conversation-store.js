@@ -117,6 +117,8 @@
 //   Removes, in one transaction, the conversation's messages and message-query
 //   edges, its ownership, category and folder edges, its file mappings and
 //   the document itself. Returns the number of messages removed.
+// @property {(queryId: string) => Promise<Object>} findQuery
+//   The stored query document. Rejects when it does not exist.
 // Implemented by adapters/arangodb/conversation-store. Wired by the legacy
 // chat-history service during the migration; the host injects it once that
 // service moves.

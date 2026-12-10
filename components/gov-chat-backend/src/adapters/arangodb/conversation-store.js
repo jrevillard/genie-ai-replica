@@ -580,6 +580,10 @@ function createConversationStore({ getDb }) {
       `);
     },
 
+    async findQuery(queryId) {
+      return getDb().collection('queries').document(documentKey(queryId));
+    },
+
     async ensureMessageQueryLink({ queryId, messageId, responseType, confidenceScore }) {
       const from = `queries/${documentKey(queryId)}`;
       const to = `messages/${documentKey(messageId)}`;

@@ -72,7 +72,7 @@
 //   failures (file id + reason); one failing snapshot does not abort the others.
 // @property {(conversationId: string, messageIds?: Array<string>) => Promise<{count: number, ids: Array<string>}>} markMessagesAsRead
 //   Flags unread messages read: the named ones, or (an absent or EMPTY list)
-//   all of the conversation.
+//   all of the conversation. A non-array list rejects with a TypeError.
 // @property {(conversationId: string) => Promise<void>} touchUserConversation
 //   Stamps the last-viewed time on the owner's conversation edge; the owner
 //   is resolved by the connector.

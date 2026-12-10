@@ -617,14 +617,14 @@ describe('adapters/arangodb conversation-store', () => {
     // The key is normalized: the stored field carries the bare key.
     expect(Object.values(named.bindVars)).toEqual(expect.arrayContaining([['m1'], 'c1']));
     expect(Object.values(named.bindVars)).not.toContain('conversations/c1');
-    // The filter runs before the update.
+    // The filter (both ends) runs before the update.
     expect(named.query.indexOf('FILTER msg._key IN @')).toBeLessThan(named.query.indexOf('UPDATE msg'));
+    expect(named.query.indexOf('msg.conversationId == @')).toBeLessThan(named.query.indexOf('UPDATE msg'));
 
     await store.markMessagesAsRead('c1', null);
     expect(db.query.mock.calls[1][0].query).toContain('msg.conversationId == @');
-    // The "all" branch: the key filter is short-circuited by an empty list.
-    expect(db.query.mock.calls[1][0].query).toContain('LENGTH(@');
-    expect(Object.values(db.query.mock.calls[1][0].bindVars)).toContainEqual([]);
+    // The "all" branch, not the named one.
+    expect(db.query.mock.calls[1][0].query).not.toContain('msg._key IN @');
 
     await expect(store.markMessagesAsRead('c1', 'm1')).rejects.toThrow(/must be an array/);
   });

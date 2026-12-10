@@ -536,15 +536,23 @@ function createConversationStore({ getDb }) {
         throw new TypeError('messageIds must be an array when provided');
       }
       const ids = messageIds || [];
-      // One update statement: an empty id list means the whole conversation.
-      // The filter runs BEFORE the update (after it, it would only hide rows
-      // from the result while still writing them).
-      const updated = await all(aql`
-        FOR msg IN messages
-          FILTER (LENGTH(${ids}) == 0 OR msg._key IN ${ids}) AND msg.conversationId == ${convKey} AND msg.readStatus == false
-          UPDATE msg WITH { readStatus: true } IN messages
-          RETURN NEW._key
-      `);
+      // Two statements on purpose: a `LENGTH(@ids) == 0 OR msg._key IN @ids`
+      // filter may stop ArangoDB from using the _key primary index, and the
+      // named case is exactly the indexed one. Both filter BEFORE the update
+      // (after it, they would only hide rows while still writing them).
+      const updated = ids.length
+        ? await all(aql`
+            FOR msg IN messages
+              FILTER msg._key IN ${ids} AND msg.conversationId == ${convKey} AND msg.readStatus == false
+              UPDATE msg WITH { readStatus: true } IN messages
+              RETURN NEW._key
+          `)
+        : await all(aql`
+            FOR msg IN messages
+              FILTER msg.conversationId == ${convKey} AND msg.readStatus == false
+              UPDATE msg WITH { readStatus: true } IN messages
+              RETURN NEW._key
+          `);
       return { count: updated.length, ids: updated };
     },
 

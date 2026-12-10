@@ -390,6 +390,22 @@ describe('ChatHistoryService', () => {
   });
 
   describe('markMessagesAsRead', () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    it('swallows a failing lastViewedAt touch', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([{ _key: 'msg-1' }]));
+      jest
+        .spyOn(chatHistoryService.conversationStore, 'touchUserConversation')
+        .mockRejectedValue(new Error('db hiccup'));
+      const { logger } = require('../../shared-lib');
+
+      await expect(chatHistoryService.markMessagesAsRead('conv-1', ['msg-1'])).resolves.toMatchObject({ count: 1 });
+
+      // The rejection is handled by the chain's catch, not left unhandled.
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('db hiccup'));
+    });
+
     it('should mark messages as read', async () => {
       mockDb.query.mockResolvedValue(createMockCursor([{ _key: 'msg-1' }]));
       const result = await chatHistoryService.markMessagesAsRead('conv-1', ['msg-1']);
@@ -1027,9 +1043,9 @@ describe('ChatHistoryService', () => {
         .mockResolvedValueOnce(createMockCursor([{ _key: 'uf-1' }])) // permission check
         .mockResolvedValueOnce(createMockCursor(conversationLinks)) // folder conversations
         .mockResolvedValueOnce(createMockCursor([])) // child folders (none)
-        .mockResolvedValueOnce(createMockCursor([{ _key: 'conv-1' }])) // getConversationOwnerId (conv-1 exists)
-        .mockResolvedValueOnce(createMockCursor([{ _key: 'conv-2' }])) // getConversationOwnerId (conv-2 exists)
-        .mockResolvedValueOnce(createMockCursor([{ _key: 'conv-3' }])) // getConversationOwnerId (conv-3 exists)
+        .mockResolvedValueOnce(createMockCursor([{ _key: 'conv-1' }])) // permission check for conv-1
+        .mockResolvedValueOnce(createMockCursor([{ _key: 'conv-2' }])) // permission check for conv-2
+        .mockResolvedValueOnce(createMockCursor([{ _key: 'conv-3' }])) // permission check for conv-3
         .mockResolvedValue(createMockCursor([])); // remaining queries (userFolders edge removal, etc.)
 
       const result = await chatHistoryService.deleteFolder('folder-1', 'user-1', true, 'user-1');

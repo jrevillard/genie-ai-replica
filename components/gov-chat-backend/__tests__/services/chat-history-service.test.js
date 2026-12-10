@@ -214,7 +214,6 @@ describe('ChatHistoryService', () => {
       'saveFolderConversation',
       'removeFolderConversation',
       'moveConversationMembership',
-      'findFolderParent',
       'applyFolderOrder'
     ];
 
@@ -968,13 +967,10 @@ describe('ChatHistoryService', () => {
       };
       mockDb.beginTransaction.mockResolvedValue(mockTrx);
 
-      // Permission check + parent check for each folder
       mockDb.query
         .mockResolvedValueOnce(createMockCursor([{ _key: 'uf-1' }])) // perm folder-1
-        .mockResolvedValueOnce(createMockCursor([null])) // parent of folder-1 (null = root)
         .mockResolvedValueOnce(createMockCursor([{ _key: 'uf-2' }])) // perm folder-2
-        .mockResolvedValueOnce(createMockCursor([null])) // parent of folder-2 (null = root)
-        .mockResolvedValue(createMockCursor(['folder-1'])); // in-transaction updates
+        .mockResolvedValue(createMockCursor([2])); // the batched in-transaction update
 
       const result = await chatHistoryService.reorderFolders(
         'user-1',
@@ -1011,14 +1007,21 @@ describe('ChatHistoryService', () => {
       ).rejects.toThrow();
     });
 
-    it('should throw when folder does not belong to parent', async () => {
+    it('rejects when a folder no longer belongs to the parent (checked in the transaction)', async () => {
+      const mockTrx = {
+        step: jest.fn().mockImplementation(async (fn) => fn()),
+        commit: jest.fn().mockResolvedValue(undefined),
+        abort: jest.fn().mockResolvedValue(undefined)
+      };
+      mockDb.beginTransaction.mockResolvedValue(mockTrx);
       mockDb.query
         .mockResolvedValueOnce(createMockCursor([{ _key: 'uf-1' }])) // has permission
-        .mockResolvedValueOnce(createMockCursor(['parent-1'])); // has different parent
+        .mockResolvedValueOnce(createMockCursor([0])); // nothing updated
 
       await expect(
         chatHistoryService.reorderFolders('user-1', [{ folderId: 'folder-1', order: 1 }], 'parent-2', 'user-1')
-      ).rejects.toThrow('does not belong to the specified parent folder');
+      ).rejects.toThrow('no longer belongs');
+      expect(mockTrx.abort).toHaveBeenCalled();
     });
 
     it('should abort transaction on step failure', async () => {
@@ -1029,9 +1032,7 @@ describe('ChatHistoryService', () => {
       };
       mockDb.beginTransaction.mockResolvedValue(mockTrx);
 
-      mockDb.query
-        .mockResolvedValueOnce(createMockCursor([{ _key: 'uf-1' }])) // perm
-        .mockResolvedValueOnce(createMockCursor([null])); // parent
+      mockDb.query.mockResolvedValueOnce(createMockCursor([{ _key: 'uf-1' }])); // perm
 
       await expect(
         chatHistoryService.reorderFolders('user-1', [{ folderId: 'folder-1', order: 1 }], null, 'user-1')
@@ -1048,13 +1049,10 @@ describe('ChatHistoryService', () => {
       };
       mockDb.beginTransaction.mockResolvedValue(mockTrx);
 
-      // Permission check + parent check for each duplicate entry (4 queries total)
       mockDb.query
         .mockResolvedValueOnce(createMockCursor([{ _key: 'uf-1' }])) // perm folder-1 (first)
-        .mockResolvedValueOnce(createMockCursor([null])) // parent of folder-1
         .mockResolvedValueOnce(createMockCursor([{ _key: 'uf-1' }])) // perm folder-1 (second)
-        .mockResolvedValueOnce(createMockCursor([null])) // parent of folder-1
-        .mockResolvedValue(createMockCursor(['folder-1'])); // in-transaction updates
+        .mockResolvedValue(createMockCursor([2])); // the batched in-transaction update
 
       const result = await chatHistoryService.reorderFolders(
         'user-1',

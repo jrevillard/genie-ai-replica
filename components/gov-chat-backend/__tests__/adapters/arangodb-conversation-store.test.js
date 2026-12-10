@@ -827,21 +827,13 @@ describe('adapters/arangodb conversation-store', () => {
     });
   });
 
-  it('reads a folder parent and applies the order transactionally', async () => {
+  it('applies the folder order in one batched statement, parent re-checked', async () => {
     const db = fakeDb();
-    const folders = { update: jest.fn().mockResolvedValue({}) };
-    db.collection = jest.fn(() => folders);
     const trx = { step: jest.fn(async (fn) => fn()), commit: jest.fn(), abort: jest.fn().mockResolvedValue(undefined) };
     db.beginTransaction = jest.fn().mockResolvedValue(trx);
+    db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(2) });
     const store = createConversationStore({ getDb: () => db });
 
-    db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue('parent-1') });
-    await expect(store.findFolderParent('folders/f1')).resolves.toBe('parent-1');
-    expect(db.query.mock.calls[0][0].query).toMatch(/FOR folder IN folders\b/);
-    expect(db.query.mock.calls[0][0].query).toContain('FILTER folder._key == @');
-    expect(Object.values(db.query.mock.calls[0][0].bindVars)).toContain('f1');
-
-    db.query.mockResolvedValue({ next: jest.fn().mockResolvedValue('f1') });
     await store.applyFolderOrder(
       [
         { folderId: 'f1', order: 0 },
@@ -849,14 +841,26 @@ describe('adapters/arangodb conversation-store', () => {
       ],
       'p1'
     );
-    const [orderAql] = db.query.mock.calls[1];
-    expect(orderAql.query).toContain('FILTER f.parentFolderId == @');
-    expect(Object.values(orderAql.bindVars)).toEqual(expect.arrayContaining(['f1', 'p1', 0]));
+
+    expect(trx.step).toHaveBeenCalledTimes(1);
+    const [template] = db.query.mock.calls[0];
+    expect(template.query).toContain('FOR f IN folders');
+    expect(template.query).toContain('FILTER f.parentFolderId == @');
+    expect(template.query).toContain('UPDATE f WITH { order: o.order } IN folders');
+    expect(Object.values(template.bindVars)).toEqual(
+      expect.arrayContaining([
+        [
+          { folderId: 'f1', order: 0 },
+          { folderId: 'f2', order: 1 }
+        ],
+        'p1'
+      ])
+    );
     expect(trx.commit).toHaveBeenCalled();
 
-    // The parent moved between the check and the write: the update matches
-    // nothing and the transaction aborts.
-    db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(null) });
+    // The parent moved between the caller's check and the write: fewer rows
+    // updated than asked, so the transaction aborts.
+    db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(0) });
     await expect(store.applyFolderOrder([{ folderId: 'f3', order: 2 }], 'p1')).rejects.toThrow(/no longer belongs/);
     expect(trx.abort).toHaveBeenCalled();
   });

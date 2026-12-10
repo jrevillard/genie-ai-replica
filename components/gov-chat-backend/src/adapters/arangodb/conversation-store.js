@@ -824,37 +824,30 @@ function createConversationStore({ getDb }) {
       }
     },
 
-    async findFolderParent(folderId) {
-      const cursor = await getDb().query(aql`
-        FOR folder IN folders
-          FILTER folder._key == ${documentKey(folderId)}
-          RETURN folder.parentFolderId
-      `);
-      // || not ??: a stored empty-string parent means root, like everywhere.
-      return (await cursor.next()) || null;
-    },
-
     async applyFolderOrder(orders, parentFolderId = null) {
       const db = getDb();
+      const parentKey = parentFolderId == null ? null : documentKey(parentFolderId);
       const trx = await db.beginTransaction({ write: ['folders'] });
       try {
-        // The parent is re-checked INSIDE the transaction: a folder moved
-        // between the caller's check and this write would otherwise be
-        // reordered at the wrong level.
-        for (const { folderId, order } of orders) {
-          await trx.step(async () => {
-            const cursor = await db.query(aql`
-              FOR f IN folders
-                FILTER f._key == ${documentKey(folderId)}
-                FILTER f.parentFolderId == ${parentFolderId}
-                UPDATE f WITH { order: ${order} } IN folders
-                RETURN NEW._key
-            `);
-            const updated = await cursor.next();
-            if (!updated) {
-              throw new Error(`folder ${folderId} no longer belongs to parent ${parentFolderId || 'root'}`);
-            }
-          });
+        // One statement owns the invariant: it re-checks the parent at write
+        // time (a folder moved since the caller's check would otherwise be
+        // reordered at the wrong level) and applies every order at once.
+        const updated = await trx.step(async () => {
+          const cursor = await db.query(aql`
+            LET touched = (
+              FOR o IN ${orders}
+                FOR f IN folders
+                  FILTER f._key == o.folderId
+                  FILTER f.parentFolderId == ${parentKey} OR (f.parentFolderId == '' AND ${parentKey} == null)
+                  UPDATE f WITH { order: o.order } IN folders
+                  RETURN 1
+            )
+            RETURN LENGTH(touched)
+          `);
+          return cursor.next();
+        });
+        if (updated !== orders.length) {
+          throw new Error(`a folder no longer belongs to parent ${parentKey || 'root'}`);
         }
         await trx.commit();
       } catch (error) {

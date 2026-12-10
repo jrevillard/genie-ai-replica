@@ -94,8 +94,6 @@
 // @property {(move: {conversationId: string, targetFolderId: string|null, addedBy: string}) => Promise<{noChangesNeeded: boolean, sourceFolderId: string|null}>} moveConversationMembership
 //   Moves a conversation's folder membership in one transaction (to root when
 //   targetFolderId is null): reports whether anything changed and where it was.
-// @property {(folderId: string) => Promise<string|null>} findFolderParent
-//   The folder's parent key, null at the root.
 // @property {(orders: Array<{folderId: string, order: number}>, parentFolderId?: string|null) => Promise<void>} applyFolderOrder
 //   Applies the new ordering of several folders in one transaction, rejecting
 //   when one no longer belongs to the given parent.

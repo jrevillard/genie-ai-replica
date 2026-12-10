@@ -80,7 +80,6 @@ class ChatHistoryService {
         'saveFolderConversation',
         'removeFolderConversation',
         'moveConversationMembership',
-        'findFolderParent',
         'applyFolderOrder'
       ]) {
         if (typeof this.conversationStore[method] !== 'function') {
@@ -1384,18 +1383,12 @@ class ChatHistoryService {
         throw new Error('Invalid folder orders array');
       }
 
-      // The checks stay here; the reads and the writing transaction are the store's.
+      // The access check stays here; the parent invariant is owned by the
+      // transaction (it re-checks at write time).
       for (const item of folderOrders) {
         if (!(await this.conversationStore.hasFolderAccess(item.folderId, userKey))) {
           logger.warn(`User ${userId} does not have permission to access folder ${item.folderId}`);
           throw new ForbiddenError(`You do not have permission to access folder ${item.folderId}`);
-        }
-
-        const currentParentId = await this.conversationStore.findFolderParent(item.folderId);
-        const targetParentId = parentFolderId || null;
-        if (currentParentId !== targetParentId) {
-          logger.warn(`Folder ${item.folderId} does not belong to parent ${parentFolderId || 'root'}`);
-          throw new Error(`Folder ${item.folderId} does not belong to the specified parent folder`);
         }
       }
 

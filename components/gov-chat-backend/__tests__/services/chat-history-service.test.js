@@ -970,7 +970,7 @@ describe('ChatHistoryService', () => {
       mockDb.query
         .mockResolvedValueOnce(createMockCursor([{ _key: 'uf-1' }])) // perm folder-1
         .mockResolvedValueOnce(createMockCursor([{ _key: 'uf-2' }])) // perm folder-2
-        .mockResolvedValue(createMockCursor([2])); // the batched in-transaction update
+        .mockResolvedValue(createMockCursor(['folder-1', 'folder-2'])); // the batched in-transaction update
 
       const result = await chatHistoryService.reorderFolders(
         'user-1',
@@ -1016,11 +1016,11 @@ describe('ChatHistoryService', () => {
       mockDb.beginTransaction.mockResolvedValue(mockTrx);
       mockDb.query
         .mockResolvedValueOnce(createMockCursor([{ _key: 'uf-1' }])) // has permission
-        .mockResolvedValueOnce(createMockCursor([0])); // nothing updated
+        .mockResolvedValueOnce(createMockCursor([])); // nothing updated
 
       await expect(
         chatHistoryService.reorderFolders('user-1', [{ folderId: 'folder-1', order: 1 }], 'parent-2', 'user-1')
-      ).rejects.toThrow('no longer belongs');
+      ).rejects.toThrow(/folder-1 no longer belong/);
       expect(mockTrx.abort).toHaveBeenCalled();
     });
 
@@ -1052,7 +1052,7 @@ describe('ChatHistoryService', () => {
       mockDb.query
         .mockResolvedValueOnce(createMockCursor([{ _key: 'uf-1' }])) // perm folder-1 (first)
         .mockResolvedValueOnce(createMockCursor([{ _key: 'uf-1' }])) // perm folder-1 (second)
-        .mockResolvedValue(createMockCursor([2])); // the batched in-transaction update
+        .mockResolvedValue(createMockCursor(['folder-1', 'folder-2'])); // the batched in-transaction update
 
       const result = await chatHistoryService.reorderFolders(
         'user-1',
@@ -1082,7 +1082,6 @@ describe('ChatHistoryService', () => {
     it('should abort on first invalid folderId in mixed valid/invalid array', async () => {
       mockDb.query
         .mockResolvedValueOnce(createMockCursor([{ _key: 'uf-1' }])) // perm folder-1 (valid)
-        .mockResolvedValueOnce(createMockCursor([null])) // parent of folder-1
         .mockResolvedValueOnce(createMockCursor([])); // no permission for MISSING (invalid)
 
       await expect(

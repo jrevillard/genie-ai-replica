@@ -304,7 +304,7 @@ function createConversationStore({ getDb }) {
           FILTER folder != null
 
           FILTER ${includeArchived} ? true : (folder.isArchived == false || folder.isArchived == null)
-          FILTER ${parentFolderId} != null ? folder.parentFolderId == ${parentFolderId} : (folder.parentFolderId == null || !HAS(folder, "parentFolderId"))
+          FILTER ${parentFolderId} != null ? folder.parentFolderId == ${parentFolderId} : (folder.parentFolderId == null || folder.parentFolderId == "" || !HAS(folder, "parentFolderId"))
 
           LET conversationCount = LENGTH(
             FOR convEdge IN folderConversations
@@ -831,28 +831,35 @@ function createConversationStore({ getDb }) {
     },
 
     async applyFolderOrder(orders, parentFolderId = null) {
+      if (!Array.isArray(orders)) {
+        throw new TypeError('orders must be an array');
+      }
+      // An entry without an order would write null over the stored value.
+      const entries = orders
+        .filter((item) => item && item.order != null)
+        .map((item) => ({ folderId: documentKey(item.folderId), order: item.order }));
+      if (entries.length === 0) return;
+
       const db = getDb();
       const parentKey = parentFolderId == null ? null : documentKey(parentFolderId);
       await inTransaction(db, ['folders'], async (trx) => {
         // One statement owns the invariant: it re-checks the parent at write
         // time (a folder moved since the caller's check would otherwise be
         // reordered at the wrong level) and applies every order at once.
-        const updated = await trx.step(async () => {
+        const touched = await trx.step(async () => {
           const cursor = await db.query(aql`
-            LET touched = (
-              FOR o IN ${orders}
-                FOR f IN folders
-                  FILTER f._key == o.folderId
-                  FILTER f.parentFolderId == ${parentKey} OR (f.parentFolderId == '' AND ${parentKey} == null)
-                  UPDATE f WITH { order: o.order } IN folders
-                  RETURN 1
-            )
-            RETURN LENGTH(touched)
+            FOR o IN ${entries}
+              FOR f IN folders
+                FILTER f._key == o.folderId
+                FILTER f.parentFolderId == ${parentKey} OR (f.parentFolderId == '' AND ${parentKey} == null)
+                UPDATE f WITH { order: o.order } IN folders
+                RETURN NEW._key
           `);
-          return cursor.next();
+          return cursor.all();
         });
-        if (updated !== orders.length) {
-          throw new Error(`a folder no longer belongs to parent ${parentKey || 'root'}`);
+        if (touched.length !== entries.length) {
+          const missed = entries.map((entry) => entry.folderId).filter((key) => !touched.includes(key));
+          throw new Error(`folder(s) ${missed.join(', ')} no longer belong to parent ${parentKey || 'root'}`);
         }
       });
     }

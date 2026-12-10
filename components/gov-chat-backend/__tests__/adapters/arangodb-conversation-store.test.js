@@ -838,7 +838,7 @@ describe('adapters/arangodb conversation-store', () => {
     const db = fakeDb();
     const trx = fakeTransaction();
     db.beginTransaction = jest.fn().mockResolvedValue(trx);
-    db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(2) });
+    db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue(['f1', 'f2']) });
     const store = createConversationStore({ getDb: () => db });
 
     await store.applyFolderOrder(
@@ -867,8 +867,8 @@ describe('adapters/arangodb conversation-store', () => {
 
     // The parent moved between the caller's check and the write: fewer rows
     // updated than asked, so the transaction aborts.
-    db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(0) });
-    await expect(store.applyFolderOrder([{ folderId: 'f3', order: 2 }], 'p1')).rejects.toThrow(/no longer belongs/);
+    db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue([]) });
+    await expect(store.applyFolderOrder([{ folderId: 'f3', order: 2 }], 'p1')).rejects.toThrow(/f3 no longer belong/);
     expect(trx.abort).toHaveBeenCalled();
   });
 

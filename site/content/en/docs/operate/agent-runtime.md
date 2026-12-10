@@ -147,8 +147,9 @@ RECORDED values only: `RETRIEVER_ARANGO_SEARCH_MODE=vector` and
 `RETRIEVER_ARANGO_SEARCH_START=chunk`; anything else refuses at the
 adapter's fail-closed load, surfaced per run by the lazy runtime
 assembly (the pod boots and stays up; every agentic run is answered
-503 `run_surface_unconfigured` naming the knob, and fixing the value
-recovers without a restart). The record defines
+503 `run_surface_unconfigured` naming the knob, and the failed build
+is not cached — the corrected value is picked up at the next
+assembly). The record defines
 behavior for the recorded surface and for nothing else; a knob outside
 it is an unmeasured configuration on the governed path.
 

@@ -129,6 +129,7 @@ beforeEach(() => {
 });
 
 describe('ChatHistoryService', () => {
+  afterEach(() => jest.restoreAllMocks());
   beforeEach(async () => {
     await chatHistoryService.init();
   });
@@ -214,7 +215,9 @@ describe('ChatHistoryService', () => {
       'saveFolderConversation',
       'removeFolderConversation',
       'moveConversationMembership',
-      'applyFolderOrder'
+      'applyFolderOrder',
+      'findFolderConversationLinks',
+      'findChildFolderKeys'
     ];
 
     it.each(PORT_METHODS)('refuses a connector without %s', async (missing) => {
@@ -293,8 +296,6 @@ describe('ChatHistoryService', () => {
   });
 
   describe('addMessage', () => {
-    afterEach(() => jest.restoreAllMocks());
-
     it('should add message to conversation', async () => {
       mockDb.query.mockResolvedValue(createMockCursor([{ sequence: 0 }]));
       const result = await chatHistoryService.addMessage({
@@ -400,8 +401,6 @@ describe('ChatHistoryService', () => {
   });
 
   describe('markMessagesAsRead', () => {
-    afterEach(() => jest.restoreAllMocks());
-
     it('swallows a failing lastViewedAt touch', async () => {
       mockDb.query.mockResolvedValue(createMockCursor([{ _key: 'msg-1' }]));
       jest
@@ -871,8 +870,6 @@ describe('ChatHistoryService', () => {
   });
 
   describe('getRecentConversations', () => {
-    afterEach(() => jest.restoreAllMocks());
-
     it('forwards the key and the limit to the store', async () => {
       const store = jest
         .spyOn(chatHistoryService.conversationStore, 'findRecentConversations')
@@ -886,8 +883,6 @@ describe('ChatHistoryService', () => {
   });
 
   describe('getUserFolders', () => {
-    afterEach(() => jest.restoreAllMocks());
-
     it('delegates to the conversation store with the key and filters', async () => {
       const store = jest
         .spyOn(chatHistoryService.conversationStore, 'findUserFolders')
@@ -1099,6 +1094,31 @@ describe('ChatHistoryService', () => {
   });
 
   describe('deleteFolder', () => {
+    it('checks the child folder with the caller user key', async () => {
+      const store = chatHistoryService.conversationStore;
+      jest.spyOn(store, 'findFolderConversationLinks').mockResolvedValue([]);
+      jest.spyOn(store, 'findChildFolderKeys').mockResolvedValueOnce(['child-1']).mockResolvedValue([]);
+      const mockTrx = {
+        step: jest.fn().mockImplementation(async (fn) => fn()),
+        commit: jest.fn().mockResolvedValue(undefined),
+        abort: jest.fn().mockResolvedValue(undefined)
+      };
+      mockDb.beginTransaction.mockResolvedValue(mockTrx);
+      // Every permission check answers "yes" and its bind values are kept.
+      const checked = [];
+      mockDb.query.mockImplementation((template) => {
+        checked.push(template.values);
+        return Promise.resolve(createMockCursor([{ _key: 'edge' }]));
+      });
+
+      await chatHistoryService.deleteFolder('folder-1', 'user-1', true, 'key-9');
+
+      // The recursion used to omit the key, so the child check queried
+      // users/undefined and the child was silently left behind.
+      const childCheck = checked.find((values) => values.includes('folders/child-1'));
+      expect(childCheck).toEqual(expect.arrayContaining(['folders/child-1', 'users/key-9']));
+    });
+
     // DW-215: Verify cascade side effects (folderConversations.remove, deleteConversation, folders.remove)
     it('should cascade-remove conversation links and conversations when deleteContents=true', async () => {
       const mockTrx = {
@@ -1110,9 +1130,9 @@ describe('ChatHistoryService', () => {
 
       // 3 conversation links returned from folderConversations query
       const conversationLinks = [
-        { _key: 'fc-1', _to: 'conversations/conv-1' },
-        { _key: 'fc-2', _to: 'conversations/conv-2' },
-        { _key: 'fc-3', _to: 'conversations/conv-3' }
+        { edgeKey: 'fc-1', conversationId: 'conv-1' },
+        { edgeKey: 'fc-2', conversationId: 'conv-2' },
+        { edgeKey: 'fc-3', conversationId: 'conv-3' }
       ];
 
       mockDb.query
@@ -1130,12 +1150,17 @@ describe('ChatHistoryService', () => {
       expect(result.success).toBe(true);
       expect(result.conversationLinksDeleted).toBe(3);
 
-      // Verify folderConversations.remove called for each link (3 times)
-      const removeCalls = mockFolderConversations.remove.mock.calls;
-      expect(removeCalls.length).toBeGreaterThanOrEqual(3);
+      // Verify folderConversations.remove called for each link, by key
+      const removedKeys = mockFolderConversations.remove.mock.calls.map(([key]) => key);
+      expect(removedKeys).toEqual(expect.arrayContaining(['fc-1', 'fc-2', 'fc-3']));
 
       // Verify folders.remove called once for the folder itself
       expect(mockFolders.remove).toHaveBeenCalledWith('folder-1');
+      // Every conversation deletion checked permission with the caller's key
+      // (a missing key silently skipped all of them).
+      const permissionValues = mockDb.query.mock.calls.map(([template]) => template && template.values).flat();
+      expect(permissionValues).toContain('users/user-1');
+      expect(permissionValues).not.toContain('users/undefined');
     });
 
     it('should remove links but not conversations when deleteContents=false', async () => {

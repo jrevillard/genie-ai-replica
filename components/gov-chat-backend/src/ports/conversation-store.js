@@ -97,6 +97,10 @@
 // @property {(orders: Array<{folderId: string, order: number}>, parentFolderId?: string|null) => Promise<void>} applyFolderOrder
 //   Applies the new ordering of several folders in one transaction, rejecting
 //   when one no longer belongs to the given parent.
+// @property {(folderId: string) => Promise<Array<{edgeKey: string, conversationId: string}>>} findFolderConversationLinks
+//   The membership edges out of a folder (edge key + conversation only).
+// @property {(folderId: string) => Promise<Array<string>>} findChildFolderKeys
+//   The keys of the folders directly under it.
 // Implemented by adapters/arangodb/conversation-store. Wired by the legacy
 // chat-history service during the migration; the host injects it once that
 // service moves.

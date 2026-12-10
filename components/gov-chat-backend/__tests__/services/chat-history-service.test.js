@@ -39,7 +39,12 @@ jest.mock('../../middleware/errors', () => ({
 
 function createMockCollection() {
   return {
-    save: jest.fn().mockResolvedValue({ _key: 'doc-1' }),
+    // Like arangojs: metadata only, plus `new` when asked for it.
+    save: jest
+      .fn()
+      .mockImplementation(async (doc, opts) =>
+        opts && opts.returnNew ? { _key: 'doc-1', new: { ...doc, _key: 'doc-1' } } : { _key: 'doc-1' }
+      ),
     update: jest.fn().mockImplementation(async (_id, data, opts) => {
       if (opts && opts.returnNew) {
         return { new: { _key: _id, ...data } };

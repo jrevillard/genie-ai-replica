@@ -481,26 +481,25 @@ function createConversationStore({ getDb }) {
       const convKey = documentKey(conversationId);
       // The next sequence is read then written: two concurrent appends can
       // pick the same number (no unique index on it) -- tracked in #2497.
-      const sequenceCursor = await getDb().query(aql`
-        FOR msg IN messages
-          FILTER msg.conversationId == ${convKey}
-          SORT msg.sequence DESC
-          LIMIT 1
-          RETURN msg.sequence
-      `);
-      const latestSequence = (await sequenceCursor.next()) || 0;
+      const [latest] = await all(lastMessageOf(aql`${convKey}`));
+      const latestSequence = latest ? latest.sequence : 0;
 
-      return getDb()
+      const saved = await getDb()
         .collection('messages')
-        .save({
-          conversationId: convKey,
-          content,
-          timestamp: timestamp || new Date().toISOString(),
-          sender,
-          sequence: latestSequence + 1,
-          readStatus: readStatus !== undefined ? readStatus : true,
-          metadata: metadata || {}
-        });
+        .save(
+          {
+            conversationId: convKey,
+            content,
+            timestamp: timestamp || new Date().toISOString(),
+            sender,
+            sequence: latestSequence + 1,
+            readStatus: readStatus !== undefined ? readStatus : true,
+            metadata: metadata || {}
+          },
+          { returnNew: true }
+        );
+      // save() answers metadata only; the port promises the stored document.
+      return saved.new;
     },
 
     async ensureMessageQueryLink({ queryId, messageId, responseType, confidenceScore }) {

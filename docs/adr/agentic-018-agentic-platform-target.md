@@ -492,8 +492,9 @@ and the benchmark's config-B arm — the one that drives `noagent.pipeline`
 `agent/config.py` and `agent/lane.py`. The config-B pipeline is `measurement/noagent/`, and
 the benchmark's config-B arm drives it from there. The config-B-only knobs (the prompt
 overrides, the abstention and answer-translation gates, the confidence decay) ride in the
-kernel's knob surface — one reader per knob — and leave the service with config B when
-config B leaves it (step 8).
+kernel's knob surface, and leave the service with config B when config B leaves it — a
+departure no slice in this record schedules (step 8 is the corpus split; the legacy
+retirement of step 13 is the `legacy-query` family, not config B).
 
 ## What agent-service keeps, loses, gains
 

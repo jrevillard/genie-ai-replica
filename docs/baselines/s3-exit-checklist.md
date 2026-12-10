@@ -13,7 +13,7 @@
 | The contract suite: the declaration's own tests | `components/agent-service/tests/test_contract.py`, `test_identifiers.py` | Green (`pytest tests/`) |
 | **Continuously-proven equivalence** (story 1.9): every recorded behavior asserted against the implementation, the fixture structure integrity-checked, the four deliberate deviations pinned | `components/agent-service/tests/test_equivalence_v02.py` (the data-driven suite over the V02 fixtures) | Green — runs in CI (`test:agent-service`), no live venue |
 | Per-stage implemented behavior: retrieval semantics, reranking strategies + failure modes, query instruction, preparation pipeline | `tests/test_retrieval_semantics.py`, `test_reranking_strategies.py`, `test_query_instruction.py`, `test_preparation_*.py`, `test_search_knowledge.py`, `test_adapters_*.py` | Green |
-| Config-B equivalence runway (the E01 driver exists and is behavior-frozen to the deployed prompt surface) | `components/agent-service/measurement/noagent/` (pipeline, generation, prompt) + `components/agent-service/agent/` (config, lane) + `tests/test_measurement_noagent_*.py`; the prompt strings byte-identical to the deployed module (pinned in `test_measurement_noagent_prompt.py` + re-derived from the deployed source) | Recorded (story 1.9) |
+| Config-B equivalence runway (the E01 driver exists and is behavior-frozen to the deployed prompt surface) | `components/agent-service/measurement/noagent/` (pipeline, generation, prompt) + `components/agent-service/agent/` (config, lane) + `tests/test_measurement_noagent_*.py` + `tests/test_agent_config.py` + `tests/test_lane.py`; the prompt strings byte-identical to the deployed module (pinned in `test_measurement_noagent_prompt.py` + re-derived from the deployed source) | Recorded (story 1.9) |
 
 ## Check 2 — Authorization (enforcement and ownership)
 
@@ -46,8 +46,8 @@
 
 | Gate | Job | What it proves |
 |---|---|---|
-| agent-service pytest suite | `test:agent-service` (`.gitlab-ci.yml`) | the contract, port, preparation and noagent suites — including the V02 equivalence suite |
-| agent-service ruff | `lint:agent-service` — covers `noagent/` since story 1.9 | style/lint on the whole component |
+| agent-service pytest suite | `test:agent-service` (`.gitlab-ci.yml`) | the contract, port, preparation and config-B suites — including the V02 equivalence suite |
+| agent-service ruff | `lint:agent-service` — covers `measurement/noagent/` since story 1.9 | style/lint on the whole component |
 | OPEA-free structural gate | `config:validate` (the `tests/config-validator` tree-walking gate) | no `comps` import, no OPEA build-time download in any agent-path package (proven red once on a scratch branch, story 1.4) |
 | BFF + frontend jest suites | `test:*` lanes | the V05 §7 coverage map stays green |
 

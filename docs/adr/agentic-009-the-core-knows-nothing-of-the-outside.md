@@ -8,8 +8,9 @@
 
 ## Context
 
-The agent service is hexagonal: a core that decides (`agent/`, `preparation/`, the contract
-modules of `capabilities/`), a measurement layer that verifies a deployment (`measurement/`),
+The agent service is hexagonal: a core that decides (`agent/`, `pipelines/`, `preparation/`, the
+contract modules of `capabilities/`), a measurement layer that verifies a deployment
+(`measurement/`),
 leaf adapters that reach the corpus (`capabilities/adapters/`), and a host
 that composes (`app.py`, `assembly.py`). The dependency rules (`tests/test_architecture.py`) enforce the
 **direction** of the imports — R1 (no I/O library in the core), R2 (no cross-layer import), R3 (only the
@@ -182,7 +183,7 @@ rules above do not look for, and the ledger's empty sets do not speak about them
 counterparty's name in the concept read's error messages
 (`capabilities/executor.py:235,244`), the model endpoint's name in the no-agent path's prose
 (`measurement/noagent/generation.py:109,145`), and the deployment's `CHATQNA_*` / `VLLM_*`
-environment names (`agent/config.py:236-248`, `preparation/translation.py:104-186`). These pre-date this
+environment names (`agent/config.py:225-237`, `preparation/translation.py:104-186`). These pre-date this
 slice — the slice added the DECISION, not these strings — and they are left in place as a
 recorded residual rather than silently fixed: the no-agent path reads the deployment's
 environment names and the OpenAI-compatible wire shapes by design, and moving them behind a

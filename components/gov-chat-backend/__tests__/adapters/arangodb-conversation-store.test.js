@@ -448,9 +448,10 @@ describe('adapters/arangodb conversation-store', () => {
     const store = createConversationStore({ getDb: () => db });
     // A full document id is normalized: never users/users/<key>.
     await store.getConversationStats('users/u1');
-    const [template] = db.query.mock.calls[0];
+    const [template] = db.query.mock.calls[db.query.mock.calls.length - 1];
     expect(template.query).toMatch(/IN userConversations\b/);
     expect(Object.values(template.bindVars)).toContain('users/u1');
+    expect(Object.values(template.bindVars)).not.toContain('users/users/u1');
   });
 
   it('binds each query the identifier it filters on', async () => {

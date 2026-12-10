@@ -519,7 +519,17 @@ describe('ChatHistoryService', () => {
     it('falls back to zeroed stats when the store yields nothing', async () => {
       mockDb.query.mockResolvedValue(createMockCursor([]));
       const result = await chatHistoryService.getUserConversationStats('user-1', 'user-1');
-      expect(result).toMatchObject({ total: 0, active: 0, messageCount: 0, categoryDistribution: [] });
+      expect(result).toEqual({
+        total: 0,
+        active: 0,
+        archived: 0,
+        starred: 0,
+        messageCount: 0,
+        avgMessagesPerConversation: 0,
+        categoryDistribution: [],
+        timeDistribution: [],
+        lastUpdated: expect.any(String)
+      });
     });
   });
 

@@ -20,8 +20,10 @@ const queryLinkTraversal = (messageRef) => aql`
  */
 function createConversationStore({ getDb }) {
   const conversations = () => getDb().collection('conversations');
-  // A caller may hand a full document id ('users/u1') or the bare key.
-  const userDocId = (userKey) => `users/${documentKey(userKey)}`;
+  // A caller may hand a full document id ('users/u1') or the bare key; a
+  // missing key stays null so the filter matches nothing (the old answer)
+  // instead of throwing.
+  const userDocId = (userKey) => (userKey == null ? null : `users/${documentKey(userKey)}`);
   const all = (query) =>
     getDb()
       .query(query)

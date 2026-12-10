@@ -561,8 +561,12 @@ describe('ChatHistoryService', () => {
           };
           return map[name] || createMockCollection();
         });
-        const result = await chatHistoryService.linkQueryToConversation('query-1', 'conv-1', 'msg-1');
+        const result = await chatHistoryService.linkQueryToConversation('query-1', 'conv-1', 'msg-1', {
+          confidenceScore: 0
+        });
         expect(mockQueryMessages.save).toHaveBeenCalled();
+        // A legitimate 0 is kept (?? not ||).
+        expect(mockQueryMessages.save.mock.calls[0][0].confidenceScore).toBe(0);
         expect(result).toBeDefined();
       });
     });

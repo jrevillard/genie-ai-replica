@@ -1965,7 +1965,7 @@ class QueryService {
 
       const link = await this.chatHistoryService.linkQueryToConversation(queryId, message.conversationId, messageId, {
         responseType: options.responseType || 'primary',
-        confidenceScore: options.confidenceScore || 1.0
+        confidenceScore: options.confidenceScore ?? 1.0
       });
 
       logger.info('QueryService.query_linked_to_message', {

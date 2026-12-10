@@ -128,6 +128,21 @@ describe('#2425 — the compose surface refuses the combinations the agent lane 
     expect(empty.errors).toEqual([]);
   });
 
+  test.each(['"vector\'', 'vector"'])(
+    'a non-matching quote spelling %s is refused as written, not cleaned into an accepted value',
+    (spelling) => {
+      // compose strips only a MATCHING quote pair, and the gate cannot
+      // replay its config-time parse — so both spellings must pass
+      // through verbatim. An any-pair strip would read `vector` out of
+      // either — the false negative this gate exists to catch earlier
+      // (#2469).
+      const result = check(['AGENT_ENABLED=1', `RETRIEVER_ARANGO_SEARCH_MODE=${spelling}`]);
+      expect(result.errors).toHaveLength(1);
+      expect(result.errors[0]).toContain('RETRIEVER_ARANGO_SEARCH_MODE');
+      expect(result.errors[0]).toContain(spelling);
+    }
+  );
+
   test('commented-out rows are documentation, not config — they never trigger', () => {
     const result = check(['# AGENT_ENABLED=1', '# RETRIEVER_ARANGO_SEARCH_MODE=hybrid']);
     expect(result.errors).toEqual([]);

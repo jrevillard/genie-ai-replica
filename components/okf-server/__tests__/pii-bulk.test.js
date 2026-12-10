@@ -275,14 +275,14 @@ describe('pii repo bulk action', () => {
     async function awaitJobSettled(jobId) {
       // the worker is fire-and-forget; poll the registry until terminal
       for (let i = 0; i < 100; i++) {
-        const job = piiService.getRepoBulkPiiJob(jobId);
+        const job = await piiService.getRepoBulkPiiJob(jobId);
         if (job && job.status !== 'running') return job;
         await new Promise((r) => setTimeout(r, 5));
       }
       return piiService.getRepoBulkPiiJob(jobId);
     }
 
-    test('a bad action throws the VALIDATION_ERROR shape BEFORE any job exists (same 400 the sync route answers)', () => {
+    test('a bad action throws the VALIDATION_ERROR shape BEFORE any job exists (same 400 the sync route answers)', async () => {
       // startRepoBulkPiiJob is SYNCHRONOUS up to the arm: the validation
       // throws before a job is registered, so the route answers 400 with no
       // orphan job in the registry.
@@ -293,7 +293,7 @@ describe('pii repo bulk action', () => {
         thrown = e;
       }
       expect(thrown).toMatchObject({ code: 'VALIDATION_ERROR', status: 400 });
-      expect(piiService.getRepoBulkPiiJob('repoA')).toBeNull();
+      expect(await piiService.getRepoBulkPiiJob('repoA')).toBeNull();
     });
 
     test('the job runs the action and reports processed-of-total to the final tally', async () => {
@@ -339,8 +339,8 @@ describe('pii repo bulk action', () => {
       expect(settled.error).toBe('disk full');
     });
 
-    test('an unknown job id reads as null (the route answers 404 from this)', () => {
-      expect(piiService.getRepoBulkPiiJob('bp-never')).toBeNull();
+    test('an unknown job id reads as null (the route answers 404 from this)', async () => {
+      expect(await piiService.getRepoBulkPiiJob('bp-never')).toBeNull();
     });
   });
 });

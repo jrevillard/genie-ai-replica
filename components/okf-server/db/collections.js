@@ -36,7 +36,10 @@ const COLLECTIONS = [
   // #2335 WI-4a: the head-tuning ledger — append-only applied-edit rows.
   // One row per field change; queried by repo (the Lab's drawer) and by
   // applied_at (the bulk TSV export's since cursor).
-  'okf_head_tuning_ledger'
+  'okf_head_tuning_ledger',
+  // #2481: the detached Studio jobs' state (suggest tags, dedup analysis,
+  // bulk PII) — one doc per job, _key = job_id, read by any replica's poll.
+  'okf_async_jobs'
 ];
 
 const INDEXES = {

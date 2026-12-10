@@ -8,6 +8,51 @@ change requires manual action from deployers.
 
 ## Unreleased
 
+### A deployment that serves the agent must name the runtime it serves
+
+The agent service no longer falls back to the reference loop when
+`AGENT_RUNTIME_ID` is unset: an unset value refuses the deployment, and
+the refusal lands at startup — the service resolves the runtime when it
+starts and its readiness answer is a `503` (naming the refusal) until it
+resolves, so a deployment that names no runtime never reports itself
+ready. On Kubernetes that stalls the rollout against the previous,
+working revision (the chart's liveness and startup probes judge the
+process, not the configuration — a misconfigured pod stays unready
+instead of restart-looping); on Compose the container's healthcheck
+reports unhealthy.
+
+**Manual step required** for every deployment that serves the agent:
+
+- **Compose and Ansible**: set `AGENT_RUNTIME_ID` to the runtime the
+  image carries — `custom-minimal-loop` for the base image,
+  `pydantic-ai` for the `pydantic-ai` build, `deep-agents` for the
+  `deep-agents` build. No default ships on these surfaces: the `.env`
+  template documents the base image's pair as a commented example
+  (`AGENT_RUNTIME_ID=custom-minimal-loop`) — uncomment it or set the
+  runtime your image serves — and the Ansible deployment takes
+  `agent_runtime_id` from `group_vars` (empty by default, the same
+  fail-closed posture the run-budget knobs ship).
+
+- **Kubernetes**: the chart carries the runtime in ONE value,
+  `agent.runtime`, which holds the runtime id and the image variant
+  suffix together:
+
+  ```yaml
+  agent:
+    runtime:
+      id: custom-minimal-loop
+      imageTagSuffix: ""
+  ```
+
+  The old `agent.imageTagSuffix` knob is gone — it is now
+  `agent.runtime.imageTagSuffix` — and the render refuses a deployment
+  that names no runtime (`agent.runtime.id` is required when the tier is
+  served) and a pair whose two halves disagree: the suffix is the id,
+  prefixed, and the empty suffix is the base image, which serves the
+  reference loop — any other id on it is refused at render. Overlays
+  that still carry `agent.imageTagSuffix` are refused by the chart's
+  schema until they move to the new value.
+
 ### Deployment flags are validated: a value outside the accepted set stops the deployment
 
 The Ansible deployment now validates its profile flags before any gate

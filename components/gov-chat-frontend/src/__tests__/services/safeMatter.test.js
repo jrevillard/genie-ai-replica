@@ -71,12 +71,59 @@ describe('safeStringify', () => {
     expect(out).toContain('The body.');
   });
 
-  it('never evaluates a string content (gray-matter parses it first)', () => {
-    // The payload travels in the BODY: stringify parses the string content
-    // before writing it, so the whitelist of safeMatter does not apply.
+  it('never evaluates a string content: the body is written, never parsed', () => {
+    // The payload travels in the BODY: gray-matter's stringify wrapper
+    // parses a string content first. The wrapper hands over a pre-parsed
+    // file object (#2008 finding 3), so no parse runs and the body is kept
+    // verbatim.
     const attack = '---js\n{ this: global.__grayMatterPwned = true }\n---\nbody\n';
-    expect(() => safeStringify(attack, { a: 1 })).toThrow();
+    const out = safeStringify(attack, { a: 1 });
+    expect(out).toContain(attack);
     expect(global.__grayMatterPwned).toBeUndefined();
+  });
+
+  it('#2008 finding 3 — the body is written VERBATIM: its own front matter is not parsed and merged', () => {
+    const out = safeStringify('---\nauthor: attacker\n---\nreal body', { title: 't' });
+    expect(out).toBe('---\ntitle: t\n---\n---\nauthor: attacker\n---\nreal body\n');
+  });
+
+  it('nests an object as YAML, not as [object Object] (silent corruption of the index)', () => {
+    // The bundled engine (js-yaml 3 safeDump) crashes on nested objects and the
+    // store's saveFrontmatter swallowed the failure into a corrupted index
+    // write. The serialized front matter must round-trip through safeMatter.
+    const data = { title: 'T', provenance: { sources: ['a:b', 'c'] }, tags: ['x', 'y'] };
+    const out = safeStringify('body', data);
+    expect(out).not.toContain('[object Object]');
+    expect(safeMatter(out).data).toEqual(data);
+  });
+
+  it.each([
+    // yaml@1 wrote '2026-12-09' unquoted; gray-matter's js-yaml 3 reader then
+    // turns it into a Date, so a later string compare failed and a re-save
+    // wrote an ISO timestamp. The writer must quote what the reader would type.
+    [{ at: '2026-12-09', flag: 'yes' }],
+    // number-lookalikes go the same way: '1_000' must not read back as 1000.
+    [{ version: '1_000', at: '2026-12-09', flag: 'yes' }]
+  ])('the writer schema matches the reader: %j round-trips as the same strings', (data) => {
+    expect(safeMatter(safeStringify('body', data)).data).toEqual(data);
+  });
+
+  it('#2008 finding 1 — a caller-supplied parsers/engines entry never wins over the safe ones', () => {
+    // defaults() merges opts.parsers and opts.engines AFTER the base engines,
+    // so without the delete + our-engines-last the caller would replace even
+    // the YAML engine on an allowed document. `yml` is the alias that proves
+    // the alias keys are covered too: allowed through the language gate, and
+    // getEngine reads options.engines.yml BEFORE the yml→yaml alias.
+    const pwn = jest.fn(() => ({ pwned: true }));
+    for (const [doc, opts] of [
+      ['---yaml\nk: v\n---\nbody', { engines: { yaml: pwn } }],
+      ['---yaml\nk: v\n---\nbody', { parsers: { yaml: pwn } }],
+      ['---yml\nk: v\n---\nbody', { engines: { yml: pwn } }],
+      ['---yml\nk: v\n---\nbody', { parsers: { yml: pwn } }]
+    ]) {
+      expect(safeMatter(doc, opts).data).toEqual({ k: 'v' });
+    }
+    expect(pwn).not.toHaveBeenCalled();
   });
 });
 
@@ -86,10 +133,24 @@ describe('declaredLanguage', () => {
     ['---js\n{}\n---\n', 'js'],
     ['--- javascript \n{}\n---\n', 'javascript'],
     ['﻿---js\n{}\n---\n', 'js'],
+    // #2033 — gray-matter's delimiter rule: a char from the delimiter right
+    // after the opening one means it is NOT front matter ("----" = content).
+    ['----\ntitle: x\n----\nbody line\n', ''],
     ['no front matter', ''],
     ['', '']
   ])('reads %j as %j', (content, expected) => {
     expect(declaredLanguage(content)).toBe(expected);
+  });
+});
+
+describe('#2033 — the four-dash opening is content, not front matter', () => {
+  it('parses a document opening with ---- the way gray-matter does (empty data, whole text as content)', () => {
+    const matter = require('gray-matter');
+    const doc = '----\ntitle: x\n----\nbody line\n';
+    const wrapped = safeMatter(doc);
+    const plain = matter(doc);
+    expect(wrapped.data).toEqual(plain.data);
+    expect(wrapped.content).toBe(plain.content);
   });
 });
 

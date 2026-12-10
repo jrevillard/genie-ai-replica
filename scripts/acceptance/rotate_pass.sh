@@ -33,21 +33,21 @@ if [ "$HR_SUSPENDED" != "true" ]; then
   exit 2
 fi
 
+# Every variant names the runtime its image serves: the row is REQUIRED
+# (the service resolves the runtime at startup and refuses the deployment
+# that names none), so the base variant names the base image's runtime
+# instead of leaving the row unset.
 case "$VARIANT" in
-  base)        TAG="feat-agentic-foundations-prd-${SHA}";          RUNTIME="" ;;
+  base)        TAG="feat-agentic-foundations-prd-${SHA}";          RUNTIME="custom-minimal-loop" ;;
   pydantic-ai) TAG="feat-agentic-foundations-prd-pydantic-ai-${SHA}"; RUNTIME="pydantic-ai" ;;
   deep-agents) TAG="feat-agentic-foundations-prd-deep-agents-${SHA}"; RUNTIME="deep-agents" ;;
   *) echo "unknown variant: $VARIANT" >&2; exit 2 ;;
 esac
 IMAGE="$REGISTRY/$REPO:$TAG"
 
-echo "== rotating to $VARIANT (tag=$TAG runtime=${RUNTIME:-<unset>})"
+echo "== rotating to $VARIANT (tag=$TAG runtime=$RUNTIME)"
 kubectl -n "$NS" set image "deploy/$DEPLOY" "agentservice=$IMAGE"
-if [ -n "$RUNTIME" ]; then
-  kubectl -n "$NS" set env "deploy/$DEPLOY" "AGENT_RUNTIME_ID=$RUNTIME"
-else
-  kubectl -n "$NS" set env "deploy/$DEPLOY" "AGENT_RUNTIME_ID-"
-fi
+kubectl -n "$NS" set env "deploy/$DEPLOY" "AGENT_RUNTIME_ID=$RUNTIME"
 kubectl -n "$NS" rollout status "deploy/$DEPLOY" --timeout=300s
 POD=$(kubectl -n "$NS" get pod -l app.kubernetes.io/component=agent-service -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
 if [ -n "$POD" ]; then

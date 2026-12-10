@@ -27,7 +27,9 @@
 
 const fs = require('fs');
 const path = require('path');
-const matter = require('gray-matter');
+// No gray-matter here: this harness runs INSIDE the okf-server container on
+// imported bundles, so the front-matter reader is the wrapper the ingest
+// itself uses (#2008 finding 2).
 const parserService = require('./services/parser-service');
 const conformanceService = require('./services/conformance-service');
 const piiService = require('./services/pii-service');
@@ -272,10 +274,14 @@ async function main() {
     : fail('manifest v1 metadata: ' + JSON.stringify(manifest1));
 
   // === Version threading (ADR-031): modified re-ingest -> v1-stamped chunks -> mint v2 ===
-  const concepts = files.map((f) => {
-    const { data, content } = matter(fs.readFileSync(path.join(BUNDLE_DIR, f), 'utf8'));
-    return { path: f, frontmatter: data, body: content.trim() };
-  });
+  const concepts = await Promise.all(
+    files.map(async (f) => {
+      const { frontmatter, body } = await parserService.parseConcept(fs.readFileSync(path.join(BUNDLE_DIR, f), 'utf8'), {
+        path: f
+      });
+      return { path: f, frontmatter, body: body.trim() };
+    })
+  );
   const modified = concepts.map((c) =>
     c.path === 'service_directory.md'
       ? {

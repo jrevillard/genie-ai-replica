@@ -561,7 +561,7 @@ router.post('/repos/:id/frontmatter/suggest', requireRepoScope('id', 'admin'), a
 });
 router.get('/repos/:id/frontmatter/suggest/jobs/:jobId', requireRepoScope('id', 'admin'), async (req, res, next) => {
   try {
-    const job = frontmatterService.getSuggestJob(req.params.jobId);
+    const job = await frontmatterService.getSuggestJob(req.params.jobId);
     if (!job || job.repo_id !== req.params.id) {
       return res.status(404).json({ error: 'SUGGEST_JOB_NOT_FOUND', message: `no suggest job ${req.params.jobId}` });
     }

@@ -58,7 +58,7 @@ docker compose up -d
   - Logs: `docker compose logs kong-config`.
 
 - **nginx**: NGINX reverse proxy.
-  - Image: built from `./nginx/Dockerfile` (`nginx:1.28-alpine` base).
+  - Image: built from `./nginx/Dockerfile` (`nginx:1.30-alpine` base).
   - Ports: `8080` (HTTP redirect), `8443` (HTTPS) inside the container —
     published on the host as `80`/`443` (#1227 non-root: unprivileged
     listeners in-container, privileged ports only at host publication).

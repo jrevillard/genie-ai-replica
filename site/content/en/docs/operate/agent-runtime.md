@@ -14,21 +14,24 @@ is ADR agentic-004 (`docs/adr/`).
 
 ## Choosing a runtime
 
-`AGENT_RUNTIME_ID` names the runtime the service serves. Unset (or
-blank) = the **reference loop** (`custom-minimal-loop`), the deployment's
-default; the choice never changes by accident.
+`AGENT_RUNTIME_ID` names the runtime the service serves. It is
+**required**: unset (or blank) refuses — a deployment that serves the
+agent names the runtime it serves, and the choice never changes by
+accident.
 
 | Runtime id | What it is | Ships in |
 |---|---|---|
-| `custom-minimal-loop` | The reference loop: model call → dispatcher → the drafted text. The default. | the base image |
+| `custom-minimal-loop` | The reference loop: model call → dispatcher → the drafted text. | the base image |
 | `deep-agents` | The deep-agents harness, adapted to the seam. Its harness packages (deepagents, langchain) live in the component's TEST tree — serving this runtime from an image is a separate slice. | not in an image yet |
 | `pydantic-ai` | The pydantic-ai harness, adapted to the seam. The model is reached only through the core's bounded client; the tool calls are external and come back as deferred requests the core's dispatcher measures. | the `runtime-pydantic-ai` image (the second build target of the agent service's Dockerfile) |
 
-The selection is **fail-closed**, in two steps:
+The selection is **fail-closed**, in three steps:
 
-- An **unknown name refuses at the orchestrator's assembly**, naming what
-  was asked and what is served. A typo never serves the default runtime
-  the operator did not choose.
+- An **unset (or blank) value refuses**, naming the knob and the
+  runtimes this image serves. There is no default runtime to fall back
+  to: the base loop is named like any other.
+- An **unknown name refuses**, naming what was asked and what is
+  served. A typo never serves a runtime the operator did not choose.
 - A runtime whose **dependency the image does not carry refuses too**,
   naming the package it does not have. The base image does not install
   the pydantic-ai runtime's dependency (the base image's weight stays
@@ -39,12 +42,21 @@ The selection is **fail-closed**, in two steps:
   the image does not carry it, by the same mechanism; only a dependency
   that is PRESENT but broken reaches the harness's own factory refusal.
 
-**When** the refusal lands is the service's own shape: the orchestrator is
-built lazily, on the first run request (the infra-only surface —
-`/health`, `/ready` — never needs it), so a refusal arrives on that
-request, BEFORE the run executes. It is not a boot-time refusal: the
-service starts, and the runtime it was asked for is refused when the first
-run asks for it.
+**When** the refusal lands is the startup: the runtime is resolved when
+the service starts, and `/ready` answers 503 (naming the refusal) until
+it resolves — the chart's readiness probe calls `/ready`, so a deployment
+that names no runtime never reports itself ready (the liveness and
+startup probes judge the process at `/health`: a configuration refusal
+leaves the pod unready against the old, working revision, it does not
+restart-loop it). The orchestrator itself stays lazily built (on the first
+run request); it is the SELECTION that moved to startup, so the refusal
+never waits for a run to arrive.
+
+On Kubernetes, the deployment states the runtime in ONE value —
+`agent.runtime`, carrying the runtime id and the image variant suffix
+together — and the chart refuses a deployment that names no runtime or
+names a pair that does not match the image it pulls. See
+[Kubernetes deployment](/docs/deploy/kubernetes/).
 
 To serve the pydantic-ai runtime, build the variant image — the base
 runtime plus the runtime's own dependency — from the component directory,

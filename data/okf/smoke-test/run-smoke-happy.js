@@ -1,7 +1,8 @@
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
-// OKF HAPPY-PATH smoke: ingests kenya-bundle-clean (5 conforming concepts, NO
-// bad_concept) into a DEDICATED repo via the real HTTP API, drains it, mints
+// OKF HAPPY-PATH smoke: imports kenya-bundle-clean (5 conforming concepts, NO
+// bad_concept) via POST /import into a DEDICATED repo through the real HTTP
+// API, drains it, mints
 // v1, re-ingests one modified concept (version threading), mints v2, and — by
 // default (OKF_SMOKE_CLEANUP=none) — PERSISTS the artifacts so the doc-repo UI
 // shows the bundle zip + its full ingestion lifecycle log.
@@ -210,20 +211,26 @@ async function main() {
       { r: happyRepo, cids: conceptIds }
     );
     let allIndexed = true;
+    let allTerminal = true;
     for (const cid of conceptIds) {
       if (statuses[cid]) continue;
       const row = rows.find((x) => x.concept_id === cid);
       if (row && row.index_status === 'indexed') {
         statuses[cid] = row.index_status + ':' + (row.chunk_count || 0);
         console.log('  ' + cid + ' -> ' + statuses[cid]);
-      } else if (row && row.index_status === 'failed') {
-        statuses[cid] = 'failed';
+      } else if (row && ['failed', 'rejected'].includes(row.index_status)) {
+        // Terminal without success: record it — the loop must exit instead of
+        // polling a settled outcome for the remaining cap.
+        statuses[cid] = row.index_status;
+        console.log('  ' + cid + ' -> ' + statuses[cid] + ' (terminal)');
         allIndexed = false;
       } else {
         allIndexed = false;
+        allTerminal = false;
       }
     }
     if (allIndexed && Object.keys(statuses).length === conceptIds.length) break;
+    if (allTerminal && Object.keys(statuses).length === conceptIds.length) break;
   }
   const indexed = conceptIds.filter((c) => statuses[c] && statuses[c].split(':')[0] === 'indexed');
   indexed.length === conceptIds.length
@@ -303,7 +310,8 @@ async function main() {
     : fail('modified re-ingest summary: ' + JSON.stringify({ skipped: r3.skipped_dedup, enqueued: r3.enqueued }));
   // Settle-wait: the modified concept goes parsed -> indexed (worker + callback).
   let versionedSettled = false;
-  for (let i = 0; i < 100 && !versionedSettled; i++) {
+  let versionedTerminal = null;
+  for (let i = 0; i < 100 && !versionedSettled && !versionedTerminal; i++) {
     await new Promise((r) => setTimeout(r, 15000));
     const row = (
       await aqlAll(
@@ -313,10 +321,15 @@ async function main() {
       )
     )[0];
     versionedSettled = !!row && row.index_status === 'indexed';
+    if (row && ['failed', 'rejected'].includes(row.index_status)) versionedTerminal = row.index_status;
   }
   versionedSettled
     ? pass('version threading: worker + callback re-indexed the modified concept')
-    : fail('versioned concept did not re-index in 25 min');
+    : fail(
+        versionedTerminal
+          ? 'versioned concept reached terminal ' + versionedTerminal + ' without re-indexing'
+          : 'versioned concept did not re-index in 25 min'
+      );
   const versionedChunks = (
     await aqlAll(
       'FOR c IN `' +

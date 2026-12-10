@@ -76,6 +76,21 @@
 // @property {(conversationId: string) => Promise<void>} touchUserConversation
 //   Stamps the last-viewed time on the owner's conversation edge; the owner
 //   is resolved by the connector.
+// @property {(folder: {userId: string, userKey: string, name: string, description?: string, created?: string, updated?: string, isArchived?: boolean, color?: string, icon?: string, parentFolderId?: string|null, order?: number, role?: string}) => Promise<Object>} createFolder
+//   Creates the folder document (the fields given) and the user's membership edge, returning the stored folder.
+// @property {(folderId: string, fields: Object) => Promise<Object>} updateFolder
+//   Applies the fields to a folder, returning the updated document.
+// @property {(folderId: string, userKey: string) => Promise<boolean>} hasFolderAccess
+// @property {(conversationId: string, userKey: string) => Promise<boolean>} hasConversationAccess
+//   Whether the user holds the edge to that folder / conversation.
+// @property {(conversationId: string) => Promise<Object|null>} findConversationFolderEdge
+//   The folder membership of a conversation, whatever the folder, or null.
+// @property {(folderId: string, conversationId: string) => Promise<Object|null>} findFolderConversation
+//   The membership edge of that conversation in that folder, or null.
+// @property {(membership: {folderId: string, conversationId: string, addedBy: string}) => Promise<Object>} saveFolderConversation
+//   Creates the membership edge (added time stamped by the store).
+// @property {(edgeKey: string) => Promise<void>} removeFolderConversation
+//   Deletes the membership edge.
 // Implemented by adapters/arangodb/conversation-store. Wired by the legacy
 // chat-history service during the migration; the host injects it once that
 // service moves.

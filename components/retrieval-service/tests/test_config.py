@@ -23,12 +23,10 @@ def test_defaults_match_the_legacy_retriever():
     assert cfg.username == "root"
     assert cfg.password is None
     assert cfg.database == "genie-ai"
-    assert cfg.graph_name == "GRAPH"
     assert cfg.search_mode == "vector"
     assert cfg.search_start == "chunk"
     assert cfg.distance_strategy == "COSINE"
     assert cfg.use_approx_search is False
-    assert cfg.num_centroids == 1
     assert cfg.filter_strategy == "OR"
 
 

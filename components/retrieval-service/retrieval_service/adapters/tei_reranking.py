@@ -31,6 +31,7 @@ import httpx
 import numpy as np
 from kneed import KneeLocator
 
+from retrieval_service.adapters._model_http import auth_headers
 from retrieval_service.config import AdaptiveConfig, RerankingConfig
 from retrieval_service.ports import ScoredCandidate
 
@@ -43,15 +44,6 @@ class RerankerInputTooLongError(RuntimeError):
     The caller maps it onto the retrieval's input-too-long failure: the
     texts exceed the model's window — never silently truncated.
     """
-
-
-def _auth_headers(bearer: str | None) -> dict:
-    """The Authorization headers one direct model-endpoint call carries.
-
-    The bearer per call, never on a session (deployed: same server, same
-    auth). No key, no header.
-    """
-    return {"Authorization": f"Bearer {bearer}"} if bearer else {}
 
 
 def _safe_get_text(texts: list[str], tei_index: int) -> str | None:
@@ -200,16 +192,20 @@ class TeiRerankingAdapter:
         texts: list[str],
         chunk_embeddings=None,
         query_embedding=None,
+        strategy: str | None = None,
     ) -> list[ScoredCandidate]:
         """Score the candidates with TEI and select per the configured strategy.
 
-        ``chunk_embeddings`` and ``query_embedding`` feed only the ``adaptive``
-        strategy; the other strategies ignore them (the deployed adaptive path
-        hard-fails without them, and this port reproduces that).
+        ``strategy`` names the resolution's owner: the CALLER resolves it once
+        (its adaptive-fetch decision depends on it) and passes it in; None
+        resolves here. ``chunk_embeddings`` and ``query_embedding`` feed only
+        the ``adaptive`` strategy; the other strategies ignore them (the
+        deployed adaptive path hard-fails without them, and this port
+        reproduces that).
         """
         scores = await self._tei_scores(query, texts)
-        strategy = self._config.resolve_strategy(None, log=logger)
-        return self._select(scores, texts, strategy, chunk_embeddings, query_embedding)
+        resolved = strategy if strategy is not None else self._config.resolve_strategy(None, log=logger)
+        return self._select(scores, texts, resolved, chunk_embeddings, query_embedding)
 
     async def _tei_scores(self, query: str, texts: list[str]) -> list[dict]:
         """Call TEI and return its decoded ``[{"index", "score"}]`` list.
@@ -227,7 +223,7 @@ class TeiRerankingAdapter:
             response = await client.post(
                 f"{self._endpoint}/rerank",
                 json={"query": query, "texts": texts, "truncate": False},
-                headers=_auth_headers(self._bearer),
+                headers=auth_headers(self._bearer),
             )
         # The body is parsed WHEN POSSIBLE, and the status decides first: a
         # non-JSON error body (a proxy HTML page, a plain-text 502) must

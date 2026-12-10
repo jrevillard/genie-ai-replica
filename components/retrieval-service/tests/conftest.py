@@ -28,7 +28,6 @@ def arango_config() -> ArangoConfig:
             "ARANGO_USERNAME": "retrieval-service",
             "ARANGO_PASSWORD": "pw",
             "ARANGO_DB": "genie-ai",
-            "ARANGO_GRAPH_NAME": "GRAPH",
         }
     )
 
@@ -75,3 +74,10 @@ def identity_config() -> IdentityConfig:
     )
     assert cfg is not None
     return cfg
+
+
+def resolved_identity(concept_id, repo_id, bundle_version=None):
+    """The shared ResolvedIdentity builder the adapter tests use."""
+    from retrieval_service.ports import ResolvedIdentity
+
+    return ResolvedIdentity(concept_id=concept_id, repo_id=repo_id, bundle_version=bundle_version)

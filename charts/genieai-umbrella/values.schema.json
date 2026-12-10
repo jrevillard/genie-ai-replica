@@ -467,33 +467,21 @@
           "description": "The OKF tier's server as a per-service entry. It WINS field by field over the tier block (okf.server.*) where both are set, so its knobs are typed exactly like the tier's: an unvalidated override here would bypass the HA gate's inputs.",
           "properties": {
             "replicas": {
-              "type": [
-                "integer",
-                "null"
-              ],
+              "type": ["integer", "null"],
               "minimum": 2,
               "description": "Same contract as okf.server.replicas: the HA floor of two is judged on the RESOLVED count, and this entry wins over the tier block where both are set."
             },
             "podDisruptionBudget": {
-              "type": [
-                "object",
-                "null"
-              ],
+              "type": ["object", "null"],
               "properties": {
                 "minAvailable": {
-                  "type": [
-                    "integer",
-                    "null"
-                  ]
+                  "type": ["integer", "null"]
                 }
               },
               "description": "At two replicas or more its minAvailable must be replicas - 1 (the render refuses any other value)."
             },
             "topologySpreadConstraints": {
-              "type": [
-                "array",
-                "null"
-              ],
+              "type": ["array", "null"],
               "description": "The pods' spread constraints. The label selector is always completed with the release's labels: an absent, null or partial one is filled in, and operator labels narrow it but can never override the release's."
             }
           }
@@ -719,30 +707,60 @@
     },
     "retrieval": {
       "type": "object",
-      "additionalProperties": false,
-      "description": "The retrieval service (ADR agentic-018 T5, issue #2411): the ported retrieval stages behind POST /v1/retrieve and POST /v1/read on :7010. Renders with the agent tier - it has no enabled flag of its own; the agent tier's switch is the tier's.",
+      "description": "The retrieval service (ADR agentic-018 T5, issue #2411). It has NO enabled flag of its own: it renders with the agent tier (agent.enabled), the same switch Compose's agent profile carries. Nothing is switched until the caller slice wires it.",
       "properties": {
         "server": {
           "type": "object",
-          "additionalProperties": false,
+          "description": "The service deployment knobs. The env map is the opea-style override surface: rows here win over the template's derived rows of the same name; the identity-join credential rides the okf-identity-secret Secret, never an override row.",
           "properties": {
             "image": {
-              "type": "object"
+              "type": "object",
+              "properties": {
+                "repository": {
+                  "type": "string"
+                },
+                "tag": {
+                  "type": "string"
+                },
+                "pullPolicy": {
+                  "type": "string",
+                  "enum": [
+                    "Always",
+                    "IfNotPresent",
+                    "Never"
+                  ]
+                }
+              }
             },
             "replicas": {
-              "type": "integer",
-              "minimum": 1,
-              "description": "Pod count for the retrieval service. Stateless, one replica (the legacy retriever runs the same posture)."
-            },
-            "securityContext": {
-              "type": "object"
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
             },
             "resources": {
               "type": "object"
             },
-            "env": {
+            "securityContext": {
               "type": "object",
-              "description": "opea-style env override map - rows here win over the template's derived rows of the same name."
+              "properties": {
+                "runAsNonRoot": {
+                  "type": "boolean"
+                },
+                "runAsUser": {
+                  "type": "integer"
+                },
+                "allowPrivilegeEscalation": {
+                  "type": "boolean"
+                },
+                "capabilities": {
+                  "type": "object"
+                }
+              }
+            },
+            "env": {
+              "type": "object"
             }
           }
         }
@@ -782,7 +800,7 @@
         "laneSlots": {
           "type": "integer",
           "minimum": 1,
-          "description": "The admission lane's slot count (AGENT_LANE_SLOTS): how many agent runs may be in flight at once. One slot is enough for one user. A shared venue that runs an E2E suite next to a human tester needs more \u2014 a refused run answers 429 and no answer is streamed (issue #2388)."
+          "description": "The admission lane's slot count (AGENT_LANE_SLOTS): how many agent runs may be in flight at once. One slot is enough for one user. A shared venue that runs an E2E suite next to a human tester needs more — a refused run answers 429 and no answer is streamed (issue #2388)."
         },
         "imageTagSuffix": {
           "type": "string",
@@ -899,33 +917,21 @@
               "type": "object"
             },
             "replicas": {
-              "type": [
-                "integer",
-                "null"
-              ],
+              "type": ["integer", "null"],
               "minimum": 2,
-              "description": "Pod count for the OKF tier's server. The HA posture (ADR agentic-018 T13) is a FLOOR of two: the single authorization authority must answer while a pod is lost, and the render refuses less. null = the cluster profile's count (clusterProfileReplicas) \u2014 which the same floor then judges."
+              "description": "Pod count for the OKF tier's server. The HA posture (ADR agentic-018 T13) is a FLOOR of two: the single authorization authority must answer while a pod is lost, and the render refuses less. null = the cluster profile's count (clusterProfileReplicas) — which the same floor then judges."
             },
             "podDisruptionBudget": {
-              "type": [
-                "object",
-                "null"
-              ],
+              "type": ["object", "null"],
               "properties": {
                 "minAvailable": {
-                  "type": [
-                    "integer",
-                    "null"
-                  ]
+                  "type": ["integer", "null"]
                 }
               },
               "description": "The disruption budget. At two replicas or more its minAvailable must be replicas - 1 (the render refuses any other value): the budget keeps ONE pod standing through a voluntary disruption, which is the whole point of the second replica."
             },
             "topologySpreadConstraints": {
-              "type": [
-                "array",
-                "null"
-              ],
+              "type": ["array", "null"],
               "description": "The pods' spread constraints. The HA posture needs the replicas APART: without a spread constraint both can land on one node, and the second replica buys nothing against a node loss. The template merges the release labels into whatever label selector a constraint carries - a nil selector matches no pods upstream."
             }
           }

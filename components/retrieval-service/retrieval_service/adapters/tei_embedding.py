@@ -17,18 +17,10 @@ import logging
 
 import httpx
 
+from retrieval_service.adapters._model_http import auth_headers
 from retrieval_service.ports import EmbeddedQuery
 
 logger = logging.getLogger(__name__)
-
-
-def _auth_headers(bearer: str | None) -> dict:
-    """The Authorization headers one direct model-endpoint call carries.
-
-    The bearer per call, never on a session (deployed: same server, same
-    auth). No key, no header.
-    """
-    return {"Authorization": f"Bearer {bearer}"} if bearer else {}
 
 
 class TeiEmbeddingAdapter:
@@ -56,12 +48,6 @@ class TeiEmbeddingAdapter:
         self._tls_verify = tls_verify
         self._bearer = bearer
 
-    def query_instruction(self, model_id: str | None = None) -> str | None:
-        """Resolve the query-instruction prefix for the active embedding model."""
-        from retrieval_service.adapters.query_instruction import get_query_instruction, resolve_embed_model
-
-        return get_query_instruction(model_id if model_id is not None else resolve_embed_model())
-
     async def embed_query(self, text: str) -> "EmbeddedQuery":
         """Embed one prepared query with the model-specific prefix applied.
 
@@ -70,16 +56,16 @@ class TeiEmbeddingAdapter:
         unexpected response raises — the retrieval fails honestly, never with
         an empty embedding.
         """
-        from retrieval_service.adapters.query_instruction import resolve_embed_model
+        from retrieval_service.adapters.query_instruction import get_query_instruction, resolve_embed_model
 
-        instruction = self.query_instruction(resolve_embed_model())
+        instruction = get_query_instruction(resolve_embed_model())
         prefixed = f"{instruction}{text}" if instruction else text
         embedding = await self._request_embedding(prefixed)
         return EmbeddedQuery(raw_text=text, prefixed_text=prefixed, embedding=embedding)
 
     async def _request_embedding(self, prefixed_text: str) -> list[float]:
         body = {"inputs": [prefixed_text]}
-        headers = _auth_headers(self._bearer)
+        headers = auth_headers(self._bearer)
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(self._total_timeout, connect=self._connect_timeout),
             transport=self._transport,

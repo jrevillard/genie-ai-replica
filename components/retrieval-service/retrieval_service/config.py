@@ -41,10 +41,6 @@ FILTER_STRATEGIES = ("AND", "OR")
 # The reranking strategies the record defines.
 STRATEGIES = ("slice", "threshold", "slice_threshold", "knee_threshold", "adaptive")
 
-# Deployment default for the per-request ``fetch_k`` (the legacy
-# retriever's constant; the k default of a request that names none).
-DEFAULT_RETRIEVER_FETCH_K = 20
-
 # How long a confirmed-good BM25 view link spec is trusted before the
 # availability check re-reads the properties (the legacy retriever's
 # #2420 discipline): drift landing AFTER a graph was cached good must
@@ -54,18 +50,6 @@ BM25_VIEW_SPEC_RECHECK_TTL_S = 60
 # The okf-server batch identity endpoint caps a batch at 500 pairs (the
 # concept-tree clamp's ceiling); a larger set is sliced client-side.
 IDENTITY_BATCH_MAX_PAIRS = 500
-
-
-def get_boolean_env_var(var_name: str, default_value: bool = False) -> bool:
-    """Read a boolean env var under the legacy retriever's spelling rules."""
-    true_values = {"true", "1", "t", "y", "yes"}
-    false_values = {"false", "0", "f", "n", "no"}
-    value = os.getenv(var_name, "").lower()
-    if value in true_values:
-        return True
-    if value in false_values:
-        return False
-    return default_value
 
 
 @dataclass(frozen=True)
@@ -82,12 +66,10 @@ class ArangoConfig:
     username: str
     password: str | None
     database: str
-    graph_name: str
     search_mode: str
     search_start: str
     distance_strategy: str
     use_approx_search: bool
-    num_centroids: int
     filter_strategy: str
 
     @classmethod
@@ -124,7 +106,6 @@ class ArangoConfig:
             username=str(source.get("ARANGO_USERNAME", "root")),
             password=source.get("ARANGO_PASSWORD"),
             database=str(source.get("ARANGO_DB", "genie-ai")),
-            graph_name=str(source.get("ARANGO_GRAPH_NAME", "GRAPH")),
             search_mode=search_mode,
             search_start=search_start,
             distance_strategy=distance_strategy,
@@ -132,7 +113,6 @@ class ArangoConfig:
             # refusal: a flip attempt is answered with the T16 rationale
             # instead of an unknown-knob error.
             use_approx_search=str(source.get("RETRIEVER_ARANGO_USE_APPROX_SEARCH", "false")).lower() == "true",
-            num_centroids=int(source.get("RETRIEVER_ARANGO_NUM_CENTROIDS", 1)),
             filter_strategy=filter_strategy,
         )
 

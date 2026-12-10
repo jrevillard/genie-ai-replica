@@ -17,6 +17,8 @@ import re
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from retrieval_service.config import FILTER_STRATEGIES
+
 # Graph/collection names are interpolated into backticked AQL identifiers —
 # only the character set ArangoDB itself accepts may reach that text (the
 # legacy retriever's #501 rule).
@@ -71,8 +73,8 @@ class RetrieveRequest(BaseModel):
         if value is None:
             return None
         normalized = value.strip().upper()
-        if normalized not in ("AND", "OR"):
-            raise ValueError(f"filter_strategy must be one of AND, OR, got {value!r}")
+        if normalized not in FILTER_STRATEGIES:
+            raise ValueError(f"filter_strategy must be one of {', '.join(FILTER_STRATEGIES)}, got {value!r}")
         return normalized
 
     @field_validator("allowed_repos")

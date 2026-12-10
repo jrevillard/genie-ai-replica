@@ -9,14 +9,7 @@ from fastapi.testclient import TestClient
 
 from app import create_app
 from assembly import Assembly
-from retrieval_service.config import (
-    AdaptiveConfig,
-    ArangoConfig,
-    EmbeddingConfig,
-    HybridConfig,
-    ModelEndpointConfig,
-    RerankingConfig,
-)
+from retrieval_service.config import ArangoConfig, HybridConfig, RerankingConfig
 from retrieval_service.ports import EmbeddedQuery, ReadResult, ResolvedIdentity, RetrievedChunk
 
 
@@ -62,8 +55,8 @@ class FakeReranker:
         self.selected_positions = selected_positions
         self.calls = []
 
-    async def rerank(self, query, texts, chunk_embeddings=None, query_embedding=None):
-        self.calls.append({"query": query, "texts": texts})
+    async def rerank(self, query, texts, chunk_embeddings=None, query_embedding=None, strategy=None):
+        self.calls.append({"query": query, "texts": texts, "strategy": strategy})
         from retrieval_service.ports import ScoredCandidate
 
         return [
@@ -87,16 +80,12 @@ def _assembly(corpus=None, reranker=None, db=_UNSET, embedder=_UNSET) -> Assembl
     if embedder is _UNSET:
         embedder = FakeEmbedder()
     return Assembly(
-        arango=ArangoConfig.load({}),
-        hybrid=HybridConfig.load({}),
-        reranking=RerankingConfig.load({}),
-        adaptive=AdaptiveConfig.load({}),
-        embedding=EmbeddingConfig.load({}),
-        endpoints=ModelEndpointConfig.load({}),
-        identity=None,
         corpus=corpus or FakeCorpus(),
         embedder=embedder,
         reranker=reranker,
+        arango=ArangoConfig.load({}),
+        hybrid=HybridConfig.load({}),
+        reranking=RerankingConfig.load({}),
         db=db,
         missing=[],
     )

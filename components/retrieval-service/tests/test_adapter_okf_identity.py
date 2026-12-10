@@ -10,6 +10,7 @@ import httpx
 import pytest
 
 from retrieval_service.adapters.okf_identity import OkfIdentityAdapter
+from tests.conftest import resolved_identity
 
 _QUAD = {
     "url": "http://okf.test/api/okf/concepts/resolve-repos",
@@ -79,14 +80,8 @@ def test_pairs_carry_the_graph_and_dedupe_per_concept():
         {"graph_name": "OKF_par_v1", "concept_id": "f1"},
         {"graph_name": "OKF_par_v1", "concept_id": "f2"},
     ]
-    assert out["f1"] == _resolved("f1", "r1", 3)
+    assert out["f1"] == resolved_identity("f1", "r1", 3)
     assert "f2" not in out
-
-
-def _resolved(fid, repo, bundle):
-    from retrieval_service.ports import ResolvedIdentity
-
-    return ResolvedIdentity(concept_id=fid, repo_id=repo, bundle_version=bundle)
 
 
 def test_unresolved_rows_contribute_nothing():

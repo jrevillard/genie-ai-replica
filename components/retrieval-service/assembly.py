@@ -41,16 +41,12 @@ logger = logging.getLogger(__name__)
 class Assembly:
     """The assembled ports plus the readiness facts the surface reports."""
 
-    arango: ArangoConfig
-    hybrid: HybridConfig
-    reranking: RerankingConfig
-    adaptive: AdaptiveConfig
-    embedding: EmbeddingConfig
-    endpoints: ModelEndpointConfig
-    identity: IdentityConfig | None
     corpus: CorpusReader
     embedder: EmbeddingSource | None
     reranker: RerankingSource | None
+    arango: ArangoConfig
+    hybrid: HybridConfig
+    reranking: RerankingConfig
     db: object = None
     missing: list[str] = field(default_factory=list)
 
@@ -78,18 +74,16 @@ def build_assembly(
     embedding: EmbeddingConfig,
     endpoints: ModelEndpointConfig,
     identity: IdentityConfig | None,
-    connect_db: bool = True,
 ) -> Assembly:
     """Assemble the adapters from loaded config.
 
-    ``connect_db=False`` is the assembly-before-credential path the
-    readiness surface uses to name the missing corpus credential without
-    crashing; every other miss (endpoints, identity) stays an explicit
-    None the surface answers 503 with.
+    A miss (the corpus credential, an endpoint, the identity join) stays an
+    explicit None or an entry in ``missing`` — the surface answers 503
+    naming it; nothing here raises for an absent knob.
     """
     missing: list[str] = []
     db = None
-    if connect_db and arango.password:
+    if arango.password:
         try:
             client = ArangoClient(hosts=arango.url)
             db = client.db(name=arango.database, username=arango.username, password=arango.password, verify=True)
@@ -135,16 +129,12 @@ def build_assembly(
             bearer=endpoints.bearer,
         )
     return Assembly(
-        arango=arango,
-        hybrid=hybrid,
-        reranking=reranking,
-        adaptive=adaptive,
-        embedding=embedding,
-        endpoints=endpoints,
-        identity=identity,
         corpus=corpus,
         embedder=embedder,
         reranker=reranker,
+        arango=arango,
+        hybrid=hybrid,
+        reranking=reranking,
         db=db,
         missing=missing,
     )

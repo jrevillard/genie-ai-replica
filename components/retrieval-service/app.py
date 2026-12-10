@@ -17,6 +17,7 @@ The service derives no identity from any body (P9): the contract refuses
 unknown fields.
 """
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -49,10 +50,17 @@ logger = logging.getLogger(__name__)
 # per-request k can never exceed it on the multi-graph path).
 FANOUT_CANDIDATE_CAP_GLOBAL = 200
 
+# The concurrent graph legs' bound: the legacy fan-out's FANOUT_MAX_GRAPHS
+# default. A constant, not a knob — the fan-out governance knobs stay the
+# legacy lane's own, and this service carries only the bound's SHAPE.
+MAX_CONCURRENT_GRAPH_LEGS = 5
+
 
 def _load_configs():
-    """The config classes' refusals fire HERE — at import of the surface —
-    so a mis-configured deployment crash-loops, the fleet's convention."""
+    """The config classes' refusals fire on the PRODUCTION path only — the
+    lifespan loads them, so a mis-configured deployment fails at boot and
+    crash-loops (the fleet's convention) while the test paths that inject
+    their own assembly never read the process env at all."""
     return (
         ArangoConfig.load(),
         HybridConfig.load(),
@@ -64,20 +72,16 @@ def _load_configs():
     )
 
 
-def create_app(assembly=None, assembly_factory=None) -> FastAPI:
+def create_app(assembly=None) -> FastAPI:
     """Build the FastAPI surface.
 
-    ``assembly`` injects a ready-made one (the tests); ``assembly_factory``
-    names a builder the lifespan calls once at startup (production). Passing
-    neither builds the production assembly from the environment.
+    ``assembly`` injects a ready-made one (the tests); passing nothing
+    builds the production assembly from the environment, in the lifespan.
     """
-    configs = _load_configs()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        resolved = assembly
-        if resolved is None:
-            resolved = assembly_factory(configs) if assembly_factory is not None else build_assembly(*configs)
+        resolved = assembly if assembly is not None else build_assembly(*_load_configs())
         app.state.assembly = resolved
         logger.info("retrieval-service assembled — readiness: %s", resolved.unmet_readiness() or "ready")
         yield
@@ -113,24 +117,37 @@ def create_app(assembly=None, assembly_factory=None) -> FastAPI:
         score_threshold = body.score_threshold
         k = body.k
 
+        # The per-graph legs run CONCURRENTLY (the legacy fan-out's shape),
+        # bounded by the same admission semaphore the record uses
+        # (FANOUT_MAX_GRAPHS default 5): a leg is AQL + an HTTP join, and an
+        # unbounded gather over 64 carrier graphs would multiply the load on
+        # the shared corpus store. Ordered gather preserves the carrier
+        # order, and the fusion's ranks are per-graph — byte-identical
+        # results to the sequential loop.
+        sem = asyncio.Semaphore(MAX_CONCURRENT_GRAPH_LEGS)
+
+        async def _leg(graph_name: str):
+            async with sem:
+                return await asm.corpus.retrieve(
+                    graph_name,
+                    body.query,
+                    query_embedding,
+                    k=k,
+                    score_threshold=score_threshold,
+                    labels=body.labels,
+                    filter_strategy=filter_strategy,
+                    hybrid_enabled=asm.hybrid.enabled,
+                    rrf_k=asm.hybrid.rrf_k,
+                    dense_weight=asm.hybrid.dense_weight,
+                    lexical_weight=asm.hybrid.lexical_weight,
+                    bm25_candidates=asm.hybrid.bm25_candidates,
+                    allowed_repos=body.allowed_repos,
+                )
+
+        leg_results = await asyncio.gather(*[_leg(g) for g in body.graph_names])
         per_graph: list[tuple[str, list]] = []
         degraded: dict = {}
-        for graph_name in body.graph_names:
-            chunks, graph_degraded = await asm.corpus.retrieve(
-                graph_name,
-                body.query,
-                query_embedding,
-                k=k,
-                score_threshold=score_threshold,
-                labels=body.labels,
-                filter_strategy=filter_strategy,
-                hybrid_enabled=asm.hybrid.enabled,
-                rrf_k=asm.hybrid.rrf_k,
-                dense_weight=asm.hybrid.dense_weight,
-                lexical_weight=asm.hybrid.lexical_weight,
-                bm25_candidates=asm.hybrid.bm25_candidates,
-                allowed_repos=body.allowed_repos,
-            )
+        for graph_name, (chunks, graph_degraded) in zip(body.graph_names, leg_results, strict=True):
             per_graph.append((graph_name, [{"chunk": c, "score": c.score} for c in chunks]))
             for key, value in graph_degraded.items():
                 if value:
@@ -200,15 +217,12 @@ def create_app(assembly=None, assembly_factory=None) -> FastAPI:
 
 
 def _retrieve_unmet(asm, rerank: bool = False) -> list[str]:
-    """The knobs THIS request needs: the corpus leg and the embedder always,
-    the reranker exactly when the request asks for reranking (a deployment
-    that never wired TEI_RERANKING_ENDPOINT answers an un-reranked retrieve
-    normally and names the knob on a reranked one)."""
-    unmet = []
-    if asm.db is None:
-        unmet.append("ARANGO connection")
-    if asm.embedder is None:
-        unmet.append("TEI_EMBEDDING_ENDPOINT")
+    """The knobs THIS request needs: the assembly's own readiness (the
+    corpus leg and the embedder — its single owner), plus the reranker
+    exactly when the request asks for reranking (a deployment that never
+    wired TEI_RERANKING_ENDPOINT answers an un-reranked retrieve normally
+    and names the knob on a reranked one)."""
+    unmet = asm.unmet_readiness()
     if rerank and asm.reranker is None:
         unmet.append("TEI_RERANKING_ENDPOINT")
     return unmet
@@ -235,6 +249,7 @@ async def _rerank(asm, body: RetrieveRequest, chunks, query_embedding):
         texts,
         chunk_embeddings=chunk_embeddings,
         query_embedding=query_embedding,
+        strategy=strategy,
     )
     # The selected candidates keep TEI's score-descending order; a selected
     # position indexes the candidate list the texts were built from.

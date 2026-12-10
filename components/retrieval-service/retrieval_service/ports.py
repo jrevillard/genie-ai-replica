@@ -84,7 +84,7 @@ class CorpusReader(Protocol):
     reader may interpolate the names into backticked AQL.
     """
 
-    def dense_search(
+    async def dense_search(
         self,
         graph_name: str,
         embedding: list[float],
@@ -94,7 +94,7 @@ class CorpusReader(Protocol):
         filter_strategy: str,
     ) -> list[RetrievedChunk]: ...
 
-    def bm25_search(
+    async def bm25_search(
         self,
         graph_name: str,
         query: str,
@@ -103,15 +103,15 @@ class CorpusReader(Protocol):
         k: int,
     ) -> list[RetrievedChunk]: ...
 
-    def enrich(self, graph_name: str, chunks: list[RetrievedChunk]) -> bool:
+    async def enrich(self, graph_name: str, chunks: list[RetrievedChunk]) -> bool:
         """file_id + CAP-1 identity enrichment, in place. Returns False when
         the identity join failed (the chunks keep their unattributed shape —
         the graceful-degradation contract)."""
         ...
 
-    def read_chunks(self, graph_name: str, file_id: str, max_chunks: int) -> ReadResult: ...
+    async def read_chunks(self, graph_name: str, file_id: str, max_chunks: int) -> ReadResult: ...
 
-    def resolve_identity(self, graph_name: str, file_ids: Iterable[str]) -> dict[str, ResolvedIdentity]:
+    async def resolve_identity(self, graph_name: str, file_ids: Iterable[str]) -> dict[str, ResolvedIdentity]:
         """(graph_name, concept_id) pairs -> identities, for the ceiling
         check on a read."""
         ...
@@ -121,13 +121,13 @@ class EmbeddingSource(Protocol):
     """The query embedding. The instruction contract (query/passage
     asymmetry) is the adapter's business; the port carries the result."""
 
-    def embed_query(self, text: str) -> EmbeddedQuery: ...
+    async def embed_query(self, text: str) -> EmbeddedQuery: ...
 
 
 class RerankingSource(Protocol):
     """The TEI rerank call and the selection policy."""
 
-    def rerank(
+    async def rerank(
         self,
         query: str,
         texts: list[str],

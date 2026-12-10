@@ -1962,7 +1962,6 @@ services:
       - ARANGO_USERNAME=${RETRIEVAL_SERVICE_ARANGO_USERNAME:-${ARANGO_USERNAME:-root}}
       - ARANGO_PASSWORD=${RETRIEVAL_SERVICE_ARANGO_PASSWORD:-${ARANGO_PASSWORD}}
       - ARANGO_DB=${ARANGO_DB:-genie-ai}
-      - ARANGO_GRAPH_NAME=${ARANGO_GRAPH_NAME:-GRAPH}
       # The model-service endpoints, the SAME spellings the agent lane and
       # the legacy retriever carry, so one .env line moves all three.
       - TEI_EMBEDDING_ENDPOINT=${EMBEDDING_SERVICE_URL:-http://tei:80}

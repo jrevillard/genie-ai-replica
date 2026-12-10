@@ -16,6 +16,7 @@ import pytest
 
 from retrieval_service.adapters.arango_corpus import ArangoCorpusAdapter, build_aql_filter_clause
 from retrieval_service.ports import RetrievedChunk
+from tests.conftest import resolved_identity
 
 
 class FakeDb:
@@ -332,19 +333,13 @@ class FakeIdentity:
 
 def test_identity_enrichment_writes_repo_fields():
     db = _wrap([{"key": "k1", "file_id": "f1"}])
-    ident = FakeIdentity({"f1": _resolved("f1", "repo-1", 7)})
+    ident = FakeIdentity({"f1": resolved_identity("f1", "repo-1", 7)})
     adapter = ArangoCorpusAdapter(db, identity=ident)
     chunks = _chunks_with_keys("k1")
     ok = asyncio.run(adapter.enrich("GRAPH", chunks))
     assert ok is True
     assert chunks[0].repo_id == "repo-1"
     assert chunks[0].bundle_version == 7
-
-
-def _resolved(fid, repo, bundle):
-    from retrieval_service.ports import ResolvedIdentity
-
-    return ResolvedIdentity(concept_id=fid, repo_id=repo, bundle_version=bundle)
 
 
 def test_identity_failure_leaves_chunks_unattributed_and_degrades():

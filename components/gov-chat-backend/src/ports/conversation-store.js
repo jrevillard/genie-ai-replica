@@ -66,7 +66,7 @@
 //   by the store) and returns the saved document AS STORED (its _key/_id
 //   included). Defaults: timestamp now, readStatus true, metadata {}. The
 //   conversation id is normalized to its key.
-// @property {(snapshots: Array<{conversationId: string, fileId: string, messageId: string, documentName: string, fileName: string, url: string|null, labels: Array<string>, categoryLabel: string, confidenceScore: number}>) => Promise<{stored: number, failed: Array<{fileId: string, reason?: string}>}>} linkReferenceDocuments
+// @property {(batch: {conversationId: string, messageId: string, documents: Array<{fileId: string, documentName: string, fileName: string, url: string|null, labels: Array<string>, categoryLabel: string, confidenceScore: number}>}) => Promise<{stored: number, failed: Array<{fileId: string, reason: string}>}>} linkReferenceDocuments
 //   Stores the reference-document snapshots of a message, each with the
 //   display info captured at link time. Returns the stored count and the
 //   failures (file id + reason); one failing snapshot does not abort the others.

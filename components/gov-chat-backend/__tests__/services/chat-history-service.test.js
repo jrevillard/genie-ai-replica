@@ -314,12 +314,14 @@ describe('ChatHistoryService', () => {
         }
       });
 
-      const snapshots = store.mock.calls[0][0];
-      // The id-less doc is skipped; a bare id gets the files/ prefix.
-      expect(snapshots.map((snapshot) => snapshot.fileId)).toEqual(['files/a', 'files/bad']);
-      expect(snapshots[1]).toMatchObject({ documentName: 'Bad', confidenceScore: 0.4 });
+      // The id-less doc is skipped; ids go to the store as the caller sent
+      // them (the adapter owns the storage format).
+      const batch = store.mock.calls[0][0];
+      expect(batch).toMatchObject({ conversationId: 'conv-1', messageId: expect.any(String) });
+      expect(batch.documents.map((document) => document.fileId)).toEqual(['a', 'files/bad']);
+      expect(batch.documents[1]).toMatchObject({ documentName: 'Bad', confidenceScore: 0.4 });
       // Display fallbacks for a doc that carries none of them.
-      expect(snapshots[0]).toMatchObject({
+      expect(batch.documents[0]).toMatchObject({
         documentName: 'Unknown Document',
         fileName: 'Unknown File',
         url: null,

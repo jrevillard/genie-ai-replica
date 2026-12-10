@@ -586,14 +586,20 @@ describe('adapters/arangodb conversation-store', () => {
     };
     db.collection = jest.fn(() => conversationFiles);
 
-    const result = await createConversationStore({ getDb: () => db }).linkReferenceDocuments([
-      { conversationId: 'c1', fileId: 'files/a', messageId: 'm1' },
-      { conversationId: 'c1', fileId: 'files/bad', messageId: 'm1' }
-    ]);
+    const result = await createConversationStore({ getDb: () => db }).linkReferenceDocuments({
+      conversationId: 'c1',
+      messageId: 'm1',
+      documents: [{ fileId: 'a' }, { fileId: 'files/bad' }]
+    });
 
     expect(result).toEqual({ stored: 1, failed: [{ fileId: 'files/bad', reason: 'boom' }] });
     expect(conversationFiles.save).toHaveBeenCalledTimes(2);
-    expect(conversationFiles.save.mock.calls[0][0]).toMatchObject({ conversationId: 'c1', messageId: 'm1' });
+    // A bare id is stored as a full document id; the batch ids are stamped.
+    expect(conversationFiles.save.mock.calls[0][0]).toMatchObject({
+      fileId: 'files/a',
+      conversationId: 'c1',
+      messageId: 'm1'
+    });
   });
 
   it('binds each query the identifier it filters on', async () => {

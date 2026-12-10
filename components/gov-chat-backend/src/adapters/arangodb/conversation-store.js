@@ -503,19 +503,26 @@ function createConversationStore({ getDb }) {
       return saved.new;
     },
 
-    async linkReferenceDocuments(snapshots) {
+    async linkReferenceDocuments({ conversationId, messageId, documents }) {
       const conversationFiles = getDb().collection('conversationFiles');
+      const rows = documents.map((document) => ({
+        ...document,
+        // The readers resolve fileId as a full document id.
+        fileId: document.fileId.includes('/') ? document.fileId : `files/${document.fileId}`,
+        conversationId,
+        messageId,
+        createdAt: new Date().toISOString()
+      }));
       // One failing snapshot must not abort the others (the message is
       // already stored); the caller reports what failed.
-      const results = await Promise.allSettled(
-        snapshots.map((snapshot) => conversationFiles.save({ ...snapshot, createdAt: new Date().toISOString() }))
-      );
+      const results = await Promise.allSettled(rows.map((row) => conversationFiles.save(row)));
       const failed = [];
       results.forEach((result, i) => {
-        if (result.status === 'rejected')
-          failed.push({ fileId: snapshots[i].fileId, reason: result.reason?.message || String(result.reason) });
+        if (result.status === 'rejected') {
+          failed.push({ fileId: rows[i].fileId, reason: result.reason?.message || String(result.reason) });
+        }
       });
-      return { stored: snapshots.length - failed.length, failed };
+      return { stored: rows.length - failed.length, failed };
     },
 
     async ensureMessageQueryLink({ queryId, messageId, responseType, confidenceScore }) {

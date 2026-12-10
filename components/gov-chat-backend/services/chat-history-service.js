@@ -206,15 +206,12 @@ class ChatHistoryService {
       // NEW: Link Reference Documents (Document Collection Compatible)
       // ---------------------------------------------------------
       if (messageData.metadata && Array.isArray(messageData.metadata.source_documents)) {
-        const docs = messageData.metadata.source_documents;
-        const snapshots = [];
-        for (const doc of docs) {
+        const documents = [];
+        for (const doc of messageData.metadata.source_documents) {
           const rawId = doc.document_id || doc.id;
           if (!rawId) continue;
-          snapshots.push({
-            conversationId: convKey,
-            fileId: rawId.includes('/') ? rawId : `files/${rawId}`,
-            messageId: message._key,
+          documents.push({
+            fileId: rawId,
             // SNAPSHOT: display info stored at link time so the UI never
             // shows "Unknown Document".
             documentName: doc.document_name || doc.title || 'Unknown Document',
@@ -226,22 +223,24 @@ class ChatHistoryService {
           });
         }
 
-        if (snapshots.length > 0) {
-          // The message is already stored: a link failure is reported, never
-          // propagated as a failed message.
-          try {
-            const { stored, failed } = await this.conversationStore.linkReferenceDocuments(snapshots);
-            for (const { fileId, reason } of failed) {
-              logger.warn(`Failed to save conversationFile mapping for ${fileId}: ${reason}`);
-            }
-            if (stored > 0) {
-              logger.info(`Linked ${stored} reference documents to conversation ${messageData.conversationId}`);
-            }
-          } catch (linkError) {
-            logger.warn(
-              `Reference-document linking failed for conversation ${messageData.conversationId}: ${linkError.message}`
-            );
+        // The message is already stored: a link failure is reported, never
+        // propagated as a failed message.
+        try {
+          const { stored, failed } = await this.conversationStore.linkReferenceDocuments({
+            conversationId: convKey,
+            messageId: message._key,
+            documents
+          });
+          for (const { fileId, reason } of failed) {
+            logger.warn(`Failed to save conversationFile mapping for ${fileId}: ${reason}`);
           }
+          if (stored > 0) {
+            logger.info(`Linked ${stored} reference documents to conversation ${messageData.conversationId}`);
+          }
+        } catch (linkError) {
+          logger.warn(
+            `Reference-document linking failed for conversation ${messageData.conversationId}: ${linkError.message}`
+          );
         }
       }
       // ---------------------------------------------------------

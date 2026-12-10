@@ -666,11 +666,13 @@ function createConversationStore({ getDb }) {
       `);
     },
 
-    async createFolder({ userId, userKey, name, order, role }) {
+    async createFolder({ userId, userKey, role, ...fields }) {
       const db = getDb();
       // The key is the storage's: date-based, like the legacy code made it.
-      const folderDoc = { _key: Date.now().toString(), userId, name };
-      if (order !== undefined) folderDoc.order = order;
+      const folderDoc = { _key: Date.now().toString(), userId };
+      for (const [name, value] of Object.entries(fields)) {
+        if (value !== undefined) folderDoc[name] = value;
+      }
 
       const folder = await db.collection('folders').save(folderDoc);
       await db.collection('userFolders').save({
@@ -679,7 +681,8 @@ function createConversationStore({ getDb }) {
         role: role || 'owner',
         lastAccessedAt: new Date().toISOString()
       });
-      return { ...folder, ...folderDoc };
+      // The stored document wins over the pre-save values.
+      return { ...folderDoc, ...folder };
     },
 
     async updateFolder(folderId, fields) {

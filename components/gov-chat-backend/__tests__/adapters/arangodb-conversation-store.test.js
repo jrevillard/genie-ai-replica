@@ -655,7 +655,8 @@ describe('adapters/arangodb conversation-store', () => {
         order: 2
       });
 
-      expect(folder).toMatchObject({ _key: expect.any(String), userId: 'u1', name: 'n', order: 2 });
+      // The stored document wins: save answered _key k1.
+      expect(folder).toMatchObject({ _key: 'k1', userId: 'u1', name: 'n', order: 2 });
       expect(userFolders.save).toHaveBeenCalledWith(
         expect.objectContaining({ _from: 'users/u1', _to: 'folders/k1', role: 'owner' })
       );

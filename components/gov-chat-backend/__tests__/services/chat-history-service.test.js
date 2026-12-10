@@ -512,14 +512,26 @@ describe('ChatHistoryService', () => {
         mockFolders.save.mockResolvedValueOnce({ _key: 'folder-1' });
         const result = await chatHistoryService.createFolder({
           userId: 'user-1',
-          name: 'My Folder'
+          userKey: 'user-1',
+          name: 'My Folder',
+          parentFolderId: 'parent-1'
         });
+        // The parent travels: dropping it stored a subfolder as a root one.
+        expect(mockFolders.save).toHaveBeenCalledWith(expect.objectContaining({ parentFolderId: 'parent-1' }));
         expect(mockFolders.save).toHaveBeenCalledWith(expect.objectContaining({ name: 'My Folder', userId: 'user-1' }));
         expect(result).toBeDefined();
       });
 
       it('should throw when userId is missing', async () => {
         await expect(chatHistoryService.createFolder({ name: 'No User' })).rejects.toThrow();
+      });
+
+      it('should throw when the user key is missing, before any write', async () => {
+        mockFolders.save.mockClear();
+        await expect(chatHistoryService.createFolder({ userId: 'user-1', name: 'n' })).rejects.toThrow(
+          'User key is required'
+        );
+        expect(mockFolders.save).not.toHaveBeenCalled();
       });
     });
 

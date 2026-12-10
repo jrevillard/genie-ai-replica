@@ -927,13 +927,17 @@ class ChatHistoryService {
         logger.warn('Missing required user ID');
         throw new Error('User ID is required');
       }
+      if (!folderData.userKey) {
+        logger.warn('Missing required user key');
+        throw new Error('User key is required');
+      }
 
+      // Every field the route collected is forwarded: dropping them stored a
+      // subfolder as a root one.
       const folder = await this.conversationStore.createFolder({
-        userId: folderData.userId,
-        userKey: folderData.userKey,
+        ...folderData,
         name: folderData.name || 'New Folder',
-        order: folderData.order !== undefined ? Number(folderData.order) : undefined,
-        role: folderData.role
+        order: folderData.order !== undefined ? Number(folderData.order) : undefined
       });
       logger.info(`Folder created with key: ${folder._key}`);
       logger.info(`User ${folderData.userId} linked to folder ${folder._key}`);
@@ -1178,7 +1182,7 @@ class ChatHistoryService {
       // another one already.
       const existingLink = await this.conversationStore.findConversationFolderEdge(conversationId);
       if (existingLink) {
-        if (existingLink._from === `folders/${folderId}`) {
+        if (existingLink._from === `folders/${documentKey(folderId)}`) {
           logger.info(`Conversation ${conversationId} is already in folder ${folderId}`);
           return existingLink;
         }

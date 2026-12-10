@@ -76,8 +76,8 @@
 // @property {(conversationId: string) => Promise<void>} touchUserConversation
 //   Stamps the last-viewed time on the owner's conversation edge; the owner
 //   is resolved by the connector.
-// @property {(folder: {userId: string, userKey: string, name: string, order?: number, role?: string}) => Promise<Object>} createFolder
-//   Creates the folder document and the user's membership edge, returning the stored folder.
+// @property {(folder: {userId: string, userKey: string, name: string, description?: string, created?: string, updated?: string, isArchived?: boolean, color?: string, icon?: string, parentFolderId?: string|null, order?: number, role?: string}) => Promise<Object>} createFolder
+//   Creates the folder document (the fields given) and the user's membership edge, returning the stored folder.
 // @property {(folderId: string, fields: Object) => Promise<Object>} updateFolder
 //   Applies the fields to a folder, returning the updated document.
 // @property {(folderId: string, userKey: string) => Promise<boolean>} hasFolderAccess

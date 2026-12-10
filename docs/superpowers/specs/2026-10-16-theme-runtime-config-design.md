@@ -1,6 +1,6 @@
 # Theme Runtime Config — Design Spec
 
-- **Issue**: [#998](https://opensource.unicc.org/un/itu/genie-ai/-/issues/998)
+- **Issue**: [#998](https://gitlab.com/international-telecommunications-union/genie-ai/-/issues/998)
 - **Date**: 2026-10-16
 
 > **Revisions (post-design, keep in mind when reading):**

@@ -24,6 +24,10 @@
     {
       "path": "components/mock-scheduler",
       "why": "The scheduler mock MCP server the agent service consumes through its MCP tool source; it serves the agentic tier and imports no OPEA overlay."
+    },
+    {
+      "path": "components/retrieval-service",
+      "why": "The agentic path's own retrieval surface (ADR agentic-018 T5, issue #2411): the ported retrieval stages behind /v1/retrieve and /v1/read; it imports no OPEA overlay (its architecture test refuses a planted violation), so the gate's scan is expected clean."
     }
   ],
   "otherPackages": [

@@ -705,6 +705,67 @@
       },
       "additionalProperties": false
     },
+    "retrieval": {
+      "type": "object",
+      "description": "The retrieval service (ADR agentic-018 T5, issue #2411). It has NO enabled flag of its own: it renders with the agent tier (agent.enabled), the same switch Compose's agent profile carries. Nothing is switched until the caller slice wires it.",
+      "properties": {
+        "server": {
+          "type": "object",
+          "description": "The service deployment knobs. The env map is the opea-style override surface: rows here win over the template's derived rows of the same name; the identity-join credential rides the okf-identity-secret Secret, never an override row.",
+          "properties": {
+            "image": {
+              "type": "object",
+              "properties": {
+                "repository": {
+                  "type": "string"
+                },
+                "tag": {
+                  "type": "string"
+                },
+                "pullPolicy": {
+                  "type": "string",
+                  "enum": [
+                    "Always",
+                    "IfNotPresent",
+                    "Never"
+                  ]
+                }
+              }
+            },
+            "replicas": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "resources": {
+              "type": "object"
+            },
+            "securityContext": {
+              "type": "object",
+              "properties": {
+                "runAsNonRoot": {
+                  "type": "boolean"
+                },
+                "runAsUser": {
+                  "type": "integer"
+                },
+                "allowPrivilegeEscalation": {
+                  "type": "boolean"
+                },
+                "capabilities": {
+                  "type": "object"
+                }
+              }
+            },
+            "env": {
+              "type": "object"
+            }
+          }
+        }
+      }
+    },
     "agent": {
       "type": "object",
       "additionalProperties": false,

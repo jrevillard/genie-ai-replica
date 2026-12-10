@@ -489,6 +489,24 @@
       "mayDiffer": {
         "SEARXNG_SECRET": "the instance is INTERNAL-only (no gateway route, no published port) and the limiter is off, so the key guards no user-facing surface — a static default rather than a deployment secret is deliberate, and the chart carries the compose block's own default; the web-search sub-tier's flag decides whether either surface runs it"
       }
+    },
+    "retrieval-service": {
+      "compose": "retrieval-service",
+      "chart": "retrieval-service",
+      "mayDiffer": {
+        "ARANGO_URL": "in-cluster Service DNS instead of the Compose service name",
+        "ARANGO_USERNAME": "the deployment service credential's user (ADR agentic-017 D12): Compose carries the RETRIEVAL_SERVICE_ARANGO_USERNAME override over the corpus credential's default (root); the chart renders the corpus credential the legacy retriever's template renders too — the least-privilege per-service user is slice #2457's",
+        "ARANGO_PASSWORD": "Compose resolves the credential from the deployment env (the RETRIEVAL_SERVICE_ARANGO_PASSWORD override over the shared corpus credential); the chart reads the arango-root-secret Secret the same row the legacy retriever's template reads — same credential class, different delivery. The dedicated user and its Secret land with slice #2457",
+        "ARANGO_DB": "the chart's ArangoDB instance serves _system, Compose uses a dedicated genie-ai database - the same adaptation the other services' ARANGO_DB row carries (data.arangodb.database)",
+        "TEI_EMBEDDING_ENDPOINT": "the chart reaches the embedding model through the OPEA tier's GPU block (the in-cluster Service, or the external node's path); Compose names the compose service",
+        "TEI_RERANKING_ENDPOINT": "the chart reaches the reranking model through the OPEA tier's GPU block (the in-cluster Service, or the external node's path); Compose names the compose service",
+        "OKF_ENABLED": "the chart states the OKF pillar's posture from its own tier switch (okf.enabled) - the same posture the backend and the legacy retriever read; Compose carries the same variable",
+        "OKF_IDENTITY_JOIN_URL": "the chart derives the batched endpoint from the okf-server Service it renders when the pillar is on (the same by-construction agreement the agent's AGENT_OKF_URL row carries); Compose leaves the URL to the operator's env file",
+        "OKF_IDENTITY_CLIENT_SECRET": "the chart reads the okf-identity-secret Secret (optional; the enrichment stays skipped until an overlay materializes it); Compose resolves it from the deployment env",
+        "ENABLE_OBSERVABILITY": "the chart's observability tier is an operator-enabled install of its own; Compose gates the same services behind a profile",
+        "OTEL_EXPORTER_OTLP_ENDPOINT": "the collector is an operator-managed instance with its own Service name",
+        "OPEA_SSL_SKIP_VERIFY": "the chart states the flag (0 = verify) where Compose leaves it unset: the TLS decision compares the variable against '1', so an unset value and '0' are the same decision - but a stated value is what an operator reads in the rendered pod"
+      }
     }
   },
   "unpaired": {

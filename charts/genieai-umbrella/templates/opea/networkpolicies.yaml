@@ -826,6 +826,13 @@ spec:
         - podSelector:
             matchLabels:
               genieai.io/component: agent-service
+        # The retrieval service's query embedder (TEI_EMBEDDING_ENDPOINT)
+        # — peer half of the retrieval-service template's egress rule;
+        # one without the other passes every render gate and silently
+        # drops the traffic.
+        - podSelector:
+            matchLabels:
+              genieai.io/component: retrieval-service
         {{- end }}
       ports:
         - protocol: TCP
@@ -855,6 +862,13 @@ spec:
         - podSelector:
             matchLabels:
               genieai.io/component: agent-service
+        # The retrieval service's reranker (TEI_RERANKING_ENDPOINT) —
+        # peer half of the retrieval-service template's egress rule; one
+        # without the other passes every render gate and silently drops
+        # the traffic.
+        - podSelector:
+            matchLabels:
+              genieai.io/component: retrieval-service
         {{- end }}
       ports:
         - protocol: TCP
@@ -960,6 +974,17 @@ spec:
         - podSelector:
             matchLabels:
               genieai.io/component: agent-service
+      ports:
+        - protocol: TCP
+          port: 3002
+    # The retrieval service (OKF_IDENTITY_JOIN_URL): the CAP-1 identity
+    # join's batched endpoint (#2412). Peer half of the retrieval tier's
+    # egress rule - one without the other passes every render gate and
+    # silently drops the traffic.
+    - from:
+        - podSelector:
+            matchLabels:
+              genieai.io/component: retrieval-service
       ports:
         - protocol: TCP
           port: 3002

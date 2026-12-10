@@ -204,8 +204,7 @@ describe('ChatHistoryService', () => {
       'appendMessage',
       'linkReferenceDocuments',
       'markMessagesAsRead',
-      'touchUserConversation',
-      'updateQueryResponseTime'
+      'touchUserConversation'
     ];
 
     it.each(PORT_METHODS)('refuses a connector without %s', async (missing) => {
@@ -810,59 +809,6 @@ describe('ChatHistoryService', () => {
 
       expect(store).toHaveBeenCalledWith('user-1', { includeArchived: true, parentFolderId: 'p1' });
       expect(result).toEqual([{ _key: 'folder-1' }]);
-    });
-  });
-
-  describe('updateQueryResponseTime', () => {
-    it('should update response time for a query', async () => {
-      const mockQueries = createMockCollection();
-      mockQueries.update.mockResolvedValueOnce({
-        new: { _key: 'query-1', responseTime: 2500 }
-      });
-      mockDb.collection.mockImplementation((name) => {
-        if (name === 'queries') return mockQueries;
-        const map = {
-          conversations: mockConversations,
-          messages: mockMessages,
-          userConversations: mockUserConversations,
-          conversationCategories: mockConversationCategories,
-          queryMessages: mockQueryMessages,
-          folders: mockFolders,
-          userFolders: mockUserFolders,
-          folderConversations: mockFolderConversations
-        };
-        return map[name] || createMockCollection();
-      });
-
-      const result = await chatHistoryService.updateQueryResponseTime('query-1', 2500);
-      expect(result.responseTime).toBe(2500);
-      expect(mockQueries.update).toHaveBeenCalledWith('query-1', expect.objectContaining({ responseTime: 2500 }), {
-        returnNew: true
-      });
-    });
-
-    it('should throw when queryId is missing', async () => {
-      await expect(chatHistoryService.updateQueryResponseTime(null, 1000)).rejects.toThrow(
-        'queryId and responseTime are required'
-      );
-    });
-
-    it('should throw when responseTime is missing', async () => {
-      await expect(chatHistoryService.updateQueryResponseTime('query-1')).rejects.toThrow(
-        'queryId and responseTime are required'
-      );
-    });
-
-    it('should accept zero as valid responseTime', async () => {
-      const mockQueries = createMockCollection();
-      mockQueries.update.mockResolvedValueOnce({ new: { _key: 'query-1', responseTime: 0 } });
-      mockDb.collection.mockImplementation((name) => {
-        if (name === 'queries') return mockQueries;
-        return createMockCollection();
-      });
-
-      const result = await chatHistoryService.updateQueryResponseTime('query-1', 0);
-      expect(result.responseTime).toBe(0);
     });
   });
 

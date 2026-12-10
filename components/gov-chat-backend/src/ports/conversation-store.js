@@ -74,8 +74,6 @@
 //   Flags unread messages read: the named ones, or all of the conversation.
 // @property {(userKey: string, conversationId: string) => Promise<void>} touchUserConversation
 //   Stamps the user's last-viewed time on its conversation edge.
-// @property {(queryId: string, responseTime: number) => Promise<Object>} updateQueryResponseTime
-//   Stores the measured response time on a query, returning the updated document.
 // Implemented by adapters/arangodb/conversation-store. Wired by the legacy
 // chat-history service during the migration; the host injects it once that
 // service moves.

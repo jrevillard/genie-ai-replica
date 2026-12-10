@@ -70,8 +70,7 @@ class ChatHistoryService {
         'appendMessage',
         'linkReferenceDocuments',
         'markMessagesAsRead',
-        'touchUserConversation',
-        'updateQueryResponseTime'
+        'touchUserConversation'
       ]) {
         if (typeof this.conversationStore[method] !== 'function') {
           throw new TypeError(`conversationStore does not implement the conversation-store port (${method})`);
@@ -366,24 +365,6 @@ class ChatHistoryService {
    * @param {Number} responseTime - The response time in milliseconds
    * @returns {Promise<Object>} The updated query document
    */
-  async updateQueryResponseTime(queryId, responseTime) {
-    try {
-      logger.info(`Updating response time for query ${queryId} to ${responseTime}ms`);
-
-      if (!queryId || (!responseTime && responseTime !== 0)) {
-        throw new Error('queryId and responseTime are required');
-      }
-
-      const updated = await this.conversationStore.updateQueryResponseTime(queryId, responseTime);
-
-      logger.info(`Successfully updated response time for query ${queryId}`);
-      return updated;
-    } catch (error) {
-      logger.error(`Error updating response time for query ${queryId}:`, error);
-      throw error;
-    }
-  }
-
   /**
    * Get conversation messages
    * @param {String} conversationId - Conversation ID
@@ -513,7 +494,7 @@ class ChatHistoryService {
     try {
       const cursor = await this.db.query(aql`
         FOR edge IN userConversations
-          FILTER edge._to == ${'conversations/' + conversationId} AND edge.role == 'owner'
+          FILTER edge._to == ${'conversations/' + documentKey(conversationId)} AND edge.role == 'owner'
           RETURN SUBSTRING(edge._from, 6)
       `);
 

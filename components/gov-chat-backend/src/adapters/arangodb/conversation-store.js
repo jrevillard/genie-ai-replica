@@ -530,13 +530,16 @@ function createConversationStore({ getDb }) {
       return { stored: rows.length - failed.length, failed };
     },
 
-    async markMessagesAsRead(conversationId, messageIds = []) {
+    async markMessagesAsRead(conversationId, messageIds) {
       const convKey = documentKey(conversationId);
-      const updated = messageIds.length
+      const ids = Array.isArray(messageIds) ? messageIds : [];
+      // The filter runs BEFORE the update: after it, it would only hide rows
+      // from the result while still writing them (the AQL gotcha).
+      const updated = ids.length
         ? await all(aql`
-            FOR msgId IN ${messageIds}
-              UPDATE { _key: msgId, readStatus: true } IN messages
-              FILTER OLD.conversationId == ${convKey} AND OLD.readStatus == false
+            FOR msg IN messages
+              FILTER msg._key IN ${ids} AND msg.conversationId == ${convKey} AND msg.readStatus == false
+              UPDATE msg WITH { readStatus: true } IN messages
               RETURN NEW
           `)
         : await all(aql`
@@ -555,17 +558,6 @@ function createConversationStore({ getDb }) {
           UPDATE edge WITH { lastViewedAt: ${new Date().toISOString()} } IN userConversations
       `);
       await cursor.all();
-    },
-
-    async updateQueryResponseTime(queryId, responseTime) {
-      const updated = await getDb()
-        .collection('queries')
-        .update(
-          documentKey(queryId),
-          { responseTime: Number(responseTime), updatedAt: new Date().toISOString() },
-          { returnNew: true }
-        );
-      return updated.new;
     },
 
     async ensureMessageQueryLink({ queryId, messageId, responseType, confidenceScore }) {

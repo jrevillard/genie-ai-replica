@@ -841,16 +841,23 @@ describe('adapters/arangodb conversation-store', () => {
     expect(db.query.mock.calls[0][0].query).toContain('FILTER folder._key == @');
     expect(Object.values(db.query.mock.calls[0][0].bindVars)).toContain('f1');
 
-    await store.applyFolderOrder([
-      { folderId: 'f1', order: 0 },
-      { folderId: 'f2', order: 1 }
-    ]);
-    expect(folders.update).toHaveBeenNthCalledWith(1, 'f1', { order: 0 });
-    expect(folders.update).toHaveBeenNthCalledWith(2, 'f2', { order: 1 });
+    db.query.mockResolvedValue({ next: jest.fn().mockResolvedValue('f1') });
+    await store.applyFolderOrder(
+      [
+        { folderId: 'f1', order: 0 },
+        { folderId: 'f2', order: 1 }
+      ],
+      'p1'
+    );
+    const [orderAql] = db.query.mock.calls[1];
+    expect(orderAql.query).toContain('FILTER f.parentFolderId == @');
+    expect(Object.values(orderAql.bindVars)).toEqual(expect.arrayContaining(['f1', 'p1', 0]));
     expect(trx.commit).toHaveBeenCalled();
 
-    folders.update.mockRejectedValueOnce(new Error('boom'));
-    await expect(store.applyFolderOrder([{ folderId: 'f3', order: 2 }])).rejects.toThrow('boom');
+    // The parent moved between the check and the write: the update matches
+    // nothing and the transaction aborts.
+    db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(null) });
+    await expect(store.applyFolderOrder([{ folderId: 'f3', order: 2 }], 'p1')).rejects.toThrow(/no longer belongs/);
     expect(trx.abort).toHaveBeenCalled();
   });
 

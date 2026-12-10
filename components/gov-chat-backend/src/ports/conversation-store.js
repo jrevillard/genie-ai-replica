@@ -96,8 +96,9 @@
 //   targetFolderId is null): reports whether anything changed and where it was.
 // @property {(folderId: string) => Promise<string|null>} findFolderParent
 //   The folder's parent key, null at the root.
-// @property {(orders: Array<{folderId: string, order: number}>) => Promise<void>} applyFolderOrder
-//   Applies the new ordering of several folders in one transaction.
+// @property {(orders: Array<{folderId: string, order: number}>, parentFolderId?: string|null) => Promise<void>} applyFolderOrder
+//   Applies the new ordering of several folders in one transaction, rejecting
+//   when one no longer belongs to the given parent.
 // Implemented by adapters/arangodb/conversation-store. Wired by the legacy
 // chat-history service during the migration; the host injects it once that
 // service moves.

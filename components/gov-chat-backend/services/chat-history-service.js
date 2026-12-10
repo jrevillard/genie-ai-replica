@@ -1400,7 +1400,8 @@ class ChatHistoryService {
       }
 
       await this.conversationStore.applyFolderOrder(
-        folderOrders.map((item) => ({ folderId: item.folderId, order: item.order }))
+        folderOrders.map((item) => ({ folderId: item.folderId, order: item.order })),
+        parentFolderId || null
       );
       logger.info(`Successfully reordered ${folderOrders.length} folders`);
 

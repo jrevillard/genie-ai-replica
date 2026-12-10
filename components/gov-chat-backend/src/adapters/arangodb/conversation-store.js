@@ -834,13 +834,27 @@ function createConversationStore({ getDb }) {
       return (await cursor.next()) || null;
     },
 
-    async applyFolderOrder(orders) {
+    async applyFolderOrder(orders, parentFolderId = null) {
       const db = getDb();
-      const folders = db.collection('folders');
       const trx = await db.beginTransaction({ write: ['folders'] });
       try {
+        // The parent is re-checked INSIDE the transaction: a folder moved
+        // between the caller's check and this write would otherwise be
+        // reordered at the wrong level.
         for (const { folderId, order } of orders) {
-          await trx.step(() => folders.update(documentKey(folderId), { order }));
+          await trx.step(async () => {
+            const cursor = await db.query(aql`
+              FOR f IN folders
+                FILTER f._key == ${documentKey(folderId)}
+                FILTER f.parentFolderId == ${parentFolderId}
+                UPDATE f WITH { order: ${order} } IN folders
+                RETURN NEW._key
+            `);
+            const updated = await cursor.next();
+            if (!updated) {
+              throw new Error(`folder ${folderId} no longer belongs to parent ${parentFolderId || 'root'}`);
+            }
+          });
         }
         await trx.commit();
       } catch (error) {

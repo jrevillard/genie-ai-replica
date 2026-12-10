@@ -973,7 +973,8 @@ describe('ChatHistoryService', () => {
         .mockResolvedValueOnce(createMockCursor([{ _key: 'uf-1' }])) // perm folder-1
         .mockResolvedValueOnce(createMockCursor([null])) // parent of folder-1 (null = root)
         .mockResolvedValueOnce(createMockCursor([{ _key: 'uf-2' }])) // perm folder-2
-        .mockResolvedValueOnce(createMockCursor([null])); // parent of folder-2 (null = root)
+        .mockResolvedValueOnce(createMockCursor([null])) // parent of folder-2 (null = root)
+        .mockResolvedValue(createMockCursor(['folder-1'])); // in-transaction updates
 
       const result = await chatHistoryService.reorderFolders(
         'user-1',
@@ -1052,7 +1053,8 @@ describe('ChatHistoryService', () => {
         .mockResolvedValueOnce(createMockCursor([{ _key: 'uf-1' }])) // perm folder-1 (first)
         .mockResolvedValueOnce(createMockCursor([null])) // parent of folder-1
         .mockResolvedValueOnce(createMockCursor([{ _key: 'uf-1' }])) // perm folder-1 (second)
-        .mockResolvedValueOnce(createMockCursor([null])); // parent of folder-1
+        .mockResolvedValueOnce(createMockCursor([null])) // parent of folder-1
+        .mockResolvedValue(createMockCursor(['folder-1'])); // in-transaction updates
 
       const result = await chatHistoryService.reorderFolders(
         'user-1',

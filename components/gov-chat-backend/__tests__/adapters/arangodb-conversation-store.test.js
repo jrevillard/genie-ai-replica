@@ -521,6 +521,42 @@ describe('adapters/arangodb conversation-store', () => {
     expect(Object.values(db.query.mock.calls[0][0].bindVars)).toEqual(['users/u1', expected]);
   });
 
+  it('returns an existing message-query link without saving', async () => {
+    const db = fakeDb();
+    const queryMessages = { save: jest.fn() };
+    db.collection = jest.fn(() => queryMessages);
+    const store = createConversationStore({ getDb: () => db });
+    const link = { queryId: 'queries/q1', messageId: 'messages/m1', responseType: 'primary', confidenceScore: 1 };
+
+    db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue({ _key: 'old' }) });
+    await expect(store.ensureMessageQueryLink(link)).resolves.toEqual({ created: false, link: { _key: 'old' } });
+    expect(queryMessages.save).not.toHaveBeenCalled();
+    // The probe filters both ends of the edge, each on the right side.
+    const [template] = db.query.mock.calls[0];
+    expect(template.query.indexOf('edge._from ==')).toBeLessThan(template.query.indexOf('edge._to =='));
+    expect(template.bindVars).toMatchObject({ value0: 'queries/q1', value1: 'messages/m1' });
+  });
+
+  it('creates the message-query link when absent, stamped by the store', async () => {
+    const db = fakeDb();
+    const queryMessages = { save: jest.fn().mockResolvedValue({ _key: 'e1' }) };
+    db.collection = jest.fn(() => queryMessages);
+    const link = { queryId: 'queries/q1', messageId: 'messages/m1', responseType: 'primary', confidenceScore: 1 };
+
+    db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(null) });
+    await expect(createConversationStore({ getDb: () => db }).ensureMessageQueryLink(link)).resolves.toEqual({
+      created: true,
+      link: { _key: 'e1' }
+    });
+    expect(queryMessages.save).toHaveBeenCalledWith({
+      _from: 'queries/q1',
+      _to: 'messages/m1',
+      responseType: 'primary',
+      confidenceScore: 1,
+      createdAt: expect.any(String)
+    });
+  });
+
   it('binds each query the identifier it filters on', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });

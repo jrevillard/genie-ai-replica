@@ -198,7 +198,8 @@ describe('ChatHistoryService', () => {
       'getConversationStats',
       'searchConversations',
       'searchFolders',
-      'findRecentConversations'
+      'findRecentConversations',
+      'ensureMessageQueryLink'
     ];
 
     it.each(PORT_METHODS)('refuses a connector without %s', async (missing) => {
@@ -560,9 +561,56 @@ describe('ChatHistoryService', () => {
           };
           return map[name] || createMockCollection();
         });
-        const result = await chatHistoryService.linkQueryToConversation('query-1', 'conv-1', 'msg-1');
+        const result = await chatHistoryService.linkQueryToConversation('query-1', 'conv-1', 'msg-1', {
+          confidenceScore: 0,
+          responseType: 'followup'
+        });
         expect(mockQueryMessages.save).toHaveBeenCalled();
+        // A legitimate 0 is kept.
+        expect(mockQueryMessages.save.mock.calls[0][0].confidenceScore).toBe(0);
+        expect(mockQueryMessages.save.mock.calls[0][0].responseType).toBe('followup');
         expect(result).toBeDefined();
+      });
+
+      it('defaults the link options', async () => {
+        mockMessages.document.mockResolvedValueOnce({ _key: 'msg-1', conversationId: 'conv-1' });
+        mockDb.query.mockResolvedValueOnce(createMockCursor([]));
+        mockDb.collection.mockImplementation((name) => {
+          if (name === 'queries') return createMockCollection();
+          const map = {
+            conversations: mockConversations,
+            messages: mockMessages,
+            conversationCategories: mockConversationCategories,
+            queryMessages: mockQueryMessages
+          };
+          return map[name] || createMockCollection();
+        });
+
+        await chatHistoryService.linkQueryToConversation('query-1', 'conv-1', 'msg-1');
+
+        expect(mockQueryMessages.save.mock.calls[0][0]).toMatchObject({
+          responseType: 'primary',
+          confidenceScore: 1.0
+        });
+      });
+
+      it('rejects a non-numeric confidence instead of storing it', async () => {
+        mockMessages.document.mockResolvedValueOnce({ _key: 'msg-1', conversationId: 'conv-1' });
+        mockDb.query.mockResolvedValueOnce(createMockCursor([]));
+        mockDb.collection.mockImplementation((name) => {
+          if (name === 'queries') return createMockCollection();
+          const map = {
+            conversations: mockConversations,
+            messages: mockMessages,
+            conversationCategories: mockConversationCategories,
+            queryMessages: mockQueryMessages
+          };
+          return map[name] || createMockCollection();
+        });
+
+        await chatHistoryService.linkQueryToConversation('query-1', 'conv-1', 'msg-1', { confidenceScore: '' });
+
+        expect(mockQueryMessages.save.mock.calls[0][0].confidenceScore).toBe(1.0);
       });
     });
 

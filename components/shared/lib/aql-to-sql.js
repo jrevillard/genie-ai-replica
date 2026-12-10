@@ -144,7 +144,7 @@ class AqlToSqlTranslator {
     if (match) {
       const edgeVar = match[1];
       const edgeColl = match[2];
-      let filter1 = this._translateExpression(match[3]);
+      const filter1 = this._translateExpression(match[3]);
       const docVar = match[4];
       const docColl = match[5];
       let filter2 = this._translateExpression(match[6]);
@@ -155,35 +155,106 @@ class AqlToSqlTranslator {
       );
       if (joinCondition) {
         const direction = joinCondition[1];
-        filter1 = filter1.replaceAll(`${edgeVar}.`, `${edgeVar}.`);
-        filter2 = filter2.replace(joinCondition[0], '');
-        if (filter2.trim().startsWith('AND')) {
-          filter2 = filter2.trim().substring(3).trim();
+        // What follows the join inside the second FILTER is a sequence of
+        // further FILTER clauses and/or a trailing LIMIT (#2445). The old
+        // translation concatenated that remainder verbatim — producing
+        // "AND  FILTER q.userId == 'user-1' LIMIT 1" inside the WHERE —
+        // so the ownership filter was untranslatable SQL. Split the
+        // clauses instead: every FILTER becomes an AND of the WHERE, the
+        // LIMIT becomes the SQL LIMIT clause.
+        filter2 = filter2.replace(joinCondition[0], '').trim();
+        if (filter2.toUpperCase().startsWith('AND ')) {
+          filter2 = filter2.slice(4).trim();
         }
-        filter2 = filter2.replaceAll(`${docVar}.`, `${docVar}.`); // nosemgrep: eslint.detect-non-literal-regexp
-        const whereClause = filter2 ? ` AND ${filter2}` : '';
-        let returnProcessed = this._translateExpression(ret);
-        returnProcessed = returnProcessed.replace(/\{([^}]+)\}/, (m, fields) => {
-          return fields
-            .split(',')
-            .map((f) => {
-              const split = f
-                .trim()
-                .split(':')
-                .map((s) => s.trim());
-              const alias = split[0];
-              const val = split[1] || alias;
-              return `${val} AS ${alias}`;
-            })
-            .join(', ');
-        });
-        const finalSql = `SELECT ${returnProcessed} FROM ${edgeColl} AS ${edgeVar} JOIN ${docColl} AS ${docVar} ON ${docVar}._id = ${edgeVar}._${direction} WHERE ${filter1}${whereClause}`;
+        let limitClause = '';
+        const limitMatch = filter2.match(/(?:^|\s+)LIMIT\s+(\S+)(?:\s*,\s*(\S+))?\s*$/i);
+        if (limitMatch) {
+          limitClause =
+            limitMatch[2] !== undefined ? ` LIMIT ${limitMatch[2]} OFFSET ${limitMatch[1]}` : ` LIMIT ${limitMatch[1]}`;
+          filter2 = filter2.slice(0, limitMatch.index);
+        }
+        const extraFilters = filter2
+          .replace(/^FILTER\s+/i, '')
+          .split(/\s+FILTER\s+/i)
+          .map((f) => f.trim())
+          .filter(Boolean)
+          .map((f) => this._translateExpression(f));
+        const whereClause = extraFilters.length ? ` AND ${extraFilters.join(' AND ')}` : '';
+        const returnProcessed = this._translateReturnProjection(ret);
+        const finalSql = `SELECT ${returnProcessed} FROM ${edgeColl} AS ${edgeVar} JOIN ${docColl} AS ${docVar} ON ${docVar}._id = ${edgeVar}._${direction} WHERE ${filter1}${whereClause}${limitClause}`;
         logger.debug(`[AQL_TRANSLATE_NESTED_FOR] Translated to: ${finalSql}`);
         return { sql: finalSql, params, type: 'select' };
       }
     }
     logger.warn(`[AQL_TRANSLATE_NESTED_FOR] No matching pattern for: ${sql}`);
     return this._translateCoreForLoop(sql, params);
+  }
+
+  /**
+   * Split an expression list on top-level commas (paren/brace/bracket
+   * depth 0), so a comma inside a nested object or a function call never
+   * splits a field.
+   */
+  _splitTopLevel(list) {
+    const parts = [];
+    let depth = 0;
+    let current = '';
+    for (const char of list) {
+      if (char === '(' || char === '{' || char === '[') depth++;
+      if (char === ')' || char === '}' || char === ']') depth--;
+      if (char === ',' && depth === 0) {
+        parts.push(current.trim());
+        current = '';
+      } else {
+        current += char;
+      }
+    }
+    if (current.trim()) parts.push(current.trim());
+    return parts;
+  }
+
+  /**
+   * Translate one RETURN projection value. A nested object becomes an
+   * ArcadeDB map literal (#2445) — the old translation flattened the
+   * inner object and emitted its first key and value swapped
+   * ("{ responseType AS relationship }"). Plain expressions go through
+   * the function translator.
+   */
+  _translateProjectionValue(value) {
+    const trimmed = value.trim();
+    if (!trimmed.startsWith('{')) {
+      return this._translateExpression(trimmed);
+    }
+    const inner = trimmed.slice(1, trimmed.lastIndexOf('}'));
+    const literal = this._splitTopLevel(inner)
+      .map((entry) => {
+        const colon = entry.indexOf(':');
+        const alias = entry.slice(0, colon).trim();
+        const entryValue = entry.slice(colon + 1).trim();
+        return `"${alias}": ${this._translateProjectionValue(entryValue)}`;
+      })
+      .join(', ');
+    return `{${literal}}`;
+  }
+
+  /**
+   * Translate an AQL RETURN projection into the SQL select list: each
+   * `field: value` pair becomes a `value AS field` column.
+   */
+  _translateReturnProjection(expr) {
+    const trimmed = expr.trim();
+    if (!trimmed.startsWith('{')) {
+      return this._translateExpression(trimmed);
+    }
+    const inner = trimmed.slice(1, trimmed.lastIndexOf('}'));
+    return this._splitTopLevel(inner)
+      .map((field) => {
+        const colon = field.indexOf(':');
+        const alias = (colon === -1 ? field : field.slice(0, colon)).trim();
+        const value = colon === -1 ? alias : field.slice(colon + 1).trim();
+        return `${this._translateProjectionValue(value)} AS ${alias}`;
+      })
+      .join(', ');
   }
 
   _translateTopLet(sql, params) {

@@ -421,3 +421,50 @@ def test_a_non_string_iss_claim_is_refused_cleanly(service_auth):
         auth._jwks_keys = None
         auth._jwks_parsed.clear()
         auth._jwks_fetched_at = 0.0
+
+
+def test_the_derived_identity_normalizes_the_internal_issuer(service_auth):
+    """#2502: the derived identity is the composite the BACKEND stores,
+    which pins the PUBLIC mint host. A bearer minted through the internal
+    host (#1636's second issuer form — the same deployment, the same
+    human) would otherwise compose a second compartment: the user's
+    memories would split, and a pause bound to the public composite would
+    refuse the same user's internal-issuer bearer."""
+    claims = service_auth.claims(iss=service_auth.internal_issuer())
+    assert auth.caller_identity_from_claims(claims) == service_auth.identity()
+
+
+def test_the_derived_identity_strips_the_subject(service_auth):
+    """A subject with surrounding whitespace composes from the STRIPPED
+    value — the check and the composition agree on what the usable
+    subject is, and no compartment name ever carries padding."""
+    claims = service_auth.claims(sub=f"  {service_auth.subject()}  ")
+    assert auth.caller_identity_from_claims(claims) == service_auth.identity()
+
+
+def test_the_derived_identity_leaves_a_path_extension_issuer_untouched(service_auth):
+    """The normalization rewrites EXACTLY the accepted internal issuer form,
+    never a prefix of it: an issuer that EXTENDS the internal base's path
+    is not that form and composes unmangled. Pin for the exact-form anchor
+    — the prefix anchor it replaced mangled this shape (the f=1 review's
+    near-miss)."""
+    issuer = f"{service_auth.internal_issuer()}/auth"
+    claims = service_auth.claims(iss=issuer)
+    assert auth.caller_identity_from_claims(claims) == f"{issuer}#{service_auth.subject()}"
+
+
+def test_the_derived_identity_is_idempotent_when_the_bases_are_equal(service_auth, monkeypatch):
+    """A deployment whose public and internal bases are the same host (the
+    chart's shape) composes the same composite — at equal bases the issuer
+    IS the canonical member, so the rewrite guard short-circuits before
+    firing and the identity holds however the guard is anchored. This
+    pin's RED is a DOUBLING OF THE CANONICAL COMPOSITION (the public form
+    built doubled): the composite would carry the path twice. Deleting the
+    rewrite branch leaves this pin green (nothing it guards is reachable
+    at equal bases); a doubling of the rewrite TARGET turns the
+    normalizes pin red, and the prefix-mangling shape is the extension
+    pin's catch."""
+    monkeypatch.setenv("KEYCLOAK_URL", "http://keycloak:8080")
+    monkeypatch.setenv("KEYCLOAK_INTERNAL_URL", "http://keycloak:8080")
+    claims = service_auth.claims(iss="http://keycloak:8080/realms/genie")
+    assert auth.caller_identity_from_claims(claims) == f"http://keycloak:8080/realms/genie#{service_auth.subject()}"

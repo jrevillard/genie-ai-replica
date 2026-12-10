@@ -268,8 +268,14 @@ def verifier_config(**overrides) -> "VllmModelConfig":
     return NoAgentConfig.load(env={**values, **overrides}).model_config()
 
 
-GOVERNED_CONTEXT = CallerContext(user_id="u-1", authorized_graph_names=("GRAPH",))
+GOVERNED_CONTEXT = CallerContext(authorized_graph_names=("GRAPH",))
 """The one caller context the governed-answer-path suites share."""
+
+CALLER_IDENTITY = "u-1"
+"""The stand-in for the identity field the ingress derives (#2502); the
+orchestrator-level suites carry it on their requests, and the
+request-level suites mint the real iss#sub composite from the auth
+harness."""
 
 
 class LoopRunner:
@@ -980,6 +986,9 @@ _USER_AUTH_PUBLIC_BASE = "https://kc.example/auth"
 _USER_AUTH_INTERNAL_BASE = "http://keycloak:8080/auth"
 _USER_AUTH_REALM = "genie"
 _USER_AUTH_SUBJECT = "b3f1c0de-6a1b-4f2e-9a55-0f4a2b6c7d81"
+# The composite the ingress derives from the validated claims (#2502) — the
+# same iss#sub form the backend stores as the user's identity.
+_USER_AUTH_IDENTITY = f"{_USER_AUTH_PUBLIC_BASE}/realms/{_USER_AUTH_REALM}#{_USER_AUTH_SUBJECT}"
 
 
 @pytest.fixture(scope="session")
@@ -1023,6 +1032,12 @@ class UserAuthHarness:
     @staticmethod
     def subject() -> str:
         return _USER_AUTH_SUBJECT
+
+    @staticmethod
+    def identity() -> str:
+        """The iss#sub composite the ingress derives from the validated
+        claims (#2502) — the identity every downstream consumer reads."""
+        return _USER_AUTH_IDENTITY
 
     def mint(self, claims: dict, *, kid: str = "test-key") -> str:
         return self._mint(claims, kid=kid)
@@ -1080,7 +1095,7 @@ def service_auth_bypass(monkeypatch):
     test_app_runs_user_auth.py."""
 
     async def _admitted(_bearer_header):
-        return {"sub": _USER_AUTH_SUBJECT}
+        return {"iss": UserAuthHarness.public_issuer(), "sub": _USER_AUTH_SUBJECT}
 
     import app as app_module
 

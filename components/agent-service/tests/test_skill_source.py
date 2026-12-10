@@ -15,7 +15,7 @@ from capabilities.contract import CallerContext, OperationBudget
 from skills_catalog import DeployedSkill
 
 BUDGET = OperationBudget(timeout_ms=20000, max_results=5, max_result_bytes=262144)
-CONTEXT = CallerContext(user_id="u", authorized_graph_names=("G",))
+CONTEXT = CallerContext(authorized_graph_names=("G",))
 CATALOGUE = (
     "The deployment ships these procedures (skills). When a task matches one's description, "
     "call activate_skill with that skill's exact name before doing the task.\n"

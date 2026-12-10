@@ -1042,8 +1042,9 @@ def c_payload_for_case(case: dict, deadline_ms: int, bearer: str | None = None) 
     payload = {
         "question": case["query"],
         "deadline_ms": deadline_ms,
+        # AUTHORIZATION only (#2502): the body carries NO identity — the
+        # agent service derives it from the bearer at its ingress.
         "context": {
-            "user_id": str(raw.get("user_id") or "eval-config-c"),
             "authorized_graph_names": graphs,
             # The repo→graph mapping the CallerContext contract carries — the
             # OKF read scope. A malformed entry is dropped (the context block

@@ -56,7 +56,7 @@ ENDPOINT = "http://llm.invalid"
 
 
 def _context(labels=("L1",)):
-    return CallerContext(user_id="u1", authorized_graph_names=("GRAPH",), requested_labels=tuple(labels))
+    return CallerContext(authorized_graph_names=("GRAPH",), requested_labels=tuple(labels))
 
 
 class FakeCapability:

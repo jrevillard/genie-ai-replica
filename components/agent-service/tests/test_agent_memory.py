@@ -14,6 +14,7 @@ import asyncio
 
 import pytest
 from conftest import (
+    CALLER_IDENTITY,
     GOVERNED_CONTEXT,
     FakeConceptSource,
     FakeMemoryStore,
@@ -70,7 +71,12 @@ def _memory_orchestrator(model, *, store=None, config=None, lane_dir, approval=N
 
 
 def _request(**overrides) -> AgentRunRequest:
-    values = {"question": "How are complaints handled?", "deadline_ms": 5000, "context": GOVERNED_CONTEXT}
+    values = {
+        "caller_identity": CALLER_IDENTITY,
+        "question": "How are complaints handled?",
+        "deadline_ms": 5000,
+        "context": GOVERNED_CONTEXT,
+    }
     return AgentRunRequest(**{**values, **overrides})
 
 
@@ -150,7 +156,6 @@ def test_a_repository_scoped_memory_is_admitted(tmp_path):
     model = ScriptedLoopModel(_ANSWER_SCRIPT)
     orchestrator = _memory_orchestrator(model, store=store, lane_dir=tmp_path)
     context = CallerContext(
-        user_id="u-1",
         authorized_graph_names=("GRAPH",),
         authorized_repos=(AuthorizedRepo(repo_id="repo-a", graph_name="GRAPH"),),
     )
@@ -179,7 +184,6 @@ def test_a_legacy_graph_scoped_memory_never_rides_a_repository_id_collision(tmp_
     model = ScriptedLoopModel(_ANSWER_SCRIPT)
     orchestrator = _memory_orchestrator(model, store=store, lane_dir=tmp_path)
     context = CallerContext(
-        user_id="u-1",
         authorized_graph_names=("OKF-a-v1",),
         authorized_repos=(AuthorizedRepo(repo_id="GRAPH", graph_name="OKF-a-v1"),),
     )
@@ -267,6 +271,7 @@ def test_only_the_store_call_is_fail_soft():
         asyncio.run(
             memory_block_for_run(
                 store,
+                user_id="u-1",
                 context=GOVERNED_CONTEXT,
                 recall_limit=10,
                 block_max_bytes=4096,
@@ -285,6 +290,7 @@ def test_a_store_outage_still_degrades_to_no_block():
     block = asyncio.run(
         memory_block_for_run(
             store,
+            user_id="u-1",
             context=GOVERNED_CONTEXT,
             recall_limit=10,
             block_max_bytes=4096,
@@ -349,15 +355,22 @@ def test_a_legacy_cited_episode_without_a_graph_name_is_not_written(tmp_path):
 
 
 def test_an_episode_without_a_user_is_not_written(tmp_path):
-    # An empty caller id would collapse every anonymous caller into ONE
-    # shared compartment: the episode is not written.
-    store = FakeMemoryStore()
-    model = ScriptedLoopModel(_ANSWER_SCRIPT)
-    anonymous = CallerContext(user_id="", authorized_graph_names=("GRAPH",))
-    orchestrator = _memory_orchestrator(model, store=store, lane_dir=tmp_path)
-    record, _events = _run(orchestrator, request=_request(context=anonymous))
-    assert record.outcome == "answered"
-    assert store.written == []
+    # An empty caller identity would collapse every anonymous caller into
+    # ONE shared compartment: the episode is not written. The request
+    # itself refuses an empty identity (#2502) — this is the producer's
+    # own second line of defense.
+    assert (
+        episodic_item_for_run(
+            run_id="run-anon",
+            question="anonymous",
+            monitor=RunBudgetMonitor(budget=run_budget()),
+            ledger_entries=[],
+            user_id="",
+            legacy_graph_name="GRAPH",
+            item_max_bytes=10_000,
+        )
+        is None
+    )
 
 
 def test_a_refusal_writes_nothing(tmp_path):

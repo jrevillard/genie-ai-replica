@@ -30,7 +30,7 @@ from capabilities.contract import (
     WebSearchPort,
 )
 
-CONTEXT = CallerContext(user_id="u-1", authorized_graph_names=("GRAPH",))
+CONTEXT = CallerContext(authorized_graph_names=("GRAPH",))
 CEILING = OperationBudget(timeout_ms=30000, max_results=10, max_result_bytes=262144)
 
 PII_URL = "http://pii-service:8000/v1/pii/scan"

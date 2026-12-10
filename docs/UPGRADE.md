@@ -94,6 +94,39 @@ chart (0.2.235+) renders the same three rows for the agent service.
 A deployment that reaches the agent only through the backend sees no
 change; the web and mobile clients are unaffected.
 
+### The agent run body no longer carries an identity
+
+The run body's `context` loses `user_id` (#2502, ADR agentic-018
+P9/T12). The agent service derives the caller's identity ONCE at its
+ingress from the validated bearer — the `iss#sub` composite the backend
+stores — and the body's context carries AUTHORIZATION only. A run body
+that carries `context.user_id` is refused as an unknown field (`422`):
+before this change, a caller holding any valid realm token could serve
+another user's identity to the memory scope, the pause binding or the
+resumed run's record.
+
+**Manual step required.** Only for a caller that drives the agent
+surface DIRECTLY, outside the backend:
+
+- Drop `user_id` from the run body's `context` object. The backend's
+  caller-context builder already stopped sending it, so a deployment
+  that reaches the agent only through the backend sees no change.
+
+Pauses minted before the upgrade still resume: their binding carries
+the same `iss#sub` composite the derived identity uses. A continuation
+bound to a different identity is refused before the stream opens with
+a clean client-facing message — never a hang, never a silent failure.
+
+**Rollout ordering.** Until the backend pod itself runs this change, it
+still sends `context.user_id` — and the upgraded agent service refuses
+it (`422`). The reverse stage fails too: a new backend against an old
+agent service refuses as well (the old contract declared `user_id`
+required), so NO staged order avoids the window — every agentic turn
+and pause resume fails for the minutes between the two pods'
+restarts. Move both in the same maintenance window: on compose and
+Ansible the two services recreate in the same `up`/play; on Kubernetes
+the chart rolls both Deployments in one release.
+
 ### The legacy-query chat pipeline is retired from the default deployment
 
 The `opea` profile / `DEPLOY_OPEA` gate no longer deploys the ChatQnA

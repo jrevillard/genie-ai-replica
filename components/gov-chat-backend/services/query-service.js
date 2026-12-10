@@ -1094,10 +1094,13 @@ class QueryService {
    * engaged). The agent is never authorized for MORE than the legacy path
    * answers, and the okf_only mode keeps excluding the legacy corpus.
    *
-   * @param {Object} queryData - The request (userId + context.serviceLabels).
+   * @param {Object} queryData - The request (context.serviceLabels).
    * @param {Object|null} posture - A resolveFanoutPosture result, or null.
-   * @returns {Object} `{ user_id, authorized_graph_names, authorized_repos,
-   *   requested_labels }`.
+   * @returns {Object} `{ authorized_graph_names, authorized_repos,
+   *   requested_labels }` — AUTHORIZATION only. The context carries NO
+   *   identity (#2502): the agent derives the caller's identity from the
+   *   validated bearer, and a body carrying a user_id would be refused
+   *   as an unknown field.
    */
   buildAgentCallerContext(queryData, posture) {
     const graphSet = this._agentGraphSet(posture);
@@ -1116,7 +1119,6 @@ class QueryService {
     const labels = Array.isArray(queryData?.context?.serviceLabels) ? queryData.context.serviceLabels : [];
     const requestedLabels = [...new Set(labels.filter((label) => typeof label === 'string' && label.trim()))];
     return {
-      user_id: queryData?.userId ?? '',
       authorized_graph_names: graphSet,
       authorized_repos: authorizedRepos,
       requested_labels: requestedLabels

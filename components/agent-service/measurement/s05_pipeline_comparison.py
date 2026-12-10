@@ -208,8 +208,10 @@ def build_comparison_registry(web_port: WebSearchPort, operation_budget: Operati
 
 def _comparison_caller_context() -> CallerContext:
     """The harness caller's context: the web tool is open-web (no graph
-    scope decides it) and the corpus search refuses before authorization."""
-    return CallerContext(user_id="measurement-s5-comparison", authorized_graph_names=(), authorized_repos=())
+    scope decides it) and the corpus search refuses before authorization.
+    The context carries AUTHORIZATION only — no identity (the arms run
+    below the orchestrator, no run request, no derived identity)."""
+    return CallerContext(authorized_graph_names=(), authorized_repos=())
 
 
 def _assert_runtime_identities(simple_runtime_id: str, pipeline_runtime_id: str) -> None:

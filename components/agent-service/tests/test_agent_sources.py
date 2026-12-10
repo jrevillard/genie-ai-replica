@@ -24,6 +24,7 @@ import json
 
 import pytest
 from conftest import (
+    CALLER_IDENTITY,
     ENDPOINT,
     AgentFakePort,
     FakeConceptSource,
@@ -66,7 +67,7 @@ from preparation.prepare import PreparationResult, QueryPreparer
 from preparation.registry import LanguageRegistry
 from preparation.translation import TranslationClient, TranslationInputTooLongError
 
-CONTEXT = CallerContext(user_id="u-1", authorized_graph_names=("GRAPH",))
+CONTEXT = CallerContext(authorized_graph_names=("GRAPH",))
 
 
 class FakePreparer:
@@ -142,8 +143,8 @@ def test_the_executor_carries_the_identity_of_the_call_not_of_the_construction()
         return port
 
     source = DocumentToolSource(port_factory, orchestrator_config().operation_budget)
-    first = CallerContext(user_id="u-1", authorized_graph_names=("GRAPH",))
-    second = CallerContext(user_id="u-2", authorized_graph_names=("GRAPH",))
+    first = CallerContext(authorized_graph_names=("GRAPH",))
+    second = CallerContext(authorized_graph_names=("GRAPH",))
 
     build_registry(source.tools(first, "bearer-1"))
     second_registry = build_registry(source.tools(second, "bearer-2"))
@@ -171,7 +172,7 @@ def test_a_tighter_per_tool_budget_reaches_the_executor():
         orchestrator_config().operation_budget,
         budgets={"search_knowledge": override},
     )
-    registry = build_registry(source.tools(CallerContext(user_id="u-1", authorized_graph_names=("GRAPH",)), None))
+    registry = build_registry(source.tools(CallerContext(authorized_graph_names=("GRAPH",)), None))
     asyncio.run(registry.dispatch("search_knowledge", {"query": "q"}))
     # The fake records the budget every call carries: the override rode.
     assert port.search_calls[0]["budget"] is override
@@ -234,7 +235,7 @@ def test_the_registry_hands_out_copies_the_constants_do_not_bleed_into():
     port = AgentFakePort(search_result=canned_search_result())
     registry = build_registry(
         DocumentToolSource(lambda context, bearer: port, orchestrator_config().operation_budget).tools(
-            CallerContext(user_id="u-1", authorized_graph_names=("GRAPH",)), None
+            CallerContext(authorized_graph_names=("GRAPH",)), None
         )
     )
     before = copy_module.deepcopy(SEARCH_KNOWLEDGE_DEFINITION.parameters)
@@ -476,7 +477,13 @@ def _orchestrator(model, port, tmp_path, *, preparer_factory=None, config=None):
 
 
 def _request(**overrides):
-    values = {"question": "How are complaints handled?", "deadline_ms": 5000, "context": CONTEXT, "language": "fr"}
+    values = {
+        "caller_identity": CALLER_IDENTITY,
+        "question": "How are complaints handled?",
+        "deadline_ms": 5000,
+        "context": CONTEXT,
+        "language": "fr",
+    }
     return AgentRunRequest(**{**values, **overrides})
 
 

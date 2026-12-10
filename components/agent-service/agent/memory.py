@@ -50,6 +50,7 @@ async def memory_block_for_run(
     store: MemoryStore,
     *,
     context: CallerContext,
+    user_id: str,
     recall_limit: int,
     block_max_bytes: int,
     budget: OperationBudget,
@@ -57,6 +58,11 @@ async def memory_block_for_run(
     monitor: RunBudgetMonitor,
 ) -> str:
     """Recall, filter, scan, bound — the run's memory block ("" when none).
+
+    ``user_id`` is the identity the ingress derived from the validated
+    bearer (#2502) — the recall scope. The context carries the caller's
+    AUTHORIZATION (the admitted set the recalled items are filtered by),
+    never an identity.
 
     Fail-soft by contract: a store outage degrades to an empty block
     (logged once) — the run proceeds without memory and never fails
@@ -67,7 +73,7 @@ async def memory_block_for_run(
     log line that would also swallow the finding it was about to record.
     """
     try:
-        items = await store.recall(context.user_id, recall_limit, budget)
+        items = await store.recall(user_id, recall_limit, budget)
     except asyncio.CancelledError:
         raise
     except Exception as failed:  # noqa: BLE001 — the store outage degrades

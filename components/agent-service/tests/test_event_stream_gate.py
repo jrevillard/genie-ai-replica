@@ -67,7 +67,7 @@ FIXTURE = Path(__file__).parent / "fixtures" / "event_stream" / "orchestrated_ru
 BASELINE = Path(__file__).parent / "fixtures" / "event_stream" / "orchestrated_run.pre-port.json"
 RECORD = os.environ.get("AGENT_RECORD_EVENT_STREAM") == "1"
 
-CONTEXT = CallerContext(user_id="u-1", authorized_graph_names=("GRAPH",))
+CONTEXT = CallerContext(authorized_graph_names=("GRAPH",))
 QUESTION = "How are complaints handled?"
 
 
@@ -107,7 +107,9 @@ def _capture(lane_dir: Path) -> list[dict]:
         metadata_source=FakeMetadataSource(),
         concept_source=FakeConceptSource(),
     )
-    request = AgentRunRequest(question=QUESTION, deadline_ms=5000, context=CONTEXT, bearer="tok-1")
+    request = AgentRunRequest(
+        question=QUESTION, deadline_ms=5000, context=CONTEXT, caller_identity="u-1", bearer="tok-1"
+    )
     asyncio.run(orchestrator.run(request, sink=collector.append))
     return [
         {"seq": event.seq, "kind": event.kind.value, "call_id": event.call_id, "payload": event.payload}

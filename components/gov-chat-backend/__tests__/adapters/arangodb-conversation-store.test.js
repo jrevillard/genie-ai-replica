@@ -879,8 +879,9 @@ describe('adapters/arangodb conversation-store', () => {
     await expect(store.findFolderConversationLinks('folders/f1')).resolves.toEqual(['folderConversations']);
     expect(Object.values(db.query.mock.calls[0][0].bindVars)).toContain('folders/f1');
 
-    await expect(store.findChildFolderKeys('f1')).resolves.toEqual(['folders']);
+    await expect(store.findChildFolderKeys('folders/f1')).resolves.toEqual(['folders']);
     expect(Object.values(db.query.mock.calls[1][0].bindVars)).toContain('f1');
+    expect(Object.values(db.query.mock.calls[1][0].bindVars)).not.toContain('folders/folders/f1');
   });
 
   it('binds each query the identifier it filters on', async () => {

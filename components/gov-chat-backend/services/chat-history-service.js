@@ -1115,7 +1115,7 @@ class ChatHistoryService {
           if (deleteContents) {
             // Recursively delete child folders
             try {
-              await this.deleteFolder(childKey, userId, deleteContents);
+              await this.deleteFolder(childKey, userId, deleteContents, userKey);
             } catch (error) {
               logger.warn(`Error deleting child folder ${childKey}: ${error.message}`);
             }

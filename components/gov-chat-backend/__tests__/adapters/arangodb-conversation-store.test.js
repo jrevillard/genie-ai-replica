@@ -644,7 +644,7 @@ describe('adapters/arangodb conversation-store', () => {
   describe('folder membership', () => {
     it('creates the folder and its user edge', async () => {
       const db = fakeDb();
-      const folders = { save: jest.fn().mockResolvedValue({ _key: 'k1' }) };
+      const folders = { save: jest.fn().mockResolvedValue({ _key: 'k1', name: 'normalized' }) };
       const userFolders = { save: jest.fn().mockResolvedValue({ _key: 'e1' }) };
       db.collection = jest.fn((name) => (name === 'folders' ? folders : userFolders));
 
@@ -656,7 +656,7 @@ describe('adapters/arangodb conversation-store', () => {
       });
 
       // The stored document wins: save answered _key k1.
-      expect(folder).toMatchObject({ _key: 'k1', userId: 'u1', name: 'n', order: 2 });
+      expect(folder).toMatchObject({ _key: 'k1', userId: 'u1', name: 'normalized', order: 2 });
       expect(userFolders.save).toHaveBeenCalledWith(
         expect.objectContaining({ _from: 'users/u1', _to: 'folders/k1', role: 'owner' })
       );

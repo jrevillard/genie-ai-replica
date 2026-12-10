@@ -586,6 +586,27 @@ describe('ChatHistoryService', () => {
         expect(result).toBeDefined();
         expect(mockFolderConversations.save).toHaveBeenCalled();
       });
+
+      it('returns the existing link when the conversation is already there, prefixed id included', async () => {
+        const existing = { _key: 'fc-1', _from: 'folders/folder-1' };
+        mockDb.query
+          .mockResolvedValueOnce(createMockCursor([{ _key: 'uf-1' }])) // folder permission
+          .mockResolvedValueOnce(createMockCursor([{ _key: 'uc-1' }])) // conv permission
+          .mockResolvedValueOnce(createMockCursor([existing])); // existing link check
+        mockFolderConversations.save.mockClear();
+        mockFolderConversations.remove.mockClear();
+
+        const result = await chatHistoryService.addConversationToFolder(
+          'folders/folder-1',
+          'conv-1',
+          'user-1',
+          'user-1'
+        );
+
+        expect(result).toBe(existing);
+        expect(mockFolderConversations.remove).not.toHaveBeenCalled();
+        expect(mockFolderConversations.save).not.toHaveBeenCalled();
+      });
     });
 
     describe('removeConversationFromFolder', () => {

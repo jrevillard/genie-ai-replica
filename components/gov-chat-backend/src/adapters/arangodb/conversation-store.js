@@ -669,10 +669,12 @@ function createConversationStore({ getDb }) {
     async createFolder({ userId, userKey, role, ...fields }) {
       const db = getDb();
       // The key is the storage's: date-based, like the legacy code made it.
-      const folderDoc = { _key: Date.now().toString(), userId };
+      const folderDoc = { userId };
       for (const [name, value] of Object.entries(fields)) {
         if (value !== undefined) folderDoc[name] = value;
       }
+      // The storage key wins over anything the payload carried.
+      folderDoc._key = Date.now().toString();
 
       const folder = await db.collection('folders').save(folderDoc);
       await db.collection('userFolders').save({

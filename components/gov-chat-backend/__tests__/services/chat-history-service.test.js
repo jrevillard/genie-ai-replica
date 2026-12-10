@@ -193,7 +193,9 @@ describe('ChatHistoryService', () => {
       'findFolderDetail',
       'findUserFolders',
       'findConversationFolder',
-      'findFolderPath'
+      'findFolderPath',
+      'findOriginatingQuery',
+      'getConversationStats'
     ];
 
     it.each(PORT_METHODS)('refuses a connector without %s', async (missing) => {
@@ -507,10 +509,27 @@ describe('ChatHistoryService', () => {
   });
 
   describe('getUserConversationStats', () => {
-    it('should return user stats', async () => {
-      mockDb.query.mockResolvedValue(createMockCursor([{ count: 5 }]));
+    it('returns the store stats', async () => {
+      const stats = { total: 3, active: 2, archived: 1, messageCount: 5 };
+      mockDb.query.mockResolvedValue(createMockCursor([stats]));
       const result = await chatHistoryService.getUserConversationStats('user-1', 'user-1');
-      expect(result).toBeDefined();
+      expect(result).toEqual(stats);
+    });
+
+    it('falls back to zeroed stats when the store yields nothing', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([]));
+      const result = await chatHistoryService.getUserConversationStats('user-1', 'user-1');
+      expect(result).toEqual({
+        total: 0,
+        active: 0,
+        archived: 0,
+        starred: 0,
+        messageCount: 0,
+        avgMessagesPerConversation: 0,
+        categoryDistribution: [],
+        timeDistribution: [],
+        lastUpdated: expect.any(String)
+      });
     });
   });
 

@@ -1,0 +1,55 @@
+# Copyright (C) 2026 International Telecommunication Union (ITU)
+# SPDX-License-Identifier: Apache-2.0
+"""Host infrastructure: the telemetry wiring.
+
+The in-app OTel SDK is a no-op unless ``ENABLE_OBSERVABILITY=1`` (the single
+gate, the fleet's convention) — initializing it unconditionally would make
+every DNS lookup of a Collector that is intentionally not deployed a boot
+failure in compose mode. When enabled, the provider exports OTLP/HTTP to
+``OTEL_EXPORTER_OTLP_ENDPOINT`` and FastAPI is instrumented (request spans,
+W3C ``traceparent`` extraction).
+"""
+
+import logging
+import os
+
+logger = logging.getLogger(__name__)
+
+SERVICE_NAME = "retrieval-service"
+
+_tracing_initialized = False
+
+
+def setup_tracing() -> None:
+    """Initialize the OTel SDK once, gated on ``ENABLE_OBSERVABILITY=1``."""
+    global _tracing_initialized
+    if _tracing_initialized:
+        return
+    _tracing_initialized = True
+    if os.getenv("ENABLE_OBSERVABILITY", "0") != "1":
+        logger.info("Observability disabled (ENABLE_OBSERVABILITY != 1) — the OTel SDK stays a no-op")
+        return
+    from opentelemetry import trace
+    from opentelemetry.sdk.resources import Resource
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+    resource = Resource.create(
+        {
+            "service.namespace": "genie-core",
+            "service.name": SERVICE_NAME,
+            "service.version": "1.0.0",
+        }
+    )
+    provider = TracerProvider(resource=resource)
+    endpoint = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://otel-collector:4318")
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+
+    exporter = OTLPSpanExporter(endpoint=f"{endpoint.rstrip('/')}/v1/traces")
+    provider.add_span_processor(BatchSpanProcessor(exporter))
+    trace.set_tracer_provider(provider)
+
+    from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+
+    FastAPIInstrumentor().instrument()
+    logger.info(f"Tracing initialized — service={SERVICE_NAME}, endpoint={endpoint}")

@@ -5073,7 +5073,7 @@ test:backend-arango:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
         - "components/gov-chat-backend/scripts/report-husk-user-docs.js"
-        - "components/gov-chat-backend/__tests__/integration/**"
+        - "components/gov-chat-backend/__tests__/integration/**/*"
         - "components/gov-chat-backend/package.json"
         - "components/gov-chat-backend/package-lock.json"
         - "docker-compose.yaml"
@@ -5151,7 +5151,7 @@ test:okf-server:
         # sources — without these paths a frontend-only repoint of a URL
         # never runs the guard, which is exactly the drift it exists to
         # catch (the frontend repointed alone).
-        - "components/gov-chat-frontend/src/services/**"
+        - "components/gov-chat-frontend/src/services/**/*"
         - ".gitlab-ci.yml"
       when: on_success
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'

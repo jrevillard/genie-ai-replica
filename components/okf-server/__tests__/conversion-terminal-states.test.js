@@ -252,6 +252,13 @@ describe('conversion sweep vocabulary', () => {
       // 'adding' record survives it, and so does another repo's strand.
       expect(sweptByRun).toHaveLength(2);
       expect(sweptByRun[1]).toEqual(['r-zip:queued']);
+      // The model above mirrors the AQL but cannot observe an AQL edit — the
+      // semantics must not live only in the mock. The text pin requires the
+      // GUARDED form exactly once: deleting the clause, absorbing it under
+      // OR in the targeting, or moving it outside the targeted branch each
+      // leave zero matches.
+      const armedAql = db.query.mock.calls[1][0];
+      expect(armedAql.match(/@targets == null OR r\.conversion\.status == 'queued'/g)).toHaveLength(1);
     });
   });
 });

@@ -248,11 +248,21 @@ def _orchestrator_with(model, port, tmp_path):
     )
 
 
+CALLER_IDENTITY = "u-1"
+
+
 def _request(**overrides):
     from capabilities.contract import CallerContext
 
-    context = CallerContext(user_id="u-1", authorized_graph_names=("GRAPH",))
-    values = {"question": "q", "deadline_ms": 5000, "context": context, "bearer": None}
+    context = CallerContext(authorized_graph_names=("GRAPH",))
+    values = {
+        "caller_identity": CALLER_IDENTITY,
+        "question": "q",
+        "deadline_ms": 5000,
+        "context": context,
+        "bearer": None,
+    }
+
     return AgentRunRequest(**{**values, **overrides})
 
 

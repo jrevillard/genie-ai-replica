@@ -17,9 +17,11 @@ public and the internal host of the SAME deployment are both accepted,
 nothing else), and the signature/freshness checks.
 
 The run body carries NO identity: the ingress authenticates the bearer
-alone (the operator's ruling of 2026-12-08). The caller context the body
-carries stays what it was for the run itself; it is not compared against
-the token.
+alone and derives the caller's identity from the validated claims — the
+``iss#sub`` composite, the same form the backend stores as the user's
+identity (the operator's ruling of 2026-12-08, delivered by #2502). The
+context the body carries is AUTHORIZATION only: a body that names a
+``user_id`` is refused as an unknown field before the ingress runs.
 
 Audience: NOT verified, mirroring the fleet validator
 (``options={"verify_aud": False}``) — the operator's ruling of
@@ -294,6 +296,18 @@ async def require_run_caller(bearer_header: str | None) -> dict[str, Any]:
     if scheme.lower() != "bearer" or not token.strip():
         raise UserUnauthorized("bearer is not a Bearer-scheme credential")
     return await validate_user_bearer(token.strip())
+
+
+def caller_identity_from_claims(claims: dict[str, Any]) -> str:
+    """The identity the run carries, derived ONCE at the ingress from the
+    validated claims: ``iss#sub`` — the composite the backend stores as
+    the user's identity. Fail-closed: a bearer without a usable subject
+    is a bad token (401), never an anonymous run."""
+    issuer = claims.get("iss")
+    subject = claims.get("sub")
+    if not isinstance(issuer, str) or not isinstance(subject, str) or not subject.strip():
+        raise UserUnauthorized("bearer carries no usable identity (iss/sub)")
+    return f"{issuer}#{subject}"
 
 
 def _reset_for_testing() -> None:

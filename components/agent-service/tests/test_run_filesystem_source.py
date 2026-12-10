@@ -12,7 +12,7 @@ from agent.sources import RunFilesystemToolSource
 from capabilities.contract import CallerContext, OperationBudget
 
 BUDGET = OperationBudget(timeout_ms=1000, max_results=10, max_result_bytes=64000)
-CONTEXT = CallerContext(user_id="u", authorized_graph_names=())
+CONTEXT = CallerContext(authorized_graph_names=())
 
 
 @pytest.fixture

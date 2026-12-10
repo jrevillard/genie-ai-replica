@@ -26,7 +26,7 @@ from capabilities.contract import CallerContext, OperationBudget
 from capabilities.model import ModelTurn, ToolCallRequest
 
 BUDGET = OperationBudget(timeout_ms=20000, max_results=5, max_result_bytes=262144)
-CONTEXT = CallerContext(user_id="u", authorized_graph_names=("G",))
+CONTEXT = CallerContext(authorized_graph_names=("G",))
 QUESTION = "delegate this"
 _WORKER = DelegatedSubAgent(name="worker", description="does the delegated work", allowed_tools=("runfs_read",))
 

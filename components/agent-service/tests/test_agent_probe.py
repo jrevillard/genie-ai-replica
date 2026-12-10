@@ -55,7 +55,7 @@ from measurement.probe import (
 )
 from preparation.translation import MAX_SANE_TOKENS
 
-PROBE_CONTEXT = CallerContext(user_id="u-1", authorized_graph_names=("GRAPH",))
+PROBE_CONTEXT = CallerContext(authorized_graph_names=("GRAPH",))
 
 
 def _search_result(*, concept=False):
@@ -555,7 +555,7 @@ def _live_env(**overrides):
 
 def test_build_port_assembles_the_executor_and_its_context():
     port, context = build_port(ProbeConfig.load(env=_live_env()), env=_live_env())
-    assert context.user_id == "probe-smoke"
+    # The context carries AUTHORIZATION only (#2502) — no identity.
     assert context.authorized_graph_names == ("GRAPH",)
     # The executor enforces the context's set — the probe caller walks the
     # same authorization path a request takes.

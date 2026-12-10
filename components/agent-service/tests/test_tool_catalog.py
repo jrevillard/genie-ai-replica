@@ -44,7 +44,7 @@ CEILING = OperationBudget(timeout_ms=30000, max_results=10, max_result_bytes=262
 SERVED = {"document": frozenset({"search_knowledge", "read_source"})}
 # The caller's context the filter's pins run under — the same shape the
 # suites use everywhere else (a public caller over the legacy graph).
-CONTEXT = CallerContext(user_id="u-1", authorized_graph_names=("GRAPH",))
+CONTEXT = CallerContext(authorized_graph_names=("GRAPH",))
 
 
 def _entry(name="search_knowledge", **overrides):

@@ -231,7 +231,6 @@ beforeEach(() => {
   queryService.buildConversationTurns.mockReturnValue([]);
   queryService.agentRunTurns.mockReturnValue([]);
   queryService.buildAgentCallerContext.mockImplementation((queryData, posture) => ({
-    user_id: queryData?.userId ?? '',
     authorized_graph_names: posture?.available ? ['GRAPH'] : [],
     authorized_repos: [],
     requested_labels: []
@@ -442,8 +441,10 @@ describe('POST /api/queries/stream — the agentic happy path (frame order)', ()
     );
     expect(body.deadline_ms).toBe(3600000 - 30000 - 5000);
     expect(body.question).toBe('What is the tax rate?');
+    // The context carries AUTHORIZATION only (#2502): no identity rides
+    // the body — toEqual pins the exact shape, so a user_id key here
+    // would fail this expectation.
     expect(body.context).toEqual({
-      user_id: 'http://localhost:8080/realms/genie#user-123',
       authorized_graph_names: ['GRAPH'],
       authorized_repos: [],
       requested_labels: []
@@ -525,7 +526,6 @@ describe('POST /api/queries/stream — the agentic happy path (frame order)', ()
       }
     });
     queryService.buildAgentCallerContext.mockImplementation((queryData, posture) => ({
-      user_id: queryData?.userId ?? '',
       authorized_graph_names: posture ? ['OKF_a_v1'] : [],
       authorized_repos: [{ repo_id: 'r-kenya', graph_name: 'OKF_a_v1' }],
       requested_labels: ['taxes']
@@ -1676,7 +1676,6 @@ describe('proxyAgentRun — client disconnect mid-run (res.on close)', () => {
   beforeEach(() => {
     queryService.resolveFanoutPosture.mockResolvedValue(legacyPosture());
     queryService.buildAgentCallerContext.mockReturnValue({
-      user_id: 'user-123',
       authorized_graph_names: [],
       authorized_repos: [],
       requested_labels: []
@@ -2111,7 +2110,6 @@ describe('proxyAgentRun — posture failures (401 propagates, others fail closed
 
 describe('proxyAgentRun — story 2.11, the run-start handshake and the honest outcomes', () => {
   const postureContext = () => ({
-    user_id: 'user-123',
     authorized_graph_names: [],
     authorized_repos: [],
     requested_labels: []
@@ -2384,7 +2382,6 @@ describe('POST /api/queries/stream — the terminal facts (the W-P2 wave)', () =
   it('the doc records the scope the run applied', async () => {
     setupAgentQuery();
     queryService.buildAgentCallerContext.mockImplementation(() => ({
-      user_id: 'user-123',
       authorized_graph_names: [],
       authorized_repos: [],
       requested_labels: ['theme:energy']

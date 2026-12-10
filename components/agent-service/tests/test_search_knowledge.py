@@ -38,7 +38,6 @@ BUDGET = OperationBudget(timeout_ms=5000, max_results=5, max_result_bytes=1_000_
 
 def context(graphs=("GRAPH",), labels=()):
     return CallerContext(
-        user_id="u1",
         authorized_graph_names=tuple(graphs),
         authorized_repos=(),
         requested_labels=tuple(labels),

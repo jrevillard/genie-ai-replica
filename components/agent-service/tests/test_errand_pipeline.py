@@ -48,7 +48,8 @@ from pipelines.driver import UnknownPlanError, build_executors, resolve_pipeline
 from pipelines.errand import ERRAND, ERRAND_PATIENT_NAME, bind_executors
 
 QUESTION = "book the earliest slot"
-CONTEXT = CallerContext(user_id="u-1", authorized_graph_names=("GRAPH",))
+CONTEXT = CallerContext(authorized_graph_names=("GRAPH",))
+CALLER_IDENTITY = "u-1"
 PAUSE_TEMPLATE = {"slot_id": PAUSE_SLOT_MARKER, "patient_name": ERRAND_PATIENT_NAME}
 
 
@@ -130,7 +131,14 @@ async def _paused_errand(tmp_path, adapter):
     orchestrator = _errand_orchestrator(model, tmp_path, adapter, lane_name="lane-pause.lock")
     events: list[AgentEvent] = []
     record = await orchestrator.run(
-        AgentRunRequest(question=QUESTION, deadline_ms=30000, context=CONTEXT, bearer="tok-1", plan="errand"),
+        AgentRunRequest(
+            question=QUESTION,
+            deadline_ms=30000,
+            context=CONTEXT,
+            caller_identity=CALLER_IDENTITY,
+            bearer="tok-1",
+            plan="errand",
+        ),
         sink=events.append,
     )
     assert record.outcome == OUTCOME_PAUSED
@@ -221,6 +229,7 @@ def test_the_resume_dispatches_the_write_once_and_confirms_by_reading(tmp_path):
                 bearer="tok-1",
                 plan="errand",
                 resume=ResumeBody(continuation=raw, decisions=(PauseDecision(call_index=0, chosen_option="s2"),)),
+                caller_identity="u-1",
             ),
             sink=events.append,
         )
@@ -281,7 +290,7 @@ def test_a_refused_booking_settles_as_the_declined_answer_without_a_read(tmp_pat
                 step_index=1,  # the book pause step's index
                 pending_calls=(("book_slot", {"slot_id": "s9"}),),
                 question=QUESTION,
-                user_id=CONTEXT.user_id,
+                user_id=CALLER_IDENTITY,
                 run_id="run-orig",
                 lifetime_s=3600,
                 kind="approval",
@@ -300,6 +309,7 @@ def test_a_refused_booking_settles_as_the_declined_answer_without_a_read(tmp_pat
                 bearer="tok-1",
                 plan="errand",
                 resume=ResumeBody(continuation=raw, decisions=(PauseDecision(call_index=0, approve=False),)),
+                caller_identity="u-1",
             ),
             sink=events.append,
         )
@@ -365,6 +375,7 @@ def test_an_option_outside_the_found_slots_is_refused_before_any_dispatch(tmp_pa
                 bearer="tok-1",
                 plan="errand",
                 resume=ResumeBody(continuation=raw, decisions=(PauseDecision(call_index=0, chosen_option="s9"),)),
+                caller_identity="u-1",
             ),
             sink=events.append,
         )

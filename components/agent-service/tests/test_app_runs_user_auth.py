@@ -18,6 +18,12 @@ by the shipped mint code — the pre-change format, untouched by this change —
 resumes over an authenticated leg (it reaches the orchestrator's own
 resume validation), and the same continuation without a bearer is refused
 with a clean client-facing 401. Never a hang, never a silent failure.
+
+Issue #2502 closes the rule the ingress gate started: the run body carries
+NO identity. The context refuses ``user_id`` as an unknown field (the
+planted violation), and the identity the run carries is derived once at
+the ingress from the validated claims — the ``iss#sub`` composite the
+backend stores.
 """
 
 from fastapi.testclient import TestClient
@@ -29,7 +35,7 @@ from agent.pause import mint_continuation
 BODY = {
     "question": "How are complaints handled?",
     "deadline_ms": 5000,
-    "context": {"user_id": "u-1", "authorized_graph_names": ["GRAPH"]},
+    "context": {"authorized_graph_names": ["GRAPH"]},
     "language": "en",
 }
 
@@ -42,23 +48,22 @@ def _bearer(service_auth) -> str:
     return f"Bearer {service_auth.mint(service_auth.claims())}"
 
 
-def _body_with_bearer(service_auth, *, user_id: str | None = None) -> dict:
-    body = {**BODY, "bearer": _bearer(service_auth)}
-    if user_id is not None:
-        body["context"] = {**BODY["context"], "user_id": user_id}
-    return body
+def _body_with_bearer(service_auth) -> dict:
+    return {**BODY, "bearer": _bearer(service_auth)}
 
 
-def _minted_continuation() -> str:
+def _minted_continuation(service_auth) -> str:
     """A continuation in the SHIPPED mint format — minted and signed by the
-    code this change does not touch, exactly what an in-flight pause from
-    before the deploy carries."""
+    code this change does not touch. The binding is the ``iss#sub`` composite
+    the PRE-change body carried (the backend sent exactly this value), which
+    is also what the ingress now derives: an in-flight pause from before the
+    deploy resumes over the authenticated leg."""
     continuation = mint_continuation(
         pipeline="doc-qa",
         step_index=2,
         pending_calls=(("calendar_tool", {"action": "book"}),),
         question=BODY["question"],
-        user_id="u-1",
+        user_id=service_auth.identity(),
         run_id="run-pre-deploy",
         lifetime_s=3600,
         kind="approval",
@@ -97,6 +102,18 @@ def test_a_malformed_bearer_is_refused_401(service_auth):
     assert response.json()["error"] == "unauthorized"
 
 
+def test_a_body_carrying_context_user_id_is_refused_422(service_auth):
+    """#2502 planted violation: a body that carries an identity in its
+    context is refused as an unknown field — a 422 at the parse, before
+    the ingress even runs. The body cannot name a user, so no caller can
+    serve a valid bearer with another user's identity."""
+    body = _body_with_bearer(service_auth)
+    body["context"] = {**BODY["context"], "user_id": "somebody-else"}
+    with TestClient(app_module.app) as client:
+        response = client.post("/v1/runs", json=body)
+    assert response.status_code == 422
+
+
 def test_an_idp_outage_answers_503_not_401(service_auth, monkeypatch):
     """A Keycloak outage with an empty cache is 503-class (identity_provider_
     unavailable) — never misread as a bad token."""
@@ -106,7 +123,7 @@ def test_an_idp_outage_answers_503_not_401(service_auth, monkeypatch):
         raise ConnectionError("keycloak unreachable")
 
     monkeypatch.setattr(auth_module, "_fetch_jwks_http", _broken_fetch)
-    body = _body_with_bearer(service_auth, user_id=service_auth.subject())
+    body = _body_with_bearer(service_auth)
     with TestClient(app_module.app) as client:
         response = client.post("/v1/runs", json=body)
     assert response.status_code == 503
@@ -114,23 +131,22 @@ def test_an_idp_outage_answers_503_not_401(service_auth, monkeypatch):
 
 
 def test_a_pre_deploy_continuation_resumes_over_the_authenticated_leg(service_auth):
-    """Acceptance (b), the authenticated half: a continuation minted by the
-    pre-change code (format untouched) crosses the gate on a resume — the
-    ingress treats a resume like any run."""
-    body = _resume_body(_minted_continuation(), bearer=_bearer(service_auth))
-    body["context"] = {**BODY["context"], "user_id": service_auth.subject()}
+    """Acceptance (b) of #2369, the authenticated half: a continuation
+    minted by the pre-#2502 code — its binding is the ``iss#sub`` composite
+    the old body field carried — crosses the gate on a resume; the ingress
+    treats a resume like any run."""
+    body = _resume_body(_minted_continuation(service_auth), bearer=_bearer(service_auth))
     with TestClient(app_module.app) as client:
         response = client.post("/v1/runs", json=body)
     assert _is_auth_pass(response)
 
 
 def test_the_same_continuation_with_a_bearer_reaches_the_resume_chain(service_auth):
-    """Acceptance (b), the served half: the pre-deploy continuation with a
-    valid bearer crosses the ingress and reaches the orchestrator's own
-    resume validation (the continuation's user binding stays a
+    """Acceptance (b) of #2369, the served half: the pre-deploy continuation
+    with a valid bearer crosses the ingress and reaches the orchestrator's
+    own resume validation (the continuation's user binding stays a
     consistency check there, not an ingress decision)."""
-    body = _resume_body(_minted_continuation(), bearer=_bearer(service_auth))
-    body["context"] = {**BODY["context"], "user_id": "somebody-else"}
+    body = _resume_body(_minted_continuation(service_auth), bearer=_bearer(service_auth))
     with TestClient(app_module.app) as client:
         response = client.post("/v1/runs", json=body)
     assert _is_auth_pass(response)
@@ -138,15 +154,16 @@ def test_the_same_continuation_with_a_bearer_reaches_the_resume_chain(service_au
 
 def test_the_same_continuation_without_a_bearer_is_refused_cleanly(service_auth):
     with TestClient(app_module.app) as client:
-        response = client.post("/v1/runs", json=_resume_body(_minted_continuation()))
+        response = client.post("/v1/runs", json=_resume_body(_minted_continuation(service_auth)))
     assert response.status_code == 401
     assert response.json()["error"] == "unauthorized"
 
 
-def test_the_run_request_carries_the_body_bearer(service_auth, monkeypatch, tmp_path):
-    """The validated bearer is handed to the run itself: the tool adapters'
-    egress reads it from the request, so dropping it would strip every
-    outbound leg of its credential."""
+def test_the_run_request_carries_the_bearer_and_the_derived_identity(service_auth, monkeypatch, tmp_path):
+    """The validated bearer is handed to the run itself (the tool adapters'
+    egress reads it from the request), and the identity the run carries is
+    the one DERIVED at the ingress from the validated claims — the
+    ``iss#sub`` composite — never a body field (there is none)."""
     from test_app_runs import ScriptedLoopModel, _runtime, multihop_turns
 
     from agent.orchestrator import AgentRunRequest
@@ -157,6 +174,7 @@ def test_the_run_request_carries_the_body_bearer(service_auth, monkeypatch, tmp_
     def _capturing_init(self, *args, **kwargs):
         real_init(self, *args, **kwargs)
         captured["bearer"] = self.bearer
+        captured["caller_identity"] = self.caller_identity
 
     async def _fake_runtime():
         return _runtime(ScriptedLoopModel(multihop_turns()), tmp_path)
@@ -167,3 +185,4 @@ def test_the_run_request_carries_the_body_bearer(service_auth, monkeypatch, tmp_
     with TestClient(app_module.app) as client:
         client.post("/v1/runs", json=body)
     assert captured["bearer"] == body["bearer"]
+    assert captured["caller_identity"] == f"{service_auth.public_issuer()}#{service_auth.subject()}"

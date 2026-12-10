@@ -62,7 +62,7 @@ from agent.sources import (
 )
 from agent.version_record import IMPLEMENTATION_VERSION
 from assembly import build_mcp_server_adapter, build_stateless_adapters, build_web_search_port, mcp_server_url_knob
-from auth import IdentityProviderUnavailable, UserUnauthorized, require_run_caller
+from auth import IdentityProviderUnavailable, UserUnauthorized, caller_identity_from_claims, require_run_caller
 from capabilities.adapters.httpx import HttpxTransport
 from capabilities.adapters.vllm import VllmModelClient
 from capabilities.contract import CallerContext
@@ -113,10 +113,13 @@ class TurnItem(BaseModel):
 class RunRequestBody(BaseModel):
     """One run request's body: the question, the agent-phase deadline
     (a REMAINING duration in milliseconds — the orchestrator caps it with
-    the deployment ceiling), the trusted caller context the BFF assembled,
-    and the optional UI locale the answer is displayed in (the orchestrator
-    records it on the usage record; the BFF's translation leg translates
-    on the same terms as any answer). ``turns`` is the bounded prior
+    the deployment ceiling), the trusted caller context the BFF assembled
+    (AUTHORIZATION only — the identity is derived at the ingress from the
+    validated bearer, and ``extra="forbid"`` refuses a body that carries a
+    ``user_id`` in its context), and the optional UI locale the answer is
+    displayed in (the orchestrator records it on the usage record; the
+    BFF's translation leg translates on the same terms as any answer).
+    ``turns`` is the bounded prior
     dialogue (user/assistant, plain text): the service re-bounds it
     server-authoritatively (``apply_turn_bounds`` at the orchestrator), so
     a long-but-valid history is TRUNCATED, never refused — no item ceiling
@@ -749,7 +752,12 @@ async def runs(body: RunRequestBody):
     budget knobs answer ``503`` naming the knobs — no run starts unbounded.
     """
     try:
-        await require_run_caller(body.bearer)
+        claims = await require_run_caller(body.bearer)
+        # The ONE derivation of the caller's identity (ADR agentic-018 P9/T12):
+        # iss#sub from the validated claims — the run carries it outside the
+        # body's context, and every downstream consumer (the memory scope,
+        # the pause binding, the resumed run's record) reads it HERE.
+        caller_identity = caller_identity_from_claims(claims)
     except UserUnauthorized as refused:
         logger.info("run refused at the ingress: %s", refused)
         return JSONResponse(
@@ -812,6 +820,7 @@ async def runs(body: RunRequestBody):
             question=body.question,
             deadline_ms=body.deadline_ms,
             context=body.context,
+            caller_identity=caller_identity,
             bearer=body.bearer,
             language=body.language,
             turns=tuple(t.model_dump() for t in body.turns),

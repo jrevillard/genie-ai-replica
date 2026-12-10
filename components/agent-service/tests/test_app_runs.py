@@ -29,6 +29,7 @@ from conftest import (
     ScriptedLoopModel,
     SlowUnwindLoopModel,
     ThreadBackedLoopModel,
+    UserAuthHarness,
     adapters_stub,
     fake_port,
     multihop_turns,
@@ -52,8 +53,11 @@ from lane import AdmissionLane
 from preparation.prepare import PreparationResult
 from tool_catalog import DeclaredSource, build_tool_source_factory, load_catalog
 
-CONTEXT = {"user_id": "u-1", "authorized_graph_names": ["GRAPH"]}
+CONTEXT = {"authorized_graph_names": ["GRAPH"]}
 BODY = {"question": "How are complaints handled?", "deadline_ms": 5000, "context": CONTEXT, "language": "fr"}
+# The identity the ingress derives from the bypassed bearer — the composite
+# a pre-#2502 continuation's binding carries (the old body field's value).
+CALLER_IDENTITY = UserAuthHarness.identity()
 
 # The app under test assembles over the SHIPPED tool catalog (a repository
 # peer, resolved by the conftest's layout discovery): a component-only
@@ -299,13 +303,16 @@ def test_a_malformed_request_answers_422(monkeypatch, broken_body):
 
 def _signed_continuation(**overrides):
     """One minted "simple" continuation over an approval call, serialized
-    with the conftest's pause secret — the resume body a BFF would carry."""
+    with the conftest's pause secret — the resume body a BFF would carry.
+    The binding defaults to the ``iss#sub`` composite the pre-#2502 body
+    field carried — the value an in-flight pause from before the deploy
+    binds, and the same composite the ingress now derives."""
     values = {
         "pipeline": "simple",
         "step_index": 0,
         "pending_calls": (("book_slot", {"slot_id": "s9"}),),
         "question": "How are complaints handled?",
-        "user_id": "u-1",
+        "user_id": CALLER_IDENTITY,
         "run_id": "run-orig",
         "lifetime_s": 3600,
     }
@@ -352,7 +359,10 @@ def test_a_refused_resume_answers_422_before_any_stream_byte(tmp_path, monkeypat
 
 def test_a_valid_resume_passes_the_gate_and_opens_the_stream(tmp_path, monkeypatch):
     """A well-formed resume is NOT refused at the gate: the stream opens
-    (200 SSE) — the gate refuses only what the core's validation refuses."""
+    (200 SSE) — the gate refuses only what the core's validation refuses.
+    The continuation's binding is the ``iss#sub`` composite a pre-#2502
+    pause carries, and the derived identity matches it: the pre-deploy
+    pause still resumes (#2502 acceptance)."""
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
     monkeypatch.setattr(app_module, "_RUNTIME", _runtime(model, tmp_path))
     body = _resume_body(_signed_continuation(), [{"call_index": 0, "approve": True}])
@@ -362,6 +372,28 @@ def test_a_valid_resume_passes_the_gate_and_opens_the_stream(tmp_path, monkeypat
 
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/event-stream")
+
+
+def test_a_continuation_bound_to_another_user_answers_422_before_any_stream_byte(tmp_path, monkeypatch):
+    """#2502: the resume's user binding compares against the identity the
+    ingress DERIVED (the bearer's iss#sub), never a body field — there is
+    none. A continuation minted for another user refuses pre-stream with a
+    clean client-facing message: never a hang, never a silent failure."""
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    lane = AdmissionLane(1, str(tmp_path / "lane.lock"))
+    monkeypatch.setattr(app_module, "_RUNTIME", _runtime(model, tmp_path, lane=lane))
+    body = _resume_body(_signed_continuation(user_id="someone-else"), [{"call_index": 0, "approve": True}])
+
+    with TestClient(app_module.app) as client:
+        response = client.post("/v1/runs", json=body)
+
+    assert response.status_code == 422
+    refusal = response.json()
+    assert refusal["error"] == "resume_refused"
+    assert "someone-else" in refusal["message"]
+    assert CALLER_IDENTITY in refusal["message"]
+    # No stream byte: the refusal preceded the SSE 200.
+    assert response.text.find("data: ") == -1
 
 
 # ---------------------------------------------------------------------
@@ -745,7 +777,11 @@ def test_the_seam_emits_the_usage_record_before_the_failure_travels(tmp_path):
     it) would fail here instead of passing on some other RuntimeError."""
     orchestrator = _FailingOrchestrator(_usage_record())
     request = app_module.AgentRunRequest(
-        question="q", deadline_ms=5000, context=CallerContext.model_validate(CONTEXT), bearer=None
+        question="q",
+        deadline_ms=5000,
+        context=CallerContext.model_validate(CONTEXT),
+        caller_identity=CALLER_IDENTITY,
+        bearer=None,
     )
 
     async def scenario():
@@ -794,7 +830,11 @@ def test_the_usage_frame_precedes_the_persist(tmp_path):
         legacy_graph_name="GRAPH",
     )
     request = app_module.AgentRunRequest(
-        question="q", deadline_ms=5000, context=CallerContext.model_validate(CONTEXT), bearer=None
+        question="q",
+        deadline_ms=5000,
+        context=CallerContext.model_validate(CONTEXT),
+        caller_identity=CALLER_IDENTITY,
+        bearer=None,
     )
 
     async def scenario():
@@ -858,7 +898,11 @@ def test_a_disconnected_client_cancels_the_run_and_releases_the_slot(tmp_path, m
     recorder: dict = {}
     orchestrator = _runtime(HangingLoopModel(recorder), tmp_path)
     request = app_module.AgentRunRequest(
-        question="q", deadline_ms=5000, context=CallerContext.model_validate(CONTEXT), bearer=None
+        question="q",
+        deadline_ms=5000,
+        context=CallerContext.model_validate(CONTEXT),
+        caller_identity=CALLER_IDENTITY,
+        bearer=None,
     )
     seen_frames: list[str] = []
 
@@ -904,7 +948,11 @@ def test_a_disconnected_streaming_response_abandons_the_thread_backed_run_prompt
         recorder: dict = {}
         orchestrator = _runtime(ThreadBackedLoopModel(recorder), tmp_path)
         request = app_module.AgentRunRequest(
-            question="q", deadline_ms=15000, context=CallerContext.model_validate(CONTEXT), bearer=None
+            question="q",
+            deadline_ms=15000,
+            context=CallerContext.model_validate(CONTEXT),
+            caller_identity=CALLER_IDENTITY,
+            bearer=None,
         )
         admit_ctx = orchestrator.admit()
         await admit_ctx.__aenter__()
@@ -975,7 +1023,11 @@ def test_a_thread_backed_model_call_is_abandoned_not_joined(tmp_path):
     recorder: dict = {}
     orchestrator = _runtime(ThreadBackedLoopModel(recorder), tmp_path)
     request = app_module.AgentRunRequest(
-        question="q", deadline_ms=15000, context=CallerContext.model_validate(CONTEXT), bearer=None
+        question="q",
+        deadline_ms=15000,
+        context=CallerContext.model_validate(CONTEXT),
+        caller_identity=CALLER_IDENTITY,
+        bearer=None,
     )
     seen_frames: list[str] = []
 
@@ -1023,7 +1075,11 @@ def test_the_slot_stays_held_while_the_cancelled_run_unwinds(tmp_path):
     recorder: dict = {"release_unwind": asyncio.Event()}
     orchestrator = _runtime(SlowUnwindLoopModel(recorder), tmp_path)
     request = app_module.AgentRunRequest(
-        question="q", deadline_ms=5000, context=CallerContext.model_validate(CONTEXT), bearer=None
+        question="q",
+        deadline_ms=5000,
+        context=CallerContext.model_validate(CONTEXT),
+        caller_identity=CALLER_IDENTITY,
+        bearer=None,
     )
 
     async def scenario():

@@ -167,8 +167,9 @@ def build_context(case: dict):
 
     raw = case.get("context") or {}
     graphs = tuple(raw.get("authorized_graph_names") or ()) or (default_graph(),)
+    # AUTHORIZATION only (#2502): the context carries NO identity — the
+    # serving seam derives it from the validated bearer at its ingress.
     return CallerContext(
-        user_id=str(raw.get("user_id") or "eval-config-b"),
         authorized_graph_names=graphs,
         # The repo→graph mapping the contract carries — the OKF read scope
         # (dicts coerce into the pydantic AuthorizedRepo; a mapping naming a

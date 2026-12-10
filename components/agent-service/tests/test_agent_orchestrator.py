@@ -75,7 +75,10 @@ from capabilities.model import ModelTurn, ToolCallRequest
 from lane import AdmissionLane
 from measurement.probe import PROBE_SYSTEM_PROMPT
 
-CONTEXT = CallerContext(user_id="u-1", authorized_graph_names=("GRAPH",))
+CONTEXT = CallerContext(authorized_graph_names=("GRAPH",))
+# The caller identity the ingress derives (#2502) — the request carries it
+# outside the body's context.
+CALLER_IDENTITY = "u-1"
 
 
 def _orchestrator(model, port, lane_dir, *, config=None, slots=1, approval=None):
@@ -111,8 +114,21 @@ def _orchestrator(model, port, lane_dir, *, config=None, slots=1, approval=None)
 
 
 def _request(**overrides) -> AgentRunRequest:
-    values = {"question": "How are complaints handled?", "deadline_ms": 5000, "context": CONTEXT, "bearer": "tok-1"}
+    values = {
+        "caller_identity": CALLER_IDENTITY,
+        "question": "How are complaints handled?",
+        "deadline_ms": 5000,
+        "context": CONTEXT,
+        "bearer": "tok-1",
+    }
     return AgentRunRequest(**{**values, **overrides})
+
+
+def test_a_request_without_a_caller_identity_is_refused():
+    """#2502: the identity is derived at the ingress and REQUIRED — an
+    identity-less run would scope memories and pause bindings to nothing."""
+    with pytest.raises(ValueError):
+        _request(caller_identity="")
 
 
 # ---------------------------------------------------------------------
@@ -978,7 +994,7 @@ def test_the_full_pause_path_ends_with_run_paused_never_run_error(tmp_path):
     assert continuation is not None
     assert continuation.pipeline == "simple"
     assert continuation.step_index == 0
-    assert continuation.user_id == CONTEXT.user_id
+    assert continuation.user_id == CALLER_IDENTITY
     assert continuation.run_id == record.run_id
     assert continuation.lifetime_s == 86400
     # The scalars MIRROR the signed blob — the display-safe copy carries
@@ -1418,7 +1434,7 @@ def _approval_continuation(**overrides):
         "step_index": 0,
         "pending_calls": (("book_slot", {"slot_id": "s9"}),),
         "question": "book the slot",
-        "user_id": CONTEXT.user_id,
+        "user_id": CALLER_IDENTITY,
         "run_id": "run-orig",
         "lifetime_s": 3600,
     }
@@ -1431,6 +1447,7 @@ def _resume(body_raw, decisions):
         question="book the slot",
         deadline_ms=5000,
         context=CONTEXT,
+        caller_identity=CALLER_IDENTITY,
         resume=ResumeBody(continuation=body_raw, decisions=tuple(PauseDecision(**decision) for decision in decisions)),
     )
 
@@ -1473,7 +1490,7 @@ def test_a_foreign_user_is_refused_naming_both_users(tmp_path):
 
     assert record.outcome == OUTCOME_ERROR
     assert "u-owner" in record.error
-    assert CONTEXT.user_id in record.error
+    assert CALLER_IDENTITY in record.error
     assert adapter.calls == []
     assert record.as_dict()["steps"] == 0  # nothing ran: the refusal precedes the wiring
 
@@ -1596,7 +1613,7 @@ def test_the_resume_dispatches_the_filled_option_and_the_carried_key(tmp_path):
             step_index=0,
             pending_calls=(input_call,),
             step_outputs=(),
-            user_id=CONTEXT.user_id,
+            user_id=CALLER_IDENTITY,
             run_id="run-orig",
             minted_at=time.time(),
             lifetime_s=3600,
@@ -1674,7 +1691,7 @@ def test_the_pause_mints_over_the_request_turn_id_not_the_paused_docs(tmp_path, 
     assert record.outcome == OUTCOME_PAUSED
     continuation = parse_continuation(_last_pause_payload(events)["continuation"], secret=PAUSE_SECRET)
     assert continuation.pending_calls[0].idempotency_key == derive_idempotency_key(
-        CONTEXT.user_id,
+        CALLER_IDENTITY,
         _request().question,
         "search_knowledge",
         {"query": "q"},
@@ -1706,7 +1723,7 @@ def test_two_identical_same_tool_pending_calls_mint_distinct_keys(monkeypatch):
         step_index=0,
         pending_calls=(("book_slot", arguments), ("book_slot", arguments)),
         question="book the first slot",
-        user_id=CONTEXT.user_id,
+        user_id=CALLER_IDENTITY,
         run_id="run-1",
         lifetime_s=3600,
         turn_id="q-turn-1",
@@ -1718,7 +1735,7 @@ def test_two_identical_same_tool_pending_calls_mint_distinct_keys(monkeypatch):
     # nonce — pinning BOTH the threading of the index and the nonce.
     for index, call in enumerate(continuation.pending_calls):
         assert call.idempotency_key == derive_idempotency_key(
-            CONTEXT.user_id,
+            CALLER_IDENTITY,
             "book the first slot",
             "book_slot",
             arguments,
@@ -1739,7 +1756,7 @@ def test_the_mint_stamps_each_pending_call_its_own_declared_risk():
         step_index=0,
         pending_calls=(("lookup_slot", {"slot": "a"}), ("book_slot", {"slot": "b"})),
         question="book the first slot",
-        user_id=CONTEXT.user_id,
+        user_id=CALLER_IDENTITY,
         run_id="run-1",
         lifetime_s=3600,
         risks=("read", "write"),
@@ -1759,7 +1776,7 @@ def test_the_mint_refuses_a_risk_list_that_does_not_fit_the_pending_calls():
             step_index=0,
             pending_calls=(("lookup_slot", {"slot": "a"}), ("book_slot", {"slot": "b"})),
             question="book the first slot",
-            user_id=CONTEXT.user_id,
+            user_id=CALLER_IDENTITY,
             run_id="run-1",
             lifetime_s=3600,
             risks=("read",),

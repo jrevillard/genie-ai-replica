@@ -2623,8 +2623,10 @@ describe('buildAgentCallerContext (story 2.4)', () => {
     // answers from it. The agent's contract fail-closes on an EMPTY set
     // (nothing is reachable), so an empty set here would answer every
     // question with the insufficiency statement.
+    // The context carries AUTHORIZATION only (#2502): the builder builds
+    // NO identity — toEqual pins the exact shape, so a user_id key here
+    // would fail this expectation.
     expect(queryService.buildAgentCallerContext(queryData, null)).toEqual({
-      user_id: 'user-1',
       authorized_graph_names: ['GRAPH'],
       authorized_repos: [],
       requested_labels: ['taxes', 'health']

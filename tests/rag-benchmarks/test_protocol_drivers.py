@@ -641,7 +641,8 @@ def test_config_b_driver_helpers_consume_a_result_verbatim(tmp_path, monkeypatch
             bearer=None,
         ):
             assert history == [{"role": "user", "content": "q"}]
-            assert context.user_id == "eval-config-b"
+            # The context carries AUTHORIZATION only (#2502): no identity.
+            assert not hasattr(context, "user_id")
             assert context.authorized_graph_names == ("GRAPH",)
             # The corpus read is authorized: without the bearer the
             # document repository refuses the metadata read, the sources
@@ -1292,7 +1293,9 @@ def test_config_c_answered_case_carries_answer_and_usage_record(tmp_path, monkey
     # The request body is the governed RunRequestBody shape.
     sent = transport.requests[0]["payload"]
     assert sent["question"] == "What?"
-    assert sent["context"]["user_id"]
+    # The body carries NO identity (#2502): the agent derives it from
+    # the bearer at its own ingress.
+    assert "user_id" not in sent["context"]
     assert sent["context"]["authorized_graph_names"] == ["GRAPH"]
     assert sent["deadline_ms"] > 0
 
@@ -1837,7 +1840,6 @@ def test_c_payload_forwards_authorized_repos():
         "id": "c1",
         "query": "q",
         "context": {
-            "user_id": "u",
             "authorized_graph_names": ["G"],
             "authorized_repos": [{"repo_id": "repo-a", "graph_name": "G"}],
         },
@@ -1846,6 +1848,8 @@ def test_c_payload_forwards_authorized_repos():
     assert payload["context"]["authorized_repos"] == [
         {"repo_id": "repo-a", "graph_name": "G"}
     ]
+    # The body carries NO identity (#2502): the bearer is the credential.
+    assert "user_id" not in payload["context"]
 
 
 def test_c_payload_drops_malformed_repo_entries():
@@ -2219,7 +2223,8 @@ def test_config_c_carries_the_caller_bearer_on_the_wire(tmp_path):
     )
     sent = transport.requests[0]["payload"]
     assert sent["bearer"] == "Bearer the-token"
-    assert sent["context"]["user_id"] == "eval-config-c"
+    # The bearer IS the credential (#2502): the body carries no identity.
+    assert "user_id" not in sent["context"]
 
 
 def test_config_c_without_a_bearer_sends_none(tmp_path):

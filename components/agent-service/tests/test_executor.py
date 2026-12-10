@@ -35,8 +35,8 @@ QUERY = SearchKnowledgeInput(query=PreparedQuery(text="q", preparation_status=Qu
 DEFAULT_REPOS = (AuthorizedRepo(repo_id="r-1", graph_name="OKF_a_v1"),)
 
 
-def ctx(graphs=("GRAPH", "OKF_a_v1"), repos=DEFAULT_REPOS, user="u-1"):
-    return CallerContext(user_id=user, authorized_graph_names=graphs, authorized_repos=repos)
+def ctx(graphs=("GRAPH", "OKF_a_v1"), repos=DEFAULT_REPOS):
+    return CallerContext(authorized_graph_names=graphs, authorized_repos=repos)
 
 
 _UNSET = object()
@@ -264,8 +264,11 @@ def test_charset_violations_refuse_before_any_resolution(target):
     assert docrepo.calls == [] and okf.calls == []
 
 
-def test_cross_user_and_cross_session_attempts_refuse():
-    other = ctx(graphs=("OKF_b_v1",), repos=(AuthorizedRepo(repo_id="r-9", graph_name="OKF_b_v1"),), user="u-2")
+def test_a_foreign_context_is_refused():
+    # The context carries AUTHORIZATION only (#2502): the executor's gate is
+    # the admitted set — a context naming another set refuses, whatever the
+    # caller's identity (which rides the request, never the context).
+    other = ctx(graphs=("OKF_b_v1",), repos=(AuthorizedRepo(repo_id="r-9", graph_name="OKF_b_v1"),))
     with pytest.raises(AuthorizationError):
         asyncio.run(executor(other).read_source(other, okf_target(), BUDGET))
 

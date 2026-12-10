@@ -23,7 +23,7 @@ seam-owned), ADR agentic-006 (the client frames are additive and versioned).
 {
   "question": "How are complaints handled?",
   "deadline_ms": 5000,
-  "context": { "user_id": "u-1", "authorized_graph_names": ["GRAPH"], "authorized_repos": [] },
+  "context": { "authorized_graph_names": ["GRAPH"], "authorized_repos": [] },
   "bearer": "…",
   "language": "fr",
   "turns": [
@@ -37,8 +37,8 @@ seam-owned), ADR agentic-006 (the client frames are additive and versioned).
 |---|---|---|
 | `question` | yes | the question; non-empty text |
 | `deadline_ms` | yes | the agent phase's REMAINING budget, in milliseconds — a duration, not a deadline; the deployment's ceiling caps it |
-| `context` | yes | the trusted caller context, assembled server-side by the BFF — never by the model (`capabilities/contract.py`, `CallerContext`) |
-| `bearer` | no | the caller's bearer, forwarded only to the services that validate their own callers |
+| `context` | yes | the trusted caller context, assembled server-side by the BFF — never by the model (`capabilities/contract.py`, `CallerContext`). AUTHORIZATION only: it carries NO identity (#2502, ADR agentic-018 P9/T12) — a body that carries `context.user_id` is refused as an unknown field |
+| `bearer` | no | the caller's bearer, forwarded only to the services that validate their own callers. The caller's IDENTITY is derived once at the ingress from the validated claims — the `iss#sub` composite the backend stores — and the run carries it outside the body's context; the memory scope, the pause binding and the resumed run's record all read the derived identity |
 | `language` | no | the UI locale the answer is displayed in; the BFF's translation leg translates on the same terms as any answer |
 | `turns` | no | the bounded prior dialogue (user/assistant, plain text); the service truncates keeping the MOST RECENT within `AGENT_TURNS_MAX_MESSAGES` / `AGENT_TURNS_MAX_CHARS` (defaults 8 / 12000); history tokens count against the run's token budget through the served `prompt_tokens` and the bounded client's room estimate (ADR agentic-010) |
 | `plan` | no | names a pipeline to run INSTEAD of the simple run; absent = a simple run (today's behavior, byte-identical at the envelope level). Declared values: `extended_research` (plan → fan-out web search → synthesize, `pipelines/extended_research.py`). An unknown or empty name is the run's honest `run_error` terminal through the orchestrator's existing build-failure path — never a silent fallback to the simple run (ADR agentic-006 §2). The terminal usage record names the plan in `pipeline_id` (`None` for a simple run, the raw string on a build failure). The declared pipeline's step instructions are code-declared constants (ADR agentic-006: fixed pipelines first) — `AGENT_RUN_SYSTEM_PROMPT` governs the SIMPLE run only and does NOT reach a plan's steps; the run must also fit the deployment's segment budget (`AGENT_RUN_MAX_MODEL_CALLS`/`AGENT_RUN_MAX_STEPS`): a plan whose declared caps exceed the knobs fails at build naming both — raise the knobs to serve pipelines |

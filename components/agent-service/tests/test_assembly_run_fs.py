@@ -107,7 +107,7 @@ def _assembled(monkeypatch, tmp_path, extra_tools):
 
 
 def _bundle():
-    context = CallerContext(user_id="u-1", authorized_graph_names=("GRAPH",))
+    context = CallerContext(authorized_graph_names=("GRAPH",))
     return ToolSourceContext(
         context=context,
         bearer=None,

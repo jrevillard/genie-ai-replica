@@ -70,6 +70,12 @@
 //   Stores the reference-document snapshots of a message, each with the
 //   display info captured at link time. Returns the stored count and the
 //   failures (file id + reason); one failing snapshot does not abort the others.
+// @property {(conversationId: string, messageIds?: Array<string>) => Promise<{count: number, ids: Array<string>}>} markMessagesAsRead
+//   Flags unread messages read: the named ones, or (an absent or EMPTY list)
+//   all of the conversation. A non-array list rejects with a TypeError.
+// @property {(conversationId: string) => Promise<void>} touchUserConversation
+//   Stamps the last-viewed time on the owner's conversation edge; the owner
+//   is resolved by the connector.
 // Implemented by adapters/arangodb/conversation-store. Wired by the legacy
 // chat-history service during the migration; the host injects it once that
 // service moves.

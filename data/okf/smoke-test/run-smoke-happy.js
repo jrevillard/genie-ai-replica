@@ -15,7 +15,7 @@
 // 'only' (remove a prior run's artifacts and exit), 'full' (run everything, then
 // clean — the default). Success criteria (smoke-test-integrity rule):
 //   1. All 5 concepts parse + ZERO conformance issues (clean bundle).
-//   2. HTTP zip ingest -> 202 (total=5, enqueued=5, rejected=0).
+//   2. HTTP zip import -> 202 (total=5, enqueued=5, rejected=0).
 //   3. All 5 concepts drain to indexed (chunks carry concept_id — WP-C).
 //   4. Only ONE files doc exists for the repo (the bundle zip — content-only).
 //   5. markRepoPiiScanned -> mint v1 SUCCEEDS: okf:v1, repo.version=1 stamped,
@@ -181,21 +181,22 @@ async function main() {
     }
   }
 
-  // === Ingest the bundle via the real HTTP API ===
+  // === Import the bundle via the real HTTP API (POST /import; the retired
+  // POST /ingest answers 410 ROUTE_RETIRED — import ≠ RAG, David 2026-09-04) ===
   const zipB64 = fs.readFileSync(BUNDLE_ZIP).toString('base64');
-  const r1 = await call('POST', `${BASE}/api/okf/repos/${happyRepo}/ingest`, ADMIN, {
+  const r1 = await call('POST', `${BASE}/api/okf/repos/${happyRepo}/import`, ADMIN, {
     zip: zipB64,
     bundle_name: 'kenya-bundle-clean.zip',
     labels: SELECTED_LABELS
   });
   if (r1.status !== 202) {
-    fail('zip ingest -> ' + r1.status + ' ' + JSON.stringify(r1.body).substring(0, 200));
+    fail('zip import -> ' + r1.status + ' ' + JSON.stringify(r1.body).substring(0, 200));
     process.exit(1);
   }
   const summary = r1.body || {};
   summary.total === EXPECTED_CONCEPTS && summary.enqueued === EXPECTED_CONCEPTS && (summary.rejected || 0) === 0
-    ? pass('zip ingest -> 202 (total=' + summary.total + ', enqueued=' + summary.enqueued + ', rejected=0)')
-    : fail('zip ingest summary: ' + JSON.stringify(summary));
+    ? pass('zip import -> 202 (total=' + summary.total + ', enqueued=' + summary.enqueued + ', rejected=0)')
+    : fail('zip import summary: ' + JSON.stringify(summary));
 
   // === Drain: wait for the 5 happy concepts to transition to indexed ===
   const conceptIds = GOOD_FILES.map((f) => f.replace(/\.md$/, ''));

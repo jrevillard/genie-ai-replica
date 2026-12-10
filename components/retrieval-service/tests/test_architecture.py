@@ -16,7 +16,6 @@ the port.
 
 import ast
 import pathlib
-import sys
 
 _COMPONENT_ROOT = pathlib.Path(__file__).resolve().parents[1]
 

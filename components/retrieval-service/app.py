@@ -194,6 +194,15 @@ async def _rerank(asm, body: RetrieveRequest, chunks, query_embedding):
     strategy = asm.reranking.resolve_strategy(None, log=logger)
     chunk_embeddings = None
     if strategy == "adaptive":
+        # The dense rows carry no stored vector (the empty-metadata shape):
+        # the adaptive vectors arrive through the corpus's batched AQL
+        # fallback, exactly as the legacy's adaptive branch fetches them —
+        # per graph, since each chunk's collection is its leg's own.
+        by_graph: dict[str, list] = {}
+        for c in chunks:
+            by_graph.setdefault(c.graph_name, []).append(c)
+        for graph_name, graph_chunks in by_graph.items():
+            await asm.corpus.fetch_chunk_embeddings(graph_name, graph_chunks)
         chunk_embeddings = [c.embedding if c.embedding is not None else [] for c in chunks]
     selected = await asm.reranker.rerank(
         body.query,

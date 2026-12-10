@@ -145,6 +145,18 @@ class ArangoCorpusAdapter:
             )
         filter_clause = build_aql_filter_clause(labels, filter_strategy)
         score_func, sort_order = self._score_func()
+        # The RETURN projects key/text/score ONLY — the langchain-arangodb
+        # shape this port reproduces (its search-result metadata is EMPTY:
+        # no chunk_labels, no embedding, no file_id). Two behaviors ride on
+        # that shape, and the parity harness pins both:
+        #   * the defense-in-depth label post-filter below sees NO labels on
+        #     the dense rows, so an ACTIVE label filter drops EVERY dense
+        #     result — the recorded quirk, reproduced faithfully, not fixed
+        #     (the BM25 leg, whose rows carry real labels, carries the
+        #     filtered result);
+        #   * the adaptive selection's chunk embeddings arrive through the
+        #     batched AQL fallback (``fetch_chunk_embeddings``), exactly as
+        #     the legacy's adaptive branch fetches them.
         aql = f"""
             FOR doc IN @@collection
                 {filter_clause}
@@ -154,9 +166,6 @@ class ArangoCorpusAdapter:
                 RETURN {{
                     "key": doc._key,
                     "text": doc.{ARANGO_TEXT_FIELD},
-                    "embedding": doc.{ARANGO_EMBEDDING_FIELD},
-                    "chunk_labels": doc.chunk_labels,
-                    "file_id": doc.{ARANGO_FILE_ID_FIELD},
                     "score": score
                 }}
         """
@@ -403,6 +412,37 @@ class ArangoCorpusAdapter:
             return {}
         return await self._identity.resolve(graph_name, ids)
 
+    async def fetch_chunk_embeddings(self, graph_name: str, chunks: list[RetrievedChunk]) -> None:
+        """The adaptive selection's chunk vectors, for rows whose leg carried none.
+
+        The dense leg's rows carry no stored vector (the empty-metadata
+        shape above); the legacy's adaptive branch fetches each row's
+        embedding from the collection with a per-key AQL. ONE batched call
+        here — the same rows, one round trip; a missing embedding leaves
+        ``[]``, which the adaptive strategy refuses honestly.
+        """
+        keys = [c.key for c in chunks if c.key and not c.embedding]
+        if not keys:
+            return
+        aql = f"""
+            FOR doc IN `{graph_name}_SOURCE`
+                FILTER doc._key IN @keys
+                RETURN {{key: doc._key, embedding: doc.{ARANGO_EMBEDDING_FIELD}}}
+        """
+        try:
+            rows = await asyncio.to_thread(_materialized_rows, self._db, aql, {"keys": keys})
+        except Exception as e:
+            logger.error(f"[ADAPTIVE] chunk embedding fetch failed: {e}")
+            for c in chunks:
+                if not c.embedding:
+                    c.embedding = []
+            return
+        by_key = {row["key"]: row.get(ARANGO_EMBEDDING_FIELD) for row in rows}
+        for c in chunks:
+            if not c.embedding:
+                emb = by_key.get(c.key)
+                c.embedding = emb if isinstance(emb, list) and emb else []
+
     # ------------------------------------------------------------------
     # The chunk read
     # ------------------------------------------------------------------
@@ -480,6 +520,11 @@ FOR doc IN @@collection
                         dense_items, bm25_items, k=rrf_k, dense_weight=dense_weight, lexical_weight=lexical_weight
                     )
                     search_res = [entry["chunk"] for entry in fused_all[:k]]
+                    # The returned row's score IS the fused score (the legacy
+                    # contract: the fused list carries the RRF contributions,
+                    # not the winning leg's own score).
+                    for entry in fused_all[:k]:
+                        entry["chunk"].score = entry["score"]
             except Exception as e:
                 logger.error(f"Hybrid BM25+RRF fusion failed, falling back to dense-only: {e}")
                 degraded["bm25"] = True

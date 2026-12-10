@@ -67,9 +67,12 @@ class FakeAql:
 
 
 def test_dense_aql_shape_and_binds():
+    # The RETURN projects key/text/score ONLY — the langchain empty-metadata
+    # shape (no chunk_labels, no embedding, no file_id); the quirks that ride
+    # on it are pinned by the post-filter and fetch_chunk_embeddings tests.
     rows = [
-        {"key": "k1", "text": "t1", "embedding": [0.1], "chunk_labels": ["health"], "file_id": "f1", "score": 0.9},
-        {"key": "k2", "text": "t2", "embedding": [0.2], "chunk_labels": [], "file_id": "f2", "score": 0.8},
+        {"key": "k1", "text": "t1", "score": 0.9},
+        {"key": "k2", "text": "t2", "score": 0.8},
     ]
     db = _wrap(rows)
     adapter = ArangoCorpusAdapter(db)
@@ -85,7 +88,7 @@ def test_dense_aql_shape_and_binds():
     assert len(out) == 2
     assert out[0].key == "k1"
     assert out[0].graph_name == "OKF_par_v1"
-    assert out[0].chunk_labels == ["health"]
+    assert out[0].chunk_labels == []  # the empty-metadata shape: no labels on dense rows
 
 
 def test_threshold_filters_retrieved_rows_after_their_arrival():
@@ -115,17 +118,22 @@ def test_null_score_rows_skipped_after_the_cut():
     assert [c.key for c in out] == ["k1"]
 
 
-def test_dense_label_postfilter_drops_wrong_label_rows():
+def test_dense_label_postfilter_drops_every_dense_row_when_active():
+    # The recorded quirk, reproduced faithfully: the dense rows carry NO
+    # chunk_labels (the langchain empty-metadata shape), so the defense-
+    # in-depth post-filter sees no labels and drops EVERY dense result when
+    # a filter is active — the BM25 leg (whose rows carry real labels)
+    # carries the filtered result.
     rows = [
-        {"key": "k1", "text": "t1", "embedding": [0.1], "chunk_labels": ["health"], "file_id": None, "score": 0.9},
-        {"key": "k2", "text": "t2", "embedding": [0.2], "chunk_labels": ["finance"], "file_id": None, "score": 0.8},
+        {"key": "k1", "text": "t1", "score": 0.9},
+        {"key": "k2", "text": "t2", "score": 0.8},
     ]
     db = _wrap(rows)
     adapter = ArangoCorpusAdapter(db)
     out = asyncio.run(
         adapter.dense_search("GRAPH", [0.5], k=2, score_threshold=None, labels=["health"], filter_strategy="AND")
     )
-    assert [c.key for c in out] == ["k1"]
+    assert out == []
 
 
 def test_euclidean_strategy_flips_the_sort():
@@ -481,3 +489,27 @@ def test_retrieve_bm25_failure_reported():
     )
     assert chunks == []
     assert degraded.get("bm25") is True
+
+
+def test_fetch_chunk_embeddings_fills_missing_rows_batched():
+    # The adaptive fallback: one batched AQL for the rows whose leg carried
+    # no stored vector; an absent embedding lands as [] (the adaptive
+    # strategy refuses honestly on it).
+    rows = [{"key": "k1", "embedding": [0.1, 0.2]}, {"key": "k2", "embedding": None}]
+    db = _wrap(rows)
+    adapter = ArangoCorpusAdapter(db)
+    chunks = [RetrievedChunk(key="k1", text="t", score=1.0), RetrievedChunk(key="k2", text="t", score=0.9)]
+    asyncio.run(adapter.fetch_chunk_embeddings("GRAPH", chunks))
+    assert chunks[0].embedding == [0.1, 0.2]
+    assert chunks[1].embedding == []
+    aql, binds = db.calls[0]
+    assert binds["keys"] == ["k1", "k2"]
+
+
+def test_fetch_chunk_embeddings_skips_rows_already_carrying_vectors():
+    db = _wrap([])
+    adapter = ArangoCorpusAdapter(db)
+    chunks = [RetrievedChunk(key="k1", text="t", score=1.0, embedding=[0.5])]
+    asyncio.run(adapter.fetch_chunk_embeddings("GRAPH", chunks))
+    assert db.calls == []  # nothing to fetch, no query issued
+    assert chunks[0].embedding == [0.5]

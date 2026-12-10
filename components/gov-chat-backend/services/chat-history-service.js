@@ -80,7 +80,9 @@ class ChatHistoryService {
         'saveFolderConversation',
         'removeFolderConversation',
         'moveConversationMembership',
-        'applyFolderOrder'
+        'applyFolderOrder',
+        'findFolderConversationLinks',
+        'findChildFolderKeys'
       ]) {
         if (typeof this.conversationStore[method] !== 'function') {
           throw new TypeError(`conversationStore does not implement the conversation-store port (${method})`);
@@ -1067,15 +1069,7 @@ class ChatHistoryService {
         throw new ForbiddenError('You do not have permission to delete this folder');
       }
 
-      // Get all conversation links for this folder
-      const conversationLinkQuery = aql`
-      FOR edge IN folderConversations
-        FILTER edge._from == ${'folders/' + folderId}
-        RETURN edge
-    `;
-
-      const conversationLinkCursor = await this.db.query(conversationLinkQuery);
-      const conversationLinks = await conversationLinkCursor.all();
+      const conversationLinks = await this.conversationStore.findFolderConversationLinks(folderId);
 
       // Start a transaction to ensure atomicity
       const trx = await this.db.beginTransaction({
@@ -1114,15 +1108,7 @@ class ChatHistoryService {
 
         await trx.step(() => this.db.query(deleteUserEdgeQuery));
 
-        // Check if there are child folders
-        const childFoldersQuery = aql`
-        FOR folder IN folders
-          FILTER folder.parentFolderId == ${folderId}
-          RETURN folder._key
-      `;
-
-        const childFoldersCursor = await this.db.query(childFoldersQuery);
-        const childFolders = await childFoldersCursor.all();
+        const childFolders = await this.conversationStore.findChildFolderKeys(folderId);
 
         // Delete or reassign child folders
         for (const childKey of childFolders) {

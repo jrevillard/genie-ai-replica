@@ -78,9 +78,11 @@ class SearchKnowledgeCapability:
     injected: the embedding, the reranking, and the factory that hands it
     the retriever serving one corpus leg. The host builds the connectors and
     injects them — the capability that DECIDES never builds the connector
-    that REACHES (ADR agentic-009, F2). The service builds this once at
-    startup, and a misconfigured knob fails the service at boot, the same
-    crash-loop pattern the deployed retriever exhibits at import.
+    that REACHES (ADR agentic-009, F2). The service builds this during
+    the runtime assembly, which the host runs lazily on the first
+    request: a misconfigured knob raises there, and the host refuses
+    every agentic run with a 503 naming the knob until the value is
+    fixed (no crash-loop — the pod boots and stays up).
     """
 
     name = OperationName.SEARCH_KNOWLEDGE

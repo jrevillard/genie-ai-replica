@@ -144,9 +144,11 @@ Carried 1:1 (same name, same default):
 
 **The surface is frozen and validated.** The adapter accepts the
 RECORDED values only: `RETRIEVER_ARANGO_SEARCH_MODE=vector` and
-`RETRIEVER_ARANGO_SEARCH_START=chunk`; anything else refuses at adapter
-construction (the pod crash-loops, the client sees 503 — the same
-import-time contract the legacy retriever has). The record defines
+`RETRIEVER_ARANGO_SEARCH_START=chunk`; anything else refuses at the
+adapter's fail-closed load, surfaced per run by the lazy runtime
+assembly (the pod boots and stays up; every agentic run is answered
+503 `run_surface_unconfigured` naming the knob, and fixing the value
+recovers without a restart). The record defines
 behavior for the recorded surface and for nothing else; a knob outside
 it is an unmeasured configuration on the governed path.
 

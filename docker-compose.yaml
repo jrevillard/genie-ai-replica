@@ -750,8 +750,9 @@ services:
     # image, a second one-shot entry (scripts/run-store) - the database,
     # the least-privilege 'agent-service' user, its collections and
     # indexes, and the two-step credential (store write + the interim
-    # corpus read slice 11 revokes). The agent service fails fast when the
-    # store is missing and NEVER creates schema itself.
+    # corpus read slice 11 revokes). Under AGENT_MEMORY_ENABLED=1 the
+    # agent service demands the schema and refuses a missing store; it
+    # NEVER creates schema itself.
     profiles: [agent]
     cap_drop:
       - ALL
@@ -1915,10 +1916,13 @@ services:
         # TCP probe — exactly the readiness the discovery dial needs.
         condition: service_healthy
       agent-run-store-migrations:
-        # The run store must be provisioned before the service starts: it
-        # DEMANDS the schema at assembly and refuses a missing store
+        # The run store must be provisioned before the service starts
         # (ADR-017 D2). Compose-only, like every depends_on (Swarm strips
-        # it: on Swarm the refusal is the honest 503 naming the store).
+        # it). The schema is DEMANDED at assembly only under
+        # AGENT_MEMORY_ENABLED=1 — that refusal is the honest 503 naming
+        # the store; on the shipped default the store is dark and a
+        # missing credential surfaces as corpus reads that fail soft to
+        # empty, not a 503.
         condition: service_completed_successfully
     networks:
       - genieai_network

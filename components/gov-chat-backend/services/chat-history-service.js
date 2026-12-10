@@ -67,7 +67,8 @@ class ChatHistoryService {
         'searchConversations',
         'searchFolders',
         'findRecentConversations',
-        'ensureMessageQueryLink'
+        'ensureMessageQueryLink',
+        'appendMessage'
       ]) {
         if (typeof this.conversationStore[method] !== 'function') {
           throw new TypeError(`conversationStore does not implement the conversation-store port (${method})`);
@@ -193,35 +194,12 @@ class ChatHistoryService {
         throw new Error('conversationId, content, and sender are required');
       }
 
-      // Messages are stored under the bare key (the read port normalizes the
-      // same way); a full document id from a client must not create rows the
-      // reader can never find.
+      // Messages are stored under the bare key (the store normalizes it);
+      // a full document id from a client must not create rows the reader can
+      // never find.
       const convKey = documentKey(messageData.conversationId);
 
-      // Get the latest sequence number for this conversation
-      const sequenceCursor = await this.db.query(aql`
-        FOR msg IN messages
-          FILTER msg.conversationId == ${convKey}
-          SORT msg.sequence DESC
-          LIMIT 1
-          RETURN msg.sequence
-      `);
-
-      const latestSequence = (await sequenceCursor.next()) || 0;
-      const newSequence = latestSequence + 1;
-
-      // Prepare message document
-      const messageDoc = {
-        conversationId: convKey,
-        content: messageData.content,
-        timestamp: messageData.timestamp || new Date().toISOString(),
-        sender: messageData.sender,
-        sequence: newSequence,
-        readStatus: messageData.readStatus !== undefined ? messageData.readStatus : true,
-        metadata: messageData.metadata || {}
-      };
-
-      const message = await this.messages.save(messageDoc);
+      const message = await this.conversationStore.appendMessage(messageData);
       logger.info(`Message created with key: ${message._key}`);
 
       // ---------------------------------------------------------
@@ -229,9 +207,6 @@ class ChatHistoryService {
       // ---------------------------------------------------------
       if (messageData.metadata && Array.isArray(messageData.metadata.source_documents)) {
         const docs = messageData.metadata.source_documents;
-
-        // Clean the ID just in case
-        const convKey = documentKey(messageData.conversationId);
 
         for (const doc of docs) {
           const rawId = doc.document_id || doc.id;
@@ -293,7 +268,7 @@ class ChatHistoryService {
 
       const updateStatsQuery = aql`
         FOR doc IN conversations
-          FILTER doc._key == ${messageData.conversationId}
+          FILTER doc._key == ${convKey}
           UPDATE doc WITH {
             messageCount: doc.messageCount + 1,
             lastMessage: ${snippet},
@@ -303,7 +278,7 @@ class ChatHistoryService {
 
       this.db.query(updateStatsQuery).catch((err) => logger.warn(`Background stats update failed: ${err.message}`));
 
-      return { ...message, ...messageDoc };
+      return message;
     } catch (error) {
       logger.error(`Error adding message to conversation ${messageData.conversationId}:`, error);
       throw error;

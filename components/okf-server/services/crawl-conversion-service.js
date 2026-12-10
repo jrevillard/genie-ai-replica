@@ -205,6 +205,18 @@ async function sweepInterruptedOnce() {
 }
 
 /**
+ * Re-arm the one-shot sweep (#1770): a double database failure (a start that
+ * fails AND a failed-start record whose close write fails too) leaves the
+ * repository's conversion stranded at 'queued' — the sweep already ran this
+ * process, and nothing else would close the record before the next restart.
+ * Re-arming makes the NEXT start run the sweep's query again, which closes
+ * the strand without waiting for a restart.
+ */
+function armInterruptedSweep() {
+  swept = false;
+}
+
+/**
  * Patch `conversion` fields on the repo doc. Keep-soft: progress writes are
  * best-effort — a failed progress patch must never kill the conversion.
  */
@@ -255,6 +267,10 @@ async function stampSourceDocument(repoId, { file_id, url, crawl_job_id }) {
     // {file}} to id-only stamping (issue #1686: one fetch, one unwrap, shared
     // with the importer and the SOURCES-BUSY gate).
     const f = await fetchDocMeta(file_id);
+    // One SHARED coercion for both consumers below (#1743): the stamp's
+    // fields AND the size this returns (the cap/mode-A guard + progress
+    // total for the run — job.source_size) must agree with the importer's.
+    const fields = docRepoFileFields(f);
     const db = await getDb();
     // The metadata size doubles as the cap/mode-A guard + progress total
     // (/download streams chunked with no content-length).
@@ -278,14 +294,13 @@ async function stampSourceDocument(repoId, { file_id, url, crawl_job_id }) {
       {
         repo_id: repoId,
         file_id,
-        ...docRepoFileFields(f),
+        ...fields,
         url: safeSourceUrl(url),
         crawl_job_id: crawl_job_id || null,
         generated_at: new Date().toISOString()
       }
     );
-    const size = Number.isFinite(f.size) ? f.size : Number.isFinite(f.size_bytes) ? f.size_bytes : null;
-    return { file_name: f.file_name || null, size_bytes: size };
+    return { file_name: fields.file_name, size_bytes: fields.size_bytes };
   } catch (err) {
     logger.warn('Source-document stamp failed (non-fatal)', { repo_id: repoId, file_id, error: err.message });
     return null;
@@ -1028,6 +1043,7 @@ module.exports = {
   maxSourceBytesFromEnv,
   MODE_A_SOURCE_LIMIT_BYTES,
   sweepInterruptedOnce, // (c) run at SERVER BOOT (index.js), not lazily on the first conversion
+  armInterruptedSweep, // (#1770) re-arm the latch after a stranded close — the next start sweeps again
   TERMINAL_STATES, // exported so the writer-coverage test can assert the invariant
   deriveTitleFromUrl,
   deriveTitleFromBody,

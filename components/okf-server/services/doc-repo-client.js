@@ -72,7 +72,17 @@ function docRepoFileFields(f) {
   return {
     file_name: f.file_name || null,
     file_type: f.file_type || f.type || f.mimetype || null,
-    size_bytes: Number.isFinite(f.size) ? f.size : Number.isFinite(f.size_bytes) ? f.size_bytes : null,
+    // `file_size` is what doc-repo WRITES (fileService, metadataService,
+    // crawlWorker — #1743); the `size`/`size_bytes` fallbacks only matter for
+    // an older doc-repo build. Without the `file_size` read every size_bytes
+    // stamp is null on the wire and the size caps never fire from metadata.
+    size_bytes: Number.isFinite(f.file_size)
+      ? f.file_size
+      : Number.isFinite(f.size)
+        ? f.size
+        : Number.isFinite(f.size_bytes)
+          ? f.size_bytes
+          : null,
     uploaded_date: f.uploaded_date || null
   };
 }

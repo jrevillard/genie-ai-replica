@@ -477,7 +477,7 @@ describe('the mock refuses to answer for a gate that lost a stated predicate', (
           file: {
             file_id: fid,
             file_name: 'alpha.md',
-            size: 100,
+            file_size: 100,
             file_hash: 'HASH-DRIFT',
             dataprep: { status: 'Pending' }
           }
@@ -695,7 +695,9 @@ describe('producer-service — startDocumentsConversion + run', () => {
       }
       const fid = s.split('/api/files/')[1];
       const fn = files[fid] || fid + '.md';
-      const file = { file_id: fid, file_name: fn, size: 100, dataprep: { status: 'Pending' } };
+      // `file_size` is the field doc-repo WRITES (fileService/metadataService) —
+      // the fixtures carry the wire shape, not an invented one (#1743).
+      const file = { file_id: fid, file_name: fn, file_size: 100, dataprep: { status: 'Pending' } };
       const h = hash && typeof hash === 'object' ? hash[fid] : hash;
       if (h) file.file_hash = h;
       return Promise.resolve({ data: { file } });
@@ -807,7 +809,7 @@ describe('producer-service — startDocumentsConversion + run', () => {
           file: {
             file_id: fid,
             file_name: fid + '.md',
-            size: 100,
+            file_size: 100,
             okf_repo_id: 'r-gone',
             dataprep: { status: 'Pending' }
           }
@@ -909,10 +911,12 @@ describe('producer-service — startDocumentsConversion + run', () => {
 
   it('a FAILED start writes the terminal record while the reservation is still held, then releases it', async () => {
     // The write-before-release ordering is the point of the failed-start
-    // record: the producer's patch REPLACES the conversion object, so a
-    // failed write landing after a concurrent start's own 'queued' record
-    // would clobber it. The start fails in the STAMP stage here — the queued
-    // patch before it succeeds, so the failed record can be written.
+    // record: the conversion record is a SHARED slot (ArangoDB UPDATE merges
+    // the nested `conversion` object by default), so a blind write landing
+    // after a concurrent start's own 'queued' record would clobber it — the
+    // close is a compare-and-set for that reason. The start fails in the
+    // STAMP stage here — the queued patch before it succeeds, so the failed
+    // record can be written.
     mockDocs({ f1: 'alpha.md' });
     await mockDb.collection('okf_repositories').save({ _key: RID, repo_id: RID, name: 'Mine', domain: 'general' });
     const dbService = require('../shared-lib/db-connection-service');
@@ -975,6 +979,91 @@ describe('producer-service — startDocumentsConversion + run', () => {
     }
   });
 
+  it('the metadata size alone refuses an over-cap source BEFORE any download (#1743)', async () => {
+    // doc-repo carries the file's size as `file_size` (#1743). The fast path
+    // reads it and refuses the file before a byte is transferred — the
+    // download's own byte cap is the SLOWER second line, not the first.
+    // The refusal is recorded by the background run: the start itself
+    // resolves with the queued record (the run's terminal state is what
+    // carries the failure).
+    const tooBig = 11 * 1024 * 1024 * 1024; // over the 10 GB OKF_MAX_CRAWL_SOURCE_MB default
+    authedAxios.get.mockImplementation((url) => {
+      const s = String(url);
+      if (s.endsWith('/download')) return Promise.resolve({ data: Readable.from([Buffer.from('x')]) });
+      return Promise.resolve({
+        data: { file: { file_id: 'fbig', file_name: 'big.md', file_size: tooBig, dataprep: { status: 'Pending' } } }
+      });
+    });
+    await mockDb.collection('okf_repositories').save({ _key: RID, repo_id: RID, name: 'Mine', domain: 'general' });
+
+    await producer.startDocumentsConversion({ repo_id: RID, file_ids: ['fbig'], requested_name: 'x' });
+    await producer.live.get(RID);
+    const repoDoc = await mockDb.collection('okf_repositories').document(RID);
+    expect(repoDoc.conversion.status).toBe('failed');
+    // Per-file isolation: the refusal's code rides the file row (the terminal
+    // record only frames "nothing imported" when EVERY file failed).
+    expect(repoDoc.conversion.per_file[0].code).toBe('DOC_SOURCE_TOO_LARGE');
+    // The refusal happened on the METADATA: no download was ever attempted.
+    expect(authedAxios.get.mock.calls.filter((c) => String(c[0]).endsWith('/download'))).toHaveLength(0);
+  });
+
+  it('a double database failure retries the close once, then re-arms the sweep for the next start (#1770)', async () => {
+    // The start fails AND the failed-start close write fails too — the
+    // repository would keep a 'queued' conversion no worker will ever run.
+    // The close is retried once (a transient blip closes the record right
+    // away); on a second failure the interrupted-conversion sweep is RE-ARMED,
+    // so the next start closes the strand instead of a restart being needed.
+    mockDocs({ f1: 'alpha.md' });
+    await mockDb.collection('okf_repositories').save({ _key: RID, repo_id: RID, name: 'Mine', domain: 'general' });
+    const dbService = require('../shared-lib/db-connection-service');
+    let closeWriteFailures = 0; // armed at the queued patch: the next N CLOSE WRITES fail
+    let closeAttempts = 0;
+    let sweepRuns = 0; // executions of the sweep's MERGE(r.conversion …) statement
+    const programQueryImpl = mockDb.query.getMockImplementation();
+    mockDb.query.mockImplementation(async (q, bind) => {
+      const text = typeof q === 'string' ? q : q && q.query;
+      if (text && text.includes('MERGE(r.conversion')) sweepRuns += 1;
+      const isClose =
+        text && text.includes('UPDATE doc WITH { conversion') && bind && typeof bind.mergeObjects === 'boolean';
+      if (isClose) {
+        closeAttempts += 1; // the compare-and-set close, not a progress patch
+        if (closeWriteFailures > 0) {
+          closeWriteFailures -= 1;
+          throw new Error('db down'); // the failed-start record's WRITE fails (#1770)
+        }
+        return programQueryImpl(q, bind);
+      }
+      if (
+        text &&
+        text.includes('UPDATE doc WITH { conversion') &&
+        bind &&
+        bind.patch &&
+        bind.patch.status === 'queued'
+      ) {
+        closeWriteFailures = 2; // the close AND its retry fail
+        dbService.getConnection.mockImplementationOnce(async () => {
+          throw new Error('db down'); // the STAMP's connection — the START failure
+        });
+      }
+      return programQueryImpl(q, bind);
+    });
+    try {
+      await expect(
+        producer.startDocumentsConversion({ repo_id: RID, file_ids: ['f1'], requested_name: 'x' })
+      ).rejects.toThrow(/db down/);
+      // The close was attempted TWICE (initial + one retry) before giving up.
+      expect(closeAttempts).toBe(2);
+      // The strand must not outlive the failure: the NEXT start re-runs the
+      // sweep (no restart needed), and the sweep closes the stranded record.
+      const sweepRunsBefore = sweepRuns;
+      await producer.startDocumentsConversion({ repo_id: RID, file_ids: ['f1'], requested_name: 'x' }).catch(() => {}); // the second start fails in the stamp again — irrelevant here
+      expect(sweepRuns).toBe(sweepRunsBefore + 1);
+    } finally {
+      dbService.getConnection.mockImplementation(() => Promise.resolve(mockDb));
+      mockDb.query.mockImplementation(programQueryImpl);
+    }
+  });
+
   it('a slot-acquire rejection releases the reservation instead of 409-locking the repo', async () => {
     // The slot acquire sits INSIDE the runner's try: a rejection there must
     // still release the reservation, or the repo stays 409-locked forever
@@ -1001,9 +1090,9 @@ describe('producer-service — startDocumentsConversion + run', () => {
 
   it('a CRAWL conversion in flight refuses a documents conversion for the same repo', async () => {
     // ONE conversion per repo, whichever path started it: the two paths write
-    // the SAME repo.conversion record (the crawl merges its patch, the
-    // producer replaces it), so running both on one repo leaves a record that
-    // describes neither run.
+    // the SAME repo.conversion record (both merge their patches — ArangoDB
+    // UPDATE merges nested objects by default), so running both on one repo
+    // leaves a record that describes neither run.
     mockDocs({ f1: 'alpha.md' });
     await mockDb.collection('okf_repositories').save({ _key: RID, repo_id: RID, name: 'Mine', domain: 'general' });
     let parked = false;
@@ -1055,7 +1144,7 @@ describe('producer-service — startDocumentsConversion + run', () => {
       }
       const fid = s.split('/api/files/')[1];
       return Promise.resolve({
-        data: { file: { file_id: fid, file_name: 'market.csv', size: 100, dataprep: { status: 'Pending' } } }
+        data: { file: { file_id: fid, file_name: 'market.csv', file_size: 100, dataprep: { status: 'Pending' } } }
       });
     });
 
@@ -1551,7 +1640,7 @@ describe('producer-service — startDocumentsConversion + run', () => {
       const s = String(url);
       if (s.endsWith('/download')) return Promise.resolve({ data: Readable.from([buf]) });
       return Promise.resolve({
-        data: { file: { file_id: 'fc', file_name: 'market.csv', file_type: 'text/csv', size: buf.length } }
+        data: { file: { file_id: 'fc', file_name: 'market.csv', file_type: 'text/csv', file_size: buf.length } }
       });
     });
     await mockDb.collection('okf_repositories').save({ _key: RID, repo_id: RID, name: 'Imported', domain: 'general' });
@@ -1586,7 +1675,7 @@ describe('producer-service — startDocumentsConversion + run', () => {
       const s = String(url);
       if (s.endsWith('/download')) return Promise.resolve({ data: Readable.from([junk]) });
       return Promise.resolve({
-        data: { file: { file_id: 'fc', file_name: 'broken.csv', file_type: 'text/csv', size: junk.length } }
+        data: { file: { file_id: 'fc', file_name: 'broken.csv', file_type: 'text/csv', file_size: junk.length } }
       });
     });
     await mockDb.collection('okf_repositories').save({ _key: RID, repo_id: RID, name: 'Imported', domain: 'general' });
@@ -1684,7 +1773,7 @@ describe('producer-service — startDocumentsConversion + run', () => {
         return Promise.resolve({ data: Readable.from([Buffer.from('plain text doc, no headings')]) });
       }
       return Promise.resolve({
-        data: { file: { file_name: String(url).includes('f-bad') ? 'bad.pdf' : 'good.txt', size: 10 } }
+        data: { file: { file_name: String(url).includes('f-bad') ? 'bad.pdf' : 'good.txt', file_size: 10 } }
       });
     });
     await mockDb.collection('okf_repositories').save({ _key: RID, repo_id: RID, name: 'P' });
@@ -1825,17 +1914,26 @@ describe('doc-repo-client — fetchDocMeta (the ONE doc-repo metadata fetch + en
     // onto the repository document, and their two copies of the coercion
     // drifted (one accepted a `mimetype` fallback the other did not). One
     // mapping, both callers.
-    expect(docRepoClient.docRepoFileFields({ file_name: 'a.pdf', file_type: 'application/pdf', size: 12 })).toEqual({
+    // `file_size` is the field doc-repo WRITES (fileService, metadataService,
+    // crawlWorker — #1743): the coercion must read it first, or every
+    // size_bytes stamp is null on the wire.
+    expect(
+      docRepoClient.docRepoFileFields({ file_name: 'a.pdf', file_type: 'application/pdf', file_size: 12 })
+    ).toEqual({
       file_name: 'a.pdf',
       file_type: 'application/pdf',
       size_bytes: 12,
       uploaded_date: null
     });
+    // The fallbacks: `size` for an older doc-repo build that named it that,
+    // then `size_bytes`; `file_size` wins when several are present.
+    expect(docRepoClient.docRepoFileFields({ size: 12 }).size_bytes).toBe(12);
+    expect(docRepoClient.docRepoFileFields({ size_bytes: 7 }).size_bytes).toBe(7);
+    expect(docRepoClient.docRepoFileFields({ file_size: 12, size: 34 }).size_bytes).toBe(12);
     // The fallbacks: `type` for a build that names it that, `mimetype` for
-    // one that names it that, and `size_bytes` for one that names THAT.
+    // one that names it that.
     expect(docRepoClient.docRepoFileFields({ type: 'text/plain' }).file_type).toBe('text/plain');
     expect(docRepoClient.docRepoFileFields({ mimetype: 'text/markdown' }).file_type).toBe('text/markdown');
-    expect(docRepoClient.docRepoFileFields({ size_bytes: 7 }).size_bytes).toBe(7);
     // A file that carries none of them: nulls, never a crash.
     expect(docRepoClient.docRepoFileFields({})).toEqual({
       file_name: null,
@@ -1859,7 +1957,7 @@ describe('producer-service — the source metadata cache (stampSources)', () => 
     // with an own-property lookup.
     await mockDb.collection('okf_repositories').save({ repo_id: R3 });
     authedAxios.get.mockResolvedValueOnce({
-      data: { file: { file_id: 'constructor', file_name: 'real.md', size: 12 } }
+      data: { file: { file_id: 'constructor', file_name: 'real.md', file_size: 12 } }
     });
     await producer.stampSources(R3, ['constructor']);
     expect(authedAxios.get).toHaveBeenCalledWith(expect.stringContaining('/api/files/constructor'), expect.anything());
@@ -1879,7 +1977,7 @@ describe('producer-service — D4 restricted-snapshot stamp (stampSources)', () 
   it('stamps okf_restricted=true beside okf_repo_id when the repo is restricted', async () => {
     await mockDb.collection('okf_repositories').save({ repo_id: R1, acl: { restricted: true } });
     authedAxios.get.mockResolvedValue({
-      data: { file: { file_id: 'f1', file_name: 'a.md', size: 10, file_hash: 'h1' } }
+      data: { file: { file_id: 'f1', file_name: 'a.md', file_size: 10, file_hash: 'h1' } }
     });
     await producer.stampSources(R1, ['f1']);
     expect(authedAxios.patch).toHaveBeenCalledWith(

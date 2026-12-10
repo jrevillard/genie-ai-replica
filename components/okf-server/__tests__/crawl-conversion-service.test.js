@@ -74,7 +74,7 @@ async function waitForTerminal(timeoutMs) {
 function queueMetadata() {
   authedAxios.get.mockResolvedValueOnce({
     status: 200,
-    data: { file: { file_name: 'crawl.md', size: 96, file_type: 'md', uploaded_date: '2026-09-02T10:00:00Z' } }
+    data: { file: { file_name: 'crawl.md', file_size: 96, file_type: 'md', uploaded_date: '2026-09-02T10:00:00Z' } }
   });
 }
 
@@ -85,7 +85,7 @@ function mockSource(md, opts) {
   if (o.metaSize) {
     authedAxios.get.mockResolvedValueOnce({
       status: 200,
-      data: { file: { file_name: 'crawl.md', size: o.metaSize } }
+      data: { file: { file_name: 'crawl.md', file_size: o.metaSize } }
     });
   } else {
     queueMetadata();
@@ -533,7 +533,7 @@ describe('stampSourceDocument via startConversion', () => {
     // two paths used to carry their own copy of the mapping and drift.
     authedAxios.get.mockResolvedValueOnce({
       status: 200,
-      data: { file: { file_name: 'crawl.md', size: 96, mimetype: 'text/markdown' } }
+      data: { file: { file_name: 'crawl.md', file_size: 96, mimetype: 'text/markdown' } }
     });
     authedAxios.get.mockResolvedValueOnce({
       status: 200,
@@ -632,7 +632,7 @@ describe('size authority (metadata size > missing content-length)', () => {
   test('cap fires from the metadata size even without content-length', async () => {
     // Metadata claims 11 GB; the stream offers no content-length at all.
     authedAxios.get
-      .mockResolvedValueOnce({ status: 200, data: { file: { file_name: 'big.md', size: 11 * 1024 ** 3 } } })
+      .mockResolvedValueOnce({ status: 200, data: { file: { file_name: 'big.md', file_size: 11 * 1024 ** 3 } } })
       .mockResolvedValueOnce({ status: 200, headers: {}, data: Readable.from([]) });
     await startJob();
     const terminal = await waitForTerminal();

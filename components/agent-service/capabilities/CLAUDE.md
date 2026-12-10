@@ -54,10 +54,9 @@ store), `query_instruction.py` (embedding-instruction contract: reads
   A new knob = a manifest row + compose + chart forwarding.
 - Configuration errors are the adapter's fail-closed load, caught by the
   host's LAZY runtime assembly (first request — the pod boots and stays
-  up, the failed build is not cached): every agentic run is refused with
-  a 503 `run_surface_unconfigured` naming the knob, never a request-time
-  400, and the failed build is not cached — the corrected value is
-  picked up at the next assembly. (The deployed
+  up): every agentic run is refused with a 503 `run_surface_unconfigured`
+  naming the knob, never a request-time 400, and the failed build is not
+  cached — the corrected value is picked up at the next assembly. (The deployed
   retriever's import-time crash-loop is the legacy behaviour, not this
   tier's.)
 - An adapter never decides the policy: the strategy (weights, selection

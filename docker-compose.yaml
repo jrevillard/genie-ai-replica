@@ -750,9 +750,9 @@ services:
     # image, a second one-shot entry (scripts/run-store) - the database,
     # the least-privilege 'agent-service' user, its collections and
     # indexes, and the two-step credential (store write + the interim
-    # corpus read slice 11 revokes). Under AGENT_MEMORY_ENABLED=1 the
-    # agent service demands the schema and refuses a missing store; it
-    # NEVER creates schema itself.
+    # corpus read slice 11 revokes). The agent service NEVER creates
+    # schema itself — why this one-shot exists; the demand-and-refuse
+    # contract lives on the agent-service depends_on comment below.
     profiles: [agent]
     cap_drop:
       - ALL

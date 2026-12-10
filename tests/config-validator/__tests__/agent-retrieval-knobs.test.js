@@ -131,15 +131,11 @@ describe('#2425 — the compose surface refuses the combinations the agent lane 
   test.each(['"vector\'', 'vector"'])(
     'a non-matching quote spelling %s is refused as written, not cleaned into an accepted value',
     (spelling) => {
-      // compose's dotenv parser strips only a MATCHING surrounding pair
-      // (#2469): `"vector'` is an unterminated quoted value (compose itself
-      // errors at config time; the gate cannot replay that parse, so the
-      // value must stay verbatim and be refused by name — both channels
-      // loud), and `vector"` is an unquoted value whose trailing quote
-      // travels to the container, where the adapter refuses it at load
-      // (503 naming the knob). An any-pair strip would read `vector` out of
-      // either spelling — a false negative on exactly the failure this gate
-      // exists to catch earlier.
+      // compose strips only a MATCHING quote pair, and the gate cannot
+      // replay its config-time parse — so both spellings must pass
+      // through verbatim. An any-pair strip would read `vector` out of
+      // either — the false negative this gate exists to catch earlier
+      // (#2469).
       const result = check(['AGENT_ENABLED=1', `RETRIEVER_ARANGO_SEARCH_MODE=${spelling}`]);
       expect(result.errors).toHaveLength(1);
       expect(result.errors[0]).toContain('RETRIEVER_ARANGO_SEARCH_MODE');

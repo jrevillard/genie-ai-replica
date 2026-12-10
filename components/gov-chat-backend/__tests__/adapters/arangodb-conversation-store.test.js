@@ -465,7 +465,15 @@ describe('adapters/arangodb conversation-store', () => {
     expect(db.query).toHaveBeenCalledTimes(1);
     const [template] = db.query.mock.calls[0];
     expect(template.query).toMatch(/IN user(Conversations|Folders)\b/);
-    expect(template.query).toContain('LIKE(LOWER(');
+    if (method === 'searchConversations') {
+      for (const predicate of ['conv.title', 'conv.lastMessage', 'conv.category', 'conv.tags', 'msg.content']) {
+        expect(template.query).toContain(predicate);
+      }
+    } else {
+      for (const predicate of ['folder.name', 'folder.description', 'parentFolderId == folder._key']) {
+        expect(template.query).toContain(predicate);
+      }
+    }
     expect(Object.values(template.bindVars)).toEqual(binds);
   });
 

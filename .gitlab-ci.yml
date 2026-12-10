@@ -1479,6 +1479,8 @@ container_scanning:
 # same question — "did the service change?" — so the list is named once.
 .agent_service_source_changes: &agent_service_source_changes
   ["components/agent-service/**/*", ".gitlab-ci.yml"]
+.retrieval_service_source_changes: &retrieval_service_source_changes
+  ["components/retrieval-service/**/*", ".gitlab-ci.yml"]
 # The lock gate's own paths: the trees it compares AND the checker (plus its
 # unit tests) — an MR that loosens the checker must run the checker, the
 # property the retired audit anchor carried (#2182).
@@ -2435,6 +2437,30 @@ scan:okf-server:
       changes:
         paths: ["components/okf-server/**/*", "components/shared/**/*", ".gitlab-ci.yml"]
 
+promote:retrieval-service:
+  <<: *promote_template
+  needs:
+    - job: scan:retrieval-service
+      artifacts: true
+  variables:
+    IMAGE_NAME: "genie-ai-retrieval-service"
+  rules:
+    - *train_skip
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *retrieval_service_source_changes
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        paths: *retrieval_service_source_changes
+    - if: $CI_COMMIT_BRANCH =~ /^release\//
+      changes:
+        paths: *retrieval_service_source_changes
+
 promote:okf-server:
   <<: *promote_template
   needs:
@@ -2537,6 +2563,39 @@ promote:pii-service:
 
 # genie-ai-pii-service — test lane (code-review #5): the real-presidio
 # integration test (test_real_engine_detects_person) must RUN in CI, not skip.
+test:retrieval-service:
+  stage: test
+  image: python:3.11-slim
+  before_script:
+    # The test tree (runtime tree + the test-only pins) is the audited one:
+    # requirements-test.txt includes the runtime tree.
+    - pip install --no-cache-dir -r components/retrieval-service/requirements-test.txt
+  script:
+    - cd components/retrieval-service
+    - python -m pytest tests/ -q --junitxml=reports/pytest-report.xml
+  artifacts:
+    when: always
+    expire_in: *retention_short
+    reports:
+      junit: components/retrieval-service/reports/pytest-report.xml
+    paths:
+      - components/retrieval-service/reports/
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *retrieval_service_source_changes
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        paths: *retrieval_service_source_changes
+    - if: $CI_COMMIT_BRANCH =~ /^release\//
+      changes:
+        paths: *retrieval_service_source_changes
+
 test:pii-service:
   stage: test
   image: python:3.11-slim
@@ -2571,6 +2630,53 @@ test:pii-service:
         paths: ["components/pii-service/**/*", ".gitlab-ci.yml"]
 
 # genie-ai-agent-server (the agent service)
+build:retrieval-service:
+  <<: *build_template
+  variables:
+    IMAGE_NAME: "genie-ai-retrieval-service"
+    CONTEXT: "components/retrieval-service/"
+    DOCKERFILE: "components/retrieval-service/Dockerfile"
+  rules:
+    - *train_skip
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *retrieval_service_source_changes
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        paths: *retrieval_service_source_changes
+    - if: $CI_COMMIT_BRANCH =~ /^release\//
+      changes:
+        paths: *retrieval_service_source_changes
+
+scan:retrieval-service:
+  <<: *scan_template
+  needs:
+    - job: build:retrieval-service
+      artifacts: true
+  variables:
+    IMAGE_NAME: "genie-ai-retrieval-service"
+  rules:
+    - *train_skip
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *retrieval_service_source_changes
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        paths: *retrieval_service_source_changes
+    - if: $CI_COMMIT_BRANCH =~ /^release\//
+      changes:
+        paths: *retrieval_service_source_changes
+
 build:agent-service:
   <<: *build_template
   variables:
@@ -4603,6 +4709,36 @@ lint:agent-service:
       changes:
         - "components/agent-service/**/*.py"
         - "components/agent-service/pyproject.toml"
+        - ".gitlab-ci.yml"
+      when: on_success
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
+      when: on_success
+
+lint:retrieval-service:
+  image: python:3.11-slim
+  stage: lint
+  interruptible: true
+  before_script:
+    - pip install --cache-dir .cache/pip "ruff==${RUFF_VERSION}"
+  cache:
+    - key: lint-retrieval-service-ruff
+      paths:
+        - .cache/pip/
+      fallback_keys:
+        - lint-python-
+  script:
+    - cd components/retrieval-service
+    # The component root, not an enumeration of its directories: an
+    # enumeration drifts the day a directory is added, and the new one is
+    # then never linted. The ruff config is the component's pyproject.toml,
+    # which the root carries.
+    - ruff check .
+    - ruff format --check .
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - "components/retrieval-service/**/*.py"
+        - "components/retrieval-service/pyproject.toml"
         - ".gitlab-ci.yml"
       when: on_success
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'

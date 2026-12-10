@@ -963,6 +963,17 @@ spec:
       ports:
         - protocol: TCP
           port: 3002
+    # The retrieval service (OKF_IDENTITY_JOIN_URL): the CAP-1 identity
+    # join's batched endpoint (#2412). Peer half of the retrieval tier's
+    # egress rule - one without the other passes every render gate and
+    # silently drops the traffic.
+    - from:
+        - podSelector:
+            matchLabels:
+              genieai.io/component: retrieval-service
+      ports:
+        - protocol: TCP
+          port: 3002
     {{- end }}
   egress:
     # DNS resolution to kube-system.

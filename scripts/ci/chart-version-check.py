@@ -91,21 +91,29 @@ def branch_fork_point():
     judges chart pairs this change never made.
 
     Candidates whose merge-base is HEAD itself (the branch pushed to its
-    own remote ref) are skipped. Incomparable candidates (two sibling
-    branches that forked from each other mid-history) tie-break on the
-    newest commit date. When no remote ref yields a usable base — a
-    checkout without remote refs — `origin/main` is the fallback: for
-    every branch it actually fits, it IS the parent.
+    own remote ref) are skipped before the merge-base is computed — the
+    tip is read from for-each-ref directly. Incomparable candidates (a
+    lineage merged in sideways, a sibling that forked mid-history)
+    prefer the one on HEAD's FIRST-parent chain: a fork point is where
+    the branch's own line diverges, and a merged-in lineage enters
+    through a second parent — its tip is not a fork point. Candidates
+    still tied after that break on the newest commit date. When no
+    remote ref yields a usable base — a checkout without remote refs —
+    `origin/main` is the fallback: for every branch it actually fits,
+    it IS the parent.
 
     Returns None when even the fallback has no usable base (the caller's
     last-resort path).
     """
     _, head = git("rev-parse", "HEAD")
     candidates = set()
-    rc, refs = git("for-each-ref", "--format=%(refname)", "refs/remotes/origin/")
+    rc, refs = git(
+        "for-each-ref", "--format=%(objectname) %(refname)", "refs/remotes/origin/"
+    )
     if rc == 0:
-        for ref in refs.split("\n"):
-            if not ref or ref.endswith("/HEAD"):
+        for line in refs.split("\n"):
+            tip, _, ref = line.partition(" ")
+            if not ref or ref.endswith("/HEAD") or tip == head:
                 continue
             rc, base = git("merge-base", "HEAD", ref)
             if rc == 0 and base and base != head:
@@ -124,6 +132,12 @@ def branch_fork_point():
             for other in candidates
         )
     ]
+    if len(maximal) > 1:
+        rc, chain = git("rev-list", "--first-parent", "--max-count=200", "HEAD")
+        if rc == 0 and chain:
+            on_chain = [sha for sha in maximal if sha in set(chain.split("\n"))]
+            if on_chain:
+                maximal = on_chain
     if len(maximal) > 1:
         maximal.sort(
             key=lambda sha: git("show", "-s", "--format=%ct", sha)[1] or "0",

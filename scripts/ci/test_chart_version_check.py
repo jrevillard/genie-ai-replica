@@ -43,9 +43,12 @@ CHART_BUMP = "chart-bump"
 OTHER = "other"
 
 
-def _git(repo, *args):
+def _git(repo, *args, date=None):
+    env = dict(os.environ)
+    if date:
+        env["GIT_COMMITTER_DATE"] = date
     proc = subprocess.run(
-        ["git", *args], cwd=repo, capture_output=True, text=True, check=False
+        ["git", *args], cwd=repo, capture_output=True, text=True, check=False, env=env
     )
     assert proc.returncode == 0, f"git {' '.join(args)} failed: {proc.stderr}"
     return proc.stdout.strip()
@@ -55,6 +58,20 @@ def _write(repo, name, text):
     path = repo / name
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
+
+
+def _init_repo(repo):
+    """The shared base every fixture starts from: a main branch with the
+    chart at 0.2.1 and one committed tree."""
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "config", "user.email", "gate@example.org")
+    _git(repo, "config", "user.name", "Gate")
+    _git(repo, "config", "commit.gpgsign", "false")
+    _write(repo, f"{CHART}/Chart.yaml", "name: genieai-umbrella\nversion: 0.2.1\n")
+    _write(repo, f"{CHART}/values.yaml", "a: 0\n")
+    _write(repo, "README.md", "readme\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "base")
 
 
 def _history(repo, steps, main_count, origin_main=True, origin_at_head=False):
@@ -74,15 +91,7 @@ def _history(repo, steps, main_count, origin_main=True, origin_at_head=False):
     branch pipelines compare from, and the diff base a merge-request
     pipeline compares from.
     """
-    _git(repo, "init", "-q", "-b", "main")
-    _git(repo, "config", "user.email", "gate@example.org")
-    _git(repo, "config", "user.name", "Gate")
-    _git(repo, "config", "commit.gpgsign", "false")
-    _write(repo, f"{CHART}/Chart.yaml", "name: genieai-umbrella\nversion: 0.2.1\n")
-    _write(repo, f"{CHART}/values.yaml", "a: 0\n")
-    _write(repo, "README.md", "readme\n")
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-qm", "base")
+    _init_repo(repo)
     shas = [_git(repo, "rev-parse", "HEAD")]
     version, value = 1, 0
     for index, kind in enumerate(steps):
@@ -130,15 +139,7 @@ def _stacked_history(repo, main_steps, parent_steps, branch_steps):
     parent's tip and carries `branch_steps`. The runner's remote refs
     are modelled for all three, so the gate's fork-point scan sees the
     same refs a real checkout carries."""
-    _git(repo, "init", "-q", "-b", "main")
-    _git(repo, "config", "user.email", "gate@example.org")
-    _git(repo, "config", "user.name", "Gate")
-    _git(repo, "config", "commit.gpgsign", "false")
-    _write(repo, f"{CHART}/Chart.yaml", "name: genieai-umbrella\nversion: 0.2.1\n")
-    _write(repo, f"{CHART}/values.yaml", "a: 0\n")
-    _write(repo, "README.md", "readme\n")
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-qm", "base")
+    _init_repo(repo)
 
     version, value = 1, 0
 
@@ -168,6 +169,7 @@ def _stacked_history(repo, main_steps, parent_steps, branch_steps):
     _git(repo, "checkout", "-q", "-b", "feature")
     _apply(branch_steps)
     _git(repo, "update-ref", "refs/remotes/origin/feature", "HEAD")
+
 
 def _merge_result(repo):
     """The merge-result checkout a merge-request pipeline tests against:
@@ -317,6 +319,53 @@ def test_a_stacked_branch_that_bumps_its_own_change_passes(stacked_gate):
     )
     assert code == 0
     assert first == "the chart's version moved 0.2.2 -> 0.2.3 with its content"
+
+
+def test_a_side_lineage_merged_into_the_branch_is_not_the_fork_point(tmp_path):
+    """A NEWER lineage merged into the branch produces a second maximal
+    fork-point candidate whose tip is NOT a fork point: it entered
+    through a merge's SECOND parent, so it is not on HEAD's first-parent
+    chain and must lose to the real parent's tip. The parent's stack
+    ends unbumped, so the wrong candidate (newest-date tie-break alone)
+    picks the merged lineage's tip and the range swallows the parent's
+    pair — a FAIL on a change that touched no chart at all."""
+    repo = tmp_path / "history-side-lineage"
+    repo.mkdir()
+    _init_repo(repo)
+    _git(repo, "checkout", "-q", "-b", "feature")
+    _write(repo, f"{CHART}/values.yaml", "a: 1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "main bump", date="2026-12-01T10:00:00 +0000")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    # The parent stack: two unbumped chart commits, dated EARLIER.
+    _git(repo, "checkout", "-q", "-b", "prd", "main")
+    _write(repo, f"{CHART}/values.yaml", "a: 2\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "prd one", date="2026-12-02T10:00:00 +0000")
+    _write(repo, f"{CHART}/values.yaml", "a: 3\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "prd two", date="2026-12-02T11:00:00 +0000")
+    _git(repo, "update-ref", "refs/remotes/origin/prd", "HEAD")
+    # The side lineage: forks from main's tip, commits LATER than the
+    # parent's tip, and is merged into the branch as its first act.
+    _git(repo, "checkout", "-q", "-b", "side", "main")
+    _write(repo, "README.md", "side one\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "side one", date="2026-12-03T10:00:00 +0000")
+    _write(repo, "README.md", "side two\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "side two", date="2026-12-03T11:00:00 +0000")
+    _git(repo, "update-ref", "refs/remotes/origin/side", "HEAD")
+    _git(repo, "checkout", "-q", "feature")
+    _git(repo, "reset", "-q", "--hard", "prd")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "merge side", "side")
+    _write(repo, "README.md", "branch work\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "branch work", date="2026-12-04T10:00:00 +0000")
+    _git(repo, "update-ref", "refs/remotes/origin/feature", "HEAD")
+    code, first = _run(repo)
+    assert code == 0
+    assert first == "no chart commits in this change — nothing to check"
 
 
 def test_the_merge_request_range_is_judged_on_its_own_commits(gate):

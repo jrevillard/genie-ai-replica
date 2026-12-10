@@ -159,6 +159,22 @@ describe('Auth guard (DW-119)', () => {
     expect(response.status).toBe(401);
   });
 
+  it('should return the created conversation document on POST /api/chat/conversations', async () => {
+    chatHistoryService.createConversation.mockResolvedValue({
+      _key: 'c-1',
+      title: 'Test',
+      messageCount: 0,
+      created: '2026-01-01T00:00:00.000Z'
+    });
+
+    const response = await authPost('/api/chat/conversations', { title: 'Test' });
+
+    expect(response.status).toBe(201);
+    // The frontend renders the created chat from this body: metadata only
+    // would blank it.
+    expect(response.body).toMatchObject({ _key: 'c-1', title: 'Test', messageCount: 0 });
+  });
+
   it('should return 401 on GET /api/chat/folders without token', async () => {
     const response = await request(app).get('/api/chat/folders');
     expect(response.status).toBe(401);

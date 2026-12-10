@@ -210,7 +210,8 @@ module.exports = (chatHistoryService) => {
         tags: tags || [],
         created: new Date().toISOString(),
         updated: new Date().toISOString(),
-        messageCount: initialMessage ? 1 : 0,
+        // messageCount is addMessage's: seeding it here double-counted
+        // the initial message.
         isStarred: false,
         isArchived: false
       };

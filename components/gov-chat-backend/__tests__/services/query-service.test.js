@@ -1569,17 +1569,14 @@ describe('QueryService', () => {
       expect(result._key).toBe('link-1');
     });
 
-    it('should use default options when not provided', async () => {
+    it('forwards the caller options untouched (the callee owns the defaults)', async () => {
       mockDb.query.mockResolvedValueOnce(createMockCursor([{ _key: 'msg-1', conversationId: 'conv-1' }]));
       await queryService.linkQueryToMessage('query-1', 'msg-1');
       expect(queryService.chatHistoryService.linkQueryToConversation).toHaveBeenCalledWith(
         'query-1',
         'conv-1',
         'msg-1',
-        {
-          responseType: 'primary',
-          confidenceScore: 1.0
-        }
+        {}
       );
     });
 

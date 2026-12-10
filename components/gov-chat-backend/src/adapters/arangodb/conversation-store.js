@@ -477,6 +477,23 @@ function createConversationStore({ getDb }) {
       `);
     },
 
+    async ensureMessageQueryLink({ queryId, messageId, responseType, confidenceScore }) {
+      const from = `queries/${documentKey(queryId)}`;
+      const to = `messages/${documentKey(messageId)}`;
+      const existingCursor = await getDb().query(aql`
+        FOR edge IN queryMessages
+          FILTER edge._from == ${from} AND edge._to == ${to}
+          RETURN edge
+      `);
+      const existing = await existingCursor.next();
+      if (existing) return { created: false, link: existing };
+
+      const link = await getDb()
+        .collection('queryMessages')
+        .save({ _from: from, _to: to, responseType, confidenceScore, createdAt: new Date().toISOString() });
+      return { created: true, link };
+    },
+
     async searchConversations(userKey, searchTerm, page = {}) {
       // ?? not a destructuring default: nullish is normalized too, and a
       // legal limit of 0 stays 0.

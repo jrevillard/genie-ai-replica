@@ -1963,10 +1963,13 @@ class QueryService {
         throw new NotFoundError('Message not found');
       }
 
-      const link = await this.chatHistoryService.linkQueryToConversation(queryId, message.conversationId, messageId, {
-        responseType: options.responseType || 'primary',
-        confidenceScore: options.confidenceScore || 1.0
-      });
+      // The defaults belong to the callee (linkQueryToConversation).
+      const link = await this.chatHistoryService.linkQueryToConversation(
+        queryId,
+        message.conversationId,
+        messageId,
+        options
+      );
 
       logger.info('QueryService.query_linked_to_message', {
         queryId,

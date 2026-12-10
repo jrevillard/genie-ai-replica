@@ -1019,6 +1019,7 @@ describe('producer-service — startDocumentsConversion + run', () => {
     mockDocs({ f1: 'alpha.md' });
     await mockDb.collection('okf_repositories').save({ _key: RID, repo_id: RID, name: 'Mine', domain: 'general' });
     const dbService = require('../shared-lib/db-connection-service');
+    const crawlConversion = require('../services/crawl-conversion-service');
     let closeWriteFailures = 0; // armed at the queued patch: the next N CLOSE WRITES fail
     let closeAttempts = 0;
     const sweepTargets = []; // the targets bind of each sweep execution (null = whole collection)
@@ -1057,14 +1058,17 @@ describe('producer-service — startDocumentsConversion + run', () => {
       // The close was attempted TWICE (initial + one retry) before giving up.
       expect(closeAttempts).toBe(2);
       // The strand must not outlive the failure: the NEXT start re-runs the
-      // sweep (no restart needed), TARGETED to this repository — a later
-      // re-arm for another repo must never sweep this one wholesale.
+      // sweep (no restart needed), TARGETED to the armed repositories — a
+      // whole-collection re-run mid-process could flip a concurrent
+      // conversion's live record to failed.
+      // A second strand armed in the same window must not evict this one —
+      // the Set, not the old slot, is what remembers every armed repository.
+      crawlConversion.armInterruptedSweep('rid-other');
       const sweepsBefore = sweepTargets.length;
       await producer.startDocumentsConversion({ repo_id: RID, file_ids: ['f1'], requested_name: 'x' }).catch(() => {}); // the second start fails in the stamp again — irrelevant here
       expect(sweepTargets.length).toBe(sweepsBefore + 1);
-      // The re-armed form is TARGETED: the bind carries THIS repo (an outage
-      // that double-fails several repos arms several — a Set, not a slot).
-      expect(sweepTargets[sweepTargets.length - 1]).toEqual([RID]);
+      // The re-armed form is TARGETED: the bind carries BOTH armed repos.
+      expect(sweepTargets[sweepTargets.length - 1]).toEqual(expect.arrayContaining([RID, 'rid-other']));
     } finally {
       dbService.getConnection.mockImplementation(() => Promise.resolve(mockDb));
       mockDb.query.mockImplementation(programQueryImpl);

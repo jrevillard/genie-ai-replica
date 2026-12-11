@@ -233,6 +233,124 @@ def test_an_empty_answer_keeps_a_warm_cache_serving(service_auth, monkeypatch):
     assert payload["sub"] == service_auth.subject()
 
 
+def test_a_rotated_signing_key_is_picked_up_at_once(service_auth, monkeypatch):
+    """#2545: the realm ROTATED its signing key. The cached set is merely
+    OLD — not unusable — so a kid miss must force ONE cache-invalidated
+    refetch instead of refusing the bearer for the rest of the 300 s TTL
+    (per pod). The refresh carries the rotated key, the bearer validates,
+    and the cache serves it from then on."""
+
+    async def _counting_fetch():
+        return service_auth.keys()
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _counting_fetch)
+    _validate(service_auth.mint(service_auth.claims()))  # warms the cache
+    # Fresh, but OLD enough for a forced refetch to be allowed.
+    auth._jwks_fetched_at -= 30.0
+
+    rotated = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    rotated_pem = rotated.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode("ascii")
+    rotated_jwk = jwt.algorithms.RSAAlgorithm.to_jwk(rotated.public_key(), as_dict=True)
+    rotated_token = jwt.encode(
+        service_auth.claims(),
+        rotated_pem,
+        algorithm="RS256",
+        headers={"kid": "rotated-key"},
+    )
+
+    calls = []
+
+    async def _rotated_fetch():
+        calls.append(1)
+        return [*service_auth.keys(), {**rotated_jwk, "use": "sig", "alg": "RS256", "kid": "rotated-key"}]
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _rotated_fetch)
+    payload = _validate(rotated_token)
+    assert payload["sub"] == service_auth.subject()
+    assert len(calls) == 1, "exactly one forced refetch — the first lookup was served from the fresh cache"
+    assert "rotated-key" in auth._jwks_parsed, "the cache now carries the rotated key"
+
+
+def test_random_kids_cannot_storm_the_identity_provider(service_auth, monkeypatch):
+    """The forced refetch is BOUNDED: a caller sending random kids causes at
+    most ONE Keycloak GET per cooldown window, and every bearer is still
+    refused — the forced refetch mints no acceptance."""
+    _validate(service_auth.mint(service_auth.claims()))  # warms the cache
+    auth._jwks_fetched_at -= 30.0  # old enough for a forced refetch to be allowed
+
+    calls = []
+
+    async def _counting_fetch():
+        calls.append(1)
+        return service_auth.keys()
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _counting_fetch)
+    for index in range(5):
+        with pytest.raises(auth.UserUnauthorized):
+            _validate(service_auth.mint(service_auth.claims(), kid=f"forged-{index}"))
+    assert len(calls) == 1, "one forced refetch per cooldown window — later misses must not fetch again"
+
+
+def test_a_just_fetched_set_skips_the_forced_refetch(service_auth, monkeypatch):
+    """A set the normal path fetched moments ago cannot predate a
+    rotation: the kid miss refuses the bearer WITHOUT a second
+    back-to-back GET — the forced refetch would return the identical set."""
+    _validate(service_auth.mint(service_auth.claims()))  # warms the cache
+
+    calls = []
+
+    async def _counting_fetch():
+        calls.append(1)
+        return service_auth.keys()
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _counting_fetch)
+    with pytest.raises(auth.UserUnauthorized):
+        _validate(service_auth.mint(service_auth.claims(), kid="forged-key"))
+    assert calls == [], "no GET reaches the identity provider inside the cooldown window"
+
+
+def test_a_failed_forced_refetch_fails_closed(service_auth, monkeypatch):
+    """A dead identity provider during the FORCED refetch mints no
+    acceptance: the cached keys answer, the kid still misses, the bearer is
+    refused — and the FAILED attempt consumes the cooldown window, so the
+    dead provider is not retried per request."""
+    _validate(service_auth.mint(service_auth.claims()))  # warms the cache
+    auth._jwks_fetched_at -= 30.0  # old enough for a forced refetch to be allowed
+
+    attempts = []
+
+    async def _dead_fetch():
+        attempts.append(1)
+        raise ConnectionError("keycloak unreachable")
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _dead_fetch)
+    for index in range(3):
+        with pytest.raises(auth.UserUnauthorized):
+            _validate(service_auth.mint(service_auth.claims(), kid=f"forged-{index}"))
+    assert len(attempts) == 1, "one failed forced refetch per cooldown window — later misses must not retry"
+    assert "test-key" in auth._jwks_parsed, "the cached set survived the failed forced refetch"
+
+
+def test_a_valid_bearer_never_forces_a_refetch(service_auth, monkeypatch):
+    """The fast path stays fast: a bearer whose key the CACHE carries is
+    served from the cache — the warm path never fetches, and never forces."""
+    calls = []
+
+    async def _counting_fetch():
+        calls.append(1)
+        return service_auth.keys()
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _counting_fetch)
+    token = service_auth.mint(service_auth.claims())
+    _validate(token)  # cold: one fetch
+    _validate(token)  # warm: the cache answers, no fetch, no forced refetch
+    assert len(calls) == 1
+
+
 def test_concurrent_cold_requests_share_one_fetch(service_auth, monkeypatch):
     """Single-flight: N concurrent cold requests coalesce into ONE Keycloak GET."""
 

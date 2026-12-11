@@ -14,7 +14,9 @@ The validation shape mirrors the Python fleet's proven validator
 JWKS (cached, single-flight, 5-minute TTL, served from cache across an
 IdP outage), the #1636 issuer SET (the mint host stamps ``iss`` — the
 public and the internal host of the SAME deployment are both accepted,
-nothing else), and the signature/freshness checks.
+nothing else), and the signature/freshness checks. A realm that ROTATED
+its signing key is picked up at once: a key the cached set does not carry
+forces ONE cache-invalidated refetch, bounded by a cooldown (#2545).
 
 The run body carries NO identity: the ingress authenticates the bearer
 alone and derives the caller's identity from the validated claims — the
@@ -65,6 +67,12 @@ _jwks_fetched_at: float = 0.0
 _JWKS_FAILURE_BACKOFF_SECONDS = 30
 _jwks_failed_at: float = 0.0
 _jwks_failure: str = ""
+# The refetch-on-unknown-kid path (see validate_user_bearer) bypasses the TTL
+# cache, so it carries its own bound: at most one FORCED refetch per this
+# window. Without it, a caller sending random kids would turn every miss into
+# a Keycloak GET — a fetch storm against the identity provider.
+_JWKS_FORCE_REFETCH_COOLDOWN = 10.0
+_jwks_forced_at: float = 0.0
 # One lock per running event loop (an ``asyncio.Lock`` binds to the loop
 # that created it; keying by ``id(loop)`` keeps the cold-start single-flight
 # correct across tests that spawn fresh loops).
@@ -165,23 +173,44 @@ def _failure_is_recent(now: float) -> bool:
     return bool(_jwks_failed_at) and not _jwks_keys and (now - _jwks_failed_at) < _JWKS_FAILURE_BACKOFF_SECONDS
 
 
-async def _fetch_jwks() -> list[dict[str, Any]]:
+async def _fetch_jwks(force: bool = False) -> list[dict[str, Any]]:
     """The cached JWKS set: fresh cache wins, one fetch per expiry
-    boundary, and a stale cache serves an IdP outage."""
-    global _jwks_keys, _jwks_fetched_at, _jwks_failed_at, _jwks_failure
+    boundary, and a stale cache serves an IdP outage.
+
+    ``force=True`` is the refetch-on-unknown-kid path: it BYPASSES the TTL
+    freshness check (a realm key rotation invalidates the cached set long
+    before the 300 s window expires) while keeping the single-flight lock,
+    and it is BOUNDED to one forced refetch per
+    ``_JWKS_FORCE_REFETCH_COOLDOWN``: when any fetch — a forced one
+    (including a failed attempt) or a normal-path refresh — already ran
+    inside the window, the cached set answers (the caller's kid miss
+    stands) and no GET reaches Keycloak.
+    """
+    global _jwks_keys, _jwks_fetched_at, _jwks_failed_at, _jwks_failure, _jwks_forced_at
 
     now = time.time()
-    if _cache_is_fresh(now):
+    if not force and _cache_is_fresh(now):
         return _jwks_keys
     if _failure_is_recent(now):
         raise IdentityProviderUnavailable(_jwks_failure)
 
     async with _jwks_lock():
         now = time.time()
-        if _cache_is_fresh(now):
+        if not force and _cache_is_fresh(now):
             return _jwks_keys
         if _failure_is_recent(now):
             raise IdentityProviderUnavailable(_jwks_failure)
+        if force:
+            if (now - max(_jwks_fetched_at, _jwks_forced_at)) < _JWKS_FORCE_REFETCH_COOLDOWN:
+                # Any fetch of ANY kind inside the cooldown window — a
+                # forced refetch (including a FAILED one: a dead identity
+                # provider is not retried per request) or a normal-path
+                # refresh, whose set a forced GET would just reproduce —
+                # answers from the cache and the kid miss stands. Barring a
+                # rotation INSIDE the window: the miss then stands until
+                # the window lapses — still bounded.
+                return _jwks_keys or []
+            _jwks_forced_at = now
         try:
             keys = await _fetch_jwks_http()
         except Exception as exc:
@@ -272,7 +301,16 @@ async def validate_user_bearer(token: str | None) -> dict[str, Any]:
     await _fetch_jwks()
     public_key = _jwks_parsed.get(kid)
     if public_key is None:
-        raise UserUnauthorized("bearer was signed by a key this realm does not serve")
+        # The realm may have ROTATED its signing key since the cache was
+        # filled: the cached set is merely OLD, not unusable. Force ONE
+        # cache-invalidated refetch before refusing (bounded — see
+        # _fetch_jwks), so the rotation is picked up at once instead of at
+        # the next TTL boundary. A key the REFRESHED set still does not
+        # carry is a genuine unknown key.
+        await _fetch_jwks(force=True)
+        public_key = _jwks_parsed.get(kid)
+        if public_key is None:
+            raise UserUnauthorized("bearer was signed by a key this realm does not serve")
 
     try:
         payload = jwt.decode(
@@ -339,11 +377,12 @@ def caller_identity_from_claims(claims: dict[str, Any]) -> str:
 
 def _reset_for_testing() -> None:
     """Clear the process-global cache and memo (the tests' seam)."""
-    global _jwks_keys, _jwks_fetched_at, _jwks_failed_at, _jwks_failure, _issuers_memo
+    global _jwks_keys, _jwks_fetched_at, _jwks_failed_at, _jwks_failure, _jwks_forced_at, _issuers_memo
     _jwks_keys = None
     _jwks_parsed.clear()
     _jwks_fetched_at = 0.0
     _jwks_failed_at = 0.0
     _jwks_failure = ""
+    _jwks_forced_at = 0.0
     _issuers_memo = None
     _jwks_locks.clear()

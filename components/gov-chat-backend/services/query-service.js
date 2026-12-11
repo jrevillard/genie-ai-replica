@@ -87,7 +87,7 @@ class QueryService {
    * outside the write path (no translation row at all). The WIRE itself
    * is untouched: the retriever filters on what the client sent.
    */
-  async resolveScopeIds(context, { resolveCategory = true } = {}) {
+  async resolveScopeIds(context, { resolveCategory = true, resolveServices = true } = {}) {
     // The category and the service resolutions are INDEPENDENT — the one
     // never feeds the other — so they run in PARALLEL instead of paying
     // both Arango round-trip latencies back to back.
@@ -104,7 +104,7 @@ class QueryService {
     };
     const resolveServiceIds = async () => {
       let serviceIds = [];
-      if (context?.serviceLabels?.length > 0) {
+      if (resolveServices && context?.serviceLabels?.length > 0) {
         try {
           serviceIds = await this.scopeCatalog.resolveServiceIds(context.serviceLabels);
         } catch (error) {
@@ -133,7 +133,10 @@ class QueryService {
     const needCategory = !categoryId && Boolean(queryData.context?.categoryLabel);
     const needServices = queryData.context?.serviceLabels?.length > 0 && serviceIds.length === 0;
     if (needCategory || needServices) {
-      const resolved = await this.resolveScopeIds(queryData.context, { resolveCategory: needCategory });
+      const resolved = await this.resolveScopeIds(queryData.context, {
+        resolveCategory: needCategory,
+        resolveServices: needServices
+      });
       if (needCategory) {
         categoryId = resolved.categoryId;
         if (!categoryId) {

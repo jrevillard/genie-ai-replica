@@ -12,12 +12,19 @@ function fakeDb() {
 }
 
 describe('adapters/arangodb scope-catalog', () => {
+  // The collections each query reads, in order -- the adapter owns them.
+  const collectionsOf = (db) =>
+    db.query.mock.calls.map(([template]) => {
+      const match = template.query.match(/IN (\w+)/);
+      return match ? match[1] : null;
+    });
   it('resolves a category from its EN translation row without a fallback query', async () => {
     const db = fakeDb();
     db.query.mockResolvedValueOnce(cursor('cat-1'));
 
     await expect(createScopeCatalog({ getDb: () => db }).resolveCategoryId('Taxes')).resolves.toBe('cat-1');
     expect(db.query).toHaveBeenCalledTimes(1);
+    expect(collectionsOf(db)).toEqual(['serviceCategoryTranslations']);
     // The label is a bind var, never spliced into the AQL text.
     expect(Object.values(db.query.mock.calls[0][0].bindVars)).toContain('Taxes');
   });
@@ -28,6 +35,7 @@ describe('adapters/arangodb scope-catalog', () => {
 
     await expect(createScopeCatalog({ getDb: () => db }).resolveCategoryId('Health')).resolves.toBe('cat-2');
     expect(db.query).toHaveBeenCalledTimes(2);
+    expect(collectionsOf(db)).toEqual(['serviceCategoryTranslations', 'serviceCategories']);
     expect(db.query.mock.calls[1][0].query).toContain('nameEN');
   });
 

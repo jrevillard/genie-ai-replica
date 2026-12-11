@@ -63,7 +63,6 @@ function createCatalogStore({ getDb }) {
     // replace (#2226: a merge once pruned silently, 14 languages down to 2).
     // A merge never removes a row.
     if (replace) {
-      const keys = docs.map((doc) => doc._key);
       await db.query(aql`
         FOR trans IN ${collection}
           FILTER trans[${fkField}] == ${documentKey(ownerKey)}

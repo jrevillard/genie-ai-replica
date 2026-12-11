@@ -7,6 +7,11 @@ jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: t
 const { CACHE_PORT_MEMBERS } = require('../../services/translation-service');
 
 describe('TranslationService cache-client port', () => {
+  test('the needed members are exactly these', () => {
+    // it.each cannot notice a DELETED member: the list itself is pinned.
+    expect(CACHE_PORT_MEMBERS).toEqual(['get', 'set', 'on']);
+  });
+
   afterEach(() => {
     jest.dontMock('../../src/adapters/redis/cache-client');
     delete process.env.TRANSLATION_CACHE;

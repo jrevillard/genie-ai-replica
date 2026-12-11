@@ -232,6 +232,40 @@ function createCatalogStore({ getDb }) {
         `);
     },
 
+    async findCategoryWithServices(categoryKey, locale) {
+      const cursor = await getDb().query(aql`
+        LET category = DOCUMENT(${'serviceCategories/' + documentKey(categoryKey)})
+        LET categoryTranslation = FIRST(
+          FOR trans IN serviceCategoryTranslations
+            FILTER trans.serviceCategoryId == category._key
+            FILTER LOWER(trans.languageCode) == LOWER(${locale})
+            RETURN trans.translation
+        )
+        LET services = (
+          FOR edge IN categoryServices
+            FILTER edge._from == ${'serviceCategories/' + documentKey(categoryKey)}
+            FOR service IN services
+              FILTER service._id == edge._to
+              LET serviceTranslation = FIRST(
+                FOR trans IN serviceTranslations
+                  FILTER trans.serviceId == service._key
+                  FILTER LOWER(trans.languageCode) == LOWER(${locale})
+                  RETURN trans.translation
+              )
+              SORT edge.order ASC
+              RETURN serviceTranslation
+        )
+        // An unknown id must answer 404, not a row of null fields.
+        FILTER category != null
+        RETURN {
+          catKey: category._key,
+          name: categoryTranslation,
+          children: services
+        }
+      `);
+      return cursor.next();
+    },
+
     findCategory(categoryKey) {
       return documentOr404('serviceCategories', categoryKey, 'Category');
     },

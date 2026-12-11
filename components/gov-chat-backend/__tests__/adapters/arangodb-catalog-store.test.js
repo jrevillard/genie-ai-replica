@@ -96,6 +96,20 @@ describe('adapters/arangodb catalog-store', () => {
     );
   });
 
+  it('reads one category with its services for a locale', async () => {
+    const db = fakeDb();
+    db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue({ catKey: 'c1', children: ['S'] }) });
+
+    await expect(
+      createCatalogStore({ getDb: () => db }).findCategoryWithServices('serviceCategories/c1', 'FR')
+    ).resolves.toEqual({ catKey: 'c1', children: ['S'] });
+
+    const [template] = db.query.mock.calls[0];
+    // The locale reaches both translation filters.
+    expect(template.query.match(/LOWER\(@/g)).toHaveLength(2);
+    expect(Object.values(template.bindVars)).toEqual(expect.arrayContaining(['serviceCategories/c1', 'FR']));
+  });
+
   it('runs the GC pass only on an explicit replace', async () => {
     const db = fakeDb();
 

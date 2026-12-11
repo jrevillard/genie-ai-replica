@@ -36,7 +36,8 @@ class ServiceCategoryService {
         'findCategoryTranslations',
         'findServiceTranslations',
         'listCategoriesWithServices',
-        'listAdminCategoriesWithServices'
+        'listAdminCategoriesWithServices',
+        'findCategoryWithServices'
       ]) {
         if (typeof this.catalogStore[method] !== 'function') {
           throw new TypeError(`catalogStore does not implement the catalog-store port (${method})`);
@@ -462,41 +463,7 @@ class ServiceCategoryService {
         throw new Error('Invalid category key');
       }
 
-      const query = aql`
-        LET category = DOCUMENT(${`serviceCategories/${categoryKey}`})
-        LET categoryTranslation = FIRST(
-          FOR trans IN serviceCategoryTranslations
-            FILTER trans.serviceCategoryId == category._key
-            FILTER LOWER(trans.languageCode) == LOWER(${upperLocale})
-            RETURN trans.translation
-        )
-        LET services = (
-          FOR edge IN categoryServices
-            FILTER edge._from == ${`serviceCategories/${categoryKey}`}
-            FOR service IN services
-              FILTER service._id == edge._to
-              LET serviceTranslation = FIRST(
-                FOR trans IN serviceTranslations
-                  FILTER trans.serviceId == service._key
-                  FILTER LOWER(trans.languageCode) == LOWER(${upperLocale})
-                  RETURN trans.translation
-              )
-              SORT edge.order ASC
-              RETURN serviceTranslation
-        )
-        // An unknown id must answer 404, not a row of null fields: without
-        // this filter the projection emits exactly one shell row and the
-        // absence below never fires.
-        FILTER category != null
-        RETURN {
-          catKey: category._key,
-          name: categoryTranslation,
-          children: services
-        }
-      `;
-
-      const cursor = await this.db.query(query);
-      const result = await cursor.next();
+      const result = await this.catalogStore.findCategoryWithServices(categoryKey, upperLocale);
 
       if (!result) {
         // No extra log line here: the typed NotFoundError below is logged

@@ -6,6 +6,9 @@
 // the locale rule; the stored _key is built from it).
 //
 // @typedef {Object} CatalogStore
+// @property {(categoryKey: string, locale: string) => Promise<{catKey: string, name: string|null, children: Array<string|null>}|null>} findCategoryWithServices
+//   The category with its services' translated names for a locale, null when
+//   the category does not exist.
 // @property {(categoryKey: string) => Promise<Object>} findCategory
 //   The stored category document. Rejects with the domain 404 when absent.
 // @property {(serviceKey: string) => Promise<Object>} findService

@@ -666,6 +666,17 @@ describe('#2516 — scanConcept carries the void reason (legacy vs edited)', () 
     jest.clearAllMocks();
   });
 
+  // the file's sidecar convention (see the guard describe) — a fixed
+  // region-split response, no payload sniffing
+  const EMAIL_HIT = { type: 'EMAIL_ADDRESS', start: 0, end: 11, score: 0.9 };
+  const sidecarRegions = (fmHits, bodyHits) => ({
+    data: {
+      results: [
+        { id: 'frontmatter', text: '', hits: fmHits, counts_by_type: {} },
+        { id: 'body', text: '', hits: bodyHits, counts_by_type: {} }
+      ]
+    }
+  });
   function seedOne(resolutions) {
     mockDb.collection('okf_concepts_meta').save({
       _key: 'r9-c1',
@@ -676,21 +687,7 @@ describe('#2516 — scanConcept carries the void reason (legacy vs edited)', () 
       ...(resolutions ? { pii_resolutions: resolutions } : {})
     });
     mockDb.query.mockImplementation(async () => ({ all: async () => [] }));
-    mockSidecarPost.mockImplementation(async (_path, data) => ({
-      data: {
-        results: [
-          { id: 'frontmatter', text: '', hits: [], counts_by_type: {} },
-          {
-            id: 'body',
-            text: '',
-            hits: JSON.stringify(data).includes('john@x.org')
-              ? [{ type: 'EMAIL_ADDRESS', start: 0, end: 11, score: 0.9 }]
-              : [],
-            counts_by_type: {}
-          }
-        ]
-      }
-    }));
+    mockSidecarPost.mockResolvedValue(sidecarRegions([], [EMAIL_HIT]));
   }
 
   it('a LEGACY entry (no accepted_sig) voids: the row says legacy and the log names the pre-pin case', async () => {
@@ -708,6 +705,21 @@ describe('#2516 — scanConcept carries the void reason (legacy vs edited)', () 
           c[0] === 'PII whole-concept accept voided — the entry predates content pinning (#2245) and suppresses nothing'
       )
     ).toBe(true);
+  });
+
+  it('a fresh verdict never carries a stale reason: the ERROR path clears a persisted accept_void', async () => {
+    // scan 1: legacy void -> hit, reason persisted on the meta row.
+    seedOne([{ action: 'accept_all_findings', by: 's', at: '2026-11-18T10:00:00Z' }]);
+    const row1 = await piiService.scanConcept('r9', 'c1', {}, 'john@x.org hi');
+    expect(row1.accept_void).toBe('legacy');
+    expect(mockDb._stores.okf_concepts_meta['r9-c1'].accept_void).toBe('legacy');
+    // scan 2: the content MOVED (cache miss) and the scanner DIES — the
+    // verdict flips to 'error'; the stale 'legacy' reason must not
+    // survive it (the same convention pii_scan_error already runs).
+    mockSidecarPost.mockRejectedValue({ code: 'ECONNREFUSED' }); // persistent — the client retries once internally
+    const row2 = await piiService.scanConcept('r9', 'c1', {}, 'john@x.org hi edited');
+    expect(row2.pii_state).toBe('error');
+    expect(mockDb._stores.okf_concepts_meta['r9-c1'].accept_void).toBeNull();
   });
 
   it('an EDITED entry (a stale pin) voids: the row says edited and the log names the content change', async () => {

@@ -619,7 +619,7 @@ describe('ChatHistoryService', () => {
         expect(graph.mock.calls.map(([arg]) => arg.folderId)).toEqual(['B', 'A']);
       });
 
-      it('re-homes a child it could not delete', async () => {
+      it('leaves the reparent of survivors to the transaction', async () => {
         const store = chatHistoryService.conversationStore;
         jest.spyOn(store, 'hasFolderAccess').mockResolvedValue(true);
         jest.spyOn(store, 'findFolderConversationLinks').mockResolvedValue([]);
@@ -632,8 +632,9 @@ describe('ChatHistoryService', () => {
 
         await chatHistoryService.deleteFolder('folder-1', 'user-1', true, 'key-9');
 
-        // The survivor is reparented by the parent's own transaction.
-        expect(graph).toHaveBeenLastCalledWith(expect.objectContaining({ reparentKeys: ['child-1'] }));
+        // The transaction reparents whatever is still attached, so the call
+        // carries only the link keys.
+        expect(graph).toHaveBeenLastCalledWith({ folderId: 'folder-1', linkKeys: [] });
       });
 
       it('should throw ForbiddenError when user lacks permission', async () => {

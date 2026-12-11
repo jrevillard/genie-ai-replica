@@ -900,7 +900,7 @@ function createConversationStore({ getDb }) {
       `);
     },
 
-    async deleteFolderGraph({ folderId, linkKeys = [], reparentKeys = [] }) {
+    async deleteFolderGraph({ folderId, linkKeys = [] }) {
       const db = getDb();
       const folderKey = documentKey(folderId);
       const folderFullId = `folders/${folderKey}`;
@@ -926,16 +926,16 @@ function createConversationStore({ getDb }) {
               REMOVE edge IN userFolders
           `)
         );
-        if (reparentKeys.length > 0) {
-          // The caller knows the keys: no collection scan.
-          await trx.step(() =>
-            db.query(aql`
-              FOR folder IN folders
-                FILTER folder._key IN ${reparentKeys}
-                UPDATE folder WITH { parentFolderId: null } IN folders
-            `)
-          );
-        }
+        // Whatever is STILL attached is reparented: a key list read before the
+        // long deletions goes stale (a subfolder created meanwhile would be
+        // orphaned under the removed parent).
+        await trx.step(() =>
+          db.query(aql`
+            FOR folder IN folders
+              FILTER folder.parentFolderId == ${folderKey}
+              UPDATE folder WITH { parentFolderId: null } IN folders
+          `)
+        );
         await trx.step(async () => {
           try {
             await db.collection('folders').remove(folderKey);
@@ -1030,16 +1030,14 @@ function createConversationStore({ getDb }) {
       const convFullId = conversationDocId(convKey);
       return inTransaction(
         db,
-        // No folderConversations: deleteFolder calls this while its own
-        // transaction holds that collection, so writing it here deadlocks.
-        // The folder edges belong to the deletion-flow redesign.
         [
           'messages',
           'queryMessages',
           'userConversations',
           'conversationCategories',
           'conversations',
-          'conversationFiles'
+          'conversationFiles',
+          'folderConversations'
         ],
         async (trx) => {
           await trx.step(() =>
@@ -1076,7 +1074,8 @@ function createConversationStore({ getDb }) {
           for (const query of [
             aql`FOR edge IN userConversations FILTER edge._to == ${convFullId} REMOVE edge IN userConversations`,
             aql`FOR edge IN conversationCategories FILTER edge._from == ${convFullId} REMOVE edge IN conversationCategories`,
-            aql`FOR doc IN conversationFiles FILTER doc.conversationId == ${convKey} REMOVE doc IN conversationFiles`
+            aql`FOR doc IN conversationFiles FILTER doc.conversationId == ${convKey} REMOVE doc IN conversationFiles`,
+            aql`FOR edge IN folderConversations FILTER edge._to == ${convFullId} REMOVE edge IN folderConversations`
           ]) {
             await trx.step(() => db.query(query));
           }

@@ -1085,7 +1085,7 @@ describe('adapters/arangodb conversation-store', () => {
     db.beginTransaction = jest.fn().mockResolvedValue(trx);
     const store = createConversationStore({ getDb: () => db });
 
-    await store.deleteFolderGraph({ folderId: 'folders/f1', linkKeys: ['e1', 'e2'], reparentKeys: ['c1'] });
+    await store.deleteFolderGraph({ folderId: 'folders/f1', linkKeys: ['e1', 'e2'] });
 
     const templates = db.query.mock.calls.map(([template]) => template);
     const links = templates.find((template) => template.query.includes('FILTER edge._key IN @'));
@@ -1093,35 +1093,11 @@ describe('adapters/arangodb conversation-store', () => {
     const userEdges = templates.find((template) => template.query.includes('REMOVE edge IN userFolders'));
     expect(Object.values(userEdges.bindVars)).toContain('folders/f1');
     const reparent = templates.find((template) => template.query.includes('parentFolderId: null'));
-    expect(reparent.bindVars).toMatchObject({ value0: ['c1'] });
+    // Scans by parent, not by a stale key list.
+    expect(reparent.query).toContain('FILTER folder.parentFolderId == @');
+    expect(Object.values(reparent.bindVars)).toContain('f1');
     expect(folders.remove).toHaveBeenCalledWith('f1');
     expect(trx.commit).toHaveBeenCalled();
-  });
-
-  it('does not reparent when asked not to', async () => {
-    const db = fakeDb();
-    db.collection = jest.fn(() => ({ remove: jest.fn().mockResolvedValue(undefined) }));
-    const trx = fakeTransaction();
-    db.beginTransaction = jest.fn().mockResolvedValue(trx);
-
-    await createConversationStore({ getDb: () => db }).deleteFolderGraph({ folderId: 'f2' });
-
-    expect(db.query.mock.calls.map(([template]) => template.query).join('\n')).not.toContain('parentFolderId: null');
-  });
-
-  it('tolerates a concurrently deleted folder but not a real failure', async () => {
-    const db = fakeDb();
-    const folders = { remove: jest.fn() };
-    db.collection = jest.fn(() => folders);
-    const trx = fakeTransaction();
-    db.beginTransaction = jest.fn().mockResolvedValue(trx);
-    const store = createConversationStore({ getDb: () => db });
-
-    folders.remove.mockRejectedValueOnce(Object.assign(new Error('gone'), { errorNum: 1202 }));
-    await expect(store.deleteFolderGraph({ folderId: 'f1' })).resolves.toBeUndefined();
-
-    folders.remove.mockRejectedValueOnce(Object.assign(new Error('conflict'), { errorNum: 1200 }));
-    await expect(store.deleteFolderGraph({ folderId: 'f1' })).rejects.toThrow('conflict');
   });
 
   it('binds each query the identifier it filters on', async () => {

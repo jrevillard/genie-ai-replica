@@ -949,8 +949,6 @@ class ChatHistoryService {
       // The contained work runs BEFORE the folder transaction: a conversation
       // or child deletion owns its own transaction and must never interleave
       // with this one (a nested transaction on the same collections deadlocks).
-      // A child that survives is handed back for reparenting, never orphaned.
-      const survivors = [];
       if (deleteContents) {
         for (const link of conversationLinks) {
           try {
@@ -962,14 +960,12 @@ class ChatHistoryService {
         for (const childKey of childFolders) {
           if (visited.has(childKey)) {
             logger.warn(`Folder cycle at ${childKey}: skipping its recursive deletion`);
-            survivors.push(childKey);
             continue;
           }
           try {
             await this.deleteFolder(childKey, userId, deleteContents, userKey, visited);
           } catch (error) {
             logger.warn(`Error deleting child folder ${childKey}: ${error.message}`);
-            survivors.push(childKey);
           }
         }
       }
@@ -977,8 +973,7 @@ class ChatHistoryService {
       // One transaction owns the folder's own removal; nothing runs inside it.
       await this.conversationStore.deleteFolderGraph({
         folderId,
-        linkKeys: conversationLinks.map((link) => link.edgeKey),
-        reparentKeys: deleteContents ? survivors : childFolders
+        linkKeys: conversationLinks.map((link) => link.edgeKey)
       });
 
       logger.info(`Folder ${folderId} deleted with ${conversationLinks.length} conversation links`);

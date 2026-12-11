@@ -10,8 +10,6 @@ class ServiceCategoryService {
     this.serviceCategories = null;
     this.services = null;
     this.categoryServices = null;
-    this.serviceCategoryTranslations = null;
-    this.serviceTranslations = null;
     this.initialized = false;
   }
 
@@ -25,8 +23,17 @@ class ServiceCategoryService {
       this.serviceCategories = this.db.collection('serviceCategories');
       this.services = this.db.collection('services');
       this.categoryServices = this.db.collection('categoryServices');
-      this.serviceCategoryTranslations = this.db.collection('serviceCategoryTranslations');
-      this.serviceTranslations = this.db.collection('serviceTranslations');
+
+      // The catalog-store port's connector.
+      this.catalogStore = require('../src/adapters/arangodb/catalog-store').createCatalogStore({
+        getDb: () => this.db
+      });
+      for (const method of ['saveCategoryTranslations', 'saveServiceTranslations']) {
+        if (typeof this.catalogStore[method] !== 'function') {
+          throw new TypeError(`catalogStore does not implement the catalog-store port (${method})`);
+        }
+      }
+
       this.initialized = true;
       logger.info('ServiceCategoryService initialized successfully with translation collections');
     } catch (error) {
@@ -172,7 +179,8 @@ class ServiceCategoryService {
   /**
    * Normalizes a language code to its stored form. The storage key of a
    * translation is `${ownerKey}_${LOCALE}`, so the validator's duplicate
-   * detection and the document builder MUST normalize identically.
+   * detection and the stored key both come from this normalizer -- the
+   * connector does no normalization of its own.
    * @param {String} code - The raw language code.
    * @returns {String} The uppercased, trimmed code.
    */
@@ -181,110 +189,34 @@ class ServiceCategoryService {
   }
 
   /**
-   * Builds a translation document for the given owner (category or service).
-   * The timestamps are NOT set here: they are assigned by the UPSERT write
-   * (`_upsertTranslations`), which must set `createdAt` only on INSERT so
-   * the creation timestamp of an existing row survives every edit.
-   * @param {String} ownerKey - The _key of the owning category or service.
-   * @param {String} fkField - The foreign-key field name ('serviceCategoryId' or 'serviceId').
-   * @param {Object} trans - A validated {languageCode, translation} entry.
-   * @returns {Object} The translation document to upsert.
+   * The payload's translations with the canonical locale: the store keys rows
+   * by it, so the validator's rule and the stored key are one rule.
+   * @param {Array<Object>} translations
+   * @returns {Array<Object>}
    */
-  _buildTranslationDoc(ownerKey, fkField, trans) {
-    const transLocale = this._normalizeLocale(trans.languageCode);
-    return {
-      _key: `${ownerKey}_${transLocale}`,
-      [fkField]: ownerKey,
-      languageCode: transLocale,
-      translation: trans.translation.trim(),
-      isActive: true
-    };
+  _normalizedTranslations(translations) {
+    return (translations || []).map(({ languageCode, translation }) => ({
+      languageCode: this._normalizeLocale(languageCode),
+      translation
+    }));
   }
 
   /**
-   * Upserts the translations of an owner (category or service) — the
-   * ENGLISH row first, then every non-EN entry of the payload — in ONE
-   * round trip, and removes the rows the payload no longer carries in a
-   * second one.
-   *
-   * The upsert sets `createdAt` only on INSERT; UPDATE refreshes only
-   * `translation`, `isActive` and `updatedAt`, so the creation timestamp
-   * of an existing row survives every edit of its owner. Rows are
-   * identified by their stored `_key` (`${ownerKey}_${LOCALE}`): a row
-   * kept under any other key is not matched by the UPDATE branch and is
-   * removed by the GC pass.
-   *
-   * MERGE BY DEFAULT (#2226). The GC pass — the removal of the rows the
-   * payload does not carry — runs ONLY on an explicit replace
-   * (`replaceTranslations: true`). A write that carries SOME of the
-   * languages used to DELETE every other language of the owner, silently: a
-   * writer that did not know about a language destroyed it. Two real losses
-   * on 2026-11-30 (a scripted localization sweep, then a rename through the
-   * admin UI) took the knowledge hierarchy from 14 languages to 2 on every
-   * node, with no error anywhere.
-   *
-   * The contract:
-   * - `translations` omitted or null → the EN row is upserted (it carries
-   *   the payload's nameEN), nothing else is touched, no GC pass.
-   * - `translations` present → those rows are upserted; the rows the
-   *   payload does not name are LEFT ALONE (the merge).
-   * - `replaceTranslations: true` → the rows the payload does not name are
-   *   removed (the old replace-all). An empty array with the flag is the
-   *   clear-all.
-   *
-   * THE ATOMICITY WINDOW, accepted and documented: the upsert and the GC
-   * pass are TWO queries — a DB failure between them leaves the dropped
-   * rows behind until the owner's next successful replace-save (the
-   * window is on the replace path only: a merge never removes). The
-   * single-statement direction is closed by the engine, not by preference:
-   * ArangoDB refuses any same-statement shape that reads the collection
-   * after (or around) the UPSERT — the UPSERT's own UPDATE branch counts
-   * as a read — with errorNum 1579 (« access after data-modification »),
-   * verified live against 3.12.14 on every arrangement (read-then-write,
-   * eagerly-materialised candidates, write-then-read). A
-   * `db.transaction` is the heavier fix and the ArcadeDB adapter does not
-   * implement it. Revisit triggers: an ArangoDB relaxing the 1579 rule,
-   * or the ArcadeDB adapter growing transactions.
-   *
-   * The caller has already validated the entries (shape, duplicates, EN)
-   * BEFORE any mutation — this helper must only ever see valid rows.
-   * @param {Object} collection - The ArangoDB translation collection handle.
-   * @param {String} fkField - The foreign-key field name ('serviceCategoryId' or 'serviceId').
-   * @param {String} ownerKey - The _key of the owning category or service.
-   * @param {Array|null|undefined} translations - Validated {languageCode, translation}
-   *   entries. `null` is accepted as a third spelling of "leave untouched":
-   *   like an omitted field, it writes no payload row (the English row
-   *   still is) and runs no GC pass.
-   * @param {String} englishName - The English name (the payload's nameEN), stored as the EN row.
-   * @param {Boolean} replace - TRUE to remove the rows the payload does not
-   *   carry (the explicit replace). FALSE (the default) merges.
+   * Saves an owner's translations through the store and logs the count once.
+   * @param {'category'|'service'} kind
+   * @param {String} ownerKey
+   * @param {Array<Object>} translations
+   * @param {String} englishName
+   * @param {Boolean} replace
+   * @returns {Promise<void>}
    */
-  async _upsertTranslations(collection, fkField, ownerKey, translations, englishName, replace = false) {
-    const now = new Date().toISOString();
-    const docs = [
-      this._buildTranslationDoc(ownerKey, fkField, { languageCode: 'EN', translation: englishName })
-    ].concat((translations || []).map((trans) => this._buildTranslationDoc(ownerKey, fkField, trans)));
-
-    await this.db.query(aql`
-      FOR doc IN ${docs}
-        UPSERT { _key: doc._key }
-          INSERT MERGE(doc, { createdAt: ${now}, updatedAt: ${now} })
-          UPDATE { translation: doc.translation, isActive: true, updatedAt: ${now} }
-          IN ${collection}
-    `);
-    logger.info(`Upserted ${docs.length} translations for ${fkField} ${ownerKey}`);
-
-    // The GC pass is the DESTRUCTIVE half, and it runs ONLY on an
-    // explicit replace (#2226). A merge never removes a row.
-    if (replace) {
-      const keys = docs.map((doc) => doc._key);
-      await this.db.query(aql`
-        FOR trans IN ${collection}
-          FILTER trans[${fkField}] == ${ownerKey}
-          FILTER trans._key NOT IN ${keys}
-          REMOVE trans IN ${collection}
-      `);
-    }
+  async _saveTranslations(kind, ownerKey, translations, englishName, replace) {
+    const normalized = this._normalizedTranslations(translations);
+    const saved =
+      kind === 'category'
+        ? await this.catalogStore.saveCategoryTranslations(ownerKey, normalized, englishName, { replace })
+        : await this.catalogStore.saveServiceTranslations(ownerKey, normalized, englishName, { replace });
+    logger.info(`Upserted ${saved} translations for ${kind} ${ownerKey}`);
   }
 
   /**
@@ -316,11 +248,10 @@ class ServiceCategoryService {
       // 3. Upsert the English translation beside the payload's rows in one
       // round trip. The rows the payload does not carry are removed ONLY
       // on an explicit replace (#2226) — a partial write merges.
-      // nameEN stays the SSOT of the EN row — see _upsertTranslations for
+      // nameEN stays the SSOT of the EN row — see the catalog-store connector for
       // the merge-vs-replace contract.
-      await this._upsertTranslations(
-        this.serviceTranslations,
-        'serviceId',
+      await this._saveTranslations(
+        'service',
         serviceKey,
         payload.translations,
         nameEN,
@@ -1144,11 +1075,10 @@ class ServiceCategoryService {
       // 2. Upsert the English translation beside the payload's rows in one
       // round trip. The rows the payload does not carry are removed ONLY
       // on an explicit replace (#2226) — a partial write merges (same
-      // write as the service path — see _upsertTranslations for the
+      // write as the service path — see the catalog-store connector for the
       // merge-vs-replace contract).
-      await this._upsertTranslations(
-        this.serviceCategoryTranslations,
-        'serviceCategoryId',
+      await this._saveTranslations(
+        'category',
         categoryKey,
         payload.translations,
         nameEN,

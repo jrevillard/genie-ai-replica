@@ -1,0 +1,21 @@
+// The catalog persistence the service-category domain needs: the translation
+// rows of the categories and of the services. The collections, their
+// foreign-key fields and the stored document shape stay in the connector.
+//
+// Locale codes are expected ALREADY normalized by the caller (the service owns
+// the locale rule; the stored _key is built from it).
+//
+// @typedef {Object} CatalogStore
+// @property {(categoryKey: string, translations: Array<{languageCode: string, translation: string}>, englishName: string, options?: {replace?: boolean}) => Promise<number>} saveCategoryTranslations
+//   Upserts the EN row (from englishName) and the given rows, returning how
+//   many were written. An omitted/empty list writes only the EN row.
+//   `replace: true` additionally removes the rows of that category the payload
+//   no longer carries; a merge never removes (#2226: a merge once pruned 14
+//   languages down to 2). The upsert sets createdAt on INSERT only, so an
+//   existing row keeps its creation time. The two writes (upsert, prune) are
+//   not atomic: a connector documents its own engine's limits.
+// @property {(serviceKey: string, translations: Array<{languageCode: string, translation: string}>, englishName: string, options?: {replace?: boolean}) => Promise<number>} saveServiceTranslations
+//   The same for a service.
+//
+// Implemented by adapters/arangodb/catalog-store.
+module.exports = {};

@@ -22,6 +22,7 @@ view. JSDoc typedefs only; the module exports nothing (`module.exports = {}`).
 | `weather-provider`   | forecast for a point                                                                      | `adapters/open-meteo`                  |
 | `http-client`        | probe the deployment's own URLs                                                           | `adapters/self-probe`                  |
 | `conversation-store` | read conversations, messages, query links, folders (detail, list, path of a conversation) | `adapters/arangodb/conversation-store` |
+| `catalog-store`      | translation rows of categories and services                                               | `adapters/arangodb/catalog-store`      |
 
 ## Adding a port
 

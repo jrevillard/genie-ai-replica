@@ -43,6 +43,6 @@ describe('adapters/arangodb catalog-store', () => {
     expect(db.query.mock.calls[1][0].query).toContain('REMOVE trans IN');
     // The GC prunes only what the payload no longer carries: the EN row
     // just upserted must never be in its delete set.
-    expect(Object.values(db.query.mock.calls[1][0].bindVars)).toEqual(expect.arrayContaining([['svc1_EN'], 'svc1']));
+    expect(Object.values(db.query.mock.calls[1][0].bindVars)).toEqual([['svc1_EN'], 'svc1']);
   });
 });

@@ -35,7 +35,9 @@ function createCatalogStore({ getDb }) {
           IN ${collection}
     `);
 
-    // The GC pass is the DESTRUCTIVE half: only an explicit replace.
+    // The GC pass is the DESTRUCTIVE half, and it runs ONLY on an explicit
+    // replace (#2226: a merge once pruned silently, 14 languages down to 2).
+    // A merge never removes a row.
     if (replace) {
       const keys = docs.map((doc) => doc._key);
       await db.query(aql`

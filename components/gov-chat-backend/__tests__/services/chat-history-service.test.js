@@ -220,6 +220,7 @@ describe('ChatHistoryService', () => {
       'removeFolderConversation',
       'moveConversationMembership',
       'applyFolderOrder',
+      'touchConversationStats',
       'findFolderConversationLinks',
       'findChildFolderKeys',
       'deleteFolderGraph',

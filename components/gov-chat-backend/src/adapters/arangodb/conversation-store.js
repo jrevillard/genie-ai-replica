@@ -614,6 +614,18 @@ function createConversationStore({ getDb }) {
       }
     },
 
+    async touchConversationStats(conversationId, snippet) {
+      await all(aql`
+        FOR doc IN conversations
+          FILTER doc._key == ${documentKey(conversationId)}
+          UPDATE doc WITH {
+            messageCount: doc.messageCount + 1,
+            lastMessage: ${snippet},
+            updated: ${new Date().toISOString()}
+          } IN conversations
+      `);
+    },
+
     async ensureMessageQueryLink({ queryId, messageId, responseType, confidenceScore }) {
       const from = `queries/${documentKey(queryId)}`;
       const to = `messages/${documentKey(messageId)}`;

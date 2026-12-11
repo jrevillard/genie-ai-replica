@@ -1142,6 +1142,16 @@ describe('adapters/arangodb conversation-store', () => {
     expect(db.query).toHaveBeenCalledTimes(1);
   });
 
+  it('touches the conversation stats', async () => {
+    const db = fakeDb();
+
+    await createConversationStore({ getDb: () => db }).touchConversationStats('conversations/c1', 'hello');
+
+    const [template] = db.query.mock.calls[0];
+    expect(Object.values(template.bindVars)).toEqual(expect.arrayContaining(['c1', 'hello']));
+    expect(template.query).toContain('messageCount: doc.messageCount + 1');
+  });
+
   it('binds each query the identifier it filters on', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });

@@ -1,5 +1,4 @@
 require('dotenv').config();
-const { aql } = require('arangojs');
 const { logger, dbService } = require('../shared-lib');
 const { NotFoundError, ForbiddenError } = require('../middleware/errors');
 const { traceQuery } = require('../src/adapters/arangodb/tracing');
@@ -76,6 +75,7 @@ class ChatHistoryService {
         'removeFolderConversation',
         'moveConversationMembership',
         'applyFolderOrder',
+        'touchConversationStats',
         'findFolderConversationLinks',
         'findChildFolderKeys',
         'deleteFolderGraph',
@@ -256,17 +256,9 @@ class ChatHistoryService {
       const snippet =
         messageData.content.length > 100 ? `${messageData.content.substring(0, 97)}...` : messageData.content;
 
-      const updateStatsQuery = aql`
-        FOR doc IN conversations
-          FILTER doc._key == ${convKey}
-          UPDATE doc WITH {
-            messageCount: doc.messageCount + 1,
-            lastMessage: ${snippet},
-            updated: ${new Date().toISOString()}
-          } IN conversations
-      `;
-
-      this.db.query(updateStatsQuery).catch((err) => logger.warn(`Background stats update failed: ${err.message}`));
+      this.conversationStore
+        .touchConversationStats(convKey, snippet)
+        .catch((err) => logger.warn(`Background stats update failed: ${err.message}`));
 
       return message;
     } catch (error) {

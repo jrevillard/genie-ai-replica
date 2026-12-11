@@ -1,4 +1,5 @@
-// The one way the ArangoDB connectors drain a cursor.
+// The shared drainer for the ArangoDB connectors' plain reads (a cursor
+// consumed inside a transaction step keeps its own form).
 /**
  * @param {Object} db - the live Arango handle
  * @param {Object} query - an aql template

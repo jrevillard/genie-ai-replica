@@ -14,23 +14,12 @@ const { NotFoundError } = require('../../domain/errors');
 function createCatalogStore({ getDb }) {
   const all = (query) => drain(getDb(), query);
 
-  // Async on purpose: a null db handle becomes a rejection, never a
-  // synchronous throw while the template is built.
-  const translationsOf = async (collectionName, fkField, ownerKey) => {
-    const collection = getDb().collection(collectionName);
-    return all(aql`
-      FOR trans IN ${collection}
-        FILTER trans[${fkField}] == ${documentKey(ownerKey)}
-        RETURN { lang: LOWER(trans.languageCode), text: trans.translation }
-    `);
-  };
-
   // The EN row always comes from the English name (the SSOT).
   // `languageCode` is expected already normalized by the caller (the catalog
   // service owns the locale rule; this connector only stores its key).
   const buildDoc = (ownerKey, fkField, trans) => ({
-    _key: `${ownerKey}_${trans.languageCode}`,
-    [fkField]: ownerKey,
+    _key: `${documentKey(ownerKey)}_${trans.languageCode}`,
+    [fkField]: documentKey(ownerKey),
     languageCode: trans.languageCode,
     translation: trans.translation.trim(),
     isActive: true
@@ -59,7 +48,7 @@ function createCatalogStore({ getDb }) {
       const keys = docs.map((doc) => doc._key);
       await db.query(aql`
         FOR trans IN ${collection}
-          FILTER trans[${fkField}] == ${ownerKey}
+          FILTER trans[${fkField}] == ${documentKey(ownerKey)}
           FILTER trans._key NOT IN ${keys}
           REMOVE trans IN ${collection}
       `);
@@ -90,12 +79,23 @@ function createCatalogStore({ getDb }) {
       return documentOr404('services', serviceKey, 'Service');
     },
 
+    // The collection and the field are literal on purpose: the ArcadeDB
+    // AQL-to-SQL translator cannot rewrite a dynamic collection or attribute
+    // (shared/lib/tests pins this form as translatable).
     findCategoryTranslations(categoryKey) {
-      return translationsOf('serviceCategoryTranslations', 'serviceCategoryId', categoryKey);
+      return all(aql`
+        FOR trans IN serviceCategoryTranslations
+          FILTER trans.serviceCategoryId == ${documentKey(categoryKey)}
+          RETURN { lang: LOWER(trans.languageCode), text: trans.translation }
+      `);
     },
 
     findServiceTranslations(serviceKey) {
-      return translationsOf('serviceTranslations', 'serviceId', serviceKey);
+      return all(aql`
+        FOR trans IN serviceTranslations
+          FILTER trans.serviceId == ${documentKey(serviceKey)}
+          RETURN { lang: LOWER(trans.languageCode), text: trans.translation }
+      `);
     },
 
     saveCategoryTranslations(categoryKey, translations, englishName, options) {

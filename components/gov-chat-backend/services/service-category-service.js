@@ -290,33 +290,6 @@ class ServiceCategoryService {
    * @param {String} label - Resource label for the error message.
    * @returns {Promise<Object>} The document.
    */
-  /**
-   * Rethrows a failure caught on a service-category path, logging it only
-   * when it is a genuine fault.
-   *
-   * A typed client error (an AppError below 500 — the 404 of an unknown id,
-   * the 400 of a malformed payload) is an EXPECTED OUTCOME, not a fault: it
-   * is NOT logged here — the route layer logs it once, at warn grade and
-   * without a stack, and answers it. Any other error is a genuine fault: it
-   * is logged at error grade, with its stack.
-   *
-   * The grading is `isClientError` (middleware/errors.js) — one predicate,
-   * so the layers cannot drift apart on what counts as an outcome.
-   *
-   * The contract this leaves to the caller: a client error carries NO log
-   * line from the service, so whoever catches it must log it. The router
-   * does (one warn line, with the request context); the analytics service
-   * does (in its own catch block). A caller that swallowed the error
-   * instead would leave no trace — the service deliberately does not log
-   * it a second time, because the point of the split is ONE line per
-   * outcome.
-   *
-   * A genuine fault costs two error-grade lines today: this one and the
-   * global error middleware's. Settling which layer owns it is a
-   * repo-wide decision, not one this file makes alone.
-   * @param {Error} error - The caught error.
-   * @param {String} context - Log context of the failing operation.
-   */
   _rethrowFailure(error, context) {
     if (!isClientError(error)) {
       logger.error(`${context}: ${error.message}`, { stack: error.stack });

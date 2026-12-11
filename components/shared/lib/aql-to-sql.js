@@ -615,11 +615,13 @@ class AqlToSqlTranslator {
     if (match) {
       // The values go through the expression translation: an AQL literal
       // escape becomes its SQL form on the emit path (#2532). The split
-      // itself is naive - a literal holding a comma or a colon breaks it
-      // into fragments that are no longer key/value pairs (#2549). A
-      // fragment without a value must NOT become a SET clause: the
-      // translation would emit a statement that sets the wrong columns,
-      // so the payload is refused instead.
+      // itself is naive - a literal holding a comma breaks it into
+      // fragments that are no longer key/value pairs (#2549). A fragment
+      // without a value must NOT become a SET clause: the translation
+      // would emit a statement that sets the wrong columns, so the
+      // payload is refused instead. (A literal holding a COLON is a
+      // different residual: the value splits at the colon and the
+      // statement silently carries a truncated value - #2562.)
       const updates = match[2].trim();
       const coll = match[3];
       const setPairs = updates
@@ -629,7 +631,7 @@ class AqlToSqlTranslator {
           if (v === undefined) {
             throw new AqlUnsupportedShapeError(
               'An UPDATE payload value could not be read: ' +
-                `'${p.trim()}' is not a key/value pair. A literal holding a comma or a colon breaks the payload split.`
+                `'${p.trim()}' is not a key/value pair. A literal holding a comma breaks the payload split.`
             );
           }
           return `${k} = ${this._translateExpression(v)}`;

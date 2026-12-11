@@ -23,7 +23,7 @@ const translator = new AqlToSqlTranslator([
   'folderConversations'
 ]);
 
-// The suite with REFINED expectedSql based on MetaAI feedback (157 cases)
+// The suite with REFINED expectedSql based on MetaAI feedback (159 cases)
 const testSuite = [
   // --- from admin-dashboard-service.js (19 tests) ---
   {

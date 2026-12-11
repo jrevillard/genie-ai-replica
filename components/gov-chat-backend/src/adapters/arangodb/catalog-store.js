@@ -361,6 +361,61 @@ function createCatalogStore({ getDb }) {
       return upsertTranslations('serviceTranslations', 'serviceId', serviceKey, translations, englishName, replace);
     },
 
+    // --- catalog structure writes: order, documents and edges ---------------
+
+    // The order a new row gets: one past the current maximum, 1 when the
+    // collection is empty. Order is storage layout (a document field for the
+    // categories, an edge field for the services), so the arithmetic lives
+    // with the collections it reads.
+    async nextCategoryOrder() {
+      const cursor = await getDb().query(aql`
+        FOR c IN serviceCategories
+          COLLECT AGGREGATE maxOrder = MAX(c.order)
+          RETURN maxOrder
+      `);
+      return ((await cursor.next()) || 0) + 1;
+    },
+
+    async nextServiceOrder(categoryKey) {
+      const cursor = await getDb().query(aql`
+        FOR edge IN categoryServices
+          FILTER edge._from == ${'serviceCategories/' + documentKey(categoryKey)}
+          COLLECT AGGREGATE maxOrder = MAX(edge.order)
+          RETURN maxOrder
+      `);
+      return ((await cursor.next()) || 0) + 1;
+    },
+
+    createCategoryDocument({ order, nameEN }) {
+      return getDb().collection('serviceCategories').save({ order, nameEN });
+    },
+
+    renameCategory(categoryKey, nameEN) {
+      return getDb().collection('serviceCategories').update(documentKey(categoryKey), { nameEN });
+    },
+
+    createServiceDocument({ categoryId, nameEN }) {
+      return getDb()
+        .collection('services')
+        .save({ categoryId: documentKey(categoryId), nameEN });
+    },
+
+    // The edge is the ONLY writer of a service's order (#1184): the search
+    // and the tree endpoints both read it here.
+    linkServiceToCategory(categoryKey, serviceKey, order) {
+      return getDb()
+        .collection('categoryServices')
+        .save({
+          _from: `serviceCategories/${documentKey(categoryKey)}`,
+          _to: `services/${documentKey(serviceKey)}`,
+          order
+        });
+    },
+
+    renameService(serviceKey, nameEN) {
+      return getDb().collection('services').update(documentKey(serviceKey), { nameEN });
+    },
+
     // The cascade delete of a category: every row that hangs off it goes
     // first, in the one order that keeps the translation graph resolvable
     // (#1185) — the services' translation edges are removed while the

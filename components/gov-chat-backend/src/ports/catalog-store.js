@@ -1,6 +1,7 @@
 // The catalog persistence the service-category domain needs: the translation
-// rows of the categories and of the services. The collections, their
-// foreign-key fields and the stored document shape stay in the connector.
+// rows and the structure (order, documents, category-service edges) of the
+// categories and of the services. The collections, their foreign-key fields
+// and the stored document shape stay in the connector.
 //
 // Locale rule: the connector normalizes (idempotently) on both sides -- the
 // write key is upper-case, the read filters lower-case -- so any case is
@@ -35,6 +36,22 @@
 //   not atomic: a connector documents its own engine's limits.
 // @property {(serviceKey: string, translations: Array<{languageCode: string, translation: string}>, englishName: string, options?: {replace?: boolean}) => Promise<number>} saveServiceTranslations
 //   The same for a service.
+// @property {() => Promise<number>} nextCategoryOrder
+//   The order a new category gets: one past the current maximum, 1 when there
+//   is none. Order is display order of the tree.
+// @property {(categoryKey: string) => Promise<number>} nextServiceOrder
+//   The same for a service inside one category: the category's edges carry
+//   the order.
+// @property {(category: {order: number, nameEN: string}) => Promise<Object>} createCategoryDocument
+//   Stores a category document and resolves with it (its `_key`).
+// @property {(categoryKey: string, nameEN: string) => Promise<Object>} renameCategory
+//   Updates the English name cached on the category document.
+// @property {(service: {categoryId: string, nameEN: string}) => Promise<Object>} createServiceDocument
+//   Stores a service document and resolves with it (its `_key`).
+// @property {(categoryKey: string, serviceKey: string, order: number) => Promise<Object>} linkServiceToCategory
+//   Stores the category-service edge carrying the service's order.
+// @property {(serviceKey: string, nameEN: string) => Promise<Object>} renameService
+//   Updates the English name cached on the service document.
 // @property {(categoryKey: string) => Promise<Object>} deleteCategoryGraph
 //   Removes a category with everything that hangs off it: its services'
 //   translation rows and their graph edges, the services and their category

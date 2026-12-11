@@ -83,7 +83,7 @@ class ChatHistoryService {
         'saveConversation',
         'saveUserConversation',
         'saveConversationCategory',
-        'hasConversationCategory',
+        'ensureConversationCategory',
         'deleteConversationGraph',
         'findQuery',
         'updateConversationFields',
@@ -586,23 +586,17 @@ class ChatHistoryService {
       logger.info(`Created link between query ${queryId} and message ${messageId}`);
 
       // If there's a category on the query, make sure the conversation carries it.
-      if (
-        query.categoryId &&
-        !(await this.conversationStore.hasConversationCategory(conversationId, query.categoryId))
-      ) {
-        const categoryName = await this.conversationStore.findCategoryName(query.categoryId);
-        if (categoryName) {
-          await this.conversationStore.updateConversationFields(conversationId, { category: categoryName });
-          await this.conversationStore.saveConversationCategory({
-            conversationKey: conversationId,
-            categoryId: query.categoryId,
-            relevanceScore: 1.0
-          });
+      if (query.categoryId) {
+        const { linked, reason } = await this.conversationStore.ensureConversationCategory(
+          conversationId,
+          query.categoryId
+        );
+        if (linked) {
           logger.info(`Updated conversation ${conversationId} with category from query: ${query.categoryId}`);
         } else {
-          // No name, no edge: a link to a category that does not resolve is
-          // worse than none (it makes every later link skip the sync).
-          logger.warn(`Unknown category ${query.categoryId} on query ${queryId}: conversation left uncategorized`);
+          logger.warn(
+            `Unknown category ${query.categoryId} on query ${queryId} (${reason}): conversation left uncategorized`
+          );
         }
       }
 

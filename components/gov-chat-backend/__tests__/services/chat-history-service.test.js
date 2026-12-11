@@ -227,7 +227,7 @@ describe('ChatHistoryService', () => {
       'saveConversation',
       'saveUserConversation',
       'saveConversationCategory',
-      'hasConversationCategory',
+      'ensureConversationCategory',
       'deleteConversationGraph',
       'findQuery',
       'updateConversationFields',
@@ -845,7 +845,7 @@ describe('ChatHistoryService', () => {
     });
 
     describe('category sync', () => {
-      async function linkWithCategory({ edgeExists, name }) {
+      async function linkWithCategory(outcome) {
         mockMessages.document.mockResolvedValueOnce({ _key: 'msg-1', conversationId: 'conv-1' });
         mockDb.query.mockResolvedValueOnce(createMockCursor([])); // query doc
         mockDb.collection.mockImplementation((n) =>
@@ -857,34 +857,23 @@ describe('ChatHistoryService', () => {
         );
         const store = chatHistoryService.conversationStore;
         jest.spyOn(store, 'ensureMessageQueryLink').mockResolvedValue({ created: true, link: { _key: 'e1' } });
-        jest.spyOn(store, 'hasConversationCategory').mockResolvedValue(edgeExists);
-        jest.spyOn(store, 'findCategoryName').mockResolvedValue(name);
-        const saveCat = jest.spyOn(store, 'saveConversationCategory').mockResolvedValue({});
-        const update = jest.spyOn(store, 'updateConversationFields').mockResolvedValue({});
+        const ensure = jest.spyOn(store, 'ensureConversationCategory').mockResolvedValue(outcome);
 
         await chatHistoryService.linkQueryToConversation('q1', 'conv-1', 'msg-1');
-        return { saveCat, update };
+        return ensure;
       }
 
-      it('syncs the name and the edge when the category resolves', async () => {
-        const { saveCat, update } = await linkWithCategory({ edgeExists: false, name: 'Health' });
-        expect(update).toHaveBeenCalledWith('conv-1', { category: 'Health' });
-        expect(saveCat).toHaveBeenCalledWith({
-          conversationKey: 'conv-1',
-          categoryId: 'cat1',
-          relevanceScore: 1.0
-        });
+      it('asks the store to ensure the category and logs the success', async () => {
+        const { logger } = require('../../shared-lib');
+        const ensure = await linkWithCategory({ linked: true });
+        expect(ensure).toHaveBeenCalledWith('conv-1', 'cat1');
+        expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('Updated conversation conv-1'));
       });
 
-      it('skips the sync when the edge already exists', async () => {
-        const { saveCat, update } = await linkWithCategory({ edgeExists: true, name: 'Health' });
-        expect(update).not.toHaveBeenCalled();
-        expect(saveCat).not.toHaveBeenCalled();
-      });
-
-      it('writes no edge toward a category that does not resolve', async () => {
-        const { saveCat } = await linkWithCategory({ edgeExists: false, name: undefined });
-        expect(saveCat).not.toHaveBeenCalled();
+      it('warns, without failing, when the category does not resolve', async () => {
+        const { logger } = require('../../shared-lib');
+        await linkWithCategory({ linked: false, reason: 'unknown-category' });
+        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('Unknown category cat1'));
       });
     });
 

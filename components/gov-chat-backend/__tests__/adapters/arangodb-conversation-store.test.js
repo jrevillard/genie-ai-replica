@@ -1100,18 +1100,41 @@ describe('adapters/arangodb conversation-store', () => {
     expect(trx.commit).toHaveBeenCalled();
   });
 
-  it('tells whether a conversation already carries a category', async () => {
+  it('ensures the category edge and the displayed name together', async () => {
     const db = fakeDb();
-    const store = createConversationStore({ getDb: () => db });
+    const trx = fakeTransaction();
+    db.beginTransaction = jest.fn().mockResolvedValue(trx);
+    db.query.mockImplementation((template) => {
+      const text = template.query;
+      if (text.includes('IN serviceCategories'))
+        return Promise.resolve({ next: jest.fn().mockResolvedValue('Health') });
+      if (text.includes('LIMIT 1') && text.includes('conversationCategories'))
+        return Promise.resolve({ next: jest.fn().mockResolvedValue(null) });
+      return Promise.resolve({ next: jest.fn().mockResolvedValue(null) });
+    });
 
-    db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(1) });
-    await expect(store.hasConversationCategory('conversations/c1', 'cat1')).resolves.toBe(true);
-    expect(Object.values(db.query.mock.calls[0][0].bindVars)).toEqual(
-      expect.arrayContaining(['conversations/c1', 'serviceCategories/cat1'])
+    await expect(
+      createConversationStore({ getDb: () => db }).ensureConversationCategory('conversations/c1', 'cat1')
+    ).resolves.toEqual({ linked: true });
+
+    const texts = db.query.mock.calls.map(([template]) => template.query).join('\n');
+    expect(texts).toContain('INSERT { _from: @');
+    expect(texts).toContain('UPDATE conv WITH { category: @');
+    expect(db.beginTransaction.mock.calls[0][0].write).toEqual(
+      expect.arrayContaining(['conversationCategories', 'conversations'])
     );
+    expect(trx.commit).toHaveBeenCalled();
+  });
 
+  it('writes nothing toward an unknown category', async () => {
+    const db = fakeDb();
     db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(null) });
-    await expect(store.hasConversationCategory('c1', 'cat1')).resolves.toBe(false);
+
+    await expect(
+      createConversationStore({ getDb: () => db }).ensureConversationCategory('c1', 'ghost')
+    ).resolves.toEqual({ linked: false, reason: 'unknown-category' });
+    // Only the name lookup ran: no edge, no document update.
+    expect(db.query).toHaveBeenCalledTimes(1);
   });
 
   it('binds each query the identifier it filters on', async () => {

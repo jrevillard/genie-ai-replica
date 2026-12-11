@@ -43,9 +43,6 @@ class ChatHistoryService {
       this.userConversations = this.db.collection('userConversations');
       this.conversationCategories = this.db.collection('conversationCategories');
       this.queryMessages = this.db.collection('queryMessages');
-      this.folders = this.db.collection('folders');
-      this.userFolders = this.db.collection('userFolders');
-      this.folderConversations = this.db.collection('folderConversations');
 
       // The conversation-store port's connector, shape-checked at wiring: a
       // connector missing a method must fail here, naming it, not 500 later.
@@ -82,6 +79,7 @@ class ChatHistoryService {
         'applyFolderOrder',
         'findFolderConversationLinks',
         'findChildFolderKeys',
+        'deleteFolderGraph',
         'findCategoryName',
         'saveConversation',
         'saveUserConversation',
@@ -931,97 +929,61 @@ class ChatHistoryService {
    */
   async deleteFolder(folderId, userId, deleteContents = false, userKey, visited = new Set()) {
     try {
+      // The entry folder counts as visited: a cycle back to it would otherwise
+      // delete it twice and fail the outer removal.
+      visited.add(folderId);
       logger.info(`Deleting folder ${folderId} for user ${userId}, deleteContents: ${deleteContents}`);
 
       // Verify the user has permission to delete this folder
-      const permission = await this.conversationStore.hasFolderAccess(folderId, userKey);
-
-      if (!permission) {
+      if (!(await this.conversationStore.hasFolderAccess(folderId, userKey))) {
         logger.warn(`User ${userId} does not have permission to delete folder ${folderId}`);
         throw new ForbiddenError('You do not have permission to delete this folder');
       }
 
-      const conversationLinks = await this.conversationStore.findFolderConversationLinks(folderId);
+      // Independent reads: one latency unit.
+      const [conversationLinks, childFolders] = await Promise.all([
+        this.conversationStore.findFolderConversationLinks(folderId),
+        this.conversationStore.findChildFolderKeys(folderId)
+      ]);
 
-      // Start a transaction to ensure atomicity
-      const trx = await this.db.beginTransaction({
-        write: ['folders', 'userFolders', 'folderConversations']
-      });
-
-      try {
-        // Delete conversation links
+      // The contained work runs BEFORE the folder transaction: a conversation
+      // or child deletion owns its own transaction and must never interleave
+      // with this one (a nested transaction on the same collections deadlocks).
+      if (deleteContents) {
         for (const link of conversationLinks) {
-          await trx.step(() => {
-            return this.db.collection('folderConversations').remove(link.edgeKey);
-          });
-        }
-
-        // If deleteContents is true and we're not at the root folder, delete conversations too
-        if (deleteContents) {
-          for (const link of conversationLinks) {
-            const conversationId = link.conversationId;
-            try {
-              // deleteConversation checks existence and permission itself.
-              await this.deleteConversation(conversationId, userId, userKey);
-            } catch (error) {
-              // If conversation not found or deletion fails, continue with other deletions
-              logger.warn(`Error deleting conversation ${conversationId}: ${error.message}`);
-            }
+          try {
+            await this.deleteConversation(link.conversationId, userId, userKey);
+          } catch (error) {
+            logger.warn(`Error deleting conversation ${link.conversationId}: ${error.message}`);
           }
         }
-
-        // Delete user-folder edges
-        const deleteUserEdgeQuery = aql`
-        FOR edge IN userFolders
-          FILTER edge._to == ${'folders/' + folderId}
-          REMOVE edge IN userFolders
-      `;
-
-        await trx.step(() => this.db.query(deleteUserEdgeQuery));
-
-        const childFolders = await this.conversationStore.findChildFolderKeys(folderId);
-
-        // Delete or reassign child folders
         for (const childKey of childFolders) {
           if (visited.has(childKey)) {
             logger.warn(`Folder cycle at ${childKey}: skipping its recursive deletion`);
             continue;
           }
-          visited.add(childKey);
-          if (deleteContents) {
-            // Recursively delete child folders
-            try {
-              await this.deleteFolder(childKey, userId, deleteContents, userKey, visited);
-            } catch (error) {
-              logger.warn(`Error deleting child folder ${childKey}: ${error.message}`);
-            }
-          } else {
-            // Move child folders to root (null parentFolderId)
-            await trx.step(() => {
-              return this.db.collection('folders').update(childKey, { parentFolderId: null });
-            });
+          try {
+            await this.deleteFolder(childKey, userId, deleteContents, userKey, visited);
+          } catch (error) {
+            logger.warn(`Error deleting child folder ${childKey}: ${error.message}`);
           }
         }
-
-        // Delete the folder
-        await trx.step(() => this.db.collection('folders').remove(folderId));
-
-        // Commit the transaction
-        await trx.commit();
-
-        logger.info(`Folder ${folderId} deleted with ${conversationLinks.length} conversation links`);
-
-        return {
-          folderId,
-          conversationLinksDeleted: conversationLinks.length,
-          childFoldersAffected: childFolders.length,
-          success: true
-        };
-      } catch (error) {
-        // Abort the transaction on error
-        await trx.abort();
-        throw error;
       }
+
+      // One transaction owns the folder's own removal; nothing runs inside it.
+      await this.conversationStore.deleteFolderGraph({
+        folderId,
+        linkKeys: conversationLinks.map((link) => link.edgeKey)
+      });
+
+      logger.info(`Folder ${folderId} deleted with ${conversationLinks.length} conversation links`);
+
+      return {
+        folderId,
+        conversationLinksDeleted: conversationLinks.length,
+        childFoldersAffected: childFolders.length,
+        success: true
+      };
     } catch (error) {
       logger.error(`Error deleting folder ${folderId}:`, error);
       throw error;

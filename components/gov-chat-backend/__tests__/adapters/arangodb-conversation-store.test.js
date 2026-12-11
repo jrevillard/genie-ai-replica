@@ -1074,6 +1074,32 @@ describe('adapters/arangodb conversation-store', () => {
     await expect(store.findQuery('q2')).rejects.toMatchObject({ code: 'ECONNREFUSED' });
   });
 
+  it('removes a folder graph in one transaction, reparenting or not', async () => {
+    const db = fakeDb();
+    const folders = { remove: jest.fn().mockResolvedValue(undefined) };
+    db.collection = jest.fn((name) => {
+      if (name !== 'folders') throw new Error(`unexpected collection ${name}`);
+      return folders;
+    });
+    const trx = fakeTransaction();
+    db.beginTransaction = jest.fn().mockResolvedValue(trx);
+    const store = createConversationStore({ getDb: () => db });
+
+    await store.deleteFolderGraph({ folderId: 'folders/f1', linkKeys: ['e1', 'e2'] });
+
+    const templates = db.query.mock.calls.map(([template]) => template);
+    const links = templates.find((template) => template.query.includes('FILTER edge._key IN @'));
+    expect(links.bindVars).toMatchObject({ value0: ['e1', 'e2'] });
+    const userEdges = templates.find((template) => template.query.includes('REMOVE edge IN userFolders'));
+    expect(Object.values(userEdges.bindVars)).toContain('folders/f1');
+    const reparent = templates.find((template) => template.query.includes('parentFolderId: null'));
+    // Scans by parent, not by a stale key list.
+    expect(reparent.query).toContain('FILTER folder.parentFolderId == @');
+    expect(Object.values(reparent.bindVars)).toContain('f1');
+    expect(folders.remove).toHaveBeenCalledWith('f1');
+    expect(trx.commit).toHaveBeenCalled();
+  });
+
   it('binds each query the identifier it filters on', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });

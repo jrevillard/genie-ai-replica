@@ -195,7 +195,15 @@ class AdminDashboardService {
       logger.debug("Fetching last month's analytics for trend calculation");
       // The AQL and the collection name belong to the analytics-store
       // connector; the window and the trend policy stay here.
-      const lastMonthAnalytics = await this.analyticsStore.findMonthlyRecord(twoMonthsAgoDate, oneMonthAgoDate);
+      // The previous CALENDAR month: the record's identity is its month's
+      // start, so a rolling 30-day window can miss it after a short month.
+      const thisMonthStart = new Date(this._periodStart(now, 'monthly'));
+      const prevMonthStart = new Date(thisMonthStart);
+      prevMonthStart.setUTCMonth(prevMonthStart.getUTCMonth() - 1);
+      const lastMonthAnalytics = await this.analyticsStore.findMonthlyRecord(
+        prevMonthStart.toISOString(),
+        thisMonthStart.toISOString()
+      );
       logger.debug(`Last month's analytics data: ${JSON.stringify(lastMonthAnalytics)}`);
 
       uptimeTrend = lastMonthAnalytics ? (parseFloat(systemUptime) - lastMonthAnalytics.uptime).toFixed(2) : null;
@@ -325,10 +333,6 @@ class AdminDashboardService {
   }
 
   /**
-   * Store analytics data in the database
-   * @param {Object} data - Analytics data to store
-   */
-  /**
    * The boundary of the period a snapshot belongs to: the identity of a
    * record is (period, boundary), so a poll within the same period updates
    * the same row instead of adding one every 30 seconds.
@@ -347,6 +351,10 @@ class AdminDashboardService {
     return d.toISOString();
   }
 
+  /**
+   * Store analytics data in the database
+   * @param {Object} data - Analytics data to store
+   */
   async storeAnalyticsData(data) {
     if (!this.db) {
       throw new Error('Database not initialized. Call init() first.');

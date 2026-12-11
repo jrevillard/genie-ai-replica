@@ -116,6 +116,17 @@ beforeEach(() => {
   adminDashboardService.initialized = false;
 });
 
+it('gives two polls of one period the same identity', () => {
+  const first = adminDashboardService._periodStart(new Date('2026-03-05T10:00:00Z'), 'monthly');
+  const second = adminDashboardService._periodStart(new Date('2026-03-20T23:00:00Z'), 'monthly');
+  const nextMonth = adminDashboardService._periodStart(new Date('2026-04-01T00:00:00Z'), 'monthly');
+
+  expect(first).toBe(second);
+  expect(nextMonth).not.toBe(first);
+  expect(adminDashboardService._periodStart(new Date('2026-03-05T10:00:00Z'), 'daily')).toBe(
+    '2026-03-05T00:00:00.000Z'
+  );
+});
 describe('AdminDashboardService', () => {
   describe('init', () => {
     it('should initialize database connection', async () => {

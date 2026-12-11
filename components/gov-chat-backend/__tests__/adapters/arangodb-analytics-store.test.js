@@ -10,6 +10,16 @@ function fakeDb(cursorValues) {
   return { query };
 }
 
+it('inserts a record with no identity without a lookup', async () => {
+  const db = fakeDb();
+  const store = createAnalyticsStore({ getDb: () => db });
+
+  await expect(store.saveRecord({ event: 'optimize', timestamp: 't' })).resolves.toEqual({ updated: false });
+
+  // One query: the insert. No identity, no lookup.
+  expect(db.query).toHaveBeenCalledTimes(1);
+  expect(db.query.mock.calls[0][0]).toContain('INSERT');
+});
 describe('adapters/arangodb analytics-store', () => {
   it('returns the count and binds the date range into the query', async () => {
     const db = fakeDb(42);

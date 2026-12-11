@@ -89,9 +89,14 @@ function jaccard(a, b) {
 const DUP_MIN_BODY = 400; // too short to judge similarity meaningfully
 const DUP_SIM = 0.85; // measured (David, 2026-10-02): the NCD template sets sit at 0.896 — 0.9 missed them
 const DUP_MAX_COMPARISONS = 20000; // runaway guard for pathological repos
-const DUP_YIELD_MS = 25; // the event loop never waits longer than this
-const DUP_YIELD_CHECK = 50; // comparisons between two clock reads
-const DUP_YIELD_EVERY = 500; // comparisons between yields even on a fast corpus
+// The comparison loop reads the clock every DUP_YIELD_CHECK comparisons, so
+// the real stall bound is that many comparisons' work PLUS the budget (the
+// budget alone is not the bound). DUP_YIELD_EVERY must stay a MULTIPLE of
+// DUP_YIELD_CHECK: the count floor is reachable only through the same clock
+// read the budget uses.
+const DUP_YIELD_MS = 25;
+const DUP_YIELD_CHECK = 50;
+const DUP_YIELD_EVERY = 500; // = 10 × DUP_YIELD_CHECK
 
 /** One turn of the event loop — the scan is CPU-bound and must breathe. */
 const yieldNow = () => new Promise((resolve) => setImmediate(resolve));
@@ -129,7 +134,7 @@ function countWindowPairs(cand) {
  * and how many comparisons ran. The legacy findNearDuplicateGroups keeps
  * its exact shape and delegates here.
  *
- * #2203 — four changes, all of them about a 10k-concept corpus:
+ * #2203 — the changes, all of them about a 10k-concept corpus:
  *  - the cap warn fires ONCE per scan. It fired once per candidate row
  *    (tens of thousands of identical lines per scan — 52,168 across the
  *    scans that ran — and that log storm saturated the event loop harder

@@ -1110,6 +1110,7 @@ describe('adapters/arangodb conversation-store', () => {
         return Promise.resolve({ next: jest.fn().mockResolvedValue('Health') });
       if (text.includes('LIMIT 1') && text.includes('conversationCategories'))
         return Promise.resolve({ next: jest.fn().mockResolvedValue(null) });
+      if (text.includes('UPDATE conv WITH')) return Promise.resolve({ next: jest.fn().mockResolvedValue('c1') });
       return Promise.resolve({ next: jest.fn().mockResolvedValue(null) });
     });
 
@@ -1117,9 +1118,13 @@ describe('adapters/arangodb conversation-store', () => {
       createConversationStore({ getDb: () => db }).ensureConversationCategory('conversations/c1', 'cat1')
     ).resolves.toEqual({ linked: true });
 
-    const texts = db.query.mock.calls.map(([template]) => template.query).join('\n');
-    expect(texts).toContain('INSERT { _from: @');
-    expect(texts).toContain('UPDATE conv WITH { category: @');
+    const templates = db.query.mock.calls.map(([template]) => template);
+    const insert = templates.find((template) => template.query.includes('INSERT {'));
+    expect(Object.values(insert.bindVars)).toEqual(
+      expect.arrayContaining(['conversations/c1', 'serviceCategories/cat1'])
+    );
+    const update = templates.find((template) => template.query.includes('UPDATE conv WITH'));
+    expect(Object.values(update.bindVars)).toContain('Health');
     expect(db.beginTransaction.mock.calls[0][0].write).toEqual(
       expect.arrayContaining(['conversationCategories', 'conversations'])
     );

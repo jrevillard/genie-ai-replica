@@ -148,7 +148,8 @@ class ChatHistoryService {
       });
       logger.info(`User ${conversationData.userId} linked to conversation ${conversation._key}`);
 
-      if (conversationData.categoryId) {
+      // Same policy as the link sync: no edge without a resolved name.
+      if (conversationData.categoryId && categoryName) {
         await this.conversationStore.saveConversationCategory({
           conversationKey: conversation._key,
           categoryId: conversationData.categoryId,
@@ -594,9 +595,7 @@ class ChatHistoryService {
         if (linked) {
           logger.info(`Updated conversation ${conversationId} with category from query: ${query.categoryId}`);
         } else {
-          logger.warn(
-            `Unknown category ${query.categoryId} on query ${queryId} (${reason}): conversation left uncategorized`
-          );
+          logger.warn(`Category ${query.categoryId} not applied on query ${queryId} (${reason})`);
         }
       }
 

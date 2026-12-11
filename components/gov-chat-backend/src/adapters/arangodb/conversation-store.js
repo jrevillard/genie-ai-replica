@@ -66,7 +66,9 @@ function createConversationStore({ getDb }) {
     getDb()
       .query(query)
       .then((cursor) => cursor.all());
-  // One existence idiom for every edge collection.
+  // One existence idiom for every edge collection. The AQL must answer one
+  // batch (LIMIT 1): inside a transaction step only the first arangojs call
+  // carries the transaction id.
   const edgeExists = async (query) => {
     const cursor = await getDb().query(query);
     return Boolean(await cursor.next());
@@ -1003,6 +1005,8 @@ function createConversationStore({ getDb }) {
       `);
       const name = await nameCursor.next();
       // No name, no link: an edge toward a missing category is worse than none.
+      // Best effort: the check runs before the transaction (a category deleted
+      // in between still gets its edge).
       if (!name) return { linked: false, reason: 'unknown-category' };
 
       // One operation, one transaction: the edge and the displayed name are
@@ -1023,14 +1027,17 @@ function createConversationStore({ getDb }) {
             `)
           );
         }
-        await trx.step(() =>
-          db.query(aql`
+        const updated = await trx.step(async () => {
+          const cursor = await db.query(aql`
             FOR conv IN conversations
               FILTER conv._key == ${convKey}
               UPDATE conv WITH { category: ${name} } IN conversations
-          `)
-        );
-        return { linked: true };
+              RETURN NEW._key
+          `);
+          return cursor.next();
+        });
+        // The conversation may have been deleted meanwhile: say so.
+        return updated ? { linked: true } : { linked: false, reason: 'conversation-gone' };
       });
     },
 

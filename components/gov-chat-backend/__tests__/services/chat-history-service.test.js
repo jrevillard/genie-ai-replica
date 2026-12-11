@@ -847,7 +847,6 @@ describe('ChatHistoryService', () => {
     describe('category sync', () => {
       async function linkWithCategory(outcome) {
         mockMessages.document.mockResolvedValueOnce({ _key: 'msg-1', conversationId: 'conv-1' });
-        mockDb.query.mockResolvedValueOnce(createMockCursor([])); // query doc
         mockDb.collection.mockImplementation((n) =>
           n === 'queries'
             ? Object.assign(createMockCollection(), {
@@ -873,7 +872,7 @@ describe('ChatHistoryService', () => {
       it('warns, without failing, when the category does not resolve', async () => {
         const { logger } = require('../../shared-lib');
         await linkWithCategory({ linked: false, reason: 'unknown-category' });
-        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('Unknown category cat1'));
+        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('Category cat1 not applied'));
       });
     });
 

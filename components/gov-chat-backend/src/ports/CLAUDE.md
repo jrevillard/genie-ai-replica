@@ -27,6 +27,7 @@ view. JSDoc typedefs only; the module exports nothing (`module.exports = {}`).
 | `scope-catalog`      | resolve EN category/service labels to ids                                                 | `adapters/arangodb/scope-catalog`      |
 | `cache-client`       | read/write the translation cache                                                          | `adapters/redis/cache-client`          |
 | `user-directory`     | read and search the user directory for the admin surface                                  | `adapters/arangodb/user-directory`     |
+| `active-users`       | count distinct active users over a period                                                 | `adapters/arangodb/active-users`       |
 
 ## Adding a port
 

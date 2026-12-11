@@ -3,10 +3,11 @@
 /**
  * @param {Object} db - the live Arango handle
  * @param {Object} query - an aql template
+ * @param {Object} [bindVars] - its bind parameters
  * @returns {Promise<Array>} every row of the result
  */
-async function drain(db, query) {
-  const cursor = await db.query(query);
+async function drain(db, query, bindVars) {
+  const cursor = await db.query(query, bindVars);
   return cursor.all();
 }
 

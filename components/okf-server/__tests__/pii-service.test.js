@@ -733,6 +733,15 @@ describe('#2516 — scanConcept carries the void reason (legacy vs edited)', () 
     ).toBe(true);
   });
 
+  it('a void never explains an absence: an accept on a CLEAN scan fabricates no reason', async () => {
+    seedOne([{ action: 'accept_all_findings', by: 's', at: '2026-11-18T10:00:00Z' }]);
+    mockSidecarPost.mockResolvedValue(sidecarRegions([], [])); // nothing to find
+    const row = await piiService.scanConcept('r9', 'c1', {}, 'clean body');
+    expect(row.pii_state).toBe('clean');
+    expect(row.accept_void).toBeUndefined();
+    expect(mockDb._stores.okf_concepts_meta['r9-c1'].accept_void).toBeNull();
+  });
+
   it('the OPERATIVE void wins: a legacy entry under a later stale pin reads edited', async () => {
     // The ledger is append-ordered (newest last). On the migration path —
     // pre-pin accept, later re-accept WITH pin, then an edit — the newest

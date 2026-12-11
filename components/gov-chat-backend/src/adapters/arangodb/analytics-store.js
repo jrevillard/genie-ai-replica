@@ -56,6 +56,11 @@ function createAnalyticsStore({ getDb }) {
     },
 
     async saveRecord(record) {
+      // No identity, no lookup: an event that names no period is a plain row.
+      if (!record.period || record.startDate == null) {
+        await getDb().query(INSERT_RECORD_AQL, { data: record });
+        return { updated: false };
+      }
       const findCursor = await getDb().query(FIND_RECORD_KEY_AQL, {
         period: record.period,
         startDate: record.startDate

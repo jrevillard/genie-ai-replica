@@ -206,7 +206,7 @@ class AdminDashboardService {
       logger.debug('Storing current uptime in analytics collection');
       await this.storeAnalyticsData({
         period: 'monthly',
-        startDate: now.toISOString(),
+        startDate: this._periodStart(now, 'monthly'),
         uptime: parseFloat(systemUptime),
         uniqueUsers: activeUsersValue,
         // A day we could not measure is stored as null, not as 0 —
@@ -243,7 +243,7 @@ class AdminDashboardService {
         FOR q IN queries
         FILTER q.timestamp >= @twoMonthsAgoDate AND q.timestamp < @oneMonthAgoDate
         COLLECT AGGREGATE 
-        avgTime = AVERAGE(q.responseTime * 1000)
+        avgTime = AVERAGE(q.responseTime)
         RETURN avgTime`,
         { twoMonthsAgoDate, oneMonthAgoDate }
       );
@@ -260,11 +260,13 @@ class AdminDashboardService {
       // Same record as the uptime trend above: the monthly snapshot is the
       // latest record of the window, so its errorRate is the one the old
       // separate query returned. The window holds one record, not two reads.
-      const lastMonthErrorRate = lastMonthAnalytics?.errorRate || 0;
+      const lastMonthErrorRate = lastMonthAnalytics?.errorRate ?? null;
       logger.debug(`Last month's error rate: ${lastMonthErrorRate}`);
 
       errorRateTrend =
-        lastMonthErrorRate && errorRateNumber !== null ? (errorRateNumber - lastMonthErrorRate).toFixed(2) : null;
+        lastMonthErrorRate !== null && errorRateNumber !== null
+          ? (errorRateNumber - lastMonthErrorRate).toFixed(2)
+          : null;
       logger.debug(
         `Error Rate Trend Calculation: currentErrorRate=${errorRate}, lastMonthErrorRate=${lastMonthErrorRate}, errorRateTrend=${errorRateTrend}%`
       );
@@ -272,7 +274,7 @@ class AdminDashboardService {
       logger.debug('Updating analytics with error rate');
       await this.storeAnalyticsData({
         period: 'daily',
-        startDate: now.toISOString(),
+        startDate: this._periodStart(now, 'daily'),
         uptime: parseFloat(systemUptime),
         uniqueUsers: activeUsersValue,
         // A day we could not measure is stored as null, not as 0 —
@@ -326,6 +328,25 @@ class AdminDashboardService {
    * Store analytics data in the database
    * @param {Object} data - Analytics data to store
    */
+  /**
+   * The boundary of the period a snapshot belongs to: the identity of a
+   * record is (period, boundary), so a poll within the same period updates
+   * the same row instead of adding one every 30 seconds.
+   * @param {Date} when
+   * @param {string} period
+   * @returns {string} an ISO timestamp
+   */
+  _periodStart(when, period) {
+    const d = new Date(when);
+    if (period === 'monthly') {
+      d.setUTCDate(1);
+      d.setUTCHours(0, 0, 0, 0);
+    } else {
+      d.setUTCHours(0, 0, 0, 0);
+    }
+    return d.toISOString();
+  }
+
   async storeAnalyticsData(data) {
     if (!this.db) {
       throw new Error('Database not initialized. Call init() first.');
@@ -336,9 +357,9 @@ class AdminDashboardService {
       // analytics-store connector's AQL; the service keeps the logging.
       const { updated, key } = await this.analyticsStore.saveRecord(data);
       if (updated) {
-        logger.debug(`Updating existing analytics record with key ${key}`);
+        logger.debug(`Analytics record updated (key ${key})`);
       } else {
-        logger.debug('Inserting new analytics record');
+        logger.debug('Analytics record inserted');
       }
     } catch (error) {
       logger.error(`Error storing analytics data: ${error.message}`);

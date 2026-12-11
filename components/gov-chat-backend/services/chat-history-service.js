@@ -41,7 +41,6 @@ class ChatHistoryService {
       this.conversations = this.db.collection('conversations');
       this.messages = this.db.collection('messages');
       this.userConversations = this.db.collection('userConversations');
-      this.conversationCategories = this.db.collection('conversationCategories');
       this.queryMessages = this.db.collection('queryMessages');
 
       // The conversation-store port's connector, shape-checked at wiring: a
@@ -84,6 +83,7 @@ class ChatHistoryService {
         'saveConversation',
         'saveUserConversation',
         'saveConversationCategory',
+        'ensureConversationCategory',
         'deleteConversationGraph',
         'findQuery',
         'updateConversationFields',
@@ -148,7 +148,8 @@ class ChatHistoryService {
       });
       logger.info(`User ${conversationData.userId} linked to conversation ${conversation._key}`);
 
-      if (conversationData.categoryId) {
+      // Same policy as the link sync: no edge without a resolved name.
+      if (conversationData.categoryId && categoryName) {
         await this.conversationStore.saveConversationCategory({
           conversationKey: conversation._key,
           categoryId: conversationData.categoryId,
@@ -585,42 +586,16 @@ class ChatHistoryService {
 
       logger.info(`Created link between query ${queryId} and message ${messageId}`);
 
-      // If there's a category on the query, update the conversation category
+      // If there's a category on the query, make sure the conversation carries it.
       if (query.categoryId) {
-        // Check if conversation already has this category
-        const categoryExistsCursor = await this.db.query(aql`
-          FOR edge IN conversationCategories
-            FILTER edge._from == ${'conversations/' + conversationId} AND edge._to == ${'serviceCategories/' + query.categoryId}
-            RETURN edge
-        `);
-
-        const categoryExists = await categoryExistsCursor.next();
-
-        if (!categoryExists) {
-          // Get category name for the conversation category field
-          const categoryCursor = await this.db.query(aql`
-            FOR cat IN serviceCategories
-              FILTER cat._key == ${query.categoryId}
-              RETURN cat.nameEN
-          `);
-
-          const categoryName = await categoryCursor.next();
-
-          // Update the conversation with the category name
-          if (categoryName) {
-            await this.conversations.update(conversationId, {
-              category: categoryName
-            });
-          }
-
-          // Create the category relationship
-          await this.conversationCategories.save({
-            _from: `conversations/${conversationId}`,
-            _to: `serviceCategories/${query.categoryId}`,
-            relevanceScore: 1.0
-          });
-
+        const { linked, reason } = await this.conversationStore.ensureConversationCategory(
+          conversationId,
+          query.categoryId
+        );
+        if (linked) {
           logger.info(`Updated conversation ${conversationId} with category from query: ${query.categoryId}`);
+        } else {
+          logger.warn(`Category ${query.categoryId} not applied on query ${queryId} (${reason})`);
         }
       }
 

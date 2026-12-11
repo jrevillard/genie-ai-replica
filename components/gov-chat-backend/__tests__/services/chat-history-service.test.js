@@ -73,11 +73,11 @@ let mockDb;
 let mockConversations;
 let mockMessages;
 let mockUserConversations;
-let mockConversationCategories;
 let mockQueryMessages;
 let mockFolders;
 let mockUserFolders;
 let mockFolderConversations;
+let mockConversationCategories;
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -91,11 +91,11 @@ beforeEach(() => {
   mockConversations = createMockCollection();
   mockMessages = createMockCollection();
   mockUserConversations = createMockCollection();
-  mockConversationCategories = createMockCollection();
   mockQueryMessages = createMockCollection();
   mockFolders = createMockCollection();
   mockUserFolders = createMockCollection();
   mockFolderConversations = createMockCollection();
+  mockConversationCategories = createMockCollection();
 
   mockDb = {
     collection: jest.fn().mockImplementation((name) => {
@@ -103,11 +103,11 @@ beforeEach(() => {
         conversations: mockConversations,
         messages: mockMessages,
         userConversations: mockUserConversations,
-        conversationCategories: mockConversationCategories,
         queryMessages: mockQueryMessages,
         folders: mockFolders,
         userFolders: mockUserFolders,
-        folderConversations: mockFolderConversations
+        folderConversations: mockFolderConversations,
+        conversationCategories: mockConversationCategories
       };
       return map[name] || createMockCollection();
     }),
@@ -139,7 +139,6 @@ describe('ChatHistoryService', () => {
       expect(mockDb.collection).toHaveBeenCalledWith('conversations');
       expect(mockDb.collection).toHaveBeenCalledWith('messages');
       expect(mockDb.collection).toHaveBeenCalledWith('userConversations');
-      expect(mockDb.collection).toHaveBeenCalledWith('conversationCategories');
       expect(mockDb.collection).toHaveBeenCalledWith('queryMessages');
       expect(chatHistoryService.initialized).toBe(true);
     });
@@ -228,6 +227,7 @@ describe('ChatHistoryService', () => {
       'saveConversation',
       'saveUserConversation',
       'saveConversationCategory',
+      'ensureConversationCategory',
       'deleteConversationGraph',
       'findQuery',
       'updateConversationFields',
@@ -785,11 +785,11 @@ describe('ChatHistoryService', () => {
             conversations: mockConversations,
             messages: mockMessages,
             userConversations: mockUserConversations,
-            conversationCategories: mockConversationCategories,
             queryMessages: mockQueryMessages,
             folders: mockFolders,
             userFolders: mockUserFolders,
-            folderConversations: mockFolderConversations
+            folderConversations: mockFolderConversations,
+            conversationCategories: mockConversationCategories
           };
           return map[name] || createMockCollection();
         });
@@ -812,7 +812,6 @@ describe('ChatHistoryService', () => {
           const map = {
             conversations: mockConversations,
             messages: mockMessages,
-            conversationCategories: mockConversationCategories,
             queryMessages: mockQueryMessages
           };
           return map[name] || createMockCollection();
@@ -834,7 +833,6 @@ describe('ChatHistoryService', () => {
           const map = {
             conversations: mockConversations,
             messages: mockMessages,
-            conversationCategories: mockConversationCategories,
             queryMessages: mockQueryMessages
           };
           return map[name] || createMockCollection();
@@ -843,6 +841,38 @@ describe('ChatHistoryService', () => {
         await chatHistoryService.linkQueryToConversation('query-1', 'conv-1', 'msg-1', { confidenceScore: '' });
 
         expect(mockQueryMessages.save.mock.calls[0][0].confidenceScore).toBe(1.0);
+      });
+    });
+
+    describe('category sync', () => {
+      async function linkWithCategory(outcome) {
+        mockMessages.document.mockResolvedValueOnce({ _key: 'msg-1', conversationId: 'conv-1' });
+        mockDb.collection.mockImplementation((n) =>
+          n === 'queries'
+            ? Object.assign(createMockCollection(), {
+                document: jest.fn().mockResolvedValue({ _key: 'q1', categoryId: 'cat1' })
+              })
+            : createMockCollection()
+        );
+        const store = chatHistoryService.conversationStore;
+        jest.spyOn(store, 'ensureMessageQueryLink').mockResolvedValue({ created: true, link: { _key: 'e1' } });
+        const ensure = jest.spyOn(store, 'ensureConversationCategory').mockResolvedValue(outcome);
+
+        await chatHistoryService.linkQueryToConversation('q1', 'conv-1', 'msg-1');
+        return ensure;
+      }
+
+      it('asks the store to ensure the category and logs the success', async () => {
+        const { logger } = require('../../shared-lib');
+        const ensure = await linkWithCategory({ linked: true });
+        expect(ensure).toHaveBeenCalledWith('conv-1', 'cat1');
+        expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('Updated conversation conv-1'));
+      });
+
+      it('warns, without failing, when the category does not resolve', async () => {
+        const { logger } = require('../../shared-lib');
+        await linkWithCategory({ linked: false, reason: 'unknown-category' });
+        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('Category cat1 not applied'));
       });
     });
 
@@ -902,11 +932,11 @@ describe('ChatHistoryService', () => {
           conversations: mockConversations,
           messages: mockMessages,
           userConversations: mockUserConversations,
-          conversationCategories: mockConversationCategories,
           queryMessages: mockQueryMessages,
           folders: mockFolders,
           userFolders: mockUserFolders,
-          folderConversations: mockFolderConversations
+          folderConversations: mockFolderConversations,
+          conversationCategories: mockConversationCategories
         };
         return map[name] || createMockCollection();
       });

@@ -257,7 +257,7 @@ async def _fetch_jwks(force: bool = False) -> list[dict[str, Any]]:
                 logger.warning("JWKS refresh failed, using cached keys: %s", exc)
                 return _jwks_keys
             logger.error("JWKS fetch failed and no cached keys: %s", exc)
-            raise IdentityProviderUnavailable(str(exc)) from exc
+            raise IdentityProviderUnavailable(_jwks_failure) from exc
         # The IdP answered: the failure window is over, whatever the answer.
         _jwks_failure = ""
         _jwks_failed_at = 0.0

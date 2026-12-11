@@ -502,17 +502,28 @@ describe('scanRepoConcepts — the tally guard (#2430)', () => {
   // at pii_scan_status 'pending', the two AQL surfaces the pass reads (the
   // concept-id listing and the gate's COLLECT queries), and a sidecar that
   // flags only payloads whose scanned text carries the email.
-  function seedRepo(n, hitCount) {
+  // #2516 — legacyCount of the HIT rows carry a whole-concept accept written
+  // BEFORE #2245 pinning (no accepted_sig — it suppresses nothing);
+  // editedCount carry a pinned accept whose signature no longer matches.
+  // Both void on the rescan; only the LEGACY void is exempt from the clamp.
+  function seedRepo(n, hitCount, legacyCount = 0, editedCount = 0) {
     for (let i = 1; i <= n; i++) {
       const hit = i <= hitCount;
       const cid = 'c' + String(i).padStart(3, '0');
+      const accept =
+        hit && i <= legacyCount
+          ? { action: 'accept_all_findings', by: 'steward', at: '2026-11-18T10:00:00Z' }
+          : hit && n - i < editedCount
+            ? { action: 'accept_all_findings', by: 'steward', at: '2026-11-18T10:00:00Z', accepted_sig: 'stale-sig' }
+            : null;
       mockDb.collection('okf_concepts_meta').save({
         _key: 'r1-' + cid, // the mock keys by _key || repo_id — without an
         // explicit key every row lands under 'r1' and overwrites the last
         repo_id: 'r1',
         concept_id: cid,
         frontmatter: {},
-        body: hit ? 'john@x.org hi' : 'plain body ' + i
+        body: hit ? 'john@x.org hi' : 'plain body ' + i,
+        ...(accept ? { pii_resolutions: [accept] } : {})
       });
     }
     mockDb._stores.okf_repositories = { r1: { _key: 'r1', repo_id: 'r1', pii_scan_status: 'pending' } };
@@ -614,6 +625,97 @@ describe('scanRepoConcepts — the tally guard (#2430)', () => {
       return prev ? prev(q) : { all: async () => [] };
     });
     await expect(piiService.scanRepoConcepts('r1')).rejects.toMatchObject({ code: 'PII_SCAN_FAILED' });
+  });
+
+  it('a pre-pin accept void does NOT trip the guard — the pass completes honestly (#2516)', async () => {
+    // EVERY hit is explained: the whole-concept accepts predate #2245 (no
+    // accepted_sig), so the rescan legitimately re-flags them all — the
+    // deterministic ledger transition #2430's own incident rode. The tally
+    // carries legacy_voided, the guard clamps only the UNEXPLAINED hits,
+    // the pass is stamped, and each row says WHY (accept_void: legacy).
+    // The publish gate still blocks on the hit rows; the steward re-accepts.
+    seedRepo(22, 22, 22);
+    const tally = await piiService.scanRepoConcepts('r1');
+    expect(tally.hit).toBe(22);
+    expect(tally.legacy_voided).toBe(22);
+    expect(tally.results.every((r) => r.accept_void === 'legacy')).toBe(true);
+    expect(mockDb._stores.okf_repositories.r1.pii_scan_status).toBe('complete');
+  });
+
+  it('EDITED pin voids still count toward the clamp (the exemption is legacy-only)', async () => {
+    // a pinned accept whose signature no longer matches is content moved
+    // under a reviewed acceptance — deterministic, but NOT a pre-pin ledger
+    // transition; an implausible tally still refuses.
+    seedRepo(22, 22, 0, 22);
+    await expect(piiService.scanRepoConcepts('r1')).rejects.toMatchObject({ code: 'PII_SCAN_FAILED' });
+    expect(mockDb._stores.okf_repositories.r1.pii_scan_status).toBe('pending');
+  });
+
+  it('legacy voids explain only themselves: unexplained hits still trip the clamp', async () => {
+    // 20 hits, 6 legacy-explained — unexplained 14/22 = 0.636 > 0.5
+    seedRepo(22, 20, 6);
+    await expect(piiService.scanRepoConcepts('r1')).rejects.toMatchObject({ code: 'PII_SCAN_FAILED' });
+    expect(mockDb._stores.okf_repositories.r1.pii_scan_status).toBe('pending');
+  });
+});
+
+// ─── #2516 — the row names why the whole-concept accept did not apply ────────
+describe('#2516 — scanConcept carries the void reason (legacy vs edited)', () => {
+  beforeEach(() => {
+    mockDb._reset();
+    jest.clearAllMocks();
+  });
+
+  function seedOne(resolutions) {
+    mockDb.collection('okf_concepts_meta').save({
+      _key: 'r9-c1',
+      repo_id: 'r9',
+      concept_id: 'c1',
+      frontmatter: {},
+      body: 'john@x.org hi',
+      ...(resolutions ? { pii_resolutions: resolutions } : {})
+    });
+    mockDb.query.mockImplementation(async () => ({ all: async () => [] }));
+    mockSidecarPost.mockImplementation(async (_path, data) => ({
+      data: {
+        results: [
+          { id: 'frontmatter', text: '', hits: [], counts_by_type: {} },
+          {
+            id: 'body',
+            text: '',
+            hits: JSON.stringify(data).includes('john@x.org')
+              ? [{ type: 'EMAIL_ADDRESS', start: 0, end: 11, score: 0.9 }]
+              : [],
+            counts_by_type: {}
+          }
+        ]
+      }
+    }));
+  }
+
+  it('a LEGACY entry (no accepted_sig) voids: the row says legacy and the log names the pre-pin case', async () => {
+    seedOne([{ action: 'accept_all_findings', by: 's', at: '2026-11-18T10:00:00Z' }]);
+    const row = await piiService.scanConcept('r9', 'c1', {}, 'john@x.org hi');
+    expect(row.pii_state).toBe('hit');
+    expect(row.accept_void).toBe('legacy');
+    const { logger } = require('../shared-lib/logger');
+    expect(
+      logger.info.mock.calls.some(
+        (c) =>
+          c[0] === 'PII whole-concept accept voided — the entry predates content pinning (#2245) and suppresses nothing'
+      )
+    ).toBe(true);
+  });
+
+  it('an EDITED entry (a stale pin) voids: the row says edited and the log names the content change', async () => {
+    seedOne([{ action: 'accept_all_findings', by: 's', at: '2026-12-01T10:00:00Z', accepted_sig: 'deadbeef' }]);
+    const row = await piiService.scanConcept('r9', 'c1', {}, 'john@x.org hi');
+    expect(row.pii_state).toBe('hit');
+    expect(row.accept_void).toBe('edited');
+    const { logger } = require('../shared-lib/logger');
+    expect(
+      logger.info.mock.calls.some((c) => c[0] === 'PII whole-concept accept voided — content changed since acceptance')
+    ).toBe(true);
   });
 });
 

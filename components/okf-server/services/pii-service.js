@@ -220,22 +220,47 @@ async function scanConcept(repo_id, concept_id, frontmatter = {}, body = '') {
       // #2245 visibility: a whole-concept accept that no longer applies
       // (content edited after the acceptance, or a pre-pin legacy entry) is
       // the curator's signal to review again — say so in the log, once.
+      // #2516 — the row also CARRIES why it did not apply: 'legacy' (no
+      // accepted_sig — the entry predates content pinning and suppresses
+      // nothing BY CONSTRUCTION) vs 'edited' (a pin that no longer matches
+      // the current signature). The repo-wide guard consumes the reason to
+      // leave the deterministic pre-pin transition out of its clamp; the
+      // legacy log line names the true cause — not "content changed".
       const voidedWildcard = accepted.find(
         (a) => a && a.action === ACCEPT_ALL_FINDINGS && (!a.accepted_sig || a.accepted_sig !== currentSig)
       );
-      if (voidedWildcard && insp.occurrences.length > 0) {
-        logger.info('PII whole-concept accept voided — content changed since acceptance', {
-          repo_id,
-          concept_id,
-          accepted_at: voidedWildcard.at || null,
-          had_sig: Boolean(voidedWildcard.accepted_sig),
-          outstanding: insp.occurrences.length
-        });
+      let acceptVoid = null;
+      if (voidedWildcard) {
+        acceptVoid = voidedWildcard.accepted_sig ? 'edited' : 'legacy';
+        if (insp.occurrences.length > 0) {
+          logger.info(
+            acceptVoid === 'legacy'
+              ? 'PII whole-concept accept voided — the entry predates content pinning (#2245) and suppresses nothing'
+              : 'PII whole-concept accept voided — content changed since acceptance',
+            {
+              repo_id,
+              concept_id,
+              accepted_at: voidedWildcard.at || null,
+              had_sig: Boolean(voidedWildcard.accepted_sig),
+              void_reason: acceptVoid,
+              outstanding: insp.occurrences.length
+            }
+          );
+        }
       }
       const summary = countByType(unresolved);
       const state = unresolved.length > 0 ? 'hit' : 'clean';
       const at = new Date().toISOString();
-      result = { repo_id, concept_id, pii_state: state, pii_hits_summary: summary, occurrences: unresolved };
+      result = {
+        repo_id,
+        concept_id,
+        pii_state: state,
+        pii_hits_summary: summary,
+        occurrences: unresolved,
+        // #2516 — the reason rides only on a HIT row: that is the row whose
+        // verdict a void explains (a clean row has nothing to explain).
+        ...(acceptVoid && state === 'hit' ? { accept_void: acceptVoid } : {})
+      };
       await upsertPiiState(repo_id, concept_id, {
         pii_state: state,
         pii_hits_summary: summary, // unresolved counts only — NFR-P2
@@ -1710,6 +1735,10 @@ async function scanRepoConcepts(repo_id, opts = {}) {
         concept_id: row.concept_id,
         pii_state: row.pii_state,
         pii_hits_summary: row.pii_hits_summary || null,
+        // #2516 — WHY a whole-concept accept did not apply on this row
+        // ('legacy': the entry predates content pinning; 'edited': a pin
+        // that no longer matches). The tally and the guard consume it.
+        ...(row.accept_void ? { accept_void: row.accept_void } : {}),
         // Carried so the tally can count vanished rows honestly (never as a
         // clean pass) — and so the client can see WHICH concept was skipped.
         ...(row.skipped ? { skipped: row.skipped } : {})
@@ -1724,6 +1753,14 @@ async function scanRepoConcepts(repo_id, opts = {}) {
       scanned,
       clean: results.filter((r) => r.pii_state === 'clean').length,
       hit: results.filter((r) => r.pii_state === 'hit').length,
+      // #2516 — how many of those hits a whole-concept accept void explains:
+      // 'legacy' (the entry predates #2245 pinning and suppresses nothing —
+      // a deterministic ledger transition, not a degraded scanner) vs
+      // 'edited' (content moved under a reviewed pin). The run doc and the
+      // poll response carry the tally verbatim, so both surfaces get the
+      // breakdown for free.
+      legacy_voided: results.filter((r) => r.pii_state === 'hit' && r.accept_void === 'legacy').length,
+      edited_voided: results.filter((r) => r.pii_state === 'hit' && r.accept_void === 'edited').length,
       error: results.filter((r) => r.pii_state === 'error').length,
       missing: results.filter((r) => r.skipped === 'CONCEPT_NOT_FOUND').length,
       results
@@ -1747,13 +1784,29 @@ async function scanRepoConcepts(repo_id, opts = {}) {
     // carrying the tally (beginRepoConceptScan's catch serialises err.details),
     // and the operator re-runs. The verdicts themselves stay on the rows —
     // the guard questions the PASS, not the per-concept scanner.
+    //
+    // #2516 — the clamp counts only the hits NO LEGACY accept void explains.
+    // A pre-#2245 whole-concept entry suppresses nothing BY CONSTRUCTION, so
+    // a rescan re-flagging every concept it sat on is a deterministic ledger
+    // transition the service already recognises per concept — not a degraded
+    // scanner or a ledger race. Those passes complete as they did before the
+    // guard existed: pass stamped, the publish gate stays blocked on the hit
+    // rows, the steward re-accepts (one click, now durable). #2430's own
+    // incident was exactly this path. (EDITED voids — content moved under a
+    // reviewed pin — still count toward the clamp.) With the exclusion, a
+    // pass dominated by legacy voids cannot refuse at all, so it needs no
+    // separate refusal code; the remaining refusal is the genuinely
+    // implausible tally, where the clamp hint is the right advice again.
     const clamp = hitRatioClamp();
     const floor = clampMinScanned();
-    if (scanned >= floor && tally.hit / scanned > clamp) {
+    const unexplained = tally.hit - tally.legacy_voided;
+    if (scanned >= floor && unexplained / scanned > clamp) {
       logger.error('PII concept rescan: tally guard tripped', {
         repo_id,
         scan_key: opts.scanKey || null,
         hit: tally.hit,
+        legacy_voided: tally.legacy_voided,
+        unexplained,
         scanned,
         clamp,
         floor,
@@ -1762,13 +1815,13 @@ async function scanRepoConcepts(repo_id, opts = {}) {
       });
       const err = new Error(
         'PII rescan flagged ' +
-          tally.hit +
+          unexplained +
           '/' +
           scanned +
           ' concepts for repo ' +
           repo_id +
           ' (hit ratio ' +
-          (tally.hit / scanned).toFixed(3) +
+          (unexplained / scanned).toFixed(3) +
           ' > clamp ' +
           clamp +
           ') — the pass is refused (PII_SCAN_FAILED) and the repository is NOT marked PII-scanned. ' +
@@ -1793,6 +1846,8 @@ async function scanRepoConcepts(repo_id, opts = {}) {
       scanned,
       clean: tally.clean,
       hit: tally.hit,
+      legacy_voided: tally.legacy_voided,
+      edited_voided: tally.edited_voided,
       error: tally.error,
       missing: tally.missing
     });

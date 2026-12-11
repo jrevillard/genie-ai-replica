@@ -149,7 +149,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Fixed** the head-suite generation stalling at roughly half the requested positives
+- **Fixed** the head-suite generation stalling- **Fixed** the repo-wide PII rescan refusing every repository whose whole-concept accepts predate
+  #2245 (#2516): the tally guard read the rescan as an implausible tally and refused the pass
+  (`PII_SCAN_FAILED`) — and its clamp-tuning advice could not unblock the repository, since a
+  completed pass leaves the rows `hit` and the publish gate closed. A pre-pin accept (no
+  `accepted_sig`) suppresses nothing by construction, so the rescan re-flagging its concepts is a
+  deterministic ledger transition, not a degraded scanner: `scanConcept` now names the reason on
+  each hit row (`accept_void: legacy` vs `edited` — content moved under a reviewed pin), the
+  tally carries the breakdown (`legacy_voided` / `edited_voided` — the run doc and the poll
+  response get it verbatim), and the guard clamps only the hits no legacy accept explains. The
+  pre-pin case then completes as before the guard existed: pass stamped, the publish gate stays
+  blocked on the rows, the steward re-accepts (one click, now durable). The void log line for a
+  pre-pin entry says it suppresses nothing — not "content changed since acceptance". Edited
+  voids still count toward the clamp.
+ at roughly half the requested positives
   (#2478, seen live: ask 50 → kept 20). The per-call diversity seed fed only the off_domain
   class — the positive ask was byte-identical across calls, so on a narrow-topic head the
   model echoed its own earlier output, the dedup dropped every echo, and the FIRST

@@ -6182,19 +6182,28 @@ chart:lint:
     # push, not per batch"); this gate makes it enforceable.
     # The gate reads git history, and the runner checkout is depth-1
     # (global GIT_DEPTH — a full clone is a 2.1 GB download, see the
-    # variables block). Without this fetch every cross-commit path of
-    # the gate degrades to a silent exit 0, so an unbumped chart change
-    # would pass CI green. One SHALLOW fetch, two jobs: the refspec
-    # brings every branch tip at depth 50 (the fork-point scan's
-    # candidates) and --deepen extends THIS checkout's own shallow chain
-    # (a --depth-only refspec fetch leaves the checked-out branch "up to
-    # date" at depth 1, its parent chain missing). Depth 50 covers a
-    # branch's own commit range; a branch or an MR source that outgrows
-    # it falls through the gate's weaker paths (the branch path or the
-    # last resort), which still compare commits of THIS history. The
-    # 2.1 GB blob sits deep in history and never enters a depth-50
-    # fetch.
+    # variables block). Two SHALLOW fetches, both bounded:
+    #   * every branch tip at depth 50 — the fork-point scan's
+    #     candidates;
+    #   * THIS checkout's own chain — --deepen on the checked-out
+    #     commit un-grafts it. A depth-1 checkout GRAFTS its commit:
+    #     git treats it as parentless, so the merge result's second
+    #     parent (HEAD^2) cannot be resolved and the commit cannot be
+    #     diffed against its parent — every path of the gate then ends
+    #     in the silent exit 0 ("could not diff the chart history —
+    #     nothing to check"), and an unbumped chart change passes CI
+    #     green (measured on the !1405 pipeline, 2026-12-11: the
+    #     refspec fetch below ran and the gate still printed that line
+    #     and exited 0). The refspec fetch alone does NOT fix it: the
+    #     merge result is not one of refs/heads/*, so its own chain
+    #     stays grafted.
+    # Depth 50 covers a change's own commit range; a branch or an MR
+    # source that outgrows it falls through the gate's weaker paths (the
+    # branch path or the last resort), which still compare commits of
+    # THIS history. The 2.1 GB blob sits deep in history and never
+    # enters a depth-50 fetch.
     - git fetch --quiet --deepen=50 origin "+refs/heads/*:refs/remotes/origin/*"
+    - git fetch --quiet --deepen=50 origin "$CI_COMMIT_SHA"
     - python3 scripts/ci/chart-version-check.py charts/genieai-umbrella
     # Clearing a block must never crash the render. Helm's `null`
     # DELETES a key, so a cleared block turns the tier it controls OFF

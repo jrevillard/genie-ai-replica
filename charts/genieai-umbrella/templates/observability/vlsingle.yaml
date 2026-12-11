@@ -1,7 +1,26 @@
 {{- $obs := .Values.observability | default dict -}}
 {{- $pluggable := .Values.pluggable | default dict -}}
 {{- $obsLogs := $obs.logs | default dict -}}
-{{- if $obsLogs.enabled }}
+{{- /*
+  The CR is rendered ONLY where the vmoperator's CRD is served. A
+  cluster without the operator cannot map the kind, and one unmappable
+  object aborts the WHOLE atomic Helm upgrade ("no matches for kind
+  \"VLSingle\" in version \"operator.victoriametrics.com/v1\"") — the
+  release stays Ready=Unknown until the operator is installed by hand.
+  The absence is RECORDED (the operator-prereqs ConfigMap) instead of
+  passing silently: the log tier stays dark, the release upgrade stays
+  alive, and the next reconcile picks the tier up as soon as the
+  operator lands.
+  The version is part of the guard: the served CRDs carry the group at
+  TWO versions (VLSingle/VTSingle at v1, VMSingle/VMServiceScrape at
+  v1beta1), so a guard naming only the group would not match either.
+  The check reads the served API versions, which Helm fills from the
+  cluster's discovery on install/upgrade. An OFFLINE render (`helm
+  template`) sees no cluster — the CI renders declare the operator's
+  API versions explicitly (--api-versions, see charts/ci/
+  render-base-flags) so the CR is still rendered there.
+*/}}
+{{- if and $obsLogs.enabled (.Capabilities.APIVersions.Has "operator.victoriametrics.com/v1/VLSingle") }}
 {{- /*
   VLSingle CR — single-node VictoriaLogs.
   Reconciled by the vmoperator (cluster bootstrap prerequisite, NOT a

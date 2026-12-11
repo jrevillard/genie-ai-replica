@@ -177,12 +177,19 @@ def _merge_result(repo):
     _git(repo, "merge", "-q", "--no-ff", "-m", "merge result", "feature")
 
 
-def _run(repo, pipeline="branch", diff_base=None):
-    """The gate's own verdict: (exit code, first line of its output)."""
+def _run_full(repo, pipeline="branch", diff_base=None):
+    """The gate's own verdict: (exit code, its whole output)."""
     env = dict(os.environ)
     env.pop("CI_MERGE_REQUEST_DIFF_BASE_SHA", None)
     if pipeline == "mr":
         _merge_result(repo)
+        env["CI_MERGE_REQUEST_DIFF_BASE_SHA"] = diff_base
+    elif pipeline == "mr-squash":
+        # GitLab's SQUASH and REBASE merge methods check out a NON-merge
+        # HEAD — the branch's own tip. The gate's HEAD^2 resolution
+        # cannot succeed there, so the fallback path is the one that
+        # runs. The fixture's HEAD already IS the branch tip (the last
+        # step lands on the feature branch), so nothing is checked out.
         env["CI_MERGE_REQUEST_DIFF_BASE_SHA"] = diff_base
     proc = subprocess.run(
         [sys.executable, str(SCRIPT), CHART],
@@ -192,8 +199,13 @@ def _run(repo, pipeline="branch", diff_base=None):
         check=False,
         env=env,
     )
-    output = (proc.stdout.strip() or proc.stderr.strip()).split("\n")
-    return proc.returncode, output[0]
+    return proc.returncode, (proc.stdout.strip() or proc.stderr.strip())
+
+
+def _run(repo, pipeline="branch", diff_base=None):
+    """The gate's own verdict: (exit code, first line of its output)."""
+    code, output = _run_full(repo, pipeline, diff_base)
+    return code, output.split("\n")[0]
 
 
 @pytest.fixture
@@ -485,3 +497,62 @@ def test_an_mr_whose_branch_carries_no_commit_of_its_own_reports_nothing(tmp_pat
     code, first = _run(repo, "mr", diff_base)
     assert code == 0
     assert first == "no chart commits in this change — nothing to check"
+
+
+def test_a_squash_checkout_merge_request_is_judged_on_its_own_commit(tmp_path):
+    """GitLab's SQUASH and REBASE merge methods check out a NON-merge
+    HEAD — the branch's own tip, not a merge commit. The gate's HEAD^2
+    resolution cannot succeed there, so the merge-request path runs on
+    its fallback, and it must still judge EXACTLY the change's own
+    commit: an unbumped chart change FAILS (#2397)."""
+    repo = tmp_path / "squash"
+    repo.mkdir()
+    diff_base = _history(repo, [CHART_NOBUMP], main_count=0)
+    head = _git(repo, "rev-parse", "HEAD")
+    code, output = _run_full(repo, "mr-squash", diff_base)
+    assert code == 1
+    assert output.startswith("FAIL: the chart's content changed without a version bump.")
+    # the pair it judged is the change's own commit against its parent
+    assert head[:8] in output
+    assert "charts/genieai-umbrella/values.yaml" in output
+
+
+def test_a_squash_checkout_merge_request_passes_on_a_bumped_pair(tmp_path):
+    """The same squash shape with the bump carried: the fallback judges
+    the change's own commit and finds the version moved with the
+    content."""
+    repo = tmp_path / "squash-bump"
+    repo.mkdir()
+    diff_base = _history(repo, [CHART_BUMP], main_count=0)
+    code, first = _run(repo, "mr-squash", diff_base)
+    assert code == 0
+    assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
+
+
+def test_a_checkout_without_the_history_fails_loudly_instead_of_passing(tmp_path):
+    """The depth-1 checkout the runner makes (#2187, #2400): the
+    checked-out commit is GRAFTED — git treats it as parentless — so the
+    gate can neither resolve the merge result's second parent nor diff
+    the commit against its parent. The gate KNOWS it checked nothing,
+    and a gate that checked nothing must not pass: the answer is a
+    FAILURE naming the remedy, not a green "nothing to check"."""
+    source = tmp_path / "history-source"
+    source.mkdir()
+    _history(source, [CHART_NOBUMP], main_count=0)
+    shallow = tmp_path / "shallow-checkout"
+    shallow.mkdir()
+    _git(shallow, "init", "-q", "-b", "main")
+    _git(shallow, "remote", "add", "origin", f"file://{source}")
+    _git(
+        shallow,
+        "fetch",
+        "-q",
+        "--depth",
+        "1",
+        "origin",
+        "+refs/heads/feature:refs/remotes/origin/feature",
+    )
+    _git(shallow, "checkout", "-q", "--detach", "FETCH_HEAD")
+    code, first = _run(shallow)
+    assert code == 1
+    assert first.startswith("FAIL: the chart history could not be diffed")

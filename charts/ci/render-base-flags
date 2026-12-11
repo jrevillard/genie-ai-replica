@@ -5,6 +5,15 @@
 --set data.keycloak.smtp.starttls=true
 --set ingress.host=ci-render.local
 --api-versions opentelemetry.io/v1beta1/OpenTelemetryCollector
+--api-versions operator.victoriametrics.com/v1/VLSingle
+--api-versions operator.victoriametrics.com/v1/VTSingle
+--api-versions operator.victoriametrics.com/v1beta1/VMSingle
+--api-versions operator.victoriametrics.com/v1beta1/VMServiceScrape
+--api-versions grafana.integreatly.org/v1beta1/Grafana
+--api-versions grafana.integreatly.org/v1beta1/GrafanaDatasource
+--api-versions grafana.integreatly.org/v1beta1/GrafanaFolder
+--api-versions grafana.integreatly.org/v1beta1/GrafanaDashboard
+--api-versions grafana.integreatly.org/v1beta1/GrafanaAlertRuleGroup
 --set data.keycloak.convergence.envSecrets[0].envVar=KC_PROXY_CLIENT_SECRET
 --set data.keycloak.convergence.envSecrets[0].secretName=keycloak-proxy-client-secret
 --set data.keycloak.convergence.envSecrets[0].secretKey=KEYCLOAK_PROXY_CLIENT_SECRET

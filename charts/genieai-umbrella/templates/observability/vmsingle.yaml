@@ -1,7 +1,15 @@
 {{- $obs := .Values.observability | default dict -}}
 {{- $pluggable := .Values.pluggable | default dict -}}
 {{- $obsMetrics := $obs.metrics | default dict -}}
-{{- if $obsMetrics.enabled }}
+{{- /*
+  The CR is rendered ONLY where the vmoperator's CRD is served — see
+  the guard's reasoning in vlsingle.yaml (an unmappable kind aborts
+  the whole atomic upgrade; the absence is RECORDED in the
+  operator-prereqs ConfigMap instead). VMSingle is served at
+  v1beta1 (VLSingle and VTSingle are served at v1), so the guard
+  names the version of THIS kind.
+*/}}
+{{- if and $obsMetrics.enabled (.Capabilities.APIVersions.Has "operator.victoriametrics.com/v1beta1/VMSingle") }}
 {{- /*
   VMSingle CR — single-node VictoriaMetrics.
   apiVersion: VMSingle stays on operator.victoriametrics.com/v1beta1

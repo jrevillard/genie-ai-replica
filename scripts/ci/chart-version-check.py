@@ -61,6 +61,13 @@ DEFAULT_CHART = "charts/genieai-umbrella"
 # release (its files/ are rendered by the umbrella), so it counts too.
 WATCHED = (DEFAULT_CHART, "charts/genieai-common", "charts/genieai-assets")
 
+# The gate's own "I could not read the history" answer. It is NOT the
+# definitive "this change carries no chart commit" (None): a gate that
+# knows it checked nothing must not answer PASS, because the job that
+# owns the contract would launder a missing version bump into a green
+# pipeline (#2187, #2400).
+UNREADABLE = object()
+
 
 def git(*args):
     """(returncode, stdout) for one git invocation."""
@@ -162,7 +169,8 @@ def chart_commits():
     Returns None when a range that IS this change (the diff-base range
     or the merge-base range) was consulted and holds zero chart commits —
     a definitive answer the caller must report as such, not a reason to
-    look at older history.
+    look at older history. Returns UNREADABLE when not even the last
+    resort could be read: the gate knows it checked nothing.
     """
     base = os.environ.get("CI_MERGE_REQUEST_DIFF_BASE_SHA")
     if base:
@@ -214,7 +222,11 @@ def chart_commits():
     # Weaker than a bounded range, but the gate still compares two
     # commits of THIS history rather than nothing.
     rc, out = git("log", "--no-merges", "-2", "--format=%H", "--", *WATCHED)
-    return out.split("\n") if rc == 0 and out else []
+    if rc != 0:
+        # Not even the last resort could be read: the gate knows it
+        # checked nothing, and that is a FAILURE, not an answer.
+        return UNREADABLE
+    return out.split("\n") if out else []
 
 
 def main():
@@ -224,6 +236,19 @@ def main():
         else os.environ.get("CHART", DEFAULT_CHART)
     )
     commits = chart_commits()
+    if commits is UNREADABLE:
+        print(
+            "FAIL: the chart history could not be read — the gate checked "
+            "nothing.\n"
+            "  Neither the diff-base range, nor the fork-point range, nor "
+            "the last resort could be read.\n"
+            "  A checkout without the history (a shallow clone, a grafted "
+            "commit) turns this check into a no-op, and a green pipeline "
+            "would launder a missing version bump. Fetch the history the "
+            "gate reads — the chart:lint job deepens the checkout — and "
+            "re-run."
+        )
+        return 1
     if commits is None:
         print("no chart commits in this change — nothing to check")
         return 0
@@ -240,8 +265,17 @@ def main():
 
     rc, changed = git("diff", "--name-only", f"{previous}..{newest}", "--", *WATCHED)
     if rc != 0:
-        print("could not diff the chart history — nothing to check")
-        return 0
+        print(
+            "FAIL: the chart history could not be diffed — the gate checked "
+            "nothing.\n"
+            f"  {previous_label} -> {newest[:8]} is not a readable range.\n"
+            "  A checkout without the history (a shallow clone, a grafted "
+            "commit) turns this check into a no-op, and a green pipeline "
+            "would launder a missing version bump. Fetch the history the "
+            "gate reads — the chart:lint job deepens the checkout — and "
+            "re-run."
+        )
+        return 1
     content = [
         name
         for name in changed.split("\n")

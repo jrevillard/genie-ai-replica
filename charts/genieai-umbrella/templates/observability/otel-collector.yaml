@@ -245,6 +245,7 @@ data:
     overlay's HelmRelease) and the next reconcile brings the collector
     up on its own. This record covers the otel-operator CRs only — the
     VictoriaMetrics and Grafana tiers keep their own operator
-    prerequisites (charts/README.md).
+    prerequisites and their own records (vmoperator-prereq,
+    grafana-operator-prereq; charts/README.md).
 {{- end }}
 {{- end }}

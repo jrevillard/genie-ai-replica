@@ -164,6 +164,17 @@ describe('adapters/arangodb catalog-store', () => {
     expect(Object.values(template.bindVars)).toEqual(expect.arrayContaining(['FR', '%tax%']));
   });
 
+  it('treats a wildcard character in the term as a literal', async () => {
+    const db = fakeDb();
+    db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue({ categories: [], services: [] }) });
+
+    await createCatalogStore({ getDb: () => db }).searchCategoriesAndServices('en', '50%');
+
+    const pattern = Object.values(db.query.mock.calls[0][0].bindVars).find((value) => String(value).includes('50'));
+    expect(pattern).toBe('%50\\%%');
+    expect(db.query.mock.calls[0][0].query).toContain('ESCAPE');
+  });
+
   it('runs the GC pass only on an explicit replace', async () => {
     const db = fakeDb();
 

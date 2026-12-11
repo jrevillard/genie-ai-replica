@@ -87,6 +87,7 @@ class ChatHistoryService {
         'saveUserConversation',
         'saveConversationCategory',
         'deleteConversationGraph',
+        'findQuery',
         'updateConversationFields',
         'replaceConversationCategory'
       ]) {
@@ -235,7 +236,7 @@ class ChatHistoryService {
       // Link to originating query if provided
       if (messageData.queryId) {
         const edgeDoc = {
-          _from: `queries/${messageData.queryId}`,
+          _from: `queries/${documentKey(messageData.queryId)}`,
           _to: `messages/${message._key}`,
           responseType: messageData.responseType || 'primary',
           createdAt: new Date().toISOString().split('.')[0] + 'Z'
@@ -554,7 +555,7 @@ class ChatHistoryService {
       logger.info(`Linking query ${queryId} to conversation ${conversationId} via message ${messageId}`);
 
       // Ensure all IDs exist
-      const query = await this.db.collection('queries').document(queryId);
+      const query = await this.conversationStore.findQuery(queryId);
       await this.conversations.document(conversationId);
       const message = await this.messages.document(messageId);
 
@@ -698,12 +699,8 @@ class ChatHistoryService {
       logger.info(`Creating conversation from query ${queryId} for user ${userId}`);
 
       // Get the query
-      const query = await this.db.collection('queries').document(queryId);
-
-      if (!query) {
-        logger.warn(`Query ${queryId} not found`);
-        throw new NotFoundError('Query not found');
-      }
+      // findQuery rejects with the domain 404 when the query is absent.
+      const query = await this.conversationStore.findQuery(queryId);
 
       // Extract conversationTitle from options or use the query text (truncated if needed)
       const conversationTitle =

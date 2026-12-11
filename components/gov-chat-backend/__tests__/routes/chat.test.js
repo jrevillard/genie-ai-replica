@@ -402,8 +402,6 @@ describe('POST /api/chat/conversations/:conversationId/messages (AC7, AC8)', () 
     const assistantMsg = { ...sampleMessage, sender: 'assistant', _key: 'msg-2' };
     chatHistoryService.addMessage.mockResolvedValue(assistantMsg);
 
-    const mockDoc = jest.fn().mockResolvedValue({ _id: 'queries/q-1' });
-    chatHistoryService.db.collection.mockReturnValue({ document: mockDoc });
     chatHistoryService.linkQueryToConversation.mockResolvedValue({});
 
     const response = await authPost('/api/chat/conversations/conv-1/messages', {
@@ -413,8 +411,7 @@ describe('POST /api/chat/conversations/:conversationId/messages (AC7, AC8)', () 
     });
 
     expect(response.status).toBe(201);
-    expect(chatHistoryService.db.collection).toHaveBeenCalledWith('queries');
-    expect(mockDoc).toHaveBeenCalledWith('q-1');
+    // The route resolves the query through the service, not the db.
     expect(chatHistoryService.linkQueryToConversation).toHaveBeenCalledWith('q-1', 'conv-1', 'msg-2', {
       responseType: 'primary'
     });
@@ -424,8 +421,7 @@ describe('POST /api/chat/conversations/:conversationId/messages (AC7, AC8)', () 
     const assistantMsg = { ...sampleMessage, sender: 'assistant', _key: 'msg-3' };
     chatHistoryService.addMessage.mockResolvedValue(assistantMsg);
 
-    const mockDoc = jest.fn().mockRejectedValue(new Error('Not found'));
-    chatHistoryService.db.collection.mockReturnValue({ document: mockDoc });
+    chatHistoryService.linkQueryToConversation.mockRejectedValueOnce(new Error('Query not found'));
 
     const response = await authPost('/api/chat/conversations/conv-1/messages', {
       content: 'Response',
@@ -433,8 +429,9 @@ describe('POST /api/chat/conversations/:conversationId/messages (AC7, AC8)', () 
       queryId: 'invalid-query'
     });
 
+    // The message is stored; the failed link is only warned about.
     expect(response.status).toBe(201);
-    expect(chatHistoryService.linkQueryToConversation).not.toHaveBeenCalled();
+    expect(chatHistoryService.linkQueryToConversation).toHaveBeenCalledTimes(1);
   });
 
   it('should return 400 when request body is missing', async () => {

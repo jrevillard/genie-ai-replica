@@ -231,6 +231,7 @@ describe('ChatHistoryService', () => {
       'saveUserConversation',
       'saveConversationCategory',
       'deleteConversationGraph',
+      'findQuery',
       'updateConversationFields',
       'replaceConversationCategory'
     ];
@@ -875,7 +876,10 @@ describe('ChatHistoryService', () => {
         return map[name] || createMockCollection();
       });
       mockDb.query.mockResolvedValue(createMockCursor([]));
+      const findQuery = jest.spyOn(chatHistoryService.conversationStore, 'findQuery');
       const result = await chatHistoryService.createConversationFromQuery('query-1', 'user-1', { userKey: 'user-1' });
+      // The read goes through the port, never the db directly.
+      expect(findQuery).toHaveBeenCalledWith('query-1');
       expect(mockConversations.save).toHaveBeenCalled();
       expect(result).toBeDefined();
     });

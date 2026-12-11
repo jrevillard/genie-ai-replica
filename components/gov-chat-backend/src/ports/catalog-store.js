@@ -45,4 +45,12 @@
 //   not atomic: a connector documents its own engine's limits.
 // @property {(serviceKey: string, translations: Array<{languageCode: string, translation: string}>, englishName: string, options?: {replace?: boolean}) => Promise<number>} saveServiceTranslations
 //   The same for a service.
+// @property {(categoryId: string, nameEN: string) => Promise<Object>} renameCategory
+//   Renames a category document, returning the updated one.
+// @property {(serviceId: string, nameEN: string) => Promise<Object>} renameService
+//   Renames a service document, returning the updated one.
+// @property {(categoryId: string) => Promise<Object>} deleteCategoryGraph
+//   Removes a category, its services and every row and edge that hangs off them, in one transaction; returns the removed document.
+// @property {(serviceId: string) => Promise<Object>} deleteServiceGraph
+//   Removes a service and every row and edge that hangs off it, in one transaction; returns the removed document.
 module.exports = {};

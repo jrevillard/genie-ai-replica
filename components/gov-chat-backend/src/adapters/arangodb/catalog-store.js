@@ -344,7 +344,8 @@ function createCatalogStore({ getDb }) {
       `);
     },
 
-    saveCategoryTranslations(categoryKey, translations, englishName, options) {
+    async saveCategoryTranslations(categoryId, translations, englishName, options) {
+      const categoryKey = strictKey(categoryId, 'serviceCategories', 'Category');
       const { replace = false } = options || {};
       return upsertTranslations(
         'serviceCategoryTranslations',
@@ -356,7 +357,8 @@ function createCatalogStore({ getDb }) {
       );
     },
 
-    saveServiceTranslations(serviceKey, translations, englishName, options) {
+    async saveServiceTranslations(serviceId, translations, englishName, options) {
+      const serviceKey = strictKey(serviceId, 'services', 'Service');
       const { replace = false } = options || {};
       return upsertTranslations('serviceTranslations', 'serviceId', serviceKey, translations, englishName, replace);
     },
@@ -415,9 +417,6 @@ function createCatalogStore({ getDb }) {
         .collection('serviceCategories')
         .update(strictKey(categoryKey, 'serviceCategories', 'Category'), { nameEN });
     },
-
-    // The edge is the ONLY writer of a service's order (#1184): the search
-    // and the tree endpoints both read it here.
 
     async renameService(serviceKey, nameEN) {
       return getDb()

@@ -299,6 +299,17 @@ describe('adapters/arangodb catalog-store', () => {
       expect(db.beginTransaction).not.toHaveBeenCalled();
     });
 
+    it('refuses a foreign collection id when saving translations', async () => {
+      const db = fakeDb();
+      const store = createCatalogStore({ getDb: () => db });
+
+      await expect(store.saveServiceTranslations('serviceCategories/x', [], 'n')).rejects.toMatchObject({
+        statusCode: 404
+      });
+      await expect(store.saveCategoryTranslations('services/x', [], 'n')).rejects.toMatchObject({ statusCode: 404 });
+      expect(db.query).not.toHaveBeenCalled();
+    });
+
     it('refuses a foreign collection id on the write paths too', async () => {
       const db = fakeDb();
       const store = createCatalogStore({ getDb: () => db });

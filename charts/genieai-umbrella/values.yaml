@@ -1368,11 +1368,22 @@ agent:
     # user's password, read by BOTH the provisioning Job and the agent
     # workload (one Secret, one value).
     secretName: agent-arango-secret
-  # The admission lane's slot count (AGENT_LANE_SLOTS): how many agent runs
-  # may be in flight at once. One slot is enough for one user. A shared
-  # venue that runs an E2E suite next to a human tester needs more — a
-  # refused run answers 429 and no answer is streamed (issue #2388).
+  # The admission lane's slot count (AGENT_LANE_SLOTS): the GLOBAL bound
+  # on how many agent runs may be in flight across ALL replicas at once
+  # (the slots live in the agent's store, ADR-017 D7). One slot is enough
+  # for one user. A shared venue that runs an E2E suite next to a human
+  # tester needs more — a refused run answers 429 and no answer is
+  # streamed (issue #2388). Sizing: the concurrent workers the venue
+  # serves, STRICTLY below the slot count; per-replica fairness is
+  # laneSlots / replicas.
   laneSlots: 1
+  # The lane's lease heartbeat pair (ADR-017 D7, the topic-link
+  # heartbeat pattern): AGENT_LANE_HEARTBEAT_MS — how often a run renews
+  # its store claim; AGENT_LANE_LEASE_FRESH_MS — how long an unrenewed
+  # claim stays unstealable (must exceed the heartbeat; the agent
+  # refuses the inverted pair by name).
+  laneHeartbeatMs: 10000
+  laneLeaseFreshMs: 60000
   # The runtime this deployment serves — the ONE value that carries BOTH
   # facts of the agent's image: the runtime id (AGENT_RUNTIME_ID) and the
   # VARIANT suffix the CI publishes per harness (the per-target lanes of
@@ -1409,12 +1420,14 @@ agent:
     # `imageTag` (one line to bump the whole stack); a literal tag here
     # pins this one image.
     image: { repository: genie-ai-agent-server, tag: "" }
-    # The agent service is SINGLE-REPLICA by contract: its admission
-    # lane is a flock slot pool INSIDE the container (the compose
-    # contract, the same idiom the dataprep uses), so a second replica
-    # would double the concurrency the pool exists to bound. Pinned, not
-    # inherited from the cluster profile.
-    replicas: 1
+    # The tier's HA posture (ADR-018 R1): TWO replicas behind a
+    # PodDisruptionBudget (minAvailable = replicas - 1, rendered from
+    # this count). The admission lane is a store-backed GLOBAL bound
+    # (ADR-017 D7) — replicas share the agent.laneSlots slots and do NOT
+    # multiply the concurrency cap: per-replica fairness is
+    # laneSlots / replicas, and every replica can carry the whole bound
+    # alone. HPA is deferred.
+    replicas: 2
     # The image's runtime user is `agentsvc` (uid 10001) — the same
     # non-root identity the Compose service runs as.
     securityContext:

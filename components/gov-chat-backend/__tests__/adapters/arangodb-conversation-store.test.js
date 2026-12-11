@@ -1108,6 +1108,21 @@ describe('adapters/arangodb conversation-store', () => {
     expect(db.query.mock.calls.map(([template]) => template.query).join('\n')).not.toContain('parentFolderId: null');
   });
 
+  it('tolerates a concurrently deleted folder but not a real failure', async () => {
+    const db = fakeDb();
+    const folders = { remove: jest.fn() };
+    db.collection = jest.fn(() => folders);
+    const trx = fakeTransaction();
+    db.beginTransaction = jest.fn().mockResolvedValue(trx);
+    const store = createConversationStore({ getDb: () => db });
+
+    folders.remove.mockRejectedValueOnce(Object.assign(new Error('gone'), { errorNum: 1202 }));
+    await expect(store.deleteFolderGraph({ folderId: 'f1' })).resolves.toBeUndefined();
+
+    folders.remove.mockRejectedValueOnce(Object.assign(new Error('conflict'), { errorNum: 1200 }));
+    await expect(store.deleteFolderGraph({ folderId: 'f1' })).rejects.toThrow('conflict');
+  });
+
   it('binds each query the identifier it filters on', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });

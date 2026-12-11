@@ -967,8 +967,21 @@ class ChatHistoryService {
             await this.deleteFolder(childKey, userId, true, userKey, visited);
           } catch (error) {
             logger.warn(`Error deleting child folder ${childKey}: ${error.message}`);
-            // The parent is going anyway: leave the survivor reachable.
-            await this.conversationStore.updateFolder(childKey, { parentFolderId: null });
+            // The parent is going anyway: leave the survivor reachable --
+            // but only for a caller who can access it, and never failing the
+            // parent's deletion (a concurrent delete answers 1202).
+            try {
+              if (await this.conversationStore.hasFolderAccess(childKey, userKey)) {
+                await this.conversationStore.updateFolder(childKey, {
+                  parentFolderId: null,
+                  updated: new Date().toISOString()
+                });
+              }
+            } catch (rehomeError) {
+              if (rehomeError.errorNum !== 1202) {
+                logger.warn(`Could not re-home child folder ${childKey}: ${rehomeError.message}`);
+              }
+            }
           }
         }
       }

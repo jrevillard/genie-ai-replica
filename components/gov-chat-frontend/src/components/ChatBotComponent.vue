@@ -769,6 +769,7 @@ import {
 } from '../utils/okfCitation.js';
 import { eventBus } from '../eventBus.js';
 import notificationService from '../services/notificationService';
+import conceptService from '../services/conceptService';
 import { mapGetters, mapActions } from 'vuex';
 import { getUserId } from '../utils/userUtils';
 import ChatResponseFeedbackDialog from './ChatResponseFeedbackDialog.vue';
@@ -1594,21 +1595,52 @@ export default {
 
     // ── W9 (concept tree browse) ─────────────────────────────────────────
     // canBrowseSource is the SHARED predicate (utils/okfCitation.js — one
-    // definition for both surfaces, review r0): a WORKING okf-concept row
-    // with repo identity; a pre-CAP-1 row never renders a dead affordance.
+    // definition for both surfaces, review r0): an okf-concept row that
+    // names its concept; a legacy document never renders a dead affordance.
     canBrowseSource,
 
     // Opens the shared modal at the cited concept (the okf store resets the
     // slice, starts the progressive index assembly and the first CAP-2 hop).
-    browseSourceTree(doc) {
+    // A row that carries NO repo identity (#2184 — the mobile opener's
+    // behaviour) resolves the repository LIVE through okf-server before the
+    // browser opens; a failed resolution answers the honest unavailable
+    // notice (the same arm the openOkfSource path uses), never a dead link.
+    // The ONE resolution point for BOTH surfaces: the sidebar emits
+    // browse-document into handleBrowseDocument, which lands here.
+    async browseSourceTree(doc) {
       if (!this.canBrowseSource(doc)) return;
+      let repoId = doc.repoId;
+      let bundleVersion = doc.bundleVersion;
+      const conceptId = doc.conceptId || doc.id;
+      if (!repoId) {
+        let resolved = null;
+        try {
+          resolved = await conceptService.resolveRepo(conceptId);
+        } catch (err) {
+          // A transient resolver failure degrades to the notice, like the
+          // restore path's repair dispatch — never an error surface.
+          resolved = null;
+        }
+        if (!resolved || !resolved.repo_id) {
+          notificationService.info(
+            this.translate('chatbot.okfSourceUnavailable', 'This source is not available to view.')
+          );
+          return;
+        }
+        repoId = resolved.repo_id;
+        // The resolver answers the caller-visible holding repo and the
+        // bundle that serves it — the same graft the restore path's repair
+        // dispatch runs, so the #2113 drift pin applies to the resolved
+        // row exactly as it does to a cited one.
+        bundleVersion = resolved.bundle_version ?? bundleVersion;
+      }
       // The citation's version rides as the pin (#2113): the browser flags
       // the drift when the repository moved past the cited text.
       this.$store.dispatch(
         'okf/openConceptBrowser',
-        doc.bundleVersion
-          ? { repoId: doc.repoId, conceptId: doc.id, bundleVersion: doc.bundleVersion }
-          : { repoId: doc.repoId, conceptId: doc.id }
+        bundleVersion
+          ? { repoId, conceptId, bundleVersion }
+          : { repoId, conceptId }
       );
     },
 

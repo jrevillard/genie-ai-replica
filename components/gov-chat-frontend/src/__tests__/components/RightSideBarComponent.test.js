@@ -333,7 +333,7 @@ describe('CAP-4 sidebar origin rows', () => {
 // the parent (one instance for both surfaces), so the click only EMITS.
 // ===========================================================================
 describe('W9 sidebar browse affordance', () => {
-  it('renders the browse affordance on a working concept card and none without repo identity', () => {
+  it('renders the browse affordance on every concept card with a concept id — repo-less included (#2184)', () => {
     const wrapper = mountSidebar({
       relatedDocuments: [
         { id: 'working', title: 'Working', source: 'okf-concept', repoId: 'repo-1' },
@@ -342,9 +342,9 @@ describe('W9 sidebar browse affordance', () => {
       ]
     });
     const browses = wrapper.findAll('.document-browse-btn');
-    expect(browses.length).toBe(1);
+    expect(browses.length).toBe(2);
     expect(browses[0].attributes('data-testid')).toBe('document-browse-0');
-    expect(wrapper.findAll('[data-testid="document-browse-1"]').length).toBe(0);
+    expect(browses[1].attributes('data-testid')).toBe('document-browse-1');
     expect(wrapper.findAll('[data-testid="document-browse-2"]').length).toBe(0);
     wrapper.unmount();
   });
@@ -360,10 +360,10 @@ describe('W9 sidebar browse affordance', () => {
     wrapper.unmount();
   });
 
-  it('canBrowseSource mirrors the answer-card predicate', () => {
+  it('canBrowseSource mirrors the answer-card predicate — a repo-less row still browses (#2184)', () => {
     const wrapper = mountSidebar();
     expect(wrapper.vm.canBrowseSource({ id: 'c', source: 'okf-concept', repoId: 'r' })).toBe(true);
-    expect(wrapper.vm.canBrowseSource({ id: 'c', source: 'okf-concept', repoId: null })).toBe(false);
+    expect(wrapper.vm.canBrowseSource({ id: 'c', source: 'okf-concept', repoId: null })).toBe(true);
     expect(wrapper.vm.canBrowseSource({ id: 'doc', url: '/api/files/doc' })).toBe(false);
     wrapper.unmount();
   });

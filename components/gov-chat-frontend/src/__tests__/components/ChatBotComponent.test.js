@@ -6442,10 +6442,12 @@ describe('#1827 missing origin rows rendering', () => {
 });
 
 // ===========================================================================
-// W9 (concept tree browse): the browse affordance on WORKING okf-concept
-// cards — repo identity present — in the answer-card grid. A pre-CAP-1 row
-// (no repoId) and a legacy document get NO affordance (never a dead entry);
-// clicking dispatches the shared store open (one dialog for both surfaces).
+// W9 (concept tree browse): the browse affordance on okf-concept cards in
+// the answer-card grid. A legacy document gets NO affordance (never a dead
+// entry); a repo-less row (#2184, the mobile twin's behaviour) renders the
+// affordance and RESOLVES the repository live at click; a row with repo
+// identity opens directly. Clicking dispatches the shared store open (one
+// dialog for both surfaces).
 // Review r0: the composition is exercised for real — the store registers the
 // okf module, the click drives the real store path, and the tests assert
 // browserVisible and the dialog's visible prop (a rename of the getter /
@@ -6467,7 +6469,7 @@ describe('W9 browse affordance (answer cards)', () => {
     mockHopFetch.mockResolvedValue({ concept_id: 'alpha_concept', title: 'Alpha', body: '# Alpha', links: [] });
   }
 
-  it('renders the browse affordance only on working okf-concept cards', async () => {
+  it('renders the browse affordance on every okf-concept card with a concept id', async () => {
     const wrapper = createChatBotWrapper();
     const vm = wrapper.vm;
     vm.$store.commit('conversation/appendUserMessage', { sender: 'user', content: 'q', isSaved: false });
@@ -6486,9 +6488,11 @@ describe('W9 browse affordance (answer cards)', () => {
     });
     await wrapper.vm.$nextTick();
     const browses = wrapper.findAll('.answer-source-browse-btn');
-    expect(browses.length).toBe(1);
+    // The working row AND the repo-less row both carry the affordance
+    // (#2184): the repo-less one resolves the repository live at click.
+    expect(browses.length).toBe(2);
     expect(browses[0].attributes('data-testid')).toBe('answer-source-browse-0');
-    expect(wrapper.findAll('[data-testid="answer-source-browse-1"]').length).toBe(0);
+    expect(browses[1].attributes('data-testid')).toBe('answer-source-browse-1');
     expect(wrapper.findAll('[data-testid="answer-source-browse-2"]').length).toBe(0);
     wrapper.unmount();
   });
@@ -6505,10 +6509,40 @@ describe('W9 browse affordance (answer cards)', () => {
     dispatchSpy.mockRestore();
   });
 
-  it('canBrowseSource refuses rows without repo identity or a concept id', () => {
+  it('a repo-less row resolves the repository live before opening (#2184)', async () => {
+    const wrapper = createChatBotWrapper();
+    const vm = wrapper.vm;
+    mockResolveRepo.mockResolvedValueOnce({ repo_id: 'repo-9', bundle_version: 'v3' });
+    const dispatchSpy = jest.spyOn(vm.$store, 'dispatch');
+    await vm.browseSourceTree({ id: 'alpha_concept', source: 'okf-concept', repoId: null });
+    expect(mockResolveRepo).toHaveBeenCalledWith('alpha_concept');
+    expect(dispatchSpy).toHaveBeenCalledWith('okf/openConceptBrowser', {
+      repoId: 'repo-9',
+      conceptId: 'alpha_concept',
+      bundleVersion: 'v3'
+    });
+    expect(mockNotificationInfo).not.toHaveBeenCalled();
+    dispatchSpy.mockRestore();
+  });
+
+  it('a repo-less row whose live resolution fails answers the honest unavailable notice', async () => {
+    const wrapper = createChatBotWrapper();
+    const vm = wrapper.vm;
+    mockResolveRepo.mockRejectedValueOnce(new Error('network down'));
+    const dispatchSpy = jest.spyOn(vm.$store, 'dispatch');
+    await vm.browseSourceTree({ id: 'alpha_concept', source: 'okf-concept', repoId: null });
+    expect(dispatchSpy).not.toHaveBeenCalledWith(
+      'okf/openConceptBrowser',
+      expect.objectContaining({ conceptId: 'alpha_concept' })
+    );
+    expect(mockNotificationInfo).toHaveBeenCalled();
+    dispatchSpy.mockRestore();
+  });
+
+  it('canBrowseSource refuses rows without a concept id — a repo-less row still browses (#2184)', () => {
     const wrapper = createChatBotWrapper();
     expect(wrapper.vm.canBrowseSource({ id: 'c', source: 'okf-concept', repoId: 'r' })).toBe(true);
-    expect(wrapper.vm.canBrowseSource({ id: 'c', source: 'okf-concept', repoId: null })).toBe(false);
+    expect(wrapper.vm.canBrowseSource({ id: 'c', source: 'okf-concept', repoId: null })).toBe(true);
     expect(wrapper.vm.canBrowseSource({ id: null, source: 'okf-concept', repoId: 'r' })).toBe(false);
     expect(wrapper.vm.canBrowseSource({ id: 'doc', url: '/api/files/doc' })).toBe(false);
   });

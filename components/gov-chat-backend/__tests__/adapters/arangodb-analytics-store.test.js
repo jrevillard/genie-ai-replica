@@ -23,6 +23,16 @@ it('inserts a record with no identity without a lookup', async () => {
   expect(db.query.mock.calls[0][0]).toContain('INSERT');
 });
 describe('adapters/arangodb analytics-store', () => {
+  it('turns an empty window row into zeros', async () => {
+    const db = fakeDb();
+    db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue([{ avgTime: null, count: 0 }]) });
+
+    await expect(createAnalyticsStore({ getDb: () => db }).averageResponseTime('a')).resolves.toEqual({
+      avgTime: 0,
+      count: 0
+    });
+  });
+
   it('returns the count and binds the date range into the query', async () => {
     const db = fakeDb(42);
     const store = createAnalyticsStore({ getDb: () => db });
@@ -56,6 +66,39 @@ describe('adapters/arangodb analytics-store', () => {
     db = fakeDb(7);
 
     await expect(store.countUniqueUsers('a', 'b')).resolves.toBe(7);
+  });
+});
+
+describe('adapters/arangodb analytics-store — response time', () => {
+  it('averages and counts the window in milliseconds, binding both bounds', async () => {
+    const db = fakeDb({ avgTime: 150, count: 10 });
+    const store = createAnalyticsStore({ getDb: () => db });
+
+    const stats = await store.averageResponseTime('2026-01-01T00:00:00.000Z', '2026-02-01T00:00:00.000Z');
+
+    expect(stats).toEqual({ avgTime: 150, count: 10 });
+    expect(db.query).toHaveBeenCalledTimes(1);
+    const [query, bindVars] = db.query.mock.calls[0];
+    expect(bindVars).toEqual({ startDate: '2026-01-01T00:00:00.000Z', endDate: '2026-02-01T00:00:00.000Z' });
+    expect(query).toContain('FOR q IN queries');
+    expect(query).toContain('q.timestamp >= @startDate');
+    expect(query).toContain('@endDate == null OR q.timestamp < @endDate');
+    expect(query).toContain('AVERAGE(q.responseTime)');
+  });
+
+  it('leaves the upper bound open when no end date is given', async () => {
+    const db = fakeDb({ avgTime: 42, count: 1 });
+    const store = createAnalyticsStore({ getDb: () => db });
+
+    await store.averageResponseTime('2026-01-01T00:00:00.000Z');
+
+    expect(db.query.mock.calls[0][1]).toEqual({ startDate: '2026-01-01T00:00:00.000Z', endDate: null });
+  });
+
+  it('falls back to a zero average and count when the window is empty', async () => {
+    const store = createAnalyticsStore({ getDb: () => fakeDb(undefined) });
+
+    await expect(store.averageResponseTime('a', 'b')).resolves.toEqual({ avgTime: 0, count: 0 });
   });
 });
 

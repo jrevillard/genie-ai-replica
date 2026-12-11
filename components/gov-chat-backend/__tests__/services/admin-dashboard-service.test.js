@@ -1003,7 +1003,7 @@ describe('AdminDashboardService', () => {
         .mockResolvedValueOnce(createMockCursor([{ updated: true, key: 'm1' }]))
         .mockResolvedValueOnce(createMockCursor([1]))
         .mockResolvedValueOnce(createMockCursor([{ avgTime: 150, count: 10 }]))
-        .mockResolvedValueOnce(createMockCursor([100]))
+        .mockResolvedValueOnce(createMockCursor([{ avgTime: 100, count: 5 }]))
         .mockResolvedValueOnce(createMockCursor([{ updated: true, key: 'd1' }]));
 
       mockFs.statfs.mockResolvedValueOnce({
@@ -1019,6 +1019,8 @@ describe('AdminDashboardService', () => {
       expect(result.metrics.monthlyActiveUsers).toBe(2);
       expect(result.trends).toBeDefined();
       expect(result.trends.activeUsers).toBe(100);
+      // ((150 - 100) / 100) * 100, both windows read in milliseconds.
+      expect(result.trends.responseTime).toBe(50);
       expect(result.trends.errorRate).toBe(-2.5);
       expect(result.resourceUsage).toBeDefined();
       expect(result.healthServices).toHaveLength(6);
@@ -1052,7 +1054,7 @@ describe('AdminDashboardService', () => {
         .mockResolvedValueOnce(createMockCursor([{ updated: true, key: 'm1' }])) // monthly upsert
         .mockResolvedValueOnce(createMockCursor([2])) // MAU previous window
         .mockResolvedValueOnce(createMockCursor([{ avgTime: 100, count: 5 }]))
-        .mockResolvedValueOnce(createMockCursor([100]))
+        .mockResolvedValueOnce(createMockCursor([{ avgTime: 100, count: 5 }]))
         .mockResolvedValueOnce(createMockCursor([{ updated: true, key: 'd1' }])); // daily upsert
 
       mockFs.statfs.mockResolvedValueOnce({

@@ -194,8 +194,6 @@ beforeAll(async () => {
   dbService.getConnection.mockResolvedValue(mockDb);
   queryService.db = mockDb;
   queryService.queries = mockDb.collection();
-  queryService.serviceCategories = mockDb.collection();
-  queryService.services = mockDb.collection();
   queryService.initialized = true;
 
   const { createApp } = require('../index');

@@ -24,6 +24,7 @@ view. JSDoc typedefs only; the module exports nothing (`module.exports = {}`).
 | `conversation-store` | read conversations, messages, query links, folders (detail, list, path of a conversation) | `adapters/arangodb/conversation-store` |
 | `catalog-store`      | translation rows of categories and services                                               | `adapters/arangodb/catalog-store`      |
 | `collection-usage`   | document count and byte size per collection                                               | `adapters/arangodb/collection-usage`   |
+| `scope-catalog`      | resolve EN category/service labels to ids                                                 | `adapters/arangodb/scope-catalog`      |
 
 ## Adding a port
 

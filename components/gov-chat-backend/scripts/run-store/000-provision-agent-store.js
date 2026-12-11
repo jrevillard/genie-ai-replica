@@ -174,7 +174,9 @@ module.exports = {
       // creation - the drift the manifest's own comment says must fail
       // loudly instead of half-working (the agent's demand then refuses
       // every boot).
-      throw new Error('manifest.json is missing "memoryCollections": the array naming which agentCollections carry the memory store\'s indexes is required');
+      throw new Error(
+        'manifest.json is missing "memoryCollections": the array naming which agentCollections carry the memory store\'s indexes is required'
+      );
     }
     await ensureStoreSchema(db, manifest.database, manifest.agentCollections, manifest.memoryCollections);
 

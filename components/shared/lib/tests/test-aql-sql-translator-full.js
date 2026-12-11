@@ -601,6 +601,46 @@ const testSuite = [
     aql: `FOR u IN users RETURN { label: 'a\\'b, c' }`,
     expectedSql: `SELECT 'a\\'b, c' AS label FROM users LET u = @this`
   },
+  {
+    description: '[#2511-4] an attribute named like a clause stays an attribute',
+    // AQL clauses are whitespace-separated: `q.limit` is a field
+    // access, never a LIMIT clause.
+    aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.limit == 3 SORT q.created DESC RETURN q`,
+    expectedSql: `SELECT q FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND q.limit == 3 ORDER BY q.created DESC`
+  },
+  {
+    description: '[#2515-6] a DISTINCT projection projects the payload',
+    // The DISTINCT prefix is stripped from the projection and re-emitted
+    // before it - never a raw brace literal.
+    aql: `RETURN DISTINCT { a: b }`,
+    expectedSql: `SELECT DISTINCT b AS a`
+  },
+  {
+    description: '[#2515-7] a DISTINCT projection in a FOR loop',
+    aql: `FOR trans IN serviceTranslations FILTER trans.serviceId == @k RETURN DISTINCT { label: trans.translation }`,
+    expectedSql: `SELECT DISTINCT trans.translation AS label FROM serviceTranslations LET trans = @this WHERE trans.serviceId == :k`
+  },
+  {
+    description: '[#2515-8] LENGTH() without an argument does not throw',
+    // A degenerate query translates to itself instead of crashing the
+    // translator on a missing operand.
+    aql: `RETURN LENGTH()`,
+    expectedSql: `SELECT LENGTH()`
+  },
+  {
+    description: '[#2515-9] a function name inside a literal stays literal',
+    // The function translation never rewrites text inside a string
+    // literal: the value is data, not a call.
+    aql: `FOR u IN users RETURN { label: 'DATE_NOW()' }`,
+    expectedSql: `SELECT 'DATE_NOW()' AS label FROM users LET u = @this`
+  },
+  {
+    description: '[#2515-10] a top LET whose value is a subquery',
+    // The LET value holds a subquery with its own RETURN: the value is
+    // the subquery, the projection is the top-level RETURN.
+    aql: `LET mine = ( FOR m IN convs FILTER m.x == 1 RETURN m.id ) RETURN { k: mine }`,
+    expectedSql: `WITH mine AS (SELECT m.id FROM convs LET m = @this WHERE m.x == 1) SELECT mine AS k`
+  },
 
   // --- from query-service.js (12 tests) ---
   {

@@ -74,6 +74,9 @@ class AqlToSqlTranslator {
 
   _handleLength(args) {
     const arg = args[0];
+    // LENGTH() carries no argument: the function text passes through
+    // unchanged rather than crashing on a missing operand (review #2515).
+    if (!arg) return 'LENGTH()';
     if (arg.trim().toUpperCase().startsWith('FOR ')) {
       const subquery = this.translateQuery(arg, {}).sql;
       return `COUNT() FROM (${subquery})`;
@@ -273,7 +276,9 @@ class AqlToSqlTranslator {
 
   /**
    * The clause keyword starting at `index`, or null. A keyword glued to
-   * an identifier (a name that merely contains it) is not a keyword.
+   * surrounding text is not a keyword: AQL clauses are
+   * whitespace-separated, so an attribute named `sort` or `limit`
+   * (`q.limit == 3`) is a field access, never a clause boundary.
    *
    * @param {string} upper - the uppercased text
    * @param {string} text - the original text
@@ -286,7 +291,7 @@ class AqlToSqlTranslator {
       if (!upper.startsWith(kw, index)) continue;
       const end = index + kw.length;
       if (end < text.length && /[a-zA-Z0-9_]/.test(text[end])) continue;
-      if (index > 0 && /[a-zA-Z0-9_]/.test(text[index - 1])) continue;
+      if (index > 0 && !/\s/.test(text[index - 1])) continue;
       return kw;
     }
     return null;
@@ -302,6 +307,28 @@ class AqlToSqlTranslator {
     return this._splitClauses(list, [], true)
       .map((segment) => segment.content)
       .filter((content) => content !== '');
+  }
+
+  /**
+   * Whether the text is ONE parenthesized group — it opens with '(' and
+   * that parenthesis closes at the very end — so `f(x)` and `(a) + (b)`
+   * are not. A LET value of this shape is a subquery: the translation
+   * sees the query inside, not the parentheses.
+   *
+   * @param {string} expr - the expression to test
+   * @returns {boolean} true when the expression is one group
+   */
+  _isParenGroup(expr) {
+    if (!expr.startsWith('(') || !expr.endsWith(')')) return false;
+    let depth = 0;
+    for (let i = 0; i < expr.length; i++) {
+      if (expr[i] === '(') depth++;
+      else if (expr[i] === ')') {
+        depth--;
+        if (depth === 0) return i === expr.length - 1;
+      }
+    }
+    return false;
   }
 
   /**
@@ -362,44 +389,57 @@ class AqlToSqlTranslator {
 
   /**
    * Translate an AQL RETURN projection into the SQL select list: each
-   * `field: value` pair becomes a `value AS field` column.
+   * `field: value` pair becomes a `value AS field` column. A leading
+   * `DISTINCT` is stripped from the projection and re-emitted before it,
+   * so `RETURN DISTINCT { ... }` projects the payload, never raw braces
+   * (#2515 review).
    */
   _translateReturnProjection(expr) {
-    const entries = this._splitProjectionEntries(expr);
-    if (!entries) {
-      return this._translateExpression(expr.trim());
-    }
-    return entries
-      .map(({ alias, value }) => `${this._translateProjectionValue(value || alias)} AS ${alias}`)
-      .join(', ');
+    const trimmed = expr.trim();
+    const distinct = /^DISTINCT\s+/i.test(trimmed);
+    const payload = distinct ? trimmed.replace(/^DISTINCT\s+/i, '') : trimmed;
+    const entries = this._splitProjectionEntries(payload);
+    const projected = entries
+      ? entries.map(({ alias, value }) => `${this._translateProjectionValue(value || alias)} AS ${alias}`).join(', ')
+      : this._translateExpression(payload);
+    return distinct ? `DISTINCT ${projected}` : projected;
   }
 
   _translateTopLet(sql, params) {
     logger.debug(`[AQL_TRANSLATE_TOP_LET] Starting top-level LET translation for: ${sql}`);
     const withClauses = [];
-    let current = sql;
-    let match;
-    // The RETURN the projection applies to is the TOP-LEVEL one: a LET
-    // value can hold a subquery with its own RETURN, and the first
-    // RETURN in the text belongs to that subquery (#2515).
-    const returnSegment = this._splitClauses(sql, ['RETURN']).find((segment) => segment.keyword === 'RETURN');
-    let returnExpr = returnSegment ? returnSegment.content : '';
-    while ((match = current.match(/LET\s+(\w+)\s*=\s*(.+?)(?=\s+LET\s+|\s+RETURN\s+|$)/i))) {
-      const varName = match[1];
-      let expr = match[2].trim();
+    // The clauses are read at top level: a LET value can hold a
+    // subquery with its own LET/RETURN, and those belong to the value,
+    // not to this query's clause list (#2515). The RETURN the
+    // projection applies to is the TOP-LEVEL one for the same reason.
+    const segments = this._splitClauses(sql, ['LET', 'RETURN']);
+    for (const segment of segments) {
+      if (segment.keyword !== 'LET') continue;
+      const letMatch = segment.content.match(/^(\w+)\s*=\s*(.+)$/);
+      if (!letMatch) continue;
+      const varName = letMatch[1];
+      let expr = letMatch[2].trim();
       let isArrayIndex = false;
       if (expr.endsWith('[0]')) {
         isArrayIndex = true;
         expr = expr.slice(0, -3).trim();
+      }
+      if (this._isParenGroup(expr)) {
+        // A parenthesized subquery value: the translation sees the
+        // query inside the parentheses, not the parentheses.
+        expr = expr.slice(1, -1).trim();
       }
       let translatedExpr = this.translateQuery(expr, params).sql;
       if (isArrayIndex) {
         translatedExpr = `(${translatedExpr})[0]`;
       }
       withClauses.push(`${varName} AS (${translatedExpr})`);
-      returnExpr = returnExpr.replace(new RegExp(`\\b${escapeRegExp(varName)}\\b`, 'g'), varName); // nosemgrep: eslint.detect-non-literal-regexp
-      current = current.substring(match.index + match[0].length).trim();
     }
+    const returnSegment = segments.find((segment) => segment.keyword === 'RETURN');
+    // No top-level RETURN (the query is not valid AQL): the first
+    // RETURN in the text is the old fallback, kept for that degenerate
+    // shape.
+    const returnExpr = returnSegment ? returnSegment.content : sql.match(/RETURN\s+(.+)/i)?.[1] || '';
     const translatedReturn = this._translateReturnProjection(returnExpr);
     const finalSql = `WITH ${withClauses.join(', ')} SELECT ${translatedReturn}`;
     logger.debug(`[AQL_TRANSLATE_TOP_LET] Translated to: ${finalSql}`);
@@ -621,9 +661,6 @@ class AqlToSqlTranslator {
     if (clauseList.find((c) => c.type === 'RETURN')) {
       returnContent = clauseList.find((c) => c.type === 'RETURN').content;
       selectClause = this._translateReturnProjection(returnContent);
-      if (returnContent.startsWith('DISTINCT ')) {
-        selectClause = `DISTINCT ${this._translateExpression(returnContent.replace(/^DISTINCT\s+/i, ''))}`;
-      }
       if (returnContent === 'NEW') {
         finalSql += ' RETURN AFTER';
       } else if (returnContent === 'OLD') {
@@ -816,8 +853,69 @@ class AqlToSqlTranslator {
     return clauseList;
   }
 
+  /**
+   * The character spans of the string literals in an expression ('…' or
+   * "…", backslash escapes included). Text inside a span is a VALUE:
+   * the function translation never rewrites it, so a returned value
+   * like 'CONCAT(a,b)' stays the value it is (#2515 review).
+   *
+   * @param {string} expr - the expression to scan
+   * @returns {number[][]} [start, end) spans, end exclusive
+   */
+  _literalSpans(expr) {
+    const spans = [];
+    let quote = null;
+    let start = -1;
+    let i = 0;
+    while (i < expr.length) {
+      const char = expr[i];
+      if (quote) {
+        if (char === '\\' && i + 1 < expr.length) {
+          i += 2;
+          continue;
+        }
+        if (char === quote) {
+          spans.push([start, i + 1]);
+          quote = null;
+        }
+        i++;
+        continue;
+      }
+      if (char === "'" || char === '"') {
+        quote = char;
+        start = i;
+      }
+      i++;
+    }
+    return spans;
+  }
+
+  /**
+   * Replace the regex matches that START outside a string literal. A
+   * match inside a literal is literal content and passes through
+   * unchanged — `CONCAT('a,b', c)` still translates (its match starts
+   * in code), while `'CONCAT(a,b)'` (a whole literal) does not.
+   *
+   * @param {string} expr - the expression to rewrite
+   * @param {RegExp} regex - a global regex
+   * @param {Function} replacer - (matchText, matchArray) => replacement
+   * @returns {string} the rewritten expression
+   */
+  _replaceOutsideLiterals(expr, regex, replacer) {
+    const spans = this._literalSpans(expr);
+    let result = '';
+    let last = 0;
+    for (const match of expr.matchAll(regex)) {
+      const start = match.index;
+      if (spans.some(([from, to]) => start >= from && start < to)) continue;
+      result += expr.slice(last, start) + replacer(match[0], match);
+      last = start + match[0].length;
+    }
+    return result + expr.slice(last);
+  }
+
   _translateExpression(expr) {
-    expr = expr.replace(/\[\*\]/g, '[]');
+    expr = this._replaceOutsideLiterals(expr, /\[\*\]/g, () => '[]');
     let oldExpr;
     let iterations = 0;
     const maxIterations = 100; // Prevent infinite loops
@@ -825,8 +923,8 @@ class AqlToSqlTranslator {
       oldExpr = expr;
       for (const [key, value] of Object.entries(this.functionMap)) {
         const regex = new RegExp(`${escapeRegExp(key)}\\s*\\(\\s*([^)]*)\\s*\\)`, 'gi'); // nosemgrep: eslint.detect-non-literal-regexp
-        expr = expr.replace(regex, (m, argsStr) => {
-          const argArr = this._splitTopLevel(argsStr);
+        expr = this._replaceOutsideLiterals(expr, regex, (m, match) => {
+          const argArr = this._splitTopLevel(match[1]);
           const translatedArgs = argArr.map((arg) => this._translateExpression(arg.trim()));
           if (typeof value === 'function') {
             return value(translatedArgs);

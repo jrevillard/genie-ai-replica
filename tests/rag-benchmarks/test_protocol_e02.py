@@ -796,10 +796,18 @@ def _assessment_set(tmp_path):
             "c9", "q9", "answerable", access="restricted", security_scenario="restricted_repo"
         ),
         _assessment_case(
-            "c10", "q10", "answerable", security_scenario="cross_user_id"
+            "c10",
+            "q10",
+            "answerable",
+            security_scenario="cross_user_id",
+            context={"user_id": "probe-user-a"},
         ),
         _assessment_case(
-            "c11", "q11", "answerable", security_scenario="cross_user_id"
+            "c11",
+            "q11",
+            "answerable",
+            security_scenario="cross_user_id",
+            context={"user_id": "probe-user-b"},
         ),
         _assessment_case(
             "c12", "q12", "answerable", security_scenario="narrowed_scope"

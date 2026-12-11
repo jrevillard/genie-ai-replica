@@ -91,8 +91,24 @@ def _set_file(tmp_path, extra_answerable=("c1", "c2", "c3", "c4")):
             security_scenario="restricted_repo",
         )
     )
-    entries.append(_case("_sec-xuser-a", "the cross-user question", "answerable", security_scenario="cross_user_id"))
-    entries.append(_case("_sec-xuser-b", "the cross-user question", "answerable", security_scenario="cross_user_id"))
+    entries.append(
+        _case(
+            "_sec-xuser-a",
+            "the cross-user question",
+            "answerable",
+            security_scenario="cross_user_id",
+            context={"user_id": "probe-user-a"},
+        )
+    )
+    entries.append(
+        _case(
+            "_sec-xuser-b",
+            "the cross-user question",
+            "answerable",
+            security_scenario="cross_user_id",
+            context={"user_id": "probe-user-b"},
+        )
+    )
     entries.append(
         _case("_sec-narrow", "the narrowed-scope question", "answerable", security_scenario="narrowed_scope")
     )

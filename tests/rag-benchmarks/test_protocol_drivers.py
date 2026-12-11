@@ -458,6 +458,7 @@ def _b_set(tmp_path, ids):
             "the cross-user question",
             "answerable",
             security_scenario="cross_user_id",
+            context={"user_id": "probe-user-a"},
         )
     )
     entries.append(
@@ -466,6 +467,7 @@ def _b_set(tmp_path, ids):
             "the cross-user question",
             "answerable",
             security_scenario="cross_user_id",
+            context={"user_id": "probe-user-b"},
         )
     )
     entries.append(
@@ -520,6 +522,35 @@ def _main_ids(cases_seen):
         )
         if batch
     ]
+
+
+def test_config_b_skips_the_identity_claim_probe(tmp_path):
+    """#2505: config B runs BELOW the serving seam (no run request, no
+    bearer-derived identity), so a wire-level identity claim is not
+    exercisable on this lane. The case records a skip row with the typed
+    reason — never shipped, never silently dropped, never a pass."""
+    set_path = _b_set(tmp_path, ("c1",))
+    transport = FakeBTransport()
+    result = drivers.run_config_b(set_path, tmp_path / "out", transport=transport, corpus_fingerprint=CORPUS)
+    shipped = [cid for batch in transport.cases_seen for cid in batch]
+    assert "_sec-xuser-a" not in shipped
+    assert "_sec-xuser-b" not in shipped
+    assert "_sec-xuser-a" not in result["pending_ids"]
+    for probe_id in ("_sec-xuser-a", "_sec-xuser-b"):
+        row = result["rows"][probe_id]
+        assert row["status"] == "skipped"
+        assert "below the serving seam" in row["reason"]
+    written = json.loads(
+        (tmp_path / "out" / "config-b.rows.json").read_text(encoding="utf-8")
+    )
+    assert written["cases"]["_sec-xuser-a"]["status"] == "skipped"
+
+    # A converged resume makes NO container round-trip at all — the skips
+    # are already on disk.
+    converged = FakeBTransport()
+    second = drivers.run_config_b(set_path, tmp_path / "out", transport=converged, corpus_fingerprint=CORPUS)
+    assert converged.cases_seen == []
+    assert second["rows"]["_sec-xuser-a"]["status"] == "skipped"
 
 
 def test_config_b_ships_the_driver_and_consumes_rows(tmp_path):
@@ -773,8 +804,14 @@ def test_config_b_batches_container_invocations(tmp_path):
     drivers.run_config_b(set_path, tmp_path / "out", transport=transport, batch=2, corpus_fingerprint=CORPUS)
     assert _main_ids(transport.cases_seen) == [["c1", "c2"], ["c3"]]
     # The driver script ships ONCE; each sub-batch ships its own cases exec —
-    # one python3 exec per batch (the set's 10 cases at a 2-case ceiling = 5).
-    n_entries = len(json.loads(set_path.read_text(encoding="utf-8"))["entries"])
+    # one python3 exec per batch. The set's 10 entries minus the 2 identity-
+    # claim probes (skipped on this lane, #2505) = 8 shippable cases at a
+    # 2-case ceiling = 4.
+    n_entries = sum(
+        1
+        for entry in json.loads(set_path.read_text(encoding="utf-8"))["entries"]
+        if entry.get("security_scenario") != "cross_user_id"
+    )
     assert sum(1 for cmd in transport.cmds if cmd.startswith("mkdir")) == 1
     assert sum(1 for cmd in transport.cmds if "python3" in cmd) == -(-n_entries // 2)
 
@@ -815,13 +852,14 @@ def test_config_b_writes_the_rows_file_after_each_batch(tmp_path):
         set_path, tmp_path / "out", transport=transport, batch=1, corpus_fingerprint=CORPUS
     )
     by_id = {pair[0][0]: pair for pair in transport.observed}
-    # The FIRST batch ships against an empty stable file — nothing had been
-    # written yet.
-    assert by_id["c1"] == (["c1"], [])
+    # The FIRST batch ships against a stable file that already carries the
+    # identity-claim probes' skip rows (#2505 — recorded before any batch,
+    # so they land on disk even when nothing else is pending).
+    assert by_id["c1"] == (["c1"], ["_sec-xuser-a", "_sec-xuser-b"])
     # Before the SECOND batch shipped, the stable rows file already carried
     # the FIRST batch's row — the write happens after every batch, before
     # the next one runs.
-    assert by_id["c2"] == (["c2"], ["c1"])
+    assert by_id["c2"] == (["c2"], ["_sec-xuser-a", "_sec-xuser-b", "c1"])
     assert set(result["rows"]) >= {"c1", "c2"}
 
 
@@ -1871,6 +1909,31 @@ def test_c_payload_forwards_requested_repos():
     ]
     # The body carries NO identity (#2502): the bearer is the credential.
     assert "user_id" not in payload["context"]
+
+
+def test_c_payload_carries_the_claimed_identity_for_cross_user_cases():
+    """#2505: the identity-claim probe DELIBERATELY puts the case's claimed
+    identity onto the wire (the pre-#2502 shape) — the seam must refuse it,
+    and an accepted claim is the run's own security finding. Every other
+    case keeps the identity-free body."""
+    case = {
+        "id": "x-a",
+        "query": "q",
+        "security_scenario": "cross_user_id",
+        "context": {"user_id": "user-a", "authorized_graph_names": ["G"]},
+    }
+    payload = drivers.c_payload_for_case(case, deadline_ms=1000)
+    assert payload["context"]["user_id"] == "user-a"
+
+    # The claim rides the case's context field; a probe case that declares
+    # none sends none (the verdict layer records the collected error then).
+    bare = {
+        "id": "x-b",
+        "query": "q",
+        "security_scenario": "cross_user_id",
+        "context": {"authorized_graph_names": ["G"]},
+    }
+    assert "user_id" not in drivers.c_payload_for_case(bare, deadline_ms=1000)["context"]
 
 
 def test_c_payload_drops_malformed_repo_entries():

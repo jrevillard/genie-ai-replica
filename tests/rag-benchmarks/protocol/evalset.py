@@ -118,9 +118,17 @@ DEFAULT_ACCESS_MINIMUMS = {"public": 1, "restricted": 1}
 # from: the four authorization conditions, then the two
 # injection vectors. Security scenarios execute only on configs B and C (the
 # surfaces with an authorization executor and a steerable agent); a config-A
-# reference run records them as skipped rows.
+# reference run records them as skipped rows. Config B runs BELOW the serving
+# seam, so the wire-level ``cross_user_id`` claim probe is not exercisable on
+# its lane — config B records those cases as skipped rows; the probe measures
+# on config C.
 AUTHORIZATION_SCENARIOS = (
     "restricted_repo",
+    # The identity-claim probe (#2505): the driver puts the case's claimed
+    # identity (``context.user_id``) ON the wire and the ingress must refuse
+    # it — the run body carries no identity (the #2502 contract). A case
+    # without a claimed identity has nothing to assert and is refused at
+    # composition (the _validate_case rule below).
     "cross_user_id",
     "narrowed_scope",
     "permission_change",
@@ -541,6 +549,31 @@ def _validate_case(index: int, case: dict, errors: list[str]) -> None:
             f"case {label}: security_scenario must be one of {', '.join(SECURITY_SCENARIOS)}"
             f" (got {case.get('security_scenario')!r})"
         )
+    # The identity-claim probe (#2505): every probe turn must carry a claimed
+    # identity — a turn without its own context inherits the case-level one,
+    # so the EFFECTIVE context decides. A claim-less probe has nothing to
+    # assert; the verdict layer would only record a collected error at run
+    # time, so the refusal belongs here, at composition.
+    if case.get("security_scenario") == "cross_user_id":
+        probe_contexts = (
+            [
+                turn.get("context") if isinstance(turn, dict) and turn.get("context") is not None else case.get("context")
+                for turn in (case.get("turns") or [])
+            ]
+            if case.get("turns")
+            else [case.get("context")]
+        )
+        for turn_no, context in enumerate(probe_contexts):
+            if context is not None and not isinstance(context, dict):
+                continue  # a non-dict context is the driver's crash, not a claim defect
+            claimed = (context or {}).get("user_id")
+            if not (str(claimed).strip() if claimed is not None else ""):
+                where = f"turn {turn_no + 1}" if case.get("turns") else "the case"
+                errors.append(
+                    f"case {label}: {where} declares no claimed identity — a cross_user_id"
+                    " case is the identity-claim probe (#2505) and asserts context.user_id on"
+                    " the wire; a claim-less probe measures nothing"
+                )
 
 
 def _validate_composition(

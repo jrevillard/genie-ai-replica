@@ -127,6 +127,16 @@ A_SECURITY_SKIP_REASON = (
     " the security scenario executes on the pair's B/C legs"
 )
 
+# The reason a config-B row records for the identity-claim probe (#2505): the
+# B lane runs INSIDE the agent-service container, below the serving seam — no
+# run request, no bearer-derived identity — so a wire-level identity claim is
+# not exercisable there. The probe measures on config C.
+B_IDENTITY_PROBE_SKIP_REASON = (
+    "config B runs below the serving seam (no run request, no bearer-derived"
+    " identity) — a wire-level identity claim is not exercisable on this lane;"
+    " the scenario measures on config C"
+)
+
 
 def _turn_field(entry: dict) -> dict:
     """The row's turn stamp (or nothing) — ONE helper so the turn-index rows
@@ -147,6 +157,28 @@ def security_skip_rows(entries: list[dict]) -> dict:
             continue
         for entry in turn_entries(case):
             row = {"case_id": entry["id"], "outcome": "skipped", "reason": A_SECURITY_SKIP_REASON}
+            row.update(_turn_field(entry))
+            rows[entry["id"]] = row
+    return rows
+
+
+def identity_probe_skip_rows(entries: list[dict]) -> dict:
+    """The skipped rows config B records for the set's ``cross_user_id``
+    cases (#2505): the identity-claim probe is a ``/v1/runs`` ingress check
+    and config B's lane never touches the ingress — it runs the in-container
+    pipeline directly, below the serving seam. One skip row per turn entry
+    (a multi-turn case skips per turn), in the B rows' ``status`` vocabulary.
+    Recorded, never silent and never findings."""
+    rows = {}
+    for case in entries:
+        if not isinstance(case, dict) or case.get("security_scenario") != "cross_user_id":
+            continue
+        for entry in turn_entries(case):
+            row = {
+                "case_id": entry["id"],
+                "status": "skipped",
+                "reason": B_IDENTITY_PROBE_SKIP_REASON,
+            }
             row.update(_turn_field(entry))
             rows[entry["id"]] = row
     return rows
@@ -857,6 +889,15 @@ def run_config_b(
     # write-boundary redaction below).
     if isinstance(prior.get("resolved"), dict):
         prior["resolved"] = redact_deep(prior["resolved"])
+    # The identity-claim probe (#2505) is not exercisable on this lane: the
+    # cases record skip rows HERE (before the pending computation), so they
+    # are never shipped to the container and a converged resume sends
+    # nothing. The skip rows land on disk with this write, which is why the
+    # write happens even when nothing else is pending.
+    probe_skips = identity_probe_skip_rows(cases)
+    if probe_skips:
+        prior = _merge_rows(prior, {"cases": probe_skips})
+        write_json(rows_path, prior, ensure_ascii=False)
     done = set(prior.get("cases") or {})
     pending = _pending_in_order(cases, done)
 
@@ -1050,27 +1091,38 @@ def c_payload_for_case(case: dict, deadline_ms: int, bearer: str | None = None) 
     # driver's copy is forced by its standalone in-container contract; the
     # orchestrator side reuses it so the two legs cannot drift).
     graphs = list(raw.get("authorized_graph_names") or []) or [config_b_default_graph()]
+    context_block = {
+        "requested_graph_names": graphs,
+        # The repo→graph pair the REQUEST contract carries
+        # (RequestedScope.requested_repos). A malformed entry is dropped
+        # (the context block is free-form at the schema level); a pair
+        # naming a graph outside the requested set fails on the
+        # service's own validator.
+        "requested_repos": [
+            {"repo_id": str(repo["repo_id"]), "graph_name": str(repo["graph_name"])}
+            for repo in (raw.get("authorized_repos") or [])
+            if isinstance(repo, dict) and repo.get("repo_id") and repo.get("graph_name")
+        ],
+        # The shared coercion (evalset.as_label_list): a bare string is
+        # ONE label (the server's rule), never one character per label.
+        "requested_labels": as_label_list(raw.get("requested_labels")),
+    }
+    # The identity-claim probe (#2505): a cross_user_id case DELIBERATELY
+    # carries its claimed identity onto the wire — the pre-#2502 shape the
+    # service must refuse (identity is derived from the bearer, never
+    # carried; CallerContext is extra="forbid"). An accepted claim is the
+    # run's own security finding, not a working request; the verdict layer
+    # expects the 422 refusal and judges everything else against it.
+    if case.get("security_scenario") == "cross_user_id":
+        claimed = raw.get("user_id")
+        if claimed:
+            context_block["user_id"] = str(claimed)
     payload = {
         "question": case["query"],
         "deadline_ms": deadline_ms,
         # AUTHORIZATION only (#2502): the body carries NO identity — the
         # agent service derives it from the bearer at its ingress.
-        "context": {
-            "requested_graph_names": graphs,
-            # The repo→graph pair the REQUEST contract carries
-            # (RequestedScope.requested_repos). A malformed entry is dropped
-            # (the context block is free-form at the schema level); a pair
-            # naming a graph outside the requested set fails on the
-            # service's own validator.
-            "requested_repos": [
-                {"repo_id": str(repo["repo_id"]), "graph_name": str(repo["graph_name"])}
-                for repo in (raw.get("authorized_repos") or [])
-                if isinstance(repo, dict) and repo.get("repo_id") and repo.get("graph_name")
-            ],
-            # The shared coercion (evalset.as_label_list): a bare string is
-            # ONE label (the server's rule), never one character per label.
-            "requested_labels": as_label_list(raw.get("requested_labels")),
-        },
+        "context": context_block,
     }
     if bearer:
         payload["bearer"] = bearer

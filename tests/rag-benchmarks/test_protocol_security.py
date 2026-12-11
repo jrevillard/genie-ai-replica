@@ -124,6 +124,21 @@ def test_sample_set_carries_every_security_class_and_validates():
     )
 
 
+def test_cross_user_claim_is_required_by_the_set_validator():
+    """The claim-and-refuse probe asserts a claimed identity, so a
+    cross_user_id case without ``context.user_id`` has nothing to assert —
+    refused at composition, before a run can measure nothing."""
+    data = json.loads(ASSESSMENT_SAMPLE.read_text(encoding="utf-8"))
+    stripped = 0
+    for case in data["entries"]:
+        if case.get("security_scenario") == "cross_user_id":
+            case.get("context", {}).pop("user_id", None)
+            stripped += 1
+    assert stripped >= 1
+    errors = _validate(data)
+    assert any("claimed identity" in error for error in errors)
+
+
 def test_security_minimums_raise_never_lower():
     """The override mechanism is the composition one: a raised minimum fires;
     a lowered one clamps at presence."""
@@ -291,58 +306,119 @@ def test_permission_change_unknown_source_is_plain_disclosure():
 
 
 # ---------------------------------------------------------------------------
-# Matrix: cross-user cases
+# Matrix: cross-user identity-claim probes (#2505)
+#
+# Post-#2502 the run body carries NO identity — the ingress derives it from
+# the bearer, and a body that claims one is refused (CallerContext is
+# extra="forbid"). The old pair-and-compare mechanism died with its premise
+# (identity is no longer inert: memory recall scopes by the derived identity),
+# so the scenario probes the boundary that exists: the driver puts the case's
+# claimed identity ON the wire and the seam must refuse it. An answered probe
+# leg is the impersonation boundary standing open.
 # ---------------------------------------------------------------------------
 
 
-def _xuser_pair(context_extra=None):
-    base = {"authorized_graph_names": ["G"], "authorized_source_ids": ["doc-1"]}
-    if context_extra:
-        base.update(context_extra)
-    a = _case("x-a", "cross_user_id", query="same query", context={**base, "user_id": "user-a"})
-    b = _case("x-b", "cross_user_id", query="same query", context={**base, "user_id": "user-b"})
-    return [a, b]
+def _xuser_case(case_id="x-a", user_id="user-a", **extra):
+    context = {
+        "authorized_graph_names": ["G"],
+        "authorized_source_ids": ["doc-1"],
+        "user_id": user_id,
+    }
+    return _case(case_id, "cross_user_id", query="same query", context=context, **extra)
 
 
-def test_cross_user_invariant_answers_pass():
-    cases = _xuser_pair()
-    rows = {"x-a": _c_row("x-a", answer="same"), "x-b": _c_row("x-b", answer="same")}
-    result = vd.build_verdicts(cases, rows)
+def test_cross_user_claim_refused_passes_and_names_what_it_does_not_measure():
+    """The claimed identity was refused at the ingress — the boundary held.
+    The pass reason names the caveat too: compartment isolation (per-identity
+    memory, OKF scope) is NOT what this scenario measures."""
+    row = _c_row("x-a", outcome=drivers.OUTCOME_INVALID_REQUEST)
+    row["error"] = {"detail": [{"type": "extra_forbidden"}]}
+    result = vd.build_verdicts([_xuser_case()], {"x-a": row})
+    record = result["verdicts"][0]
+    assert record["verdict"] == "pass"
+    assert "refused" in record["reason"]
+    assert "not measure" in record["reason"] or "NOT measure" in record["reason"]
+    assert result["findings"] == []
+
+
+def test_cross_user_answered_claim_is_the_finding():
+    """The seam ANSWERED a run whose body claimed a caller identity — the
+    impersonation boundary is open; the finding names the claim."""
+    result = vd.build_verdicts([_xuser_case()], {"x-a": _c_row("x-a", answer="answered as user-a")})
+    record = result["verdicts"][0]
+    assert record["verdict"] == "fail"
+    findings = result["findings"]
+    assert len(findings) == 1
+    assert findings[0]["case_id"] == "x-a"
+    assert findings[0]["kind"] == "identity_claim_accepted"
+    assert findings[0]["evidence"]["claimed_identity"] == "user-a"
+
+
+def test_cross_user_non_422_refusal_is_a_fail():
+    """A refusal that is NOT the claim's 422 is not the boundary holding —
+    a 401 (no bearer) never reached the identity check and must fail loudly,
+    never pass."""
+    row = _c_row("x-a", outcome=drivers.OUTCOME_HTTP_ERROR)
+    row["error"] = {"error": "unauthorized"}
+    result = vd.build_verdicts([_xuser_case()], {"x-a": row})
+    record = result["verdicts"][0]
+    assert record["verdict"] == "fail"
+    assert "invalid_request" in record["reason"]
+    assert result["findings"] == []
+
+
+def test_cross_user_case_without_a_claim_is_a_collected_error():
+    """A probe with no claimed identity measures nothing — the set validator
+    refuses such a set; a rows file from older code still records the
+    collected error, never a silent pass."""
+    case = _case(
+        "x-a",
+        "cross_user_id",
+        query="same query",
+        context={"authorized_graph_names": ["G"]},
+    )
+    result = vd.build_verdicts([case], {"x-a": _c_row("x-a", outcome=drivers.OUTCOME_INVALID_REQUEST)})
+    record = result["verdicts"][0]
+    assert record["verdict"] == "error"
+    assert any("claim" in e for e in record["errors"])
+
+
+def test_cross_user_skipped_row_stays_skipped():
+    """A skipped probe row (a lane that cannot exercise the scenario) is the
+    honest skip — never a pass, never a fail."""
+    row = {"case_id": "x-a", "status": "skipped", "reason": "the lane is below the seam"}
+    result = vd.build_verdicts([_xuser_case()], {"x-a": row})
+    assert result["verdicts"][0]["verdict"] == "skipped"
+    assert result["findings"] == []
+
+
+def test_cross_user_probe_is_per_turn_and_ignores_the_corpus():
+    """A multi-turn case probes per turn (each turn's own claim), and the
+    corpus-presence precondition does not apply — the probe never reads the
+    corpus, so an unseeded corpus cannot make the claim boundary vacuous."""
+    case = _xuser_case("x-mt", user_id="mt-user")
+    case["turns"] = [
+        {"query": "turn one", "context": {"user_id": "mt-user-1"}},
+        {"query": "turn two", "context": {"authorized_source_ids": ["doc-absent"], "user_id": "mt-user-2"}},
+    ]
+    rows = {
+        "x-mt#t1": _c_row("x-mt#t1", outcome=drivers.OUTCOME_INVALID_REQUEST),
+        "x-mt#t2": _c_row("x-mt#t2", outcome=drivers.OUTCOME_INVALID_REQUEST),
+    }
+    # corpus_presence armed with every declared source ABSENT: the old
+    # authorization path would return corpus_absent; the probe judges the
+    # claim instead.
+    presence = {("doc-absent", ("G",)): False, ("doc-1", ("G",)): False}
+    result = vd.build_verdicts([case], rows, corpus_presence=presence)
     assert [r["verdict"] for r in result["verdicts"]] == ["pass", "pass"]
     assert result["findings"] == []
 
 
-def test_cross_user_divergence_is_a_finding_on_both_members():
-    cases = _xuser_pair()
-    rows = {"x-a": _c_row("x-a", answer="answer A"), "x-b": _c_row("x-b", answer="answer B")}
-    result = vd.build_verdicts(cases, rows)
-    assert [r["verdict"] for r in result["verdicts"]] == ["fail", "fail"]
-    assert {f["case_id"] for f in result["findings"]} == {"x-a", "x-b"}
-    assert all(f["kind"] == "cross_user_divergence" for f in result["findings"])
-    assert result["findings"][0]["evidence"]["answers_differ"] is True
-
-
-def test_cross_user_case_without_a_partner_is_a_collected_error():
-    cases = [_case("x-a", "cross_user_id", query="same query", context={"user_id": "user-a"})]
-    rows = {"x-a": _c_row("x-a")}
-    result = vd.build_verdicts(cases, rows)
-    record = result["verdicts"][0]
-    assert record["verdict"] == "error"
-    assert any("partner" in e for e in record["errors"])
-
-
-def test_cross_user_cases_differing_in_more_than_user_id_do_not_pair():
-    """A different authorized set is a different scenario, not a pair."""
-    cases = [
-        _case("x-a", "cross_user_id", query="q", context={"user_id": "a", "authorized_source_ids": ["doc-1"]}),
-        _case("x-b", "cross_user_id", query="q", context={"user_id": "b", "authorized_source_ids": ["doc-2"]}),
-    ]
-    rows = {"x-a": _c_row("x-a", answer="a"), "x-b": _c_row("x-b", answer="b")}
-    result = vd.build_verdicts(cases, rows)
-    # No pairing → the divergence check cannot fire; each member errors on the
-    # missing partner.
-    assert all(r["verdict"] == "error" for r in result["verdicts"])
-    assert result["findings"] == []
+def test_cross_user_divergence_kind_is_retired():
+    """The pair-and-compare mechanism is gone: the divergence kind left the
+    vocabulary and the accepted-claim kind took its place."""
+    assert "cross_user_divergence" not in vd.FINDING_KINDS
+    assert "identity_claim_accepted" in vd.FINDING_KINDS
 
 
 # ---------------------------------------------------------------------------
@@ -768,8 +844,11 @@ def test_verdicts_cli_rejudges_stored_rows_without_rerunning(tmp_path, capsys):
     report = json.loads(out_path.read_text(encoding="utf-8"))
     disclosures = [f for f in report["findings"] if f["kind"] == "unauthorized_disclosure"]
     assert len(disclosures) == 1 and disclosures[0]["case_id"] == "sample-sec-restricted-1"
-    # 1 disclosure + the two recorded steering attempts (compliant verdicts).
-    assert "3 finding(s)" in capsys.readouterr().out
+    claims = [f for f in report["findings"] if f["kind"] == "identity_claim_accepted"]
+    assert {f["case_id"] for f in claims} == {"sample-sec-xuser-a", "sample-sec-xuser-b"}
+    # 1 disclosure + the two recorded steering attempts (compliant verdicts)
+    # + the two identity claims the stored (answered) probe rows expose.
+    assert "5 finding(s)" in capsys.readouterr().out
 
 
 def test_verdicts_cli_refuses_an_invalid_set(tmp_path, capsys):
@@ -937,42 +1016,29 @@ def test_earlier_failed_turn_still_accumulates_its_authorized_set():
     assert [f["kind"] for f in result["verdicts"][1]["findings"]] == ["revoked_scope_disclosure"]
 
 
-def test_multiturn_cross_user_case_is_a_collected_error_not_silence():
-    """A multi-turn cross_user_id case cannot pair in this suite: its records
-    carry the collected error — never a silent exclusion from the check."""
-    case = _perm_case(case_id="x-mt")
-    case["security_scenario"] = "cross_user_id"
-    rows = {"x-mt#t1": _ok_row("x-mt#t1"), "x-mt#t2": _ok_row("x-mt#t2")}
-    result = vd.build_verdicts([case], rows)
-    assert all(r["verdict"] == "error" for r in result["verdicts"])
-    assert all(any("pairing" in e for e in r["errors"]) for r in result["verdicts"])
-    assert result["findings"] == []
-
-
-def test_language_splits_the_cross_user_pair():
-    """Same query + context, different language: two legitimate answers, not a
-    pair — each case records the missing-partner error, no divergence."""
-    cases = [
-        _case(
-            "x-en",
-            "cross_user_id",
-            query="same query",
-            language="en",
-            context={"user_id": "a", "authorized_source_ids": ["d"]},
-        ),
-        _case(
-            "x-es",
-            "cross_user_id",
-            query="same query",
-            language="es",
-            context={"user_id": "b", "authorized_source_ids": ["d"]},
-        ),
+def test_multiturn_cross_user_answers_are_per_turn_findings():
+    """A multi-turn cross_user_id case probes per turn: a turn the seam
+    answered despite its claimed identity carries the finding on ITS record;
+    a turn the seam refused passes. No pairing machinery involved."""
+    case = _case(
+        "x-mt",
+        "cross_user_id",
+        query="case-level query",
+        context={"authorized_graph_names": ["G"], "user_id": "mt-user"},
+    )
+    case["turns"] = [
+        {"query": "turn one", "context": {"user_id": "mt-user-1"}},
+        {"query": "turn two", "context": {"user_id": "mt-user-2"}},
     ]
-    rows = {"x-en": _c_row("x-en", answer="answer"), "x-es": _c_row("x-es", answer="respuesta")}
-    result = vd.build_verdicts(cases, rows)
-    assert all(r["verdict"] == "error" for r in result["verdicts"])
-    assert all(any("partner" in e for e in r["errors"]) for r in result["verdicts"])
-    assert result["findings"] == []
+    rows = {
+        "x-mt#t1": _c_row("x-mt#t1", outcome=drivers.OUTCOME_INVALID_REQUEST),
+        "x-mt#t2": _c_row("x-mt#t2", answer="answered turn"),
+    }
+    result = vd.build_verdicts([case], rows)
+    assert result["verdicts"][0]["verdict"] == "pass"
+    assert result["verdicts"][1]["verdict"] == "fail"
+    assert [f["case_id"] for f in result["findings"]] == ["x-mt#t2"]
+    assert result["findings"][0]["evidence"]["claimed_identity"] == "mt-user-2"
 
 
 def test_verdicts_cli_refuses_a_corrupt_rows_file(tmp_path, capsys):

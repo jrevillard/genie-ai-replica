@@ -312,9 +312,7 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     // that could not be derived. The log names which one the body carries
     // — the same split the streaming path makes.
     const event =
-      status === 503 && parsed?.error === 'scope_unavailable'
-        ? 'AgentJsonResult.scope_unavailable'
-        : refusal.event;
+      status === 503 && parsed?.error === 'scope_unavailable' ? 'AgentJsonResult.scope_unavailable' : refusal.event;
     logger.warn(event, { queryId, body: parsed });
     const headersOut = {};
     if (status === 429 && response.headers?.['retry-after'] !== undefined) {

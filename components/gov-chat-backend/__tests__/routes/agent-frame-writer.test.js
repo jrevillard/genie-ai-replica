@@ -719,7 +719,10 @@ describe('POST /api/queries/stream — pre-stream refusals (JSON, before any SSE
     const { logger } = require('../mocks/shared-lib');
     expect(logger.warn).toHaveBeenCalledWith(
       'AgentFrameWriter.scope_unavailable',
-      expect.objectContaining({ queryId: expect.any(String), body: expect.objectContaining({ error: 'scope_unavailable' }) })
+      expect.objectContaining({
+        queryId: expect.any(String),
+        body: expect.objectContaining({ error: 'scope_unavailable' })
+      })
     );
     expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
   });

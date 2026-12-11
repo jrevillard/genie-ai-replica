@@ -386,6 +386,10 @@ class ServiceCategoryService {
   async getAllCategoriesWithServices(locale = 'en') {
     await this.init();
     try {
+      // ?locale=en&locale=fr arrives as an array: that is a bad request.
+      if (typeof locale !== 'string') {
+        throw new ValidationError('locale must be a single string');
+      }
       const upperLocale = locale.toUpperCase();
       logger.info(`Fetching all categories with services for locale ${upperLocale}`);
 

@@ -62,7 +62,10 @@ describe('adapters/arangodb catalog-store', () => {
     expect(tree).toEqual([{ catKey: 'c1', children: [] }]);
     const [template] = db.query.mock.calls[0];
     expect(template.query).toContain('FOR category IN serviceCategories');
-    expect(Object.values(template.bindVars)).toEqual(expect.arrayContaining(['fr']));
+    // The locale reaches BOTH translation filters (category and service);
+    // arangojs dedupes the identical bind, so count the filter uses.
+    expect(template.query.match(/t\.code == @/g)).toHaveLength(2);
+    expect(Object.values(template.bindVars)).toContain('fr');
   });
 
   it('runs the GC pass only on an explicit replace', async () => {

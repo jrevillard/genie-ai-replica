@@ -107,6 +107,8 @@ function createCatalogStore({ getDb }) {
         // ENGLISH one otherwise. An entity with neither keeps a null name —
         // it has nothing to show and nothing to scope on.
         LET categoryName = LENGTH(TRIM(categoryTranslation)) > 0 ? categoryTranslation : categoryNameEN
+        // The LET's own name is not in scope inside its expression: the
+        // FOR below iterates the services COLLECTION.
         LET services = (
           FOR edge IN categoryServices
             FILTER edge._from == category._id

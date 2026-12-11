@@ -3,6 +3,7 @@
 // its logging and error policy.
 const { aql } = require('arangojs');
 const { documentKey } = require('./document-key');
+const { QUERIES_COLLECTION } = require('./collections');
 const { drain } = require('./cursor');
 const { inTransaction } = require('./transaction');
 const { NotFoundError } = require('../../domain/errors');
@@ -24,7 +25,7 @@ const lastMessageOf = (convRef) => aql`
 const queryLinkTraversal = (messageRef) => aql`
   FOR edge IN queryMessages
     FILTER edge._to == ${messageRef}
-    FOR q IN queries
+    FOR q IN queries // the literal: an interpolated name would become a bind value
       FILTER q._id == edge._from
 `;
 
@@ -166,7 +167,7 @@ function createConversationStore({ getDb }) {
     },
 
     async findQueryOwner(queryId) {
-      const ownerIds = await all(aql`FOR q IN queries FILTER q._key == ${documentKey(queryId)} RETURN q.userId`);
+      const ownerIds = await all(aql`FOR q IN queries FILTER q._key == ${documentKey(queryId)} RETURN q.userId`); // the literal: an interpolated name would become a bind value
       // `found` is separate from the owner: a document without userId exists
       // but has no owner to compare against.
       return { found: ownerIds.length > 0, ownerId: ownerIds[0] };
@@ -589,7 +590,7 @@ function createConversationStore({ getDb }) {
     async findQuery(queryId) {
       const key = queryDocKey(queryId);
       try {
-        return await getDb().collection('queries').document(key);
+        return await getDb().collection(QUERIES_COLLECTION).document(key);
       } catch (error) {
         // 1202 = document not found; a 404 for a missing collection or
         // database is an infrastructure fault and stays a 500.

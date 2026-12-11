@@ -146,7 +146,11 @@
           "
         />
       </p>
-      <p v-if="nearDupPartial" class="okf-step-validate__partial" data-test-id="okf-validate-near-dup-partial">
+      <p
+        v-if="nearDupPartial && validationIssues.length > 0"
+        class="okf-step-validate__partial"
+        data-test-id="okf-validate-near-dup-partial"
+      >
         {{
           translate(
             'okf.editor.dedup.partial',
@@ -154,7 +158,7 @@
           )
         }}
       </p>
-      <p v-if="validationIssues.length === 0" class="okf-step-validate__all-clear">
+      <p v-if="validationIssues.length === 0 && !nearDupPartial" class="okf-step-validate__all-clear">
         {{ translate('okf.validation.headline.ok', 'Looks good. Nothing to fix.') }}
       </p>
       <ul class="okf-step-validate__issue-list">
@@ -682,6 +686,14 @@ export default {
         return this.translate('okf.validation.headline.warnings', '{n} thing(s) need your review').replace(
           '{n}',
           String(warnings)
+        );
+      // #2203 — a PARTIAL scan never earns the all-clear: the near-duplicate
+      // check that found nothing may simply not have run. The panel says
+      // the scan was partial instead of claiming there is nothing to fix.
+      if (this.nearDupPartial)
+        return this.translate(
+          'okf.editor.dedup.partial',
+          'The near-duplicate scan hit its comparison cap — these groups may be partial.'
         );
       return this.translate('okf.validation.headline.ok', 'Looks good. Nothing to fix.');
     },

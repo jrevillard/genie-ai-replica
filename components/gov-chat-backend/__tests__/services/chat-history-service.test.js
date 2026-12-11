@@ -1177,9 +1177,12 @@ describe('ChatHistoryService', () => {
       expect(result.success).toBe(true);
       expect(result.conversationLinksDeleted).toBe(3);
 
-      // Verify folderConversations.remove called for each link, by key
-      const removedKeys = mockFolderConversations.remove.mock.calls.map(([key]) => key);
-      expect(removedKeys).toEqual(expect.arrayContaining(['fc-1', 'fc-2', 'fc-3']));
+      // The links are removed in one query, by key set.
+      const linkRemoval = mockDb.query.mock.calls
+        .map(([template]) => template)
+        .find((template) => template.strings && template.strings.join('').includes('FILTER edge._key IN'));
+      expect(linkRemoval).toBeDefined();
+      expect(linkRemoval.values.flat()).toEqual(expect.arrayContaining(['fc-1', 'fc-2', 'fc-3']));
 
       // Verify folders.remove called once for the folder itself
       expect(mockFolders.remove).toHaveBeenCalledWith('folder-1');

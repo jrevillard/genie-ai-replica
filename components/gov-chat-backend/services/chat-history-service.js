@@ -932,6 +932,9 @@ class ChatHistoryService {
    */
   async deleteFolder(folderId, userId, deleteContents = false, userKey, visited = new Set()) {
     try {
+      // The entry folder counts as visited: a cycle back to it would otherwise
+      // delete it twice and fail the outer removal.
+      visited.add(folderId);
       logger.info(`Deleting folder ${folderId} for user ${userId}, deleteContents: ${deleteContents}`);
 
       // Verify the user has permission to delete this folder
@@ -964,6 +967,8 @@ class ChatHistoryService {
             await this.deleteFolder(childKey, userId, true, userKey, visited);
           } catch (error) {
             logger.warn(`Error deleting child folder ${childKey}: ${error.message}`);
+            // The parent is going anyway: leave the survivor reachable.
+            await this.conversationStore.updateFolder(childKey, { parentFolderId: null });
           }
         }
       }

@@ -904,8 +904,15 @@ function createConversationStore({ getDb }) {
       const folderKey = documentKey(folderId);
       const folderFullId = `folders/${folderKey}`;
       return inTransaction(db, ['folders', 'userFolders', 'folderConversations'], async (trx) => {
-        for (const key of linkKeys) {
-          await trx.step(() => db.collection('folderConversations').remove(key));
+        if (linkKeys.length > 0) {
+          // One query: an edge already gone is simply not matched.
+          await trx.step(() =>
+            db.query(aql`
+              FOR edge IN folderConversations
+                FILTER edge._key IN ${linkKeys}
+                REMOVE edge IN folderConversations
+            `)
+          );
         }
         await trx.step(() =>
           db.query(aql`
@@ -923,7 +930,14 @@ function createConversationStore({ getDb }) {
             `)
           );
         }
-        await trx.step(() => db.collection('folders').remove(folderKey));
+        await trx.step(async () => {
+          try {
+            await db.collection('folders').remove(folderKey);
+          } catch (error) {
+            // A concurrent delete already did it.
+            if (error.errorNum !== 1202) throw error;
+          }
+        });
       });
     },
 

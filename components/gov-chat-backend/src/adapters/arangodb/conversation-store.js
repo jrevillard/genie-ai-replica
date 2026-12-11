@@ -167,7 +167,7 @@ function createConversationStore({ getDb }) {
     },
 
     async findQueryOwner(queryId) {
-      const ownerIds = await all(aql`FOR q IN queries FILTER q._key == ${documentKey(queryId)} RETURN q.userId`);
+      const ownerIds = await all(aql`FOR q IN queries FILTER q._key == ${documentKey(queryId)} RETURN q.userId`); // the literal: an interpolated name would become a bind value
       // `found` is separate from the owner: a document without userId exists
       // but has no owner to compare against.
       return { found: ownerIds.length > 0, ownerId: ownerIds[0] };

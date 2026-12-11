@@ -227,8 +227,9 @@ class AdminDashboardService {
       logger.debug(`Previous MAUs (from ${twoMonthsAgoDate} to ${oneMonthAgoDate}): ${previousMau}`);
 
       // A zero baseline is a measurement: the percent change is undefined
-      // there, so it is reported as no trend -- but the two zeros are told
-      // apart by the presence test, not by falsiness.
+      // there, so it is reported as no trend. (The connector collapses an
+      // absent measurement to 0, so the two zeros stay indistinguishable
+      // here -- the explicit test documents the intent, not an observable.)
       activeUsersTrend =
         previousMau != null && previousMau !== 0
           ? (((activeUsersValue - previousMau) / previousMau) * 100).toFixed(2)

@@ -84,7 +84,6 @@ describe('adapters/arangodb analytics-store — response time', () => {
     expect(query).toContain('q.timestamp >= @startDate');
     expect(query).toContain('@endDate == null OR q.timestamp < @endDate');
     expect(query).toContain('AVERAGE(q.responseTime)');
-    // Both windows share ONE unit: the connector never rescales.
   });
 
   it('leaves the upper bound open when no end date is given', async () => {

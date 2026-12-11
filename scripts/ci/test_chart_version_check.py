@@ -585,3 +585,40 @@ def test_an_unreadable_range_with_a_bumped_change_still_fails_loudly(tmp_path):
     code, first = _run(repo, "mr", "0" * 40)
     assert code == 1
     assert first.startswith("FAIL: the chart history this change lives in could not be read")
+
+
+def test_the_failure_message_names_the_fetch_knob_and_its_value(tmp_path):
+    """The unreadable-range failure names the sizing knob AND the value
+    it ran at, so the reader of a red job knows which knob to raise
+    without opening the job config (the fix review of becc8be53)."""
+    source = tmp_path / "knob-source"
+    source.mkdir()
+    _history(source, [CHART_NOBUMP], main_count=0)
+    shallow = tmp_path / "knob-checkout"
+    shallow.mkdir()
+    _git(shallow, "init", "-q", "-b", "main")
+    _git(shallow, "remote", "add", "origin", f"file://{source}")
+    _git(
+        shallow,
+        "fetch",
+        "-q",
+        "--depth",
+        "1",
+        "origin",
+        "+refs/heads/feature:refs/remotes/origin/feature",
+    )
+    _git(shallow, "checkout", "-q", "--detach", "FETCH_HEAD")
+    env = dict(os.environ)
+    env["CHART_HISTORY_DEPTH"] = "777"
+    proc = subprocess.run(
+        [sys.executable, str(SCRIPT), CHART],
+        cwd=shallow,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+    output = proc.stdout.strip()
+    assert proc.returncode == 1
+    assert output.startswith("FAIL: the chart history could not be diffed")
+    assert "CHART_HISTORY_DEPTH=777" in output

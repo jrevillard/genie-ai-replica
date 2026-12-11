@@ -70,8 +70,8 @@ data:
     cluster bootstrap prerequisite) and the next reconcile brings the
     tiers up on their own. This record covers the vmoperator's CRs
     only — the Grafana tier keeps its own operator prerequisite (the
-    grafana-operator, see this release's grafana-operator-prereq
-    record).
+    grafana-operator, see this release's
+    grafana-prereq record).
 {{- end }}
 {{- $grafanaMissing := list -}}
 {{- range (list "Grafana" "GrafanaDatasource" "GrafanaFolder" "GrafanaDashboard" "GrafanaAlertRuleGroup") }}

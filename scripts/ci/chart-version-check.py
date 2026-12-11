@@ -76,13 +76,15 @@ def git(*args):
 
 
 def history_bound():
-    """The depth the job's history fetch reached.
+    """The depth the job's history fetch reached, named with its knob.
 
     The CI job exports it (CHART_HISTORY_DEPTH) because the bound is the
-    operator's sizing knob; naming it in the failure tells the reader
-    which knob to raise without hunting through the job log.
+    operator's sizing knob; naming the variable AND its value in the
+    failure makes the remedy self-sufficient — the reader knows which
+    knob to raise without opening the job config.
     """
-    return os.environ.get("CHART_HISTORY_DEPTH", "the job's fetch bound")
+    depth = os.environ.get("CHART_HISTORY_DEPTH")
+    return f"CHART_HISTORY_DEPTH={depth}" if depth else "the job's fetch bound"
 
 
 def chart_version(ref, chart):

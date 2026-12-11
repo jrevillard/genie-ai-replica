@@ -718,20 +718,20 @@ async function ingestRepoConcepts(repo_id, input, actor) {
     // of the interrupted-conversion sweep (#2520's retry of a failed boot
     // sweep) would flip a LIVE import's record to failed mid-run. The entry
     // is ref-counted (a second import on the same repo is not refused) and
-    // the record's own close ends it (closeZipRecord below); the finally
-    // covers an import that dies before its close — without it a dead
-    // import's entry would keep the #2520 retry idle on this replica for
-    // the rest of the process. Conservative either way: the sweep waits
-    // instead of running.
-    if (input && input.zip) {
-      require('./crawl-conversion-service').beginZipRun(repo_id);
-    }
+    // the record's own close ends it (closeZipRecord below) — including an
+    // async-curation close that lands on the background tail, AFTER this
+    // function returned. The catch releases only for an import that DIED
+    // before its close: without it a dead import's entry would keep the
+    // #2520 retry idle on this replica for the rest of the process. (A
+    // close that already ran makes it a no-op — the refcount clamps at
+    // zero.) Conservative either way: the sweep waits instead of running.
     try {
       return await _ingestWithCap(repo_id, input, actor, maxConceptsFromEnv(), span);
-    } finally {
+    } catch (err) {
       if (input && input.zip) {
         require('./crawl-conversion-service').endZipRun(repo_id);
       }
+      throw err;
     }
   });
 }
@@ -858,6 +858,9 @@ async function _ingestWithCap(repo_id, input, actor, maxConcepts = maxConceptsFr
     }
   };
   if (input.zip) {
+    // The sweep's idle gate must see this import (see ingestRepoConcepts):
+    // the zip path takes no conversion reservation (#2523).
+    require('./crawl-conversion-service').beginZipRun(repo_id);
     await zipConvWrite({
       status: 'adding',
       stage: 'adding',
@@ -1063,14 +1066,25 @@ async function _ingestWithCap(repo_id, input, actor, maxConcepts = maxConceptsFr
       )
     );
   };
-  // The zip run's bookkeeping (beginZipRun in ingestRepoConcepts) ends when
-  // the record does: the sweep's idle gate must stop treating the slot as a
-  // live import once the record is terminal. The caller's own finally only
-  // covers an import that dies before its close.
+  // The zip run's bookkeeping (beginZipRun above) ends when the record does:
+  // the sweep's idle gate must stop treating the slot as a live import once
+  // the record is terminal.
   const closeZipRecord = () =>
-    Promise.resolve(writeZipTerminalRecord()).finally(() => {
-      require('./crawl-conversion-service').endZipRun(repo_id);
-    });
+    Promise.resolve(writeZipTerminalRecord())
+      .then((closed) => {
+        // The slot may no longer be this import's (a converting run took it
+        // — #2533): the outcome is then in this log, not on the card. The
+        // same signal the crawl and documents paths log.
+        if (closed && !closed.written && !closed.armed) {
+          logger.warn(
+            "Zip conversion record is no longer this run's — the import's outcome is in this log, not on the repository card",
+            { repo_id }
+          );
+        }
+      })
+      .finally(() => {
+        require('./crawl-conversion-service').endZipRun(repo_id);
+      });
   // ZIP CONVERSION RECORD CLOSE — AFTER the curation pass, so the dashboard
   // card does not flip to completed while labels are still landing (live:
   // the card cleared seconds before curation finished, 2026-09-08). With

@@ -1008,6 +1008,37 @@ describe('ingestService curation provenance (D-G #985)', () => {
     });
   });
 
+  test('every conversion write of the zip run carries the run token, and the close is the OWNERSHIP-scoped statement', async () => {
+    // The record's started_at names the run that owns the shared slot: the
+    // terminal close is scoped to it and the armed sweep matches it. A zip
+    // write without the token would leave the slot owned by whichever
+    // converting run overwrote it last — and this import's close would then
+    // match nothing, while a converting run's close could land on the
+    // import's live record (#2523's false failure).
+    const AdmZip = require('adm-zip');
+    const zip = new AdmZip();
+    zip.addFile('t1.md', Buffer.from('# T1\nBody.'));
+    const summary = await ingestService.ingestRepoConcepts(REPO, { zip: zip.toBuffer().toString('base64') }, ACTOR);
+    if (summary._curationDone) await summary._curationDone;
+
+    const { __mockDb } = require('../shared-lib/db-connection-service');
+    const writes = __mockDb.query.mock.calls.filter(
+      ([text]) => typeof text === 'string' && text.includes('UPDATE doc WITH { conversion')
+    );
+    // The MERGE writes carry the patch under `p`; the ownership-scoped close
+    // carries it under `patch` and names the run's token in its filter.
+    const merges = writes.filter(([, bind]) => bind && bind.p);
+    expect(merges.length).toBeGreaterThanOrEqual(2); // the 'adding' write + a progress write
+    const mergeTokens = new Set(merges.map(([, bind]) => bind.p.started_at));
+    expect(mergeTokens.size).toBe(1); // ONE token for the whole import
+    expect([...mergeTokens][0]).toBeTruthy();
+
+    const closes = writes.filter(([text, bind]) => text.includes('RETURN 1') && bind && bind.patch);
+    expect(closes.length).toBe(1); // the terminal close, and it is the ownership-scoped statement
+    const closeBind = closes[0][1];
+    expect(closeBind.startedAt).toBe([...mergeTokens][0]); // scoped to THIS import's token
+  });
+
   test('a zip conversion-record write failure is non-fatal (the import continues)', async () => {
     // zipConvWrite is best-effort dashboard state — a storage hiccup writing
     // it must degrade to a logged warning, never fail the import.

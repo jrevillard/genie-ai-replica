@@ -1629,9 +1629,9 @@ describe('producer-service — startDocumentsConversion + run', () => {
     // record alone.
     //
     // The ownership guard is the run's started_at TOKEN: the zip path stamps
-    // its own token on its first write (the 'adding' write, exactly as
-    // ingest-service does), so the record it owns is no longer this run's
-    // and the close cannot land on it.
+    // its own token on EVERY write of its import (the 'adding' write and
+    // every write after it, exactly as ingest-service does), so the record
+    // it owns is no longer this run's and the close cannot land on it.
     //
     // Accepted residual: a zip progress write that lands during this run's
     // queued window WITHOUT stamping a token is wiped by the restore's

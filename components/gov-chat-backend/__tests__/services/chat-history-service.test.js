@@ -73,11 +73,11 @@ let mockDb;
 let mockConversations;
 let mockMessages;
 let mockUserConversations;
-let mockConversationCategories;
 let mockQueryMessages;
 let mockFolders;
 let mockUserFolders;
 let mockFolderConversations;
+let mockConversationCategories;
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -91,11 +91,11 @@ beforeEach(() => {
   mockConversations = createMockCollection();
   mockMessages = createMockCollection();
   mockUserConversations = createMockCollection();
-  mockConversationCategories = createMockCollection();
   mockQueryMessages = createMockCollection();
   mockFolders = createMockCollection();
   mockUserFolders = createMockCollection();
   mockFolderConversations = createMockCollection();
+  mockConversationCategories = createMockCollection();
 
   mockDb = {
     collection: jest.fn().mockImplementation((name) => {
@@ -103,11 +103,11 @@ beforeEach(() => {
         conversations: mockConversations,
         messages: mockMessages,
         userConversations: mockUserConversations,
-        conversationCategories: mockConversationCategories,
         queryMessages: mockQueryMessages,
         folders: mockFolders,
         userFolders: mockUserFolders,
-        folderConversations: mockFolderConversations
+        folderConversations: mockFolderConversations,
+        conversationCategories: mockConversationCategories
       };
       return map[name] || createMockCollection();
     }),
@@ -785,11 +785,11 @@ describe('ChatHistoryService', () => {
             conversations: mockConversations,
             messages: mockMessages,
             userConversations: mockUserConversations,
-            conversationCategories: mockConversationCategories,
             queryMessages: mockQueryMessages,
             folders: mockFolders,
             userFolders: mockUserFolders,
-            folderConversations: mockFolderConversations
+            folderConversations: mockFolderConversations,
+            conversationCategories: mockConversationCategories
           };
           return map[name] || createMockCollection();
         });
@@ -812,7 +812,6 @@ describe('ChatHistoryService', () => {
           const map = {
             conversations: mockConversations,
             messages: mockMessages,
-            conversationCategories: mockConversationCategories,
             queryMessages: mockQueryMessages
           };
           return map[name] || createMockCollection();
@@ -834,7 +833,6 @@ describe('ChatHistoryService', () => {
           const map = {
             conversations: mockConversations,
             messages: mockMessages,
-            conversationCategories: mockConversationCategories,
             queryMessages: mockQueryMessages
           };
           return map[name] || createMockCollection();
@@ -871,7 +869,11 @@ describe('ChatHistoryService', () => {
       it('syncs the name and the edge when the category resolves', async () => {
         const { saveCat, update } = await linkWithCategory({ edgeExists: false, name: 'Health' });
         expect(update).toHaveBeenCalledWith('conv-1', { category: 'Health' });
-        expect(saveCat).toHaveBeenCalled();
+        expect(saveCat).toHaveBeenCalledWith({
+          conversationKey: 'conv-1',
+          categoryId: 'cat1',
+          relevanceScore: 1.0
+        });
       });
 
       it('skips the sync when the edge already exists', async () => {
@@ -942,11 +944,11 @@ describe('ChatHistoryService', () => {
           conversations: mockConversations,
           messages: mockMessages,
           userConversations: mockUserConversations,
-          conversationCategories: mockConversationCategories,
           queryMessages: mockQueryMessages,
           folders: mockFolders,
           userFolders: mockUserFolders,
-          folderConversations: mockFolderConversations
+          folderConversations: mockFolderConversations,
+          conversationCategories: mockConversationCategories
         };
         return map[name] || createMockCollection();
       });

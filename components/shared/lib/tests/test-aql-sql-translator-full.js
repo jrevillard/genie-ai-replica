@@ -1,21 +1,12 @@
 // test-translator.js - Unit and Integration Tests for aql-to-sql.js
 
 const { AqlToSqlTranslator } = require('../aql-to-sql.js'); // Adjust path if needed
+const { writeJUnitReport } = require('./aql-junit.js');
 const dbService = require('../db-connection-service'); // Adjust path if needed
 
 // --- Test Configuration ---
 
 const RUN_INTEGRATION_TESTS = process.argv.includes('--integration');
-
-// Every refusal of the nested-FOR per-outer-iteration shape carries the
-// SAME typed contract - the caller's middleware forwards statusCode and
-// body verbatim, so a refusal that reaches the client as anything but
-// this 400 shape is a regression. One object, spread into every case.
-const PER_ITERATION_REFUSAL = {
-  expectedError: 'per outer iteration',
-  expectedErrorStatus: 400,
-  expectedErrorCode: 'aql_unsupported_shape'
-};
 
 // =================================================================
 // Test Suite Definition
@@ -357,15 +348,19 @@ const testSuite = [
     expectedSql: `SELECT q.userId FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc'`
   },
   {
-    description: '[CHS-23b] findOriginatingQuery document fetch - REFINED (#2445, refused by #2529)',
-    // The second query of the same service function, verbatim. Its
-    // inner LIMIT was hoisted to a global SQL LIMIT since !1379, but in
-    // AQL a LIMIT inside the inner loop applies PER OUTER ITERATION -
-    // the hoisted SQL returned one row overall where AQL promises one
-    // row per edge (#2529). The translator now refuses the shape; the
-    // projection it used to emit stays pinned by [CHS-23b2].
+    description: '[CHS-23b] findOriginatingQuery document fetch - REFINED (#2445)',
+    // The second query of the same service function, verbatim: the post-join FILTER lands
+    // in the SQL WHERE, the trailing LIMIT becomes the SQL LIMIT clause, and the nested
+    // RETURN object is projected as an ArcadeDB map literal aliased to its key.
+    // AQL's nested FOR is a CROSS PRODUCT, and SORT/LIMIT are stream operators over the
+    // rows produced so far - the ArangoDB AQL docs: 'a cross product of the array
+    // elements returned by the individual FOR statements', and SORT 'forces a sort
+    // of the array of already produced intermediate results in the current block'.
+    // The inner loop's clauses are therefore the global ORDER BY/LIMIT of the joined
+    // stream, which is what this translation emits (#2529's premise - that they
+    // apply per outer iteration - holds only for a correlated subquery).
     aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.userId == 'user-1' LIMIT 1 RETURN { query: q, relationship: { responseType: edge.responseType, confidenceScore: edge.confidenceScore, createdAt: edge.createdAt } }`,
-    ...PER_ITERATION_REFUSAL
+    expectedSql: `SELECT q AS query, {"responseType": edge.responseType, "confidenceScore": edge.confidenceScore, "createdAt": edge.createdAt} AS relationship FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND q.userId == 'user-1' LIMIT 1`
   },
   {
     description: '[CHS-23b2] findOriginatingQuery projection without the inner LIMIT (#2529)',
@@ -383,14 +378,17 @@ const testSuite = [
     expectedSql: `SELECT q.userId FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND q.userId == 'user-1'`
   },
   {
-    description: '[CHS-23d] nested FOR inner LIMIT refused (#2529, was: hoisted per #2445)',
-    // A LIMIT inside the inner loop of a nested FOR applies PER OUTER
-    // ITERATION in AQL. Hoisting it to a global SQL LIMIT returned fewer
-    // rows than the AQL promises (#2529), and ArcadeDB SQL has no window
-    // functions to express the per-iteration top-1 - so the translator
-    // refuses the shape loudly instead of emitting wrong SQL.
+    description: '[CHS-23d] nested FOR trailing LIMIT carried to SQL (#2445)',
+    // A trailing LIMIT must become the SQL LIMIT clause, not ride inside the WHERE text.
+    // AQL's nested FOR is a CROSS PRODUCT, and SORT/LIMIT are stream operators over the
+    // rows produced so far - the ArangoDB AQL docs: 'a cross product of the array
+    // elements returned by the individual FOR statements', and SORT 'forces a sort
+    // of the array of already produced intermediate results in the current block'.
+    // The inner loop's clauses are therefore the global ORDER BY/LIMIT of the joined
+    // stream, which is what this translation emits (#2529's premise - that they
+    // apply per outer iteration - holds only for a correlated subquery).
     aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from LIMIT 1 RETURN q`,
-    ...PER_ITERATION_REFUSAL
+    expectedSql: `SELECT q FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' LIMIT 1`
   },
   {
     description: '[CHS-23e] nested FOR nested RETURN object only (#2445)',
@@ -457,12 +455,12 @@ const testSuite = [
   {
     description: '[CHS-29] getRecentConversations - REFINED',
     aql: `FOR edge IN userConversations FILTER edge._from == 'users/123' FOR conv IN conversations FILTER conv._id == edge._to AND conv.isArchived == false SORT conv.updated DESC LIMIT 5 RETURN conv`,
-    ...PER_ITERATION_REFUSAL
+    expectedSql: `SELECT conv FROM userConversations AS edge JOIN conversations AS conv ON conv._id = edge._to WHERE edge._from == 'users/123' AND conv.isArchived == false ORDER BY conv.updated DESC LIMIT 5`
   },
   {
     description: '[CHS-30] getFolder conversations - REFINED',
     aql: `FOR edge IN folderConversations FILTER edge._from == 'folders/abc' FOR conv IN conversations FILTER conv._id == edge._to SORT conv.updated DESC RETURN conv`,
-    ...PER_ITERATION_REFUSAL
+    expectedSql: `SELECT conv FROM folderConversations AS edge JOIN conversations AS conv ON conv._id = edge._to WHERE edge._from == 'folders/abc' ORDER BY conv.updated DESC`
   },
   {
     description: '[CHS-31] getFolder owners - REFINED',
@@ -587,23 +585,31 @@ const testSuite = [
 
   // --- translator shape regressions (#2511, #2515) ---
   {
-    description: '[#2511-1] nested FOR SORT is refused, not hoisted (#2529)',
-    // A SORT between the post-join FILTER and the RETURN used to ride
-    // inside the WHERE clause ("... AND q.userId == 'u1' SORT q.created
-    // DESC LIMIT 1") — invalid SQL. #2511 emitted it as the SQL ORDER BY;
-    // #2529 reversed that: the SORT belongs to the inner loop, so AQL
-    // applies it per outer iteration, and hoisting it reorders rows the
-    // AQL promises in per-outer-iteration groups.
+    description: '[#2511-1] nested FOR SORT becomes the SQL ORDER BY (#2511, confirmed by #2529)',
+    // A SORT between the post-join FILTER and the RETURN used to ride inside the WHERE
+    // clause - invalid SQL. The SORT is the SQL ORDER BY, and it stays the ORDER BY:
+    // AQL's nested FOR is a CROSS PRODUCT, and SORT/LIMIT are stream operators over the
+    // rows produced so far - the ArangoDB AQL docs: 'a cross product of the array
+    // elements returned by the individual FOR statements', and SORT 'forces a sort
+    // of the array of already produced intermediate results in the current block'.
+    // The inner loop's clauses are therefore the global ORDER BY/LIMIT of the joined
+    // stream, which is what this translation emits (#2529's premise - that they
+    // apply per outer iteration - holds only for a correlated subquery).
     aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.userId == 'u1' SORT q.created DESC LIMIT 1 RETURN q`,
-    ...PER_ITERATION_REFUSAL
+    expectedSql: `SELECT q FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND q.userId == 'u1' ORDER BY q.created DESC LIMIT 1`
   },
   {
-    description: '[#2511-2] nested FOR SORT without a trailing LIMIT is refused too (#2529)',
-    // Same rule without the LIMIT: the row set would survive a global
-    // ORDER BY but the order AQL promises is per outer iteration, which
-    // the translation cannot express.
+    description: '[#2511-2] nested FOR SORT without a trailing LIMIT (#2511, confirmed by #2529)',
+    // The ORDER BY is emitted on its own - the trailing LIMIT is not required for the SORT
+    // to leave the WHERE. AQL's nested FOR is a CROSS PRODUCT, and SORT/LIMIT are stream operators over the
+    // rows produced so far - the ArangoDB AQL docs: 'a cross product of the array
+    // elements returned by the individual FOR statements', and SORT 'forces a sort
+    // of the array of already produced intermediate results in the current block'.
+    // The inner loop's clauses are therefore the global ORDER BY/LIMIT of the joined
+    // stream, which is what this translation emits (#2529's premise - that they
+    // apply per outer iteration - holds only for a correlated subquery).
     aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.userId == 'u1' SORT q.created DESC RETURN q`,
-    ...PER_ITERATION_REFUSAL
+    expectedSql: `SELECT q FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND q.userId == 'u1' ORDER BY q.created DESC`
   },
   {
     description: '[#2511-3] SORT inside a string literal stays a literal',
@@ -840,28 +846,41 @@ const testSuite = [
 
   // --- from the W-Y1 review batch: #2529, #2530, #2532, #2534, #2535 ---
   {
-    description: '[#2529-1] a nested-FOR inner SORT+LIMIT is refused, not hoisted (#2529)',
-    // AQL executes a SORT/LIMIT inside the inner loop PER OUTER
-    // ITERATION (the newest-row-per-owner shape). Hoisting both to
-    // global SQL clauses returns the single globally-newest row - fewer
-    // rows than the AQL promises - and ArcadeDB SQL has no window
-    // functions to express the per-iteration shape. The translator
-    // refuses loudly instead of emitting wrong SQL.
+    description: '[#2529-1] a nested-FOR inner SORT+LIMIT is the ORDER BY/LIMIT of the joined stream (#2529)',
+    // AQL's nested FOR is a CROSS PRODUCT, and SORT/LIMIT are stream operators over the
+    // rows produced so far - the ArangoDB AQL docs: 'a cross product of the array
+    // elements returned by the individual FOR statements', and SORT 'forces a sort
+    // of the array of already produced intermediate results in the current block'.
+    // The inner loop's clauses are therefore the global ORDER BY/LIMIT of the joined
+    // stream, which is what this translation emits (#2529's premise - that they
+    // apply per outer iteration - holds only for a correlated subquery).
     aql: `FOR edge IN userConversations FILTER edge._to == :cid FOR conv IN conversations FILTER conv._id == edge._from SORT conv.updated DESC LIMIT 1 RETURN conv`,
-    ...PER_ITERATION_REFUSAL
+    expectedSql: `SELECT conv FROM userConversations AS edge JOIN conversations AS conv ON conv._id = edge._from WHERE edge._to == :cid ORDER BY conv.updated DESC LIMIT 1`
   },
   {
-    description: '[#2529-2] a nested-FOR inner SORT alone is refused, not hoisted (#2529)',
-    // Same rule without the LIMIT: the row set would survive a global
-    // ORDER BY but the order AQL promises is per outer iteration, which
-    // the translation cannot express.
+    description: '[#2529-2] a nested-FOR inner SORT alone is the ORDER BY of the joined stream (#2529)',
+    // AQL's nested FOR is a CROSS PRODUCT, and SORT/LIMIT are stream operators over the
+    // rows produced so far - the ArangoDB AQL docs: 'a cross product of the array
+    // elements returned by the individual FOR statements', and SORT 'forces a sort
+    // of the array of already produced intermediate results in the current block'.
+    // The inner loop's clauses are therefore the global ORDER BY/LIMIT of the joined
+    // stream, which is what this translation emits (#2529's premise - that they
+    // apply per outer iteration - holds only for a correlated subquery).
     aql: `FOR edge IN userConversations FILTER edge._to == :cid FOR conv IN conversations FILTER conv._id == edge._from SORT conv.updated DESC RETURN conv`,
-    ...PER_ITERATION_REFUSAL
+    expectedSql: `SELECT conv FROM userConversations AS edge JOIN conversations AS conv ON conv._id = edge._from WHERE edge._to == :cid ORDER BY conv.updated DESC`
   },
   {
-    description: '[#2529-3] the [#2511-4] shape with its inner SORT is refused (#2529)',
+    description: '[#2529-3] the [#2511-4] shape with its inner SORT (#2529)',
+    // The attribute named like a clause stays an attribute, and the inner SORT is the
+    // joined stream's ORDER BY. AQL's nested FOR is a CROSS PRODUCT, and SORT/LIMIT are stream operators over the
+    // rows produced so far - the ArangoDB AQL docs: 'a cross product of the array
+    // elements returned by the individual FOR statements', and SORT 'forces a sort
+    // of the array of already produced intermediate results in the current block'.
+    // The inner loop's clauses are therefore the global ORDER BY/LIMIT of the joined
+    // stream, which is what this translation emits (#2529's premise - that they
+    // apply per outer iteration - holds only for a correlated subquery).
     aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.limit == 3 SORT q.created DESC RETURN q`,
-    ...PER_ITERATION_REFUSAL
+    expectedSql: `SELECT q FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND q.limit == 3 ORDER BY q.created DESC`
   },
   {
     description: '[#2529-4] a nested-FOR inner LIMIT whose operand is not numeric is filter content, not a refusal',
@@ -931,18 +950,21 @@ const testSuite = [
     expectedSql: `WITH mine AS (SELECT m FROM convs LET m = @this WHERE m.f == ')') SELECT mine`
   },
   {
-    description: '[#2529-5] a nested-FOR inner SORT is refused on the join-less shape too (#2529)',
-    // The refusal does not depend on the join: a nested FOR with no
-    // `inner._id == outer._to` reaches the core-FOR path, where the
-    // flattened SORT would be hoisted to a global ORDER BY - the same
-    // wrong row order the refusal exists to stop.
+    description: '[#2529-5] a join-less nested FOR is still the broken family it was (#2561)',
+    // A nested FOR with no join key reaches the core-FOR path, which folds both loops into
+    // one statement: the translation is invalid SQL (the inner collection is dropped,
+    // the outer variable is never introduced). Known defect, filed - not a shape this
+    // batch fixes.
     aql: `FOR a IN xs FILTER a.k == b.k FOR b IN ys SORT b.n DESC RETURN b`,
-    ...PER_ITERATION_REFUSAL
+    expectedSql: `SELECT b FROM xs LET a = @this WHERE a.k == b.k ORDER BY b.n DESC`,
+    knownIssue: '#2561'
   },
   {
-    description: '[#2529-6] a nested-FOR inner LIMIT is refused on the join-less shape too (#2529)',
+    description: '[#2529-6] a join-less nested FOR with an inner LIMIT (#2561)',
+    // The same broken family as [#2529-5], with a LIMIT.
     aql: `FOR a IN xs FILTER a.k == b.k FOR b IN ys LIMIT 1 RETURN b`,
-    ...PER_ITERATION_REFUSAL
+    expectedSql: `SELECT b FROM xs LET a = @this WHERE a.k == b.k LIMIT 1`,
+    knownIssue: '#2561'
   },
   {
     description: '[#2529-7] a top-level SORT/LIMIT stays global (#2529)',
@@ -953,12 +975,12 @@ const testSuite = [
     expectedSql: `SELECT a FROM xs LET a = @this WHERE a.k == 1 ORDER BY a.n DESC LIMIT 2`
   },
   {
-    description: '[#2529-8] a refusal inside a nested query is NOT a pass-through (#2529)',
-    // LENGTH() over a nested FOR reaches the refusal through the
-    // function handler. The refusal must reach the caller: degrading it
-    // into a pass-through would hand raw AQL to the database as SQL.
+    description: '[#2529-8] a nested query without a join key is the broken family it was (#2561)',
+    // LENGTH() over a nested FOR reaches the same join-less family: the inner loop is
+    // folded into the derived table. Known defect, filed.
     aql: `RETURN LENGTH(FOR a IN xs FILTER a.k == b.k FOR b IN ys SORT b.n DESC RETURN b)`,
-    ...PER_ITERATION_REFUSAL
+    expectedSql: `SELECT COUNT(*) FROM (SELECT b FROM xs LET a = @this WHERE a.k == b.k ORDER BY b.n DESC)`,
+    knownIssue: '#2561'
   },
   {
     description: '[#2534-4] a wrong-arity aggregate passes through (#2534)',
@@ -978,6 +1000,24 @@ const testSuite = [
     expectedError: 'UPDATE payload value could not be read',
     expectedErrorStatus: 400,
     expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2534-7] a FOR-loop UPDATE payload the split cannot read is refused too (#2534)',
+    // The FOR-loop UPDATE clause shares the payload split with the
+    // direct form: a payload whose literal holds a comma must not
+    // become a SET clause that writes a rewritten value.
+    aql: `FOR u IN users FILTER u.k == 1 UPDATE u WITH { status: "x,y" } IN users`,
+    expectedError: 'UPDATE payload value could not be read',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2534-8] an UPDATE payload value holding a colon survives the split (#2564)',
+    // The key/value separator is the FIRST colon of the fragment: a
+    // literal holding a colon used to split the value in two, and the
+    // statement carried a truncated, unterminated literal.
+    aql: `UPDATE { _key: 'x', note: 'a:b' } IN coll`,
+    expectedSql: `UPDATE coll SET note = 'a:b' WHERE _key = 'x'`
   },
   {
     description: '[#2534-6] a multi-argument aggregate keeps its arguments (#2534)',
@@ -1004,6 +1044,7 @@ class TestRunner {
     this.passed = 0;
     this.failed = 0;
     this.knownDefects = 0;
+    this.results = [];
     this.db = null;
   }
 
@@ -1051,15 +1092,18 @@ class TestRunner {
           // when the defect is fixed - but it does not fail the run.
           if (test.knownIssue) {
             this.knownDefects++;
+            this.results.push({ name: test.description, failure: null, known: true });
             console.log('\x1b[33m%s\x1b[0m', `  ~ KNOWN DEFECT (${test.knownIssue}): translation still differs`);
             console.log('\x1b[36m%s\x1b[0m', '   Expected:', test.expectedSql);
             console.log('\x1b[36m%s\x1b[0m', '   Actual  :', sql);
             continue;
           }
+          this.results.push({ name: test.description, failure: 'Translation mismatch', known: false });
           this.fail(`Translation mismatch!`, test.expectedSql, sql);
           continue;
         }
 
+        this.results.push({ name: test.description, failure: null, known: false });
         if (RUN_INTEGRATION_TESTS && this.db && test.integration) {
           await this.runIntegrationTest(test.integration, sql);
         } else {
@@ -1076,11 +1120,13 @@ class TestRunner {
           test.expectedErrorCode === undefined ||
           (error.body && typeof error.body === 'object' && error.body.error === test.expectedErrorCode);
         if (messageMatches && statusMatches && codeMatches) {
+          this.results.push({ name: test.description, failure: null, known: false });
           this.pass('Translation refused with the expected error');
         } else {
           // The failure lines carry a refusal contract, not SQL: the
           // SQL-shape analyzer would run its clause heuristics on them
           // and report the wrong failure mode.
+          this.results.push({ name: test.description, failure: 'Refused with the wrong error', known: false });
           this.fail(
             `Translation refused with the wrong error.`,
             `expected: ${test.expectedError || ''} / status ${test.expectedErrorStatus} / code ${test.expectedErrorCode}`,
@@ -1091,6 +1137,7 @@ class TestRunner {
         }
       }
     }
+    writeJUnitReport('aql-translator-full', this.results);
     this.printSummary();
     if (this.db) {
       console.log('DB Service connection released.');

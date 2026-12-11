@@ -10,6 +10,7 @@
 // the REFINED expectations; both run in CI (test:aql-translator).
 
 const { AqlToSqlTranslator } = require('../aql-to-sql.js'); // Adjust path if needed
+const { writeJUnitReport } = require('./aql-junit.js');
 const dbService = require('../db-connection-service'); // Adjust path if needed
 
 // --- Test Configuration ---
@@ -125,6 +126,7 @@ class TestRunner {
     this.passed = 0;
     this.failed = 0;
     this.knownDefects = 0;
+    this.results = [];
     this.db = null;
   }
 
@@ -165,16 +167,19 @@ class TestRunner {
           // when the defect is fixed - but it does not fail the run.
           if (test.knownIssue) {
             this.knownDefects++;
+            this.results.push({ name: test.description, failure: null, known: true });
             console.log('\x1b[33m%s\x1b[0m', `  ~ KNOWN DEFECT (${test.knownIssue}): translation still differs`);
             console.log('\x1b[36m%s\x1b[0m', '   Expected:', test.expectedSql);
             console.log('\x1b[36m%s\x1b[0m', '   Actual  :', sql);
             continue;
           }
           // MODIFIED: Call detailed failure analysis
+          this.results.push({ name: test.description, failure: 'Translation mismatch', known: false });
           this.fail(`Translation mismatch!`, test.expectedSql, sql);
           continue;
         }
 
+        this.results.push({ name: test.description, failure: null, known: false });
         if (RUN_INTEGRATION_TESTS && this.db && test.integration) {
           await this.runIntegrationTest(test.integration, sql);
         } else {
@@ -185,6 +190,7 @@ class TestRunner {
         console.error(error);
       }
     }
+    writeJUnitReport('aql-translator', this.results);
     this.printSummary();
     if (this.db) {
       console.log('DB Service connection released.');

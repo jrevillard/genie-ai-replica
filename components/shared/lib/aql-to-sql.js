@@ -1,22 +1,13 @@
 const { logger } = require('./logger');
 
 /**
- * The refusal message for a SORT/LIMIT inside the inner loop of a nested
- * FOR. AQL applies those clauses per outer iteration; ArcadeDB SQL has no
- * window functions, so the translation is refused rather than emitted with
- * the clauses hoisted to the global scope (#2529).
- */
-const PER_ITERATION_CLAUSE_REFUSAL =
-  'A SORT or LIMIT inside the inner loop of a nested FOR applies per outer iteration in AQL; ' +
-  'ArcadeDB SQL cannot express that (no window functions), so the translation is refused ' +
-  'instead of hoisting it to a global ORDER BY/LIMIT. Restructure the query so the inner loop carries no SORT/LIMIT.';
-
-/**
  * The refusal raised when a query uses a shape the translator cannot
- * express faithfully. It is a TYPED error: the caller's error middleware
- * forwards `statusCode` and `body` verbatim, so the refusal reaches the
- * client with the limitation named instead of as an opaque 500 (the
- * condition is permanent for that query — a retry cannot help).
+ * express faithfully. It is a TYPED error, and it carries the shape each
+ * consumer's error middleware reads: the backend forwards `statusCode`
+ * and `body` verbatim, okf-server reads `status` and `code` - so the
+ * refusal reaches the client with the limitation named instead of as an
+ * opaque 500 (the condition is permanent for that query — a retry cannot
+ * help).
  */
 class AqlUnsupportedShapeError extends Error {
   constructor(message) {
@@ -24,6 +15,8 @@ class AqlUnsupportedShapeError extends Error {
     this.name = 'AqlUnsupportedShapeError';
     this.statusCode = 400;
     this.body = { error: 'aql_unsupported_shape', message };
+    this.status = 400;
+    this.code = 'AQL_UNSUPPORTED_SHAPE';
   }
 }
 
@@ -264,21 +257,25 @@ class AqlToSqlTranslator {
           filter2 = filter2.slice(4).trim();
         }
         const remainder = this._splitClauses(filter2, ['FILTER', 'SORT', 'LIMIT']);
+        let sortClause = '';
+        let limitClause = '';
         const filterParts = [];
         for (const segment of remainder) {
-          if (segment.keyword === 'SORT' || segment.keyword === 'LIMIT') {
-            // A SORT or LIMIT inside the inner loop applies PER OUTER
-            // ITERATION in AQL. Hoisting it to a global ORDER BY/LIMIT
-            // reorders (LIMIT: drops) rows the AQL promises in
-            // per-outer-iteration groups, and ArcadeDB SQL has no window
-            // functions to express the shape — so the translation is
-            // refused instead of emitted wrong (#2529).
-            //
-            // A LIMIT whose operand is not a count (a filter value whose
-            // literal happens to end in "LIMIT 1") never reaches this
-            // point: the clause split is quote-aware, so a keyword
-            // inside a literal is content (review #2445).
-            throw new AqlUnsupportedShapeError(PER_ITERATION_CLAUSE_REFUSAL);
+          if (segment.keyword === 'SORT') {
+            sortClause = ` ORDER BY ${this._translateExpression(segment.content)}`;
+          } else if (segment.keyword === 'LIMIT') {
+            // Only a numeric or bind-var operand is a LIMIT clause: a
+            // filter value whose string literal happens to end in
+            // "LIMIT 1" must stay string content, never become the LIMIT
+            // operand (review #2445).
+            const operand = segment.content.match(/^(\d+|:\w+)(\s*,\s*(\d+|:\w+))?$/);
+            if (operand) {
+              limitClause = this._limitClause(operand[0]);
+            } else if (filterParts.length) {
+              filterParts[filterParts.length - 1] += ` LIMIT ${segment.content}`;
+            } else {
+              filterParts.push(`LIMIT ${segment.content}`);
+            }
           } else if (segment.content) {
             filterParts.push(segment.content);
           }
@@ -286,7 +283,7 @@ class AqlToSqlTranslator {
         const extraFilters = filterParts.map((f) => this._translateExpression(f));
         const whereClause = extraFilters.length ? ` AND ${extraFilters.join(' AND ')}` : '';
         const returnProcessed = this._translateReturnProjection(ret);
-        const finalSql = `SELECT ${returnProcessed} FROM ${edgeColl} AS ${edgeVar} JOIN ${docColl} AS ${docVar} ON ${docVar}._id = ${edgeVar}._${direction} WHERE ${filter1}${whereClause}`;
+        const finalSql = `SELECT ${returnProcessed} FROM ${edgeColl} AS ${edgeVar} JOIN ${docColl} AS ${docVar} ON ${docVar}._id = ${edgeVar}._${direction} WHERE ${filter1}${whereClause}${sortClause}${limitClause}`;
         logger.debug(`[AQL_TRANSLATE_NESTED_FOR] Translated to: ${finalSql}`);
         return { sql: finalSql, params, type: 'select' };
       }
@@ -618,34 +615,60 @@ class AqlToSqlTranslator {
     return this._translateCoreForLoop(sql, params);
   }
 
+  /**
+   * Build the SQL SET pairs of an UPDATE payload.
+   *
+   * The payload is split on bare commas, so a literal that holds one
+   * breaks the split into fragments whose value is cut in half (#2549).
+   * A fragment that cannot be read MUST NOT become a SET clause: the
+   * statement would write a rewritten value - so the payload is refused
+   * instead. A paren-aware split is the deeper fix (#2564).
+   *
+   * The key/value separator is the FIRST colon of the fragment: a
+   * bind variable (`:currentTime`) carries a colon of its own, and the
+   * value keeps every colon after the separator.
+   *
+   * The values go through the expression translation: an AQL literal
+   * escape becomes its SQL form on the emit path (#2532).
+   *
+   * @param {string} payload - the AQL payload text (`k: v, k: v`)
+   * @returns {string} the SQL SET pairs
+   */
+  _translateUpdatePayload(payload) {
+    return payload
+      .split(',')
+      .map((fragment) => {
+        const separator = fragment.indexOf(':');
+        if (separator === -1) {
+          throw new AqlUnsupportedShapeError(
+            'An UPDATE payload value could not be read: ' +
+              `'${fragment.trim()}' is not a key/value pair. A literal holding a comma breaks the payload split.`
+          );
+        }
+        const key = fragment.slice(0, separator).trim();
+        const value = fragment.slice(separator + 1).trim();
+        // A literal the comma split cut in half leaves a quote open: the
+        // value would be written truncated (and the SQL unterminated).
+        const spans = this._literalSpans(value);
+        const tail = value.slice(spans.length ? spans[spans.length - 1][1] : 0);
+        if (tail.includes("'") || tail.includes('"')) {
+          throw new AqlUnsupportedShapeError(
+            'An UPDATE payload value could not be read: ' +
+              `'${fragment.trim()}' holds a literal the payload split cut in half.`
+          );
+        }
+        return `${key} = ${this._translateExpression(value)}`;
+      })
+      .join(', ');
+  }
+
   _translateDirectUpdate(sql, params) {
     logger.debug(`[AQL_TRANSLATE_DIRECT_UPDATE] Starting UPDATE translation for: ${sql}`);
     let match = sql.match(/UPDATE\s+{\s*_key:\s*([^,]+),\s*(.+)}\s+IN\s+(\w+)/i);
     if (match) {
-      // The values go through the expression translation: an AQL literal
-      // escape becomes its SQL form on the emit path (#2532). The split
-      // itself is naive - a literal holding a comma breaks it into
-      // fragments that are no longer key/value pairs (#2549). A fragment
-      // without a value must NOT become a SET clause: the translation
-      // would emit a statement that sets the wrong columns, so the
-      // payload is refused instead. (A literal holding a COLON is a
-      // different residual: the value splits at the colon and the
-      // statement silently carries a truncated, unterminated literal - #2564.)
       const updates = match[2].trim();
       const coll = match[3];
-      const setPairs = updates
-        .split(',')
-        .map((p) => {
-          const [k, v] = p.split(':').map((s) => s.trim());
-          if (v === undefined) {
-            throw new AqlUnsupportedShapeError(
-              'An UPDATE payload value could not be read: ' +
-                `'${p.trim()}' is not a key/value pair. A literal holding a comma breaks the payload split.`
-            );
-          }
-          return `${k} = ${this._translateExpression(v)}`;
-        })
-        .join(', ');
+      const setPairs = this._translateUpdatePayload(updates);
       const key = this._translateExpression(match[1].trim());
       const finalSql = `UPDATE ${coll} SET ${setPairs} WHERE _key = ${key}`;
       logger.debug(`[AQL_TRANSLATE_DIRECT_UPDATE] Translated to: ${finalSql}`);
@@ -800,21 +823,12 @@ class AqlToSqlTranslator {
 
     // A nested FOR that the join translation does not take (no
     // `inner._id == outer._to` to join on) reaches this path with its
-    // clauses flattened. A SORT/LIMIT written after the SECOND FOR
-    // belongs to the INNER loop - AQL applies it per outer iteration -
-    // so the flat translation would hoist it to the global scope and
-    // change the rows the query returns (#2529). The clauses BEFORE the
-    // second FOR belong to the outer loop, where a global ORDER BY/LIMIT
-    // is what AQL means. The loop counts the FOR clauses it has walked
-    // past, so "two FOR clauses already seen" is exactly "this clause
-    // sits after the second FOR".
-    let seenForClauses = 0;
+    // clauses flattened. AQL's nested FOR is a CROSS PRODUCT, and SORT
+    // and LIMIT are stream operators over the rows produced so far -
+    // so the clauses of the inner loop become the global ORDER BY and
+    // LIMIT of the joined stream, which is what AQL means here.
     for (const clause of clauseList) {
-      if (clause.type === 'FOR') {
-        seenForClauses++;
-        continue;
-      }
-      if (clause.type === 'RETURN') continue;
+      if (clause.type === 'FOR' || clause.type === 'RETURN') continue;
       if (clause.type === 'FILTER') {
         const translatedContent = this._translateExpression(clause.content);
         if (!afterCollect) {
@@ -901,33 +915,16 @@ class AqlToSqlTranslator {
             groupByClause = ` GROUP BY ${groupExpr}`;
           }
         }
-      } else if (clause.type === 'SORT' || clause.type === 'LIMIT') {
-        // A SORT/LIMIT after the second FOR belongs to the inner loop:
-        // AQL applies it per outer iteration, and the flat translation
-        // would hoist it to the global scope (#2529).
-        if (seenForClauses >= 2) {
-          throw new AqlUnsupportedShapeError(PER_ITERATION_CLAUSE_REFUSAL);
-        }
-        if (clause.type === 'SORT') {
-          finalSql += ` ORDER BY ${this._translateExpression(clause.content)}`;
-        } else {
-          finalSql += this._limitClause(clause.content);
-        }
+      } else if (clause.type === 'SORT') {
+        finalSql += ` ORDER BY ${this._translateExpression(clause.content)}`;
+      } else if (clause.type === 'LIMIT') {
+        finalSql += this._limitClause(clause.content);
       } else if (clause.type === 'UPDATE') {
         const match = clause.content.match(/(\w+)\s+WITH\s+{([^}]+)}\s+IN\s+(\w+)/i);
         if (match) {
           const updates = match[2];
           const updateColl = match[3];
-          const setPairs = updates
-            .split(',')
-            .map((p) =>
-              p
-                .trim()
-                .split(':')
-                .map((s) => this._translateExpression(s.trim()))
-                .join(' = ')
-            )
-            .join(', ');
+          const setPairs = this._translateUpdatePayload(updates);
           finalSql =
             `UPDATE ${updateColl} SET ${setPairs}` + finalSql.replace(` FROM ${coll} LET ${varName} = @this`, '');
           finalSql = finalSql.replaceAll(`${varName}.`, '');

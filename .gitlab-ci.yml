@@ -5163,6 +5163,13 @@ test:aql-translator:
     - node tests/test-aql-sql-translator-full.js
     - node tests/test-aql-sql-translator.js
     - node tests/test-aql-regex-hardening.js
+  artifacts:
+    when: always
+    expire_in: *retention_short
+    reports:
+      junit:
+        - components/shared/lib/reports/aql-translator-full.xml
+        - components/shared/lib/reports/aql-translator.xml
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:

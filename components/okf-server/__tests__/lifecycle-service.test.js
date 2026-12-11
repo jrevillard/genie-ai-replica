@@ -1270,3 +1270,60 @@ describe('publish — the concept-document ceiling gate (the plan §7)', () => {
     expect(cms().listOverCeiling).toHaveBeenCalledWith(REPO, 1234, 10);
   });
 });
+
+const { logger } = require('../shared-lib/logger'); // the file mocks it above; bind for assertions
+
+// #2537 — the structural hold bound: past OKF_TRANSITION_HOLD_BOUND_MS the
+// CALLER is answered 503 TRANSITION_HOLD_BOUND while the wedged work keeps
+// running and the gate stays held until the work actually settles.
+describe('#2537 — the repo-transition hold bound', () => {
+  test('a transition past the hold bound answers 503 TRANSITION_HOLD_BOUND — the gate stays held until the work settles', async () => {
+    seedRepo({ lifecycle_state: 'approve', version: null });
+    process.env.OKF_TRANSITION_HOLD_BOUND_MS = '40';
+    try {
+      let release;
+      // the concept-count gate query wedges — the transition body is stuck
+      // inside the gate (the suite's idiom: this is the FIRST query a
+      // publish makes, cf. the #2536 race test).
+      mockDb.query.mockImplementationOnce(
+        () =>
+          new Promise((r) => {
+            release = () =>
+              r({
+                all: async () => [7]
+              });
+          })
+      );
+      const p1 = lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' });
+      p1.catch(() => {});
+      await new Promise((r) => setTimeout(r, 10));
+      const entryCalls = () => logger.info.mock.calls.filter((c) => c[0] === '[OKF-PUBLISH] step=entry').length;
+      expect(entryCalls()).toBe(1); // wedged inside the gate
+      // the bound answers the caller at ~40ms
+      await expect(p1).rejects.toMatchObject({ code: 'TRANSITION_HOLD_BOUND', status: 503 });
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.stringContaining('hold bound'),
+        expect.objectContaining({ repo_id: REPO })
+      );
+      // a second transition MUST NOT start while the wedged work runs
+      const p2 = lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' }).catch((e) => e);
+      await new Promise((r) => setTimeout(r, 10));
+      expect(entryCalls()).toBe(1); // still held — no second body started
+      release(); // the wedged work settles, late
+      await p2; // now it runs (and fails on its own gates — irrelevant here)
+      expect(entryCalls()).toBe(2); // the second body ran, AFTER the settle
+      // the second caller's wait is visible...
+      expect(logger.info).toHaveBeenCalledWith(
+        expect.stringContaining('transition gate acquired after waiting'),
+        expect.objectContaining({ repo_id: REPO, waited_ms: expect.any(Number) })
+      );
+      // ...and the late completion is logged, not silent
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('settled after'),
+        expect.objectContaining({ repo_id: REPO })
+      );
+    } finally {
+      delete process.env.OKF_TRANSITION_HOLD_BOUND_MS;
+    }
+  });
+});

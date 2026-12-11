@@ -2055,6 +2055,16 @@ GENIE_AI_TEMPO_PROXY_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-late
 # OKF_TOPIC_LINK_TIMEOUT_MS=60000
 #   Default: 60000 per assistant call (a large batch prompt takes ~25s).
 #   Compose: yes (empty passthrough). Ansible: guarded.
+# --- okf-server: the repo-transition hold bound (#2537) ---------------------
+# A lifecycle transition (or a direct version mint) that wedges must not hold
+# its repo's transition gate forever: past the bound the CALLER is answered
+# 503 TRANSITION_HOLD_BOUND while the in-flight work continues and the gate
+# stays held until the work actually settles (two transitions can never
+# overlap one repo). A work settling after its bound fired is logged.
+# OKF_TRANSITION_HOLD_BOUND_MS=600000
+#   Default: 600000 (10 min) — measured publishes are seconds; a long requeue
+#   on a busy GPU host is minutes. 0 disables the bound (not recommended).
+#   Compose: yes (empty passthrough). Ansible: guarded.
 # OKF_TOPIC_LINK_LANES=4
 #   Default: 4 concurrent assistant calls. Lower it when the GPU is shared and
 #   you want the pass to queue rather than compete for the model server.

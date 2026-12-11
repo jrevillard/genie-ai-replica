@@ -2769,3 +2769,69 @@ describe('POST /api/okf/repos/:repo_id/concepts/dedup/prune (#2232)', () => {
     expect(dedupService.pruneDuplicates).not.toHaveBeenCalled();
   });
 });
+
+// #2537 — the direct version-mint endpoint runs under the SAME per-repo
+// transition gate as publish/retract: a manual mint racing an in-flight one
+// WAITS instead of double-versioning through the self-heal. (version-service is
+// already auto-mocked + required at line 433 — this describe only drives it.)
+
+describe('POST /:repo_id/versions — the mint under the repo transition gate (#2537)', () => {
+  test('a second manual mint WAITS for the in-flight one — mints never overlap on one repo', async () => {
+    authScoped(['okf:t1:r1:admin']);
+    repoService.getById.mockResolvedValue({ repo_id: 'r1' });
+    const order = [];
+    const resolvers = []; // per-call, idempotent — a shared `release` binding
+    // would be overwritten by the second mint at RED, dangling the first
+    // mint's promise forever (the suite can then never exit).
+    let s1 = null;
+    let s2 = null;
+    versionService.mintVersion.mockImplementation(() => {
+      order.push('mint-start');
+      return new Promise((r) => {
+        let done = false;
+        resolvers.push(() => {
+          if (done) return;
+          done = true;
+          order.push('mint-end');
+          r({ bundle_version: 1, okf_tag: 'okf:v1' });
+        });
+      });
+    });
+    const app = createApp();
+    try {
+      const p1 = request(app).post('/api/okf/repos/r1/versions').set('Authorization', TOKEN).send({});
+      const p2 = request(app).post('/api/okf/repos/r1/versions').set('Authorization', TOKEN).send({});
+      p1.then(
+        (r) => (s1 = r.status),
+        () => (s1 = 'ERR')
+      );
+      p2.then(
+        (r) => (s2 = r.status),
+        () => (s2 = 'ERR')
+      );
+      // mint1 reached the mock — wait-for-condition, hard bound (the request
+      // pipeline can take more than a fixed sleep on a cold app).
+      for (let i = 0; i < 100 && order.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
+      // THE pin: a full settling window for p2 (its pipeline may lag p1's) —
+      // under the gate mint2 still has NOT started; without the gate it has.
+      await new Promise((r) => setTimeout(r, 150));
+      if (order.length !== 1) console.log('DIAG mint statuses:', { s1, s2, order });
+      expect(order).toEqual(['mint-start']);
+      // Release mint1: the GATE (not this test) decides when mint2 starts —
+      // only after mint1's work settles — so the start-order above is the
+      // serialization witness.
+      resolvers[0]();
+      // wait until mint2's mintVersion has been CALLED (the gate let it through)
+      for (let i = 0; i < 100 && order.length < 3; i++) await new Promise((r) => setTimeout(r, 10));
+      resolvers[1]();
+      const [r1, r2] = await Promise.all([p1, p2]);
+      expect(order).toEqual(['mint-start', 'mint-end', 'mint-start', 'mint-end']);
+      expect(r1.status).toBe(201);
+      expect(r2.status).toBe(201);
+    } finally {
+      // a mid-test failure must not leave deferred mints pending — the suite
+      // would never exit (the supertest requests would never settle).
+      resolvers.forEach((f) => f());
+    }
+  });
+});

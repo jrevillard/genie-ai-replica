@@ -23,13 +23,77 @@
 // own outcome. Entries persist one settled promise per key ever seen
 // (bounded by key count — for the lifecycle caller, one per repository),
 // which is what keeps the chain anchored for the next caller.
-function withKeyedGate(gates, key, fn) {
+//
+// #2537 — optional HOLD BOUND (opts.holdBoundMs): a fn that wedges must not
+// hold its caller forever. The bound answers the CALLER only — the work is
+// raced against a timer (opts.boundError provides the rejection; opts.onBound
+// observes) — while the chain keeps waiting on the REAL work, so a timed-out
+// hold never lets a second caller overlap still-running work. A work that
+// settles after its bound fired is reported (opts.onLateSettle), never
+// silently dropped.
+function withKeyedGate(gates, key, fn, opts = {}) {
   const prev = gates.get(key) || Promise.resolve();
-  const run = prev.then(() => fn());
-  gates.set(
-    key,
-    run.catch(() => {})
-  );
+  // The tail is armed SYNCHRONOUSLY via a deferred that resolves only when
+  // THIS attempt's real work settles — never a bounded view of it (#2537).
+  // The deferred never rejects: a rejection still releases the chain.
+  let release;
+  const myTurn = new Promise((r) => {
+    release = r;
+  });
+  const run = prev.then(() => {
+    const p = fn();
+    p.then(
+      () => release(),
+      () => release()
+    );
+    const boundMs = opts.holdBoundMs; // opts defaults to {} — the null guard was dead code
+    if (!(boundMs > 0)) return p;
+    const t0 = Date.now();
+    let timer;
+    let boundFired = false;
+    const bound = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        boundFired = true;
+        if (opts.onBound) {
+          try {
+            opts.onBound(key, boundMs);
+          } catch {
+            /* logging never breaks the gate */
+          }
+        }
+        reject(opts.boundError ? opts.boundError() : new Error(`keyed gate hold exceeded ${boundMs}ms`));
+      }, boundMs);
+    });
+    const raced = Promise.race([p, bound]);
+    raced.then(
+      () => clearTimeout(timer),
+      () => clearTimeout(timer)
+    );
+    if (opts.onLateSettle) {
+      p.then(
+        () => {
+          if (boundFired) {
+            try {
+              opts.onLateSettle(key, Date.now() - t0);
+            } catch {
+              /* logging never breaks the gate */
+            }
+          }
+        },
+        () => {
+          if (boundFired) {
+            try {
+              opts.onLateSettle(key, Date.now() - t0);
+            } catch {
+              /* logging never breaks the gate */
+            }
+          }
+        }
+      );
+    }
+    return raced;
+  });
+  gates.set(key, myTurn);
   return run;
 }
 

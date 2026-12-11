@@ -211,6 +211,7 @@ in silence:
 |------|-----------------|
 | `agent_enabled`, `agent_web_search_enabled`, `enable_observability`, `okf_enabled` | `0` or `1` |
 | `deploy_opea`, `deploy_legacy_query`, `certbot_replicas` | a non-negative integer (`0` = not deployed) |
+| `certbot_staging` | `true` or `false` (or `1` / `0`), quoted or not |
 
 An UNSET flag keeps the deployment's own default. A flag set to an EMPTY
 value is refused like any other unreadable value.
@@ -461,7 +462,7 @@ See `site/content/en/docs/configuration/keycloak-admin-guide.md` for admin conso
 |----------|---------|-------------|
 | `certbot_email` | — | Email for Let's Encrypt notifications (required to enable) |
 | `certbot_replicas` | `0` | Set to `1` to deploy the certbot service (Swarm activation) |
-| `certbot_staging` | `false` | Use Let's Encrypt staging server (avoids rate limits) |
+| `certbot_staging` | `false` | Use Let's Encrypt staging server (avoids rate limits). Accepts `true`/`false` (or `1`/`0`), quoted or not; the rendered `.env` always carries the lowercase spelling the certbot entrypoint compares against |
 
 To enable automatic SSL certificates via Let's Encrypt, set `certbot_email` and `certbot_replicas: "1"` in `group_vars/<env>/vars.yml`:
 

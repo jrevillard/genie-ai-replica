@@ -120,11 +120,12 @@ class UserUnauthorized(Exception):
 
 class IdentityProviderUnavailable(Exception):
     """Keycloak's JWKS is unreachable — or answers with no usable key — and
-    no cached key set exists; or the cached set served across an unusable
-    ANSWER is past its TTL and the bearer names a key it does not carry
-    (#2528); or the refetch a kid miss forces fails (the realm cannot be
-    reached, so it cannot answer the miss) (#2545). The ingress answers
-    503 — an identity-provider outage is not a bad token."""
+    no cached key set exists; or the realm's current key set is
+    known-unreadable — an unusable ANSWER — and the bearer names a key
+    the cached set does not carry (#2528); or the refetch a kid miss
+    forces fails (the realm cannot be reached, so it cannot answer the
+    miss) (#2545). The ingress answers 503 — an identity-provider outage
+    is not a bad token."""
 
 
 def _public_base() -> str:
@@ -332,7 +333,7 @@ async def _fetch_jwks(force: bool = False) -> list[dict[str, Any]]:
                 logger.warning("JWKS refresh failed, using cached keys: %s", exc)
                 return _jwks_keys
             logger.error("JWKS fetch failed and no cached keys: %s", exc)
-            raise IdentityProviderUnavailable(str(exc)) from exc
+            raise IdentityProviderUnavailable(_jwks_failure) from exc
         # The IdP answered: the failure window is over, whatever the answer.
         _jwks_failure = ""
         _jwks_failed_at = 0.0
@@ -388,9 +389,10 @@ async def validate_user_bearer(token: str | None) -> dict[str, Any]:
     Raises ``UserUnauthorized`` for a missing, malformed, expired or
     foreign-issuer bearer, and ``IdentityProviderUnavailable`` when the
     realm's JWKS cannot be reached — or answers with no usable key — and
-    the cache is empty, or when the warm set served across an unusable
-    ANSWER is past its TTL and the bearer's key is not in it (#2528), or
-    when the refetch a kid miss forces fails (#2545).
+    the cache is empty, or when the realm's current key set is
+    known-unreadable (an unusable ANSWER) and the bearer's key is not in
+    the cached set (#2528), or when the refetch a kid miss forces fails
+    (#2545).
     """
     if not token:
         raise UserUnauthorized("no bearer presented")
@@ -406,28 +408,29 @@ async def validate_user_bearer(token: str | None) -> dict[str, Any]:
     await _fetch_jwks()
     public_key = _jwks_parsed.get(kid)
     if public_key is None:
+        if _jwks_unreadable:
+            # The realm's CURRENT key set is known-unreadable (#2528): the
+            # last answer carried no usable key, so this kid may be the
+            # realm's new key — a stale set cannot claim the realm does
+            # not serve it. The typed outage (503), never a bad-token 401.
+            # No forced refetch here: the realm's answer WAS unusable, so
+            # one more GET would only repeat it — the retry waits for the
+            # outage window, which is what picks the realm up when it
+            # recovers. (A successful refresh landing before this check
+            # clears the flag — and then the 401 is the true verdict of
+            # the set that now stands.)
+            raise IdentityProviderUnavailable(
+                "the realm's key set is unreadable, and this bearer's key is not in the last usable set"
+            )
         # The realm may have ROTATED its signing key since the cache was
         # filled: the cached set is merely OLD, not unusable. Force ONE
         # cache-invalidated refetch before refusing (bounded — see
         # _fetch_jwks), so the rotation is picked up by that refetch
         # instead of at the next TTL boundary (#2545). A key the REFRESHED
-        # set still does not carry is a genuine unknown key — UNLESS the
-        # realm's current key set is known-unreadable (#2528), where a
-        # stale set cannot make that claim.
+        # set still does not carry is a genuine unknown key.
         await _fetch_jwks(force=True)
         public_key = _jwks_parsed.get(kid)
         if public_key is None:
-            if _jwks_unreadable:
-                # The realm's CURRENT key set is known-unreadable (#2528):
-                # the last answer carried no usable key, so this kid may
-                # be the realm's new key — a stale set cannot claim the
-                # realm does not serve it. The typed outage (503), never a
-                # bad-token 401. (A successful refresh landing between the
-                # fetch and this check clears the flag — and then the 401
-                # is the true verdict of the set that now stands.)
-                raise IdentityProviderUnavailable(
-                    "the realm's key set is unreadable, and this bearer's key is not in the last usable set"
-                )
             raise UserUnauthorized("bearer was signed by a key this realm does not serve")
 
     try:

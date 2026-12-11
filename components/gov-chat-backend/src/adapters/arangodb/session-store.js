@@ -17,7 +17,9 @@ function createSessionStore({ getDb, logger = null }) {
         : aql`FILTER session.userId == ${userId}`;
       const activeFilter = activeOnly ? aql`FILTER session.active == true` : aql``;
       const cursor = await getDb().query(aql`
-        FOR session IN ${SESSIONS_COLLECTION}
+        // The literal, not an interpolation: arangojs would bind a string.
+        // collections.js holds the shared name.
+        FOR session IN sessions
           ${userFilter}
           ${activeFilter}
           SORT session.startTime DESC

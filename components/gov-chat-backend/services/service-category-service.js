@@ -429,8 +429,8 @@ class ServiceCategoryService {
   async getAdminAllCategoriesWithServices(locale = 'en') {
     await this.init();
     try {
-      const upperLocale = this._readLocale(locale).toUpperCase();
-      logger.info(`Fetching all categories with DETAILED services for admin panel, locale ${upperLocale}`);
+      const localeCode = this._readLocale(locale);
+      logger.info(`Fetching all categories with DETAILED services for admin panel, locale ${localeCode.toUpperCase()}`);
 
       // The admin variant of getAllCategoriesWithServices: the category
       // level is the same, but the services subquery returns the entity KEY
@@ -438,7 +438,6 @@ class ServiceCategoryService {
       // Both spellings come out of ONE translation pass per entity, the
       // same shape as the public tree: the hierarchy editor renames the
       // EN name, so the tree must publish it.
-      const localeCode = upperLocale.toLowerCase();
       const categories = await this.catalogStore.listAdminCategoriesWithServices(localeCode);
       logger.info(`Admin categories with detailed services retrieved successfully: ${categories.length} categories`);
       return categories;
@@ -698,10 +697,7 @@ class ServiceCategoryService {
       );
       return result;
     } catch (error) {
-      logger.error(`Error searching categories and services for "${searchQuery}": ${error.message}`, {
-        stack: error.stack
-      });
-      return { categories: [], services: [] };
+      this._rethrowFailure(error, 'Error searching categories and services');
     }
   }
 

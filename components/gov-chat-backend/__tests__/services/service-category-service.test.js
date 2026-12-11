@@ -653,6 +653,12 @@ describe('ServiceCategoryService', () => {
   });
 
   describe('getAdminAllCategoriesWithServices', () => {
+    it('rejects a repeated locale for the admin tree', async () => {
+      await expect(service.getAdminAllCategoriesWithServices(['en', 'fr'])).rejects.toMatchObject({
+        statusCode: 400
+      });
+    });
+
     it('should return categories with detailed service objects', async () => {
       mockDb.query.mockResolvedValue(
         createMockCursor([
@@ -748,6 +754,12 @@ describe('ServiceCategoryService', () => {
   });
 
   describe('getCategoryWithServices', () => {
+    it('rejects a repeated locale for the category tree', async () => {
+      await expect(service.getCategoryWithServices('c1', ['en', 'fr'])).rejects.toMatchObject({
+        statusCode: 400
+      });
+    });
+
     it('should return category with services', async () => {
       mockDb.query.mockResolvedValue(
         createMockCursor([{ catKey: 'cat-1', catCode: 'taxes', name: 'Taxes', children: ['Tax Filing'] }])
@@ -933,6 +945,12 @@ describe('ServiceCategoryService', () => {
   });
 
   describe('searchCategoriesAndServices', () => {
+    it('rejects a repeated locale as a bad request', async () => {
+      await expect(service.searchCategoriesAndServices('tax', ['en', 'fr'])).rejects.toMatchObject({
+        statusCode: 400
+      });
+    });
+
     it('should return empty results when no query provided', async () => {
       const result = await service.searchCategoriesAndServices('');
       expect(result).toEqual({ categories: [], services: [] });
@@ -955,11 +973,9 @@ describe('ServiceCategoryService', () => {
       expect(result.services).toHaveLength(1);
     });
 
-    it('should return empty results on database error', async () => {
-      mockDb.query.mockRejectedValue(new Error('DB error'));
-
-      const result = await service.searchCategoriesAndServices('tax');
-      expect(result).toEqual({ categories: [], services: [] });
+    it('surfaces a database error instead of an empty result', async () => {
+      mockDb.query.mockRejectedValue(new Error('DB down'));
+      await expect(service.searchCategoriesAndServices('tax', 'en')).rejects.toThrow('DB down');
     });
   });
 

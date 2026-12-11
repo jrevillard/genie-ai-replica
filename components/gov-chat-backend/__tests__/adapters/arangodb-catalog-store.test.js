@@ -105,9 +105,9 @@ describe('adapters/arangodb catalog-store', () => {
     ).resolves.toEqual({ catKey: 'c1', children: ['S'] });
 
     const [template] = db.query.mock.calls[0];
-    // The locale reaches both translation filters.
-    expect(template.query.match(/LOWER\(@/g)).toHaveLength(2);
-    expect(Object.values(template.bindVars)).toEqual(expect.arrayContaining(['serviceCategories/c1', 'FR']));
+    // The locale reaches both translation filters, normalized by the adapter.
+    expect(template.query.match(/languageCode\) == @/g)).toHaveLength(2);
+    expect(Object.values(template.bindVars)).toEqual(expect.arrayContaining(['serviceCategories/c1', 'fr']));
   });
 
   it('runs the GC pass only on an explicit replace', async () => {

@@ -285,8 +285,8 @@ class NoAgentConfig:
             translation_model_id=str(source.get("VLLM_TRANSLATION_MODEL_ID", "")),
             translation_timeout_seconds=_env_int(source, "TRANSLATION_SERVICE_TIMEOUT", 180),
             lane_slots=max(1, slots),
-            lane_heartbeat_ms=_env_int(source, "AGENT_LANE_HEARTBEAT_MS", 10_000),
-            lane_lease_fresh_ms=_env_int(source, "AGENT_LANE_LEASE_FRESH_MS", 60_000),
+            lane_heartbeat_ms=_env_int(source, "AGENT_LANE_HEARTBEAT_MS", 10000),
+            lane_lease_fresh_ms=_env_int(source, "AGENT_LANE_LEASE_FRESH_MS", 60000),
             confidence_rank_decay=_env_float(source, "CONFIDENCE_RANK_DECAY", 0.5),
         )
 

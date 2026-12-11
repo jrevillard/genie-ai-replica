@@ -53,10 +53,7 @@ _CLAIM_RENEW_AQL = (
 
 # The release: REMOVE by owner, never touching a slot another replica
 # reclaimed.
-_RELEASE_AQL = (
-    "FOR d IN {collection} FILTER d._key == @key AND d.owner == @owner "
-    "REMOVE d IN {collection}"
-)
+_RELEASE_AQL = "FOR d IN {collection} FILTER d._key == @key AND d.owner == @owner REMOVE d IN {collection}"
 
 # ArangoDB's unique-constraint violation — the INSERT onto an existing
 # slot's _key. The driver carries the server's error code on its
@@ -186,9 +183,7 @@ class ArangoAdmissionLane:
                 return key
             if await self._insert_claim(key, owner):
                 return key
-        raise LaneBusyError(
-            f"the admission lane is saturated: all {self._slots} slots are held; the run is refused"
-        )
+        raise LaneBusyError(f"the admission lane is saturated: all {self._slots} slots are held; the run is refused")
 
     @asynccontextmanager
     async def acquire(self):
@@ -222,9 +217,7 @@ class ArangoAdmissionLane:
             try:
                 await self._release(key, owner)
             except Exception:  # noqa: BLE001 - release is best-effort; lazy reclaim covers it
-                logger.warning(
-                    "the admission lane release failed for slot %s; lazy reclaim covers it", key
-                )
+                logger.warning("the admission lane release failed for slot %s; lazy reclaim covers it", key)
 
     async def _heartbeat(self, key: str, owner: str, lost: asyncio.Event) -> None:
         """Renew every heartbeat (ADR-017 D7's lease pair). A renewal that

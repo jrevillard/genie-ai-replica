@@ -14,10 +14,10 @@ fixture's own contract (see ``fixtures/store_fake.py``).
 import asyncio
 
 import pytest
+from fixtures.store_fake import FakeStoreDb
 
 from agent.lane import LaneBusyError
 from capabilities.adapters.lane import ArangoAdmissionLane
-from fixtures.store_fake import FakeStoreDb
 
 
 def _lane(slots=2, db=None, **kw):

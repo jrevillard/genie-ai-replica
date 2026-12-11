@@ -55,10 +55,7 @@ class FakeStoreDb:
         with self._lock:
             if "UPDATE" in query:
                 doc = self.docs.get(bind_vars["key"])
-                if doc is not None and (
-                    doc["owner"] == bind_vars["owner"]
-                    or doc["expires_at"] <= bind_vars["now"]
-                ):
+                if doc is not None and (doc["owner"] == bind_vars["owner"] or doc["expires_at"] <= bind_vars["now"]):
                     doc["owner"] = bind_vars["owner"]
                     doc["expires_at"] = bind_vars["expires"]
                     doc["claimed_at"] = bind_vars["now"]

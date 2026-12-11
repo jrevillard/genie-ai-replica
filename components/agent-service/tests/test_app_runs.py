@@ -137,9 +137,7 @@ def test_a_saturated_lane_answers_429_before_any_stream_byte(tmp_path, monkeypat
     # no shared host path a second lane instance could coincide with —
     # saturation is a property of the ONE lane the surface admits
     # through.
-    monkeypatch.setattr(
-        app_module, "_RUNTIME", _runtime(ScriptedLoopModel(multihop_turns()), tmp_path, lane=lane)
-    )
+    monkeypatch.setattr(app_module, "_RUNTIME", _runtime(ScriptedLoopModel(multihop_turns()), tmp_path, lane=lane))
 
     async def scenario():
         # The slot is held OUTSIDE the app's request plumbing, through the
@@ -196,6 +194,7 @@ class _BrokenWriteLane(LocalLane):
     async def acquire(self):
         self._raise_fn()
         yield  # never reached
+
 
 def test_a_lane_store_write_failure_answers_503_with_no_knob(tmp_path, monkeypatch):
     """A store WRITE failure at claim time (a store defect, never

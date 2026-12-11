@@ -135,6 +135,21 @@ describe('conversion sweep vocabulary', () => {
       return fresh;
     };
 
+    /** The collection handle every mock needs: the arm collection is written
+     * and read through it (#2525). */
+    const collectionHandle = (extra = {}) => ({
+      document: jest.fn(async () => ({})),
+      update: jest.fn(),
+      save: jest.fn(async (doc) => doc),
+      remove: jest.fn(async () => ({})),
+      ...extra
+    });
+
+    /** The whole-collection statement of the sweep (the armed close is a
+     * per-repository statement of its own — it names the terminal exclusion
+     * too, so the statement is picked by its shape, not by its position). */
+    const wholesaleOf = (captured) => captured.find((c) => /NOT IN @terminal/.test(c.aql));
+
     it('writes the failed-record vocabulary — a failed record carries NO summary', async () => {
       // The sweep is ONE AQL statement and cannot call failedConversionRecord,
       // so it spells the vocabulary's fields out. A failed record carries no
@@ -146,12 +161,12 @@ describe('conversion sweep vocabulary', () => {
           captured.push({ aql, bind });
           return { all: async () => [] };
         }),
-        collection: jest.fn(() => ({ document: jest.fn(async () => ({})), update: jest.fn() }))
+        collection: jest.fn(() => collectionHandle())
       };
 
       await withMockedDb(db);
 
-      const { aql } = captured[0];
+      const { aql } = wholesaleOf(captured);
       expect(aql).toMatch(/summary: null/);
       expect(aql).toMatch(/code: 'CONVERSION_FAILED'/);
       expect(aql).toMatch(/status: 'failed'/);
@@ -164,39 +179,42 @@ describe('conversion sweep vocabulary', () => {
           captured.push({ aql, bind });
           return { all: async () => [] };
         }),
-        collection: jest.fn(() => ({ document: jest.fn(async () => ({})), update: jest.fn() }))
+        collection: jest.fn(() => collectionHandle())
       };
 
       await withMockedDb(db);
 
-      expect(captured).toHaveLength(1);
-      const { aql, bind } = captured[0];
+      const { aql, bind } = wholesaleOf(captured);
       expect(aql).toMatch(/NOT IN @terminal/);
       // The old shape. If this ever matches again, the bug is back.
       expect(aql).not.toMatch(/status IN @active/);
       expect(bind.terminal).toEqual(expect.arrayContaining(['done', 'failed']));
       expect(bind).not.toHaveProperty('active');
-      // The boot sweep is WHOLE-COLLECTION: a fresh latch carries targets null
-      // (#1770's re-armed form is targeted to the armed repositories — only at
-      // boot does the empty-registry argument make the wholesale sweep safe).
-      // The assertion pins the fresh-latch bind carrying targets NULL — not an
-      // absent or undefined key; ArangoDB rejects undefined binds at runtime.
-      expect(bind.targets).toBeNull();
+      // The whole-collection form has NO targeting any more: the strands a run
+      // armed are closed by the OWNERSHIP-scoped close (one statement per
+      // repository, named by the run's token), so the sweep no longer needs a
+      // target list — and the 'queued'-only restriction it carried is gone
+      // with it (a strand is not always 'queued': a failed crawl leaves
+      // 'downloading' or 'adding' behind).
+      expect(bind).not.toHaveProperty('targets');
+      expect(aql).not.toMatch(/@targets/);
     });
 
     it('leaves a finished conversion untouched and reaps an in-flight one', async () => {
       // Behavioural: the exclusion predicate must reap a document-path status.
       const swept = [];
       const db = {
-        query: jest.fn(async (_aql, bind) => {
+        query: jest.fn(async (aql, bind) => {
           // Model the AQL server-side: everything not in the terminal bind is swept.
+          // Only the whole-collection statement carries that bind.
+          if (!/NOT IN @terminal/.test(aql)) return { all: async () => [] };
           const terminal = bind.terminal || [];
           swept.push(
             ...['queued', 'converting', 'classifying', 'linking-topics', 'done'].filter((s) => !terminal.includes(s))
           );
           return { all: async () => [] };
         }),
-        collection: jest.fn(() => ({ document: jest.fn(async () => ({})), update: jest.fn() }))
+        collection: jest.fn(() => collectionHandle())
       };
 
       await withMockedDb(db);
@@ -205,60 +223,78 @@ describe('conversion sweep vocabulary', () => {
       expect(swept).not.toContain('done');
     });
 
-    it('the re-armed (targeted) form may close only a QUEUED record — a live zip run is not a strand', async () => {
-      // The armed strand is what a FAILED START leaves behind: status 'queued',
-      // no worker, no reservation. The zip-ingest path writes 'adding' into the
-      // SAME slot with no reservation either — a targeted sweep that matched it
-      // would flip a LIVE conversion to failed mid-run. The targeted form is
-      // therefore restricted to 'queued'; the boot form (targets null) keeps
-      // its whole-collection reach.
-      const sweptByRun = [];
+    it('the ARMED close is ownership-scoped — a live record in the same slot survives it', async () => {
+      // A strand is a run whose terminal record could not be written. The
+      // armed close lands ONLY on the record that still carries THAT run's
+      // started_at token: the zip-ingest path writes 'adding' into the same
+      // slot with no reservation and is invisible to the registry, so a close
+      // that matched on the status alone would flip a LIVE import to failed
+      // mid-run (#2523).
       const rows = [
-        { repo_id: 'r-zip', status: 'queued' }, // the armed strand itself
-        { repo_id: 'r-zip', status: 'adding' }, // a LIVE zip import in the same slot
-        { repo_id: 'r-other', status: 'queued' }, // another repo's strand — not armed
-        { repo_id: 'r-zip', status: 'done' } // terminal — never touched
+        { repo_id: 'r-zip', status: 'queued', started_at: 'T-dead' }, // the armed strand
+        { repo_id: 'r-zip', status: 'adding', started_at: 'T-live' }, // a LIVE zip import
+        { repo_id: 'r-other', status: 'queued', started_at: 'T-other' }, // another repo's strand
+        { repo_id: 'r-zip', status: 'done', started_at: 'T-live' } // terminal — never touched
       ];
+      const closed = [];
+      const persistedArms = new Map();
       const db = {
-        // Model the AQL server-side, per row, exactly as written: the terminal
-        // exclusion, then the targeting, then the queued-only restriction.
-        query: jest.fn(async (_aql, bind) => {
-          const terminal = bind.terminal || [];
-          const targets = bind.targets;
-          const sweptNow = [];
-          for (const r of rows) {
-            if (r.status == null || terminal.includes(r.status)) continue;
-            if (targets != null && !(targets.includes(r.repo_id) && r.status === 'queued')) continue;
-            sweptNow.push(`${r.repo_id}:${r.status}`);
+        // Model the AQL server-side: the close writes the row that still
+        // carries the armed run's token. The token is the ONLY guard — the
+        // production close states no terminal exclusion (a boot sweep on
+        // another replica merges 'failed' into a record this run owns, and
+        // the run must be able to record its true outcome over that flip).
+        query: jest.fn(async (aql, bind) => {
+          // The arms are read by a bare collection scan — the durable copy
+          // every replica's sweep reads (#2525).
+          if (/FOR\s+a\s+IN\s+@@arms\s+RETURN\s+a/.test(aql)) {
+            return { all: async () => [...persistedArms.values()].map((a) => ({ ...a })) };
           }
-          sweptByRun.push(sweptNow);
-          return { all: async () => [] };
+          if (!/RETURN 1/.test(aql)) return { all: async () => [] };
+          const row = rows.find((r) => r.repo_id === bind.repo_id && r.started_at === bind.startedAt);
+          if (!row) return { all: async () => [] };
+          row.status = (bind.patch && bind.patch.status) || row.status;
+          closed.push(`${row.repo_id}:${row.started_at}`);
+          return { all: async () => [1] };
         }),
-        collection: jest.fn(() => ({ document: jest.fn(async () => ({})), update: jest.fn() }))
+        collection: jest.fn(() =>
+          collectionHandle({
+            save: jest.fn(async (doc) => {
+              persistedArms.set(doc._key, doc);
+              return doc;
+            }),
+            remove: jest.fn(async (key) => {
+              persistedArms.delete(key);
+              return { _key: key };
+            })
+          })
+        )
       };
 
       const fresh = await withMockedDb(db);
-      // The boot sweep (targets null) is whole-collection: it reaps the armed
-      // strand AND the live 'adding' record — a zip import surviving a process
-      // restart is exactly what it exists to close — and never the terminal row.
-      expect(sweptByRun).toHaveLength(1);
-      expect(sweptByRun[0]).toEqual(expect.arrayContaining(['r-zip:queued', 'r-zip:adding', 'r-other:queued']));
-      expect(sweptByRun[0]).not.toContain('r-zip:done');
 
-      fresh.armInterruptedSweep('r-zip');
+      await fresh.armInterruptedSweep('r-zip', 'T-dead', {
+        status: 'failed',
+        stage: 'failed',
+        error: 'boom',
+        code: 'CONVERSION_FAILED',
+        summary: null
+      });
       await fresh.sweepInterruptedOnce();
 
-      // The targeted run sweeps ONLY the armed repo's queued strand: the live
-      // 'adding' record survives it, and so does another repo's strand.
-      expect(sweptByRun).toHaveLength(2);
-      expect(sweptByRun[1]).toEqual(['r-zip:queued']);
+      // The armed strand is closed; the LIVE 'adding' record (another token)
+      // and another repository's strand are untouched.
+      expect(closed).toEqual(['r-zip:T-dead']);
       // The model above mirrors the AQL but cannot observe an AQL edit — the
-      // semantics must not live only in the mock. The text pin requires the
-      // GUARDED form exactly once: deleting the clause, absorbing it under
-      // OR in the targeting, or moving it outside the targeted branch each
-      // leave zero matches.
-      const armedAql = db.query.mock.calls[1][0];
-      expect(armedAql.match(/@targets == null OR r\.conversion\.status == 'queued'/g)).toHaveLength(1);
+      // semantics must not live only in the mock. The text pins the OWNERSHIP
+      // predicate the close states — and its ABSENCE of a terminal
+      // exclusion: a boot sweep on ANOTHER replica merges 'failed' into a
+      // record this run still owns (its token is untouched), and the run
+      // must be able to record its true outcome over that flip. A close that
+      // refused terminal records would leave that flip permanent.
+      const closeAql = db.query.mock.calls.map((c) => c[0]).find((a) => /RETURN 1/.test(a));
+      expect(closeAql).toMatch(/doc\.conversion\.started_at\s*==\s*@startedAt/);
+      expect(closeAql).not.toMatch(/NOT IN @terminal/);
     });
   });
 });

@@ -33,6 +33,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { isArangoNotFound } = require('./arango-errors');
+const { ensureCollection } = require('../db/collections');
 const config = require('../config');
 const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
@@ -43,6 +44,17 @@ const { slugify: slugSSOT } = require('./slug');
 const { fetchDocMeta, docRepoFileFields } = require('./doc-repo-client');
 
 const COLLECTION = 'okf_repositories';
+
+/**
+ * The ARM collection — one doc per stranded conversion, keyed by repo_id.
+ *
+ * okf-server runs with replicas>=2, so a strand raised by one pod must be
+ * closable by another: an in-process flag died with the pod that raised it
+ * and the repository then waited for a restart that might never come
+ * (issue #2525). The doc is the shared truth; the in-process map in this
+ * service is only the fallback for an arm whose database write failed.
+ */
+const ARM_COLLECTION = 'okf_conversion_arms';
 
 /**
  * DB access — the DEPLOYED shared-lib (root shared/lib, copied to
@@ -121,7 +133,27 @@ const live = new Map();
 const waiting = [];
 let running = 0;
 let swept = false;
-const rearmTargets = new Set();
+/**
+ * The strands THIS process armed — a run whose terminal record could not be
+ * written. armKey -> { repo_id, started_at, patch, replace }.
+ *
+ * The DURABLE copy lives in the database (okf_conversion_arms): an arm raised
+ * on one pod must be closable by any other pod's sweep (#2525). This map
+ * holds ONLY the arms whose database write failed — the database is usually
+ * WHY the close failed, and a persisted arm is already in the durable copy.
+ */
+const armedStrands = new Map();
+
+/**
+ * The identity of an armed strand: the repository AND the run that owns it.
+ * The run's token is part of the key because the ownership it protects is
+ * the run's, not the repository's: two strands on ONE repository (the zip
+ * path takes no reservation, so two runs can share a slot) are two different
+ * strands and must not overwrite each other.
+ */
+function armKey(repoId, startedAt) {
+  return `${repoId}:${startedAt}`;
+}
 
 /**
  * Claim the shared conversion slot for a repo SYNCHRONOUSLY — the guard's
@@ -160,6 +192,33 @@ function releaseConversion(repoId, settle) {
   live.delete(repoId);
 }
 
+/**
+ * The zip imports in flight in THIS process. The zip path takes no
+ * conversion reservation (#2523) — the import endpoint gates only on the
+ * repository's existence and writability — so the whole-collection sweep's
+ * idle gate, which reads the reservation registry, cannot see it. This is
+ * the registry it CAN see: without it, a wholesale re-run (#2520's retry of
+ * a failed boot sweep) would flip a live import's record to failed mid-run.
+ *
+ * ONE HANDLE PER IMPORT, and the handle IS the release: the registry holds
+ * the handles, so a release removes exactly the import that took it. A
+ * repeated release (the record's close AND the caller's catch) is a no-op,
+ * and a release without a matching begin cannot steal another import's
+ * entry. A counter could not promise either: the clamp at zero DELETES the
+ * entry, which under a concurrent import on the same repository (allowed —
+ * the zip path takes no reservation) would blind the gate for both.
+ */
+const zipRuns = new Set();
+function beginZipRun() {
+  // The handle IS the release: an opaque token, unique per import.
+  const handle = Symbol('zip-run');
+  zipRuns.add(handle);
+  return handle;
+}
+function endZipRun(handle) {
+  if (handle) zipRuns.delete(handle);
+}
+
 /** Resolve the per-file cap in bytes (OKF_MAX_CRAWL_SOURCE_MB, 10 GB default). */
 function maxSourceBytesFromEnv() {
   const parsed = parseInt(process.env.OKF_MAX_CRAWL_SOURCE_MB || '', 10);
@@ -167,28 +226,310 @@ function maxSourceBytesFromEnv() {
 }
 
 /**
- * One-time sweep: jobs interrupted by a server restart are marked failed.
- * Called at startup or lazily on the first startConversion call; the DB
- * connection is not up at require time. In-process `live` runners are never
- * touched (a restarted process has an empty registry by definition).
+ * Close a conversion record ONLY while it is still the run that owns it.
  *
- * The record it writes is the ONE failed-record vocabulary
- * (failedConversionRecord): status, stage, error, code and `summary: null` —
- * a failed record carries no result, so the previous run's counts must not
- * survive beside the failure. The sweep is ONE AQL statement and cannot call
- * the helper, so its fields are spelled out here.
+ * The conversion slot is SHARED: the crawl path, the documents path and the
+ * zip path all write into it, and the zip path takes no reservation. A blind
+ * write destroys whichever writer owns the slot now.
+ *
+ * The ownership predicate is the run's `started_at` — the token every write of
+ * a run carries — so the close lands on THIS run's record and on nothing
+ * else: a live conversion in the same slot (a zip import's 'adding', a
+ * concurrent start's 'queued') carries another token and survives (#2523).
+ *
+ * There is deliberately NO terminal exclusion: a boot sweep on ANOTHER
+ * replica merges 'failed' into a record this run still owns (its token is
+ * untouched — #2482's cross-pod hazard), and the run must be able to record
+ * its true outcome over that flip. The token is the only guard; a second
+ * close of an already-closed strand rewrites the same outcome.
+ *
+ * @param {string} repoId
+ * @param {string} startedAt the token of the run that owns the record
+ * @param {object} patch the record to write
+ * @param {boolean} [replace] replace the conversion object instead of merging into it
+ * @returns {Promise<boolean>} true when the record was written
+ */
+async function closeConversionOwned(repoId, startedAt, patch, replace = false) {
+  const db = await getDb();
+  const cursor = await db.query(
+    `LET doc = DOCUMENT(${COLLECTION}, @repo_id)
+     FILTER doc != null
+     FILTER doc.conversion != null && doc.conversion.started_at == @startedAt
+     UPDATE doc WITH { conversion: @patch, updated_at: @now } IN ${COLLECTION}
+     OPTIONS { mergeObjects: @mergeObjects }
+     RETURN 1`,
+    {
+      repo_id: repoId,
+      startedAt,
+      patch,
+      now: new Date().toISOString(),
+      mergeObjects: !replace
+    }
+  );
+  const rows = await cursor.all();
+  return !!(rows && rows.length);
+}
+
+/**
+ * The DURABLE terminal close — ONE attempt, ONE retry, and, when the write
+ * fails twice, the strand is ARMED so that a sweep closes it.
+ *
+ * A keep-soft write is what leaves a repository stranded: the run is over,
+ * the record still reads 'running', and nothing else would ever close it
+ * (issue #2524). The arm carries the record to write, so the strand closes
+ * with the truth (the run's own failure) instead of a generic message.
+ *
+ * @param {string} repoId
+ * @param {string} startedAt the token of the run that owns the record
+ * @param {object} patch the record to write
+ * @param {object} [opts]
+ * @param {boolean} [opts.replace] replace the conversion object instead of merging into it
+ * @returns {Promise<{written: boolean, armed: boolean}>} `written` — the
+ *   record was written; `armed` — the write failed twice and the strand was
+ *   armed (the caller's log must not read "not this run's" for an outage).
+ */
+async function closeConversionDurably(repoId, startedAt, patch, { replace = false } = {}) {
+  try {
+    return { written: await closeConversionOwned(repoId, startedAt, patch, replace), armed: false };
+  } catch (err) {
+    logger.warn('Conversion close failed once — retrying', { repo_id: repoId, error: err.message });
+    try {
+      return { written: await closeConversionOwned(repoId, startedAt, patch, replace), armed: false };
+    } catch (retryErr) {
+      logger.error('Conversion close failed twice — the strand is armed for a sweep to close', {
+        repo_id: repoId,
+        first_error: err.message,
+        retry_error: retryErr.message
+      });
+      await armInterruptedSweep(repoId, startedAt, patch, replace);
+      return { written: false, armed: true };
+    }
+  }
+}
+
+/**
+ * Arm a strand: the run's terminal record could not be written, so a sweep
+ * must close it.
+ *
+ * The arm is persisted in the DATABASE — one doc per repository — because
+ * okf-server runs with replicas>=2 and an in-process arm died with the pod
+ * that raised it: the strand then survived until a restart that might never
+ * come (#2525). The database copy is what makes ANY replica's next sweep
+ * close it; the in-process map is the fallback for an arm whose database
+ * write failed.
+ *
+ * @param {string} repoId
+ * @param {string} startedAt the token of the run that owns the record
+ * @param {object} patch the record to write when the strand is closed
+ * @param {boolean} [replace] replace the conversion object instead of merging into it
+ */
+async function armInterruptedSweep(repoId, startedAt, patch, replace = false) {
+  const arm = { repo_id: repoId, started_at: startedAt, patch, replace: !!replace };
+  const key = armKey(repoId, startedAt);
+  const persisted = await persistArm(key, arm);
+  // Only an arm the DATABASE refused stays in this process: a persisted arm
+  // is already in the durable copy every replica's sweep reads.
+  if (!persisted) armedStrands.set(key, arm);
+}
+
+/**
+ * The arm collection may not exist yet: ensureCollections runs ONCE,
+ * fire-and-forget, at boot, so an Arango outage at boot leaves it uncreated
+ * and never retries. The arm paths create it on their first failure, so a
+ * boot-time outage does not leave the cross-replica arm inert until the
+ * next restart.
+ */
+async function ensureArmCollection() {
+  try {
+    const db = await getDb();
+    await ensureCollection(db, ARM_COLLECTION);
+  } catch (err) {
+    // The collection exists already, or the database is still down: the
+    // caller's retry answers it either way.
+    logger.debug('Arm collection ensure skipped', { error: err.message });
+  }
+}
+
+/** Write the arm's database copy. Best-effort: the in-process map holds the
+ * strand when the database is unreachable. */
+async function persistArm(key, arm) {
+  const save = async () => {
+    const db = await getDb();
+    await db.collection(ARM_COLLECTION).save(
+      {
+        _key: key,
+        repo_id: arm.repo_id,
+        started_at: arm.started_at,
+        patch: arm.patch,
+        replace: arm.replace,
+        at: new Date().toISOString()
+      },
+      { overwriteMode: 'update' }
+    );
+  };
+  try {
+    await save();
+    return true;
+  } catch (err) {
+    // The collection may simply not exist yet (a boot-time ensure that
+    // failed): create it and try once more.
+    await ensureArmCollection();
+    try {
+      await save();
+      return true;
+    } catch (retryErr) {
+      logger.warn('Conversion arm could not be persisted — this process holds the strand', {
+        repo_id: arm.repo_id,
+        error: retryErr.message,
+        first_error: err.message
+      });
+      return false;
+    }
+  }
+}
+
+/** The armed strands of EVERY replica — the database is the shared truth. */
+async function readArms() {
+  const read = async () => {
+    const db = await getDb();
+    const cursor = await db.query('FOR a IN @@arms RETURN a', { '@arms': ARM_COLLECTION });
+    return cursor.all();
+  };
+  try {
+    const rows = await read();
+    return Array.isArray(rows) ? rows : [];
+  } catch (err) {
+    await ensureArmCollection();
+    try {
+      const rows = await read();
+      return Array.isArray(rows) ? rows : [];
+    } catch (retryErr) {
+      logger.warn('Conversion arms could not be read (non-fatal)', {
+        error: retryErr.message,
+        first_error: err.message
+      });
+      return [];
+    }
+  }
+}
+
+/** Drop a consumed arm. A missing arm is not an error (another replica may
+ * have consumed it first). */
+async function removeArm(key) {
+  try {
+    const db = await getDb();
+    await db.collection(ARM_COLLECTION).remove(key);
+  } catch (err) {
+    if (!isArangoNotFound(err)) {
+      logger.warn('Conversion arm could not be removed (non-fatal)', { arm_key: key, error: err.message });
+    }
+  }
+}
+
+/**
+ * Close ONE armed strand and consume its arm.
+ *
+ * The close is OWNERSHIP-scoped: it lands only on the record that still
+ * carries the armed run's token, so a live conversion in the same slot (a
+ * zip import's 'adding', a concurrent start's 'queued') survives (#2523).
+ */
+async function closeOneArm(key, arm) {
+  try {
+    await closeConversionOwned(arm.repo_id, arm.started_at, arm.patch, arm.replace === true);
+  } catch (err) {
+    // The database is still down: the strand stays armed and the next
+    // sweep retries it.
+    logger.warn('Armed conversion close failed (non-fatal) — the strand stays armed', {
+      repo_id: arm.repo_id,
+      error: err.message
+    });
+    return;
+  }
+  // Closed — or the record is no longer this run's, so there was nothing
+  // to close. Either way the arm has done its job.
+  armedStrands.delete(key);
+  await removeArm(key);
+}
+
+/**
+ * Close the strands the conversion paths armed — a run whose terminal record
+ * could not be written.
+ *
+ * The arms are read from the DATABASE, so a strand armed by ANY replica is
+ * closed here (#2525). The close is OWNERSHIP-scoped: it lands only on the
+ * record that still carries the armed run's token, so a live conversion in
+ * the same slot (a zip import's 'adding', a concurrent start's 'queued')
+ * survives (#2523).
+ */
+async function closeArmedStrands() {
+  // This process's UNPERSISTED arms first, persisted again: a strand armed
+  // while the database was down becomes visible to the other replicas. An
+  // arm that persists now leaves this map — the durable copy carries it.
+  for (const [key, arm] of armedStrands) {
+    const persisted = await persistArm(key, arm);
+    if (persisted) armedStrands.delete(key);
+  }
+  const arms = new Map(armedStrands);
+  for (const arm of await readArms()) {
+    if (arm && arm.repo_id && arm._key) arms.set(arm._key, arm);
+  }
+  // The strands are independent: each close lands on its own run's record.
+  await Promise.all([...arms].map(([key, arm]) => closeOneArm(key, arm)));
+}
+
+/**
+ * The ONE log line for a terminal close that landed on a record this run no
+ * longer owns — the slot moved on (the zip path takes no reservation, so a
+ * converting run can take it: #2533). The outcome is then in the log, not
+ * on the repository card. Every converting path logs the same signal.
+ *
+ * @param {string} repoId
+ * @param {string} path the converting path ('Crawl', 'Documents', 'Zip')
+ * @param {string} outcome what the log carries ('the run's outcome', 'the failure', ...)
+ */
+function warnForeignClose(repoId, path, outcome) {
+  logger.warn(
+    `${path} conversion record is no longer this run's — ${outcome} is in this log, not on the repository card`,
+    { repo_id: repoId }
+  );
+}
+
+/**
+ * Sweep the stranded conversions: the ones a run ARMED (its terminal record
+ * could not be written) and the ones a restart INTERRUPTED (a whole-
+ * collection sweep, at boot).
+ *
+ * The armed strands are closed first: they carry the run's own failure, so
+ * they close with the truth — the whole-collection form below would close
+ * them with the generic "interrupted" message instead.
+ *
+ * The whole-collection form is safe only while NO conversion runs in this
+ * process: every non-terminal record then has no live worker here. A
+ * mid-process re-run over every repository could flip a concurrent
+ * conversion's live record to failed — the boot-time argument does not hold
+ * later. It is also ONE-SHOT: a sweep that FAILED must not consume the
+ * latch, or the stranded repositories wait for the next restart (#2520).
+ *
+ * The record the whole-collection form writes is the ONE failed-record
+ * vocabulary (failedConversionRecord): status, stage, error, code and
+ * `summary: null` — a failed record carries no result, so the previous
+ * run's counts must not survive beside the failure. The sweep is ONE AQL
+ * statement and cannot call the helper, so its fields are spelled out here.
  */
 async function sweepInterruptedOnce() {
+  await closeArmedStrands();
   if (swept) return;
+  // A whole-collection re-run is unsafe while a conversion runs HERE — the
+  // reservation registry sees the crawl and documents paths, zipRuns sees
+  // the zip path (it takes no reservation). It is still not safe against
+  // ANOTHER replica's live run (#2482's cross-pod hazard, which the boot
+  // sweep carries too): this retry runs once, after a FAILED boot sweep,
+  // and a flipped run repairs itself — its next write re-stamps its token
+  // and its close records the true outcome over the flip — so the damage is
+  // a transient false 'failed' on the card, not a lost run. The real fix is
+  // #2482's per-run lease.
+  if (live.size > 0 || zipRuns.size > 0) return;
   swept = true;
-  // A mid-process re-run (armInterruptedSweep, #1770) must stay TARGETED: the
-  // "empty registry" safety argument — every non-terminal record has no live
-  // worker — holds only at boot. Scoped to the armed repositories, the re-run
-  // closes just the strands it was armed for and can never flip a concurrent
-  // conversion's live record. Boot sweeps with targets=null (the latch is
-  // fresh) keep the whole-collection sweep.
-  const targets = [...rearmTargets];
-  rearmTargets.clear();
   try {
     const db = await getDb();
     await db.query(
@@ -197,54 +538,25 @@ async function sweepInterruptedOnce() {
         FILTER r.conversion != null
           && r.conversion.status != null
           && r.conversion.status NOT IN @terminal
-          && (@targets == null OR r.repo_id IN @targets)
-        // The targeted form may close only a 'queued' record — the strand a
-        // failed start leaves behind. A record in any other in-flight status
-        // (a zip run's 'adding', which takes no reservation and is invisible
-        // to the registry) is a LIVE conversion in this slot and must survive
-        // the re-run.
-          && (@targets == null OR r.conversion.status == 'queued')
         UPDATE r WITH { conversion: MERGE(r.conversion, {
-          status: 'failed',
-          stage: 'failed',
-          error: 'interrupted by server restart — start the conversion again',
-          code: 'CONVERSION_FAILED',
-          summary: null,
-          finished_at: DATE_ISO8601(DATE_NOW())
-        })} IN ${COLLECTION}
+        status: 'failed',
+        stage: 'failed',
+        error: 'interrupted by server restart — start the conversion again',
+        code: 'CONVERSION_FAILED',
+        summary: null,
+        finished_at: DATE_ISO8601(DATE_NOW())
+      })} IN ${COLLECTION}
     `,
-      { terminal: TERMINAL_STATES, targets: targets.length ? targets : null }
+      { terminal: TERMINAL_STATES }
     );
   } catch (err) {
-    logger.warn('Conversion sweep failed (non-fatal)', { error: err.message, targets });
-    // The armed strands must survive a failed sweep execution: a database
-    // blip at exactly this moment would otherwise consume them with the
-    // strand still in place (#1770). The TARGETED form re-arms itself. The
-    // boot form does NOT — re-running the whole-collection sweep mid-process
-    // is not safe (issue #2520).
-    if (targets.length) {
-      targets.forEach((t) => rearmTargets.add(t));
-      swept = false;
-    }
+    // The latch must NOT be consumed by a sweep that did not run: the strands
+    // are still there, and the NEXT start retries it (#2520). Before this, a
+    // failed boot sweep consumed the one-shot latch and the stranded
+    // repositories stayed stranded until the next restart.
+    swept = false;
+    logger.warn('Conversion sweep failed (non-fatal) — the next start retries it', { error: err.message });
   }
-}
-
-/**
- * Re-arm the one-shot sweep (#1770): a double database failure (a start that
- * fails AND a failed-start record whose close write fails too) leaves the
- * repository's conversion stranded at 'queued' — the sweep already ran this
- * process, and nothing else would close the record before the next restart.
- * Re-arming makes the NEXT start run the sweep's query again, TARGETED to the
- * armed repositories (a whole-collection re-run mid-process could flip a
- * concurrent conversion's live record — the boot-time safety argument does
- * not hold mid-process). A SET, not a slot: an outage that double-fails
- * several repositories' starts arms several strands, and each is remembered.
- * The stranded repos themselves have no in-process runner: their starts
- * already failed and released their reservations.
- */
-function armInterruptedSweep(repoId) {
-  rearmTargets.add(repoId);
-  swept = false;
 }
 
 /**
@@ -588,8 +900,16 @@ function deriveTitleFromBody(body) {
 async function runConversion(job) {
   const { repo_id, file_id, url, split_mode, requested_name, classification, actor } = job;
   dlog(`job start repo=${repo_id} file=${file_id} url=${url || '-'} mode=${split_mode} name=${requested_name || '-'}`);
-  const startedAt = new Date().toISOString();
-  await patchConversion(repo_id, {
+  const startedAt = job.started_at || new Date().toISOString();
+  // Every write of this run carries the run's token: the record's started_at
+  // names the run that owns the slot, and the LAST writer owns it. A patch
+  // without the token would leave the slot owned by whichever writer (a zip
+  // import takes it with its own) overwrote it last — and this run's
+  // ownership-scoped close would then match nothing, with the run's final
+  // patch able to flip a closed record back to in-flight (the strand the
+  // token exists to prevent).
+  const patch = (fields) => patchConversion(repo_id, { ...fields, started_at: startedAt });
+  await patch({
     status: 'downloading',
     stage: 'downloading',
     requested_name,
@@ -605,7 +925,6 @@ async function runConversion(job) {
     // here hands the record over to the crawl cleanly.
     concepts_total: null,
     error: null,
-    started_at: startedAt,
     finished_at: null
   });
 
@@ -667,7 +986,7 @@ async function runConversion(job) {
       });
     batchesDone += 1;
     dlog(`flush done repo=${repo_id} batch=${batchesDone} concepts=${concepts.length} ms=${Date.now() - t0}`);
-    await patchConversion(repo_id, {
+    await patch({
       status: 'adding',
       stage: 'adding',
       bytes_done: bytesDone,
@@ -724,7 +1043,7 @@ async function runConversion(job) {
     const dl = await downloadToTempFile(repo_id, res, effectiveCap, (b) => {
       if (b >= nextProgressBytes) {
         nextProgressBytes += PROGRESS_BYTES;
-        patchConversion(repo_id, {
+        patch({
           status: 'downloading',
           bytes_done: b,
           bytes_total: bytesTotal,
@@ -739,7 +1058,7 @@ async function runConversion(job) {
 
     // SPLIT + ADD phases read from the local temp file — no upstream socket.
     if (split_mode === 'A') {
-      await patchConversion(repo_id, { status: 'splitting', bytes_done: bytesDone, bytes_total: bytesTotal });
+      await patch({ status: 'splitting', bytes_done: bytesDone, bytes_total: bytesTotal });
       const raw = (await fs.promises.readFile(tmpPath)).toString('utf8');
       const mega = buildMegaConcept(raw, file_id);
       if (mega.length > 0) {
@@ -758,7 +1077,7 @@ async function runConversion(job) {
       // PASS 1 splits and collects the map (bodies discarded), PASS 2 splits
       // identically, rewrites links and ingests. ONE shared iterator keeps
       // the two passes bit-identical — no split divergence, ever.
-      await patchConversion(repo_id, { status: 'splitting', bytes_done: bytesDone, bytes_total: bytesTotal });
+      await patch({ status: 'splitting', bytes_done: bytesDone, bytes_total: bytesTotal });
 
       const pageMap = new Map(); // normalized crawl url -> concept path
       let mapIndex = 0;
@@ -787,7 +1106,7 @@ async function runConversion(job) {
         pagePaths.push({ path: conceptPath, title });
         if (pagesDone >= nextProgressPages) {
           nextProgressPages += PROGRESS_PAGES;
-          await patchConversion(repo_id, {
+          await patch({
             status: 'splitting',
             bytes_done: bytesDone,
             bytes_total: bytesTotal,
@@ -857,7 +1176,7 @@ async function runConversion(job) {
     // conversion completes even when the pass fails; repo.curation carries
     // the honest counters.
     if (classification) {
-      await patchConversion(repo_id, { status: 'adding', stage: 'curating' });
+      await patch({ status: 'adding', stage: 'curating' });
       try {
         const cDb = await getDb();
         const cRepo = await cDb.collection(COLLECTION).document(repo_id);
@@ -868,18 +1187,27 @@ async function runConversion(job) {
       }
     }
 
-    await patchConversion(repo_id, {
+    // The terminal close is DURABLE and OWNERSHIP-scoped: it lands only on
+    // THIS run's record (the token every write of the run carries), and a
+    // write that fails twice arms the strand instead of losing it (#2524).
+    const closed = await closeConversionDurably(repo_id, startedAt, {
       status: 'done',
       stage: 'done',
       bytes_done: bytesDone,
       bytes_total: bytesTotal,
       pages_done: pagesDone,
       batches_done: batchesDone,
+      // A stale failure from a foreign flip must not survive a completed run
+      // — the same clearing the run's start write does.
+      error: null,
       // B1: per-source merge accounting (created vs exact-slug auto-merged) —
       // the wizard's Produce step renders this instead of a bare count delta.
       summary: { ...ingestSummary },
       finished_at: new Date().toISOString()
     });
+    if (!closed.written && !closed.armed) {
+      warnForeignClose(repo_id, 'Crawl', "the run's outcome");
+    }
     logger.info(
       `Crawl conversion DONE repo=${repo_id} pages=${pagesDone} batches=${batchesDone} bytes=${bytesDone} (values in message — winston strips metadata)`
     );
@@ -887,14 +1215,22 @@ async function runConversion(job) {
     logger.error(
       `Crawl conversion FAILED repo=${repo_id} code=${err.code || '-'} at_bytes=${bytesDone} pages=${pagesDone} error=${err.message}`
     );
-    await patchConversion(
+    // A failed run must RECORD the failure: a keep-soft write left the
+    // repository reading 'running' with no worker — the exact strand #1770
+    // eliminates. The durable close retries once and, if the database is
+    // still down, arms the strand for a sweep to close (#2524).
+    const closed = await closeConversionDurably(
       repo_id,
+      startedAt,
       failedConversionRecord(err, {
         bytes_done: bytesDone,
         pages_done: pagesDone,
         batches_done: batchesDone
       })
     );
+    if (!closed.written && !closed.armed) {
+      warnForeignClose(repo_id, 'Crawl', 'the failure');
+    }
     throw err;
   } finally {
     if (tmpPath) {
@@ -963,6 +1299,12 @@ async function startConversion({
   // the awaited window below (issue #1684).
   const settleInFlight = reserveConversion(repo_id);
 
+  // ONE token per run: the `started_at` every write of this run carries. It
+  // identifies the run that owns the conversion slot, which is what the
+  // terminal close is scoped to (#2524) and what the armed sweep matches
+  // (#2523). The run must not mint a second one when the background runner
+  // starts — a changed token would make the record look like another run's.
+  const startedAt = new Date().toISOString();
   const queued = {
     status: 'queued',
     stage: 'queued',
@@ -971,7 +1313,7 @@ async function startConversion({
     split_mode,
     classification: classification || null, // TYPE INFERENCE provenance
     error: null,
-    started_at: new Date().toISOString()
+    started_at: startedAt
   };
   // Both stages below are fail-soft in this service (the progress patch only
   // warns, the provenance stamp returns null) — neither can throw, so the
@@ -989,6 +1331,9 @@ async function startConversion({
     crawl_job_id,
     split_mode,
     requested_name,
+    // The run's token (see above) — the runner stamps it on every write, so
+    // the record keeps naming the run that owns it.
+    started_at: startedAt,
     // TYPE INFERENCE + curation provenance. Was DROPPED here (live audit
     // 2026-09-08: crawl imports ran with no classification — zero type
     // inference, zero curation, zero LLM calls; the queued record showed
@@ -1074,7 +1419,13 @@ module.exports = {
   maxSourceBytesFromEnv,
   MODE_A_SOURCE_LIMIT_BYTES,
   sweepInterruptedOnce, // (c) run at SERVER BOOT (index.js), not lazily on the first conversion
-  armInterruptedSweep, // (#1770) re-arm the latch after a stranded close — the next start sweeps again
+  armInterruptedSweep, // (#1770/#2525) arm a strand whose terminal record could not be written — the DATABASE copy is closed by any replica's sweep
+  // The ONE durable terminal-close primitive, shared by both converting paths
+  // (#2524): the crawl path, the documents path and a refused start all
+  // close through it — ownership-scoped, one retry, and an armed strand when
+  // the write fails twice.
+  closeConversionDurably,
+  warnForeignClose,
   TERMINAL_STATES, // exported so the writer-coverage test can assert the invariant
   deriveTitleFromUrl,
   deriveTitleFromBody,
@@ -1092,5 +1443,10 @@ module.exports = {
   // map entry lives at the call site, so a superseded run's release would
   // otherwise delete a newer reservation.
   reserveConversion,
-  releaseConversion
+  releaseConversion,
+  // The zip path's in-flight registry (#2523): the import endpoint does not
+  // reserve the conversion slot, so the sweep's idle gate needs this to see
+  // a live import before it re-runs the whole-collection form.
+  beginZipRun,
+  endZipRun
 };

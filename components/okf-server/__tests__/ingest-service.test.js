@@ -922,12 +922,15 @@ describe('ingestService curation provenance (D-G #985)', () => {
     // close writes the terminal state the Studio Building card waits for.
     const { __mockDb } = require('../shared-lib/db-connection-service');
     const terminal = __mockDb.query.mock.calls.filter(([text, bind]) => {
-      if (typeof text !== 'string' || !text.includes('conversion: MERGE')) return false;
-      const patch = bind && bind.p;
+      if (typeof text !== 'string' || !text.includes('UPDATE doc WITH { conversion')) return false;
+      // the progress MERGE writes carry the patch under `p`; the durable
+      // close (the ownership-scoped one) carries it under `patch`
+      const patch = (bind && bind.p) || (bind && bind.patch);
       return patch && (patch.status === 'done' || patch.status === 'failed');
     });
     expect(terminal.length).toBeGreaterThanOrEqual(1);
-    expect(terminal[terminal.length - 1][1].p.finished_at).toBeTruthy();
+    const lastTerminalBind = terminal[terminal.length - 1][1];
+    expect((lastTerminalBind.p || lastTerminalBind.patch).finished_at).toBeTruthy();
   });
 
   test('a tail REJECTION (contract drift) is logged, not crashed, and the close still lands', async () => {
@@ -962,8 +965,8 @@ describe('ingestService curation provenance (D-G #985)', () => {
       // The close still lands after the rejection.
       const { __mockDb } = require('../shared-lib/db-connection-service');
       const terminal = __mockDb.query.mock.calls.filter(([text, bind]) => {
-        if (typeof text !== 'string' || !text.includes('conversion: MERGE')) return false;
-        const patch = bind && bind.p;
+        if (typeof text !== 'string' || !text.includes('UPDATE doc WITH { conversion')) return false;
+        const patch = (bind && bind.p) || (bind && bind.patch);
         return patch && (patch.status === 'done' || patch.status === 'failed');
       });
       expect(terminal.length).toBeGreaterThanOrEqual(1);
@@ -991,16 +994,114 @@ describe('ingestService curation provenance (D-G #985)', () => {
 
     const { __mockDb } = require('../shared-lib/db-connection-service');
     const failed = __mockDb.query.mock.calls.filter(([text, bind]) => {
-      if (typeof text !== 'string' || !text.includes('conversion: MERGE')) return false;
-      return bind && bind.p && bind.p.status === 'failed';
+      if (typeof text !== 'string' || !text.includes('UPDATE doc WITH { conversion')) return false;
+      const patch = (bind && bind.p) || (bind && bind.patch);
+      return patch && patch.status === 'failed';
     });
     expect(failed.length).toBeGreaterThanOrEqual(1);
-    expect(failed[failed.length - 1][1].p).toMatchObject({
+    const lastFailedBind = failed[failed.length - 1][1];
+    expect(lastFailedBind.p || lastFailedBind.patch).toMatchObject({
       status: 'failed',
       stage: 'failed',
       code: 'CONVERSION_FAILED',
       summary: null
     });
+  });
+
+  test('every conversion write of the zip run carries the run token, and the close is the OWNERSHIP-scoped statement', async () => {
+    // The record's started_at names the run that owns the shared slot: the
+    // terminal close is scoped to it and the armed sweep matches it. A zip
+    // write without the token would leave the slot owned by whichever
+    // converting run overwrote it last — and this import's close would then
+    // match nothing, while a converting run's close could land on the
+    // import's live record (#2523's false failure).
+    const AdmZip = require('adm-zip');
+    const zip = new AdmZip();
+    zip.addFile('t1.md', Buffer.from('# T1\nBody.'));
+    const summary = await ingestService.ingestRepoConcepts(REPO, { zip: zip.toBuffer().toString('base64') }, ACTOR);
+    if (summary._curationDone) await summary._curationDone;
+
+    const { __mockDb } = require('../shared-lib/db-connection-service');
+    const writes = __mockDb.query.mock.calls.filter(
+      ([text]) => typeof text === 'string' && text.includes('UPDATE doc WITH { conversion')
+    );
+    // The MERGE writes carry the patch under `p`; the ownership-scoped close
+    // carries it under `patch` and names the run's token in its filter.
+    const merges = writes.filter(([, bind]) => bind && bind.p);
+    expect(merges.length).toBeGreaterThanOrEqual(2); // the 'adding' write + a progress write
+    const mergeTokens = new Set(merges.map(([, bind]) => bind.p.started_at));
+    expect(mergeTokens.size).toBe(1); // ONE token for the whole import
+    expect([...mergeTokens][0]).toBeTruthy();
+
+    const closes = writes.filter(([text, bind]) => text.includes('RETURN 1') && bind && bind.patch);
+    expect(closes.length).toBe(1); // the terminal close, and it is the ownership-scoped statement
+    const closeBind = closes[0][1];
+    expect(closeBind.startedAt).toBe([...mergeTokens][0]); // scoped to THIS import's token
+  });
+
+  test("the zip run's sweep-gate entry is taken once and released once — with ITS OWN handle", async () => {
+    // The sweep's idle gate reads this registry: an entry taken without a
+    // matching release blinds the gate (a whole-collection re-run could flip
+    // a live import to failed), and a release without a matching begin — or
+    // a release of the wrong import — STEALS that import's entry (the zip
+    // path takes no reservation, so two imports on one repository are
+    // allowed). The release is therefore handle-scoped: it removes exactly
+    // the entry its import took, and a repeated release is a no-op.
+    const crawlConversion = require('../services/crawl-conversion-service');
+    const beginSpy = jest.spyOn(crawlConversion, 'beginZipRun');
+    const endSpy = jest.spyOn(crawlConversion, 'endZipRun');
+    try {
+      const AdmZip = require('adm-zip');
+      const zip = new AdmZip();
+      zip.addFile('t1.md', Buffer.from('# T1\nBody.'));
+      // The normal path: the close is synchronous, so the entry is released
+      // before the call returns — with the handle the begin returned.
+      await ingestService.ingestRepoConcepts(REPO, { zip: zip.toBuffer().toString('base64') }, ACTOR);
+      expect(beginSpy).toHaveBeenCalledTimes(1);
+      expect(endSpy).toHaveBeenCalledTimes(1);
+      expect(endSpy).toHaveBeenCalledWith(beginSpy.mock.results[0].value);
+
+      beginSpy.mockClear();
+      endSpy.mockClear();
+      // The async-curation path: the close rides the background tail, so the
+      // entry must still be held after the call returned. The gate makes that
+      // deterministic — the tail cannot land until the test releases it.
+      const llmCuration = require('../services/llm-curation-service');
+      let release;
+      const gate = new Promise((r) => {
+        release = r;
+      });
+      llmCuration.curateRepoConcepts.mockImplementation(() =>
+        gate.then(() => ({ method: 'llm', total: 1, curated: 1, labeled: 1, described: 1, typed: 1, fallbacks: 0 }))
+      );
+      const zip2 = new AdmZip();
+      zip2.addFile('t2.md', Buffer.from('# T2\nBody.'));
+      const summary = await ingestService.ingestRepoConcepts(
+        REPO,
+        { zip: zip2.toBuffer().toString('base64'), classification: 'llm' },
+        ACTOR
+      );
+      expect(beginSpy).toHaveBeenCalledTimes(1);
+      expect(endSpy).not.toHaveBeenCalled(); // the tail is gated: the close has not run
+      release();
+      await summary._curationDone;
+      await new Promise((resolve) => setImmediate(resolve)); // the tail's close chain
+      expect(endSpy).toHaveBeenCalledTimes(1);
+      expect(endSpy).toHaveBeenCalledWith(beginSpy.mock.results[0].value);
+
+      beginSpy.mockClear();
+      endSpy.mockClear();
+      // A CORRUPT zip: the import dies before its close — the entry is still
+      // released (a dead import must not keep the #2520 retry idle), and
+      // with the same handle.
+      await expect(ingestService.ingestRepoConcepts(REPO, { zip: 'not-a-zip-at-all' }, ACTOR)).rejects.toThrow();
+      expect(beginSpy).toHaveBeenCalledTimes(1);
+      expect(endSpy).toHaveBeenCalledTimes(1);
+      expect(endSpy).toHaveBeenCalledWith(beginSpy.mock.results[0].value);
+    } finally {
+      beginSpy.mockRestore();
+      endSpy.mockRestore();
+    }
   });
 
   test('a zip conversion-record write failure is non-fatal (the import continues)', async () => {

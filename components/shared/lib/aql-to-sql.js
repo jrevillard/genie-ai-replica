@@ -74,6 +74,9 @@ class AqlToSqlTranslator {
 
   _handleLength(args) {
     const arg = args[0];
+    // LENGTH() carries no argument: the function text passes through
+    // unchanged rather than crashing on a missing operand (review #2515).
+    if (!arg) return 'LENGTH()';
     if (arg.trim().toUpperCase().startsWith('FOR ')) {
       const subquery = this.translateQuery(arg, {}).sql;
       return `COUNT() FROM (${subquery})`;
@@ -97,21 +100,7 @@ class AqlToSqlTranslator {
     }
     if (sql.toUpperCase().startsWith('RETURN ')) {
       const returnExpr = sql.replace(/^RETURN/i, '').trim();
-      const processed = returnExpr.replace(/\{([^}]+)\}/, (m, fields) => {
-        return fields
-          .split(',')
-          .map((f) => {
-            const split = f
-              .trim()
-              .split(':')
-              .map((s) => s.trim());
-            const alias = split[0];
-            const val = this._translateExpression(split[1] || split[0]);
-            return `${val} AS ${alias}`;
-          })
-          .join(', ');
-      });
-      return { sql: `SELECT ${processed}`, params, type: 'select' };
+      return { sql: `SELECT ${this._translateReturnProjection(returnExpr)}`, params, type: 'select' };
     }
     if (sql.toUpperCase().startsWith('UPDATE')) return this._translateDirectUpdate(sql, params);
     if (sql.toUpperCase().startsWith('INSERT')) return this._translateDirectInsert(sql, params);
@@ -160,35 +149,46 @@ class AqlToSqlTranslator {
       if (joinCondition) {
         const direction = joinCondition[1];
         // What follows the join inside the second FILTER is a sequence of
-        // further FILTER clauses and/or a trailing LIMIT (#2445). The old
-        // translation concatenated that remainder verbatim — producing
-        // "AND  FILTER q.userId == 'user-1' LIMIT 1" inside the WHERE —
-        // so the ownership filter was untranslatable SQL. Split the
-        // clauses instead: every FILTER becomes an AND of the WHERE, the
-        // LIMIT becomes the SQL LIMIT clause.
+        // further FILTER clauses, an optional SORT and/or a trailing
+        // LIMIT (#2445, #2511). The old translation concatenated that
+        // remainder verbatim — producing "AND  FILTER q.userId ==
+        // 'user-1' LIMIT 1" inside the WHERE — so the ownership filter
+        // was untranslatable SQL. Split the clauses instead: every
+        // FILTER becomes an AND of the WHERE, the SORT becomes the SQL
+        // ORDER BY, the LIMIT becomes the SQL LIMIT clause. The split is
+        // quote-aware: a keyword inside a string literal is content.
         filter2 = filter2.replace(joinCondition[0], '').trim();
         if (/^AND\s/i.test(filter2)) {
           filter2 = filter2.slice(4).trim();
         }
+        const remainder = this._splitClauses(filter2, ['FILTER', 'SORT', 'LIMIT']);
+        let sortClause = '';
         let limitClause = '';
-        // Only a numeric or bind-var operand is a LIMIT clause: a filter
-        // value whose string literal happens to end in "LIMIT 1" must stay
-        // string content, never become the LIMIT operand (review #2445).
-        const limitMatch = filter2.match(/(?:^|\s+)LIMIT\s+(\d+|:\w+)(?:\s*,\s*(\d+|:\w+))?\s*$/i);
-        if (limitMatch) {
-          limitClause =
-            limitMatch[2] !== undefined ? ` LIMIT ${limitMatch[2]} OFFSET ${limitMatch[1]}` : ` LIMIT ${limitMatch[1]}`;
-          filter2 = filter2.slice(0, limitMatch.index);
+        const filterParts = [];
+        for (const segment of remainder) {
+          if (segment.keyword === 'SORT') {
+            sortClause = ` ORDER BY ${this._translateExpression(segment.content)}`;
+          } else if (segment.keyword === 'LIMIT') {
+            // Only a numeric or bind-var operand is a LIMIT clause: a
+            // filter value whose string literal happens to end in
+            // "LIMIT 1" must stay string content, never become the LIMIT
+            // operand (review #2445).
+            const operand = segment.content.match(/^(\d+|:\w+)(\s*,\s*(\d+|:\w+))?$/);
+            if (operand) {
+              limitClause = this._limitClause(operand[0]);
+            } else if (filterParts.length) {
+              filterParts[filterParts.length - 1] += ` LIMIT ${segment.content}`;
+            } else {
+              filterParts.push(`LIMIT ${segment.content}`);
+            }
+          } else if (segment.content) {
+            filterParts.push(segment.content);
+          }
         }
-        const extraFilters = filter2
-          .replace(/^FILTER\s+/i, '')
-          .split(/\s+FILTER\s+/i)
-          .map((f) => f.trim())
-          .filter(Boolean)
-          .map((f) => this._translateExpression(f));
+        const extraFilters = filterParts.map((f) => this._translateExpression(f));
         const whereClause = extraFilters.length ? ` AND ${extraFilters.join(' AND ')}` : '';
         const returnProcessed = this._translateReturnProjection(ret);
-        const finalSql = `SELECT ${returnProcessed} FROM ${edgeColl} AS ${edgeVar} JOIN ${docColl} AS ${docVar} ON ${docVar}._id = ${edgeVar}._${direction} WHERE ${filter1}${whereClause}${limitClause}`;
+        const finalSql = `SELECT ${returnProcessed} FROM ${edgeColl} AS ${edgeVar} JOIN ${docColl} AS ${docVar} ON ${docVar}._id = ${edgeVar}._${direction} WHERE ${filter1}${whereClause}${sortClause}${limitClause}`;
         logger.debug(`[AQL_TRANSLATE_NESTED_FOR] Translated to: ${finalSql}`);
         return { sql: finalSql, params, type: 'select' };
       }
@@ -198,33 +198,151 @@ class AqlToSqlTranslator {
   }
 
   /**
+   * Split AQL text into segments at top-level boundaries: a top-level
+   * comma, and/or a top-level occurrence of one of `keywords`. A
+   * boundary inside a quoted string literal (backslash escapes
+   * included) or inside brackets is content, never a boundary — a
+   * literal like 'a\'b, c' holds one field, and a clause keyword in a
+   * literal is text, not a clause (#2445 review, #2511 review).
+   *
+   * @param {string} text - the AQL text to split
+   * @param {string[]} keywords - clause keywords that start a segment
+   * @param {boolean} splitCommas - also break on top-level commas
+   * @returns {{keyword: string|null, content: string}[]} one segment per clause
+   */
+  _splitClauses(text, keywords = [], splitCommas = false) {
+    const upper = text.toUpperCase();
+    const upperKeywords = keywords.map((keyword) => keyword.toUpperCase());
+    const segments = [];
+    let keyword = null;
+    let content = '';
+    let depth = 0;
+    let quote = null;
+    let i = 0;
+    while (i < text.length) {
+      const char = text[i];
+      if (quote) {
+        content += char;
+        // A backslash escapes the next character inside a literal: the
+        // escaped quote does not close it.
+        if (char === '\\' && i + 1 < text.length) {
+          content += text[i + 1];
+          i += 2;
+          continue;
+        }
+        if (char === quote) quote = null;
+        i++;
+        continue;
+      }
+      if (char === "'" || char === '"') {
+        quote = char;
+        content += char;
+        i++;
+        continue;
+      }
+      if (char === '(' || char === '{' || char === '[') {
+        depth++;
+        content += char;
+        i++;
+        continue;
+      }
+      if (char === ')' || char === '}' || char === ']') {
+        depth--;
+        content += char;
+        i++;
+        continue;
+      }
+      const boundary = depth === 0 ? this._matchClauseKeyword(upper, text, i, upperKeywords) : null;
+      if (boundary) {
+        segments.push({ keyword, content: content.trim() });
+        content = '';
+        keyword = boundary;
+        i += boundary.length;
+        continue;
+      }
+      if (splitCommas && depth === 0 && char === ',') {
+        segments.push({ keyword, content: content.trim() });
+        content = '';
+        keyword = null;
+        i++;
+        continue;
+      }
+      content += char;
+      i++;
+    }
+    segments.push({ keyword, content: content.trim() });
+    return segments;
+  }
+
+  /**
+   * The clause keyword starting at `index`, or null. A keyword glued to
+   * surrounding text is not a keyword: AQL clauses are
+   * whitespace-separated, so an attribute named `sort` or `limit`
+   * (`q.limit == 3`) is a field access, never a clause boundary.
+   *
+   * @param {string} upper - the uppercased text
+   * @param {string} text - the original text
+   * @param {number} index - the position to test
+   * @param {string[]} keywords - the keywords to look for
+   * @returns {string|null} the matched keyword
+   */
+  _matchClauseKeyword(upper, text, index, keywords) {
+    for (const kw of keywords) {
+      if (!upper.startsWith(kw, index)) continue;
+      const end = index + kw.length;
+      if (end < text.length && /[a-zA-Z0-9_]/.test(text[end])) continue;
+      if (index > 0 && !/\s/.test(text[index - 1])) continue;
+      return kw;
+    }
+    return null;
+  }
+
+  /**
    * Split an expression list on top-level commas (paren/brace/bracket
    * depth 0), so a comma inside a nested object or a function call never
    * splits a field. A comma inside a quoted string is content too — quote
    * state ('…' and "…") gates the depth counter (#2445 review).
    */
   _splitTopLevel(list) {
-    const parts = [];
+    return this._splitClauses(list, [], true)
+      .map((segment) => segment.content)
+      .filter((content) => content !== '');
+  }
+
+  /**
+   * Whether the text is ONE parenthesized group — it opens with '(' and
+   * that parenthesis closes at the very end — so `f(x)` and `(a) + (b)`
+   * are not. A LET value of this shape is a subquery: the translation
+   * sees the query inside, not the parentheses.
+   *
+   * @param {string} expr - the expression to test
+   * @returns {boolean} true when the expression is one group
+   */
+  _isParenGroup(expr) {
+    if (!expr.startsWith('(') || !expr.endsWith(')')) return false;
     let depth = 0;
-    let quote = null;
-    let current = '';
-    for (const char of list) {
-      current += char;
-      if (quote) {
-        if (char === quote) quote = null;
-      } else if (char === "'" || char === '"') {
-        quote = char;
-      } else if (char === '(' || char === '{' || char === '[') {
-        depth++;
-      } else if (char === ')' || char === '}' || char === ']') {
+    for (let i = 0; i < expr.length; i++) {
+      if (expr[i] === '(') depth++;
+      else if (expr[i] === ')') {
         depth--;
-      } else if (char === ',' && depth === 0) {
-        parts.push(current.slice(0, -1).trim());
-        current = '';
+        if (depth === 0) return i === expr.length - 1;
       }
     }
-    if (current.trim()) parts.push(current.trim());
-    return parts;
+    return false;
+  }
+
+  /**
+   * Render an AQL LIMIT operand as the SQL LIMIT clause. AQL's
+   * `LIMIT offset, count` becomes SQL's `LIMIT count OFFSET offset`; a
+   * single operand becomes `LIMIT n`.
+   *
+   * @param {string} operand - the AQL LIMIT operand(s)
+   * @returns {string} the SQL LIMIT clause
+   */
+  _limitClause(operand) {
+    const trimmed = operand.trim();
+    const pair = trimmed.match(/(\S+)\s*,\s*(\S+)/);
+    return pair ? ` LIMIT ${pair[2]} OFFSET ${pair[1]}` : ` LIMIT ${trimmed}`;
   }
 
   /**
@@ -271,54 +389,60 @@ class AqlToSqlTranslator {
 
   /**
    * Translate an AQL RETURN projection into the SQL select list: each
-   * `field: value` pair becomes a `value AS field` column.
+   * `field: value` pair becomes a `value AS field` column. A leading
+   * `DISTINCT` is stripped from the projection and re-emitted before it,
+   * so `RETURN DISTINCT { ... }` projects the payload, never raw braces
+   * (#2515 review).
    */
   _translateReturnProjection(expr) {
-    const entries = this._splitProjectionEntries(expr);
-    if (!entries) {
-      return this._translateExpression(expr.trim());
-    }
-    return entries
-      .map(({ alias, value }) => `${this._translateProjectionValue(value || alias)} AS ${alias}`)
-      .join(', ');
+    const trimmed = expr.trim();
+    const distinct = /^DISTINCT\s+/i.test(trimmed);
+    // .replace() is a no-op when the prefix is absent — one pattern, one
+    // strip.
+    const payload = trimmed.replace(/^DISTINCT\s+/i, '');
+    const entries = this._splitProjectionEntries(payload);
+    const projected = entries
+      ? entries.map(({ alias, value }) => `${this._translateProjectionValue(value || alias)} AS ${alias}`).join(', ')
+      : this._translateExpression(payload);
+    return distinct ? `DISTINCT ${projected}` : projected;
   }
 
   _translateTopLet(sql, params) {
     logger.debug(`[AQL_TRANSLATE_TOP_LET] Starting top-level LET translation for: ${sql}`);
     const withClauses = [];
-    let current = sql;
-    let match;
-    let returnExpr = sql.match(/RETURN\s+(.+)/i)?.[1] || '';
-    while ((match = current.match(/LET\s+(\w+)\s*=\s*(.+?)(?=\s+LET\s+|\s+RETURN\s+|$)/i))) {
-      const varName = match[1];
-      let expr = match[2].trim();
+    // The clauses are read at top level: a LET value can hold a
+    // subquery with its own LET/RETURN, and those belong to the value,
+    // not to this query's clause list (#2515). The RETURN the
+    // projection applies to is the TOP-LEVEL one for the same reason.
+    const segments = this._splitClauses(sql, ['LET', 'RETURN']);
+    for (const segment of segments) {
+      if (segment.keyword !== 'LET') continue;
+      const letMatch = segment.content.match(/^(\w+)\s*=\s*(.+)$/);
+      if (!letMatch) continue;
+      const varName = letMatch[1];
+      let expr = letMatch[2].trim();
       let isArrayIndex = false;
       if (expr.endsWith('[0]')) {
         isArrayIndex = true;
         expr = expr.slice(0, -3).trim();
+      }
+      if (this._isParenGroup(expr)) {
+        // A parenthesized subquery value: the translation sees the
+        // query inside the parentheses, not the parentheses.
+        expr = expr.slice(1, -1).trim();
       }
       let translatedExpr = this.translateQuery(expr, params).sql;
       if (isArrayIndex) {
         translatedExpr = `(${translatedExpr})[0]`;
       }
       withClauses.push(`${varName} AS (${translatedExpr})`);
-      returnExpr = returnExpr.replace(new RegExp(`\\b${escapeRegExp(varName)}\\b`, 'g'), varName); // nosemgrep: eslint.detect-non-literal-regexp
-      current = current.substring(match.index + match[0].length).trim();
     }
-    const translatedReturn = returnExpr.replace(/\{([^}]+)\}/, (m, fields) => {
-      return fields
-        .split(',')
-        .map((f) => {
-          const split = f
-            .trim()
-            .split(':')
-            .map((s) => s.trim());
-          const alias = split[0];
-          const val = this._translateExpression(split[1] || split[0]);
-          return `${val} AS ${alias}`;
-        })
-        .join(', ');
-    });
+    const returnSegment = segments.find((segment) => segment.keyword === 'RETURN');
+    // No top-level RETURN (the query is not valid AQL): the first
+    // RETURN in the text is the fallback the pre-!1400 code used for
+    // that degenerate shape.
+    const returnExpr = returnSegment ? returnSegment.content : sql.match(/RETURN\s+(.+)/i)?.[1] || '';
+    const translatedReturn = this._translateReturnProjection(returnExpr);
     const finalSql = `WITH ${withClauses.join(', ')} SELECT ${translatedReturn}`;
     logger.debug(`[AQL_TRANSLATE_TOP_LET] Translated to: ${finalSql}`);
     return { sql: finalSql, params, type: 'select' };
@@ -353,12 +477,7 @@ class AqlToSqlTranslator {
           returnProcessed = this._translateExpression(remMatch[4]);
           let limitClause = '';
           if (limit) {
-            const limitMatch = limit.match(/(\S+)\s*,\s*(\S+)/);
-            if (limitMatch) {
-              limitClause = ` LIMIT ${limitMatch[2]} OFFSET ${limitMatch[1]}`;
-            } else {
-              limitClause = ` LIMIT ${limit}`;
-            }
+            limitClause = this._limitClause(limit);
           }
           additionalClauses = `${filter}${sort}${limitClause}`;
         }
@@ -373,12 +492,7 @@ class AqlToSqlTranslator {
           returnProcessed = this._translateExpression(remMatch[3]);
           let limitClause = '';
           if (limit) {
-            const limitMatch = limit.match(/(\S+)\s*,\s*(\S+)/);
-            if (limitMatch) {
-              limitClause = ` LIMIT ${limitMatch[2]} OFFSET ${limitMatch[1]}`;
-            } else {
-              limitClause = ` LIMIT ${limit}`;
-            }
+            limitClause = this._limitClause(limit);
           }
           additionalClauses = `${sort}${limitClause}`;
         }
@@ -548,24 +662,7 @@ class AqlToSqlTranslator {
     let returnContent = '';
     if (clauseList.find((c) => c.type === 'RETURN')) {
       returnContent = clauseList.find((c) => c.type === 'RETURN').content;
-      const processed = returnContent.replace(/\{([^}]+)\}/, (m, fields) => {
-        return fields
-          .split(',')
-          .map((f) => {
-            const split = f
-              .trim()
-              .split(':')
-              .map((s) => s.trim());
-            const alias = split[0];
-            const val = this._translateExpression(split[1] || split[0]);
-            return `${val} AS ${alias}`;
-          })
-          .join(', ');
-      });
-      selectClause = processed;
-      if (returnContent.startsWith('DISTINCT ')) {
-        selectClause = `DISTINCT ${this._translateExpression(returnContent.replace(/^DISTINCT\s+/i, ''))}`;
-      }
+      selectClause = this._translateReturnProjection(returnContent);
       if (returnContent === 'NEW') {
         finalSql += ' RETURN AFTER';
       } else if (returnContent === 'OLD') {
@@ -649,12 +746,7 @@ class AqlToSqlTranslator {
       } else if (clause.type === 'SORT') {
         finalSql += ` ORDER BY ${this._translateExpression(clause.content)}`;
       } else if (clause.type === 'LIMIT') {
-        const limitMatch = clause.content.match(/(\S+)\s*,\s*(\S+)/);
-        if (limitMatch) {
-          finalSql += ` LIMIT ${limitMatch[2]} OFFSET ${limitMatch[1]}`;
-        } else {
-          finalSql += ` LIMIT ${clause.content.trim()}`;
-        }
+        finalSql += this._limitClause(clause.content);
       } else if (clause.type === 'UPDATE') {
         const match = clause.content.match(/(\w+)\s+WITH\s+{([^}]+)}\s+IN\s+(\w+)/i);
         if (match) {
@@ -763,8 +855,69 @@ class AqlToSqlTranslator {
     return clauseList;
   }
 
+  /**
+   * The character spans of the string literals in an expression ('…' or
+   * "…", backslash escapes included). Text inside a span is a VALUE:
+   * the function translation never rewrites it, so a returned value
+   * like 'CONCAT(a,b)' stays the value it is (#2515 review).
+   *
+   * @param {string} expr - the expression to scan
+   * @returns {number[][]} [start, end) spans, end exclusive
+   */
+  _literalSpans(expr) {
+    const spans = [];
+    let quote = null;
+    let start = -1;
+    let i = 0;
+    while (i < expr.length) {
+      const char = expr[i];
+      if (quote) {
+        if (char === '\\' && i + 1 < expr.length) {
+          i += 2;
+          continue;
+        }
+        if (char === quote) {
+          spans.push([start, i + 1]);
+          quote = null;
+        }
+        i++;
+        continue;
+      }
+      if (char === "'" || char === '"') {
+        quote = char;
+        start = i;
+      }
+      i++;
+    }
+    return spans;
+  }
+
+  /**
+   * Replace the regex matches that START outside a string literal. A
+   * match inside a literal is literal content and passes through
+   * unchanged — `CONCAT('a,b', c)` still translates (its match starts
+   * in code), while `'CONCAT(a,b)'` (a whole literal) does not.
+   *
+   * @param {string} expr - the expression to rewrite
+   * @param {RegExp} regex - a global regex
+   * @param {Function} replacer - (matchArray) => replacement
+   * @returns {string} the rewritten expression
+   */
+  _replaceOutsideLiterals(expr, regex, replacer) {
+    const spans = this._literalSpans(expr);
+    let result = '';
+    let last = 0;
+    for (const match of expr.matchAll(regex)) {
+      const start = match.index;
+      if (spans.some(([from, to]) => start >= from && start < to)) continue;
+      result += expr.slice(last, start) + replacer(match);
+      last = start + match[0].length;
+    }
+    return result + expr.slice(last);
+  }
+
   _translateExpression(expr) {
-    expr = expr.replace(/\[\*\]/g, '[]');
+    expr = this._replaceOutsideLiterals(expr, /\[\*\]/g, () => '[]');
     let oldExpr;
     let iterations = 0;
     const maxIterations = 100; // Prevent infinite loops
@@ -772,8 +925,8 @@ class AqlToSqlTranslator {
       oldExpr = expr;
       for (const [key, value] of Object.entries(this.functionMap)) {
         const regex = new RegExp(`${escapeRegExp(key)}\\s*\\(\\s*([^)]*)\\s*\\)`, 'gi'); // nosemgrep: eslint.detect-non-literal-regexp
-        expr = expr.replace(regex, (m, argsStr) => {
-          const argArr = this._parseArgs(argsStr);
+        expr = this._replaceOutsideLiterals(expr, regex, (match) => {
+          const argArr = this._splitTopLevel(match[1]);
           const translatedArgs = argArr.map((arg) => this._translateExpression(arg.trim()));
           if (typeof value === 'function') {
             return value(translatedArgs);
@@ -790,24 +943,6 @@ class AqlToSqlTranslator {
       }
     } while (expr !== oldExpr);
     return expr;
-  }
-
-  _parseArgs(str) {
-    const args = [];
-    let depth = 0;
-    let current = '';
-    for (const char of str) {
-      if (char === '(') depth++;
-      if (char === ')') depth--;
-      if (char === ',' && depth === 0) {
-        args.push(current.trim());
-        current = '';
-      } else {
-        current += char;
-      }
-    }
-    if (current) args.push(current.trim());
-    return args;
   }
 
   translateInsert(collectionName, doc, options = {}) {

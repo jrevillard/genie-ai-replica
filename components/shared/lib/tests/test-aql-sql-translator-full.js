@@ -544,6 +544,104 @@ const testSuite = [
     expectedSql: `SELECT 1 as health_check`
   },
 
+  // --- translator shape regressions (#2511, #2515) ---
+  {
+    description: '[#2511-1] nested FOR SORT becomes the SQL ORDER BY',
+    // A SORT between the post-join FILTER and the RETURN used to ride
+    // inside the WHERE clause ("... AND q.userId == 'u1' SORT q.created
+    // DESC LIMIT 1") — invalid SQL. The SORT is the SQL ORDER BY.
+    aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.userId == 'u1' SORT q.created DESC LIMIT 1 RETURN q`,
+    expectedSql: `SELECT q FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND q.userId == 'u1' ORDER BY q.created DESC LIMIT 1`
+  },
+  {
+    description: '[#2511-2] nested FOR SORT without a trailing LIMIT',
+    // The ORDER BY is emitted on its own — the trailing LIMIT is not
+    // required for the SORT to leave the WHERE.
+    aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.userId == 'u1' SORT q.created DESC RETURN q`,
+    expectedSql: `SELECT q FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND q.userId == 'u1' ORDER BY q.created DESC`
+  },
+  {
+    description: '[#2511-3] SORT inside a string literal stays a literal',
+    // The clause split is quote-aware: a keyword inside a literal is
+    // content, never a clause boundary.
+    aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.text == 'SORT 1' RETURN q`,
+    expectedSql: `SELECT q FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND q.text == 'SORT 1'`
+  },
+  {
+    description: '[#2515-1] bare RETURN projects a nested object and a quoted comma',
+    // The bare-RETURN path used the naive projection form: the nested
+    // object flattened with key and value swapped, and the quoted comma
+    // cut the field in two.
+    aql: `RETURN { a: { b: c }, d: 'x,y' }`,
+    expectedSql: `SELECT {"b": c} AS a, 'x,y' AS d`
+  },
+  {
+    description: '[#2515-2] top LET projects a nested object',
+    // The top-LET path used the same naive projection form.
+    aql: `LET x = 1 RETURN { a: { b: c }, d: 'x,y' }`,
+    expectedSql: `WITH x AS (1) SELECT {"b": c} AS a, 'x,y' AS d`
+  },
+  {
+    description: '[#2515-3] core FOR loop projects a nested object',
+    // The core FOR loop path used the same naive projection form.
+    aql: `FOR u IN users RETURN { a: { b: c }, d: 'x,y' }`,
+    expectedSql: `SELECT {"b": c} AS a, 'x,y' AS d FROM users LET u = @this`
+  },
+  {
+    description: '[#2515-4] function arguments keep a quoted comma',
+    // The argument split was quote-blind: CONCAT('a,b', c) was cut into
+    // three arguments.
+    aql: `FOR u IN users RETURN { label: CONCAT('a,b', c) }`,
+    expectedSql: `SELECT concat('a,b', c) AS label FROM users LET u = @this`
+  },
+  {
+    description: '[#2515-5] escaped quote in a literal keeps the field whole',
+    // A backslash escapes the next character inside a literal: the
+    // escaped quote does not close it, so the embedded comma is content.
+    aql: `FOR u IN users RETURN { label: 'a\\'b, c' }`,
+    expectedSql: `SELECT 'a\\'b, c' AS label FROM users LET u = @this`
+  },
+  {
+    description: '[#2511-4] an attribute named like a clause stays an attribute',
+    // AQL clauses are whitespace-separated: `q.limit` is a field
+    // access, never a LIMIT clause.
+    aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.limit == 3 SORT q.created DESC RETURN q`,
+    expectedSql: `SELECT q FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND q.limit == 3 ORDER BY q.created DESC`
+  },
+  {
+    description: '[#2515-6] a DISTINCT projection projects the payload',
+    // The DISTINCT prefix is stripped from the projection and re-emitted
+    // before it - never a raw brace literal.
+    aql: `RETURN DISTINCT { a: b }`,
+    expectedSql: `SELECT DISTINCT b AS a`
+  },
+  {
+    description: '[#2515-7] a DISTINCT projection in a FOR loop',
+    aql: `FOR trans IN serviceTranslations FILTER trans.serviceId == @k RETURN DISTINCT { label: trans.translation }`,
+    expectedSql: `SELECT DISTINCT trans.translation AS label FROM serviceTranslations LET trans = @this WHERE trans.serviceId == :k`
+  },
+  {
+    description: '[#2515-8] LENGTH() without an argument does not throw',
+    // A degenerate query translates to itself instead of crashing the
+    // translator on a missing operand.
+    aql: `RETURN LENGTH()`,
+    expectedSql: `SELECT LENGTH()`
+  },
+  {
+    description: '[#2515-9] a function name inside a literal stays literal',
+    // The function translation never rewrites text inside a string
+    // literal: the value is data, not a call.
+    aql: `FOR u IN users RETURN { label: 'DATE_NOW()' }`,
+    expectedSql: `SELECT 'DATE_NOW()' AS label FROM users LET u = @this`
+  },
+  {
+    description: '[#2515-10] a top LET whose value is a subquery',
+    // The LET value holds a subquery with its own RETURN: the value is
+    // the subquery, the projection is the top-level RETURN.
+    aql: `LET mine = ( FOR m IN convs FILTER m.x == 1 RETURN m.id ) RETURN { k: mine }`,
+    expectedSql: `WITH mine AS (SELECT m.id FROM convs LET m = @this WHERE m.x == 1) SELECT mine AS k`
+  },
+
   // --- from query-service.js (12 tests) ---
   {
     description: '[QS-1] setQueryCategory find edge',

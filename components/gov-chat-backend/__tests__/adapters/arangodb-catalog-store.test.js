@@ -53,6 +53,18 @@ describe('adapters/arangodb catalog-store', () => {
     await expect(promise).rejects.toThrow();
   });
 
+  it('lists the category tree for a locale in one query', async () => {
+    const db = fakeDb();
+    db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue([{ catKey: 'c1', children: [] }]) });
+
+    const tree = await createCatalogStore({ getDb: () => db }).listCategoriesWithServices('fr');
+
+    expect(tree).toEqual([{ catKey: 'c1', children: [] }]);
+    const [template] = db.query.mock.calls[0];
+    expect(template.query).toContain('FOR category IN serviceCategories');
+    expect(Object.values(template.bindVars)).toEqual(expect.arrayContaining(['fr']));
+  });
+
   it('runs the GC pass only on an explicit replace', async () => {
     const db = fakeDb();
 

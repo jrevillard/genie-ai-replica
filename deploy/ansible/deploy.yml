@@ -821,7 +821,7 @@
         that:
           - retriever_arango_search_mode | default('vector', true) == 'vector'
           - retriever_arango_search_start | default('chunk', true) == 'chunk'
-          - retriever_arango_distance_strategy | default('COSINE', true) == 'COSINE'
+          - retriever_arango_distance_strategy | default('COSINE', true) | trim | upper in ['COSINE', 'EUCLIDEAN_DISTANCE']
           - retriever_arango_filter_strategy | default('OR', true) | trim | upper in ['AND', 'OR']
         fail_msg: >-
           The agent tier is enabled (agent_enabled=1) with a retrieval knob the

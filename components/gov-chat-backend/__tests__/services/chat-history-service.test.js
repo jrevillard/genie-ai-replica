@@ -398,6 +398,21 @@ describe('ChatHistoryService', () => {
       expect(touch).toHaveBeenCalledTimes(1);
     });
 
+    it('swallows a stats-touch rejection', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([{ sequence: 0 }]));
+      const { logger } = require('../../shared-lib');
+      const touch = jest
+        .spyOn(chatHistoryService.conversationStore, 'touchConversationStats')
+        .mockRejectedValue(new Error('db hiccup'));
+
+      await expect(
+        chatHistoryService.addMessage({ conversationId: 'conv-1', content: 'Hello', sender: 'user' })
+      ).resolves.toBeDefined();
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(touch).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('db hiccup'));
+    });
+
     it('should throw when conversationId is missing', async () => {
       await expect(chatHistoryService.addMessage({ content: 'Hello', sender: 'user' })).rejects.toThrow();
     });

@@ -178,6 +178,12 @@ class ChatHistoryService {
         logger.warn('Missing required message data');
         throw new Error('conversationId, content, and sender are required');
       }
+      if (typeof messageData.content !== 'string') {
+        // The snippet below assumes a string; failing after the append would
+        // leave a stored message behind a 500.
+        logger.warn('Invalid message content type');
+        throw new Error('content must be a string');
+      }
 
       // Messages are stored under the bare key (the store normalizes it);
       // a full document id from a client must not create rows the reader can

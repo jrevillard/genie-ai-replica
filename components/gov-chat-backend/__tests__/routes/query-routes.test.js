@@ -187,8 +187,8 @@ beforeEach(() => {
   });
   queryService.buildAgentCallerContext.mockImplementation((queryData) => ({
     user_id: queryData?.userId ?? '',
-    authorized_graph_names: [],
-    authorized_repos: [],
+    requested_graph_names: [],
+    requested_repos: [],
     requested_labels: []
   }));
   queryService.pickUserText.mockImplementation((messages, explicit) => {

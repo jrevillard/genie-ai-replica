@@ -19,9 +19,18 @@ import asyncio
 
 import pytest
 
-from agent.scope import ScopeKey, ScopeRefused, ScopeUnavailable
+from agent.scope import (
+    DeclaredScope,
+    DerivedScope,
+    ScopeKey,
+    ScopeRefused,
+    ScopeUnavailable,
+    narrow_to_requested,
+    union_deployment_corpus,
+)
 from capabilities.adapters.http import TransportError
 from capabilities.adapters.okf_scope import SCOPE_CACHE_TTL_MS, OkfScopeResolver
+from capabilities.contract import RequestedScope
 
 
 class FakeTransport:
@@ -67,6 +76,25 @@ def test_the_repository_rows_ride_their_graph():
     derived = asyncio.run(resolver.resolve(_key(), "Bearer tok"))
     assert derived.repos[0].repo_id == "r-1"
     assert derived.repos[0].graph_name == "OKF_a_v1"
+
+
+def test_the_deployment_corpus_rides_with_the_authoritys_answer():
+    """The deployment-scoped half: the declared corpus joins the
+    authority's per-user answer — the graphs a deployment declares carry
+    no per-user rights (ADR agentic-017 P5)."""
+    transport = FakeTransport((200, {"graph_names": ["OKF_a_v1"], "repos": []}))
+    resolver = _resolver(transport, declared=DeclaredScope(graph_names=("GRAPH",)))
+    derived = asyncio.run(resolver.resolve(_key(), "Bearer tok"))
+    assert derived.graph_names == ("OKF_a_v1", "GRAPH")
+
+
+def test_a_request_naming_the_deployment_corpus_is_not_refused():
+    """The shape a legacy-posture deployment produces: the request names
+    the deployment's own graph, the derived scope holds it, and the run
+    proceeds — the request and the scope overlap."""
+    derived = union_deployment_corpus(DerivedScope(graph_names=("OKF_a_v1",)), DeclaredScope(graph_names=("GRAPH",)))
+    narrowed = narrow_to_requested(derived, RequestedScope(requested_graph_names=("GRAPH",)))
+    assert narrowed.graph_names == ("GRAPH",)
 
 
 def test_a_refusal_by_the_authority_is_a_refused_scope():

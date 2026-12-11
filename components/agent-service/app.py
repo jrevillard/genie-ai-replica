@@ -889,6 +889,14 @@ async def runs(body: RunRequestBody):
     # caller's own scope comes from the mode's authority, and the request's
     # ceiling narrows it. Both refusals answer BEFORE the stream opens and
     # release the claim they hold — a refusal is never a queued run.
+    #
+    # The derivation happens UNDER the admission claim, on purpose: the
+    # claim is the fleet's global concurrency bound, and the derivation is
+    # one upstream call per run — so the bound is what keeps the
+    # concurrent load on the scope authority bounded (the measurement
+    # ADR agentic-018 T13 asks for). Deriving it before the claim would
+    # let every arriving request open a derivation the lane never
+    # counted.
     try:
         caller_context = await runtime.resolve_scope(
             key=scope_key_from_claims(claims, tenant=tenant),

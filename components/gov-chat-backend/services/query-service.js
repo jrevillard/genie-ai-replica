@@ -1099,8 +1099,9 @@ class QueryService {
    *     context-only, it cannot widen a search.
    *
    * A null/unavailable posture (no bearer, or a resolver failure) yields
-   * NO graph and NO repository: the request narrows nothing, and the
-   * agent's own derivation decides what the caller may read. The legacy
+   * NO graph and NO repository: the request names NO corpus, and the agent
+   * refuses it — an empty request is an empty intersection (ADR agentic-017
+   * D9), never a silent fallback to a corpus nobody named. The legacy
    * corpus is NOT a fallback (ADR agentic-017 D15 — the fail-open is
    * deleted): a scope that could not be read is never the wider scope.
    *

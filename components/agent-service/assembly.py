@@ -350,9 +350,11 @@ def build_scope_resolver(env=None, *, okf_enabled: bool) -> ScopeResolver:
 
     The mode is BIMODAL (ADR agentic-017 D9, P5): with the OKF pillar
     deployed, the caller's scope comes from the scope authority — one call,
-    with the caller's own bearer, fail-closed on an outage; without it,
-    there are no per-user data rights to derive and the DEPLOYMENT's
-    declared graph set is the authorization, which costs no call at all.
+    with the caller's own bearer, fail-closed on an outage — plus the
+    deployment's declared corpus (the deployment-scoped half, which no
+    per-user right governs); without the pillar, there are no per-user data
+    rights to derive and the declared corpus IS the authorization, which
+    costs no call at all.
 
     ``okf_enabled`` is REQUIRED and passed by the caller that already read
     the posture (the assembly reads the flag ONCE, from the config that
@@ -360,12 +362,13 @@ def build_scope_resolver(env=None, *, okf_enabled: bool) -> ScopeResolver:
     not read it twice and disagree about it).
     """
     source = os.environ if env is None else env
+    declared = DeclaredScope.from_env(source)
     if okf_enabled:
         okf_url = str(source.get("AGENT_OKF_URL", ""))
         if not okf_url:
             raise ValueError("AGENT_OKF_URL must be set for the scope derivation (the scope authority base URL)")
-        return OkfScopeResolver(okf_url)
-    return DeclaredScopeResolver(DeclaredScope.from_env(source))
+        return OkfScopeResolver(okf_url, declared=declared)
+    return DeclaredScopeResolver(declared)
 
 
 def build_stateless_adapters(env=None) -> StatelessAdapters:

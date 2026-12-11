@@ -28,6 +28,7 @@ from agent.scope import (
     narrow_to_requested,
     parse_okf_scopes,
     scope_key_from_claims,
+    union_deployment_corpus,
 )
 from capabilities.contract import AuthorizedRepo, RequestedScope
 
@@ -119,10 +120,46 @@ def test_the_request_narrows_the_derived_scope():
     assert narrowed.repos == ()
 
 
-def test_an_empty_request_narrows_nothing():
-    """A request that names no scope asks for the whole derived scope."""
+def test_an_empty_request_is_refused():
+    """A request that names NO corpus is an empty intersection, and an
+    empty intersection is a refusal (ADR agentic-017 D9). It is the shape
+    an unreadable deployment posture produces — the run is refused, never
+    answered from a corpus nobody named (D15)."""
     derived = DerivedScope(graph_names=("GRAPH", "OKF_a_v1"))
-    assert narrow_to_requested(derived, RequestedScope()).graph_names == ("GRAPH", "OKF_a_v1")
+    with pytest.raises(ScopeUnavailable):
+        narrow_to_requested(derived, RequestedScope())
+
+
+def test_an_empty_request_over_an_empty_scope_is_a_refusal_not_an_outage():
+    """The same empty request, with a caller who holds no scope at all: a
+    rights fact (403), not an unreadable scope request (503)."""
+    with pytest.raises(ScopeRefused):
+        narrow_to_requested(DerivedScope(graph_names=()), RequestedScope())
+
+
+def test_the_declared_corpus_rides_with_the_per_user_scope():
+    """The deployment-scoped half: the declared corpus joins the authority's
+    per-user scope — the graphs a deployment declares carry no per-user
+    rights (ADR agentic-017 P5)."""
+    derived = DerivedScope(graph_names=("OKF_a_v1",), repos=(AuthorizedRepo(repo_id="r-1", graph_name="OKF_a_v1"),))
+    union = union_deployment_corpus(derived, DeclaredScope(graph_names=("GRAPH",)))
+    assert union.graph_names == ("OKF_a_v1", "GRAPH")
+    # The repository mapping is NOT unioned: in OKF mode the authority
+    # owns it, and a deployment-level row would be a mapping the caller
+    # never earned.
+    assert union.repos == (AuthorizedRepo(repo_id="r-1", graph_name="OKF_a_v1"),)
+
+
+def test_the_declared_corpus_never_widens_the_per_user_half():
+    """The union adds the deployment's own graphs and nothing else: the
+    per-user half is exactly what the authority answered."""
+    derived = DerivedScope(graph_names=("OKF_a_v1",))
+    union = union_deployment_corpus(derived, DeclaredScope(graph_names=("GRAPH", "OKF_b_v1")))
+    # OKF_b_v1 is in the DECLARED corpus, so it rides along as a
+    # deployment-scoped graph — but the request's ceiling is what keeps it
+    # out of a caller's scope: the caller never earned it.
+    narrowed = narrow_to_requested(union, RequestedScope(requested_graph_names=("OKF_a_v1",)))
+    assert narrowed.graph_names == ("OKF_a_v1",)
 
 
 def test_a_request_outside_the_derived_scope_is_refused():

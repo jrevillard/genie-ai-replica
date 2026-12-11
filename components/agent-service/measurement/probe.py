@@ -280,8 +280,9 @@ def _probe_context(adapters, config: ProbeConfig) -> CallerContext:
     the mode's authority (ADR agentic-017 P5), unchanged.
 
     OKF mode: the scope authority answers, with the probe's own scoped
-    bearer — the same derivation a governed run takes. An empty bearer
-    refuses the probe BY NAME: it is not a silent kill.
+    bearer — the same derivation a governed run takes, the deployment's
+    declared corpus included. An empty bearer refuses the probe BY NAME:
+    it is not a silent kill.
     """
     resolver = adapters.scope_resolver
     if resolver is None:

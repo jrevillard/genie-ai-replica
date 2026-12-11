@@ -7,6 +7,13 @@ resolver answers the graph names this caller may traverse and the
 repository-to-graph rows that go with them. The adapter is the only thing in
 the service that reaches for it.
 
+**The deployment-scoped half rides along.** The authority answers the
+PER-USER scope; the deployment's declared corpus (the graphs that carry no
+per-user rights, ADR agentic-017 P5) is added to it — in legacy mode that
+corpus IS the whole scope, and in OKF mode it is the half no per-user right
+governs. The request's ceiling still decides which of the two the run may
+search, so the union widens nothing the caller did not earn.
+
 **Single-flight, keyed on scope equivalence.** The cache entry is keyed on
 the scope-equivalence key the core derives from the validated claims — the
 tenant, the parsed scope set and the privilege posture. Two callers whose
@@ -21,9 +28,9 @@ outside the cache.
 
 **Fail-closed.** An authority that cannot answer — an outage, a garbled
 body, a credential the two validators disagree on — raises
-:class:`~agent.scope.ScopeUnavailable`: the derived set is empty, never the
-deployment's legacy corpus. A caller the authority refuses outright (no
-read scope) raises :class:`~agent.scope.ScopeRefused`.
+:class:`~agent.scope.ScopeUnavailable`: the scope is unknown, and an
+unknown scope is never a wider one. A caller the authority refuses
+outright (no read scope) raises :class:`~agent.scope.ScopeRefused`.
 """
 
 import asyncio
@@ -31,14 +38,22 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from agent.scope import DerivedScope, ScopeKey, ScopeMode, ScopeRefused, ScopeUnavailable
+from agent.scope import (
+    DeclaredScope,
+    DerivedScope,
+    ScopeKey,
+    ScopeMode,
+    ScopeRefused,
+    ScopeUnavailable,
+    union_deployment_corpus,
+)
 from capabilities.adapters.http import HttpTransport, RequestsTransport, TransportError
 from capabilities.contract import AuthorizedRepo
 
 # The scope cache's window — the authority's own serving-set skew bound
-# (the resolver's SERVING_TTL_MS, 30 s). The authority publishes the
-# remaining life of its answer in its response; the adapter never keeps an
-# entry longer than this ceiling.
+# (the resolver's SERVING_TTL_MS, 30 s). The adapter mirrors that bound as
+# its own ceiling: the entry never outlives the authority's answer it
+# mirrors.
 SCOPE_CACHE_TTL_MS = 30_000
 
 # The per-call bound on the authority's answer.
@@ -74,6 +89,7 @@ class OkfScopeResolver:
         self,
         base_url: str,
         *,
+        declared: DeclaredScope | None = None,
         transport: HttpTransport | None = None,
         timeout_s: float = SCOPE_REQUEST_TIMEOUT_S,
         ttl_ms: int = SCOPE_CACHE_TTL_MS,
@@ -82,6 +98,10 @@ class OkfScopeResolver:
         self._base_url = base_url.rstrip("/")
         self._transport: HttpTransport = transport if transport is not None else RequestsTransport()
         self._timeout_s = timeout_s
+        # The deployment-scoped half of the scope: the graphs the
+        # deployment declares, which carry no per-user rights. It rides
+        # along with the authority's per-user answer.
+        self._declared = declared if declared is not None else DeclaredScope()
         # The window in the CLOCK's unit (seconds — ``time.monotonic``);
         # the knob is named in milliseconds because that is how the
         # authority's own skew bound is published.
@@ -90,7 +110,8 @@ class OkfScopeResolver:
         self._entries: dict[ScopeKey, _Entry] = {}
 
     async def resolve(self, key: ScopeKey, bearer: str | None) -> DerivedScope:
-        """The caller's scope, derived from the scope authority."""
+        """The caller's scope: the authority's per-user answer plus the
+        deployment's declared corpus."""
         entry = self._entries.get(key)
         if entry is not None and entry.expires_at > self._clock():
             try:
@@ -174,6 +195,9 @@ class OkfScopeResolver:
         that must not be read as "the caller may read nothing" (that would
         be indistinguishable from a rights fact) nor as "the caller may read
         everything" (that would be a widening).
+
+        The deployment's declared corpus is added to the answer — the
+        deployment-scoped half, which no per-user right governs.
         """
         if not isinstance(body, dict):
             raise ScopeUnavailable("the scope authority served a non-object body")
@@ -204,4 +228,4 @@ class OkfScopeResolver:
                     f"the scope authority served a repository bound to a graph outside its own set: {graph_name!r}"
                 )
             repos.append(AuthorizedRepo(repo_id=repo_id, graph_name=graph_name))
-        return DerivedScope(graph_names=graph_names, repos=tuple(repos))
+        return union_deployment_corpus(DerivedScope(graph_names=graph_names, repos=tuple(repos)), self._declared)

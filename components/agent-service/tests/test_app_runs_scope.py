@@ -89,30 +89,72 @@ def test_a_refused_scope_holds_no_admission_slot(monkeypatch, service_auth_bypas
 
 def test_the_run_is_handed_the_derived_scope_and_not_the_request(monkeypatch, service_auth_bypass):
     """The context the run carries is the DERIVED one: the request names a
-    graph the caller's scope does not cover, and the refusal is the
-    proof — the request never becomes the scope."""
-    monkeypatch.setattr(app_module, "_RUNTIME", _orchestrator(OutOfScopeResolver()))
+    graph the caller's scope does not cover, and that name is DROPPED — the
+    request never becomes the scope."""
+    seen = {}
+
+    class RecordingResolver:
+        async def resolve(self, key, bearer):
+            return DerivedScope(graph_names=("GRAPH",))
+
+    runtime = _orchestrator(RecordingResolver())
+    resolved = runtime.resolve_scope
+
+    async def spy(**kwargs):
+        context = await resolved(**kwargs)
+        seen["graph_names"] = context.authorized_graph_names
+        return context
+
+    monkeypatch.setattr(runtime, "resolve_scope", spy)
+    monkeypatch.setattr(app_module, "_RUNTIME", runtime)
     with TestClient(app_module.app) as client:
-        response = client.post("/v1/runs", json=BODY)
-    assert response.status_code == 403
-    assert response.json()["error"] == "scope_refused"
+        response = client.post(
+            "/v1/runs",
+            json={**BODY, "context": {"requested_graph_names": ["GRAPH", "OKF_outside_v1"]}},
+        )
+    assert seen["graph_names"] == ("GRAPH",)
+    # The run reached the surface (the tool wiring is a stub, so the run
+    # itself fails later) — it was not refused.
+    assert response.status_code not in (403, 503)
 
 
 def test_the_derived_scope_narrows_the_request(monkeypatch, service_auth_bypass):
-    """The derived scope is the ceiling: the request asks for a graph the
-    caller's scope covers, and the run proceeds."""
+    """The derived scope is the ceiling: the request asks for graphs the
+    caller's scope covers, and the run proceeds with exactly those."""
     seen = {}
 
     class RecordingResolver:
         async def resolve(self, key, bearer):
             seen["key"] = key
+            return DerivedScope(graph_names=("GRAPH", "OKF_a_v1"))
+
+    monkeypatch.setattr(app_module, "_RUNTIME", _orchestrator(RecordingResolver()))
+    with TestClient(app_module.app) as client:
+        response = client.post(
+            "/v1/runs",
+            json={**BODY, "context": {"requested_graph_names": ["GRAPH"]}},
+        )
+    # The run reached the surface (the tool wiring is a stub, so the run
+    # itself fails later — what matters here is that the scope passed).
+    assert response.status_code not in (403, 503)
+    # The key the derivation ran on: the realm that signed, the parsed
+    # grants and the privilege posture — the subject is never the key.
+    assert seen["key"].tenant
+    assert seen["key"].superadmin is False
+
+
+def test_a_request_that_names_no_corpus_is_refused_503(monkeypatch, service_auth_bypass):
+    """A request that names NO corpus is an empty intersection, and the
+    run is refused — the shape an unreadable deployment posture produces
+    (ADR agentic-017 D15: a scope that could not be read is never the
+    wider one)."""
+
+    class RecordingResolver:
+        async def resolve(self, key, bearer):
             return DerivedScope(graph_names=("GRAPH",))
 
     monkeypatch.setattr(app_module, "_RUNTIME", _orchestrator(RecordingResolver()))
     with TestClient(app_module.app) as client:
-        response = client.post("/v1/runs", json=BODY)
-    # The run reached the surface (the tool wiring is a stub, so the run
-    # itself fails later — what matters here is that the scope passed).
-    assert response.status_code != 403
-    assert response.status_code != 503
-    assert seen["key"].tenant
+        response = client.post("/v1/runs", json={**BODY, "context": {}})
+    assert response.status_code == 503
+    assert response.json()["error"] == "scope_unavailable"

@@ -11,6 +11,13 @@ derived. This module is the derivation's decision half:
   per-user scope comes from the scope authority (one call, with the caller's
   own bearer, fail-closed on an outage); without it, there are no per-user
   data rights and the DEPLOYMENT's declared graph set is the authorization.
+* **The declared corpus is the deployment-scoped half.** The graphs the
+  deployment declares carry NO per-user rights (P5) — they are the
+  deployment's own corpus, readable by every caller the deployment serves.
+  In legacy mode they ARE the whole scope; in OKF mode they ride ALONGSIDE
+  the authority's per-user scope, and the request's ceiling decides which
+  of them the run may search. The per-user half stays per-user: the
+  ceiling drops every graph the caller has no right to.
 * **The key is a scope-equivalence derivation.** Two callers whose tokens
   carry the same scopes and the same privilege posture share one cache
   entry; the subject alone is never the key (a revoked grant would ride a
@@ -19,11 +26,14 @@ derived. This module is the derivation's decision half:
   partition — rides along, so two callers with the same subject under
   different issuers never share an entry.
 * **The request is a ceiling, never a grant.** The derived scope is
-  intersected with the request the body carries; an empty request narrows
-  nothing, and an empty intersection is a refusal.
-* **Fail-closed.** A resolver that cannot answer yields an empty derived
-  set — never the deployment's legacy corpus. There is no path from a
-  failure to a wider scope.
+  intersected with the request the body carries, and an empty intersection
+  is a refusal — INCLUDING the empty request (a request that names no
+  corpus at all), which is the shape an unreadable deployment posture
+  produces (ADR agentic-017 D15: a scope that could not be read is never
+  the wider scope).
+* **Fail-closed.** A resolver that cannot answer refuses the run (503):
+  the scope is unknown, and an unknown scope is never a wider one. There is
+  no path from a failure to a wider scope.
 
 This module DECIDES and reaches nothing: the port it declares
 (:class:`ScopeResolver`) is implemented by a leaf adapter, and the host
@@ -119,6 +129,12 @@ class ScopeResolver(Protocol):
     async def resolve(self, key: ScopeKey, bearer: str | None) -> DerivedScope:
         """The caller's scope, derived from the validated claims' key.
 
+        The answer is the scope IN THE MODE'S TERMS: in legacy mode the
+        deployment's declared corpus (there are no per-user rights to
+        derive); in OKF mode the authority's per-user scope PLUS the
+        deployment's declared corpus (the deployment-scoped half, which
+        carries no per-user rights).
+
         Raises :class:`ScopeUnavailable` when the authority could not answer.
         """
         ...
@@ -194,15 +210,30 @@ def scope_key_from_claims(claims: dict, *, tenant: str) -> ScopeKey:
 def narrow_to_requested(derived: DerivedScope, requested: RequestedScope) -> DerivedScope:
     """The derived scope, narrowed by the request's ceiling.
 
-    An empty request narrows NOTHING: the derived scope stands. A request
-    that names a scope narrows it — the names outside the derived scope are
-    dropped (the narrowing direction), and a request whose names are ALL
-    outside it narrows to an empty intersection, which is a refusal.
+    A request that names a scope narrows it — the names outside the derived
+    scope are dropped (the narrowing direction), and a request whose names
+    are ALL outside it narrows to an empty intersection, which is a refusal.
+
+    A request that names NOTHING narrows everything away: the intersection
+    with an empty request is empty, and an empty intersection is a refusal
+    (ADR agentic-017 D9). That is the shape an unreadable deployment
+    posture produces — the request carries no corpus — and D15's
+    fail-closed is exactly that: the run is refused, never answered from a
+    corpus nobody named. Which refusal it is depends on what the agent
+    knows: an empty derived scope is a rights fact (403), a derived scope
+    the request simply did not name is an unreadable scope request (503).
 
     The repository rows follow the same ceiling, and a row whose graph fell
     out of the narrowed graph set is dropped with it: the mapping may never
     resolve into a scope wider than the one it names.
     """
+    if not requested.requested_graph_names and not requested.requested_repos:
+        if not derived.graph_names:
+            raise ScopeRefused("the caller's scope is empty and the request names no corpus: there is nothing to read")
+        raise ScopeUnavailable(
+            "the request names no corpus: the deployment's scope request could not be read, "
+            "and a scope that could not be read is never the wider one"
+        )
     graphs = derived.graph_names
     repos = derived.repos
     if requested.requested_graph_names:
@@ -215,8 +246,8 @@ def narrow_to_requested(derived: DerivedScope, requested: RequestedScope) -> Der
     repos = tuple(repo for repo in repos if repo.graph_name in narrowed_graphs)
     if not graphs:
         raise ScopeRefused(
-            "the requested scope narrows the caller's scope to nothing: the request asks for "
-            "graphs outside the scope the caller holds"
+            "the request and the caller's scope do not overlap: the request names graphs "
+            "outside the scope the caller holds (or the caller holds no scope at all)"
         )
     return DerivedScope(graph_names=graphs, repos=repos)
 
@@ -239,15 +270,20 @@ def derive_caller_context(derived: DerivedScope, requested: RequestedScope) -> C
 
 @dataclass(frozen=True)
 class DeclaredScope:
-    """The deployment's declared corpus — the legacy mode's authority.
+    """The deployment's declared corpus — the deployment-scoped half.
 
-    A deployment without the OKF pillar has no per-user data rights to
-    derive (ADR agentic-017 P5): the corpus is deployment-scoped, and the
-    deployment's declared graph set IS the authorization. The knob is the
-    probe's own, promoted to the mode's authority.
+    The graphs a deployment declares carry NO per-user rights (ADR
+    agentic-017 P5): they are the deployment's own corpus, readable by every
+    caller the deployment serves. In legacy mode (no OKF pillar) the
+    declared set IS the whole authorization — there are no per-user data
+    rights to derive; in OKF mode it rides alongside the authority's
+    per-user scope, and the request's ceiling decides which of them the run
+    may search.
+
+    The knob is the probe's own, promoted to the mode's authority.
     """
 
-    graph_names: tuple[str, ...]
+    graph_names: tuple[str, ...] = ()
     repos: tuple[AuthorizedRepo, ...] = ()
 
     @classmethod
@@ -274,6 +310,22 @@ class DeclaredScope:
                 raise ValueError(f"AGENT_AUTHORIZED_REPOS entries are repo_id:graph_name pairs, got {pair!r}")
             repos.append(AuthorizedRepo(repo_id=repo_id, graph_name=graph_name))
         return cls(graph_names=graph_names, repos=tuple(repos))
+
+
+def union_deployment_corpus(derived: DerivedScope, declared: DeclaredScope) -> DerivedScope:
+    """The derived scope plus the deployment's declared corpus.
+
+    The declared corpus carries no per-user rights (P5), so adding it is
+    not a widening of the caller's rights: the request's ceiling keeps
+    every graph inside what the caller may read, and the per-user half
+    stays exactly what the authority answered.
+
+    The repository rows are NOT unioned: in OKF mode the authority owns
+    the repository-to-graph mapping (it is the per-caller one), and a
+    deployment-level row would be a mapping the caller never earned.
+    """
+    names = tuple(dict.fromkeys(tuple(derived.graph_names) + tuple(declared.graph_names)))
+    return DerivedScope(graph_names=names, repos=derived.repos)
 
 
 class DeclaredScopeResolver:

@@ -15,6 +15,7 @@ import time
 
 import jwt
 import pytest
+from conftest import unusable_jwks_fetch
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
@@ -129,17 +130,20 @@ def test_the_jwks_unreachable_with_a_warm_cache_still_validates(service_auth, mo
 
 
 def test_an_empty_document_is_never_a_warm_cache(service_auth, monkeypatch):
-    """The fleet's truthiness rule: an EMPTY answer is not a warm cache. A
-    recovered Keycloak is picked up on the NEXT request (no 5-minute 401
-    window), and an outage afterwards is the typed 503, never a bad-token
-    401."""
+    """The fleet's truthiness rule: an EMPTY answer is not a warm cache. It
+    is the typed outage (no usable key and no cached set), a recovered
+    Keycloak is picked up on the NEXT request — the empty answer never
+    poisons the cache for a TTL — and an outage after that recovery is
+    served from the warm set, never a bad-token 401."""
 
     async def _empty_fetch():
         return []
 
     monkeypatch.setattr(auth, "_fetch_jwks_http", _empty_fetch)
     token = service_auth.mint(service_auth.claims())
-    with pytest.raises(auth.UserUnauthorized):  # no key matches
+    # No key matches, and no cached set exists: the identity source is
+    # what is broken — the typed 503, never a bad-token 401.
+    with pytest.raises(auth.IdentityProviderUnavailable):
         _validate(token)
 
     # Keycloak recovers: the very next request fetches the real keys.
@@ -156,26 +160,6 @@ def test_an_empty_document_is_never_a_warm_cache(service_auth, monkeypatch):
     monkeypatch.setattr(auth, "_fetch_jwks_http", _broken_fetch)
     auth._jwks_fetched_at -= auth._JWKS_CACHE_TTL_SECONDS + 1
     assert _validate(token)["sub"] == service_auth.subject()
-
-
-def test_an_outage_with_only_an_empty_document_answers_the_typed_503(service_auth, monkeypatch):
-    """An empty cached document plus an outage is an IdP outage (503-class),
-    never a 401 that reads as a bad token."""
-
-    async def _empty_fetch():
-        return []
-
-    monkeypatch.setattr(auth, "_fetch_jwks_http", _empty_fetch)
-    token = service_auth.mint(service_auth.claims())
-    with pytest.raises(auth.UserUnauthorized):
-        _validate(token)
-
-    async def _broken_fetch():
-        raise ConnectionError("keycloak unreachable")
-
-    monkeypatch.setattr(auth, "_fetch_jwks_http", _broken_fetch)
-    with pytest.raises(auth.IdentityProviderUnavailable):
-        _validate(token)
 
 
 def test_the_gate_returns_the_claims_of_a_valid_bearer(service_auth):
@@ -314,14 +298,29 @@ def test_a_refresh_whose_keys_all_fail_to_parse_keeps_the_warm_set(service_auth,
     _validate(token)  # warms the cache with the session key (kid test-key)
     auth._jwks_fetched_at -= auth._JWKS_CACHE_TTL_SECONDS + 1
 
-    async def _garbage_fetch():
-        # No modulus: RSAAlgorithm.from_jwk raises on it.
-        return [{"kid": "test-key", "kty": "RSA", "e": "AQAB"}]
-
-    monkeypatch.setattr(auth, "_fetch_jwks_http", _garbage_fetch)
+    monkeypatch.setattr(auth, "_fetch_jwks_http", unusable_jwks_fetch)
     payload = _validate(token)
     assert payload["sub"] == service_auth.subject()
     assert "test-key" in auth._jwks_parsed
+
+
+def test_a_cold_cache_and_a_document_no_key_can_be_read_from_is_an_idp_outage(service_auth, monkeypatch):
+    """The same document on a COLD cache: there is no known-good set to keep
+    serving, so the identity source is what is broken — the typed 503,
+    never a bad-token 401 (#2508). The unusable answer is not committed
+    either: the raw/parsed pair rides together, so the recovery is picked
+    up at the next request instead of freezing the 401 out for a TTL."""
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", unusable_jwks_fetch)
+    token = service_auth.mint(service_auth.claims())
+    with pytest.raises(auth.IdentityProviderUnavailable):
+        _validate(token)
+
+    async def _real_fetch():
+        return service_auth.keys()
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _real_fetch)
+    assert _validate(token)["sub"] == service_auth.subject()
 
 
 def test_a_cold_outage_is_not_retried_per_request(service_auth, monkeypatch):

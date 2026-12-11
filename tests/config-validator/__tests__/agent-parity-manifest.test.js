@@ -151,6 +151,56 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
       });
     });
 
+    test('gate(a): a QUOTED compose default is read the way compose reads it — the matching pair is stripped', () => {
+      // compose's dotenv parser strips a MATCHING quote pair before
+      // interpolation: `RETRIEVER_ARANGO_SEARCH_MODE:-"vector"` denotes
+      // `vector`, the manifest's default. The gate reads the compose
+      // default through the SHARED stripQuotes — one quote normalization
+      // for both gates — so it must report no drift.
+      const files = repoFiles();
+      files[COMPOSE_FILE] = rewriteAgentBlockRow(
+        files[COMPOSE_FILE],
+        '      - RETRIEVER_ARANGO_SEARCH_MODE=${RETRIEVER_ARANGO_SEARCH_MODE:-vector}\n',
+        '      - RETRIEVER_ARANGO_SEARCH_MODE=${RETRIEVER_ARANGO_SEARCH_MODE:-"vector"}\n'
+      );
+      withTree('agent-parity-a4-', files, (root) => {
+        const { errors } = validateAgentParityManifest(root);
+        // NO error may name the row at all: the drift message AND the
+        // "does not forward it as" one (a compose row grammar that stopped
+        // matching the quoted spelling would otherwise pass vacuously).
+        expect(errors.some((e) => e.includes('RETRIEVER_ARANGO_SEARCH_MODE'))).toBe(false);
+      });
+    });
+
+    test.each(['"vector\'', 'vector"'])(
+      'gate(a): a non-matching quote spelling %s is refused as written, not cleaned into an accepted default',
+      (spelling) => {
+        // compose strips only a MATCHING quote pair, and the gate cannot
+        // replay its config-time parse — so both spellings must pass
+        // through verbatim. An any-pair strip would read `vector` out of
+        // either — the false negative the retrieval-knob gate already
+        // guards (#2469); this gate reads the same shared helper, so it
+        // must hold the same line.
+        const files = repoFiles();
+        files[COMPOSE_FILE] = rewriteAgentBlockRow(
+          files[COMPOSE_FILE],
+          '      - RETRIEVER_ARANGO_SEARCH_MODE=${RETRIEVER_ARANGO_SEARCH_MODE:-vector}\n',
+          '      - RETRIEVER_ARANGO_SEARCH_MODE=${RETRIEVER_ARANGO_SEARCH_MODE:-' + spelling + '}\n'
+        );
+        withTree('agent-parity-a5-', files, (root) => {
+          const { errors } = validateAgentParityManifest(root);
+          expect(
+            errors.some(
+              (e) =>
+                e.includes('the compose agent default') &&
+                e.includes('RETRIEVER_ARANGO_SEARCH_MODE') &&
+                e.includes(spelling)
+            )
+          ).toBe(true);
+        });
+      }
+    );
+
     test('gate(a): forwarding a waived knob (the green-wash) is caught', () => {
       const files = repoFiles();
       files[COMPOSE_FILE] = rewriteAgentBlockRow(

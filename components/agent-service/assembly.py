@@ -288,7 +288,10 @@ def build_memory_store(env=None, *, db_factory) -> ArangoMemoryStore | None:
     assembly with the missing piece named (ADR-017 D2: fail fast, never
     create schema at runtime). A store outage DURING a run stays fail-soft
     (the memory leg degrades to no memory); a store that was never
-    provisioned is a deployment defect and stops the boot.
+    provisioned is a deployment defect caught by the LAZY assembly — the
+    pod boots and stays up, every agentic run is refused with a 503
+    ``run_surface_unconfigured`` naming the store, and the failed build is
+    not cached, so the next request retries it.
     """
     source = os.environ if env is None else env
     # The same tolerant reader family every core config reads with — one

@@ -9,6 +9,12 @@
 // @property {(from: string, to: string) => Promise<Object|null>} findMonthlyRecord
 //   The most recent monthly analytics record whose startDate falls in
 //   [from, to), or null when that window holds none.
+// @property {(startDate: string, endDate?: string|null) => Promise<{avgTime: number, count: number}>} averageResponseTime
+//   Average and count of the query response times recorded in
+//   [startDate, endDate), in MILLISECONDS as stored. An omitted endDate leaves
+//   the upper bound open. An empty window yields { avgTime: 0, count: 0 }.
+//   Both windows a caller compares read the same unit: the caller does the
+//   trend arithmetic, the connector never rescales.
 // @property {(record: Object) => Promise<{updated: boolean, key?: string}>} saveRecord
 //   Persist a record under its (period, startDate) identity: update the record
 //   already there, or insert a new one. Reports which happened and, for an

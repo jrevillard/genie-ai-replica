@@ -1,7 +1,7 @@
 // The ArangoDB connector of the analytics-store port. It owns the AQL, the
 // `analytics` collection name and the projections; the consuming service keeps
 // its date policy, logging and its own error handling.
-const { ANALYTICS_COLLECTION } = require('./collections');
+const { ANALYTICS_COLLECTION, QUERIES_COLLECTION } = require('./collections');
 const { drain } = require('./cursor');
 const COUNT_UNIQUE_USERS_AQL = `
   LET usersList = (
@@ -39,6 +39,18 @@ const INSERT_RECORD_AQL = `
   INSERT @data INTO ${ANALYTICS_COLLECTION}
 `;
 
+// Average response time of the queries of one window, in MILLISECONDS as
+// stored (`q.responseTime`). An omitted upper bound leaves the window open;
+// the caller decides the window. No unit conversion happens here: both the
+// current and the previous window read the same stored unit.
+const AVERAGE_RESPONSE_TIME_AQL = `
+  FOR q IN ${QUERIES_COLLECTION}
+    FILTER q.timestamp >= @startDate
+    FILTER @endDate == null OR q.timestamp < @endDate
+    COLLECT AGGREGATE avgTime = AVERAGE(q.responseTime), count = COUNT()
+    RETURN { avgTime, count }
+`;
+
 /**
  * @param {{getDb: () => Object}} deps - resolves the live Arango handle
  */
@@ -48,6 +60,11 @@ function createAnalyticsStore({ getDb }) {
       const cursor = await getDb().query(COUNT_UNIQUE_USERS_AQL, { startDate, endDate });
       const result = await cursor.next();
       return result || 0;
+    },
+
+    async averageResponseTime(startDate, endDate = null) {
+      const [row] = await drain(getDb(), AVERAGE_RESPONSE_TIME_AQL, { startDate, endDate });
+      return { avgTime: row?.avgTime ?? 0, count: row?.count ?? 0 };
     },
 
     async findMonthlyRecord(from, to) {

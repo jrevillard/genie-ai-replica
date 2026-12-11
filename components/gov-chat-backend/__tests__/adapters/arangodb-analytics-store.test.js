@@ -59,6 +59,41 @@ describe('adapters/arangodb analytics-store', () => {
   });
 });
 
+describe('adapters/arangodb analytics-store — response time', () => {
+  it('averages and counts the window in milliseconds, binding both bounds', async () => {
+    const db = fakeDb({ avgTime: 150, count: 10 });
+    const store = createAnalyticsStore({ getDb: () => db });
+
+    const stats = await store.averageResponseTime('2026-01-01T00:00:00.000Z', '2026-02-01T00:00:00.000Z');
+
+    expect(stats).toEqual({ avgTime: 150, count: 10 });
+    expect(db.query).toHaveBeenCalledTimes(1);
+    const [query, bindVars] = db.query.mock.calls[0];
+    expect(bindVars).toEqual({ startDate: '2026-01-01T00:00:00.000Z', endDate: '2026-02-01T00:00:00.000Z' });
+    expect(query).toContain('FOR q IN queries');
+    expect(query).toContain('q.timestamp >= @startDate');
+    expect(query).toContain('@endDate == null OR q.timestamp < @endDate');
+    expect(query).toContain('AVERAGE(q.responseTime)');
+    // Both windows share ONE unit: the connector never rescales.
+    expect(query).not.toContain('1000');
+  });
+
+  it('leaves the upper bound open when no end date is given', async () => {
+    const db = fakeDb({ avgTime: 42, count: 1 });
+    const store = createAnalyticsStore({ getDb: () => db });
+
+    await store.averageResponseTime('2026-01-01T00:00:00.000Z');
+
+    expect(db.query.mock.calls[0][1]).toEqual({ startDate: '2026-01-01T00:00:00.000Z', endDate: null });
+  });
+
+  it('falls back to a zero average and count when the window is empty', async () => {
+    const store = createAnalyticsStore({ getDb: () => fakeDb(undefined) });
+
+    await expect(store.averageResponseTime('a', 'b')).resolves.toEqual({ avgTime: 0, count: 0 });
+  });
+});
+
 describe('adapters/arangodb analytics-store — monthly records', () => {
   it('finds the latest monthly record of the window and binds its bounds', async () => {
     const record = { _key: 'a1', uptime: 99.5, errorRate: 2.5 };

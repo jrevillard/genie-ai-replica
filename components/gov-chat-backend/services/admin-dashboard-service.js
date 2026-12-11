@@ -28,7 +28,7 @@ class AdminDashboardService {
       }
     }
     this.analyticsStore = createAnalyticsStore({ getDb: () => this.db });
-    for (const method of ['findMonthlyRecord', 'saveRecord']) {
+    for (const method of ['findMonthlyRecord', 'saveRecord', 'averageResponseTime']) {
       if (typeof this.analyticsStore[method] !== 'function') {
         throw new TypeError(`analyticsStore does not implement the analytics-store port (${method})`);
       }
@@ -232,30 +232,15 @@ class AdminDashboardService {
       );
 
       logger.debug('Fetching average response time from queries collection');
-      const queriesCursor = await this.db.query(
-        `
-        FOR q IN queries
-        FILTER q.timestamp >= @startDate
-        COLLECT AGGREGATE 
-        avgTime = AVERAGE(q.responseTime), 
-        count = COUNT()
-        RETURN { avgTime, count }`,
-        { startDate }
-      );
-      const queriesStats = (await queriesCursor.next()) || { avgTime: 0, count: 0 };
+      // The AQL and the queries collection belong to the analytics-store
+      // connector; the window and the trend arithmetic stay here. Both
+      // windows are read in the SAME stored unit (milliseconds).
+      const queriesStats = await this.analyticsStore.averageResponseTime(startDate);
       logger.debug(`Queries stats (in milliseconds): avgTime=${queriesStats.avgTime}, count=${queriesStats.count}`);
 
       logger.debug("Fetching last month's average response time for trend calculation");
-      const lastMonthQueriesCursor = await this.db.query(
-        `
-        FOR q IN queries
-        FILTER q.timestamp >= @twoMonthsAgoDate AND q.timestamp < @oneMonthAgoDate
-        COLLECT AGGREGATE 
-        avgTime = AVERAGE(q.responseTime)
-        RETURN avgTime`,
-        { twoMonthsAgoDate, oneMonthAgoDate }
-      );
-      const lastMonthAvgTime = (await lastMonthQueriesCursor.next()) || 0;
+      const lastMonthQueriesStats = await this.analyticsStore.averageResponseTime(twoMonthsAgoDate, oneMonthAgoDate);
+      const lastMonthAvgTime = lastMonthQueriesStats.avgTime;
       logger.debug(`Last month's average response time (in milliseconds): ${lastMonthAvgTime}`);
 
       responseTimeTrend = lastMonthAvgTime

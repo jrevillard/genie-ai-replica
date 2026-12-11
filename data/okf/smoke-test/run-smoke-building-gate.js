@@ -1,10 +1,11 @@
 // OKF BUILDING-GATE smoke (David, 2026-09-02/03): proves the server-side
 // building gates of the lifecycle against the REAL services (Story #978):
-//   create + ingest → parsed rows block submit (INDEXING_IN_PROGRESS, the
-//   natural signal) → GET carries indexing_pending (the
-//   dashboard mirror) → rows settled to terminal → an active `conversion`
-//   record blocks submit (BUILD_IN_PROGRESS) → terminal conversion (done)
-//   releases submit (200 review) → cleanup (delete + no leftovers).
+//   create + import → GET carries indexing_pending (the dashboard mirror)
+//   → the build settles (rows terminal) → an active RAG drain freezes the
+//   lifecycle (DRAIN_IN_PROGRESS, the building gate of the current
+//   contract) → an active `conversion` record blocks submit
+//   (BUILD_IN_PROGRESS) → terminal conversion (done) releases submit
+//   (200 review) → cleanup (delete + no leftovers).
 // Run INSIDE the okf-server container (same procedure as run-smoke-lifecycle.js):
 //   docker cp run-smoke-building-gate.js <container>:/app/
 //   docker exec -e OKF_SMOKE_TOKEN_ADMIN=<...> <container> sh -c "node /app/run-smoke-building-gate.js"
@@ -46,11 +47,11 @@ async function parsedCount() {
 }
 
 /**
- * Settle the probe repo's rows to the worker's terminal status. The gate
- * counts ONLY `parsed` rows, so the release test needs them terminal —
- * this writes the same transition the ingest worker makes (parsed →
- * indexed). Deliberately NOT a live dataprep drain: the worker queue is
- * GLOBAL single-flight (a crawler backlog starves probe drains for many
+ * Settle the probe repo's rows to the worker's terminal status — the same
+ * transition the ingest worker makes (parsed → indexed) — so the build is
+ * over and the gates below (the drain probe and the CONVERSION gate) each
+ * run alone. Deliberately NOT a live dataprep drain: the worker queue
+ * is GLOBAL single-flight (a crawler backlog starves probe drains for many
  * minutes — 2026-09-03: 137 parsed rows from 6 other repos), so a queue-
  * dependent deadline made this smoke non-deterministic. The REAL drain is
  * proven by run-smoke-lifecycle.js.
@@ -77,7 +78,7 @@ async function main() {
   }
   if (prior.length) console.log('  pre-cleaned ' + prior.length + ' prior probe repo(s)');
 
-  // 1. CREATE draft + ingest 2 concepts (rows land as `parsed` immediately).
+  // 1. CREATE draft + import 2 concepts (rows land as `parsed` immediately).
   const created = await call('POST', '/api/okf/repos', {
     name: REPO_NAME, domain: 'smoke', acl: { required_scopes: ['okf:t:smoke:admin'] }, lifecycle_state: 'draft'
   });
@@ -85,34 +86,66 @@ async function main() {
   REPO_ID = created.body.repo_id;
   pass('create → 201 draft (' + REPO_ID + ')');
 
-  const ing = await call('POST', `/api/okf/repos/${REPO_ID}/ingest`, {
+  // === Import the concepts via the real HTTP API (POST /import; the retired
+  // POST /ingest answers 410 ROUTE_RETIRED — import ≠ RAG, David 2026-09-04) ===
+  const imp = await call('POST', `/api/okf/repos/${REPO_ID}/import`, {
     concepts: [
       { path: 'index.md', frontmatter: { type: 'index', title: REPO_NAME, sources: [] }, body: '# ' + REPO_NAME + '\n\n## Contents\n\n' },
       { path: 'alpha.md', frontmatter: { type: 'topic', title: 'Alpha', sources: [] }, body: '# Alpha\n\nTopic body.' }
     ]
   });
-  ing.status === 202 ? pass('ingest 2 concepts → 202') : fail('ingest → ' + ing.status + ' ' + JSON.stringify(ing.body));
+  imp.status === 202 ? pass('import 2 concepts → 202') : fail('import → ' + imp.status + ' ' + JSON.stringify(imp.body));
 
-  // 2. THE NATURAL GATE: freshly ingested concepts are parsed (queued) —
-  //    submit must refuse with INDEXING_IN_PROGRESS.
-  let r = await call('POST', `/api/okf/repos/${REPO_ID}/lifecycle`, { action: 'submit' });
-  r.status === 409 && r.body.error === 'INDEXING_IN_PROGRESS' && /still indexing/.test(r.body.message || '')
-    ? pass('submit while concepts parse → 409 INDEXING_IN_PROGRESS')
-    : fail('submit-while-parsing → ' + r.status + ' ' + JSON.stringify(r.body).slice(0, 200));
-
-  // 3. THE DASHBOARD MIRROR: GET carries indexing_pending > 0.
+  // 2. THE DASHBOARD MIRROR: GET carries indexing_pending > 0 (the parsed
+  //    concepts the import created).
   const got = await call('GET', `/api/okf/repos/${REPO_ID}`);
   got.status === 200 && (got.body.indexing_pending || 0) >= 1
     ? pass('GET carries indexing_pending=' + got.body.indexing_pending)
     : fail('GET indexing_pending → ' + got.status + ' ' + JSON.stringify(got.body).slice(0, 200));
 
-  // 4. Settle rows to terminal so phase 5 isolates the CONVERSION gate alone.
+  // 3. THE BUILD SETTLES: the rows go terminal (settleIndexed() writes the
+  //    worker's own parsed → indexed transition). This runs BEFORE the drain
+  //    flag is armed below, so the armed window holds nothing the worker
+  //    can claim: the ingest worker claims parsed rows of ARMED repos
+  //    (workers/ingestWorker.js claimNextJob), and a real claim here would
+  //    drain the probe repo against dataprep and settle it to publish
+  //    behind the smoke's back.
   (await settleIndexed())
     ? pass('rows settled to indexed (parsed count = 0)')
-    : fail('rows still parsed after settle — cannot isolate the conversion signal');
+    : fail('rows still parsed after settle — cannot isolate the gates');
+
+  // 4. THE BUILDING GATE: a repo whose RAG drain is in flight is frozen —
+  //    submit must refuse with DRAIN_IN_PROGRESS. The drain flag is
+  //    SYNTHETIC (written on the repo doc, the way the conversion record
+  //    below is): the smoke does not wait for a live drain. The parsed rows
+  //    themselves never block submit.
+  //    The flag is armed for the submit ALONE and disarmed immediately:
+  //    the worker's reconcile settles an ARMED repo whose parsed queue is
+  //    empty (_reconcileArmedRepos → _refreshRagIngestion → _settleIngest
+  //    promotes it to publish), so a repo left armed would be settled out
+  //    from under the smoke by the hourly sweep. The draft check below
+  //    turns that race into a named failure instead of a confusing
+  //    INVALID_TRANSITION at the next submit.
+  await aql('UPDATE @k WITH { rag_drain_active: true } IN okf_repositories', { k: REPO_ID });
+  let r = await call('POST', `/api/okf/repos/${REPO_ID}/lifecycle`, { action: 'submit' });
+  r.status === 409 && r.body.error === 'DRAIN_IN_PROGRESS'
+    ? pass('submit while the drain is active → 409 DRAIN_IN_PROGRESS')
+    : fail('submit-while-draining → ' + r.status + ' ' + JSON.stringify(r.body).slice(0, 200));
+  await aql('UPDATE @k WITH { rag_drain_active: false } IN okf_repositories', { k: REPO_ID });
+  const probe = (await aql(
+    'FOR r IN okf_repositories FILTER r._key == @k RETURN { state: r.lifecycle_state, armed: r.rag_drain_active }',
+    { k: REPO_ID }
+  ))[0];
+  if (!probe) {
+    fail('probe repo doc not found by _key after the drain probe — it was removed mid-run');
+  } else if (probe.state === 'draft' && probe.armed === false) {
+    pass('probe repo still draft after the drain probe (no racing drain)');
+  } else {
+    fail('a racing drain settled the probe repo mid-probe: ' + JSON.stringify(probe));
+  }
 
   // 5. THE CONVERSION GATE: an active `conversion` record blocks submit even
-  //    with zero parsed rows (synthetic — the crawl-conversion job writes
+  //    with the drain settled (synthetic — the crawl-conversion job writes
   //    this exact shape while a source file is being processed).
   await aql(
     'UPDATE @k WITH { conversion: { status: "splitting", stage: "splitting", pages_done: 12, batches_done: 2 } } IN okf_repositories',

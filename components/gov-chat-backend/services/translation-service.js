@@ -17,8 +17,8 @@ const DEFAULT_THREADS = 4;
 const DEFAULT_BATCHES = 5;
 
 const intraOpNumThreads = parseInt(process.env.TRANSLATION_THREADS, 10) || DEFAULT_THREADS;
-// The shared env-int policy: a typo falls back to the default (and warns),
-// so a non-positive value never reaches the batching.
+// The shared env-int policy: a typo or a non-positive value falls back to
+// the default, so it never reaches the batching.
 const numParallelBatches = parsePositiveInt(process.env.TRANSLATION_BATCHES, DEFAULT_BATCHES, { min: 1 });
 const cacheEnabled = process.env.TRANSLATION_CACHE === 'on';
 const translationBackend = process.env.TRANSLATION_BACKEND || 'auto';

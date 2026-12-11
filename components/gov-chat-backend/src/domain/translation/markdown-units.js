@@ -13,7 +13,8 @@
 const { splitEdges } = require('./text-edges');
 
 /**
- * Groups items into at most `batchCount` contiguous batches, in order.
+ * Groups items into `batchCount` contiguous batches, in order (for a
+ * positive INTEGER count; the count is a parallel-call budget).
  *
  * The batch size is `ceil(items.length / batchCount)`, so the last batch may
  * be shorter and the number of batches is `ceil(length / size)` — which is

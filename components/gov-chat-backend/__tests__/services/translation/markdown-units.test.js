@@ -1,15 +1,15 @@
 const {
   intoBatches,
   planTranslationUnits,
-  applyTranslations
+  applyTranslations,
+  flattenBatches
 } = require('../../../src/domain/translation/markdown-units');
 
-it('clamps a non-positive batch count instead of looping forever', () => {
-  expect(intoBatches(['a', 'b'], 0)).toEqual([['a', 'b']]);
-  expect(intoBatches(['a', 'b'], -3)).toEqual([['a', 'b']]);
-});
-
 describe('intoBatches', () => {
+  test.each([0, -3, NaN, Infinity])('clamps a batch count of %p to one batch', (count) => {
+    expect(intoBatches(['a', 'b'], count)).toEqual([['a', 'b']]);
+  });
+
   test('groups items in order into the requested number of batches', () => {
     expect(intoBatches([1, 2, 3, 4, 5, 6], 3)).toEqual([
       [1, 2],
@@ -24,7 +24,8 @@ describe('intoBatches', () => {
 
   test('flattening the batches restores the original order', () => {
     const items = ['a', 'b', 'c', 'd', 'e'];
-    expect(intoBatches(items, 3).flat()).toEqual(items);
+    expect(flattenBatches(intoBatches(items, 3))).toEqual(items);
+    expect(flattenBatches([])).toEqual([]);
   });
 
   test('fewer items than batches yields one batch per item', () => {

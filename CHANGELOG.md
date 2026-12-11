@@ -149,7 +149,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Fixed** the head-suite generation stalling- **Fixed** the repo-wide PII rescan refusing every repository whose whole-concept accepts predate
+- **Fixed** the head-suite generation stalling at roughly half the requested positives
+  (#2478, seen live: ask 50 → kept 20). The per-call diversity seed fed only the off_domain
+  class — the positive ask was byte-identical across calls, so on a narrow-topic head the
+  model echoed its own earlier output, the dedup dropped every echo, and the FIRST
+  no-progress call ended generation. The positive section now carries per-call FACET ANCHORS
+  — a rotating slice of the repository's own topics/entities, growing with the keywords
+  earlier calls produced — and a no-progress call spends a bounded grace (2 freshly-seeded
+  retries) before the stall is declared; the kept-vs-requested tally stays honest — and an interleaved pattern that exhausts the
+  call cap with the ask unmet is flagged stalled too (`call_cap_unmet`), so a cap exit cannot
+  read as a clean success.
+- **Fixed** the repo-wide PII rescan refusing every repository whose whole-concept accepts predate
   #2245 (#2516): the tally guard read the rescan as an implausible tally and refused the pass
   (`PII_SCAN_FAILED`) — and its clamp-tuning advice could not unblock the repository, since a
   completed pass leaves the rows `hit` and the publish gate closed. A pre-pin accept (no
@@ -162,16 +172,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   blocked on the rows, the steward re-accepts (one click, now durable). The void log line for a
   pre-pin entry says it suppresses nothing — not "content changed since acceptance". Edited
   voids still count toward the clamp.
- at roughly half the requested positives
-  (#2478, seen live: ask 50 → kept 20). The per-call diversity seed fed only the off_domain
-  class — the positive ask was byte-identical across calls, so on a narrow-topic head the
-  model echoed its own earlier output, the dedup dropped every echo, and the FIRST
-  no-progress call ended generation. The positive section now carries per-call FACET ANCHORS
-  — a rotating slice of the repository's own topics/entities, growing with the keywords
-  earlier calls produced — and a no-progress call spends a bounded grace (2 freshly-seeded
-  retries) before the stall is declared; the kept-vs-requested tally stays honest — and an interleaved pattern that exhausts the
-  call cap with the ask unmet is flagged stalled too (`call_cap_unmet`), so a cap exit cannot
-  read as a clean success.
 
 - **Fixed** the sticky graph lookup full-scanning the `queries` collection on every engaged chat
   query (#2434, found by the !1313 efficiency review). The lookup had no supporting index and

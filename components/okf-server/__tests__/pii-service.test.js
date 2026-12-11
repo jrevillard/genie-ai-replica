@@ -698,6 +698,9 @@ describe('#2516 — scanConcept carries the void reason (legacy vs edited)', () 
     const row = await piiService.scanConcept('r9', 'c1', {}, 'john@x.org hi');
     expect(row.pii_state).toBe('hit');
     expect(row.accept_void).toBe('legacy');
+    // the reason is DURABLE: the meta row carries it — the PII panel is
+    // where the steward re-accepts, so it must say WHY the accept stopped
+    expect(mockDb._stores.okf_concepts_meta['r9-c1'].accept_void).toBe('legacy');
     const { logger } = require('../shared-lib/logger');
     expect(
       logger.info.mock.calls.some(
@@ -716,6 +719,20 @@ describe('#2516 — scanConcept carries the void reason (legacy vs edited)', () 
     expect(
       logger.info.mock.calls.some((c) => c[0] === 'PII whole-concept accept voided — content changed since acceptance')
     ).toBe(true);
+  });
+
+  it('the OPERATIVE void wins: a legacy entry under a later stale pin reads edited', async () => {
+    // The ledger is append-ordered (newest last). On the migration path —
+    // pre-pin accept, later re-accept WITH pin, then an edit — the newest
+    // voided wildcard is the stale PIN ('edited', counts toward the
+    // clamp), not the superseded legacy entry the steward replaced.
+    seedOne([
+      { action: 'accept_all_findings', by: 's', at: '2026-11-18T10:00:00Z' },
+      { action: 'accept_all_findings', by: 's', at: '2026-12-05T10:00:00Z', accepted_sig: 'deadbeef' }
+    ]);
+    const row = await piiService.scanConcept('r9', 'c1', {}, 'john@x.org hi');
+    expect(row.pii_state).toBe('hit');
+    expect(row.accept_void).toBe('edited');
   });
 });
 

@@ -37,7 +37,7 @@ from agent.pause import mint_continuation
 BODY = {
     "question": "How are complaints handled?",
     "deadline_ms": 5000,
-    "context": {"authorized_graph_names": ["GRAPH"]},
+    "context": {"requested_graph_names": ["GRAPH"]},
     "language": "en",
 }
 

@@ -12,6 +12,16 @@ import os
 from dataclasses import dataclass
 
 from agent.config import NoAgentConfig, tolerant_flag, tolerant_positive_int
+from agent.scope import (
+    OKF_GRAPH_PREFIX,
+    DeclaredScope,
+    DeclaredScopeResolver,
+    DerivedScope,
+    ScopeKey,
+    ScopeMode,
+    ScopeResolver,
+    union_deployment_corpus,
+)
 from capabilities.adapters.arango_retrieval import ArangoRetrievalAdapter
 from capabilities.adapters.chunks import LegacyChunkAdapter
 from capabilities.adapters.docrepo import DocRepoAdapter
@@ -27,6 +37,7 @@ from capabilities.adapters.lane import ArangoAdmissionLane
 from capabilities.adapters.mcp import McpServerAdapter
 from capabilities.adapters.memory import ArangoMemoryStore
 from capabilities.adapters.okf import OkfAdapter
+from capabilities.adapters.okf_scope import OkfScopeResolver
 from capabilities.adapters.tei_embedding import TeiEmbeddingAdapter
 from capabilities.adapters.tei_reranking import TeiRerankingAdapter
 from capabilities.adapters.web_search import WebSearchAdapter
@@ -44,7 +55,13 @@ ARANGO_REQUEST_TIMEOUT_S = 10
 class StatelessAdapters:
     """The stateless half of the port assembly: the read adapters and the
     inner search port, built ONCE per process and shared by every request
-    (the executor that binds a caller context to them is per request)."""
+    (the executor that binds a caller context to them is per request).
+
+    The scope resolver rides here too, and it is the one member that keeps
+    a memo: the derived-scope cache is a latency optimization, not an
+    authority — the scope authority is the only authority, and every
+    replica derives the same scope for the same caller.
+    """
 
     docrepo: DocRepoAdapter
     okf: ConceptSource
@@ -52,6 +69,7 @@ class StatelessAdapters:
     search_port: DocumentCapabilityPort
     legacy_graph_name: str
     memory_store: ArangoMemoryStore | None = None
+    scope_resolver: ScopeResolver | None = None
 
     def bind_executor(self, context: CallerContext, bearer: str | None) -> AuthorizedExecutor:
         """The per-request executor: one trusted context bound to the five
@@ -336,6 +354,64 @@ def build_admission_lane(env=None) -> ArangoAdmissionLane:
     return lane
 
 
+class _ScopePlusDeclaredCorpus:
+    """The host's OKF-mode resolver: the authority's per-user answer plus
+    the deployment's declared corpus.
+
+    The COMPOSITION is the host's, not the adapter's: the leaf adapter
+    answers the authority's per-user scope and decides nothing about it,
+    and this wrapper applies the core's union rule
+    (:func:`agent.scope.union_deployment_corpus`). A third mode would add
+    its own wrapper — the rule lives in one place either way.
+    """
+
+    mode = ScopeMode.OKF
+
+    def __init__(self, inner: ScopeResolver, declared: DeclaredScope) -> None:
+        self._inner = inner
+        self._declared = declared
+
+    async def resolve(self, key: ScopeKey, bearer: str | None) -> DerivedScope:
+        return union_deployment_corpus(await self._inner.resolve(key, bearer), self._declared)
+
+
+def build_scope_resolver(env=None, *, okf_enabled: bool) -> ScopeResolver:
+    """The resolver the run ingress derives its corpus scope through.
+
+    The mode is BIMODAL (ADR agentic-017 D9, P5): with the OKF pillar
+    deployed, the caller's scope comes from the scope authority — one call,
+    with the caller's own bearer, fail-closed on an outage — plus the
+    deployment's declared corpus (the deployment-scoped half, which no
+    per-user right governs); without the pillar, there are no per-user data
+    rights to derive and the declared corpus IS the authorization, which
+    costs no call at all.
+
+    ``okf_enabled`` is REQUIRED and passed by the caller that already read
+    the posture (the assembly reads the flag ONCE, from the config that
+    also carries the retrieval knobs — the assembly and the retrieval must
+    not read it twice and disagree about it).
+    """
+    source = os.environ if env is None else env
+    declared = DeclaredScope.from_env(source)
+    if okf_enabled:
+        okf_url = str(source.get("AGENT_OKF_URL", ""))
+        if not okf_url:
+            raise ValueError("AGENT_OKF_URL must be set for the scope derivation (the scope authority base URL)")
+        governed = [name for name in declared.graph_names if name.startswith(OKF_GRAPH_PREFIX)]
+        if governed:
+            # The declared corpus is the half that carries no per-user
+            # rights; an OKF repository's working graph is per-user
+            # governed, and declaring it here would let any request that
+            # names it read the repository past the authority's answer.
+            raise ValueError(
+                "AGENT_AUTHORIZED_GRAPHS must not name OKF repository graph(s) "
+                f"({', '.join(governed)}): the scope authority governs those per caller, and the "
+                "declared corpus is the deployment-scoped half that carries no per-user rights"
+            )
+        return _ScopePlusDeclaredCorpus(OkfScopeResolver(okf_url), declared)
+    return DeclaredScopeResolver(declared)
+
+
 def build_stateless_adapters(env=None) -> StatelessAdapters:
     """Assemble the stateless adapters from the environment.
 
@@ -379,6 +455,11 @@ def build_stateless_adapters(env=None) -> StatelessAdapters:
     # ``None`` keeps the memory path dark. It writes the agent's OWN store
     # (ADR-017 D2), never the corpus database.
     memory_store = build_memory_store(source, db_factory=store_factory)
+    # The scope resolver: the mode's authority, built from the SAME posture
+    # read above — the pillar deployed means the caller's scope is derived
+    # from the scope authority; without it, the deployment's declared graph
+    # set is the authorization.
+    scope_resolver = build_scope_resolver(source, okf_enabled=arango_config.okf_identity_enabled)
 
     return StatelessAdapters(
         docrepo=docrepo,
@@ -387,6 +468,7 @@ def build_stateless_adapters(env=None) -> StatelessAdapters:
         search_port=search,
         legacy_graph_name=arango_config.graph_name,
         memory_store=memory_store,
+        scope_resolver=scope_resolver,
     )
 
 

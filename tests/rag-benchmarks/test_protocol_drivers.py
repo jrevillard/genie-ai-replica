@@ -1296,7 +1296,7 @@ def test_config_c_answered_case_carries_answer_and_usage_record(tmp_path, monkey
     # The body carries NO identity (#2502): the agent derives it from
     # the bearer at its own ingress.
     assert "user_id" not in sent["context"]
-    assert sent["context"]["authorized_graph_names"] == ["GRAPH"]
+    assert sent["context"]["requested_graph_names"] == ["GRAPH"]
     assert sent["deadline_ms"] > 0
 
 
@@ -1364,6 +1364,27 @@ def test_config_c_run_surface_unconfigured_503_is_typed(tmp_path):
     )
     assert row["outcome"] == "configuration_error"
     assert row["error"]["error"] == "run_surface_unconfigured"
+
+
+def test_config_c_scope_unavailable_503_is_typed():
+    """The derivation's own fail-closed 503 (the authority unreachable, or
+    a request that names no corpus): typed like its siblings, never a bare
+    http_error (epic-4-retro A5: dropping the code from
+    CONFIGURATION_ERROR_CODES must red this)."""
+    stream = FakeRunStream(
+        status=503,
+        error_body={
+            "error": "scope_unavailable",
+            "message": "the scope authority could not be reached",
+        },
+    )
+    row = drivers.run_one_case_c(
+        {"id": "fail-4", "query": "q", "case_class": "failure"},
+        base_url="http://agent:8000",
+        transport=FakeCTransport(stream),
+    )
+    assert row["outcome"] == "configuration_error"
+    assert row["error"]["error"] == "scope_unavailable"
 
 
 def test_config_c_run_error_event_is_a_typed_terminal(tmp_path):
@@ -1833,9 +1854,9 @@ def test_discover_model_ids_reads_the_serving_endpoint():
 # ---------------------------------------------------------------------------
 
 
-def test_c_payload_forwards_authorized_repos():
+def test_c_payload_forwards_requested_repos():
     """The C payload carries the repo→graph mapping — the OKF read scope the
-    CallerContext contract field exists for."""
+    request names (the body's field is a REQUEST, ADR agentic-018 T12)."""
     case = {
         "id": "c1",
         "query": "q",
@@ -1845,7 +1866,7 @@ def test_c_payload_forwards_authorized_repos():
         },
     }
     payload = drivers.c_payload_for_case(case, deadline_ms=1000)
-    assert payload["context"]["authorized_repos"] == [
+    assert payload["context"]["requested_repos"] == [
         {"repo_id": "repo-a", "graph_name": "G"}
     ]
     # The body carries NO identity (#2502): the bearer is the credential.
@@ -1853,7 +1874,7 @@ def test_c_payload_forwards_authorized_repos():
 
 
 def test_c_payload_drops_malformed_repo_entries():
-    """A malformed authorized_repos entry is dropped (the context block is
+    """A malformed requested_repos entry is dropped (the context block is
     free-form at the schema level); well-formed entries survive."""
     case = {
         "id": "c1",
@@ -1867,7 +1888,7 @@ def test_c_payload_drops_malformed_repo_entries():
         },
     }
     payload = drivers.c_payload_for_case(case, deadline_ms=1000)
-    assert payload["context"]["authorized_repos"] == [
+    assert payload["context"]["requested_repos"] == [
         {"repo_id": "r", "graph_name": "G"}
     ]
 
@@ -1927,7 +1948,7 @@ def test_c_payload_uses_the_env_graph_for_a_graphless_case(monkeypatch):
     legs."""
     monkeypatch.setenv("EVAL_DEFAULT_GRAPH", "GRAPH_VENUE")
     payload = drivers.c_payload_for_case({"id": "c1", "query": "q"}, deadline_ms=1000)
-    assert payload["context"]["authorized_graph_names"] == ["GRAPH_VENUE"]
+    assert payload["context"]["requested_graph_names"] == ["GRAPH_VENUE"]
 
 
 def test_resolve_model_id_reads_both_client_spellings():

@@ -23,7 +23,7 @@ seam-owned), ADR agentic-006 (the client frames are additive and versioned).
 {
   "question": "How are complaints handled?",
   "deadline_ms": 5000,
-  "context": { "authorized_graph_names": ["GRAPH"], "authorized_repos": [] },
+  "context": { "requested_graph_names": ["GRAPH"], "requested_repos": [] },
   "bearer": "…",
   "language": "fr",
   "turns": [
@@ -37,7 +37,7 @@ seam-owned), ADR agentic-006 (the client frames are additive and versioned).
 |---|---|---|
 | `question` | yes | the question; non-empty text |
 | `deadline_ms` | yes | the agent phase's REMAINING budget, in milliseconds — a duration, not a deadline; the deployment's ceiling caps it |
-| `context` | yes | the trusted caller context, assembled server-side by the BFF — never by the model (`capabilities/contract.py`, `CallerContext`). AUTHORIZATION only: it carries NO identity (#2502, ADR agentic-018 P9/T12) — a body that carries `context.user_id` is refused as an unknown field |
+| `context` | yes | the scope REQUEST, assembled server-side by the BFF — never by the model (`capabilities/contract.py`, `RequestedScope`). It carries NO identity (#2502, ADR agentic-018 P9/T12) — a body that carries `context.user_id` is refused as an unknown field. It grants NOTHING: the agent derives the caller's own scope at its ingress (ADR agentic-017 D9) and intersects it with this request; a request naming a graph outside the derived scope narrows to an empty intersection and the run is refused (403), and a request naming NO corpus is refused too (503 `scope_unavailable` — nothing was asked for that the caller may read, and a scope request that names nothing is never a wider one; over a caller who holds no scope at all the answer is the 403 row instead) |
 | `bearer` | no | the caller's bearer, forwarded only to the services that validate their own callers. The caller's IDENTITY is derived once at the ingress from the validated claims — the `iss#sub` composite the backend stores — and the run carries it outside the body's context; the memory scope, the pause binding and the resumed run's record all read the derived identity |
 | `language` | no | the UI locale the answer is displayed in; the BFF's translation leg translates on the same terms as any answer |
 | `turns` | no | the bounded prior dialogue (user/assistant, plain text); the service truncates keeping the MOST RECENT within `AGENT_TURNS_MAX_MESSAGES` / `AGENT_TURNS_MAX_CHARS` (defaults 8 / 12000); history tokens count against the run's token budget through the served `prompt_tokens` and the bounded client's room estimate (ADR agentic-010) |
@@ -58,6 +58,8 @@ only the deadline the caller communicated.
 | 429 | `{"error": "admission_refused", "message": …}` + `Retry-After: 1` | every admission-lane slot is held |
 | 503 | `{"error": "budget_configuration_missing", "message": …, "missing_knobs": [...]}` | a required budget knob is missing or unusable — the refusal names EVERY knob |
 | 503 | `{"error": "run_surface_unconfigured", "message": …}` | the port assembly's own fail-closed read refused (a missing doc-repo / TEI URL, or the okf-server URL on a deployment that RUNS the OKF pillar) |
+| 403 | `{"error": "scope_refused", "message": …}` | the request and the derived scope do not overlap — the request names graphs outside the caller's scope (or the caller holds none): an authorization terminal, never an availability one |
+| 503 | `{"error": "scope_unavailable", "message": …}` | the scope could not be derived — the authority unreachable or garbled, or the request names no corpus (the shape an unreadable deployment posture produces, ADR-017 D15: an unreadable scope is never a wider one) |
 | 422 | `{"error": "resume_refused", "message": …}` | the request carries a `resume` whose validation refused (ADR-017 D3b: the ordered refusals — an unusable or unsigned continuation, an expired one, a foreign user, a pipeline mismatch, a decision-coverage gap, an option outside the set). The stream never opens on a refused resume: the caller's recorded decision stays revertable |
 
 The admission claim is taken BEFORE the response starts: a saturated lane

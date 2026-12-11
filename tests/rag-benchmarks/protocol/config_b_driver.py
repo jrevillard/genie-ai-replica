@@ -281,8 +281,9 @@ def build_pipeline():
     """The in-container assembly — the ONLY place the agent-service imports happen.
 
     The pipeline is the noagent pipeline, assembled from the deployment's own knobs:
-    the lane from ``NoAgentConfig.load`` (the same ``AdmissionLane.from_config``
-    the C seam builds), the budget from ``OrchestratorConfig.load`` (the same
+    the lane from the host's own assembly (``build_admission_lane`` — the
+    store-backed pool the run surface admits through, ADR-017 D7), the budget
+    from ``OrchestratorConfig.load`` (the same
     fail-closed read — the shared admission/budget policy of E02), and the
     capability via the host's assembly — the SAME capability object the
     governed run's port assembly wires (called directly by the no-agent
@@ -295,9 +296,8 @@ def build_pipeline():
     """
     sys.path.insert(0, AGENT_SERVICE_HOME)
     from agent.orchestrator import OrchestratorConfig
-    from assembly import build_stateless_adapters
+    from assembly import build_admission_lane, build_stateless_adapters
     from capabilities.adapters.httpx import HttpxTransport
-    from lane import AdmissionLane
     from agent.config import NoAgentConfig
     from measurement.noagent.pipeline import NoAgentPipeline
 
@@ -310,7 +310,7 @@ def build_pipeline():
     noagent_config = NoAgentConfig.load(env)
     budget = orchestrator_config.operation_budget
     transport = HttpxTransport(noagent_config.tls_verify)
-    lane = AdmissionLane.from_config(noagent_config)
+    lane = build_admission_lane(env)
     # The host's port assembly — the SAME assembly the governed run's port
     # builds: the search capability, the document repository's port (the
     # documents' names) and the OKF server's port (the concepts' names, read

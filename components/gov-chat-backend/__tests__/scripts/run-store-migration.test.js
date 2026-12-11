@@ -222,6 +222,17 @@ describe('run-store migration (ADR-017 D2)', () => {
     expect(db.calls).toEqual([]);
   });
 
+  test('fails loudly on a manifest without memoryCollections', async () => {
+    // A copy missing the key would silently skip ALL index creation - the
+    // drift the manifest's comment says must fail the boot loudly.
+    const db = new FakeSystemDb();
+    const broken = JSON.parse(JSON.stringify(MANIFEST));
+    delete broken.memoryCollections;
+    jest.spyOn(fs, 'readFileSync').mockReturnValue(JSON.stringify(broken));
+    await expect(withEnv(ENV, () => migration.up(db))).rejects.toThrow(/memoryCollections/);
+    jest.restoreAllMocks();
+  });
+
   test("creates the agent's collections and the indexes the store demands", async () => {
     // The agent never creates schema (ADR-017 D2): it DEMANDS the
     // collection, a ttl index on expires_at and a persistent index on
@@ -231,8 +242,22 @@ describe('run-store migration (ADR-017 D2)', () => {
     await withEnv(ENV, () => migration.up(db));
     for (const collection of MANIFEST.agentCollections) {
       expect(db.calls).toContain(`createCollection:${collection}`);
+    }
+    // The MEMORY collections carry the two indexes the memory store
+    // demands at assembly (a ttl on expires_at, a persistent on
+    // (scope.user_id, created_at)).
+    for (const collection of MANIFEST.memoryCollections) {
       expect(db.calls).toContain(`ensureIndex:${collection}:ttl`);
       expect(db.calls).toContain(`ensureIndex:${collection}:persistent`);
+    }
+    // The ADMISSION LANE's collection (#2406, ADR-017 D7) carries NO
+    // index: claims are _key conditional writes, and a ttl index would
+    // delete expired claim docs behind the TTL monitor's timing — the
+    // lazy reclaim is the claim's own conditional write instead,
+    // deterministic. The schema the store demands is created here and
+    // nowhere else.
+    for (const collection of MANIFEST.agentCollections.filter((c) => !MANIFEST.memoryCollections.includes(c))) {
+      expect(db.calls.filter((call) => call.startsWith(`ensureIndex:${collection}:`))).toEqual([]);
     }
     // Idempotent: a second run on the SAME state (the schema now exists)
     // creates nothing again.

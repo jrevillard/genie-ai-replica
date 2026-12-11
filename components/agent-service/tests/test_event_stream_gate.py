@@ -52,12 +52,12 @@ from conftest import (
     multihop_turns,
     orchestrator_config,
 )
+from fixtures.local_lane import LocalLane
 
 from agent.events import AgentEvent
 from agent.orchestrator import AgentRunRequest, RequestOrchestrator
 from agent.sources import DocumentToolSource
 from capabilities.contract import CallerContext
-from lane import AdmissionLane
 from tool_catalog import DeclaredSource, build_tool_source_factory, load_catalog
 
 FIXTURE = Path(__file__).parent / "fixtures" / "event_stream" / "orchestrated_run.json"
@@ -92,7 +92,7 @@ def _capture(lane_dir: Path) -> list[dict]:
     )
     orchestrator = RequestOrchestrator(
         config=orchestrator_config(),
-        lane=AdmissionLane(1, str(lane_dir)),
+        lane=LocalLane(1),
         model_client=model,
         tool_source_factory=build_tool_source_factory(
             catalog=catalog,

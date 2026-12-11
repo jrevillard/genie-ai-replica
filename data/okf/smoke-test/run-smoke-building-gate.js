@@ -48,9 +48,9 @@ async function parsedCount() {
 
 /**
  * Settle the probe repo's rows to the worker's terminal status — the same
- * transition the ingest worker makes (parsed → indexed) — and clear the
- * drain flag, so the build is over and the CONVERSION gate below is the
- * only one left. Deliberately NOT a live dataprep drain: the worker queue
+ * transition the ingest worker makes (parsed → indexed) — so the build is
+ * over and the gates below (the drain probe and the CONVERSION gate) each
+ * run alone. Deliberately NOT a live dataprep drain: the worker queue
  * is GLOBAL single-flight (a crawler backlog starves probe drains for many
  * minutes — 2026-09-03: 137 parsed rows from 6 other repos), so a queue-
  * dependent deadline made this smoke non-deterministic. The REAL drain is

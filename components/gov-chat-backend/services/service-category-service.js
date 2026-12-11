@@ -192,63 +192,18 @@ class ServiceCategoryService {
   }
 
   /**
-   * Upserts the translations of an owner (category or service) — the
-   * ENGLISH row first, then every non-EN entry of the payload — in ONE
-   * round trip, and removes the rows the payload no longer carries in a
-   * second one.
-   *
-   * The upsert sets `createdAt` only on INSERT; UPDATE refreshes only
-   * `translation`, `isActive` and `updatedAt`, so the creation timestamp
-   * of an existing row survives every edit of its owner. Rows are
-   * identified by their stored `_key` (`${ownerKey}_${LOCALE}`): a row
-   * kept under any other key is not matched by the UPDATE branch and is
-   * removed by the GC pass.
-   *
-   * MERGE BY DEFAULT (#2226). The GC pass — the removal of the rows the
-   * payload does not carry — runs ONLY on an explicit replace
-   * (`replaceTranslations: true`). A write that carries SOME of the
-   * languages used to DELETE every other language of the owner, silently: a
-   * writer that did not know about a language destroyed it. Two real losses
-   * on 2026-11-30 (a scripted localization sweep, then a rename through the
-   * admin UI) took the knowledge hierarchy from 14 languages to 2 on every
-   * node, with no error anywhere.
-   *
-   * The contract:
-   * - `translations` omitted or null → the EN row is upserted (it carries
-   *   the payload's nameEN), nothing else is touched, no GC pass.
-   * - `translations` present → those rows are upserted; the rows the
-   *   payload does not name are LEFT ALONE (the merge).
-   * - `replaceTranslations: true` → the rows the payload does not name are
-   *   removed (the old replace-all). An empty array with the flag is the
-   *   clear-all.
-   *
-   * THE ATOMICITY WINDOW, accepted and documented: the upsert and the GC
-   * pass are TWO queries — a DB failure between them leaves the dropped
-   * rows behind until the owner's next successful replace-save (the
-   * window is on the replace path only: a merge never removes). The
-   * single-statement direction is closed by the engine, not by preference:
-   * ArangoDB refuses any same-statement shape that reads the collection
-   * after (or around) the UPSERT — the UPSERT's own UPDATE branch counts
-   * as a read — with errorNum 1579 (« access after data-modification »),
-   * verified live against 3.12.14 on every arrangement (read-then-write,
-   * eagerly-materialised candidates, write-then-read). A
-   * `db.transaction` is the heavier fix and the ArcadeDB adapter does not
-   * implement it. Revisit triggers: an ArangoDB relaxing the 1579 rule,
-   * or the ArcadeDB adapter growing transactions.
-   *
-   * The caller has already validated the entries (shape, duplicates, EN)
-   * BEFORE any mutation — this helper must only ever see valid rows.
-   * @param {Object} collection - The ArangoDB translation collection handle.
-   * @param {String} fkField - The foreign-key field name ('serviceCategoryId' or 'serviceId').
-   * @param {String} ownerKey - The _key of the owning category or service.
-   * @param {Array|null|undefined} translations - Validated {languageCode, translation}
-   *   entries. `null` is accepted as a third spelling of "leave untouched":
-   *   like an omitted field, it writes no payload row (the English row
-   *   still is) and runs no GC pass.
-   * @param {String} englishName - The English name (the payload's nameEN), stored as the EN row.
-   * @param {Boolean} replace - TRUE to remove the rows the payload does not
-   *   carry (the explicit replace). FALSE (the default) merges.
+   * The payload's translations with the canonical locale: the store keys rows
+   * by it, so the validator's rule and the stored key are one rule.
+   * @param {Array<Object>} translations
+   * @returns {Array<Object>}
    */
+  _normalizedTranslations(translations) {
+    return (translations || []).map((trans) => ({
+      ...trans,
+      languageCode: this._normalizeLocale(trans.languageCode)
+    }));
+  }
+
   /**
    * Updates a single service and its translations.
    * @param {String} serviceKey - The _key of the service to update.
@@ -280,9 +235,13 @@ class ServiceCategoryService {
       // on an explicit replace (#2226) — a partial write merges.
       // nameEN stays the SSOT of the EN row — see the catalog-store connector for
       // the merge-vs-replace contract.
-      await this.catalogStore.saveServiceTranslations(serviceKey, payload.translations, nameEN, {
-        replace: payload.replaceTranslations === true
-      });
+      const saved = await this.catalogStore.saveServiceTranslations(
+        serviceKey,
+        this._normalizedTranslations(payload.translations),
+        nameEN,
+        { replace: payload.replaceTranslations === true }
+      );
+      logger.info(`Upserted ${saved} translations for serviceId ${serviceKey}`);
 
       return { _key: serviceKey, status: 'updated' };
     } catch (error) {
@@ -1101,11 +1060,15 @@ class ServiceCategoryService {
       // 2. Upsert the English translation beside the payload's rows in one
       // round trip. The rows the payload does not carry are removed ONLY
       // on an explicit replace (#2226) — a partial write merges (same
-      // write as the service path — see _upsertTranslations for the
+      // write as the service path — see the catalog-store connector for the
       // merge-vs-replace contract).
-      await this.catalogStore.saveCategoryTranslations(categoryKey, payload.translations, nameEN, {
-        replace: payload.replaceTranslations === true
-      });
+      const saved = await this.catalogStore.saveCategoryTranslations(
+        categoryKey,
+        this._normalizedTranslations(payload.translations),
+        nameEN,
+        { replace: payload.replaceTranslations === true }
+      );
+      logger.info(`Upserted ${saved} translations for serviceCategoryId ${categoryKey}`);
 
       return { _key: categoryKey, status: 'updated' };
     } catch (error) {

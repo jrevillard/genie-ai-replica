@@ -14,7 +14,7 @@ describe('adapters/arangodb catalog-store', () => {
 
     const n = await createCatalogStore({ getDb: () => db }).saveCategoryTranslations(
       'cat1',
-      [{ languageCode: 'fr', translation: ' Santé ' }],
+      [{ languageCode: 'FR', translation: ' Santé ' }],
       'Health'
     );
 
@@ -41,5 +41,8 @@ describe('adapters/arangodb catalog-store', () => {
 
     expect(db.query).toHaveBeenCalledTimes(2);
     expect(db.query.mock.calls[1][0].query).toContain('REMOVE trans IN');
+    // The GC prunes only what the payload no longer carries: the EN row
+    // just upserted must never be in its delete set.
+    expect(Object.values(db.query.mock.calls[1][0].bindVars)).toEqual(expect.arrayContaining([['svc1_EN'], 'svc1']));
   });
 });

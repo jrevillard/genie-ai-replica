@@ -9,16 +9,15 @@ const { aql } = require('arangojs');
  */
 function createCatalogStore({ getDb }) {
   // The EN row always comes from the English name (the SSOT).
-  const buildDoc = (ownerKey, fkField, trans) => {
-    const locale = trans.languageCode.trim().toUpperCase();
-    return {
-      _key: `${ownerKey}_${locale}`,
-      [fkField]: ownerKey,
-      languageCode: locale,
-      translation: trans.translation.trim(),
-      isActive: true
-    };
-  };
+  // `languageCode` is expected already normalized by the caller (the catalog
+  // service owns the locale rule; this connector only stores its key).
+  const buildDoc = (ownerKey, fkField, trans) => ({
+    _key: `${ownerKey}_${trans.languageCode}`,
+    [fkField]: ownerKey,
+    languageCode: trans.languageCode,
+    translation: trans.translation.trim(),
+    isActive: true
+  });
 
   async function upsertTranslations(collectionName, fkField, ownerKey, translations, englishName, replace) {
     const db = getDb();

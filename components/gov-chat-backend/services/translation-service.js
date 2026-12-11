@@ -5,8 +5,8 @@ const { createRedisCacheClient } = require('../src/adapters/redis/cache-client')
 // Import backend modules
 const CpuTranslateBackend = require('../src/adapters/cpu-translation/translation');
 const GpuTranslateBackend = require('../src/adapters/vllm/translation');
-const { splitEdges } = require('../src/domain/translation/text-edges');
 const { normalizeInlineSpacing } = require('../src/domain/translation/markdown-normalize');
+const { planTranslationUnits, applyTranslations } = require('../src/domain/translation/markdown-units');
 const { translationCacheKey } = require('../src/domain/translation/translation-cache-key');
 const { UnsupportedLanguageError } = require('./translation/unsupported-language');
 const { languageForLog } = require('../src/domain/translation/language-log');
@@ -564,8 +564,14 @@ class TranslationService {
         // punctuation) and a word-bounded core. Translate ONLY the cores so the
         // model never sees/drops edge chars like the ": " after **bold** — then
         // re-apply the original edges verbatim. Keeps "Heading: text" intact.
-        const edges = textNodes.map((node) => splitEdges(node.value));
-        const texts = edges.map((e) => e.core);
+        const {
+          edges,
+          cores: texts,
+          batches
+        } = planTranslationUnits(
+          textNodes.map((node) => node.value),
+          numParallelBatches
+        );
         logger.info(`[TRANSLATION-SERVICE] Extracted ${texts.length} text nodes for translation`);
 
         if (texts.length === 0) {
@@ -574,17 +580,7 @@ class TranslationService {
         }
 
         // --- Controlled Concurrency Logic ---
-        const numBatches = numParallelBatches;
-        const batchSize = Math.ceil(texts.length / numBatches);
-        const batches = [];
-
-        logger.info(
-          `[TRANSLATION-SERVICE] Splitting ${texts.length} texts into ${numBatches} parallel batches of size ~${batchSize}`
-        );
-
-        for (let i = 0; i < texts.length; i += batchSize) {
-          batches.push(texts.slice(i, i + batchSize));
-        }
+        logger.info(`[TRANSLATION-SERVICE] Splitting ${texts.length} texts into ${batches.length} parallel batches`);
 
         // Create an array of promises, one for each batch
         const translationPromises = batches.map((batch, index) => {
@@ -625,9 +621,9 @@ class TranslationService {
         // Replace each node's core with its translation and re-apply the
         // original structural edges (lead/trail) verbatim.
         logger.debug('[TRANSLATION-SERVICE] Replacing translated text in AST...');
+        const translatedValues = applyTranslations(edges, translatedTexts);
         textNodes.forEach((node, index) => {
-          const e = edges[index];
-          node.value = e.lead + (translatedTexts[index] || '') + e.trail;
+          node.value = translatedValues[index];
         });
         logger.debug('[TRANSLATION-SERVICE] Text replacement completed');
 

@@ -537,52 +537,30 @@ def _c_m3(c_rows: dict) -> dict:
     never published as a zero (a zero would compare against a signed bound
     and deny the agent on a fact that was never recorded).
     """
+    # ONE filtered list feeds every tally (the limit-hit marker outranks the
+    # per-outcome names) — the same rule the B surface states: a row is named
+    # by its outcome, exactly once.
+    clean = [row for row in c_rows.values() if isinstance(row, dict) and not _c_limit_hit(row)]
+
+    def _count(outcome: str) -> int:
+        return sum(1 for row in clean if row.get("outcome") == outcome)
+
     return _surface_record(
         surface=C_M3_SURFACE,
         available=True,
         values={
-            "n_answered_rows": sum(
-                1
-                for row in c_rows.values()
-                if isinstance(row, dict)
-                and row.get("outcome") == OUTCOME_ANSWERED
-                and not _c_limit_hit(row)
-            ),
+            "n_answered_rows": _count(OUTCOME_ANSWERED),
             "n_limit_hit": sum(
                 1 for row in c_rows.values() if isinstance(row, dict) and _c_limit_hit(row)
             ),
-            "n_cancelled_rows": sum(
-                1
-                for row in c_rows.values()
-                if isinstance(row, dict)
-                and row.get("outcome") == OUTCOME_CANCELLED
-                and not _c_limit_hit(row)
-            ),
-            "n_admission_refused_rows": sum(
-                1
-                for row in c_rows.values()
-                if isinstance(row, dict)
-                and row.get("outcome") == OUTCOME_ADMISSION_REFUSED
-                and not _c_limit_hit(row)
-            ),
+            "n_cancelled_rows": _count(OUTCOME_CANCELLED),
+            "n_admission_refused_rows": _count(OUTCOME_ADMISSION_REFUSED),
             # The body contract's governed refusal — the identity-claim
             # probe's EXPECTED terminal (#2505). Its own named bucket, beside
             # the admission refusal's: a count surface where the probe rows
             # vanished would under-sum len(c_rows) with no named gap.
-            "n_invalid_request_rows": sum(
-                1
-                for row in c_rows.values()
-                if isinstance(row, dict)
-                and row.get("outcome") == OUTCOME_INVALID_REQUEST
-                and not _c_limit_hit(row)
-            ),
-            "n_error_rows": sum(
-                1
-                for row in c_rows.values()
-                if isinstance(row, dict)
-                and row.get("outcome") in FAILURE_STATES
-                and not _c_limit_hit(row)
-            ),
+            "n_invalid_request_rows": _count(OUTCOME_INVALID_REQUEST),
+            "n_error_rows": sum(1 for row in clean if row.get("outcome") in FAILURE_STATES),
         },
         notes=[
             "config C carries no mechanical abstention flag (the no-agent pipeline owns it): the"
@@ -1060,6 +1038,9 @@ def _leg_class_stats(rows: dict, config: str) -> dict:
         "n_answered": 0,
         "n_abstained": 0,
         "n_admission_refused": 0,
+        # The body contract's governed refusal — the identity-claim probe's
+        # expected terminal (#2505): its own state, never a failed run.
+        "n_invalid_request": 0,
         "n_limit_hit": 0,
         "n_failed": 0,
         "n_driver_refused": 0,
@@ -1108,6 +1089,14 @@ def _leg_class_stats(rows: dict, config: str) -> dict:
             continue
         if outcome == OUTCOME_ADMISSION_REFUSED:
             stats["n_admission_refused"] += 1
+            continue
+        if outcome == OUTCOME_INVALID_REQUEST:
+            # The body contract's governed refusal — the identity-claim
+            # probe's EXPECTED terminal (#2505). Its own name, beside the
+            # admission refusal's: the census must not count a refused
+            # request as a failed run (the CM-3 failure family reads the
+            # same row as no failure at all).
+            stats["n_invalid_request"] += 1
             continue
         if outcome != OUTCOME_ANSWERED:
             stats["n_failed"] += 1
@@ -1194,6 +1183,7 @@ def _build_gains(entries: list[dict], b_rows: dict, c_rows: dict) -> dict:
                 "answered": c_stats["n_answered"] - b_stats["n_answered"],
                 "abstained": c_stats["n_abstained"] - b_stats["n_abstained"],
                 "admission_refused": c_stats["n_admission_refused"] - b_stats["n_admission_refused"],
+                "invalid_request": c_stats["n_invalid_request"] - b_stats["n_invalid_request"],
                 "limit_hit": c_stats["n_limit_hit"] - b_stats["n_limit_hit"],
                 "failed": c_stats["n_failed"] - b_stats["n_failed"],
                 "cancelled": c_stats["n_cancelled"] - b_stats["n_cancelled"],

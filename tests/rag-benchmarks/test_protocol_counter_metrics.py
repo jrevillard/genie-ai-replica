@@ -490,6 +490,9 @@ def test_cm3_splits_the_governed_refusal_terminals():
     assert cm3["values"]["n_hits"] == 0
     assert cm3["values"]["n_failure_rows"] == 1
     assert cm3["values"]["failure_rate"] == 0.5
+    # The governed refusal is COUNTED, not just listed per case: no row is
+    # left unnamed on a count surface.
+    assert cm3["values"]["n_invalid_request_rows"] == 1
     states = {row["case_id"]: row for row in cm3["values"]["per_case_terminal_states"]}
     assert states["c1"]["hit_kind"] == "failure"
     assert states["c2"]["terminal_state"] == "invalid_request"

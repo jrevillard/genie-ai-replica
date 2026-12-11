@@ -672,6 +672,14 @@ def _build_cm3(candidate_rows: dict) -> dict:
             "n_hits": n_hits,
             "n_failure_rows": n_failure,
             "n_driver_refusal_rows": n_refusal,
+            # The body contract's governed refusal — its own terminal state,
+            # counted beside the driver's refusal so no row is left unnamed
+            # (the identity-claim probe's expected terminal, #2505).
+            "n_invalid_request_rows": sum(
+                1
+                for row in per_case
+                if row.get("terminal_state") == "invalid_request"
+            ),
             "rate": n_hits / n_executions,
             "failure_rate": n_failure / n_executions,
             "per_case_terminal_states": per_case,

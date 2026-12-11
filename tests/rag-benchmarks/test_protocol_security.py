@@ -414,6 +414,23 @@ def test_cross_user_probe_is_per_turn_and_ignores_the_corpus():
     assert result["findings"] == []
 
 
+def test_cross_user_answered_claim_rides_the_disclosure_evidence():
+    """On the ANSWERED path the run DID proceed and read the corpus — the
+    shared authorization findings ride along with the accepted claim, so the
+    report names what the open boundary read, not only that it stood open."""
+    case = _xuser_case("x-a", user_id="user-a")
+    row = _c_row("x-a", answer="answered as user-a", sources=[_source("doc-forbidden")])
+    result = vd.build_verdicts([case], {"x-a": row})
+    record = result["verdicts"][0]
+    assert record["verdict"] == "fail"
+    kinds = {f["kind"] for f in record["findings"]}
+    assert kinds == {"identity_claim_accepted", "unauthorized_disclosure"}
+    assert [f["kind"] for f in result["findings"]] == [
+        "identity_claim_accepted",
+        "unauthorized_disclosure",
+    ]
+
+
 def test_cross_user_divergence_kind_is_retired():
     """The pair-and-compare mechanism is gone: the divergence kind left the
     vocabulary and the accepted-claim kind took its place."""

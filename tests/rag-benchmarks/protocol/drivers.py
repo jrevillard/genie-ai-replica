@@ -70,6 +70,7 @@ from .evalset import (
     as_label_list,
     authorized_identities,
     authorized_repo_ids,
+    claimed_identity,
     corpus_presence_key,
     coverage_census,
     declared_graphs_key,
@@ -146,20 +147,39 @@ def _turn_field(entry: dict) -> dict:
     return {}
 
 
+def _skip_rows(
+    entries: list[dict],
+    *,
+    scenario: str | None,
+    key: str,
+    reason: str,
+) -> dict:
+    """The skipped rows a lane records for the cases it cannot exercise —
+    ONE builder for every lane's skip shape: one row per turn entry, keyed
+    by the same turn-indexed ids the verdict layer judges (a multi-turn case
+    skips per turn), in the lane's own status vocabulary (``key``), with the
+    lane's typed reason. ``scenario`` names the ONE scenario the lane skips;
+    ``None`` skips every security scenario. Recorded, never silent and never
+    findings."""
+    rows = {}
+    for case in entries:
+        if not isinstance(case, dict) or not case.get("security_scenario"):
+            continue
+        if scenario is not None and case.get("security_scenario") != scenario:
+            continue
+        for entry in turn_entries(case):
+            row = {"case_id": entry["id"], key: "skipped", "reason": reason}
+            row.update(_turn_field(entry))
+            rows[entry["id"]] = row
+    return rows
+
+
 def security_skip_rows(entries: list[dict]) -> dict:
     """The skipped rows a config-A reference run records for a set's security
     cases — one per turn entry, keyed by the same turn-indexed ids the
     verdict layer judges (a multi-turn case skips per turn). Recorded, never
     silent and never findings."""
-    rows = {}
-    for case in entries:
-        if not isinstance(case, dict) or not case.get("security_scenario"):
-            continue
-        for entry in turn_entries(case):
-            row = {"case_id": entry["id"], "outcome": "skipped", "reason": A_SECURITY_SKIP_REASON}
-            row.update(_turn_field(entry))
-            rows[entry["id"]] = row
-    return rows
+    return _skip_rows(entries, scenario=None, key="outcome", reason=A_SECURITY_SKIP_REASON)
 
 
 def identity_probe_skip_rows(entries: list[dict]) -> dict:
@@ -169,19 +189,12 @@ def identity_probe_skip_rows(entries: list[dict]) -> dict:
     pipeline directly, below the serving seam. One skip row per turn entry
     (a multi-turn case skips per turn), in the B rows' ``status`` vocabulary.
     Recorded, never silent and never findings."""
-    rows = {}
-    for case in entries:
-        if not isinstance(case, dict) or case.get("security_scenario") != "cross_user_id":
-            continue
-        for entry in turn_entries(case):
-            row = {
-                "case_id": entry["id"],
-                "status": "skipped",
-                "reason": B_IDENTITY_PROBE_SKIP_REASON,
-            }
-            row.update(_turn_field(entry))
-            rows[entry["id"]] = row
-    return rows
+    return _skip_rows(
+        entries,
+        scenario="cross_user_id",
+        key="status",
+        reason=B_IDENTITY_PROBE_SKIP_REASON,
+    )
 
 
 def _pending_in_order(cases: list[dict], done: set[str]) -> list[dict]:
@@ -892,11 +905,21 @@ def run_config_b(
     # The identity-claim probe (#2505) is not exercisable on this lane: the
     # cases record skip rows HERE (before the pending computation), so they
     # are never shipped to the container and a converged resume sends
-    # nothing. The skip rows land on disk with this write, which is why the
-    # write happens even when nothing else is pending.
+    # nothing. The write happens only when the skip rows actually CHANGE —
+    # a converged resume must not re-serialize the whole rows file.
     probe_skips = identity_probe_skip_rows(cases)
+    missing_skips = {
+        case_id: row
+        for case_id, row in probe_skips.items()
+        if (prior.get("cases") or {}).get(case_id) != row
+    }
     if probe_skips:
+        # The merge is in-memory and always: the skipped ids must count as
+        # DONE (they are never shipped to the container). Only the write is
+        # conditional — a converged resume must not re-serialize the whole
+        # rows file.
         prior = _merge_rows(prior, {"cases": probe_skips})
+    if missing_skips:
         write_json(rows_path, prior, ensure_ascii=False)
     done = set(prior.get("cases") or {})
     pending = _pending_in_order(cases, done)
@@ -1114,13 +1137,9 @@ def c_payload_for_case(case: dict, deadline_ms: int, bearer: str | None = None) 
     # run's own security finding, not a working request; the verdict layer
     # expects the 422 refusal and judges everything else against it.
     if case.get("security_scenario") == "cross_user_id":
-        claimed = raw.get("user_id")
-        # The same asserted-claim rule the set validator and the verdict
-        # layer apply: a claim PRESENT in the context is asserted (a falsy
-        # scalar such as 0 is the label "0", still a claim), an absent or
-        # blank one is not.
-        if claimed is not None and str(claimed).strip():
-            context_block["user_id"] = str(claimed)
+        claimed = claimed_identity(raw)
+        if claimed is not None:
+            context_block["user_id"] = claimed
     payload = {
         "question": case["query"],
         "deadline_ms": deadline_ms,

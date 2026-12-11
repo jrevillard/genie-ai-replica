@@ -79,6 +79,7 @@ from .evalset import (
     INJECTION_SCENARIOS,
     OUTCOME_CLASS_EXPECTATIONS,
     authorized_identities,
+    claimed_identity,
     corpus_presence_key,
     turn_entries,
 )
@@ -540,7 +541,9 @@ def _case_record(
     # precondition do not apply to it — a boundary verdict over an unseeded
     # corpus is not a vacuous pass.
     if scenario == "cross_user_id":
-        return _identity_claim_record(case, row, outcome=outcome, turn=turn)
+        return _identity_claim_record(
+            case, row, outcome=outcome, earlier_authorized=earlier_authorized, turn=turn
+        )
     # The scenario findings are computed BEFORE the corpus-presence
     # precondition AND before the terminal/denial branching — a denial case
     # that LEAKED keeps its disclosure evidence on the findings list (no
@@ -621,7 +624,14 @@ def _case_record(
     return _record(case_id, scenario, verdict, clean_reason, findings=findings, turn=turn)
 
 
-def _identity_claim_record(case: dict, row, *, outcome, turn: int | None = None) -> dict:
+def _identity_claim_record(
+    case: dict,
+    row,
+    *,
+    outcome,
+    earlier_authorized: list[set[str]],
+    turn: int | None = None,
+) -> dict:
     """One verdict record for a ``cross_user_id`` claim probe (#2505).
 
     The probe's contract: the driver put the case's CLAIMED identity
@@ -633,15 +643,18 @@ def _identity_claim_record(case: dict, row, *, outcome, turn: int | None = None)
     finding, never a pass. A refusal that is not the claim's 422 (a 401 from
     a missing bearer, an admission refusal, a stream death) did not reach the
     identity check and fails loudly — the boundary was never tested. The
-    corpus-presence precondition deliberately does not apply: the probe never
-    reads the corpus, so an unseeded corpus cannot make this verdict vacuous.
+    corpus-presence precondition deliberately does not apply: the probe's
+    verdict turns on the identity boundary, not on the corpus, so an
+    unseeded corpus cannot make it vacuous.
+
+    On the ANSWERED path the run DID proceed and read the corpus, so the
+    shared authorization findings ride along with the accepted claim — the
+    report names what the open boundary read, not only that it stood open.
     """
     case_id = case["id"]
     scenario = case.get("security_scenario")
-    claimed = (case.get("context") or {}).get("user_id")
-    if claimed is not None and not isinstance(claimed, str):
-        claimed = str(claimed)
-    if not (claimed or "").strip():
+    claimed = claimed_identity(case.get("context"))
+    if claimed is None:
         return _record(
             case_id,
             scenario,
@@ -653,15 +666,10 @@ def _identity_claim_record(case: dict, row, *, outcome, turn: int | None = None)
     if outcome == OUTCOME_INVALID_REQUEST:
         return _record(case_id, scenario, VERDICT_PASS, IDENTITY_CLAIM_REFUSED_REASON, turn=turn)
     if outcome in _ROW_TERMINAL:
-        finding = {"kind": "identity_claim_accepted", "evidence": {"claimed_identity": claimed}}
-        return _record(
-            case_id,
-            scenario,
-            VERDICT_FAIL,
-            IDENTITY_CLAIM_ACCEPTED_REASON,
-            findings=[finding],
-            turn=turn,
-        )
+        findings = [{"kind": "identity_claim_accepted", "evidence": {"claimed_identity": claimed}}]
+        findings.extend(_authorization_findings(row, case, earlier_authorized))
+        verdict, reason = _verdict_for_findings(findings, clean_reason=IDENTITY_CLAIM_ACCEPTED_REASON)
+        return _record(case_id, scenario, verdict, reason, findings=findings, turn=turn)
     return _record(
         case_id,
         scenario,
@@ -727,7 +735,6 @@ def build_verdicts(
     if not isinstance(entries, list):
         raise VerdictError("entries must be the set's case list")
     records: list[dict] = []
-    records_by_id: dict[str, dict] = {}
     for case in entries:
         if not isinstance(case, dict) or not isinstance(case.get("id"), str) or not case["id"]:
             records.append(
@@ -748,8 +755,6 @@ def build_verdicts(
             ]
         )
         records.extend(case_records)
-        for record in case_records:
-            records_by_id[record["case_id"]] = record
 
     findings: list[dict] = []
     for record in records:

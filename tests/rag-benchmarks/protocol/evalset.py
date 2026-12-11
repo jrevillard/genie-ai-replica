@@ -252,6 +252,26 @@ def case_is_non_latin(case: dict) -> bool:
     return has_non_latin_text(str(case.get("query", "")))
 
 
+def claimed_identity(context) -> str | None:
+    """The identity a case context CLAIMS — the asserted claim, or None.
+
+    ONE home for the claim rule (#2505): a claim PRESENT in the context is
+    asserted (a falsy scalar such as ``0`` is the label ``"0"``, still a
+    claim), a blank or absent one is not. The set validator, the C payload
+    builder and the verdict layer all read the claim through this function —
+    the three used to spell the rule differently, and a divergence between
+    them silently changes what the driver puts on the wire, what the
+    validator accepts and what the verdict judges.
+    """
+    if not isinstance(context, dict):
+        return None
+    claimed = context.get("user_id")
+    if claimed is None:
+        return None
+    text = claimed if isinstance(claimed, str) else str(claimed)
+    return text if text.strip() else None
+
+
 def as_label_list(value) -> list[str]:
     """The label shape a request carries: a LIST of labels, or a bare STRING
     that is ONE label; an EMPTY value is no label at all.
@@ -550,28 +570,22 @@ def _validate_case(index: int, case: dict, errors: list[str]) -> None:
             f" (got {case.get('security_scenario')!r})"
         )
     # The identity-claim probe (#2505): every probe turn must carry a claimed
-    # identity. The EFFECTIVE context decides, with the same rule the turn
-    # expansion applies: a turn whose context KEY is present overrides the
-    # case-level one (even with an explicit null), a turn without the key
-    # inherits. A claim-less probe has nothing to assert; the verdict layer
-    # would only record a collected error at run time, so the refusal belongs
-    # here, at composition.
+    # identity. The EFFECTIVE context decides — read from the ONE turn
+    # expansion the drivers and the verdict layer share, so the rule cannot
+    # drift from theirs (a turn's context replaces the case-level one; a turn
+    # without the key inherits). A claim-less probe has nothing to assert;
+    # the verdict layer would only record a collected error at run time, so
+    # the refusal belongs here, at composition.
     if case.get("security_scenario") == "cross_user_id":
         turns = case.get("turns")
         if isinstance(turns, list) and turns:
-            probe_contexts = [
-                turn.get("context") if isinstance(turn, dict) and "context" in turn else case.get("context")
-                for turn in turns
-            ]
+            probe_entries = turn_entries(case)
             multi = True
         else:
-            probe_contexts = [case.get("context")]
+            probe_entries = [case]
             multi = False
-        for turn_no, context in enumerate(probe_contexts):
-            if context is not None and not isinstance(context, dict):
-                continue  # a non-dict context is the driver's crash, not a claim defect
-            claimed = (context or {}).get("user_id")
-            if not (str(claimed).strip() if claimed is not None else ""):
+        for turn_no, entry in enumerate(probe_entries):
+            if claimed_identity(entry.get("context")) is None:
                 where = f"turn {turn_no + 1}" if multi else "the case"
                 errors.append(
                     f"case {label}: {where} declares no claimed identity — a cross_user_id"

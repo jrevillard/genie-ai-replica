@@ -1616,10 +1616,10 @@ export default {
         let resolved = null;
         try {
           resolved = await conceptService.resolveRepo(conceptId);
-        } catch (err) {
+        } catch {
           // A transient resolver failure degrades to the notice, like the
           // restore path's repair dispatch — never an error surface.
-          resolved = null;
+          // `resolved` stays null.
         }
         if (!resolved || !resolved.repo_id) {
           notificationService.info(
@@ -1638,9 +1638,7 @@ export default {
       // the drift when the repository moved past the cited text.
       this.$store.dispatch(
         'okf/openConceptBrowser',
-        bundleVersion
-          ? { repoId, conceptId, bundleVersion }
-          : { repoId, conceptId }
+        bundleVersion ? { repoId, conceptId, bundleVersion } : { repoId, conceptId }
       );
     },
 

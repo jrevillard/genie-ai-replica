@@ -171,42 +171,52 @@ describe('adapters/arangodb catalog-store', () => {
             update: jest.fn().mockResolvedValue({ _key: 'x' })
           })
       );
-      return { query, collection, collections };
+      const trx = {
+        step: jest.fn(async (fn) => fn()),
+        commit: jest.fn(),
+        abort: jest.fn().mockResolvedValue(undefined)
+      };
+      return { query, collection, collections, trx, beginTransaction: jest.fn().mockResolvedValue(trx) };
     }
 
-    it('computes the next category order from the maximum, 1 when empty', async () => {
+    it('appends a category with the next order in one transaction', async () => {
       const db = fakeWriteDb();
-      const store = createCatalogStore({ getDb: () => db });
+      db.query.mockResolvedValue({ next: jest.fn().mockResolvedValue(7) });
 
-      db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(7) });
-      await expect(store.nextCategoryOrder()).resolves.toBe(8);
-
-      db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(null) });
-      await expect(store.nextCategoryOrder()).resolves.toBe(1);
+      await expect(createCatalogStore({ getDb: () => db }).appendCategory('Health')).resolves.toEqual({
+        _key: 'new-1'
+      });
 
       const [template] = db.query.mock.calls[0];
       expect(template.query).toContain('FOR c IN serviceCategories');
       expect(template.query).toContain('MAX(c.order)');
+      expect(db.collections.serviceCategories.save).toHaveBeenCalledWith({ order: 8, nameEN: 'Health' });
+      expect(db.trx.commit).toHaveBeenCalled();
     });
 
-    it('orders a service on its category edge, addressed by the category document id', async () => {
+    it('appends a service with its ordered category edge in one transaction', async () => {
       const db = fakeWriteDb();
       db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(2) });
 
-      await expect(createCatalogStore({ getDb: () => db }).nextServiceOrder('serviceCategories/cat1')).resolves.toBe(3);
+      await expect(
+        createCatalogStore({ getDb: () => db }).appendService('serviceCategories/cat1', 'Tax filing')
+      ).resolves.toEqual({ _key: 'new-1' });
 
       const [template] = db.query.mock.calls[0];
       expect(template.query).toContain('FOR edge IN categoryServices');
       expect(template.query).toContain('MAX(edge.order)');
-      expect(Object.values(template.bindVars)).toContain('serviceCategories/cat1');
+      expect(db.collections.services.save).toHaveBeenCalledWith({ categoryId: 'cat1', nameEN: 'Tax filing' });
+      expect(db.collections.categoryServices.save).toHaveBeenCalledWith({
+        _from: 'serviceCategories/cat1',
+        _to: 'services/new-1',
+        order: 3
+      });
+      expect(db.trx.commit).toHaveBeenCalled();
     });
 
     it('stores the category document and renames it by bare key', async () => {
       const db = fakeWriteDb();
       const store = createCatalogStore({ getDb: () => db });
-
-      await store.createCategoryDocument({ order: 4, nameEN: 'Health' });
-      expect(db.collections.serviceCategories.save).toHaveBeenCalledWith({ order: 4, nameEN: 'Health' });
 
       await store.renameCategory('serviceCategories/cat1', 'Health 2');
       expect(db.collections.serviceCategories.update).toHaveBeenCalledWith('cat1', { nameEN: 'Health 2' });
@@ -215,16 +225,6 @@ describe('adapters/arangodb catalog-store', () => {
     it('stores the service document with a bare category key and links the ordered edge', async () => {
       const db = fakeWriteDb();
       const store = createCatalogStore({ getDb: () => db });
-
-      await store.createServiceDocument({ categoryId: 'serviceCategories/cat1', nameEN: 'Tax filing' });
-      expect(db.collections.services.save).toHaveBeenCalledWith({ categoryId: 'cat1', nameEN: 'Tax filing' });
-
-      await store.linkServiceToCategory('serviceCategories/cat1', 'services/svc1', 3);
-      expect(db.collections.categoryServices.save).toHaveBeenCalledWith({
-        _from: 'serviceCategories/cat1',
-        _to: 'services/svc1',
-        order: 3
-      });
 
       await store.renameService('services/svc1', 'Tax filing 2');
       expect(db.collections.services.update).toHaveBeenCalledWith('svc1', { nameEN: 'Tax filing 2' });

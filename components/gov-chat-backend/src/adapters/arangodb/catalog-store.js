@@ -367,27 +367,46 @@ function createCatalogStore({ getDb }) {
     // collection is empty. Order is storage layout (a document field for the
     // categories, an edge field for the services), so the arithmetic lives
     // with the collections it reads.
-    async nextCategoryOrder() {
-      const cursor = await getDb().query(aql`
-        FOR c IN serviceCategories
-          COLLECT AGGREGATE maxOrder = MAX(c.order)
-          RETURN maxOrder
-      `);
-      return ((await cursor.next()) || 0) + 1;
+
+    async appendCategory(nameEN) {
+      const db = getDb();
+      // One unit: the order, the document and nothing half-written.
+      return inTransaction(db, ['serviceCategories'], async (trx) => {
+        const order = await trx.step(async () => {
+          const cursor = await db.query(aql`
+            FOR c IN serviceCategories
+              COLLECT AGGREGATE top = MAX(c.order)
+              RETURN top
+          `);
+          return ((await cursor.next()) || 0) + 1;
+        });
+        return trx.step(() => db.collection('serviceCategories').save({ order, nameEN }));
+      });
     },
 
-    async nextServiceOrder(categoryKey) {
-      const cursor = await getDb().query(aql`
-        FOR edge IN categoryServices
-          FILTER edge._from == ${'serviceCategories/' + strictKey(categoryKey, 'serviceCategories', 'Category')}
-          COLLECT AGGREGATE maxOrder = MAX(edge.order)
-          RETURN maxOrder
-      `);
-      return ((await cursor.next()) || 0) + 1;
-    },
-
-    async createCategoryDocument({ order, nameEN }) {
-      return getDb().collection('serviceCategories').save({ order, nameEN });
+    async appendService(categoryId, nameEN) {
+      const db = getDb();
+      const key = strictKey(categoryId, 'serviceCategories', 'Category');
+      return inTransaction(db, ['services', 'categoryServices'], async (trx) => {
+        const order = await trx.step(async () => {
+          const cursor = await db.query(aql`
+            FOR edge IN categoryServices
+              FILTER edge._from == ${'serviceCategories/' + key}
+              COLLECT AGGREGATE top = MAX(edge.order)
+              RETURN top
+          `);
+          return ((await cursor.next()) || 0) + 1;
+        });
+        const saved = await trx.step(() => db.collection('services').save({ categoryId: key, nameEN }));
+        await trx.step(() =>
+          db.collection('categoryServices').save({
+            _from: `serviceCategories/${key}`,
+            _to: `services/${saved._key}`,
+            order
+          })
+        );
+        return saved;
+      });
     },
 
     async renameCategory(categoryKey, nameEN) {
@@ -396,23 +415,8 @@ function createCatalogStore({ getDb }) {
         .update(strictKey(categoryKey, 'serviceCategories', 'Category'), { nameEN });
     },
 
-    async createServiceDocument({ categoryId, nameEN }) {
-      return getDb()
-        .collection('services')
-        .save({ categoryId: strictKey(categoryId, 'serviceCategories', 'Category'), nameEN });
-    },
-
     // The edge is the ONLY writer of a service's order (#1184): the search
     // and the tree endpoints both read it here.
-    async linkServiceToCategory(categoryKey, serviceKey, order) {
-      return getDb()
-        .collection('categoryServices')
-        .save({
-          _from: `serviceCategories/${strictKey(categoryKey, 'serviceCategories', 'Category')}`,
-          _to: `services/${strictKey(serviceKey, 'services', 'Service')}`,
-          order
-        });
-    },
 
     async renameService(serviceKey, nameEN) {
       return getDb()

@@ -35,12 +35,9 @@ class ServiceCategoryService {
         'findCategoryWithServices',
         'deleteCategoryGraph',
         'deleteServiceGraph',
-        'nextCategoryOrder',
-        'nextServiceOrder',
-        'createCategoryDocument',
+        'appendCategory',
+        'appendService',
         'renameCategory',
-        'createServiceDocument',
-        'linkServiceToCategory',
         'renameService'
       ]) {
         if (typeof this.catalogStore[method] !== 'function') {
@@ -78,20 +75,9 @@ class ServiceCategoryService {
       this._validateReplaceTranslations(payload);
       logger.info(`Creating service "${payload.nameEN}" under category ${categoryKey}`);
 
-      // 1. The order of the new service inside its category.
-      const newOrder = await this.catalogStore.nextServiceOrder(categoryKey);
-      logger.info(`Determined new service order: ${newOrder}`);
-
-      // 2. Create the main service document
-      const newService = await this.catalogStore.createServiceDocument({
-        categoryId: categoryKey,
-        nameEN: payload.nameEN.trim()
-      });
+      // One store operation: the order, the document and the edge together.
+      const newService = await this.catalogStore.appendService(categoryKey, payload.nameEN.trim());
       logger.info(`Service document created with key: ${newService._key}`);
-
-      // 3. Create the edge with the correct order
-      await this.catalogStore.linkServiceToCategory(categoryKey, newService._key, newOrder);
-      logger.info(`Edge created from category ${categoryKey} to service ${newService._key} with order ${newOrder}`);
 
       // 4. Save all translations — via the update path, with the replace
       // flag STRIPPED (#2226): a create has nothing to replace, so creation
@@ -689,17 +675,11 @@ class ServiceCategoryService {
       this._validateReplaceTranslations(payload);
       logger.info(`Creating new category "${payload.nameEN}"`);
 
-      // 1. The order of the new category.
-      const newOrder = await this.catalogStore.nextCategoryOrder();
-      logger.info(`Determined new category order: ${newOrder}`);
+      // One store operation: the order and the document together.
+      const newCategory = await this.catalogStore.appendCategory(payload.nameEN.trim());
+      logger.info(`Category document created with key: ${newCategory._key}`);
 
-      // 2. Create the category document with the correct order and nameEN
-      const newCategory = await this.catalogStore.createCategoryDocument({
-        order: newOrder,
-        nameEN: payload.nameEN.trim()
-      });
-
-      // 3. Create the English and other translations (same logic as before)
+      // The English and other translations (same logic as before)
       // The replace flag is STRIPPED (#2226): a create has nothing to
       // replace — creation can never destroy a row.
       await this.updateCategoryWithTranslations(newCategory._key, { ...payload, replaceTranslations: undefined });

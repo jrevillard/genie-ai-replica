@@ -1068,18 +1068,14 @@ describe('ServiceCategoryService', () => {
       );
     });
 
-    it('delegates the order lookup and the document write to the catalog store', async () => {
-      mockDb.query.mockResolvedValue(createMockCursor([3]));
-      mockServiceCategories.save.mockResolvedValue({ _key: 'cat-new' });
-      const orderSpy = jest.spyOn(service.catalogStore, 'nextCategoryOrder');
-      const createSpy = jest.spyOn(service.catalogStore, 'createCategoryDocument');
+    it('delegates the category creation to the catalog store', async () => {
+      const append = jest.spyOn(service.catalogStore, 'appendCategory').mockResolvedValue({ _key: 'cat-new' });
+      jest.spyOn(service, 'updateCategoryWithTranslations').mockResolvedValue({});
 
-      await service.createCategory({ nameEN: 'New Category' });
+      const result = await service.createCategory({ nameEN: 'New Category' });
 
-      expect(orderSpy).toHaveBeenCalledTimes(1);
-      expect(createSpy).toHaveBeenCalledWith({ order: 4, nameEN: 'New Category' });
-      orderSpy.mockRestore();
-      createSpy.mockRestore();
+      expect(append).toHaveBeenCalledWith('New Category');
+      expect(result).toEqual({ _key: 'cat-new' });
     });
 
     it('should throw ValidationError when nameEN is missing', async () => {

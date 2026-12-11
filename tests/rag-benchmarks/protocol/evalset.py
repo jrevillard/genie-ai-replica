@@ -575,7 +575,9 @@ def _validate_case(index: int, case: dict, errors: list[str]) -> None:
     # drift from theirs (a turn's context replaces the case-level one; a turn
     # without the key inherits). A claim-less probe has nothing to assert;
     # the verdict layer would only record a collected error at run time, so
-    # the refusal belongs here, at composition.
+    # the refusal belongs here, at composition. A MALFORMED context (not an
+    # object) reads as claim-less through the same rule — refused here,
+    # fail-closed, instead of crashing the driver at run time.
     if case.get("security_scenario") == "cross_user_id":
         turns = case.get("turns")
         if isinstance(turns, list) and turns:

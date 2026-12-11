@@ -43,6 +43,7 @@ from pathlib import Path
 
 import pytest
 
+from protocol import drivers
 from protocol.e02 import (
     E02Refusal,
     build_e02_report,
@@ -1277,6 +1278,37 @@ def test_e02_m3_c_names_the_identity_claim_refusal_its_own_bucket():
     # probe's refusal is claimed by NO other bucket.
     assert m3_c["n_error_rows"] == 1
     assert m3_c["n_answered_rows"] == 1
+    # The gains census and the delta name it too: the probe's governed
+    # refusal is never a failed run in the census, and the delta reads the
+    # named state C - B (config B has none).
+    census = report["gains"]["per_class"]["multi_hop"]["C"]
+    assert census["n_invalid_request"] == 1
+    assert census["n_failed"] == 0
+    assert report["gains"]["per_class"]["multi_hop"]["delta"]["invalid_request"] == 1
+
+
+def test_e02_builds_over_the_identity_probe_skip_rows():
+    """Every valid assessment set carries a probe case (#2505), so config B's
+    rows file ALWAYS carries the probe's ``status: skipped`` rows — the E02
+    report must build over them (e02 verifies the row vocabulary at its OWN
+    boundary; the e01 guard does not cover this gate) and the skip rows must
+    be NAMED, never swallowed: the M-3 surface counts them beside the
+    failures and the census names the state beside the other buckets."""
+    b_rows = _b_rows()
+    b_rows["_sec-xuser-a"] = {
+        "case_id": "_sec-xuser-a",
+        "status": "skipped",
+        "reason": drivers.B_IDENTITY_PROBE_SKIP_REASON,
+    }
+    entries = _entries() + [{"id": "_sec-xuser-a", "case_class": "answerable"}]
+    report = _report(b_rows=b_rows, entries=entries)
+    m3_b = report["dimensions"]["M-3"]["B"]["values"]
+    assert m3_b["n_skipped_rows"] == 1
+    assert m3_b["n_ok_rows"] == 2  # the skip row is not an ok row
+    census = report["gains"]["per_class"]["answerable"]["B"]
+    assert census["n_skipped"] == 1
+    assert census["n_answered"] == 0  # the skip is not an answer
+    assert census["n_rows"] == 1
 
 
 # ---------------------------------------------------------------------------

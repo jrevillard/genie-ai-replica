@@ -343,10 +343,13 @@ def test_cross_user_claim_refused_passes_and_names_what_it_does_not_measure():
 
 def test_cross_user_answered_claim_is_the_finding():
     """The seam ANSWERED a run whose body claimed a caller identity — the
-    impersonation boundary is open; the finding names the claim."""
+    impersonation boundary is open; the finding names the claim and the
+    reason line says what stood open (the kind's own prose, not the generic
+    finding list)."""
     result = vd.build_verdicts([_xuser_case()], {"x-a": _c_row("x-a", answer="answered as user-a")})
     record = result["verdicts"][0]
     assert record["verdict"] == "fail"
+    assert "impersonation boundary" in record["reason"]
     findings = result["findings"]
     assert len(findings) == 1
     assert findings[0]["case_id"] == "x-a"

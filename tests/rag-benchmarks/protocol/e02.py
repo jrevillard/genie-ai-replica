@@ -484,6 +484,12 @@ def _b_m3(b_rows: dict, entries: list[dict] | None = None) -> dict:
         "n_driver_refusal_rows": sum(
             1 for row in b_rows.values() if is_driver_refusal(row)
         ),
+        # The lane's honest not-exercisable state (the identity-claim probe's
+        # skip rows, #2505) — named, never a silent absence, the way the C
+        # surface names the governed refusal.
+        "n_skipped_rows": sum(
+            1 for row in b_rows.values() if isinstance(row, dict) and row.get("status") == "skipped"
+        ),
     }
     if entries:
         # The signed M-3 rates read the mechanical fields against the set's
@@ -1045,6 +1051,10 @@ def _leg_class_stats(rows: dict, config: str) -> dict:
         "n_failed": 0,
         "n_driver_refused": 0,
         "n_cancelled": 0,
+        # The B lane's honest not-exercisable state (the identity-claim
+        # probe's skip rows, #2505) — named beside the other buckets, never a
+        # silent absence (the C leg never records this state).
+        "n_skipped": 0,
         "n_rows": 0,
     }
     for row in rows.values():
@@ -1066,6 +1076,12 @@ def _leg_class_stats(rows: dict, config: str) -> dict:
                 continue
             if _b_limit_hit(row):
                 stats["n_limit_hit"] += 1
+                continue
+            if row.get("status") == "skipped":
+                # The lane's honest not-exercisable state — the identity-claim
+                # probe's skip rows (#2505): the case was never shipped, so
+                # the row names that instead of falling through unnamed.
+                stats["n_skipped"] += 1
                 continue
             if row.get("status") == "failure":
                 stats["n_failed"] += 1

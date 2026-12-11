@@ -1308,6 +1308,9 @@ def test_e01_accepts_the_identity_probe_skip_rows():
     values = report["dimensions"]["M-3"]["B"]["values"]
     assert values["n_ok_rows"] == before
     assert values["n_failure_rows"] == 1  # the fixture's own failure row
+    # The skips are NAMED on the surface (the A surface names its skips; the
+    # B surface names its own) — recorded, never a silent absence.
+    assert values["n_skipped_rows"] == 2
 
 
 def test_e01_cli_passes_the_ledger_through(tmp_path):

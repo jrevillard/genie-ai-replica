@@ -111,6 +111,11 @@ beforeEach(() => {
   queryService.initialized = true;
   queryService.db = mockDb;
   queryService.queries = mockDb.collection();
+  // The scope resolution is a real path here, not a swallowed TypeError.
+  queryService.scopeCatalog = {
+    resolveCategoryId: jest.fn().mockResolvedValue('cat-1'),
+    resolveServiceIds: jest.fn().mockResolvedValue(['svc-1'])
+  };
 });
 
 afterEach(() => {

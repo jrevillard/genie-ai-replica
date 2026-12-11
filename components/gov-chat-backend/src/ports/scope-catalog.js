@@ -11,9 +11,9 @@
 //   as the fallback). Null when nothing matches.
 // @property {(englishLabels: string[]) => Promise<string[]>} resolveServiceIds
 //   The ids of the services the EN labels name (translation rows first,
-//   nameEN as the fallback for the labels they did not answer). One service
-//   can answer through both paths, so the result may repeat an id; the caller
-//   owns de-duplication.
+//   nameEN as the fallback for the labels they did not answer), each id once:
+//   the connector sees both answering paths and is the one that can count a
+//   service once.
 //
 // Implemented by adapters/arangodb/scope-catalog.
 module.exports = {};

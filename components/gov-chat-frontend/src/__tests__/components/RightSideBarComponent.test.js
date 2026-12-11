@@ -253,7 +253,7 @@ describe('CAP-3 okf-concept sidebar branch', () => {
 
   it("openDocument resolves an identity-less concept's repository live (#2184)", async () => {
     const wrapper = mountSidebar();
-    documentOpener.resolveOkfRepoId.mockResolvedValueOnce('repo-7');
+    documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: 'repo-7', status: 'resolved' });
     documentOpener.openOkfConcept.mockResolvedValueOnce(undefined);
     await wrapper.vm.openDocument({ id: 'old_concept', source: 'okf-concept', repoId: null, url: '' });
     expect(documentOpener.resolveOkfRepoId).toHaveBeenCalledWith('old_concept');
@@ -263,11 +263,30 @@ describe('CAP-3 okf-concept sidebar branch', () => {
 
   it('openDocument degrades a concept whose live resolution finds no repository to the info notice', async () => {
     const wrapper = mountSidebar();
-    documentOpener.resolveOkfRepoId.mockResolvedValueOnce(null);
+    documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: null, status: 'unavailable' });
     await wrapper.vm.openDocument({ id: 'old_concept', source: 'okf-concept', repoId: null, url: '' });
     expect(documentOpener.openOkfConcept).not.toHaveBeenCalled();
     expect(notificationService.info).toHaveBeenCalled();
     expect(wrapper.emitted('open-document')).toBeUndefined();
+  });
+
+  it('openDocument answers the generic open error when the live resolution FAILS (#2184 review)', async () => {
+    const wrapper = mountSidebar();
+    documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: null, status: 'failed' });
+    await wrapper.vm.openDocument({ id: 'old_concept', source: 'okf-concept', repoId: null, url: '' });
+    // A transport failure proves nothing about availability: the sidebar
+    // must not claim the source is gone.
+    expect(notificationService.info).not.toHaveBeenCalled();
+    expect(notificationService.error).toHaveBeenCalled();
+    expect(wrapper.emitted('open-document')).toBeUndefined();
+  });
+
+  it('openDocument answers no notice when the resolution meets a dead session', async () => {
+    const wrapper = mountSidebar();
+    documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: null, status: 'session-dead' });
+    await wrapper.vm.openDocument({ id: 'old_concept', source: 'okf-concept', repoId: null, url: '' });
+    expect(notificationService.info).not.toHaveBeenCalled();
+    expect(notificationService.error).not.toHaveBeenCalled();
   });
 
   it('openDocument opens an external url with noopener — the opener must not leak to it', async () => {

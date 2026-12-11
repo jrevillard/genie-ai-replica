@@ -761,6 +761,7 @@ import {
   openOkfConcept,
   openOkfSource,
   resolveOkfRepoId,
+  okfRepoFailureNotice,
   fileTypeBadge
 } from '../utils/document-opener.js';
 import {
@@ -1531,9 +1532,10 @@ export default {
       // CAP-3 (chat-source resolution): an OKF concept has no doc-repository
       // file — the /api/files family 404s it by construction. Concepts open
       // as rendered markdown through okf-server under the caller's own
-      // scope; a concept without repo identity (persisted pre-CAP-1 row) or
-      // an unavailable one (restricted / retracted / deleted) degrades to an
-      // honest notice, never a dead link or a generic error.
+      // scope; a concept without repo identity (a persisted pre-CAP-1 row)
+      // RESOLVES its repository live (#2184), and a concept the server
+      // refuses (restricted / retracted / deleted) degrades to an honest
+      // notice, never a dead link or a generic error.
       if (isOkfConceptSource(doc)) {
         // A row the store settled as DEFINITIVELY unavailable (restricted /
         // retracted / deleted) never re-queries the resolver, and a row
@@ -1544,27 +1546,21 @@ export default {
           );
           return;
         }
-        // A pre-CAP-1 row names its concept but not its repository (#2184):
-        // resolve it LIVE through okf-server, the way the mobile opener does.
+        // ONE concept key for the whole row: the resolution and the open
+        // must address the SAME concept, or the resolver validates one
+        // while the open asks for another (the mobile twin's rule).
+        const conceptId = doc.conceptId || doc.id;
         let repoId = doc.repoId;
         if (!repoId) {
-          try {
-            repoId = await resolveOkfRepoId(doc.conceptId || doc.id);
-          } catch {
-            // A transient resolver failure is an open failure, not an
-            // unavailability claim: the generic wording says so.
-            notificationService.error(this.translate('chatbot.documentOpenError', 'Could not open the document'));
+          const outcome = await resolveOkfRepoId(conceptId);
+          if (!outcome.repoId) {
+            this.notifyOkfRepoFailure(outcome.status);
             return;
           }
-          if (!repoId) {
-            notificationService.info(
-              this.translate('chatbot.okfSourceUnavailable', 'This source is not available to view.')
-            );
-            return;
-          }
+          repoId = outcome.repoId;
         }
         try {
-          await openOkfConcept(repoId, doc.id);
+          await openOkfConcept(repoId, conceptId);
         } catch (err) {
           if (err && err.code === 'OKF_CONCEPT_UNAVAILABLE') {
             notificationService.info(
@@ -1617,6 +1613,18 @@ export default {
       }
     },
 
+    // The ONE answer a surface owes when a repository could not be
+    // resolved (#2184): the honest notice for a refusal, the generic open
+    // error for a transport failure (it proves nothing about availability),
+    // and nothing for a dead session (the login redirect IS the feedback).
+    notifyOkfRepoFailure(status) {
+      const notice = okfRepoFailureNotice(status);
+      if (!notice) return;
+      const message = this.translate(notice.key, notice.fallback);
+      if (notice.level === 'info') notificationService.info(message);
+      else notificationService.error(message);
+    },
+
     // ── W9 (concept tree browse) ─────────────────────────────────────────
     // canBrowseSource is the SHARED predicate (utils/okfCitation.js — one
     // definition for both surfaces, review r0): an okf-concept row that
@@ -1635,22 +1643,16 @@ export default {
       if (!this.canBrowseSource(doc)) return;
       let repoId = doc.repoId;
       const bundleVersion = doc.bundleVersion;
-      const conceptId = doc.id;
+      // ONE concept key for the whole row (the resolution and the browser
+      // must address the same concept).
+      const conceptId = doc.conceptId || doc.id;
       if (!repoId) {
-        let resolvedRepoId = null;
-        try {
-          resolvedRepoId = await resolveOkfRepoId(doc.conceptId || doc.id);
-        } catch {
-          // A transient resolver failure degrades to the notice, like the
-          // restore path's repair dispatch — never an error surface.
-        }
-        if (!resolvedRepoId) {
-          notificationService.info(
-            this.translate('chatbot.okfSourceUnavailable', 'This source is not available to view.')
-          );
+        const outcome = await resolveOkfRepoId(conceptId);
+        if (!outcome.repoId) {
+          this.notifyOkfRepoFailure(outcome.status);
           return;
         }
-        repoId = resolvedRepoId;
+        repoId = outcome.repoId;
         // The resolution carries NO version pin: the resolver answers the
         // CURRENT bundle, and pinning to it could never produce a verdict
         // (the mobile opener's rule, okf_citation_open.dart).

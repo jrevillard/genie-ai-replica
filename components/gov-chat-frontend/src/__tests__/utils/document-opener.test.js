@@ -2,7 +2,7 @@
 
 jest.mock('@/services/conceptService', () => ({
   __esModule: true,
-  default: { get: jest.fn() }
+  default: { get: jest.fn(), resolveRepo: jest.fn() }
 }));
 
 const {
@@ -13,7 +13,9 @@ const {
   openOkfSource,
   downloadOkfConcept,
   fetchOkfConceptTitle,
-  fetchOkfConcept
+  fetchOkfConcept,
+  resolveOkfRepoId,
+  okfRepoFailureNotice
 } = require('@/utils/document-opener');
 const conceptService = require('@/services/conceptService').default;
 
@@ -311,5 +313,69 @@ describe('OKF concept flows (document-opener)', () => {
   it('fetchOkfConceptTitle falls back to the humanized id when frontmatter lacks a title', async () => {
     conceptService.get.mockResolvedValueOnce({ frontmatter: {}, body: '' });
     await expect(fetchOkfConceptTitle('repo-1', 'alpha_two')).resolves.toBe('alpha two');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// resolveOkfRepoId (#2184): the live repository resolution behind a
+// repo-less citation row. ONE answer for every surface: the resolved
+// repository, or the reason it could not be resolved.
+// ---------------------------------------------------------------------------
+describe('resolveOkfRepoId', () => {
+  beforeEach(() => {
+    conceptService.resolveRepo.mockReset();
+  });
+
+  it('answers the repository that serves the concept', async () => {
+    conceptService.resolveRepo.mockResolvedValueOnce({ repo_id: 'repo-1', bundle_version: 'v3' });
+    await expect(resolveOkfRepoId('alpha_concept')).resolves.toEqual({
+      repoId: 'repo-1',
+      status: 'resolved'
+    });
+  });
+
+  it('answers unavailable when no visible repository holds the concept', async () => {
+    conceptService.resolveRepo.mockResolvedValueOnce(null);
+    await expect(resolveOkfRepoId('alpha_concept')).resolves.toEqual({
+      repoId: null,
+      status: 'unavailable'
+    });
+  });
+
+  it('answers session-dead when the session is gone — the login redirect is the feedback', async () => {
+    const err = new Error('unauthorized');
+    err.status = 401;
+    conceptService.resolveRepo.mockRejectedValueOnce(err);
+    await expect(resolveOkfRepoId('alpha_concept')).resolves.toEqual({
+      repoId: null,
+      status: 'session-dead'
+    });
+  });
+
+  it('answers failed on any other failure — a transport failure proves nothing about availability', async () => {
+    conceptService.resolveRepo.mockRejectedValueOnce(new Error('network down'));
+    await expect(resolveOkfRepoId('alpha_concept')).resolves.toEqual({
+      repoId: null,
+      status: 'failed'
+    });
+  });
+});
+
+describe('okfRepoFailureNotice', () => {
+  it('gives the honest notice for a refusal and the generic error for a failure', () => {
+    expect(okfRepoFailureNotice('unavailable')).toEqual({
+      level: 'info',
+      key: 'chatbot.okfSourceUnavailable',
+      fallback: 'This source is not available to view.'
+    });
+    expect(okfRepoFailureNotice('failed')).toEqual({
+      level: 'error',
+      key: 'chatbot.documentOpenError',
+      fallback: 'Could not open the document'
+    });
+  });
+
+  it('gives nothing for a dead session — the notice must not claim the source is missing', () => {
+    expect(okfRepoFailureNotice('session-dead')).toBeNull();
   });
 });

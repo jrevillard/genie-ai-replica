@@ -6263,7 +6263,7 @@ describe('CAP-3 okf-concept open branch', () => {
 
   it('a concept without repo identity resolves the repository live (#2184)', async () => {
     const wrapper = createChatBotWrapper();
-    documentOpener.resolveOkfRepoId.mockResolvedValueOnce('repo-7');
+    documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: 'repo-7', status: 'resolved' });
     documentOpener.openOkfConcept.mockResolvedValueOnce(undefined);
     await wrapper.vm.openSourceDocument({ id: 'old_concept', source: 'okf-concept', repoId: null, url: '' });
     expect(documentOpener.resolveOkfRepoId).toHaveBeenCalledWith('old_concept');
@@ -6273,7 +6273,7 @@ describe('CAP-3 okf-concept open branch', () => {
 
   it('a concept whose live resolution finds no repository degrades to the honest info notice', async () => {
     const wrapper = createChatBotWrapper();
-    documentOpener.resolveOkfRepoId.mockResolvedValueOnce(null);
+    documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: null, status: 'unavailable' });
     await wrapper.vm.openSourceDocument({ id: 'old_concept', source: 'okf-concept', repoId: null, url: '' });
     expect(documentOpener.openOkfConcept).not.toHaveBeenCalled();
     expect(documentOpener.openRepositoryDocument).not.toHaveBeenCalled();
@@ -6282,11 +6282,20 @@ describe('CAP-3 okf-concept open branch', () => {
 
   it('a concept whose live resolution FAILS keeps the generic open-error wording', async () => {
     const wrapper = createChatBotWrapper();
-    documentOpener.resolveOkfRepoId.mockRejectedValueOnce(new Error('network down'));
+    documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: null, status: 'failed' });
     await wrapper.vm.openSourceDocument({ id: 'old_concept', source: 'okf-concept', repoId: null, url: '' });
     expect(documentOpener.openOkfConcept).not.toHaveBeenCalled();
     expect(mockNotificationError).toHaveBeenCalled();
     expect(mockNotificationInfo).not.toHaveBeenCalled();
+  });
+
+  it('a concept whose resolution meets a dead session answers no notice at all', async () => {
+    const wrapper = createChatBotWrapper();
+    documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: null, status: 'session-dead' });
+    await wrapper.vm.openSourceDocument({ id: 'old_concept', source: 'okf-concept', repoId: null, url: '' });
+    expect(documentOpener.openOkfConcept).not.toHaveBeenCalled();
+    expect(mockNotificationInfo).not.toHaveBeenCalled();
+    expect(mockNotificationError).not.toHaveBeenCalled();
   });
 
   it('a concept the store settled as unavailable never re-queries the resolver', async () => {
@@ -6493,6 +6502,14 @@ describe('#1827 missing origin rows rendering', () => {
 describe('W9 browse affordance (answer cards)', () => {
   const documentOpener = require('../../utils/document-opener');
 
+  afterEach(() => {
+    // The resolution arms assert on the notifications: a leftover call from
+    // the previous test would answer for this one.
+    documentOpener.resolveOkfRepoId.mockReset();
+    mockNotificationInfo.mockClear();
+    mockNotificationError.mockClear();
+  });
+
   // One page for the walk; the hop fetch returns the cited card.
   function primeBrowserMocks() {
     mockTreePage.mockImplementation(async (_r, { offset }) => ({
@@ -6550,7 +6567,7 @@ describe('W9 browse affordance (answer cards)', () => {
   it('a repo-less row resolves the repository live before opening (#2184)', async () => {
     const wrapper = createChatBotWrapper();
     const vm = wrapper.vm;
-    documentOpener.resolveOkfRepoId.mockResolvedValueOnce('repo-9');
+    documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: 'repo-9', status: 'resolved' });
     const dispatchSpy = jest.spyOn(vm.$store, 'dispatch');
     await vm.browseSourceTree({ id: 'alpha_concept', source: 'okf-concept', repoId: null });
     expect(documentOpener.resolveOkfRepoId).toHaveBeenCalledWith('alpha_concept');
@@ -6565,10 +6582,10 @@ describe('W9 browse affordance (answer cards)', () => {
     dispatchSpy.mockRestore();
   });
 
-  it('a repo-less row whose live resolution fails answers the honest unavailable notice', async () => {
+  it('a repo-less row whose resolution is REFUSED answers the honest unavailable notice', async () => {
     const wrapper = createChatBotWrapper();
     const vm = wrapper.vm;
-    documentOpener.resolveOkfRepoId.mockRejectedValueOnce(new Error('network down'));
+    documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: null, status: 'unavailable' });
     const dispatchSpy = jest.spyOn(vm.$store, 'dispatch');
     await vm.browseSourceTree({ id: 'alpha_concept', source: 'okf-concept', repoId: null });
     expect(dispatchSpy).not.toHaveBeenCalledWith(
@@ -6576,6 +6593,47 @@ describe('W9 browse affordance (answer cards)', () => {
       expect.objectContaining({ conceptId: 'alpha_concept' })
     );
     expect(mockNotificationInfo).toHaveBeenCalled();
+    dispatchSpy.mockRestore();
+  });
+
+  it('a repo-less row whose resolution FAILS answers the generic open error, never an unavailability claim', async () => {
+    const wrapper = createChatBotWrapper();
+    const vm = wrapper.vm;
+    documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: null, status: 'failed' });
+    await vm.browseSourceTree({ id: 'alpha_concept', source: 'okf-concept', repoId: null });
+    // A transport failure proves nothing about availability: the browse
+    // must not claim the source is gone.
+    expect(mockNotificationInfo).not.toHaveBeenCalled();
+    expect(mockNotificationError).toHaveBeenCalled();
+  });
+
+  it('a dead session answers no notice at all — the login redirect is the feedback', async () => {
+    const wrapper = createChatBotWrapper();
+    const vm = wrapper.vm;
+    documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: null, status: 'session-dead' });
+    await vm.browseSourceTree({ id: 'alpha_concept', source: 'okf-concept', repoId: null });
+    expect(mockNotificationInfo).not.toHaveBeenCalled();
+    expect(mockNotificationError).not.toHaveBeenCalled();
+  });
+
+  it("the browse resolves and opens the row's CONCEPT id, not its document id (#2184 review)", async () => {
+    const wrapper = createChatBotWrapper();
+    const vm = wrapper.vm;
+    documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: 'repo-9', status: 'resolved' });
+    const dispatchSpy = jest.spyOn(vm.$store, 'dispatch');
+    await vm.browseSourceTree({
+      id: 'document-slug',
+      conceptId: 'concept-slug',
+      source: 'okf-concept',
+      repoId: null
+    });
+    // ONE key for the resolution and the browser: the resolver must not
+    // validate one concept while the browser opens another.
+    expect(documentOpener.resolveOkfRepoId).toHaveBeenCalledWith('concept-slug');
+    expect(dispatchSpy).toHaveBeenCalledWith('okf/openConceptBrowser', {
+      repoId: 'repo-9',
+      conceptId: 'concept-slug'
+    });
     dispatchSpy.mockRestore();
   });
 

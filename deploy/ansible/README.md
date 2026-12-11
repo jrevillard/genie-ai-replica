@@ -488,7 +488,7 @@ When enabled:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `swarm_registry_url` | `registry.opensource.unicc.org/un/itu/genie-ai` | Container registry URL (GitLab Container Registry) |
+| `swarm_registry_url` | `registry.gitlab.com/international-telecommunications-union/genie-ai` | Container registry URL (GitLab Container Registry) |
 | `data_dir` | `./data` | Data directory (relative to deploy_dir) |
 
 Shared variables in `group_vars/all.yml`:

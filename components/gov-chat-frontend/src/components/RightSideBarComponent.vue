@@ -90,11 +90,14 @@
                   </button>
                 </template>
               </div>
-              <!-- W9 (concept tree browse): the browse affordance on a
-                   WORKING okf-concept card — one dialog (owned by the parent)
-                   opens from either surface, so the sidebar's citations get
-                   the same browse path the answer cards have. Emits to the
-                   parent; no repo identity (pre-CAP-1 row) → no affordance. -->
+              <!-- W9 (concept tree browse): the browse affordance on an
+                   okf-concept card that names its concept — one dialog
+                   (owned by the parent) opens from either surface, so the
+                   sidebar's citations get the same browse path the answer
+                   cards have. Emits to the parent; a repo-less row
+                   (pre-CAP-1) resolves its repository live at the click
+                   (#2184), a legacy document and a row the store settled as
+                   unavailable get no affordance. -->
               <div v-if="canBrowseSource(doc)" class="document-browse">
                 <button
                   type="button"
@@ -188,6 +191,7 @@ import {
   openOkfConcept,
   openOkfSource,
   resolveOkfRepoId,
+  okfRepoFailureNotice,
   fileTypeBadge
 } from '../utils/document-opener.js';
 import {
@@ -453,8 +457,9 @@ export default {
 
       // CAP-3 (chat-source resolution): an OKF concept has no doc-repository
       // file — it opens as rendered markdown through okf-server under the
-      // caller's own scope. No repo identity (persisted pre-CAP-1 row) or an
-      // unavailable concept degrades to an honest notice, never a dead link.
+      // caller's own scope. A concept without repo identity (a persisted
+      // pre-CAP-1 row) RESOLVES its repository live (#2184); a concept the
+      // server refuses degrades to an honest notice, never a dead link.
       if (isOkfConceptSource(doc)) {
         // A row the store settled as DEFINITIVELY unavailable (restricted /
         // retracted / deleted) never re-queries the resolver, and a row
@@ -463,25 +468,21 @@ export default {
           notificationService.info(this.$t('chatbot.okfSourceUnavailable'));
           return;
         }
-        // A pre-CAP-1 row names its concept but not its repository (#2184):
-        // resolve it LIVE through okf-server, the way the mobile opener does.
+        // ONE concept key for the whole row: the resolution and the open
+        // must address the SAME concept, or the resolver validates one
+        // while the open asks for another (the mobile twin's rule).
+        const conceptId = doc.conceptId || doc.id;
         let repoId = doc.repoId;
         if (!repoId) {
-          try {
-            repoId = await resolveOkfRepoId(doc.conceptId || doc.id);
-          } catch {
-            // A transient resolver failure is an open failure, not an
-            // unavailability claim: the generic wording says so.
-            notificationService.error(this.$t('chatbot.documentOpenError'));
+          const outcome = await resolveOkfRepoId(conceptId);
+          if (!outcome.repoId) {
+            this.notifyOkfRepoFailure(outcome.status);
             return;
           }
-          if (!repoId) {
-            notificationService.info(this.$t('chatbot.okfSourceUnavailable'));
-            return;
-          }
+          repoId = outcome.repoId;
         }
         try {
-          await openOkfConcept(repoId, doc.id);
+          await openOkfConcept(repoId, conceptId);
           this.$emit('open-document', doc);
         } catch (error) {
           if (error && error.code === 'OKF_CONCEPT_UNAVAILABLE') {
@@ -530,6 +531,18 @@ export default {
           console.error('There was a problem opening the original source:', error);
         }
       }
+    },
+
+    // The ONE answer a surface owes when a repository could not be
+    // resolved (#2184): the honest notice for a refusal, the generic open
+    // error for a transport failure (it proves nothing about availability),
+    // and nothing for a dead session (the login redirect IS the feedback).
+    notifyOkfRepoFailure(status) {
+      const notice = okfRepoFailureNotice(status);
+      if (!notice) return;
+      const message = this.$t(notice.key, notice.fallback);
+      if (notice.level === 'info') notificationService.info(message);
+      else notificationService.error(message);
     },
 
     // ── W9 (concept tree browse) ─────────────────────────────────────────

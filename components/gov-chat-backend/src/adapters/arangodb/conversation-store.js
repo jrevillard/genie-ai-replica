@@ -52,10 +52,13 @@ function createConversationStore({ getDb }) {
   // Only the queries/ prefix names the queries collection; a foreign prefix
   // is a miss, never a lookup of another collection's key.
   const queryDocKey = (queryId) => {
-    if (typeof queryId === 'string' && queryId.includes('/') && !queryId.startsWith('queries/')) {
+    const key = documentKey(queryId);
+    // A prefixed id must name exactly this collection and one key: a copied
+    // edge id (queries/q1/messages/m2) must not resolve to m2.
+    if (typeof queryId === 'string' && queryId.includes('/') && queryId !== `queries/${key}`) {
       throw new NotFoundError(`Query ${queryId} not found`);
     }
-    return documentKey(queryId);
+    return key;
   };
   const all = (query) =>
     getDb()
@@ -168,14 +171,14 @@ function createConversationStore({ getDb }) {
     },
 
     async findQueryOwner(queryId) {
-      const ownerIds = await all(aql`FOR q IN queries FILTER q._key == ${queryDocKey(queryId)} RETURN q.userId`);
+      const ownerIds = await all(aql`FOR q IN queries FILTER q._key == ${documentKey(queryId)} RETURN q.userId`);
       // `found` is separate from the owner: a document without userId exists
       // but has no owner to compare against.
       return { found: ownerIds.length > 0, ownerId: ownerIds[0] };
     },
 
     async findMessagesForQuery(queryId) {
-      const queryKey = queryDocKey(queryId);
+      const queryKey = documentKey(queryId);
       return all(aql`
         FOR edge IN queryMessages
           FILTER edge._from == ${'queries/' + queryKey}
@@ -593,7 +596,9 @@ function createConversationStore({ getDb }) {
       try {
         return await getDb().collection('queries').document(key);
       } catch (error) {
-        if (error.code === 404 || error.errorNum === 1202) {
+        // 1202 = document not found; a 404 for a missing collection or
+        // database is an infrastructure fault and stays a 500.
+        if (error.errorNum === 1202) {
           throw new NotFoundError(`Query ${key} not found`);
         }
         throw error;

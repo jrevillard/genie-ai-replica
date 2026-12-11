@@ -421,7 +421,7 @@ describe('POST /api/chat/conversations/:conversationId/messages (AC7, AC8)', () 
     const assistantMsg = { ...sampleMessage, sender: 'assistant', _key: 'msg-3' };
     chatHistoryService.addMessage.mockResolvedValue(assistantMsg);
 
-    chatHistoryService.linkQueryToConversation.mockRejectedValue(new Error('Query not found'));
+    chatHistoryService.linkQueryToConversation.mockRejectedValueOnce(new Error('Query not found'));
 
     const response = await authPost('/api/chat/conversations/conv-1/messages', {
       content: 'Response',

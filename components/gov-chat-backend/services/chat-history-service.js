@@ -236,7 +236,7 @@ class ChatHistoryService {
       // Link to originating query if provided
       if (messageData.queryId) {
         const edgeDoc = {
-          _from: `queries/${messageData.queryId}`,
+          _from: `queries/${documentKey(messageData.queryId)}`,
           _to: `messages/${message._key}`,
           responseType: messageData.responseType || 'primary',
           createdAt: new Date().toISOString().split('.')[0] + 'Z'

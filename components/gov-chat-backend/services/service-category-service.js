@@ -2,6 +2,7 @@ require('dotenv').config();
 const { aql } = require('arangojs');
 const { logger, dbService, isExpectedAbsence } = require('../shared-lib');
 const { NotFoundError, ValidationError, isClientError } = require('../middleware/errors');
+const { localeKey } = require('../src/domain/catalog/locale');
 
 class ServiceCategoryService {
   constructor() {
@@ -189,13 +190,14 @@ class ServiceCategoryService {
   /**
    * Normalizes a language code to its stored form. The storage key of a
    * translation is `${ownerKey}_${LOCALE}`, so the validator's duplicate
-   * detection and the stored key both come from this normalizer -- the
-   * connector does no normalization of its own.
+   * detection and the stored key both come from this normalizer; the
+   * connector normalizes again (idempotently) because its key is
+   * case-sensitive while its reads are not.
    * @param {String} code - The raw language code.
    * @returns {String} The uppercased, trimmed code.
    */
   _normalizeLocale(code) {
-    return code.trim().toUpperCase();
+    return localeKey(code);
   }
 
   /**

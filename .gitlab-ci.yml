@@ -5141,6 +5141,37 @@ test:backend:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
       when: on_success
 
+# The ArcadeDB AQL translator's regression suites are STANDALONE node
+# scripts (components/shared/lib/tests/test-aql-*.js): no jest testMatch
+# covers them and no CI job ran them, so a refactor that reintroduced a
+# translator defect shipped green (#2531). They are the gate for the
+# translator's shapes — the only automated layer these shapes have, since
+# ArcadeDB is not a documented deployment mode.
+#
+# A case that declares knownIssue is a KNOWN DEFECT (the expectation is
+# the shape the translator SHOULD emit, the defect is filed and linked):
+# it is reported and counted, but it does not fail the run. A NEW shape
+# that breaks fails the job.
+test:aql-translator:
+  extends: .test_node
+  before_script:
+    # shared/lib carries the translator AND the modules the suites load
+    # (logger -> winston, db-connection-service -> arangojs/axios/jose).
+    - cd components/shared/lib && npm ci
+  script:
+    - node tests/test-aql-sql-translator-full.js
+    - node tests/test-aql-sql-translator.js
+    - node tests/test-aql-regex-hardening.js
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - "components/shared/lib/aql-to-sql.js"
+        - "components/shared/lib/tests/test-aql-*.js"
+        - ".gitlab-ci.yml"
+      when: on_success
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
+      when: on_success
+
 # The husk report script (scripts/report-husk-user-docs.js) decides which
 # user documents the deletion wave removes. The unit suite pins the AQL
 # TEMPLATE's substrings and the JS predicate — but a template edit that

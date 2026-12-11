@@ -79,5 +79,26 @@ for (const bad of ['', '   ', 'RETURN {,}', 'FOR IN', 'LET = ( RETURN x']) {
   }
 }
 
+// Wrong-arity function calls are invalid AQL: the file's convention is
+// pass-through (the database rejects them), never an unhandled throw inside
+// the translator (#2534). Unlike the degenerate loop above, these must not
+// throw AT ALL - a non-regex error is still a translator crash.
+for (const wrongArity of [
+  'RETURN HAS(x)',
+  'RETURN DATE_DIFF(a, b)',
+  'RETURN FIRST()',
+  'RETURN DOCUMENT()',
+  'RETURN DATE_ISO8601()',
+  'RETURN PARSE_IDENTIFIER()'
+]) {
+  try {
+    translator.translateQuery(wrongArity, {});
+    console.log(`ok   wrong-arity call ${JSON.stringify(wrongArity)} (no throw)`);
+  } catch (e) {
+    console.log(`FAIL wrong-arity call ${JSON.stringify(wrongArity)}: threw ${e.message}`);
+    failed++;
+  }
+}
+
 console.log(failed === 0 ? '\nALL REGEX-HARDENING TESTS PASSED' : `\n${failed} FAILURES`);
 process.exit(failed === 0 ? 0 : 1);

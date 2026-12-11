@@ -1,6 +1,17 @@
 const { logger } = require('./logger');
 
 /**
+ * The refusal message for a SORT/LIMIT inside the inner loop of a nested
+ * FOR. AQL applies those clauses per outer iteration; ArcadeDB SQL has no
+ * window functions, so the translation is refused rather than emitted with
+ * the clauses hoisted to the global scope (#2529).
+ */
+const PER_ITERATION_CLAUSE_REFUSAL =
+  'A SORT or LIMIT inside the inner loop of a nested FOR applies per outer iteration in AQL; ' +
+  'ArcadeDB SQL cannot express that (no window functions), so the translation is refused ' +
+  'instead of hoisting it to a global ORDER BY/LIMIT. Restructure the query so the inner loop carries no SORT/LIMIT.';
+
+/**
  * Escape regex special characters in a string interpolated into a RegExp
  * source. Interpolated values are AQL identifiers (\w+ captures) today, so
  * metacharacters cannot appear in practice — this keeps the dynamic RegExp
@@ -30,10 +41,14 @@ class AqlToSqlTranslator {
       TO_NUMBER: 'toFloat',
       LOWER: 'lower',
       LIKE: 'like',
-      HAS: (args) =>
-        `(${args[0]}.${args[1].replace(/['"]/g, '')} IS NOT NULL AND ${args[0]}.${args[1].replace(/['"]/g, '')} != {})`,
+      HAS: (args) => {
+        this._requireArgs(args, 2, 'HAS');
+        const field = args[1].replace(/['"]/g, '');
+        return `(${args[0]}.${field} IS NOT NULL AND ${args[0]}.${field} != {})`;
+      },
       CONCAT: 'concat',
       DOCUMENT: (args) => {
+        this._requireArgs(args, 1, 'DOCUMENT');
         const docIdExpr = args[0];
         logger.debug(`[AQL_TRANSLATE_FUNCTIONS] Translating DOCUMENT(${docIdExpr})`);
         if (docIdExpr.startsWith("'") && docIdExpr.includes('/')) {
@@ -42,7 +57,10 @@ class AqlToSqlTranslator {
         }
         return `(SELECT * FROM ${docIdExpr})`;
       },
-      FIRST: (args) => `${args[0]}[0]`,
+      FIRST: (args) => {
+        this._requireArgs(args, 1, 'FIRST');
+        return `${args[0]}[0]`;
+      },
       LENGTH: this._handleLength.bind(this),
       COUNT: (args) => `COUNT(${args.length && args[0] !== '' ? args.join(', ') : '*'})`,
       SUM: 'sum',
@@ -57,19 +75,60 @@ class AqlToSqlTranslator {
           ? `date_add(${args[0]}, '${args[2].replace(/['"]/g, '')}', ${args[1]})`
           : `DATE_ADD(${args.join(', ')})`,
       DATE_NOW: 'sysdate()',
-      DATE_ISO8601: (args) => `TO_CHAR(${args[0]}, 'YYYY-MM-DDTHH24:MI:SSZ')`,
-      DATE_HOUR: (args) => `EXTRACT(HOUR FROM ${args[0]})`,
-      DATE_FORMAT: (args) => `format_date(${args[0]}, ${args[1]})`,
-      UNIQUE: (args) => `(SELECT COLLECT(DISTINCT value) FROM UNNEST(${args[0]}) AS value)`,
-      ATTRIBUTES: (args) => `JSON_KEYS(${args[0]})`,
-      DATE_DIFF: (args) => `DATEDIFF(${args[2]}, ${args[0]}, ${args[1]})`,
-      PARSE_IDENTIFIER: (args) => `SUBSTRING(${args[0]}, POSITION(${args[0]}, '/') + 1)`,
+      DATE_ISO8601: (args) => {
+        this._requireArgs(args, 1, 'DATE_ISO8601');
+        return `TO_CHAR(${args[0]}, 'YYYY-MM-DDTHH24:MI:SSZ')`;
+      },
+      DATE_HOUR: (args) => {
+        this._requireArgs(args, 1, 'DATE_HOUR');
+        return `EXTRACT(HOUR FROM ${args[0]})`;
+      },
+      DATE_FORMAT: (args) => {
+        this._requireArgs(args, 2, 'DATE_FORMAT');
+        return `format_date(${args[0]}, ${args[1]})`;
+      },
+      UNIQUE: (args) => {
+        this._requireArgs(args, 1, 'UNIQUE');
+        return `(SELECT COLLECT(DISTINCT value) FROM UNNEST(${args[0]}) AS value)`;
+      },
+      ATTRIBUTES: (args) => {
+        this._requireArgs(args, 1, 'ATTRIBUTES');
+        return `JSON_KEYS(${args[0]})`;
+      },
+      DATE_DIFF: (args) => {
+        this._requireArgs(args, 3, 'DATE_DIFF');
+        return `DATEDIFF(${args[2]}, ${args[0]}, ${args[1]})`;
+      },
+      PARSE_IDENTIFIER: (args) => {
+        this._requireArgs(args, 1, 'PARSE_IDENTIFIER');
+        return `SUBSTRING(${args[0]}, POSITION(${args[0]}, '/') + 1)`;
+      },
       UNION: (args) => `UNIONALL(${args.join(', ')})`,
       RAND: () => 'RAND()',
       MERGE: (args) => `${args.join(', ')}`,
       SUBSTRING: 'SUBSTRING'
     };
     this.intoVar = null;
+  }
+
+  /**
+   * Guard a function handler's argument count. A call with the wrong
+   * arity is invalid AQL: the handler must not index a missing operand
+   * (a crash) nor emit an `undefined` operand into the SQL. The guard
+   * throws, and the replacement site turns that into a pass-through of
+   * the call unchanged (#2534).
+   *
+   * @param {string[]} args - the translated arguments
+   * @param {number} count - the number of arguments the handler needs
+   * @param {string} name - the function name, for the error message
+   * @returns {string[]} the arguments
+   */
+  _requireArgs(args, count, name) {
+    const received = Array.isArray(args) ? args.length : 0;
+    if (received < count) {
+      throw new Error(`${name} expects ${count} argument(s), got ${received}`);
+    }
+    return args;
   }
 
   _handleLength(args) {
@@ -162,20 +221,26 @@ class AqlToSqlTranslator {
           filter2 = filter2.slice(4).trim();
         }
         const remainder = this._splitClauses(filter2, ['FILTER', 'SORT', 'LIMIT']);
-        let sortClause = '';
-        let limitClause = '';
         const filterParts = [];
         for (const segment of remainder) {
           if (segment.keyword === 'SORT') {
-            sortClause = ` ORDER BY ${this._translateExpression(segment.content)}`;
+            // A SORT inside the inner loop applies PER OUTER ITERATION in
+            // AQL. Hoisting it to a global ORDER BY reorders rows the AQL
+            // promises in per-outer-iteration groups, and ArcadeDB SQL
+            // has no window functions to express the shape — so the
+            // translation is refused instead of emitted wrong (#2529).
+            throw new Error(PER_ITERATION_CLAUSE_REFUSAL);
           } else if (segment.keyword === 'LIMIT') {
             // Only a numeric or bind-var operand is a LIMIT clause: a
             // filter value whose string literal happens to end in
             // "LIMIT 1" must stay string content, never become the LIMIT
-            // operand (review #2445).
+            // operand (review #2445) — and never trip the refusal either.
             const operand = segment.content.match(/^(\d+|:\w+)(\s*,\s*(\d+|:\w+))?$/);
             if (operand) {
-              limitClause = this._limitClause(operand[0]);
+              // Same per-outer-iteration rule as the SORT above: the
+              // hoisted LIMIT changed the row cardinality the AQL
+              // promises (#2529).
+              throw new Error(PER_ITERATION_CLAUSE_REFUSAL);
             } else if (filterParts.length) {
               filterParts[filterParts.length - 1] += ` LIMIT ${segment.content}`;
             } else {
@@ -188,7 +253,7 @@ class AqlToSqlTranslator {
         const extraFilters = filterParts.map((f) => this._translateExpression(f));
         const whereClause = extraFilters.length ? ` AND ${extraFilters.join(' AND ')}` : '';
         const returnProcessed = this._translateReturnProjection(ret);
-        const finalSql = `SELECT ${returnProcessed} FROM ${edgeColl} AS ${edgeVar} JOIN ${docColl} AS ${docVar} ON ${docVar}._id = ${edgeVar}._${direction} WHERE ${filter1}${whereClause}${sortClause}${limitClause}`;
+        const finalSql = `SELECT ${returnProcessed} FROM ${edgeColl} AS ${edgeVar} JOIN ${docColl} AS ${docVar} ON ${docVar}._id = ${edgeVar}._${direction} WHERE ${filter1}${whereClause}`;
         logger.debug(`[AQL_TRANSLATE_NESTED_FOR] Translated to: ${finalSql}`);
         return { sql: finalSql, params, type: 'select' };
       }
@@ -313,15 +378,21 @@ class AqlToSqlTranslator {
    * Whether the text is ONE parenthesized group — it opens with '(' and
    * that parenthesis closes at the very end — so `f(x)` and `(a) + (b)`
    * are not. A LET value of this shape is a subquery: the translation
-   * sees the query inside, not the parentheses.
+   * sees the query inside, not the parentheses. The count follows the
+   * file's literal rule: a parenthesis inside a quoted string literal
+   * (backslash escapes included) is content, never a group boundary —
+   * a subquery whose filter compares against `')'` must not end the
+   * group at that parenthesis (#2535).
    *
    * @param {string} expr - the expression to test
    * @returns {boolean} true when the expression is one group
    */
   _isParenGroup(expr) {
     if (!expr.startsWith('(') || !expr.endsWith(')')) return false;
+    const spans = this._literalSpans(expr);
     let depth = 0;
     for (let i = 0; i < expr.length; i++) {
+      if (spans.some(([from, to]) => i >= from && i < to)) continue;
       if (expr[i] === '(') depth++;
       else if (expr[i] === ')') {
         depth--;
@@ -818,41 +889,22 @@ class AqlToSqlTranslator {
     return { sql: finalSql, params, type };
   }
 
+  /**
+   * Split a core-FOR query into its clauses. The scan is the file's ONE
+   * clause scanner (`_splitClauses`): a keyword inside a quoted string
+   * literal ('LIMIT 5' is a value, not a clause) or glued to surrounding
+   * text (`q.filter` is a field access) is content, never a boundary
+   * (#2530) — the old hand-rolled scan tracked parentheses only and
+   * corrupted both.
+   *
+   * @param {string} sql - the AQL query
+   * @returns {{type: string, content: string}[]} one entry per clause
+   */
   _parseAqlClauses(sql) {
-    const clauseList = [];
     const keywords = ['FOR', 'FILTER', 'LET', 'COLLECT', 'SORT', 'LIMIT', 'RETURN', 'REMOVE', 'UPDATE'];
-    let pos = 0;
-    let currentKeyword = null;
-    let depth = 0;
-    let clauseStart = 0;
-    const upperSql = sql.toUpperCase();
-    while (pos < sql.length) {
-      if (depth === 0) {
-        for (const kw of keywords) {
-          if (
-            upperSql.substr(pos, kw.length) === kw &&
-            (pos + kw.length === sql.length || !/[a-zA-Z0-9_]/.test(sql[pos + kw.length]))
-          ) {
-            if (currentKeyword) {
-              const content = sql.substring(clauseStart, pos).trim();
-              clauseList.push({ type: currentKeyword, content });
-            }
-            currentKeyword = kw;
-            pos += kw.length;
-            clauseStart = pos;
-            break;
-          }
-        }
-      }
-      if (sql[pos] === '(') depth++;
-      if (sql[pos] === ')') depth--;
-      pos++;
-    }
-    if (currentKeyword) {
-      const content = sql.substring(clauseStart).trim();
-      clauseList.push({ type: currentKeyword, content });
-    }
-    return clauseList;
+    return this._splitClauses(sql, keywords)
+      .filter((segment) => segment.keyword !== null)
+      .map((segment) => ({ type: segment.keyword, content: segment.content }));
   }
 
   /**
@@ -916,6 +968,47 @@ class AqlToSqlTranslator {
     return result + expr.slice(last);
   }
 
+  /**
+   * Rewrite the string literals of an EMITTED expression from AQL escape
+   * form to SQL escape form. AQL escapes a quote with a backslash (`\'`);
+   * SQL escapes it by doubling (`''`). Every other backslash sequence
+   * passes through untouched, and a backslash that escapes a backslash is
+   * not a quote escape — the literal keeps its closing quote (#2532).
+   *
+   * The walk is quote-aware for the same reason the rest of the file is:
+   * the literal's extent must survive the rewrite, or the doubled quote
+   * would close it early.
+   *
+   * @param {string} expr - the emitted expression
+   * @returns {string} the expression with SQL-escaped literals
+   */
+  _aqlLiteralsToSql(expr) {
+    let result = '';
+    let quote = null;
+    let i = 0;
+    while (i < expr.length) {
+      const char = expr[i];
+      if (quote) {
+        if (char === '\\' && i + 1 < expr.length) {
+          const escaped = expr[i + 1];
+          // An escaped quote becomes SQL's doubled quote — the literal
+          // continues, exactly as the escaped quote did.
+          result += escaped === quote ? quote + quote : char + escaped;
+          i += 2;
+          continue;
+        }
+        if (char === quote) quote = null;
+        result += char;
+        i++;
+        continue;
+      }
+      if (char === "'" || char === '"') quote = char;
+      result += char;
+      i++;
+    }
+    return result;
+  }
+
   _translateExpression(expr) {
     expr = this._replaceOutsideLiterals(expr, /\[\*\]/g, () => '[]');
     let oldExpr;
@@ -929,7 +1022,18 @@ class AqlToSqlTranslator {
           const argArr = this._splitTopLevel(match[1]);
           const translatedArgs = argArr.map((arg) => this._translateExpression(arg.trim()));
           if (typeof value === 'function') {
-            return value(translatedArgs);
+            // A handler that cannot honor its arguments (wrong arity on
+            // invalid AQL) lets the call pass through unchanged: the
+            // database rejects it, never an unhandled throw inside the
+            // translator (#2534).
+            try {
+              return value(translatedArgs);
+            } catch {
+              logger.debug(
+                `[AQL_TRANSLATE_EXPRESSION] ${key} handler rejected its arguments; passing the call through`
+              );
+              return match[0];
+            }
           } else {
             if (translatedArgs.length === 0) return value;
             return `${value}(${translatedArgs.join(', ')})`;
@@ -942,7 +1046,11 @@ class AqlToSqlTranslator {
         return oldExpr;
       }
     } while (expr !== oldExpr);
-    return expr;
+    // The emit path converts AQL literal escapes to SQL ones, in one
+    // place: every literal-bearing clause funnels through here, and the
+    // conversion is idempotent (a doubled quote contains no backslash),
+    // so nested calls that pass through again change nothing (#2532).
+    return this._aqlLiteralsToSql(expr);
   }
 
   translateInsert(collectionName, doc, options = {}) {

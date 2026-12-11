@@ -169,11 +169,20 @@ def _cache_is_fresh(now: float) -> bool:
     return bool(_jwks_keys) and (now - _jwks_fetched_at) < _JWKS_CACHE_TTL_SECONDS
 
 
+def _failure_backoff_is_active(now: float) -> bool:
+    """The last fetch attempt failed inside the backoff window — the
+    arithmetic alone. Whether the failure MATTERS depends on the caller's
+    cache state: ``_failure_is_recent`` adds ``not _jwks_keys``, and the
+    refetch-on-unknown-kid path uses this form alone (a warm set the
+    failure left unconfirmed must not answer a kid miss with a 401)."""
+    return bool(_jwks_failed_at) and (now - _jwks_failed_at) < _JWKS_FAILURE_BACKOFF_SECONDS
+
+
 def _failure_is_recent(now: float) -> bool:
     """A recent failure with no cached keys: answer the typed outage
     without fetching. A dead IdP must not be fetched per request (the
     single flight would serialize every caller on the dead provider)."""
-    return bool(_jwks_failed_at) and not _jwks_keys and (now - _jwks_failed_at) < _JWKS_FAILURE_BACKOFF_SECONDS
+    return not _jwks_keys and _failure_backoff_is_active(now)
 
 
 async def _fetch_jwks(force: bool = False) -> list[dict[str, Any]]:
@@ -214,7 +223,7 @@ async def _fetch_jwks(force: bool = False) -> list[dict[str, Any]]:
                 # answers from the cache and the kid miss stands. Barring a
                 # rotation INSIDE the window: the miss then stands until
                 # the window lapses — still bounded.
-                if _jwks_failed_at and (now - _jwks_failed_at) < _JWKS_FAILURE_BACKOFF_SECONDS:
+                if _failure_backoff_is_active(now):
                     # The fetch inside the window FAILED: the cached set is
                     # unconfirmed, so the kid miss is not a verdict it can
                     # support — the question went to an identity provider
@@ -244,7 +253,7 @@ async def _fetch_jwks(force: bool = False) -> list[dict[str, Any]]:
                     # serving the requests whose key it CARRIES (the normal
                     # path above); only the unresolvable kid miss gets here.
                     logger.warning("Forced JWKS refetch failed: %s", exc)
-                    raise IdentityProviderUnavailable(str(exc)) from exc
+                    raise IdentityProviderUnavailable(_jwks_failure) from exc
                 logger.warning("JWKS refresh failed, using cached keys: %s", exc)
                 return _jwks_keys
             logger.error("JWKS fetch failed and no cached keys: %s", exc)

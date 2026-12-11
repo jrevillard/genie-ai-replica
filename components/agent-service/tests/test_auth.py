@@ -22,8 +22,8 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 import auth
 
 
-def _rogue_mint(pem: str, claims: dict) -> str:
-    return jwt.encode(claims, pem, algorithm="RS256", headers={"kid": "test-key"})
+def _rogue_mint(pem: str, claims: dict, *, kid: str = "test-key") -> str:
+    return jwt.encode(claims, pem, algorithm="RS256", headers={"kid": kid})
 
 
 def _validate(token: str) -> dict:
@@ -239,14 +239,9 @@ def test_a_rotated_signing_key_is_picked_up_at_once(service_auth, monkeypatch):
     refetch instead of refusing the bearer for the rest of the 300 s TTL
     (per pod). The refresh carries the rotated key, the bearer validates,
     and the cache serves it from then on."""
-
-    async def _counting_fetch():
-        return service_auth.keys()
-
-    monkeypatch.setattr(auth, "_fetch_jwks_http", _counting_fetch)
     _validate(service_auth.mint(service_auth.claims()))  # warms the cache
     # Fresh, but OLD enough for a forced refetch to be allowed.
-    auth._jwks_fetched_at -= 30.0
+    auth._jwks_fetched_at -= auth._JWKS_FORCE_REFETCH_COOLDOWN + 1
 
     rotated = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     rotated_pem = rotated.private_bytes(
@@ -255,12 +250,7 @@ def test_a_rotated_signing_key_is_picked_up_at_once(service_auth, monkeypatch):
         serialization.NoEncryption(),
     ).decode("ascii")
     rotated_jwk = jwt.algorithms.RSAAlgorithm.to_jwk(rotated.public_key(), as_dict=True)
-    rotated_token = jwt.encode(
-        service_auth.claims(),
-        rotated_pem,
-        algorithm="RS256",
-        headers={"kid": "rotated-key"},
-    )
+    rotated_token = _rogue_mint(rotated_pem, service_auth.claims(), kid="rotated-key")
 
     calls = []
 
@@ -280,7 +270,7 @@ def test_random_kids_cannot_storm_the_identity_provider(service_auth, monkeypatc
     most ONE Keycloak GET per cooldown window, and every bearer is still
     refused — the forced refetch mints no acceptance."""
     _validate(service_auth.mint(service_auth.claims()))  # warms the cache
-    auth._jwks_fetched_at -= 30.0  # old enough for a forced refetch to be allowed
+    auth._jwks_fetched_at -= auth._JWKS_FORCE_REFETCH_COOLDOWN + 1  # old enough for a forced refetch, still TTL-fresh
 
     calls = []
 
@@ -322,7 +312,7 @@ def test_a_failed_forced_refetch_is_the_typed_outage(service_auth, monkeypatch):
     cannot support — and the FAILED attempt consumes the cooldown window,
     so the dead provider is not fetched per request."""
     _validate(service_auth.mint(service_auth.claims()))  # warms the cache
-    auth._jwks_fetched_at -= 30.0  # old enough for a forced refetch to be allowed
+    auth._jwks_fetched_at -= auth._JWKS_FORCE_REFETCH_COOLDOWN + 1  # old enough for a forced refetch, still TTL-fresh
 
     attempts = []
 
@@ -348,7 +338,7 @@ def test_concurrent_unknown_kid_misses_share_one_forced_fetch(service_auth, monk
     rest are refused from the cache — the cooldown check runs under the
     lock, so a rotation burst cannot fan out into one GET per miss."""
     _validate(service_auth.mint(service_auth.claims()))  # warms the cache
-    auth._jwks_fetched_at -= 30.0  # old enough for a forced refetch to be allowed
+    auth._jwks_fetched_at -= auth._JWKS_FORCE_REFETCH_COOLDOWN + 1  # old enough for a forced refetch, still TTL-fresh
 
     calls = []
 

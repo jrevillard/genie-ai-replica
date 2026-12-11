@@ -64,7 +64,7 @@ async function waitForTerminal(timeoutMs) {
 function queueMetadata() {
   authedAxios.get.mockResolvedValueOnce({
     status: 200,
-    data: { file: { file_name: 'crawl.md', size: 96 } }
+    data: { file: { file_name: 'crawl.md', file_size: 96 } }
   });
 }
 
@@ -251,7 +251,7 @@ describe('ONE conversion per repo (2026-09-09 test-flake catch)', () => {
         stampStarted();
         await held;
       }
-      return { status: 200, data: { file: { file_name: 'crawl.md', size: 96 } } };
+      return { status: 200, data: { file: { file_name: 'crawl.md', file_size: 96 } } };
     });
 
     const first = conv.startConversion({ repo_id: 'r1', file_id: 'f1', split_mode: 'B' });

@@ -176,6 +176,12 @@ describe('conversion sweep vocabulary', () => {
       expect(aql).not.toMatch(/status IN @active/);
       expect(bind.terminal).toEqual(expect.arrayContaining(['done', 'failed']));
       expect(bind).not.toHaveProperty('active');
+      // The boot sweep is WHOLE-COLLECTION: a fresh latch carries targets null
+      // (#1770's re-armed form is targeted to the armed repositories — only at
+      // boot does the empty-registry argument make the wholesale sweep safe).
+      // The assertion pins the fresh-latch bind carrying targets NULL — not an
+      // absent or undefined key; ArangoDB rejects undefined binds at runtime.
+      expect(bind.targets).toBeNull();
     });
 
     it('leaves a finished conversion untouched and reaps an in-flight one', async () => {
@@ -197,6 +203,62 @@ describe('conversion sweep vocabulary', () => {
 
       expect(swept).toEqual(expect.arrayContaining(['converting', 'classifying', 'linking-topics']));
       expect(swept).not.toContain('done');
+    });
+
+    it('the re-armed (targeted) form may close only a QUEUED record — a live zip run is not a strand', async () => {
+      // The armed strand is what a FAILED START leaves behind: status 'queued',
+      // no worker, no reservation. The zip-ingest path writes 'adding' into the
+      // SAME slot with no reservation either — a targeted sweep that matched it
+      // would flip a LIVE conversion to failed mid-run. The targeted form is
+      // therefore restricted to 'queued'; the boot form (targets null) keeps
+      // its whole-collection reach.
+      const sweptByRun = [];
+      const rows = [
+        { repo_id: 'r-zip', status: 'queued' }, // the armed strand itself
+        { repo_id: 'r-zip', status: 'adding' }, // a LIVE zip import in the same slot
+        { repo_id: 'r-other', status: 'queued' }, // another repo's strand — not armed
+        { repo_id: 'r-zip', status: 'done' } // terminal — never touched
+      ];
+      const db = {
+        // Model the AQL server-side, per row, exactly as written: the terminal
+        // exclusion, then the targeting, then the queued-only restriction.
+        query: jest.fn(async (_aql, bind) => {
+          const terminal = bind.terminal || [];
+          const targets = bind.targets;
+          const sweptNow = [];
+          for (const r of rows) {
+            if (r.status == null || terminal.includes(r.status)) continue;
+            if (targets != null && !(targets.includes(r.repo_id) && r.status === 'queued')) continue;
+            sweptNow.push(`${r.repo_id}:${r.status}`);
+          }
+          sweptByRun.push(sweptNow);
+          return { all: async () => [] };
+        }),
+        collection: jest.fn(() => ({ document: jest.fn(async () => ({})), update: jest.fn() }))
+      };
+
+      const fresh = await withMockedDb(db);
+      // The boot sweep (targets null) is whole-collection: it reaps the armed
+      // strand AND the live 'adding' record — a zip import surviving a process
+      // restart is exactly what it exists to close — and never the terminal row.
+      expect(sweptByRun).toHaveLength(1);
+      expect(sweptByRun[0]).toEqual(expect.arrayContaining(['r-zip:queued', 'r-zip:adding', 'r-other:queued']));
+      expect(sweptByRun[0]).not.toContain('r-zip:done');
+
+      fresh.armInterruptedSweep('r-zip');
+      await fresh.sweepInterruptedOnce();
+
+      // The targeted run sweeps ONLY the armed repo's queued strand: the live
+      // 'adding' record survives it, and so does another repo's strand.
+      expect(sweptByRun).toHaveLength(2);
+      expect(sweptByRun[1]).toEqual(['r-zip:queued']);
+      // The model above mirrors the AQL but cannot observe an AQL edit — the
+      // semantics must not live only in the mock. The text pin requires the
+      // GUARDED form exactly once: deleting the clause, absorbing it under
+      // OR in the targeting, or moving it outside the targeted branch each
+      // leave zero matches.
+      const armedAql = db.query.mock.calls[1][0];
+      expect(armedAql.match(/@targets == null OR r\.conversion\.status == 'queued'/g)).toHaveLength(1);
     });
   });
 });

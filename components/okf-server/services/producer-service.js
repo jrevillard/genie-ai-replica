@@ -831,8 +831,12 @@ async function runDocumentsConversion(job) {
         // The doc-repo field coercion is SHARED (doc-repo-client): the
         // importer, the crawl stamper and this conversion all read the same
         // doc-repo file, and a per-caller copy of the mapping drifts.
-        meta.file_type = docRepoFileFields(f).file_type;
-        const size = Number.isFinite(f.size) ? f.size : null;
+        const fields = docRepoFileFields(f);
+        meta.file_type = fields.file_type;
+        // The size rides the SHARED coercion too (#1743): doc-repo writes
+        // `file_size`, and a raw `f.size` read here was always undefined —
+        // the DOC_SOURCE_TOO_LARGE fast path never fired.
+        const size = fields.size_bytes;
         if (size && size > cap) {
           throw Object.assign(new Error(`document too large (${size} > ${cap}) — raise OKF_MAX_CRAWL_SOURCE_MB`), {
             code: 'DOC_SOURCE_TOO_LARGE'
@@ -1306,10 +1310,22 @@ async function startDocumentsConversion({ repo_id, file_ids, requested_name, cla
       // The request is already an error; this is the SECOND failure — the
       // repository keeps a 'queued' record it never closes, which blocks its
       // transitions. It must not be a quiet warning.
-      logger.error('Failed-start record could not be written — the repository keeps a queued conversion', {
-        repo_id,
-        error: patchErr.message
-      });
+      // One retry first: a transient blip (a pooled connection dropped) closes
+      // the record right here. On a second failure the interrupted-conversion
+      // sweep is RE-ARMED for THIS repository (#1770): it is a one-shot latch
+      // that has already run this process, so without this the strand would
+      // survive until the next restart — the next start re-runs the sweep's
+      // query, targeted to this repo, and closes it.
+      logger.warn('Failed-start record write failed once — retrying', { repo_id, error: patchErr.message });
+      try {
+        await closeConversionIfOwned(repo_id, queued.started_at, close, restore);
+      } catch (retryErr) {
+        logger.error(
+          'Failed-start record could not be written twice — the repository keeps a queued conversion until the next start re-sweeps it',
+          { repo_id, first_error: patchErr.message, retry_error: retryErr.message }
+        );
+        crawlConversion.armInterruptedSweep(repo_id);
+      }
     }
     // The reservation must not outlive a failed start — the repo is free again.
     releaseContent(repo_id, claimed);

@@ -894,9 +894,16 @@ const keycloakAuthService = {
         }
       }
 
-      // JWTExpired → immediate TOKEN_EXPIRED (no refresh attempt)
+      // JWTExpired → immediate TOKEN_EXPIRED (no refresh attempt). jose checks
+      // the signature BEFORE the claims, so this rejection is the ONE expired
+      // classification whose signature verified (#1766): the error carries the
+      // probe precondition, and the middleware may run its Keycloak UserInfo
+      // probe only on this branch. The expiry classified below from the
+      // UNVERIFIED payload (a forged past-`exp` token, or expiry outranking an
+      // algorithm mismatch) reports TOKEN_EXPIRED too — the client action is
+      // the same — but carries NO marker, so it never drives a probe.
       if (failure.name === 'JWTExpired') {
-        throw new TokenVerificationError('TOKEN_EXPIRED', 'Token has expired');
+        throw new TokenVerificationError('TOKEN_EXPIRED', 'Token has expired', { signatureVerified: true });
       }
 
       // JWTClaimValidationFailed → TOKEN_INVALID (claim issues are NOT key rotation problems)

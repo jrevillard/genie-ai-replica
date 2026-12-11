@@ -207,6 +207,9 @@ describe('keycloakAuthMiddleware.authenticate', () => {
     req.headers.authorization = `Bearer ${expiredToken}`;
     const err = new Error('Token expired');
     err.code = 'TOKEN_EXPIRED';
+    // A genuinely expired token: jose raised JWTExpired AFTER the signature
+    // verified — the rejection carries the probe precondition (#1766).
+    err.details = { signatureVerified: true };
     mockVerifyToken.mockRejectedValue(err);
     mockCheckUserStatusInKeycloak.mockResolvedValue({ active: false, disabled: true });
     mockMarkUserAsDeleted.mockResolvedValue(undefined);
@@ -240,6 +243,9 @@ describe('keycloakAuthMiddleware.authenticate', () => {
     req.headers.authorization = `Bearer ${expiredToken}`;
     const err = new Error('Token expired');
     err.code = 'TOKEN_EXPIRED';
+    // A genuinely expired token: jose raised JWTExpired AFTER the signature
+    // verified — the rejection carries the probe precondition (#1766).
+    err.details = { signatureVerified: true };
     mockVerifyToken.mockRejectedValue(err);
     mockCheckUserStatusInKeycloak.mockResolvedValue({ active: true, disabled: false });
 
@@ -248,6 +254,44 @@ describe('keycloakAuthMiddleware.authenticate', () => {
     expect(mockCheckUserStatusInKeycloak).toHaveBeenCalledWith(expiredToken, 'http://localhost:8080/realms/genie');
     expect(mockMarkUserAsDeleted).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(401);
+  });
+
+  it('should NOT probe Keycloak for a TOKEN_EXPIRED whose signature never verified (#1766)', async () => {
+    // A forged token — trusted issuer, past `exp`, broken signature — is
+    // classified TOKEN_EXPIRED from the UNVERIFIED payload. The classification
+    // is the client contract (expiry outranks the signature failure), but the
+    // UserInfo probe is the expiry path's side effect: without the
+    // signature-verified precondition, an unauthenticated flood of forged
+    // tokens drives one outbound Keycloak GET per request.
+    const header = Buffer.from(JSON.stringify({ alg: 'RS256', kid: 'test-key' })).toString('base64url');
+    const payload = Buffer.from(
+      JSON.stringify({
+        sub: '12345678-1234-1234-1234-123456789012',
+        iss: 'http://localhost:8080/realms/genie',
+        exp: Math.floor(Date.now() / 1000) - 3600
+      })
+    ).toString('base64url');
+    const sig = Buffer.from('mock-signature').toString('base64url');
+    const forgedToken = `${header}.${payload}.${sig}`;
+
+    req.headers.authorization = `Bearer ${forgedToken}`;
+    const err = new Error('Token expired');
+    err.code = 'TOKEN_EXPIRED';
+    // No `details.signatureVerified`: the expiry came from the unverified payload.
+    err.details = {};
+    mockVerifyToken.mockRejectedValue(err);
+
+    await keycloakAuthMiddleware.authenticate(req, res, next);
+
+    expect(mockCheckUserStatusInKeycloak).not.toHaveBeenCalled();
+    expect(mockMarkUserAsDeleted).not.toHaveBeenCalled();
+    // The client classification is unchanged.
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(res.json).toHaveBeenCalledWith({
+      error: 'TOKEN_EXPIRED',
+      message: 'Token has expired',
+      details: {}
+    });
   });
 
   it('should not mark user as deleted when Keycloak introspection fails (returns null)', async () => {
@@ -265,6 +309,9 @@ describe('keycloakAuthMiddleware.authenticate', () => {
     req.headers.authorization = `Bearer ${expiredToken}`;
     const err = new Error('Token expired');
     err.code = 'TOKEN_EXPIRED';
+    // A genuinely expired token: jose raised JWTExpired AFTER the signature
+    // verified — the rejection carries the probe precondition (#1766).
+    err.details = { signatureVerified: true };
     mockVerifyToken.mockRejectedValue(err);
     mockCheckUserStatusInKeycloak.mockResolvedValue(null); // Introspection failed
 
@@ -295,6 +342,9 @@ describe('keycloakAuthMiddleware.authenticate', () => {
     req.headers.authorization = `Bearer ${expiredToken}`;
     const err = new Error('Token expired');
     err.code = 'TOKEN_EXPIRED';
+    // A genuinely expired token: jose raised JWTExpired AFTER the signature
+    // verified — the rejection carries the probe precondition (#1766).
+    err.details = { signatureVerified: true };
     mockVerifyToken.mockRejectedValue(err);
 
     await keycloakAuthMiddleware.authenticate(req, res, next);

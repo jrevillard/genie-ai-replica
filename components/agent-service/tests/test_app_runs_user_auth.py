@@ -26,6 +26,8 @@ the ingress from the validated claims — the ``iss#sub`` composite the
 backend stores.
 """
 
+import pytest
+from conftest import unusable_jwks_fetch
 from fastapi.testclient import TestClient
 
 import app as app_module
@@ -114,15 +116,24 @@ def test_a_body_carrying_context_user_id_is_refused_422(service_auth):
     assert response.status_code == 422
 
 
-def test_an_idp_outage_answers_503_not_401(service_auth, monkeypatch):
+@pytest.mark.parametrize("shape", ["unreachable", "unusable_document"])
+def test_an_idp_outage_answers_503_not_401(service_auth, monkeypatch, shape):
     """A Keycloak outage with an empty cache is 503-class (identity_provider_
-    unavailable) — never misread as a bad token."""
+    unavailable) — never misread as a bad token. BOTH outage shapes carry
+    it: the realm unreachable, and the realm ANSWERING with a document no
+    key can be read from (#2508). The route answers on the exception
+    TYPE, but the two shapes carry different messages — a route that
+    discriminates them must still answer 503 for both."""
     import auth as auth_module
 
     async def _broken_fetch():
         raise ConnectionError("keycloak unreachable")
 
-    monkeypatch.setattr(auth_module, "_fetch_jwks_http", _broken_fetch)
+    monkeypatch.setattr(
+        auth_module,
+        "_fetch_jwks_http",
+        _broken_fetch if shape == "unreachable" else unusable_jwks_fetch,
+    )
     body = _body_with_bearer(service_auth)
     with TestClient(app_module.app) as client:
         response = client.post("/v1/runs", json=body)

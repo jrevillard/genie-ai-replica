@@ -616,6 +616,11 @@ describe('ServiceCategoryService', () => {
   });
 
   describe('getAllCategoriesWithServices', () => {
+    it('rejects a repeated locale parameter as a bad request', async () => {
+      // ?locale=en&locale=fr arrives as an array.
+      await expect(service.getAllCategoriesWithServices(['en', 'fr'])).rejects.toMatchObject({ statusCode: 400 });
+    });
+
     it('should return categories with services', async () => {
       mockDb.query.mockResolvedValue(
         createMockCursor([

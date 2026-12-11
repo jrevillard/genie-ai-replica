@@ -699,12 +699,8 @@ class ChatHistoryService {
       logger.info(`Creating conversation from query ${queryId} for user ${userId}`);
 
       // Get the query
+      // findQuery rejects with the domain 404 when the query is absent.
       const query = await this.conversationStore.findQuery(queryId);
-
-      if (!query) {
-        logger.warn(`Query ${queryId} not found`);
-        throw new NotFoundError('Query not found');
-      }
 
       // Extract conversationTitle from options or use the query text (truncated if needed)
       const conversationTitle =

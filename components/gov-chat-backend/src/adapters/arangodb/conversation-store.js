@@ -51,10 +51,11 @@ function createConversationStore({ getDb }) {
   const conversationDocId = (conversationId) => `conversations/${documentKey(conversationId)}`;
   // Only the queries/ prefix names the queries collection; a foreign prefix
   // is a miss, never a lookup of another collection's key.
-  const queryKey = (queryId) => {
-    const key = typeof queryId === 'string' && queryId.startsWith('queries/') ? queryId.slice(8) : queryId;
-    if (typeof key === 'string' && key.includes('/')) throw new NotFoundError(`Query ${key} not found`);
-    return key;
+  const queryDocKey = (queryId) => {
+    if (typeof queryId === 'string' && queryId.includes('/') && !queryId.startsWith('queries/')) {
+      throw new NotFoundError(`Query ${queryId} not found`);
+    }
+    return documentKey(queryId);
   };
   const all = (query) =>
     getDb()
@@ -167,15 +168,14 @@ function createConversationStore({ getDb }) {
     },
 
     async findQueryOwner(queryId) {
-      const cursor = await getDb().query(aql`FOR q IN queries FILTER q._key == ${queryKey(queryId)} RETURN q.userId`);
-      const ownerIds = await cursor.all();
+      const ownerIds = await all(aql`FOR q IN queries FILTER q._key == ${queryDocKey(queryId)} RETURN q.userId`);
       // `found` is separate from the owner: a document without userId exists
       // but has no owner to compare against.
       return { found: ownerIds.length > 0, ownerId: ownerIds[0] };
     },
 
     async findMessagesForQuery(queryId) {
-      const queryKey = documentKey(queryId);
+      const queryKey = queryDocKey(queryId);
       return all(aql`
         FOR edge IN queryMessages
           FILTER edge._from == ${'queries/' + queryKey}
@@ -589,7 +589,7 @@ function createConversationStore({ getDb }) {
     },
 
     async findQuery(queryId) {
-      const key = queryKey(queryId);
+      const key = queryDocKey(queryId);
       try {
         return await getDb().collection('queries').document(key);
       } catch (error) {

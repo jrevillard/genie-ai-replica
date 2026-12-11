@@ -527,7 +527,7 @@ module.exports = (chatHistoryService) => {
             responseType: 'primary'
           });
         } catch (queryError) {
-          logger.warn(`Skipping query linking due to invalid queryId ${queryId}: ${queryError.message}`, {
+          logger.warn(`Skipping query linking for ${queryId}: ${queryError.message}`, {
             stack: queryError.stack
           });
         }

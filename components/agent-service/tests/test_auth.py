@@ -256,6 +256,9 @@ def test_an_unusable_answer_never_rearms_the_warm_cache_ttl(service_auth, monkey
 
     async def _counting_fetch():
         calls.append(1)
+        # Slow enough that the waiters reach the lock while this attempt
+        # is in flight — the branch they land on is the one INSIDE it.
+        await asyncio.sleep(0.01)
         return await fetch_by_shape[shape]()
 
     token = service_auth.mint(service_auth.claims())
@@ -264,22 +267,21 @@ def test_an_unusable_answer_never_rearms_the_warm_cache_ttl(service_auth, monkey
     aged_at = auth._jwks_fetched_at
 
     monkeypatch.setattr(auth, "_fetch_jwks_http", _counting_fetch)
-    assert _validate(token)["sub"] == service_auth.subject()
-    assert auth._jwks_fetched_at == aged_at
+
+    # The burst: every waiter passes the freshness check BEFORE the first
+    # attempt arms the outage window, so the waiters that reach the lock
+    # find the window armed there — and no second attempt is made.
+    async def _burst():
+        return await asyncio.gather(*(auth.validate_user_bearer(token) for _ in range(5)))
+
+    asyncio.run(_burst())
     assert len(calls) == 1
+    assert auth._jwks_fetched_at == aged_at
 
     # The requests inside the outage window are answered from the warm set,
     # without another attempt at the realm.
     for _ in range(4):
         assert _validate(token)["sub"] == service_auth.subject()
-    assert len(calls) == 1
-
-    # The bound holds under concurrency too: the waiters find the window
-    # armed when they reach the lock.
-    async def _burst():
-        return await asyncio.gather(*(auth.validate_user_bearer(token) for _ in range(5)))
-
-    asyncio.run(_burst())
     assert len(calls) == 1
 
     # The window lapses: the next request attempts the realm again.
@@ -358,6 +360,60 @@ def test_a_kid_miss_on_a_known_stale_set_is_the_typed_outage(service_auth, monke
 
     unknown_kid = service_auth.mint(service_auth.claims(), kid="no-such-key")
     with pytest.raises(auth.IdentityProviderUnavailable):
+        _validate(unknown_kid)
+
+
+def test_a_transport_failure_after_an_unusable_answer_keeps_the_stale_verdict(service_auth, monkeypatch):
+    """#2528: the transport shape presumes the realm's key set UNCHANGED —
+    but that presumption does not survive an unusable ANSWER: once the
+    realm has answered with nothing usable, its current key set is
+    unknown, and a realm that stops answering altogether does not make it
+    known again. The set keeps its stale age (the transport failure must
+    not re-arm it), the kid miss stays the typed outage, and the retries
+    stay bounded."""
+
+    async def _broken_fetch():
+        raise ConnectionError("keycloak unreachable")
+
+    good = service_auth.mint(service_auth.claims())
+    _validate(good)  # warms the cache
+    auth._jwks_fetched_at -= auth._JWKS_CACHE_TTL_SECONDS + 1
+
+    # The realm answers with nothing usable.
+    monkeypatch.setattr(auth, "_fetch_jwks_http", unusable_jwks_fetch)
+    assert _validate(good)["sub"] == service_auth.subject()
+    aged_at = auth._jwks_fetched_at
+
+    # The window lapses and the realm now stops answering at all.
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _broken_fetch)
+    auth._jwks_failed_at -= auth._JWKS_FAILURE_BACKOFF_SECONDS + 1
+    assert _validate(good)["sub"] == service_auth.subject()
+    assert auth._jwks_fetched_at == aged_at
+
+    unknown_kid = service_auth.mint(service_auth.claims(), kid="no-such-key")
+    with pytest.raises(auth.IdentityProviderUnavailable):
+        _validate(unknown_kid)
+
+
+def test_a_transport_failure_alone_keeps_the_cached_set_current(service_auth, monkeypatch):
+    """The transport shape's presumption, on its own: a realm that did not
+    answer leaves its key set unchanged, so the cached set stays CURRENT
+    (the failed attempt counts as the attempt for the TTL window) and a
+    kid miss is the honest 401 — the set is not stale."""
+
+    async def _broken_fetch():
+        raise ConnectionError("keycloak unreachable")
+
+    good = service_auth.mint(service_auth.claims())
+    _validate(good)  # warms the cache
+    auth._jwks_fetched_at -= auth._JWKS_CACHE_TTL_SECONDS + 1
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _broken_fetch)
+    assert _validate(good)["sub"] == service_auth.subject()
+    assert auth._cache_is_fresh(time.time())
+
+    unknown_kid = service_auth.mint(service_auth.claims(), kid="no-such-key")
+    with pytest.raises(auth.UserUnauthorized):
         _validate(unknown_kid)
 
 

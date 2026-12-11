@@ -333,9 +333,11 @@ class AdminDashboardService {
   }
 
   /**
-   * The boundary of the period a snapshot belongs to: the identity of a
+   * The UTC boundary of the period a snapshot belongs to: the identity of a
    * record is (period, boundary), so a poll within the same period updates
-   * the same row instead of adding one every 30 seconds.
+   * the same row instead of adding one every 30 seconds. UTC on purpose (a
+   * key must not depend on the host's timezone); legacy rows from before the
+   * boundary identity stay as history and are never matched again.
    * @param {Date} when
    * @param {string} period
    * @returns {string} an ISO timestamp

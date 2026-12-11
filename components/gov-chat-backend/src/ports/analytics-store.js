@@ -12,7 +12,7 @@
 // @property {(record: Object) => Promise<{updated: boolean, key?: string}>} saveRecord
 //   Persist a record under its (period, startDate) identity: update the record
 //   already there, or insert a new one. Reports which happened and, for an
-//   update, the key it touched.
+//   write it made, the key of the touched document (on an insert too).
 //
 // Implemented by the arangodb connector; injected by the host.
 //   A record without period or startDate carries no identity: it is appended, never updated.

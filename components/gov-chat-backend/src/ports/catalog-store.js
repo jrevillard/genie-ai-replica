@@ -2,8 +2,9 @@
 // rows of the categories and of the services. The collections, their
 // foreign-key fields and the stored document shape stay in the connector.
 //
-// Locale codes are expected ALREADY normalized by the caller (the service owns
-// the locale rule; the stored _key is built from it).
+// Locale rule: WRITE keys are built from the caller's already normalized
+// code (the service owns it); READ filters are case-insensitive in the
+// connector, so any case is accepted there.
 //
 // @typedef {Object} CatalogStore
 // @property {(categoryId: string, locale: string) => Promise<{catKey: string, name: string|null, children: Array<string|null>}|null>} findCategoryWithServices

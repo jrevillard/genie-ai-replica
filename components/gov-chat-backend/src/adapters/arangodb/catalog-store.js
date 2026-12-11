@@ -13,8 +13,8 @@ const { NotFoundError } = require('../../domain/errors');
  */
 function createCatalogStore({ getDb }) {
   const all = (query) => drain(getDb(), query);
-  // The translation rows carry lower-case codes: the adapter owns the
-  // normalization so every method accepts any case.
+  // The translation rows are stored UPPER-CASE ('EN', 'FR'): the adapter
+  // lower-cases the requested locale so every read compares case-insensitively.
   const lowerLocale = (locale) => String(locale).toLowerCase();
 
   // The EN row always comes from the English name (the SSOT).

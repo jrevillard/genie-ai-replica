@@ -95,6 +95,30 @@ describe('openRepositoryDocument', () => {
   });
 });
 
+describe('openOkfConcept (popup guard)', () => {
+  const originalOpen = window.open;
+  const originalCreate = URL.createObjectURL;
+  const originalRevoke = URL.revokeObjectURL;
+
+  beforeEach(() => {
+    conceptService.get.mockReset();
+  });
+  afterEach(() => {
+    window.open = originalOpen;
+    URL.createObjectURL = originalCreate;
+    URL.revokeObjectURL = originalRevoke;
+  });
+
+  it('answers a failure when the popup is blocked — a swallowed tab is not a success', async () => {
+    conceptService.get.mockResolvedValueOnce({ frontmatter: { title: 'Alpha' }, body: '# Alpha' });
+    URL.createObjectURL = jest.fn(() => 'blob:mock');
+    URL.revokeObjectURL = jest.fn();
+    window.open = jest.fn(() => null);
+    await expect(openOkfConcept('repo-1', 'alpha_concept')).rejects.toThrow();
+    expect(URL.createObjectURL).toHaveBeenCalled();
+  });
+});
+
 // ---------------------------------------------------------------------------
 // CAP-4 (W5): the ORIGINAL SOURCE flow. A concept's narrowed sources[] name
 // doc-repository documents; those open through the legacy fetch-blob flow,
@@ -180,7 +204,9 @@ describe('OKF concept flows (document-opener)', () => {
     const createObjectURL = jest.fn(() => 'blob:concept');
     URL.createObjectURL = createObjectURL;
     URL.revokeObjectURL = jest.fn();
-    window.open = jest.fn();
+    // window.open answers the opened WindowProxy or null when blocked —
+    // the stub mirrors the real contract, or the popup guard would fire.
+    window.open = jest.fn(() => ({}));
     // jsdom's Blob lacks .text() — carry the constructor parts on the instance.
     const RealBlob = global.Blob;
     global.Blob = class extends RealBlob {
@@ -342,13 +368,17 @@ describe('resolveOkfRepoId', () => {
     });
   });
 
-  it('answers session-dead when the session is gone — the login redirect is the feedback', async () => {
+  it('answers failed when the session is rejected — the login redirect is not guaranteed', async () => {
+    // httpService redirects only when the stored user is missing or expired;
+    // a rejected token with a valid stored user answers 401 with NO redirect,
+    // so the failure must still be ANSWERED (generic open error), never
+    // swallowed as a silent session hand-off.
     const err = new Error('unauthorized');
     err.status = 401;
     conceptService.resolveRepo.mockRejectedValueOnce(err);
     await expect(resolveOkfRepoId('alpha_concept')).resolves.toEqual({
       repoId: null,
-      status: 'session-dead'
+      status: 'failed'
     });
   });
 
@@ -375,7 +405,11 @@ describe('okfRepoFailureNotice', () => {
     });
   });
 
-  it('gives nothing for a dead session — the notice must not claim the source is missing', () => {
-    expect(okfRepoFailureNotice('session-dead')).toBeNull();
+  it('answers every failure with the generic error — silence is never an answer', () => {
+    expect(okfRepoFailureNotice('failed')).toEqual({
+      level: 'error',
+      key: 'chatbot.documentOpenError',
+      fallback: 'Could not open the document'
+    });
   });
 });

@@ -480,6 +480,10 @@ export default {
             return;
           }
           repoId = outcome.repoId;
+          // The row keeps the resolved repository (the same graft the
+          // restore path's repair dispatch runs): the next tap on this row
+          // rides it instead of a second resolve-repo round trip.
+          doc.repoId = repoId;
         }
         try {
           await openOkfConcept(repoId, conceptId);

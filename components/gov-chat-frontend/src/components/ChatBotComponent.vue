@@ -1558,6 +1558,10 @@ export default {
             return;
           }
           repoId = outcome.repoId;
+          // The row keeps the resolved repository (the same graft the
+          // restore path's repair dispatch runs): the next tap on this row
+          // rides it instead of a second resolve-repo round trip.
+          doc.repoId = repoId;
         }
         try {
           await openOkfConcept(repoId, conceptId);
@@ -1654,6 +1658,9 @@ export default {
           return;
         }
         repoId = outcome.repoId;
+        // The row keeps the resolved repository: the next tap rides it
+        // instead of a second resolve-repo round trip.
+        doc.repoId = repoId;
         // The resolution carries NO version pin: the resolver answers the
         // CURRENT bundle, and pinning to it could never produce a verdict
         // (the mobile opener's rule, okf_citation_open.dart).

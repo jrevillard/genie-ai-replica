@@ -6289,13 +6289,13 @@ describe('CAP-3 okf-concept open branch', () => {
     expect(mockNotificationInfo).not.toHaveBeenCalled();
   });
 
-  it('a concept whose resolution meets a dead session answers no notice at all', async () => {
+  it('a concept whose resolution meets a rejected session answers the generic open error', async () => {
     const wrapper = createChatBotWrapper();
     documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: null, status: 'session-dead' });
     await wrapper.vm.openSourceDocument({ id: 'old_concept', source: 'okf-concept', repoId: null, url: '' });
     expect(documentOpener.openOkfConcept).not.toHaveBeenCalled();
     expect(mockNotificationInfo).not.toHaveBeenCalled();
-    expect(mockNotificationError).not.toHaveBeenCalled();
+    expect(mockNotificationError).toHaveBeenCalled();
   });
 
   it('a concept the store settled as unavailable never re-queries the resolver', async () => {
@@ -6613,19 +6613,35 @@ describe('W9 browse affordance (answer cards)', () => {
     dispatchSpy.mockRestore();
   });
 
-  it('a dead session answers no notice at all — the login redirect is the feedback', async () => {
+  it('a rejected session answers the generic open error — the redirect is not guaranteed', async () => {
     const wrapper = createChatBotWrapper();
     const vm = wrapper.vm;
     documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: null, status: 'session-dead' });
     const dispatchSpy = jest.spyOn(vm.$store, 'dispatch');
     await vm.browseSourceTree({ id: 'alpha_concept', source: 'okf-concept', repoId: null });
-    // A dead session answers nothing AND opens nothing.
+    // A 401 whose redirect never fires (a valid stored user, a revoked
+    // token) must still be ANSWERED: silence is never an answer.
     expect(mockNotificationInfo).not.toHaveBeenCalled();
-    expect(mockNotificationError).not.toHaveBeenCalled();
+    expect(mockNotificationError).toHaveBeenCalled();
     expect(dispatchSpy).not.toHaveBeenCalledWith(
       'okf/openConceptBrowser',
       expect.objectContaining({ conceptId: 'alpha_concept' })
     );
+    dispatchSpy.mockRestore();
+  });
+
+  it('the resolved repository is written back onto the row — one resolve-repo per concept', async () => {
+    const wrapper = createChatBotWrapper();
+    const vm = wrapper.vm;
+    const doc = { id: 'alpha_concept', source: 'okf-concept', repoId: null };
+    documentOpener.resolveOkfRepoId.mockResolvedValue({ repoId: 'repo-9', status: 'resolved' });
+    const dispatchSpy = jest.spyOn(vm.$store, 'dispatch');
+    await vm.browseSourceTree(doc);
+    await vm.browseSourceTree(doc);
+    // The second tap must ride the row's written-back repository, not a
+    // second resolve-repo round trip.
+    expect(documentOpener.resolveOkfRepoId).toHaveBeenCalledTimes(1);
+    expect(doc.repoId).toBe('repo-9');
     dispatchSpy.mockRestore();
   });
 

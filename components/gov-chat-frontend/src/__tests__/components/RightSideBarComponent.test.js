@@ -284,12 +284,14 @@ describe('CAP-3 okf-concept sidebar branch', () => {
     expect(wrapper.emitted('open-document')).toBeUndefined();
   });
 
-  it('openDocument answers no notice when the resolution meets a dead session', async () => {
+  it('openDocument answers the generic open error when the resolution meets a rejected session', async () => {
     const wrapper = mountSidebar();
     documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: null, status: 'session-dead' });
     await wrapper.vm.openDocument({ id: 'old_concept', source: 'okf-concept', repoId: null, url: '' });
+    // Silence is never an answer: a 401 whose redirect never fires must
+    // still be surfaced.
     expect(notificationService.info).not.toHaveBeenCalled();
-    expect(notificationService.error).not.toHaveBeenCalled();
+    expect(notificationService.error).toHaveBeenCalled();
   });
 
   it('openDocument opens an external url with noopener — the opener must not leak to it', async () => {

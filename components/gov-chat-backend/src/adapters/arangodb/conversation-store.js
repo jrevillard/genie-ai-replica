@@ -50,6 +50,7 @@ function createConversationStore({ getDb }) {
   // instead of throwing.
   const userDocId = (userKey) => (userKey == null ? null : `users/${documentKey(userKey)}`);
   const conversationDocId = (conversationId) => `conversations/${documentKey(conversationId)}`;
+  const categoryDocId = (categoryId) => `serviceCategories/${documentKey(categoryId)}`;
   // Only the queries/ prefix names the queries collection; a foreign prefix
   // is a miss, never a lookup of another collection's key.
   const queryDocKey = (queryId) => {
@@ -65,6 +66,13 @@ function createConversationStore({ getDb }) {
     getDb()
       .query(query)
       .then((cursor) => cursor.all());
+  // One existence idiom for every edge collection. The AQL must answer one
+  // batch (LIMIT 1): inside a transaction step only the first arangojs call
+  // carries the transaction id.
+  const edgeExists = async (query) => {
+    const cursor = await getDb().query(query);
+    return Boolean(await cursor.next());
+  };
 
   return {
     async findConversationDetail(conversationId) {
@@ -745,23 +753,21 @@ function createConversationStore({ getDb }) {
     },
 
     async hasFolderAccess(folderId, userKey) {
-      const cursor = await getDb().query(aql`
+      return edgeExists(aql`
         FOR edge IN userFolders
           FILTER edge._to == ${'folders/' + documentKey(folderId)} AND edge._from == ${userDocId(userKey)}
           LIMIT 1
           RETURN 1
       `);
-      return Boolean(await cursor.next());
     },
 
     async hasConversationAccess(conversationId, userKey) {
-      const cursor = await getDb().query(aql`
+      return edgeExists(aql`
         FOR edge IN userConversations
-          FILTER edge._to == ${'conversations/' + documentKey(conversationId)} AND edge._from == ${userDocId(userKey)}
+          FILTER edge._to == ${conversationDocId(conversationId)} AND edge._from == ${userDocId(userKey)}
           LIMIT 1
           RETURN 1
       `);
-      return Boolean(await cursor.next());
     },
 
     async findMembershipEdgeByConversation(conversationId) {
@@ -986,12 +992,61 @@ function createConversationStore({ getDb }) {
         });
     },
 
+    async ensureConversationCategory(conversationId, categoryId) {
+      const db = getDb();
+      const convKey = documentKey(conversationId);
+      const convFullId = conversationDocId(convKey);
+      const catFullId = categoryDocId(categoryId);
+
+      const nameCursor = await db.query(aql`
+        FOR cat IN serviceCategories
+          FILTER cat._key == ${documentKey(categoryId)}
+          RETURN cat.nameEN
+      `);
+      const name = await nameCursor.next();
+      // No name, no link: an edge toward a missing category is worse than none.
+      // Best effort: the check runs before the transaction (a category deleted
+      // in between still gets its edge).
+      if (!name) return { linked: false, reason: 'unknown-category' };
+
+      // One operation, one transaction: the edge and the displayed name are
+      // two representations of one fact and cannot be written apart.
+      return inTransaction(db, ['conversationCategories', 'conversations'], async (trx) => {
+        const exists = await trx.step(() =>
+          edgeExists(aql`
+          FOR edge IN conversationCategories
+            FILTER edge._from == ${convFullId} AND edge._to == ${catFullId}
+            LIMIT 1
+            RETURN 1
+        `)
+        );
+        if (!exists) {
+          await trx.step(() =>
+            db.query(aql`
+              INSERT { _from: ${convFullId}, _to: ${catFullId}, relevanceScore: 1.0 } INTO conversationCategories
+            `)
+          );
+        }
+        const updated = await trx.step(async () => {
+          const cursor = await db.query(aql`
+            FOR conv IN conversations
+              FILTER conv._key == ${convKey}
+              UPDATE conv WITH { category: ${name} } IN conversations
+              RETURN NEW._key
+          `);
+          return cursor.next();
+        });
+        // The conversation may have been deleted meanwhile: say so.
+        return updated ? { linked: true } : { linked: false, reason: 'conversation-gone' };
+      });
+    },
+
     async saveConversationCategory({ conversationKey, categoryId, relevanceScore = 1.0 }) {
       return getDb()
         .collection('conversationCategories')
         .save({
           _from: conversationDocId(conversationKey),
-          _to: `serviceCategories/${documentKey(categoryId)}`,
+          _to: categoryDocId(categoryId),
           relevanceScore
         });
     },
@@ -1017,7 +1072,7 @@ function createConversationStore({ getDb }) {
         return trx.step(() =>
           db.collection('conversationCategories').save({
             _from: convFullId,
-            _to: `serviceCategories/${documentKey(categoryId)}`,
+            _to: categoryDocId(categoryId),
             relevanceScore
           })
         );

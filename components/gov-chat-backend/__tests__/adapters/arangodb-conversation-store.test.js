@@ -1100,6 +1100,48 @@ describe('adapters/arangodb conversation-store', () => {
     expect(trx.commit).toHaveBeenCalled();
   });
 
+  it('ensures the category edge and the displayed name together', async () => {
+    const db = fakeDb();
+    const trx = fakeTransaction();
+    db.beginTransaction = jest.fn().mockResolvedValue(trx);
+    db.query.mockImplementation((template) => {
+      const text = template.query;
+      if (text.includes('IN serviceCategories'))
+        return Promise.resolve({ next: jest.fn().mockResolvedValue('Health') });
+      if (text.includes('LIMIT 1') && text.includes('conversationCategories'))
+        return Promise.resolve({ next: jest.fn().mockResolvedValue(null) });
+      if (text.includes('UPDATE conv WITH')) return Promise.resolve({ next: jest.fn().mockResolvedValue('c1') });
+      return Promise.resolve({ next: jest.fn().mockResolvedValue(null) });
+    });
+
+    await expect(
+      createConversationStore({ getDb: () => db }).ensureConversationCategory('conversations/c1', 'cat1')
+    ).resolves.toEqual({ linked: true });
+
+    const templates = db.query.mock.calls.map(([template]) => template);
+    const insert = templates.find((template) => template.query.includes('INSERT {'));
+    expect(Object.values(insert.bindVars)).toEqual(
+      expect.arrayContaining(['conversations/c1', 'serviceCategories/cat1'])
+    );
+    const update = templates.find((template) => template.query.includes('UPDATE conv WITH'));
+    expect(Object.values(update.bindVars)).toContain('Health');
+    expect(db.beginTransaction.mock.calls[0][0].write).toEqual(
+      expect.arrayContaining(['conversationCategories', 'conversations'])
+    );
+    expect(trx.commit).toHaveBeenCalled();
+  });
+
+  it('writes nothing toward an unknown category', async () => {
+    const db = fakeDb();
+    db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(null) });
+
+    await expect(
+      createConversationStore({ getDb: () => db }).ensureConversationCategory('c1', 'ghost')
+    ).resolves.toEqual({ linked: false, reason: 'unknown-category' });
+    // Only the name lookup ran: no edge, no document update.
+    expect(db.query).toHaveBeenCalledTimes(1);
+  });
+
   it('binds each query the identifier it filters on', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });

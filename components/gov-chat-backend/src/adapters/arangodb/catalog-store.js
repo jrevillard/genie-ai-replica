@@ -5,6 +5,7 @@
 const { aql } = require('arangojs');
 const { drain } = require('./cursor');
 const { documentKey } = require('./document-key');
+const { localeKey, localeFilter } = require('../../domain/catalog/locale');
 const { isExpectedAbsence } = require('../../../shared-lib/arango-absence');
 const { NotFoundError } = require('../../domain/errors');
 
@@ -15,7 +16,9 @@ function createCatalogStore({ getDb }) {
   const all = (query) => drain(getDb(), query);
   // The translation rows are stored UPPER-CASE ('EN', 'FR'): the adapter
   // lower-cases the requested locale so every read compares case-insensitively.
-  const lowerLocale = (locale) => String(locale).toLowerCase();
+  // One locale rule, shared with the service (src/domain/catalog/locale):
+  // stored keys are UPPER-CASE, read filters LOWER-CASE.
+  const lowerLocale = localeFilter;
 
   // The EN row always comes from the English name (the SSOT).
   // `languageCode` is normalized here as well as in the catalog service: the
@@ -24,7 +27,7 @@ function createCatalogStore({ getDb }) {
   const buildDoc = (ownerKey, fkField, trans) => {
     // The key is case-sensitive while the reads are not: normalizing HERE
     // keeps one row per language even for a caller that did not.
-    const locale = String(trans.languageCode).trim().toUpperCase();
+    const locale = localeKey(trans.languageCode);
     return {
       _key: `${documentKey(ownerKey)}_${locale}`,
       [fkField]: documentKey(ownerKey),

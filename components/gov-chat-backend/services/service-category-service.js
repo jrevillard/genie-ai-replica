@@ -2,6 +2,7 @@ require('dotenv').config();
 const { aql } = require('arangojs');
 const { logger, dbService, isExpectedAbsence } = require('../shared-lib');
 const { NotFoundError, ValidationError, isClientError } = require('../middleware/errors');
+const { localeKey } = require('../src/domain/catalog/locale');
 
 class ServiceCategoryService {
   constructor() {
@@ -196,7 +197,7 @@ class ServiceCategoryService {
    * @returns {String} The uppercased, trimmed code.
    */
   _normalizeLocale(code) {
-    return code.trim().toUpperCase();
+    return localeKey(code);
   }
 
   /**

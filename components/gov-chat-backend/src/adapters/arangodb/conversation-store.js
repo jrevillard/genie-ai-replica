@@ -3,6 +3,7 @@
 // its logging and error policy.
 const { aql } = require('arangojs');
 const { documentKey } = require('./document-key');
+const { NotFoundError } = require('../../domain/errors');
 
 // One transaction lifecycle for the connector's multi-write operations.
 async function inTransaction(db, write, action) {
@@ -48,6 +49,17 @@ function createConversationStore({ getDb }) {
   // instead of throwing.
   const userDocId = (userKey) => (userKey == null ? null : `users/${documentKey(userKey)}`);
   const conversationDocId = (conversationId) => `conversations/${documentKey(conversationId)}`;
+  // Only the queries/ prefix names the queries collection; a foreign prefix
+  // is a miss, never a lookup of another collection's key.
+  const queryDocKey = (queryId) => {
+    const key = documentKey(queryId);
+    // A prefixed id must name exactly this collection and one key: a copied
+    // edge id (queries/q1/messages/m2) must not resolve to m2.
+    if (typeof queryId === 'string' && queryId.includes('/') && queryId !== `queries/${key}`) {
+      throw new NotFoundError(`Query ${queryId} not found`);
+    }
+    return key;
+  };
   const all = (query) =>
     getDb()
       .query(query)
@@ -159,8 +171,7 @@ function createConversationStore({ getDb }) {
     },
 
     async findQueryOwner(queryId) {
-      const queryKey = documentKey(queryId);
-      const ownerIds = await all(aql`FOR q IN queries FILTER q._key == ${queryKey} RETURN q.userId`);
+      const ownerIds = await all(aql`FOR q IN queries FILTER q._key == ${documentKey(queryId)} RETURN q.userId`);
       // `found` is separate from the owner: a document without userId exists
       // but has no owner to compare against.
       return { found: ownerIds.length > 0, ownerId: ownerIds[0] };
@@ -578,6 +589,20 @@ function createConversationStore({ getDb }) {
           FILTER edge._to == ${'conversations/' + documentKey(conversationId)} AND edge.role == 'owner'
           UPDATE edge WITH { lastViewedAt: ${new Date().toISOString()} } IN userConversations
       `);
+    },
+
+    async findQuery(queryId) {
+      const key = queryDocKey(queryId);
+      try {
+        return await getDb().collection('queries').document(key);
+      } catch (error) {
+        // 1202 = document not found; a 404 for a missing collection or
+        // database is an infrastructure fault and stays a 500.
+        if (error.errorNum === 1202) {
+          throw new NotFoundError(`Query ${key} not found`);
+        }
+        throw error;
+      }
     },
 
     async ensureMessageQueryLink({ queryId, messageId, responseType, confidenceScore }) {

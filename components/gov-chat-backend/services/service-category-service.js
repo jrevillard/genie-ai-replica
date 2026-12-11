@@ -37,7 +37,9 @@ class ServiceCategoryService {
         'findServiceTranslations',
         'listCategoriesWithServices',
         'listAdminCategoriesWithServices',
-        'findCategoryWithServices'
+        'findCategoryWithServices',
+        'deleteCategoryGraph',
+        'deleteServiceGraph'
       ]) {
         if (typeof this.catalogStore[method] !== 'function') {
           throw new TypeError(`catalogStore does not implement the catalog-store port (${method})`);
@@ -487,6 +489,7 @@ class ServiceCategoryService {
    * @returns {Promise<Object>} Deletion result
    */
   async deleteCategory(categoryKey) {
+    await this.init();
     try {
       logger.info(`Deleting category ${categoryKey} and all related data`);
       if (!categoryKey) {
@@ -494,61 +497,11 @@ class ServiceCategoryService {
         throw new Error('Invalid category key');
       }
 
-      // Delete all service translations for services in this category
-      logger.info(`Deleting service translations for category ${categoryKey}`);
-      await this.db.query(aql`
-        FOR edge IN categoryServices
-          FILTER edge._from == ${`serviceCategories/${categoryKey}`}
-          LET service = DOCUMENT(edge._to)
-          FOR trans IN serviceTranslations
-            FILTER trans.serviceId == service._key
-            REMOVE trans IN serviceTranslations
-      `);
-
-      // Delete the services' translation-graph edges (#1185) — BEFORE the
-      // services themselves are removed, so the edges' `_from` anchors are
-      // still resolvable: the graph must not keep links to translation
-      // documents this delete removes.
-      logger.info(`Deleting service translation edges for category ${categoryKey}`);
-      await this.db.query(aql`
-        FOR edge IN categoryServices
-          FILTER edge._from == ${`serviceCategories/${categoryKey}`}
-          LET service = DOCUMENT(edge._to)
-          FOR tedge IN serviceTranslationsEdge
-            FILTER tedge._from == service._id
-            REMOVE tedge IN serviceTranslationsEdge
-      `);
-
-      // Delete all services and edges
-      logger.info(`Deleting services and edges for category ${categoryKey}`);
-      await this.db.query(aql`
-        FOR edge IN categoryServices
-          FILTER edge._from == ${`serviceCategories/${categoryKey}`}
-          LET service = DOCUMENT(edge._to)
-          REMOVE edge IN categoryServices
-          REMOVE service IN services
-      `);
-
-      // Delete category translations
-      logger.info(`Deleting category translations for category ${categoryKey}`);
-      await this.db.query(aql`
-        FOR trans IN serviceCategoryTranslations
-          FILTER trans.serviceCategoryId == ${categoryKey}
-          REMOVE trans IN serviceCategoryTranslations
-      `);
-
-      // Delete the category's own translation edges (#1185): the graph
-      // must not keep links to the category translation documents just
-      // removed above.
-      logger.info(`Deleting category translation edges for ${categoryKey}`);
-      await this.db.query(aql`
-        FOR edge IN serviceCategoryTranslationsEdge
-          FILTER edge._from == ${`serviceCategories/${categoryKey}`}
-          REMOVE edge IN serviceCategoryTranslationsEdge
-      `);
-
-      // Delete the category itself
-      const result = await this.serviceCategories.remove(categoryKey);
+      // The cascade (translation rows, their graph edges, the services and
+      // their edges, the category's own rows and edges, then the document)
+      // is the connector's: it owns the collections and the order that keeps
+      // the translation graph resolvable (#1185).
+      const result = await this.catalogStore.deleteCategoryGraph(categoryKey);
       logger.info(`Category deleted successfully: ${categoryKey}`);
       return result;
     } catch (error) {
@@ -576,34 +529,9 @@ class ServiceCategoryService {
       // error middleware would render it a 500.
       await this.catalogStore.findService(serviceKey);
 
-      // 1. Delete all translations for this service
-      await this.db.query(aql`
-      FOR trans IN serviceTranslations
-        FILTER trans.serviceId == ${serviceKey}
-        REMOVE trans IN serviceTranslations
-    `);
-      logger.info(`Deleted translations for service ${serviceKey}`);
-
-      // 1b. Delete the translation-graph edges pointing at this service's
-      // translations (#1185): the graph must not keep links to the
-      // translation documents step 1 just removed.
-      await this.db.query(aql`
-      FOR edge IN serviceTranslationsEdge
-        FILTER edge._from == ${'services/' + serviceKey}
-        REMOVE edge IN serviceTranslationsEdge
-    `);
-      logger.info(`Deleted translation edges for service ${serviceKey}`);
-
-      // 2. Delete the edge connecting the category to this service
-      await this.db.query(aql`
-      FOR edge IN categoryServices
-        FILTER edge._to == ${'services/' + serviceKey}
-        REMOVE edge IN categoryServices
-    `);
-      logger.info(`Deleted edge for service ${serviceKey}`);
-
-      // 3. Delete the service document itself
-      await this.services.remove(serviceKey);
+      // The cascade (translation rows, their graph edges, the category edge,
+      // then the document) is the connector's.
+      await this.catalogStore.deleteServiceGraph(serviceKey);
       logger.info(`Service document ${serviceKey} deleted successfully`);
 
       return { _key: serviceKey, status: 'deleted' };

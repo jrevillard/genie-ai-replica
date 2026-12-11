@@ -129,4 +129,67 @@ describe('adapters/arangodb catalog-store', () => {
     // The keep set is the second-to-last bind (the collection is last).
     expect(Object.values(db.query.mock.calls[1][0].bindVars).at(-1)).toEqual(['svc1_EN']);
   });
+
+  describe('cascade deletes', () => {
+    function fakeDeleteDb(removed) {
+      const query = jest.fn().mockResolvedValue({});
+      const collections = {};
+      const collection = jest.fn((name) => (collections[name] ||= { remove: jest.fn().mockResolvedValue(removed) }));
+      return { query, collection, collections };
+    }
+
+    it('removes a category cascade in graph-safe order, then the document', async () => {
+      const db = fakeDeleteDb({ _key: 'c1' });
+
+      const result = await createCatalogStore({ getDb: () => db }).deleteCategoryGraph('serviceCategories/c1');
+
+      expect(result).toEqual({ _key: 'c1' });
+      // A full document id is normalized by the adapter.
+      expect(db.collections.serviceCategories.remove).toHaveBeenCalledWith('c1');
+      const texts = db.query.mock.calls.map(([t]) => t.query);
+      expect(texts).toHaveLength(5);
+      expect(texts[0]).toContain('REMOVE trans IN serviceTranslations');
+      expect(texts[1]).toContain('REMOVE tedge IN serviceTranslationsEdge');
+      expect(texts[2]).toMatch(/REMOVE edge IN categoryServices[\s\S]*REMOVE service IN services/);
+      expect(texts[3]).toContain('REMOVE trans IN serviceCategoryTranslations');
+      expect(texts[4]).toContain('REMOVE edge IN serviceCategoryTranslationsEdge');
+      // The services' translation edges go while the services still exist:
+      // the edge cleanup precedes the services removal.
+      expect(texts.findIndex((t) => t.includes('serviceTranslationsEdge'))).toBeLessThan(
+        texts.findIndex((t) => t.includes('REMOVE service IN services'))
+      );
+      // The category id reaches the filters in document-id form.
+      expect(Object.values(db.query.mock.calls[0][0].bindVars)).toContain('serviceCategories/c1');
+      expect(Object.values(db.query.mock.calls[3][0].bindVars)).toContain('c1');
+    });
+
+    it('removes a service cascade and normalizes a full document id', async () => {
+      const db = fakeDeleteDb({ _key: 's1' });
+
+      const result = await createCatalogStore({ getDb: () => db }).deleteServiceGraph('services/s1');
+
+      expect(result).toEqual({ _key: 's1' });
+      expect(db.collections.services.remove).toHaveBeenCalledWith('s1');
+      const texts = db.query.mock.calls.map(([t]) => t.query);
+      expect(texts).toHaveLength(3);
+      expect(texts[0]).toContain('REMOVE trans IN serviceTranslations');
+      expect(texts[1]).toContain('REMOVE edge IN serviceTranslationsEdge');
+      expect(texts[2]).toContain('REMOVE edge IN categoryServices');
+      // The stored foreign keys are bare; the edge anchors are full ids.
+      expect(Object.values(db.query.mock.calls[0][0].bindVars)).toContain('s1');
+      expect(Object.values(db.query.mock.calls[1][0].bindVars)).toContain('services/s1');
+      expect(Object.values(db.query.mock.calls[2][0].bindVars)).toContain('services/s1');
+    });
+
+    it('answers the domain 404, with the driver cause, when the document vanished', async () => {
+      const db = fakeDb();
+      const driverError = Object.assign(new Error('document not found'), { code: 404, errorNum: 1202 });
+      db.collection.mockImplementation(() => ({ remove: jest.fn().mockRejectedValue(driverError) }));
+
+      await expect(createCatalogStore({ getDb: () => db }).deleteServiceGraph('s1')).rejects.toMatchObject({
+        statusCode: 404,
+        cause: driverError
+      });
+    });
+  });
 });

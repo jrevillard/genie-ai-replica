@@ -839,6 +839,18 @@ describe('ServiceCategoryService', () => {
     it('should throw Error when categoryKey is missing', async () => {
       await expect(service.deleteCategory(null)).rejects.toThrow('Invalid category key');
     });
+
+    it('delegates the cascade to the catalog store, not to the db', async () => {
+      const spy = jest.spyOn(service.catalogStore, 'deleteCategoryGraph').mockResolvedValue({ _key: 'cat-1' });
+
+      const result = await service.deleteCategory('cat-1');
+
+      expect(spy).toHaveBeenCalledWith('cat-1');
+      expect(mockDb.query).not.toHaveBeenCalled();
+      expect(mockServiceCategories.remove).not.toHaveBeenCalled();
+      expect(result).toEqual({ _key: 'cat-1' });
+      spy.mockRestore();
+    });
   });
 
   describe('deleteService', () => {
@@ -873,6 +885,18 @@ describe('ServiceCategoryService', () => {
 
     it('should throw Error when serviceKey is missing', async () => {
       await expect(service.deleteService(null)).rejects.toThrow('Invalid service key provided');
+    });
+
+    it('delegates the cascade to the catalog store, not to the db', async () => {
+      const spy = jest.spyOn(service.catalogStore, 'deleteServiceGraph').mockResolvedValue({ _key: 'svc-1' });
+
+      const result = await service.deleteService('svc-1');
+
+      expect(spy).toHaveBeenCalledWith('svc-1');
+      expect(mockDb.query).not.toHaveBeenCalled();
+      expect(mockServices.remove).not.toHaveBeenCalled();
+      expect(result).toEqual({ _key: 'svc-1', status: 'deleted' });
+      spy.mockRestore();
     });
 
     it('should handle delete errors', async () => {

@@ -85,13 +85,13 @@ class TranslationService {
       // The factory resolves the endpoint, so the logged endpoint below is
       // read back from the client that actually dialled it.
       this.cacheClient = createRedisCacheClient();
-      for (const method of ['get', 'set']) {
+      for (const method of ['get', 'set', 'on']) {
         if (typeof this.cacheClient[method] !== 'function') {
           throw new TypeError(`cacheClient connector does not implement the cache-client port (${method})`);
         }
       }
       logger.info(
-        `[TRANSLATION-CONFIG] Cache connecting to Redis at ${this.cacheClient.options.host}:${this.cacheClient.options.port}`
+        `[TRANSLATION-CONFIG] Cache connecting to Redis at ${this.cacheClient.options?.host}:${this.cacheClient.options?.port}`
       );
 
       this.cacheClient.on('error', (err) => {

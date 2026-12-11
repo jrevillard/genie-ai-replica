@@ -20,13 +20,18 @@ function createCatalogStore({ getDb }) {
   // The EN row always comes from the English name (the SSOT).
   // `languageCode` is expected already normalized by the caller (the catalog
   // service owns the locale rule; this connector only stores its key).
-  const buildDoc = (ownerKey, fkField, trans) => ({
-    _key: `${documentKey(ownerKey)}_${trans.languageCode}`,
-    [fkField]: documentKey(ownerKey),
-    languageCode: trans.languageCode,
-    translation: trans.translation.trim(),
-    isActive: true
-  });
+  const buildDoc = (ownerKey, fkField, trans) => {
+    // The key is case-sensitive while the reads are not: normalizing HERE
+    // keeps one row per language even for a caller that did not.
+    const locale = String(trans.languageCode).trim().toUpperCase();
+    return {
+      _key: `${documentKey(ownerKey)}_${locale}`,
+      [fkField]: documentKey(ownerKey),
+      languageCode: locale,
+      translation: trans.translation.trim(),
+      isActive: true
+    };
+  };
 
   async function upsertTranslations(collectionName, fkField, ownerKey, translations, englishName, replace) {
     const db = getDb();

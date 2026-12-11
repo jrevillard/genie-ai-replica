@@ -397,7 +397,9 @@ class AqlToSqlTranslator {
   _translateReturnProjection(expr) {
     const trimmed = expr.trim();
     const distinct = /^DISTINCT\s+/i.test(trimmed);
-    const payload = distinct ? trimmed.replace(/^DISTINCT\s+/i, '') : trimmed;
+    // .replace() is a no-op when the prefix is absent — one pattern, one
+    // strip.
+    const payload = trimmed.replace(/^DISTINCT\s+/i, '');
     const entries = this._splitProjectionEntries(payload);
     const projected = entries
       ? entries.map(({ alias, value }) => `${this._translateProjectionValue(value || alias)} AS ${alias}`).join(', ')
@@ -437,8 +439,8 @@ class AqlToSqlTranslator {
     }
     const returnSegment = segments.find((segment) => segment.keyword === 'RETURN');
     // No top-level RETURN (the query is not valid AQL): the first
-    // RETURN in the text is the old fallback, kept for that degenerate
-    // shape.
+    // RETURN in the text is the fallback the pre-!1400 code used for
+    // that degenerate shape.
     const returnExpr = returnSegment ? returnSegment.content : sql.match(/RETURN\s+(.+)/i)?.[1] || '';
     const translatedReturn = this._translateReturnProjection(returnExpr);
     const finalSql = `WITH ${withClauses.join(', ')} SELECT ${translatedReturn}`;
@@ -898,7 +900,7 @@ class AqlToSqlTranslator {
    *
    * @param {string} expr - the expression to rewrite
    * @param {RegExp} regex - a global regex
-   * @param {Function} replacer - (matchText, matchArray) => replacement
+   * @param {Function} replacer - (matchArray) => replacement
    * @returns {string} the rewritten expression
    */
   _replaceOutsideLiterals(expr, regex, replacer) {
@@ -908,7 +910,7 @@ class AqlToSqlTranslator {
     for (const match of expr.matchAll(regex)) {
       const start = match.index;
       if (spans.some(([from, to]) => start >= from && start < to)) continue;
-      result += expr.slice(last, start) + replacer(match[0], match);
+      result += expr.slice(last, start) + replacer(match);
       last = start + match[0].length;
     }
     return result + expr.slice(last);
@@ -923,7 +925,7 @@ class AqlToSqlTranslator {
       oldExpr = expr;
       for (const [key, value] of Object.entries(this.functionMap)) {
         const regex = new RegExp(`${escapeRegExp(key)}\\s*\\(\\s*([^)]*)\\s*\\)`, 'gi'); // nosemgrep: eslint.detect-non-literal-regexp
-        expr = this._replaceOutsideLiterals(expr, regex, (m, match) => {
+        expr = this._replaceOutsideLiterals(expr, regex, (match) => {
           const argArr = this._splitTopLevel(match[1]);
           const translatedArgs = argArr.map((arg) => this._translateExpression(arg.trim()));
           if (typeof value === 'function') {

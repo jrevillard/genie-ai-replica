@@ -35,7 +35,10 @@ jest.mock(
       error: jest.fn(),
       warn: jest.fn(),
       debug: jest.fn()
-    }
+    },
+    // Re-export the real one (pure, no deps): the service reads its env
+    // policy at load time.
+    parsePositiveInt: require('../../../shared/lib/validation-utils').parsePositiveInt
   }),
   { virtual: true }
 );

@@ -38,7 +38,8 @@ describe('intoBatches', () => {
 
 describe('planTranslationUnits', () => {
   test('splits each value into edges and batches the cores', () => {
-    const { edges, cores, batches } = planTranslationUnits([': Choose hives.', ' Really?'], 2);
+    const { edges, batches } = planTranslationUnits([': Choose hives.', ' Really?'], 2);
+    const cores = edges.map((edge) => edge.core);
 
     expect(edges).toEqual([
       { lead: ': ', core: 'Choose hives.', trail: '' },
@@ -49,7 +50,7 @@ describe('planTranslationUnits', () => {
   });
 
   test('an empty input plans no work', () => {
-    expect(planTranslationUnits([], 5)).toEqual({ edges: [], cores: [], batches: [] });
+    expect(planTranslationUnits([], 5)).toEqual({ edges: [], batches: [] });
   });
 });
 

@@ -50,13 +50,18 @@ function intoBatches(items, batchCount) {
  *
  * @param {string[]} values - The text node values, in document order.
  * @param {number} batchCount - The desired number of parallel batches (clamped to >= 1).
- * @returns {{edges: Array<{lead: string, core: string, trail: string}>, cores: string[], batches: string[][]}}
- *   The edges per node, the cores in the same order, and the batched cores.
+ * @returns {{edges: Array<{lead: string, core: string, trail: string}>, batches: string[][]}}
+ *   The edges per node and the batched cores (in the nodes' order).
  */
 function planTranslationUnits(values, batchCount) {
   const edges = values.map((value) => splitEdges(value));
-  const cores = edges.map((edge) => edge.core);
-  return { edges, cores, batches: intoBatches(cores, batchCount) };
+  return {
+    edges,
+    batches: intoBatches(
+      edges.map((edge) => edge.core),
+      batchCount
+    )
+  };
 }
 
 /**
@@ -75,4 +80,15 @@ function applyTranslations(edges, translations) {
   return edges.map((edge, index) => edge.lead + (translations[index] || '') + edge.trail);
 }
 
-module.exports = { intoBatches, planTranslationUnits, applyTranslations };
+/**
+ * Flattens the translated batches back into the nodes' order. The invariant
+ * this keeps is the one batching promises: a contiguous partition, flattened
+ * in batch order, is the original order.
+ * @param {string[][]} batches
+ * @returns {string[]}
+ */
+function flattenBatches(batches) {
+  return batches.flat();
+}
+
+module.exports = { intoBatches, planTranslationUnits, applyTranslations, flattenBatches };

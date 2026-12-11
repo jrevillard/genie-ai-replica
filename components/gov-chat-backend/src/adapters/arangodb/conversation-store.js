@@ -3,6 +3,7 @@
 // its logging and error policy.
 const { aql } = require('arangojs');
 const { documentKey } = require('./document-key');
+const { drain } = require('./cursor');
 const { NotFoundError } = require('../../domain/errors');
 const { isExpectedAbsence } = require('../../../shared-lib/arango-absence');
 
@@ -62,10 +63,7 @@ function createConversationStore({ getDb }) {
     }
     return key;
   };
-  const all = (query) =>
-    getDb()
-      .query(query)
-      .then((cursor) => cursor.all());
+  const all = (query) => drain(getDb(), query);
   // One existence idiom for every edge collection. The AQL must answer one
   // batch (LIMIT 1): inside a transaction step only the first arangojs call
   // carries the transaction id.

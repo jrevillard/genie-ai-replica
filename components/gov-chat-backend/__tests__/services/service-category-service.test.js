@@ -115,6 +115,19 @@ describe('ServiceCategoryService', () => {
   });
 
   describe('init', () => {
+    afterEach(() => jest.dontMock('../../src/adapters/arangodb/catalog-store'));
+
+    it('refuses a catalog store without a port method', async () => {
+      jest.doMock('../../src/adapters/arangodb/catalog-store', () => ({ createCatalogStore: () => ({}) }));
+      let svc;
+      jest.isolateModules(() => {
+        svc = require('../../services/service-category-service');
+      });
+      svc.initialized = false;
+
+      await expect(svc.init()).rejects.toThrow(/does not implement the catalog-store port/);
+    });
+
     it('should initialize the collections it uses', async () => {
       expect(mockDb.collection).toHaveBeenCalledWith('serviceCategories');
       expect(mockDb.collection).toHaveBeenCalledWith('services');

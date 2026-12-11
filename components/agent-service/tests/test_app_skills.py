@@ -11,10 +11,9 @@ import json
 import pytest
 from conftest import REQUIRED_KNOBS, ScriptedLoopModel, adapters_stub
 from fastapi.testclient import TestClient
+from fixtures.local_lane import LocalLane
 
 import app as app_module
-
-from fixtures.local_lane import LocalLane
 from capabilities.model import ModelTurn
 
 # The #2369 ingress: this suite exercises the run machinery, not the door.

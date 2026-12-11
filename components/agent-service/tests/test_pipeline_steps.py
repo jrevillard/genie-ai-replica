@@ -22,6 +22,7 @@ from conftest import (
     orchestrator_config,
     run_budget,
 )
+from fixtures.local_lane import LocalLane
 
 from agent.budget import RunBudgetMonitor
 from agent.cancellation import CancellationToken
@@ -34,7 +35,6 @@ from agent.runtime import OUTCOME_ERROR, OUTCOME_PAUSED, RunResult, build_run_in
 from agent.sources import McpToolBinding, McpToolSource
 from capabilities.contract import CallerContext
 from capabilities.model import ModelTurn, ToolCallRequest
-from fixtures.local_lane import LocalLane
 from pipelines.base import (
     PAUSE_SLOT_MARKER,
     PAUSE_STEP_KIND,

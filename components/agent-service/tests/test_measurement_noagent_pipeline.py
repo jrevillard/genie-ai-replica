@@ -15,12 +15,12 @@ import asyncio
 import atexit
 import logging
 import math
-import os
 import shutil
 import tempfile
 
 import pytest
 from conftest import VENDORED_REGISTRY_PATH, FakeConceptSource, FakeMetadataSource, PreparationFakeTransport
+from fixtures.local_lane import LocalLane
 
 from agent.config import NoAgentConfig
 from agent.lane import LaneBusyError
@@ -36,7 +36,6 @@ from capabilities.contract import (
     SearchHit,
     SearchKnowledgeResult,
 )
-from fixtures.local_lane import LocalLane
 from measurement.noagent.generation import GenerationTransientError
 from measurement.noagent.pipeline import (
     PREPARATION_DEGRADED,

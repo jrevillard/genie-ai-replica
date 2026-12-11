@@ -25,10 +25,9 @@ from conftest import (
     adapters_stub,
 )
 from fastapi.testclient import TestClient
+from fixtures.local_lane import LocalLane
 
 import app as app_module
-
-from fixtures.local_lane import LocalLane
 from agent.registry import ApprovalRequired, build_registry
 from agent.sources import ToolSourceContext
 from assembly import build_mcp_server_adapter, mcp_server_url_knob

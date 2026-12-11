@@ -24,6 +24,7 @@ from conftest import (
     orchestrator_config,
     peer_missing,
 )
+from fixtures.local_lane import LocalLane
 
 from agent.config import NoAgentConfig
 from agent.events import AgentEvent
@@ -41,7 +42,6 @@ from agent.version_record import (
 )
 from capabilities.adapters.vllm import VllmModelClient, VllmTransientError
 from capabilities.model import ModelTurn
-from fixtures.local_lane import LocalLane
 from tool_catalog import DeclaredSource, build_tool_source_factory, load_catalog
 
 # ---------------------------------------------------------------------

@@ -28,6 +28,7 @@ from conftest import (
     fake_port,
     orchestrator_config,
 )
+from fixtures.local_lane import LocalLane
 
 from agent.continuation import (
     PauseDecision,
@@ -43,7 +44,6 @@ from agent.runtime import OUTCOME_ANSWERED, OUTCOME_ERROR, OUTCOME_PAUSED
 from agent.sources import McpToolBinding, McpToolSource
 from capabilities.contract import CallerContext
 from capabilities.model import ModelTurn, ToolCallRequest
-from fixtures.local_lane import LocalLane
 from pipelines.base import PAUSE_SLOT_MARKER, PAUSE_STEP_KIND, SEGMENT_STEP_RESERVE
 from pipelines.driver import UnknownPlanError, build_executors, resolve_pipeline
 from pipelines.errand import ERRAND, ERRAND_PATIENT_NAME, bind_executors

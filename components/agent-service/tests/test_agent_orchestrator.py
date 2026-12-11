@@ -36,6 +36,7 @@ from conftest import (
     multihop_turns,
     orchestrator_config,
 )
+from fixtures.local_lane import LocalLane
 
 from agent.budget import RunBudget
 from agent.continuation import (
@@ -73,7 +74,6 @@ from agent.verification import INSUFFICIENCY_RESPONSE, VERDICT_POLICY_KNOB, VERD
 from agent.version_record import RUNTIME_UNRESOLVED
 from capabilities.contract import CallerContext, OperationBudget, OutcomeCode, ReadSourceResult
 from capabilities.model import ModelTurn, ToolCallRequest
-from fixtures.local_lane import LocalLane
 from measurement.probe import PROBE_SYSTEM_PROMPT
 
 CONTEXT = CallerContext(authorized_graph_names=("GRAPH",))

@@ -38,6 +38,7 @@ from conftest import (
     wait_for_record,
 )
 from fastapi.testclient import TestClient
+from fixtures.local_lane import LocalLane
 
 import app as app_module
 from agent.continuation import parse_continuation, serialize_continuation
@@ -49,7 +50,6 @@ from agent.sources import DocumentToolSource, McpToolBinding, McpToolSource
 from assembly import build_web_search_port
 from capabilities.contract import CallerContext, PreparedQuery, QueryPreparationStatus
 from capabilities.model import ModelTurn, ToolCallRequest
-from fixtures.local_lane import LocalLane
 from preparation.prepare import PreparationResult
 from tool_catalog import DeclaredSource, build_tool_source_factory, load_catalog
 

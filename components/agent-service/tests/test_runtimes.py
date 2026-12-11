@@ -11,10 +11,9 @@ import sys
 
 import pytest
 from conftest import REQUIRED_KNOBS
+from fixtures.local_lane import LocalLane
 
 import app as app_module
-
-from fixtures.local_lane import LocalLane
 from agent.orchestrator import default_runtime_factory
 from agent.runtimes import RUNTIME_REGISTRY, runtime_factory_from_env
 

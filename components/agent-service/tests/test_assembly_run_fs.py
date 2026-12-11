@@ -10,10 +10,9 @@ approved one. The shipped-posture pin: the knob unset costs the entries
 import json
 
 from conftest import REQUIRED_KNOBS, FakeConceptSource, FakeMetadataSource, ScriptedLoopModel
+from fixtures.local_lane import LocalLane
 
 import app as app_module
-
-from fixtures.local_lane import LocalLane
 from agent.registry import build_registry
 from agent.sources import ToolSourceContext
 from capabilities.contract import CallerContext, OperationBudget

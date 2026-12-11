@@ -39,6 +39,7 @@ from conftest import (
     orchestrator_config,
     run_budget,
 )
+from fixtures.local_lane import LocalLane
 
 from agent.budget import RunBudgetMonitor
 from agent.events import AgentEvent
@@ -60,7 +61,6 @@ from capabilities.contract import (
     QueryPreparationStatus,
 )
 from capabilities.model import ModelTurn, ToolCallRequest
-from fixtures.local_lane import LocalLane
 from measurement.probe import PROBE_SYSTEM_PROMPT
 from preparation.config import PreparationConfig
 from preparation.prepare import PreparationResult, QueryPreparer

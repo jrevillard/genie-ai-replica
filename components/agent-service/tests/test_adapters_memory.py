@@ -15,9 +15,9 @@ from pathlib import Path
 
 import pytest
 from conftest import FakeMemoryStore, assert_module_aql_fakes_faithful
+from fixtures.local_lane import LocalLane
 
 from capabilities.adapters.memory import ArangoMemoryStore
-from fixtures.local_lane import LocalLane
 from capabilities.contract import OperationBudget
 from capabilities.memory import MemoryItem, MemoryKind, MemoryProvenance, MemoryScope
 

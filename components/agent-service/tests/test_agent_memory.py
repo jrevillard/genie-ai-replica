@@ -26,6 +26,7 @@ from conftest import (
     orchestrator_config,
     run_budget,
 )
+from fixtures.local_lane import LocalLane
 
 from agent.budget import RunBudgetMonitor
 from agent.events import EventKind
@@ -33,7 +34,6 @@ from agent.memory import episodic_item_for_run, memory_block_for_run
 from agent.orchestrator import AgentRunRequest, RequestOrchestrator
 from capabilities.contract import AuthorizedRepo, CallerContext
 from capabilities.memory import MemoryItem, MemoryKind, MemoryProvenance, MemoryScope
-from fixtures.local_lane import LocalLane
 
 _ANSWER_SCRIPT = multihop_turns(answer="the answer", judge_reply='{"verdict": "grounded"}')
 

@@ -137,9 +137,17 @@ describe('AdminDashboardService (services/admin-dashboard-service.js)', () => {
     // v1: `LIMIT ${parsedOffset}, ${parsedLimit}` — parseInt consumes only the leading
     // digit prefix; payloads like `limit=10;FOR u IN users REMOVE u IN users;//`
     // pass through and execute multi-statement AQL. Fix: bindVars.
-    expectNoBadPattern(src, 'AQL LIMIT template-literal', /LIMIT\s+\$\{[^}]+\}/g);
+    // The AQL now lives in the user-directory connector, so the bind-var
+    // contract is asserted where the query is written.
+    const directorySrc = readBackend('src/adapters/arangodb/user-directory.js');
+    for (const [source, label] of [
+      [src, 'services/admin-dashboard-service.js'],
+      [directorySrc, 'src/adapters/arangodb/user-directory.js']
+    ]) {
+      expectNoBadPattern(source, `${label} AQL LIMIT template-literal`, /LIMIT\s+\$\{[^}]+\}/g);
+    }
     // And: the bindVars-driven query must declare @limit / @offset.
-    expectRequiredPattern(src, 'AQL LIMIT bindVars declared', /@(?:limit|offset)/i);
+    expectRequiredPattern(directorySrc, 'AQL LIMIT bindVars declared', /@(?:limit|offset)/i);
   });
 });
 

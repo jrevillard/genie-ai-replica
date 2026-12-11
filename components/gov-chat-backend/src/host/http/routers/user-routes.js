@@ -4,6 +4,7 @@ const multer = require('multer');
 const { keycloakAuthMiddleware } = require('../middleware/keycloak-auth-middleware');
 const { AppError } = require('../../../../middleware/errors');
 const { logger } = require('../../../../shared-lib');
+const { isBuiltinRole } = require('../../../domain/user/keycloak-roles');
 const keycloakProxyService = require('../../../../services/keycloak-proxy-service');
 const { JIT_FORWARD_FIELDS } = require('../../../domain/user/jit-fields');
 
@@ -93,9 +94,7 @@ module.exports = (userService) => {
       // unlike ArangoDB user document which may be cached (60s TTL).
       // Filter out Keycloak built-in roles (matches frontend filtering).
       const allRoles = (req.claims && req.claims.realm_access && req.claims.realm_access.roles) || [];
-      const roles = allRoles.filter(
-        (r) => r !== 'offline_access' && r !== 'uma_authorization' && !r.startsWith('default-roles-')
-      );
+      const roles = allRoles.filter((role) => !isBuiltinRole(role));
 
       res.json({
         name: user.name || 'User',

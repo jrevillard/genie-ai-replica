@@ -45,7 +45,7 @@ describe('adapters/arangodb collection-usage', () => {
     const db = fakeDb([fakeCollection('weird', { count: NaN, figures: { documentsSize: 1 } })]);
     const usage = createCollectionUsage({ getDb: () => db });
 
-    await expect(usage.usageByCollection()).rejects.toThrow(/weird/);
+    await expect(usage.usageByCollection()).rejects.toThrow('Collection "weird" reported an invalid document count');
   });
 
   it('propagates a rejection from the figures read', async () => {

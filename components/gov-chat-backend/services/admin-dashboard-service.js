@@ -395,8 +395,12 @@ class AdminDashboardService {
    * @returns {Promise<Object>} Database statistics
    */
   async getDatabaseStats() {
-    if (!this.db || !this.collectionUsage) {
+    if (!this.db) {
       throw new Error('Database not initialized. Call init() first.');
+    }
+    if (!this.collectionUsage) {
+      // init() failed between the connection and the connector wiring.
+      throw new Error('collection-usage connector not initialized. Call init() first.');
     }
     logger.info('Getting database statistics');
 

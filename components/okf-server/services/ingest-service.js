@@ -725,14 +725,16 @@ async function ingestRepoConcepts(repo_id, input, actor) {
     // import's entry would keep the #2520 retry idle on this replica for
     // the rest of the process. (A release without a matching begin would
     // steal ANOTHER import's entry — the registry is ref-counted.)
-    if (input && input.zip) {
-      require('./crawl-conversion-service').beginZipRun(repo_id);
-    }
+    const zipRun = input && input.zip ? require('./crawl-conversion-service').beginZipRun(repo_id) : null;
     try {
-      return await _ingestWithCap(repo_id, input, actor, maxConceptsFromEnv(), span);
+      return await _ingestWithCap(repo_id, input, actor, maxConceptsFromEnv(), span, zipRun);
     } catch (err) {
-      if (input && input.zip) {
-        require('./crawl-conversion-service').endZipRun(repo_id);
+      // The import died before its close (a malformed bundle, a duplicate
+      // entry name): release ITS entry. The release is handle-scoped, so a
+      // close that already released it — and the concurrent import's entry —
+      // are untouched.
+      if (zipRun) {
+        require('./crawl-conversion-service').endZipRun(zipRun);
       }
       throw err;
     }
@@ -740,7 +742,7 @@ async function ingestRepoConcepts(repo_id, input, actor) {
 }
 
 /** Cap-enforcing core (test hook: pass an explicit cap). */
-async function _ingestWithCap(repo_id, input, actor, maxConcepts = maxConceptsFromEnv(), span) {
+async function _ingestWithCap(repo_id, input, actor, maxConcepts = maxConceptsFromEnv(), span, zipRun) {
   // [2] Resolve repo — authz/existence handled by the controller's getById
   // pre-gate; this fetch carries the derivation fields (domain/graph/version).
   const repo = await repositoryService.getById(repo_id);
@@ -1066,9 +1068,9 @@ async function _ingestWithCap(repo_id, input, actor, maxConcepts = maxConceptsFr
       )
     );
   };
-  // The zip run's bookkeeping (beginZipRun above) ends when the record does:
-  // the sweep's idle gate must stop treating the slot as a live import once
-  // the record is terminal.
+  // The zip run's bookkeeping (the handle ingestRepoConcepts took) ends when
+  // the record does: the sweep's idle gate must stop treating the slot as a
+  // live import once the record is terminal.
   const closeZipRecord = () =>
     Promise.resolve(writeZipTerminalRecord())
       .then((closed) => {
@@ -1083,7 +1085,12 @@ async function _ingestWithCap(repo_id, input, actor, maxConcepts = maxConceptsFr
         }
       })
       .finally(() => {
-        require('./crawl-conversion-service').endZipRun(repo_id);
+        // The import's OWN release (the handle it took): the close ends the
+        // entry, including an async-curation close that lands on the tail
+        // after the caller returned. A direct call to this function (the
+        // cap-enforcing test hook) takes no handle — the release is then a
+        // no-op, and no other import's entry can be stolen.
+        require('./crawl-conversion-service').endZipRun(zipRun);
       });
   // ZIP CONVERSION RECORD CLOSE — AFTER the curation pass, so the dashboard
   // card does not flip to completed while labels are still landing (live:

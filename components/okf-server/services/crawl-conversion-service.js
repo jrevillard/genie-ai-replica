@@ -188,18 +188,22 @@ function releaseConversion(repoId, settle) {
  * the registry it CAN see: without it, a wholesale re-run (#2520's retry of
  * a failed boot sweep) would flip a live import's record to failed mid-run.
  *
- * REF-COUNTED: nothing refuses a second zip import on a repository while
- * one is running, so a Set would drop the entry at the FIRST import's close
- * and the gate would go blind on the second while it still runs.
+ * ONE HANDLE PER IMPORT, and the handle IS the release: the registry holds
+ * the handles, so a release removes exactly the import that took it. A
+ * repeated release (the record's close AND the caller's catch) is a no-op,
+ * and a release without a matching begin cannot steal another import's
+ * entry. A counter could not promise either: the clamp at zero DELETES the
+ * entry, which under a concurrent import on the same repository (allowed —
+ * the zip path takes no reservation) would blind the gate for both.
  */
-const zipRuns = new Map();
+const zipRuns = new Set();
 function beginZipRun(repoId) {
-  zipRuns.set(repoId, (zipRuns.get(repoId) || 0) + 1);
+  const handle = { repo_id: repoId };
+  zipRuns.add(handle);
+  return handle;
 }
-function endZipRun(repoId) {
-  const left = (zipRuns.get(repoId) || 0) - 1;
-  if (left <= 0) zipRuns.delete(repoId);
-  else zipRuns.set(repoId, left);
+function endZipRun(handle) {
+  if (handle) zipRuns.delete(handle);
 }
 
 /** Resolve the per-file cap in bytes (OKF_MAX_CRAWL_SOURCE_MB, 10 GB default). */

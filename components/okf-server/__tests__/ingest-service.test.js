@@ -1039,12 +1039,14 @@ describe('ingestService curation provenance (D-G #985)', () => {
     expect(closeBind.startedAt).toBe([...mergeTokens][0]); // scoped to THIS import's token
   });
 
-  test("the zip run's sweep-gate entry is taken once and released once", async () => {
+  test("the zip run's sweep-gate entry is taken once and released once — with ITS OWN handle", async () => {
     // The sweep's idle gate reads this registry: an entry taken without a
     // matching release blinds the gate (a whole-collection re-run could flip
     // a live import to failed), and a release without a matching begin — or
-    // a second release — steals ANOTHER import's entry (the registry is
-    // ref-counted because concurrent imports on one repository are allowed).
+    // a release of the wrong import — STEALS that import's entry (the zip
+    // path takes no reservation, so two imports on one repository are
+    // allowed). The release is therefore handle-scoped: it removes exactly
+    // the entry its import took, and a repeated release is a no-op.
     const crawlConversion = require('../services/crawl-conversion-service');
     const beginSpy = jest.spyOn(crawlConversion, 'beginZipRun');
     const endSpy = jest.spyOn(crawlConversion, 'endZipRun');
@@ -1053,15 +1055,25 @@ describe('ingestService curation provenance (D-G #985)', () => {
       const zip = new AdmZip();
       zip.addFile('t1.md', Buffer.from('# T1\nBody.'));
       // The normal path: the close is synchronous, so the entry is released
-      // before the call returns.
+      // before the call returns — with the handle the begin returned.
       await ingestService.ingestRepoConcepts(REPO, { zip: zip.toBuffer().toString('base64') }, ACTOR);
       expect(beginSpy).toHaveBeenCalledTimes(1);
       expect(endSpy).toHaveBeenCalledTimes(1);
+      expect(endSpy).toHaveBeenCalledWith(beginSpy.mock.results[0].value);
 
       beginSpy.mockClear();
       endSpy.mockClear();
       // The async-curation path: the close rides the background tail, so the
-      // entry must still be held after the call returned.
+      // entry must still be held after the call returned. The gate makes that
+      // deterministic — the tail cannot land until the test releases it.
+      const llmCuration = require('../services/llm-curation-service');
+      let release;
+      const gate = new Promise((r) => {
+        release = r;
+      });
+      llmCuration.curateRepoConcepts.mockImplementation(() =>
+        gate.then(() => ({ method: 'llm', total: 1, curated: 1, labeled: 1, described: 1, typed: 1, fallbacks: 0 }))
+      );
       const zip2 = new AdmZip();
       zip2.addFile('t2.md', Buffer.from('# T2\nBody.'));
       const summary = await ingestService.ingestRepoConcepts(
@@ -1070,18 +1082,22 @@ describe('ingestService curation provenance (D-G #985)', () => {
         ACTOR
       );
       expect(beginSpy).toHaveBeenCalledTimes(1);
-      expect(endSpy).not.toHaveBeenCalled();
+      expect(endSpy).not.toHaveBeenCalled(); // the tail is gated: the close has not run
+      release();
       await summary._curationDone;
       await new Promise((resolve) => setImmediate(resolve)); // the tail's close chain
       expect(endSpy).toHaveBeenCalledTimes(1);
+      expect(endSpy).toHaveBeenCalledWith(beginSpy.mock.results[0].value);
 
       beginSpy.mockClear();
       endSpy.mockClear();
       // A CORRUPT zip: the import dies before its close — the entry is still
-      // released (a dead import must not keep the #2520 retry idle).
+      // released (a dead import must not keep the #2520 retry idle), and
+      // with the same handle.
       await expect(ingestService.ingestRepoConcepts(REPO, { zip: 'not-a-zip-at-all' }, ACTOR)).rejects.toThrow();
       expect(beginSpy).toHaveBeenCalledTimes(1);
       expect(endSpy).toHaveBeenCalledTimes(1);
+      expect(endSpy).toHaveBeenCalledWith(beginSpy.mock.results[0].value);
     } finally {
       beginSpy.mockRestore();
       endSpy.mockRestore();

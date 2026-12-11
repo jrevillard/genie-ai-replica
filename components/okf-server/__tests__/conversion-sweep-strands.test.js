@@ -210,19 +210,21 @@ describe('the conversion strands', () => {
 
       await fresh.sweepInterruptedOnce(); // fails
 
-      fresh.beginZipRun('r-zip');
+      const handle = fresh.beginZipRun('r-zip');
       await fresh.sweepInterruptedOnce();
       expect(server.repos.get('r1').conversion.status).toBe('queued'); // the retry waited
 
-      fresh.endZipRun('r-zip');
+      fresh.endZipRun(handle);
       await fresh.sweepInterruptedOnce();
       expect(server.repos.get('r1').conversion.status).toBe('failed'); // and ran when idle
     });
 
-    it('the gate holds until the LAST concurrent zip import on a repo closes (refcount)', async () => {
+    it('the gate holds until the LAST concurrent zip import on a repo closes (one handle each)', async () => {
       // Nothing refuses a second zip import on a repository while one runs:
-      // a Set would drop the entry at the FIRST import's close and the gate
-      // would go blind on the second while it still runs.
+      // a per-repository counter would drop the entry at the FIRST import's
+      // close and the gate would go blind on the second while it still runs.
+      // Each import holds its OWN handle, and the release removes exactly
+      // that one.
       const server = createServer();
       server.repos.set('r1', { repo_id: 'r1', conversion: { status: 'queued', started_at: 'T1' } });
       server.faults.wholesale = 1; // the first sweep fails
@@ -230,13 +232,13 @@ describe('the conversion strands', () => {
 
       await fresh.sweepInterruptedOnce(); // fails
 
-      fresh.beginZipRun('r-zip');
-      fresh.beginZipRun('r-zip'); // a second concurrent import on the same repo
-      fresh.endZipRun('r-zip'); // the first import closes
+      const first = fresh.beginZipRun('r-zip');
+      const second = fresh.beginZipRun('r-zip'); // a second concurrent import on the same repo
+      fresh.endZipRun(first); // the first import closes
       await fresh.sweepInterruptedOnce();
       expect(server.repos.get('r1').conversion.status).toBe('queued'); // the second still runs
 
-      fresh.endZipRun('r-zip'); // the second import closes
+      fresh.endZipRun(second); // the second import closes
       await fresh.sweepInterruptedOnce();
       expect(server.repos.get('r1').conversion.status).toBe('failed'); // and ran when idle
     });

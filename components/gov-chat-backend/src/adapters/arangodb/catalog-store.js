@@ -6,28 +6,37 @@ const { aql } = require('arangojs');
 const { drain } = require('./cursor');
 const { documentKey, strictDocumentKey } = require('./document-key');
 const { inTransaction } = require('./transaction');
+const { localeKey, localeFilter } = require('../../domain/catalog/locale');
 const { isExpectedAbsence } = require('../../../shared-lib/arango-absence');
-const { NotFoundError } = require('../../domain/errors');
+const { NotFoundError, ValidationError } = require('../../domain/errors');
 
 /**
  * @param {{getDb: () => Object}} deps - resolves the live Arango handle
  */
 function createCatalogStore({ getDb }) {
   const all = (query) => drain(getDb(), query);
-  // The translation rows carry lower-case codes: the adapter owns the
-  // normalization so every method accepts any case.
-  const lowerLocale = (locale) => String(locale).toLowerCase();
+  // The translation rows are stored UPPER-CASE ('EN', 'FR'): the adapter
+  // lower-cases the requested locale so every read compares case-insensitively.
+  // One locale rule, shared with the service (src/domain/catalog/locale):
+  // stored keys are UPPER-CASE, read filters LOWER-CASE.
+  const lowerLocale = localeFilter;
 
   // The EN row always comes from the English name (the SSOT).
-  // `languageCode` is expected already normalized by the caller (the catalog
-  // service owns the locale rule; this connector only stores its key).
-  const buildDoc = (ownerKey, fkField, trans) => ({
-    _key: `${documentKey(ownerKey)}_${trans.languageCode}`,
-    [fkField]: documentKey(ownerKey),
-    languageCode: trans.languageCode,
-    translation: trans.translation.trim(),
-    isActive: true
-  });
+  // `languageCode` is normalized here as well as in the catalog service: the
+  // stored _key is case-sensitive while the reads are not, so one language
+  // must be one row whatever the caller sent.
+  const buildDoc = (ownerKey, fkField, trans) => {
+    // The key is case-sensitive while the reads are not: normalizing HERE
+    // keeps one row per language even for a caller that did not.
+    const locale = localeKey(trans.languageCode);
+    return {
+      _key: `${documentKey(ownerKey)}_${locale}`,
+      [fkField]: documentKey(ownerKey),
+      languageCode: locale,
+      translation: trans.translation.trim(),
+      isActive: true
+    };
+  };
 
   async function upsertTranslations(collectionName, fkField, ownerKey, translations, englishName, replace) {
     const db = getDb();
@@ -36,6 +45,12 @@ function createCatalogStore({ getDb }) {
     const docs = [buildDoc(ownerKey, fkField, { languageCode: 'EN', translation: englishName })].concat(
       (translations || []).map((trans) => buildDoc(ownerKey, fkField, trans))
     );
+    // Normalization can collapse two spellings onto one key: the upsert would
+    // silently keep the last one.
+    const keys = docs.map((doc) => doc._key);
+    if (new Set(keys).size !== keys.length) {
+      throw new ValidationError(`Duplicate languageCode in translations for ${ownerKey}`);
+    }
 
     await db.query(aql`
       FOR doc IN ${docs}
@@ -49,7 +64,6 @@ function createCatalogStore({ getDb }) {
     // replace (#2226: a merge once pruned silently, 14 languages down to 2).
     // A merge never removes a row.
     if (replace) {
-      const keys = docs.map((doc) => doc._key);
       await db.query(aql`
         FOR trans IN ${collection}
           FILTER trans[${fkField}] == ${documentKey(ownerKey)}

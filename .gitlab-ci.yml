@@ -6222,19 +6222,24 @@ chart:lint:
     # variable): it must cover the change's OWN commit range (the
     # diff-base range), and a range that outgrows the bound is a LOUD
     # gate failure naming the bound, not a silent pass.
+    #
+    # The diff base ITSELF comes FIRST. A base older than the deepened
+    # window (a long-lived branch) is absent from the object store, and
+    # the range that IS the change cannot be read without it. Fetched
+    # by NAME at depth 1 — the commit and its tree, no ancestors (the
+    # 2.1 GB clone the variables block exists to avoid sits deeper than
+    # any of these windows) — and BEFORE the deepens, because a depth
+    # fetch re-shallows the repository and would otherwise throw away
+    # the window they build.
+    - 'if [ -n "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ]; then git fetch --quiet --depth=1 origin "$CI_MERGE_REQUEST_DIFF_BASE_SHA" || echo "warning: could not fetch the diff base $CI_MERGE_REQUEST_DIFF_BASE_SHA from origin"; fi'
+    # A merge request from a FORK has its diff base in the TARGET
+    # project while the checkout's origin is the fork. The target is
+    # fetched anonymously when it is public, and with the job token
+    # otherwise (the token reaches the target only while fork
+    # pipelines run in the parent project).
+    - 'if [ -n "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ] && [ "${CI_MERGE_REQUEST_PROJECT_PATH:-}" != "${CI_PROJECT_PATH:-}" ]; then git fetch --quiet --depth=1 "${CI_SERVER_URL}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$CI_MERGE_REQUEST_DIFF_BASE_SHA" || git fetch --quiet --depth=1 "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$CI_MERGE_REQUEST_DIFF_BASE_SHA" || echo "warning: could not fetch the diff base from the target project"; fi'
     - git fetch --quiet --deepen=50 origin "+refs/heads/*:refs/remotes/origin/*"
     - git fetch --quiet --deepen="$CHART_HISTORY_DEPTH" origin "$CI_COMMIT_SHA" || true
-    # The diff base ITSELF. A base older than the deepened window (a
-    # long-lived branch) is absent from the object store, and the range
-    # that IS the change cannot be read without it. Fetched by NAME at
-    # depth 1 — the commit and its tree, no ancestors (the 2.1 GB blob
-    # is far deeper than any of these windows).
-    - if [ -n "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ]; then git fetch --quiet --depth=1 origin "$CI_MERGE_REQUEST_DIFF_BASE_SHA" || true; fi
-    # A merge request from a FORK has its diff base in the TARGET
-    # project while the checkout's origin is the fork — the base is
-    # fetched from the target project in that case (the job token
-    # reaches it: the pipeline runs in the target).
-    - if [ -n "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ] && [ "${CI_MERGE_REQUEST_PROJECT_PATH:-}" != "${CI_PROJECT_PATH:-}" ]; then git fetch --quiet --depth=1 "https://gitlab-ci-token:${CI_JOB_TOKEN}@gitlab.com/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$CI_MERGE_REQUEST_DIFF_BASE_SHA" || true; fi
     - python3 scripts/ci/chart-version-check.py charts/genieai-umbrella
     # Clearing a block must never crash the render. Helm's `null`
     # DELETES a key, so a cleared block turns the tier it controls OFF

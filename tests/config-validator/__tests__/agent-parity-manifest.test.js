@@ -24,6 +24,7 @@ const {
   MANIFEST_FILE,
   ENV_CONFIG_FILE,
   QUERY_INSTRUCTION_FILE,
+  AGENT_ENV_CONFIG_FILE,
   COMPOSE_FILE,
   REPO_ROOT
 } = require('../validators/validate-agent-parity-manifest');
@@ -31,7 +32,7 @@ const {
 /** The files the pin reads, copied verbatim from the repository. */
 function repoFiles() {
   const files = {};
-  for (const rel of [MANIFEST_FILE, ENV_CONFIG_FILE, QUERY_INSTRUCTION_FILE, COMPOSE_FILE]) {
+  for (const rel of [MANIFEST_FILE, ENV_CONFIG_FILE, QUERY_INSTRUCTION_FILE, AGENT_ENV_CONFIG_FILE, COMPOSE_FILE]) {
     files[rel] = fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
   }
   return files;
@@ -64,7 +65,7 @@ function rewriteAgentBlockRow(compose, row, replacement) {
   return rewriteBlockRow(compose, 'agent-service', row, replacement);
 }
 
-/** The env_config.py anchor every inverted-sweep fixture appends its
+/** The service config anchor every inverted-sweep fixture appends its
  * probe read after (the RETRIEVER_ARANGO_K load line). */
 const K_ANCHOR = 'k=int(source.get("RETRIEVER_ARANGO_K", 20)),';
 
@@ -127,12 +128,12 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
       const files = repoFiles();
       files[COMPOSE_FILE] = rewriteAgentBlockRow(
         files[COMPOSE_FILE],
-        '      - RERANKER_TOP_N=${RERANKER_TOP_N:-3}\n',
+        '      - RERANKER_SCORE_TEMPERATURE=${RERANKER_SCORE_TEMPERATURE:-1.0}\n',
         ''
       );
       withTree('agent-parity-a1-', files, (root) => {
         const { errors } = validateAgentParityManifest(root);
-        expect(errors.some((e) => e.includes('gate(a)') && e.includes('RERANKER_TOP_N'))).toBe(true);
+        expect(errors.some((e) => e.includes('gate(a)') && e.includes('RERANKER_SCORE_TEMPERATURE'))).toBe(true);
       });
     });
 
@@ -140,14 +141,16 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
       const files = repoFiles();
       files[COMPOSE_FILE] = rewriteAgentBlockRow(
         files[COMPOSE_FILE],
-        '      - RETRIEVER_ARANGO_K=${RETRIEVER_ARANGO_K:-20}\n',
-        '      - RETRIEVER_ARANGO_K=${RETRIEVER_ARANGO_K:-5}\n'
+        '      - RERANKER_SCORE_CALIBRATION=${RERANKER_SCORE_CALIBRATION:-none}\n',
+        '      - RERANKER_SCORE_CALIBRATION=${RERANKER_SCORE_CALIBRATION:-sigmoid}\n'
       );
       withTree('agent-parity-a2-', files, (root) => {
         const { errors } = validateAgentParityManifest(root);
-        expect(errors.some((e) => e.includes('gate(a)') && e.includes('RETRIEVER_ARANGO_K') && e.includes('5'))).toBe(
-          true
-        );
+        expect(
+          errors.some(
+            (e) => e.includes('gate(a)') && e.includes('RERANKER_SCORE_CALIBRATION') && e.includes('sigmoid')
+          )
+        ).toBe(true);
       });
     });
 
@@ -160,15 +163,15 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
       const files = repoFiles();
       files[COMPOSE_FILE] = rewriteAgentBlockRow(
         files[COMPOSE_FILE],
-        '      - RETRIEVER_ARANGO_SEARCH_MODE=${RETRIEVER_ARANGO_SEARCH_MODE:-vector}\n',
-        '      - RETRIEVER_ARANGO_SEARCH_MODE=${RETRIEVER_ARANGO_SEARCH_MODE:-"vector"}\n'
+        '      - RERANKER_SCORE_CALIBRATION=${RERANKER_SCORE_CALIBRATION:-none}\n',
+        '      - RERANKER_SCORE_CALIBRATION=${RERANKER_SCORE_CALIBRATION:-"none"}\n'
       );
-      withTree('agent-parity-a4-', files, (root) => {
+      withTree('agent-parity-a4qa-', files, (root) => {
         const { errors } = validateAgentParityManifest(root);
         // NO error may name the row at all: the drift message AND the
         // "does not forward it as" one (a compose row grammar that stopped
         // matching the quoted spelling would otherwise pass vacuously).
-        expect(errors.some((e) => e.includes('RETRIEVER_ARANGO_SEARCH_MODE'))).toBe(false);
+        expect(errors.some((e) => e.includes('RERANKER_SCORE_CALIBRATION'))).toBe(false);
       });
     });
 
@@ -184,8 +187,8 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
         const files = repoFiles();
         files[COMPOSE_FILE] = rewriteAgentBlockRow(
           files[COMPOSE_FILE],
-          '      - RETRIEVER_ARANGO_SEARCH_MODE=${RETRIEVER_ARANGO_SEARCH_MODE:-vector}\n',
-          '      - RETRIEVER_ARANGO_SEARCH_MODE=${RETRIEVER_ARANGO_SEARCH_MODE:-' + spelling + '}\n'
+          '      - RERANKER_SCORE_CALIBRATION=${RERANKER_SCORE_CALIBRATION:-none}\n',
+          '      - RERANKER_SCORE_CALIBRATION=${RERANKER_SCORE_CALIBRATION:-' + spelling + '}\n'
         );
         withTree('agent-parity-a5-', files, (root) => {
           const { errors } = validateAgentParityManifest(root);
@@ -193,7 +196,7 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
             errors.some(
               (e) =>
                 e.includes('the compose agent default') &&
-                e.includes('RETRIEVER_ARANGO_SEARCH_MODE') &&
+                e.includes('RERANKER_SCORE_CALIBRATION') &&
                 e.includes(spelling)
             )
           ).toBe(true);
@@ -203,14 +206,21 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
 
     test('gate(a): forwarding a waived knob (the green-wash) is caught', () => {
       const files = repoFiles();
+      const manifest = JSON.parse(files[MANIFEST_FILE]);
+      const waived = manifest.variables.find((r) => r.name === 'RETRIEVER_ARANGO_USE_APPROX_SEARCH');
+      waived.waived = false;
+      delete waived.waiver;
+      files[MANIFEST_FILE] = JSON.stringify(manifest, null, 2) + '\n';
       files[COMPOSE_FILE] = rewriteAgentBlockRow(
         files[COMPOSE_FILE],
-        '      - RETRIEVER_ARANGO_K=${RETRIEVER_ARANGO_K:-20}\n',
-        '      - RETRIEVER_ARANGO_K=${RETRIEVER_ARANGO_K:-20}\n' +
+        '      - RERANKER_SCORE_CALIBRATION=${RERANKER_SCORE_CALIBRATION:-none}\n',
+        '      - RERANKER_SCORE_CALIBRATION=${RERANKER_SCORE_CALIBRATION:-none}\n' +
           '      - RETRIEVER_ARANGO_USE_APPROX_SEARCH=${RETRIEVER_ARANGO_USE_APPROX_SEARCH:-false}\n'
       );
       withTree('agent-parity-a3-', files, (root) => {
         const { errors } = validateAgentParityManifest(root);
+        // The row is un-waived by the fixture: forwarding a waived knob is
+        // the green-wash the rule refuses.
         expect(errors.some((e) => e.includes('gate(a)') && e.includes('RETRIEVER_ARANGO_USE_APPROX_SEARCH'))).toBe(
           true
         );
@@ -234,6 +244,9 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
       const files = repoFiles();
       const manifest = JSON.parse(files[MANIFEST_FILE]);
       manifest.variables = manifest.variables.filter((r) => r.name !== 'MODEL_HUB_EMBED_TIMEOUT_SECONDS');
+      // The row's read must LIVE in a swept file, or the deletion proves
+      // nothing: the service config is where the family is read now.
+      expect(files[ENV_CONFIG_FILE]).toContain('MODEL_HUB_EMBED_TIMEOUT_SECONDS');
       files[MANIFEST_FILE] = JSON.stringify(manifest, null, 2) + '\n';
       withTree('agent-parity-b2-', files, (root) => {
         const { errors } = validateAgentParityManifest(root);
@@ -247,13 +260,15 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
 
     test('gate(b): a manifest row the code does not read is caught', () => {
       const files = repoFiles();
-      files[QUERY_INSTRUCTION_FILE] = files[QUERY_INSTRUCTION_FILE].replace(
-        'return os.getenv("TEI_EMBED_MODEL", DEFAULT_EMBED_MODEL)',
-        'return DEFAULT_EMBED_MODEL'
+      // The row says the AGENT reads it too; the agent file is where its
+      // source points (score_calibration.py carries the two calibration rows).
+      files[AGENT_ENV_CONFIG_FILE] = files[AGENT_ENV_CONFIG_FILE].replace(
+        'source.get("RERANKER_SCORE_CALIBRATION", "none")',
+        '"none"'
       );
       withTree('agent-parity-b3-', files, (root) => {
         const { errors } = validateAgentParityManifest(root);
-        expect(errors.some((e) => e.includes('gate(b)') && e.includes('TEI_EMBED_MODEL'))).toBe(true);
+        expect(errors.some((e) => e.includes('gate(b)') && e.includes('RERANKER_SCORE_CALIBRATION'))).toBe(true);
       });
     });
 
@@ -274,14 +289,14 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
     test('gate(b): a read the parser cannot resolve is refused, never skipped', () => {
       const files = repoFiles();
       files[ENV_CONFIG_FILE] = files[ENV_CONFIG_FILE].replace(
-        'num_centroids=int(source.get("RETRIEVER_ARANGO_NUM_CENTROIDS", 1)),',
-        'num_centroids=int(source.get("RETRIEVER_ARANGO_NUM_CENTROIDS", int(1))),'
+        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),',
+        'k=int(source.get("RETRIEVER_ARANGO_K", int(20))),'
       );
       withTree('agent-parity-b5-', files, (root) => {
         const { errors } = validateAgentParityManifest(root);
         expect(
           errors.some(
-            (e) => e.includes('gate(b)') && e.includes('RETRIEVER_ARANGO_NUM_CENTROIDS') && e.includes('cannot resolve')
+            (e) => e.includes('gate(b)') && e.includes('RETRIEVER_ARANGO_K') && e.includes('cannot resolve')
           )
         ).toBe(true);
       });
@@ -414,15 +429,18 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
       const files = repoFiles();
       const manifest = JSON.parse(files[MANIFEST_FILE]);
       const row = manifest.variables.find((r) => r.class === 'addressing');
-      // CORPUS_ARANGO_DB is read single-argument in env_config.py and no
-      // other class's pattern covers it (ARANGO_PASSWORD would fall to
-      // the secrets *_PASSWORD glob; this one would not) — with the
-      // class no longer naming it, the read is unjudged drift.
-      row.pattern = row.pattern.filter((p) => p !== 'CORPUS_ARANGO_DB');
+      // ARANGO_PASSWORD is read single-argument in the service config and
+      // no other class's pattern covers it (the secrets *_PASSWORD glob
+      // would; the addressing exact name is what claims it first) - with
+      // the class no longer naming it the read falls to the secrets glob,
+      // so the fixture also drops that glob: then it is unjudged drift.
+      const secrets = manifest.variables.find((r) => r.class === 'secrets');
+      secrets.pattern = secrets.pattern.filter((p) => p !== '*_PASSWORD');
+      row.pattern = row.pattern.filter((p) => p !== 'ARANGO_PASSWORD');
       files[MANIFEST_FILE] = JSON.stringify(manifest, null, 2) + '\n';
       withTree('agent-parity-i4-', files, (root) => {
         const { errors } = validateAgentParityManifest(root);
-        expect(errors.some((e) => e.includes('gate(b)') && e.includes('CORPUS_ARANGO_DB'))).toBe(true);
+        expect(errors.some((e) => e.includes('gate(b)') && e.includes('ARANGO_PASSWORD'))).toBe(true);
       });
     });
 

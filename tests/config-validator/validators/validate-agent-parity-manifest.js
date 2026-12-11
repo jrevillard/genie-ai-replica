@@ -46,11 +46,14 @@ const { parseComposeServiceBlock, stripQuotes } = require('./parse-compose');
 const { escapeRegExp } = require('./js-files');
 
 const MANIFEST_FILE = 'tests/config-validator/parity-manifest.json';
-const ENV_CONFIG_FILE = 'components/agent-service/capabilities/adapters/env_config.py';
-const QUERY_INSTRUCTION_FILE = 'components/agent-service/capabilities/adapters/query_instruction.py';
+const ENV_CONFIG_FILE = 'components/retrieval-service/retrieval_service/config.py';
+const QUERY_INSTRUCTION_FILE = 'components/retrieval-service/retrieval_service/adapters/query_instruction.py';
+// The agent's own env surface: the two calibration rows it still reads.
+const AGENT_ENV_CONFIG_FILE = 'components/agent-service/capabilities/score_calibration.py';
 const COMPOSE_FILE = 'docker-compose.yaml';
 const AGENT_COMPOSE_SERVICE = 'agent-service';
 const RETRIEVER_COMPOSE_SERVICE = 'retriever-arango-service';
+const RETRIEVAL_COMPOSE_SERVICE = 'retrieval-service';
 
 /** The env-read receiver grammar, ONE vocabulary every read regex is
  * built from: `source.get`, `os.getenv`, `os.environ.get`. The receiver
@@ -316,7 +319,7 @@ function validateAgentParityManifest(root = REPO_ROOT) {
   const codeReads = {};
   const bareReads = {};
   const refusalReads = {};
-  for (const rel of [ENV_CONFIG_FILE, QUERY_INSTRUCTION_FILE]) {
+  for (const rel of [ENV_CONFIG_FILE, QUERY_INSTRUCTION_FILE, AGENT_ENV_CONFIG_FILE]) {
     const source = read(rel);
     const parsed = parseReads(source, parseConstants(source));
     codeReads[rel] = parsed.reads;
@@ -388,6 +391,7 @@ function validateAgentParityManifest(root = REPO_ROOT) {
   } else {
     for (const row of variables) {
       if (!row || row.class || typeof row.name !== 'string') continue;
+      if (!Array.isArray(row.consumers) || !row.consumers.includes('agent')) continue;
       const match = agentBlock.match(composeForwardRow(row.name, false));
       if (row.waived) {
         if (match) {
@@ -448,6 +452,31 @@ function validateAgentParityManifest(root = REPO_ROOT) {
     }
   }
 
+  // Gate (a), retrieval half - the family the corpus split moved: a
+  // non-waived row whose consumers include "retriever" (the retrieval
+  // service's row name) must reach the compose retrieval-service block
+  // too, the same ratchet the retriever half applies.
+  const retrievalBlock = parseComposeServiceBlock(composeText, RETRIEVAL_COMPOSE_SERVICE);
+  if (retrievalBlock === null) {
+    errors.push(`gate(a): the compose file has no ${RETRIEVAL_COMPOSE_SERVICE} service block`);
+  } else {
+    for (const row of variables) {
+      if (!row || typeof row.name !== 'string' || row.waived) continue;
+      if (!Array.isArray(row.consumers) || !row.consumers.includes('retriever')) continue;
+      const match = retrievalBlock.match(composeForwardRow(row.name, false));
+      if (!match) {
+        errors.push(
+          `gate(a): ${row.name} (the retrieval service reads it) but the compose ${RETRIEVAL_COMPOSE_SERVICE} ` +
+            `block does not forward it as - ${row.name}=\${${row.name}:-<default>}`
+        );
+      } else if (!sameDefault(String(row.default), stripQuotes(match[1]))) {
+        errors.push(
+          `gate(a): ${row.name} - the compose ${RETRIEVAL_COMPOSE_SERVICE} default ${match[1]} != the manifest default ${row.default}`
+        );
+      }
+    }
+  }
+
   return { errors };
 }
 
@@ -456,6 +485,7 @@ module.exports = {
   MANIFEST_FILE,
   ENV_CONFIG_FILE,
   QUERY_INSTRUCTION_FILE,
+  AGENT_ENV_CONFIG_FILE,
   COMPOSE_FILE,
   REPO_ROOT
 };

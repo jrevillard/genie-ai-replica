@@ -417,15 +417,24 @@ class AqlToSqlTranslator {
    * a subquery whose filter compares against `')'` must not end the
    * group at that parenthesis (#2535).
    *
+   * The spans come from `_literalSpans`, not from an inline quote walk:
+   * on an UNTERMINATED literal the span helper yields no span (the tail
+   * counts as code) while an open quote would swallow the rest — the
+   * two rules disagree exactly there, and this group test keeps the
+   * span rule. The spans are ordered and non-overlapping, so one cursor
+   * answers containment without rescanning the list per character.
+   *
    * @param {string} expr - the expression to test
    * @returns {boolean} true when the expression is one group
    */
   _isParenGroup(expr) {
     if (!expr.startsWith('(') || !expr.endsWith(')')) return false;
     const spans = this._literalSpans(expr);
+    let spanIndex = 0;
     let depth = 0;
     for (let i = 0; i < expr.length; i++) {
-      if (spans.some(([from, to]) => i >= from && i < to)) continue;
+      while (spanIndex < spans.length && spans[spanIndex][1] <= i) spanIndex++;
+      if (spanIndex < spans.length && spans[spanIndex][0] <= i) continue;
       if (expr[i] === '(') depth++;
       else if (expr[i] === ')') {
         depth--;
@@ -789,11 +798,6 @@ class AqlToSqlTranslator {
       }
     }
 
-    const forIndexes = clauseList
-      .map((clause, index) => (clause.type === 'FOR' ? index : -1))
-      .filter((index) => index !== -1);
-    const secondForIndex = forIndexes.length > 1 ? forIndexes[1] : -1;
-
     // A nested FOR that the join translation does not take (no
     // `inner._id == outer._to` to join on) reaches this path with its
     // clauses flattened. A SORT/LIMIT written after the SECOND FOR
@@ -801,9 +805,16 @@ class AqlToSqlTranslator {
     // so the flat translation would hoist it to the global scope and
     // change the rows the query returns (#2529). The clauses BEFORE the
     // second FOR belong to the outer loop, where a global ORDER BY/LIMIT
-    // is what AQL means.
-    for (const [clauseIndex, clause] of clauseList.entries()) {
-      if (clause.type === 'FOR' || clause.type === 'RETURN') continue;
+    // is what AQL means. The loop counts the FOR clauses it has walked
+    // past, so "two FOR clauses already seen" is exactly "this clause
+    // sits after the second FOR".
+    let seenForClauses = 0;
+    for (const clause of clauseList) {
+      if (clause.type === 'FOR') {
+        seenForClauses++;
+        continue;
+      }
+      if (clause.type === 'RETURN') continue;
       if (clause.type === 'FILTER') {
         const translatedContent = this._translateExpression(clause.content);
         if (!afterCollect) {
@@ -894,7 +905,7 @@ class AqlToSqlTranslator {
         // A SORT/LIMIT after the second FOR belongs to the inner loop:
         // AQL applies it per outer iteration, and the flat translation
         // would hoist it to the global scope (#2529).
-        if (secondForIndex !== -1 && clauseIndex > secondForIndex) {
+        if (seenForClauses >= 2) {
           throw new AqlUnsupportedShapeError(PER_ITERATION_CLAUSE_REFUSAL);
         }
         if (clause.type === 'SORT') {

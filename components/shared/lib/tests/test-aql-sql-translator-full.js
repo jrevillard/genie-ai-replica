@@ -7,6 +7,16 @@ const dbService = require('../db-connection-service'); // Adjust path if needed
 
 const RUN_INTEGRATION_TESTS = process.argv.includes('--integration');
 
+// Every refusal of the nested-FOR per-outer-iteration shape carries the
+// SAME typed contract - the caller's middleware forwards statusCode and
+// body verbatim, so a refusal that reaches the client as anything but
+// this 400 shape is a regression. One object, spread into every case.
+const PER_ITERATION_REFUSAL = {
+  expectedError: 'per outer iteration',
+  expectedErrorStatus: 400,
+  expectedErrorCode: 'aql_unsupported_shape'
+};
+
 // =================================================================
 // Test Suite Definition
 // =================================================================
@@ -355,9 +365,7 @@ const testSuite = [
     // row per edge (#2529). The translator now refuses the shape; the
     // projection it used to emit stays pinned by [CHS-23b2].
     aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.userId == 'user-1' LIMIT 1 RETURN { query: q, relationship: { responseType: edge.responseType, confidenceScore: edge.confidenceScore, createdAt: edge.createdAt } }`,
-    expectedError: 'per outer iteration',
-    expectedErrorStatus: 400,
-    expectedErrorCode: 'aql_unsupported_shape'
+    ...PER_ITERATION_REFUSAL
   },
   {
     description: '[CHS-23b2] findOriginatingQuery projection without the inner LIMIT (#2529)',
@@ -382,9 +390,7 @@ const testSuite = [
     // functions to express the per-iteration top-1 - so the translator
     // refuses the shape loudly instead of emitting wrong SQL.
     aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from LIMIT 1 RETURN q`,
-    expectedError: 'per outer iteration',
-    expectedErrorStatus: 400,
-    expectedErrorCode: 'aql_unsupported_shape'
+    ...PER_ITERATION_REFUSAL
   },
   {
     description: '[CHS-23e] nested FOR nested RETURN object only (#2445)',
@@ -451,16 +457,12 @@ const testSuite = [
   {
     description: '[CHS-29] getRecentConversations - REFINED',
     aql: `FOR edge IN userConversations FILTER edge._from == 'users/123' FOR conv IN conversations FILTER conv._id == edge._to AND conv.isArchived == false SORT conv.updated DESC LIMIT 5 RETURN conv`,
-    expectedError: 'per outer iteration',
-    expectedErrorStatus: 400,
-    expectedErrorCode: 'aql_unsupported_shape'
+    ...PER_ITERATION_REFUSAL
   },
   {
     description: '[CHS-30] getFolder conversations - REFINED',
     aql: `FOR edge IN folderConversations FILTER edge._from == 'folders/abc' FOR conv IN conversations FILTER conv._id == edge._to SORT conv.updated DESC RETURN conv`,
-    expectedError: 'per outer iteration',
-    expectedErrorStatus: 400,
-    expectedErrorCode: 'aql_unsupported_shape'
+    ...PER_ITERATION_REFUSAL
   },
   {
     description: '[CHS-31] getFolder owners - REFINED',
@@ -593,9 +595,7 @@ const testSuite = [
     // applies it per outer iteration, and hoisting it reorders rows the
     // AQL promises in per-outer-iteration groups.
     aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.userId == 'u1' SORT q.created DESC LIMIT 1 RETURN q`,
-    expectedError: 'per outer iteration',
-    expectedErrorStatus: 400,
-    expectedErrorCode: 'aql_unsupported_shape'
+    ...PER_ITERATION_REFUSAL
   },
   {
     description: '[#2511-2] nested FOR SORT without a trailing LIMIT is refused too (#2529)',
@@ -603,9 +603,7 @@ const testSuite = [
     // ORDER BY but the order AQL promises is per outer iteration, which
     // the translation cannot express.
     aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.userId == 'u1' SORT q.created DESC RETURN q`,
-    expectedError: 'per outer iteration',
-    expectedErrorStatus: 400,
-    expectedErrorCode: 'aql_unsupported_shape'
+    ...PER_ITERATION_REFUSAL
   },
   {
     description: '[#2511-3] SORT inside a string literal stays a literal',
@@ -850,9 +848,7 @@ const testSuite = [
     // functions to express the per-iteration shape. The translator
     // refuses loudly instead of emitting wrong SQL.
     aql: `FOR edge IN userConversations FILTER edge._to == :cid FOR conv IN conversations FILTER conv._id == edge._from SORT conv.updated DESC LIMIT 1 RETURN conv`,
-    expectedError: 'per outer iteration',
-    expectedErrorStatus: 400,
-    expectedErrorCode: 'aql_unsupported_shape'
+    ...PER_ITERATION_REFUSAL
   },
   {
     description: '[#2529-2] a nested-FOR inner SORT alone is refused, not hoisted (#2529)',
@@ -860,16 +856,12 @@ const testSuite = [
     // ORDER BY but the order AQL promises is per outer iteration, which
     // the translation cannot express.
     aql: `FOR edge IN userConversations FILTER edge._to == :cid FOR conv IN conversations FILTER conv._id == edge._from SORT conv.updated DESC RETURN conv`,
-    expectedError: 'per outer iteration',
-    expectedErrorStatus: 400,
-    expectedErrorCode: 'aql_unsupported_shape'
+    ...PER_ITERATION_REFUSAL
   },
   {
     description: '[#2529-3] the [#2511-4] shape with its inner SORT is refused (#2529)',
     aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.limit == 3 SORT q.created DESC RETURN q`,
-    expectedError: 'per outer iteration',
-    expectedErrorStatus: 400,
-    expectedErrorCode: 'aql_unsupported_shape'
+    ...PER_ITERATION_REFUSAL
   },
   {
     description: '[#2529-4] a nested-FOR inner LIMIT whose operand is not numeric is filter content, not a refusal',
@@ -945,16 +937,12 @@ const testSuite = [
     // flattened SORT would be hoisted to a global ORDER BY - the same
     // wrong row order the refusal exists to stop.
     aql: `FOR a IN xs FILTER a.k == b.k FOR b IN ys SORT b.n DESC RETURN b`,
-    expectedError: 'per outer iteration',
-    expectedErrorStatus: 400,
-    expectedErrorCode: 'aql_unsupported_shape'
+    ...PER_ITERATION_REFUSAL
   },
   {
     description: '[#2529-6] a nested-FOR inner LIMIT is refused on the join-less shape too (#2529)',
     aql: `FOR a IN xs FILTER a.k == b.k FOR b IN ys LIMIT 1 RETURN b`,
-    expectedError: 'per outer iteration',
-    expectedErrorStatus: 400,
-    expectedErrorCode: 'aql_unsupported_shape'
+    ...PER_ITERATION_REFUSAL
   },
   {
     description: '[#2529-7] a top-level SORT/LIMIT stays global (#2529)',
@@ -970,9 +958,7 @@ const testSuite = [
     // function handler. The refusal must reach the caller: degrading it
     // into a pass-through would hand raw AQL to the database as SQL.
     aql: `RETURN LENGTH(FOR a IN xs FILTER a.k == b.k FOR b IN ys SORT b.n DESC RETURN b)`,
-    expectedError: 'per outer iteration',
-    expectedErrorStatus: 400,
-    expectedErrorCode: 'aql_unsupported_shape'
+    ...PER_ITERATION_REFUSAL
   },
   {
     description: '[#2534-4] a wrong-arity aggregate passes through (#2534)',
@@ -1092,10 +1078,14 @@ class TestRunner {
         if (messageMatches && statusMatches && codeMatches) {
           this.pass('Translation refused with the expected error');
         } else {
+          // The failure lines carry a refusal contract, not SQL: the
+          // SQL-shape analyzer would run its clause heuristics on them
+          // and report the wrong failure mode.
           this.fail(
             `Translation refused with the wrong error.`,
             `expected: ${test.expectedError || ''} / status ${test.expectedErrorStatus} / code ${test.expectedErrorCode}`,
-            `${error.name}: ${error.message} / status ${error.statusCode} / code ${error.body && error.body.error}`
+            `${error.name}: ${error.message} / status ${error.statusCode} / code ${error.body && error.body.error}`,
+            true
           );
           console.error(error);
         }
@@ -1137,14 +1127,16 @@ class TestRunner {
     this.passed++;
   }
 
-  fail(message, expected, actual) {
+  fail(message, expected, actual, skipAnalysis) {
     console.log('\x1b[31m%s\x1b[0m', `  ✗ FAILED: ${message}`);
     this.failed++;
 
     if (expected && actual) {
       console.log('   \x1b[36mExpected:\x1b[0m', expected);
       console.log('   \x1b[36mActual  :\x1b[0m', actual);
-      this.analyzeFailure(expected, actual);
+      if (!skipAnalysis) {
+        this.analyzeFailure(expected, actual);
+      }
     }
   }
 

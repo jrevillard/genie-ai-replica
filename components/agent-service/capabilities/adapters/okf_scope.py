@@ -94,6 +94,12 @@ class OkfScopeResolver:
 
     async def resolve(self, key: ScopeKey, bearer: str | None) -> DerivedScope:
         """The caller's PER-USER scope, derived from the scope authority."""
+        # The memory bound is enforced on EVERY resolve, not only the misses:
+        # on a mostly-hit traffic pattern a miss-path-only prune would let
+        # stale entries of keys nobody asks for anymore linger indefinitely.
+        # In-flight entries never expire, so a concurrent caller's attempt
+        # survives this sweep.
+        self._prune()
         entry = self._entries.get(key)
         if entry is not None and entry.expires_at > self._clock():
             try:
@@ -104,9 +110,7 @@ class OkfScopeResolver:
                 # the cache — where it can neither join another caller's
                 # attempt nor be joined by one.
                 return await self._own_attempt(bearer)
-        scope = await self._resolve_through_cache(key, bearer)
-        self._prune()
-        return scope
+        return await self._resolve_through_cache(key, bearer)
 
     async def _resolve_through_cache(self, key: ScopeKey, bearer: str | None) -> DerivedScope:
         """One attempt per key per window: the attempt is published BEFORE it
@@ -191,6 +195,7 @@ class OkfScopeResolver:
         if not isinstance(raw_repos, list):
             raise ScopeUnavailable("the scope authority served a body without a repository list")
         repos = []
+        seen_ids: set[str] = set()
         for row in raw_repos:
             if not isinstance(row, dict):
                 raise ScopeUnavailable("the scope authority served a repository row that is not an object")
@@ -198,6 +203,12 @@ class OkfScopeResolver:
             graph_name = row.get("graph_name")
             if not isinstance(repo_id, str) or not isinstance(graph_name, str) or not repo_id or not graph_name:
                 raise ScopeUnavailable("the scope authority served a repository row without an identity")
+            if repo_id in seen_ids:
+                # A repeated id would die later as an untyped contract
+                # error INSIDE the run; here it is what the adapter's own
+                # rule says an untrustworthy answer is — an outage.
+                raise ScopeUnavailable(f"the scope authority served repository {repo_id!r} twice")
+            seen_ids.add(repo_id)
             if graph_name not in known:
                 # The authority contradicts itself: a repository whose graph
                 # is outside the very set it published. Fail-closed — the

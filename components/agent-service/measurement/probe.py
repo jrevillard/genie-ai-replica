@@ -62,7 +62,7 @@ from agent.runtime import (
     RunResult,
     build_run_inputs,
 )
-from agent.scope import DeclaredScope, ScopeMode, scope_key_from_claims
+from agent.scope import DeclaredScope, ScopeMode, ScopeRefused, ScopeUnavailable, scope_key_from_claims
 from agent.sources import DocumentToolSource
 from assembly import build_stateless_adapters
 from auth import _normalized_issuer
@@ -269,9 +269,13 @@ def _claims_of(bearer: str | None) -> dict:
     try:
         payload = parts[1]
         payload += "=" * (-len(payload) % 4)
-        return json.loads(base64.urlsafe_b64decode(payload).decode("utf-8"))
+        claims = json.loads(base64.urlsafe_b64decode(payload).decode("utf-8"))
     except Exception:  # noqa: BLE001 — an undecodable bearer is no claims
         return {}
+    # A payload that decodes to JSON that is NOT an object is no claims
+    # either: the key reads claims by name, and a list or a string has
+    # none.
+    return claims if isinstance(claims, dict) else {}
 
 
 def _probe_context(adapters, config: ProbeConfig) -> CallerContext:
@@ -309,7 +313,16 @@ def _probe_context(adapters, config: ProbeConfig) -> CallerContext:
     # accepted-issuer set's canonical member): two issuer aliases of one
     # realm are one partition, exactly as a governed run's key is.
     key = scope_key_from_claims(claims, tenant=_normalized_issuer(claims) or "probe")
-    derived = asyncio.run(resolver.resolve(key, bearer))
+    try:
+        derived = asyncio.run(resolver.resolve(key, bearer))
+    except (ScopeUnavailable, ScopeRefused) as refused:
+        # The probe's own standard: every refusal is named. An authority
+        # that cannot answer (or grants the probe's bearer no read scope)
+        # is a diagnosis naming the knob it dialed, never a raw traceback.
+        raise ValueError(
+            f"the scope authority refused the probe's derivation ({refused}); "
+            "AGENT_OKF_URL names the base URL the probe dials, AGENT_PROBE_BEARER the token it presents"
+        ) from refused
     return CallerContext(authorized_graph_names=derived.graph_names, authorized_repos=derived.repos)
 
 

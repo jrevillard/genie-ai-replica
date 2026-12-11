@@ -1763,6 +1763,9 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 #   those per caller, and the assembly refuses such a value when the
 #   pillar runs.
 # AGENT_AUTHORIZED_REPOS=
+#   the declared repository-to-graph pairs (repo_id:graph_name, comma-
+#   separated) — a LEGACY-MODE knob: with the OKF pillar deployed the
+#   authority owns the per-caller mapping and these pairs are ignored.
 # AGENT_PROBE_BEARER:
 #   the bearer the corpus reads carry — the probe's own read, and the
 #   config-B evaluation leg's (it resolves the documents it cites through

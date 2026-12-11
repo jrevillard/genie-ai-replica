@@ -173,6 +173,52 @@ def test_the_entry_goes_stale_after_the_window():
     assert len(transport.calls) == 2
 
 
+def test_a_repeated_repository_id_is_an_outage_not_a_contract_error():
+    """An answer that serves one repository twice is untrustworthy: it
+    would die later as an untyped contract error INSIDE a run — here it is
+    the outage the adapter's own rule names (epic review round 3, nit)."""
+    transport = FakeTransport(
+        (
+            200,
+            {
+                "graph_names": ["OKF_a_v1"],
+                "repos": [
+                    {"repo_id": "r-1", "graph_name": "OKF_a_v1"},
+                    {"repo_id": "r-1", "graph_name": "OKF_a_v1"},
+                ],
+            },
+        )
+    )
+    resolver = _resolver(transport)
+    with pytest.raises(ScopeUnavailable):
+        asyncio.run(resolver.resolve(_key(), "Bearer tok"))
+
+
+def test_the_memory_bound_is_enforced_on_the_hit_path_too():
+    """A key nobody asks for anymore is dropped by the NEXT resolve — even
+    when that resolve is a HIT for another key (a miss-path-only prune
+    would let stale entries linger indefinitely on a mostly-hit pattern)."""
+    ticks = {"now": 1000.0}
+
+    def clock():
+        return ticks["now"]
+
+    transport = FakeTransport(
+        (200, {"graph_names": ["OKF_a_v1"], "repos": []}),
+        (200, {"graph_names": ["OKF_b_v1"], "repos": []}),
+    )
+    resolver = _resolver(transport, ttl_ms=1000, clock=clock)  # the window is 1.0 in the clock's unit
+    asyncio.run(resolver.resolve(_key(scopes=frozenset({"okf:t:a:read"})), "Bearer tok"))
+    ticks["now"] += 0.5  # the first entry is inside its last half-window
+    asyncio.run(resolver.resolve(_key(scopes=frozenset({"okf:t:b:read"})), "Bearer tok"))
+    ticks["now"] += 0.5  # the first entry is exactly stale; the second is a hit
+    derived = asyncio.run(resolver.resolve(_key(scopes=frozenset({"okf:t:b:read"})), "Bearer tok"))
+    assert derived.graph_names == ("OKF_b_v1",)
+    # The hit-path prune dropped the stale neighbour: the dict holds only
+    # the live entry.
+    assert len(resolver._entries) == 1
+
+
 def test_a_joiner_runs_its_own_attempt_when_the_shared_one_is_refused():
     """The shared attempt ran with the INITIATOR's bearer: its refusal says
     nothing about the joiner's own credential, so the joiner asks again —

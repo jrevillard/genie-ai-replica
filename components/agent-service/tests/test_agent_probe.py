@@ -641,6 +641,48 @@ def test_the_okf_leg_measures_the_scope_the_authority_answers(monkeypatch):
     assert seen["bearer"] == "Bearer probe-token"
 
 
+def test_the_okf_leg_names_an_authority_refusal_instead_of_raising_it(monkeypatch):
+    """The probe's own standard: every refusal is NAMED. An authority that
+    cannot answer raises the probe's ValueError naming the knobs, never a
+    raw ScopeUnavailable traceback out of build_port (epic review round 3,
+    nit)."""
+    from conftest import adapters_stub
+
+    import measurement.probe as probe_module
+    from agent.scope import ScopeMode, ScopeUnavailable
+
+    class UnavailableResolver:
+        mode = ScopeMode.OKF
+
+        async def resolve(self, key, bearer):
+            raise ScopeUnavailable("the scope authority could not be reached")
+
+    env = _live_env(AGENT_PROBE_BEARER="Bearer probe-token")
+    monkeypatch.setattr(
+        probe_module,
+        "build_stateless_adapters",
+        lambda env=None: adapters_stub(scope_resolver=UnavailableResolver()),
+    )
+    with pytest.raises(ValueError, match="AGENT_OKF_URL"):
+        build_port(ProbeConfig.load(env=env), env=env)
+
+
+def test_a_bearer_whose_payload_is_not_an_object_yields_no_claims():
+    """The cache key reads claims by NAME: a payload that decodes to JSON
+    that is not an object is no claims — the empty-claims key, never an
+    AttributeError (epic review round 3, nit)."""
+    import base64
+
+    def _b64(raw: str) -> str:
+        return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
+
+    from measurement.probe import _claims_of
+
+    token = _b64('{"alg":"none"}') + "." + _b64('["a","b"]') + ".x"
+    assert _claims_of("Bearer " + token) == {}
+    assert _claims_of("Bearer " + _b64('{"alg":"none"}') + "." + _b64("not json") + ".x") == {}
+
+
 def test_the_okf_leg_keys_the_tenant_through_the_ingress_normalizer(monkeypatch):
     """The probe's cache key carries the SAME normalized tenant a governed
     run's does: the internal-host alias of the deployment's realm rewrites

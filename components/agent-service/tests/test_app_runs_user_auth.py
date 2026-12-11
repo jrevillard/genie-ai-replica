@@ -130,6 +130,26 @@ def test_an_idp_outage_answers_503_not_401(service_auth, monkeypatch):
     assert response.json()["error"] == "identity_provider_unavailable"
 
 
+def test_an_unusable_jwks_document_on_a_cold_cache_answers_503_not_401(service_auth, monkeypatch):
+    """The route carries the same typed boundary for the OTHER outage shape
+    (#2508): the realm ANSWERS, but the document yields no usable key and
+    the cache is cold. Narrowing the route's except clause back to the
+    unreachable case would otherwise resurrect the 401 with every suite
+    green."""
+    import auth as auth_module
+
+    async def _garbage_fetch():
+        # No modulus: RSAAlgorithm.from_jwk raises on it.
+        return [{"kid": "test-key", "kty": "RSA", "e": "AQAB"}]
+
+    monkeypatch.setattr(auth_module, "_fetch_jwks_http", _garbage_fetch)
+    body = _body_with_bearer(service_auth)
+    with TestClient(app_module.app) as client:
+        response = client.post("/v1/runs", json=body)
+    assert response.status_code == 503
+    assert response.json()["error"] == "identity_provider_unavailable"
+
+
 def test_a_pre_deploy_continuation_resumes_over_the_authenticated_leg(service_auth):
     """Acceptance (b) of #2369: a continuation minted by the pre-#2502
     code — its binding is the ``iss#sub`` composite the old body field

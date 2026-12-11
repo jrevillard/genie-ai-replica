@@ -165,9 +165,10 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
       );
       withTree('agent-parity-a4-', files, (root) => {
         const { errors } = validateAgentParityManifest(root);
-        expect(
-          errors.some((e) => e.includes('the compose agent default') && e.includes('RETRIEVER_ARANGO_SEARCH_MODE'))
-        ).toBe(false);
+        // NO error may name the row at all: the drift message AND the
+        // "does not forward it as" one (a compose row grammar that stopped
+        // matching the quoted spelling would otherwise pass vacuously).
+        expect(errors.some((e) => e.includes('RETRIEVER_ARANGO_SEARCH_MODE'))).toBe(false);
       });
     });
 

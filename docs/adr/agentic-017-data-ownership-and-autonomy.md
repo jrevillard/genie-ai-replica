@@ -236,7 +236,18 @@ probe's existing knob promoted to the mode's authority), because a legacy deploy
 has no per-user data rights to derive (P5). The body's `authorized_graph_names` /
 `authorized_repos` are renamed **`requested_*`** and become a narrowing ceiling: the
 agent intersects its derived set with the requested set and refuses an empty
-intersection. **The single-flight key is the scope-equivalence derivation — (parsed
+intersection.
+*Revised 2026-12-11 (#2407, the global review's CRITICAL):* the OKF-mode derived set
+carries the DEPLOYMENT-SCOPED half alongside the authority's per-user answer — the
+declared corpus (`AGENT_AUTHORIZED_GRAPHS`), whose graphs carry no per-user rights
+(P5). Without it, a deployment with the pillar deployed whose request names the
+deployment's own graph — the shipped default, the retrieval posture is `legacy` on
+both surfaces — got an empty intersection and every run was refused, while a `hybrid`
+posture silently lost the deployment's corpus. The request's ceiling still decides
+what the run may search, so the per-user half stays exactly what the authority
+answered. A request that names NO corpus — the shape an unreadable deployment posture
+produces — is refused (D9's empty intersection, D15's fail-closed), never answered
+from a corpus nobody named. **The single-flight key is the scope-equivalence derivation — (parsed
 scope set, superadmin posture) taken from the VALIDATED bearer's claims — never `sub`
 alone (a role revocation would ride a stale entry) and never the raw bearer
 (unbounded memory); TTL ≤ the resolver's `SERVING_TTL_MS` — the
@@ -318,7 +329,11 @@ half (D2's least-privilege user) already removes the root-over-shared-DB exposur
 the meantime.
 
 **D15 — The okf_only fail-open is deleted.** On posture-resolver failure in OKF
-mode, the agent's derived set is **empty** (fail-closed), never the legacy graph. The
+mode, the agent's derived set is **empty** (fail-closed), never the legacy graph.
+*Revised 2026-12-11 (#2407):* the refusal is the scope the run RECEIVES (empty), not
+only the derived set: the deployment-scoped half is admitted only by a request that
+names it, and a request that names no corpus is refused — so the deployment's graphs,
+and the legacy corpus with them, never reach a run whose posture could not be read. The
 misleading log name `caller_context_failed_fail_closed` is renamed to describe what
 actually happened. The legacy-carrier fail-open is a pre-existing behavior recorded
 as a known issue with the same remedy, decided on the deployment-mode work, not

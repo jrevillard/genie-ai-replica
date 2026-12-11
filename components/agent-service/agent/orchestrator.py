@@ -49,7 +49,7 @@ from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass
 
-from capabilities.contract import CallerContext, OperationBudget
+from capabilities.contract import CallerContext, OperationBudget, RequestedScope
 from capabilities.model import LoopModelClient
 from pipelines.base import PAUSE_STEP_KIND, RESUME_PENDING_CALLS, SEGMENT_STEP_RESERVE
 from pipelines.driver import PipelineDriver, PipelineResume, build_executors, resolve_pipeline
@@ -89,6 +89,7 @@ from .runtime import (
     build_run_inputs,
     run_build_off_loop,
 )
+from .scope import ScopeKey, ScopeUnavailable, derive_caller_context
 from .sources import ToolSourceContext
 from .stream_sink import answer_stream_sink
 from .verification import (
@@ -685,6 +686,7 @@ class RequestOrchestrator:
         approval: Mapping[str, str | None] | None = None,
         memory_store=None,
         legacy_graph_name: str = "",
+        scope_resolver=None,
     ) -> None:
         self._config = config
         self._lane = lane
@@ -737,6 +739,11 @@ class RequestOrchestrator:
         # its corpus compartment at extraction time (the write path).
         self._memory_store = memory_store
         self._legacy_graph_name = legacy_graph_name
+        # The scope resolver (ADR agentic-017 D9): the mode's authority,
+        # through the port — the scope authority with the caller's own
+        # bearer (OKF mode), or the deployment's declared graph set (legacy
+        # mode). The core asks it; it never reaches for one itself.
+        self._scope_resolver = scope_resolver
         # The in-flight episodic persists (ADR agentic-011 §5): the run
         # RETURNS while its persist may still be writing — the usage record
         # must not wait on the store (the memory_timeout_ms contract). The
@@ -749,6 +756,21 @@ class RequestOrchestrator:
         surface's shutdown drain reaches the lane's release-all belt
         through it (ADR-018)."""
         return self._lane
+
+    async def resolve_scope(self, *, key: ScopeKey, bearer: str | None, requested: RequestedScope) -> CallerContext:
+        """The caller's scope, derived at the point of use (ADR agentic-017 D9).
+
+        The derived scope comes from the mode's authority — the scope
+        authority with the caller's own bearer (OKF mode), or the
+        deployment's declared graph set (legacy mode, no call) — and the
+        request's ceiling narrows it. An authority that cannot answer is an
+        UNAVAILABLE scope and a narrowing that empties the scope is a
+        REFUSAL: neither ever widens what the caller may read.
+        """
+        if self._scope_resolver is None:
+            raise ScopeUnavailable("the scope resolver is not wired: the run surface derives no scope")
+        derived = await self._scope_resolver.resolve(key, bearer)
+        return derive_caller_context(derived, requested)
 
     @asynccontextmanager
     async def admit(self) -> AsyncIterator["LaneLease"]:

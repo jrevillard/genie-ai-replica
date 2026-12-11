@@ -137,6 +137,10 @@ agent_verdict_policy: ""
 agent_run_system_prompt: ""
 agent_docrepo_url: ""
 agent_okf_url: ""
+# The deployment's DECLARED corpus (ADR agentic-017 P5): the graphs that
+# carry no per-user rights. Empty = this deployment's own graph name (the
+# template derives it from arango_graph_name), so a venue that never set it
+# keeps the corpus it serves; a venue that declares a WIDER set names it.
 agent_authorized_graphs: ""
 agent_authorized_repos: ""
 agent_probe_bearer: ""

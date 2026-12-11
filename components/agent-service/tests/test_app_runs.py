@@ -25,6 +25,7 @@ from conftest import (
     FakeConceptSource,
     FakeMemoryStore,
     FakeMetadataSource,
+    FakeScopeResolver,
     HangingLoopModel,
     ScriptedLoopModel,
     SlowUnwindLoopModel,
@@ -53,7 +54,11 @@ from capabilities.model import ModelTurn, ToolCallRequest
 from preparation.prepare import PreparationResult
 from tool_catalog import DeclaredSource, build_tool_source_factory, load_catalog
 
-CONTEXT = {"authorized_graph_names": ["GRAPH"]}
+CONTEXT = {"requested_graph_names": ["GRAPH"]}
+# The DERIVED context — what the ingress derives from the caller's own scope
+# once the request's ceiling narrows it. The request above is what the body
+# carries; this is what the run is handed.
+DERIVED_CONTEXT = CallerContext(authorized_graph_names=("GRAPH",))
 BODY = {"question": "How are complaints handled?", "deadline_ms": 5000, "context": CONTEXT, "language": "fr"}
 # The identity the ingress derives from the bypassed bearer — the composite
 # a pre-#2502 continuation's binding carries (the old body field's value).
@@ -105,6 +110,7 @@ def _runtime(model, tmp_path, lane=None, memory_store=None, legacy_graph_name=""
         concept_source=FakeConceptSource(),
         memory_store=memory_store,
         legacy_graph_name=legacy_graph_name,
+        scope_resolver=FakeScopeResolver(),
     )
 
 
@@ -709,6 +715,7 @@ def test_a_budget_hit_ends_the_stream_honestly_with_no_answer_text(tmp_path, mon
             ),
             metadata_source=FakeMetadataSource(),
             concept_source=FakeConceptSource(),
+            scope_resolver=FakeScopeResolver(),
         ),
     )
     with TestClient(app_module.app) as client:
@@ -785,7 +792,7 @@ def test_the_seam_emits_the_usage_record_before_the_failure_travels(tmp_path):
     request = app_module.AgentRunRequest(
         question="q",
         deadline_ms=5000,
-        context=CallerContext.model_validate(CONTEXT),
+        context=DERIVED_CONTEXT,
         caller_identity=CALLER_IDENTITY,
         bearer=None,
     )
@@ -838,7 +845,7 @@ def test_the_usage_frame_precedes_the_persist(tmp_path):
     request = app_module.AgentRunRequest(
         question="q",
         deadline_ms=5000,
-        context=CallerContext.model_validate(CONTEXT),
+        context=DERIVED_CONTEXT,
         caller_identity=CALLER_IDENTITY,
         bearer=None,
     )
@@ -906,7 +913,7 @@ def test_a_disconnected_client_cancels_the_run_and_releases_the_slot(tmp_path, m
     request = app_module.AgentRunRequest(
         question="q",
         deadline_ms=5000,
-        context=CallerContext.model_validate(CONTEXT),
+        context=DERIVED_CONTEXT,
         caller_identity=CALLER_IDENTITY,
         bearer=None,
     )
@@ -956,7 +963,7 @@ def test_a_disconnected_streaming_response_abandons_the_thread_backed_run_prompt
         request = app_module.AgentRunRequest(
             question="q",
             deadline_ms=15000,
-            context=CallerContext.model_validate(CONTEXT),
+            context=DERIVED_CONTEXT,
             caller_identity=CALLER_IDENTITY,
             bearer=None,
         )
@@ -1031,7 +1038,7 @@ def test_a_thread_backed_model_call_is_abandoned_not_joined(tmp_path):
     request = app_module.AgentRunRequest(
         question="q",
         deadline_ms=15000,
-        context=CallerContext.model_validate(CONTEXT),
+        context=DERIVED_CONTEXT,
         caller_identity=CALLER_IDENTITY,
         bearer=None,
     )
@@ -1083,7 +1090,7 @@ def test_the_slot_stays_held_while_the_cancelled_run_unwinds(tmp_path):
     request = app_module.AgentRunRequest(
         question="q",
         deadline_ms=5000,
-        context=CallerContext.model_validate(CONTEXT),
+        context=DERIVED_CONTEXT,
         caller_identity=CALLER_IDENTITY,
         bearer=None,
     )
@@ -1344,6 +1351,7 @@ def _mcp_runtime(model, tmp_path, adapter):
         metadata_source=FakeMetadataSource(),
         concept_source=FakeConceptSource(),
         approval={"book_slot": None},
+        scope_resolver=FakeScopeResolver(),
     )
 
 

@@ -383,6 +383,41 @@ async def require_run_caller(bearer_header: str | None) -> dict[str, Any]:
     return await validate_user_bearer(token.strip())
 
 
+def _normalized_issuer(claims: dict[str, Any]) -> str:
+    """The issuer the identity and the tenant are written with: the PUBLIC
+    mint host of this deployment's realm.
+
+    The validator accepts both of #1636's issuer forms (the public and the
+    internal host of the SAME deployment); the accepted-issuer set is the
+    ONE home of those forms, and a token stamped with any other accepted
+    member is rewritten onto the canonical one. A host that merely extends
+    a base's path is not a set member and passes through untouched.
+    """
+    issuer = claims.get("iss")
+    canonical = f"{_public_base()}/realms/{_realm()}"
+    if isinstance(issuer, str) and issuer != canonical and issuer in _expected_issuers():
+        return canonical
+    return issuer if isinstance(issuer, str) else ""
+
+
+def caller_tenant_from_claims(claims: dict[str, Any]) -> str:
+    """The tenant of the validated caller: the REALM that signed.
+
+    Read on the validated bearer, never from the gateway or the body (ADR
+    agentic-018 R8). The several issuer aliases of one realm are ONE
+    partition, which is what the normalisation above buys: a token minted
+    through the public host and one minted through the internal host are
+    the same tenant.
+
+    No tenant is ever WRITTEN here: the value lives in the derived-scope
+    cache key, in memory, until the first partition consumer exists.
+    """
+    issuer = _normalized_issuer(claims)
+    if not issuer:
+        raise UserUnauthorized("bearer carries no usable issuer")
+    return issuer
+
+
 def caller_identity_from_claims(claims: dict[str, Any]) -> str:
     """The identity the run carries, derived ONCE at the ingress from the
     validated claims: ``iss#sub`` — the composite the backend stores as
@@ -394,18 +429,10 @@ def caller_identity_from_claims(claims: dict[str, Any]) -> str:
     host of the SAME deployment), and the backend stores the public
     composite — an un-normalized internal form would split the user's
     memory into two compartments and refuse their own pauses."""
-    issuer = claims.get("iss")
+    issuer = _normalized_issuer(claims)
     subject = claims.get("sub")
-    if not isinstance(issuer, str) or not isinstance(subject, str) or not subject.strip():
+    if not issuer or not isinstance(subject, str) or not subject.strip():
         raise UserUnauthorized("bearer carries no usable identity (iss/sub)")
-    # The validator's accepted-issuer set is the ONE home of the accepted
-    # forms: the canonical composite pins the PUBLIC member, and a token
-    # stamped with any OTHER accepted member (the internal mint host) is
-    # rewritten onto it. A host that merely extends a base's path is not a
-    # set member and passes through untouched.
-    canonical = f"{_public_base()}/realms/{_realm()}"
-    if issuer != canonical and issuer in _expected_issuers():
-        issuer = canonical
     return f"{issuer}#{subject.strip()}"
 
 

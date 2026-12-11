@@ -231,8 +231,8 @@ beforeEach(() => {
   queryService.buildConversationTurns.mockReturnValue([]);
   queryService.agentRunTurns.mockReturnValue([]);
   queryService.buildAgentCallerContext.mockImplementation((queryData, posture) => ({
-    authorized_graph_names: posture?.available ? ['GRAPH'] : [],
-    authorized_repos: [],
+    requested_graph_names: posture?.available ? ['GRAPH'] : [],
+    requested_repos: [],
     requested_labels: []
   }));
   process.env.OPEA_STREAMING = 'true';
@@ -445,8 +445,8 @@ describe('POST /api/queries/stream — the agentic happy path (frame order)', ()
     // the body — toEqual pins the exact shape, so a user_id key here
     // would fail this expectation.
     expect(body.context).toEqual({
-      authorized_graph_names: ['GRAPH'],
-      authorized_repos: [],
+      requested_graph_names: ['GRAPH'],
+      requested_repos: [],
       requested_labels: []
     });
     expect(body.bearer).toBe(`Bearer ${validToken}`);
@@ -526,8 +526,8 @@ describe('POST /api/queries/stream — the agentic happy path (frame order)', ()
       }
     });
     queryService.buildAgentCallerContext.mockImplementation((queryData, posture) => ({
-      authorized_graph_names: posture ? ['OKF_a_v1'] : [],
-      authorized_repos: [{ repo_id: 'r-kenya', graph_name: 'OKF_a_v1' }],
+      requested_graph_names: posture ? ['OKF_a_v1'] : [],
+      requested_repos: [{ repo_id: 'r-kenya', graph_name: 'OKF_a_v1' }],
       requested_labels: ['taxes']
     }));
     process.env.AGENT_UPSTREAM_TIMEOUT_MS = '60000';
@@ -543,8 +543,8 @@ describe('POST /api/queries/stream — the agentic happy path (frame order)', ()
     expect(body.deadline_ms).toBe(60000 - _internals.TRANSLATION_RESERVE_MS - _internals.FINALIZATION_MARGIN_MS);
     // The wire-level timeout is the configured 60000, not a derived value.
     expect(options.timeout).toBe(60000);
-    expect(body.context.authorized_graph_names).toEqual(['OKF_a_v1']);
-    expect(body.context.authorized_repos).toEqual([{ repo_id: 'r-kenya', graph_name: 'OKF_a_v1' }]);
+    expect(body.context.requested_graph_names).toEqual(['OKF_a_v1']);
+    expect(body.context.requested_repos).toEqual([{ repo_id: 'r-kenya', graph_name: 'OKF_a_v1' }]);
     expect(body.context.requested_labels).toEqual(['taxes']);
   });
 
@@ -663,6 +663,67 @@ describe('POST /api/queries/stream — pre-stream refusals (JSON, before any SSE
       message: 'missing knobs',
       missing_knobs: ['AGENT_RUN_MAX_STEPS']
     });
+    // ... and the configured-surface 503 keeps ITS name: the split is
+    // body-conditional, and collapsing it reds this.
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.warn).toHaveBeenCalledWith(
+      'AgentFrameWriter.run_surface_unconfigured',
+      expect.objectContaining({ body: expect.objectContaining({ error: 'budget_configuration_missing' }) })
+    );
+    expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
+  });
+
+  it('a scope refusal (403) passes through as the authorization terminal it is', async () => {
+    // The agent derived the caller's scope and refused the run: a 403 to
+    // the client, never the generic 502 service-unavailable.
+    setupAgentQuery();
+    axios.post.mockResolvedValue({
+      status: 403,
+      headers: {},
+      data: dataStream('{"error":"scope_refused","message":"the request and the caller\u2019s scope do not overlap"}')
+    });
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'hello' }]
+    });
+
+    expect(response.status).toBe(403);
+    expect(response.body).toEqual({
+      error: 'scope_refused',
+      message: 'the request and the caller\u2019s scope do not overlap'
+    });
+    expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
+  });
+
+  it('a scope-unavailable 503 passes through with its own name', async () => {
+    setupAgentQuery();
+    axios.post.mockResolvedValue({
+      status: 503,
+      headers: {},
+      data: dataStream('{"error":"scope_unavailable","message":"the scope authority could not be reached"}')
+    });
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'hello' }]
+    });
+
+    expect(response.status).toBe(503);
+    expect(response.body).toEqual({
+      error: 'scope_unavailable',
+      message: 'the scope authority could not be reached'
+    });
+    // The log names the scope outage, not the run surface's configuration:
+    // reverting the branch to a single event name reds this.
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.warn).toHaveBeenCalledWith(
+      'AgentFrameWriter.scope_unavailable',
+      expect.objectContaining({
+        queryId: expect.any(String),
+        body: expect.objectContaining({ error: 'scope_unavailable' })
+      })
+    );
     expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
   });
 
@@ -1676,8 +1737,8 @@ describe('proxyAgentRun — client disconnect mid-run (res.on close)', () => {
   beforeEach(() => {
     queryService.resolveFanoutPosture.mockResolvedValue(legacyPosture());
     queryService.buildAgentCallerContext.mockReturnValue({
-      authorized_graph_names: [],
-      authorized_repos: [],
+      requested_graph_names: [],
+      requested_repos: [],
       requested_labels: []
     });
     queryService.finalizeStreamQuery.mockResolvedValue(undefined);
@@ -2110,8 +2171,8 @@ describe('proxyAgentRun — posture failures (401 propagates, others fail closed
 
 describe('proxyAgentRun — story 2.11, the run-start handshake and the honest outcomes', () => {
   const postureContext = () => ({
-    authorized_graph_names: [],
-    authorized_repos: [],
+    requested_graph_names: [],
+    requested_repos: [],
     requested_labels: []
   });
 
@@ -2382,8 +2443,8 @@ describe('POST /api/queries/stream — the terminal facts (the W-P2 wave)', () =
   it('the doc records the scope the run applied', async () => {
     setupAgentQuery();
     queryService.buildAgentCallerContext.mockImplementation(() => ({
-      authorized_graph_names: [],
-      authorized_repos: [],
+      requested_graph_names: [],
+      requested_repos: [],
       requested_labels: ['theme:energy']
     }));
     axios.post.mockResolvedValue({ status: 200, headers: {}, data: answeredRunStream() });

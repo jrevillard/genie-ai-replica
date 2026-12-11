@@ -394,6 +394,25 @@ describe('ChatHistoryService', () => {
       });
 
       expect(touch).toHaveBeenCalledWith('conv-1', 'Hello');
+      // No retry on success.
+      expect(touch).toHaveBeenCalledTimes(1);
+    });
+
+    it('retries the stats touch once, then warns', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([{ sequence: 0 }]));
+      const { logger } = require('../../shared-lib');
+      const touch = jest
+        .spyOn(chatHistoryService.conversationStore, 'touchConversationStats')
+        .mockRejectedValueOnce(new Error('transient'))
+        .mockResolvedValueOnce(undefined);
+
+      await chatHistoryService.addMessage({ conversationId: 'conv-1', content: 'Hello', sender: 'user' });
+      expect(touch).toHaveBeenCalledTimes(2);
+
+      touch.mockRejectedValueOnce(new Error('still down')).mockRejectedValueOnce(new Error('down too'));
+      await chatHistoryService.addMessage({ conversationId: 'conv-1', content: 'Hello', sender: 'user' });
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('still down'));
     });
 
     it('should throw when conversationId is missing', async () => {

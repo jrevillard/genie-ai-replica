@@ -260,8 +260,13 @@ class ChatHistoryService {
       // desynchronize the stats for good (nothing reconciles them).
       this.conversationStore
         .touchConversationStats(convKey, snippet)
-        .catch(() => this.conversationStore.touchConversationStats(convKey, snippet))
-        .catch((err) => logger.warn(`Background stats update failed: ${err.message}`));
+        .catch((firstError) =>
+          this.conversationStore
+            .touchConversationStats(convKey, snippet)
+            .catch((retryError) =>
+              logger.warn(`Background stats update failed (first: ${firstError.message}; retry: ${retryError.message})`)
+            )
+        );
 
       return message;
     } catch (error) {

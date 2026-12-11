@@ -922,12 +922,15 @@ describe('ingestService curation provenance (D-G #985)', () => {
     // close writes the terminal state the Studio Building card waits for.
     const { __mockDb } = require('../shared-lib/db-connection-service');
     const terminal = __mockDb.query.mock.calls.filter(([text, bind]) => {
-      if (typeof text !== 'string' || !text.includes('conversion: MERGE')) return false;
-      const patch = bind && bind.p;
+      if (typeof text !== 'string' || !text.includes('UPDATE doc WITH { conversion')) return false;
+      // the progress MERGE writes carry the patch under `p`; the durable
+      // close (the ownership-scoped one) carries it under `patch`
+      const patch = (bind && bind.p) || (bind && bind.patch);
       return patch && (patch.status === 'done' || patch.status === 'failed');
     });
     expect(terminal.length).toBeGreaterThanOrEqual(1);
-    expect(terminal[terminal.length - 1][1].p.finished_at).toBeTruthy();
+    const lastTerminalBind = terminal[terminal.length - 1][1];
+    expect((lastTerminalBind.p || lastTerminalBind.patch).finished_at).toBeTruthy();
   });
 
   test('a tail REJECTION (contract drift) is logged, not crashed, and the close still lands', async () => {
@@ -962,8 +965,8 @@ describe('ingestService curation provenance (D-G #985)', () => {
       // The close still lands after the rejection.
       const { __mockDb } = require('../shared-lib/db-connection-service');
       const terminal = __mockDb.query.mock.calls.filter(([text, bind]) => {
-        if (typeof text !== 'string' || !text.includes('conversion: MERGE')) return false;
-        const patch = bind && bind.p;
+        if (typeof text !== 'string' || !text.includes('UPDATE doc WITH { conversion')) return false;
+        const patch = (bind && bind.p) || (bind && bind.patch);
         return patch && (patch.status === 'done' || patch.status === 'failed');
       });
       expect(terminal.length).toBeGreaterThanOrEqual(1);
@@ -991,11 +994,13 @@ describe('ingestService curation provenance (D-G #985)', () => {
 
     const { __mockDb } = require('../shared-lib/db-connection-service');
     const failed = __mockDb.query.mock.calls.filter(([text, bind]) => {
-      if (typeof text !== 'string' || !text.includes('conversion: MERGE')) return false;
-      return bind && bind.p && bind.p.status === 'failed';
+      if (typeof text !== 'string' || !text.includes('UPDATE doc WITH { conversion')) return false;
+      const patch = (bind && bind.p) || (bind && bind.patch);
+      return patch && patch.status === 'failed';
     });
     expect(failed.length).toBeGreaterThanOrEqual(1);
-    expect(failed[failed.length - 1][1].p).toMatchObject({
+    const lastFailedBind = failed[failed.length - 1][1];
+    expect(lastFailedBind.p || lastFailedBind.patch).toMatchObject({
       status: 'failed',
       stage: 'failed',
       code: 'CONVERSION_FAILED',

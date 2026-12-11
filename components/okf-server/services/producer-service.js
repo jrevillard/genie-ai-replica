@@ -1058,7 +1058,7 @@ async function runDocumentsConversion(job) {
     }
 
     const failedFiles = perFile.filter((p) => p.status === 'failed').length;
-    await crawlConversion.closeConversionDurably(repo_id, startedAt, {
+    const closed = await crawlConversion.closeConversionDurably(repo_id, startedAt, {
       status: 'done',
       stage: 'done',
       files_done: filesDone,
@@ -1081,8 +1081,17 @@ async function runDocumentsConversion(job) {
         updated: ingestSummary.updated,
         skipped_dedup: ingestSummary.skipped_dedup
       },
+      // A stale failure from a foreign flip must not survive a completed run
+      // — the same clearing the run's start write does.
+      error: null,
       finished_at: new Date().toISOString()
     });
+    if (!closed.written && !closed.armed) {
+      logger.warn(
+        "Documents conversion record is no longer this run's — the run's outcome is in this log, not on the repository card",
+        { repo_id }
+      );
+    }
     logger.info(
       `Documents conversion DONE repo=${repo_id} files=${filesDone}/${file_ids.length} concepts=${allDrafts.length} links=${linkCount}` +
         (topicLinks ? ` authored=${topicLinks.written}` : '')
@@ -1093,11 +1102,17 @@ async function runDocumentsConversion(job) {
     // repository reading 'running' with no worker), the write is ownership-
     // scoped, and a write that fails twice arms the strand for a sweep to
     // close — the arm is persisted, so any replica closes it (#2524, #2525).
-    await crawlConversion.closeConversionDurably(
+    const closed = await crawlConversion.closeConversionDurably(
       repo_id,
       startedAt,
       crawlConversion.failedConversionRecord(err, { per_file: perFile.slice() })
     );
+    if (!closed.written && !closed.armed) {
+      logger.warn(
+        "Documents conversion record is no longer this run's — the failure is in this log, not on the repository card",
+        { repo_id }
+      );
+    }
     throw err;
   }
 }

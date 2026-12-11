@@ -470,9 +470,15 @@ async function closeArmedStrands() {
 async function sweepInterruptedOnce() {
   await closeArmedStrands();
   if (swept) return;
-  // a whole-collection re-run is unsafe while a conversion runs here — the
-  // reservation registry sees the crawl and documents paths, zipRuns sees the
-  // zip path (it takes no reservation)
+  // A whole-collection re-run is unsafe while a conversion runs HERE — the
+  // reservation registry sees the crawl and documents paths, zipRuns sees
+  // the zip path (it takes no reservation). It is still not safe against
+  // ANOTHER replica's live run (#2482's cross-pod hazard, which the boot
+  // sweep carries too): this retry runs once, after a FAILED boot sweep,
+  // and a flipped run repairs itself — its next write re-stamps its token
+  // and its close records the true outcome over the flip — so the damage is
+  // a transient false 'failed' on the card, not a lost run. The real fix is
+  // #2482's per-run lease.
   if (live.size > 0 || zipRuns.size > 0) return;
   swept = true;
   try {
@@ -1135,18 +1141,27 @@ async function runConversion(job) {
     // The terminal close is DURABLE and OWNERSHIP-scoped: it lands only on
     // THIS run's record (the token every write of the run carries), and a
     // write that fails twice arms the strand instead of losing it (#2524).
-    await closeConversionDurably(repo_id, startedAt, {
+    const closed = await closeConversionDurably(repo_id, startedAt, {
       status: 'done',
       stage: 'done',
       bytes_done: bytesDone,
       bytes_total: bytesTotal,
       pages_done: pagesDone,
       batches_done: batchesDone,
+      // A stale failure from a foreign flip must not survive a completed run
+      // — the same clearing the run's start write does.
+      error: null,
       // B1: per-source merge accounting (created vs exact-slug auto-merged) —
       // the wizard's Produce step renders this instead of a bare count delta.
       summary: { ...ingestSummary },
       finished_at: new Date().toISOString()
     });
+    if (!closed.written && !closed.armed) {
+      logger.warn(
+        "Crawl conversion record is no longer this run's — the run's outcome is in this log, not on the repository card",
+        { repo_id }
+      );
+    }
     logger.info(
       `Crawl conversion DONE repo=${repo_id} pages=${pagesDone} batches=${batchesDone} bytes=${bytesDone} (values in message — winston strips metadata)`
     );
@@ -1158,7 +1173,7 @@ async function runConversion(job) {
     // repository reading 'running' with no worker — the exact strand #1770
     // eliminates. The durable close retries once and, if the database is
     // still down, arms the strand for a sweep to close (#2524).
-    await closeConversionDurably(
+    const closed = await closeConversionDurably(
       repo_id,
       startedAt,
       failedConversionRecord(err, {
@@ -1167,6 +1182,12 @@ async function runConversion(job) {
         batches_done: batchesDone
       })
     );
+    if (!closed.written && !closed.armed) {
+      logger.warn(
+        "Crawl conversion record is no longer this run's — the failure is in this log, not on the repository card",
+        { repo_id }
+      );
+    }
     throw err;
   } finally {
     if (tmpPath) {

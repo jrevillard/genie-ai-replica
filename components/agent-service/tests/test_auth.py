@@ -233,6 +233,59 @@ def test_an_empty_answer_keeps_a_warm_cache_serving(service_auth, monkeypatch):
     assert payload["sub"] == service_auth.subject()
 
 
+@pytest.mark.parametrize("shape", ["empty", "unusable"])
+def test_an_unusable_answer_never_rearms_the_warm_cache_ttl(service_auth, monkeypatch, shape):
+    """#2528: on a WARM cache, an answer the validator cannot use (an empty
+    document, or one no key can be read from) must not re-arm the TTL with
+    the stale set. A re-armed timestamp reads as fresh: the bad answer pins
+    the set in place for another full window, a realm whose keys rotated
+    behind it is re-polled only at the next boundary, and its new-key
+    bearers keep answering 401 while it lasts. The known-good keys keep
+    serving the request they answer, the timestamp stays at the last GOOD
+    fetch, and a recovered realm is picked up on the NEXT request — no TTL
+    boundary in the way."""
+
+    async def _empty_fetch():
+        return []
+
+    fetch_by_shape = {"empty": _empty_fetch, "unusable": unusable_jwks_fetch}
+    token = service_auth.mint(service_auth.claims())
+    _validate(token)  # warms the cache
+    auth._jwks_fetched_at -= auth._JWKS_CACHE_TTL_SECONDS + 1
+    aged_at = auth._jwks_fetched_at
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", fetch_by_shape[shape])
+    assert _validate(token)["sub"] == service_auth.subject()
+    assert auth._jwks_fetched_at == aged_at
+
+    # The realm recovers: the very next request carries the real keys.
+    async def _real_fetch():
+        return service_auth.keys()
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _real_fetch)
+    assert _validate(token)["sub"] == service_auth.subject()
+
+
+def test_a_kid_miss_on_a_known_stale_set_is_the_typed_outage(service_auth, monkeypatch):
+    """#2528: the warm set served across an unusable answer is KNOWN STALE —
+    the realm's current key set is unreadable, so a kid the set does not
+    carry may be the realm's NEW key. 'Bearer was signed by a key this
+    realm does not serve' is a claim a stale set cannot make: the kid miss
+    is the typed outage (503), never a bad-token 401. A bearer whose kid
+    the set DOES carry still validates — the keys held are still the
+    realm's historical keys."""
+    good = service_auth.mint(service_auth.claims())
+    _validate(good)  # warms the cache
+    auth._jwks_fetched_at -= auth._JWKS_CACHE_TTL_SECONDS + 1
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", unusable_jwks_fetch)
+    assert _validate(good)["sub"] == service_auth.subject()
+
+    unknown_kid = service_auth.mint(service_auth.claims(), kid="no-such-key")
+    with pytest.raises(auth.IdentityProviderUnavailable):
+        _validate(unknown_kid)
+
+
 def test_concurrent_cold_requests_share_one_fetch(service_auth, monkeypatch):
     """Single-flight: N concurrent cold requests coalesce into ONE Keycloak GET."""
 

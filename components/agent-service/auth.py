@@ -33,8 +33,13 @@ expired or foreign-issuer bearer raises ``UserUnauthorized`` (401); a
 Keycloak that cannot be reached — or whose JWKS answers with no usable
 key — and that holds no cached key set raises
 ``IdentityProviderUnavailable`` (503 — an IdP outage is never misread as
-a bad token). Env is read lazily so tests and the module import order
-always see the settled deployment.
+a bad token). The same outage answers when the fetch served a WARM key
+set past its TTL across an unusable answer and the bearer names a key
+that set does not carry (#2528): a stale set cannot claim the realm does
+not serve the key. An unusable answer never re-arms the TTL — the warm
+set keeps its true age and the next request re-attempts the fetch. Env
+is read lazily so tests and the module import order always see the
+settled deployment.
 """
 
 import asyncio
@@ -78,8 +83,10 @@ class UserUnauthorized(Exception):
 
 class IdentityProviderUnavailable(Exception):
     """Keycloak's JWKS is unreachable — or answers with no usable key — and
-    no cached key set exists. The ingress answers 503 — an
-    identity-provider outage is not a bad token."""
+    no cached key set exists; or the cached set served across an unusable
+    answer is past its TTL and the bearer names a key it does not carry
+    (#2528). The ingress answers 503 — an identity-provider outage is not
+    a bad token."""
 
 
 def _public_base() -> str:
@@ -204,8 +211,10 @@ async def _fetch_jwks() -> list[dict[str, Any]]:
         _jwks_failed_at = 0.0
         if not keys and _jwks_keys:
             # A realm mid-import can answer EMPTY: that is not a refresh
-            # (the fleet validator's rule). The warm set keeps serving.
-            _jwks_fetched_at = time.time()
+            # (the fleet validator's rule). The warm set keeps serving, and
+            # the TTL is NOT re-armed (#2528): the set keeps its true age,
+            # so the next request re-attempts the fetch instead of serving
+            # the stale set as if fresh for another full window.
             logger.warning("JWKS answered empty, keeping the cached keys")
             return _jwks_keys
         # Build the parsed map FIRST, and commit only when it parsed: a
@@ -228,10 +237,11 @@ async def _fetch_jwks() -> list[dict[str, Any]]:
             # empty-document rule, generalized): the raw/parsed pair is
             # committed together or not at all, so a malformed document
             # never freezes a known-good set out for a TTL beside an empty
-            # parsed map.
+            # parsed map. The warm set serves WITHOUT re-arming the TTL
+            # (#2528): a re-armed timestamp would read as fresh and pin the
+            # stale set in place for another window.
             if _jwks_keys:
                 logger.warning("JWKS answered but no usable key, keeping the cached keys")
-                _jwks_fetched_at = time.time()
                 return _jwks_keys
             # No cached set to fall back on: the identity source is what
             # is broken, not the caller's token. The typed outage (503),
@@ -256,7 +266,8 @@ async def validate_user_bearer(token: str | None) -> dict[str, Any]:
     Raises ``UserUnauthorized`` for a missing, malformed, expired or
     foreign-issuer bearer, and ``IdentityProviderUnavailable`` when the
     realm's JWKS cannot be reached — or answers with no usable key — and
-    the cache is empty.
+    the cache is empty, or when the warm set served across an unusable
+    answer is past its TTL and the bearer's key is not in it (#2528).
     """
     if not token:
         raise UserUnauthorized("no bearer presented")
@@ -272,6 +283,19 @@ async def validate_user_bearer(token: str | None) -> dict[str, Any]:
     await _fetch_jwks()
     public_key = _jwks_parsed.get(kid)
     if public_key is None:
+        if not _cache_is_fresh(time.time()):
+            # The fetch returned warm keys past their TTL (#2528). The only
+            # return path that leaves them stale is an answer the validator
+            # could not use, so the realm's CURRENT key set is unreadable
+            # and this kid may be the realm's new key: a stale set cannot
+            # claim the realm does not serve it. The typed outage (503),
+            # never a bad-token 401. (A concurrent successful refresh
+            # landing between the fetch and this check reads as fresh —
+            # and then the 401 is the true verdict of the set that now
+            # stands.)
+            raise IdentityProviderUnavailable(
+                "the realm's key set is unreadable, and this bearer's key is not in the last usable set"
+            )
         raise UserUnauthorized("bearer was signed by a key this realm does not serve")
 
     try:

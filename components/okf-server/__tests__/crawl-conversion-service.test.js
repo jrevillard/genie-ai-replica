@@ -451,6 +451,23 @@ describe('mode B — per-page streaming conversion', () => {
     expect(terminal.code).toBe('CONVERSION_FAILED');
   });
 
+  test('every write of the run carries the run token — the last writer owns the slot', async () => {
+    // The record's started_at names the run that owns the shared slot: the
+    // terminal close is scoped to it and the armed sweep matches it. A patch
+    // that did not carry it would leave the slot owned by whichever writer
+    // (a zip import takes it with its own) overwrote it last — and this
+    // run's close would then match nothing, with the run's final patch able
+    // to flip a closed record back to in-flight.
+    mockSource(MD);
+    await startJob();
+    await waitForTerminal();
+
+    const progress = allPatches().filter((p) => !['done', 'failed'].includes(p.status));
+    expect(progress.length).toBeGreaterThan(2); // queued + downloading + splitting/adding at least
+    const tokens = [...new Set(progress.map((p) => p.started_at))];
+    expect(tokens).toEqual([progress[0].started_at]); // ONE token, the queued write's
+  });
+
   test("a failed crawl's terminal record is retried, and a strand that cannot be written is ARMED (#2524)", async () => {
     // The keep-soft write this replaces left the repository reading 'adding'
     // with no worker — the exact strand #1770 eliminates. The durable close

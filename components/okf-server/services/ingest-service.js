@@ -832,6 +832,14 @@ async function _ingestWithCap(repo_id, input, actor, maxConcepts = maxConceptsFr
     }
   };
   if (input.zip) {
+    // The sweep's idle gate must see this import: the zip path takes no
+    // conversion reservation (#2523), so without this a wholesale re-run of
+    // the interrupted-conversion sweep (#2520's retry of a failed boot
+    // sweep) would flip this LIVE record to failed mid-run. The registry
+    // entry ends when the record closes (closeZipRecord below); an import
+    // that dies between the two leaves the entry until the next restart —
+    // conservative: the sweep then waits instead of running.
+    require('./crawl-conversion-service').beginZipRun(repo_id);
     await zipConvWrite({
       status: 'adding',
       stage: 'adding',
@@ -1004,7 +1012,7 @@ async function _ingestWithCap(repo_id, input, actor, maxConcepts = maxConceptsFr
   // a run that succeeded). The vocabulary lives in crawl-conversion-service,
   // which requires THIS module — so it is required lazily, at call time, to
   // keep the dependency one-way.
-  const closeZipRecord = () => {
+  const writeZipTerminalRecord = () => {
     const failed = summary.enqueue_errors.length > 0;
     if (!failed) {
       return zipConvWrite({
@@ -1025,6 +1033,13 @@ async function _ingestWithCap(repo_id, input, actor, maxConcepts = maxConceptsFr
       )
     );
   };
+  // The zip run's bookkeeping (beginZipRun above) ends when the record does:
+  // the sweep's idle gate must stop treating the slot as a live import once
+  // the record is terminal.
+  const closeZipRecord = () =>
+    Promise.resolve(writeZipTerminalRecord()).finally(() => {
+      require('./crawl-conversion-service').endZipRun(repo_id);
+    });
   // ZIP CONVERSION RECORD CLOSE — AFTER the curation pass, so the dashboard
   // card does not flip to completed while labels are still landing (live:
   // the card cleared seconds before curation finished, 2026-09-08). With

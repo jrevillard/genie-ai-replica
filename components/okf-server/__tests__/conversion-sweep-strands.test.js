@@ -41,7 +41,7 @@ function createServer() {
   const repos = new Map();
   const arms = new Map();
   const calls = [];
-  const faults = { close: 0, wholesale: 0 };
+  const faults = { close: 0, wholesale: 0, armSave: 0 };
 
   const db = {
     query: jest.fn(async (aql, bind) => {
@@ -51,7 +51,10 @@ function createServer() {
         return { all: async () => [...arms.values()].map((a) => ({ ...a })) };
       }
       // The ownership-scoped close: the record that still carries the armed
-      // run's token, and only that one.
+      // run's token, and only that one. NO terminal exclusion: a boot sweep
+      // on another replica merges 'failed' into a record this run still
+      // owns (#2482), and the run must be able to record its true outcome
+      // over that flip.
       if (/RETURN 1/.test(aql)) {
         if (faults.close > 0) {
           faults.close -= 1;
@@ -59,8 +62,7 @@ function createServer() {
         }
         const repo = repos.get(bind.repo_id);
         const conv = repo && repo.conversion;
-        const terminal = bind.terminal || [];
-        if (!conv || terminal.includes(conv.status) || conv.started_at !== bind.startedAt) {
+        if (!conv || conv.started_at !== bind.startedAt) {
           return { all: async () => [] };
         }
         repo.conversion = bind.mergeObjects ? { ...conv, ...bind.patch } : { ...bind.patch };
@@ -89,8 +91,15 @@ function createServer() {
       return { all: async () => [] };
     }),
     collection: jest.fn((name) => ({
+      create: jest.fn(async () => {}),
       save: jest.fn(async (doc) => {
         if (name !== ARM_COLLECTION) return doc;
+        if (faults.armSave > 0) {
+          faults.armSave -= 1;
+          const e = new Error('collection or table not found: ' + name);
+          e.errorNum = 1203;
+          throw e;
+        }
         arms.set(doc._key, { ...doc });
         return { ...doc };
       }),
@@ -188,6 +197,27 @@ describe('the conversion strands', () => {
       await fresh.sweepInterruptedOnce();
       expect(server.repos.get('r1').conversion.status).toBe('failed'); // and ran when idle
     });
+
+    it('the whole-collection retry waits for an in-flight ZIP import (it takes no reservation)', async () => {
+      // The zip path is invisible to the reservation registry (#2523): the
+      // import endpoint gates only on the repository's existence and
+      // writability. The gate reads the zip registry too, or a wholesale
+      // re-run would flip a live import's record to failed mid-run.
+      const server = createServer();
+      server.repos.set('r1', { repo_id: 'r1', conversion: { status: 'queued', started_at: 'T1' } });
+      server.faults.wholesale = 1; // the first sweep fails
+      const fresh = await withServer(server);
+
+      await fresh.sweepInterruptedOnce(); // fails
+
+      fresh.beginZipRun('r-zip');
+      await fresh.sweepInterruptedOnce();
+      expect(server.repos.get('r1').conversion.status).toBe('queued'); // the retry waited
+
+      fresh.endZipRun('r-zip');
+      await fresh.sweepInterruptedOnce();
+      expect(server.repos.get('r1').conversion.status).toBe('failed'); // and ran when idle
+    });
   });
 
   describe('the durable close (#2524)', () => {
@@ -197,9 +227,9 @@ describe('the conversion strands', () => {
       server.faults.close = 1; // the first write fails
       const fresh = await withServer(server);
 
-      const written = await fresh.closeConversionDurably('r1', 'T1', FAILED_PATCH);
+      const close = await fresh.closeConversionDurably('r1', 'T1', FAILED_PATCH);
 
-      expect(written).toBe(true);
+      expect(close).toEqual({ written: true, armed: false });
       expect(server.repos.get('r1').conversion.status).toBe('failed');
       expect(server.arms.size).toBe(0); // the retry closed it — nothing to arm
     });
@@ -213,14 +243,57 @@ describe('the conversion strands', () => {
       server.faults.close = 2; // both writes fail
       const fresh = await withServer(server);
 
-      const written = await fresh.closeConversionDurably('r1', 'T1', FAILED_PATCH);
+      const close = await fresh.closeConversionDurably('r1', 'T1', FAILED_PATCH);
 
-      expect(written).toBe(false);
+      expect(close).toEqual({ written: false, armed: true });
       const arm = server.arms.get('r1');
       expect(arm).toBeTruthy();
       expect(arm.repo_id).toBe('r1');
       expect(arm.started_at).toBe('T1');
       expect(arm.patch).toMatchObject({ status: 'failed', code: 'CONVERSION_FAILED' });
+    });
+
+    it('an arm write that hits a missing collection creates it and retries', async () => {
+      // ensureCollections runs ONCE, fire-and-forget, at boot: an Arango
+      // outage at boot leaves the arm collection uncreated and never
+      // retries, and the arm paths swallow their errors — the cross-replica
+      // arm would be inert until the next restart. They create the
+      // collection on their first failure instead.
+      const server = createServer();
+      server.repos.set('r1', { repo_id: 'r1', conversion: { status: 'adding', started_at: 'T1' } });
+      server.faults.armSave = 1; // the first write fails: the collection is "missing"
+      server.faults.close = 2; // the close itself cannot land either
+      const fresh = await withServer(server);
+
+      await fresh.closeConversionDurably('r1', 'T1', FAILED_PATCH);
+
+      const arm = server.arms.get('r1');
+      expect(arm).toBeTruthy(); // the retry landed
+      expect(arm.started_at).toBe('T1');
+    });
+
+    it("a foreign 'failed' flip does not silence the run's own close", async () => {
+      // A boot sweep on ANOTHER replica merges 'failed' into a record this
+      // run still owns (its token is untouched — #2482's cross-pod hazard).
+      // The close must be able to record the run's TRUE outcome over that
+      // flip: with a terminal exclusion in the predicate, a successful
+      // import stayed recorded as failed-interrupted forever.
+      const server = createServer();
+      server.repos.set('r1', {
+        repo_id: 'r1',
+        conversion: { status: 'failed', stage: 'failed', started_at: 'T1', summary: null }
+      });
+      const fresh = await withServer(server);
+
+      const close = await fresh.closeConversionDurably('r1', 'T1', {
+        status: 'done',
+        stage: 'done',
+        summary: { created: 5 }
+      });
+
+      expect(close).toEqual({ written: true, armed: false });
+      expect(server.repos.get('r1').conversion.status).toBe('done');
+      expect(server.repos.get('r1').conversion.summary).toEqual({ created: 5 });
     });
   });
 

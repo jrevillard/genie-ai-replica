@@ -180,28 +180,27 @@ function releaseConversion(repoId, settle) {
   live.delete(repoId);
 }
 
+/**
+ * The zip imports in flight in THIS process. The zip path takes no
+ * conversion reservation (#2523) — the import endpoint gates only on the
+ * repository's existence and writability — so the whole-collection sweep's
+ * idle gate, which reads the reservation registry, cannot see it. This is
+ * the registry it CAN see: without it, a wholesale re-run (#2520's retry of
+ * a failed boot sweep) would flip a live import's record to failed mid-run.
+ */
+const zipRuns = new Set();
+function beginZipRun(repoId) {
+  zipRuns.add(repoId);
+}
+function endZipRun(repoId) {
+  zipRuns.delete(repoId);
+}
+
 /** Resolve the per-file cap in bytes (OKF_MAX_CRAWL_SOURCE_MB, 10 GB default). */
 function maxSourceBytesFromEnv() {
   const parsed = parseInt(process.env.OKF_MAX_CRAWL_SOURCE_MB || '', 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed * 1024 * 1024 : DEFAULT_MAX_CRAWL_SOURCE_MB * 1024 * 1024;
 }
-
-/**
- * The failed-record vocabulary the SWEEP writes — a failed record carries no
- * result, so the previous run's counts must not survive beside the failure.
- *
- * The whole-collection sweep is ONE AQL statement and cannot call the
- * helper, so it spells the same fields out there; this object is the
- * vocabulary for the code paths that write it directly (the armed close's
- * default). The two must agree — the writer-coverage test pins both.
- */
-const SWEEP_FAILED_RECORD = {
-  status: 'failed',
-  stage: 'failed',
-  error: 'interrupted by server restart — start the conversion again',
-  code: 'CONVERSION_FAILED',
-  summary: null
-};
 
 /**
  * Close a conversion record ONLY while it is still the run that owns it.
@@ -214,8 +213,12 @@ const SWEEP_FAILED_RECORD = {
  * a run carries — so the close lands on THIS run's record and on nothing
  * else: a live conversion in the same slot (a zip import's 'adding', a
  * concurrent start's 'queued') carries another token and survives (#2523).
- * The terminal exclusion keeps the close idempotent — a second close of an
- * already-closed strand matches nothing.
+ *
+ * There is deliberately NO terminal exclusion: a boot sweep on ANOTHER
+ * replica merges 'failed' into a record this run still owns (its token is
+ * untouched — #2482's cross-pod hazard), and the run must be able to record
+ * its true outcome over that flip. The token is the only guard; a second
+ * close of an already-closed strand rewrites the same outcome.
  *
  * @param {string} repoId
  * @param {string} startedAt the token of the run that owns the record
@@ -228,9 +231,7 @@ async function closeConversionOwned(repoId, startedAt, patch, replace = false) {
   const cursor = await db.query(
     `LET doc = DOCUMENT(${COLLECTION}, @repo_id)
      FILTER doc != null
-     FILTER doc.conversion != null
-       && doc.conversion.status NOT IN @terminal
-       && doc.conversion.started_at == @startedAt
+     FILTER doc.conversion != null && doc.conversion.started_at == @startedAt
      UPDATE doc WITH { conversion: @patch, updated_at: @now } IN ${COLLECTION}
      OPTIONS { mergeObjects: @mergeObjects }
      RETURN 1`,
@@ -239,7 +240,6 @@ async function closeConversionOwned(repoId, startedAt, patch, replace = false) {
       startedAt,
       patch,
       now: new Date().toISOString(),
-      terminal: TERMINAL_STATES,
       mergeObjects: !replace
     }
   );
@@ -261,15 +261,17 @@ async function closeConversionOwned(repoId, startedAt, patch, replace = false) {
  * @param {object} patch the record to write
  * @param {object} [opts]
  * @param {boolean} [opts.replace] replace the conversion object instead of merging into it
- * @returns {Promise<boolean>} true when the record was written
+ * @returns {Promise<{written: boolean, armed: boolean}>} `written` — the
+ *   record was written; `armed` — the write failed twice and the strand was
+ *   armed (the caller's log must not read "not this run's" for an outage).
  */
 async function closeConversionDurably(repoId, startedAt, patch, { replace = false } = {}) {
   try {
-    return await closeConversionOwned(repoId, startedAt, patch, replace);
+    return { written: await closeConversionOwned(repoId, startedAt, patch, replace), armed: false };
   } catch (err) {
     logger.warn('Conversion close failed once — retrying', { repo_id: repoId, error: err.message });
     try {
-      return await closeConversionOwned(repoId, startedAt, patch, replace);
+      return { written: await closeConversionOwned(repoId, startedAt, patch, replace), armed: false };
     } catch (retryErr) {
       logger.error('Conversion close failed twice — the strand is armed for a sweep to close', {
         repo_id: repoId,
@@ -277,7 +279,7 @@ async function closeConversionDurably(repoId, startedAt, patch, { replace = fals
         retry_error: retryErr.message
       });
       await armInterruptedSweep(repoId, startedAt, patch, replace);
-      return false;
+      return { written: false, armed: true };
     }
   }
 }
@@ -299,15 +301,33 @@ async function closeConversionDurably(repoId, startedAt, patch, { replace = fals
  * @param {boolean} [replace] replace the conversion object instead of merging into it
  */
 async function armInterruptedSweep(repoId, startedAt, patch, replace = false) {
-  const arm = { started_at: startedAt, patch: patch || SWEEP_FAILED_RECORD, replace: !!replace };
+  const arm = { started_at: startedAt, patch, replace: !!replace };
   armedStrands.set(repoId, arm);
   await persistArm(repoId, arm);
+}
+
+/**
+ * The arm collection may not exist yet: ensureCollections runs ONCE,
+ * fire-and-forget, at boot, so an Arango outage at boot leaves it uncreated
+ * and never retries. The arm paths create it on their first failure, so a
+ * boot-time outage does not leave the cross-replica arm inert until the
+ * next restart.
+ */
+async function ensureArmCollection() {
+  try {
+    const db = await getDb();
+    await db.collection(ARM_COLLECTION).create();
+  } catch (err) {
+    // The collection exists already, or the database is still down: the
+    // caller's retry answers it either way.
+    logger.debug('Arm collection create skipped', { error: err.message });
+  }
 }
 
 /** Write the arm's database copy. Best-effort: the in-process map holds the
  * strand when the database is unreachable. */
 async function persistArm(repoId, arm) {
-  try {
+  const save = async () => {
     const db = await getDb();
     await db.collection(ARM_COLLECTION).save(
       {
@@ -320,26 +340,50 @@ async function persistArm(repoId, arm) {
       },
       { overwriteMode: 'update' }
     );
+  };
+  try {
+    await save();
     return true;
   } catch (err) {
-    logger.warn('Conversion arm could not be persisted — this process holds the strand', {
-      repo_id: repoId,
-      error: err.message
-    });
-    return false;
+    // The collection may simply not exist yet (a boot-time ensure that
+    // failed): create it and try once more.
+    await ensureArmCollection();
+    try {
+      await save();
+      return true;
+    } catch (retryErr) {
+      logger.warn('Conversion arm could not be persisted — this process holds the strand', {
+        repo_id: repoId,
+        error: retryErr.message,
+        first_error: err.message
+      });
+      return false;
+    }
   }
 }
 
 /** The armed strands of EVERY replica — the database is the shared truth. */
 async function readArms() {
-  try {
+  const read = async () => {
     const db = await getDb();
     const cursor = await db.query('FOR a IN @@arms RETURN a', { '@arms': ARM_COLLECTION });
-    const rows = await cursor.all();
+    return cursor.all();
+  };
+  try {
+    const rows = await read();
     return Array.isArray(rows) ? rows : [];
   } catch (err) {
-    logger.warn('Conversion arms could not be read (non-fatal)', { error: err.message });
-    return [];
+    await ensureArmCollection();
+    try {
+      const rows = await read();
+      return Array.isArray(rows) ? rows : [];
+    } catch (retryErr) {
+      logger.warn('Conversion arms could not be read (non-fatal)', {
+        error: retryErr.message,
+        first_error: err.message
+      });
+      return [];
+    }
   }
 }
 
@@ -421,7 +465,10 @@ async function closeArmedStrands() {
 async function sweepInterruptedOnce() {
   await closeArmedStrands();
   if (swept) return;
-  if (live.size > 0) return; // a whole-collection re-run is unsafe while a conversion runs here
+  // a whole-collection re-run is unsafe while a conversion runs here — the
+  // reservation registry sees the crawl and documents paths, zipRuns sees the
+  // zip path (it takes no reservation)
+  if (live.size > 0 || zipRuns.size > 0) return;
   swept = true;
   try {
     const db = await getDb();
@@ -794,7 +841,15 @@ async function runConversion(job) {
   const { repo_id, file_id, url, split_mode, requested_name, classification, actor } = job;
   dlog(`job start repo=${repo_id} file=${file_id} url=${url || '-'} mode=${split_mode} name=${requested_name || '-'}`);
   const startedAt = job.started_at || new Date().toISOString();
-  await patchConversion(repo_id, {
+  // Every write of this run carries the run's token: the record's started_at
+  // names the run that owns the slot, and the LAST writer owns it. A patch
+  // without the token would leave the slot owned by whichever writer (a zip
+  // import takes it with its own) overwrote it last — and this run's
+  // ownership-scoped close would then match nothing, with the run's final
+  // patch able to flip a closed record back to in-flight (the strand the
+  // token exists to prevent).
+  const patch = (fields) => patchConversion(repo_id, { ...fields, started_at: startedAt });
+  await patch({
     status: 'downloading',
     stage: 'downloading',
     requested_name,
@@ -810,7 +865,6 @@ async function runConversion(job) {
     // here hands the record over to the crawl cleanly.
     concepts_total: null,
     error: null,
-    started_at: startedAt,
     finished_at: null
   });
 
@@ -872,7 +926,7 @@ async function runConversion(job) {
       });
     batchesDone += 1;
     dlog(`flush done repo=${repo_id} batch=${batchesDone} concepts=${concepts.length} ms=${Date.now() - t0}`);
-    await patchConversion(repo_id, {
+    await patch({
       status: 'adding',
       stage: 'adding',
       bytes_done: bytesDone,
@@ -929,7 +983,7 @@ async function runConversion(job) {
     const dl = await downloadToTempFile(repo_id, res, effectiveCap, (b) => {
       if (b >= nextProgressBytes) {
         nextProgressBytes += PROGRESS_BYTES;
-        patchConversion(repo_id, {
+        patch({
           status: 'downloading',
           bytes_done: b,
           bytes_total: bytesTotal,
@@ -944,7 +998,7 @@ async function runConversion(job) {
 
     // SPLIT + ADD phases read from the local temp file — no upstream socket.
     if (split_mode === 'A') {
-      await patchConversion(repo_id, { status: 'splitting', bytes_done: bytesDone, bytes_total: bytesTotal });
+      await patch({ status: 'splitting', bytes_done: bytesDone, bytes_total: bytesTotal });
       const raw = (await fs.promises.readFile(tmpPath)).toString('utf8');
       const mega = buildMegaConcept(raw, file_id);
       if (mega.length > 0) {
@@ -963,7 +1017,7 @@ async function runConversion(job) {
       // PASS 1 splits and collects the map (bodies discarded), PASS 2 splits
       // identically, rewrites links and ingests. ONE shared iterator keeps
       // the two passes bit-identical — no split divergence, ever.
-      await patchConversion(repo_id, { status: 'splitting', bytes_done: bytesDone, bytes_total: bytesTotal });
+      await patch({ status: 'splitting', bytes_done: bytesDone, bytes_total: bytesTotal });
 
       const pageMap = new Map(); // normalized crawl url -> concept path
       let mapIndex = 0;
@@ -992,7 +1046,7 @@ async function runConversion(job) {
         pagePaths.push({ path: conceptPath, title });
         if (pagesDone >= nextProgressPages) {
           nextProgressPages += PROGRESS_PAGES;
-          await patchConversion(repo_id, {
+          await patch({
             status: 'splitting',
             bytes_done: bytesDone,
             bytes_total: bytesTotal,
@@ -1062,7 +1116,7 @@ async function runConversion(job) {
     // conversion completes even when the pass fails; repo.curation carries
     // the honest counters.
     if (classification) {
-      await patchConversion(repo_id, { status: 'adding', stage: 'curating' });
+      await patch({ status: 'adding', stage: 'curating' });
       try {
         const cDb = await getDb();
         const cRepo = await cDb.collection(COLLECTION).document(repo_id);
@@ -1303,7 +1357,6 @@ module.exports = {
   // the write fails twice.
   closeConversionOwned,
   closeConversionDurably,
-  SWEEP_FAILED_RECORD,
   TERMINAL_STATES, // exported so the writer-coverage test can assert the invariant
   deriveTitleFromUrl,
   deriveTitleFromBody,
@@ -1321,5 +1374,10 @@ module.exports = {
   // map entry lives at the call site, so a superseded run's release would
   // otherwise delete a newer reservation.
   reserveConversion,
-  releaseConversion
+  releaseConversion,
+  // The zip path's in-flight registry (#2523): the import endpoint does not
+  // reserve the conversion slot, so the sweep's idle gate needs this to see
+  // a live import before it re-runs the whole-collection form.
+  beginZipRun,
+  endZipRun
 };

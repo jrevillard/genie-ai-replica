@@ -172,19 +172,6 @@ describe('conversion sweep vocabulary', () => {
       expect(aql).toMatch(/status: 'failed'/);
     });
 
-    it('the exported vocabulary agrees with the statement the sweep writes', async () => {
-      // The same vocabulary is written by two paths: the sweep's AQL (which
-      // cannot call the helper) and the code paths that write it directly
-      // (SWEEP_FAILED_RECORD). They must not drift — a failed record that
-      // carries a summary beside its failure reads as a lie in the Studio.
-      for (const field of ['status', 'stage', 'error', 'code']) {
-        expect(conv.SWEEP_FAILED_RECORD).toHaveProperty(field);
-      }
-      expect(conv.SWEEP_FAILED_RECORD.summary).toBeNull();
-      expect(conv.SWEEP_FAILED_RECORD.status).toBe('failed');
-      expect(conv.SWEEP_FAILED_RECORD.code).toBe('CONVERSION_FAILED');
-    });
-
     it('selects by exclusion (NOT IN terminal), never by enumerating active states', async () => {
       const captured = [];
       const db = {
@@ -283,10 +270,14 @@ describe('conversion sweep vocabulary', () => {
       expect(closed).toEqual(['r-zip:T-dead']);
       // The model above mirrors the AQL but cannot observe an AQL edit — the
       // semantics must not live only in the mock. The text pins the OWNERSHIP
-      // predicate and the terminal exclusion the close states.
+      // predicate the close states — and its ABSENCE of a terminal
+      // exclusion: a boot sweep on ANOTHER replica merges 'failed' into a
+      // record this run still owns (its token is untouched), and the run
+      // must be able to record its true outcome over that flip. A close that
+      // refused terminal records would leave that flip permanent.
       const closeAql = db.query.mock.calls.map((c) => c[0]).find((a) => /RETURN 1/.test(a));
       expect(closeAql).toMatch(/doc\.conversion\.started_at\s*==\s*@startedAt/);
-      expect(closeAql).toMatch(/doc\.conversion\.status NOT IN @terminal/);
+      expect(closeAql).not.toMatch(/NOT IN @terminal/);
     });
   });
 });

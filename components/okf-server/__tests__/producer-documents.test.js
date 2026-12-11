@@ -152,21 +152,18 @@ function programQuery() {
       const old = live && live.conversion;
       if (text.includes('RETURN 1')) {
         // The CONDITIONAL close (the shared durable close): it writes only
-        // while the record is still THIS run's — the run's started_at token —
-        // and never onto a terminal record. Both halves of that guard are
-        // read out of the statement — a close that stopped stating them is a
-        // different statement, and the mock refuses to answer for it.
-        const cas = /doc\.conversion\.status\s+NOT IN\s+@(\w+)\s*&&\s*doc\.conversion\.started_at\s*==\s*@(\w+)/.exec(
-          text
-        );
+        // while the record is still THIS run's — the run's started_at token.
+        // NO terminal exclusion: a boot sweep on another replica merges
+        // 'failed' into a record this run still owns (#2482), and the close
+        // must be able to record the run's true outcome over that flip. The
+        // guard is read out of the statement — a close that stopped stating
+        // it is a different statement, and the mock refuses to answer for it.
+        const cas = /doc\.conversion\.started_at\s*==\s*@(\w+)/.exec(text);
         if (!cas) {
-          throw new Error(
-            'mock: the conditional close no longer states the terminal exclusion + started_at ownership guard it models'
-          );
+          throw new Error('mock: the conditional close no longer states the started_at ownership guard it models');
         }
-        const terminal = bind[cas[1]] || [];
-        const startedAt = bind[cas[2]];
-        if (!old || terminal.includes(old.status) || old.started_at !== startedAt) {
+        const startedAt = bind[cas[1]];
+        if (!old || old.started_at !== startedAt) {
           return { all: async () => [] }; // the FILTER matched no row
         }
         // Production always states the mergeObjects option (replace on a

@@ -740,7 +740,15 @@ async function runDocumentsConversion(job) {
   // sweep matches (#2523). The runner must not mint a second one: a changed
   // token would make the record look like another run's.
   const startedAt = job.started_at || new Date().toISOString();
-  await patchConversion(repo_id, {
+  // Every write of this run carries the run's token: the record's started_at
+  // names the run that owns the slot, and the LAST writer owns it. A patch
+  // without the token would leave the slot owned by whichever writer (a zip
+  // import takes it with its own) overwrote it last — and this run's
+  // ownership-scoped close would then match nothing, with the run's final
+  // patch able to flip a closed record back to in-flight (the strand the
+  // token exists to prevent).
+  const patch = (fields) => patchConversion(repo_id, { ...fields, started_at: startedAt });
+  await patch({
     status: 'converting',
     stage: 'converting',
     requested_name,
@@ -750,7 +758,6 @@ async function runDocumentsConversion(job) {
     batches_done: 0,
     per_file: [],
     error: null,
-    started_at: startedAt,
     finished_at: null
   });
 
@@ -889,7 +896,7 @@ async function runDocumentsConversion(job) {
         });
       }
       filesDone += 1;
-      await patchConversion(repo_id, {
+      await patch({
         status: 'converting',
         files_done: filesDone,
         per_file: perFile.slice()
@@ -904,7 +911,7 @@ async function runDocumentsConversion(job) {
 
     // WHOLE-CORPUS LINKING (David: "processed, linked … as a whole"): one pass
     // across ALL drafts — a file may link any other.
-    await patchConversion(repo_id, { status: 'cross-linking', stage: 'cross-linking' });
+    await patch({ status: 'cross-linking', stage: 'cross-linking' });
     const linkCount = resolveCrossFileLinks(allDrafts);
 
     // Batched ingest (crawl-parity sizes).
@@ -914,7 +921,7 @@ async function runDocumentsConversion(job) {
     // denominator is known and the bar is a REAL count, not a guess. Without it
     // the concepts stage had no bar at all and Step 4 sat at 100% on files
     // while the topics were still being written.
-    await patchConversion(repo_id, {
+    await patch({
       status: 'classifying',
       stage: 'classifying',
       concepts_total: allDrafts.length
@@ -924,7 +931,7 @@ async function runDocumentsConversion(job) {
     for (let i = 0; i < allDrafts.length; i += BATCH) {
       await flush(allDrafts.slice(i, i + BATCH));
       batches += 1;
-      await patchConversion(repo_id, { concepts_done: Math.min(allDrafts.length, i + BATCH), batches_done: batches });
+      await patch({ concepts_done: Math.min(allDrafts.length, i + BATCH), batches_done: batches });
     }
 
     // Rooted-graph index concept LAST (links resolve per-path) — the file set
@@ -971,7 +978,7 @@ async function runDocumentsConversion(job) {
     // WHOLE-CORPUS LABELING: ONE curation pass over the whole import — the
     // SAME shared finalize every adapter uses (crawl parity; fail-soft).
     if (classification) {
-      await patchConversion(repo_id, { status: 'classifying', stage: 'curating' });
+      await patch({ status: 'classifying', stage: 'curating' });
       try {
         const cDb = await getDb();
         const cRepo = await cDb.collection(COLLECTION).document(repo_id);
@@ -991,7 +998,7 @@ async function runDocumentsConversion(job) {
     // links intact and the import still reports done.
     let topicLinks = null;
     if (topicLinkAuthoringEnabled()) {
-      await patchConversion(repo_id, { status: 'linking-topics', stage: 'linking-topics' });
+      await patch({ status: 'linking-topics', stage: 'linking-topics' });
       try {
         const cDb = await getDb();
         const cRepo = await cDb.collection(COLLECTION).document(repo_id);
@@ -1010,7 +1017,7 @@ async function runDocumentsConversion(job) {
         const writeLinkProgress = (p) => {
           linkWrites = linkWrites
             .then(() =>
-              patchConversion(repo_id, {
+              patch({
                 link_progress: {
                   phase: p.phase || null,
                   batches_done: p.batches_done || 0,
@@ -1291,11 +1298,20 @@ async function startDocumentsConversion({ repo_id, file_ids, requested_name, cla
     // database, so ANY replica's next sweep closes it (#2524, #2525). Before
     // this the arm was in-process only and the strand survived until the next
     // restart of THIS pod.
-    const written = await crawlConversion.closeConversionDurably(repo_id, queued.started_at, close, {
+    const closed = await crawlConversion.closeConversionDurably(repo_id, queued.started_at, close, {
       replace: restore
     });
-    if (!written) {
-      logger.warn("Conversion record is not this run's — left untouched", { repo_id });
+    if (!closed.written) {
+      if (closed.armed) {
+        // The write failed twice and the strand is armed: an operator reading
+        // "not this run's" here would debug a concurrency story instead of
+        // the database outage that actually happened.
+        logger.warn('Failed-start record could not be written — the strand is armed for a sweep to close', {
+          repo_id
+        });
+      } else {
+        logger.warn("Conversion record is not this run's — left untouched", { repo_id });
+      }
     }
     // The reservation must not outlive a failed start — the repo is free again.
     releaseContent(repo_id, claimed);

@@ -76,8 +76,9 @@ _jwks_keys: list[dict[str, Any]] | None = None
 _jwks_parsed: dict[str, Any] = {}
 _jwks_fetched_at: float = 0.0
 # Whether the realm's CURRENT key set is known-unreadable: an answer the
-# validator could not use (an empty document, or one whose keys cannot be
-# parsed) leaves the cached set's currency unknown — the realm may have
+# validator could not use (an answer that yields no usable key — an empty
+# key list, keys that cannot be parsed, or a JSON body with no key list at
+# all) leaves the cached set's currency unknown — the realm may have
 # rotated behind it. A transport failure afterwards does NOT restore that
 # knowledge (a realm that did not answer changed nothing we can see, but
 # it also does not tell us the set is current). Cleared by the next

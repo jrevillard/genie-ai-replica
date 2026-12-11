@@ -268,9 +268,10 @@ def test_an_unusable_answer_never_rearms_the_warm_cache_ttl(service_auth, monkey
 
     monkeypatch.setattr(auth, "_fetch_jwks_http", _counting_fetch)
 
-    # The burst: every waiter passes the freshness check BEFORE the first
-    # attempt arms the outage window, so the waiters that reach the lock
-    # find the window armed there — and no second attempt is made.
+    # The burst: every request FAILS the freshness check (the set is stale)
+    # while the outage window is still unarmed, queues on the lock, and
+    # finds the window armed at the check INSIDE the lock — so no second
+    # attempt is made.
     async def _burst():
         return await asyncio.gather(*(auth.validate_user_bearer(token) for _ in range(5)))
 
@@ -341,6 +342,14 @@ def test_a_recovered_realm_is_picked_up_at_the_next_attempt(service_auth, monkey
     # document, and the new key validates.
     auth._jwks_failed_at -= auth._JWKS_FAILURE_BACKOFF_SECONDS + 1
     assert _validate(rotated_token)["sub"] == service_auth.subject()
+
+    # The successful commit also CLEARS the unreadable state: the realm's
+    # current key set is readable again, so a kid it does not carry is the
+    # honest 401, never the stale-set outage.
+    assert not auth._jwks_unreadable
+    never_served = service_auth.mint(service_auth.claims(), kid="no-such-key")
+    with pytest.raises(auth.UserUnauthorized):
+        _validate(never_served)
 
 
 def test_a_kid_miss_on_a_known_stale_set_is_the_typed_outage(service_auth, monkeypatch):

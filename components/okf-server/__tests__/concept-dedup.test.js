@@ -36,20 +36,20 @@ beforeEach(() => {
 });
 
 describe('groupDuplicates (#2232 — detect before publish)', () => {
-  test('groups exact-hash duplicates completely, whatever the slug', () => {
+  test('groups exact-hash duplicates completely, whatever the slug', async () => {
     const rows = [
       row('a', PARA + '  '), // trailing whitespace normalizes away
       row('b', PARA),
       row('c', PARA + 'Distinct appendix content for the third concept only.')
     ];
-    const res = service.groupDuplicates(rows);
+    const res = await service.groupDuplicates(rows);
     expect(res.groups).toHaveLength(1);
     expect(res.groups[0].members.map((m) => m.concept_id).sort()).toEqual(['a', 'b']);
     expect(res.groups[0].signal).toBe('exact');
     expect(res.near_dup_complete).toBe(true);
   });
 
-  test('keeper: most in-bound links wins, then longest body, then earliest updated_at', () => {
+  test('keeper: most in-bound links wins, then longest body, then earliest updated_at', async () => {
     const rows = [
       row('keeper', PARA, { links: [] }),
       row('other', PARA),
@@ -62,58 +62,58 @@ describe('groupDuplicates (#2232 — detect before publish)', () => {
       row('p', PARA + PARA),
       row('q', PARA + PARA + ' 12345')
     ];
-    const res = service.groupDuplicates(rows);
+    const res = await service.groupDuplicates(rows);
     const g1 = res.groups.find((g) => g.members.some((m) => m.concept_id === 'keeper'));
     expect(g1.keeper).toBe('keeper');
     const g2 = res.groups.find((g) => g.members.some((m) => m.concept_id === 'q'));
     expect(g2.keeper).toBe('q');
   });
 
-  test('groups NEAR duplicates (same machinery as validation) with signal near', () => {
+  test('groups NEAR duplicates (same machinery as validation) with signal near', async () => {
     const near = PARA + PARA; // ~700 chars
     const twin = near.slice(0, 300) + 'wd' + near.slice(302); // two chars differ mid-text
     const rows = [row('n1', near), row('n2', twin), row('far', PARA + ' totally different closing remark.')];
-    const res = service.groupDuplicates(rows);
+    const res = await service.groupDuplicates(rows);
     expect(res.groups).toHaveLength(1);
     expect(res.groups[0].signal).toBe('near');
     expect(res.near_dup_complete).toBe(true);
   });
 
-  test('a hit comparison cap reports near_dup_complete false and names the cap', () => {
+  test('a hit comparison cap reports near_dup_complete false and names the cap', async () => {
     // Five mutually-similar long bodies vs a tiny cap: the scan must stop and
     // SAY so — never a silent partial result.
     const base = PARA + PARA;
     const rows = [1, 2, 3, 4, 5].map((i) =>
       row('r' + i, i === 1 ? base : base.slice(0, 300) + 'w'.repeat(i) + base.slice(302))
     );
-    const res = service.groupDuplicates(rows, { nearCap: 2 });
+    const res = await service.groupDuplicates(rows, { nearCap: 2 });
     expect(res.near_dup_complete).toBe(false);
     expect(res.cap).toBe(2);
   });
 
-  test('a near group spanning two exact groups merges into one', () => {
+  test('a near group spanning two exact groups merges into one', async () => {
     // a+b share a hash; b+c are near-identical; the union is ONE group of 3.
     const near = PARA + PARA;
     const twin = near.slice(0, 300) + 'wd' + near.slice(302);
     const rows = [row('a', near), row('b', near), row('c', twin)];
-    const res = service.groupDuplicates(rows);
+    const res = await service.groupDuplicates(rows);
     expect(res.groups).toHaveLength(1);
     expect(res.groups[0].members).toHaveLength(3);
   });
 
-  test('findNearDuplicateGroupsDetailed reports stats; the legacy shape is unchanged', () => {
+  test('findNearDuplicateGroupsDetailed reports stats; the legacy shape is unchanged', async () => {
     const base = PARA + PARA;
     const twin = base.slice(0, 300) + 'wd' + base.slice(302);
     const rows = [
       { concept_id: 'n1', body_len: base.length, body_head: base },
       { concept_id: 'n2', body_len: twin.length, body_head: twin }
     ];
-    const detailed = findNearDuplicateGroupsDetailed(rows);
+    const detailed = await findNearDuplicateGroupsDetailed(rows);
     expect(detailed.groups).toEqual([['n1', 'n2']]);
     expect(detailed.complete).toBe(true);
     expect(detailed.comparisons).toBeGreaterThan(0);
     // the existing validation caller keeps its shape
-    expect(findNearDuplicateGroups(rows)).toEqual([['n1', 'n2']]);
+    expect(await findNearDuplicateGroups(rows)).toEqual([['n1', 'n2']]);
   });
 });
 

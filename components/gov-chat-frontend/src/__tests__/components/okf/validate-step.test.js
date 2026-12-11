@@ -93,6 +93,31 @@ describe('OkfStepValidate — issue list (#1030)', () => {
   });
 });
 
+describe('OkfStepValidate — the partial near-dup scan (#2203)', () => {
+  it('says the near-duplicate scan was partial when the report says so', async () => {
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), near_dup_complete: false }
+      })
+    });
+    await settle(w);
+    expect(w.find('[data-test-id="okf-validate-near-dup-partial"]').exists()).toBe(true);
+    expect(w.text()).toContain('The near-duplicate scan hit its comparison cap');
+  });
+
+  it('says nothing when the scan was complete', async () => {
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), near_dup_complete: true }
+      })
+    });
+    await settle(w);
+    expect(w.find('[data-test-id="okf-validate-near-dup-partial"]').exists()).toBe(false);
+  });
+});
+
 describe('OkfStepValidate — orphan link suggestions (#1036 Class A)', () => {
   const orphanReport = () => ({
     ok: true,

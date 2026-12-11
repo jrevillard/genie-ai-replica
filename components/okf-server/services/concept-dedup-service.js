@@ -69,10 +69,13 @@ function inDegreeMap(rows) {
  * Returns { groups, near_dup_complete, comparisons, cap } — groups carry
  * members (+title/body_len), the suggested keeper and the signal
  * ('exact' | 'near'). Empty/duplicate ids are the caller's problem.
+ *
+ * #2203 — the near-dup scan YIELDS to the event loop (it is a CPU-bound
+ * pass over the whole corpus), so the grouping is a promise.
  */
-function groupDuplicates(rows, opts = {}) {
+async function groupDuplicates(rows, opts = {}) {
   const nearCap = opts.nearCap || undefined;
-  const near = findNearDuplicateGroupsDetailed(
+  const near = await findNearDuplicateGroupsDetailed(
     rows.map((r) => ({
       concept_id: norm(r.concept_id),
       body_len: String(r.body || '').length,

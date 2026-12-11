@@ -28,7 +28,9 @@ const { splitEdges } = require('./text-edges');
 function intoBatches(items, batchCount) {
   // A non-positive count would make the step zero or negative: the loop
   // below would never advance (or would run backwards) forever.
-  const count = Math.max(1, Math.floor(batchCount) || 1);
+  // Positive finite counts pass through unchanged (the legacy grouping);
+  // 0, negatives, NaN and Infinity all mean one batch.
+  const count = Number.isFinite(batchCount) && batchCount > 0 ? batchCount : 1;
   const batchSize = Math.ceil(items.length / count);
   const batches = [];
   for (let i = 0; i < items.length; i += batchSize) {

@@ -1633,12 +1633,13 @@ describe('producer-service — startDocumentsConversion + run', () => {
     // every write after it, exactly as ingest-service does), so the record
     // it owns is no longer this run's and the close cannot land on it.
     //
-    // Accepted residual: a zip progress write that lands during this run's
-    // queued window WITHOUT stamping a token is wiped by the restore's
-    // replace — the window is one pre-flight long, only progress fields are
-    // affected, the ownership guard still catches the real clobber (a writer
-    // that takes the record stamps its token, as asserted below), and the zip
-    // writer's next merge re-writes its fields.
+    // Accepted residual: the restore REPLACES the conversion object, so the
+    // zip writer's progress fields (pages_done and the rest) that landed
+    // during this run's queued window are wiped by it — the window is one
+    // pre-flight long, only progress fields are affected, the ownership
+    // guard still catches the real clobber (a writer that takes the record
+    // stamps its token, as asserted below), and the zip writer's next merge
+    // re-writes its fields.
     await mockDb.collection('okf_repositories').save({
       _key: RID,
       repo_id: RID,

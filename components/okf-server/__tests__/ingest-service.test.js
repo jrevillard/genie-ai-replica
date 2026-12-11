@@ -1039,6 +1039,55 @@ describe('ingestService curation provenance (D-G #985)', () => {
     expect(closeBind.startedAt).toBe([...mergeTokens][0]); // scoped to THIS import's token
   });
 
+  test("the zip run's sweep-gate entry is taken once and released once", async () => {
+    // The sweep's idle gate reads this registry: an entry taken without a
+    // matching release blinds the gate (a whole-collection re-run could flip
+    // a live import to failed), and a release without a matching begin — or
+    // a second release — steals ANOTHER import's entry (the registry is
+    // ref-counted because concurrent imports on one repository are allowed).
+    const crawlConversion = require('../services/crawl-conversion-service');
+    const beginSpy = jest.spyOn(crawlConversion, 'beginZipRun');
+    const endSpy = jest.spyOn(crawlConversion, 'endZipRun');
+    try {
+      const AdmZip = require('adm-zip');
+      const zip = new AdmZip();
+      zip.addFile('t1.md', Buffer.from('# T1\nBody.'));
+      // The normal path: the close is synchronous, so the entry is released
+      // before the call returns.
+      await ingestService.ingestRepoConcepts(REPO, { zip: zip.toBuffer().toString('base64') }, ACTOR);
+      expect(beginSpy).toHaveBeenCalledTimes(1);
+      expect(endSpy).toHaveBeenCalledTimes(1);
+
+      beginSpy.mockClear();
+      endSpy.mockClear();
+      // The async-curation path: the close rides the background tail, so the
+      // entry must still be held after the call returned.
+      const zip2 = new AdmZip();
+      zip2.addFile('t2.md', Buffer.from('# T2\nBody.'));
+      const summary = await ingestService.ingestRepoConcepts(
+        REPO,
+        { zip: zip2.toBuffer().toString('base64'), classification: 'llm' },
+        ACTOR
+      );
+      expect(beginSpy).toHaveBeenCalledTimes(1);
+      expect(endSpy).not.toHaveBeenCalled();
+      await summary._curationDone;
+      await new Promise((resolve) => setImmediate(resolve)); // the tail's close chain
+      expect(endSpy).toHaveBeenCalledTimes(1);
+
+      beginSpy.mockClear();
+      endSpy.mockClear();
+      // A CORRUPT zip: the import dies before its close — the entry is still
+      // released (a dead import must not keep the #2520 retry idle).
+      await expect(ingestService.ingestRepoConcepts(REPO, { zip: 'not-a-zip-at-all' }, ACTOR)).rejects.toThrow();
+      expect(beginSpy).toHaveBeenCalledTimes(1);
+      expect(endSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      beginSpy.mockRestore();
+      endSpy.mockRestore();
+    }
+  });
+
   test('a zip conversion-record write failure is non-fatal (the import continues)', async () => {
     // zipConvWrite is best-effort dashboard state — a storage hiccup writing
     // it must degrade to a logged warning, never fail the import.

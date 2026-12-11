@@ -718,13 +718,16 @@ async function ingestRepoConcepts(repo_id, input, actor) {
     // of the interrupted-conversion sweep (#2520's retry of a failed boot
     // sweep) would flip a LIVE import's record to failed mid-run. The entry
     // is ref-counted (a second import on the same repo is not refused) and
-    // the record's own close ends it (closeZipRecord below) — including an
-    // async-curation close that lands on the background tail, AFTER this
-    // function returned. The catch releases only for an import that DIED
-    // before its close: without it a dead import's entry would keep the
-    // #2520 retry idle on this replica for the rest of the process. (A
-    // close that already ran makes it a no-op — the refcount clamps at
-    // zero.) Conservative either way: the sweep waits instead of running.
+    // is released exactly once per import: by the record's own close
+    // (closeZipRecord — including an async-curation close that lands on the
+    // background tail, AFTER this function returned), or by the catch below
+    // when the import died before its close. Without that release a dead
+    // import's entry would keep the #2520 retry idle on this replica for
+    // the rest of the process. (A release without a matching begin would
+    // steal ANOTHER import's entry — the registry is ref-counted.)
+    if (input && input.zip) {
+      require('./crawl-conversion-service').beginZipRun(repo_id);
+    }
     try {
       return await _ingestWithCap(repo_id, input, actor, maxConceptsFromEnv(), span);
     } catch (err) {
@@ -858,9 +861,6 @@ async function _ingestWithCap(repo_id, input, actor, maxConcepts = maxConceptsFr
     }
   };
   if (input.zip) {
-    // The sweep's idle gate must see this import (see ingestRepoConcepts):
-    // the zip path takes no conversion reservation (#2523).
-    require('./crawl-conversion-service').beginZipRun(repo_id);
     await zipConvWrite({
       status: 'adding',
       stage: 'adding',

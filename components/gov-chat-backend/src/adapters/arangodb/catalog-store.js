@@ -4,7 +4,7 @@
 // keeps its validation, merge-vs-replace policy and logging.
 const { aql } = require('arangojs');
 const { drain } = require('./cursor');
-const { documentKey } = require('./document-key');
+const { documentKey, strictDocumentKey } = require('./document-key');
 const { inTransaction } = require('./transaction');
 const { isExpectedAbsence } = require('../../../shared-lib/arango-absence');
 const { NotFoundError } = require('../../domain/errors');
@@ -61,6 +61,19 @@ function createCatalogStore({ getDb }) {
   }
 
   // A missing document is the domain's 404, whatever the driver's miss shape.
+  // The remove-side twin of documentOr404: an already-gone row is the same
+  // typed 404, with the driver error as cause.
+  const removeOr404 = async (db, collectionName, key, label) => {
+    try {
+      return await db.collection(collectionName).remove(key);
+    } catch (error) {
+      if (!isExpectedAbsence(error)) throw error;
+      const absence = new NotFoundError(`${label} ${key} not found`);
+      absence.cause = error;
+      throw absence;
+    }
+  };
+
   const documentOr404 = async (collectionName, key, label) => {
     let document;
     try {
@@ -82,25 +95,17 @@ function createCatalogStore({ getDb }) {
   // Only a bare key or this collection's own prefix names a document here:
   // a copied id from another collection is a miss, never another entity.
   const strictKey = (id, collection, label) => {
-    const key = documentKey(id);
-    if (typeof id === 'string' && id.includes('/') && id !== `${collection}/${key}`) {
-      throw new NotFoundError(`${label} ${id} not found`);
-    }
+    const key = strictDocumentKey(id, collection);
+    if (key === null) throw new NotFoundError(`${label} ${id} not found`);
     return key;
   };
 
   return {
     async findCategoryWithServices(categoryId, locale) {
-      const categoryKey = documentKey(categoryId);
       // Only the collection's own prefix is accepted: a copied multi-segment id
       // must be a miss, not another category.
-      if (
-        typeof categoryId === 'string' &&
-        categoryId.includes('/') &&
-        categoryId !== `serviceCategories/${categoryKey}`
-      ) {
-        return null;
-      }
+      const categoryKey = strictDocumentKey(categoryId, 'serviceCategories');
+      if (categoryKey === null) return null;
       const cursor = await getDb().query(aql`
         LET category = DOCUMENT(${'serviceCategories/' + categoryKey})
         LET categoryTranslation = FIRST(
@@ -411,18 +416,7 @@ function createCatalogStore({ getDb }) {
       `)
           );
 
-          return trx.step(async () => {
-            try {
-              return await db.collection('serviceCategories').remove(key);
-            } catch (error) {
-              if (isExpectedAbsence(error)) {
-                const absence = new NotFoundError(`Category ${key} not found`);
-                absence.cause = error;
-                throw absence;
-              }
-              throw error;
-            }
-          });
+          return trx.step(() => removeOr404(db, 'serviceCategories', key, 'Category'));
         }
       );
     },
@@ -460,18 +454,7 @@ function createCatalogStore({ getDb }) {
                 REMOVE edge IN categoryServices
             `)
           );
-          return trx.step(async () => {
-            try {
-              return await db.collection('services').remove(key);
-            } catch (error) {
-              if (isExpectedAbsence(error)) {
-                const absence = new NotFoundError(`Service ${key} not found`);
-                absence.cause = error;
-                throw absence;
-              }
-              throw error;
-            }
-          });
+          return trx.step(() => removeOr404(db, 'services', key, 'Service'));
         }
       );
     }

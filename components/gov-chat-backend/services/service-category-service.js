@@ -524,17 +524,13 @@ class ServiceCategoryService {
         throw new Error('Invalid service key provided');
       }
 
-      // Absence is classified by the canonical predicate and raised typed:
-      // a raw driver 404 carries `code` but no `statusCode`, so the global
-      // error middleware would render it a 500.
-      await this.catalogStore.findService(serviceKey);
-
       // The cascade (translation rows, their graph edges, the category edge,
-      // then the document) is the connector's.
-      await this.catalogStore.deleteServiceGraph(serviceKey);
+      // then the document) is the connector's, and its remove owns the 404
+      // verdict - a pre-check would only repeat the read.
+      const removed = await this.catalogStore.deleteServiceGraph(serviceKey);
       logger.info(`Service document ${serviceKey} deleted successfully`);
 
-      return { _key: serviceKey, status: 'deleted' };
+      return { _key: removed._key, status: 'deleted' };
     } catch (error) {
       // A document deleted between the existence check and the remove
       // raises a raw driver 404 (no statusCode — the global middleware

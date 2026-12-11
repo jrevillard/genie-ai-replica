@@ -18,8 +18,9 @@ function createCatalogStore({ getDb }) {
   const lowerLocale = (locale) => String(locale).toLowerCase();
 
   // The EN row always comes from the English name (the SSOT).
-  // `languageCode` is expected already normalized by the caller (the catalog
-  // service owns the locale rule; this connector only stores its key).
+  // `languageCode` is normalized here as well as in the catalog service: the
+  // stored _key is case-sensitive while the reads are not, so one language
+  // must be one row whatever the caller sent.
   const buildDoc = (ownerKey, fkField, trans) => {
     // The key is case-sensitive while the reads are not: normalizing HERE
     // keeps one row per language even for a caller that did not.

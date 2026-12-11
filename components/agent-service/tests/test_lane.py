@@ -1,494 +1,269 @@
 # Copyright (C) 2026 International Telecommunication Union (ITU)
 # SPDX-License-Identifier: Apache-2.0
-"""The admission lane: the flock slot-pool port.
+"""The admission lane's store adapter (ADR-017 D7) against the fake store.
 
-Mutation-sensitive pins: every claim opens its OWN slot file (slot 0 keeps
-the base name, slot i lives at ``<base>.i`` — the dataprep idiom), busy is
-a typed refusal BEFORE any stage runs, the slot releases on every exit
-path, and a cancellation never becomes a busy error.
+The contract under test: a claim is a conditional write (mine, or expired —
+lazy reclaim), the bound is GLOBAL (two replicas over one store admit at
+most N together), a lost lease is observable (``wait_lost``), release
+removes the claim BY OWNER (a reclaimed slot survives a stale release),
+and a misprovisioned store refuses by name. The fake store reproduces the
+conditional-write semantics; its fidelity to the driver's shapes is the
+fixture's own contract (see ``fixtures/store_fake.py``).
 """
 
 import asyncio
-import errno
-import os
+import threading
 
 import pytest
+from fixtures.store_fake import FakeStoreDb
 
 from agent.lane import LaneBusyError, LaneConfigError
-from lane import AdmissionLane
+from capabilities.adapters.lane import ArangoAdmissionLane
 
 
-@pytest.fixture()
-def lane_dir(tmp_path):
-    """A per-test lock directory: slot files never leak across tests."""
-    return str(tmp_path / "lane.lock")
+def _gated_insert(db, gate, committed=None, entered=None):
+    """A store whose INSERT blocks until ``gate`` opens, then commits.
+
+    The cancellation scenarios need a claim write that is still in flight
+    when the acquisition is cancelled: the gate holds the write's thread
+    at the exact moment the unwind runs. ``entered`` (optional) is set
+    when the write STARTS, so a scenario can cancel at the right moment
+    without a sleep; ``committed`` (optional) is set once the write has
+    RETURNED, so a scenario can read the store only after the thread has
+    finished."""
+    original_insert = db.insert
+
+    def slow_insert(doc):
+        if entered is not None:
+            entered.set()
+        gate.wait(timeout=5)
+        original_insert(doc)
+        if committed is not None:
+            committed.set()
+
+    db.insert = slow_insert
+    return slow_insert
 
 
-def _slot_files(lane_dir):
-    """The slot files the lane created for its base path, sorted."""
-    base = os.path.basename(lane_dir)
-    parent = os.path.dirname(lane_dir)
-    return sorted(name for name in os.listdir(parent) if name.startswith(base))
+def _lane(slots=2, db=None, **kw):
+    return ArangoAdmissionLane(
+        db or FakeStoreDb(collection_exists=True),
+        slots=slots,
+        heartbeat_ms=kw.pop("heartbeat_ms", 10_000),
+        lease_fresh_ms=kw.pop("lease_fresh_ms", 60_000),
+        **kw,
+    )
 
 
-def test_single_slot_admits_one_run_and_refuses_the_next(lane_dir):
-    lane = AdmissionLane(1, lane_dir)
-
+def test_claim_and_release_round_trip():
     async def scenario():
-        async with lane.acquire():
-            with pytest.raises(LaneBusyError):
-                async with lane.acquire():
-                    pass  # never reached
-
-    asyncio.run(scenario())
-    assert _slot_files(lane_dir) == ["lane.lock"]  # slot 0 keeps the base name
-
-
-def test_two_concurrent_claims_take_distinct_slots(lane_dir):
-    """Both claims are inside their blocks AT THE SAME TIME — no slot
-    collision, no queueing — and the second slot file is the ``.1`` twin
-    the dataprep idiom names."""
-    lane = AdmissionLane(2, lane_dir)
-    inside = 0
-    peak = 0
-
-    async def hold():
-        nonlocal inside, peak
-        async with lane.acquire():
-            inside += 1
-            peak = max(peak, inside)
-            await asyncio.sleep(0.01)
-            inside -= 1
-
-    async def scenario():
-        await asyncio.gather(hold(), hold())
-
-    asyncio.run(scenario())
-    assert peak == 2
-    assert sorted(_slot_files(lane_dir)) == ["lane.lock", "lane.lock.1"]
-
-
-def test_saturation_refuses_with_the_typed_error_before_any_stage(lane_dir):
-    """All three slots held → the fourth claim is refused, not queued. The
-    refusal carries the slot count so the operator sees the saturation."""
-    lane = AdmissionLane(3, lane_dir)
-
-    async def scenario():
-        contexts = [lane.acquire() for _ in range(3)]
-        for context in contexts:
-            await context.__aenter__()
-        with pytest.raises(LaneBusyError, match="all 3 slots"):
-            async with lane.acquire():
-                pass
-        for context in reversed(contexts):
-            await context.__aexit__(None, None, None)
-
-    asyncio.run(scenario())
-
-
-def test_slot_releases_on_exception(lane_dir):
-    lane = AdmissionLane(1, lane_dir)
-
-    async def scenario():
-        with pytest.raises(RuntimeError, match="stage failed"):
-            async with lane.acquire():
-                raise RuntimeError("stage failed")
-        # The SAME slot admits the next run.
-        async with lane.acquire():
-            pass
-
-    asyncio.run(scenario())
-
-
-def test_slot_releases_on_cancellation(lane_dir):
-    """A cancelled run releases its slot during unwinding: the next run is
-    admitted, and the cancellation was never mapped to a busy error."""
-    lane = AdmissionLane(1, lane_dir)
-    cancelled = False
-
-    async def victim():
-        nonlocal cancelled
-        async with lane.acquire():
+        db = FakeStoreDb(collection_exists=True)
+        lane = _lane(slots=1, db=db, replica_id="replica-a")
+        async with lane.acquire() as lease:
+            assert db.docs, "the claim doc exists while held"
+            owner = next(iter(db.docs.values()))["owner"]
+            assert owner.startswith("replica-a:"), "the owner token is replica id + claim nonce"
             try:
-                await asyncio.sleep(10)
-            except asyncio.CancelledError:
-                cancelled = True
-                raise
+                await asyncio.wait_for(lease.wait_lost(), timeout=0.05)
+                raise AssertionError("a held lease must not resolve wait_lost")
+            except TimeoutError:
+                pass
+        assert db.docs == {}, "release removed the claim doc"
+
+    asyncio.run(scenario())
+
+
+def test_global_bound_across_two_replicas():
+    async def scenario():
+        db = FakeStoreDb(collection_exists=True)
+        replica_a = _lane(slots=2, db=db, replica_id="replica-a")
+        replica_b = _lane(slots=2, db=db, replica_id="replica-b")
+        ctx_a = replica_a.acquire()
+        await ctx_a.__aenter__()
+        ctx_b = replica_b.acquire()
+        await ctx_b.__aenter__()
+        with pytest.raises(LaneBusyError):
+            async with replica_b.acquire():
+                pass
+        await ctx_a.__aexit__(None, None, None)
+        await ctx_b.__aexit__(None, None, None)
+
+    asyncio.run(scenario())
+
+
+def test_lazy_reclaim_of_expired_foreign_claim():
+    async def scenario():
+        db = FakeStoreDb(collection_exists=True)
+        db.docs["0"] = {"_key": "0", "owner": "stale:dead", "expires_at": 1.0, "claimed_at": 0.0}
+        lane = _lane(slots=1, db=db, replica_id="replica-a")  # real now() is far past expires_at
+        async with lane.acquire():
+            assert db.docs["0"]["owner"].startswith("replica-a:"), "the expired claim was reclaimed"
+
+    asyncio.run(scenario())
+
+
+def test_release_after_reclaim_removes_nothing():
+    async def scenario():
+        db = FakeStoreDb(collection_exists=True)
+        replica_a = _lane(slots=1, db=db, replica_id="replica-a")
+        ctx_a = replica_a.acquire()
+        await ctx_a.__aenter__()
+        db.docs["0"]["expires_at"] = 1.0  # expires while held
+        replica_b = _lane(slots=1, db=db, replica_id="replica-b")
+        ctx_b = replica_b.acquire()
+        await ctx_b.__aenter__()  # steals the expired slot
+        await ctx_a.__aexit__(None, None, None)  # A's stale release
+        assert db.docs["0"]["owner"].startswith("replica-b:"), "the reclaimed slot keeps its new owner"
+
+    asyncio.run(scenario())
+
+
+def test_a_lost_lease_is_observable():
+    async def scenario():
+        db = FakeStoreDb(collection_exists=True)
+        lane = _lane(slots=1, db=db, heartbeat_ms=10, lease_fresh_ms=30)
+        async with lane.acquire() as lease:
+            db.docs["0"]["owner"] = "thief:taken"  # the slot is stolen under us
+            # The heartbeat renews within one tick; the renewal matches
+            # nothing (a foreign owner, unexpired) — wait_lost resolves.
+            await asyncio.wait_for(lease.wait_lost(), timeout=5)
+
+    asyncio.run(scenario())
+
+
+def test_a_store_outage_does_not_lose_the_lease():
+    """A renewal that cannot reach the store retries: nobody can steal
+    while the store cannot answer either side (ADR-017 D7's failure-mode
+    consistency)."""
 
     async def scenario():
-        task = asyncio.ensure_future(victim())
-        await asyncio.sleep(0.05)
+        db = FakeStoreDb(collection_exists=True)
+        lane = _lane(slots=1, db=db, heartbeat_ms=10, lease_fresh_ms=60_000)
+        async with lane.acquire() as lease:
+            original_execute = db.execute
+
+            def flaky(query, count=None, batch_size=None, ttl=None, bind_vars=None):
+                raise ConnectionError("the store is down")
+
+            db.execute = flaky
+            await asyncio.sleep(0.05)  # two heartbeat ticks fail; the lease holds
+            db.execute = original_execute
+            try:
+                await asyncio.wait_for(lease.wait_lost(), timeout=0.05)
+                raise AssertionError("retried renewals must not resolve wait_lost")
+            except TimeoutError:
+                pass
+
+    asyncio.run(scenario())
+
+
+def test_missing_collection_demand_names_the_tier():
+    db = FakeStoreDb(collection_exists=False)
+    lane = _lane(slots=1, db=db)
+    with pytest.raises(ValueError, match="migrate tier"):
+        lane.require_provisioned()
+
+
+def test_freshness_must_exceed_the_heartbeat():
+    db = FakeStoreDb(collection_exists=True)
+    with pytest.raises(ValueError, match="must exceed"):
+        ArangoAdmissionLane(db, slots=1, heartbeat_ms=60_000, lease_fresh_ms=10_000)
+
+
+def test_slots_must_be_positive():
+    db = FakeStoreDb(collection_exists=True)
+    with pytest.raises(ValueError, match="at least one slot"):
+        ArangoAdmissionLane(db, slots=0, heartbeat_ms=1, lease_fresh_ms=2)
+
+
+def test_a_cancellation_during_the_claim_releases_the_claimed_slot():
+    """A cancellation delivered while the claim round-trip is in flight
+    must not strand the doc the write just committed: the cancelled
+    acquisition releases its claim by owner (the flock pool's
+    _SlotClaim discipline, carried to the store pool)."""
+
+    async def scenario():
+        db = FakeStoreDb(collection_exists=True)
+        lane = _lane(slots=1, db=db, replica_id="replica-a")
+        gate = threading.Event()
+        entered = threading.Event()
+        _gated_insert(db, gate, entered=entered)
+        ctx = lane.acquire()
+        task = asyncio.ensure_future(ctx.__aenter__())
+        # The write must have STARTED: a wait that timed out would leave
+        # the store untouched and the assertion below vacuously true.
+        assert await asyncio.to_thread(entered.wait, 5), "the claim write started"
         task.cancel()
+        gate.set()  # the write commits while the cancellation is pending
         with pytest.raises(asyncio.CancelledError):
             await task
-        assert cancelled is True
-        # The released slot admits the successor immediately.
-        async with lane.acquire():
-            pass
+        assert db.docs == {}, "the stranded claim doc was released by the cancelled acquisition"
 
     asyncio.run(scenario())
 
 
-def test_a_released_handle_is_re_lockable_single_slot(lane_dir):
-    """Five sequential single-slot runs all succeed: the close in the
-    finally-block is the release — a leaked handle would keep the flock and
-    every run after the first would be refused."""
-    lane = AdmissionLane(1, lane_dir)
+def test_a_store_failure_on_the_claim_update_is_the_typed_configuration_answer():
+    """A store write failure on the claim's conditional UPDATE (the first
+    leg every claim runs) is the typed configuration answer — the honest
+    503, never a raw driver exception (the #2278 discipline, the same
+    treatment the INSERT leg already gets)."""
 
     async def scenario():
-        for _ in range(5):
-            async with lane.acquire():
-                pass
+        db = FakeStoreDb(collection_exists=True)
 
-    asyncio.run(scenario())
-    assert _slot_files(lane_dir) == ["lane.lock"]
+        def broken(query, count=None, batch_size=None, ttl=None, bind_vars=None):
+            raise ConnectionError("the store is down")
 
-
-def test_lock_files_are_private(lane_dir):
-    """The dataprep hardening, kept: the slot file carries 0600."""
-    lane = AdmissionLane(1, lane_dir)
-
-    async def scenario():
-        async with lane.acquire():
-            assert os.stat(lane_dir).st_mode & 0o777 == 0o600
-
-    asyncio.run(scenario())
-
-
-def test_a_planted_symlink_at_a_slot_path_is_never_followed(lane_dir):
-    """O_NOFOLLOW on open (the dataprep hardening): a symlink pre-planted at
-    a slot path is refused by the OS — the scan never follows it, and the
-    refusal is the typed config error naming the planted path (#2278),
-    never a saturation answer and never a silent lock of the target."""
-    os.symlink("/etc/passwd", lane_dir + ".2")
-    holder = AdmissionLane(2, lane_dir)
-
-    async def fill():
-        contexts = [holder.acquire() for _ in range(2)]
-        for context in contexts:
-            await context.__aenter__()
-        lane_three = AdmissionLane(3, lane_dir)
-        with pytest.raises(LaneConfigError) as excinfo:
-            async with lane_three.acquire():
-                pass
-        assert excinfo.value.__cause__.errno == errno.ELOOP
-        assert lane_dir + ".2" in str(excinfo.value)
-        for context in reversed(contexts):
-            await context.__aexit__(None, None, None)
-
-    asyncio.run(fill())
-
-
-def test_a_missing_parent_directory_is_a_config_error_naming_the_path(lane_dir):
-    """A lock base under a directory that does not exist is a CONFIG defect:
-    the typed LaneConfigError names the path and carries the errno — the
-    operator is never told the lane is saturated for a bad
-    AGENT_LANE_LOCK_PATH (#2278)."""
-    lane = AdmissionLane(1, lane_dir + "/no-such-dir/lane.lock")
-
-    async def scenario():
-        with pytest.raises(LaneConfigError) as excinfo:
-            async with lane.acquire():
-                pass  # never reached
-        assert "no-such-dir/lane.lock" in str(excinfo.value)
-        assert excinfo.value.__cause__.errno == errno.ENOENT
-
-    asyncio.run(scenario())
-
-
-def test_an_empty_lock_path_is_a_config_error():
-    """An empty lock path is the OS refusing the setup, not a held lane."""
-    lane = AdmissionLane(1, "")
-
-    async def scenario():
+        db.execute = broken
+        lane = _lane(slots=1, db=db)
         with pytest.raises(LaneConfigError):
             async with lane.acquire():
-                pass  # never reached
-
-    asyncio.run(scenario())
-
-
-def test_a_planted_directory_at_a_slot_path_is_a_config_error(lane_dir):
-    """A directory planted at the slot path cannot be opened O_WRONLY —
-    EISDIR is the OS refusing the setup, never the lane being busy."""
-    os.mkdir(lane_dir)
-    lane = AdmissionLane(1, lane_dir)
-
-    async def scenario():
-        with pytest.raises(LaneConfigError) as excinfo:
-            async with lane.acquire():
-                pass  # never reached
-        assert excinfo.value.__cause__.errno == errno.EISDIR
-
-    asyncio.run(scenario())
-
-
-def test_a_flock_refusal_that_is_not_contention_is_a_config_error(lane_dir, monkeypatch):
-    """A flock failure whose errno is not EWOULDBLOCK/EAGAIN is a host
-    defect, not load: it surfaces as the typed config error instead of
-    being answered as saturation (#2278)."""
-    import fcntl
-
-    def refuse(fd, flags):
-        raise OSError(errno.ENOLCK, "No record locks available")
-
-    monkeypatch.setattr(fcntl, "flock", refuse)
-    lane = AdmissionLane(1, lane_dir)
-
-    async def scenario():
-        with pytest.raises(LaneConfigError) as excinfo:
-            async with lane.acquire():
-                pass  # never reached
-        assert excinfo.value.__cause__.errno == errno.ENOLCK
-
-    asyncio.run(scenario())
-
-
-def test_a_flock_interrupt_is_a_busy_answer_not_a_config_error(lane_dir, monkeypatch):
-    """EINTR is a transient signal-delivery artifact, not a path defect
-    (#2278 review): the interrupted attempt answers the busy signal — the
-    refused run retries after Retry-After and self-corrects — never the
-    configuration error."""
-    import fcntl
-
-    def interrupted(fd, flags):
-        raise OSError(errno.EINTR, "Interrupted system call")
-
-    monkeypatch.setattr(fcntl, "flock", interrupted)
-    lane = AdmissionLane(1, lane_dir)
-
-    async def scenario():
-        with pytest.raises(LaneBusyError):
-            async with lane.acquire():
-                pass  # never reached
-
-    asyncio.run(scenario())
-
-
-def test_a_config_error_message_never_carries_a_none_reason(lane_dir, monkeypatch):
-    """An OSError whose strerror the C library did not map (None) must not
-    put a literal “None” in the operator-facing message (#2278 review): the
-    fallback names the errno through os.strerror instead."""
-    import fcntl
-
-    def refuse(fd, flags):
-        raise OSError(errno.ENOLCK, None)
-
-    monkeypatch.setattr(fcntl, "flock", refuse)
-    lane = AdmissionLane(1, lane_dir)
-
-    async def scenario():
-        with pytest.raises(LaneConfigError) as excinfo:
-            async with lane.acquire():
-                pass  # never reached
-        assert "None" not in str(excinfo.value)
-        assert os.strerror(errno.ENOLCK) in str(excinfo.value)
-
-    asyncio.run(scenario())
-
-
-def test_an_os_error_without_an_errno_still_raises_the_typed_error(lane_dir, monkeypatch):
-    """An OSError carrying neither errno nor strerror must still surface as
-    the typed config error — never as the TypeError a bare os.strerror(None)
-    would raise through the fallback (#2278 review, second flag)."""
-    import fcntl
-
-    def refuse(fd, flags):
-        raise OSError()
-
-    monkeypatch.setattr(fcntl, "flock", refuse)
-    lane = AdmissionLane(1, lane_dir)
-
-    async def scenario():
-        with pytest.raises(LaneConfigError) as excinfo:
-            async with lane.acquire():
-                pass  # never reached
-        assert "None" not in str(excinfo.value)
-        assert "no error detail" in str(excinfo.value)
-
-    asyncio.run(scenario())
-
-
-def test_lane_rejects_a_zero_slot_configuration():
-    with pytest.raises(ValueError):
-        AdmissionLane(0, "/tmp/whatever")
-
-
-def test_from_config_wires_the_env_values(lane_dir):
-    """BEHAVIOR, not privates: a 4-slot config admits 4 concurrent claims
-    and refuses the fifth, at the configured base path."""
-    import asyncio
-
-    from agent.config import NoAgentConfig
-
-    config = NoAgentConfig.load(env={"AGENT_LANE_SLOTS": "4", "AGENT_LANE_LOCK_PATH": lane_dir})
-    lane = AdmissionLane.from_config(config)
-
-    async def scenario():
-        contexts = [lane.acquire() for _ in range(4)]
-        for context in contexts:
-            await context.__aenter__()
-        with pytest.raises(LaneBusyError):
-            async with lane.acquire():
                 pass
-        for context in reversed(contexts):
-            await context.__aexit__(None, None, None)
 
     asyncio.run(scenario())
-    assert _slot_files(lane_dir) == [
-        "lane.lock",
-        "lane.lock.1",
-        "lane.lock.2",
-        "lane.lock.3",
-    ]
 
 
-def test_separate_instances_over_one_config_share_one_pool(lane_dir):
-    """The pool is the slot FILES, not the instance: the run surface's lane
-    and the no-agent pipeline's lane are separate shells over the same
-    config, and one holding every slot saturates the other (
-    the same-lane contract is satisfied by the shared files, with the
-    pipeline's acquire untouched)."""
-    from agent.config import NoAgentConfig
-
-    config = NoAgentConfig.load(env={"AGENT_LANE_SLOTS": "2", "AGENT_LANE_LOCK_PATH": lane_dir})
-    surface_lane = AdmissionLane.from_config(config)
-    pipeline_lane = AdmissionLane.from_config(config)
-
-    async def scenario():
-        async with surface_lane.acquire(), surface_lane.acquire():
-            # Every slot is held through the FIRST instance's claims;
-            # the SECOND instance is refused, not queued.
-            with pytest.raises(LaneBusyError):
-                async with pipeline_lane.acquire():
-                    pass
-
-    asyncio.run(scenario())
-    assert sorted(_slot_files(lane_dir)) == ["lane.lock", "lane.lock.1"]
+def test_non_positive_heartbeat_or_freshness_is_refused_by_name():
+    """A zero or negative heartbeat would run the renewal in a tight loop
+    (one conditional write per event-loop tick per held slot): the
+    constructor refuses the value, naming both knobs (the same
+    fail-closed treatment the freshness-exceeds-heartbeat pair gets)."""
+    db = FakeStoreDb(collection_exists=True)
+    with pytest.raises(ValueError, match="AGENT_LANE_HEARTBEAT_MS"):
+        ArangoAdmissionLane(db, slots=1, heartbeat_ms=0, lease_fresh_ms=60000)
+    with pytest.raises(ValueError, match="AGENT_LANE_LEASE_FRESH_MS"):
+        ArangoAdmissionLane(db, slots=1, heartbeat_ms=10000, lease_fresh_ms=-1)
 
 
-def test_a_cancellation_during_the_claim_releases_the_slot(lane_dir):
-    """A cancellation delivered WHILE the claiming thread works releases the
-    slot it claimed: the successor is admitted once the claim's own thread
-    has finished, so the cancellation can never wedge the lane closed. The
-    scan is slowed by monkeypatching the claim so the cancellation lands
-    inside the await, not before it."""
-    import threading
-    import time
-
-    lane = AdmissionLane(1, lane_dir)
-    slow = threading.Event()
-    original = lane._try_claim
-
-    def slow_claim(index):
-        handle = original(index)
-        if handle is not None:
-            slow.set()
-            time.sleep(0.2)  # the cancellation lands while the thread holds the slot
-        return handle
-
-    lane._try_claim = slow_claim
+def test_the_unwind_release_outlives_the_dying_write():
+    """The unwind's release must not race the cancelled write's own
+    thread: the doc the write commits must be REMOVED by the release,
+    not left behind it. The gate opens a beat after the cancel — by then
+    a release that did not wait for the write has already run (and
+    removed nothing), so the commit strands; a release that outlives the
+    write removes what it committed."""
 
     async def scenario():
-        task = asyncio.ensure_future(lane.acquire().__aenter__())
-        await asyncio.get_running_loop().run_in_executor(None, slow.wait, 2)
+        db = FakeStoreDb(collection_exists=True)
+        lane = _lane(slots=1, db=db, replica_id="replica-a")
+        gate = threading.Event()
+        committed = threading.Event()
+        entered = threading.Event()
+        _gated_insert(db, gate, committed=committed, entered=entered)
+        ctx = lane.acquire()
+        task = asyncio.ensure_future(ctx.__aenter__())
+        # The write must have STARTED: a wait that timed out would leave
+        # the store untouched and the assertion below vacuously true.
+        assert await asyncio.to_thread(entered.wait, 5), "the claim write started"
         task.cancel()
+        await asyncio.sleep(0.2)  # a racing release has long since run by now
+        gate.set()  # the write commits
         with pytest.raises(asyncio.CancelledError):
             await task
-        # The claimed slot is released once the claim's thread finishes
-        # its in-flight work: the successor is admitted, and never queued.
-        lane._try_claim = original
-        deadline = time.monotonic() + 2.0
-        while True:
-            try:
-                async with lane.acquire():
-                    return
-            except LaneBusyError:
-                if time.monotonic() > deadline:
-                    raise
-                await asyncio.sleep(0.05)
+        # The write's thread finishes before the assertion reads the store:
+        # a release that ran BEFORE the commit (the race) strands the doc —
+        # visible here; a release that OUTLIVED the commit removed it.
+        assert await asyncio.to_thread(committed.wait, 2), "the gated write completed"
+        assert db.docs == {}, "the release outlived the write and removed what it committed"
 
     asyncio.run(scenario())
-
-
-def test_an_fdopen_failure_after_the_open_closes_the_descriptor(lane_dir, monkeypatch):
-    """#2292: the descriptor os.open returns is closed when the wrapping
-    os.fdopen fails — the leak path an except branch owns, invisible on a
-    long-lived process otherwise."""
-    import lane as lane_module
-
-    opened: dict = {}
-    real_open = os.open
-
-    def spy_open(path, flags, mode=0o600):
-        fd = real_open(path, flags, mode)
-        opened["fd"] = fd
-        return fd
-
-    closed: list = []
-    real_close = os.close
-
-    def spy_close(fd):
-        closed.append(fd)
-        real_close(fd)
-
-    def broken_fdopen(fd, *args, **kwargs):
-        raise OSError("the wrapping open failed")
-
-    monkeypatch.setattr(lane_module.os, "open", spy_open)
-    monkeypatch.setattr(lane_module.os, "close", spy_close)
-    monkeypatch.setattr(lane_module.os, "fdopen", broken_fdopen)
-
-    lane = AdmissionLane(1, lane_dir)
-    with pytest.raises(OSError):
-        lane._try_claim(0)
-    assert closed == [opened["fd"]]
-
-
-def test_a_pending_cancellation_beats_the_saturation_answer(lane_dir, monkeypatch):
-    """#2291: a cancellation that lands while the lane is being acquired is
-    answered as a cancellation, never as the saturation refusal — the
-    waiter's own cancellation wins the narrow race where the scan has
-    already answered "no free slot" but the cancellation is still pending.
-
-    The choreography is deterministic: the scan is stubbed to answer None
-    without ever yielding (so the raise would be the acquire's very next
-    step), and the cancellation is requested after exactly one loop tick —
-    which, after the fix, finds the waiter suspended at the checkpoint the
-    acquire takes before raising LaneBusyError. Without it the waiter
-    answers saturated in the same synchronous step and the cancellation is
-    delivered too late."""
-    import lane as lane_module
-
-    async def _instant_none_scan(self, claim):
-        return None
-
-    async def _inline_run_sync(func, *args, **kwargs):
-        return await func(*args, **kwargs)  # awaits the scan, never the loop: the answer is already in hand
-
-    monkeypatch.setattr(lane_module.AdmissionLane, "_scan_for_free_slot", _instant_none_scan)
-    monkeypatch.setattr(lane_module.anyio.to_thread, "run_sync", _inline_run_sync)
-
-    lane = AdmissionLane(1, lane_dir)
-    saturated: list = []
-
-    async def waiter():
-        try:
-            async with lane.acquire():
-                pass
-        except LaneBusyError:
-            saturated.append(True)
-        # a cancellation propagates untouched
-
-    async def scenario():
-        task = asyncio.ensure_future(waiter())
-        # One tick: the waiter runs acquire synchronously to its first
-        # yield point — after the fix, the checkpoint before the saturation
-        # answer; before it, straight to LaneBusyError, done in this step.
-        await asyncio.sleep(0)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-
-    asyncio.run(scenario())
-    assert saturated == []  # the cancellation won — no saturation answer

@@ -11,6 +11,7 @@ import json
 import pytest
 from conftest import REQUIRED_KNOBS, ScriptedLoopModel, adapters_stub
 from fastapi.testclient import TestClient
+from fixtures.local_lane import LocalLane
 
 import app as app_module
 from capabilities.model import ModelTurn
@@ -104,6 +105,7 @@ def _assembled(monkeypatch, tmp_path, extra):
     monkeypatch.setenv("AGENT_TOOL_CATALOG_PATH", str(_write_catalog(tmp_path, extra)))
     monkeypatch.delenv("AGENT_SKILLS_DIR", raising=False)
     monkeypatch.setattr(app_module, "_RUNTIME", None)
+    monkeypatch.setattr(app_module, "build_admission_lane", lambda env=None: LocalLane(1))
     monkeypatch.setattr(app_module, "_MCP_DISCOVERY", {})
     model = ScriptedLoopModel((ModelTurn(content="the answer"), ModelTurn(content='{"verdict": "grounded"}')))
     monkeypatch.setattr(app_module, "build_stateless_adapters", lambda env=None: adapters_stub())

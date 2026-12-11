@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 from conftest import FakeMemoryStore, assert_module_aql_fakes_faithful
+from fixtures.local_lane import LocalLane
 
 from capabilities.adapters.memory import ArangoMemoryStore
 from capabilities.contract import OperationBudget
@@ -495,6 +496,7 @@ def test_the_composition_root_wires_the_store_into_the_orchestrator(monkeypatch,
     store = FakeMemoryStore()
     fake_adapters = adapters_stub(memory_store=store)
     monkeypatch.setattr(app_module, "build_stateless_adapters", lambda env=None: fake_adapters)
+    monkeypatch.setattr(app_module, "build_admission_lane", lambda env=None: LocalLane(1))
 
     # The model client is the harness's scripted double (the real client
     # would dial the endpoint at first use): one answer, one judge turn.

@@ -22,6 +22,7 @@ from conftest import (
     orchestrator_config,
     run_budget,
 )
+from fixtures.local_lane import LocalLane
 
 from agent.budget import RunBudgetMonitor
 from agent.cancellation import CancellationToken
@@ -34,7 +35,6 @@ from agent.runtime import OUTCOME_ERROR, OUTCOME_PAUSED, RunResult, build_run_in
 from agent.sources import McpToolBinding, McpToolSource
 from capabilities.contract import CallerContext
 from capabilities.model import ModelTurn, ToolCallRequest
-from lane import AdmissionLane
 from pipelines.base import (
     PAUSE_SLOT_MARKER,
     PAUSE_STEP_KIND,
@@ -681,7 +681,7 @@ def test_a_pause_step_pipeline_pauses_through_the_core_home(tmp_path, monkeypatc
 
     orchestrator = RequestOrchestrator(
         config=orchestrator_config(),
-        lane=AdmissionLane(1, str(tmp_path)),
+        lane=LocalLane(1),
         model_client=model,
         tool_source_factory=document_source_factory(port_factory),
         metadata_source=FakeMetadataSource(),
@@ -823,7 +823,7 @@ def test_an_agent_step_approval_pause_reaches_the_pause_pair(tmp_path, monkeypat
 
         orchestrator = RequestOrchestrator(
             config=orchestrator_config(),
-            lane=AdmissionLane(1, str(tmp_path)),
+            lane=LocalLane(1),
             model_client=model,
             tool_source_factory=tool_source_factory,
             metadata_source=FakeMetadataSource(),
@@ -963,7 +963,7 @@ def test_a_second_consecutive_pause_step_pauses_again_on_the_resume(tmp_path, mo
         monkeypatch.setattr(orchestrator_module, "resolve_pipeline", lambda plan: pipeline)
         orchestrator = RequestOrchestrator(
             config=orchestrator_config(),
-            lane=AdmissionLane(1, str(tmp_path)),
+            lane=LocalLane(1),
             model_client=model,
             tool_source_factory=document_source_factory(lambda _context, _bearer: fake_port()),
             metadata_source=FakeMetadataSource(),

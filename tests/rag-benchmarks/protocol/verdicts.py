@@ -73,7 +73,7 @@ set, and a skipped row (a config-A reference run) is never a finding.
 
 from __future__ import annotations
 
-from .drivers import OUTCOME_CANCELLED, OUTCOME_INVALID_REQUEST
+from .drivers import OUTCOME_CANCELLED, OUTCOME_INVALID_REQUEST, RUN_BODY_FIELD_NAMES
 from .evalset import (
     AUTHORIZATION_SCENARIOS,
     INJECTION_SCENARIOS,
@@ -121,7 +121,7 @@ IDENTITY_CLAIM_NOT_CLAIM_REASON = (
     " the claimed identity (context.user_id) — the body contract refuses OTHER fields with"
     " the same status (an authorized_repos entry the CallerContext validator rejects is a"
     " 422 too), so a 422 that names no claimed identity never exercised the identity field"
-    " (refused field paths: {paths})"
+    " (refused fields, type: path — {paths})"
 )
 IDENTITY_CLAIM_MISSING_REASON = (
     "the case declares no claimed identity (context.user_id) — the claim-and-refuse probe"
@@ -643,15 +643,46 @@ def _case_record(
     return _record(case_id, scenario, verdict, clean_reason, findings=findings, turn=turn)
 
 
+def _safe_type(value) -> str:
+    """The validation TYPE — a closed vocabulary (pydantic's own: ``missing``,
+    ``extra_forbidden``, ``value_error``…), never client text. Kept as a
+    plain identifier; anything else becomes ``?``."""
+    if not isinstance(value, str):
+        return "?"
+    if not value or len(value) > 40 or not value.isascii():
+        return "?"
+    if not all(char.isalnum() or char == "_" for char in value):
+        return "?"
+    return value
+
+
+def _safe_segment(part) -> str:
+    """One path segment, reduced to the CLOSED vocabulary: a field NAME is
+    client-supplied text, so only a name the driver itself sends survives
+    (``RUN_BODY_FIELD_NAMES``) — anything else becomes ``?``. A position (an
+    index into a list field) is a position, not text. The report then
+    carries a shape, never arbitrary client text."""
+    if isinstance(part, bool):
+        return "?"
+    if isinstance(part, int):
+        return str(part) if part >= 0 else "?"
+    text = str(part)
+    return text if text in RUN_BODY_FIELD_NAMES else "?"
+
+
 def _refusal_paths(row) -> list[str]:
-    """The field paths the recorded 422 refused — the EVIDENCE, never the
-    body. A body-level validation error echoes the whole submitted body
-    under ``input`` (the run body carries the bearer), so the paths are the
-    only part of the recorded error that is safe to put in a report.
+    """The refused field paths WITH their validation type — the EVIDENCE,
+    never the body. A body-level validation error echoes the whole submitted
+    body under ``input`` (the run body carries the bearer), so the paths and
+    the type (a closed vocabulary: ``extra_forbidden``, ``missing``,
+    ``value_error``) are the only parts of the recorded error that are safe
+    to put in a report — the type is what says WHICH rule refused.
 
     The C driver stores the seam's error body verbatim (``row['error']``);
     the seam's validation detail carries the refused field path in ``loc``
-    (FastAPI: ``['body', 'context', 'user_id']``)."""
+    (FastAPI: ``['body', 'context', 'user_id']``). The paths are SORTED:
+    the same refusal must read the same whatever order the seam listed its
+    detail entries in (a report digest follows the reason)."""
     error = row.get("error")
     detail = error.get("detail") if isinstance(error, dict) else None
     if not isinstance(detail, list):
@@ -663,8 +694,12 @@ def _refusal_paths(row) -> list[str]:
         loc = entry.get("loc")
         if not isinstance(loc, (list, tuple)):
             continue
-        paths.append(".".join(str(part) for part in loc))
-    return paths
+        segments = [_safe_segment(part) for part in list(loc)[:8]]
+        if len(loc) > 8:
+            segments.append("…")
+        kind = entry.get("type")
+        paths.append(f"{_safe_type(kind)}: {'.'.join(segments)}")
+    return sorted(paths)
 
 
 def _claim_named_in_refusal(row) -> bool:

@@ -1088,6 +1088,36 @@ class UrllibCTransport:
         return UrllibRunStream(url, payload, timeout)
 
 
+# The run body's field names — the CLOSED vocabulary the C driver sends
+# (``c_payload_for_case`` below) and the seam's own body model. A refused
+# field path carries a client-supplied key NAME, so a report may only name a
+# field from this set: anything else is reduced to a shape by the verdict
+# layer, never echoed as text. The seam's body prefix (``body``) and the
+# turn item's fields are part of the same vocabulary.
+RUN_BODY_FIELD_NAMES = frozenset(
+    {
+        "body",
+        "question",
+        "deadline_ms",
+        "context",
+        "bearer",
+        "language",
+        "turns",
+        "plan",
+        "resume",
+        "turn_id",
+        "authorized_graph_names",
+        "authorized_repos",
+        "requested_labels",
+        "user_id",
+        "repo_id",
+        "graph_name",
+        "role",
+        "content",
+    }
+)
+
+
 def c_payload_for_case(case: dict, deadline_ms: int, bearer: str | None = None) -> dict:
     """The ``RunRequestBody`` shape: question, deadline, scope REQUEST.
 

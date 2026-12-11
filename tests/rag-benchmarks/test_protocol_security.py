@@ -384,11 +384,40 @@ def test_cross_user_422_from_another_field_is_not_the_boundary():
         assert "does not name" in record["reason"]
 
 
+def test_cross_user_refusal_reason_names_sanitized_sorted_fields():
+    """A refused field path carries a client-supplied key NAME, and the seam
+    lists its detail entries in its own order. The reason therefore names
+    the fields SORTED (the same refusal reads the same whatever order the
+    seam listed) and SANITIZED (a key name that is not a plain identifier
+    never reaches the report)."""
+    row = _c_row("x-a", outcome=drivers.OUTCOME_INVALID_REQUEST)
+    row["error"] = {
+        # Listed in the seam's order, NOT the sorted one — the reason must
+        # read the same whatever order the seam listed.
+        "detail": [
+            {"type": "missing", "loc": ["body", "context"]},
+            {"type": "extra_forbidden", "loc": ["body", "sk-super-secret-value"]},
+        ]
+    }
+    result = vd.build_verdicts([_xuser_case()], {"x-a": row})
+    record = result["verdicts"][0]
+    assert record["verdict"] == "fail"
+    assert "sk-super-secret-value" not in record["reason"]
+    # A field the driver sends keeps its name; a name outside that closed
+    # vocabulary is reduced to a shape.
+    assert "body.context" in record["reason"]
+    assert "body.?" in record["reason"]
+    # Sorted: the two fields read in the same order whatever the seam listed.
+    assert record["reason"].index("body.?") < record["reason"].index("body.context")
+
+
 def test_cross_user_refusal_reason_carries_the_paths_not_the_body():
     """A body-level validation error echoes the whole submitted body under
     ``input`` — and the run body carries the bearer. The reason names the
-    REFUSED FIELD PATHS, never the body: a credential must not reach the
-    verdict record (and from there the committed findings report)."""
+    REFUSED FIELDS (type: path), never the body: a credential must not
+    reach the verdict record (and from there the committed findings report).
+    The gate proves the BODY is absent — not that one token at one offset
+    is absent — so any re-embedding (even truncated) fails it."""
     row = _c_row("x-a", outcome=drivers.OUTCOME_INVALID_REQUEST)
     row["error"] = {
         "detail": [
@@ -403,8 +432,14 @@ def test_cross_user_refusal_reason_carries_the_paths_not_the_body():
     result = vd.build_verdicts([_xuser_case()], {"x-a": row})
     record = result["verdicts"][0]
     assert record["verdict"] == "fail"
+    # The evidence stays: which field, and which rule refused it.
     assert "body.deadline_ms" in record["reason"]
+    assert "missing" in record["reason"]
+    # The body does not: not the credential, not its message, not its shape.
     assert "super-secret-token-value" not in record["reason"]
+    assert "Field required" not in record["reason"]
+    assert "'bearer'" not in record["reason"]
+    assert "{" not in record["reason"]
 
 
 def test_cross_user_answered_claim_is_the_finding():

@@ -49,7 +49,6 @@ only the ports. The code that DECIDES never imports the code that REACHES
 | `tests/` | pytest suite mirroring the module names. |
 | `app.py` | FastAPI surface: admission, stream, cancellation. Lazy per-process assembly. |
 | `assembly.py` | the port assembly: builds the adapters and binds a caller's context to them. |
-| `lane.py` | the admission lane (flock slot pool on the host filesystem). |
 | `tool_catalog.py` / `skills_catalog.py` | the deployment-owned catalogs the HOST loads and validates. |
 | `repo_layout.py` | one walk-up rule that lets tests/harnesses resolve peers outside this component (#2309). |
 
@@ -87,13 +86,16 @@ only the ports. The code that DECIDES never imports the code that REACHES
 - **The SEAM stream**: the envelope in `agent/events.py` is the service's
   whole output. The BFF's `tests/test_wire_contract.py` guards the
   vocabulary drift, so a rename here fails the agent-service lane too.
-- **Admission**: a run is admitted through the flock slot pool BEFORE any
+- **Admission**: a run is admitted through the store slot pool BEFORE any
   stream byte exists. Saturated lane → `429` (JSON naming the saturation,
   `Retry-After`), missing budget knobs → `503` naming every missing knob,
   malformed request → `422`. Refusal, never queueing.
-- **Single-replica contract**: the lane is an intra-container bound; the
-  deployment flags `replicas` 0/1. Scaling beyond one replica needs shared
-  coordination (ADR-017 moves this to a database-backed bound).
+- **Multi-replica posture** (ADR-018 R1): the lane is a store-backed GLOBAL bound
+  (ADR-017 D7 — the conditional-write slot pool in the agent's own
+  `agentLaneSlots` collection, lazy reclaim, heartbeat renewal, no
+  reaper); the chart serves TWO replicas behind a PodDisruptionBudget and
+  `capabilities/adapters/lane.py` is the leaf adapter implementing the
+  port (`agent/lane.py`).
 - **Runtime selection**: `AGENT_RUNTIME_ID` names the driver in
   `agent/runtimes/` and is REQUIRED — an unset (or blank) value refuses,
   there is no default runtime to fall back to. The runtime is resolved at

@@ -984,10 +984,10 @@ describe('AdminDashboardService', () => {
       mockFs.readFile.mockResolvedValueOnce(logContent);
 
       mockDb.query
-        .mockResolvedValueOnce(createMockCursor(['user1', 'user2']))
+        .mockResolvedValueOnce(createMockCursor([2]))
         .mockResolvedValueOnce(createMockCursor([{ uptime: 99.5 }]))
         .mockResolvedValueOnce(createMockCursor([]))
-        .mockResolvedValueOnce(createMockCursor(['user1']))
+        .mockResolvedValueOnce(createMockCursor([1]))
         .mockResolvedValueOnce(createMockCursor([{ avgTime: 150, count: 10 }]))
         .mockResolvedValueOnce(createMockCursor([100]))
         .mockResolvedValueOnce(createMockCursor([2.5]))
@@ -1011,11 +1011,11 @@ describe('AdminDashboardService', () => {
 
     it('computes the MAU trend from the previous 30-day window', async () => {
       mockDb.query
-        .mockResolvedValueOnce(createMockCursor(['u1', 'u2', 'u3', 'u4']))
+        .mockResolvedValueOnce(createMockCursor([4])) // MAU now: the aggregate's number
         .mockResolvedValueOnce(createMockCursor([]))
         .mockResolvedValueOnce(createMockCursor([]))
         .mockResolvedValueOnce(createMockCursor([]))
-        .mockResolvedValueOnce(createMockCursor(['u1', 'u2']))
+        .mockResolvedValueOnce(createMockCursor([2])) // MAU previous window
         .mockResolvedValueOnce(createMockCursor([{ avgTime: 100, count: 5 }]))
         .mockResolvedValueOnce(createMockCursor([100]))
         .mockResolvedValueOnce(createMockCursor([1]))
@@ -1031,6 +1031,14 @@ describe('AdminDashboardService', () => {
       const result = await adminDashboardService.getSystemHealth();
       expect(result.metrics.monthlyActiveUsers).toBe(4);
       expect(result.trends.activeUsers).toBe(100);
+
+      // The windows are chained, not swapped: the current one starts where the
+      // previous one ends, and the current one has an open upper bound.
+      const [, current] = mockDb.query.mock.calls[0];
+      const [, previous] = mockDb.query.mock.calls[4];
+      expect(current.endDate).toBeNull();
+      expect(current.startDate).toBe(previous.endDate);
+      expect(previous.startDate < current.startDate).toBe(true);
     });
 
     it('should handle log file read errors', async () => {

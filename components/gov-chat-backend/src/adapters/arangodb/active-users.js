@@ -1,12 +1,16 @@
 // The ArangoDB connector of the active-users port. It owns the AQL and the
 // sessions collection name; the admin dashboard service keeps its date windows,
 // trend policy and logging.
+const { SESSIONS_COLLECTION } = require('./session-store');
+
+// The count is computed server-side: only the number crosses the wire.
 const COUNT_UNIQUE_ACTIVE_USERS_AQL = `
-  FOR s IN sessions
+  FOR s IN ${SESSIONS_COLLECTION}
     FILTER s.startTime >= @startDate
     FILTER @endDate == null OR s.startTime < @endDate
     COLLECT userId = s.userId
-    RETURN userId
+    COLLECT WITH COUNT INTO total
+    RETURN total
 `;
 
 /**
@@ -16,8 +20,7 @@ function createActiveUsers({ getDb }) {
   return {
     async countUniqueActiveUsers(startDate, endDate = null) {
       const cursor = await getDb().query(COUNT_UNIQUE_ACTIVE_USERS_AQL, { startDate, endDate });
-      const users = await cursor.all();
-      return users.length;
+      return (await cursor.next()) ?? 0;
     }
   };
 }

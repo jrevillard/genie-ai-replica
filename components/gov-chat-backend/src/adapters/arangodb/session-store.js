@@ -2,12 +2,15 @@
 // session service keeps its policy (expiration, throttled cleanup, logging).
 const { aql } = require('arangojs');
 
+// One name for the collection, shared with the other connectors that read it.
+const SESSIONS_COLLECTION = 'sessions';
+
 /**
  * @param {{getDb: () => Object, logger?: Object}} deps - resolves the live
  *   Arango handle on each call (the service may reconnect)
  */
 function createSessionStore({ getDb, logger = null }) {
-  const sessions = () => getDb().collection('sessions');
+  const sessions = () => getDb().collection(SESSIONS_COLLECTION);
 
   return {
     async findUserSessions(userId, { legacyKey = null, activeOnly = false } = {}) {
@@ -59,4 +62,4 @@ function createSessionStore({ getDb, logger = null }) {
   };
 }
 
-module.exports = { createSessionStore };
+module.exports = { createSessionStore, SESSIONS_COLLECTION };

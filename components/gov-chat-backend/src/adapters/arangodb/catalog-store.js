@@ -3,17 +3,23 @@
 // foreign-key fields and the translation document shape; the catalog service
 // keeps its validation, merge-vs-replace policy and logging.
 const { aql } = require('arangojs');
+const { drain } = require('./cursor');
+const { documentKey } = require('./document-key');
+const { isExpectedAbsence } = require('../../../shared-lib/arango-absence');
+const { NotFoundError } = require('../../domain/errors');
 
 /**
  * @param {{getDb: () => Object}} deps - resolves the live Arango handle
  */
 function createCatalogStore({ getDb }) {
+  const all = (query) => drain(getDb(), query);
+
   // The EN row always comes from the English name (the SSOT).
   // `languageCode` is expected already normalized by the caller (the catalog
   // service owns the locale rule; this connector only stores its key).
   const buildDoc = (ownerKey, fkField, trans) => ({
-    _key: `${ownerKey}_${trans.languageCode}`,
-    [fkField]: ownerKey,
+    _key: `${documentKey(ownerKey)}_${trans.languageCode}`,
+    [fkField]: documentKey(ownerKey),
     languageCode: trans.languageCode,
     translation: trans.translation.trim(),
     isActive: true
@@ -42,7 +48,7 @@ function createCatalogStore({ getDb }) {
       const keys = docs.map((doc) => doc._key);
       await db.query(aql`
         FOR trans IN ${collection}
-          FILTER trans[${fkField}] == ${ownerKey}
+          FILTER trans[${fkField}] == ${documentKey(ownerKey)}
           FILTER trans._key NOT IN ${keys}
           REMOVE trans IN ${collection}
       `);
@@ -50,7 +56,48 @@ function createCatalogStore({ getDb }) {
     return docs.length;
   }
 
+  // A missing document is the domain's 404, whatever the driver's miss shape.
+  const documentOr404 = async (collectionName, key, label) => {
+    let document;
+    try {
+      document = await getDb().collection(collectionName).document(documentKey(key));
+    } catch (error) {
+      if (isExpectedAbsence(error)) throw new NotFoundError(`${label} ${key} not found`);
+      throw error;
+    }
+    // The ArcadeDB adapter resolves a missing row as undefined.
+    if (!document) throw new NotFoundError(`${label} ${key} not found`);
+    return document;
+  };
+
   return {
+    findCategory(categoryKey) {
+      return documentOr404('serviceCategories', categoryKey, 'Category');
+    },
+
+    findService(serviceKey) {
+      return documentOr404('services', serviceKey, 'Service');
+    },
+
+    // The collection and the field are literal on purpose: the ArcadeDB
+    // AQL-to-SQL translator cannot rewrite a dynamic collection or attribute
+    // (shared/lib/tests pins this form as translatable).
+    findCategoryTranslations(categoryKey) {
+      return all(aql`
+        FOR trans IN serviceCategoryTranslations
+          FILTER trans.serviceCategoryId == ${documentKey(categoryKey)}
+          RETURN { lang: LOWER(trans.languageCode), text: trans.translation }
+      `);
+    },
+
+    findServiceTranslations(serviceKey) {
+      return all(aql`
+        FOR trans IN serviceTranslations
+          FILTER trans.serviceId == ${documentKey(serviceKey)}
+          RETURN { lang: LOWER(trans.languageCode), text: trans.translation }
+      `);
+    },
+
     saveCategoryTranslations(categoryKey, translations, englishName, options) {
       const { replace = false } = options || {};
       return upsertTranslations(

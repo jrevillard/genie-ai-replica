@@ -230,7 +230,10 @@ async def _fetch_jwks(force: bool = False) -> list[dict[str, Any]]:
                     # that could not answer it. The typed outage (#2508's
                     # rule: an outage is never read as a bad token).
                     raise IdentityProviderUnavailable(_jwks_failure)
-                return _jwks_keys or []
+                # The caller of the forced path (validate_user_bearer) ran
+                # the normal fetch first, which either raises or leaves a
+                # warm set — so the cached set here is always present.
+                return _jwks_keys
             _jwks_forced_at = now
         try:
             keys = await _fetch_jwks_http()

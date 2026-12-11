@@ -292,6 +292,9 @@ def test_a_just_fetched_set_skips_the_forced_refetch(service_auth, monkeypatch):
     landing inside the window stands until the window lapses (the fleet's
     bound, still bounded)."""
     _validate(service_auth.mint(service_auth.claims()))  # warms the cache
+    # Deterministic, not wall-clock: the warm fetch must read as INSIDE the
+    # cooldown window even if the runner stalled between the two calls.
+    auth._jwks_fetched_at = time.time()
 
     calls = []
 

@@ -4,6 +4,11 @@ const {
   applyTranslations
 } = require('../../../src/domain/translation/markdown-units');
 
+it('clamps a non-positive batch count instead of looping forever', () => {
+  expect(intoBatches(['a', 'b'], 0)).toEqual([['a', 'b']]);
+  expect(intoBatches(['a', 'b'], -3)).toEqual([['a', 'b']]);
+});
+
 describe('intoBatches', () => {
   test('groups items in order into the requested number of batches', () => {
     expect(intoBatches([1, 2, 3, 4, 5, 6], 3)).toEqual([

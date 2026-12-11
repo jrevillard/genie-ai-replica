@@ -22,11 +22,14 @@ const { splitEdges } = require('./text-edges');
  * is what lets a translated batch be matched to the text node it came from.
  *
  * @param {Array} items - The items to group.
- * @param {number} batchCount - The desired number of parallel batches.
+ * @param {number} batchCount - The desired number of parallel batches (clamped to >= 1).
  * @returns {Array<Array>} The batches, in order.
  */
 function intoBatches(items, batchCount) {
-  const batchSize = Math.ceil(items.length / batchCount);
+  // A non-positive count would make the step zero or negative: the loop
+  // below would never advance (or would run backwards) forever.
+  const count = Math.max(1, Math.floor(batchCount) || 1);
+  const batchSize = Math.ceil(items.length / count);
   const batches = [];
   for (let i = 0; i < items.length; i += batchSize) {
     batches.push(items.slice(i, i + batchSize));
@@ -44,7 +47,7 @@ function intoBatches(items, batchCount) {
  * backend translates.
  *
  * @param {string[]} values - The text node values, in document order.
- * @param {number} batchCount - The desired number of parallel batches.
+ * @param {number} batchCount - The desired number of parallel batches (clamped to >= 1).
  * @returns {{edges: Array<{lead: string, core: string, trail: string}>, cores: string[], batches: string[][]}}
  *   The edges per node, the cores in the same order, and the batched cores.
  */

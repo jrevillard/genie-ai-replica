@@ -7,6 +7,7 @@ const { drain } = require('./cursor');
 const { documentKey, strictDocumentKey } = require('./document-key');
 const { inTransaction } = require('./transaction');
 const { localeKey, localeFilter } = require('../../domain/catalog/locale');
+const { escapeLikePattern } = require('./like-pattern');
 const { isExpectedAbsence } = require('../../../shared-lib/arango-absence');
 const { NotFoundError, ValidationError } = require('../../domain/errors');
 
@@ -317,15 +318,18 @@ function createCatalogStore({ getDb }) {
         `);
     },
 
-    async searchCategoriesAndServices(upperLocale, query) {
+    async searchCategoriesAndServices(locale, query) {
       // Any case is accepted, and the term is a LITERAL: % and _ are escaped
       // so a search for "50%" cannot match everything.
       const lowerQuery = String(query).toLowerCase();
-      const pattern = `%${lowerQuery.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_')}%`;
+      const pattern = `%${escapeLikePattern(lowerQuery)}%`;
+      // An empty term matches nothing: the policy belongs to the capability,
+      // not only to its one caller.
+      if (!lowerQuery) return { categories: [], services: [] };
       const cursor = await getDb().query(aql`
         LET matchingCategories = (
           FOR trans IN serviceCategoryTranslations
-            FILTER LOWER(trans.languageCode) == LOWER(${upperLocale})
+            FILTER LOWER(trans.languageCode) == ${lowerLocale(locale)}
             FILTER LOWER(trans.translation) LIKE ${pattern} ESCAPE '\\\\'
             LET category = DOCUMENT(CONCAT('serviceCategories/', trans.serviceCategoryId))
             FILTER category != null
@@ -339,14 +343,14 @@ function createCatalogStore({ getDb }) {
 
         LET matchingServices = (
           FOR trans IN serviceTranslations
-            FILTER LOWER(trans.languageCode) == LOWER(${upperLocale})
+            FILTER LOWER(trans.languageCode) == ${lowerLocale(locale)}
             FILTER LOWER(trans.translation) LIKE ${pattern} ESCAPE '\\\\'
             LET service = DOCUMENT(CONCAT('services/', trans.serviceId))
             FILTER service != null
             LET categoryTrans = FIRST(
               FOR catTrans IN serviceCategoryTranslations
                 FILTER catTrans.serviceCategoryId == service.categoryId
-                FILTER LOWER(catTrans.languageCode) == LOWER(${upperLocale})
+                FILTER LOWER(catTrans.languageCode) == ${lowerLocale(locale)}
                 RETURN catTrans.translation
             )
             // ONE ordering contract (#1184): the categoryServices edge is

@@ -531,9 +531,7 @@ class ServiceCategoryService {
         return { categories: [], services: [] };
       }
 
-      const lowerQuery = String(searchQuery).toLowerCase();
-
-      const result = await this.catalogStore.searchCategoriesAndServices(upperLocale, lowerQuery);
+      const result = await this.catalogStore.searchCategoriesAndServices(upperLocale, searchQuery);
       logger.info(
         `Search completed successfully: ${result.categories.length} categories, ${result.services.length} services matching query`
       );

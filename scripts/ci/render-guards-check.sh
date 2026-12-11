@@ -802,6 +802,19 @@ expect_render_contains \
   'required_secrets="$required_secrets kc-dataprep-client-secret"' \
   $(valid_flags) --set data.keycloak.convergence.enabled=false --set opea.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
 
+# 33g. The agent-only posture (#2393) is folded into the agent tier's
+#      complete-knob case below: it renders the SAME flag set this case
+#      used, so the test-pod assertion rides that render instead of
+#      spending a second full one.
+
+# 33h. The OKF-only posture (#2393): okf.enabled renders okf-server and
+#      the ragas sidecar, both mounting vllm-api-key non-optionally -
+#      with the OPEA and agent tiers off and no translation endpoint.
+expect_render_contains \
+  "the GPU Secret is asserted in the OKF-only posture" \
+  'required_secrets="$required_secrets vllm-api-key"' \
+  $(valid_flags) --set okf.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
+
 # 34. An operator-supplied Secret name reaches the test pods' shell:
 #     a value that is not a Kubernetes Secret name fails the RENDER
 #     naming the values key, never the shell inside the pod. One case
@@ -1088,7 +1101,14 @@ expect_fail "the agent tier with ten of its mandatory knobs names only the missi
   $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
   $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'env\.AGENT_AUTHORIZED_GRAPHS=')
 
-expect_ok "the agent tier with its complete knob set renders" \
+#     The same render carries the test-pod half (#2393): agent.enabled
+#     mounts vllm-api-key through NON-optional secretKeyRefs while the
+#     OPEA tier is off and no translation endpoint is named, so the
+#     required-Secret assertion must be present - the gate reads the
+#     tier's own switch, not the OPEA gate.
+expect_render_contains_all "the agent tier with its complete knob set renders and asserts its GPU Secret" \
+  'required_secrets="$required_secrets vllm-api-key"' \
+  -- \
   $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
   $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
 
@@ -1330,6 +1350,14 @@ expect_env_values "the RERANKING_STRATEGY override reaches every lane that reads
   test-genieai-umbrella-retriever RERANKING_STRATEGY threshold \
   test-genieai-umbrella-agentservice RERANKING_STRATEGY threshold \
   -- $(tier_flags) --set opea.retriever.rerankingStrategy=threshold
+#     a2) the embedding query instruction is one key for both consumers
+#        (#2451): the retriever's query leg and the agent's retrieval tool
+#        read opea.embedding.queryInstructions, the same key the compose
+#        lane's EMBEDDING_QUERY_INSTRUCTIONS row tunes;
+expect_env_values "the embedding query instruction reaches both consumers" \
+  test-genieai-umbrella-retriever EMBEDDING_QUERY_INSTRUCTIONS "Search query" \
+  test-genieai-umbrella-agentservice EMBEDDING_QUERY_INSTRUCTIONS "Search query" \
+  -- $(tier_flags) --set 'opea.embedding.queryInstructions=Search query'
 #     b) the legacy chatqna key stays effective for its deprecation
 #        window: an existing overlay must keep tuning its lane;
 expect_env_values "the deprecated chatqna key still routes chatqna" \

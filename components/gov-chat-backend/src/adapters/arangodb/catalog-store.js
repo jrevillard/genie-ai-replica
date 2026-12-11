@@ -11,10 +11,12 @@ const { NotFoundError } = require('../../domain/errors');
  * @param {{getDb: () => Object}} deps - resolves the live Arango handle
  */
 function createCatalogStore({ getDb }) {
-  const all = (query) =>
-    getDb()
-      .query(query)
-      .then((cursor) => cursor.all());
+  // Async on purpose: a null db handle or a throwing query becomes a
+  // rejection, never a synchronous throw.
+  const all = async (query) => {
+    const cursor = await getDb().query(query);
+    return cursor.all();
+  };
 
   // The EN row always comes from the English name (the SSOT).
   // `languageCode` is expected already normalized by the caller (the catalog
@@ -60,14 +62,16 @@ function createCatalogStore({ getDb }) {
 
   // A missing document is the domain's 404, whatever the driver's miss shape.
   const documentOr404 = async (collectionName, key, label) => {
+    let document;
     try {
-      const document = await getDb().collection(collectionName).document(documentKey(key));
-      if (!document) throw Object.assign(new Error('missing'), { errorNum: 1202 });
-      return document;
+      document = await getDb().collection(collectionName).document(documentKey(key));
     } catch (error) {
       if (isExpectedAbsence(error)) throw new NotFoundError(`${label} ${key} not found`);
       throw error;
     }
+    // The ArcadeDB adapter resolves a missing row as undefined.
+    if (!document) throw new NotFoundError(`${label} ${key} not found`);
+    return document;
   };
 
   return {

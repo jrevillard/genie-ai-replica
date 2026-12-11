@@ -35,11 +35,13 @@ class ValidationError extends AppError {
  * the 404 of an unknown id, the 400 of a malformed payload, the 403 of a
  * denied access): an expected outcome, not a fault.
  *
- * The typed hierarchy is the discriminator, NOT a bare `statusCode < 500`:
- * a driver or upstream error that happens to carry a 4xx status is a fault
- * and must keep error-grade logging. Every layer that has to tell an
- * expected outcome from a fault grades with this one function, so the
- * layers cannot drift apart.
+ * The discriminator is a 4xx `statusCode`, read structurally rather than by
+ * `instanceof`: an error can cross a module registry (an isolated test, a
+ * worker) where the class identity no longer holds. The trade is deliberate:
+ * a driver error that carries a 4xx `statusCode` would be graded as an
+ * expected outcome -- ArangoDB uses `code`, not `statusCode`, so it does not.
+ * Every layer that has to tell an expected outcome from a fault grades with
+ * this one function, so the layers cannot drift apart.
  *
  * @param {Error|Object} error - The caught error.
  * @returns {Boolean} True when the error is an expected client outcome.

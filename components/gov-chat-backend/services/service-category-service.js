@@ -28,7 +28,14 @@ class ServiceCategoryService {
       this.catalogStore = require('../src/adapters/arangodb/catalog-store').createCatalogStore({
         getDb: () => this.db
       });
-      for (const method of ['saveCategoryTranslations', 'saveServiceTranslations']) {
+      for (const method of [
+        'saveCategoryTranslations',
+        'saveServiceTranslations',
+        'findCategory',
+        'findService',
+        'findCategoryTranslations',
+        'findServiceTranslations'
+      ]) {
         if (typeof this.catalogStore[method] !== 'function') {
           throw new TypeError(`catalogStore does not implement the catalog-store port (${method})`);
         }

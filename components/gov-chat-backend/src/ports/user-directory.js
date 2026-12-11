@@ -3,18 +3,29 @@
 // user projection stay in the connector; the service keeps its pagination
 // policy, logging and response assembly.
 //
+// @typedef {Object} AdminUserRow
+// @property {string} _key
+// @property {string} [loginName]
+// @property {string} [email]
+// @property {string|null} fullName
+// @property {Array<string>} roles - the user's roles, Keycloak's built-in ones excluded
+// @property {string} [sub] - the OIDC subject, when the read carries it
+// @property {string} [createdAt]
+// @property {string} [updatedAt]
+//
 // @typedef {Object} UserDirectory
 // @property {() => Promise<number>} countUsers
 //   Non-deleted users.
 // @property {() => Promise<number>} countNewUsersInLastMonth
 //   Non-deleted users created in the last month.
-// @property {(limit: number) => Promise<Array<Object>>} listRecentlyUpdatedUsers
+// @property {(limit: number) => Promise<Array<AdminUserRow>>} listRecentlyUpdatedUsers
 //   The most recently updated non-deleted users, projected for the admin
 //   list (key, login name, email, full name, roles).
-// @property {(query: {field: string, term: string, limit: number, offset: number}) => Promise<{total: number, users: Array<Object>}>} searchUsers
+// @property {(query: {field: string, term: string, limit: number, offset: number}) => Promise<{total: number, users: Array<AdminUserRow>}>} searchUsers
 //   One page of non-deleted users matching the term on the given field
 //   (name, email, exactEmail, role or all), with the total match count for
-//   the pagination block. An empty term matches every user.
+//   the pagination block. An empty term matches every user. Both paged
+//   methods reject a non-integer or negative limit/offset with a TypeError.
 //
 // Implemented by the arangodb connector; injected by the host.
 module.exports = {};

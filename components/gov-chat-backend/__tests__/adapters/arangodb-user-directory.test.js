@@ -11,7 +11,8 @@ function fakeDb(handlers = []) {
     const handler = handlers[call++] || {};
     return {
       next: jest.fn().mockResolvedValue(handler.next),
-      all: jest.fn().mockResolvedValue(handler.all || [])
+      // A count cursor answers one aggregate row through the shared drainer.
+      all: jest.fn().mockResolvedValue(handler.all ?? (handler.next === undefined ? [] : [handler.next]))
     };
   });
   return { query };

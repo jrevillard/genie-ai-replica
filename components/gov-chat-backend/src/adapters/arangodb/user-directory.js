@@ -2,6 +2,16 @@
 // `users` collection name and the admin user projection; the admin service
 // keeps its pagination policy, logging and response assembly.
 
+const { drain } = require('./cursor');
+const { BUILTIN_ROLES, BUILTIN_ROLE_PREFIX } = require('../../domain/user/keycloak-roles');
+
+// The role exclusion, built from the one vocabulary.
+const BUILTIN_ROLE_FILTER = `${BUILTIN_ROLES.map((role) => `r != "${role}"`).join(
+  ' AND '
+)} AND r NOT LIKE "${BUILTIN_ROLE_PREFIX}%"`;
+// One soft-delete policy for every query below.
+const NON_DELETED = 'u.deleted != true';
+
 // Escape LIKE wildcards so a user-supplied search term matches literally;
 // ArangoDB LIKE treats % and _ as wildcards unless backslash-escaped.
 function escapeLikePattern(value) {
@@ -9,14 +19,14 @@ function escapeLikePattern(value) {
 }
 
 const COUNT_USERS_AQL = `
-  RETURN LENGTH(FOR u IN users FILTER u.deleted != true RETURN 1)
+  RETURN LENGTH(FOR u IN users FILTER ${NON_DELETED} RETURN 1)
 `;
 
 const COUNT_NEW_USERS_AQL = `
   LET oneMonthAgo = DATE_SUBTRACT(DATE_NOW(), 1, "month")
   RETURN LENGTH(
     FOR u IN users
-      FILTER u.deleted != true
+      FILTER ${NON_DELETED}
       FILTER DATE_TIMESTAMP(u.createdAt) >= DATE_TIMESTAMP(oneMonthAgo)
       RETURN 1
   )
@@ -28,11 +38,11 @@ const USER_IDENTITY_FIELDS = `
       loginName: u.loginName,
       email: u.email,
       fullName: HAS(u, "personalIdentification") ? u.personalIdentification.fullName : u.name,
-      roles: HAS(u, "roles") ? (FOR r IN u.roles FILTER r != "offline_access" AND r != "uma_authorization" AND r NOT LIKE "default-roles-%" RETURN r) : (HAS(u, "role") ? [u.role] : [])`;
+      roles: HAS(u, "roles") ? (FOR r IN u.roles FILTER ${BUILTIN_ROLE_FILTER} RETURN r) : (HAS(u, "role") ? [u.role] : [])`;
 
 const LIST_RECENT_USERS_AQL = `
   FOR u IN users
-    FILTER u.deleted != true
+    FILTER ${NON_DELETED}
     SORT u.updatedAt DESC
     LIMIT @limit
     RETURN {${USER_IDENTITY_FIELDS}
@@ -41,63 +51,51 @@ const LIST_RECENT_USERS_AQL = `
 
 // The term filter is field-specific; the escaped LIKE pattern is bound as
 // @term (or @exactTerm for the exact-email match).
-function buildFilter(field, term) {
-  const filterParams = {};
-  if (!term) return { filterParams, filterCondition: '' };
-
-  const likeTerm = `%${escapeLikePattern(term.toLowerCase())}%`;
-  switch (field) {
-    case 'name':
-      filterParams.term = likeTerm;
-      return {
-        filterParams,
-        filterCondition: `
+// The term filter is field-specific; the escaped LIKE pattern is bound as
+// @term (or @exactTerm for the exact-email match).
+const FILTER_CONDITIONS = {
+  name: `
           LOWER(u.loginName) LIKE @term
           OR LOWER(u.name) LIKE @term
           OR (HAS(u, "personalIdentification") AND LOWER(u.personalIdentification.fullName) LIKE @term)
-        `
-      };
-    case 'email':
-      filterParams.term = likeTerm;
-      return { filterParams, filterCondition: `LOWER(u.email) LIKE @term` };
-    case 'exactEmail':
-      filterParams.exactTerm = term.toLowerCase();
-      return { filterParams, filterCondition: `LOWER(u.email) == @exactTerm` };
-    case 'role':
-      filterParams.term = likeTerm;
-      return {
-        filterParams,
-        filterCondition: `HAS(u, "roles") AND LENGTH(FOR r IN u.roles FILTER LOWER(r) LIKE @term RETURN 1) > 0`
-      };
-    case 'all':
-    default:
-      filterParams.term = likeTerm;
-      return {
-        filterParams,
-        filterCondition: `
+        `,
+  email: `LOWER(u.email) LIKE @term`,
+  role: `HAS(u, "roles") AND LENGTH(FOR r IN u.roles FILTER LOWER(r) LIKE @term RETURN 1) > 0`,
+  all: `
           LOWER(u.loginName) LIKE @term
           OR LOWER(u.email) LIKE @term
           OR LOWER(u.name) LIKE @term
           OR (HAS(u, "personalIdentification") AND LOWER(u.personalIdentification.fullName) LIKE @term)
           OR (HAS(u, "roles") AND LENGTH(FOR r IN u.roles FILTER LOWER(r) LIKE @term RETURN 1) > 0)
         `
-      };
+};
+
+function buildFilter(field, term) {
+  if (!term) return { filterParams: {}, filterCondition: '' };
+  if (field === 'exactEmail') {
+    return { filterParams: { exactTerm: term.toLowerCase() }, filterCondition: `LOWER(u.email) == @exactTerm` };
   }
+  const filterParams = { term: `%${escapeLikePattern(term.toLowerCase())}%` };
+  return { filterParams, filterCondition: FILTER_CONDITIONS[field] ?? FILTER_CONDITIONS.all };
 }
 
 /**
  * @param {{getDb: () => Object}} deps - resolves the live Arango handle
  */
 function createUserDirectory({ getDb }) {
+  // One numeric answer from one aggregate query.
+  const count = async (query) => {
+    const [total] = await drain(getDb(), query);
+    return total ?? 0;
+  };
+
   return {
-    async countUsers() {
-      const cursor = await getDb().query(COUNT_USERS_AQL);
-      return (await cursor.next()) ?? 0;
+    countUsers() {
+      return count(COUNT_USERS_AQL);
     },
 
-    async countNewUsersInLastMonth() {
-      const cursor = await getDb().query(COUNT_NEW_USERS_AQL);
-      return (await cursor.next()) ?? 0;
+    countNewUsersInLastMonth() {
+      return count(COUNT_NEW_USERS_AQL);
     },
 
     async listRecentlyUpdatedUsers(limit) {
@@ -109,6 +107,9 @@ function createUserDirectory({ getDb }) {
     },
 
     async searchUsers({ field, term, limit, offset }) {
+      if (!Number.isInteger(limit) || limit < 0 || !Number.isInteger(offset) || offset < 0) {
+        throw new TypeError('searchUsers needs non-negative integer limit and offset');
+      }
       const { filterParams, filterCondition } = buildFilter(field, term);
       const optionalFilter = filterCondition ? `FILTER ${filterCondition}` : '';
       // LIMIT values stay bind vars — interpolating them into the query
@@ -116,14 +117,14 @@ function createUserDirectory({ getDb }) {
       const countQuery = `
         RETURN LENGTH(
           FOR u IN users
-            FILTER u.deleted != true
+            FILTER ${NON_DELETED}
             ${optionalFilter}
             RETURN 1
         )
       `;
       const usersQuery = `
         FOR u IN users
-          FILTER u.deleted != true
+          FILTER ${NON_DELETED}
           ${optionalFilter}
           SORT u.updatedAt DESC
           LIMIT @offset, @limit

@@ -145,12 +145,15 @@ async function findNearDuplicateGroupsDetailed(rows, { cap = DUP_MAX_COMPARISONS
   // DUP_YIELD_MS has passed since the LAST yield of either phase, so the
   // event loop never waits longer than the budget plus one row's work (or
   // one DUP_YIELD_CHECK-sized batch of comparisons). A clock stepped
-  // BACKWARD mid-scan (NTP) reads now <= lastYield — treated as expired, so
+  // BACKWARD mid-scan (NTP) reads now < lastYield — treated as expired, so
   // the budget can never silence the yields until the clock catches up.
+  // A clock that has NOT advanced reads now == lastYield: that is not a
+  // step back, and the budget still applies (the millisecond clock would
+  // otherwise turn the 25 ms budget into "once per millisecond").
   let lastYield = Date.now();
   const breathe = async () => {
     const now = Date.now();
-    if (now <= lastYield || now - lastYield >= DUP_YIELD_MS) {
+    if (now < lastYield || now - lastYield >= DUP_YIELD_MS) {
       lastYield = now;
       await yieldNow();
     }
@@ -382,6 +385,13 @@ const ROWS_PAGE = 400; // rows per load pass — the same page size the dedup lo
  * big validation still blocked. The pages walk the concept_id KEYSET (not
  * an OFFSET): a concept written or removed while the report loads shifts
  * every OFFSET page but leaves a keyset window where it is.
+ *
+ * THE KEYSET'S INVARIANT: a meta row's concept_id is a non-empty string and
+ * UNIQUE per repository — enforced by the unique index on (repo_id,
+ * concept_id) and by the writers that reject a row without one. A row that
+ * breaks it (a null concept_id sorts FIRST and would end the walk after one
+ * page; a duplicate would be skipped by the strict '>' predicate) must not
+ * truncate the report silently: the cursor guard below logs it and stops.
  */
 async function loadRows(repo_id) {
   const db = await dbService.getConnection('default');
@@ -401,7 +411,19 @@ async function loadRows(repo_id) {
     out.push(...page);
     await yieldNow();
     if (page.length < ROWS_PAGE) break;
-    lastId = page[page.length - 1].concept_id;
+    const next = page[page.length - 1].concept_id;
+    if (typeof next !== 'string' || !(next > lastId)) {
+      // The cursor did not advance: a row whose concept_id is missing or
+      // not unique breaks the keyset. Say so instead of ending the walk
+      // silently — the report would be a partial corpus.
+      logger.error('OKF validation load: the concept_id cursor did not advance — the report covers a partial corpus', {
+        repo_id,
+        last_id: lastId,
+        next_id: next
+      });
+      break;
+    }
+    lastId = next;
   }
   return out;
 }

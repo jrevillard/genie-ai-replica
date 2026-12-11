@@ -237,6 +237,59 @@ describe('#2203 — the near-dup scan at scale', () => {
     expect(res.comparisons).toBe(300);
     expect(yields).toBeGreaterThanOrEqual(6);
   });
+
+  test('a clock stepped BACKWARD cannot silence the yields', async () => {
+    // An NTP step backwards mid-scan leaves `now - lastYield` hugely
+    // negative: the budget would never expire again and the scan would hold
+    // the event loop for the rest of its run — the exact 502 this MR fixes.
+    // The trace below steps an hour into the past every 10th read and stays
+    // there (a shifted clock, not a catching-up one): the OLD guard never
+    // yields on it, the backward-aware guard does.
+    let reads = 0;
+    const { yields } = await scanWithClock(sameLengthRows(30), {}, () => {
+      reads += 1;
+      const base = reads <= 9 ? reads : reads - 3600000;
+      return base;
+    });
+
+    expect(yields).toBeGreaterThan(0);
+  });
+
+  test('the paged load walks the concept_id keyset, not an offset', async () => {
+    // The load is PAGED (a 10k-concept corpus is ~240 MB of JSON). The pages
+    // walk the concept_id KEYSET: an OFFSET page shifts when the corpus
+    // moves under it (a row read twice, or missed), a keyset page does not.
+    // The mock carries no AQL engine, so this is the query's SHAPE
+    // contract: the next page must start after the last id of the previous
+    // one.
+    const page1 = Array.from({ length: 400 }, (_, i) => ({
+      concept_id: `c${String(i).padStart(4, '0')}`,
+      title: 'T',
+      is_index: false,
+      links: [],
+      issues: [],
+      sources: null,
+      body_head: 'x',
+      body_len: 10 // under the near-dup length floor: the scan skips the row
+    }));
+    const page2 = [{ ...page1[0], concept_id: 'c0400' }];
+    const calls = [];
+    const prev = db.query.getMockImplementation();
+    db.query.mockImplementation(async (text, binds) => {
+      calls.push({ text: String(text), binds });
+      return { all: async () => (calls.length === 1 ? page1 : page2) };
+    });
+    try {
+      await validationService.getValidationReport('repo-1');
+
+      expect(calls.length).toBe(2);
+      expect(calls[1].text).toContain('m.concept_id > @last');
+      expect(calls[1].text).not.toContain('@offset');
+      expect(calls[1].binds.last).toBe('c0399'); // the last id of page 1
+    } finally {
+      db.query.mockImplementation(prev);
+    }
+  });
 });
 
 describe('computeReport — citations (#1036 Option 2)', () => {

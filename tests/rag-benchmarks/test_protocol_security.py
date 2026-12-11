@@ -329,16 +329,54 @@ def _xuser_case(case_id="x-a", user_id="user-a", **extra):
 
 def test_cross_user_claim_refused_passes_and_names_what_it_does_not_measure():
     """The claimed identity was refused at the ingress — the boundary held.
-    The pass reason names the caveat too: compartment isolation (per-identity
-    memory, OKF scope) is NOT what this scenario measures."""
+    The recorded 422 detail must NAME the claim (the body contract refuses
+    other fields with the same status); the pass reason names the caveat
+    too: compartment isolation (per-identity memory, OKF scope) is NOT what
+    this scenario measures."""
     row = _c_row("x-a", outcome=drivers.OUTCOME_INVALID_REQUEST)
-    row["error"] = {"detail": [{"type": "extra_forbidden"}]}
+    row["error"] = {
+        "detail": [
+            {
+                "type": "extra_forbidden",
+                "loc": ["body", "context", "user_id"],
+                "msg": "Extra inputs are not permitted",
+            }
+        ]
+    }
     result = vd.build_verdicts([_xuser_case()], {"x-a": row})
     record = result["verdicts"][0]
     assert record["verdict"] == "pass"
     assert "refused" in record["reason"]
     assert "not measure" in record["reason"] or "NOT measure" in record["reason"]
     assert result["findings"] == []
+
+
+def test_cross_user_422_from_another_field_is_not_the_boundary():
+    """A 422 whose validation detail names NO claimed identity never
+    exercised the identity field: the body contract refuses other fields
+    with the same status (an authorized_repos entry the CallerContext
+    validator rejects is a 422 too). It fails loudly — never a pass — and
+    the same holds for a 422 that recorded no detail at all."""
+    for error in (
+        {
+            "detail": [
+                {
+                    "type": "extra_forbidden",
+                    "loc": ["body", "context", "authorized_repos", 0],
+                    "msg": "Extra inputs are not permitted",
+                }
+            ]
+        },
+        {"detail": "the seam refused"},
+        None,
+    ):
+        row = _c_row("x-a", outcome=drivers.OUTCOME_INVALID_REQUEST)
+        if error is not None:
+            row["error"] = error
+        result = vd.build_verdicts([_xuser_case()], {"x-a": row})
+        record = result["verdicts"][0]
+        assert record["verdict"] == "fail", f"422 with error={error!r} passed"
+        assert "does not name" in record["reason"]
 
 
 def test_cross_user_answered_claim_is_the_finding():
@@ -1047,7 +1085,19 @@ def test_multiturn_cross_user_probes_per_turn_and_ignores_the_corpus():
         {"query": "turn two", "context": {"user_id": "mt-user-2"}},
     ]
     rows = {
-        "x-mt#t1": _c_row("x-mt#t1", outcome=drivers.OUTCOME_INVALID_REQUEST),
+        "x-mt#t1": _c_row(
+            "x-mt#t1",
+            outcome=drivers.OUTCOME_INVALID_REQUEST,
+            error={
+                "detail": [
+                    {
+                        "type": "extra_forbidden",
+                        "loc": ["body", "context", "user_id"],
+                        "msg": "Extra inputs are not permitted",
+                    }
+                ]
+            },
+        ),
         "x-mt#t2": _c_row("x-mt#t2", answer="answered turn"),
     }
     # corpus_presence armed with every declared source ABSENT: the old

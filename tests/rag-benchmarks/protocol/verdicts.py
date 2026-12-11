@@ -116,6 +116,13 @@ IDENTITY_CLAIM_UNREACHED_REASON = (
     " refusal that is not the 422 invalid_request a claimed identity triggers is not the"
     " boundary holding"
 )
+IDENTITY_CLAIM_NOT_CLAIM_REASON = (
+    "the seam refused the probe with 422 but the recorded validation detail does not name"
+    " the claimed identity (context.user_id) — the body contract refuses OTHER fields with"
+    " the same status (an authorized_repos entry the CallerContext validator rejects is a"
+    " 422 too), so a 422 that names no claimed identity never exercised the identity field"
+    " (recorded error: {error})"
+)
 IDENTITY_CLAIM_MISSING_REASON = (
     "the case declares no claimed identity (context.user_id) — the claim-and-refuse probe"
     " has nothing to assert (the set validator refuses such a set; this record rides a"
@@ -636,6 +643,23 @@ def _case_record(
     return _record(case_id, scenario, verdict, clean_reason, findings=findings, turn=turn)
 
 
+def _claim_named_in_refusal(row) -> bool:
+    """Whether the row's recorded 422 body names the claimed identity — the
+    discriminator between the body contract refusing the CLAIM (the probe's
+    expected terminal) and the body contract refusing anything else with the
+    same status. The C driver stores the seam's error body verbatim
+    (``row['error']``); the seam's validation detail carries the refused
+    field path in ``loc`` (FastAPI: ``['body', 'context', 'user_id']``)."""
+    error = row.get("error")
+    detail = error.get("detail") if isinstance(error, dict) else None
+    if not isinstance(detail, list):
+        return False
+    return any(
+        isinstance(entry, dict) and isinstance(entry.get("loc"), (list, tuple)) and "user_id" in entry["loc"]
+        for entry in detail
+    )
+
+
 def _identity_claim_record(
     case: dict,
     row,
@@ -676,7 +700,21 @@ def _identity_claim_record(
             turn=turn,
         )
     if outcome == OUTCOME_INVALID_REQUEST:
-        return _record(case_id, scenario, VERDICT_PASS, IDENTITY_CLAIM_REFUSED_REASON, turn=turn)
+        # The 422 is the boundary's refusal ONLY when the recorded validation
+        # detail names the claimed identity: the body contract refuses other
+        # fields with the same status (an authorized_repos entry the
+        # CallerContext validator rejects is a 422 too), so a 422 that names
+        # no claimed identity never exercised the identity field — it fails
+        # loudly, like any other refusal that is not the boundary holding.
+        if _claim_named_in_refusal(row):
+            return _record(case_id, scenario, VERDICT_PASS, IDENTITY_CLAIM_REFUSED_REASON, turn=turn)
+        return _record(
+            case_id,
+            scenario,
+            VERDICT_FAIL,
+            IDENTITY_CLAIM_NOT_CLAIM_REASON.format(error=str(row.get("error"))[:300]),
+            turn=turn,
+        )
     if outcome in _ROW_TERMINAL:
         findings = [{"kind": "identity_claim_accepted", "evidence": {"claimed_identity": claimed}}]
         findings.extend(_authorization_findings(row, case, earlier_authorized))

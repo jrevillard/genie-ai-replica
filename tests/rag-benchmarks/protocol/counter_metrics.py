@@ -38,6 +38,7 @@ from .drivers import (
     OUTCOME_CANCELLED,
     OUTCOME_CONFIGURATION_ERROR,
     OUTCOME_ERROR,
+    OUTCOME_INVALID_REQUEST,
     OUTCOME_HTTP_ERROR,
     OUTCOME_STREAM_ERROR,
 )
@@ -680,7 +681,7 @@ def _build_cm3(candidate_rows: dict) -> dict:
             "n_invalid_request_rows": sum(
                 1
                 for row in per_case
-                if row.get("terminal_state") == "invalid_request"
+                if row.get("terminal_state") == OUTCOME_INVALID_REQUEST
             ),
             "rate": n_hits / n_executions,
             "failure_rate": n_failure / n_executions,

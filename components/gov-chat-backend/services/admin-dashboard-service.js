@@ -4,12 +4,8 @@ const fs = require('fs').promises;
 const path = require('path');
 const logReader = require('../src/adapters/victorialogs/log-reader');
 const { createCollectionUsage } = require('../src/adapters/arangodb/collection-usage');
+const { createUserDirectory } = require('../src/adapters/arangodb/user-directory');
 
-// Escape LIKE wildcards so a user-supplied search term matches literally;
-// ArangoDB LIKE treats % and _ as wildcards unless backslash-escaped.
-function escapeLikePattern(value) {
-  return value.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_');
-}
 class AdminDashboardService {
   constructor() {
     this.db = null;
@@ -18,6 +14,12 @@ class AdminDashboardService {
     this.collectionUsage = createCollectionUsage({ getDb: () => this.db });
     if (typeof this.collectionUsage.summarizeCollectionUsage !== 'function') {
       throw new TypeError('collectionUsage does not implement the collection-usage port (summarizeCollectionUsage)');
+    }
+    this.userDirectory = createUserDirectory({ getDb: () => this.db });
+    for (const method of ['countUsers', 'countNewUsersInLastMonth', 'listRecentlyUpdatedUsers', 'searchUsers']) {
+      if (typeof this.userDirectory[method] !== 'function') {
+        throw new TypeError(`userDirectory does not implement the user-directory port (${method})`);
+      }
     }
     this.resourceUsageMonitor = new ResourceUsageMonitor();
     this.logsService = null;
@@ -461,10 +463,7 @@ class AdminDashboardService {
 
     try {
       logger.debug('Fetching total user count');
-      const userCountCursor = await this.db.query(`
-        RETURN LENGTH(FOR u IN users FILTER u.deleted != true RETURN 1)
-      `);
-      const userCount = await userCountCursor.next();
+      const userCount = await this.userDirectory.countUsers();
       logger.debug(`Total users: ${userCount}`);
 
       logger.debug('Fetching active users in the last day');
@@ -481,33 +480,11 @@ class AdminDashboardService {
       logger.debug(`Active users: ${activeUsers}`);
 
       logger.debug('Fetching new users in the last month');
-      const newUsersCursor = await this.db.query(`
-        LET oneMonthAgo = DATE_SUBTRACT(DATE_NOW(), 1, "month")
-        RETURN LENGTH(
-          FOR u IN users
-            FILTER u.deleted != true
-            FILTER DATE_TIMESTAMP(u.createdAt) >= DATE_TIMESTAMP(oneMonthAgo)
-            RETURN 1
-        )
-      `);
-      const newUsers = await newUsersCursor.next();
+      const newUsers = await this.userDirectory.countNewUsersInLastMonth();
       logger.debug(`New users: ${newUsers}`);
 
       logger.debug('Fetching sample user list (top 10)');
-      const usersCursor = await this.db.query(`
-        FOR u IN users
-          FILTER u.deleted != true
-          SORT u.updatedAt DESC
-          LIMIT 10
-          RETURN {
-            _key: u._key,
-            loginName: u.loginName,
-            email: u.email,
-            fullName: HAS(u, "personalIdentification") ? u.personalIdentification.fullName : u.name,
-            roles: HAS(u, "roles") ? (FOR r IN u.roles FILTER r != "offline_access" AND r != "uma_authorization" AND r NOT LIKE "default-roles-%" RETURN r) : (HAS(u, "role") ? [u.role] : [])
-          }
-      `);
-      const users = await usersCursor.all();
+      const users = await this.userDirectory.listRecentlyUpdatedUsers(10);
 
       const response = {
         totalUsers: userCount,
@@ -953,95 +930,14 @@ class AdminDashboardService {
       const parsedLimit = parsePositiveInt(limit, 20, { min: 0, max: 1000 });
       const parsedOffset = parsePositiveInt(offset, 0, { min: 0 });
 
-      // Filter vars bind to both queries; Arango (error 1552) rejects
-      // bind vars the query text does not declare, and the count query
-      // has no LIMIT clause — so pagination vars join only the users
-      // query below.
-      const filterParams = {};
-      let filterCondition = '';
-
-      if (term) {
-        const likeTerm = `%${escapeLikePattern(term.toLowerCase())}%`;
-        switch (field) {
-          case 'name':
-            filterParams.term = likeTerm;
-            filterCondition = `
-              LOWER(u.loginName) LIKE @term
-              OR LOWER(u.name) LIKE @term
-              OR (HAS(u, "personalIdentification") AND LOWER(u.personalIdentification.fullName) LIKE @term)
-            `;
-            break;
-          case 'email':
-            filterParams.term = likeTerm;
-            filterCondition = `LOWER(u.email) LIKE @term`;
-            break;
-          case 'exactEmail':
-            filterParams.exactTerm = term.toLowerCase();
-            filterCondition = `LOWER(u.email) == @exactTerm`;
-            break;
-          case 'role':
-            filterParams.term = likeTerm;
-            filterCondition = `HAS(u, "roles") AND LENGTH(FOR r IN u.roles FILTER LOWER(r) LIKE @term RETURN 1) > 0`;
-            break;
-          case 'all':
-          default:
-            filterParams.term = likeTerm;
-            filterCondition = `
-              LOWER(u.loginName) LIKE @term
-              OR LOWER(u.email) LIKE @term
-              OR LOWER(u.name) LIKE @term
-              OR (HAS(u, "personalIdentification") AND LOWER(u.personalIdentification.fullName) LIKE @term)
-              OR (HAS(u, "roles") AND LENGTH(FOR r IN u.roles FILTER LOWER(r) LIKE @term RETURN 1) > 0)
-            `;
-            break;
-        }
-      }
-
-      // LIMIT values stay bind vars — interpolating them into the query
-      // text is an AQL injection sink (parseInt consumes only a leading
-      // digit prefix, so `limit=10;FOR u IN users REMOVE u IN users;//`
-      // would execute as AQL).
-      const optionalFilter = filterCondition ? `FILTER ${filterCondition}` : '';
-      const countQuery = `
-        RETURN LENGTH(
-          FOR u IN users
-            FILTER u.deleted != true
-            ${optionalFilter}
-            RETURN 1
-        )
-      `;
-      const usersQuery = `
-        FOR u IN users
-          FILTER u.deleted != true
-          ${optionalFilter}
-          SORT u.updatedAt DESC
-          LIMIT @offset, @limit
-          RETURN {
-            _key: u._key,
-            loginName: u.loginName,
-            email: u.email,
-            fullName: HAS(u, "personalIdentification") ? u.personalIdentification.fullName : u.name,
-            roles: HAS(u, "roles") ? (FOR r IN u.roles FILTER r != "offline_access" AND r != "uma_authorization" AND r NOT LIKE "default-roles-%" RETURN r) : (HAS(u, "role") ? [u.role] : []),
-            sub: HAS(u, "sub") ? u.sub : null,
-            createdAt: u.createdAt,
-            updatedAt: u.updatedAt
-          }
-      `;
-
-      // Sequential on purpose: an admin delete racing the search would
-      // see count and users hit different Arango snapshots under
-      // Promise.all, leaving result.total to disagree with
-      // result.users.length. Admin endpoints are low-traffic; consistency
-      // beats one saved round-trip here.
-      const countCursor = await this.db.query(countQuery, filterParams);
-      const usersCursor = await this.db.query(usersQuery, {
-        ...filterParams,
+      // The AQL, the LIKE escaping and the field-specific filter belong to
+      // the user-directory connector; LIMIT/OFFSET stay bind vars there.
+      const { total: totalCount, users } = await this.userDirectory.searchUsers({
+        field,
+        term,
         limit: parsedLimit,
         offset: parsedOffset
       });
-
-      const totalCount = await countCursor.next();
-      const users = await usersCursor.all();
 
       logger.debug(`User search found ${totalCount} total matches, returning ${users.length} results`);
 

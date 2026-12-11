@@ -25,6 +25,7 @@ view. JSDoc typedefs only; the module exports nothing (`module.exports = {}`).
 | `catalog-store`      | translation rows of categories and services                                               | `adapters/arangodb/catalog-store`      |
 | `collection-usage`   | document count and byte size per collection                                               | `adapters/arangodb/collection-usage`   |
 | `scope-catalog`      | resolve EN category/service labels to ids                                                 | `adapters/arangodb/scope-catalog`      |
+| `user-directory`     | read and search the user directory for the admin surface                                 | `adapters/arangodb/user-directory`     |
 
 ## Adding a port
 

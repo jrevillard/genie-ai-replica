@@ -8,6 +8,7 @@
 // throw from the dynamic RegExp construction itself.
 
 const { AqlToSqlTranslator } = require('../aql-to-sql.js');
+const { writeJUnitReport } = require('./aql-junit.js');
 
 const translator = new AqlToSqlTranslator(['users', 'sessions', 'analytics']);
 
@@ -47,17 +48,21 @@ const CASES = [
 ];
 
 let failed = 0;
+const results = [];
 for (const c of CASES) {
   try {
     const r = translator.translateQuery(c.aql, { term: '%(x)+y$', t: '2026-01-01' });
     if (!r || typeof r.sql !== 'string' || r.sql.length === 0) {
       console.log(`FAIL ${c.name}: empty translation result`);
+      results.push({ name: c.name, failure: 'empty translation result', known: false });
       failed++;
     } else {
       console.log(`ok   ${c.name}`);
+      results.push({ name: c.name, failure: null, known: false });
     }
   } catch (e) {
     console.log(`FAIL ${c.name}: threw ${e.message}`);
+    results.push({ name: c.name, failure: `threw ${e.message}`, known: false });
     failed++;
   }
 }
@@ -67,14 +72,21 @@ for (const bad of ['', '   ', 'RETURN {,}', 'FOR IN', 'LET = ( RETURN x']) {
   try {
     translator.translateQuery(bad, {});
     console.log(`ok   degenerate input ${JSON.stringify(bad)} (no throw)`);
+    results.push({ name: `degenerate input ${JSON.stringify(bad)}`, failure: null, known: false });
   } catch (e) {
     const regexRelated = e instanceof SyntaxError || /Invalid regular expression/i.test(e.message);
     if (regexRelated) {
       console.log(`FAIL degenerate input ${JSON.stringify(bad)}: ${e.message}`);
+      results.push({
+        name: `degenerate input ${JSON.stringify(bad)}`,
+        failure: `regex error: ${e.message}`,
+        known: false
+      });
       failed++;
     } else {
       // Non-regex translation errors on malformed AQL are acceptable behavior.
       console.log(`ok   degenerate input ${JSON.stringify(bad)} (non-regex error: ${e.message.slice(0, 40)})`);
+      results.push({ name: `degenerate input ${JSON.stringify(bad)}`, failure: null, known: false });
     }
   }
 }
@@ -98,11 +110,18 @@ for (const wrongArity of [
   try {
     translator.translateQuery(wrongArity, {});
     console.log(`ok   wrong-arity call ${JSON.stringify(wrongArity)} (no throw)`);
+    results.push({ name: `wrong-arity call ${JSON.stringify(wrongArity)}`, failure: null, known: false });
   } catch (e) {
     console.log(`FAIL wrong-arity call ${JSON.stringify(wrongArity)}: threw ${e.message}`);
+    results.push({
+      name: `wrong-arity call ${JSON.stringify(wrongArity)}`,
+      failure: `threw ${e.message}`,
+      known: false
+    });
     failed++;
   }
 }
 
+writeJUnitReport('aql-regex-hardening', results);
 console.log(failed === 0 ? '\nALL REGEX-HARDENING TESTS PASSED' : `\n${failed} FAILURES`);
 process.exit(failed === 0 ? 0 : 1);

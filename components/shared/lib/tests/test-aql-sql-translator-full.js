@@ -24,6 +24,16 @@ const translator = new AqlToSqlTranslator([
   'folderConversations'
 ]);
 
+// --- The nested-FOR semantics every nested case below relies on ---
+//
+// AQL's nested FOR is a CROSS PRODUCT, and SORT/LIMIT are stream operators over
+// the rows produced so far - the ArangoDB AQL docs: 'a cross product of the
+// array elements returned by the individual FOR statements', and SORT 'forces a
+// sort of the array of already produced intermediate results in the current
+// block'. The inner loop's clauses are therefore the global ORDER BY/LIMIT of
+// the joined stream, which is what the translation emits (#2529's premise - that
+// they apply per outer iteration - holds only for a correlated subquery).
+
 // The suite with REFINED expectedSql based on MetaAI feedback (159 cases)
 const testSuite = [
   // --- from admin-dashboard-service.js (19 tests) ---
@@ -294,8 +304,11 @@ const testSuite = [
   },
   {
     description: '[CHS-14] markMessagesAsRead update last viewed',
+    // The UPDATE family returns the updated documents, so the statement
+    // ends with RETURN AFTER - once, after the WHERE ([CHS-12], [CHS-13],
+    // [AUTH-6]). The translator still emits no RETURN clause at all.
     aql: `FOR edge IN userConversations FILTER edge._from == 'users/123' AND edge._to == 'conversations/abc' UPDATE edge WITH { lastViewedAt: @currentTime } IN userConversations`,
-    expectedSql: `UPDATE userConversations SET lastViewedAt = :currentTime WHERE _from == 'users/123' AND _to == 'conversations/abc'`,
+    expectedSql: `UPDATE userConversations SET lastViewedAt = :currentTime WHERE _from == 'users/123' AND _to == 'conversations/abc' RETURN AFTER`,
     knownIssue: '#2549'
   },
   {
@@ -352,13 +365,8 @@ const testSuite = [
     // The second query of the same service function, verbatim: the post-join FILTER lands
     // in the SQL WHERE, the trailing LIMIT becomes the SQL LIMIT clause, and the nested
     // RETURN object is projected as an ArcadeDB map literal aliased to its key.
-    // AQL's nested FOR is a CROSS PRODUCT, and SORT/LIMIT are stream operators over the
-    // rows produced so far - the ArangoDB AQL docs: 'a cross product of the array
-    // elements returned by the individual FOR statements', and SORT 'forces a sort
-    // of the array of already produced intermediate results in the current block'.
-    // The inner loop's clauses are therefore the global ORDER BY/LIMIT of the joined
-    // stream, which is what this translation emits (#2529's premise - that they
-    // apply per outer iteration - holds only for a correlated subquery).
+    // The inner loop's clauses are the global ORDER BY/LIMIT - see the nested-FOR
+    // semantics note at the top of this file.
     aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.userId == 'user-1' LIMIT 1 RETURN { query: q, relationship: { responseType: edge.responseType, confidenceScore: edge.confidenceScore, createdAt: edge.createdAt } }`,
     expectedSql: `SELECT q AS query, {"responseType": edge.responseType, "confidenceScore": edge.confidenceScore, "createdAt": edge.createdAt} AS relationship FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND q.userId == 'user-1' LIMIT 1`
   },
@@ -380,13 +388,8 @@ const testSuite = [
   {
     description: '[CHS-23d] nested FOR trailing LIMIT carried to SQL (#2445)',
     // A trailing LIMIT must become the SQL LIMIT clause, not ride inside the WHERE text.
-    // AQL's nested FOR is a CROSS PRODUCT, and SORT/LIMIT are stream operators over the
-    // rows produced so far - the ArangoDB AQL docs: 'a cross product of the array
-    // elements returned by the individual FOR statements', and SORT 'forces a sort
-    // of the array of already produced intermediate results in the current block'.
-    // The inner loop's clauses are therefore the global ORDER BY/LIMIT of the joined
-    // stream, which is what this translation emits (#2529's premise - that they
-    // apply per outer iteration - holds only for a correlated subquery).
+    // The inner loop's clauses are the global ORDER BY/LIMIT - see the nested-FOR
+    // semantics note at the top of this file.
     aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from LIMIT 1 RETURN q`,
     expectedSql: `SELECT q FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' LIMIT 1`
   },
@@ -588,26 +591,16 @@ const testSuite = [
     description: '[#2511-1] nested FOR SORT becomes the SQL ORDER BY (#2511, confirmed by #2529)',
     // A SORT between the post-join FILTER and the RETURN used to ride inside the WHERE
     // clause - invalid SQL. The SORT is the SQL ORDER BY, and it stays the ORDER BY:
-    // AQL's nested FOR is a CROSS PRODUCT, and SORT/LIMIT are stream operators over the
-    // rows produced so far - the ArangoDB AQL docs: 'a cross product of the array
-    // elements returned by the individual FOR statements', and SORT 'forces a sort
-    // of the array of already produced intermediate results in the current block'.
-    // The inner loop's clauses are therefore the global ORDER BY/LIMIT of the joined
-    // stream, which is what this translation emits (#2529's premise - that they
-    // apply per outer iteration - holds only for a correlated subquery).
+    // The inner loop's clauses are the global ORDER BY/LIMIT - see the nested-FOR
+    // semantics note at the top of this file.
     aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.userId == 'u1' SORT q.created DESC LIMIT 1 RETURN q`,
     expectedSql: `SELECT q FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND q.userId == 'u1' ORDER BY q.created DESC LIMIT 1`
   },
   {
     description: '[#2511-2] nested FOR SORT without a trailing LIMIT (#2511, confirmed by #2529)',
     // The ORDER BY is emitted on its own - the trailing LIMIT is not required for the SORT
-    // to leave the WHERE. AQL's nested FOR is a CROSS PRODUCT, and SORT/LIMIT are stream operators over the
-    // rows produced so far - the ArangoDB AQL docs: 'a cross product of the array
-    // elements returned by the individual FOR statements', and SORT 'forces a sort
-    // of the array of already produced intermediate results in the current block'.
-    // The inner loop's clauses are therefore the global ORDER BY/LIMIT of the joined
-    // stream, which is what this translation emits (#2529's premise - that they
-    // apply per outer iteration - holds only for a correlated subquery).
+    // to leave the WHERE. The inner loop's clauses are the global ORDER BY/LIMIT -
+    // semantics note at the top of this file.
     aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.userId == 'u1' SORT q.created DESC RETURN q`,
     expectedSql: `SELECT q FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND q.userId == 'u1' ORDER BY q.created DESC`
   },
@@ -847,38 +840,23 @@ const testSuite = [
   // --- from the W-Y1 review batch: #2529, #2530, #2532, #2534, #2535 ---
   {
     description: '[#2529-1] a nested-FOR inner SORT+LIMIT is the ORDER BY/LIMIT of the joined stream (#2529)',
-    // AQL's nested FOR is a CROSS PRODUCT, and SORT/LIMIT are stream operators over the
-    // rows produced so far - the ArangoDB AQL docs: 'a cross product of the array
-    // elements returned by the individual FOR statements', and SORT 'forces a sort
-    // of the array of already produced intermediate results in the current block'.
-    // The inner loop's clauses are therefore the global ORDER BY/LIMIT of the joined
-    // stream, which is what this translation emits (#2529's premise - that they
-    // apply per outer iteration - holds only for a correlated subquery).
+    // The inner loop's clauses are the global ORDER BY/LIMIT - see the nested-FOR
+    // semantics note at the top of this file.
     aql: `FOR edge IN userConversations FILTER edge._to == :cid FOR conv IN conversations FILTER conv._id == edge._from SORT conv.updated DESC LIMIT 1 RETURN conv`,
     expectedSql: `SELECT conv FROM userConversations AS edge JOIN conversations AS conv ON conv._id = edge._from WHERE edge._to == :cid ORDER BY conv.updated DESC LIMIT 1`
   },
   {
     description: '[#2529-2] a nested-FOR inner SORT alone is the ORDER BY of the joined stream (#2529)',
-    // AQL's nested FOR is a CROSS PRODUCT, and SORT/LIMIT are stream operators over the
-    // rows produced so far - the ArangoDB AQL docs: 'a cross product of the array
-    // elements returned by the individual FOR statements', and SORT 'forces a sort
-    // of the array of already produced intermediate results in the current block'.
-    // The inner loop's clauses are therefore the global ORDER BY/LIMIT of the joined
-    // stream, which is what this translation emits (#2529's premise - that they
-    // apply per outer iteration - holds only for a correlated subquery).
+    // The inner loop's clauses are the global ORDER BY/LIMIT - see the nested-FOR
+    // semantics note at the top of this file.
     aql: `FOR edge IN userConversations FILTER edge._to == :cid FOR conv IN conversations FILTER conv._id == edge._from SORT conv.updated DESC RETURN conv`,
     expectedSql: `SELECT conv FROM userConversations AS edge JOIN conversations AS conv ON conv._id = edge._from WHERE edge._to == :cid ORDER BY conv.updated DESC`
   },
   {
     description: '[#2529-3] the [#2511-4] shape with its inner SORT (#2529)',
     // The attribute named like a clause stays an attribute, and the inner SORT is the
-    // joined stream's ORDER BY. AQL's nested FOR is a CROSS PRODUCT, and SORT/LIMIT are stream operators over the
-    // rows produced so far - the ArangoDB AQL docs: 'a cross product of the array
-    // elements returned by the individual FOR statements', and SORT 'forces a sort
-    // of the array of already produced intermediate results in the current block'.
-    // The inner loop's clauses are therefore the global ORDER BY/LIMIT of the joined
-    // stream, which is what this translation emits (#2529's premise - that they
-    // apply per outer iteration - holds only for a correlated subquery).
+    // joined stream's ORDER BY. The inner loop's clauses are the global ORDER BY/LIMIT -
+    // semantics note at the top of this file.
     aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.limit == 3 SORT q.created DESC RETURN q`,
     expectedSql: `SELECT q FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND q.limit == 3 ORDER BY q.created DESC`
   },
@@ -950,20 +928,25 @@ const testSuite = [
     expectedSql: `WITH mine AS (SELECT m FROM convs LET m = @this WHERE m.f == ')') SELECT mine`
   },
   {
-    description: '[#2529-5] a join-less nested FOR is still the broken family it was (#2561)',
+    description: '[#2529-5] a join-less nested FOR must be refused (#2561)',
     // A nested FOR with no join key reaches the core-FOR path, which folds both loops into
     // one statement: the translation is invalid SQL (the inner collection is dropped,
-    // the outer variable is never introduced). Known defect, filed - not a shape this
-    // batch fixes.
+    // the outer variable is never introduced). #2561's direction is a refusal - a clear
+    // refusal beats invalid SQL - so the case states the refusal. The translator still
+    // translates the shape, which is the known defect the case carries.
     aql: `FOR a IN xs FILTER a.k == b.k FOR b IN ys SORT b.n DESC RETURN b`,
-    expectedSql: `SELECT b FROM xs LET a = @this WHERE a.k == b.k ORDER BY b.n DESC`,
+    expectedError: 'nested FOR without a join condition',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape',
     knownIssue: '#2561'
   },
   {
-    description: '[#2529-6] a join-less nested FOR with an inner LIMIT (#2561)',
+    description: '[#2529-6] a join-less nested FOR with an inner LIMIT must be refused too (#2561)',
     // The same broken family as [#2529-5], with a LIMIT.
     aql: `FOR a IN xs FILTER a.k == b.k FOR b IN ys LIMIT 1 RETURN b`,
-    expectedSql: `SELECT b FROM xs LET a = @this WHERE a.k == b.k LIMIT 1`,
+    expectedError: 'nested FOR without a join condition',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape',
     knownIssue: '#2561'
   },
   {
@@ -975,11 +958,13 @@ const testSuite = [
     expectedSql: `SELECT a FROM xs LET a = @this WHERE a.k == 1 ORDER BY a.n DESC LIMIT 2`
   },
   {
-    description: '[#2529-8] a nested query without a join key is the broken family it was (#2561)',
+    description: '[#2529-8] a nested query without a join key must be refused too (#2561)',
     // LENGTH() over a nested FOR reaches the same join-less family: the inner loop is
-    // folded into the derived table. Known defect, filed.
+    // folded into the derived table. The same refusal as [#2529-5].
     aql: `RETURN LENGTH(FOR a IN xs FILTER a.k == b.k FOR b IN ys SORT b.n DESC RETURN b)`,
-    expectedSql: `SELECT COUNT(*) FROM (SELECT b FROM xs LET a = @this WHERE a.k == b.k ORDER BY b.n DESC)`,
+    expectedError: 'nested FOR without a join condition',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape',
     knownIssue: '#2561'
   },
   {
@@ -991,28 +976,23 @@ const testSuite = [
     expectedSql: `SELECT DATE_DIFF(u.a) AS x FROM users LET u = @this`
   },
   {
-    description: '[#2534-5] an UPDATE payload the split cannot read is refused, not crashed (#2534)',
-    // A payload whose literal holds a comma breaks the naive payload
-    // split into fragments that are no longer key/value pairs. The
-    // translation must not emit a SET clause that sets the wrong
-    // columns - and must not crash the translator either.
+    description: '[#2564-1] an UPDATE payload value holding a comma survives the split (#2564)',
+    // A comma separates two payload entries only OUTSIDE a string
+    // literal: a value that holds a comma is ONE entry, and it survives
+    // whole. The bare comma split cut it in half and the rejoin wrote a
+    // rewritten value (`status: "x,y"` became `SET status = "x, y"`).
     aql: `UPDATE { _key: 'x', note: 'a, b' } IN coll`,
-    expectedError: 'UPDATE payload value could not be read',
-    expectedErrorStatus: 400,
-    expectedErrorCode: 'aql_unsupported_shape'
+    expectedSql: `UPDATE coll SET note = 'a, b' WHERE _key = 'x'`
   },
   {
-    description: '[#2534-7] a FOR-loop UPDATE payload the split cannot read is refused too (#2534)',
+    description: '[#2564-2] a FOR-loop UPDATE payload value holding a comma survives too (#2564)',
     // The FOR-loop UPDATE clause shares the payload split with the
-    // direct form: a payload whose literal holds a comma must not
-    // become a SET clause that writes a rewritten value.
+    // direct form, so it reads the same value whole.
     aql: `FOR u IN users FILTER u.k == 1 UPDATE u WITH { status: "x,y" } IN users`,
-    expectedError: 'UPDATE payload value could not be read',
-    expectedErrorStatus: 400,
-    expectedErrorCode: 'aql_unsupported_shape'
+    expectedSql: `UPDATE users SET status = "x,y" WHERE k == 1`
   },
   {
-    description: '[#2534-8] an UPDATE payload value holding a colon survives the split (#2564)',
+    description: '[#2564-3] an UPDATE payload value holding a colon survives the split (#2564)',
     // The key/value separator is the FIRST colon of the fragment: a
     // literal holding a colon used to split the value in two, and the
     // statement carried a truncated, unterminated literal.
@@ -1020,7 +1000,17 @@ const testSuite = [
     expectedSql: `UPDATE coll SET note = 'a:b' WHERE _key = 'x'`
   },
   {
-    description: '[#2534-6] a multi-argument aggregate keeps its arguments (#2534)',
+    description: '[#2564-4] an UPDATE payload that cannot be read is refused, not crashed (#2564)',
+    // A payload fragment that is not a key/value pair cannot be
+    // translated: the statement must not set a column the AQL never
+    // named, and the translator must not crash on it either.
+    aql: `UPDATE { _key: 'x', note } IN coll`,
+    expectedError: 'UPDATE payload value could not be read',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2534-5] a multi-argument aggregate keeps its arguments (#2534)',
     // The aggregate list was split on bare commas, so a function call
     // with several arguments was cut in half: the fragments no longer
     // parse as an aggregate and the translator crashed.
@@ -1080,6 +1070,25 @@ class TestRunner {
         // A case that declares expectedError states the translator REFUSES
         // the query: translating it at all is the failure.
         if (test.expectedError) {
+          if (test.knownIssue) {
+            // The shape must be refused - the refusal's own message is not
+            // fixed yet, so any refusal satisfies the case - but the
+            // translator still translates it: the known defect the case
+            // carries. It is counted, not a failure, and it flips to PASS
+            // when the refusal lands.
+            this.knownDefects++;
+            this.results.push({ name: test.description, failure: null, known: true });
+            console.log(
+              '\x1b[33m%s\x1b[0m',
+              `  ~ KNOWN DEFECT (${test.knownIssue}): the shape should be refused, not translated`
+            );
+            continue;
+          }
+          this.results.push({
+            name: test.description,
+            failure: `Translation should have been refused (expected: ${test.expectedError}) / actual: ${sql}`,
+            known: false
+          });
           this.fail(`Translation should have been refused!`, `expected error: ${test.expectedError}`, sql);
           continue;
         }
@@ -1098,7 +1107,11 @@ class TestRunner {
             console.log('\x1b[36m%s\x1b[0m', '   Actual  :', sql);
             continue;
           }
-          this.results.push({ name: test.description, failure: 'Translation mismatch', known: false });
+          this.results.push({
+            name: test.description,
+            failure: `Translation mismatch (expected: ${test.expectedSql}) / actual: ${sql}`,
+            known: false
+          });
           this.fail(`Translation mismatch!`, test.expectedSql, sql);
           continue;
         }
@@ -1119,14 +1132,25 @@ class TestRunner {
         const codeMatches =
           test.expectedErrorCode === undefined ||
           (error.body && typeof error.body === 'object' && error.body.error === test.expectedErrorCode);
-        if (messageMatches && statusMatches && codeMatches) {
+        // A known defect that states "this shape must be refused" is
+        // satisfied by ANY refusal of the right type: the refusal's own
+        // message is not fixed yet, so the case does not pin one.
+        const refusalSatisfies =
+          Boolean(test.knownIssue) && Boolean(test.expectedError) && statusMatches && codeMatches;
+        if ((messageMatches && statusMatches && codeMatches) || refusalSatisfies) {
           this.results.push({ name: test.description, failure: null, known: false });
           this.pass('Translation refused with the expected error');
         } else {
           // The failure lines carry a refusal contract, not SQL: the
           // SQL-shape analyzer would run its clause heuristics on them
           // and report the wrong failure mode.
-          this.results.push({ name: test.description, failure: 'Refused with the wrong error', known: false });
+          this.results.push({
+            name: test.description,
+            failure:
+              `Refused with the wrong error (expected: ${test.expectedError || ''} / status ${test.expectedErrorStatus} / code ${test.expectedErrorCode})` +
+              ` / actual: ${error.name}: ${error.message} / status ${error.statusCode} / code ${error.body && error.body.error}`,
+            known: false
+          });
           this.fail(
             `Translation refused with the wrong error.`,
             `expected: ${test.expectedError || ''} / status ${test.expectedErrorStatus} / code ${test.expectedErrorCode}`,

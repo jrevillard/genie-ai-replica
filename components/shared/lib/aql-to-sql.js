@@ -635,26 +635,28 @@ class AqlToSqlTranslator {
    * @returns {string} the SQL SET pairs
    */
   _translateUpdatePayload(payload) {
-    return payload
-      .split(',')
+    // A comma separates two payload entries only OUTSIDE a string literal:
+    // a value that holds a comma is ONE entry and survives whole. The
+    // naive split cut it in half and the rejoin rewrote the value
+    // (`status: "x,y"` was written `SET status = "x, y"`).
+    return this._splitTopLevel(payload)
       .map((fragment) => {
         const separator = fragment.indexOf(':');
         if (separator === -1) {
           throw new AqlUnsupportedShapeError(
-            'An UPDATE payload value could not be read: ' +
-              `'${fragment.trim()}' is not a key/value pair. A literal holding a comma breaks the payload split.`
+            'An UPDATE payload value could not be read: ' + `'${fragment.trim()}' is not a key/value pair.`
           );
         }
         const key = fragment.slice(0, separator).trim();
         const value = fragment.slice(separator + 1).trim();
-        // A literal the comma split cut in half leaves a quote open: the
-        // value would be written truncated (and the SQL unterminated).
+        // A literal the value leaves open would be written truncated (and
+        // the SQL unterminated): the AQL itself holds an unterminated
+        // literal, which no split can repair.
         const spans = this._literalSpans(value);
         const tail = value.slice(spans.length ? spans[spans.length - 1][1] : 0);
         if (tail.includes("'") || tail.includes('"')) {
           throw new AqlUnsupportedShapeError(
-            'An UPDATE payload value could not be read: ' +
-              `'${fragment.trim()}' holds a literal the payload split cut in half.`
+            'An UPDATE payload value could not be read: ' + `'${fragment.trim()}' holds an unterminated literal.`
           );
         }
         return `${key} = ${this._translateExpression(value)}`;

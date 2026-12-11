@@ -5170,6 +5170,7 @@ test:aql-translator:
       junit:
         - components/shared/lib/reports/aql-translator-full.xml
         - components/shared/lib/reports/aql-translator.xml
+        - components/shared/lib/reports/aql-regex-hardening.xml
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:

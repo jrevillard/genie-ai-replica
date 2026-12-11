@@ -174,7 +174,11 @@ class TestRunner {
             continue;
           }
           // MODIFIED: Call detailed failure analysis
-          this.results.push({ name: test.description, failure: 'Translation mismatch', known: false });
+          this.results.push({
+            name: test.description,
+            failure: `Translation mismatch (expected: ${test.expectedSql}) / actual: ${sql}`,
+            known: false
+          });
           this.fail(`Translation mismatch!`, test.expectedSql, sql);
           continue;
         }
@@ -186,6 +190,13 @@ class TestRunner {
           this.pass('Translation successful (Unit Test)');
         }
       } catch (error) {
+        // An unexpected throw is a failure of the case: it must reach the
+        // JUnit report, not only the console.
+        this.results.push({
+          name: test.description,
+          failure: `An unexpected error occurred during translation: ${error.name}: ${error.message}`,
+          known: false
+        });
         this.fail(`An unexpected error occurred during translation.`);
         console.error(error);
       }

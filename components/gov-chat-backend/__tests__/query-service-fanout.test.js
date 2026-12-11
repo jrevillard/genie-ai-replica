@@ -111,8 +111,6 @@ beforeEach(() => {
   queryService.initialized = true;
   queryService.db = mockDb;
   queryService.queries = mockDb.collection();
-  queryService.serviceCategories = mockDb.collection();
-  queryService.services = mockDb.collection();
 });
 
 afterEach(() => {
@@ -535,8 +533,6 @@ describe('QueryService sticky routing (Story 1.3 — conversation continuity)', 
     };
     queryService.db = mockDb;
     queryService.queries = mockDb.collection();
-    queryService.serviceCategories = mockDb.collection();
-    queryService.services = mockDb.collection();
     return mockDb;
   }
 

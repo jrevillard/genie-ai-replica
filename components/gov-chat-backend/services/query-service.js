@@ -29,11 +29,16 @@ class QueryService {
     if (typeof this.llmChat.chat !== 'function') {
       throw new TypeError('llmChat connector does not implement the llm-chat port (chat)');
     }
+    // The scope-catalog port's connector. getDb reads this.db at call time:
+    // the connection exists only after init().
+    this.scopeCatalog = require('../src/adapters/arangodb/scope-catalog').createScopeCatalog({ getDb: () => this.db });
+    for (const method of ['resolveCategoryId', 'resolveServiceIds']) {
+      if (typeof this.scopeCatalog?.[method] !== 'function') {
+        throw new TypeError(`scopeCatalog connector does not implement the scope-catalog port (${method})`);
+      }
+    }
     this.db = null;
     this.queries = null;
-    this.serviceCategories = null;
-    this.serviceCategoryTranslations = null;
-    this.serviceTranslations = null;
     this.analyticsService = null; // Will be set via dependency injection
     this.chatHistoryService = null; // Will be set via dependency injection
     this.initialized = false;
@@ -90,25 +95,7 @@ class QueryService {
       let categoryId = null;
       if (resolveCategory && context?.categoryLabel) {
         try {
-          const categoryQuery = aql`
-              FOR trans IN ${this.serviceCategoryTranslations}
-                FILTER LOWER(trans.languageCode) == 'en'
-                FILTER trans.translation == ${context.categoryLabel}
-                LIMIT 1
-                RETURN trans.serviceCategoryId
-            `;
-          let cursor = await this.db.query(categoryQuery);
-          categoryId = await cursor.next();
-          if (!categoryId) {
-            const fallbackQuery = aql`
-                FOR cat IN ${this.serviceCategories}
-                  FILTER cat.nameEN == ${context.categoryLabel}
-                  LIMIT 1
-                  RETURN cat._key
-              `;
-            cursor = await this.db.query(fallbackQuery);
-            categoryId = await cursor.next();
-          }
+          categoryId = await this.scopeCatalog.resolveCategoryId(context.categoryLabel);
         } catch (error) {
           logger.error(`Error resolving categoryId: ${error.message}`);
         }
@@ -119,33 +106,7 @@ class QueryService {
       let serviceIds = [];
       if (context?.serviceLabels?.length > 0) {
         try {
-          // The pairs come back, not the bare ids: a label the translation
-          // lookup did not answer for is the input of the fallback below.
-          const servicesQuery = aql`
-              FOR trans IN ${this.serviceTranslations}
-                FILTER LOWER(trans.languageCode) == 'en'
-                FILTER trans.translation IN ${context.serviceLabels}
-                RETURN DISTINCT { label: trans.translation, serviceId: trans.serviceId }
-            `;
-          const cursor = await this.db.query(servicesQuery);
-          const matched = await cursor.all();
-          serviceIds = matched.map((pair) => pair.serviceId);
-          // The same fallback the category resolution has: an entity
-          // imported outside the write path carries nameEN with no
-          // translation document. The fallback feeds the query RECORD's
-          // link only — the wire still carries exactly what the client
-          // sent.
-          const matchedLabels = new Set(matched.map((pair) => pair.label));
-          const unmatched = context.serviceLabels.filter((label) => !matchedLabels.has(label));
-          if (unmatched.length > 0) {
-            const fallbackQuery = aql`
-                FOR svc IN ${this.services}
-                  FILTER svc.nameEN IN ${unmatched}
-                  RETURN svc._key
-              `;
-            const fallbackCursor = await this.db.query(fallbackQuery);
-            serviceIds.push(...(await fallbackCursor.all()));
-          }
+          serviceIds = await this.scopeCatalog.resolveServiceIds(context.serviceLabels);
         } catch (error) {
           logger.error(`Error resolving serviceIds: ${error.message}`);
         }
@@ -205,10 +166,6 @@ class QueryService {
     try {
       this.db = await this.dbService.getConnection('default');
       this.queries = this.db.collection('queries');
-      this.serviceCategories = this.db.collection('serviceCategories');
-      this.serviceCategoryTranslations = this.db.collection('serviceCategoryTranslations');
-      this.serviceTranslations = this.db.collection('serviceTranslations');
-      this.services = this.db.collection('services');
       this.initialized = true;
       logger.info('QueryService initialized successfully');
     } catch (error) {

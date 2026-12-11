@@ -713,12 +713,36 @@ async function runImportCuration(repo_id, repo, classification) {
 async function ingestRepoConcepts(repo_id, input, actor) {
   return withSpan('okf.ingest.repo', async (span) => {
     span.setAttribute('okf.repo_id', repo_id);
-    return _ingestWithCap(repo_id, input, actor, maxConceptsFromEnv(), span);
+    // The sweep's idle gate must see a live zip import: the zip path takes
+    // no conversion reservation (#2523), so without this a wholesale re-run
+    // of the interrupted-conversion sweep (#2520's retry of a failed boot
+    // sweep) would flip a LIVE import's record to failed mid-run. The entry
+    // is ref-counted (a second import on the same repo is not refused) and
+    // is released exactly once per import: by the record's own close
+    // (closeZipRecord — including an async-curation close that lands on the
+    // background tail, AFTER this function returned), or by the catch below
+    // when the import died before its close. Without that release a dead
+    // import's entry would keep the #2520 retry idle on this replica for
+    // the rest of the process. (A release without a matching begin would
+    // steal ANOTHER import's entry — the registry is ref-counted.)
+    const zipRun = input && input.zip ? require('./crawl-conversion-service').beginZipRun() : null;
+    try {
+      return await _ingestWithCap(repo_id, input, actor, maxConceptsFromEnv(), span, zipRun);
+    } catch (err) {
+      // The import died before its close (a malformed bundle, a duplicate
+      // entry name): release ITS entry. The release is handle-scoped, so a
+      // close that already released it — and the concurrent import's entry —
+      // are untouched.
+      if (zipRun) {
+        require('./crawl-conversion-service').endZipRun(zipRun);
+      }
+      throw err;
+    }
   });
 }
 
 /** Cap-enforcing core (test hook: pass an explicit cap). */
-async function _ingestWithCap(repo_id, input, actor, maxConcepts = maxConceptsFromEnv(), span) {
+async function _ingestWithCap(repo_id, input, actor, maxConcepts = maxConceptsFromEnv(), span, zipRun) {
   // [2] Resolve repo — authz/existence handled by the controller's getById
   // pre-gate; this fetch carries the derivation fields (domain/graph/version).
   const repo = await repositoryService.getById(repo_id);
@@ -818,6 +842,13 @@ async function _ingestWithCap(repo_id, input, actor, maxConcepts = maxConceptsFr
   const zipTotal = input.zip ? rawInputs.length : 0;
   let zipDone = 0;
   let zipLastTick = 0;
+  // The zip run's token — minted once, stamped by every write of the run
+  // (the same invariant the crawl and documents paths pin): the record's
+  // started_at names the run that owns the shared slot, and the LAST writer
+  // owns it. A write without the token would leave the slot owned by
+  // whichever converting run overwrote it last, and this import's
+  // ownership-scoped close would then match nothing.
+  const zipStartedAt = input.zip ? new Date().toISOString() : null;
   const zipConvWrite = async (patch) => {
     try {
       const cDb = await dbService.getConnection('default');
@@ -825,7 +856,7 @@ async function _ingestWithCap(repo_id, input, actor, maxConcepts = maxConceptsFr
         'LET doc = DOCUMENT(okf_repositories, @r) FILTER doc != null ' +
           'UPDATE doc WITH { conversion: MERGE(IS_NULL(doc.conversion) ? {} : doc.conversion, @p) } ' +
           'IN okf_repositories',
-        { r: repo_id, p: patch }
+        { r: repo_id, p: { ...patch, started_at: zipStartedAt } }
       );
     } catch (e) {
       logger.warn('Zip conversion record write failed (non-fatal)', { repo_id, error: e.message });
@@ -837,7 +868,11 @@ async function _ingestWithCap(repo_id, input, actor, maxConcepts = maxConceptsFr
       stage: 'adding',
       pages_done: 0,
       concepts_total: zipTotal,
-      started_at: new Date().toISOString()
+      // The slot is SHARED with the crawl and documents paths: a stale
+      // failure from a previous run must not survive beside this live import
+      // (the Building card renders it as "import failed" while the import is
+      // running).
+      error: null
     });
   }
   // [4g] Story 2.9.5-amend (2026-08-18): when the input was a ZIP bundle, ALSO
@@ -993,39 +1028,71 @@ async function _ingestWithCap(repo_id, input, actor, maxConcepts = maxConceptsFr
     }
   }
 
-  // The close writes the ONE failed-record vocabulary: a FAILED record
+  // The close goes through the SHARED durable close — the ONE mechanism the
+  // crawl and documents paths use (#2524/#2525): ownership-scoped on the zip
+  // run's token, one retry, and an ARMED strand when the write fails twice,
+  // so a database blip at the close cannot leave the repository reading
+  // 'adding' with no worker until the next restart. The closed record is
+  // MERGED (the counters this patch does not set survive it), like the
+  // progress writes above.
+  //
+  // The record carries the ONE failed-record vocabulary: a FAILED record
   // carries no result, so the previous run's summary must not survive beside
   // the failure (the Studio would read "import failed" next to the counts of
   // a run that succeeded). The vocabulary lives in crawl-conversion-service,
   // which requires THIS module — so it is required lazily, at call time, to
   // keep the dependency one-way.
   const closeZipRecord = () => {
+    const { closeConversionDurably, failedConversionRecord, warnForeignClose } = require('./crawl-conversion-service');
     const failed = summary.enqueue_errors.length > 0;
-    if (!failed) {
-      return zipConvWrite({
+    let terminal;
+    if (failed) {
+      const first = summary.enqueue_errors[0] || {};
+      terminal = closeConversionDurably(
+        repo_id,
+        zipStartedAt,
+        failedConversionRecord(
+          Object.assign(new Error(`enqueue failed: ${first.stage || 'unknown'} ${first.concept_id || ''}`.trim()), {
+            code: 'CONVERSION_FAILED'
+          }),
+          { pages_done: zipDone }
+        )
+      );
+    } else {
+      terminal = closeConversionDurably(repo_id, zipStartedAt, {
         status: 'done',
         stage: 'done',
         pages_done: zipDone,
+        // A stale failure from a foreign flip must not survive a completed
+        // import — the same clearing the 'adding' write does.
+        error: null,
         finished_at: new Date().toISOString()
       });
     }
-    const { failedConversionRecord } = require('./crawl-conversion-service');
-    const first = summary.enqueue_errors[0] || {};
-    return zipConvWrite(
-      failedConversionRecord(
-        Object.assign(new Error(`enqueue failed: ${first.stage || 'unknown'} ${first.concept_id || ''}`.trim()), {
-          code: 'CONVERSION_FAILED'
-        }),
-        { pages_done: zipDone }
-      )
-    );
+    return terminal
+      .then((closed) => {
+        // The slot may no longer be this import's (a converting run took it
+        // — #2533): the outcome is then in this log, not on the card. The
+        // same signal the crawl and documents paths log.
+        if (!closed.written && !closed.armed) {
+          warnForeignClose(repo_id, 'Zip', "the import's outcome");
+        }
+      })
+      .finally(() => {
+        // The import's OWN release (the handle it took): the close ends the
+        // entry, including an async-curation close that lands on the tail
+        // after the caller returned. A direct call to this function (the
+        // cap-enforcing test hook) takes no handle — the release is then a
+        // no-op, and no other import's entry can be stolen.
+        require('./crawl-conversion-service').endZipRun(zipRun);
+      });
   };
   // ZIP CONVERSION RECORD CLOSE — AFTER the curation pass, so the dashboard
   // card does not flip to completed while labels are still landing (live:
   // the card cleared seconds before curation finished, 2026-09-08). With
   // async curation the close rides the background tail. The tail cannot
-  // reject (the catch above), and zipConvWrite cannot throw (its own
-  // try/catch) — the chain needs no further guard.
+  // reject (the catch above), and the durable close cannot throw (it retries
+  // and then arms) — the chain needs no further guard.
   if (input.zip) {
     if (modelPass) {
       curationTail.then(closeZipRecord);

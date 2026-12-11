@@ -39,7 +39,12 @@ const COLLECTIONS = [
   'okf_head_tuning_ledger',
   // #2481: the detached Studio jobs' state (suggest tags, dedup analysis,
   // bulk PII) — one doc per job, _key = job_id, read by any replica's poll.
-  'okf_async_jobs'
+  'okf_async_jobs',
+  // #2525: the ARMED conversion strands — one doc per repository (_key =
+  // repo_id), written when a conversion's terminal record could not be
+  // written. The doc is the cross-replica truth: any replica's sweep closes
+  // the strand it names (an in-process arm died with the pod that raised it).
+  'okf_conversion_arms'
 ];
 
 const INDEXES = {

@@ -175,33 +175,6 @@ async function patchConversionReturningOld(repoId, patch) {
   return previous === undefined ? null : previous;
 }
 
-/**
- * Close a refused start — ONE atomic statement: the record is written only
- * while it is still THIS run's ('queued' with this run's started_at). The
- * conversion record is a SHARED slot — the zip-ingest path (which takes no
- * reservation) writes its own fields into it — so a read-then-write would
- * clobber a writer that slipped in between.
- * @param {string} repoId
- * @param {string} startedAt the started_at of the run that owns the record
- * @param {object} patch the record to write
- * @param {boolean|null} restore replace the conversion object rather than merging it (null merges)
- * @returns {Promise<boolean>} true when the record was written
- */
-async function closeConversionIfOwned(repoId, startedAt, patch, restore) {
-  const db = await getDb();
-  const cursor = await db.query(
-    `LET doc = DOCUMENT(${COLLECTION}, @repo_id)
-     FILTER doc != null
-     FILTER doc.conversion != null && doc.conversion.status == 'queued' && doc.conversion.started_at == @startedAt
-     UPDATE doc WITH { conversion: @patch, updated_at: @now } IN ${COLLECTION}
-     OPTIONS { mergeObjects: @mergeObjects }
-     RETURN 1`,
-    { repo_id: repoId, patch, now: new Date().toISOString(), startedAt, mergeObjects: !restore }
-  );
-  const rows = await cursor.all();
-  return !!(rows && rows.length);
-}
-
 async function patchConversion(repoId, patch) {
   const db = await getDb();
   await db.query(
@@ -761,8 +734,21 @@ function resolveCrossFileLinks(drafts) {
 
 async function runDocumentsConversion(job) {
   const { repo_id, file_ids, requested_name, classification, actor } = job;
-  const startedAt = new Date().toISOString();
-  await patchConversion(repo_id, {
+  // ONE token per run: the `started_at` the queued write stamped, carried by
+  // every write of this run. It identifies the run that owns the conversion
+  // slot — what the terminal close is scoped to (#2524) and what the armed
+  // sweep matches (#2523). The runner must not mint a second one: a changed
+  // token would make the record look like another run's.
+  const startedAt = job.started_at || new Date().toISOString();
+  // Every write of this run carries the run's token: the record's started_at
+  // names the run that owns the slot, and the LAST writer owns it. A patch
+  // without the token would leave the slot owned by whichever writer (a zip
+  // import takes it with its own) overwrote it last — and this run's
+  // ownership-scoped close would then match nothing, with the run's final
+  // patch able to flip a closed record back to in-flight (the strand the
+  // token exists to prevent).
+  const patch = (fields) => patchConversion(repo_id, { ...fields, started_at: startedAt });
+  await patch({
     status: 'converting',
     stage: 'converting',
     requested_name,
@@ -772,7 +758,6 @@ async function runDocumentsConversion(job) {
     batches_done: 0,
     per_file: [],
     error: null,
-    started_at: startedAt,
     finished_at: null
   });
 
@@ -911,7 +896,7 @@ async function runDocumentsConversion(job) {
         });
       }
       filesDone += 1;
-      await patchConversion(repo_id, {
+      await patch({
         status: 'converting',
         files_done: filesDone,
         per_file: perFile.slice()
@@ -926,7 +911,7 @@ async function runDocumentsConversion(job) {
 
     // WHOLE-CORPUS LINKING (David: "processed, linked … as a whole"): one pass
     // across ALL drafts — a file may link any other.
-    await patchConversion(repo_id, { status: 'cross-linking', stage: 'cross-linking' });
+    await patch({ status: 'cross-linking', stage: 'cross-linking' });
     const linkCount = resolveCrossFileLinks(allDrafts);
 
     // Batched ingest (crawl-parity sizes).
@@ -936,7 +921,7 @@ async function runDocumentsConversion(job) {
     // denominator is known and the bar is a REAL count, not a guess. Without it
     // the concepts stage had no bar at all and Step 4 sat at 100% on files
     // while the topics were still being written.
-    await patchConversion(repo_id, {
+    await patch({
       status: 'classifying',
       stage: 'classifying',
       concepts_total: allDrafts.length
@@ -946,7 +931,7 @@ async function runDocumentsConversion(job) {
     for (let i = 0; i < allDrafts.length; i += BATCH) {
       await flush(allDrafts.slice(i, i + BATCH));
       batches += 1;
-      await patchConversion(repo_id, { concepts_done: Math.min(allDrafts.length, i + BATCH), batches_done: batches });
+      await patch({ concepts_done: Math.min(allDrafts.length, i + BATCH), batches_done: batches });
     }
 
     // Rooted-graph index concept LAST (links resolve per-path) — the file set
@@ -993,7 +978,7 @@ async function runDocumentsConversion(job) {
     // WHOLE-CORPUS LABELING: ONE curation pass over the whole import — the
     // SAME shared finalize every adapter uses (crawl parity; fail-soft).
     if (classification) {
-      await patchConversion(repo_id, { status: 'classifying', stage: 'curating' });
+      await patch({ status: 'classifying', stage: 'curating' });
       try {
         const cDb = await getDb();
         const cRepo = await cDb.collection(COLLECTION).document(repo_id);
@@ -1013,7 +998,7 @@ async function runDocumentsConversion(job) {
     // links intact and the import still reports done.
     let topicLinks = null;
     if (topicLinkAuthoringEnabled()) {
-      await patchConversion(repo_id, { status: 'linking-topics', stage: 'linking-topics' });
+      await patch({ status: 'linking-topics', stage: 'linking-topics' });
       try {
         const cDb = await getDb();
         const cRepo = await cDb.collection(COLLECTION).document(repo_id);
@@ -1032,7 +1017,7 @@ async function runDocumentsConversion(job) {
         const writeLinkProgress = (p) => {
           linkWrites = linkWrites
             .then(() =>
-              patchConversion(repo_id, {
+              patch({
                 link_progress: {
                   phase: p.phase || null,
                   batches_done: p.batches_done || 0,
@@ -1073,7 +1058,7 @@ async function runDocumentsConversion(job) {
     }
 
     const failedFiles = perFile.filter((p) => p.status === 'failed').length;
-    await patchConversion(repo_id, {
+    const closed = await crawlConversion.closeConversionDurably(repo_id, startedAt, {
       status: 'done',
       stage: 'done',
       files_done: filesDone,
@@ -1096,15 +1081,32 @@ async function runDocumentsConversion(job) {
         updated: ingestSummary.updated,
         skipped_dedup: ingestSummary.skipped_dedup
       },
+      // A stale failure from a foreign flip must not survive a completed run
+      // — the same clearing the run's start write does.
+      error: null,
       finished_at: new Date().toISOString()
     });
+    if (!closed.written && !closed.armed) {
+      crawlConversion.warnForeignClose(repo_id, 'Documents', "the run's outcome");
+    }
     logger.info(
       `Documents conversion DONE repo=${repo_id} files=${filesDone}/${file_ids.length} concepts=${allDrafts.length} links=${linkCount}` +
         (topicLinks ? ` authored=${topicLinks.written}` : '')
     );
   } catch (err) {
     logger.error(`Documents conversion FAILED repo=${repo_id} code=${err.code || '-'}: ${err.message}`);
-    await patchConversion(repo_id, crawlConversion.failedConversionRecord(err, { per_file: perFile.slice() }));
+    // The durable close: the failure is RECORDED (a keep-soft write left the
+    // repository reading 'running' with no worker), the write is ownership-
+    // scoped, and a write that fails twice arms the strand for a sweep to
+    // close — the arm is persisted, so any replica closes it (#2524, #2525).
+    const closed = await crawlConversion.closeConversionDurably(
+      repo_id,
+      startedAt,
+      crawlConversion.failedConversionRecord(err, { per_file: perFile.slice() })
+    );
+    if (!closed.written && !closed.armed) {
+      crawlConversion.warnForeignClose(repo_id, 'Documents', 'the failure');
+    }
     throw err;
   }
 }
@@ -1297,34 +1299,27 @@ async function startDocumentsConversion({ repo_id, file_ids, requested_name, cla
           per_file: [],
           started_at: queued.started_at
         });
-    try {
-      // ONE atomic statement: the record is written only while it is still
-      // THIS run's. The conversion record is a shared slot — the zip-ingest
-      // path (which takes no reservation) writes its own fields into it — so
-      // a blind write would clobber that writer.
-      const written = await closeConversionIfOwned(repo_id, queued.started_at, close, restore);
-      if (!written) {
+    // The SHARED durable close (crawl-conversion-service owns the conversion
+    // slot and the ONE primitive): the record is written only while it is
+    // still THIS run's — the conversion record is a shared slot, and the
+    // zip-ingest path writes its own fields into it — one retry is spent, and
+    // a write that fails twice ARMS the strand: the arm is persisted in the
+    // database, so ANY replica's next sweep closes it (#2524, #2525). Before
+    // this the arm was in-process only and the strand survived until the next
+    // restart of THIS pod.
+    const closed = await crawlConversion.closeConversionDurably(repo_id, queued.started_at, close, {
+      replace: restore
+    });
+    if (!closed.written) {
+      if (closed.armed) {
+        // The write failed twice and the strand is armed: an operator reading
+        // "not this run's" here would debug a concurrency story instead of
+        // the database outage that actually happened.
+        logger.warn('Failed-start record could not be written — the strand is armed for a sweep to close', {
+          repo_id
+        });
+      } else {
         logger.warn("Conversion record is not this run's — left untouched", { repo_id });
-      }
-    } catch (patchErr) {
-      // The request is already an error; this is the SECOND failure — the
-      // repository keeps a 'queued' record it never closes, which blocks its
-      // transitions. It must not be a quiet warning.
-      // One retry first: a transient blip (a pooled connection dropped) closes
-      // the record right here. On a second failure the interrupted-conversion
-      // sweep is RE-ARMED for THIS repository (#1770): it is a one-shot latch
-      // that has already run this process, so without this the strand would
-      // survive until the next restart — the next start re-runs the sweep's
-      // query, targeted to this repo, and closes it.
-      logger.warn('Failed-start record write failed once — retrying', { repo_id, error: patchErr.message });
-      try {
-        await closeConversionIfOwned(repo_id, queued.started_at, close, restore);
-      } catch (retryErr) {
-        logger.error(
-          'Failed-start record could not be written twice — the repository keeps a queued conversion until the next start re-sweeps it',
-          { repo_id, first_error: patchErr.message, retry_error: retryErr.message }
-        );
-        crawlConversion.armInterruptedSweep(repo_id);
       }
     }
     // The reservation must not outlive a failed start — the repo is free again.
@@ -1336,7 +1331,17 @@ async function startDocumentsConversion({ repo_id, file_ids, requested_name, cla
   // this repository's own content, so the claim has done its job.
   releaseContent(repo_id, claimed);
 
-  const job = { repo_id, file_ids, source_metas: metaByKey, requested_name, classification, actor: actor || null };
+  const job = {
+    repo_id,
+    file_ids,
+    source_metas: metaByKey,
+    requested_name,
+    classification,
+    actor: actor || null,
+    // The run's token (see runDocumentsConversion) — the runner stamps it on
+    // every write, so the record keeps naming the run that owns it.
+    started_at: queued.started_at
+  };
   const runner = (async () => {
     let acquired = false;
     try {

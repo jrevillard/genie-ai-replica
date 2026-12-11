@@ -48,8 +48,8 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 # counts for both). PINNED: adding, dropping or retargeting a gate changes
 # these numbers, and the script fails until they are updated — a silent
 # narrowing of the coverage is the defect this gate exists to close.
-EXPECTED_EXPRESSIONS=19
-EXPECTED_PER_FLAG='{"agent_enabled": 5, "agent_web_search_enabled": 2, "certbot_replicas": 3, "deploy_legacy_query": 2, "deploy_opea": 4, "enable_observability": 3, "okf_enabled": 1}'
+EXPECTED_EXPRESSIONS=20
+EXPECTED_PER_FLAG='{"agent_enabled": 5, "agent_web_search_enabled": 2, "certbot_replicas": 3, "deploy_legacy_query": 2, "deploy_opea": 4, "enable_observability": 3, "okf_enabled": 2}'
 
 # ---------------------------------------------------------------------------
 # 1. Extract the gate expressions from the playbook and the .env template.
@@ -479,8 +479,9 @@ fi
 
 # ---------------------------------------------------------------------------
 # 3. The compose-profile list: the agent profile must be present when
-#    agent_enabled is 1 (in BOTH spellings) and absent when it is 0, and
-#    the opea profile must be absent when deploy_opea is 0 (in BOTH
+#    agent_enabled is 1 (in BOTH spellings) and absent when it is 0, the
+#    okf profile must follow okf_enabled the same way (#2465), and the
+#    opea profile must be absent when deploy_opea is 0 (in BOTH
 #    spellings — the unquoted 0 used to leave the profile ON).
 # ---------------------------------------------------------------------------
 cat > "$TMP/profile.yml" <<YAML
@@ -499,6 +500,7 @@ cat > "$TMP/profile.yml" <<YAML
         dest: "{{ profile_out }}"
       vars:
         agent_enabled: "{{ item.agent_enabled }}"
+        okf_enabled: "{{ item.okf_enabled }}"
         deploy_opea: "{{ item.deploy_opea }}"
         profile_out: "{{ item.profile_out }}"
       loop: "{{ cases }}"
@@ -511,11 +513,14 @@ cases = []
 for spelling in ("quoted", "unquoted"):
     def value(on):
         return ("1" if on else "0") if spelling == "quoted" else (1 if on else 0)
-    for name, (agent_on, opea_on) in (("agent-on", (True, True)),
-                                      ("agent-off", (False, True)),
-                                      ("opea-off", (False, False))):
+    for name, (agent_on, okf_on, opea_on) in (("agent-on", (True, False, True)),
+                                              ("agent-off", (False, False, True)),
+                                              ("okf-on", (False, True, True)),
+                                              ("okf-off", (False, False, True)),
+                                              ("opea-off", (False, False, False))):
         cases.append({"name": name + ("-unquoted" if spelling == "unquoted" else ""),
                       "agent_enabled": value(agent_on),
+                      "okf_enabled": value(okf_on),
                       "deploy_opea": value(opea_on),
                       "profile_out": os.path.join(tmp, "profile-%s-%s.txt" % (name, spelling))})
 with open(os.path.join(tmp, "profile-cases.json"), "w") as fh:
@@ -533,6 +538,14 @@ done
 for case in agent-off-quoted agent-off-unquoted; do
   grep -q -- "--profile agent" "$TMP/profile-$case.txt" &&
     fail "the agent profile is present with agent_enabled=0 ($case)"
+done
+for case in okf-on-quoted okf-on-unquoted; do
+  grep -q -- "--profile okf" "$TMP/profile-$case.txt" ||
+    fail "the okf profile is missing with okf_enabled=1 ($case)"
+done
+for case in okf-off-quoted okf-off-unquoted; do
+  grep -q -- "--profile okf" "$TMP/profile-$case.txt" &&
+    fail "the okf profile is present with okf_enabled=0 ($case)"
 done
 for case in opea-off-quoted opea-off-unquoted; do
   grep -q -- "--profile opea" "$TMP/profile-$case.txt" &&
@@ -567,4 +580,5 @@ ansible-playbook -i localhost, "$TMP/validate.yml" \
 
 echo "OK: $EXPR_COUNT gate expressions gate identically in the quoted and the unquoted spelling (every flag alone and in bulk);"
 echo "OK: the compose-profile list renders the agent profile iff agent_enabled=1 (both spellings);"
+echo "OK: the compose-profile list renders the okf profile iff okf_enabled=1 (both spellings);"
 echo "OK: the validation play refuses an uninterpretable or empty value, naming the flag, and accepts the unquoted integer and the unset flag."

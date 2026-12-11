@@ -155,8 +155,8 @@ no data.
 | `MULTI_TURN_BLEND_ENABLED` | `false` | chart `charts/genieai-umbrella/values.yaml:1199` (`chatqna.multiTurnBlendEnabled`) |
 | `MULTI_TURN_BLEND_ALPHA` | `0.7` | chart `charts/genieai-umbrella/values.yaml` (`chatqna.multiTurnBlendAlpha`) |
 | `MULTI_TURN_CONDENSE_HISTORY_TURNS` | `8` | chart `charts/genieai-umbrella/values.yaml` (`chatqna.env`) |
-| `TEI_EMBED_MODEL` | **unset** → the code default `BAAI/bge-large-en-v1.5` applies | code default, `genie-ai-overlay/core/embedding_query_prefix.py:28` |
-| `EMBEDDING_QUERY_INSTRUCTIONS` | **unset** → the built-in table only | not templated by the chart |
+| `TEI_EMBED_MODEL` | **unset** → the code default `BAAI/bge-large-en-v1.5` applies | chart `opea.embedding.modelId` (default `BAAI/bge-large-en-v1.5`), code fallback `genie-ai-overlay/core/embedding_query_prefix.py:28` |
+| `EMBEDDING_QUERY_INSTRUCTIONS` | **unset** → the built-in table only | chart `opea.embedding.queryInstructions` (default `""`) |
 | `MAX_TRANSLATION_CHARS` | **unset** → the derived budget applies (§5.3) | code default, `genie-ai-overlay/chatqna/genieai_chatqna.py:1321` |
 | `TRANSLATION_SERVICE_TIMEOUT` | **unset** → the code default 180 s | code default |
 | `LANGUAGE_REGISTRY_FILEPATH` | **unset** → the registry next to the module | code default |
@@ -628,8 +628,8 @@ is a **drift**, not a silent green.
 | `ARANGO_DB` | `genie-ai` | `_system` | chart `charts/genieai-umbrella/values.yaml:323` (`data.arangodb.database`) |
 | `RERANKING_STRATEGY` | `adaptive` (chatqna) / `slice` (reranker container) | `slice` | chart `charts/genieai-umbrella/values.yaml:1192` (`chatqna.rerankingStrategy`) |
 | `RERANKING_THRESHOLD` | `0.9` (chatqna) / `0.75` (reranker container) | `0.75` | chart `charts/genieai-umbrella/values.yaml:1193` (`chatqna.rerankingThreshold`) |
-| `TEI_EMBED_MODEL` | `BAAI/bge-large-en-v1.5` | unset → the code default applies | code default (`genie-ai-overlay/core/embedding_query_prefix.py:28`); the chart does not template it |
-| `EMBEDDING_QUERY_INSTRUCTIONS` | unset | unset | not templated by the chart; the built-in table applies |
+| `TEI_EMBED_MODEL` | `BAAI/bge-large-en-v1.5` | `BAAI/bge-large-en-v1.5` | chart `opea.embedding.modelId`; code fallback `genie-ai-overlay/core/embedding_query_prefix.py:28` |
+| `EMBEDDING_QUERY_INSTRUCTIONS` | unset | unset | chart `opea.embedding.queryInstructions` (default `""`); the built-in table applies while empty |
 | `MAX_TRANSLATION_CHARS` | `2000` — the **fallback** used only when the window discovery fails | unset → the derived budget of **11520** characters | code default (`genie-ai-overlay/chatqna/genieai_chatqna.py:1321`); the derivation is `genie-ai-overlay/chatqna/genieai_chatqna.py:821-847` |
 | `RETRIEVER_ARANGO_TRAVERSAL_CONCURRENT_BATCHES` | `1` | `10` (the service caps itself at 4) | chart `charts/genieai-umbrella/values.yaml:1278` (`retriever.retrieverArangoTraversalConcurrentBatches`) |
 

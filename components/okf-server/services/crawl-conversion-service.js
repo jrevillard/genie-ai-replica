@@ -121,6 +121,7 @@ const live = new Map();
 const waiting = [];
 let running = 0;
 let swept = false;
+const rearmTargets = new Set();
 
 /**
  * Claim the shared conversion slot for a repo SYNCHRONOUSLY — the guard's
@@ -180,6 +181,14 @@ function maxSourceBytesFromEnv() {
 async function sweepInterruptedOnce() {
   if (swept) return;
   swept = true;
+  // A mid-process re-run (armInterruptedSweep, #1770) must stay TARGETED: the
+  // "empty registry" safety argument — every non-terminal record has no live
+  // worker — holds only at boot. Scoped to the armed repositories, the re-run
+  // closes just the strands it was armed for and can never flip a concurrent
+  // conversion's live record. Boot sweeps with targets=null (the latch is
+  // fresh) keep the whole-collection sweep.
+  const targets = [...rearmTargets];
+  rearmTargets.clear();
   try {
     const db = await getDb();
     await db.query(
@@ -188,6 +197,13 @@ async function sweepInterruptedOnce() {
         FILTER r.conversion != null
           && r.conversion.status != null
           && r.conversion.status NOT IN @terminal
+          && (@targets == null OR r.repo_id IN @targets)
+        // The targeted form may close only a 'queued' record — the strand a
+        // failed start leaves behind. A record in any other in-flight status
+        // (a zip run's 'adding', which takes no reservation and is invisible
+        // to the registry) is a LIVE conversion in this slot and must survive
+        // the re-run.
+          && (@targets == null OR r.conversion.status == 'queued')
         UPDATE r WITH { conversion: MERGE(r.conversion, {
           status: 'failed',
           stage: 'failed',
@@ -197,11 +213,38 @@ async function sweepInterruptedOnce() {
           finished_at: DATE_ISO8601(DATE_NOW())
         })} IN ${COLLECTION}
     `,
-      { terminal: TERMINAL_STATES }
+      { terminal: TERMINAL_STATES, targets: targets.length ? targets : null }
     );
   } catch (err) {
-    logger.warn('Conversion sweep failed (non-fatal)', { error: err.message });
+    logger.warn('Conversion sweep failed (non-fatal)', { error: err.message, targets });
+    // The armed strands must survive a failed sweep execution: a database
+    // blip at exactly this moment would otherwise consume them with the
+    // strand still in place (#1770). The TARGETED form re-arms itself. The
+    // boot form does NOT — re-running the whole-collection sweep mid-process
+    // is not safe (issue #2520).
+    if (targets.length) {
+      targets.forEach((t) => rearmTargets.add(t));
+      swept = false;
+    }
   }
+}
+
+/**
+ * Re-arm the one-shot sweep (#1770): a double database failure (a start that
+ * fails AND a failed-start record whose close write fails too) leaves the
+ * repository's conversion stranded at 'queued' — the sweep already ran this
+ * process, and nothing else would close the record before the next restart.
+ * Re-arming makes the NEXT start run the sweep's query again, TARGETED to the
+ * armed repositories (a whole-collection re-run mid-process could flip a
+ * concurrent conversion's live record — the boot-time safety argument does
+ * not hold mid-process). A SET, not a slot: an outage that double-fails
+ * several repositories' starts arms several strands, and each is remembered.
+ * The stranded repos themselves have no in-process runner: their starts
+ * already failed and released their reservations.
+ */
+function armInterruptedSweep(repoId) {
+  rearmTargets.add(repoId);
+  swept = false;
 }
 
 /**
@@ -255,6 +298,10 @@ async function stampSourceDocument(repoId, { file_id, url, crawl_job_id }) {
     // {file}} to id-only stamping (issue #1686: one fetch, one unwrap, shared
     // with the importer and the SOURCES-BUSY gate).
     const f = await fetchDocMeta(file_id);
+    // One SHARED coercion for both consumers below (#1743): the stamp's
+    // fields AND the size this returns (the cap/mode-A guard + progress
+    // total for the run — job.source_size) must agree with the importer's.
+    const fields = docRepoFileFields(f);
     const db = await getDb();
     // The metadata size doubles as the cap/mode-A guard + progress total
     // (/download streams chunked with no content-length).
@@ -278,14 +325,13 @@ async function stampSourceDocument(repoId, { file_id, url, crawl_job_id }) {
       {
         repo_id: repoId,
         file_id,
-        ...docRepoFileFields(f),
+        ...fields,
         url: safeSourceUrl(url),
         crawl_job_id: crawl_job_id || null,
         generated_at: new Date().toISOString()
       }
     );
-    const size = Number.isFinite(f.size) ? f.size : Number.isFinite(f.size_bytes) ? f.size_bytes : null;
-    return { file_name: f.file_name || null, size_bytes: size };
+    return { file_name: fields.file_name, size_bytes: fields.size_bytes };
   } catch (err) {
     logger.warn('Source-document stamp failed (non-fatal)', { repo_id: repoId, file_id, error: err.message });
     return null;
@@ -1028,6 +1074,7 @@ module.exports = {
   maxSourceBytesFromEnv,
   MODE_A_SOURCE_LIMIT_BYTES,
   sweepInterruptedOnce, // (c) run at SERVER BOOT (index.js), not lazily on the first conversion
+  armInterruptedSweep, // (#1770) re-arm the latch after a stranded close — the next start sweeps again
   TERMINAL_STATES, // exported so the writer-coverage test can assert the invariant
   deriveTitleFromUrl,
   deriveTitleFromBody,

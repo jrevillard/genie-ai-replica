@@ -53,6 +53,70 @@ describe('adapters/arangodb catalog-store', () => {
     await expect(promise).rejects.toThrow();
   });
 
+  it('lists the category tree for a locale in one query', async () => {
+    const db = fakeDb();
+    db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue([{ catKey: 'c1', children: [] }]) });
+
+    const tree = await createCatalogStore({ getDb: () => db }).listCategoriesWithServices('fr');
+
+    expect(tree).toEqual([{ catKey: 'c1', children: [] }]);
+    const [template] = db.query.mock.calls[0];
+    expect(template.query).toContain('FOR category IN serviceCategories');
+    // The locale reaches BOTH translation filters (category and service);
+    // arangojs dedupes the identical bind, so count the filter uses.
+    expect(template.query.match(/t\.code == @/g)).toHaveLength(2);
+    expect(Object.values(template.bindVars)).toContain('fr');
+  });
+
+  it('keeps both spellings and the EN fallbacks in the tree AQL', async () => {
+    const db = fakeDb();
+    db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue([]) });
+    await createCatalogStore({ getDb: () => db }).listCategoriesWithServices('fr');
+
+    const text = db.query.mock.calls[0][0].query;
+    // EN is selected at both levels (the corpus speaks it).
+    expect((text.match(/'en'/g) || []).length).toBeGreaterThanOrEqual(2);
+    // Both levels project the pair: `name` (display) and `nameEN` (wire).
+    expect(text).toMatch(/name:\s*categoryName,\s*nameEN:\s*categoryNameEN/);
+    expect(text).toMatch(/name:\s*serviceName,\s*nameEN:\s*serviceNameEN/);
+    // The display falls back to EN when the locale has no translation.
+    expect(text).toMatch(
+      /LET categoryName = LENGTH\(TRIM\(categoryTranslation\)\) > 0 \? categoryTranslation : categoryNameEN/
+    );
+    expect(text).toMatch(
+      /LET serviceName = LENGTH\(TRIM\(serviceTranslation\)\) > 0 \? serviceTranslation : serviceNameEN/
+    );
+    // And the EN row falls back to the document's cached nameEN, but only
+    // for a blank row: the exact ternary is the guard.
+    expect(text).toMatch(
+      /categoryTranslationEN\)\)\s*>\s*0\s*\?\s*categoryTranslationEN\s*:\s*\(LENGTH\(TRIM\(category\.nameEN\)\)\s*>\s*0\s*\?\s*category\.nameEN\s*:\s*null\)/
+    );
+    expect(text).toMatch(
+      /serviceTranslationEN\)\)\s*>\s*0\s*\?\s*serviceTranslationEN\s*:\s*\(LENGTH\(TRIM\(service\.nameEN\)\)\s*>\s*0\s*\?\s*service\.nameEN\s*:\s*null\)/
+    );
+  });
+
+  it('reads one category with its services for a locale', async () => {
+    const db = fakeDb();
+    db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue({ catKey: 'c1', children: ['S'] }) });
+
+    await expect(
+      createCatalogStore({ getDb: () => db }).findCategoryWithServices('serviceCategories/c1', 'FR')
+    ).resolves.toEqual({ catKey: 'c1', children: ['S'] });
+
+    const [template] = db.query.mock.calls[0];
+    // The locale reaches both translation filters, normalized by the adapter.
+    expect(template.query.match(/languageCode\) == @/g)).toHaveLength(2);
+    expect(Object.values(template.bindVars)).toEqual(expect.arrayContaining(['serviceCategories/c1', 'fr']));
+
+    // A copied multi-segment id is a miss, with no query at all.
+    db.query.mockClear();
+    const store = createCatalogStore({ getDb: () => db });
+    await expect(store.findCategoryWithServices('foo/bar', 'en')).resolves.toBeNull();
+    await expect(store.findCategoryWithServices('serviceCategories/foo/bar', 'en')).resolves.toBeNull();
+    expect(db.query).not.toHaveBeenCalled();
+  });
+
   it('runs the GC pass only on an explicit replace', async () => {
     const db = fakeDb();
 

@@ -137,9 +137,13 @@ async function main() {
     'FOR r IN okf_repositories FILTER r._key == @k RETURN { state: r.lifecycle_state, armed: r.rag_drain_active }',
     { k: REPO_ID }
   ))[0];
-  probe && probe.state === 'draft' && probe.armed === false
-    ? pass('probe repo still draft after the drain probe (no racing drain)')
-    : fail('a racing drain settled the probe repo mid-probe: ' + JSON.stringify(probe));
+  if (!probe) {
+    fail('probe repo doc not found by _key after the drain probe — it was removed mid-run');
+  } else if (probe.state === 'draft' && probe.armed === false) {
+    pass('probe repo still draft after the drain probe (no racing drain)');
+  } else {
+    fail('a racing drain settled the probe repo mid-probe: ' + JSON.stringify(probe));
+  }
 
   // 5. THE CONVERSION GATE: an active `conversion` record blocks submit even
   //    with the drain settled (synthetic — the crawl-conversion job writes

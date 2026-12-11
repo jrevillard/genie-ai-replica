@@ -36,7 +36,8 @@ class ServiceCategoryService {
         'findCategoryTranslations',
         'findServiceTranslations',
         'listCategoriesWithServices',
-        'listAdminCategoriesWithServices'
+        'listAdminCategoriesWithServices',
+        'findCategoryWithServices'
       ]) {
         if (typeof this.catalogStore[method] !== 'function') {
           throw new TypeError(`catalogStore does not implement the catalog-store port (${method})`);
@@ -428,8 +429,8 @@ class ServiceCategoryService {
   async getAdminAllCategoriesWithServices(locale = 'en') {
     await this.init();
     try {
-      const upperLocale = this._readLocale(locale).toUpperCase();
-      logger.info(`Fetching all categories with DETAILED services for admin panel, locale ${upperLocale}`);
+      const localeCode = this._readLocale(locale);
+      logger.info(`Fetching all categories with DETAILED services for admin panel, locale ${localeCode.toUpperCase()}`);
 
       // The admin variant of getAllCategoriesWithServices: the category
       // level is the same, but the services subquery returns the entity KEY
@@ -437,7 +438,6 @@ class ServiceCategoryService {
       // Both spellings come out of ONE translation pass per entity, the
       // same shape as the public tree: the hierarchy editor renames the
       // EN name, so the tree must publish it.
-      const localeCode = upperLocale.toLowerCase();
       const categories = await this.catalogStore.listAdminCategoriesWithServices(localeCode);
       logger.info(`Admin categories with detailed services retrieved successfully: ${categories.length} categories`);
       return categories;
@@ -455,48 +455,14 @@ class ServiceCategoryService {
   async getCategoryWithServices(categoryKey, locale = 'en') {
     await this.init();
     try {
-      const upperLocale = this._readLocale(locale).toUpperCase();
-      logger.info(`Fetching category ${categoryKey} with services for locale ${upperLocale}`);
+      const localeCode = this._readLocale(locale);
+      logger.info(`Fetching category ${categoryKey} with services for locale ${localeCode.toUpperCase()}`);
       if (!categoryKey) {
         logger.warn('Invalid category key provided');
         throw new Error('Invalid category key');
       }
 
-      const query = aql`
-        LET category = DOCUMENT(${`serviceCategories/${categoryKey}`})
-        LET categoryTranslation = FIRST(
-          FOR trans IN serviceCategoryTranslations
-            FILTER trans.serviceCategoryId == category._key
-            FILTER LOWER(trans.languageCode) == LOWER(${upperLocale})
-            RETURN trans.translation
-        )
-        LET services = (
-          FOR edge IN categoryServices
-            FILTER edge._from == ${`serviceCategories/${categoryKey}`}
-            FOR service IN services
-              FILTER service._id == edge._to
-              LET serviceTranslation = FIRST(
-                FOR trans IN serviceTranslations
-                  FILTER trans.serviceId == service._key
-                  FILTER LOWER(trans.languageCode) == LOWER(${upperLocale})
-                  RETURN trans.translation
-              )
-              SORT edge.order ASC
-              RETURN serviceTranslation
-        )
-        // An unknown id must answer 404, not a row of null fields: without
-        // this filter the projection emits exactly one shell row and the
-        // absence below never fires.
-        FILTER category != null
-        RETURN {
-          catKey: category._key,
-          name: categoryTranslation,
-          children: services
-        }
-      `;
-
-      const cursor = await this.db.query(query);
-      const result = await cursor.next();
+      const result = await this.catalogStore.findCategoryWithServices(categoryKey, localeCode);
 
       if (!result) {
         // No extra log line here: the typed NotFoundError below is logged
@@ -505,7 +471,7 @@ class ServiceCategoryService {
       }
 
       if (!result.name) {
-        logger.warn(`Category ${categoryKey} has no translation in ${upperLocale}`);
+        logger.warn(`Category ${categoryKey} has no translation in ${localeCode.toUpperCase()}`);
       }
 
       logger.info(`Category with services retrieved successfully: ${categoryKey}`);
@@ -731,10 +697,7 @@ class ServiceCategoryService {
       );
       return result;
     } catch (error) {
-      logger.error(`Error searching categories and services for "${searchQuery}": ${error.message}`, {
-        stack: error.stack
-      });
-      return { categories: [], services: [] };
+      this._rethrowFailure(error, 'Error searching categories and services');
     }
   }
 

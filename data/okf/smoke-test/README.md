@@ -10,7 +10,7 @@ mints the scoped smoke tokens.
 |---|---|
 | `run-smoke.js` | The whole write-side control plane end-to-end: import, publish, ingest, labels, ACL, PII, cleanup (and both scoped and scopeless token paths). |
 | `run-smoke-happy.js` | The full clean-bundle lifecycle on a dedicated repo: zip import (`kenya-bundle-clean`, 5 conforming concepts), the lifecycle walk (submit → approve → publish v1 → ingest), the RAG drain, then the version-threading re-entry (modified re-import → retract → publish v2 → ingest) and the chunk `bundle_version=1` stamps. |
-| `run-smoke-building-gate.js` | The building gate: mutations refused while a conversion/indexing run is active. |
+| `run-smoke-building-gate.js` | The building gates: an active RAG drain freezes the lifecycle (`DRAIN_IN_PROGRESS`) and an active conversion record blocks submit (`BUILD_IN_PROGRESS`) until it turns terminal. |
 | `run-smoke-import-documents.js` | The document→OKF import pipeline (mode B). |
 | `run-smoke-lifecycle.js` | The lifecycle state machine: submit → review → approve, per-transition refusals. |
 | `run-smoke-ceiling.js` | The concept-document ceiling: the editor save refuses an over-ceiling body (409 `CONCEPT_TOO_LARGE`, and **writes nothing**), the concept read carries the server's `max_doc_chars`, and the publish gate refuses a repo holding an over-ceiling corpus **before the mint** (no version burned). |

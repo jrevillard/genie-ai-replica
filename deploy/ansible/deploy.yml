@@ -851,7 +851,11 @@
       # tier off there is nothing to refuse.
       ansible.builtin.assert:
         that:
-          - (agent_runtime_id | default('') | string | trim) | length > 0
+          # default(..., true) — the boolean fires on an EMPTY/null value too:
+          # without it a YAML null (agent_runtime_id: ~) renders the literal
+          # "None" (length 4) and the gate accepts it (the #2425 task above
+          # carries the same second argument for the same reason).
+          - (agent_runtime_id | default('', true) | string | trim) | length > 0
         fail_msg: >-
           The agent tier is enabled (agent_enabled=1) but agent_runtime_id is
           empty. The deployment must name the runtime it serves: the service

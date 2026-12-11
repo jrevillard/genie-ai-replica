@@ -1,11 +1,11 @@
 // OKF BUILDING-GATE smoke (David, 2026-09-02/03): proves the server-side
 // building gates of the lifecycle against the REAL services (Story #978):
-//   create + import → an active RAG drain freezes the lifecycle
-//   (DRAIN_IN_PROGRESS, the building gate of the current contract) → GET
-//   carries indexing_pending (the dashboard mirror) → the build settles
-//   (rows terminal, drain cleared) → an active `conversion` record blocks
-//   submit (BUILD_IN_PROGRESS) → terminal conversion (done)
-//   releases submit (200 review) → cleanup (delete + no leftovers).
+//   create + import → GET carries indexing_pending (the dashboard mirror)
+//   → the build settles (rows terminal) → an active RAG drain freezes the
+//   lifecycle (DRAIN_IN_PROGRESS, the building gate of the current
+//   contract) → an active `conversion` record blocks submit
+//   (BUILD_IN_PROGRESS) → terminal conversion (done) releases submit
+//   (200 review) → cleanup (delete + no leftovers).
 // Run INSIDE the okf-server container (same procedure as run-smoke-lifecycle.js):
 //   docker cp run-smoke-building-gate.js <container>:/app/
 //   docker exec -e OKF_SMOKE_TOKEN_ADMIN=<...> <container> sh -c "node /app/run-smoke-building-gate.js"
@@ -96,29 +96,50 @@ async function main() {
   });
   imp.status === 202 ? pass('import 2 concepts → 202') : fail('import → ' + imp.status + ' ' + JSON.stringify(imp.body));
 
-  // 2. THE BUILDING GATE: a repo whose RAG drain is in flight is frozen —
-  //    submit must refuse with DRAIN_IN_PROGRESS. The drain flag is
-  //    SYNTHETIC (written on the repo doc, the way the conversion record
-  //    below is): the smoke does not wait for a live drain. The parsed rows
-  //    themselves never block submit — import ≠ RAG (David, 2026-09-04).
-  await aql('UPDATE @k WITH { rag_drain_active: true } IN okf_repositories', { k: REPO_ID });
-  let r = await call('POST', `/api/okf/repos/${REPO_ID}/lifecycle`, { action: 'submit' });
-  r.status === 409 && r.body.error === 'DRAIN_IN_PROGRESS'
-    ? pass('submit while the drain is active → 409 DRAIN_IN_PROGRESS')
-    : fail('submit-while-draining → ' + r.status + ' ' + JSON.stringify(r.body).slice(0, 200));
-
-  // 3. THE DASHBOARD MIRROR: GET carries indexing_pending > 0.
+  // 2. THE DASHBOARD MIRROR: GET carries indexing_pending > 0 (the parsed
+  //    concepts the import created).
   const got = await call('GET', `/api/okf/repos/${REPO_ID}`);
   got.status === 200 && (got.body.indexing_pending || 0) >= 1
     ? pass('GET carries indexing_pending=' + got.body.indexing_pending)
     : fail('GET indexing_pending → ' + got.status + ' ' + JSON.stringify(got.body).slice(0, 200));
 
-  // 4. THE BUILD SETTLES: the rows go terminal and the drain flag clears —
-  //    the conversion gate below is then the only one left.
+  // 3. THE BUILD SETTLES: the rows go terminal — the same transition the
+  //    ingest worker makes (parsed → indexed), written directly. This runs
+  //    BEFORE the drain flag is armed below, so the armed window holds
+  //    nothing the worker can claim: the ingest worker claims parsed rows
+  //    of ARMED repos (workers/ingestWorker.js claimNextJob), and a real
+  //    claim here would drain the probe repo against dataprep and settle
+  //    it to publish behind the smoke's back. The REAL drain is proven by
+  //    run-smoke-lifecycle.js.
   (await settleIndexed())
     ? pass('rows settled to indexed (parsed count = 0)')
-    : fail('rows still parsed after settle — cannot isolate the conversion signal');
+    : fail('rows still parsed after settle — cannot isolate the gates');
+
+  // 4. THE BUILDING GATE: a repo whose RAG drain is in flight is frozen —
+  //    submit must refuse with DRAIN_IN_PROGRESS. The drain flag is
+  //    SYNTHETIC (written on the repo doc, the way the conversion record
+  //    below is): the smoke does not wait for a live drain. The parsed rows
+  //    themselves never block submit — import ≠ RAG (David, 2026-09-04).
+  //    The flag is armed for the submit ALONE and disarmed immediately:
+  //    the worker's reconcile settles an ARMED repo whose parsed queue is
+  //    empty (_reconcileArmedRepos → _refreshRagIngestion → _settleIngest
+  //    promotes it to publish), so a repo left armed would be settled out
+  //    from under the smoke by the hourly sweep. The draft check below
+  //    turns that race into a named failure instead of a confusing
+  //    INVALID_TRANSITION at leg 6.
+  await aql('UPDATE @k WITH { rag_drain_active: true } IN okf_repositories', { k: REPO_ID });
+  let r = await call('POST', `/api/okf/repos/${REPO_ID}/lifecycle`, { action: 'submit' });
+  r.status === 409 && r.body.error === 'DRAIN_IN_PROGRESS'
+    ? pass('submit while the drain is active → 409 DRAIN_IN_PROGRESS')
+    : fail('submit-while-draining → ' + r.status + ' ' + JSON.stringify(r.body).slice(0, 200));
   await aql('UPDATE @k WITH { rag_drain_active: false } IN okf_repositories', { k: REPO_ID });
+  const probe = (await aql(
+    'FOR r IN okf_repositories FILTER r._key == @k RETURN { state: r.lifecycle_state, armed: r.rag_drain_active }',
+    { k: REPO_ID }
+  ))[0];
+  probe && probe.state === 'draft' && probe.armed === false
+    ? pass('probe repo still draft after the drain probe (no racing drain)')
+    : fail('a racing drain settled the probe repo mid-probe: ' + JSON.stringify(probe));
 
   // 5. THE CONVERSION GATE: an active `conversion` record blocks submit even
   //    with the drain settled (synthetic — the crawl-conversion job writes

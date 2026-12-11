@@ -1,7 +1,7 @@
 # Copyright (C) 2026 International Telecommunication Union (ITU)
 # SPDX-License-Identifier: Apache-2.0
 """Host infrastructure: the ``/v1/runs`` ingress authentication (#2369,
-ADR agentic-015 Decision 2, revised 2026-12-07).
+ADR agentic-015 Decision 2, revised 2026-12-11).
 
 The run ingress authenticates as the CALLER'S OWN USER — the chatqna
 delegation pattern — not as a service credential. The BFF forwards the
@@ -34,11 +34,32 @@ freshness).
 Fail-closed at both ends of the trust decision: a missing, malformed,
 expired or foreign-issuer bearer raises ``UserUnauthorized`` (401); a
 Keycloak that cannot be reached — or whose JWKS answers with no usable
-key — raises ``IdentityProviderUnavailable`` (503 — an IdP outage is
-never misread as a bad token): when the service holds no cached key set,
-and equally when the refetch a kid miss forces fails (#2545). Env is
-read lazily so tests and the module import order
-always see the settled deployment.
+key — and that holds no cached key set raises
+``IdentityProviderUnavailable`` (503 — an IdP outage is never misread as
+a bad token). The same outage answers when the realm's CURRENT key set
+is known-unreadable — an UNUSABLE ANSWER (the realm answered, and no key
+could be read from what it answered) — and the bearer names a key the
+cached set does not carry (#2528): a stale set cannot claim the realm
+does not serve the key — and equally when the refetch a kid miss forces
+fails (#2545): a realm that cannot answer cannot say the key is not
+served.
+
+The TRANSPORT shape is deliberately different: a realm that did not
+answer AT ALL — unreachable, an HTTP error, or a body that is not JSON —
+leaves its key set PRESUMED UNCHANGED, so the cached set stays current
+and keeps serving. It is UNCONFIRMED though: while the failure window
+holds, a kid miss is the typed outage (a realm that could not answer
+cannot say the key is not served — #2545), and the honest 401 returns
+once it answers again. That presumption does not survive an unusable
+ANSWER: once the realm has answered with nothing usable, its current key
+set is unknown, and a later transport failure does not make it known
+again.
+
+An unusable answer never re-arms the TTL (#2528): the warm set keeps
+its true age, the retry waits for the short outage window (one attempt
+per window, never one per request), and a realm that recovered is
+picked up at the next attempt. Env is read lazily so tests and the
+module import order always see the settled deployment.
 """
 
 import asyncio
@@ -62,10 +83,21 @@ _jwks_keys: list[dict[str, Any]] | None = None
 # request (the RSA rebuild is the expensive part of a cache hit).
 _jwks_parsed: dict[str, Any] = {}
 _jwks_fetched_at: float = 0.0
-# The last FAILED attempt (an outage is not retried per request): with no
-# cached keys, a failure inside this short window answers the typed
-# outage without a fetch; the window is much shorter than the TTL so a
-# recovered IdP is picked up quickly.
+# Whether the realm's CURRENT key set is known-unreadable: an answer the
+# validator could not use (an answer that yields no usable key — an empty
+# key list, keys that cannot be parsed, or a JSON body with no key list at
+# all) leaves the cached set's currency unknown — the realm may have
+# rotated behind it. A transport failure afterwards does NOT restore that
+# knowledge (a realm that did not answer changed nothing we can see, but
+# it also does not tell us the set is current). Cleared by the next
+# successful commit.
+_jwks_unreadable: bool = False
+# The last attempt that produced no usable key set (a transport failure,
+# or an unusable ANSWER on a warm cache — the COLD unusable answer does
+# not arm it: the realm answered, so the next request retries at once):
+# inside this short window the warm set keeps serving without a fetch and
+# no cached keys mean the typed outage. The window is much shorter than
+# the TTL so a recovered IdP is picked up quickly.
 _JWKS_FAILURE_BACKOFF_SECONDS = 30
 _jwks_failed_at: float = 0.0
 _jwks_failure: str = ""
@@ -88,9 +120,12 @@ class UserUnauthorized(Exception):
 
 class IdentityProviderUnavailable(Exception):
     """Keycloak's JWKS is unreachable — or answers with no usable key — and
-    no cached key set exists; or the refetch a kid miss forces fails (the
-    realm cannot be reached). The ingress answers 503 — an
-    identity-provider outage is not a bad token."""
+    no cached key set exists; or the realm's current key set is
+    known-unreadable — an unusable ANSWER — and the bearer names a key
+    the cached set does not carry (#2528); or the refetch a kid miss
+    forces fails (the realm cannot be reached, so it cannot answer the
+    miss) (#2545). The ingress answers 503 — an identity-provider outage
+    is not a bad token."""
 
 
 def _public_base() -> str:
@@ -170,19 +205,53 @@ def _cache_is_fresh(now: float) -> bool:
 
 
 def _failure_backoff_is_active(now: float) -> bool:
-    """The last fetch attempt failed inside the backoff window — the
-    arithmetic alone. Whether the failure MATTERS depends on the caller's
-    cache state: ``_failure_is_recent`` adds ``not _jwks_keys``, and the
-    refetch-on-unknown-kid path uses this form alone (a warm set the
-    failure left unconfirmed must not answer a kid miss with a 401)."""
+    """The last attempt that produced no usable key set failed inside the
+    backoff window — the arithmetic alone. Whether the failure MATTERS
+    depends on the caller's cache state: the warm path keeps serving the
+    cached keys and waits for the window to lapse, the cold path answers
+    the typed outage, and the refetch-on-unknown-kid path uses this form
+    alone (a warm set the failure left unconfirmed must not answer a kid
+    miss with a 401)."""
     return bool(_jwks_failed_at) and (now - _jwks_failed_at) < _JWKS_FAILURE_BACKOFF_SECONDS
 
 
 def _failure_is_recent(now: float) -> bool:
-    """A recent failure with no cached keys: answer the typed outage
-    without fetching. A dead IdP must not be fetched per request (the
-    single flight would serialize every caller on the dead provider)."""
-    return not _jwks_keys and _failure_backoff_is_active(now)
+    """A recent attempt that produced no usable key set. With NO cached
+    keys the answer is the typed outage without fetching: a dead IdP must
+    not be fetched per request (the single flight would serialize every
+    caller on the dead provider). With a WARM set the cached keys keep
+    serving and the retry waits for the window to lapse — one attempt per
+    window, never one per request."""
+    return _failure_backoff_is_active(now)
+
+
+def _warm_set_or_outage() -> list[dict[str, Any]]:
+    """What a recent attempt that produced no usable key set answers: the
+    warm set keeps serving (the retry waits for the window), and with no
+    cached keys the typed outage — never a fetch."""
+    if _jwks_keys:
+        return _jwks_keys
+    raise IdentityProviderUnavailable(_jwks_failure)
+
+
+def _mark_unreadable_and_keep_serving(message: str) -> list[dict[str, Any]]:
+    """An unusable ANSWER with a warm cache (#2528): the realm answered,
+    and no key could be read from what it answered — so its CURRENT key
+    set is unknown. The set is marked unreadable (a kid it does not carry
+    may be the realm's new key), the outage window arms (the retry waits
+    for the window, like the transport failure's), and the known-good
+    keys keep serving WITHOUT re-arming the TTL: the set keeps its true
+    age, so the stale-set verdict can stand and a realm that recovered
+    is picked up at the next attempt.
+
+    The message is ALSO the failure the window names: a kid miss inside
+    the window is answered with it, so it must not be empty."""
+    global _jwks_failed_at, _jwks_failure, _jwks_unreadable
+    _jwks_failed_at = time.time()
+    _jwks_failure = message
+    _jwks_unreadable = True
+    logger.warning("%s, keeping the cached keys", message)
+    return _jwks_keys
 
 
 async def _fetch_jwks(force: bool = False) -> list[dict[str, Any]]:
@@ -195,25 +264,26 @@ async def _fetch_jwks(force: bool = False) -> list[dict[str, Any]]:
     and it is BOUNDED to one forced refetch per
     ``_JWKS_FORCE_REFETCH_COOLDOWN``: when any fetch — a forced one
     (including a failed attempt) or a normal-path refresh — already ran
-    inside the window, the cached set normally answers (the caller's kid
-    miss stands) and no GET reaches Keycloak. An attempt the identity
-    provider cannot answer raises the typed outage instead of serving a
-    set that cannot support the kid-miss verdict.
+    inside the window, the cached set answers and the kid miss stands.
+    Barring a rotation INSIDE the window: the miss then stands until the
+    window lapses — still bounded. An attempt the identity provider cannot
+    answer raises the typed outage instead of serving a set that cannot
+    support the kid-miss verdict.
     """
-    global _jwks_keys, _jwks_fetched_at, _jwks_failed_at, _jwks_failure, _jwks_forced_at
+    global _jwks_keys, _jwks_fetched_at, _jwks_failed_at, _jwks_failure, _jwks_unreadable, _jwks_forced_at
 
     now = time.time()
     if not force and _cache_is_fresh(now):
         return _jwks_keys
-    if _failure_is_recent(now):
-        raise IdentityProviderUnavailable(_jwks_failure)
+    if not force and _failure_is_recent(now):
+        return _warm_set_or_outage()
 
     async with _jwks_lock():
         now = time.time()
         if not force and _cache_is_fresh(now):
             return _jwks_keys
-        if _failure_is_recent(now):
-            raise IdentityProviderUnavailable(_jwks_failure)
+        if not force and _failure_is_recent(now):
+            return _warm_set_or_outage()
         if force:
             if (now - max(_jwks_fetched_at, _jwks_forced_at)) < _JWKS_FORCE_REFETCH_COOLDOWN:
                 # Any fetch of ANY kind inside the cooldown window — a
@@ -224,11 +294,12 @@ async def _fetch_jwks(force: bool = False) -> list[dict[str, Any]]:
                 # rotation INSIDE the window: the miss then stands until
                 # the window lapses — still bounded.
                 if _failure_backoff_is_active(now):
-                    # The fetch inside the window FAILED: the cached set is
-                    # unconfirmed, so the kid miss is not a verdict it can
-                    # support — the question went to an identity provider
-                    # that could not answer it. The typed outage (#2508's
-                    # rule: an outage is never read as a bad token).
+                    # The fetch inside the window left no usable key set: the
+                    # cached set is unconfirmed, so the kid miss is not a
+                    # verdict it can support — the question went to an
+                    # identity provider that could not answer it. The typed
+                    # outage (#2508's rule: an outage is never read as a bad
+                    # token).
                     raise IdentityProviderUnavailable(_jwks_failure)
                 # The caller of the forced path (validate_user_bearer) ran
                 # the normal fetch first, which either raises or leaves a
@@ -243,11 +314,6 @@ async def _fetch_jwks(force: bool = False) -> list[dict[str, Any]]:
             # on the timestamp, and the message always names something.
             _jwks_failure = str(exc) or type(exc).__name__
             if _jwks_keys:
-                # A failed attempt still counts as an attempt for the WARM
-                # set: without moving the timestamp (read AFTER the awaited
-                # attempt), an outage re-fetches on every request instead of
-                # once per TTL window.
-                _jwks_fetched_at = _jwks_failed_at
                 if force:
                     # The forced attempt exists to answer a kid miss, and an
                     # outage cannot answer it: serving the cached set here
@@ -257,6 +323,17 @@ async def _fetch_jwks(force: bool = False) -> list[dict[str, Any]]:
                     # path above); only the unresolvable kid miss gets here.
                     logger.warning("Forced JWKS refetch failed: %s", exc)
                     raise IdentityProviderUnavailable(_jwks_failure) from exc
+                if not _jwks_unreadable:
+                    # A failed attempt still counts as an attempt for the
+                    # WARM set: without moving the timestamp (read AFTER
+                    # the awaited attempt), an outage re-fetches on every
+                    # request instead of once per TTL window.
+                    _jwks_fetched_at = _jwks_failed_at
+                # The realm did not answer, so its key set is presumed
+                # unchanged — UNLESS an unusable answer already proved it
+                # unreadable (#2528): then the set keeps its stale age, the
+                # stale-set verdict stands, and the backoff bounds the
+                # retries.
                 logger.warning("JWKS refresh failed, using cached keys: %s", exc)
                 return _jwks_keys
             logger.error("JWKS fetch failed and no cached keys: %s", exc)
@@ -266,10 +343,8 @@ async def _fetch_jwks(force: bool = False) -> list[dict[str, Any]]:
         _jwks_failed_at = 0.0
         if not keys and _jwks_keys:
             # A realm mid-import can answer EMPTY: that is not a refresh
-            # (the fleet validator's rule). The warm set keeps serving.
-            _jwks_fetched_at = time.time()
-            logger.warning("JWKS answered empty, keeping the cached keys")
-            return _jwks_keys
+            # (the fleet validator's rule).
+            return _mark_unreadable_and_keep_serving("JWKS answered empty")
         # Build the parsed map FIRST, and commit only when it parsed: a
         # document whose every key fails to parse must not freeze the old
         # (known-good) set out for a TTL — the raw/parsed pair is committed
@@ -292,9 +367,7 @@ async def _fetch_jwks(force: bool = False) -> list[dict[str, Any]]:
             # never freezes a known-good set out for a TTL beside an empty
             # parsed map.
             if _jwks_keys:
-                logger.warning("JWKS answered but no usable key, keeping the cached keys")
-                _jwks_fetched_at = time.time()
-                return _jwks_keys
+                return _mark_unreadable_and_keep_serving("JWKS answered but no usable key")
             # No cached set to fall back on: the identity source is what
             # is broken, not the caller's token. The typed outage (503),
             # never a bad-token 401. The failure window is NOT armed: the
@@ -308,6 +381,8 @@ async def _fetch_jwks(force: bool = False) -> list[dict[str, Any]]:
         _jwks_parsed.clear()
         _jwks_parsed.update(parsed)
         _jwks_fetched_at = time.time()
+        # The realm's current key set is readable again.
+        _jwks_unreadable = False
         logger.info("JWKS refreshed from %s (%d keys)", _jwks_uri(), len(keys))
         return _jwks_keys
 
@@ -318,7 +393,9 @@ async def validate_user_bearer(token: str | None) -> dict[str, Any]:
     Raises ``UserUnauthorized`` for a missing, malformed, expired or
     foreign-issuer bearer, and ``IdentityProviderUnavailable`` when the
     realm's JWKS cannot be reached — or answers with no usable key — and
-    the cache is empty, or when the refetch a kid miss forces fails
+    the cache is empty, or when the realm's current key set is
+    known-unreadable (an unusable ANSWER) and the bearer's key is not in
+    the cached set (#2528), or when the refetch a kid miss forces fails
     (#2545).
     """
     if not token:
@@ -339,11 +416,24 @@ async def validate_user_bearer(token: str | None) -> dict[str, Any]:
         # filled: the cached set is merely OLD, not unusable. Force ONE
         # cache-invalidated refetch before refusing (bounded — see
         # _fetch_jwks), so the rotation is picked up by that refetch
-        # instead of at the next TTL boundary. A key the REFRESHED set
-        # still does not carry is a genuine unknown key.
+        # instead of at the next TTL boundary (#2545). A key the REFRESHED
+        # set still does not carry is a genuine unknown key — UNLESS the
+        # realm's current key set is known-unreadable (#2528), where a
+        # stale set cannot make that claim.
         await _fetch_jwks(force=True)
         public_key = _jwks_parsed.get(kid)
         if public_key is None:
+            if _jwks_unreadable:
+                # The realm's CURRENT key set is known-unreadable (#2528):
+                # the last answer carried no usable key, so this kid may
+                # be the realm's new key — a stale set cannot claim the
+                # realm does not serve it. The typed outage (503), never a
+                # bad-token 401. (A successful refresh inside the forced
+                # refetch above clears the flag — and then the 401 is the
+                # true verdict of the set that now stands.)
+                raise IdentityProviderUnavailable(
+                    "the realm's key set is unreadable, and this bearer's key is not in the last usable set"
+                )
             raise UserUnauthorized("bearer was signed by a key this realm does not serve")
 
     try:
@@ -438,12 +528,14 @@ def caller_identity_from_claims(claims: dict[str, Any]) -> str:
 
 def _reset_for_testing() -> None:
     """Clear the process-global cache and memo (the tests' seam)."""
-    global _jwks_keys, _jwks_fetched_at, _jwks_failed_at, _jwks_failure, _jwks_forced_at, _issuers_memo
+    global _jwks_keys, _jwks_fetched_at, _jwks_failed_at, _jwks_failure, _issuers_memo
+    global _jwks_unreadable, _jwks_forced_at
     _jwks_keys = None
     _jwks_parsed.clear()
     _jwks_fetched_at = 0.0
     _jwks_failed_at = 0.0
     _jwks_failure = ""
+    _jwks_unreadable = False
     _jwks_forced_at = 0.0
     _issuers_memo = None
     _jwks_locks.clear()

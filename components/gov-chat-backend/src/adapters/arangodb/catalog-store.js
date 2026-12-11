@@ -1,0 +1,70 @@
+// The ArangoDB connector of the catalog-store port: translation rows for the
+// service categories and the services. It owns the collection names, the
+// foreign-key fields and the translation document shape; the catalog service
+// keeps its validation, merge-vs-replace policy and logging.
+const { aql } = require('arangojs');
+
+/**
+ * @param {{getDb: () => Object}} deps - resolves the live Arango handle
+ */
+function createCatalogStore({ getDb }) {
+  // The EN row always comes from the English name (the SSOT).
+  const buildDoc = (ownerKey, fkField, trans) => {
+    const locale = trans.languageCode.trim().toUpperCase();
+    return {
+      _key: `${ownerKey}_${locale}`,
+      [fkField]: ownerKey,
+      languageCode: locale,
+      translation: trans.translation.trim(),
+      isActive: true
+    };
+  };
+
+  async function upsertTranslations(collectionName, fkField, ownerKey, translations, englishName, replace) {
+    const db = getDb();
+    const collection = db.collection(collectionName);
+    const now = new Date().toISOString();
+    const docs = [buildDoc(ownerKey, fkField, { languageCode: 'EN', translation: englishName })].concat(
+      (translations || []).map((trans) => buildDoc(ownerKey, fkField, trans))
+    );
+
+    await db.query(aql`
+      FOR doc IN ${docs}
+        UPSERT { _key: doc._key }
+          INSERT MERGE(doc, { createdAt: ${now}, updatedAt: ${now} })
+          UPDATE { translation: doc.translation, isActive: true, updatedAt: ${now} }
+          IN ${collection}
+    `);
+
+    // The GC pass is the DESTRUCTIVE half: only an explicit replace.
+    if (replace) {
+      const keys = docs.map((doc) => doc._key);
+      await db.query(aql`
+        FOR trans IN ${collection}
+          FILTER trans[${fkField}] == ${ownerKey}
+          FILTER trans._key NOT IN ${keys}
+          REMOVE trans IN ${collection}
+      `);
+    }
+    return docs.length;
+  }
+
+  return {
+    saveCategoryTranslations(categoryKey, translations, englishName, { replace = false } = {}) {
+      return upsertTranslations(
+        'serviceCategoryTranslations',
+        'serviceCategoryId',
+        categoryKey,
+        translations,
+        englishName,
+        replace
+      );
+    },
+
+    saveServiceTranslations(serviceKey, translations, englishName, { replace = false } = {}) {
+      return upsertTranslations('serviceTranslations', 'serviceId', serviceKey, translations, englishName, replace);
+    }
+  };
+}
+
+module.exports = { createCatalogStore };

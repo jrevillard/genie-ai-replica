@@ -27,6 +27,17 @@ class ServiceCategoryService {
       this.categoryServices = this.db.collection('categoryServices');
       this.serviceCategoryTranslations = this.db.collection('serviceCategoryTranslations');
       this.serviceTranslations = this.db.collection('serviceTranslations');
+
+      // The catalog-store port's connector.
+      this.catalogStore = require('../src/adapters/arangodb/catalog-store').createCatalogStore({
+        getDb: () => this.db
+      });
+      for (const method of ['saveCategoryTranslations', 'saveServiceTranslations']) {
+        if (typeof this.catalogStore[method] !== 'function') {
+          throw new TypeError(`catalogStore does not implement the catalog-store port (${method})`);
+        }
+      }
+
       this.initialized = true;
       logger.info('ServiceCategoryService initialized successfully with translation collections');
     } catch (error) {
@@ -181,27 +192,6 @@ class ServiceCategoryService {
   }
 
   /**
-   * Builds a translation document for the given owner (category or service).
-   * The timestamps are NOT set here: they are assigned by the UPSERT write
-   * (`_upsertTranslations`), which must set `createdAt` only on INSERT so
-   * the creation timestamp of an existing row survives every edit.
-   * @param {String} ownerKey - The _key of the owning category or service.
-   * @param {String} fkField - The foreign-key field name ('serviceCategoryId' or 'serviceId').
-   * @param {Object} trans - A validated {languageCode, translation} entry.
-   * @returns {Object} The translation document to upsert.
-   */
-  _buildTranslationDoc(ownerKey, fkField, trans) {
-    const transLocale = this._normalizeLocale(trans.languageCode);
-    return {
-      _key: `${ownerKey}_${transLocale}`,
-      [fkField]: ownerKey,
-      languageCode: transLocale,
-      translation: trans.translation.trim(),
-      isActive: true
-    };
-  }
-
-  /**
    * Upserts the translations of an owner (category or service) — the
    * ENGLISH row first, then every non-EN entry of the payload — in ONE
    * round trip, and removes the rows the payload no longer carries in a
@@ -259,34 +249,6 @@ class ServiceCategoryService {
    * @param {Boolean} replace - TRUE to remove the rows the payload does not
    *   carry (the explicit replace). FALSE (the default) merges.
    */
-  async _upsertTranslations(collection, fkField, ownerKey, translations, englishName, replace = false) {
-    const now = new Date().toISOString();
-    const docs = [
-      this._buildTranslationDoc(ownerKey, fkField, { languageCode: 'EN', translation: englishName })
-    ].concat((translations || []).map((trans) => this._buildTranslationDoc(ownerKey, fkField, trans)));
-
-    await this.db.query(aql`
-      FOR doc IN ${docs}
-        UPSERT { _key: doc._key }
-          INSERT MERGE(doc, { createdAt: ${now}, updatedAt: ${now} })
-          UPDATE { translation: doc.translation, isActive: true, updatedAt: ${now} }
-          IN ${collection}
-    `);
-    logger.info(`Upserted ${docs.length} translations for ${fkField} ${ownerKey}`);
-
-    // The GC pass is the DESTRUCTIVE half, and it runs ONLY on an
-    // explicit replace (#2226). A merge never removes a row.
-    if (replace) {
-      const keys = docs.map((doc) => doc._key);
-      await this.db.query(aql`
-        FOR trans IN ${collection}
-          FILTER trans[${fkField}] == ${ownerKey}
-          FILTER trans._key NOT IN ${keys}
-          REMOVE trans IN ${collection}
-      `);
-    }
-  }
-
   /**
    * Updates a single service and its translations.
    * @param {String} serviceKey - The _key of the service to update.
@@ -316,16 +278,11 @@ class ServiceCategoryService {
       // 3. Upsert the English translation beside the payload's rows in one
       // round trip. The rows the payload does not carry are removed ONLY
       // on an explicit replace (#2226) — a partial write merges.
-      // nameEN stays the SSOT of the EN row — see _upsertTranslations for
+      // nameEN stays the SSOT of the EN row — see the catalog-store connector for
       // the merge-vs-replace contract.
-      await this._upsertTranslations(
-        this.serviceTranslations,
-        'serviceId',
-        serviceKey,
-        payload.translations,
-        nameEN,
-        payload.replaceTranslations === true
-      );
+      await this.catalogStore.saveServiceTranslations(serviceKey, payload.translations, nameEN, {
+        replace: payload.replaceTranslations === true
+      });
 
       return { _key: serviceKey, status: 'updated' };
     } catch (error) {
@@ -1146,14 +1103,9 @@ class ServiceCategoryService {
       // on an explicit replace (#2226) — a partial write merges (same
       // write as the service path — see _upsertTranslations for the
       // merge-vs-replace contract).
-      await this._upsertTranslations(
-        this.serviceCategoryTranslations,
-        'serviceCategoryId',
-        categoryKey,
-        payload.translations,
-        nameEN,
-        payload.replaceTranslations === true
-      );
+      await this.catalogStore.saveCategoryTranslations(categoryKey, payload.translations, nameEN, {
+        replace: payload.replaceTranslations === true
+      });
 
       return { _key: categoryKey, status: 'updated' };
     } catch (error) {

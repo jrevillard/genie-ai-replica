@@ -462,7 +462,7 @@ class ServiceCategoryService {
         throw new Error('Invalid category key');
       }
 
-      const result = await this.catalogStore.findCategoryWithServices(categoryKey, upperLocale);
+      const result = await this.catalogStore.findCategoryWithServices(categoryKey, locale);
 
       if (!result) {
         // No extra log line here: the typed NotFoundError below is logged

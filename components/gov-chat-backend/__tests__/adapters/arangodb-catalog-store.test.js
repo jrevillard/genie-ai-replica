@@ -108,6 +108,13 @@ describe('adapters/arangodb catalog-store', () => {
     // The locale reaches both translation filters, normalized by the adapter.
     expect(template.query.match(/languageCode\) == @/g)).toHaveLength(2);
     expect(Object.values(template.bindVars)).toEqual(expect.arrayContaining(['serviceCategories/c1', 'fr']));
+
+    // A copied multi-segment id is a miss, with no query at all.
+    db.query.mockClear();
+    const store = createCatalogStore({ getDb: () => db });
+    await expect(store.findCategoryWithServices('foo/bar', 'en')).resolves.toBeNull();
+    await expect(store.findCategoryWithServices('serviceCategories/foo/bar', 'en')).resolves.toBeNull();
+    expect(db.query).not.toHaveBeenCalled();
   });
 
   it('runs the GC pass only on an explicit replace', async () => {

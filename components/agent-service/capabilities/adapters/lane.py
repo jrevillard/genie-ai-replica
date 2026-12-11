@@ -68,9 +68,9 @@ _UNIQUE_CONSTRAINT_ERROR_CODE = 1210
 
 # How long the cancellation unwind waits for a dying write to settle
 # before it releases anyway. The store's own client bounds a call at
-# ARANGO_REQUEST_TIMEOUT_S (10 s); the wait may not outlive the call it
-# waits for, and a write still in flight past the bound falls to lazy
-# reclaim.
+# ARANGO_REQUEST_TIMEOUT_S (10 s); the wait starts AFTER the write did,
+# so it must not be SHORTER than that call's own bound — a write still
+# in flight past it falls to lazy reclaim.
 _SETTLE_WAIT_S = 10
 
 

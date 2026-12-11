@@ -190,7 +190,9 @@ def test_a_cancellation_during_the_claim_releases_the_claimed_slot():
         _gated_insert(db, gate, entered=entered)
         ctx = lane.acquire()
         task = asyncio.ensure_future(ctx.__aenter__())
-        await asyncio.to_thread(entered.wait, 5)  # the write is running
+        # The write must have STARTED: a wait that timed out would leave
+        # the store untouched and the assertion below vacuously true.
+        assert await asyncio.to_thread(entered.wait, 5), "the claim write started"
         task.cancel()
         gate.set()  # the write commits while the cancellation is pending
         with pytest.raises(asyncio.CancelledError):
@@ -250,7 +252,9 @@ def test_the_unwind_release_outlives_the_dying_write():
         _gated_insert(db, gate, committed=committed, entered=entered)
         ctx = lane.acquire()
         task = asyncio.ensure_future(ctx.__aenter__())
-        await asyncio.to_thread(entered.wait, 5)  # the write is running
+        # The write must have STARTED: a wait that timed out would leave
+        # the store untouched and the assertion below vacuously true.
+        assert await asyncio.to_thread(entered.wait, 5), "the claim write started"
         task.cancel()
         await asyncio.sleep(0.2)  # a racing release has long since run by now
         gate.set()  # the write commits

@@ -308,7 +308,14 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   if (refusal) {
     const { parsed } = await readUpstreamBody(response.data, status);
     clearDeadline();
-    logger.warn(refusal.event, { queryId, body: parsed });
+    // Two 503s share the row: an unconfigured run surface, and a scope
+    // that could not be derived. The log names which one the body carries
+    // — the same split the streaming path makes.
+    const event =
+      status === 503 && parsed?.error === 'scope_unavailable'
+        ? 'AgentJsonResult.scope_unavailable'
+        : refusal.event;
+    logger.warn(event, { queryId, body: parsed });
     const headersOut = {};
     if (status === 429 && response.headers?.['retry-after'] !== undefined) {
       headersOut['Retry-After'] = String(response.headers['retry-after']);

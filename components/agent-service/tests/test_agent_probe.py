@@ -641,6 +641,52 @@ def test_the_okf_leg_measures_the_scope_the_authority_answers(monkeypatch):
     assert seen["bearer"] == "Bearer probe-token"
 
 
+def test_the_okf_leg_keys_the_tenant_through_the_ingress_normalizer(monkeypatch):
+    """The probe's cache key carries the SAME normalized tenant a governed
+    run's does: the internal-host alias of the deployment's realm rewrites
+    onto the public issuer (epic review, round 2: the raw-iss key would
+    split one realm into two partitions here too)."""
+    import base64
+    import json
+
+    from conftest import FakeScopeResolver, adapters_stub
+
+    import auth as auth_module
+    import measurement.probe as probe_module
+    from agent.scope import ScopeMode
+
+    def _b64(payload: dict) -> str:
+        return base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=")
+
+    monkeypatch.setenv("KEYCLOAK_INTERNAL_URL", "http://keycloak-internal:8080")
+    auth_module._reset_for_testing()
+    alias = f"http://keycloak-internal:8080/realms/{auth_module._realm()}"
+    canonical = f"{auth_module._public_base()}/realms/{auth_module._realm()}"
+    # An unverified-decode bearer is enough: the key never decides rights,
+    # the claim is what the key reads.
+    bearer = "Bearer " + _b64({"alg": "none"}) + "." + _b64({"iss": alias, "sub": "probe-user"}) + ".x"
+
+    seen = {}
+
+    class RecordingResolver(FakeScopeResolver):
+        mode = ScopeMode.OKF
+
+        async def resolve(self, key, bearer):
+            seen["key"] = key
+            return await super().resolve(key, bearer)
+
+    env = _live_env(AGENT_PROBE_BEARER=bearer)
+    monkeypatch.setattr(
+        probe_module,
+        "build_stateless_adapters",
+        lambda env=None: adapters_stub(scope_resolver=RecordingResolver(graph_names=("OKF_a_v1",))),
+    )
+    _, context = build_port(ProbeConfig.load(env=env), env=env)
+    assert context.authorized_graph_names == ("OKF_a_v1",)
+    assert seen["key"].tenant == canonical
+    auth_module._reset_for_testing()
+
+
 def test_build_port_assembles_without_the_okf_pillar():
     """A deployment that does NOT run the OKF pillar needs no okf-server URL.
 

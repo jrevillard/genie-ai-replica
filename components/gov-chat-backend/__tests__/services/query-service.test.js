@@ -2619,9 +2619,10 @@ describe('buildAgentCallerContext (story 2.4)', () => {
 
   it('a null posture (no bearer / failed resolution) requests NOTHING', () => {
     // The posture could not be read. ADR agentic-017 D15: the fail-open is
-    // DELETED — the request names no graph, so it narrows nothing and the
-    // agent derives the caller's own scope at its ingress. The legacy
-    // corpus is never a fallback for a scope that could not be read.
+    // DELETED — the request names no corpus, so the agent refuses the run
+    // (an empty request is an empty intersection — ADR agentic-017 D9).
+    // The legacy corpus is never a fallback for a scope that could not be
+    // read.
     // The context carries a REQUEST and no identity (#2502): the builder
     // builds NO identity — toEqual pins the exact shape, so a user_id key
     // here would fail this expectation.

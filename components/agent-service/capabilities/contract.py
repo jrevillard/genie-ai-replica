@@ -228,10 +228,12 @@ class RequestedScope(BaseModel):
     The body carries a REQUEST, never an authorization: the agent derives
     the caller's own scope at its ingress (ADR agentic-017 D9) and
     intersects it with this request, which is a narrowing CEILING (ADR
-    agentic-018 T12). An empty field narrows NOTHING — a request that names
-    no graph asks for the whole derived scope, and a request that names a
-    graph outside the derived scope narrows to an empty intersection, which
-    the agent refuses.
+    agentic-018 T12). An empty request — one that names no graph and no
+    repository — narrows everything away: the intersection with nothing is
+    empty, and the agent refuses it (the shape an unreadable deployment
+    posture produces; ADR agentic-017 D15). A request that names a graph
+    outside the derived scope narrows to an empty intersection, which the
+    agent refuses just the same.
 
     ``requested_repos`` carries the same repository-to-graph pair the derived
     context carries (:class:`AuthorizedRepo`) — the pair shape is ONE, so the

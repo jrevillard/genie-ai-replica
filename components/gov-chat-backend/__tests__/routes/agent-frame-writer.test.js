@@ -663,6 +663,13 @@ describe('POST /api/queries/stream — pre-stream refusals (JSON, before any SSE
       message: 'missing knobs',
       missing_knobs: ['AGENT_RUN_MAX_STEPS']
     });
+    // ... and the configured-surface 503 keeps ITS name: the split is
+    // body-conditional, and collapsing it reds this.
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.warn).toHaveBeenCalledWith(
+      'AgentFrameWriter.run_surface_unconfigured',
+      expect.objectContaining({ body: expect.objectContaining({ error: 'budget_configuration_missing' }) })
+    );
     expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
   });
 
@@ -707,6 +714,13 @@ describe('POST /api/queries/stream — pre-stream refusals (JSON, before any SSE
       error: 'scope_unavailable',
       message: 'the scope authority could not be reached'
     });
+    // The log names the scope outage, not the run surface's configuration:
+    // reverting the branch to a single event name reds this.
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.warn).toHaveBeenCalledWith(
+      'AgentFrameWriter.scope_unavailable',
+      expect.objectContaining({ queryId: expect.any(String), body: expect.objectContaining({ error: 'scope_unavailable' }) })
+    );
     expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
   });
 

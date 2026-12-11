@@ -1366,6 +1366,27 @@ def test_config_c_run_surface_unconfigured_503_is_typed(tmp_path):
     assert row["error"]["error"] == "run_surface_unconfigured"
 
 
+def test_config_c_scope_unavailable_503_is_typed():
+    """The derivation's own fail-closed 503 (the authority unreachable, or
+    a request that names no corpus): typed like its siblings, never a bare
+    http_error (epic-4-retro A5: dropping the code from
+    CONFIGURATION_ERROR_CODES must red this)."""
+    stream = FakeRunStream(
+        status=503,
+        error_body={
+            "error": "scope_unavailable",
+            "message": "the scope authority could not be reached",
+        },
+    )
+    row = drivers.run_one_case_c(
+        {"id": "fail-4", "query": "q", "case_class": "failure"},
+        base_url="http://agent:8000",
+        transport=FakeCTransport(stream),
+    )
+    assert row["outcome"] == "configuration_error"
+    assert row["error"]["error"] == "scope_unavailable"
+
+
 def test_config_c_run_error_event_is_a_typed_terminal(tmp_path):
     """A run_error SSE frame is an HONEST terminal (outcome error, the
     server's code and message recorded) — not a stream_error and not a

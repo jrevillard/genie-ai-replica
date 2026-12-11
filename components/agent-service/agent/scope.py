@@ -238,8 +238,8 @@ def narrow_to_requested(derived: DerivedScope, requested: RequestedScope) -> Der
         if not derived.graph_names:
             raise ScopeRefused("the caller's scope is empty and the request names no corpus: there is nothing to read")
         raise ScopeUnavailable(
-            "the request names no corpus: the deployment's scope request could not be read, "
-            "and a scope that could not be read is never the wider one"
+            "the request names no corpus: nothing was asked for that the caller may read, "
+            "and a scope request that names nothing is never a wider one"
         )
     graphs = derived.graph_names
     repos = derived.repos

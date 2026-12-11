@@ -1062,9 +1062,10 @@ class QueryService {
    */
   _agentGraphSet(posture) {
     // A posture that could NOT be read names NO graph (ADR agentic-017 D15:
-    // the fail-open is deleted). The request then narrows nothing and the
-    // agent's own derivation decides what the caller may read — a scope
-    // that could not be read is never the legacy corpus.
+    // the fail-open is deleted). The request then names no corpus, and the
+    // agent refuses it — an empty intersection is an empty scope (ADR
+    // agentic-017 D9), so a scope that could not be read is never the
+    // legacy corpus, and never any corpus at all.
     if (!posture) {
       return [];
     }

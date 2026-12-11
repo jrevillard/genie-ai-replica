@@ -491,8 +491,10 @@ describe('mode B — per-page streaming conversion', () => {
       await waitForTerminal();
 
       expect(closeAttempts).toBe(2); // the write AND its retry
-      const arm = await mockDb.collection('okf_conversion_arms').document('r1');
-      expect(arm.repo_id).toBe('r1');
+      const arm = Object.values((mockDb._stores && mockDb._stores.okf_conversion_arms) || {}).find(
+        (a) => a.repo_id === 'r1'
+      );
+      expect(arm).toBeTruthy();
       expect(arm.patch).toMatchObject({ status: 'failed', code: 'CONVERSION_FAILED' });
     } finally {
       mockDb.query.mockImplementation(original);

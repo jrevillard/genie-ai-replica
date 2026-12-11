@@ -33,6 +33,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { isArangoNotFound } = require('./arango-errors');
+const { ensureCollection } = require('../db/collections');
 const config = require('../config');
 const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
@@ -134,14 +135,25 @@ let running = 0;
 let swept = false;
 /**
  * The strands THIS process armed — a run whose terminal record could not be
- * written. repo_id -> { started_at, patch, replace }.
+ * written. armKey -> { repo_id, started_at, patch, replace }.
  *
  * The DURABLE copy lives in the database (okf_conversion_arms): an arm raised
- * on one pod must be closable by any other pod's sweep (#2525). This map is
- * the fallback for an arm whose database write failed — the database is
- * usually WHY the close failed.
+ * on one pod must be closable by any other pod's sweep (#2525). This map
+ * holds ONLY the arms whose database write failed — the database is usually
+ * WHY the close failed, and a persisted arm is already in the durable copy.
  */
 const armedStrands = new Map();
+
+/**
+ * The identity of an armed strand: the repository AND the run that owns it.
+ * The run's token is part of the key because the ownership it protects is
+ * the run's, not the repository's: two strands on ONE repository (the zip
+ * path takes no reservation, so two runs can share a slot) are two different
+ * strands and must not overwrite each other.
+ */
+function armKey(repoId, startedAt) {
+  return `${repoId}:${startedAt}`;
+}
 
 /**
  * Claim the shared conversion slot for a repo SYNCHRONOUSLY — the guard's
@@ -197,8 +209,9 @@ function releaseConversion(repoId, settle) {
  * the zip path takes no reservation) would blind the gate for both.
  */
 const zipRuns = new Set();
-function beginZipRun(repoId) {
-  const handle = { repo_id: repoId };
+function beginZipRun() {
+  // The handle IS the release: an opaque token, unique per import.
+  const handle = Symbol('zip-run');
   zipRuns.add(handle);
   return handle;
 }
@@ -311,9 +324,12 @@ async function closeConversionDurably(repoId, startedAt, patch, { replace = fals
  * @param {boolean} [replace] replace the conversion object instead of merging into it
  */
 async function armInterruptedSweep(repoId, startedAt, patch, replace = false) {
-  const arm = { started_at: startedAt, patch, replace: !!replace };
-  armedStrands.set(repoId, arm);
-  await persistArm(repoId, arm);
+  const arm = { repo_id: repoId, started_at: startedAt, patch, replace: !!replace };
+  const key = armKey(repoId, startedAt);
+  const persisted = await persistArm(key, arm);
+  // Only an arm the DATABASE refused stays in this process: a persisted arm
+  // is already in the durable copy every replica's sweep reads.
+  if (!persisted) armedStrands.set(key, arm);
 }
 
 /**
@@ -326,23 +342,23 @@ async function armInterruptedSweep(repoId, startedAt, patch, replace = false) {
 async function ensureArmCollection() {
   try {
     const db = await getDb();
-    await db.collection(ARM_COLLECTION).create();
+    await ensureCollection(db, ARM_COLLECTION);
   } catch (err) {
     // The collection exists already, or the database is still down: the
     // caller's retry answers it either way.
-    logger.debug('Arm collection create skipped', { error: err.message });
+    logger.debug('Arm collection ensure skipped', { error: err.message });
   }
 }
 
 /** Write the arm's database copy. Best-effort: the in-process map holds the
  * strand when the database is unreachable. */
-async function persistArm(repoId, arm) {
+async function persistArm(key, arm) {
   const save = async () => {
     const db = await getDb();
     await db.collection(ARM_COLLECTION).save(
       {
-        _key: repoId,
-        repo_id: repoId,
+        _key: key,
+        repo_id: arm.repo_id,
         started_at: arm.started_at,
         patch: arm.patch,
         replace: arm.replace,
@@ -363,7 +379,7 @@ async function persistArm(repoId, arm) {
       return true;
     } catch (retryErr) {
       logger.warn('Conversion arm could not be persisted — this process holds the strand', {
-        repo_id: repoId,
+        repo_id: arm.repo_id,
         error: retryErr.message,
         first_error: err.message
       });
@@ -399,15 +415,40 @@ async function readArms() {
 
 /** Drop a consumed arm. A missing arm is not an error (another replica may
  * have consumed it first). */
-async function removeArm(repoId) {
+async function removeArm(key) {
   try {
     const db = await getDb();
-    await db.collection(ARM_COLLECTION).remove(repoId);
+    await db.collection(ARM_COLLECTION).remove(key);
   } catch (err) {
     if (!isArangoNotFound(err)) {
-      logger.warn('Conversion arm could not be removed (non-fatal)', { repo_id: repoId, error: err.message });
+      logger.warn('Conversion arm could not be removed (non-fatal)', { arm_key: key, error: err.message });
     }
   }
+}
+
+/**
+ * Close ONE armed strand and consume its arm.
+ *
+ * The close is OWNERSHIP-scoped: it lands only on the record that still
+ * carries the armed run's token, so a live conversion in the same slot (a
+ * zip import's 'adding', a concurrent start's 'queued') survives (#2523).
+ */
+async function closeOneArm(key, arm) {
+  try {
+    await closeConversionOwned(arm.repo_id, arm.started_at, arm.patch, arm.replace === true);
+  } catch (err) {
+    // The database is still down: the strand stays armed and the next
+    // sweep retries it.
+    logger.warn('Armed conversion close failed (non-fatal) — the strand stays armed', {
+      repo_id: arm.repo_id,
+      error: err.message
+    });
+    return;
+  }
+  // Closed — or the record is no longer this run's, so there was nothing
+  // to close. Either way the arm has done its job.
+  armedStrands.delete(key);
+  await removeArm(key);
 }
 
 /**
@@ -421,32 +462,36 @@ async function removeArm(repoId) {
  * survives (#2523).
  */
 async function closeArmedStrands() {
-  // This process's arms first, persisted again: a strand armed while the
-  // database was down becomes visible to the other replicas.
-  for (const [repoId, arm] of armedStrands) {
-    await persistArm(repoId, arm);
+  // This process's UNPERSISTED arms first, persisted again: a strand armed
+  // while the database was down becomes visible to the other replicas. An
+  // arm that persists now leaves this map — the durable copy carries it.
+  for (const [key, arm] of armedStrands) {
+    const persisted = await persistArm(key, arm);
+    if (persisted) armedStrands.delete(key);
   }
   const arms = new Map(armedStrands);
   for (const arm of await readArms()) {
-    if (arm && arm.repo_id) arms.set(arm.repo_id, arm);
+    if (arm && arm.repo_id && arm._key) arms.set(arm._key, arm);
   }
-  for (const [repoId, arm] of arms) {
-    try {
-      await closeConversionOwned(repoId, arm.started_at, arm.patch, arm.replace === true);
-    } catch (err) {
-      // The database is still down: the strand stays armed and the next
-      // sweep retries it.
-      logger.warn('Armed conversion close failed (non-fatal) — the strand stays armed', {
-        repo_id: repoId,
-        error: err.message
-      });
-      continue;
-    }
-    // Closed — or the record is no longer this run's, so there was nothing
-    // to close. Either way the arm has done its job.
-    armedStrands.delete(repoId);
-    await removeArm(repoId);
-  }
+  // The strands are independent: each close lands on its own run's record.
+  await Promise.all([...arms].map(([key, arm]) => closeOneArm(key, arm)));
+}
+
+/**
+ * The ONE log line for a terminal close that landed on a record this run no
+ * longer owns — the slot moved on (the zip path takes no reservation, so a
+ * converting run can take it: #2533). The outcome is then in the log, not
+ * on the repository card. Every converting path logs the same signal.
+ *
+ * @param {string} repoId
+ * @param {string} path the converting path ('Crawl', 'Documents', 'Zip')
+ * @param {string} outcome what the log carries ('the run's outcome', 'the failure', ...)
+ */
+function warnForeignClose(repoId, path, outcome) {
+  logger.warn(
+    `${path} conversion record is no longer this run's — ${outcome} is in this log, not on the repository card`,
+    { repo_id: repoId }
+  );
 }
 
 /**
@@ -1161,10 +1206,7 @@ async function runConversion(job) {
       finished_at: new Date().toISOString()
     });
     if (!closed.written && !closed.armed) {
-      logger.warn(
-        "Crawl conversion record is no longer this run's — the run's outcome is in this log, not on the repository card",
-        { repo_id }
-      );
+      warnForeignClose(repo_id, 'Crawl', "the run's outcome");
     }
     logger.info(
       `Crawl conversion DONE repo=${repo_id} pages=${pagesDone} batches=${batchesDone} bytes=${bytesDone} (values in message — winston strips metadata)`
@@ -1187,10 +1229,7 @@ async function runConversion(job) {
       })
     );
     if (!closed.written && !closed.armed) {
-      logger.warn(
-        "Crawl conversion record is no longer this run's — the failure is in this log, not on the repository card",
-        { repo_id }
-      );
+      warnForeignClose(repo_id, 'Crawl', 'the failure');
     }
     throw err;
   } finally {
@@ -1385,8 +1424,8 @@ module.exports = {
   // (#2524): the crawl path, the documents path and a refused start all
   // close through it — ownership-scoped, one retry, and an armed strand when
   // the write fails twice.
-  closeConversionOwned,
   closeConversionDurably,
+  warnForeignClose,
   TERMINAL_STATES, // exported so the writer-coverage test can assert the invariant
   deriveTitleFromUrl,
   deriveTitleFromBody,

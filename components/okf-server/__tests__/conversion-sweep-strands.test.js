@@ -18,10 +18,14 @@
 //    that FAILED must not consume the latch — the strands are still there,
 //    and the next start retries it (#2520).
 
-jest.mock('../shared-lib/db-connection-service', () => ({
-  getConnection: jest.fn(),
-  getDb: jest.fn()
-}));
+jest.mock('../shared-lib/db-connection-service', () => {
+  const mockDb = require('./mocks/arango-mock').createMockDb();
+  return {
+    getConnection: jest.fn(() => Promise.resolve(mockDb)),
+    getDb: jest.fn(() => Promise.resolve(mockDb)),
+    __mockDb: mockDb
+  };
+});
 jest.mock('../shared-lib/logger', () => ({
   logger: { info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() }
 }));
@@ -30,104 +34,81 @@ jest.mock('../shared-lib/tracing', () => ({
 }));
 
 const ARM_COLLECTION = 'okf_conversion_arms';
+const REPOS = 'okf_repositories';
 
 /**
- * A modelling database: the statements are DISPATCHED ON and their effects
- * applied — the mock answers the question the statement asks, so a
- * production statement that dropped a predicate is a different statement and
- * the mock refuses to answer for it.
+ * Program the mock's query dispatch — the statements are DISPATCHED ON and
+ * their effects applied: the mock answers the question the statement asks,
+ * so a production statement that dropped a predicate is a different statement
+ * and the mock refuses to answer for it.
+ *
+ * @param {object} mockDb the shared Arango mock
+ * @param {object} faults the injected write failures
  */
-function createServer() {
-  const repos = new Map();
-  const arms = new Map();
-  const calls = [];
-  const faults = { close: 0, wholesale: 0, armSave: 0 };
+function programQuery(mockDb, faults) {
+  mockDb.query.mockImplementation(async (q, bind) => {
+    const text = typeof q === 'string' ? q : q && q.query;
+    // Every @param in the AQL must have a matching key in the bind object:
+    // ArangoDB rejects the statement at PARSE time otherwise.
+    const params = [...String(text).matchAll(/(@@?)([A-Za-z_][A-Za-z0-9_]*)/g)];
+    for (const [, sigil, name] of params) {
+      const key = sigil === '@@' ? `@${name}` : name;
+      if (!bind || !(key in bind)) {
+        throw new Error(`mock: the query binds ${key} but the bind object has no such key`);
+      }
+    }
 
-  const db = {
-    query: jest.fn(async (aql, bind) => {
-      calls.push({ aql, bind });
-      // The armed strands: a bare collection scan.
-      if (/FOR\s+a\s+IN\s+@@arms\s+RETURN\s+a/.test(aql)) {
-        return { all: async () => [...arms.values()].map((a) => ({ ...a })) };
+    // The armed strands: a bare collection scan.
+    if (/FOR\s+a\s+IN\s+@@arms\s+RETURN\s+a/.test(text)) {
+      const arms = (mockDb._stores && mockDb._stores[ARM_COLLECTION]) || {};
+      return { all: async () => Object.values(arms).map((a) => ({ ...a })) };
+    }
+
+    // The ownership-scoped close: the record that still carries the armed
+    // run's token, and only that one. NO terminal exclusion: a boot sweep
+    // on another replica merges 'failed' into a record this run still
+    // owns (#2482's cross-pod hazard), and the run must be able to record
+    // its true outcome over that flip.
+    if (/RETURN 1/.test(text)) {
+      if (faults.close > 0) {
+        faults.close -= 1;
+        throw new Error('db down');
       }
-      // The ownership-scoped close: the record that still carries the armed
-      // run's token, and only that one. NO terminal exclusion: a boot sweep
-      // on another replica merges 'failed' into a record this run still
-      // owns (#2482), and the run must be able to record its true outcome
-      // over that flip.
-      if (/RETURN 1/.test(aql)) {
-        if (faults.close > 0) {
-          faults.close -= 1;
-          throw new Error('db down');
-        }
-        const repo = repos.get(bind.repo_id);
+      const cas = /doc\.conversion\.started_at\s*==\s*@(\w+)/.exec(text);
+      if (!cas) {
+        throw new Error('mock: the conditional close no longer states the started_at ownership guard it models');
+      }
+      const repo = ((mockDb._stores && mockDb._stores[REPOS]) || {})[bind.repo_id];
+      const conv = repo && repo.conversion;
+      if (!conv || conv.started_at !== bind[cas[1]]) {
+        return { all: async () => [] }; // the FILTER matched no row
+      }
+      repo.conversion = bind.mergeObjects ? { ...conv, ...bind.patch } : { ...bind.patch };
+      return { all: async () => [1] };
+    }
+
+    // The whole-collection boot sweep: every non-terminal record.
+    if (/NOT IN @terminal/.test(text)) {
+      if (faults.wholesale > 0) {
+        faults.wholesale -= 1;
+        throw new Error('db down');
+      }
+      for (const repo of Object.values((mockDb._stores && mockDb._stores[REPOS]) || {})) {
         const conv = repo && repo.conversion;
-        if (!conv || conv.started_at !== bind.startedAt) {
-          return { all: async () => [] };
-        }
-        repo.conversion = bind.mergeObjects ? { ...conv, ...bind.patch } : { ...bind.patch };
-        return { all: async () => [1] };
-      }
-      // The whole-collection boot sweep: every non-terminal record.
-      if (/NOT IN @terminal/.test(aql)) {
-        if (faults.wholesale > 0) {
-          faults.wholesale -= 1;
-          throw new Error('db down');
-        }
-        for (const repo of repos.values()) {
-          const conv = repo && repo.conversion;
-          if (!conv || !conv.status || (bind.terminal || []).includes(conv.status)) continue;
-          repo.conversion = {
-            ...conv,
-            status: 'failed',
-            stage: 'failed',
-            error: 'interrupted by server restart — start the conversion again',
-            code: 'CONVERSION_FAILED',
-            summary: null
-          };
-        }
-        return { all: async () => [] };
+        if (!conv || !conv.status || (bind.terminal || []).includes(conv.status)) continue;
+        repo.conversion = {
+          ...conv,
+          status: 'failed',
+          stage: 'failed',
+          error: 'interrupted by server restart — start the conversion again',
+          code: 'CONVERSION_FAILED',
+          summary: null
+        };
       }
       return { all: async () => [] };
-    }),
-    collection: jest.fn((name) => ({
-      create: jest.fn(async () => {}),
-      save: jest.fn(async (doc) => {
-        if (name !== ARM_COLLECTION) return doc;
-        if (faults.armSave > 0) {
-          faults.armSave -= 1;
-          const e = new Error('collection or table not found: ' + name);
-          e.errorNum = 1203;
-          throw e;
-        }
-        arms.set(doc._key, { ...doc });
-        return { ...doc };
-      }),
-      remove: jest.fn(async (key) => {
-        if (name !== ARM_COLLECTION) return { _key: key };
-        if (!arms.has(key)) {
-          const e = new Error('not found');
-          e.code = 404;
-          e.errorNum = 1204;
-          throw e;
-        }
-        arms.delete(key);
-        return { _key: key };
-      }),
-      document: jest.fn(async (key) => {
-        if (name !== ARM_COLLECTION) return { _key: key };
-        if (!arms.has(key)) {
-          const e = new Error('not found');
-          e.code = 404;
-          e.errorNum = 1204;
-          throw e;
-        }
-        return { ...arms.get(key) };
-      })
-    }))
-  };
-
-  return { db, repos, arms, calls, faults };
+    }
+    return { all: async () => [] };
+  });
 }
 
 /**
@@ -136,13 +117,33 @@ function createServer() {
  * db-connection-service instance than the one imported at the top of this
  * file.
  */
-async function withServer(server) {
+async function withServer(faults) {
   jest.resetModules();
   const dbService = require('../shared-lib/db-connection-service');
-  dbService.getConnection.mockResolvedValue(server.db);
-  dbService.getDb.mockResolvedValue(server.db);
+  const mockDb = dbService.__mockDb;
+  mockDb._reset();
+  programQuery(mockDb, faults);
+  dbService.getConnection.mockResolvedValue(mockDb);
+  dbService.getDb.mockResolvedValue(mockDb);
   const fresh = require('../services/crawl-conversion-service');
-  return fresh;
+  return { fresh, mockDb };
+}
+
+/** Seed a repository document with its conversion record. */
+function seedRepo(mockDb, repoId, conversion) {
+  const repos = mockDb._stores[REPOS] || (mockDb._stores[REPOS] = {});
+  repos[repoId] = { _key: repoId, repo_id: repoId, conversion };
+  return repos[repoId];
+}
+
+/** The repository document as the store holds it. */
+function readRepo(mockDb, repoId) {
+  return ((mockDb._stores && mockDb._stores[REPOS]) || {})[repoId];
+}
+
+/** The persisted arms, by their document key. */
+function arms(mockDb) {
+  return (mockDb._stores && mockDb._stores[ARM_COLLECTION]) || {};
 }
 
 const FAILED_PATCH = {
@@ -164,17 +165,16 @@ describe('the conversion strands', () => {
       // The boot sweep ran while the database was down: the strands are still
       // there. Before this, the failed sweep CONSUMED the latch and the
       // stranded repositories stayed stranded until the next restart.
-      const server = createServer();
-      server.repos.set('r1', { repo_id: 'r1', conversion: { status: 'queued', started_at: 'T1' } });
-      server.faults.wholesale = 1; // the first sweep fails
-      const fresh = await withServer(server);
+      const faults = { close: 0, wholesale: 1 };
+      const { fresh, mockDb } = await withServer(faults);
+      seedRepo(mockDb, 'r1', { status: 'queued', started_at: 'T1' });
 
       await fresh.sweepInterruptedOnce();
-      expect(server.repos.get('r1').conversion.status).toBe('queued'); // nothing was reaped
+      expect(readRepo(mockDb, 'r1').conversion.status).toBe('queued'); // nothing was reaped
 
       await fresh.sweepInterruptedOnce();
       // The retry ran: the stranded record is reaped.
-      expect(server.repos.get('r1').conversion.status).toBe('failed');
+      expect(readRepo(mockDb, 'r1').conversion.status).toBe('failed');
     });
 
     it('the whole-collection retry waits for an idle process', async () => {
@@ -182,20 +182,19 @@ describe('the conversion strands', () => {
       // worker — holds only while no conversion runs in this process. A
       // mid-process re-run over every repository could flip a concurrent
       // conversion's live record to failed.
-      const server = createServer();
-      server.repos.set('r1', { repo_id: 'r1', conversion: { status: 'queued', started_at: 'T1' } });
-      server.faults.wholesale = 1; // the first sweep fails
-      const fresh = await withServer(server);
+      const faults = { close: 0, wholesale: 1 };
+      const { fresh, mockDb } = await withServer(faults);
+      seedRepo(mockDb, 'r1', { status: 'queued', started_at: 'T1' });
 
       await fresh.sweepInterruptedOnce(); // fails
 
-      fresh.live.set('r-live', Promise.resolve()); // a conversion runs in this process
+      fresh.live.set('r-live', Promise.resolve());
       await fresh.sweepInterruptedOnce();
-      expect(server.repos.get('r1').conversion.status).toBe('queued'); // the retry waited
+      expect(readRepo(mockDb, 'r1').conversion.status).toBe('queued'); // the retry waited
 
       fresh.live.delete('r-live');
       await fresh.sweepInterruptedOnce();
-      expect(server.repos.get('r1').conversion.status).toBe('failed'); // and ran when idle
+      expect(readRepo(mockDb, 'r1').conversion.status).toBe('failed'); // and ran when idle
     });
 
     it('the whole-collection retry waits for an in-flight ZIP import (it takes no reservation)', async () => {
@@ -203,20 +202,19 @@ describe('the conversion strands', () => {
       // import endpoint gates only on the repository's existence and
       // writability. The gate reads the zip registry too, or a wholesale
       // re-run would flip a live import's record to failed mid-run.
-      const server = createServer();
-      server.repos.set('r1', { repo_id: 'r1', conversion: { status: 'queued', started_at: 'T1' } });
-      server.faults.wholesale = 1; // the first sweep fails
-      const fresh = await withServer(server);
+      const faults = { close: 0, wholesale: 1 };
+      const { fresh, mockDb } = await withServer(faults);
+      seedRepo(mockDb, 'r1', { status: 'queued', started_at: 'T1' });
 
       await fresh.sweepInterruptedOnce(); // fails
 
-      const handle = fresh.beginZipRun('r-zip');
+      const handle = fresh.beginZipRun();
       await fresh.sweepInterruptedOnce();
-      expect(server.repos.get('r1').conversion.status).toBe('queued'); // the retry waited
+      expect(readRepo(mockDb, 'r1').conversion.status).toBe('queued'); // the retry waited
 
       fresh.endZipRun(handle);
       await fresh.sweepInterruptedOnce();
-      expect(server.repos.get('r1').conversion.status).toBe('failed'); // and ran when idle
+      expect(readRepo(mockDb, 'r1').conversion.status).toBe('failed'); // and ran when idle
     });
 
     it('the gate holds until the LAST concurrent zip import on a repo closes (one handle each)', async () => {
@@ -225,56 +223,53 @@ describe('the conversion strands', () => {
       // close and the gate would go blind on the second while it still runs.
       // Each import holds its OWN handle, and the release removes exactly
       // that one.
-      const server = createServer();
-      server.repos.set('r1', { repo_id: 'r1', conversion: { status: 'queued', started_at: 'T1' } });
-      server.faults.wholesale = 1; // the first sweep fails
-      const fresh = await withServer(server);
+      const faults = { close: 0, wholesale: 1 };
+      const { fresh, mockDb } = await withServer(faults);
+      seedRepo(mockDb, 'r1', { status: 'queued', started_at: 'T1' });
 
       await fresh.sweepInterruptedOnce(); // fails
 
-      const first = fresh.beginZipRun('r-zip');
-      const second = fresh.beginZipRun('r-zip'); // a second concurrent import on the same repo
+      const first = fresh.beginZipRun();
+      const second = fresh.beginZipRun(); // a second concurrent import on the same repo
       fresh.endZipRun(first); // the first import closes
       await fresh.sweepInterruptedOnce();
-      expect(server.repos.get('r1').conversion.status).toBe('queued'); // the second still runs
+      expect(readRepo(mockDb, 'r1').conversion.status).toBe('queued'); // the second still runs
 
       fresh.endZipRun(second); // the second import closes
       await fresh.sweepInterruptedOnce();
-      expect(server.repos.get('r1').conversion.status).toBe('failed'); // and ran when idle
+      expect(readRepo(mockDb, 'r1').conversion.status).toBe('failed'); // and ran when idle
     });
   });
 
   describe('the durable close (#2524)', () => {
     it('a terminal write that fails once is retried, and the strand is not armed', async () => {
-      const server = createServer();
-      server.repos.set('r1', { repo_id: 'r1', conversion: { status: 'adding', started_at: 'T1' } });
-      server.faults.close = 1; // the first write fails
-      const fresh = await withServer(server);
+      const faults = { close: 1, wholesale: 0 };
+      const { fresh, mockDb } = await withServer(faults);
+      seedRepo(mockDb, 'r1', { status: 'adding', started_at: 'T1' });
 
       const close = await fresh.closeConversionDurably('r1', 'T1', FAILED_PATCH);
 
       expect(close).toEqual({ written: true, armed: false });
-      expect(server.repos.get('r1').conversion.status).toBe('failed');
-      expect(server.arms.size).toBe(0); // the retry closed it — nothing to arm
+      expect(readRepo(mockDb, 'r1').conversion.status).toBe('failed');
+      expect(Object.keys(arms(mockDb))).toHaveLength(0); // the retry closed it — nothing to arm
     });
 
     it('a terminal write that fails TWICE arms the strand, and the arm is PERSISTED', async () => {
       // The keep-soft write this replaces left the repository reading
       // 'running' with no worker — the exact strand #1770 eliminates. The arm
       // is the recovery, and it must survive the pod that raised it.
-      const server = createServer();
-      server.repos.set('r1', { repo_id: 'r1', conversion: { status: 'adding', started_at: 'T1' } });
-      server.faults.close = 2; // both writes fail
-      const fresh = await withServer(server);
+      const faults = { close: 2, wholesale: 0 };
+      const { fresh, mockDb } = await withServer(faults);
+      seedRepo(mockDb, 'r1', { status: 'adding', started_at: 'T1' });
 
       const close = await fresh.closeConversionDurably('r1', 'T1', FAILED_PATCH);
 
       expect(close).toEqual({ written: false, armed: true });
-      const arm = server.arms.get('r1');
-      expect(arm).toBeTruthy();
-      expect(arm.repo_id).toBe('r1');
-      expect(arm.started_at).toBe('T1');
-      expect(arm.patch).toMatchObject({ status: 'failed', code: 'CONVERSION_FAILED' });
+      const stored = Object.values(arms(mockDb));
+      expect(stored).toHaveLength(1);
+      expect(stored[0].repo_id).toBe('r1');
+      expect(stored[0].started_at).toBe('T1');
+      expect(stored[0].patch).toMatchObject({ status: 'failed', code: 'CONVERSION_FAILED' });
     });
 
     it('an arm write that hits a missing collection creates it and retries', async () => {
@@ -283,17 +278,21 @@ describe('the conversion strands', () => {
       // retries, and the arm paths swallow their errors — the cross-replica
       // arm would be inert until the next restart. They create the
       // collection on their first failure instead.
-      const server = createServer();
-      server.repos.set('r1', { repo_id: 'r1', conversion: { status: 'adding', started_at: 'T1' } });
-      server.faults.armSave = 1; // the first write fails: the collection is "missing"
-      server.faults.close = 2; // the close itself cannot land either
-      const fresh = await withServer(server);
+      const faults = { close: 2, wholesale: 0 };
+      const { fresh, mockDb } = await withServer(faults);
+      seedRepo(mockDb, 'r1', { status: 'adding', started_at: 'T1' });
+      const armHandle = mockDb.collection(ARM_COLLECTION);
+      armHandle.save.mockImplementationOnce(async () => {
+        const e = new Error('collection or table not found: ' + ARM_COLLECTION);
+        e.errorNum = 1203;
+        throw e;
+      });
 
       await fresh.closeConversionDurably('r1', 'T1', FAILED_PATCH);
 
-      const arm = server.arms.get('r1');
-      expect(arm).toBeTruthy(); // the retry landed
-      expect(arm.started_at).toBe('T1');
+      const stored = Object.values(arms(mockDb));
+      expect(stored).toHaveLength(1); // the retry landed
+      expect(stored[0].started_at).toBe('T1');
     });
 
     it("a foreign 'failed' flip does not silence the run's own close", async () => {
@@ -302,12 +301,9 @@ describe('the conversion strands', () => {
       // The close must be able to record the run's TRUE outcome over that
       // flip: with a terminal exclusion in the predicate, a successful
       // import stayed recorded as failed-interrupted forever.
-      const server = createServer();
-      server.repos.set('r1', {
-        repo_id: 'r1',
-        conversion: { status: 'failed', stage: 'failed', started_at: 'T1', summary: null }
-      });
-      const fresh = await withServer(server);
+      const faults = { close: 0, wholesale: 0 };
+      const { fresh, mockDb } = await withServer(faults);
+      seedRepo(mockDb, 'r1', { status: 'failed', stage: 'failed', started_at: 'T1', summary: null });
 
       const close = await fresh.closeConversionDurably('r1', 'T1', {
         status: 'done',
@@ -316,8 +312,26 @@ describe('the conversion strands', () => {
       });
 
       expect(close).toEqual({ written: true, armed: false });
-      expect(server.repos.get('r1').conversion.status).toBe('done');
-      expect(server.repos.get('r1').conversion.summary).toEqual({ created: 5 });
+      expect(readRepo(mockDb, 'r1').conversion.status).toBe('done');
+      expect(readRepo(mockDb, 'r1').conversion.summary).toEqual({ created: 5 });
+    });
+
+    it('two strands on ONE repository keep their own arm (the arm is the RUN, not the repo)', async () => {
+      // The slot is shared and the zip path takes no reservation, so two
+      // runs can strand on one repository. The arms are keyed by the RUN
+      // they protect: keyed by repository, the second arm overwrote the
+      // first — and the sweep then closed the survivor and dropped the
+      // shadowed one, whose strand nothing else could close.
+      const faults = { close: 4, wholesale: 0 };
+      const { fresh, mockDb } = await withServer(faults);
+      seedRepo(mockDb, 'r1', { status: 'adding', started_at: 'T2' });
+
+      await fresh.closeConversionDurably('r1', 'T1', FAILED_PATCH);
+      await fresh.closeConversionDurably('r1', 'T2', FAILED_PATCH);
+
+      const stored = Object.values(arms(mockDb));
+      expect(stored).toHaveLength(2); // two strands, two arms
+      expect(stored.map((a) => a.started_at).sort()).toEqual(['T1', 'T2']);
     });
   });
 
@@ -326,12 +340,12 @@ describe('the conversion strands', () => {
       // okf-server runs with replicas>=2: the pod that raised the arm is not
       // the pod that serves the next start. The database copy of the arm is
       // what makes the strand closable at all.
-      const server = createServer();
-      const fresh = await withServer(server);
+      const faults = { close: 0, wholesale: 0 };
+      const { fresh, mockDb } = await withServer(faults);
       await fresh.sweepInterruptedOnce(); // the boot sweep — the one-shot latch is spent
-      server.repos.set('r1', { repo_id: 'r1', conversion: { status: 'queued', started_at: 'T1' } });
-      server.arms.set('r1', {
-        _key: 'r1',
+      seedRepo(mockDb, 'r1', { status: 'queued', started_at: 'T1' });
+      mockDb.collection(ARM_COLLECTION).save({
+        _key: 'r1:T1',
         repo_id: 'r1',
         started_at: 'T1',
         patch: FAILED_PATCH,
@@ -340,21 +354,21 @@ describe('the conversion strands', () => {
 
       await fresh.sweepInterruptedOnce();
 
-      expect(server.repos.get('r1').conversion.status).toBe('failed');
-      expect(server.repos.get('r1').conversion.error).toBe('the run failed');
-      expect(server.arms.size).toBe(0); // the arm is consumed
+      expect(readRepo(mockDb, 'r1').conversion.status).toBe('failed');
+      expect(readRepo(mockDb, 'r1').conversion.error).toBe('the run failed');
+      expect(Object.keys(arms(mockDb))).toHaveLength(0); // the arm is consumed
     });
 
     it('the armed close leaves a LIVE record in the same slot alone (#2523)', async () => {
       // The zip-ingest path takes no reservation and is invisible to the
       // registry: its 'adding' record is a LIVE conversion that a status-only
       // guard would flip to failed. The ownership token is what protects it.
-      const server = createServer();
-      const fresh = await withServer(server);
+      const faults = { close: 0, wholesale: 0 };
+      const { fresh, mockDb } = await withServer(faults);
       await fresh.sweepInterruptedOnce(); // the boot sweep — the one-shot latch is spent
-      server.repos.set('r1', { repo_id: 'r1', conversion: { status: 'adding', started_at: 'ZIP-LIVE' } });
-      server.arms.set('r1', {
-        _key: 'r1',
+      seedRepo(mockDb, 'r1', { status: 'adding', started_at: 'ZIP-LIVE' });
+      mockDb.collection(ARM_COLLECTION).save({
+        _key: 'r1:T-DEAD',
         repo_id: 'r1',
         started_at: 'T-DEAD',
         patch: FAILED_PATCH,
@@ -363,8 +377,29 @@ describe('the conversion strands', () => {
 
       await fresh.sweepInterruptedOnce();
 
-      expect(server.repos.get('r1').conversion.status).toBe('adding'); // untouched
-      expect(server.repos.get('r1').conversion.started_at).toBe('ZIP-LIVE');
+      expect(readRepo(mockDb, 'r1').conversion.status).toBe('adding'); // untouched
+      expect(readRepo(mockDb, 'r1').conversion.started_at).toBe('ZIP-LIVE');
+    });
+
+    it('a consumed arm is not written again', async () => {
+      // The sweep re-persists only the arms whose DATABASE write failed; an
+      // arm already in the durable copy is not rewritten on every sweep.
+      const faults = { close: 0, wholesale: 0 };
+      const { fresh, mockDb } = await withServer(faults);
+      seedRepo(mockDb, 'r1', { status: 'queued', started_at: 'T1' });
+      mockDb.collection(ARM_COLLECTION).save({
+        _key: 'r1:T1',
+        repo_id: 'r1',
+        started_at: 'T1',
+        patch: FAILED_PATCH,
+        replace: false
+      });
+      const armHandle = mockDb.collection(ARM_COLLECTION);
+      armHandle.save.mockClear();
+
+      await fresh.sweepInterruptedOnce();
+
+      expect(armHandle.save).not.toHaveBeenCalled(); // the arm was already durable
     });
   });
 });

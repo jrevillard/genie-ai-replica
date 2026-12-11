@@ -1087,10 +1087,7 @@ async function runDocumentsConversion(job) {
       finished_at: new Date().toISOString()
     });
     if (!closed.written && !closed.armed) {
-      logger.warn(
-        "Documents conversion record is no longer this run's — the run's outcome is in this log, not on the repository card",
-        { repo_id }
-      );
+      crawlConversion.warnForeignClose(repo_id, 'Documents', "the run's outcome");
     }
     logger.info(
       `Documents conversion DONE repo=${repo_id} files=${filesDone}/${file_ids.length} concepts=${allDrafts.length} links=${linkCount}` +
@@ -1108,10 +1105,7 @@ async function runDocumentsConversion(job) {
       crawlConversion.failedConversionRecord(err, { per_file: perFile.slice() })
     );
     if (!closed.written && !closed.armed) {
-      logger.warn(
-        "Documents conversion record is no longer this run's — the failure is in this log, not on the repository card",
-        { repo_id }
-      );
+      crawlConversion.warnForeignClose(repo_id, 'Documents', 'the failure');
     }
     throw err;
   }

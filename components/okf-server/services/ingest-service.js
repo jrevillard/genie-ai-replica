@@ -725,7 +725,7 @@ async function ingestRepoConcepts(repo_id, input, actor) {
     // import's entry would keep the #2520 retry idle on this replica for
     // the rest of the process. (A release without a matching begin would
     // steal ANOTHER import's entry — the registry is ref-counted.)
-    const zipRun = input && input.zip ? require('./crawl-conversion-service').beginZipRun(repo_id) : null;
+    const zipRun = input && input.zip ? require('./crawl-conversion-service').beginZipRun() : null;
     try {
       return await _ingestWithCap(repo_id, input, actor, maxConceptsFromEnv(), span, zipRun);
     } catch (err) {
@@ -1042,11 +1042,24 @@ async function _ingestWithCap(repo_id, input, actor, maxConcepts = maxConceptsFr
   // a run that succeeded). The vocabulary lives in crawl-conversion-service,
   // which requires THIS module — so it is required lazily, at call time, to
   // keep the dependency one-way.
-  const writeZipTerminalRecord = () => {
-    const { closeConversionDurably, failedConversionRecord } = require('./crawl-conversion-service');
+  const closeZipRecord = () => {
+    const { closeConversionDurably, failedConversionRecord, warnForeignClose } = require('./crawl-conversion-service');
     const failed = summary.enqueue_errors.length > 0;
-    if (!failed) {
-      return closeConversionDurably(repo_id, zipStartedAt, {
+    let terminal;
+    if (failed) {
+      const first = summary.enqueue_errors[0] || {};
+      terminal = closeConversionDurably(
+        repo_id,
+        zipStartedAt,
+        failedConversionRecord(
+          Object.assign(new Error(`enqueue failed: ${first.stage || 'unknown'} ${first.concept_id || ''}`.trim()), {
+            code: 'CONVERSION_FAILED'
+          }),
+          { pages_done: zipDone }
+        )
+      );
+    } else {
+      terminal = closeConversionDurably(repo_id, zipStartedAt, {
         status: 'done',
         stage: 'done',
         pages_done: zipDone,
@@ -1056,32 +1069,13 @@ async function _ingestWithCap(repo_id, input, actor, maxConcepts = maxConceptsFr
         finished_at: new Date().toISOString()
       });
     }
-    const first = summary.enqueue_errors[0] || {};
-    return closeConversionDurably(
-      repo_id,
-      zipStartedAt,
-      failedConversionRecord(
-        Object.assign(new Error(`enqueue failed: ${first.stage || 'unknown'} ${first.concept_id || ''}`.trim()), {
-          code: 'CONVERSION_FAILED'
-        }),
-        { pages_done: zipDone }
-      )
-    );
-  };
-  // The zip run's bookkeeping (the handle ingestRepoConcepts took) ends when
-  // the record does: the sweep's idle gate must stop treating the slot as a
-  // live import once the record is terminal.
-  const closeZipRecord = () =>
-    Promise.resolve(writeZipTerminalRecord())
+    return terminal
       .then((closed) => {
         // The slot may no longer be this import's (a converting run took it
         // — #2533): the outcome is then in this log, not on the card. The
         // same signal the crawl and documents paths log.
-        if (closed && !closed.written && !closed.armed) {
-          logger.warn(
-            "Zip conversion record is no longer this run's — the import's outcome is in this log, not on the repository card",
-            { repo_id }
-          );
+        if (!closed.written && !closed.armed) {
+          warnForeignClose(repo_id, 'Zip', "the import's outcome");
         }
       })
       .finally(() => {
@@ -1092,6 +1086,7 @@ async function _ingestWithCap(repo_id, input, actor, maxConcepts = maxConceptsFr
         // no-op, and no other import's entry can be stolen.
         require('./crawl-conversion-service').endZipRun(zipRun);
       });
+  };
   // ZIP CONVERSION RECORD CLOSE — AFTER the curation pass, so the dashboard
   // card does not flip to completed while labels are still landing (live:
   // the card cleared seconds before curation finished, 2026-09-08). With

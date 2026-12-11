@@ -1069,8 +1069,10 @@ describe('producer-service — startDocumentsConversion + run', () => {
       // The close was attempted TWICE (initial + one retry) before giving up.
       expect(closeAttempts).toBe(2);
       // The strand is armed IN THE DATABASE, named by the run's token: any
-      // replica's sweep finds it there.
-      const arm = await mockDb.collection('okf_conversion_arms').document(RID);
+      // replica's sweep finds it there. The arm's identity is the RUN (the
+      // repository AND the token), so two strands on one repository do not
+      // overwrite each other.
+      const arm = await mockDb.collection('okf_conversion_arms').document(`${RID}:${runToken}`);
       expect(arm.repo_id).toBe(RID);
       expect(arm.started_at).toBe(runToken);
       expect(arm.patch).toMatchObject({ status: 'failed', code: 'CONVERSION_FAILED' });
@@ -1082,7 +1084,9 @@ describe('producer-service — startDocumentsConversion + run', () => {
       expect(repoDoc.conversion.status).toBe('failed');
       expect(repoDoc.conversion.error).toBe('db down');
       // The arm is consumed: a closed strand is not armed any more.
-      await expect(mockDb.collection('okf_conversion_arms').document(RID)).rejects.toThrow(/not found/);
+      await expect(mockDb.collection('okf_conversion_arms').document(`${RID}:${runToken}`)).rejects.toThrow(
+        /not found/
+      );
     } finally {
       mockDb.query.mockImplementation(programQueryImpl);
       dbService.getConnection.mockImplementation(() => Promise.resolve(mockDb));

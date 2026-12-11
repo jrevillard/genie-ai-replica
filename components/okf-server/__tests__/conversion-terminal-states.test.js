@@ -237,21 +237,38 @@ describe('conversion sweep vocabulary', () => {
         { repo_id: 'r-zip', status: 'done', started_at: 'T-live' } // terminal — never touched
       ];
       const closed = [];
+      const persistedArms = new Map();
       const db = {
         // Model the AQL server-side: the close writes the row that still
-        // carries the armed run's token, and only if it is not terminal.
+        // carries the armed run's token. The token is the ONLY guard — the
+        // production close states no terminal exclusion (a boot sweep on
+        // another replica merges 'failed' into a record this run owns, and
+        // the run must be able to record its true outcome over that flip).
         query: jest.fn(async (aql, bind) => {
+          // The arms are read by a bare collection scan — the durable copy
+          // every replica's sweep reads (#2525).
+          if (/FOR\s+a\s+IN\s+@@arms\s+RETURN\s+a/.test(aql)) {
+            return { all: async () => [...persistedArms.values()].map((a) => ({ ...a })) };
+          }
           if (!/RETURN 1/.test(aql)) return { all: async () => [] };
-          const terminal = bind.terminal || [];
-          const row = rows.find(
-            (r) => r.repo_id === bind.repo_id && r.started_at === bind.startedAt && !terminal.includes(r.status)
-          );
+          const row = rows.find((r) => r.repo_id === bind.repo_id && r.started_at === bind.startedAt);
           if (!row) return { all: async () => [] };
           row.status = (bind.patch && bind.patch.status) || row.status;
           closed.push(`${row.repo_id}:${row.started_at}`);
           return { all: async () => [1] };
         }),
-        collection: jest.fn(() => collectionHandle())
+        collection: jest.fn(() =>
+          collectionHandle({
+            save: jest.fn(async (doc) => {
+              persistedArms.set(doc._key, doc);
+              return doc;
+            }),
+            remove: jest.fn(async (key) => {
+              persistedArms.delete(key);
+              return { _key: key };
+            })
+          })
+        )
       };
 
       const fresh = await withMockedDb(db);

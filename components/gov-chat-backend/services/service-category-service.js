@@ -183,7 +183,8 @@ class ServiceCategoryService {
   /**
    * Normalizes a language code to its stored form. The storage key of a
    * translation is `${ownerKey}_${LOCALE}`, so the validator's duplicate
-   * detection and the document builder MUST normalize identically.
+   * detection and the stored key both come from this normalizer -- the
+   * connector does no normalization of its own.
    * @param {String} code - The raw language code.
    * @returns {String} The uppercased, trimmed code.
    */
@@ -198,10 +199,28 @@ class ServiceCategoryService {
    * @returns {Array<Object>}
    */
   _normalizedTranslations(translations) {
-    return (translations || []).map((trans) => ({
-      ...trans,
-      languageCode: this._normalizeLocale(trans.languageCode)
+    return (translations || []).map(({ languageCode, translation }) => ({
+      languageCode: this._normalizeLocale(languageCode),
+      translation
     }));
+  }
+
+  /**
+   * Saves an owner's translations through the store and logs the count once.
+   * @param {'category'|'service'} kind
+   * @param {String} ownerKey
+   * @param {Array<Object>} translations
+   * @param {String} englishName
+   * @param {Boolean} replace
+   * @returns {Promise<void>}
+   */
+  async _saveTranslations(kind, ownerKey, translations, englishName, replace) {
+    const normalized = this._normalizedTranslations(translations);
+    const saved =
+      kind === 'category'
+        ? await this.catalogStore.saveCategoryTranslations(ownerKey, normalized, englishName, { replace })
+        : await this.catalogStore.saveServiceTranslations(ownerKey, normalized, englishName, { replace });
+    logger.info(`Upserted ${saved} translations for ${kind} ${ownerKey}`);
   }
 
   /**
@@ -235,13 +254,13 @@ class ServiceCategoryService {
       // on an explicit replace (#2226) — a partial write merges.
       // nameEN stays the SSOT of the EN row — see the catalog-store connector for
       // the merge-vs-replace contract.
-      const saved = await this.catalogStore.saveServiceTranslations(
+      await this._saveTranslations(
+        'service',
         serviceKey,
-        this._normalizedTranslations(payload.translations),
+        payload.translations,
         nameEN,
-        { replace: payload.replaceTranslations === true }
+        payload.replaceTranslations === true
       );
-      logger.info(`Upserted ${saved} translations for serviceId ${serviceKey}`);
 
       return { _key: serviceKey, status: 'updated' };
     } catch (error) {
@@ -1062,13 +1081,13 @@ class ServiceCategoryService {
       // on an explicit replace (#2226) — a partial write merges (same
       // write as the service path — see the catalog-store connector for the
       // merge-vs-replace contract).
-      const saved = await this.catalogStore.saveCategoryTranslations(
+      await this._saveTranslations(
+        'category',
         categoryKey,
-        this._normalizedTranslations(payload.translations),
+        payload.translations,
         nameEN,
-        { replace: payload.replaceTranslations === true }
+        payload.replaceTranslations === true
       );
-      logger.info(`Upserted ${saved} translations for serviceCategoryId ${categoryKey}`);
 
       return { _key: categoryKey, status: 'updated' };
     } catch (error) {

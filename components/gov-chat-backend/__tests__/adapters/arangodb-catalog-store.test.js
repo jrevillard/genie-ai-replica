@@ -5,7 +5,7 @@ const { createCatalogStore } = require('../../src/adapters/arangodb/catalog-stor
 function fakeDb() {
   const query = jest.fn().mockResolvedValue({});
   const collections = {};
-  return { query, collections, collection: jest.fn((name) => (collections[name] ||= {})) };
+  return { query, collection: jest.fn((name) => (collections[name] ||= {})) };
 }
 
 describe('adapters/arangodb catalog-store', () => {

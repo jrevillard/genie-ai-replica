@@ -344,8 +344,11 @@ describe('the conversion strands', () => {
       const { fresh, mockDb } = await withServer(faults);
       await fresh.sweepInterruptedOnce(); // the boot sweep — the one-shot latch is spent
       seedRepo(mockDb, 'r1', { status: 'queued', started_at: 'T1' });
+      // The arm is another replica's: the document key is the sweep's
+      // business — the row carries the run's identity, which is what the
+      // close is scoped to.
       mockDb.collection(ARM_COLLECTION).save({
-        _key: 'r1:T1',
+        _key: 'an-arm-of-another-replica',
         repo_id: 'r1',
         started_at: 'T1',
         patch: FAILED_PATCH,
@@ -359,47 +362,34 @@ describe('the conversion strands', () => {
       expect(Object.keys(arms(mockDb))).toHaveLength(0); // the arm is consumed
     });
 
-    it('the armed close leaves a LIVE record in the same slot alone (#2523)', async () => {
-      // The zip-ingest path takes no reservation and is invisible to the
-      // registry: its 'adding' record is a LIVE conversion that a status-only
-      // guard would flip to failed. The ownership token is what protects it.
-      const faults = { close: 0, wholesale: 0 };
+    it('an arm whose DATABASE write failed is PUBLISHED by the next sweep', async () => {
+      // The database is usually WHY the close failed, so the arm's own write
+      // failed too. The strand stays in this process — and the next sweep
+      // publishes it, so the OTHER replicas can close it as well (#2525).
+      const faults = { close: 2, wholesale: 0 };
       const { fresh, mockDb } = await withServer(faults);
       await fresh.sweepInterruptedOnce(); // the boot sweep — the one-shot latch is spent
-      seedRepo(mockDb, 'r1', { status: 'adding', started_at: 'ZIP-LIVE' });
-      mockDb.collection(ARM_COLLECTION).save({
-        _key: 'r1:T-DEAD',
-        repo_id: 'r1',
-        started_at: 'T-DEAD',
-        patch: FAILED_PATCH,
-        replace: false
-      });
-
-      await fresh.sweepInterruptedOnce();
-
-      expect(readRepo(mockDb, 'r1').conversion.status).toBe('adding'); // untouched
-      expect(readRepo(mockDb, 'r1').conversion.started_at).toBe('ZIP-LIVE');
-    });
-
-    it('a consumed arm is not written again', async () => {
-      // The sweep re-persists only the arms whose DATABASE write failed; an
-      // arm already in the durable copy is not rewritten on every sweep.
-      const faults = { close: 0, wholesale: 0 };
-      const { fresh, mockDb } = await withServer(faults);
-      seedRepo(mockDb, 'r1', { status: 'queued', started_at: 'T1' });
-      mockDb.collection(ARM_COLLECTION).save({
-        _key: 'r1:T1',
-        repo_id: 'r1',
-        started_at: 'T1',
-        patch: FAILED_PATCH,
-        replace: false
-      });
+      seedRepo(mockDb, 'r1', { status: 'adding', started_at: 'T1' });
       const armHandle = mockDb.collection(ARM_COLLECTION);
-      armHandle.save.mockClear();
+      // The arm's own write fails twice (the database is down) …
+      armHandle.save.mockImplementationOnce(async () => {
+        throw new Error('db down');
+      });
+      armHandle.save.mockImplementationOnce(async () => {
+        throw new Error('db down');
+      });
 
+      await fresh.closeConversionDurably('r1', 'T1', FAILED_PATCH);
+      expect(Object.keys(arms(mockDb))).toHaveLength(0); // not published yet
+
+      // … and the next sweep publishes it. The close still fails (the
+      // database is still down), so the strand stays armed — but it is in
+      // the durable copy now, where any replica can find it.
+      faults.close = 1;
       await fresh.sweepInterruptedOnce();
 
-      expect(armHandle.save).not.toHaveBeenCalled(); // the arm was already durable
+      expect(Object.keys(arms(mockDb))).toHaveLength(1); // published
+      expect(readRepo(mockDb, 'r1').conversion.status).toBe('adding'); // not closed yet
     });
   });
 });

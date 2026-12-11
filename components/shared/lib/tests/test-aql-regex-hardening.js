@@ -92,7 +92,8 @@ for (const wrongArity of [
   'RETURN PARSE_IDENTIFIER()',
   // The COLLECT AGGREGATE path calls its handler directly, so it needs
   // the same no-throw guarantee as the expression path (#2534).
-  'FOR u IN users COLLECT AGGREGATE x = DATE_DIFF(u.a) RETURN x'
+  'FOR u IN users COLLECT AGGREGATE x = DATE_DIFF(u.a) RETURN x',
+  'FOR u IN users COLLECT AGGREGATE x = DATE_DIFF(u.a, u.b, u.c) RETURN x'
 ]) {
   try {
     translator.translateQuery(wrongArity, {});

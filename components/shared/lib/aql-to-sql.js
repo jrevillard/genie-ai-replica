@@ -615,18 +615,27 @@ class AqlToSqlTranslator {
     if (match) {
       // The values go through the expression translation: an AQL literal
       // escape becomes its SQL form on the emit path (#2532). The split
-      // itself is still naive (a literal holding a comma or a colon
-      // breaks it) - that is a separate defect (#2549).
-      const key = this._translateExpression(match[1].trim());
+      // itself is naive - a literal holding a comma or a colon breaks it
+      // into fragments that are no longer key/value pairs (#2549). A
+      // fragment without a value must NOT become a SET clause: the
+      // translation would emit a statement that sets the wrong columns,
+      // so the payload is refused instead.
       const updates = match[2].trim();
       const coll = match[3];
       const setPairs = updates
         .split(',')
         .map((p) => {
           const [k, v] = p.split(':').map((s) => s.trim());
+          if (v === undefined) {
+            throw new AqlUnsupportedShapeError(
+              'An UPDATE payload value could not be read: ' +
+                `'${p.trim()}' is not a key/value pair. A literal holding a comma or a colon breaks the payload split.`
+            );
+          }
           return `${k} = ${this._translateExpression(v)}`;
         })
         .join(', ');
+      const key = this._translateExpression(match[1].trim());
       const finalSql = `UPDATE ${coll} SET ${setPairs} WHERE _key = ${key}`;
       logger.debug(`[AQL_TRANSLATE_DIRECT_UPDATE] Translated to: ${finalSql}`);
       return { sql: finalSql, params, type: 'update' };
@@ -831,13 +840,22 @@ class AqlToSqlTranslator {
         if (collect.match(/AGGREGATE\s+/i)) {
           const aggMatch = collect.match(/AGGREGATE\s+(.+)/i);
           if (aggMatch) {
-            selectClause = aggMatch[1]
-              .split(',')
+            selectClause = this._splitTopLevel(aggMatch[1])
               .map((agg) => {
                 const [aggVar, expr] = agg.trim().split('=');
-                const func = expr.match(/(\w+)\(/)[1].toUpperCase();
-                let arg = expr.match(/\(([^)]*)\)/)[1];
-                arg = this._translateExpression(arg);
+                // A fragment that is not a `var = FUNC(arg)` pair is not
+                // readable: the split of the aggregate list can only be
+                // so precise, and a malformed aggregate must not crash
+                // the translator (#2534) - the raw text passes through.
+                const funcMatch = expr && expr.match(/(\w+)\(/);
+                if (!expr || !funcMatch) {
+                  return `${expr || agg.trim()} AS ${aggVar.trim()}`;
+                }
+                const func = funcMatch[1].toUpperCase();
+                const argsMatch = expr.match(/\(([^)]*)\)/);
+                const args = this._splitTopLevel(argsMatch ? argsMatch[1] : '').map((a) =>
+                  this._translateExpression(a.trim())
+                );
                 const funcValue = this.functionMap[func];
                 let aggExpr;
                 if (typeof funcValue === 'function') {
@@ -846,9 +864,9 @@ class AqlToSqlTranslator {
                   // function) would otherwise escape as an unhandled
                   // error: the call must pass through unchanged like
                   // every other wrong-arity call (#2534).
-                  aggExpr = this._applyFunction(funcValue, [arg], expr.trim());
+                  aggExpr = this._applyFunction(funcValue, args, expr.trim());
                 } else {
-                  aggExpr = `${funcValue || func}(${arg})`;
+                  aggExpr = `${funcValue || func}(${args.join(', ')})`;
                 }
                 aggVars.push(aggVar.trim());
                 return `${aggExpr} AS ${aggVar.trim()}`;

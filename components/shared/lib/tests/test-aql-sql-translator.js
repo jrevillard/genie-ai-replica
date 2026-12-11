@@ -56,7 +56,7 @@ const testSuite = [
   {
     description: 'admin-dashboard-service: Get Active Users (Last Day)',
     aql: `LET oneDayAgo = DATE_SUBTRACT(DATE_NOW(), 1, "day") RETURN LENGTH( FOR s IN sessions FILTER s.startTime >= oneDayAgo OR s.active == true COLLECT userId = s.userId RETURN 1 )`,
-    expectedSql: `WITH oneDayAgo AS (DATE_SUB(CURRENT_TIMESTAMP, 1, "day")) SELECT COUNT(*) FROM (SELECT * FROM sessions LET s = @this WHERE s.startTime >= oneDayAgo OR s.active == true GROUP BY s.userId SELECT 1)`,
+    expectedSql: `WITH oneDayAgo AS (SELECT date_add(sysdate(), 'day', -1) AS date) SELECT COUNT(*) FROM (SELECT 1 FROM sessions LET s = @this WHERE s.startTime >= (SELECT date FROM oneDayAgo) OR s.active == true GROUP BY s.userId)`,
     knownIssue: '#2546'
   },
   {
@@ -93,7 +93,7 @@ const testSuite = [
   {
     description: 'chat-history-service: Get User Conversations (Graph Traversal)',
     aql: `FOR edge IN userConversations FILTER edge._from == @userId LET conversation = DOCUMENT(edge._to) FILTER conversation.isArchived == false SORT conversation.updated DESC LIMIT @offset, @limit RETURN conversation`,
-    expectedSql: `WITH conversation AS ((SELECT * FROM undefined WHERE _key = :undefined_key LIMIT 1)) SELECT * FROM (SELECT expand(outE('userConversations').in) FROM :userId WHERE _key = SUBSTRING(:userId, POSITION(:userId, '/') + 1)) WHERE conversation.isArchived == false ORDER BY conversation.updated DESC LIMIT :limit OFFSET :offset SELECT conversation`,
+    expectedSql: `SELECT conversation FROM (SELECT expand(outE('userConversations').in) FROM :userId) LET conversation = @this WHERE conversation.isArchived == false ORDER BY conversation.updated DESC LIMIT :limit OFFSET :offset`,
     knownIssue: '#2551'
   },
   {

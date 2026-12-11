@@ -158,7 +158,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   first publish that failed mid-flow leaves the interrupted-publish retry path intact. Defense in depth: the
   ArangoDB document-lock-timeout class now answers 409 `TRANSITION_CONFLICT` with a retry hint instead of the raw
   500. Single-process by design (one container per deployment); a multi-replica topology would additionally need
-  a DB-level claim, deliberately not built.
+  a DB-level claim, deliberately not built. The direct version-mint endpoint (trigger `manual`/`crawl`) is not
+  under this gate — a mint racing a publish can still double-version through the self-heal (bounded: the second
+  collision answers 409 `MINT_RACE`); pre-existing.
 
 - **Fixed** the head-suite generation stalling at roughly half the requested positives
   (#2478, seen live: ask 50 → kept 20). The per-call diversity seed fed only the off_domain

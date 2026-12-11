@@ -446,26 +446,19 @@ describe('lifecycle transitions — the machine, exhaustively', () => {
   });
 });
 
-// ── #2536 — the publish race (2026-12-11, live on a 4,342-concept repo): ──
-// two concurrent POSTs /lifecycle action=publish both passed the from-state
-// gate (read-then-act), both minted (the mint's self-heal absorbed the
-// unique-index collision and minted N+2), and the loser died on the
-// winner's requeue document locks — an unhandled ArangoError, HTTP 500.
-// The fix: the whole transition serializes per repo (in-process keyed
-// mutex — the loser WAITS, re-reads, and answers through the existing
-// gates), and the lock-timeout class maps to 503 DB_BUSY.
+// #2536 — the per-repo transition mutex; the incident + the design live in
+// lifecycle-service.js (withRepoTransition + the TRANSITION_CONFLICT catch).
+// These tests pin the behaviour: one mint for a double-click, and the
+// lock-timeout class never surfaces as a raw 500.
 describe('#2536 — the publish race: per-repo transition serialization', () => {
   test('two concurrent publishes mint ONCE — the loser waits and answers 409 PUBLISH_NO_CHANGES', async () => {
     seedRepo({ lifecycle_state: 'approve', version: null });
-    // the mock has no AQL engine: the count gate needs its rows, and the
-    // fingerprint pair must mirror the REAL contract (null until a version
-    // exists — version-service.js:133), or the first publish would fall
-    // into the interrupted-publish bypass and never mint.
-    mockDb.query.mockImplementation(async (q) => {
-      const text = typeof q === 'string' ? q : '';
-      if (text.includes('COLLECT WITH COUNT INTO')) return { all: async () => [7] };
-      return { all: async () => [] };
-    });
+    // only the COLLECT count needs a mocked row (the suite's idiom — the
+    // mock really runs the trivial scans). The fingerprint pair mirrors the
+    // REAL contract (null until a version exists — version-service.js:133):
+    // the loser's re-read must see 'live-fp' against version 1, or it would
+    // mint again instead of answering the no-op refusal.
+    mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate
     fingerprintOfCurrentVersion.mockImplementation(async (_rid, v) => (v == null ? null : 'live-fp'));
     // stand in for the REAL mint: bump the registry so the loser's re-read
     // sees the published state (the mocked mintVersion does not write).
@@ -492,12 +485,8 @@ describe('#2536 — the publish race: per-repo transition serialization', () => 
 
   test('the ArangoDB lock-timeout class answers 409 TRANSITION_CONFLICT — never the raw 500', async () => {
     seedRepo({ lifecycle_state: 'approve', version: null });
-    mockDb.query.mockImplementation(async (q) => {
-      const text = typeof q === 'string' ? q : '';
-      if (text.includes('COLLECT WITH COUNT INTO')) return { all: async () => [7] };
-      return { all: async () => [] };
-    });
-    fingerprintOfCurrentVersion.mockImplementation(async (_rid, v) => (v == null ? null : 'live-fp'));
+    // the loser dies at the mint — only the count gate needs a mocked row.
+    mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate
     mintVersion.mockRejectedValueOnce(
       new Error(
         'AQL: timeout waiting to lock key Operation timed out: Timeout waiting to lock key [node #6: UpdateNode] (while executing)'

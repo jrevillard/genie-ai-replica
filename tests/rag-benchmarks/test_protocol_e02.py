@@ -1257,10 +1257,26 @@ def test_e02_m3_c_names_a_marked_row_a_limit_hit_exactly_once():
     assert m3_c["n_limit_hit"] == 3
     assert m3_c["n_answered_rows"] == 0
     assert m3_c["n_admission_refused_rows"] == 0
+    assert m3_c["n_invalid_request_rows"] == 0
     assert m3_c["n_error_rows"] == 0
     # the census agrees: one name per row
     assert sum(stats["C"]["n_limit_hit"] for stats in report["gains"]["per_class"].values()) == 3
     assert sum(stats["C"]["n_answered"] for stats in report["gains"]["per_class"].values()) == 0
+
+
+def test_e02_m3_c_names_the_identity_claim_refusal_its_own_bucket():
+    """The probe's expected terminal (#2505) has its own named bucket beside
+    the admission refusal's — a count surface where the probe rows vanished
+    would under-sum the C rows with no named gap."""
+    c_rows = _c_rows()
+    c_rows["c1"] = dict(c_rows["c1"], outcome="invalid_request")
+    report = _report(c_rows=c_rows)
+    m3_c = report["dimensions"]["M-3"]["C"]["values"]
+    assert m3_c["n_invalid_request_rows"] == 1
+    # The fixture's own error row (c3) stays in the failure family; the
+    # probe's refusal is claimed by NO other bucket.
+    assert m3_c["n_error_rows"] == 1
+    assert m3_c["n_answered_rows"] == 1
 
 
 # ---------------------------------------------------------------------------

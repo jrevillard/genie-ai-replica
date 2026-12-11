@@ -565,6 +565,17 @@ def _c_m3(c_rows: dict) -> dict:
                 and row.get("outcome") == OUTCOME_ADMISSION_REFUSED
                 and not _c_limit_hit(row)
             ),
+            # The body contract's governed refusal — the identity-claim
+            # probe's EXPECTED terminal (#2505). Its own named bucket, beside
+            # the admission refusal's: a count surface where the probe rows
+            # vanished would under-sum len(c_rows) with no named gap.
+            "n_invalid_request_rows": sum(
+                1
+                for row in c_rows.values()
+                if isinstance(row, dict)
+                and row.get("outcome") == OUTCOME_INVALID_REQUEST
+                and not _c_limit_hit(row)
+            ),
             "n_error_rows": sum(
                 1
                 for row in c_rows.values()

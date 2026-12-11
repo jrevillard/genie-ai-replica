@@ -39,7 +39,6 @@ from .drivers import (
     OUTCOME_CONFIGURATION_ERROR,
     OUTCOME_ERROR,
     OUTCOME_HTTP_ERROR,
-    OUTCOME_INVALID_REQUEST,
     OUTCOME_STREAM_ERROR,
 )
 from .evalset import base_case_id

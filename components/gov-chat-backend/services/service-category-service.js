@@ -532,9 +532,9 @@ class ServiceCategoryService {
 
       return { _key: removed._key, status: 'deleted' };
     } catch (error) {
-      // A document deleted between the existence check and the remove
-      // raises a raw driver 404 (no statusCode — the global middleware
-      // would render it a 500). Classify by the canonical predicate.
+      // The connector's remove owns the 404 verdict; a raw driver absence
+      // is still classified by the canonical predicate (the global
+      // middleware would render it a 500).
       this._absenceOrRethrow(error, 'Service', serviceKey, `Error deleting service ${serviceKey}`);
     }
   }

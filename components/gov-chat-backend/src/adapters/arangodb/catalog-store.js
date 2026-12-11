@@ -70,6 +70,9 @@ function createCatalogStore({ getDb }) {
       if (!isExpectedAbsence(error)) throw error;
       const absence = new NotFoundError(`${label} ${key} not found`);
       absence.cause = error;
+      // The retry wrapper grades by errorNum: a routine miss must not log
+      // at ERROR.
+      absence.errorNum = error.errorNum;
       throw absence;
     }
   };
@@ -300,11 +303,11 @@ function createCatalogStore({ getDb }) {
         `);
     },
 
-    findCategory(categoryKey) {
+    async findCategory(categoryKey) {
       return documentOr404('serviceCategories', strictKey(categoryKey, 'serviceCategories', 'Category'), 'Category');
     },
 
-    findService(serviceKey) {
+    async findService(serviceKey) {
       return documentOr404('services', strictKey(serviceKey, 'services', 'Service'), 'Service');
     },
 
@@ -397,6 +400,7 @@ function createCatalogStore({ getDb }) {
           LET service = DOCUMENT(edge._to)
           REMOVE edge IN categoryServices
           REMOVE service IN services
+        FILTER service != null
       `)
           );
 

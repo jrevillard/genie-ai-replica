@@ -186,6 +186,18 @@ describe('adapters/arangodb catalog-store', () => {
       expect(Object.values(db.query.mock.calls[2][0].bindVars)).toContain('services/s1');
     });
 
+    it.each([
+      ['deleteCategoryGraph', 'services/s1'],
+      ['deleteServiceGraph', 'serviceCategories/c1']
+    ])('%s refuses a foreign collection id without touching the db', async (method, id) => {
+      const db = fakeDeleteDb({ _key: 'x' });
+
+      await expect(createCatalogStore({ getDb: () => db })[method](id)).rejects.toMatchObject({ statusCode: 404 });
+      // Fail closed: no cascade ran.
+      expect(db.query).not.toHaveBeenCalled();
+      expect(db.beginTransaction).not.toHaveBeenCalled();
+    });
+
     it('answers the domain 404, with the driver cause, when the document vanished', async () => {
       const db = fakeDeleteDb({ _key: 's1' });
       const driverError = Object.assign(new Error('document not found'), { code: 404, errorNum: 1202 });
@@ -195,8 +207,9 @@ describe('adapters/arangodb catalog-store', () => {
         statusCode: 404,
         cause: driverError
       });
-      // Nothing commits when the document is gone.
+      // Nothing commits when the document is gone: the abort is the mechanism.
       expect(db.trx.commit).not.toHaveBeenCalled();
+      expect(db.trx.abort).toHaveBeenCalledTimes(1);
     });
   });
 });

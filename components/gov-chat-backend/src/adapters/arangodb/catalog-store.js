@@ -296,11 +296,11 @@ function createCatalogStore({ getDb }) {
     },
 
     findCategory(categoryKey) {
-      return documentOr404('serviceCategories', categoryKey, 'Category');
+      return documentOr404('serviceCategories', strictKey(categoryKey, 'serviceCategories', 'Category'), 'Category');
     },
 
     findService(serviceKey) {
-      return documentOr404('services', serviceKey, 'Service');
+      return documentOr404('services', strictKey(serviceKey, 'services', 'Service'), 'Service');
     },
 
     // The collection and the field are literal on purpose: the ArcadeDB

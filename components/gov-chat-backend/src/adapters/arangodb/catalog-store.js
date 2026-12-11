@@ -321,16 +321,17 @@ function createCatalogStore({ getDb }) {
     async searchCategoriesAndServices(locale, query) {
       // Any case is accepted, and the term is a LITERAL: % and _ are escaped
       // so a search for "50%" cannot match everything.
-      const lowerQuery = String(query).toLowerCase();
-      const pattern = `%${escapeLikePattern(lowerQuery)}%`;
-      // An empty term matches nothing: the policy belongs to the capability,
-      // not only to its one caller.
+      // Normalized and checked BEFORE anything is built: null, undefined and
+      // whitespace are "no term" (an empty term matches nothing - the policy
+      // belongs to the capability, not only to its one caller).
+      const lowerQuery = query == null ? '' : String(query).trim().toLowerCase();
       if (!lowerQuery) return { categories: [], services: [] };
+      const pattern = `%${escapeLikePattern(lowerQuery)}%`;
       const cursor = await getDb().query(aql`
         LET matchingCategories = (
           FOR trans IN serviceCategoryTranslations
             FILTER LOWER(trans.languageCode) == ${lowerLocale(locale)}
-            FILTER LOWER(trans.translation) LIKE ${pattern} ESCAPE '\\\\'
+            FILTER LOWER(trans.translation) LIKE ${pattern}
             LET category = DOCUMENT(CONCAT('serviceCategories/', trans.serviceCategoryId))
             FILTER category != null
             SORT category.order ASC
@@ -344,7 +345,7 @@ function createCatalogStore({ getDb }) {
         LET matchingServices = (
           FOR trans IN serviceTranslations
             FILTER LOWER(trans.languageCode) == ${lowerLocale(locale)}
-            FILTER LOWER(trans.translation) LIKE ${pattern} ESCAPE '\\\\'
+            FILTER LOWER(trans.translation) LIKE ${pattern}
             LET service = DOCUMENT(CONCAT('services/', trans.serviceId))
             FILTER service != null
             LET categoryTrans = FIRST(

@@ -106,7 +106,7 @@ describe('adapters/arangodb catalog-store', () => {
 
     const [template] = db.query.mock.calls[0];
     // The locale reaches both translation filters, normalized by the adapter.
-    expect(template.query.match(/languageCode\) == @/g).length).toBeGreaterThanOrEqual(2);
+    expect(template.query.match(/languageCode\) == @/g) ?? []).toHaveLength(2);
     expect(Object.values(template.bindVars)).toEqual(expect.arrayContaining(['serviceCategories/c1', 'fr']));
 
     // A copied multi-segment id is a miss, with no query at all.
@@ -160,7 +160,8 @@ describe('adapters/arangodb catalog-store', () => {
     // Both entity kinds are really searched.
     expect(template.query).toContain('IN serviceCategoryTranslations');
     expect(template.query).toContain('IN serviceTranslations');
-    expect(template.query.match(/languageCode\) == @/g).length).toBeGreaterThanOrEqual(2);
+    // The two entity loops and the category display-name lookup.
+    expect(template.query.match(/languageCode\) == @/g) ?? []).toHaveLength(3);
     expect(Object.values(template.bindVars)).toEqual(expect.arrayContaining(['fr', '%tax%']));
   });
 
@@ -172,7 +173,6 @@ describe('adapters/arangodb catalog-store', () => {
 
     const pattern = Object.values(db.query.mock.calls[0][0].bindVars).find((value) => String(value).includes('50'));
     expect(pattern).toBe('%50\\%%');
-    expect(db.query.mock.calls[0][0].query).toContain('ESCAPE');
   });
 
   it('runs the GC pass only on an explicit replace', async () => {

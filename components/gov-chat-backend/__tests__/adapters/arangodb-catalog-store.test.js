@@ -194,6 +194,17 @@ describe('adapters/arangodb catalog-store', () => {
       expect(db.trx.commit).toHaveBeenCalled();
     });
 
+    it('aborts, never commits, when the append fails midway', async () => {
+      const db = fakeWriteDb();
+      db.query.mockResolvedValue({ next: jest.fn().mockResolvedValue(7) });
+      db.collection('services').save.mockRejectedValueOnce(new Error('boom'));
+
+      await expect(createCatalogStore({ getDb: () => db }).appendService('cat1', 'S')).rejects.toThrow('boom');
+
+      expect(db.trx.abort).toHaveBeenCalledTimes(1);
+      expect(db.trx.commit).not.toHaveBeenCalled();
+    });
+
     it('appends a service with its ordered category edge in one transaction', async () => {
       const db = fakeWriteDb();
       db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(2) });
@@ -214,7 +225,7 @@ describe('adapters/arangodb catalog-store', () => {
       expect(db.trx.commit).toHaveBeenCalled();
     });
 
-    it('stores the category document and renames it by bare key', async () => {
+    it('renames a category by bare key', async () => {
       const db = fakeWriteDb();
       const store = createCatalogStore({ getDb: () => db });
 
@@ -315,12 +326,18 @@ describe('adapters/arangodb catalog-store', () => {
     });
 
     it('refuses a foreign collection id on the write paths too', async () => {
-      const db = fakeDb();
+      const collections = {};
+      const db = {
+        collection: jest.fn((name) => (collections[name] ||= { update: jest.fn() })),
+        query: jest.fn()
+      };
       const store = createCatalogStore({ getDb: () => db });
 
       await expect(store.renameService('serviceCategories/x', 'n')).rejects.toMatchObject({ statusCode: 404 });
       await expect(store.renameCategory('services/x', 'n')).rejects.toMatchObject({ statusCode: 404 });
-      expect(db.query).not.toHaveBeenCalled();
+      // The renames write through collection().update(): that is what must not run.
+      expect(collections.services.update).not.toHaveBeenCalled();
+      expect(collections.serviceCategories.update).not.toHaveBeenCalled();
     });
 
     it('answers the domain 404, with the driver cause, when the document vanished', async () => {

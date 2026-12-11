@@ -50,7 +50,9 @@
 // @property {(serviceId: string, nameEN: string) => Promise<Object>} renameService
 //   Renames a service document, returning the updated one.
 // @property {(categoryId: string) => Promise<Object>} deleteCategoryGraph
-//   Removes a category, its services and every row and edge that hangs off them, in one transaction; returns the removed document.
+//   Removes a category, its services and every row and edge that hangs off them, in one transaction; returns the removed document. Rejects with the domain 404 when the category is absent.
 // @property {(serviceId: string) => Promise<Object>} deleteServiceGraph
-//   Removes a service and every row and edge that hangs off it, in one transaction; returns the removed document.
+//   Removes a service and every row and edge that hangs off it, in one transaction; returns the removed document. Rejects with the domain 404 when the service is absent.
+//
+// Implemented by adapters/arangodb/catalog-store.
 module.exports = {};

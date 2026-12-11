@@ -94,6 +94,20 @@ describe('QueryService scope-catalog port', () => {
     expect(connector.resolveServiceIds).not.toHaveBeenCalled();
   });
 
+  it('skips the service lookup in the mixed case (services carried, category missing)', async () => {
+    const service = freshService();
+    const connector = fakeConnector({ resolveCategoryId: jest.fn().mockResolvedValue('cat-1') });
+    service.scopeCatalog = connector;
+
+    await service.resolveMissingScopeIds({
+      serviceId: 'svc-1',
+      context: { categoryLabel: 'Taxes', serviceLabels: ['A'] }
+    });
+
+    expect(connector.resolveCategoryId).toHaveBeenCalledWith('Taxes');
+    expect(connector.resolveServiceIds).not.toHaveBeenCalled();
+  });
+
   it('resolves only the half the request is missing', async () => {
     const service = freshService();
     const connector = fakeConnector({ resolveServiceIds: jest.fn().mockResolvedValue(['svc-9']) });

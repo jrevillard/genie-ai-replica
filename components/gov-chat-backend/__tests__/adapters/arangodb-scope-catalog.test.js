@@ -55,6 +55,7 @@ describe('adapters/arangodb scope-catalog', () => {
     const ids = await createScopeCatalog({ getDb: () => db }).resolveServiceIds(['Tomato', 'Maize']);
 
     expect(ids).toEqual(['svc-1', 'svc-2']);
+    expect(collectionsOf(db)).toEqual(['serviceTranslations', 'services']);
     expect(db.query).toHaveBeenCalledTimes(2);
     // The fallback is fed the unmatched label only: 'Tomato' already resolved.
     expect(Object.values(db.query.mock.calls[1][0].bindVars)).toContainEqual(['Maize']);

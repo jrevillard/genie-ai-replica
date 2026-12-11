@@ -13,6 +13,9 @@ const { NotFoundError } = require('../../domain/errors');
  */
 function createCatalogStore({ getDb }) {
   const all = (query) => drain(getDb(), query);
+  // The translation rows carry lower-case codes: the adapter owns the
+  // normalization so every method accepts any case.
+  const lowerLocale = (locale) => String(locale).toLowerCase();
 
   // The EN row always comes from the English name (the SSOT).
   // `languageCode` is expected already normalized by the caller (the catalog
@@ -71,6 +74,50 @@ function createCatalogStore({ getDb }) {
   };
 
   return {
+    async findCategoryWithServices(categoryId, locale) {
+      const categoryKey = documentKey(categoryId);
+      // Only the collection's own prefix is accepted: a copied multi-segment id
+      // must be a miss, not another category.
+      if (
+        typeof categoryId === 'string' &&
+        categoryId.includes('/') &&
+        categoryId !== `serviceCategories/${categoryKey}`
+      ) {
+        return null;
+      }
+      const cursor = await getDb().query(aql`
+        LET category = DOCUMENT(${'serviceCategories/' + categoryKey})
+        LET categoryTranslation = FIRST(
+          FOR trans IN serviceCategoryTranslations
+            FILTER trans.serviceCategoryId == category._key
+            FILTER LOWER(trans.languageCode) == ${lowerLocale(locale)}
+            RETURN trans.translation
+        )
+        LET services = (
+          FOR edge IN categoryServices
+            FILTER edge._from == ${'serviceCategories/' + categoryKey}
+            FOR service IN services
+              FILTER service._id == edge._to
+              LET serviceTranslation = FIRST(
+                FOR trans IN serviceTranslations
+                  FILTER trans.serviceId == service._key
+                  FILTER LOWER(trans.languageCode) == ${lowerLocale(locale)}
+                  RETURN trans.translation
+              )
+              SORT edge.order ASC
+              RETURN serviceTranslation
+        )
+        // An unknown id must answer 404, not a row of null fields.
+        FILTER category != null
+        RETURN {
+          catKey: category._key,
+          name: categoryTranslation,
+          children: services
+        }
+      `);
+      return cursor.next();
+    },
+
     listCategoriesWithServices(localeCode) {
       return all(aql`
       FOR category IN serviceCategories
@@ -78,12 +125,12 @@ function createCatalogStore({ getDb }) {
         LET categoryTranslations = (
           FOR trans IN serviceCategoryTranslations
             FILTER trans.serviceCategoryId == category._key
-            FILTER LOWER(trans.languageCode) IN [ ${localeCode}, 'en' ]
+            FILTER LOWER(trans.languageCode) IN [ ${lowerLocale(localeCode)}, 'en' ]
             RETURN { code: LOWER(trans.languageCode), translation: trans.translation }
         )
         LET categoryTranslation = FIRST(
           FOR t IN categoryTranslations
-            FILTER t.code == ${localeCode}
+            FILTER t.code == ${lowerLocale(localeCode)}
             RETURN t.translation
         )
         LET categoryTranslationEN = FIRST(
@@ -117,12 +164,12 @@ function createCatalogStore({ getDb }) {
               LET serviceTranslations = (
                 FOR trans IN serviceTranslations
                   FILTER trans.serviceId == service._key
-                  FILTER LOWER(trans.languageCode) IN [ ${localeCode}, 'en' ]
+                  FILTER LOWER(trans.languageCode) IN [ ${lowerLocale(localeCode)}, 'en' ]
                   RETURN { code: LOWER(trans.languageCode), translation: trans.translation }
               )
               LET serviceTranslation = FIRST(
                 FOR t IN serviceTranslations
-                  FILTER t.code == ${localeCode}
+                  FILTER t.code == ${lowerLocale(localeCode)}
                   RETURN t.translation
               )
               LET serviceTranslationEN = FIRST(
@@ -160,12 +207,12 @@ function createCatalogStore({ getDb }) {
               LET categoryTranslations = (
                   FOR trans IN serviceCategoryTranslations
                       FILTER trans.serviceCategoryId == category._key
-                      FILTER LOWER(trans.languageCode) IN [ ${localeCode}, 'en' ]
+                      FILTER LOWER(trans.languageCode) IN [ ${lowerLocale(localeCode)}, 'en' ]
                       RETURN { code: LOWER(trans.languageCode), translation: trans.translation }
               )
               LET categoryTranslation = FIRST(
                   FOR t IN categoryTranslations
-                      FILTER t.code == ${localeCode}
+                      FILTER t.code == ${lowerLocale(localeCode)}
                       RETURN t.translation
               )
               LET categoryTranslationEN = FIRST(
@@ -197,12 +244,12 @@ function createCatalogStore({ getDb }) {
                           LET serviceTranslations = (
                               FOR trans IN serviceTranslations
                                   FILTER trans.serviceId == service._key
-                                  FILTER LOWER(trans.languageCode) IN [ ${localeCode}, 'en' ]
+                                  FILTER LOWER(trans.languageCode) IN [ ${lowerLocale(localeCode)}, 'en' ]
                                   RETURN { code: LOWER(trans.languageCode), translation: trans.translation }
                           )
                           LET serviceTranslation = FIRST(
                               FOR t IN serviceTranslations
-                                  FILTER t.code == ${localeCode}
+                                  FILTER t.code == ${lowerLocale(localeCode)}
                                   RETURN t.translation
                           )
                           LET serviceTranslationEN = FIRST(

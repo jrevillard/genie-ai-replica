@@ -12,11 +12,7 @@ const BUILTIN_ROLE_FILTER = `${BUILTIN_ROLES.map((role) => `r != "${role}"`).joi
 // One soft-delete policy for every query below.
 const NON_DELETED = 'u.deleted != true';
 
-// Escape LIKE wildcards so a user-supplied search term matches literally;
-// ArangoDB LIKE treats % and _ as wildcards unless backslash-escaped.
-function escapeLikePattern(value) {
-  return value.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_');
-}
+const { escapeLikePattern } = require('./like-pattern');
 
 const COUNT_USERS_AQL = `
   RETURN LENGTH(FOR u IN users FILTER ${NON_DELETED} RETURN 1)

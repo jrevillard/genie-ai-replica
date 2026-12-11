@@ -31,6 +31,8 @@
 // @property {(locale: string) => Promise<Array<Object>>} listAdminCategoriesWithServices
 //   The admin variant of the tree: detailed services, and the display name is
 //   the locale's translation only (no EN fallback by design).
+// @property {(locale: string, query: string) => Promise<{categories: Array<Object>, services: Array<Object>}>} searchCategoriesAndServices
+//   The entities whose translation contains the term (any case, treated as a LITERAL), each with its key and name (and its category for a service), ordered like the tree.
 // @property {(categoryKey: string) => Promise<Array<{lang: string, text: string}>>} findCategoryTranslations
 //   Every translation row of the category, locale lower-cased for the client.
 // @property {(serviceKey: string) => Promise<Array<{lang: string, text: string}>>} findServiceTranslations

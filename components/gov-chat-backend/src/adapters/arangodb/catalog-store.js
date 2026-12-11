@@ -7,6 +7,7 @@ const { drain } = require('./cursor');
 const { documentKey, strictDocumentKey } = require('./document-key');
 const { inTransaction } = require('./transaction');
 const { localeKey, localeFilter } = require('../../domain/catalog/locale');
+const { escapeLikePattern } = require('./like-pattern');
 const { isExpectedAbsence } = require('../../../shared-lib/arango-absence');
 const { NotFoundError, ValidationError } = require('../../domain/errors');
 
@@ -315,6 +316,73 @@ function createCatalogStore({ getDb }) {
                   children: services
               }
         `);
+    },
+
+    async searchCategoriesAndServices(locale, query) {
+      // Any case is accepted, and the term is a LITERAL: % and _ are escaped
+      // so a search for "50%" cannot match everything.
+      // Normalized and checked BEFORE anything is built: null, undefined and
+      // whitespace are "no term" (an empty term matches nothing - the policy
+      // belongs to the capability, not only to its one caller).
+      const lowerQuery = query == null ? '' : String(query).trim().toLowerCase();
+      if (!lowerQuery) return { categories: [], services: [] };
+      const pattern = `%${escapeLikePattern(lowerQuery)}%`;
+      const cursor = await getDb().query(aql`
+        LET matchingCategories = (
+          FOR trans IN serviceCategoryTranslations
+            FILTER LOWER(trans.languageCode) == ${lowerLocale(locale)}
+            FILTER LOWER(trans.translation) LIKE ${pattern}
+            LET category = DOCUMENT(CONCAT('serviceCategories/', trans.serviceCategoryId))
+            FILTER category != null
+            SORT category.order ASC
+            RETURN {
+              type: 'category',
+              key: category._key,
+              name: trans.translation
+            }
+        )
+
+        LET matchingServices = (
+          FOR trans IN serviceTranslations
+            FILTER LOWER(trans.languageCode) == ${lowerLocale(locale)}
+            FILTER LOWER(trans.translation) LIKE ${pattern}
+            LET service = DOCUMENT(CONCAT('services/', trans.serviceId))
+            FILTER service != null
+            LET categoryTrans = FIRST(
+              FOR catTrans IN serviceCategoryTranslations
+                FILTER catTrans.serviceCategoryId == service.categoryId
+                FILTER LOWER(catTrans.languageCode) == ${lowerLocale(locale)}
+                RETURN catTrans.translation
+            )
+            // ONE ordering contract (#1184): the categoryServices edge is
+            // the only writer of a service's order (the API write path
+            // sets it there — see createServiceWithTranslations); a
+            // service document carries no order of its own. Sorting on the
+            // edge keeps this endpoint's per-category order identical to
+            // the tree endpoints' instead of sorting on a field only the
+            // seed script writes (null on API-created services, which
+            // ArangoDB sorts before every number).
+            LET serviceEdge = FIRST(
+              FOR e IN categoryServices
+                FILTER e._to == service._id
+                RETURN e
+            )
+            SORT serviceEdge.order ASC
+            RETURN {
+              type: 'service',
+              key: service._key,
+              name: trans.translation,
+              categoryKey: service.categoryId,
+              categoryName: categoryTrans
+            }
+        )
+
+        RETURN {
+          categories: matchingCategories,
+          services: matchingServices
+        }
+      `);
+      return cursor.next();
     },
 
     async findCategory(categoryKey) {

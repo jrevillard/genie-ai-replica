@@ -328,23 +328,24 @@ function createCatalogStore({ getDb }) {
     // The collection and the field are literal on purpose: the ArcadeDB
     // AQL-to-SQL translator cannot rewrite a dynamic collection or attribute
     // (shared/lib/tests pins this form as translatable).
-    findCategoryTranslations(categoryKey) {
+    async findCategoryTranslations(categoryKey) {
       return all(aql`
         FOR trans IN serviceCategoryTranslations
-          FILTER trans.serviceCategoryId == ${documentKey(categoryKey)}
+          FILTER trans.serviceCategoryId == ${strictKey(categoryKey, 'serviceCategories', 'Category')}
           RETURN { lang: LOWER(trans.languageCode), text: trans.translation }
       `);
     },
 
-    findServiceTranslations(serviceKey) {
+    async findServiceTranslations(serviceKey) {
       return all(aql`
         FOR trans IN serviceTranslations
-          FILTER trans.serviceId == ${documentKey(serviceKey)}
+          FILTER trans.serviceId == ${strictKey(serviceKey, 'services', 'Service')}
           RETURN { lang: LOWER(trans.languageCode), text: trans.translation }
       `);
     },
 
-    saveCategoryTranslations(categoryKey, translations, englishName, options) {
+    async saveCategoryTranslations(categoryId, translations, englishName, options) {
+      const categoryKey = strictKey(categoryId, 'serviceCategories', 'Category');
       const { replace = false } = options || {};
       return upsertTranslations(
         'serviceCategoryTranslations',
@@ -356,9 +357,71 @@ function createCatalogStore({ getDb }) {
       );
     },
 
-    saveServiceTranslations(serviceKey, translations, englishName, options) {
+    async saveServiceTranslations(serviceId, translations, englishName, options) {
+      const serviceKey = strictKey(serviceId, 'services', 'Service');
       const { replace = false } = options || {};
       return upsertTranslations('serviceTranslations', 'serviceId', serviceKey, translations, englishName, replace);
+    },
+
+    // --- catalog structure writes: order, documents and edges ---------------
+
+    // The order a new row gets: one past the current maximum, 1 when the
+    // collection is empty. Order is storage layout (a document field for the
+    // categories, an edge field for the services), so the arithmetic lives
+    // with the collections it reads.
+
+    async appendCategory(nameEN) {
+      const db = getDb();
+      // One unit (not isolated: two concurrent appends can still read the
+      // same MAX(order); the tree has no tie-break - pre-existing).
+      return inTransaction(db, ['serviceCategories'], async (trx) => {
+        const order = await trx.step(async () => {
+          const cursor = await db.query(aql`
+            FOR c IN serviceCategories
+              COLLECT AGGREGATE top = MAX(c.order)
+              RETURN top
+          `);
+          return ((await cursor.next()) || 0) + 1;
+        });
+        return trx.step(() => db.collection('serviceCategories').save({ order, nameEN }));
+      });
+    },
+
+    async appendService(categoryId, nameEN) {
+      const db = getDb();
+      const key = strictKey(categoryId, 'serviceCategories', 'Category');
+      return inTransaction(db, ['services', 'categoryServices'], async (trx) => {
+        const order = await trx.step(async () => {
+          const cursor = await db.query(aql`
+            FOR edge IN categoryServices
+              FILTER edge._from == ${'serviceCategories/' + key}
+              COLLECT AGGREGATE top = MAX(edge.order)
+              RETURN top
+          `);
+          return ((await cursor.next()) || 0) + 1;
+        });
+        const saved = await trx.step(() => db.collection('services').save({ categoryId: key, nameEN }));
+        await trx.step(() =>
+          db.collection('categoryServices').save({
+            _from: `serviceCategories/${key}`,
+            _to: `services/${saved._key}`,
+            order
+          })
+        );
+        return saved;
+      });
+    },
+
+    async renameCategory(categoryKey, nameEN) {
+      return getDb()
+        .collection('serviceCategories')
+        .update(strictKey(categoryKey, 'serviceCategories', 'Category'), { nameEN });
+    },
+
+    async renameService(serviceKey, nameEN) {
+      return getDb()
+        .collection('services')
+        .update(strictKey(serviceKey, 'services', 'Service'), { nameEN });
     },
 
     // The cascade delete of a category: every row that hangs off it goes

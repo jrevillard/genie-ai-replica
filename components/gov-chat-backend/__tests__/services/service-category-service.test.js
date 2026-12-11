@@ -116,6 +116,7 @@ beforeEach(() => {
 });
 
 describe('ServiceCategoryService', () => {
+  afterEach(() => jest.restoreAllMocks());
   beforeEach(async () => {
     await service.init();
   });
@@ -134,13 +135,10 @@ describe('ServiceCategoryService', () => {
       await expect(svc.init()).rejects.toThrow(/does not implement the catalog-store port/);
     });
 
-    it('should initialize the collections it uses', async () => {
-      expect(mockDb.collection).toHaveBeenCalledWith('serviceCategories');
-      expect(mockDb.collection).toHaveBeenCalledWith('services');
-      expect(mockDb.collection).toHaveBeenCalledWith('categoryServices');
-      // A lookup that re-created the collection on every access would leave
-      // the service writing to a handle no test can reach.
-      expect(mockDb.collection).toHaveBeenCalledTimes(3);
+    it('initializes without reaching for a collection handle', async () => {
+      // The connector owns the collections: the service holds the db handle
+      // (the search query) and the port, nothing else.
+      expect(mockDb.collection).not.toHaveBeenCalled();
       expect(service.initialized).toBe(true);
     });
 
@@ -1069,6 +1067,16 @@ describe('ServiceCategoryService', () => {
       expect(mockServiceCategories.save).toHaveBeenCalledWith(
         expect.objectContaining({ order: 4, nameEN: 'New Category' })
       );
+    });
+
+    it('delegates the category creation to the catalog store', async () => {
+      const append = jest.spyOn(service.catalogStore, 'appendCategory').mockResolvedValue({ _key: 'cat-new' });
+      jest.spyOn(service, 'updateCategoryWithTranslations').mockResolvedValue({});
+
+      const result = await service.createCategory({ nameEN: 'New Category' });
+
+      expect(append).toHaveBeenCalledWith('New Category');
+      expect(result).toEqual({ _key: 'cat-new' });
     });
 
     it('should throw ValidationError when nameEN is missing', async () => {

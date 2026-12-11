@@ -1085,14 +1085,15 @@ describe('adapters/arangodb conversation-store', () => {
     db.beginTransaction = jest.fn().mockResolvedValue(trx);
     const store = createConversationStore({ getDb: () => db });
 
-    await store.deleteFolderGraph({ folderId: 'folders/f1', linkKeys: ['e1', 'e2'], reparentChildren: true });
+    await store.deleteFolderGraph({ folderId: 'folders/f1', linkKeys: ['e1', 'e2'], reparentKeys: ['c1'] });
 
     const templates = db.query.mock.calls.map(([template]) => template);
     const links = templates.find((template) => template.query.includes('FILTER edge._key IN @'));
     expect(links.bindVars).toMatchObject({ value0: ['e1', 'e2'] });
     const userEdges = templates.find((template) => template.query.includes('REMOVE edge IN userFolders'));
     expect(Object.values(userEdges.bindVars)).toContain('folders/f1');
-    expect(templates.some((template) => template.query.includes('parentFolderId: null'))).toBe(true);
+    const reparent = templates.find((template) => template.query.includes('parentFolderId: null'));
+    expect(reparent.bindVars).toMatchObject({ value0: ['c1'] });
     expect(folders.remove).toHaveBeenCalledWith('f1');
     expect(trx.commit).toHaveBeenCalled();
   });
@@ -1103,7 +1104,7 @@ describe('adapters/arangodb conversation-store', () => {
     const trx = fakeTransaction();
     db.beginTransaction = jest.fn().mockResolvedValue(trx);
 
-    await createConversationStore({ getDb: () => db }).deleteFolderGraph({ folderId: 'f2', reparentChildren: false });
+    await createConversationStore({ getDb: () => db }).deleteFolderGraph({ folderId: 'f2' });
 
     expect(db.query.mock.calls.map(([template]) => template.query).join('\n')).not.toContain('parentFolderId: null');
   });

@@ -43,9 +43,6 @@ class ChatHistoryService {
       this.userConversations = this.db.collection('userConversations');
       this.conversationCategories = this.db.collection('conversationCategories');
       this.queryMessages = this.db.collection('queryMessages');
-      this.folders = this.db.collection('folders');
-      this.userFolders = this.db.collection('userFolders');
-      this.folderConversations = this.db.collection('folderConversations');
 
       // The conversation-store port's connector, shape-checked at wiring: a
       // connector missing a method must fail here, naming it, not 500 later.
@@ -943,12 +940,17 @@ class ChatHistoryService {
         throw new ForbiddenError('You do not have permission to delete this folder');
       }
 
-      const conversationLinks = await this.conversationStore.findFolderConversationLinks(folderId);
-      const childFolders = await this.conversationStore.findChildFolderKeys(folderId);
+      // Independent reads: one latency unit.
+      const [conversationLinks, childFolders] = await Promise.all([
+        this.conversationStore.findFolderConversationLinks(folderId),
+        this.conversationStore.findChildFolderKeys(folderId)
+      ]);
 
       // The contained work runs BEFORE the folder transaction: a conversation
       // or child deletion owns its own transaction and must never interleave
       // with this one (a nested transaction on the same collections deadlocks).
+      // A child that survives is handed back for reparenting, never orphaned.
+      const survivors = [];
       if (deleteContents) {
         for (const link of conversationLinks) {
           try {
@@ -960,28 +962,14 @@ class ChatHistoryService {
         for (const childKey of childFolders) {
           if (visited.has(childKey)) {
             logger.warn(`Folder cycle at ${childKey}: skipping its recursive deletion`);
+            survivors.push(childKey);
             continue;
           }
-          visited.add(childKey);
           try {
-            await this.deleteFolder(childKey, userId, true, userKey, visited);
+            await this.deleteFolder(childKey, userId, deleteContents, userKey, visited);
           } catch (error) {
             logger.warn(`Error deleting child folder ${childKey}: ${error.message}`);
-            // The parent is going anyway: leave the survivor reachable --
-            // but only for a caller who can access it, and never failing the
-            // parent's deletion (a concurrent delete answers 1202).
-            try {
-              if (await this.conversationStore.hasFolderAccess(childKey, userKey)) {
-                await this.conversationStore.updateFolder(childKey, {
-                  parentFolderId: null,
-                  updated: new Date().toISOString()
-                });
-              }
-            } catch (rehomeError) {
-              if (rehomeError.errorNum !== 1202) {
-                logger.warn(`Could not re-home child folder ${childKey}: ${rehomeError.message}`);
-              }
-            }
+            survivors.push(childKey);
           }
         }
       }
@@ -990,7 +978,7 @@ class ChatHistoryService {
       await this.conversationStore.deleteFolderGraph({
         folderId,
         linkKeys: conversationLinks.map((link) => link.edgeKey),
-        reparentChildren: !deleteContents
+        reparentKeys: deleteContents ? survivors : childFolders
       });
 
       logger.info(`Folder ${folderId} deleted with ${conversationLinks.length} conversation links`);

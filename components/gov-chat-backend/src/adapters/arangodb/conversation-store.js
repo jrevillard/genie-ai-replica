@@ -4,6 +4,7 @@
 const { aql } = require('arangojs');
 const { documentKey } = require('./document-key');
 const { NotFoundError } = require('../../domain/errors');
+const { isExpectedAbsence } = require('../../../shared-lib/arango-absence');
 
 // One transaction lifecycle for the connector's multi-write operations.
 async function inTransaction(db, write, action) {
@@ -899,11 +900,15 @@ function createConversationStore({ getDb }) {
       `);
     },
 
-    async deleteFolderGraph({ folderId, linkKeys = [], reparentChildren = false }) {
+    async deleteFolderGraph({ folderId, linkKeys = [], reparentKeys = [] }) {
       const db = getDb();
       const folderKey = documentKey(folderId);
       const folderFullId = `folders/${folderKey}`;
-      return inTransaction(db, ['folders', 'userFolders', 'folderConversations'], async (trx) => {
+      // Only what this call writes is locked.
+      const write = ['folders', 'userFolders'];
+      if (linkKeys.length > 0) write.push('folderConversations');
+
+      return inTransaction(db, write, async (trx) => {
         if (linkKeys.length > 0) {
           // One query: an edge already gone is simply not matched.
           await trx.step(() =>
@@ -921,11 +926,12 @@ function createConversationStore({ getDb }) {
               REMOVE edge IN userFolders
           `)
         );
-        if (reparentChildren) {
+        if (reparentKeys.length > 0) {
+          // The caller knows the keys: no collection scan.
           await trx.step(() =>
             db.query(aql`
               FOR folder IN folders
-                FILTER folder.parentFolderId == ${folderKey}
+                FILTER folder._key IN ${reparentKeys}
                 UPDATE folder WITH { parentFolderId: null } IN folders
             `)
           );
@@ -934,8 +940,8 @@ function createConversationStore({ getDb }) {
           try {
             await db.collection('folders').remove(folderKey);
           } catch (error) {
-            // A concurrent delete already did it.
-            if (error.errorNum !== 1202) throw error;
+            // Idempotent: a concurrent delete already did it (the port says so).
+            if (!isExpectedAbsence(error)) throw error;
           }
         });
       });

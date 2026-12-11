@@ -141,9 +141,6 @@ describe('ChatHistoryService', () => {
       expect(mockDb.collection).toHaveBeenCalledWith('userConversations');
       expect(mockDb.collection).toHaveBeenCalledWith('conversationCategories');
       expect(mockDb.collection).toHaveBeenCalledWith('queryMessages');
-      expect(mockDb.collection).toHaveBeenCalledWith('folders');
-      expect(mockDb.collection).toHaveBeenCalledWith('userFolders');
-      expect(mockDb.collection).toHaveBeenCalledWith('folderConversations');
       expect(chatHistoryService.initialized).toBe(true);
     });
 
@@ -627,16 +624,16 @@ describe('ChatHistoryService', () => {
         jest.spyOn(store, 'hasFolderAccess').mockResolvedValue(true);
         jest.spyOn(store, 'findFolderConversationLinks').mockResolvedValue([]);
         jest.spyOn(store, 'findChildFolderKeys').mockResolvedValueOnce(['child-1']).mockResolvedValue([]);
-        const update = jest.spyOn(store, 'updateFolder').mockResolvedValue({});
         // The child's own graph deletion fails (a db error, not an access denial).
-        jest
+        const graph = jest
           .spyOn(store, 'deleteFolderGraph')
           .mockRejectedValueOnce(new Error('db error'))
           .mockResolvedValue(undefined);
 
         await chatHistoryService.deleteFolder('folder-1', 'user-1', true, 'key-9');
 
-        expect(update).toHaveBeenCalledWith('child-1', expect.objectContaining({ parentFolderId: null }));
+        // The survivor is reparented by the parent's own transaction.
+        expect(graph).toHaveBeenLastCalledWith(expect.objectContaining({ reparentKeys: ['child-1'] }));
       });
 
       it('should throw ForbiddenError when user lacks permission', async () => {

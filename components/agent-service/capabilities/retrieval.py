@@ -18,7 +18,7 @@ send is carried so a response never fails on a field the agent ignores.
 """
 
 from dataclasses import dataclass, field
-from typing import Protocol, TypedDict, runtime_checkable
+from typing import Protocol, runtime_checkable
 
 
 class RerankerInputTooLongError(Exception):
@@ -102,103 +102,3 @@ class RetrievalServiceSource(Protocol):
         max_chunks: int,
         allowed_repos: list[str] | None = None,
     ) -> tuple[str, bool]: ...
-
-
-# --- The legacy shapes, still read by the corpus adapters Task 4 deletes. ---
-# (arango_retrieval, tei_reranking, tei_embedding and chunks keep importing
-# these until they go; the final tree carries none of them.)
-
-
-@dataclass(frozen=True)
-class EmbeddedQuery:
-    """The prefixed query, its embedding, and the raw text the BM25 leg needs."""
-
-    raw_text: str
-    prefixed_text: str
-    embedding: list[float]
-
-
-@dataclass(frozen=True)
-class ScoredCandidate:
-    """One candidate text with its reranker score, in selection order."""
-
-    text: str
-    score: float
-    position: int
-
-
-@dataclass(frozen=True)
-class RerankOutcome:
-    """The selection result, with the empty-selection outcome kept distinct."""
-
-    selection: tuple[ScoredCandidate, ...]
-
-    @property
-    def selected_nothing(self) -> bool:
-        return not self.selection
-
-
-@dataclass
-class RetrievedChunk:
-    """One retrieval candidate as the corpus serves it."""
-
-    key: str
-    text: str
-    score: float
-    chunk_labels: list | None = None
-    file_ids: list = field(default_factory=list)
-    repo_id: str | None = None
-    bundle_version: int | None = None
-    graph_name: str | None = None
-    embedding: list | None = None
-
-
-class RetrievedCandidate(TypedDict):
-    """One fused candidate: the chunk, and the score the fusion gave it."""
-
-    doc: RetrievedChunk
-    score: float
-
-
-@runtime_checkable
-class EmbeddingSource(Protocol):
-    """Turns a prepared query into the vector the corpus is searched with."""
-
-    async def embed(self, text: str) -> EmbeddedQuery: ...
-
-
-@runtime_checkable
-class RerankingSource(Protocol):
-    """Ranks the retrieved passages against the query."""
-
-    def calibrate(self, score: float) -> float: ...
-
-    async def rerank(
-        self,
-        query: str,
-        texts: list[str],
-        chunk_embeddings: list | None = None,
-        query_embedding: list | None = None,
-    ) -> RerankOutcome: ...
-
-
-@runtime_checkable
-class LegRetriever(Protocol):
-    """The retrieval driver that serves ONE corpus leg."""
-
-    @property
-    def bm25_degraded(self) -> bool: ...
-
-    @property
-    def cap1_degraded(self) -> bool: ...
-
-    async def fused_candidates(
-        self, embedding: list[float], raw_query: str, labels_to_filter: list
-    ) -> list[RetrievedCandidate]: ...
-
-
-@runtime_checkable
-class LegRetrieverFactory(Protocol):
-    """Hands the capability the retriever that serves one corpus leg."""
-
-    def for_leg(self, leg: str) -> LegRetriever: ...

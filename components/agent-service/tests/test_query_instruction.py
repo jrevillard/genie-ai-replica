@@ -8,13 +8,12 @@ table second (first match wins, most specific first), a model with no entry
 gets NO prefix, and the prefix applies to the query only.
 """
 
-import asyncio
 import json
 
 import pytest
 from conftest import BASELINES_FIXTURES, peer_missing
 
-from capabilities.adapters.query_instruction import (
+from capabilities.embedding_instruction import (
     DEFAULT_EMBED_MODEL,
     _parse_query_instructions,
     get_query_instruction,
@@ -110,37 +109,3 @@ def test_override_parser_strips_entry_whitespace():
 
 def test_no_model_id_means_no_prefix():
     assert get_query_instruction(None) is None
-
-
-def test_the_prefix_applies_to_the_query_only(tei_stub):
-    """The embedder receives the PREFIXED text; the BM25 leg receives the RAW text."""
-    embedded = tei_stub.embedded_query("How does Dubai manage public transport?")
-    assert embedded.prefixed_text == (
-        "Represent this sentence for searching relevant passages: How does Dubai manage public transport?"
-    )
-    assert embedded.raw_text == "How does Dubai manage public transport?"
-
-
-@pytest.fixture()
-def tei_stub(monkeypatch):
-    """A TeiEmbeddingAdapter over a mock transport, no env instruction overrides."""
-    import httpx
-
-    from capabilities.adapters.tei_embedding import TeiEmbeddingAdapter
-
-    monkeypatch.delenv("EMBEDDING_QUERY_INSTRUCTIONS", raising=False)
-    monkeypatch.delenv("TEI_EMBED_MODEL", raising=False)
-    captured: dict = {}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        captured["body"] = request.read()
-        return httpx.Response(200, json=[[0.1, 0.2, 0.3]])
-
-    adapter = TeiEmbeddingAdapter("https://tei.invalid/embed", transport=httpx.MockTransport(handler))
-    adapter.captured = captured
-
-    def embedded_query(text: str):
-        return asyncio.run(adapter.embed(text))
-
-    adapter.embedded_query = embedded_query
-    return adapter

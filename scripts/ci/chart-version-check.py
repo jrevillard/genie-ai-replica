@@ -65,7 +65,7 @@ WATCHED = (DEFAULT_CHART, "charts/genieai-common", "charts/genieai-assets")
 # definitive "this change carries no chart commit" (None): a gate that
 # knows it checked nothing must not answer PASS, because the job that
 # owns the contract would launder a missing version bump into a green
-# pipeline (#2187, #2400).
+# pipeline.
 UNREADABLE = object()
 
 

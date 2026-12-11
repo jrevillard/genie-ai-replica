@@ -6209,9 +6209,9 @@ chart:lint:
     #     diffed against its parent — every path of the gate then ends
     #     in the silent exit 0 ("could not diff the chart history —
     #     nothing to check"), and an unbumped chart change passes CI
-    #     green (measured on the !1405 pipeline, 2026-12-11: the
-    #     refspec fetch below ran and the gate still printed that line
-    #     and exited 0). The refspec fetch alone does NOT fix it: the
+    #     green (measured in a live pipeline: the refspec fetch below
+    #     ran and the gate still printed that line and exited 0). The
+    #     refspec fetch alone does NOT fix it: the
     #     merge result is not one of refs/heads/*, so its own chain
     #     stays grafted. The fetch may legitimately fail (a merge
     #     request from a fork: origin is the fork and CI_COMMIT_SHA is
@@ -6224,6 +6224,17 @@ chart:lint:
     # gate failure naming the bound, not a silent pass.
     - git fetch --quiet --deepen=50 origin "+refs/heads/*:refs/remotes/origin/*"
     - git fetch --quiet --deepen="$CHART_HISTORY_DEPTH" origin "$CI_COMMIT_SHA" || true
+    # The diff base ITSELF. A base older than the deepened window (a
+    # long-lived branch) is absent from the object store, and the range
+    # that IS the change cannot be read without it. Fetched by NAME at
+    # depth 1 — the commit and its tree, no ancestors (the 2.1 GB blob
+    # is far deeper than any of these windows).
+    - if [ -n "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ]; then git fetch --quiet --depth=1 origin "$CI_MERGE_REQUEST_DIFF_BASE_SHA" || true; fi
+    # A merge request from a FORK has its diff base in the TARGET
+    # project while the checkout's origin is the fork — the base is
+    # fetched from the target project in that case (the job token
+    # reaches it: the pipeline runs in the target).
+    - if [ -n "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ] && [ "${CI_MERGE_REQUEST_PROJECT_PATH:-}" != "${CI_PROJECT_PATH:-}" ]; then git fetch --quiet --depth=1 "https://gitlab-ci-token:${CI_JOB_TOKEN}@gitlab.com/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$CI_MERGE_REQUEST_DIFF_BASE_SHA" || true; fi
     - python3 scripts/ci/chart-version-check.py charts/genieai-umbrella
     # Clearing a block must never crash the render. Helm's `null`
     # DELETES a key, so a cleared block turns the tier it controls OFF

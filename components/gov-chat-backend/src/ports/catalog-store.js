@@ -2,8 +2,9 @@
 // rows of the categories and of the services. The collections, their
 // foreign-key fields and the stored document shape stay in the connector.
 //
-// Locale codes are expected ALREADY normalized by the caller (the service owns
-// the locale rule; the stored _key is built from it).
+// Locale rule: the connector normalizes (idempotently) on both sides -- the
+// write key is upper-case, the read filters lower-case -- so any case is
+// accepted everywhere. The service normalizes too, for its own validation.
 //
 // @typedef {Object} CatalogStore
 // @property {(categoryId: string, locale: string) => Promise<{catKey: string, name: string|null, children: Array<string|null>}|null>} findCategoryWithServices
@@ -16,7 +17,7 @@
 // @property {(serviceKey: string) => Promise<Object>} findService
 //   The stored service document. Rejects with the domain 404 when absent.
 // @property {(locale: string) => Promise<Array<{catKey: string, name: string|null, nameEN: string|null, children: Array<Object>}>>} listCategoriesWithServices
-//   The whole category tree for a locale (lower-case code), each entity carrying its displayed name and its English one.
+//   The whole category tree for a locale (any case: the connector normalizes), each entity carrying its displayed name and its English one.
 // @property {(locale: string) => Promise<Array<Object>>} listAdminCategoriesWithServices
 //   The admin variant of the tree: detailed services, and the display name is
 //   the locale's translation only (no EN fallback by design).

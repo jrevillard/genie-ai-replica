@@ -1100,6 +1100,20 @@ describe('adapters/arangodb conversation-store', () => {
     expect(trx.commit).toHaveBeenCalled();
   });
 
+  it('tells whether a conversation already carries a category', async () => {
+    const db = fakeDb();
+    const store = createConversationStore({ getDb: () => db });
+
+    db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(1) });
+    await expect(store.hasConversationCategory('conversations/c1', 'cat1')).resolves.toBe(true);
+    expect(Object.values(db.query.mock.calls[0][0].bindVars)).toEqual(
+      expect.arrayContaining(['conversations/c1', 'serviceCategories/cat1'])
+    );
+
+    db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(null) });
+    await expect(store.hasConversationCategory('c1', 'cat1')).resolves.toBe(false);
+  });
+
   it('binds each query the identifier it filters on', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });

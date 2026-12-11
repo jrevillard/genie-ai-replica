@@ -986,6 +986,16 @@ function createConversationStore({ getDb }) {
         });
     },
 
+    async hasConversationCategory(conversationId, categoryId) {
+      const cursor = await getDb().query(aql`
+        FOR edge IN conversationCategories
+          FILTER edge._from == ${conversationDocId(conversationId)} AND edge._to == ${'serviceCategories/' + documentKey(categoryId)}
+          LIMIT 1
+          RETURN 1
+      `);
+      return Boolean(await cursor.next());
+    },
+
     async saveConversationCategory({ conversationKey, categoryId, relevanceScore = 1.0 }) {
       return getDb()
         .collection('conversationCategories')

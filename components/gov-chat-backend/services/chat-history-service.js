@@ -84,6 +84,7 @@ class ChatHistoryService {
         'saveConversation',
         'saveUserConversation',
         'saveConversationCategory',
+        'hasConversationCategory',
         'deleteConversationGraph',
         'findQuery',
         'updateConversationFields',
@@ -585,43 +586,21 @@ class ChatHistoryService {
 
       logger.info(`Created link between query ${queryId} and message ${messageId}`);
 
-      // If there's a category on the query, update the conversation category
-      if (query.categoryId) {
-        // Check if conversation already has this category
-        const categoryExistsCursor = await this.db.query(aql`
-          FOR edge IN conversationCategories
-            FILTER edge._from == ${'conversations/' + conversationId} AND edge._to == ${'serviceCategories/' + query.categoryId}
-            RETURN edge
-        `);
-
-        const categoryExists = await categoryExistsCursor.next();
-
-        if (!categoryExists) {
-          // Get category name for the conversation category field
-          const categoryCursor = await this.db.query(aql`
-            FOR cat IN serviceCategories
-              FILTER cat._key == ${query.categoryId}
-              RETURN cat.nameEN
-          `);
-
-          const categoryName = await categoryCursor.next();
-
-          // Update the conversation with the category name
-          if (categoryName) {
-            await this.conversations.update(conversationId, {
-              category: categoryName
-            });
-          }
-
-          // Create the category relationship
-          await this.conversationCategories.save({
-            _from: `conversations/${conversationId}`,
-            _to: `serviceCategories/${query.categoryId}`,
-            relevanceScore: 1.0
-          });
-
-          logger.info(`Updated conversation ${conversationId} with category from query: ${query.categoryId}`);
+      // If there's a category on the query, make sure the conversation carries it.
+      if (
+        query.categoryId &&
+        !(await this.conversationStore.hasConversationCategory(conversationId, query.categoryId))
+      ) {
+        const categoryName = await this.conversationStore.findCategoryName(query.categoryId);
+        if (categoryName) {
+          await this.conversationStore.updateConversationFields(conversationId, { category: categoryName });
         }
+        await this.conversationStore.saveConversationCategory({
+          conversationKey: conversationId,
+          categoryId: query.categoryId,
+          relevanceScore: 1.0
+        });
+        logger.info(`Updated conversation ${conversationId} with category from query: ${query.categoryId}`);
       }
 
       return edge;

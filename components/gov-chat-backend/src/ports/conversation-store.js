@@ -107,6 +107,8 @@
 //   Stores a new conversation (the store mints the key; messageCount defaults to 0 when not given).
 // @property {(owner: {userKey: string, conversationKey: string, role?: string}) => Promise<Object>} saveUserConversation
 //   Creates the user's ownership edge on a conversation.
+// @property {(conversationId: string, categoryId: string) => Promise<boolean>} hasConversationCategory
+//   Whether the conversation is already linked to that category.
 // @property {(link: {conversationKey: string, categoryId: string, relevanceScore?: number}) => Promise<Object>} saveConversationCategory
 //   Links a conversation to a service category.
 // @property {(conversationId: string, fields: Object) => Promise<Object>} updateConversationFields

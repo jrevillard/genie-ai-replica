@@ -41,7 +41,9 @@ const gpuNodeHost = process.env.GPU_NODE_HOST || '';
 const BACKEND_PORT_MEMBERS = ['init', 'translate', 'getLanguageCode', 'getSupportedLanguages', 'getBackendInfo'];
 
 // Exported so a port test iterates the same list.
-const CACHE_PORT_MEMBERS = ['get', 'set'];
+// The members this consumer needs: the port's get/set plus `on`, because a
+// driver 'error' event with no listener kills the process.
+const CACHE_PORT_MEMBERS = ['get', 'set', 'on'];
 
 function assertBackendPort(backend) {
   for (const method of BACKEND_PORT_MEMBERS) {

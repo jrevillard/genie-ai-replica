@@ -7,7 +7,7 @@ const { drain } = require('./cursor');
 const { documentKey } = require('./document-key');
 const { localeKey, localeFilter } = require('../../domain/catalog/locale');
 const { isExpectedAbsence } = require('../../../shared-lib/arango-absence');
-const { NotFoundError } = require('../../domain/errors');
+const { NotFoundError, ValidationError } = require('../../domain/errors');
 
 /**
  * @param {{getDb: () => Object}} deps - resolves the live Arango handle
@@ -44,6 +44,12 @@ function createCatalogStore({ getDb }) {
     const docs = [buildDoc(ownerKey, fkField, { languageCode: 'EN', translation: englishName })].concat(
       (translations || []).map((trans) => buildDoc(ownerKey, fkField, trans))
     );
+    // Normalization can collapse two spellings onto one key: the upsert would
+    // silently keep the last one.
+    const keys = docs.map((doc) => doc._key);
+    if (new Set(keys).size !== keys.length) {
+      throw new ValidationError(`Duplicate languageCode in translations for ${ownerKey}`);
+    }
 
     await db.query(aql`
       FOR doc IN ${docs}

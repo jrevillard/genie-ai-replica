@@ -127,9 +127,24 @@ describe('adapters/arangodb catalog-store', () => {
     );
 
     // The stored key is case-stable: one row per language.
-    const docs = Object.values(db.query.mock.calls[0][0].bindVars)[0];
+    const docs = Object.values(db.query.mock.calls[0][0].bindVars).find(Array.isArray);
     expect(docs.map((doc) => doc._key)).toEqual(['cat1_EN', 'cat1_FR']);
     expect(docs[1].languageCode).toBe('FR');
+  });
+
+  it('refuses two translations that normalize to one language', async () => {
+    const db = fakeDb();
+
+    await expect(
+      createCatalogStore({ getDb: () => db }).saveCategoryTranslations(
+        'cat1',
+        [
+          { languageCode: 'fr', translation: 'A' },
+          { languageCode: ' FR ', translation: 'B' }
+        ],
+        'Health'
+      )
+    ).rejects.toThrow(/Duplicate languageCode/);
   });
 
   it('runs the GC pass only on an explicit replace', async () => {

@@ -185,8 +185,9 @@ beforeEach(() => {
     legacyGraph: 'GRAPH',
     correlationId: null
   });
-  queryService.buildAgentCallerContext.mockImplementation((queryData) => ({
-    user_id: queryData?.userId ?? '',
+  queryService.buildAgentCallerContext.mockImplementation(() => ({
+    // AUTHORIZATION only (#2502): the builder builds NO identity — the
+    // agent service derives it from the bearer at its ingress.
     requested_graph_names: [],
     requested_repos: [],
     requested_labels: []

@@ -658,6 +658,38 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
       message: 'missing knobs',
       missing_knobs: ['AGENT_RUN_MAX_STEPS']
     });
+    // The configured-surface 503 keeps its own log name: the split with
+    // the scope outage below is body-conditional, and collapsing it reds
+    // this.
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.warn).toHaveBeenCalledWith(
+      'AgentJsonResult.run_surface_unconfigured',
+      expect.objectContaining({ body: expect.objectContaining({ error: 'budget_configuration_missing' }) })
+    );
+    expect(collections.update).not.toHaveBeenCalled();
+  });
+
+  it('a scope-unavailable 503 passes through with its own name', async () => {
+    axios.post.mockResolvedValue({
+      status: 503,
+      headers: {},
+      data: dataStream('{"error":"scope_unavailable","message":"the scope authority could not be reached"}')
+    });
+
+    const response = await postQuery();
+
+    expect(response.status).toBe(503);
+    expect(response.body).toEqual({
+      error: 'scope_unavailable',
+      message: 'the scope authority could not be reached'
+    });
+    // The log names the scope outage, not the run surface's configuration:
+    // reverting the branch to a single event name reds this.
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.warn).toHaveBeenCalledWith(
+      'AgentJsonResult.scope_unavailable',
+      expect.objectContaining({ body: expect.objectContaining({ error: 'scope_unavailable' }) })
+    );
     expect(collections.update).not.toHaveBeenCalled();
   });
 

@@ -1057,10 +1057,11 @@ def c_payload_for_case(case: dict, deadline_ms: int, bearer: str | None = None) 
         # agent service derives it from the bearer at its ingress.
         "context": {
             "requested_graph_names": graphs,
-            # The repo→graph mapping the CallerContext contract carries — the
-            # OKF read scope. A malformed entry is dropped (the context block
-            # is free-form at the schema level); an entry naming a graph
-            # outside the authorized set fails on the service's own validator.
+            # The repo→graph pair the REQUEST contract carries
+            # (RequestedScope.requested_repos). A malformed entry is dropped
+            # (the context block is free-form at the schema level); a pair
+            # naming a graph outside the requested set fails on the
+            # service's own validator.
             "requested_repos": [
                 {"repo_id": str(repo["repo_id"]), "graph_name": str(repo["graph_name"])}
                 for repo in (raw.get("authorized_repos") or [])

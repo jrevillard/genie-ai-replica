@@ -116,6 +116,7 @@ beforeEach(() => {
 });
 
 describe('ServiceCategoryService', () => {
+  afterEach(() => jest.restoreAllMocks());
   beforeEach(async () => {
     await service.init();
   });

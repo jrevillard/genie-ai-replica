@@ -222,7 +222,7 @@ describe('adapters/arangodb catalog-store', () => {
       expect(db.collections.serviceCategories.update).toHaveBeenCalledWith('cat1', { nameEN: 'Health 2' });
     });
 
-    it('stores the service document with a bare category key and links the ordered edge', async () => {
+    it('renames a service by its bare key', async () => {
       const db = fakeWriteDb();
       const store = createCatalogStore({ getDb: () => db });
 

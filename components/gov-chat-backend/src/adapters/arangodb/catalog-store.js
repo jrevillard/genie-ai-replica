@@ -370,7 +370,8 @@ function createCatalogStore({ getDb }) {
 
     async appendCategory(nameEN) {
       const db = getDb();
-      // One unit: the order, the document and nothing half-written.
+      // One unit (not isolated: two concurrent appends can still read the
+      // same MAX(order); the tree has no tie-break - pre-existing).
       return inTransaction(db, ['serviceCategories'], async (trx) => {
         const order = await trx.step(async () => {
           const cursor = await db.query(aql`

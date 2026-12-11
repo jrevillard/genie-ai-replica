@@ -12,6 +12,11 @@
 // miss (a 404 for reads that reject).
 //
 // @typedef {Object} CatalogStore
+// @property {(nameEN: string) => Promise<Object>} appendCategory
+//   Stores a category with the next order, one transaction; returns the stored document.
+// @property {(categoryId: string, nameEN: string) => Promise<Object>} appendService
+//   Stores a service and its ordered category edge, one transaction; returns
+//   the stored service document.
 // @property {(categoryId: string, locale: string) => Promise<{catKey: string, name: string|null, children: Array<string|null>}|null>} findCategoryWithServices
 //   The category with its services' translated names for a locale, null when
 //   it does not exist. `categoryId` is a bare key or `serviceCategories/<key>`:
@@ -40,31 +45,4 @@
 //   not atomic: a connector documents its own engine's limits.
 // @property {(serviceKey: string, translations: Array<{languageCode: string, translation: string}>, englishName: string, options?: {replace?: boolean}) => Promise<number>} saveServiceTranslations
 //   The same for a service.
-// @property {() => Promise<number>} nextCategoryOrder
-//   The order a new category gets: one past the current maximum, 1 when there
-//   is none. Order is display order of the tree.
-// @property {(categoryKey: string) => Promise<number>} nextServiceOrder
-//   The same for a service inside one category: the category's edges carry
-//   the order.
-// @property {(category: {order: number, nameEN: string}) => Promise<Object>} createCategoryDocument
-//   Stores a category document and resolves with it (its `_key`).
-// @property {(categoryKey: string, nameEN: string) => Promise<Object>} renameCategory
-//   Updates the English name cached on the category document.
-// @property {(service: {categoryId: string, nameEN: string}) => Promise<Object>} createServiceDocument
-//   Stores a service document and resolves with it (its `_key`).
-// @property {(categoryKey: string, serviceKey: string, order: number) => Promise<Object>} linkServiceToCategory
-//   Stores the category-service edge carrying the service's order.
-// @property {(serviceKey: string, nameEN: string) => Promise<Object>} renameService
-//   Updates the English name cached on the service document.
-// @property {(categoryKey: string) => Promise<Object>} deleteCategoryGraph
-//   Removes a category with everything that hangs off it: its services'
-//   translation rows and their graph edges, the services and their category
-//   edges, the category's translation rows and edges, then the category
-//   document. Resolves with the removed document; rejects with the domain 404
-//   when the category is absent.
-// @property {(serviceKey: string) => Promise<Object>} deleteServiceGraph
-//   Removes a service with its translation rows, their graph edges, its
-//   category edge, then the document. Same 404 contract.
-//
-// Implemented by adapters/arangodb/catalog-store.
 module.exports = {};

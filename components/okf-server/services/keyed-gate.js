@@ -31,6 +31,9 @@
 // hold never lets a second caller overlap still-running work. A work that
 // settles after its bound fired is reported (opts.onLateSettle), never
 // silently dropped.
+//
+// fn must return a promise (or a thenable); a SYNCHRONOUS throw releases
+// the chain and propagates to the caller — the next same-key caller runs.
 function withKeyedGate(gates, key, fn, opts = {}) {
   const prev = gates.get(key) || Promise.resolve();
   // The tail is armed SYNCHRONOUSLY via a deferred that resolves only when
@@ -41,11 +44,14 @@ function withKeyedGate(gates, key, fn, opts = {}) {
     release = r;
   });
   const run = prev.then(() => {
-    const p = fn();
-    p.then(
-      () => release(),
-      () => release()
-    );
+    let p;
+    try {
+      p = fn(); // a SYNCHRONOUS throw must still release the chain (#2537
+    } catch (e) {
+      release(); // review): the old run.catch tail tolerated it — a
+      throw e; // guarantee of the shared primitive, not an accident.
+    }
+    p.then(release, release);
     const boundMs = opts.holdBoundMs; // opts defaults to {} — the null guard was dead code
     if (!(boundMs > 0)) return p;
     const t0 = Date.now();
@@ -65,31 +71,21 @@ function withKeyedGate(gates, key, fn, opts = {}) {
       }, boundMs);
     });
     const raced = Promise.race([p, bound]);
-    raced.then(
-      () => clearTimeout(timer),
-      () => clearTimeout(timer)
-    );
+    const clearTimer = () => clearTimeout(timer);
+    raced.then(clearTimer, clearTimer);
     if (opts.onLateSettle) {
-      p.then(
-        () => {
-          if (boundFired) {
-            try {
-              opts.onLateSettle(key, Date.now() - t0);
-            } catch {
-              /* logging never breaks the gate */
-            }
-          }
-        },
-        () => {
-          if (boundFired) {
-            try {
-              opts.onLateSettle(key, Date.now() - t0);
-            } catch {
-              /* logging never breaks the gate */
-            }
+      // (.finally would leave the rejection of its derived promise
+      // unhandled — the .then(f, f) form is the honest shape.)
+      const reportLate = () => {
+        if (boundFired) {
+          try {
+            opts.onLateSettle(key, Date.now() - t0);
+          } catch {
+            /* logging never breaks the gate */
           }
         }
-      );
+      };
+      p.then(reportLate, reportLate);
     }
     return raced;
   });

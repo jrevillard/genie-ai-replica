@@ -143,6 +143,16 @@ describe('keyed-gate hold-bound contract (#2537)', () => {
     await expect(p2).resolves.toBe('recovered'); // the chain still runs
   });
 
+  test('a fn that throws SYNCHRONOUSLY releases the chain for the next caller', async () => {
+    const gates = new Map();
+    const p1 = withKeyedGate(gates, 'k', () => {
+      throw new Error('sync boom'); // before any promise exists
+    });
+    await expect(p1).rejects.toThrow('sync boom');
+    const p2 = withKeyedGate(gates, 'k', async () => 'next');
+    await expect(p2).resolves.toBe('next'); // the old tail tolerated this; the latch must too
+  });
+
   test('a work that FAILS before the bound fires reports nothing late', async () => {
     const gates = new Map();
     const onLateSettle = jest.fn();

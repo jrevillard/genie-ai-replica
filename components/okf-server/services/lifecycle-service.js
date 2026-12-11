@@ -49,6 +49,7 @@ const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
 const { isArangoNotFound, isArangoLockTimeout } = require('./arango-errors');
 const { DateTime } = require('luxon');
+const { parsePositiveInt } = require('../shared-lib/validation-utils'); // (#2537 reuse round) the ONE env-int policy
 const { withKeyedGate } = require('./keyed-gate');
 const auditService = require('./audit-service');
 const versionService = require('./version-service');
@@ -594,37 +595,37 @@ async function armRagDrain(db, repoId, repo, actor, opts = {}) {
 // settles after its bound fired is logged (late completion), not silently
 // dropped.
 const repoTransitionGates = new Map();
-const parseHoldBoundMs = () => {
-  const raw = process.env.OKF_TRANSITION_HOLD_BOUND_MS;
-  if (raw === undefined || raw === '') return 600000;
-  const n = Number(raw);
-  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 600000;
-};
+// (#2537 reuse round) shared-lib parsePositiveInt — one env-int policy in
+// the repo, not another private spelling. min:0 preserves the 0-disables
+// contract; garbage AND whitespace-only values fall back to the 600000
+// default (a whitespace value silently disables nothing).
+const parseHoldBoundMs = () => parsePositiveInt(process.env.OKF_TRANSITION_HOLD_BOUND_MS, 600000, { min: 0 });
 const withRepoTransition = (repoId, fn) => {
+  // (#2537 simplify round) the disable predicate lives ONCE — in
+  // keyed-gate (its `!(boundMs > 0)` early return runs before any timer or
+  // observer is wired), so these opts are fully inert when the bound is off
+  // (0) and the ternary + `undefined` branch carried nothing. The per-call
+  // parse stays — the lifecycle test mutates the env per test.
   const holdBoundMs = parseHoldBoundMs();
-  const opts =
-    holdBoundMs > 0
-      ? {
-          holdBoundMs,
-          boundError: () =>
-            new LifecycleError(
-              'TRANSITION_HOLD_BOUND',
-              `the transition held the repo gate past ${holdBoundMs}ms — the underlying work continues in the background and the gate stays held until it settles; retry shortly (a half-done publish is completed by the interrupted-publish retry)`,
-              503
-            ),
-          onBound: (key, ms) =>
-            logger.error('[OKF-LIFECYCLE] transition exceeded the repo-gate hold bound — caller answered 503', {
-              repo_id: key,
-              hold_bound_ms: ms
-            }),
-          onLateSettle: (key, heldMs) =>
-            logger.warn('[OKF-LIFECYCLE] transition settled after exceeding the hold bound (late completion)', {
-              repo_id: key,
-              held_ms: heldMs
-            })
-        }
-      : undefined;
-  return withKeyedGate(repoTransitionGates, repoId, fn, opts);
+  return withKeyedGate(repoTransitionGates, repoId, fn, {
+    holdBoundMs,
+    boundError: () =>
+      new LifecycleError(
+        'TRANSITION_HOLD_BOUND',
+        `the transition held the repo gate past ${holdBoundMs}ms — the underlying work continues in the background and the gate stays held until it settles; retry shortly (a half-done publish is completed by the interrupted-publish retry)`,
+        503
+      ),
+    onBound: (key, ms) =>
+      logger.error('[OKF-LIFECYCLE] transition exceeded the repo-gate hold bound — caller answered 503', {
+        repo_id: key,
+        hold_bound_ms: ms
+      }),
+    onLateSettle: (key, heldMs) =>
+      logger.warn('[OKF-LIFECYCLE] transition settled after exceeding the hold bound (late completion)', {
+        repo_id: key,
+        held_ms: heldMs
+      })
+  });
 };
 
 /**

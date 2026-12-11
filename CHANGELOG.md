@@ -149,6 +149,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Fixed** the double-publish race: two concurrent publishes of one repository both minted a version and the loser
+  answered a raw 500 (#2536, live 2026-12-11 on a 4,342-concept repo — one steward action produced `okf:v1` AND
+  `okf:v2`, an orphaned version row and bundle zip, then an unhandled `ArangoError: timeout waiting to lock key`).
+  The lifecycle transition now serializes per repository (a keyed in-process mutex acquired before any state is
+  read): the loser WAITS, re-reads the registry, and answers through the existing gates — a completed first publish
+  refuses the second with the existing 409 `PUBLISH_NO_CHANGES` fingerprint guard (no second mint, no 500), and a
+  first publish that failed mid-flow leaves the interrupted-publish retry path intact. Defense in depth: the
+  ArangoDB document-lock-timeout class now answers 409 `TRANSITION_CONFLICT` with a retry hint instead of the raw
+  500. Single-process by design (one container per deployment); a multi-replica topology would additionally need
+  a DB-level claim, deliberately not built. The direct version-mint endpoint (trigger `manual`/`crawl`) is not
+  under this gate — a mint racing a publish can still double-version through the self-heal (bounded: the second
+  collision answers 409 `MINT_RACE`); pre-existing.
+
 - **Fixed** the head-suite generation stalling at roughly half the requested positives
   (#2478, seen live: ask 50 → kept 20). The per-call diversity seed fed only the off_domain
   class — the positive ask was byte-identical across calls, so on a narrow-topic head the

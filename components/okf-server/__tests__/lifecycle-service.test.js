@@ -446,6 +446,60 @@ describe('lifecycle transitions — the machine, exhaustively', () => {
   });
 });
 
+// #2536 — the per-repo transition mutex; the incident + the design live in
+// lifecycle-service.js (withRepoTransition + the TRANSITION_CONFLICT catch).
+// These tests pin the behaviour: one mint for a double-click, and the
+// lock-timeout class never surfaces as a raw 500.
+describe('#2536 — the publish race: per-repo transition serialization', () => {
+  test('two concurrent publishes mint ONCE — the loser waits and answers 409 PUBLISH_NO_CHANGES', async () => {
+    seedRepo({ lifecycle_state: 'approve', version: null });
+    // only the COLLECT count needs a mocked row (the suite's idiom — the
+    // mock really runs the trivial scans). The fingerprint pair mirrors the
+    // REAL contract (null until a version exists — version-service.js:133):
+    // the loser's re-read must see 'live-fp' against version 1, or it would
+    // mint again instead of answering the no-op refusal.
+    mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate
+    fingerprintOfCurrentVersion.mockImplementation(async (_rid, v) => (v == null ? null : 'live-fp'));
+    // stand in for the REAL mint: bump the registry so the loser's re-read
+    // sees the published state (the mocked mintVersion does not write).
+    mintVersion.mockImplementation(async () => {
+      await mockDb.collection('okf_repositories').update(REPO, { version: 1, okf_tag: 'okf:v1' });
+      return { bundle_version: 1, okf_tag: 'okf:v1' };
+    });
+
+    const results = await Promise.allSettled([
+      lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' }),
+      lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' }) // the double-click
+    ]);
+    const fulfilled = results.filter((r) => r.status === 'fulfilled');
+    const refused = results.filter((r) => r.status === 'rejected');
+
+    expect(fulfilled).toHaveLength(1);
+    expect(refused).toHaveLength(1);
+    expect(refused[0].reason).toMatchObject({ code: 'PUBLISH_NO_CHANGES', status: 409 });
+    expect(mintVersion).toHaveBeenCalledTimes(1);
+    const doc = mockDb._stores.okf_repositories[REPO];
+    expect(doc.lifecycle_state).toBe('publish');
+    expect(doc.version).toBe(1);
+  });
+
+  test('the ArangoDB lock-timeout class answers 409 TRANSITION_CONFLICT — never the raw 500', async () => {
+    seedRepo({ lifecycle_state: 'approve', version: null });
+    // the loser dies at the mint — only the count gate needs a mocked row.
+    mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate
+    mintVersion.mockRejectedValueOnce(
+      new Error(
+        'AQL: timeout waiting to lock key Operation timed out: Timeout waiting to lock key [node #6: UpdateNode] (while executing)'
+      )
+    );
+
+    await expect(lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' })).rejects.toMatchObject({
+      code: 'TRANSITION_CONFLICT',
+      status: 409
+    });
+  });
+});
+
 describe('publish — mint + bundle export + serving cleared', () => {
   test('approve → publish: mints, exports the bundle, stamps the registry', async () => {
     seedRepo({ lifecycle_state: 'approve', version: null });

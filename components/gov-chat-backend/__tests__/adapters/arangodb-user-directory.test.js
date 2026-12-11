@@ -23,13 +23,21 @@ function fakeDb(handlers = []) {
 function expectDeclaredBindsMatchBound(db) {
   for (const [queryText, bindVars = {}] of db.query.mock.calls) {
     // String literals first: an '@' inside one (an email pattern) is not a bind.
-    const withoutLiterals = queryText.replace(/'[^']*'|"[^"]*"/g, "''");
+    const withoutLiterals = queryText.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g, "''");
     const declared = new Set(Array.from(withoutLiterals.matchAll(/(?<!@)@([A-Za-z_][A-Za-z0-9_]*)/g), (m) => m[1]));
     expect([...declared].sort()).toEqual(Object.keys(bindVars).sort());
   }
 }
 
 describe('adapters/arangodb user-directory', () => {
+  it('refuses a bad limit at the boundary', async () => {
+    const directory = createUserDirectory({ getDb: () => fakeDb([]) });
+
+    for (const bad of [undefined, -1, 1.5, '10']) {
+      await expect(directory.listRecentlyUpdatedUsers(bad)).rejects.toThrow(TypeError);
+    }
+  });
+
   it('counts non-deleted users and falls back to 0 on an empty cursor', async () => {
     const db = fakeDb([{ next: 7 }]);
     const directory = createUserDirectory({ getDb: () => db });

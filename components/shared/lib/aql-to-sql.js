@@ -621,7 +621,7 @@ class AqlToSqlTranslator {
       // would emit a statement that sets the wrong columns, so the
       // payload is refused instead. (A literal holding a COLON is a
       // different residual: the value splits at the colon and the
-      // statement silently carries a truncated value - #2562.)
+      // statement silently carries a truncated, unterminated literal - #2564.)
       const updates = match[2].trim();
       const coll = match[3];
       const setPairs = updates

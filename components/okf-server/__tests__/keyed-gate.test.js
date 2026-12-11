@@ -143,6 +143,52 @@ describe('keyed-gate hold-bound contract (#2537)', () => {
     await expect(p2).resolves.toBe('recovered'); // the chain still runs
   });
 
+  test('a fn returning a NON-THENABLE adopts it — the caller gets the value, the chain runs', async () => {
+    const gates = new Map();
+    const p1 = withKeyedGate(gates, 'k', () => 42); // not a promise
+    await expect(p1).resolves.toBe(42);
+    const p2 = withKeyedGate(gates, 'k', async () => 'next');
+    await expect(p2).resolves.toBe('next'); // the key did not wedge
+  });
+
+  test('a THROWING boundError factory degrades to the plain gate rejection — no uncaughtException', async () => {
+    const gates = new Map();
+    let release;
+    const p1 = withKeyedGate(
+      gates,
+      'k',
+      () =>
+        new Promise((r) => {
+          release = r;
+        }),
+      {
+        holdBoundMs: 15,
+        boundError: () => {
+          throw new Error('factory blew up');
+        }
+      }
+    );
+    await expect(p1).rejects.toThrow('keyed gate hold exceeded 15ms');
+    release('x');
+  });
+
+  test('a hold bound above the timer range is clamped — it never inverts into a 1ms bound', async () => {
+    const gates = new Map();
+    // 99999999999 > 2^31-1: Node clamps the raw delay to 1ms, which would fire
+    // the bound on EVERY call — inverting "huge ≈ never" into "always".
+    await expect(
+      withKeyedGate(
+        gates,
+        'k',
+        async () => {
+          await new Promise((r) => setTimeout(r, 5));
+          return 'done';
+        },
+        { holdBoundMs: 99999999999 }
+      )
+    ).resolves.toBe('done');
+  });
+
   test('a fn that throws SYNCHRONOUSLY releases the chain for the next caller', async () => {
     const gates = new Map();
     const p1 = withKeyedGate(gates, 'k', () => {

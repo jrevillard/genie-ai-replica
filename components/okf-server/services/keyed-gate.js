@@ -46,14 +46,22 @@ function withKeyedGate(gates, key, fn, opts = {}) {
   const run = prev.then(() => {
     let p;
     try {
-      p = fn(); // a SYNCHRONOUS throw must still release the chain (#2537
+      // A SYNCHRONOUS throw must still release the chain (#2537 review), and
+      // a NON-THENABLE return must adopt into a promise (the old run.catch
+      // tail tolerated both — guarantees of the shared primitive, not
+      // accidents): Promise.resolve(thenable) adopts it; a plain value or
+      // undefined resolves, and the caller gets the value back.
+      p = Promise.resolve(fn());
     } catch (e) {
-      release(); // review): the old run.catch tail tolerated it — a
-      throw e; // guarantee of the shared primitive, not an accident.
+      release();
+      throw e;
     }
     p.then(release, release);
     const boundMs = opts.holdBoundMs; // opts defaults to {} — the null guard was dead code
     if (!(boundMs > 0)) return p;
+    // (#2537 review) Node clamps setTimeout delays above 2^31-1 to 1ms — a
+    // "huge ≈ never" bound would invert into an instant fire on every call.
+    const delay = Math.min(boundMs, 2147483647);
     const t0 = Date.now();
     let timer;
     let boundFired = false;
@@ -67,8 +75,16 @@ function withKeyedGate(gates, key, fn, opts = {}) {
             /* logging never breaks the gate */
           }
         }
-        reject(opts.boundError ? opts.boundError() : new Error(`keyed gate hold exceeded ${boundMs}ms`));
-      }, boundMs);
+        // A throwing boundError factory must not escape the timer as an
+        // uncaughtException — it degrades to the gate's plain rejection.
+        let berr;
+        try {
+          berr = opts.boundError ? opts.boundError() : new Error(`keyed gate hold exceeded ${delay}ms`);
+        } catch {
+          berr = new Error(`keyed gate hold exceeded ${delay}ms`);
+        }
+        reject(berr);
+      }, delay);
     });
     const raced = Promise.race([p, bound]);
     const clearTimer = () => clearTimeout(timer);

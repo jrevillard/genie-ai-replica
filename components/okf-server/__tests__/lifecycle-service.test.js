@@ -1277,6 +1277,19 @@ const { logger } = require('../shared-lib/logger'); // the file mocks it above; 
 // CALLER is answered 503 TRANSITION_HOLD_BOUND while the wedged work keeps
 // running and the gate stays held until the work actually settles.
 describe('#2537 — the repo-transition hold bound', () => {
+  test('a hold bound above the timer range clamps to it — it does not invert into a 1ms bound', async () => {
+    seedRepo({ lifecycle_state: 'draft' });
+    process.env.OKF_TRANSITION_HOLD_BOUND_MS = '9999999999999';
+    try {
+      await expect(lifecycleService.transition(REPO, 'submit', { sub: 'steward-1' })).resolves.toMatchObject({
+        ok: true
+      });
+      await new Promise((r) => setTimeout(r, 30)); // the 1ms-clamp window would have fired here
+    } finally {
+      delete process.env.OKF_TRANSITION_HOLD_BOUND_MS;
+    }
+  });
+
   test('a transition past the hold bound answers 503 TRANSITION_HOLD_BOUND — the gate stays held until the work settles', async () => {
     seedRepo({ lifecycle_state: 'approve', version: null });
     process.env.OKF_TRANSITION_HOLD_BOUND_MS = '40';

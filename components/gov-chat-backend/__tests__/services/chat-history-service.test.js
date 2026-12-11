@@ -381,8 +381,11 @@ describe('ChatHistoryService', () => {
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('stale handle'));
     });
 
-    it('filters the background stats update on the normalized conversation key', async () => {
+    it('touches the stats with the normalized key and the snippet', async () => {
       mockDb.query.mockResolvedValue(createMockCursor([{ sequence: 0 }]));
+      const touch = jest
+        .spyOn(chatHistoryService.conversationStore, 'touchConversationStats')
+        .mockResolvedValue(undefined);
 
       await chatHistoryService.addMessage({
         conversationId: 'conversations/conv-1',
@@ -390,13 +393,7 @@ describe('ChatHistoryService', () => {
         sender: 'user'
       });
 
-      // The stats UPDATE, found by its own text (not by call order); its
-      // interpolated values carry the bare key, never the full document id.
-      const statsCall = mockDb.query.mock.calls
-        .map(([template]) => template)
-        .find((template) => template.strings.join('?').includes('UPDATE doc WITH'));
-      expect(statsCall.values).toContain('conv-1');
-      expect(statsCall.values).not.toContain('conversations/conv-1');
+      expect(touch).toHaveBeenCalledWith('conv-1', 'Hello');
     });
 
     it('should throw when conversationId is missing', async () => {

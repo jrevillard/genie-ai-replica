@@ -256,8 +256,11 @@ class ChatHistoryService {
       const snippet =
         messageData.content.length > 100 ? `${messageData.content.substring(0, 97)}...` : messageData.content;
 
+      // Fire and forget, with one retry: a transient error would otherwise
+      // desynchronize the stats for good (nothing reconciles them).
       this.conversationStore
         .touchConversationStats(convKey, snippet)
+        .catch(() => this.conversationStore.touchConversationStats(convKey, snippet))
         .catch((err) => logger.warn(`Background stats update failed: ${err.message}`));
 
       return message;

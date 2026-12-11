@@ -1148,8 +1148,11 @@ describe('adapters/arangodb conversation-store', () => {
     await createConversationStore({ getDb: () => db }).touchConversationStats('conversations/c1', 'hello');
 
     const [template] = db.query.mock.calls[0];
-    expect(Object.values(template.bindVars)).toEqual(expect.arrayContaining(['c1', 'hello']));
+    // Positional: the key filters the document, the snippet is the stored preview.
+    expect(Object.values(template.bindVars)).toEqual(['c1', 'hello', expect.any(String)]);
+    expect(template.query).toContain('FILTER doc._key == @');
     expect(template.query).toContain('messageCount: doc.messageCount + 1');
+    expect(template.query).toContain('updated: @');
   });
 
   it('binds each query the identifier it filters on', async () => {

@@ -4,6 +4,7 @@
 const { aql } = require('arangojs');
 const { documentKey } = require('./document-key');
 const { NotFoundError } = require('../../domain/errors');
+const { isExpectedAbsence } = require('../../../shared-lib/arango-absence');
 
 // One transaction lifecycle for the connector's multi-write operations.
 async function inTransaction(db, write, action) {
@@ -899,6 +900,53 @@ function createConversationStore({ getDb }) {
       `);
     },
 
+    async deleteFolderGraph({ folderId, linkKeys = [] }) {
+      const db = getDb();
+      const folderKey = documentKey(folderId);
+      const folderFullId = `folders/${folderKey}`;
+      // Only what this call writes is locked.
+      const write = ['folders', 'userFolders'];
+      if (linkKeys.length > 0) write.push('folderConversations');
+
+      return inTransaction(db, write, async (trx) => {
+        if (linkKeys.length > 0) {
+          // One query: an edge already gone is simply not matched.
+          await trx.step(() =>
+            db.query(aql`
+              FOR edge IN folderConversations
+                FILTER edge._key IN ${linkKeys}
+                REMOVE edge IN folderConversations
+            `)
+          );
+        }
+        await trx.step(() =>
+          db.query(aql`
+            FOR edge IN userFolders
+              FILTER edge._to == ${folderFullId}
+              REMOVE edge IN userFolders
+          `)
+        );
+        // Whatever is STILL attached is reparented: a key list read before the
+        // long deletions goes stale (a subfolder created meanwhile would be
+        // orphaned under the removed parent).
+        await trx.step(() =>
+          db.query(aql`
+            FOR folder IN folders
+              FILTER folder.parentFolderId == ${folderKey}
+              UPDATE folder WITH { parentFolderId: null } IN folders
+          `)
+        );
+        await trx.step(async () => {
+          try {
+            await db.collection('folders').remove(folderKey);
+          } catch (error) {
+            // Idempotent: a concurrent delete already did it (the port says so).
+            if (!isExpectedAbsence(error)) throw error;
+          }
+        });
+      });
+    },
+
     async findChildFolderKeys(folderId) {
       return all(aql`
         FOR folder IN folders
@@ -982,16 +1030,14 @@ function createConversationStore({ getDb }) {
       const convFullId = conversationDocId(convKey);
       return inTransaction(
         db,
-        // No folderConversations: deleteFolder calls this while its own
-        // transaction holds that collection, so writing it here deadlocks.
-        // The folder edges belong to the deletion-flow redesign.
         [
           'messages',
           'queryMessages',
           'userConversations',
           'conversationCategories',
           'conversations',
-          'conversationFiles'
+          'conversationFiles',
+          'folderConversations'
         ],
         async (trx) => {
           await trx.step(() =>
@@ -1028,7 +1074,8 @@ function createConversationStore({ getDb }) {
           for (const query of [
             aql`FOR edge IN userConversations FILTER edge._to == ${convFullId} REMOVE edge IN userConversations`,
             aql`FOR edge IN conversationCategories FILTER edge._from == ${convFullId} REMOVE edge IN conversationCategories`,
-            aql`FOR doc IN conversationFiles FILTER doc.conversationId == ${convKey} REMOVE doc IN conversationFiles`
+            aql`FOR doc IN conversationFiles FILTER doc.conversationId == ${convKey} REMOVE doc IN conversationFiles`,
+            aql`FOR edge IN folderConversations FILTER edge._to == ${convFullId} REMOVE edge IN folderConversations`
           ]) {
             await trx.step(() => db.query(query));
           }

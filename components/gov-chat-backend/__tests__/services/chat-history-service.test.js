@@ -141,9 +141,6 @@ describe('ChatHistoryService', () => {
       expect(mockDb.collection).toHaveBeenCalledWith('userConversations');
       expect(mockDb.collection).toHaveBeenCalledWith('conversationCategories');
       expect(mockDb.collection).toHaveBeenCalledWith('queryMessages');
-      expect(mockDb.collection).toHaveBeenCalledWith('folders');
-      expect(mockDb.collection).toHaveBeenCalledWith('userFolders');
-      expect(mockDb.collection).toHaveBeenCalledWith('folderConversations');
       expect(chatHistoryService.initialized).toBe(true);
     });
 
@@ -226,6 +223,7 @@ describe('ChatHistoryService', () => {
       'applyFolderOrder',
       'findFolderConversationLinks',
       'findChildFolderKeys',
+      'deleteFolderGraph',
       'findCategoryName',
       'saveConversation',
       'saveUserConversation',
@@ -602,6 +600,43 @@ describe('ChatHistoryService', () => {
     });
 
     describe('deleteFolder', () => {
+      it('terminates on a folder cycle and removes each folder once', async () => {
+        const store = chatHistoryService.conversationStore;
+        jest.spyOn(store, 'hasFolderAccess').mockResolvedValue(true);
+        jest.spyOn(store, 'findFolderConversationLinks').mockResolvedValue([]);
+        // A <-> B
+        const children = { A: ['B'], B: ['A'] };
+        let current = 'A';
+        jest.spyOn(store, 'findChildFolderKeys').mockImplementation(async () => children[current] || []);
+        const graph = jest.spyOn(store, 'deleteFolderGraph').mockImplementation(async ({ folderId }) => {
+          current = folderId === 'A' ? 'B' : 'A';
+        });
+
+        await expect(chatHistoryService.deleteFolder('A', 'user-1', true, 'key-9')).resolves.toMatchObject({
+          success: true
+        });
+        // A and B, each once.
+        expect(graph.mock.calls.map(([arg]) => arg.folderId)).toEqual(['B', 'A']);
+      });
+
+      it('leaves the reparent of survivors to the transaction', async () => {
+        const store = chatHistoryService.conversationStore;
+        jest.spyOn(store, 'hasFolderAccess').mockResolvedValue(true);
+        jest.spyOn(store, 'findFolderConversationLinks').mockResolvedValue([]);
+        jest.spyOn(store, 'findChildFolderKeys').mockResolvedValueOnce(['child-1']).mockResolvedValue([]);
+        // The child's own graph deletion fails (a db error, not an access denial).
+        const graph = jest
+          .spyOn(store, 'deleteFolderGraph')
+          .mockRejectedValueOnce(new Error('db error'))
+          .mockResolvedValue(undefined);
+
+        await chatHistoryService.deleteFolder('folder-1', 'user-1', true, 'key-9');
+
+        // The transaction reparents whatever is still attached, so the call
+        // carries only the link keys.
+        expect(graph).toHaveBeenLastCalledWith({ folderId: 'folder-1', linkKeys: [] });
+      });
+
       it('should throw ForbiddenError when user lacks permission', async () => {
         mockDb.query.mockResolvedValue(createMockCursor([]));
         await expect(chatHistoryService.deleteFolder('folder-1', 'user-2', false, 'user-2')).rejects.toThrow();
@@ -1176,9 +1211,12 @@ describe('ChatHistoryService', () => {
       expect(result.success).toBe(true);
       expect(result.conversationLinksDeleted).toBe(3);
 
-      // Verify folderConversations.remove called for each link, by key
-      const removedKeys = mockFolderConversations.remove.mock.calls.map(([key]) => key);
-      expect(removedKeys).toEqual(expect.arrayContaining(['fc-1', 'fc-2', 'fc-3']));
+      // The links are removed in one query, by key set.
+      const linkRemoval = mockDb.query.mock.calls
+        .map(([template]) => template)
+        .find((template) => template.strings && template.strings.join('').includes('FILTER edge._key IN'));
+      expect(linkRemoval).toBeDefined();
+      expect(linkRemoval.values.flat()).toEqual(expect.arrayContaining(['fc-1', 'fc-2', 'fc-3']));
 
       // Verify folders.remove called once for the folder itself
       expect(mockFolders.remove).toHaveBeenCalledWith('folder-1');

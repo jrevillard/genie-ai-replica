@@ -58,7 +58,8 @@
       "^\\.\\./\\.\\./shared-lib$": "<rootDir>/../shared/lib/index.js",
       "^\\.\\./shared-lib/validation-utils$": "<rootDir>/../shared/lib/validation-utils.js",
       "^\\.\\./\\.\\./\\.\\./shared-lib/validation-utils$": "<rootDir>/../shared/lib/validation-utils.js",
-      "^\\.\\./shared-lib/keycloak-auth-service$": "<rootDir>/../shared/lib/keycloak-auth-service.js"
+      "^\\.\\./shared-lib/keycloak-auth-service$": "<rootDir>/../shared/lib/keycloak-auth-service.js",
+      "^\\.\\./\\.\\./\\.\\./shared-lib/arango-absence$": "<rootDir>/../shared/lib/arango-absence.js"
     },
     "collectCoverageFrom": [
       "routes/**/*.js",

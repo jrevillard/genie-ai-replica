@@ -514,6 +514,7 @@ The agent tier is dark by default; `agent_enabled: "1"` turns it on.
 | `agent_enabled` | `"0"` | Run the agent tier (agent-service, its run-store one-shot, mock-scheduler, and with web search on: searxng + the PII sidecar) |
 | `agent_web_search_enabled` | `"0"` | Run the agent's web-search sub-tier (searxng + the PII sidecar) |
 | `agent_arango_password` | — | The agent run store's own ArangoDB credential (required when `agent_enabled` is `"1"`) |
+| `agent_runtime_id` | — | The runtime the agent-service serves (`custom-minimal-loop` / `pydantic-ai` / `deep-agents`); it must match the IMAGE the deployment pulls. Required when `agent_enabled` is `"1"` — the deploy refuses an empty one |
 
 Three facts the operator needs:
 

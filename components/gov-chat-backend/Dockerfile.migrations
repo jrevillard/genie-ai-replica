@@ -9,9 +9,11 @@ COPY components/gov-chat-backend/scripts/run-store ./scripts/run-store
 # Pinned, not floating: a bare `npm install arangojs dotenv` resolves whatever
 # the registry serves at build time, so the migration runner could change under
 # a rebuild with no diff anywhere (and the layer caches until the line itself
-# changes). These are the versions the backend's own lockfile pins; bump them
-# together with components/gov-chat-backend/package.json.
-RUN npm install --no-save arangojs@8 dotenv@16
+# changes). These are the EXACT versions the backend's own lockfile pins
+# (components/gov-chat-backend/package-lock.json) — a major-only pin
+# (arangojs@8) resolves whatever 8.x the registry serves, which is not what
+# the lockfile pins. Bump them together with the backend's lockfile.
+RUN npm install --no-save arangojs@8.8.1 dotenv@16.6.1
 
 # Non-root (#1227): the runner only reads its own files and talks to
 # ArangoDB over the network — no writable path, no privileged port.

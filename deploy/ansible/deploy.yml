@@ -838,6 +838,32 @@
         quiet: true
       when: (agent_enabled | default('0') | string | trim) == '1'
 
+    - name: Refuse an agent runtime id the deployment does not name (#2507)
+      # The chart refuses an empty runtime at render (agent.runtime.id); this
+      # deployment path has no render step, so the refusal belongs here —
+      # otherwise the .env renders an empty AGENT_RUNTIME_ID, the
+      # agent-service boots with its runtime unresolved (its readiness answer
+      # is a 503 naming the refusal) and every agentic run is refused, while
+      # the deploy itself runs green. The VALUE is the deployment's own
+      # choice (the image it pulls names the runtime it serves: the base
+      # image's reference loop, or a variant's harness), so only the EMPTY
+      # value is refused here. The whole task is agent-only (when:): with the
+      # tier off there is nothing to refuse.
+      ansible.builtin.assert:
+        that:
+          - (agent_runtime_id | default('') | string | trim) | length > 0
+        fail_msg: >-
+          The agent tier is enabled (agent_enabled=1) but agent_runtime_id is
+          empty. The deployment must name the runtime it serves: the service
+          resolves the runtime at startup, so an unset value leaves its
+          readiness answer a 503 naming the refusal and every agentic run
+          refused, while the deploy itself runs green. Set agent_runtime_id
+          in group_vars/<env>/vars.yml — the value must match the IMAGE the
+          deployment pulls (custom-minimal-loop / pydantic-ai /
+          deep-agents) — or switch the agent tier off.
+        quiet: true
+      when: (agent_enabled | default('0') | string | trim) == '1'
+
     - name: Generate .env file from template
       ansible.builtin.template:
         src: env.j2

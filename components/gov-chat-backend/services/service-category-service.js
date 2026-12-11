@@ -8,9 +8,6 @@ class ServiceCategoryService {
   constructor() {
     logger.info('ServiceCategoryService constructor called');
     this.db = null;
-    this.serviceCategories = null;
-    this.services = null;
-    this.categoryServices = null;
     this.initialized = false;
   }
 
@@ -52,7 +49,7 @@ class ServiceCategoryService {
       }
 
       this.initialized = true;
-      logger.info('ServiceCategoryService initialized successfully with translation collections');
+      logger.info('ServiceCategoryService initialized successfully (catalog-store port wired)');
     } catch (error) {
       logger.error(`Error initializing ServiceCategoryService: ${error.message}`, { stack: error.stack });
       throw error;

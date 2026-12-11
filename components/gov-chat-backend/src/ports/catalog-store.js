@@ -7,6 +7,10 @@
 // write key is upper-case, the read filters lower-case -- so any case is
 // accepted everywhere. The service normalizes too, for its own validation.
 //
+// Ids are accepted as a bare key or as this collection's own <collection>/<key>
+// form; the connector normalizes them. An id naming another collection is a
+// miss (a 404 for reads that reject).
+//
 // @typedef {Object} CatalogStore
 // @property {(categoryId: string, locale: string) => Promise<{catKey: string, name: string|null, children: Array<string|null>}|null>} findCategoryWithServices
 //   The category with its services' translated names for a locale, null when

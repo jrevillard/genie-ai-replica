@@ -339,7 +339,7 @@ function createCatalogStore({ getDb }) {
     findServiceTranslations(serviceKey) {
       return all(aql`
         FOR trans IN serviceTranslations
-          FILTER trans.serviceId == ${documentKey(serviceKey)}
+          FILTER trans.serviceId == ${strictKey(serviceKey, 'services', 'Service')}
           RETURN { lang: LOWER(trans.languageCode), text: trans.translation }
       `);
     },
@@ -386,34 +386,36 @@ function createCatalogStore({ getDb }) {
       return ((await cursor.next()) || 0) + 1;
     },
 
-    createCategoryDocument({ order, nameEN }) {
+    async createCategoryDocument({ order, nameEN }) {
       return getDb().collection('serviceCategories').save({ order, nameEN });
     },
 
-    renameCategory(categoryKey, nameEN) {
+    async renameCategory(categoryKey, nameEN) {
       return getDb().collection('serviceCategories').update(documentKey(categoryKey), { nameEN });
     },
 
-    createServiceDocument({ categoryId, nameEN }) {
+    async createServiceDocument({ categoryId, nameEN }) {
       return getDb()
         .collection('services')
-        .save({ categoryId: documentKey(categoryId), nameEN });
+        .save({ categoryId: strictKey(categoryId, 'serviceCategories', 'Category'), nameEN });
     },
 
     // The edge is the ONLY writer of a service's order (#1184): the search
     // and the tree endpoints both read it here.
-    linkServiceToCategory(categoryKey, serviceKey, order) {
+    async linkServiceToCategory(categoryKey, serviceKey, order) {
       return getDb()
         .collection('categoryServices')
         .save({
           _from: `serviceCategories/${documentKey(categoryKey)}`,
-          _to: `services/${documentKey(serviceKey)}`,
+          _to: `services/${strictKey(serviceKey, 'services', 'Service')}`,
           order
         });
     },
 
-    renameService(serviceKey, nameEN) {
-      return getDb().collection('services').update(documentKey(serviceKey), { nameEN });
+    async renameService(serviceKey, nameEN) {
+      return getDb()
+        .collection('services')
+        .update(strictKey(serviceKey, 'services', 'Service'), { nameEN });
     },
 
     // The cascade delete of a category: every row that hangs off it goes

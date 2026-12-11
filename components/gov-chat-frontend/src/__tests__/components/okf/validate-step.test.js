@@ -94,7 +94,10 @@ describe('OkfStepValidate — issue list (#1030)', () => {
 });
 
 describe('OkfStepValidate — the partial near-dup scan (#2203)', () => {
-  it('says the near-duplicate scan was partial when the report says so', async () => {
+  it('never reads a partial scan as a clean one', async () => {
+    // A capped scan that found no similar pair returns an EMPTY issue list:
+    // the all-clear must not say "nothing to fix" when the check that would
+    // have found them never finished.
     const { w } = mountValidate({
       'okf/fetchValidation': () => ({
         ok: true,
@@ -102,11 +105,35 @@ describe('OkfStepValidate — the partial near-dup scan (#2203)', () => {
       })
     });
     await settle(w);
+    expect(w.text()).not.toContain('Looks good. Nothing to fix.');
+    expect(w.text()).toContain('The near-duplicate scan hit its comparison cap');
+  });
+
+  it('shows the partial notice beside the issues when there are some', async () => {
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: {
+          ...reportWith([
+            {
+              type: 'orphan',
+              severity: 'warning',
+              concept_id: 'c1',
+              title: 'Page One',
+              message: 'no links',
+              remedy: 'Link it.'
+            }
+          ]),
+          near_dup_complete: false
+        }
+      })
+    });
+    await settle(w);
     expect(w.find('[data-test-id="okf-validate-near-dup-partial"]').exists()).toBe(true);
     expect(w.text()).toContain('The near-duplicate scan hit its comparison cap');
   });
 
-  it('says nothing when the scan was complete', async () => {
+  it('keeps the all-clear when the scan was complete', async () => {
     const { w } = mountValidate({
       'okf/fetchValidation': () => ({
         ok: true,
@@ -114,6 +141,7 @@ describe('OkfStepValidate — the partial near-dup scan (#2203)', () => {
       })
     });
     await settle(w);
+    expect(w.text()).toContain('Looks good. Nothing to fix.');
     expect(w.find('[data-test-id="okf-validate-near-dup-partial"]').exists()).toBe(false);
   });
 });

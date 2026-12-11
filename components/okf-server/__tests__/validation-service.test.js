@@ -157,6 +157,45 @@ describe('#2203 — the near-dup scan at scale', () => {
     expect(res.comparisons).toBeGreaterThan(1000); // C(120, 2) = 7,140 pairs
     expect(ticked).toBe(true);
   });
+
+  test('the yields scale with the WORK — a single trailing yield would not pass', async () => {
+    // The timer above also passes for ONE yield after the whole scan: the
+    // event loop only turns once the scan is done. The yields are counted
+    // instead, and they must grow with the work.
+    const spy = jest.spyOn(global, 'setImmediate');
+    const yieldsFor = async (rows, opts) => {
+      spy.mockClear();
+      await validationService.findNearDuplicateGroupsDetailed(rows, opts);
+      return spy.mock.calls.length;
+    };
+    try {
+      // COMPARISON phase: C(100,2) = 4,950 pairs. The cap cuts the scan at
+      // 100 comparisons; the full scan compares all 4,950 — and yields
+      // every 500 of them.
+      const few = await yieldsFor(sameLengthRows(100), { cap: 100 });
+      const many = await yieldsFor(sameLengthRows(100), { cap: 20000 });
+      expect(many - few).toBeGreaterThanOrEqual(5);
+
+      // CONSTRUCTION phase: building a row's shingle set costs milliseconds
+      // on a long body, so a corpus of long bodies must yield WHILE the
+      // fingerprints are built. The bodies are spread far enough apart in
+      // length that NO pair is ever compared — every yield measured here
+      // is a construction yield.
+      const longBody = (i) =>
+        `concept-${i} ` +
+        'The clinical management of noncommunicable diseases requires continuous attention. '.repeat(280);
+      const longRows = (n) =>
+        Array.from({ length: n }, (_, i) => {
+          const body = longBody(i) + 'x'.repeat(i * 1500); // +6% length per row
+          return row({ concept_id: `L${i}`, body_head: body, body_len: body.length });
+        });
+      const twoRows = await yieldsFor(longRows(2));
+      const sixteenRows = await yieldsFor(longRows(16));
+      expect(sixteenRows - twoRows).toBeGreaterThanOrEqual(2);
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
 
 describe('computeReport — citations (#1036 Option 2)', () => {

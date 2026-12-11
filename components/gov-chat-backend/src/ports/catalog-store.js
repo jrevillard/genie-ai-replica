@@ -35,7 +35,7 @@
 //   Every translation row of the category, locale lower-cased for the client.
 // @property {(serviceKey: string) => Promise<Array<{lang: string, text: string}>>} findServiceTranslations
 //   The same for a service.
-// @property {(categoryKey: string, translations: Array<{languageCode: string, translation: string}>, englishName: string, options?: {replace?: boolean}) => Promise<number>} saveCategoryTranslations
+// @property {(categoryId: string, translations: Array<{languageCode: string, translation: string}>, englishName: string, options?: {replace?: boolean}) => Promise<number>} saveCategoryTranslations
 //   Upserts the EN row (from englishName) and the given rows, returning how
 //   many were written. An omitted/empty list writes only the EN row.
 //   `replace: true` additionally removes the rows of that category the payload
@@ -43,7 +43,7 @@
 //   languages down to 2). The upsert sets createdAt on INSERT only, so an
 //   existing row keeps its creation time. The two writes (upsert, prune) are
 //   not atomic: a connector documents its own engine's limits.
-// @property {(serviceKey: string, translations: Array<{languageCode: string, translation: string}>, englishName: string, options?: {replace?: boolean}) => Promise<number>} saveServiceTranslations
+// @property {(serviceId: string, translations: Array<{languageCode: string, translation: string}>, englishName: string, options?: {replace?: boolean}) => Promise<number>} saveServiceTranslations
 //   The same for a service.
 // @property {(categoryId: string, nameEN: string) => Promise<Object>} renameCategory
 //   Renames a category document, returning the updated one.

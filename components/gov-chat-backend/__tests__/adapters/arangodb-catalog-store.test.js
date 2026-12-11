@@ -308,6 +308,10 @@ describe('adapters/arangodb catalog-store', () => {
       });
       await expect(store.saveCategoryTranslations('services/x', [], 'n')).rejects.toMatchObject({ statusCode: 404 });
       expect(db.query).not.toHaveBeenCalled();
+
+      // The collection's own prefix is accepted, like a bare key.
+      db.query.mockResolvedValue({});
+      await expect(store.saveServiceTranslations('services/x', [], 'n')).resolves.toBeDefined();
     });
 
     it('refuses a foreign collection id on the write paths too', async () => {

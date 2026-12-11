@@ -40,6 +40,11 @@ const gpuNodeHost = process.env.GPU_NODE_HOST || '';
 // restating it.
 const BACKEND_PORT_MEMBERS = ['init', 'translate', 'getLanguageCode', 'getSupportedLanguages', 'getBackendInfo'];
 
+// Exported so a port test iterates the same list.
+// The members this consumer needs: the port's get/set plus `on`, because a
+// driver 'error' event with no listener kills the process.
+const CACHE_PORT_MEMBERS = ['get', 'set', 'on'];
+
 function assertBackendPort(backend) {
   for (const method of BACKEND_PORT_MEMBERS) {
     if (typeof backend[method] !== 'function') {
@@ -85,8 +90,15 @@ class TranslationService {
       // The factory resolves the endpoint, so the logged endpoint below is
       // read back from the client that actually dialled it.
       this.cacheClient = createRedisCacheClient();
+      // The port's surface; `on`/`options` are the concrete adapter's extras
+      // this transitional wiring still reads.
+      for (const method of CACHE_PORT_MEMBERS) {
+        if (typeof this.cacheClient[method] !== 'function') {
+          throw new TypeError(`cacheClient connector does not implement the cache-client port (${method})`);
+        }
+      }
       logger.info(
-        `[TRANSLATION-CONFIG] Cache connecting to Redis at ${this.cacheClient.options.host}:${this.cacheClient.options.port}`
+        `[TRANSLATION-CONFIG] Cache connecting to Redis at ${this.cacheClient.options?.host}:${this.cacheClient.options?.port}`
       );
 
       this.cacheClient.on('error', (err) => {
@@ -736,3 +748,4 @@ class TranslationService {
 // Export singleton instance
 module.exports = new TranslationService();
 module.exports.BACKEND_PORT_MEMBERS = BACKEND_PORT_MEMBERS;
+module.exports.CACHE_PORT_MEMBERS = CACHE_PORT_MEMBERS;

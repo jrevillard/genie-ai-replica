@@ -2,8 +2,9 @@
 // rows of the categories and of the services. The collections, their
 // foreign-key fields and the stored document shape stay in the connector.
 //
-// Locale codes are expected ALREADY normalized by the caller (the service owns
-// the locale rule; the stored _key is built from it).
+// Locale rule: the connector normalizes (idempotently) on both sides -- the
+// write key is upper-case, the read filters lower-case -- so any case is
+// accepted everywhere. The service normalizes too, for its own validation.
 //
 // @typedef {Object} CatalogStore
 // @property {(categoryId: string, locale: string) => Promise<{catKey: string, name: string|null, children: Array<string|null>}|null>} findCategoryWithServices
@@ -16,7 +17,7 @@
 // @property {(serviceKey: string) => Promise<Object>} findService
 //   The stored service document. Rejects with the domain 404 when absent.
 // @property {(locale: string) => Promise<Array<{catKey: string, name: string|null, nameEN: string|null, children: Array<Object>}>>} listCategoriesWithServices
-//   The whole category tree for a locale (lower-case code), each entity carrying its displayed name and its English one.
+//   The whole category tree for a locale (any case: the connector normalizes), each entity carrying its displayed name and its English one.
 // @property {(locale: string) => Promise<Array<Object>>} listAdminCategoriesWithServices
 //   The admin variant of the tree: detailed services, and the display name is
 //   the locale's translation only (no EN fallback by design).
@@ -34,6 +35,15 @@
 //   not atomic: a connector documents its own engine's limits.
 // @property {(serviceKey: string, translations: Array<{languageCode: string, translation: string}>, englishName: string, options?: {replace?: boolean}) => Promise<number>} saveServiceTranslations
 //   The same for a service.
+// @property {(categoryKey: string) => Promise<Object>} deleteCategoryGraph
+//   Removes a category with everything that hangs off it: its services'
+//   translation rows and their graph edges, the services and their category
+//   edges, the category's translation rows and edges, then the category
+//   document. Resolves with the removed document; rejects with the domain 404
+//   when the category is absent.
+// @property {(serviceKey: string) => Promise<Object>} deleteServiceGraph
+//   Removes a service with its translation rows, their graph edges, its
+//   category edge, then the document. Same 404 contract.
 //
 // Implemented by adapters/arangodb/catalog-store.
 module.exports = {};

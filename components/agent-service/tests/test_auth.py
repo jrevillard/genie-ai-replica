@@ -238,32 +238,107 @@ def test_an_unusable_answer_never_rearms_the_warm_cache_ttl(service_auth, monkey
     """#2528: on a WARM cache, an answer the validator cannot use (an empty
     document, or one no key can be read from) must not re-arm the TTL with
     the stale set. A re-armed timestamp reads as fresh: the bad answer pins
-    the set in place for another full window, a realm whose keys rotated
-    behind it is re-polled only at the next boundary, and its new-key
-    bearers keep answering 401 while it lasts. The known-good keys keep
-    serving the request they answer, the timestamp stays at the last GOOD
-    fetch, and a recovered realm is picked up on the NEXT request — no TTL
-    boundary in the way."""
+    the set in place for another full window, and a realm whose keys
+    rotated behind it is re-polled only at the next boundary. The
+    known-good keys keep serving the request they answer and the timestamp
+    stays at the last GOOD fetch.
+
+    The retry stays BOUNDED, though: the warm set keeps serving inside the
+    short outage window and the realm is NOT polled once per request (the
+    same rule the transport failure's path follows — an outage is not
+    fetched per request, or every caller queues on the degraded IdP)."""
 
     async def _empty_fetch():
         return []
 
     fetch_by_shape = {"empty": _empty_fetch, "unusable": unusable_jwks_fetch}
+    calls = []
+
+    async def _counting_fetch():
+        calls.append(1)
+        return await fetch_by_shape[shape]()
+
     token = service_auth.mint(service_auth.claims())
     _validate(token)  # warms the cache
     auth._jwks_fetched_at -= auth._JWKS_CACHE_TTL_SECONDS + 1
     aged_at = auth._jwks_fetched_at
 
-    monkeypatch.setattr(auth, "_fetch_jwks_http", fetch_by_shape[shape])
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _counting_fetch)
     assert _validate(token)["sub"] == service_auth.subject()
     assert auth._jwks_fetched_at == aged_at
+    assert len(calls) == 1
 
-    # The realm recovers: the very next request carries the real keys.
-    async def _real_fetch():
-        return service_auth.keys()
+    # The requests inside the outage window are answered from the warm set,
+    # without another attempt at the realm.
+    for _ in range(4):
+        assert _validate(token)["sub"] == service_auth.subject()
+    assert len(calls) == 1
 
-    monkeypatch.setattr(auth, "_fetch_jwks_http", _real_fetch)
+    # The bound holds under concurrency too: the waiters find the window
+    # armed when they reach the lock.
+    async def _burst():
+        return await asyncio.gather(*(auth.validate_user_bearer(token) for _ in range(5)))
+
+    asyncio.run(_burst())
+    assert len(calls) == 1
+
+    # The window lapses: the next request attempts the realm again.
+    auth._jwks_failed_at -= auth._JWKS_FAILURE_BACKOFF_SECONDS + 1
     assert _validate(token)["sub"] == service_auth.subject()
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("shape", ["empty", "unusable"])
+def test_a_recovered_realm_is_picked_up_at_the_next_attempt(service_auth, monkeypatch, shape):
+    """#2528: the recovery is not deferred to a TTL boundary — once the
+    outage window lapses, the next request reads the realm's CURRENT
+    document, and a key the stale set never carried validates.
+
+    The pin uses a kid ONLY the recovered document carries: a validator
+    that kept serving the stale set (or that never re-attempted the
+    fetch) fails it, so the recovery is really measured."""
+
+    async def _empty_fetch():
+        return []
+
+    fetch_by_shape = {"empty": _empty_fetch, "unusable": unusable_jwks_fetch}
+    stale_token = service_auth.mint(service_auth.claims())
+    _validate(stale_token)  # warms the cache
+    auth._jwks_fetched_at -= auth._JWKS_CACHE_TTL_SECONDS + 1
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", fetch_by_shape[shape])
+    assert _validate(stale_token)["sub"] == service_auth.subject()
+
+    # The realm recovers and serves a NEW key beside the old one.
+    rotated = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    rotated_pem = rotated.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+    rotated_jwk = jwt.algorithms.RSAAlgorithm.to_jwk(rotated.public_key(), as_dict=True)
+
+    async def _recovered_fetch():
+        return [*service_auth.keys(), {**rotated_jwk, "use": "sig", "alg": "RS256", "kid": "rotated-key"}]
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _recovered_fetch)
+    rotated_token = jwt.encode(
+        service_auth.claims(),
+        rotated_pem,
+        algorithm="RS256",
+        headers={"kid": "rotated-key"},
+    )
+
+    # Inside the outage window the warm set still answers, and the key it
+    # does not carry is the typed outage — the realm's current key set is
+    # unreadable.
+    with pytest.raises(auth.IdentityProviderUnavailable):
+        _validate(rotated_token)
+
+    # The window lapses: the next request reads the realm's current
+    # document, and the new key validates.
+    auth._jwks_failed_at -= auth._JWKS_FAILURE_BACKOFF_SECONDS + 1
+    assert _validate(rotated_token)["sub"] == service_auth.subject()
 
 
 def test_a_kid_miss_on_a_known_stale_set_is_the_typed_outage(service_auth, monkeypatch):

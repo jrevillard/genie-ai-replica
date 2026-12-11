@@ -1,7 +1,7 @@
 # Copyright (C) 2026 International Telecommunication Union (ITU)
 # SPDX-License-Identifier: Apache-2.0
 """The ``/v1/runs`` ingress authentication (#2369, ADR agentic-015 Decision 2,
-revised 2026-12-07).
+revised 2026-12-11).
 
 The run ingress authenticates as the CALLER'S OWN USER — the chatqna
 delegation pattern — not as a service credential. The BFF forwards the
@@ -34,12 +34,22 @@ Keycloak that cannot be reached — or whose JWKS answers with no usable
 key — and that holds no cached key set raises
 ``IdentityProviderUnavailable`` (503 — an IdP outage is never misread as
 a bad token). The same outage answers when the fetch served a WARM key
-set past its TTL across an unusable answer and the bearer names a key
-that set does not carry (#2528): a stale set cannot claim the realm does
-not serve the key. An unusable answer never re-arms the TTL — the warm
-set keeps its true age and the next request re-attempts the fetch. Env
-is read lazily so tests and the module import order always see the
-settled deployment.
+set past its TTL across an UNUSABLE ANSWER (the realm answered, and no
+key could be read from what it answered) and the bearer names a key
+that set does not carry (#2528): the realm's current key set is
+unreadable, and a stale set cannot claim the realm does not serve the
+key.
+
+The TRANSPORT shape is deliberately different: a realm that did not
+answer at all (unreachable, or a page that is not JWKS) leaves its key
+set PRESUMED UNCHANGED, so the cached set stays current, keeps serving,
+and answers the honest 401 on a kid miss.
+
+An unusable answer never re-arms the TTL (#2528): the warm set keeps
+its true age, the retry waits for the short outage window (one attempt
+per window, never one per request), and a realm that recovered is
+picked up at the next attempt. Env is read lazily so tests and the
+module import order always see the settled deployment.
 """
 
 import asyncio
@@ -84,7 +94,7 @@ class UserUnauthorized(Exception):
 class IdentityProviderUnavailable(Exception):
     """Keycloak's JWKS is unreachable — or answers with no usable key — and
     no cached key set exists; or the cached set served across an unusable
-    answer is past its TTL and the bearer names a key it does not carry
+    ANSWER is past its TTL and the bearer names a key it does not carry
     (#2528). The ingress answers 503 — an identity-provider outage is not
     a bad token."""
 
@@ -166,10 +176,13 @@ def _cache_is_fresh(now: float) -> bool:
 
 
 def _failure_is_recent(now: float) -> bool:
-    """A recent failure with no cached keys: answer the typed outage
-    without fetching. A dead IdP must not be fetched per request (the
-    single flight would serialize every caller on the dead provider)."""
-    return bool(_jwks_failed_at) and not _jwks_keys and (now - _jwks_failed_at) < _JWKS_FAILURE_BACKOFF_SECONDS
+    """A recent attempt that produced no usable key set. With NO cached
+    keys the answer is the typed outage without fetching: a dead IdP must
+    not be fetched per request (the single flight would serialize every
+    caller on the dead provider). With a WARM set the cached keys keep
+    serving and the retry waits for the window to lapse — one attempt per
+    window, never one per request."""
+    return bool(_jwks_failed_at) and (now - _jwks_failed_at) < _JWKS_FAILURE_BACKOFF_SECONDS
 
 
 async def _fetch_jwks() -> list[dict[str, Any]]:
@@ -181,6 +194,11 @@ async def _fetch_jwks() -> list[dict[str, Any]]:
     if _cache_is_fresh(now):
         return _jwks_keys
     if _failure_is_recent(now):
+        if _jwks_keys:
+            # A warm set outlives the failed attempt: it keeps serving, and
+            # the retry waits for the window to lapse (one attempt per
+            # window, never one per request).
+            return _jwks_keys
         raise IdentityProviderUnavailable(_jwks_failure)
 
     async with _jwks_lock():
@@ -188,6 +206,8 @@ async def _fetch_jwks() -> list[dict[str, Any]]:
         if _cache_is_fresh(now):
             return _jwks_keys
         if _failure_is_recent(now):
+            if _jwks_keys:
+                return _jwks_keys
             raise IdentityProviderUnavailable(_jwks_failure)
         try:
             keys = await _fetch_jwks_http()
@@ -211,11 +231,16 @@ async def _fetch_jwks() -> list[dict[str, Any]]:
         _jwks_failed_at = 0.0
         if not keys and _jwks_keys:
             # A realm mid-import can answer EMPTY: that is not a refresh
-            # (the fleet validator's rule). The warm set keeps serving, and
-            # the TTL is NOT re-armed (#2528): the set keeps its true age,
-            # so the next request re-attempts the fetch instead of serving
-            # the stale set as if fresh for another full window.
-            logger.warning("JWKS answered empty, keeping the cached keys")
+            # (the fleet validator's rule). The warm set keeps serving;
+            # the TTL is NOT re-armed (#2528) — the set keeps its true age,
+            # so the stale-set verdict can stand and a realm that recovered
+            # is picked up at the next attempt — and the retry waits for
+            # the outage window (one attempt per window, never one per
+            # request).
+            message = "JWKS answered empty"
+            _jwks_failed_at = time.time()
+            _jwks_failure = message
+            logger.warning("%s, keeping the cached keys", message)
             return _jwks_keys
         # Build the parsed map FIRST, and commit only when it parsed: a
         # document whose every key fails to parse must not freeze the old
@@ -239,9 +264,13 @@ async def _fetch_jwks() -> list[dict[str, Any]]:
             # never freezes a known-good set out for a TTL beside an empty
             # parsed map. The warm set serves WITHOUT re-arming the TTL
             # (#2528): a re-armed timestamp would read as fresh and pin the
-            # stale set in place for another window.
+            # stale set in place for another window. The retry waits for
+            # the outage window, like the transport failure's.
             if _jwks_keys:
-                logger.warning("JWKS answered but no usable key, keeping the cached keys")
+                message = "JWKS answered but no usable key"
+                _jwks_failed_at = time.time()
+                _jwks_failure = message
+                logger.warning("%s, keeping the cached keys", message)
                 return _jwks_keys
             # No cached set to fall back on: the identity source is what
             # is broken, not the caller's token. The typed outage (503),
@@ -267,7 +296,7 @@ async def validate_user_bearer(token: str | None) -> dict[str, Any]:
     foreign-issuer bearer, and ``IdentityProviderUnavailable`` when the
     realm's JWKS cannot be reached — or answers with no usable key — and
     the cache is empty, or when the warm set served across an unusable
-    answer is past its TTL and the bearer's key is not in it (#2528).
+    ANSWER is past its TTL and the bearer's key is not in it (#2528).
     """
     if not token:
         raise UserUnauthorized("no bearer presented")

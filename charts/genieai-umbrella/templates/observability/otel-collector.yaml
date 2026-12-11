@@ -246,7 +246,7 @@ data:
     up on its own. This record covers the otel-operator CRs only — the
     VictoriaMetrics and Grafana tiers keep their own operator
     prerequisites and their own records (this release's
-    vmoperator-prereq / grafana-operator-prereq records;
+    victoria-prereq / grafana-prereq records;
     charts/README.md).
 {{- end }}
 {{- end }}

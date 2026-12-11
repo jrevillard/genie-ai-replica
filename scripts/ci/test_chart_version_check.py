@@ -571,3 +571,17 @@ def test_a_merge_request_whose_range_cannot_be_read_fails_loudly(tmp_path):
     code, first = _run(repo, "mr", "0" * 40)
     assert code == 1
     assert first.startswith("FAIL: the chart history this change lives in could not be read")
+
+
+def test_an_unreadable_range_with_a_bumped_change_still_fails_loudly(tmp_path):
+    """The green-laundering variant of the unreadable range: the change
+    DOES carry its bump, and the pre-fix fall-through answered exit 0
+    green by judging a DIFFERENT pair of commits — the exact verdict
+    this fix exists to make honest. The unreadable range fails loudly
+    either way."""
+    repo = tmp_path / "unreadable-range-bump"
+    repo.mkdir()
+    _history(repo, [CHART_BUMP], main_count=0)
+    code, first = _run(repo, "mr", "0" * 40)
+    assert code == 1
+    assert first.startswith("FAIL: the chart history this change lives in could not be read")

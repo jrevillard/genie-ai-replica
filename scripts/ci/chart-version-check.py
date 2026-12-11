@@ -75,6 +75,16 @@ def git(*args):
     return proc.returncode, proc.stdout.strip()
 
 
+def history_bound():
+    """The depth the job's history fetch reached.
+
+    The CI job exports it (CHART_HISTORY_DEPTH) because the bound is the
+    operator's sizing knob; naming it in the failure tells the reader
+    which knob to raise without hunting through the job log.
+    """
+    return os.environ.get("CHART_HISTORY_DEPTH", "the job's fetch bound")
+
+
 def chart_version(ref, chart):
     """The version declared in <ref>:<chart>/Chart.yaml, or None."""
     rc, out = git("show", f"{ref}:{chart}/Chart.yaml")
@@ -250,8 +260,8 @@ def main():
             "FAIL: the chart history this change lives in could not be read — "
             "the gate checked nothing.\n"
             "  A checkout without that history (a shallow clone, a grafted "
-            "commit, a diff base in another project, a range longer than the "
-            "fetched depth) turns this check into a no-op, and a green "
+            f"commit, a diff base in another project, a range longer than "
+            f"{history_bound()}) turns this check into a no-op, and a green "
             "pipeline would launder a missing version bump.\n"
             "  The chart:lint job fetches a bounded history before this step; "
             "a range that outgrows that bound needs the bound raised — run "
@@ -279,11 +289,11 @@ def main():
             "nothing.\n"
             f"  {previous_label} -> {newest[:8]} is not a readable range.\n"
             "  A checkout without the history (a shallow clone, a grafted "
-            "commit, a range longer than the fetched depth) turns this check "
-            "into a no-op, and a green pipeline would launder a missing "
-            "version bump. The chart:lint job fetches a bounded history "
-            "before this step; run the gate on a full checkout to see the "
-            "real verdict."
+            f"commit, a range longer than {history_bound()}) turns this "
+            "check into a no-op, and a green pipeline would launder a "
+            "missing version bump. The chart:lint job fetches a bounded "
+            "history before this step; run the gate on a full checkout to "
+            "see the real verdict."
         )
         return 1
     content = [

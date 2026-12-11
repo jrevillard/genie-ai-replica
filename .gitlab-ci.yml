@@ -5672,6 +5672,14 @@ chart:lint:
   image: dtzar/helm-kubectl:4.3.0
   stage: test
   interruptible: true
+  variables:
+    # The depth the chart version gate's history fetch reaches. The gate
+    # must read the change's OWN commit range (the diff-base range), and a
+    # range that outgrows this bound is a LOUD gate failure naming it — so
+    # this number is the operator's sizing knob. Measured cost: ~65 MB at
+    # 200, ~86 MB at 500; the 2.1 GB blob that motivated the depth-1
+    # checkout sits deeper than any of these fetches reach.
+    CHART_HISTORY_DEPTH: "200"
   before_script:
     - apk add --no-cache curl bash tar python3 py3-yaml
     # python3 + py3-yaml run scripts/ci/strict-yaml.py, the strict-parse
@@ -6191,7 +6199,9 @@ chart:lint:
     # (global GIT_DEPTH — a full clone is a 2.1 GB download, see the
     # variables block). Two SHALLOW fetches, both bounded:
     #   * every branch tip at depth 50 — the fork-point scan's
-    #     candidates;
+    #     candidates: the branch path only needs each candidate's
+    #     fork point to resolve against the branch's own (deepened)
+    #     chain, and 50 covers that window;
     #   * THIS checkout's own chain — --deepen on the checked-out
     #     commit un-grafts it. A depth-1 checkout GRAFTS its commit:
     #     git treats it as parentless, so the merge result's second
@@ -6208,15 +6218,12 @@ chart:lint:
     #     the merge result minted in the target project — "not our
     #     ref"); it is therefore allowed to fail, and the gate itself
     #     FAILS with the remedy when the history it needs is missing.
-    # The checkout fetch is bounded at 200: it must cover a change's
-    # OWN commit range (the diff-base range), and a range that outgrows
-    # the bound is a LOUD gate failure naming the bound, not a silent
-    # pass. 200 is far above the measured change ranges (9-40 commits
-    # on this project's longest branches). Measured cost: ~65 MB at
-    # depth 200, ~86 MB at 500 — the 2.1 GB blob that motivated the
-    # depth-1 checkout sits deeper than any of these fetches reach.
+    # The checkout fetch reaches CHART_HISTORY_DEPTH (the job's
+    # variable): it must cover the change's OWN commit range (the
+    # diff-base range), and a range that outgrows the bound is a LOUD
+    # gate failure naming the bound, not a silent pass.
     - git fetch --quiet --deepen=50 origin "+refs/heads/*:refs/remotes/origin/*"
-    - git fetch --quiet --deepen=200 origin "$CI_COMMIT_SHA" || true
+    - git fetch --quiet --deepen="$CHART_HISTORY_DEPTH" origin "$CI_COMMIT_SHA" || true
     - python3 scripts/ci/chart-version-check.py charts/genieai-umbrella
     # Clearing a block must never crash the render. Helm's `null`
     # DELETES a key, so a cleared block turns the tier it controls OFF

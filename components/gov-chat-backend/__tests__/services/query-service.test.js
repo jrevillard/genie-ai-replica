@@ -181,12 +181,10 @@ describe('QueryService', () => {
     it('should initialize collections on first call', async () => {
       // EVERY collection the service opens: these assertions were once
       // edited down to the two translation collections — removing either
-      // original init left the test green.
+      // original init left the test green. The scope resolution's
+      // collections now belong to the scope-catalog connector.
       expect(mockDb.collection).toHaveBeenCalledWith('queries');
-      expect(mockDb.collection).toHaveBeenCalledWith('serviceCategories');
-      expect(mockDb.collection).toHaveBeenCalledWith('serviceCategoryTranslations');
-      expect(mockDb.collection).toHaveBeenCalledWith('serviceTranslations');
-      expect(mockDb.collection).toHaveBeenCalledWith('services');
+      expect(mockDb.collection).toHaveBeenCalledTimes(1);
       expect(queryService.initialized).toBe(true);
     });
 
@@ -1000,7 +998,7 @@ describe('QueryService', () => {
 
       // Exactly ONE resolution query ran — the services one.
       expect(mockDb.query).toHaveBeenCalledTimes(1);
-      expect(mockDb.query.mock.calls[0][0].values[0]).toBe(mockServiceTranslationsCollection);
+      expect(mockDb.query.mock.calls[0][0].strings.join('')).toContain('serviceTranslations');
       const savedDoc = mockQueriesCollection.save.mock.calls[0][0];
       expect(savedDoc.categoryId).toBe('cat-own');
       expect(savedDoc.serviceId).toEqual(['svc-1']);
@@ -1021,11 +1019,11 @@ describe('QueryService', () => {
 
       const categoryQuery = mockDb.query.mock.calls[0][0];
       const serviceQuery = mockDb.query.mock.calls[1][0];
+      expect(categoryQuery.strings.join('?')).toContain('serviceCategoryTranslations');
       expect(categoryQuery.strings.join('?')).toContain('translation ==');
       expect(categoryQuery.strings.join('?')).not.toContain('nameEN');
-      expect(categoryQuery.values[0]).toBe(mockServiceCategoryTranslationsCollection);
+      expect(serviceQuery.strings.join('?')).toContain('serviceTranslations');
       expect(serviceQuery.strings.join('?')).not.toContain('nameEN');
-      expect(serviceQuery.values[0]).toBe(mockServiceTranslationsCollection);
     });
 
     it('should preserve null categoryLabel (no "General" default) when categoryLabel is null', async () => {

@@ -30,10 +30,8 @@ class QueryService {
       throw new TypeError('llmChat connector does not implement the llm-chat port (chat)');
     }
     this.db = null;
+    this.scopeCatalog = null;
     this.queries = null;
-    this.serviceCategories = null;
-    this.serviceCategoryTranslations = null;
-    this.serviceTranslations = null;
     this.analyticsService = null; // Will be set via dependency injection
     this.chatHistoryService = null; // Will be set via dependency injection
     this.initialized = false;
@@ -82,81 +80,31 @@ class QueryService {
    * outside the write path (no translation row at all). The WIRE itself
    * is untouched: the retriever filters on what the client sent.
    */
-  async resolveScopeIds(context, { resolveCategory = true } = {}) {
-    // The category and the service resolutions are INDEPENDENT — the one
-    // never feeds the other — so they run in PARALLEL instead of paying
-    // both Arango round-trip latencies back to back.
-    const resolveCategoryId = async () => {
-      let categoryId = null;
-      if (resolveCategory && context?.categoryLabel) {
-        try {
-          const categoryQuery = aql`
-              FOR trans IN ${this.serviceCategoryTranslations}
-                FILTER LOWER(trans.languageCode) == 'en'
-                FILTER trans.translation == ${context.categoryLabel}
-                LIMIT 1
-                RETURN trans.serviceCategoryId
-            `;
-          let cursor = await this.db.query(categoryQuery);
-          categoryId = await cursor.next();
-          if (!categoryId) {
-            const fallbackQuery = aql`
-                FOR cat IN ${this.serviceCategories}
-                  FILTER cat.nameEN == ${context.categoryLabel}
-                  LIMIT 1
-                  RETURN cat._key
-              `;
-            cursor = await this.db.query(fallbackQuery);
-            categoryId = await cursor.next();
-          }
-        } catch (error) {
-          logger.error(`Error resolving categoryId: ${error.message}`);
-        }
+  async resolveScopeIds(context = {}) {
+    // The category and the service resolutions are INDEPENDENT - the one
+    // never feeds the other - so they run in PARALLEL instead of paying
+    // both Arango round-trip latencies back to back. The caller narrows the
+    // context to what it needs: a field it omits is never looked up.
+    const fromCatalogCategory = async () => {
+      if (!context.categoryLabel) return null;
+      try {
+        return await this.scopeCatalog.resolveCategoryId(context.categoryLabel);
+      } catch (error) {
+        logger.error(`Error resolving categoryId: ${error.message}`);
+        return null;
       }
-      return categoryId;
     };
-    const resolveServiceIds = async () => {
-      let serviceIds = [];
-      if (context?.serviceLabels?.length > 0) {
-        try {
-          // The pairs come back, not the bare ids: a label the translation
-          // lookup did not answer for is the input of the fallback below.
-          const servicesQuery = aql`
-              FOR trans IN ${this.serviceTranslations}
-                FILTER LOWER(trans.languageCode) == 'en'
-                FILTER trans.translation IN ${context.serviceLabels}
-                RETURN DISTINCT { label: trans.translation, serviceId: trans.serviceId }
-            `;
-          const cursor = await this.db.query(servicesQuery);
-          const matched = await cursor.all();
-          serviceIds = matched.map((pair) => pair.serviceId);
-          // The same fallback the category resolution has: an entity
-          // imported outside the write path carries nameEN with no
-          // translation document. The fallback feeds the query RECORD's
-          // link only — the wire still carries exactly what the client
-          // sent.
-          const matchedLabels = new Set(matched.map((pair) => pair.label));
-          const unmatched = context.serviceLabels.filter((label) => !matchedLabels.has(label));
-          if (unmatched.length > 0) {
-            const fallbackQuery = aql`
-                FOR svc IN ${this.services}
-                  FILTER svc.nameEN IN ${unmatched}
-                  RETURN svc._key
-              `;
-            const fallbackCursor = await this.db.query(fallbackQuery);
-            serviceIds.push(...(await fallbackCursor.all()));
-          }
-        } catch (error) {
-          logger.error(`Error resolving serviceIds: ${error.message}`);
-        }
+    const fromCatalogServices = async () => {
+      if (!context.serviceLabels?.length) return [];
+      try {
+        return await this.scopeCatalog.resolveServiceIds(context.serviceLabels);
+      } catch (error) {
+        logger.error(`Error resolving serviceIds: ${error.message}`);
+        return [];
       }
-      return serviceIds;
     };
-    const [categoryId, serviceIds] = await Promise.all([resolveCategoryId(), resolveServiceIds()]);
-    // One service can answer through BOTH paths (its translation row
-    // for one label, its own nameEN for another): the record counts it
-    // once.
-    return { categoryId, serviceIds: [...new Set(serviceIds)] };
+    const [categoryId, serviceIds] = await Promise.all([fromCatalogCategory(), fromCatalogServices()]);
+    return { categoryId, serviceIds };
   }
 
   /**
@@ -172,7 +120,11 @@ class QueryService {
     const needCategory = !categoryId && Boolean(queryData.context?.categoryLabel);
     const needServices = queryData.context?.serviceLabels?.length > 0 && serviceIds.length === 0;
     if (needCategory || needServices) {
-      const resolved = await this.resolveScopeIds(queryData.context, { resolveCategory: needCategory });
+      // Only what is needed is named: the resolver looks up nothing else.
+      const resolved = await this.resolveScopeIds({
+        categoryLabel: needCategory ? queryData.context?.categoryLabel : null,
+        serviceLabels: needServices ? queryData.context?.serviceLabels : undefined
+      });
       if (needCategory) {
         categoryId = resolved.categoryId;
         if (!categoryId) {
@@ -204,11 +156,17 @@ class QueryService {
     }
     try {
       this.db = await this.dbService.getConnection('default');
+
+      // The scope-catalog port's connector, wired once the handle exists.
+      this.scopeCatalog = require('../src/adapters/arangodb/scope-catalog').createScopeCatalog({
+        getDb: () => this.db
+      });
+      for (const method of ['resolveCategoryId', 'resolveServiceIds']) {
+        if (typeof this.scopeCatalog?.[method] !== 'function') {
+          throw new TypeError(`scopeCatalog connector does not implement the scope-catalog port (${method})`);
+        }
+      }
       this.queries = this.db.collection('queries');
-      this.serviceCategories = this.db.collection('serviceCategories');
-      this.serviceCategoryTranslations = this.db.collection('serviceCategoryTranslations');
-      this.serviceTranslations = this.db.collection('serviceTranslations');
-      this.services = this.db.collection('services');
       this.initialized = true;
       logger.info('QueryService initialized successfully');
     } catch (error) {

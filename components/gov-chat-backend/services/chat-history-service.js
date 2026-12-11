@@ -1,5 +1,4 @@
 require('dotenv').config();
-const { aql } = require('arangojs');
 const { logger, dbService } = require('../shared-lib');
 const { NotFoundError, ForbiddenError } = require('../middleware/errors');
 const { traceQuery } = require('../src/adapters/arangodb/tracing');
@@ -76,6 +75,7 @@ class ChatHistoryService {
         'removeFolderConversation',
         'moveConversationMembership',
         'applyFolderOrder',
+        'touchConversationStats',
         'findFolderConversationLinks',
         'findChildFolderKeys',
         'deleteFolderGraph',
@@ -178,6 +178,12 @@ class ChatHistoryService {
         logger.warn('Missing required message data');
         throw new Error('conversationId, content, and sender are required');
       }
+      if (typeof messageData.content !== 'string') {
+        // The snippet below assumes a string; failing after the append would
+        // leave a stored message behind a 500.
+        logger.warn('Invalid message content type');
+        throw new Error('content must be a string');
+      }
 
       // Messages are stored under the bare key (the store normalizes it);
       // a full document id from a client must not create rows the reader can
@@ -256,17 +262,12 @@ class ChatHistoryService {
       const snippet =
         messageData.content.length > 100 ? `${messageData.content.substring(0, 97)}...` : messageData.content;
 
-      const updateStatsQuery = aql`
-        FOR doc IN conversations
-          FILTER doc._key == ${convKey}
-          UPDATE doc WITH {
-            messageCount: doc.messageCount + 1,
-            lastMessage: ${snippet},
-            updated: ${new Date().toISOString()}
-          } IN conversations
-      `;
-
-      this.db.query(updateStatsQuery).catch((err) => logger.warn(`Background stats update failed: ${err.message}`));
+      // Fire and forget. No retry: the increment is NOT idempotent (an
+      // ambiguous failure would double-count), and reconciling the stats
+      // projection is a separate concern (see the port's contract).
+      this.conversationStore
+        .touchConversationStats(convKey, snippet)
+        .catch((err) => logger.warn(`Background stats update failed: ${err.message}`));
 
       return message;
     } catch (error) {

@@ -597,6 +597,7 @@ function createConversationStore({ getDb }) {
         FOR edge IN userConversations
           FILTER edge._to == ${'conversations/' + documentKey(conversationId)} AND edge.role == 'owner'
           UPDATE edge WITH { lastViewedAt: ${new Date().toISOString()} } IN userConversations
+          RETURN NEW._key
       `);
     },
 
@@ -623,6 +624,7 @@ function createConversationStore({ getDb }) {
             lastMessage: ${snippet},
             updated: ${new Date().toISOString()}
           } IN conversations
+          RETURN NEW._key
       `);
     },
 

@@ -256,17 +256,12 @@ class ChatHistoryService {
       const snippet =
         messageData.content.length > 100 ? `${messageData.content.substring(0, 97)}...` : messageData.content;
 
-      // Fire and forget, with one retry: a transient error would otherwise
-      // desynchronize the stats for good (nothing reconciles them).
+      // Fire and forget. No retry: the increment is NOT idempotent (an
+      // ambiguous failure would double-count), and reconciling the stats
+      // projection is a separate concern (see the port's contract).
       this.conversationStore
         .touchConversationStats(convKey, snippet)
-        .catch((firstError) =>
-          this.conversationStore
-            .touchConversationStats(convKey, snippet)
-            .catch((retryError) =>
-              logger.warn(`Background stats update failed (first: ${firstError.message}; retry: ${retryError.message})`)
-            )
-        );
+        .catch((err) => logger.warn(`Background stats update failed: ${err.message}`));
 
       return message;
     } catch (error) {

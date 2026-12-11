@@ -129,7 +129,8 @@
 //   folder document.
 // @property {(conversationId: string, snippet: string) => Promise<void>} touchConversationStats
 //   Increments the message count, stores the last-message snippet and the
-//   update time on the conversation.
+//   update time on the conversation. NOT idempotent: repeating the call
+//   double-increments, so a failed call must not be blindly retried.
 // Implemented by adapters/arangodb/conversation-store. Wired by the legacy
 // chat-history service during the migration; the host injects it once that
 // service moves.

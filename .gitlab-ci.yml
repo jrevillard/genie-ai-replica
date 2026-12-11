@@ -5154,19 +5154,22 @@ test:backend:
 # that breaks fails the job.
 test:aql-translator:
   extends: .test_node
-  before_script:
+  script:
     # shared/lib carries the translator AND the modules the suites load
     # (logger -> winston, db-connection-service -> arangojs/axios/jose).
+    # The install is in the script, not in a before_script override: the
+    # base's before_script (the workspace reset) is inherited that way.
     - cd components/shared/lib && npm ci
-  script:
     - node tests/test-aql-sql-translator-full.js
     - node tests/test-aql-sql-translator.js
     - node tests/test-aql-regex-hardening.js
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
-        - "components/shared/lib/aql-to-sql.js"
-        - "components/shared/lib/tests/test-aql-*.js"
+        # The whole of shared/lib: the translator, the suites, the
+        # lockfile the job installs from, and the modules the suites
+        # load at module level.
+        - "components/shared/lib/**/*"
         - ".gitlab-ci.yml"
       when: on_success
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'

@@ -919,6 +919,49 @@ const testSuite = [
     // clause is built from the query inside it.
     aql: `LET mine = ( FOR m IN convs FILTER m.f == ')' RETURN m ) RETURN mine`,
     expectedSql: `WITH mine AS (SELECT m FROM convs LET m = @this WHERE m.f == ')') SELECT mine`
+  },
+  {
+    description: '[#2529-5] a nested-FOR inner SORT is refused on the join-less shape too (#2529)',
+    // The refusal does not depend on the join: a nested FOR with no
+    // `inner._id == outer._to` reaches the core-FOR path, where the
+    // flattened SORT would be hoisted to a global ORDER BY - the same
+    // wrong row order the refusal exists to stop.
+    aql: `FOR a IN xs FILTER a.k == b.k FOR b IN ys SORT b.n DESC RETURN b`,
+    expectedError: 'per outer iteration'
+  },
+  {
+    description: '[#2529-6] a nested-FOR inner LIMIT is refused on the join-less shape too (#2529)',
+    aql: `FOR a IN xs FILTER a.k == b.k FOR b IN ys LIMIT 1 RETURN b`,
+    expectedError: 'per outer iteration'
+  },
+  {
+    description: '[#2529-7] a top-level SORT/LIMIT stays global (#2529)',
+    // The refusal is about the INNER loop's clauses: the same clauses
+    // written on a single loop are global in AQL, and the translation
+    // keeps them global.
+    aql: `FOR a IN xs FILTER a.k == 1 SORT a.n DESC LIMIT 2 RETURN a`,
+    expectedSql: `SELECT a FROM xs LET a = @this WHERE a.k == 1 ORDER BY a.n DESC LIMIT 2`
+  },
+  {
+    description: '[#2529-8] a refusal inside a nested query is NOT a pass-through (#2529)',
+    // LENGTH() over a nested FOR reaches the refusal through the
+    // function handler. The refusal must reach the caller: degrading it
+    // into a pass-through would hand raw AQL to the database as SQL.
+    aql: `RETURN LENGTH(FOR a IN xs FILTER a.k == b.k FOR b IN ys SORT b.n DESC RETURN b)`,
+    expectedError: 'per outer iteration'
+  },
+  {
+    description: '[#2534-4] a wrong-arity aggregate passes through (#2534)',
+    // The aggregate calls its handler directly, so the handler's arity
+    // guard would escape as an unhandled error. The call passes through
+    // unchanged, like every other wrong-arity call.
+    aql: `FOR u IN users COLLECT AGGREGATE x = DATE_DIFF(u.a) RETURN x`,
+    expectedSql: `SELECT DATE_DIFF(u.a) AS x FROM users LET u = @this`
+  },
+  {
+    description: '[#2532-3] an UPDATE payload literal is escaped like the others (#2532)',
+    aql: `UPDATE { _key: 'x', note: 'it\\'s' } IN coll`,
+    expectedSql: `UPDATE coll SET note = 'it''s' WHERE _key = 'x'`
   }
 ];
 

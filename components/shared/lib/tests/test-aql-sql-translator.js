@@ -1,4 +1,13 @@
 // test-translator.js - Unit and Integration Tests for aql-to-sql.js
+//
+// This suite predates the shape work of the W-B/W-X1 waves: its
+// expectations carried the pre-refactor output (a double SELECT, a
+// DATE_SUB the translator no longer emits). #2531 settled them - each
+// expectation now carries the shape the translator emits today, and the
+// cases whose output is still broken SQL keep the shape the translator
+// SHOULD emit and carry a knownIssue (the filed defect). The fuller
+// suite (test-aql-sql-translator-full.js) covers the same shapes with
+// the REFINED expectations; both run in CI (test:aql-translator).
 
 const { AqlToSqlTranslator } = require('../aql-to-sql.js'); // Adjust path if needed
 const dbService = require('../db-connection-service'); // Adjust path if needed

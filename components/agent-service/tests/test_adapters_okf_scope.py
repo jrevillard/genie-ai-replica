@@ -176,7 +176,7 @@ def test_the_entry_goes_stale_after_the_window():
 def test_a_repeated_repository_id_is_an_outage_not_a_contract_error():
     """An answer that serves one repository twice is untrustworthy: it
     would die later as an untyped contract error INSIDE a run — here it is
-    the outage the adapter's own rule names (epic review round 3, nit)."""
+    the outage the adapter's own rule names."""
     transport = FakeTransport(
         (
             200,

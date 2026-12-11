@@ -315,14 +315,21 @@ def _probe_context(adapters, config: ProbeConfig) -> CallerContext:
     key = scope_key_from_claims(claims, tenant=_normalized_issuer(claims) or "probe")
     try:
         derived = asyncio.run(resolver.resolve(key, bearer))
-    except (ScopeUnavailable, ScopeRefused) as refused:
-        # The probe's own standard: every refusal is named. An authority
-        # that cannot answer (or grants the probe's bearer no read scope)
-        # is a diagnosis naming the knob it dialed, never a raw traceback.
+    except ScopeRefused as refused:
+        # The probe's own standard: every refusal is named — and the
+        # diagnosis names the knob the refusal is ABOUT. A rights fact
+        # points at the token, not the URL: the URL answered.
         raise ValueError(
-            f"the scope authority refused the probe's derivation ({refused}); "
-            "AGENT_OKF_URL names the base URL the probe dials, AGENT_PROBE_BEARER the token it presents"
+            f"the scope authority grants the probe's bearer no read scope ({refused}); "
+            "AGENT_PROBE_BEARER names the token whose scope the probe presents"
         ) from refused
+    except ScopeUnavailable as unavailable:
+        # An outage (or a garbled answer) is the other direction: the base
+        # URL and the token are both worth checking.
+        raise ValueError(
+            f"the scope authority could not answer for the probe's derivation ({unavailable}); "
+            "AGENT_OKF_URL names the base URL the probe dials, AGENT_PROBE_BEARER the token it presents"
+        ) from unavailable
     return CallerContext(authorized_graph_names=derived.graph_names, authorized_repos=derived.repos)
 
 

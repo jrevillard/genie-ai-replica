@@ -644,8 +644,7 @@ def test_the_okf_leg_measures_the_scope_the_authority_answers(monkeypatch):
 def test_the_okf_leg_names_an_authority_refusal_instead_of_raising_it(monkeypatch):
     """The probe's own standard: every refusal is NAMED. An authority that
     cannot answer raises the probe's ValueError naming the knobs, never a
-    raw ScopeUnavailable traceback out of build_port (epic review round 3,
-    nit)."""
+    raw ScopeUnavailable traceback out of build_port."""
     from conftest import adapters_stub
 
     import measurement.probe as probe_module
@@ -667,10 +666,36 @@ def test_the_okf_leg_names_an_authority_refusal_instead_of_raising_it(monkeypatc
         build_port(ProbeConfig.load(env=env), env=env)
 
 
+def test_the_okf_leg_points_a_rights_refusal_at_the_token(monkeypatch):
+    """A refusal that is a RIGHTS fact points at the token: the URL
+    answered — the outage advice would send the operator auditing a knob
+    that works."""
+    from conftest import adapters_stub
+
+    import measurement.probe as probe_module
+    from agent.scope import ScopeMode, ScopeRefused
+
+    class RefusingResolver:
+        mode = ScopeMode.OKF
+
+        async def resolve(self, key, bearer):
+            raise ScopeRefused("the scope authority grants this caller no read scope")
+
+    env = _live_env(AGENT_PROBE_BEARER="Bearer probe-token")
+    monkeypatch.setattr(
+        probe_module,
+        "build_stateless_adapters",
+        lambda env=None: adapters_stub(scope_resolver=RefusingResolver()),
+    )
+    with pytest.raises(ValueError, match="AGENT_PROBE_BEARER") as refused:
+        build_port(ProbeConfig.load(env=env), env=env)
+    assert "AGENT_OKF_URL" not in str(refused.value)
+
+
 def test_a_bearer_whose_payload_is_not_an_object_yields_no_claims():
     """The cache key reads claims by NAME: a payload that decodes to JSON
     that is not an object is no claims — the empty-claims key, never an
-    AttributeError (epic review round 3, nit)."""
+    AttributeError."""
     import base64
 
     def _b64(raw: str) -> str:
@@ -686,8 +711,8 @@ def test_a_bearer_whose_payload_is_not_an_object_yields_no_claims():
 def test_the_okf_leg_keys_the_tenant_through_the_ingress_normalizer(monkeypatch):
     """The probe's cache key carries the SAME normalized tenant a governed
     run's does: the internal-host alias of the deployment's realm rewrites
-    onto the public issuer (epic review, round 2: the raw-iss key would
-    split one realm into two partitions here too)."""
+    onto the public issuer: the raw-iss key would split one realm into
+    two partitions here too."""
     import base64
     import json
 

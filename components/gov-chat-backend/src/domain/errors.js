@@ -38,8 +38,8 @@ class ValidationError extends AppError {
  * The discriminator is a 4xx `statusCode`, read structurally rather than by
  * `instanceof`: an error can cross a module registry (an isolated test, a
  * worker) where the class identity no longer holds. The trade is deliberate:
- * a driver error that carries a 4xx `statusCode` would be graded as an
- * expected outcome -- ArangoDB uses `code`, not `statusCode`, so it does not.
+ * an error that carries a numeric 4xx `statusCode` is graded as an expected
+ * outcome, whoever threw it.
  * Every layer that has to tell an expected outcome from a fault grades with
  * this one function, so the layers cannot drift apart.
  *

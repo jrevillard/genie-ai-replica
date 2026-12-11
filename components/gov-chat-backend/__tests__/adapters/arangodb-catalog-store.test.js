@@ -34,6 +34,25 @@ describe('adapters/arangodb catalog-store', () => {
     expect(db.query).toHaveBeenCalledTimes(1);
   });
 
+  it('answers the domain 404 for an absent row, even when the driver resolves undefined', async () => {
+    const db = fakeDb();
+    db.collection.mockImplementation((name) =>
+      name === 'serviceCategories' ? { document: jest.fn().mockResolvedValue(undefined) } : {}
+    );
+
+    await expect(createCatalogStore({ getDb: () => db }).findCategory('ghost')).rejects.toMatchObject({
+      statusCode: 404
+    });
+  });
+
+  it('rejects (never throws synchronously) when the db handle is missing', async () => {
+    const store = createCatalogStore({ getDb: () => null });
+
+    const promise = store.findCategoryTranslations('cat1');
+    expect(promise).toBeInstanceOf(Promise);
+    await expect(promise).rejects.toThrow();
+  });
+
   it('runs the GC pass only on an explicit replace', async () => {
     const db = fakeDb();
 

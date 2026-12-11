@@ -488,6 +488,68 @@ def test_a_recovered_realm_is_picked_up_at_the_next_attempt(service_auth, monkey
         _validate(never_served)
 
 
+def test_a_forced_refetch_that_finds_an_unusable_answer_is_the_typed_outage(service_auth, monkeypatch, second_keypair):
+    """#2528 + #2545: the forced refetch a kid miss makes can ITSELF find an
+    unusable answer — the realm rotated its key and is mid-import. The
+    marker that refetch sets is read by the verdict that follows: the kid
+    miss is the typed 503 (a stale set cannot claim the realm does not
+    serve the key), never a bad-token 401.
+
+    And the realm stays POLLED: the cached set is still fresh (the
+    unusable answer does not re-arm the TTL), so the only path that asks
+    the realm again is the forced one — once its cooldown lapses, a
+    recovered realm is picked up instead of waiting for the 300 s TTL."""
+    rotated_pem, rotated_jwk = second_keypair
+    good = service_auth.mint(service_auth.claims())
+    _validate(good)  # warms the cache — fresh
+
+    async def _unusable_fetch():
+        return [{"kid": "test-key", "kty": "RSA", "e": "AQAB"}]
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _unusable_fetch)
+    rotated_token = jwt.encode(
+        service_auth.claims(),
+        rotated_pem,
+        algorithm="RS256",
+        headers={"kid": "rotated-key"},
+    )
+
+    # The kid miss forces the refetch (the cached set is old enough for the
+    # forced path's cooldown — it stays FRESH: the TTL is five minutes);
+    # the realm answers unusably.
+    auth._jwks_fetched_at -= auth._JWKS_FORCE_REFETCH_COOLDOWN + 1
+    with pytest.raises(auth.IdentityProviderUnavailable):
+        _validate(rotated_token)
+    assert auth._jwks_unreadable
+    assert auth._cache_is_fresh(time.time()), "the unusable answer did not age the cached set"
+
+    # The realm recovers and serves the rotated key. The forced path's
+    # cooldown lapses: the next miss asks the realm again — the cached set
+    # is still fresh, so no normal-path fetch would.
+    async def _recovered_fetch():
+        return [*service_auth.keys(), {**rotated_jwk, "use": "sig", "alg": "RS256", "kid": "rotated-key"}]
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _recovered_fetch)
+    auth._jwks_forced_at -= auth._JWKS_FORCE_REFETCH_COOLDOWN + 1
+    auth._jwks_fetched_at -= auth._JWKS_FORCE_REFETCH_COOLDOWN + 1
+    assert _validate(rotated_token)["sub"] == service_auth.subject()
+    assert "rotated-key" in auth._jwks_parsed
+
+
+def test_a_cold_outage_names_the_failure(service_auth, monkeypatch):
+    """The cold transport path's message names the failure — an argless
+    exception included (the backoff is keyed on the attempt, and the typed
+    outage always carries a message)."""
+
+    async def _silent_fetch():
+        raise ConnectionError()
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _silent_fetch)
+    with pytest.raises(auth.IdentityProviderUnavailable) as unavailable:
+        _validate(service_auth.mint(service_auth.claims()))
+    assert "ConnectionError" in str(unavailable.value)
+
+
 def test_a_kid_miss_on_a_known_stale_set_is_the_typed_outage(service_auth, monkeypatch):
     """#2528: the warm set served across an unusable answer is KNOWN STALE —
     the realm's current key set is unreadable, so a kid the set does not

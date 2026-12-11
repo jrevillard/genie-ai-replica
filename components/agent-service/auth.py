@@ -408,29 +408,28 @@ async def validate_user_bearer(token: str | None) -> dict[str, Any]:
     await _fetch_jwks()
     public_key = _jwks_parsed.get(kid)
     if public_key is None:
-        if _jwks_unreadable:
-            # The realm's CURRENT key set is known-unreadable (#2528): the
-            # last answer carried no usable key, so this kid may be the
-            # realm's new key — a stale set cannot claim the realm does
-            # not serve it. The typed outage (503), never a bad-token 401.
-            # No forced refetch here: the realm's answer WAS unusable, so
-            # one more GET would only repeat it — the retry waits for the
-            # outage window, which is what picks the realm up when it
-            # recovers. (A successful refresh landing before this check
-            # clears the flag — and then the 401 is the true verdict of
-            # the set that now stands.)
-            raise IdentityProviderUnavailable(
-                "the realm's key set is unreadable, and this bearer's key is not in the last usable set"
-            )
         # The realm may have ROTATED its signing key since the cache was
         # filled: the cached set is merely OLD, not unusable. Force ONE
         # cache-invalidated refetch before refusing (bounded — see
         # _fetch_jwks), so the rotation is picked up by that refetch
         # instead of at the next TTL boundary (#2545). A key the REFRESHED
-        # set still does not carry is a genuine unknown key.
+        # set still does not carry is a genuine unknown key — UNLESS the
+        # realm's current key set is known-unreadable (#2528), where a
+        # stale set cannot make that claim.
         await _fetch_jwks(force=True)
         public_key = _jwks_parsed.get(kid)
         if public_key is None:
+            if _jwks_unreadable:
+                # The realm's CURRENT key set is known-unreadable (#2528):
+                # the last answer carried no usable key, so this kid may
+                # be the realm's new key — a stale set cannot claim the
+                # realm does not serve it. The typed outage (503), never a
+                # bad-token 401. (A successful refresh landing between the
+                # fetch and this check clears the flag — and then the 401
+                # is the true verdict of the set that now stands.)
+                raise IdentityProviderUnavailable(
+                    "the realm's key set is unreadable, and this bearer's key is not in the last usable set"
+                )
             raise UserUnauthorized("bearer was signed by a key this realm does not serve")
 
     try:

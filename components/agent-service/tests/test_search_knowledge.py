@@ -1049,15 +1049,16 @@ def test_a_raising_sink_fails_the_turn_loudly():
         asyncio.run(capability.search_knowledge(context(), prepared(), BUDGET, abstention_sink=exploding_sink))
 
 
-def test_score_calibrator_property_exposes_the_owned_adapter_calibrate():
-    """The pipeline reads the calibration knob from the adapter that owns it
-    (single reader of RERANKER_SCORE_CALIBRATION — no second config that
-    could drift). The property exposes ONLY the calibrate callable — never
-    the adapter, whose ``rerank`` would invite a caller past the capability's
-    authorized-set check."""
-    reranking = FakeReranking(outcome=RerankOutcome(selection=()))
-    capability, _e, _r, _f = make_capability(reranking=reranking)
-    assert capability.score_calibrator == reranking.calibrate
+def test_score_calibrator_property_exposes_the_injected_calibrator():
+    """The pipeline reads the calibration knob from the calibrator the host
+    injected (single reader of RERANKER_SCORE_CALIBRATION — no second config
+    that could drift). The property exposes ONLY the calibrate callable."""
+    from capabilities.score_calibration import ScoreCalibrator
+
+    calibrator = ScoreCalibrator(calibration="sigmoid", temperature=2.0)
+    capability, _e, reranking, _f = make_capability()
+    capability._score_calibrator = calibrator
+    assert capability.score_calibrator is calibrator
     assert not hasattr(capability, "reranking")
 
 

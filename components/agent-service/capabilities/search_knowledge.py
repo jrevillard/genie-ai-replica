@@ -89,25 +89,30 @@ class SearchKnowledgeCapability:
 
     @property
     def score_calibrator(self):
-        """The confidence-time score calibrator the wired reranking adapter
-        owns — the narrow public surface the no-agent pipeline reads (the
-        adapter itself stays internal: exposing ``rerank`` would invite a
-        caller past the capability's authorized-set check). The capability
-        itself never calibrates (calibration is a confidence-time
-        concern, never a selection one)."""
-        return self._reranking.calibrate
+        """The confidence-time score calibrator (see ``score_calibration``).
+
+        The capability itself never calibrates - calibration is a
+        confidence-time concern, never a selection one; the no-agent
+        pipeline reads this narrow surface and applies it to the scores it
+        surfaces, nothing else."""
+        return self._score_calibrator
 
     def __init__(
         self,
         embedding: EmbeddingSource,
         reranking: RerankingSource,
         retrievers: LegRetrieverFactory,
+        score_calibrator=None,
     ):
         self._embedding = embedding
         self._reranking = reranking
         # The factory is the HOST's: it knows which connector serves which
         # leg. The capability asks it per leg and drives what it gets back.
         self._retrievers = retrievers
+        # The calibrator is injected by the host (capabilities.score_calibration
+        # is a core module, not a port - the capability may not import it).
+        # The default is the no-op: the raw score passes through.
+        self._score_calibrator = score_calibrator or (lambda score: score)
 
     async def search_knowledge(
         self,

@@ -7,7 +7,7 @@ contract (``docs/baselines/v02-opea-query-path-contract.md``) lists is read here
 the SAME name with the SAME code default, so a deployment that tunes the
 legacy path tunes this port identically. Two recorded embedding knobs are the
 exception and live in their own ported module:
-``capabilities/adapters/query_instruction.py`` reads ``TEI_EMBED_MODEL`` and
+``capabilities/embedding_instruction.py`` reads ``TEI_EMBED_MODEL`` and
 ``EMBEDDING_QUERY_INSTRUCTIONS`` (the embedding-instruction contract's
 surface). The values
 recorded as deployed are the ones the record measured; the values recorded as

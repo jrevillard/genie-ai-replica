@@ -43,6 +43,7 @@ from capabilities.adapters.tei_reranking import TeiRerankingAdapter
 from capabilities.adapters.web_search import WebSearchAdapter
 from capabilities.contract import CallerContext, DocumentCapabilityPort, OperationName, TransientError, WebSearchPort
 from capabilities.executor import AuthorizedExecutor
+from capabilities.score_calibration import ScoreCalibrator
 from capabilities.search_knowledge import SearchKnowledgeCapability
 from capabilities.sources import ConceptSource
 
@@ -515,4 +516,4 @@ def build_search_capability(env=None, db_factory=None, arango_config=None):
     # drives what it gets back — the code that decides never builds the
     # connector that reaches (ADR agentic-009, F2).
     factory = build_leg_retriever_factory(db_factory, arango_config, hybrid_config)
-    return SearchKnowledgeCapability(embedding, reranking, factory)
+    return SearchKnowledgeCapability(embedding, reranking, factory, score_calibrator=ScoreCalibrator.from_env(env))

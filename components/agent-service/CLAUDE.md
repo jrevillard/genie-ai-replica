@@ -24,7 +24,7 @@ leak goes red and closing a leak goes red until the list shrinks with it.
 
 | Layer | What it is | Where |
 |---|---|---|
-| **HOST** | composition root + telemetry wiring | `app.py`, `assembly.py`, `lane.py`, `tracing.py`, `tool_catalog.py`, `skills_catalog.py`, `repo_layout.py` |
+| **HOST** | composition root + telemetry wiring | `app.py`, `auth.py`, `assembly.py`, `lane.py`, `tracing.py`, `tool_catalog.py`, `skills_catalog.py`, `repo_layout.py` |
 | **CORE** | decides | `agent/`, `pipelines/`, `preparation/`, and the contract modules of `capabilities/` |
 | **CAPABILITY** | the search capability | `capabilities/search_knowledge.py` |
 | **LEAF ADAPTERS** | reach the outside | `capabilities/adapters/` |
@@ -48,6 +48,7 @@ only the ports. The code that DECIDES never imports the code that REACHES
 | `measurement/` | the bounded smoke probe, the comparison harnesses and the config-B pipeline (evidence producers, not production paths). The architecture test names these surfaces as their own layer: a harness that assembles its own runtime to verify a deployment is NOT core. Config B — preparation → search_knowledge → prompt → one generation → verdict — lives in `measurement/noagent/`: it has no serving caller, so the core may not import it. |
 | `tests/` | pytest suite mirroring the module names. |
 | `app.py` | FastAPI surface: admission, stream, cancellation. Lazy per-process assembly. |
+| `auth.py` | the run ingress's authentication: the caller's own Keycloak bearer, validated against the realm's JWKS (cached, single-flight). |
 | `assembly.py` | the port assembly: builds the adapters and binds a caller's context to them. |
 | `lane.py` | the admission lane (flock slot pool on the host filesystem). |
 | `tool_catalog.py` / `skills_catalog.py` | the deployment-owned catalogs the HOST loads and validates. |

@@ -42,7 +42,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { parseComposeServiceBlock } = require('./parse-compose');
+const { parseComposeServiceBlock, stripQuotes } = require('./parse-compose');
 const { escapeRegExp } = require('./js-files');
 
 const MANIFEST_FILE = 'tests/config-validator/parity-manifest.json';
@@ -114,17 +114,6 @@ const NO_ROW_TAIL =
  * target is not pinned — the resolved default is. */
 const composeForwardRow = (name, mapForm) =>
   new RegExp(`^[ \\t]*${mapForm ? '' : '- '}${name}[=:][ \\t]*\\$\\{[A-Za-z0-9_]+:-([^}\\n]*)\\}[ \\t]*$`, 'm');
-
-function stripQuotes(text) {
-  const t = text.trim();
-  if (
-    (t.startsWith('"') && t.endsWith('"') && t.length >= 2) ||
-    (t.startsWith("'") && t.endsWith("'") && t.length >= 2)
-  ) {
-    return t.slice(1, -1);
-  }
-  return t;
-}
 
 /** Python literal or module constant -> the value it denotes.
  * Returns undefined when the expression is neither. */

@@ -30,7 +30,8 @@ freshness).
 
 Fail-closed at both ends of the trust decision: a missing, malformed,
 expired or foreign-issuer bearer raises ``UserUnauthorized`` (401); a
-Keycloak that cannot be reached with an empty cache raises
+Keycloak that cannot be reached — or whose JWKS answers with no usable
+key — and that holds no cached key set raises
 ``IdentityProviderUnavailable`` (503 — an IdP outage is never misread as
 a bad token). Env is read lazily so tests and the module import order
 always see the settled deployment.
@@ -76,8 +77,9 @@ class UserUnauthorized(Exception):
 
 
 class IdentityProviderUnavailable(Exception):
-    """Keycloak's JWKS is unreachable and no cached key set exists. The
-    ingress answers 503 — an identity-provider outage is not a bad token."""
+    """Keycloak's JWKS is unreachable — or answers with no usable key — and
+    no cached key set exists. The ingress answers 503 — an
+    identity-provider outage is not a bad token."""
 
 
 def _public_base() -> str:
@@ -227,9 +229,19 @@ async def _fetch_jwks() -> list[dict[str, Any]]:
             # committed together or not at all, so a malformed document
             # never freezes a known-good set out for a TTL beside an empty
             # parsed map.
-            logger.warning("JWKS answered but no usable key, keeping the cached keys")
-            _jwks_fetched_at = time.time()
-            return _jwks_keys
+            if _jwks_keys:
+                logger.warning("JWKS answered but no usable key, keeping the cached keys")
+                _jwks_fetched_at = time.time()
+                return _jwks_keys
+            # No cached set to fall back on: the identity source is what
+            # is broken, not the caller's token. The typed outage (503),
+            # never a bad-token 401. The failure window is NOT armed: the
+            # realm ANSWERED, so the next request retries the fetch and
+            # picks a recovered realm up at once (the empty-document
+            # rule).
+            message = "JWKS answered but no usable key, and no cached key set exists"
+            logger.error(message)
+            raise IdentityProviderUnavailable(message)
         _jwks_keys = keys
         _jwks_parsed.clear()
         _jwks_parsed.update(parsed)
@@ -243,7 +255,8 @@ async def validate_user_bearer(token: str | None) -> dict[str, Any]:
 
     Raises ``UserUnauthorized`` for a missing, malformed, expired or
     foreign-issuer bearer, and ``IdentityProviderUnavailable`` when the
-    realm's JWKS cannot be reached with an empty cache.
+    realm's JWKS cannot be reached — or answers with no usable key — and
+    the cache is empty.
     """
     if not token:
         raise UserUnauthorized("no bearer presented")

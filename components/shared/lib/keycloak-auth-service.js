@@ -203,6 +203,14 @@ class TokenVerificationError extends Error {
   }
 }
 
+// The details key that marks an expiry the VERIFIER reported (#1766): the
+// shared verifier sets it on its TOKEN_EXPIRED rejection, and the backend
+// middleware reads it to decide whether the Keycloak UserInfo probe may
+// run. The key is named ONCE, here, and exported — the two components
+// shared a bare string, so a rename on either side left both test suites
+// green while every genuine expiry silently stopped probing.
+const SIGNATURE_VERIFIED_DETAIL = 'signatureVerified';
+
 // How many published candidate keys the kid-less token trial tries (#1767).
 // The candidate count is the REALM's (Keycloak keeps retired keys published),
 // so the trial is bounded rather than exhaustive: a realm publishing more
@@ -741,6 +749,8 @@ async function ensureInitialized() {
  * native issuer, audience, expiration, and signature validation.
  */
 const keycloakAuthService = {
+  /** The expiry marker's key — the probe precondition, named once. */
+  SIGNATURE_VERIFIED_DETAIL,
   /**
    * Verify a Keycloak JWT token
    * @param {string} token - Raw JWT string
@@ -903,7 +913,9 @@ const keycloakAuthService = {
       // algorithm mismatch) reports TOKEN_EXPIRED too — the client action is
       // the same — but carries NO marker, so it never drives a probe.
       if (failure.name === 'JWTExpired') {
-        throw new TokenVerificationError('TOKEN_EXPIRED', 'Token has expired', { signatureVerified: true });
+        throw new TokenVerificationError('TOKEN_EXPIRED', 'Token has expired', {
+          [SIGNATURE_VERIFIED_DETAIL]: true
+        });
       }
 
       // JWTClaimValidationFailed → TOKEN_INVALID (claim issues are NOT key rotation problems)

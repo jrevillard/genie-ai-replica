@@ -19,6 +19,10 @@ const mockVerifyToken = jest.fn();
 const mockCheckUserStatusInKeycloak = jest.fn();
 const mockConfiguredIssuers = jest.fn().mockReturnValue(['http://localhost:8080/realms/genie']);
 jest.mock('../services/keycloak-auth-service', () => ({
+  // The verifier's exported marker key (#1766): the stub carries the
+  // module's public surface, so the middleware reads the marker's name
+  // from the same place the producer sets it.
+  SIGNATURE_VERIFIED_DETAIL: 'signatureVerified',
   verifyToken: (...args) => mockVerifyToken(...args),
   checkUserStatusInKeycloak: (...args) => mockCheckUserStatusInKeycloak(...args),
   getConfiguredIssuers: (...args) => mockConfiguredIssuers(...args)

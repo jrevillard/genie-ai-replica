@@ -222,6 +222,7 @@ def test_the_unwind_release_outlives_the_dying_write():
     a release that did not wait for the write has already run (and
     removed nothing), so the commit strands; a release that outlives the
     write removes what it committed."""
+
     async def scenario():
         db = FakeStoreDb(collection_exists=True)
         lane = _lane(slots=1, db=db, replica_id="replica-a")

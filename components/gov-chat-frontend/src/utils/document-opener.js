@@ -68,6 +68,27 @@ export function okfConceptTitle(meta, conceptId) {
 }
 
 /**
+ * Resolve the repository that serves a concept whose citation row carries
+ * none (#2184). A pre-CAP-1 row names its concept but not its repository;
+ * okf-server answers GET /api/okf/concepts/resolve-repo with the
+ * caller-visible holding repository — the same live resolution the mobile
+ * opener performs.
+ *
+ * Null when no visible repository holds the concept (404 is the
+ * anti-enumeration refusal), so the caller answers the honest "not
+ * available" notice instead of a dead link. Any OTHER failure propagates:
+ * the caller owns its own error wording.
+ *
+ * @param {String} conceptId
+ * @returns {Promise<String|null>}
+ */
+export async function resolveOkfRepoId(conceptId) {
+  if (!conceptId) return null;
+  const resolved = await conceptService.resolveRepo(conceptId);
+  return (resolved && resolved.repo_id) || null;
+}
+
+/**
  * Open a concept as rendered markdown in a new tab (the viewbrowser
  * equivalent for OKF concepts).
  * @param {String} repoId

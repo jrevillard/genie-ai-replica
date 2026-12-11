@@ -187,6 +187,7 @@ import {
   openRepositoryDocument,
   openOkfConcept,
   openOkfSource,
+  resolveOkfRepoId,
   fileTypeBadge
 } from '../utils/document-opener.js';
 import {
@@ -455,12 +456,32 @@ export default {
       // caller's own scope. No repo identity (persisted pre-CAP-1 row) or an
       // unavailable concept degrades to an honest notice, never a dead link.
       if (isOkfConceptSource(doc)) {
-        if (!doc.repoId || !doc.id) {
+        // A row the store settled as DEFINITIVELY unavailable (restricted /
+        // retracted / deleted) never re-queries the resolver, and a row
+        // without a concept id has nothing to open.
+        if (doc.titleResolved === false || !doc.id) {
           notificationService.info(this.$t('chatbot.okfSourceUnavailable'));
           return;
         }
+        // A pre-CAP-1 row names its concept but not its repository (#2184):
+        // resolve it LIVE through okf-server, the way the mobile opener does.
+        let repoId = doc.repoId;
+        if (!repoId) {
+          try {
+            repoId = await resolveOkfRepoId(doc.conceptId || doc.id);
+          } catch {
+            // A transient resolver failure is an open failure, not an
+            // unavailability claim: the generic wording says so.
+            notificationService.error(this.$t('chatbot.documentOpenError'));
+            return;
+          }
+          if (!repoId) {
+            notificationService.info(this.$t('chatbot.okfSourceUnavailable'));
+            return;
+          }
+        }
         try {
-          await openOkfConcept(doc.repoId, doc.id);
+          await openOkfConcept(repoId, doc.id);
           this.$emit('open-document', doc);
         } catch (error) {
           if (error && error.code === 'OKF_CONCEPT_UNAVAILABLE') {

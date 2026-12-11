@@ -341,11 +341,13 @@
                         </button>
                       </template>
                     </div>
-                    <!-- W9 (concept tree browse): the browse affordance on a
-                         WORKING okf-concept card (repo identity present) — a
-                         sibling of the card button, never nested inside it.
-                         No repo identity (pre-CAP-1 row) or a legacy
-                         document: no affordance, no dead entry. -->
+                    <!-- W9 (concept tree browse): the browse affordance on an
+                         okf-concept card that names its concept — a sibling
+                         of the card button, never nested inside it. A
+                         repo-less row (pre-CAP-1) resolves its repository
+                         live at the click (#2184); a legacy document, a row
+                         without a concept id and a row the store settled as
+                         unavailable get no affordance, no dead entry. -->
                     <div v-if="canBrowseSource(d)" class="answer-source-browse">
                       <button
                         type="button"
@@ -758,6 +760,7 @@ import {
   openRepositoryDocument,
   openOkfConcept,
   openOkfSource,
+  resolveOkfRepoId,
   fileTypeBadge
 } from '../utils/document-opener.js';
 import {
@@ -769,7 +772,6 @@ import {
 } from '../utils/okfCitation.js';
 import { eventBus } from '../eventBus.js';
 import notificationService from '../services/notificationService';
-import conceptService from '../services/conceptService';
 import { mapGetters, mapActions } from 'vuex';
 import { getUserId } from '../utils/userUtils';
 import ChatResponseFeedbackDialog from './ChatResponseFeedbackDialog.vue';
@@ -1533,14 +1535,36 @@ export default {
       // an unavailable one (restricted / retracted / deleted) degrades to an
       // honest notice, never a dead link or a generic error.
       if (isOkfConceptSource(doc)) {
-        if (!doc.repoId || !doc.id) {
+        // A row the store settled as DEFINITIVELY unavailable (restricted /
+        // retracted / deleted) never re-queries the resolver, and a row
+        // without a concept id has nothing to open.
+        if (doc.titleResolved === false || !doc.id) {
           notificationService.info(
             this.translate('chatbot.okfSourceUnavailable', 'This source is not available to view.')
           );
           return;
         }
+        // A pre-CAP-1 row names its concept but not its repository (#2184):
+        // resolve it LIVE through okf-server, the way the mobile opener does.
+        let repoId = doc.repoId;
+        if (!repoId) {
+          try {
+            repoId = await resolveOkfRepoId(doc.conceptId || doc.id);
+          } catch {
+            // A transient resolver failure is an open failure, not an
+            // unavailability claim: the generic wording says so.
+            notificationService.error(this.translate('chatbot.documentOpenError', 'Could not open the document'));
+            return;
+          }
+          if (!repoId) {
+            notificationService.info(
+              this.translate('chatbot.okfSourceUnavailable', 'This source is not available to view.')
+            );
+            return;
+          }
+        }
         try {
-          await openOkfConcept(doc.repoId, doc.id);
+          await openOkfConcept(repoId, doc.id);
         } catch (err) {
           if (err && err.code === 'OKF_CONCEPT_UNAVAILABLE') {
             notificationService.info(
@@ -1610,29 +1634,26 @@ export default {
     async browseSourceTree(doc) {
       if (!this.canBrowseSource(doc)) return;
       let repoId = doc.repoId;
-      let bundleVersion = doc.bundleVersion;
-      const conceptId = doc.conceptId || doc.id;
+      const bundleVersion = doc.bundleVersion;
+      const conceptId = doc.id;
       if (!repoId) {
-        let resolved = null;
+        let resolvedRepoId = null;
         try {
-          resolved = await conceptService.resolveRepo(conceptId);
+          resolvedRepoId = await resolveOkfRepoId(doc.conceptId || doc.id);
         } catch {
           // A transient resolver failure degrades to the notice, like the
           // restore path's repair dispatch — never an error surface.
-          // `resolved` stays null.
         }
-        if (!resolved || !resolved.repo_id) {
+        if (!resolvedRepoId) {
           notificationService.info(
             this.translate('chatbot.okfSourceUnavailable', 'This source is not available to view.')
           );
           return;
         }
-        repoId = resolved.repo_id;
-        // The resolver answers the caller-visible holding repo and the
-        // bundle that serves it — the same graft the restore path's repair
-        // dispatch runs, so the #2113 drift pin applies to the resolved
-        // row exactly as it does to a cited one.
-        bundleVersion = resolved.bundle_version ?? bundleVersion;
+        repoId = resolvedRepoId;
+        // The resolution carries NO version pin: the resolver answers the
+        // CURRENT bundle, and pinning to it could never produce a verdict
+        // (the mobile opener's rule, okf_citation_open.dart).
       }
       // The citation's version rides as the pin (#2113): the browser flags
       // the drift when the repository moved past the cited text.

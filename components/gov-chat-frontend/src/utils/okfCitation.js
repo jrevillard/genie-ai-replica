@@ -90,13 +90,15 @@ export function webSourceBadge() {
  * gets no affordance anywhere, so the entry is never dead. A repo-less row
  * (#2184, the mobile opener's behaviour) renders the affordance too: the
  * click resolves its repository LIVE through okf-server's resolve-repo, and
- * a failed resolution answers the honest unavailable notice. ONE definition
- * for BOTH chat surfaces (review r0: the answer-card grid and the sidebar
- * cannot drift).
+ * a failed resolution answers the honest unavailable notice. A row the store
+ * settled as DEFINITIVELY unavailable (`titleResolved === false` — the
+ * server refuses the concept) gets no affordance: its click could only
+ * dead-end. ONE definition for BOTH chat surfaces (review r0: the
+ * answer-card grid and the sidebar cannot drift).
  *
  * @param {Object} doc a mapped citation row
  * @returns {Boolean}
  */
 export function canBrowseSource(doc) {
-  return isOkfConceptSource(doc) && !!doc.id;
+  return isOkfConceptSource(doc) && !!doc.id && doc.titleResolved !== false;
 }

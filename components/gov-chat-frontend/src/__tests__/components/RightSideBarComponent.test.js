@@ -226,7 +226,8 @@ jest.mock('../../utils/document-opener', () => ({
   ...jest.requireActual('../../utils/document-opener'),
   openOkfConcept: jest.fn(),
   openOkfSource: jest.fn(),
-  openRepositoryDocument: jest.fn()
+  openRepositoryDocument: jest.fn(),
+  resolveOkfRepoId: jest.fn()
 }));
 jest.mock('../../services/notificationService', () => ({
   __esModule: true,
@@ -250,8 +251,19 @@ describe('CAP-3 okf-concept sidebar branch', () => {
     expect(wrapper.emitted('open-document')).toHaveLength(1);
   });
 
-  it('openDocument degrades an identity-less concept to the info notice', async () => {
+  it("openDocument resolves an identity-less concept's repository live (#2184)", async () => {
     const wrapper = mountSidebar();
+    documentOpener.resolveOkfRepoId.mockResolvedValueOnce('repo-7');
+    documentOpener.openOkfConcept.mockResolvedValueOnce(undefined);
+    await wrapper.vm.openDocument({ id: 'old_concept', source: 'okf-concept', repoId: null, url: '' });
+    expect(documentOpener.resolveOkfRepoId).toHaveBeenCalledWith('old_concept');
+    expect(documentOpener.openOkfConcept).toHaveBeenCalledWith('repo-7', 'old_concept');
+    expect(notificationService.info).not.toHaveBeenCalled();
+  });
+
+  it('openDocument degrades a concept whose live resolution finds no repository to the info notice', async () => {
+    const wrapper = mountSidebar();
+    documentOpener.resolveOkfRepoId.mockResolvedValueOnce(null);
     await wrapper.vm.openDocument({ id: 'old_concept', source: 'okf-concept', repoId: null, url: '' });
     expect(documentOpener.openOkfConcept).not.toHaveBeenCalled();
     expect(notificationService.info).toHaveBeenCalled();
@@ -365,6 +377,10 @@ describe('W9 sidebar browse affordance', () => {
     expect(wrapper.vm.canBrowseSource({ id: 'c', source: 'okf-concept', repoId: 'r' })).toBe(true);
     expect(wrapper.vm.canBrowseSource({ id: 'c', source: 'okf-concept', repoId: null })).toBe(true);
     expect(wrapper.vm.canBrowseSource({ id: 'doc', url: '/api/files/doc' })).toBe(false);
+    // The store's terminal "unavailable" marker keeps the affordance off.
+    expect(wrapper.vm.canBrowseSource({ id: 'c', source: 'okf-concept', repoId: 'r', titleResolved: false })).toBe(
+      false
+    );
     wrapper.unmount();
   });
 });

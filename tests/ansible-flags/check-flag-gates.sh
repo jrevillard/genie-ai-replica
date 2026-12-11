@@ -656,8 +656,33 @@ render_row "" "$TMP/certbot-row.out"
 grep -q '^CERTBOT_STAGING=' "$TMP/certbot-row.out" &&
   fail "the certbot_staging row rendered a value for an UNSET flag"
 
+# The row and the validation table must agree on the accepted spellings:
+# the table refuses what the row cannot interpret, and accepts what the row
+# renders canonically. The two lists are written in two places (the row's
+# comparison and the table's pattern), so this pins them together — a future
+# edit to one of them alone is caught here instead of at a deployment.
+accepted_flag() { # $1 = extra vars JSON
+  RC=0
+  ansible-playbook -i localhost, "$TMP/validate.yml" -e "$1" \
+    > "$TMP/validate-row.log" 2>&1 || RC=$?
+  [ "$RC" -eq 0 ]
+}
+
+for value in '{"certbot_staging": true}' '{"certbot_staging": "true"}' \
+             '{"certbot_staging": 1}' '{"certbot_staging": "1"}' \
+             '{"certbot_staging": false}' '{"certbot_staging": "false"}' \
+             '{"certbot_staging": 0}' '{"certbot_staging": "0"}'; do
+  accepted_flag "$value" ||
+    fail "the validation play refused an accepted certbot_staging spelling ($value) — the table and the row disagree"
+done
+for value in '{"certbot_staging": "yes"}' '{"certbot_staging": ""}'; do
+  accepted_flag "$value" &&
+    fail "the validation play accepted a certbot_staging spelling it cannot interpret ($value) — the table and the row disagree"
+done
+
 echo "OK: $EXPR_COUNT gate expressions gate identically in the quoted and the unquoted spelling (every flag alone and in bulk);"
 echo "OK: the compose-profile list renders the agent profile iff agent_enabled=1 (both spellings);"
 echo "OK: the compose-profile list renders the okf profile iff okf_enabled=1 (both spellings);"
 echo "OK: the validation play refuses an uninterpretable or empty value, naming the flag, and accepts the unquoted integer and the unset flag;"
-echo "OK: the certbot_staging row renders the canonical value under every accepted spelling (booleans included)."
+echo "OK: the certbot_staging row renders the canonical value under every accepted spelling (booleans included);"
+echo "OK: the validation table and the certbot_staging row accept and refuse the same spellings."

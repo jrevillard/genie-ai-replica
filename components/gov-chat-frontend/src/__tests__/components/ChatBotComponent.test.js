@@ -96,6 +96,7 @@ jest.mock('../../utils/document-opener', () => ({
   openOkfConcept: jest.fn(),
   openOkfSource: jest.fn(),
   openRepositoryDocument: jest.fn(),
+  resolveOkfRepoId: jest.fn(),
   fetchOkfConcept: (...a) => mockHopFetch(...a)
 }));
 
@@ -6245,6 +6246,7 @@ describe('CAP-3 okf-concept open branch', () => {
   afterEach(() => {
     documentOpener.openOkfConcept.mockReset();
     documentOpener.openRepositoryDocument.mockReset();
+    documentOpener.resolveOkfRepoId.mockReset();
     mockNotificationInfo.mockClear();
     mockNotificationError.mockClear();
   });
@@ -6259,11 +6261,45 @@ describe('CAP-3 okf-concept open branch', () => {
     expect(mockNotificationInfo).not.toHaveBeenCalled();
   });
 
-  it('a concept without repo identity degrades to the honest info notice', async () => {
+  it('a concept without repo identity resolves the repository live (#2184)', async () => {
     const wrapper = createChatBotWrapper();
+    documentOpener.resolveOkfRepoId.mockResolvedValueOnce('repo-7');
+    documentOpener.openOkfConcept.mockResolvedValueOnce(undefined);
+    await wrapper.vm.openSourceDocument({ id: 'old_concept', source: 'okf-concept', repoId: null, url: '' });
+    expect(documentOpener.resolveOkfRepoId).toHaveBeenCalledWith('old_concept');
+    expect(documentOpener.openOkfConcept).toHaveBeenCalledWith('repo-7', 'old_concept');
+    expect(mockNotificationInfo).not.toHaveBeenCalled();
+  });
+
+  it('a concept whose live resolution finds no repository degrades to the honest info notice', async () => {
+    const wrapper = createChatBotWrapper();
+    documentOpener.resolveOkfRepoId.mockResolvedValueOnce(null);
     await wrapper.vm.openSourceDocument({ id: 'old_concept', source: 'okf-concept', repoId: null, url: '' });
     expect(documentOpener.openOkfConcept).not.toHaveBeenCalled();
     expect(documentOpener.openRepositoryDocument).not.toHaveBeenCalled();
+    expect(mockNotificationInfo).toHaveBeenCalledWith(enChatbot.okfSourceUnavailable);
+  });
+
+  it('a concept whose live resolution FAILS keeps the generic open-error wording', async () => {
+    const wrapper = createChatBotWrapper();
+    documentOpener.resolveOkfRepoId.mockRejectedValueOnce(new Error('network down'));
+    await wrapper.vm.openSourceDocument({ id: 'old_concept', source: 'okf-concept', repoId: null, url: '' });
+    expect(documentOpener.openOkfConcept).not.toHaveBeenCalled();
+    expect(mockNotificationError).toHaveBeenCalled();
+    expect(mockNotificationInfo).not.toHaveBeenCalled();
+  });
+
+  it('a concept the store settled as unavailable never re-queries the resolver', async () => {
+    const wrapper = createChatBotWrapper();
+    await wrapper.vm.openSourceDocument({
+      id: 'gone_concept',
+      source: 'okf-concept',
+      repoId: null,
+      titleResolved: false,
+      url: ''
+    });
+    expect(documentOpener.resolveOkfRepoId).not.toHaveBeenCalled();
+    expect(documentOpener.openOkfConcept).not.toHaveBeenCalled();
     expect(mockNotificationInfo).toHaveBeenCalledWith(enChatbot.okfSourceUnavailable);
   });
 
@@ -6455,6 +6491,8 @@ describe('#1827 missing origin rows rendering', () => {
 // modal never opens).
 // ===========================================================================
 describe('W9 browse affordance (answer cards)', () => {
+  const documentOpener = require('../../utils/document-opener');
+
   // One page for the walk; the hop fetch returns the cited card.
   function primeBrowserMocks() {
     mockTreePage.mockImplementation(async (_r, { offset }) => ({
@@ -6512,14 +6550,16 @@ describe('W9 browse affordance (answer cards)', () => {
   it('a repo-less row resolves the repository live before opening (#2184)', async () => {
     const wrapper = createChatBotWrapper();
     const vm = wrapper.vm;
-    mockResolveRepo.mockResolvedValueOnce({ repo_id: 'repo-9', bundle_version: 'v3' });
+    documentOpener.resolveOkfRepoId.mockResolvedValueOnce('repo-9');
     const dispatchSpy = jest.spyOn(vm.$store, 'dispatch');
     await vm.browseSourceTree({ id: 'alpha_concept', source: 'okf-concept', repoId: null });
-    expect(mockResolveRepo).toHaveBeenCalledWith('alpha_concept');
+    expect(documentOpener.resolveOkfRepoId).toHaveBeenCalledWith('alpha_concept');
+    // The resolver answers the CURRENT bundle: the mobile twin pins the
+    // resolution to nothing (okf_citation_open.dart), so the browse carries
+    // no version either.
     expect(dispatchSpy).toHaveBeenCalledWith('okf/openConceptBrowser', {
       repoId: 'repo-9',
-      conceptId: 'alpha_concept',
-      bundleVersion: 'v3'
+      conceptId: 'alpha_concept'
     });
     expect(mockNotificationInfo).not.toHaveBeenCalled();
     dispatchSpy.mockRestore();
@@ -6528,7 +6568,7 @@ describe('W9 browse affordance (answer cards)', () => {
   it('a repo-less row whose live resolution fails answers the honest unavailable notice', async () => {
     const wrapper = createChatBotWrapper();
     const vm = wrapper.vm;
-    mockResolveRepo.mockRejectedValueOnce(new Error('network down'));
+    documentOpener.resolveOkfRepoId.mockRejectedValueOnce(new Error('network down'));
     const dispatchSpy = jest.spyOn(vm.$store, 'dispatch');
     await vm.browseSourceTree({ id: 'alpha_concept', source: 'okf-concept', repoId: null });
     expect(dispatchSpy).not.toHaveBeenCalledWith(
@@ -6545,6 +6585,20 @@ describe('W9 browse affordance (answer cards)', () => {
     expect(wrapper.vm.canBrowseSource({ id: 'c', source: 'okf-concept', repoId: null })).toBe(true);
     expect(wrapper.vm.canBrowseSource({ id: null, source: 'okf-concept', repoId: 'r' })).toBe(false);
     expect(wrapper.vm.canBrowseSource({ id: 'doc', url: '/api/files/doc' })).toBe(false);
+  });
+
+  it('canBrowseSource refuses a row the store settled as unavailable (#2184 review)', () => {
+    const wrapper = createChatBotWrapper();
+    // titleResolved === false is the store's TERMINAL marker for a concept
+    // the server refuses (restricted / retracted / deleted): the affordance
+    // would be an entry that can only dead-end.
+    expect(wrapper.vm.canBrowseSource({ id: 'c', source: 'okf-concept', repoId: 'r', titleResolved: false })).toBe(
+      false
+    );
+    expect(wrapper.vm.canBrowseSource({ id: 'c', source: 'okf-concept', repoId: null, titleResolved: false })).toBe(
+      false
+    );
+    expect(wrapper.vm.canBrowseSource({ id: 'c', source: 'okf-concept', repoId: 'r', titleResolved: true })).toBe(true);
   });
 
   it('closeConceptBrowser closes through the store; the sidebar emit rides the same open', async () => {

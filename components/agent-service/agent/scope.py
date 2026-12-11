@@ -59,6 +59,13 @@ TOOLS_ADMIN_ROLE = "tools-admin"
 # steward class).
 ADMIN_WILDCARD_SCOPE = "okf:*:*:admin"
 
+# The working-graph-name prefix a published OKF repository carries (the
+# versioned ``OKF_<slug>_v<N>`` the authority serves). A name with this
+# prefix in the DECLARED corpus is a per-user-governed repository, and the
+# declared corpus is the half that carries no per-user rights — the host
+# refuses the combination.
+OKF_GRAPH_PREFIX = "OKF_"
+
 
 class ScopeUnavailable(Exception):
     """The scope authority could not answer — an outage, a garbled answer, a
@@ -323,8 +330,12 @@ def union_deployment_corpus(derived: DerivedScope, declared: DeclaredScope) -> D
     The repository rows are NOT unioned: in OKF mode the authority owns
     the repository-to-graph mapping (it is the per-caller one), and a
     deployment-level row would be a mapping the caller never earned.
+
+    The DECLARED graphs come FIRST: the deployment's own corpus is the leg
+    the legacy and hybrid postures put first (the BFF's request names it
+    first), so the search order is the one the pre-derivation path served.
     """
-    names = tuple(dict.fromkeys(tuple(derived.graph_names) + tuple(declared.graph_names)))
+    names = tuple(dict.fromkeys(tuple(declared.graph_names) + tuple(derived.graph_names)))
     return DerivedScope(graph_names=names, repos=derived.repos)
 
 

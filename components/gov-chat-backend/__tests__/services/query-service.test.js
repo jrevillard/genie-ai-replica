@@ -2725,7 +2725,9 @@ describe('buildAgentCallerContext (story 2.4)', () => {
   it('the okf_only mode requests nothing while the fan-out is not engaged', () => {
     // okf_only EXCLUDES the legacy corpus by definition — the mode says
     // "only the OKF repos". With no serving repo there is nothing to
-    // request, and the agent answers the insufficiency statement.
+    // request, and the agent refuses the run (an empty request is an
+    // empty intersection — ADR agentic-017 D9), never answering from a
+    // corpus nobody named.
     const posture = {
       available: true,
       mode: 'okf_only',

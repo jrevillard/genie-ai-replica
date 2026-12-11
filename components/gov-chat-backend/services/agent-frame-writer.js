@@ -354,9 +354,10 @@ async function proxyAgentRun({
   // double upstream calls, no drift). Any resolver problem except a 401 (the
   // request itself is invalid — it propagates) degrades to the NULL
   // posture, and the NULL posture names NO graph (ADR agentic-017 D15: the
-  // fail-open is deleted): the request narrows nothing, and the agent
-  // derives the caller's own scope at its ingress. The legacy corpus is
-  // never a fallback for a scope that could not be read.
+  // fail-open is deleted): a request that names no corpus is refused by the
+  // agent (an empty intersection is an empty scope — ADR agentic-017 D9),
+  // never answered from a corpus nobody named. The legacy corpus is never
+  // a fallback for a scope that could not be read.
   // (`callerContext` is declared above, before the keepalive/close
   // handlers — the terminal reads it when it assembles the metadata.)
   try {
@@ -478,12 +479,31 @@ async function proxyAgentRun({
     streamFinished = true;
     return res.status(429).json(passthroughBody(parsed) || { error: 'admission_refused' });
   }
+  if (status === 403) {
+    // The caller's scope does not cover what the request asked for — an
+    // authorization terminal, never an availability one (the agent derived
+    // the scope and refused the run).
+    const parsed = await readRefusalBody(status);
+    if (parsed === CLIENT_GONE) {
+      return;
+    }
+    logger.warn('AgentFrameWriter.scope_refused', { queryId });
+    streamFinished = true;
+    return res.status(403).json(passthroughBody(parsed) || { error: 'scope_refused' });
+  }
   if (status === 503) {
     const parsed = await readRefusalBody(status);
     if (parsed === CLIENT_GONE) {
       return;
     }
-    logger.warn('AgentFrameWriter.run_surface_unconfigured', { queryId, body: parsed });
+    // Two 503s: an unconfigured run surface, and a scope that could not be
+    // derived (the authority unreachable, or a request that names no
+    // corpus). The log names which one the body carries.
+    const scopeUnavailable = parsed?.error === 'scope_unavailable';
+    logger.warn(scopeUnavailable ? 'AgentFrameWriter.scope_unavailable' : 'AgentFrameWriter.run_surface_unconfigured', {
+      queryId,
+      body: parsed
+    });
     streamFinished = true;
     return res.status(503).json(passthroughBody(parsed) || { error: 'budget_configuration_missing' });
   }

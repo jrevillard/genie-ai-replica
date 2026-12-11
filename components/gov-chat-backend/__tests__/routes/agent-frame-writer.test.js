@@ -666,6 +666,50 @@ describe('POST /api/queries/stream — pre-stream refusals (JSON, before any SSE
     expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
   });
 
+  it('a scope refusal (403) passes through as the authorization terminal it is', async () => {
+    // The agent derived the caller's scope and refused the run: a 403 to
+    // the client, never the generic 502 service-unavailable.
+    setupAgentQuery();
+    axios.post.mockResolvedValue({
+      status: 403,
+      headers: {},
+      data: dataStream('{"error":"scope_refused","message":"the request and the caller\u2019s scope do not overlap"}')
+    });
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'hello' }]
+    });
+
+    expect(response.status).toBe(403);
+    expect(response.body).toEqual({
+      error: 'scope_refused',
+      message: 'the request and the caller\u2019s scope do not overlap'
+    });
+    expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
+  });
+
+  it('a scope-unavailable 503 passes through with its own name', async () => {
+    setupAgentQuery();
+    axios.post.mockResolvedValue({
+      status: 503,
+      headers: {},
+      data: dataStream('{"error":"scope_unavailable","message":"the scope authority could not be reached"}')
+    });
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'hello' }]
+    });
+
+    expect(response.status).toBe(503);
+    expect(response.body).toEqual({
+      error: 'scope_unavailable',
+      message: 'the scope authority could not be reached'
+    });
+    expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
+  });
+
   it('an unparseable 429 body still answers the documented error name', async () => {
     setupAgentQuery();
     axios.post.mockResolvedValue({ status: 429, headers: {}, data: dataStream('gateway timeout') });

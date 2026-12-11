@@ -119,8 +119,9 @@ def test_the_run_is_handed_the_derived_scope_and_not_the_request(monkeypatch, se
 
 
 def test_the_derived_scope_narrows_the_request(monkeypatch, service_auth_bypass):
-    """The derived scope is the ceiling: the request asks for graphs the
-    caller's scope covers, and the run proceeds with exactly those."""
+    """The derived scope is the ceiling: the request asks for ONE of the
+    two graphs the caller's scope covers, and the run carries exactly that
+    narrowed set — not the whole derived scope, not the request's names."""
     seen = {}
 
     class RecordingResolver:
@@ -128,19 +129,46 @@ def test_the_derived_scope_narrows_the_request(monkeypatch, service_auth_bypass)
             seen["key"] = key
             return DerivedScope(graph_names=("GRAPH", "OKF_a_v1"))
 
-    monkeypatch.setattr(app_module, "_RUNTIME", _orchestrator(RecordingResolver()))
+    runtime = _orchestrator(RecordingResolver())
+    resolved = runtime.resolve_scope
+
+    async def spy(**kwargs):
+        context = await resolved(**kwargs)
+        seen["graph_names"] = context.authorized_graph_names
+        return context
+
+    monkeypatch.setattr(runtime, "resolve_scope", spy)
+    monkeypatch.setattr(app_module, "_RUNTIME", runtime)
     with TestClient(app_module.app) as client:
         response = client.post(
             "/v1/runs",
             json={**BODY, "context": {"requested_graph_names": ["GRAPH"]}},
         )
-    # The run reached the surface (the tool wiring is a stub, so the run
-    # itself fails later — what matters here is that the scope passed).
+    # The narrowing is observable: the run's context is the intersection,
+    # never the whole derived scope and never the request verbatim.
+    assert seen["graph_names"] == ("GRAPH",)
     assert response.status_code not in (403, 503)
     # The key the derivation ran on: the realm that signed, the parsed
     # grants and the privilege posture — the subject is never the key.
     assert seen["key"].tenant
+    assert seen["key"].scopes == frozenset()
     assert seen["key"].superadmin is False
+
+
+def test_a_declared_corpus_that_lacks_the_requested_graph_is_refused_403(monkeypatch, service_auth_bypass):
+    """The REAL legacy wiring against a BFF-shaped request: the deployment
+    declares a corpus that does not hold the graph the request names, and
+    every run is refused 403 — the misconfiguration the review named, and
+    the failure an operator must be able to read from the answer."""
+    from agent.scope import DeclaredScope, DeclaredScopeResolver
+
+    resolver = DeclaredScopeResolver(DeclaredScope(graph_names=("FOO",)))
+    monkeypatch.setattr(app_module, "_RUNTIME", _orchestrator(resolver))
+    with TestClient(app_module.app) as client:
+        response = client.post("/v1/runs", json=BODY)
+    assert response.status_code == 403
+    body = response.json()
+    assert body["error"] == "scope_refused"
 
 
 def test_a_request_that_names_no_corpus_is_refused_503(monkeypatch, service_auth_bypass):

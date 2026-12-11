@@ -625,6 +625,22 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
     expect(collections.update).not.toHaveBeenCalled();
   });
 
+  it('a scope refusal (403) passes through as the authorization terminal it is', async () => {
+    axios.post.mockResolvedValue({
+      status: 403,
+      headers: {},
+      data: dataStream('{"error":"scope_refused","message":"the request and the caller\u2019s scope do not overlap"}')
+    });
+
+    const response = await postQuery();
+
+    expect(response.status).toBe(403);
+    expect(response.body).toEqual({
+      error: 'scope_refused',
+      message: 'the request and the caller\u2019s scope do not overlap'
+    });
+  });
+
   it('an unconfigured surface (503) passes the upstream body through verbatim', async () => {
     axios.post.mockResolvedValue({
       status: 503,

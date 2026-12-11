@@ -1040,10 +1040,12 @@ class QueryService {
    *     chatqna payload carries. EMPTY means "the carrier adds nothing" —
    *     the legacy retriever searches the legacy free-form corpus anyway;
    *   - the agent's set says which graphs the agent may search. EMPTY means
-   *     "nothing is reachable": the agent's capability contract fail-closes
-   *     on it (capabilities/executor.py:111 — the search port is never
-   *     consulted), so an empty set answers EVERY question with the
-   *     insufficiency statement.
+   *     the request names NO corpus, and the agent refuses it: an empty
+   *     request is an empty intersection, and an empty intersection is a
+   *     refusal (ADR agentic-017 D9/D15 — an unreadable scope is never a
+   *     wider one). The okf_only posture's not-engaged state is that
+   *     refusal, by design: with no serving repo there is no corpus to
+   *     name.
    *
    * The rule, by mode (the deployment's own scope rule — the legacy corpus
    * is in scope unless the mode excludes it):

@@ -1758,7 +1758,10 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 #   the pillar there are no per-user data rights to derive, so this
 #   declaration IS the authorization. It defaults to the deployment's own
 #   graph name (ARANGO_GRAPH_NAME, GRAPH by default); an UNSET knob
-#   declares no corpus and the agent refuses every run, naming it.
+#   declares no corpus and the agent refuses every run, naming it. It must
+#   NOT name an OKF repository graph (OKF_*): the scope authority governs
+#   those per caller, and the assembly refuses such a value when the
+#   pillar runs.
 # AGENT_AUTHORIZED_REPOS=
 # AGENT_PROBE_BEARER:
 #   the bearer the corpus reads carry — the probe's own read, and the

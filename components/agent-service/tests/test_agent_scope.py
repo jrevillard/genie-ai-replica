@@ -143,7 +143,10 @@ def test_the_declared_corpus_rides_with_the_per_user_scope():
     rights (ADR agentic-017 P5)."""
     derived = DerivedScope(graph_names=("OKF_a_v1",), repos=(AuthorizedRepo(repo_id="r-1", graph_name="OKF_a_v1"),))
     union = union_deployment_corpus(derived, DeclaredScope(graph_names=("GRAPH",)))
-    assert union.graph_names == ("OKF_a_v1", "GRAPH")
+    # The declared corpus comes FIRST: the deployment's own corpus is the
+    # leg the legacy and hybrid postures put first, so the search order is
+    # the one the pre-derivation path served.
+    assert union.graph_names == ("GRAPH", "OKF_a_v1")
     # The repository mapping is NOT unioned: in OKF mode the authority
     # owns it, and a deployment-level row would be a mapping the caller
     # never earned.
@@ -221,6 +224,15 @@ def test_a_malformed_repository_pair_is_refused():
     named."""
     with pytest.raises(ValueError):
         DeclaredScope.from_env({"AGENT_AUTHORIZED_REPOS": "r-1"})
+
+
+def test_a_request_naming_the_deployment_corpus_is_not_refused():
+    """The shape a legacy-posture deployment produces: the request names
+    the deployment's own graph, the derived scope holds it, and the run
+    proceeds — the request and the scope overlap."""
+    derived = union_deployment_corpus(DerivedScope(graph_names=("OKF_a_v1",)), DeclaredScope(graph_names=("GRAPH",)))
+    narrowed = narrow_to_requested(derived, RequestedScope(requested_graph_names=("GRAPH",)))
+    assert narrowed.graph_names == ("GRAPH",)
 
 
 def test_the_legacy_resolver_costs_no_call_and_answers_the_declaration():

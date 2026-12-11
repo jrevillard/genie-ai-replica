@@ -116,7 +116,8 @@ function applyAbstentionOverlay(metadata, verdict) {
 const RUN_REFUSALS = {
   429: { fallback: 'admission_refused', event: 'AgentJsonResult.admission_refused' },
   503: { fallback: 'budget_configuration_missing', event: 'AgentJsonResult.run_surface_unconfigured' },
-  422: { fallback: 'invalid_run_request', event: 'AgentJsonResult.run_request_invalid' }
+  422: { fallback: 'invalid_run_request', event: 'AgentJsonResult.run_request_invalid' },
+  403: { fallback: 'scope_refused', event: 'AgentJsonResult.scope_refused' }
 };
 
 /**
@@ -178,9 +179,10 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   // double upstream calls, no drift). Any resolver problem except a 401 (the
   // request itself is invalid — it propagates) degrades to the NULL
   // posture, and the NULL posture names NO graph (ADR agentic-017 D15: the
-  // fail-open is deleted): the request narrows nothing, and the agent
-  // derives the caller's own scope at its ingress. The legacy corpus is
-  // never a fallback for a scope that could not be read.
+  // fail-open is deleted): a request that names no corpus is refused by the
+  // agent (an empty intersection is an empty scope — ADR agentic-017 D9),
+  // never answered from a corpus nobody named. The legacy corpus is never
+  // a fallback for a scope that could not be read.
   let callerContext;
   try {
     const posture = await queryService.resolveFanoutPosture(headers, {

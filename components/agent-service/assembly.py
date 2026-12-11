@@ -12,7 +12,16 @@ import os
 from dataclasses import dataclass
 
 from agent.config import NoAgentConfig, tolerant_flag, tolerant_positive_int
-from agent.scope import DeclaredScope, DeclaredScopeResolver, ScopeResolver
+from agent.scope import (
+    OKF_GRAPH_PREFIX,
+    DeclaredScope,
+    DeclaredScopeResolver,
+    DerivedScope,
+    ScopeKey,
+    ScopeMode,
+    ScopeResolver,
+    union_deployment_corpus,
+)
 from capabilities.adapters.arango_retrieval import ArangoRetrievalAdapter
 from capabilities.adapters.chunks import LegacyChunkAdapter
 from capabilities.adapters.docrepo import DocRepoAdapter
@@ -345,6 +354,27 @@ def build_admission_lane(env=None) -> ArangoAdmissionLane:
     return lane
 
 
+class _ScopePlusDeclaredCorpus:
+    """The host's OKF-mode resolver: the authority's per-user answer plus
+    the deployment's declared corpus.
+
+    The COMPOSITION is the host's, not the adapter's: the leaf adapter
+    answers the authority's per-user scope and decides nothing about it,
+    and this wrapper applies the core's union rule
+    (:func:`agent.scope.union_deployment_corpus`). A third mode would add
+    its own wrapper — the rule lives in one place either way.
+    """
+
+    mode = ScopeMode.OKF
+
+    def __init__(self, inner: ScopeResolver, declared: DeclaredScope) -> None:
+        self._inner = inner
+        self._declared = declared
+
+    async def resolve(self, key: ScopeKey, bearer: str | None) -> DerivedScope:
+        return union_deployment_corpus(await self._inner.resolve(key, bearer), self._declared)
+
+
 def build_scope_resolver(env=None, *, okf_enabled: bool) -> ScopeResolver:
     """The resolver the run ingress derives its corpus scope through.
 
@@ -367,7 +397,18 @@ def build_scope_resolver(env=None, *, okf_enabled: bool) -> ScopeResolver:
         okf_url = str(source.get("AGENT_OKF_URL", ""))
         if not okf_url:
             raise ValueError("AGENT_OKF_URL must be set for the scope derivation (the scope authority base URL)")
-        return OkfScopeResolver(okf_url, declared=declared)
+        governed = [name for name in declared.graph_names if name.startswith(OKF_GRAPH_PREFIX)]
+        if governed:
+            # The declared corpus is the half that carries no per-user
+            # rights; an OKF repository's working graph is per-user
+            # governed, and declaring it here would let any request that
+            # names it read the repository past the authority's answer.
+            raise ValueError(
+                "AGENT_AUTHORIZED_GRAPHS must not name OKF repository graph(s) "
+                f"({', '.join(governed)}): the scope authority governs those per caller, and the "
+                "declared corpus is the deployment-scoped half that carries no per-user rights"
+            )
+        return _ScopePlusDeclaredCorpus(OkfScopeResolver(okf_url), declared)
     return DeclaredScopeResolver(declared)
 
 

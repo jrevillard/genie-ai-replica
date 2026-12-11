@@ -58,6 +58,8 @@ only the deadline the caller communicated.
 | 429 | `{"error": "admission_refused", "message": …}` + `Retry-After: 1` | every admission-lane slot is held |
 | 503 | `{"error": "budget_configuration_missing", "message": …, "missing_knobs": [...]}` | a required budget knob is missing or unusable — the refusal names EVERY knob |
 | 503 | `{"error": "run_surface_unconfigured", "message": …}` | the port assembly's own fail-closed read refused (a missing doc-repo / TEI URL, or the okf-server URL on a deployment that RUNS the OKF pillar) |
+| 403 | `{"error": "scope_refused", "message": …}` | the request and the derived scope do not overlap — the request names graphs outside the caller's scope (or the caller holds none): an authorization terminal, never an availability one |
+| 503 | `{"error": "scope_unavailable", "message": …}` | the scope could not be derived — the authority unreachable or garbled, or the request names no corpus (the shape an unreadable deployment posture produces, ADR-017 D15: an unreadable scope is never a wider one) |
 | 422 | `{"error": "resume_refused", "message": …}` | the request carries a `resume` whose validation refused (ADR-017 D3b: the ordered refusals — an unusable or unsigned continuation, an expired one, a foreign user, a pipeline mismatch, a decision-coverage gap, an option outside the set). The stream never opens on a refused resume: the caller's recorded decision stays revertable |
 
 The admission claim is taken BEFORE the response starts: a saturated lane

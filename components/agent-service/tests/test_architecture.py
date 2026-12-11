@@ -232,6 +232,10 @@ KNOWN_ADAPTER_IMPORTERS = {
 # measurement import would have been invisible.
 KNOWN_MEASUREMENT_EDGES = {
     ("measurement.probe", "assembly"),
+    # The probe derives the scope-cache key for its own bearer: the tenant
+    # is normalized through the SAME issuer home the ingress uses, so two
+    # aliases of one realm are one partition there too.
+    ("measurement.probe", "auth"),
     ("measurement.probe", "capabilities.adapters"),
     ("measurement.v06_harness", "capabilities.adapters"),
     ("measurement.s05_pipeline_comparison", "assembly"),

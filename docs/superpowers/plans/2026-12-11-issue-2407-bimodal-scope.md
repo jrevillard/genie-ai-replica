@@ -16,6 +16,7 @@
 - **KISS/LEAN**: smallest change; no speculative abstractions. One port, one adapter, one decision module.
 - **Identity is derived, never transported** (ADR-018 T12/#2502): the body's context carries NO identity — the agent derives `iss#sub` at its ingress and keeps it.
 - **The body carries a REQUEST, not an authorization.** `requested_graph_names` / `requested_repos` / `requested_labels` — a narrowing ceiling. An empty request narrows NOTHING; a request naming a graph outside the derived scope narrows to an empty intersection and the run is REFUSED.
+  - *Revised 2026-12-11 (the global review's correction, this MR's second commit):* once the OKF-mode scope carries the deployment's declared corpus (the review's CRITICAL fix), "an empty request narrows nothing" would hand an `okf_only` deployment the legacy corpus — so an empty request is REFUSED (`503 scope_unavailable` over a non-empty derived scope, `403 scope_refused` over an empty one): D9's empty intersection, D15's fail-closed. The plan's original line described the pre-correction shape and is kept for the record.
 - **Fail-closed everywhere.** A posture/resolver failure yields an EMPTY derived set — never the legacy graphs. The deleted fail-open (the BFF's `caller_context_failed_fail_closed` fallback to the legacy corpus) is a planted violation.
 - **Multi-replica safe** (ADR-017 D7/D8, #2406): the derived-scope cache is per-process and keyed, never per-subject state; no shared state between replicas.
 - **Layer rules** (`tests/test_architecture.py`): `agent/scope.py` is CORE and is added to `PORTS` (a leaf adapter may import only the ports); `capabilities/adapters/okf_scope.py` is a LEAF adapter (it imports the port and `capabilities.contract` only); the HOST builds the adapter (`KNOWN_ADAPTER_IMPORTERS` already lists `assembly` and `app`).
@@ -54,7 +55,7 @@
 - `scope.narrow_to_requested(derived: DerivedScope, requested: RequestedScope) -> DerivedScope`
 - `scope.DeclaredScope` — the legacy mode's authority, read from the deployment's declared graph set.
 
-- [ ] **Step 1: Write the failing tests** (`tests/test_agent_scope.py`): the key derivation (three scope sources + the superadmin posture + the tenant), the narrowing (empty request = no narrowing; a disjoint request = refused; a partial request narrows), the legacy authority's parsing.
+- [ ] **Step 1: Write the failing tests** (`tests/test_agent_scope.py`): the key derivation (three scope sources + the superadmin posture + the tenant), the narrowing (an empty request = refused once the declared corpus rides along — see the revision note above; a disjoint request = refused; a partial request narrows), the legacy authority's parsing.
 
 - [ ] **Step 2: Implement `agent/scope.py`** and the `RequestedScope` model.
 

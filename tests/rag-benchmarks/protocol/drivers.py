@@ -929,8 +929,13 @@ OUTCOME_CANCELLED = "cancelled"
 OUTCOME_STREAM_ERROR = "stream_error"
 
 # The 503 error codes the seam's fail-closed assembly answers with
-# (app.py: budget_configuration_missing / run_surface_unconfigured).
-CONFIGURATION_ERROR_CODES = ("budget_configuration_missing", "run_surface_unconfigured")
+# (app.py: budget_configuration_missing / run_surface_unconfigured /
+# scope_unavailable — the derivation's own fail-closed refusal).
+CONFIGURATION_ERROR_CODES = (
+    "budget_configuration_missing",
+    "run_surface_unconfigured",
+    "scope_unavailable",
+)
 
 
 class UrllibRunStream:

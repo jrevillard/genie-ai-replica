@@ -39,7 +39,7 @@ describe('adapters/arangodb user-directory', () => {
     }
   });
 
-  it('counts non-deleted users and falls back to 0 on an empty cursor', async () => {
+  it('counts non-deleted users', async () => {
     const db = fakeDb([{ next: 7 }]);
     const directory = createUserDirectory({ getDb: () => db });
 
@@ -49,6 +49,11 @@ describe('adapters/arangodb user-directory', () => {
 
     const empty = createUserDirectory({ getDb: () => fakeDb([{ next: null }]) });
     await expect(empty.countUsers()).resolves.toBe(0);
+  });
+
+  it('falls back to 0 on an empty count cursor', async () => {
+    const db = fakeDb([{ all: [] }]);
+    await expect(createUserDirectory({ getDb: () => db }).countUsers()).resolves.toBe(0);
   });
 
   it('counts users created in the last month', async () => {

@@ -51,8 +51,6 @@ const LIST_RECENT_USERS_AQL = `
 
 // The term filter is field-specific; the escaped LIKE pattern is bound as
 // @term (or @exactTerm for the exact-email match).
-// The term filter is field-specific; the escaped LIKE pattern is bound as
-// @term (or @exactTerm for the exact-email match).
 const FILTER_CONDITIONS = {
   name: `
           LOWER(u.loginName) LIKE @term
@@ -71,12 +69,18 @@ const FILTER_CONDITIONS = {
 };
 
 function buildFilter(field, term) {
+  if (term != null && typeof term !== 'string') {
+    // ?term=a&term=b arrives as an array.
+    throw new TypeError('term must be a single string');
+  }
   if (!term) return { filterParams: {}, filterCondition: '' };
   if (field === 'exactEmail') {
     return { filterParams: { exactTerm: term.toLowerCase() }, filterCondition: `LOWER(u.email) == @exactTerm` };
   }
   const filterParams = { term: `%${escapeLikePattern(term.toLowerCase())}%` };
-  return { filterParams, filterCondition: FILTER_CONDITIONS[field] ?? FILTER_CONDITIONS.all };
+  // hasOwn, not ?? : an inherited name (constructor, toString) is not a filter.
+  const filterCondition = Object.hasOwn(FILTER_CONDITIONS, field) ? FILTER_CONDITIONS[field] : FILTER_CONDITIONS.all;
+  return { filterParams, filterCondition };
 }
 
 /**

@@ -33,6 +33,7 @@ dict by keyword (the driver's second positional parameter is ``count``).
 import asyncio
 import logging
 import socket
+import threading
 import time
 import uuid
 from collections.abc import Callable
@@ -148,18 +149,39 @@ class ArangoAdmissionLane:
     def _owner_token(self) -> str:
         return f"{self._replica}:{uuid.uuid4().hex}"
 
-    async def _claim_renew(self, key: str, owner: str) -> int:
+    @staticmethod
+    def _run_and_settle(fn, settled: threading.Event, *args, **kwargs):
+        """Run one store write IN ITS THREAD and set its settle event when
+        the call has RETURNED (committed, refused or failed — the event
+        says the write is no longer in flight, which is the fact the
+        cancellation unwind needs before it releases)."""
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            settled.set()
+
+    async def _claim_renew(self, key: str, owner: str, settled: threading.Event | None = None) -> int:
         """The conditional write: renew mine, or take an expired one.
         Answers the matched-document count (0 = not mine to take)."""
         now = self._now()
-        rows = await asyncio.to_thread(
-            self._db.aql.execute,
-            _CLAIM_RENEW_AQL.format(collection=_COLLECTION),
-            bind_vars={"key": key, "owner": owner, "now": now, "expires": now + self._fresh_s},
-        )
+        call = self._db.aql.execute
+        if settled is not None:
+            rows = await asyncio.to_thread(
+                self._run_and_settle,
+                call,
+                settled,
+                _CLAIM_RENEW_AQL.format(collection=_COLLECTION),
+                bind_vars={"key": key, "owner": owner, "now": now, "expires": now + self._fresh_s},
+            )
+        else:
+            rows = await asyncio.to_thread(
+                call,
+                _CLAIM_RENEW_AQL.format(collection=_COLLECTION),
+                bind_vars={"key": key, "owner": owner, "now": now, "expires": now + self._fresh_s},
+            )
         return len(list(rows or []))
 
-    async def _insert_claim(self, key: str, owner: str) -> bool:
+    async def _insert_claim(self, key: str, owner: str, settled: threading.Event | None = None) -> bool:
         """The never-claimed slot's INSERT; False = the slot is held (the
         unique-constraint answer). Any other failure is the store's, and
         it surfaces as the typed configuration answer — an admission that
@@ -167,7 +189,11 @@ class ArangoAdmissionLane:
         now = self._now()
         doc = {"_key": key, "owner": owner, "expires_at": now + self._fresh_s, "claimed_at": now}
         try:
-            await asyncio.to_thread(self._db.collection(_COLLECTION).insert, doc)
+            call = self._db.collection(_COLLECTION).insert
+            if settled is not None:
+                await asyncio.to_thread(self._run_and_settle, call, settled, doc)
+            else:
+                await asyncio.to_thread(call, doc)
             return True
         except Exception as exc:  # noqa: BLE001 - classified below
             if _unique_constraint(exc):
@@ -187,23 +213,28 @@ class ArangoAdmissionLane:
             bind_vars={"key": key, "owner": owner},
         )
 
-    async def _scan(self, owner: str, claimed: dict[str, str]) -> str:
+    async def _scan(self, owner: str, claimed: dict[str, tuple[str, threading.Event | None]]) -> str:
         """One non-blocking pass over the slots: the claimed key, or the
         typed saturation refusal before any stage runs. Each slot's write
-        is PRE-RECORDED into ``claimed`` (key -> owner) before its await —
-        a cancellation delivered mid-round-trip cannot register anything
-        after the fact, and a write that committed while its await was
-        dying is exactly what the record must name (the store pool's carry
-        of the deleted flock pool's _SlotClaim discipline). A write that
-        ANSWERED (matched, held, refused) leaves nothing unresolved: the
-        record is popped the moment the await returns, so the saturation
-        path raises with an empty record and no release round-trips."""
+        is PRE-RECORDED into ``claimed`` (key -> (owner, settle event))
+        before its await — a cancellation delivered mid-round-trip cannot
+        register anything after the fact, and a write that commits while
+        its await was dying is exactly what the record must name (the
+        store pool's carry of the deleted flock pool's _SlotClaim
+        discipline). A write that ANSWERED with nothing committed (held,
+        refused) leaves nothing unresolved: the record is popped the
+        moment the await returns, so the saturation path raises with an
+        empty record and no release round-trips. The CLAIMED slot's
+        record deliberately STAYS: the doc is owned from the moment the
+        write commits until the caller takes it into ``_held`` — the
+        window between the scan's return and that handover (the
+        checkpoint) is covered by the same record."""
         for index in range(self._slots):
             key = str(index)
             try:
-                claimed[key] = owner
-                renewed = await self._claim_renew(key, owner)
-                claimed.pop(key, None)
+                settled: threading.Event | None = threading.Event()
+                claimed[key] = (owner, settled)
+                renewed = await self._claim_renew(key, owner, settled)
             except LaneConfigError:
                 raise
             except Exception as exc:  # noqa: BLE001 - classified to the typed answer
@@ -220,11 +251,13 @@ class ArangoAdmissionLane:
                 ) from exc
             if renewed:
                 return key
-            claimed[key] = owner
-            inserted = await self._insert_claim(key, owner)
             claimed.pop(key, None)
+            settled = threading.Event()
+            claimed[key] = (owner, settled)
+            inserted = await self._insert_claim(key, owner, settled)
             if inserted:
                 return key
+            claimed.pop(key, None)
         raise LaneBusyError(f"the admission lane is saturated: all {self._slots} slots are held; the run is refused")
 
     @asynccontextmanager
@@ -240,21 +273,38 @@ class ArangoAdmissionLane:
         saturation report. The heartbeat task lives exactly as long as
         the claim; release removes the doc by owner on every exit path —
         return, exception and cancellation alike. A cancellation delivered
-        while the claim round-trip is in flight releases whatever write
-        already committed (the checkpoint after the scan hands the
-        delivery its chance, and the ``claimed`` record names the doc) —
-        a cancelled acquisition never strands a claimed slot."""
+        while the claim round-trip is in flight releases every claim the
+        record names — and it OUTLIVES the dying write first (the unwind
+        waits each write's settle event, bounded at ten seconds, so the
+        release cannot run before the write it must undo has finished
+        committing); a write still in flight past that bound falls to
+        lazy reclaim."""
         owner = self._owner_token()
-        claimed: dict[str, str] = {}
+        claimed: dict[str, tuple[str, threading.Event | None]] = {}
         try:
             key = await self._scan(owner, claimed)
             # A cancel requested while the scan ran but not yet delivered
             # would otherwise strand the claim past this point (the raise
             # below is synchronous): the checkpoint hands the event loop
             # the delivery chance before the claim becomes the caller's.
+            # The claimed slot's record still stands here — the doc is
+            # owned until the handover below.
             await asyncio.sleep(0)
         except BaseException:
-            for stranded_key, stranded_owner in claimed.items():
+            # Outlive every recorded write BEFORE releasing: a release
+            # that runs while the write it must undo is still in its
+            # thread commits AFTER the release and strands the doc —
+            # the strand the flock pool's discipline never had. The wait
+            # runs OFF the loop (a blocking threading wait on the loop
+            # would park every coroutine, the test's own gate-setter
+            # included).
+            for stranded_key, (_, settled) in claimed.items():
+                if settled is not None and not await asyncio.to_thread(settled.wait, 10):
+                    logger.warning(
+                        "the cancelled admission's write for slot %s never settled; lazy reclaim covers it",
+                        stranded_key,
+                    )
+            for stranded_key, (stranded_owner, _) in claimed.items():
                 try:
                     await self._release(stranded_key, stranded_owner)
                 except Exception:  # noqa: BLE001 - best-effort; lazy reclaim covers it
@@ -263,6 +313,10 @@ class ArangoAdmissionLane:
                         stranded_key,
                     )
             raise
+        # The handover: the claim's record (the unwind's strand ledger)
+        # becomes the run's held entry — from here the run-end release and
+        # the shutdown belt own it.
+        claimed.pop(key, None)
         self._held[key] = owner
         lost = asyncio.Event()
         renew_task = asyncio.ensure_future(self._heartbeat(key, owner, lost))

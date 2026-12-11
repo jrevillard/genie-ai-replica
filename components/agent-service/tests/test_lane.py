@@ -12,6 +12,7 @@ fixture's own contract (see ``fixtures/store_fake.py``).
 """
 
 import asyncio
+import threading
 
 import pytest
 from fixtures.store_fake import FakeStoreDb
@@ -212,3 +213,40 @@ def test_non_positive_heartbeat_or_freshness_is_refused_by_name():
         ArangoAdmissionLane(db, slots=1, heartbeat_ms=0, lease_fresh_ms=60000)
     with pytest.raises(ValueError, match="AGENT_LANE_LEASE_FRESH_MS"):
         ArangoAdmissionLane(db, slots=1, heartbeat_ms=10000, lease_fresh_ms=-1)
+
+
+def test_the_unwind_release_outlives_the_dying_write():
+    """The unwind's release must not race the cancelled write's own
+    thread: the doc the write commits must be REMOVED by the release,
+    not left behind it. The gate opens a beat after the cancel — by then
+    a release that did not wait for the write has already run (and
+    removed nothing), so the commit strands; a release that outlives the
+    write removes what it committed."""
+    async def scenario():
+        db = FakeStoreDb(collection_exists=True)
+        lane = _lane(slots=1, db=db, replica_id="replica-a")
+        gate = threading.Event()
+        committed = threading.Event()
+        original_insert = db.insert
+
+        def slow_insert(doc):
+            gate.wait(timeout=5)  # the write is in flight past the cancel
+            original_insert(doc)  # it commits whenever the gate opens
+            committed.set()
+
+        db.insert = slow_insert
+        ctx = lane.acquire()
+        task = asyncio.ensure_future(ctx.__aenter__())
+        await asyncio.sleep(0.05)  # the scan is now blocked inside the write
+        task.cancel()
+        await asyncio.sleep(0.2)  # a racing release has long since run by now
+        gate.set()  # the write commits
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        # The write's thread finishes before the assertion reads the store:
+        # a release that ran BEFORE the commit (the race) strands the doc —
+        # visible here; a release that OUTLIVED the commit removed it.
+        assert await asyncio.to_thread(committed.wait, 2), "the gated write completed"
+        assert db.docs == {}, "the release outlived the write and removed what it committed"
+
+    asyncio.run(scenario())

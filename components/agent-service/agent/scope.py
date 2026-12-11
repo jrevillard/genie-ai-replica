@@ -57,11 +57,6 @@ TOOLS_ADMIN_ROLE = "tools-admin"
 # posture is the role OR the wildcard, exactly as the scope authority
 # reads it (a read wildcard is NOT privilege: it grants reading, not the
 # steward class).
-# The admin wildcard's SHAPE (the authority ignores the tenant and matches
-# the repo segment ``*`` with the admin level): kept for documentation and
-# for the tests that pin the shape.
-ADMIN_WILDCARD_SCOPE = "okf:*:*:admin"
-
 # The working-graph-name prefix a published OKF repository carries (the
 # versioned ``OKF_<slug>_v<N>`` the authority serves). A name with this
 # prefix in the DECLARED corpus is a per-user-governed repository, and the

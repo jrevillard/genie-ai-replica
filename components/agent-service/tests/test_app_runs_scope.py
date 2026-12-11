@@ -8,7 +8,7 @@ and intersects it with that request. These pins hold the two refusals
 not cover) and the claim they release.
 """
 
-from conftest import FakeConceptSource, FakeMetadataSource, orchestrator_config
+from conftest import FakeConceptSource, FakeMetadataSource, FakeScopeResolver, orchestrator_config
 from fastapi.testclient import TestClient
 from fixtures.local_lane import LocalLane
 
@@ -93,11 +93,7 @@ def test_the_run_is_handed_the_derived_scope_and_not_the_request(monkeypatch, se
     request never becomes the scope."""
     seen = {}
 
-    class RecordingResolver:
-        async def resolve(self, key, bearer):
-            return DerivedScope(graph_names=("GRAPH",))
-
-    runtime = _orchestrator(RecordingResolver())
+    runtime = _orchestrator(FakeScopeResolver(graph_names=("GRAPH",)))
     resolved = runtime.resolve_scope
 
     async def spy(**kwargs):
@@ -124,15 +120,11 @@ def test_the_derived_scope_narrows_the_request(monkeypatch, service_auth_bypass)
     narrowed set — not the whole derived scope, not the request's names."""
     seen = {}
 
-    class RecordingResolver:
-        async def resolve(self, key, bearer):
-            seen["key"] = key
-            return DerivedScope(graph_names=("GRAPH", "OKF_a_v1"))
-
-    runtime = _orchestrator(RecordingResolver())
+    runtime = _orchestrator(FakeScopeResolver(graph_names=("GRAPH", "OKF_a_v1")))
     resolved = runtime.resolve_scope
 
     async def spy(**kwargs):
+        seen["key"] = kwargs["key"]
         context = await resolved(**kwargs)
         seen["graph_names"] = context.authorized_graph_names
         return context
@@ -177,11 +169,7 @@ def test_a_request_that_names_no_corpus_is_refused_503(monkeypatch, service_auth
     (ADR agentic-017 D15: a scope that could not be read is never the
     wider one)."""
 
-    class RecordingResolver:
-        async def resolve(self, key, bearer):
-            return DerivedScope(graph_names=("GRAPH",))
-
-    monkeypatch.setattr(app_module, "_RUNTIME", _orchestrator(RecordingResolver()))
+    monkeypatch.setattr(app_module, "_RUNTIME", _orchestrator(FakeScopeResolver(graph_names=("GRAPH",))))
     with TestClient(app_module.app) as client:
         response = client.post("/v1/runs", json={**BODY, "context": {}})
     assert response.status_code == 503

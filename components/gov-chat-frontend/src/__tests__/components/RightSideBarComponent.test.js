@@ -266,7 +266,10 @@ describe('CAP-3 okf-concept sidebar branch', () => {
     documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: null, status: 'unavailable' });
     await wrapper.vm.openDocument({ id: 'old_concept', source: 'okf-concept', repoId: null, url: '' });
     expect(documentOpener.openOkfConcept).not.toHaveBeenCalled();
-    expect(notificationService.info).toHaveBeenCalled();
+    // The FALLBACK text, not the key: vue-i18n 9's legacy $t reads a string
+    // second argument as a LOCALE override, so the message must go through
+    // the translate() shape that answers the fallback on a miss.
+    expect(notificationService.info).toHaveBeenCalledWith('This source is not available to view.');
     expect(wrapper.emitted('open-document')).toBeUndefined();
   });
 
@@ -277,7 +280,7 @@ describe('CAP-3 okf-concept sidebar branch', () => {
     // A transport failure proves nothing about availability: the sidebar
     // must not claim the source is gone.
     expect(notificationService.info).not.toHaveBeenCalled();
-    expect(notificationService.error).toHaveBeenCalled();
+    expect(notificationService.error).toHaveBeenCalledWith('Could not open the document');
     expect(wrapper.emitted('open-document')).toBeUndefined();
   });
 

@@ -1635,8 +1635,9 @@ export default {
     // slice, starts the progressive index assembly and the first CAP-2 hop).
     // A row that carries NO repo identity (#2184 — the mobile opener's
     // behaviour) resolves the repository LIVE through okf-server before the
-    // browser opens; a failed resolution answers the honest unavailable
-    // notice (the same arm the openOkfSource path uses), never a dead link.
+    // browser opens; an unresolved row answers the shared table
+    // (notifyOkfRepoFailure): the honest notice for a refusal, the generic
+    // open error for a transport failure, nothing for a dead session.
     // The ONE resolution point for BOTH surfaces: the sidebar emits
     // browse-document into handleBrowseDocument, which lands here.
     async browseSourceTree(doc) {

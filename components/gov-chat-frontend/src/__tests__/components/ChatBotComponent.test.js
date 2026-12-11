@@ -6600,20 +6600,33 @@ describe('W9 browse affordance (answer cards)', () => {
     const wrapper = createChatBotWrapper();
     const vm = wrapper.vm;
     documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: null, status: 'failed' });
+    const dispatchSpy = jest.spyOn(vm.$store, 'dispatch');
     await vm.browseSourceTree({ id: 'alpha_concept', source: 'okf-concept', repoId: null });
     // A transport failure proves nothing about availability: the browse
-    // must not claim the source is gone.
+    // must not claim the source is gone, and it must not open either.
     expect(mockNotificationInfo).not.toHaveBeenCalled();
     expect(mockNotificationError).toHaveBeenCalled();
+    expect(dispatchSpy).not.toHaveBeenCalledWith(
+      'okf/openConceptBrowser',
+      expect.objectContaining({ conceptId: 'alpha_concept' })
+    );
+    dispatchSpy.mockRestore();
   });
 
   it('a dead session answers no notice at all — the login redirect is the feedback', async () => {
     const wrapper = createChatBotWrapper();
     const vm = wrapper.vm;
     documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: null, status: 'session-dead' });
+    const dispatchSpy = jest.spyOn(vm.$store, 'dispatch');
     await vm.browseSourceTree({ id: 'alpha_concept', source: 'okf-concept', repoId: null });
+    // A dead session answers nothing AND opens nothing.
     expect(mockNotificationInfo).not.toHaveBeenCalled();
     expect(mockNotificationError).not.toHaveBeenCalled();
+    expect(dispatchSpy).not.toHaveBeenCalledWith(
+      'okf/openConceptBrowser',
+      expect.objectContaining({ conceptId: 'alpha_concept' })
+    );
+    dispatchSpy.mockRestore();
   });
 
   it("the browse resolves and opens the row's CONCEPT id, not its document id (#2184 review)", async () => {

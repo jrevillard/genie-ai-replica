@@ -540,9 +540,18 @@ export default {
     notifyOkfRepoFailure(status) {
       const notice = okfRepoFailureNotice(status);
       if (!notice) return;
-      const message = this.$t(notice.key, notice.fallback);
+      const message = this.translate(notice.key, notice.fallback);
       if (notice.level === 'info') notificationService.info(message);
       else notificationService.error(message);
+    },
+
+    // The same helper ChatBotComponent defines: $t(key) alone, and the
+    // fallback when the key is missing. vue-i18n 9's legacy API reads a
+    // STRING second argument to $t as a LOCALE override, never a default
+    // message — the fallback must ride this shape, not $t's.
+    translate(key, fallback) {
+      const value = this.$t(key);
+      return value !== key ? value : fallback || key;
     },
 
     // ── W9 (concept tree browse) ─────────────────────────────────────────

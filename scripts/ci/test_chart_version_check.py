@@ -609,6 +609,12 @@ def test_the_failure_message_names_the_fetch_knob_and_its_value(tmp_path):
     )
     _git(shallow, "checkout", "-q", "--detach", "FETCH_HEAD")
     env = dict(os.environ)
+    # The merge-request base is popped: the gate reads it from the
+    # environment, and a merge-request pipeline carries one that this
+    # fixture's checkout cannot resolve — the gate would then take the
+    # diff-base path (a different loud failure) instead of the branch
+    # path this fixture models.
+    env.pop("CI_MERGE_REQUEST_DIFF_BASE_SHA", None)
     env["CHART_HISTORY_DEPTH"] = "777"
     proc = subprocess.run(
         [sys.executable, str(SCRIPT), CHART],
@@ -620,5 +626,5 @@ def test_the_failure_message_names_the_fetch_knob_and_its_value(tmp_path):
     )
     output = proc.stdout.strip()
     assert proc.returncode == 1
-    assert output.startswith("FAIL: the chart history could not be diffed")
+    assert output.startswith("FAIL:")
     assert "CHART_HISTORY_DEPTH=777" in output

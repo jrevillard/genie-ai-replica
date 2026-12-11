@@ -46,3 +46,67 @@ describe('adapters/arangodb analytics-store', () => {
     await expect(store.countUniqueUsers('a', 'b')).resolves.toBe(7);
   });
 });
+
+describe('adapters/arangodb analytics-store — monthly records', () => {
+  it('finds the latest monthly record of the window and binds its bounds', async () => {
+    const record = { _key: 'a1', uptime: 99.5, errorRate: 2.5 };
+    const db = fakeDb(record);
+    const store = createAnalyticsStore({ getDb: () => db });
+
+    const found = await store.findMonthlyRecord('2026-01-01T00:00:00.000Z', '2026-02-01T00:00:00.000Z');
+
+    expect(found).toEqual(record);
+    const [query, bindVars] = db.query.mock.calls[0];
+    expect(bindVars).toEqual({ from: '2026-01-01T00:00:00.000Z', to: '2026-02-01T00:00:00.000Z' });
+    expect(query).toContain("a.period == 'monthly'");
+    expect(query).toContain('a.startDate >= @from AND a.startDate < @to');
+    expect(query).toContain('SORT a.startDate DESC');
+    expect(query).toContain('LIMIT 1');
+  });
+
+  it('returns null when the window holds no record', async () => {
+    const store = createAnalyticsStore({ getDb: () => fakeDb(undefined) });
+
+    await expect(store.findMonthlyRecord('a', 'b')).resolves.toBeNull();
+  });
+});
+
+describe('adapters/arangodb analytics-store — saveRecord', () => {
+  // Two cursors, one query each: the identity lookup, then the write.
+  function fakeUpsertDb(existingKey) {
+    const query = jest
+      .fn()
+      .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(existingKey) })
+      .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(null) });
+    return { query };
+  }
+
+  it('updates the record with the same period and start date', async () => {
+    const db = fakeUpsertDb('existing-1');
+    const store = createAnalyticsStore({ getDb: () => db });
+    const record = { period: 'monthly', startDate: '2026-01-01T00:00:00.000Z', uptime: 99.5 };
+
+    await expect(store.saveRecord(record)).resolves.toEqual({ updated: true, key: 'existing-1' });
+
+    expect(db.query).toHaveBeenCalledTimes(2);
+    const [findQuery, findBinds] = db.query.mock.calls[0];
+    expect(findBinds).toEqual({ period: 'monthly', startDate: '2026-01-01T00:00:00.000Z' });
+    expect(findQuery).toContain('a.period == @period AND a.startDate == @startDate');
+    const [updateQuery, updateBinds] = db.query.mock.calls[1];
+    expect(updateBinds).toEqual({ key: 'existing-1', data: record });
+    expect(updateQuery).toContain('UPDATE @key WITH @data IN analytics');
+  });
+
+  it('inserts when no record carries the identity', async () => {
+    const db = fakeUpsertDb(undefined);
+    const store = createAnalyticsStore({ getDb: () => db });
+    const record = { period: 'daily', startDate: '2026-01-01T00:00:00.000Z', uptime: 99.5 };
+
+    await expect(store.saveRecord(record)).resolves.toEqual({ updated: false });
+
+    expect(db.query).toHaveBeenCalledTimes(2);
+    const [insertQuery, insertBinds] = db.query.mock.calls[1];
+    expect(insertBinds).toEqual({ data: record });
+    expect(insertQuery).toContain('INSERT @data INTO analytics');
+  });
+});

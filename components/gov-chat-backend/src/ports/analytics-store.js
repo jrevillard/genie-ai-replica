@@ -6,6 +6,13 @@
 // @property {(startDate: string, endDate: string) => Promise<number>} countUniqueUsers
 //   Distinct users who ran a query in [startDate, endDate] (ISO strings).
 //   Queries with a null or empty userId are excluded; an empty result yields 0.
+// @property {(from: string, to: string) => Promise<Object|null>} findMonthlyRecord
+//   The most recent monthly analytics record whose startDate falls in
+//   [from, to), or null when that window holds none.
+// @property {(record: Object) => Promise<{updated: boolean, key?: string}>} saveRecord
+//   Persist a record under its (period, startDate) identity: update the record
+//   already there, or insert a new one. Reports which happened and, for an
+//   update, the key it touched.
 //
 // Implemented by the arangodb connector; injected by the host.
 module.exports = {};

@@ -300,16 +300,19 @@ def is_driver_refusal(row) -> bool:
 # The terminal states that are neither a limit hit nor a cancellation but
 # still did not answer — the failure family, named from the drivers' outcome
 # vocabulary (the same spelling the config-C rows carry) plus the config-B
-# status literal. A governed refusal (the admission lane refusing a request,
-# OUTCOME_ADMISSION_REFUSED) is deliberately EXCLUDED: it is neither a failure
-# nor a limit hit — it is recorded as its own terminal state.
+# status literal. Governed ingress refusals are deliberately EXCLUDED: they
+# are neither a failure nor a limit hit, they are recorded as their own
+# terminal states. Two of them exist: the admission lane refusing a saturated
+# request (OUTCOME_ADMISSION_REFUSED) and the body contract refusing the
+# request itself (OUTCOME_INVALID_REQUEST — the identity-claim probe's
+# EXPECTED terminal, #2505; a claim the ingress refused is the probe passing,
+# never a failed run).
 FAILURE_STATES = frozenset(
     {
         OUTCOME_ERROR,
         OUTCOME_STREAM_ERROR,
         OUTCOME_HTTP_ERROR,
         OUTCOME_CONFIGURATION_ERROR,
-        OUTCOME_INVALID_REQUEST,
         "failure",
     }
 )

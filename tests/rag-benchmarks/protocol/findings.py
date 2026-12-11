@@ -10,7 +10,7 @@ the rows and the manifest, and records:
 * the **per-case verdicts** (:mod:`verdicts` output) — EVERY case appears,
   security or not, so a security case cannot vanish from the evidence;
 * the **findings list** — every finding with its evidence (the offending
-  source identity, the injection count, the divergent answers), machine
+  source identity, the injection count, the accepted identity claim), machine
   readable;
 * the **counts** — per-verdict and per-kind tallies;
 * the **intentional differences** — for a config-A reference run over a

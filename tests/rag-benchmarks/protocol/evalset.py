@@ -550,25 +550,29 @@ def _validate_case(index: int, case: dict, errors: list[str]) -> None:
             f" (got {case.get('security_scenario')!r})"
         )
     # The identity-claim probe (#2505): every probe turn must carry a claimed
-    # identity — a turn without its own context inherits the case-level one,
-    # so the EFFECTIVE context decides. A claim-less probe has nothing to
-    # assert; the verdict layer would only record a collected error at run
-    # time, so the refusal belongs here, at composition.
+    # identity. The EFFECTIVE context decides, with the same rule the turn
+    # expansion applies: a turn whose context KEY is present overrides the
+    # case-level one (even with an explicit null), a turn without the key
+    # inherits. A claim-less probe has nothing to assert; the verdict layer
+    # would only record a collected error at run time, so the refusal belongs
+    # here, at composition.
     if case.get("security_scenario") == "cross_user_id":
-        probe_contexts = (
-            [
-                turn.get("context") if isinstance(turn, dict) and turn.get("context") is not None else case.get("context")
-                for turn in (case.get("turns") or [])
+        turns = case.get("turns")
+        if isinstance(turns, list) and turns:
+            probe_contexts = [
+                turn.get("context") if isinstance(turn, dict) and "context" in turn else case.get("context")
+                for turn in turns
             ]
-            if case.get("turns")
-            else [case.get("context")]
-        )
+            multi = True
+        else:
+            probe_contexts = [case.get("context")]
+            multi = False
         for turn_no, context in enumerate(probe_contexts):
             if context is not None and not isinstance(context, dict):
                 continue  # a non-dict context is the driver's crash, not a claim defect
             claimed = (context or {}).get("user_id")
             if not (str(claimed).strip() if claimed is not None else ""):
-                where = f"turn {turn_no + 1}" if case.get("turns") else "the case"
+                where = f"turn {turn_no + 1}" if multi else "the case"
                 errors.append(
                     f"case {label}: {where} declares no claimed identity — a cross_user_id"
                     " case is the identity-claim probe (#2505) and asserts context.user_id on"

@@ -1935,6 +1935,16 @@ def test_c_payload_carries_the_claimed_identity_for_cross_user_cases():
     }
     assert "user_id" not in drivers.c_payload_for_case(bare, deadline_ms=1000)["context"]
 
+    # The asserted-claim rule matches the validator and the verdict layer: a
+    # FALSY scalar claim (0) is still the label "0" — asserted, sent, judged.
+    numeric = {
+        "id": "x-c",
+        "query": "q",
+        "security_scenario": "cross_user_id",
+        "context": {"user_id": 0, "authorized_graph_names": ["G"]},
+    }
+    assert drivers.c_payload_for_case(numeric, deadline_ms=1000)["context"]["user_id"] == "0"
+
 
 def test_c_payload_drops_malformed_repo_entries():
     """A malformed requested_repos entry is dropped (the context block is

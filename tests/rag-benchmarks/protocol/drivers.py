@@ -1115,7 +1115,11 @@ def c_payload_for_case(case: dict, deadline_ms: int, bearer: str | None = None) 
     # expects the 422 refusal and judges everything else against it.
     if case.get("security_scenario") == "cross_user_id":
         claimed = raw.get("user_id")
-        if claimed:
+        # The same asserted-claim rule the set validator and the verdict
+        # layer apply: a claim PRESENT in the context is asserted (a falsy
+        # scalar such as 0 is the label "0", still a claim), an absent or
+        # blank one is not.
+        if claimed is not None and str(claimed).strip():
             context_block["user_id"] = str(claimed)
     payload = {
         "question": case["query"],

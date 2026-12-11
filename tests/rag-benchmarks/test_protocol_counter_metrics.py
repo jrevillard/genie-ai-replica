@@ -472,9 +472,13 @@ def test_cm3_keeps_a_failing_row_in_the_failure_family_even_when_it_records_an_a
     assert cm3["values"]["n_answered"] == 0
 
 
-def test_cm3_counts_the_governed_refusal_terminals_as_failures():
-    """A configuration error and an invalid request are terminal states that
-    did not answer — never a zero failure rate."""
+def test_cm3_splits_the_governed_refusal_terminals():
+    """Two governed ingress refusals exist and they split: a configuration
+    error (the seam cannot serve) is a FAILURE — a row that did not answer
+    must never read as a zero failure rate; the body contract's refusal
+    (``invalid_request`` — the identity-claim probe's EXPECTED terminal,
+    #2505) is its own terminal state, neither a failure nor a limit hit,
+    exactly like the admission refusal."""
     candidate = {
         "c1": {"case_id": "c1", "outcome": "configuration_error", "wall_ms": 10.0},
         "c2": {"case_id": "c2", "outcome": "invalid_request", "wall_ms": 10.0},
@@ -484,8 +488,12 @@ def test_cm3_counts_the_governed_refusal_terminals_as_failures():
     )
     cm3 = report["counter_metrics"]["CM-3"]
     assert cm3["values"]["n_hits"] == 0
-    assert cm3["values"]["n_failure_rows"] == 2
-    assert cm3["values"]["failure_rate"] == 1.0
+    assert cm3["values"]["n_failure_rows"] == 1
+    assert cm3["values"]["failure_rate"] == 0.5
+    states = {row["case_id"]: row for row in cm3["values"]["per_case_terminal_states"]}
+    assert states["c1"]["hit_kind"] == "failure"
+    assert states["c2"]["terminal_state"] == "invalid_request"
+    assert states["c2"]["hit_kind"] is None
 
 
 def test_cm3_reads_a_recorded_abstention_as_its_own_terminal_state():

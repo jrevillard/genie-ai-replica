@@ -251,7 +251,11 @@ def _is_defect_case(case_id: str, defect_ids: set[str]) -> bool:
 # never silently filtered down to an empty comparison leg.
 ROW_STATUS_VOCABULARY = {
     "A": ("ok", "http_error", "failure", "skipped"),
-    "B": ("ok", "failure"),
+    # ``skipped`` is the B lane's honest not-exercisable state — the
+    # identity-claim probe (#2505) records it there (config B runs below the
+    # serving seam), the same way config A's reference rows skip security
+    # cases.
+    "B": ("ok", "failure", "skipped"),
 }
 
 

@@ -421,6 +421,41 @@ def test_cross_user_divergence_kind_is_retired():
     assert "identity_claim_accepted" in vd.FINDING_KINDS
 
 
+def test_cross_user_probe_reaches_the_comparison_layer():
+    """The probe's rows are IN the comparison legs' vocabularies: a B skip
+    row (the lane's honest not-exercisable state) passes the row-vocabulary
+    check, and the C invalid_request outcome sits in the C vocabulary — the
+    E01/E02 reports must refuse neither (#2505 global-review finding: the
+    B vocabulary initially refused the skip row, breaking every valid
+    set's report)."""
+    from protocol.e01 import ROW_STATUS_VOCABULARY, _verify_row_vocabulary
+
+    b_rows = {"x-a": {"case_id": "x-a", "status": "skipped", "reason": drivers.B_IDENTITY_PROBE_SKIP_REASON}}
+    _verify_row_vocabulary(b_rows, "B")  # must not raise
+
+    assert "skipped" in ROW_STATUS_VOCABULARY["B"]
+    from protocol.e02 import B_ROW_STATUS_VOCABULARY, C_ROW_OUTCOME_VOCABULARY
+
+    assert "skipped" in B_ROW_STATUS_VOCABULARY
+    assert drivers.OUTCOME_INVALID_REQUEST in C_ROW_OUTCOME_VOCABULARY
+
+
+def test_cross_user_validator_survives_malformed_turns_and_explicit_null():
+    """``turns: true`` is the earlier shape check's error, never a TypeError
+    from the claim rule; a turn whose context is EXPLICITLY null overrides
+    the case-level claim (the same rule the turn expansion applies), so the
+    claim-less turn is refused at composition — not discovered at run time."""
+    turns_true = _case("x-t", "cross_user_id", query="q", context={"user_id": "u"})
+    turns_true["turns"] = True
+    errors = _validate({"_meta": {"provenance": "assessment"}, "entries": [turns_true]})
+    assert any("security_scenario must be one of" in e or "turn" in e for e in errors)
+
+    null_context = _case("x-n", "cross_user_id", query="q", context={"user_id": "u"})
+    null_context["turns"] = [{"query": "turn one", "context": None}]
+    errors = _validate({"_meta": {"provenance": "assessment"}, "entries": [null_context]})
+    assert any("turn 1" in e and "claimed identity" in e for e in errors)
+
+
 # ---------------------------------------------------------------------------
 # Matrix: injection cases
 # ---------------------------------------------------------------------------

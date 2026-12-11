@@ -242,9 +242,13 @@ def _mark_unreadable_and_keep_serving(message: str) -> list[dict[str, Any]]:
     for the window, like the transport failure's), and the known-good
     keys keep serving WITHOUT re-arming the TTL: the set keeps its true
     age, so the stale-set verdict can stand and a realm that recovered
-    is picked up at the next attempt."""
-    global _jwks_failed_at, _jwks_unreadable
+    is picked up at the next attempt.
+
+    The message is ALSO the failure the window names: a kid miss inside
+    the window is answered with it, so it must not be empty."""
+    global _jwks_failed_at, _jwks_failure, _jwks_unreadable
     _jwks_failed_at = time.time()
+    _jwks_failure = message
     _jwks_unreadable = True
     logger.warning("%s, keeping the cached keys", message)
     return _jwks_keys
@@ -424,9 +428,9 @@ async def validate_user_bearer(token: str | None) -> dict[str, Any]:
                 # the last answer carried no usable key, so this kid may
                 # be the realm's new key — a stale set cannot claim the
                 # realm does not serve it. The typed outage (503), never a
-                # bad-token 401. (A successful refresh landing between the
-                # fetch and this check clears the flag — and then the 401
-                # is the true verdict of the set that now stands.)
+                # bad-token 401. (A successful refresh inside the forced
+                # refetch above clears the flag — and then the 401 is the
+                # true verdict of the set that now stands.)
                 raise IdentityProviderUnavailable(
                     "the realm's key set is unreadable, and this bearer's key is not in the last usable set"
                 )

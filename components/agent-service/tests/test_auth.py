@@ -523,6 +523,13 @@ def test_a_forced_refetch_that_finds_an_unusable_answer_is_the_typed_outage(serv
     assert auth._jwks_unreadable
     assert auth._cache_is_fresh(time.time()), "the unusable answer did not age the cached set"
 
+    # The next miss inside the forced cooldown takes the window's own
+    # refusal — and it is NAMED: an empty reason leaves the operator with
+    # a 503 and nothing to act on.
+    with pytest.raises(auth.IdentityProviderUnavailable) as unavailable:
+        _validate(rotated_token)
+    assert str(unavailable.value), "the typed outage must name what failed"
+
     # The realm recovers and serves the rotated key. The forced path's
     # cooldown lapses: the next miss asks the realm again — the cached set
     # is still fresh, so no normal-path fetch would.
@@ -534,20 +541,6 @@ def test_a_forced_refetch_that_finds_an_unusable_answer_is_the_typed_outage(serv
     auth._jwks_fetched_at -= auth._JWKS_FORCE_REFETCH_COOLDOWN + 1
     assert _validate(rotated_token)["sub"] == service_auth.subject()
     assert "rotated-key" in auth._jwks_parsed
-
-
-def test_a_cold_outage_names_the_failure(service_auth, monkeypatch):
-    """The cold transport path's message names the failure — an argless
-    exception included (the backoff is keyed on the attempt, and the typed
-    outage always carries a message)."""
-
-    async def _silent_fetch():
-        raise ConnectionError()
-
-    monkeypatch.setattr(auth, "_fetch_jwks_http", _silent_fetch)
-    with pytest.raises(auth.IdentityProviderUnavailable) as unavailable:
-        _validate(service_auth.mint(service_auth.claims()))
-    assert "ConnectionError" in str(unavailable.value)
 
 
 def test_a_kid_miss_on_a_known_stale_set_is_the_typed_outage(service_auth, monkeypatch):

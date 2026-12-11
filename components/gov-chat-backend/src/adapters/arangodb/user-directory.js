@@ -22,17 +22,20 @@ const COUNT_NEW_USERS_AQL = `
   )
 `;
 
+// The identity fields both listings publish, in one place.
+const USER_IDENTITY_FIELDS = `
+      _key: u._key,
+      loginName: u.loginName,
+      email: u.email,
+      fullName: HAS(u, "personalIdentification") ? u.personalIdentification.fullName : u.name,
+      roles: HAS(u, "roles") ? (FOR r IN u.roles FILTER r != "offline_access" AND r != "uma_authorization" AND r NOT LIKE "default-roles-%" RETURN r) : (HAS(u, "role") ? [u.role] : [])`;
+
 const LIST_RECENT_USERS_AQL = `
   FOR u IN users
     FILTER u.deleted != true
     SORT u.updatedAt DESC
     LIMIT @limit
-    RETURN {
-      _key: u._key,
-      loginName: u.loginName,
-      email: u.email,
-      fullName: HAS(u, "personalIdentification") ? u.personalIdentification.fullName : u.name,
-      roles: HAS(u, "roles") ? (FOR r IN u.roles FILTER r != "offline_access" AND r != "uma_authorization" AND r NOT LIKE "default-roles-%" RETURN r) : (HAS(u, "role") ? [u.role] : [])
+    RETURN {${USER_IDENTITY_FIELDS}
     }
 `;
 
@@ -89,15 +92,18 @@ function createUserDirectory({ getDb }) {
   return {
     async countUsers() {
       const cursor = await getDb().query(COUNT_USERS_AQL);
-      return (await cursor.next()) || 0;
+      return (await cursor.next()) ?? 0;
     },
 
     async countNewUsersInLastMonth() {
       const cursor = await getDb().query(COUNT_NEW_USERS_AQL);
-      return (await cursor.next()) || 0;
+      return (await cursor.next()) ?? 0;
     },
 
     async listRecentlyUpdatedUsers(limit) {
+      if (!Number.isInteger(limit) || limit < 0) {
+        throw new TypeError('listRecentlyUpdatedUsers needs a non-negative integer limit');
+      }
       const cursor = await getDb().query(LIST_RECENT_USERS_AQL, { limit });
       return cursor.all();
     },
@@ -121,12 +127,7 @@ function createUserDirectory({ getDb }) {
           ${optionalFilter}
           SORT u.updatedAt DESC
           LIMIT @offset, @limit
-          RETURN {
-            _key: u._key,
-            loginName: u.loginName,
-            email: u.email,
-            fullName: HAS(u, "personalIdentification") ? u.personalIdentification.fullName : u.name,
-            roles: HAS(u, "roles") ? (FOR r IN u.roles FILTER r != "offline_access" AND r != "uma_authorization" AND r NOT LIKE "default-roles-%" RETURN r) : (HAS(u, "role") ? [u.role] : []),
+          RETURN {${USER_IDENTITY_FIELDS},
             sub: HAS(u, "sub") ? u.sub : null,
             createdAt: u.createdAt,
             updatedAt: u.updatedAt
@@ -144,7 +145,7 @@ function createUserDirectory({ getDb }) {
       });
 
       return {
-        total: await countCursor.next(),
+        total: (await countCursor.next()) ?? 0,
         users: await usersCursor.all()
       };
     }

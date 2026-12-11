@@ -179,7 +179,7 @@ class AdminDashboardService {
       // analytics collection poisons every later read of it.
       const errorRateNumber = errorRate === null ? null : Number(errorRate);
 
-      logger.debug('Fetching unique monthly active users from sessions collection (last 30 days)');
+      logger.debug('Fetching unique monthly active users (last 30 days)');
       activeUsersValue = await this.activeUsers.countUniqueActiveUsers(oneMonthAgoDate);
       logger.debug(`Unique Monthly Active Users (MAUs): ${activeUsersValue}`);
 

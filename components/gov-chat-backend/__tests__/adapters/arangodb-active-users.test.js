@@ -5,7 +5,7 @@ const { createActiveUsers } = require('../../src/adapters/arangodb/active-users'
 function fakeDb(total) {
   const query = jest.fn().mockResolvedValue({
     // The AQL aggregates server-side: one numeric row.
-    next: jest.fn().mockResolvedValue(total)
+    all: jest.fn().mockResolvedValue(total === undefined ? [] : [total])
   });
   return { query };
 }
@@ -21,15 +21,18 @@ describe('adapters/arangodb active-users', () => {
     expect(db.query).toHaveBeenCalledTimes(1);
     const [query, bindVars] = db.query.mock.calls[0];
     expect(bindVars).toEqual({ startDate: '2026-01-01T00:00:00.000Z', endDate: null });
-    // The whole query once: the window, the distinct users, the server count.
-    expect(query).toBe(`
-  FOR s IN sessions
-    FILTER s.startTime >= @startDate
-    FILTER @endDate == null OR s.startTime < @endDate
-    COLLECT userId = s.userId
-    COLLECT WITH COUNT INTO total
-    RETURN total
-`);
+    // The clauses that carry the semantics (the collection, the window,
+    // the distinct users, the server count) - not the whole string.
+    for (const clause of [
+      'FOR s IN sessions',
+      'FILTER s.startTime >= @startDate',
+      'FILTER @endDate == null OR s.startTime < @endDate',
+      'COLLECT userId = s.userId',
+      'COLLECT WITH COUNT INTO total',
+      'RETURN total'
+    ]) {
+      expect(query).toContain(clause);
+    }
   });
 
   it('binds both bounds when an end of the window is given', async () => {

@@ -1,9 +1,7 @@
 // The ArangoDB connector of the session-store port. It owns the AQL; the
 // session service keeps its policy (expiration, throttled cleanup, logging).
 const { aql } = require('arangojs');
-
-// One name for the collection, shared with the other connectors that read it.
-const SESSIONS_COLLECTION = 'sessions';
+const { SESSIONS_COLLECTION } = require('./collections');
 
 /**
  * @param {{getDb: () => Object, logger?: Object}} deps - resolves the live
@@ -19,7 +17,7 @@ function createSessionStore({ getDb, logger = null }) {
         : aql`FILTER session.userId == ${userId}`;
       const activeFilter = activeOnly ? aql`FILTER session.active == true` : aql``;
       const cursor = await getDb().query(aql`
-        FOR session IN sessions
+        FOR session IN ${SESSIONS_COLLECTION}
           ${userFilter}
           ${activeFilter}
           SORT session.startTime DESC
@@ -62,4 +60,4 @@ function createSessionStore({ getDb, logger = null }) {
   };
 }
 
-module.exports = { createSessionStore, SESSIONS_COLLECTION };
+module.exports = { createSessionStore };

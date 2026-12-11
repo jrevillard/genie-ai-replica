@@ -66,6 +66,13 @@ _RELEASE_AQL = "FOR d IN {collection} FILTER d._key == @key AND d.owner == @owne
 # exceptions as ``error_code``.
 _UNIQUE_CONSTRAINT_ERROR_CODE = 1210
 
+# How long the cancellation unwind waits for a dying write to settle
+# before it releases anyway. The store's own client bounds a call at
+# ARANGO_REQUEST_TIMEOUT_S (10 s); the wait may not outlive the call it
+# waits for, and a write still in flight past the bound falls to lazy
+# reclaim.
+_SETTLE_WAIT_S = 10
+
 
 def _unique_constraint(exc: Exception) -> bool:
     """The INSERT hit an existing slot: the held-slot answer, not a
@@ -150,35 +157,33 @@ class ArangoAdmissionLane:
         return f"{self._replica}:{uuid.uuid4().hex}"
 
     @staticmethod
-    def _run_and_settle(fn, settled: threading.Event, *args, **kwargs):
+    def _run_and_settle(fn, settled: threading.Event | None, *args, **kwargs):
         """Run one store write IN ITS THREAD and set its settle event when
         the call has RETURNED (committed, refused or failed — the event
         says the write is no longer in flight, which is the fact the
-        cancellation unwind needs before it releases)."""
+        cancellation unwind needs before it releases). A write with no
+        settle event (the heartbeat's renewals — nothing is waiting on
+        them) signals nothing: one call shape, one place."""
         try:
             return fn(*args, **kwargs)
         finally:
-            settled.set()
+            if settled is not None:
+                settled.set()
 
     async def _claim_renew(self, key: str, owner: str, settled: threading.Event | None = None) -> int:
         """The conditional write: renew mine, or take an expired one.
         Answers the matched-document count (0 = not mine to take)."""
         now = self._now()
-        call = self._db.aql.execute
-        if settled is not None:
-            rows = await asyncio.to_thread(
-                self._run_and_settle,
-                call,
-                settled,
-                _CLAIM_RENEW_AQL.format(collection=_COLLECTION),
-                bind_vars={"key": key, "owner": owner, "now": now, "expires": now + self._fresh_s},
-            )
-        else:
-            rows = await asyncio.to_thread(
-                call,
-                _CLAIM_RENEW_AQL.format(collection=_COLLECTION),
-                bind_vars={"key": key, "owner": owner, "now": now, "expires": now + self._fresh_s},
-            )
+        # The query and the bind dict ride as KEYWORDS into the wrapper
+        # and on to the driver (the house guard: aql.execute binds its
+        # second positional parameter to `count`).
+        rows = await asyncio.to_thread(
+            self._run_and_settle,
+            self._db.aql.execute,
+            settled,
+            query=_CLAIM_RENEW_AQL.format(collection=_COLLECTION),
+            bind_vars={"key": key, "owner": owner, "now": now, "expires": now + self._fresh_s},
+        )
         return len(list(rows or []))
 
     async def _insert_claim(self, key: str, owner: str, settled: threading.Event | None = None) -> bool:
@@ -189,11 +194,7 @@ class ArangoAdmissionLane:
         now = self._now()
         doc = {"_key": key, "owner": owner, "expires_at": now + self._fresh_s, "claimed_at": now}
         try:
-            call = self._db.collection(_COLLECTION).insert
-            if settled is not None:
-                await asyncio.to_thread(self._run_and_settle, call, settled, doc)
-            else:
-                await asyncio.to_thread(call, doc)
+            await asyncio.to_thread(self._run_and_settle, self._db.collection(_COLLECTION).insert, settled, doc)
             return True
         except Exception as exc:  # noqa: BLE001 - classified below
             if _unique_constraint(exc):
@@ -213,7 +214,7 @@ class ArangoAdmissionLane:
             bind_vars={"key": key, "owner": owner},
         )
 
-    async def _scan(self, owner: str, claimed: dict[str, tuple[str, threading.Event | None]]) -> str:
+    async def _scan(self, owner: str, claimed: dict[str, tuple[str, threading.Event]]) -> str:
         """One non-blocking pass over the slots: the claimed key, or the
         typed saturation refusal before any stage runs. Each slot's write
         is PRE-RECORDED into ``claimed`` (key -> (owner, settle event))
@@ -232,7 +233,7 @@ class ArangoAdmissionLane:
         for index in range(self._slots):
             key = str(index)
             try:
-                settled: threading.Event | None = threading.Event()
+                settled = threading.Event()
                 claimed[key] = (owner, settled)
                 renewed = await self._claim_renew(key, owner, settled)
             except LaneConfigError:
@@ -280,7 +281,7 @@ class ArangoAdmissionLane:
         committing); a write still in flight past that bound falls to
         lazy reclaim."""
         owner = self._owner_token()
-        claimed: dict[str, tuple[str, threading.Event | None]] = {}
+        claimed: dict[str, tuple[str, threading.Event]] = {}
         try:
             key = await self._scan(owner, claimed)
             # A cancel requested while the scan ran but not yet delivered
@@ -299,7 +300,7 @@ class ArangoAdmissionLane:
             # would park every coroutine, the test's own gate-setter
             # included).
             for stranded_key, (_, settled) in claimed.items():
-                if settled is not None and not await asyncio.to_thread(settled.wait, 10):
+                if not settled.is_set() and not await asyncio.to_thread(settled.wait, _SETTLE_WAIT_S):
                     logger.warning(
                         "the cancelled admission's write for slot %s never settled; lazy reclaim covers it",
                         stranded_key,

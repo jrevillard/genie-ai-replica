@@ -21,6 +21,30 @@ from agent.lane import LaneBusyError, LaneConfigError
 from capabilities.adapters.lane import ArangoAdmissionLane
 
 
+def _gated_insert(db, gate, committed=None, entered=None):
+    """A store whose INSERT blocks until ``gate`` opens, then commits.
+
+    The cancellation scenarios need a claim write that is still in flight
+    when the acquisition is cancelled: the gate holds the write's thread
+    at the exact moment the unwind runs. ``entered`` (optional) is set
+    when the write STARTS, so a scenario can cancel at the right moment
+    without a sleep; ``committed`` (optional) is set once the write has
+    RETURNED, so a scenario can read the store only after the thread has
+    finished."""
+    original_insert = db.insert
+
+    def slow_insert(doc):
+        if entered is not None:
+            entered.set()
+        gate.wait(timeout=5)
+        original_insert(doc)
+        if committed is not None:
+            committed.set()
+
+    db.insert = slow_insert
+    return slow_insert
+
+
 def _lane(slots=2, db=None, **kw):
     return ArangoAdmissionLane(
         db or FakeStoreDb(collection_exists=True),
@@ -157,22 +181,16 @@ def test_a_cancellation_during_the_claim_releases_the_claimed_slot():
     must not strand the doc the write just committed: the cancelled
     acquisition releases its claim by owner (the flock pool's
     _SlotClaim discipline, carried to the store pool)."""
-    import threading
 
     async def scenario():
         db = FakeStoreDb(collection_exists=True)
         lane = _lane(slots=1, db=db, replica_id="replica-a")
         gate = threading.Event()
-        original_insert = db.insert
-
-        def slow_insert(doc):
-            gate.wait(timeout=5)  # the claim's INSERT round-trip is in flight
-            original_insert(doc)  # the write COMMITS once the gate opens
-
-        db.insert = slow_insert
+        entered = threading.Event()
+        _gated_insert(db, gate, entered=entered)
         ctx = lane.acquire()
         task = asyncio.ensure_future(ctx.__aenter__())
-        await asyncio.sleep(0.05)  # the scan is now blocked inside the write
+        await asyncio.to_thread(entered.wait, 5)  # the write is running
         task.cancel()
         gate.set()  # the write commits while the cancellation is pending
         with pytest.raises(asyncio.CancelledError):
@@ -228,17 +246,11 @@ def test_the_unwind_release_outlives_the_dying_write():
         lane = _lane(slots=1, db=db, replica_id="replica-a")
         gate = threading.Event()
         committed = threading.Event()
-        original_insert = db.insert
-
-        def slow_insert(doc):
-            gate.wait(timeout=5)  # the write is in flight past the cancel
-            original_insert(doc)  # it commits whenever the gate opens
-            committed.set()
-
-        db.insert = slow_insert
+        entered = threading.Event()
+        _gated_insert(db, gate, committed=committed, entered=entered)
         ctx = lane.acquire()
         task = asyncio.ensure_future(ctx.__aenter__())
-        await asyncio.sleep(0.05)  # the scan is now blocked inside the write
+        await asyncio.to_thread(entered.wait, 5)  # the write is running
         task.cancel()
         await asyncio.sleep(0.2)  # a racing release has long since run by now
         gate.set()  # the write commits

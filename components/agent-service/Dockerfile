@@ -34,7 +34,7 @@ RUN CACHE_BUST=$CACHE_BUST apt-get update -y -o Acquire::Retries=5 && \
 # package rides beside them too: the probe, the harnesses, and config B —
 # the fixed single-pass pipeline. (The host-side flock lane.py is GONE —
 # the admission lane is the store adapter inside capabilities/adapters/,
-# carried by the capabilities/ COPY; #2406, ADR-017 D7.)
+# carried by the capabilities/ COPY; ADR-017 D7.)
 COPY app.py auth.py tracing.py assembly.py tool_catalog.py skills_catalog.py ./
 COPY capabilities/ ./capabilities/
 COPY preparation/ ./preparation/

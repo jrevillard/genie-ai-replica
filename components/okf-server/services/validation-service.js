@@ -144,11 +144,13 @@ async function findNearDuplicateGroupsDetailed(rows, { cap = DUP_MAX_COMPARISONS
   // ONE budget for the whole scan: the clock guard below yields whenever
   // DUP_YIELD_MS has passed since the LAST yield of either phase, so the
   // event loop never waits longer than the budget plus one row's work (or
-  // one DUP_YIELD_CHECK-sized batch of comparisons).
+  // one DUP_YIELD_CHECK-sized batch of comparisons). A clock stepped
+  // BACKWARD mid-scan (NTP) reads now <= lastYield — treated as expired, so
+  // the budget can never silence the yields until the clock catches up.
   let lastYield = Date.now();
   const breathe = async () => {
     const now = Date.now();
-    if (now - lastYield >= DUP_YIELD_MS) {
+    if (now <= lastYield || now - lastYield >= DUP_YIELD_MS) {
       lastYield = now;
       await yieldNow();
     }
@@ -377,27 +379,29 @@ const ROWS_PAGE = 400; // rows per load pass — the same page size the dedup lo
  * (400 rows per pass) and yields between pages: a 10k-concept corpus is
  * ~240 MB of JSON the driver would otherwise materialise in one pass the
  * event loop could not yield through — the load phase was the one stage a
- * big validation still blocked.
+ * big validation still blocked. The pages walk the concept_id KEYSET (not
+ * an OFFSET): a concept written or removed while the report loads shifts
+ * every OFFSET page but leaves a keyset window where it is.
  */
 async function loadRows(repo_id) {
   const db = await dbService.getConnection('default');
   const out = [];
-  let offset = 0;
+  let lastId = '';
   for (;;) {
     const page = await (
       await db.query(
-        'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" SORT m.concept_id ' +
-          'LIMIT @offset, @page ' +
+        'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" ' +
+          'AND m.concept_id > @last SORT m.concept_id LIMIT @page ' +
           'RETURN { concept_id: m.concept_id, title: m.title, is_index: m.is_index == true, links: m.links, ' +
           'issues: m.conformance_issues, sources: m.frontmatter.sources, body_head: SUBSTRING(m.body, 0, 24000), ' +
           'body_len: LENGTH(m.body) }',
-        { r: repo_id, offset, page: ROWS_PAGE }
+        { r: repo_id, last: lastId, page: ROWS_PAGE }
       )
     ).all();
     out.push(...page);
     await yieldNow();
     if (page.length < ROWS_PAGE) break;
-    offset += ROWS_PAGE;
+    lastId = page[page.length - 1].concept_id;
   }
   return out;
 }

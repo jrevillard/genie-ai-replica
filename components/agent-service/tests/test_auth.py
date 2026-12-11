@@ -339,7 +339,6 @@ def test_a_failed_forced_refetch_is_the_typed_outage(service_auth, monkeypatch):
 
     # A bearer whose key the cached set CARRIES keeps validating across the
     # same outage — the warm set still serves the requests it can answer.
-    monkeypatch.setattr(auth, "_fetch_jwks_http", _dead_fetch)
     assert _validate(service_auth.mint(service_auth.claims()))["sub"] == service_auth.subject()
 
 

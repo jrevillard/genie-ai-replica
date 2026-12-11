@@ -36,8 +36,8 @@ expired or foreign-issuer bearer raises ``UserUnauthorized`` (401); a
 Keycloak that cannot be reached — or whose JWKS answers with no usable
 key — raises ``IdentityProviderUnavailable`` (503 — an IdP outage is
 never misread as a bad token): when the service holds no cached key set,
-and equally when the refetch a kid miss forces cannot be answered
-(#2545). Env is read lazily so tests and the module import order
+and equally when the refetch a kid miss forces fails (#2545). Env is
+read lazily so tests and the module import order
 always see the settled deployment.
 """
 
@@ -88,9 +88,9 @@ class UserUnauthorized(Exception):
 
 class IdentityProviderUnavailable(Exception):
     """Keycloak's JWKS is unreachable — or answers with no usable key — and
-    no cached key set exists; or the refetch a kid miss forces could not be
-    answered. The ingress answers 503 — an identity-provider outage is not
-    a bad token."""
+    no cached key set exists; or the refetch a kid miss forces fails (the
+    realm cannot be reached). The ingress answers 503 — an
+    identity-provider outage is not a bad token."""
 
 
 def _public_base() -> str:
@@ -186,10 +186,10 @@ async def _fetch_jwks(force: bool = False) -> list[dict[str, Any]]:
     and it is BOUNDED to one forced refetch per
     ``_JWKS_FORCE_REFETCH_COOLDOWN``: when any fetch — a forced one
     (including a failed attempt) or a normal-path refresh — already ran
-    inside the window, the cached set answers (the caller's kid miss
-    stands) and no GET reaches Keycloak. An attempt the identity provider
-    cannot answer raises the typed outage instead of serving a set that
-    cannot support the kid-miss verdict.
+    inside the window, the cached set normally answers (the caller's kid
+    miss stands) and no GET reaches Keycloak. An attempt the identity
+    provider cannot answer raises the typed outage instead of serving a
+    set that cannot support the kid-miss verdict.
     """
     global _jwks_keys, _jwks_fetched_at, _jwks_failed_at, _jwks_failure, _jwks_forced_at
 
@@ -306,8 +306,8 @@ async def validate_user_bearer(token: str | None) -> dict[str, Any]:
     Raises ``UserUnauthorized`` for a missing, malformed, expired or
     foreign-issuer bearer, and ``IdentityProviderUnavailable`` when the
     realm's JWKS cannot be reached — or answers with no usable key — and
-    the cache is empty, or when the refetch a kid miss forces cannot be
-    answered (#2545).
+    the cache is empty, or when the refetch a kid miss forces fails
+    (#2545).
     """
     if not token:
         raise UserUnauthorized("no bearer presented")
@@ -326,9 +326,9 @@ async def validate_user_bearer(token: str | None) -> dict[str, Any]:
         # The realm may have ROTATED its signing key since the cache was
         # filled: the cached set is merely OLD, not unusable. Force ONE
         # cache-invalidated refetch before refusing (bounded — see
-        # _fetch_jwks), so the rotation is picked up at once instead of at
-        # the next TTL boundary. A key the REFRESHED set still does not
-        # carry is a genuine unknown key.
+        # _fetch_jwks), so the rotation is picked up by that refetch
+        # instead of at the next TTL boundary. A key the REFRESHED set
+        # still does not carry is a genuine unknown key.
         await _fetch_jwks(force=True)
         public_key = _jwks_parsed.get(kid)
         if public_key is None:

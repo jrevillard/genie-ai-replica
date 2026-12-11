@@ -296,9 +296,11 @@ def test_random_kids_cannot_storm_the_identity_provider(service_auth, monkeypatc
 
 
 def test_a_just_fetched_set_skips_the_forced_refetch(service_auth, monkeypatch):
-    """A set the normal path fetched moments ago cannot predate a
-    rotation: the kid miss refuses the bearer WITHOUT a second
-    back-to-back GET — the forced refetch would return the identical set."""
+    """A set the normal path fetched moments ago is the realm's answer as of
+    that moment: re-asking inside the window would reproduce it, so the kid
+    miss refuses the bearer WITHOUT a second back-to-back GET — a rotation
+    landing inside the window stands until the window lapses (the fleet's
+    bound, still bounded)."""
     _validate(service_auth.mint(service_auth.claims()))  # warms the cache
 
     calls = []
@@ -313,11 +315,12 @@ def test_a_just_fetched_set_skips_the_forced_refetch(service_auth, monkeypatch):
     assert calls == [], "no GET reaches the identity provider inside the cooldown window"
 
 
-def test_a_failed_forced_refetch_fails_closed(service_auth, monkeypatch):
-    """A dead identity provider during the FORCED refetch mints no
-    acceptance: the cached keys answer, the kid still misses, the bearer is
-    refused — and the FAILED attempt consumes the cooldown window, so the
-    dead provider is not retried per request."""
+def test_a_failed_forced_refetch_is_the_typed_outage(service_auth, monkeypatch):
+    """#2508's rule holds on the forced path: a dead identity provider
+    during the FORCED refetch cannot answer the kid miss, so the ingress
+    answers the typed 503 — never a bad-token 401 the unconfirmed set
+    cannot support — and the FAILED attempt consumes the cooldown window,
+    so the dead provider is not fetched per request."""
     _validate(service_auth.mint(service_auth.claims()))  # warms the cache
     auth._jwks_fetched_at -= 30.0  # old enough for a forced refetch to be allowed
 
@@ -329,10 +332,44 @@ def test_a_failed_forced_refetch_fails_closed(service_auth, monkeypatch):
 
     monkeypatch.setattr(auth, "_fetch_jwks_http", _dead_fetch)
     for index in range(3):
-        with pytest.raises(auth.UserUnauthorized):
+        with pytest.raises(auth.IdentityProviderUnavailable):
             _validate(service_auth.mint(service_auth.claims(), kid=f"forged-{index}"))
     assert len(attempts) == 1, "one failed forced refetch per cooldown window — later misses must not retry"
     assert "test-key" in auth._jwks_parsed, "the cached set survived the failed forced refetch"
+
+    # A bearer whose key the cached set CARRIES keeps validating across the
+    # same outage — the warm set still serves the requests it can answer.
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _dead_fetch)
+    assert _validate(service_auth.mint(service_auth.claims()))["sub"] == service_auth.subject()
+
+
+def test_concurrent_unknown_kid_misses_share_one_forced_fetch(service_auth, monkeypatch):
+    """The forced path keeps the single-flight promise under concurrency: N
+    simultaneous unknown-kid requests coalesce into ONE forced GET, and the
+    rest are refused from the cache — the cooldown check runs under the
+    lock, so a rotation burst cannot fan out into one GET per miss."""
+    _validate(service_auth.mint(service_auth.claims()))  # warms the cache
+    auth._jwks_fetched_at -= 30.0  # old enough for a forced refetch to be allowed
+
+    calls = []
+
+    async def _slow_fetch():
+        calls.append(1)
+        await asyncio.sleep(0.01)
+        return service_auth.keys()
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _slow_fetch)
+
+    async def _many():
+        return await asyncio.gather(
+            *(auth.validate_user_bearer(service_auth.mint(service_auth.claims(), kid=f"forged-{i}")) for i in range(5)),
+            return_exceptions=True,
+        )
+
+    results = asyncio.run(_many())
+    assert len(results) == 5
+    assert all(isinstance(result, auth.UserUnauthorized) for result in results)
+    assert len(calls) == 1, "one forced GET for the whole burst — the cooldown check runs under the lock"
 
 
 def test_a_valid_bearer_never_forces_a_refetch(service_auth, monkeypatch):

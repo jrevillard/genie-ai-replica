@@ -1,7 +1,7 @@
 # Copyright (C) 2026 International Telecommunication Union (ITU)
 # SPDX-License-Identifier: Apache-2.0
-"""The ``/v1/runs`` ingress authentication (#2369, ADR agentic-015 Decision 2,
-revised 2026-12-07).
+"""Host infrastructure: the ``/v1/runs`` ingress authentication (#2369,
+ADR agentic-015 Decision 2, revised 2026-12-07).
 
 The run ingress authenticates as the CALLER'S OWN USER — the chatqna
 delegation pattern — not as a service credential. The BFF forwards the
@@ -15,8 +15,9 @@ JWKS (cached, single-flight, 5-minute TTL, served from cache across an
 IdP outage), the #1636 issuer SET (the mint host stamps ``iss`` — the
 public and the internal host of the SAME deployment are both accepted,
 nothing else), and the signature/freshness checks. A realm that ROTATED
-its signing key is picked up at once: a key the cached set does not carry
-forces ONE cache-invalidated refetch, bounded by a cooldown (#2545).
+its signing key is picked up by a forced, cooldown-bounded refetch
+instead of at the next TTL boundary: a key the cached set does not carry
+forces ONE cache-invalidated refetch (#2545).
 
 The run body carries NO identity: the ingress authenticates the bearer
 alone and derives the caller's identity from the validated claims — the
@@ -33,9 +34,10 @@ freshness).
 Fail-closed at both ends of the trust decision: a missing, malformed,
 expired or foreign-issuer bearer raises ``UserUnauthorized`` (401); a
 Keycloak that cannot be reached — or whose JWKS answers with no usable
-key — and that holds no cached key set raises
-``IdentityProviderUnavailable`` (503 — an IdP outage is never misread as
-a bad token). Env is read lazily so tests and the module import order
+key — raises ``IdentityProviderUnavailable`` (503 — an IdP outage is
+never misread as a bad token): when the service holds no cached key set,
+and equally when the refetch a kid miss forces cannot be answered
+(#2545). Env is read lazily so tests and the module import order
 always see the settled deployment.
 """
 
@@ -86,8 +88,9 @@ class UserUnauthorized(Exception):
 
 class IdentityProviderUnavailable(Exception):
     """Keycloak's JWKS is unreachable — or answers with no usable key — and
-    no cached key set exists. The ingress answers 503 — an
-    identity-provider outage is not a bad token."""
+    no cached key set exists; or the refetch a kid miss forces could not be
+    answered. The ingress answers 503 — an identity-provider outage is not
+    a bad token."""
 
 
 def _public_base() -> str:
@@ -184,7 +187,9 @@ async def _fetch_jwks(force: bool = False) -> list[dict[str, Any]]:
     ``_JWKS_FORCE_REFETCH_COOLDOWN``: when any fetch — a forced one
     (including a failed attempt) or a normal-path refresh — already ran
     inside the window, the cached set answers (the caller's kid miss
-    stands) and no GET reaches Keycloak.
+    stands) and no GET reaches Keycloak. An attempt the identity provider
+    cannot answer raises the typed outage instead of serving a set that
+    cannot support the kid-miss verdict.
     """
     global _jwks_keys, _jwks_fetched_at, _jwks_failed_at, _jwks_failure, _jwks_forced_at
 
@@ -209,6 +214,13 @@ async def _fetch_jwks(force: bool = False) -> list[dict[str, Any]]:
                 # answers from the cache and the kid miss stands. Barring a
                 # rotation INSIDE the window: the miss then stands until
                 # the window lapses — still bounded.
+                if _jwks_failed_at and (now - _jwks_failed_at) < _JWKS_FAILURE_BACKOFF_SECONDS:
+                    # The fetch inside the window FAILED: the cached set is
+                    # unconfirmed, so the kid miss is not a verdict it can
+                    # support — the question went to an identity provider
+                    # that could not answer it. The typed outage (#2508's
+                    # rule: an outage is never read as a bad token).
+                    raise IdentityProviderUnavailable(_jwks_failure)
                 return _jwks_keys or []
             _jwks_forced_at = now
         try:
@@ -224,6 +236,15 @@ async def _fetch_jwks(force: bool = False) -> list[dict[str, Any]]:
                 # attempt), an outage re-fetches on every request instead of
                 # once per TTL window.
                 _jwks_fetched_at = _jwks_failed_at
+                if force:
+                    # The forced attempt exists to answer a kid miss, and an
+                    # outage cannot answer it: serving the cached set here
+                    # would refuse a bearer the realm may in fact serve —
+                    # the exact misreading #2508 forbids. The warm set keeps
+                    # serving the requests whose key it CARRIES (the normal
+                    # path above); only the unresolvable kid miss gets here.
+                    logger.warning("Forced JWKS refetch failed: %s", exc)
+                    raise IdentityProviderUnavailable(str(exc)) from exc
                 logger.warning("JWKS refresh failed, using cached keys: %s", exc)
                 return _jwks_keys
             logger.error("JWKS fetch failed and no cached keys: %s", exc)
@@ -285,7 +306,8 @@ async def validate_user_bearer(token: str | None) -> dict[str, Any]:
     Raises ``UserUnauthorized`` for a missing, malformed, expired or
     foreign-issuer bearer, and ``IdentityProviderUnavailable`` when the
     realm's JWKS cannot be reached — or answers with no usable key — and
-    the cache is empty.
+    the cache is empty, or when the refetch a kid miss forces cannot be
+    answered (#2545).
     """
     if not token:
         raise UserUnauthorized("no bearer presented")

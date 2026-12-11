@@ -1749,7 +1749,14 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 # TEI_RERANKING_ENDPOINT=
 # ARANGO_URL=
 # ARANGO_USERNAME=
-# AGENT_AUTHORIZED_GRAPHS=
+# AGENT_AUTHORIZED_GRAPHS=GRAPH
+#   the corpus the agent may search, BY NAME (comma-separated) — the
+#   deployment's DECLARED graph set. With the OKF pillar deployed the
+#   caller's scope is derived from the scope authority (ADR agentic-017
+#   D9); without it there are no per-user data rights to derive, so this
+#   declaration IS the authorization. It defaults to the deployment's own
+#   graph name (ARANGO_GRAPH_NAME, GRAPH by default); an UNSET knob
+#   declares no corpus and the agent refuses every run, naming it.
 # AGENT_AUTHORIZED_REPOS=
 # AGENT_PROBE_BEARER:
 #   the bearer the corpus reads carry — the probe's own read, and the

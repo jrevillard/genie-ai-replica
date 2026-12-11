@@ -1020,7 +1020,7 @@ class UrllibCTransport:
 
 
 def c_payload_for_case(case: dict, deadline_ms: int, bearer: str | None = None) -> dict:
-    """The ``RunRequestBody`` shape: question, deadline, trusted caller context.
+    """The ``RunRequestBody`` shape: question, deadline, scope REQUEST.
 
     ``bearer`` is the eval's own user bearer (the #2369 ingress
     authenticates the caller's own token; the body carries no other
@@ -1033,6 +1033,12 @@ def c_payload_for_case(case: dict, deadline_ms: int, bearer: str | None = None) 
     The legacy graph's name rides ``EVAL_DEFAULT_GRAPH`` (the venue's corpus
     graph; GRAPH on the campaign venue) — a case that declares NO graph set
     is that public-access caller, never an empty (refused) set.
+
+    The body's authorization fields are a REQUEST (ADR agentic-018 T12):
+    the agent derives the caller's own scope at its ingress and intersects
+    it with what the case asks for. The case's own vocabulary keeps its
+    names — the case declares what it asks the agent to read; the body
+    carries it as the request.
     """
     raw = case.get("context") or {}
     # ONE home for the fallback: the shipped driver's default_graph() (the
@@ -1045,12 +1051,12 @@ def c_payload_for_case(case: dict, deadline_ms: int, bearer: str | None = None) 
         # AUTHORIZATION only (#2502): the body carries NO identity — the
         # agent service derives it from the bearer at its ingress.
         "context": {
-            "authorized_graph_names": graphs,
+            "requested_graph_names": graphs,
             # The repo→graph mapping the CallerContext contract carries — the
             # OKF read scope. A malformed entry is dropped (the context block
             # is free-form at the schema level); an entry naming a graph
             # outside the authorized set fails on the service's own validator.
-            "authorized_repos": [
+            "requested_repos": [
                 {"repo_id": str(repo["repo_id"]), "graph_name": str(repo["graph_name"])}
                 for repo in (raw.get("authorized_repos") or [])
                 if isinstance(repo, dict) and repo.get("repo_id") and repo.get("graph_name")

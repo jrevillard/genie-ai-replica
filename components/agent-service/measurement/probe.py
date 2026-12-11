@@ -37,6 +37,7 @@ question against ``VLLM_ENDPOINT``.
 """
 
 import asyncio
+import base64
 import json
 import logging
 import os
@@ -61,11 +62,12 @@ from agent.runtime import (
     RunResult,
     build_run_inputs,
 )
+from agent.scope import DeclaredScope, ScopeMode, scope_key_from_claims
 from agent.sources import DocumentToolSource
 from assembly import build_stateless_adapters
 from capabilities.adapters.httpx import HttpxTransport
 from capabilities.adapters.vllm import VllmModelClient
-from capabilities.contract import AuthorizedRepo, CallerContext, DocumentCapabilityPort, OperationBudget
+from capabilities.contract import CallerContext, DocumentCapabilityPort, OperationBudget
 from capabilities.model import (
     LoopModelClient,
 )
@@ -230,7 +232,7 @@ class ProbeConfig:
 
     The model leg travels with the client that reads it
     (``capabilities.adapters.vllm.VllmModelConfig``); what stays here is
-    what the probe's own assembly reads: the authorized graphs and repos,
+    what the probe's own assembly reads: the declared graphs and repos,
     and the caller's bearer. The corpus endpoints are the assembly's
     business — the host reads them from the environment.
     """
@@ -249,34 +251,74 @@ class ProbeConfig:
         )
 
 
+def _claims_of(bearer: str | None) -> dict:
+    """The bearer's claims, decoded WITHOUT verification.
+
+    For the scope cache KEY only — the scope authority's answer is the
+    authority, and the key never decides what the caller may read. A
+    bearer that does not decode yields no claims: the key then carries an
+    empty scope set, which is its own key (never another caller's).
+    """
+    token = str(bearer or "").strip()
+    if token.lower().startswith("bearer "):
+        token = token[len("bearer ") :].strip()
+    parts = token.split(".")
+    if len(parts) < 2:
+        return {}
+    try:
+        payload = parts[1]
+        payload += "=" * (-len(payload) % 4)
+        return json.loads(base64.urlsafe_b64decode(payload).decode("utf-8"))
+    except Exception:  # noqa: BLE001 — an undecodable bearer is no claims
+        return {}
+
+
+def _probe_context(adapters, config: ProbeConfig) -> CallerContext:
+    """The caller context the probe measures with.
+
+    LEGACY mode: the deployment's declared corpus — the probe's knob IS
+    the mode's authority (ADR agentic-017 P5), unchanged.
+
+    OKF mode: the scope authority answers, with the probe's own scoped
+    bearer — the same derivation a governed run takes. An empty bearer
+    refuses the probe BY NAME: it is not a silent kill.
+    """
+    resolver = adapters.scope_resolver
+    if resolver is None:
+        raise ValueError("the port assembly wires no scope resolver: the probe measures no scope")
+    if resolver.mode is ScopeMode.LEGACY:
+        declared = DeclaredScope.from_env(
+            {"AGENT_AUTHORIZED_GRAPHS": config.authorized_graphs, "AGENT_AUTHORIZED_REPOS": config.authorized_repos}
+        )
+        if not declared.graph_names:
+            raise ValueError(
+                "AGENT_AUTHORIZED_GRAPHS must be set for a live probe "
+                "(comma-separated graph names the probe caller may read)"
+            )
+        return CallerContext(authorized_graph_names=declared.graph_names, authorized_repos=declared.repos)
+    bearer = str(config.user_bearer or "").strip()
+    if not bearer:
+        raise ValueError(
+            "AGENT_PROBE_BEARER must carry a scoped user token in OKF mode: the probe's scope is "
+            "derived with the caller's own bearer, and an empty bearer refuses the probe"
+        )
+    claims = _claims_of(bearer)
+    key = scope_key_from_claims(claims, tenant=str(claims.get("iss") or "probe"))
+    derived = asyncio.run(resolver.resolve(key, bearer))
+    return CallerContext(authorized_graph_names=derived.graph_names, authorized_repos=derived.repos)
+
+
 def build_port(config: ProbeConfig, env=None) -> tuple[DocumentCapabilityPort, CallerContext]:
     """Assemble the real port and its caller context from the environment.
 
-    The authorized graph set is the probe caller's scope; the executor
-    enforces that set — this is the same authorization path a request
-    takes, with the probe as the caller.
+    The caller's scope is the probe's own scope: the deployment's
+    declared corpus (legacy mode) or the scope authority's answer for the
+    probe's bearer (OKF mode). The executor enforces that set — this is
+    the same authorization path a request takes, with the probe as the
+    caller.
     """
-    graphs = tuple(graph.strip() for graph in config.authorized_graphs.split(",") if graph.strip())
-    if not graphs:
-        raise ValueError(
-            "AGENT_AUTHORIZED_GRAPHS must be set for a live probe "
-            "(comma-separated graph names the probe caller may read)"
-        )
-    repos = []
-    for pair in config.authorized_repos.split(","):
-        pair = pair.strip()
-        if not pair:
-            continue
-        repo_id, _, graph_name = pair.partition(":")
-        if not repo_id or not graph_name:
-            raise ValueError(f"AGENT_AUTHORIZED_REPOS entries are repo_id:graph_name pairs, got {pair!r}")
-        repos.append((repo_id, graph_name))
-
-    context = CallerContext(
-        authorized_graph_names=graphs,
-        authorized_repos=tuple(AuthorizedRepo(repo_id=repo_id, graph_name=graph_name) for repo_id, graph_name in repos),
-    )
     adapters = build_stateless_adapters(env)
+    context = _probe_context(adapters, config)
     return adapters.bind_executor(context, config.user_bearer), context
 
 

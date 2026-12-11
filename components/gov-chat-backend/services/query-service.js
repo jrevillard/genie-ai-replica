@@ -1059,6 +1059,13 @@ class QueryService {
    * @returns {string[]}
    */
   _agentGraphSet(posture) {
+    // A posture that could NOT be read names NO graph (ADR agentic-017 D15:
+    // the fail-open is deleted). The request then narrows nothing and the
+    // agent's own derivation decides what the caller may read — a scope
+    // that could not be read is never the legacy corpus.
+    if (!posture) {
+      return [];
+    }
     const legacyGraph = posture?.legacyGraph || process.env.ARANGO_GRAPH_NAME || 'GRAPH';
     const engaged = posture?.engaged === true;
     const mode = posture?.mode;
@@ -1073,40 +1080,43 @@ class QueryService {
   }
 
   /**
-   * The agent `CallerContext` the run request carries: the
-   * trusted caller context the agent-service port enforces by construction.
+   * The agent scope REQUEST the run body carries: what the caller asks
+   * the agent to search, and the ceiling the agent's own derived scope is
+   * narrowed by (ADR agentic-017 D9, ADR agentic-018 T12).
+   *
    * Built from the SHARED posture resolution (no second upstream read), so
-   * the agent's set and the carrier's set are read from ONE posture — but
-   * they are not the same set: the carrier's set says which OKF graphs the
-   * chatqna payload carries, the agent's set says which graphs the agent
-   * may SEARCH (its own scope rule, `_agentGraphSet`):
-   *   - `authorized_graph_names` — the agent's search scope (`_agentGraphSet`);
-   *   - `authorized_repos` — the authz-resolver's repo↔graph rows, kept only
-   *     when the row's graph is IN the authorized set (the contract's
-   *     invariant: the mapping may never widen the scope it resolves into)
-   *     and each repo id appears once;
+   * the request and the carrier's set are read from ONE posture — but they
+   * are not the same thing: the carrier's set says which OKF graphs the
+   * chatqna payload carries, this one says what the agent may be asked to
+   * search. The agent derives the caller's own scope at its ingress and
+   * intersects it with this request; the request never grants anything.
+   *   - `requested_graph_names` — the graphs the request names
+   *     (`_agentGraphSet`);
+   *   - `requested_repos` — the authz-resolver's repo↔graph rows, kept only
+   *     when the row's graph is IN the requested set (the mapping may never
+   *     widen the scope it resolves into) and each repo id appears once;
    *   - `requested_labels` — the request's own narrowing (serviceLabels);
    *     context-only, it cannot widen a search.
    *
-   * A null/unavailable posture (no bearer, or a resolver failure the caller
-   * chose to degrade) yields the legacy corpus — the same default the
-   * carrier's posture takes when it cannot be read (mode legacy, fan-out not
-   * engaged). The agent is never authorized for MORE than the legacy path
-   * answers, and the okf_only mode keeps excluding the legacy corpus.
+   * A null/unavailable posture (no bearer, or a resolver failure) yields
+   * NO graph and NO repository: the request narrows nothing, and the
+   * agent's own derivation decides what the caller may read. The legacy
+   * corpus is NOT a fallback (ADR agentic-017 D15 — the fail-open is
+   * deleted): a scope that could not be read is never the wider scope.
    *
    * @param {Object} queryData - The request (context.serviceLabels).
    * @param {Object|null} posture - A resolveFanoutPosture result, or null.
-   * @returns {Object} `{ authorized_graph_names, authorized_repos,
-   *   requested_labels }` — AUTHORIZATION only. The context carries NO
-   *   identity (#2502): the agent derives the caller's identity from the
-   *   validated bearer, and a body carrying a user_id would be refused
-   *   as an unknown field.
+   * @returns {Object} `{ requested_graph_names, requested_repos,
+   *   requested_labels }` — a REQUEST, not an authorization, and no identity
+   *   (#2502): the agent derives the caller's identity from the validated
+   *   bearer, and a body carrying a user_id would be refused as an unknown
+   *   field.
    */
   buildAgentCallerContext(queryData, posture) {
     const graphSet = this._agentGraphSet(posture);
     const graphSetMembers = new Set(graphSet);
     const seenRepoIds = new Set();
-    const authorizedRepos = [];
+    const requestedRepos = [];
     const repos = Array.isArray(posture?.authz?.repos) ? posture.authz.repos : [];
     for (const repo of repos) {
       const repoId = repo?.repo_id;
@@ -1114,13 +1124,13 @@ class QueryService {
       if (typeof repoId !== 'string' || !repoId || seenRepoIds.has(repoId)) continue;
       if (typeof graphName !== 'string' || !graphSetMembers.has(graphName)) continue;
       seenRepoIds.add(repoId);
-      authorizedRepos.push({ repo_id: repoId, graph_name: graphName });
+      requestedRepos.push({ repo_id: repoId, graph_name: graphName });
     }
     const labels = Array.isArray(queryData?.context?.serviceLabels) ? queryData.context.serviceLabels : [];
     const requestedLabels = [...new Set(labels.filter((label) => typeof label === 'string' && label.trim()))];
     return {
-      authorized_graph_names: graphSet,
-      authorized_repos: authorizedRepos,
+      requested_graph_names: graphSet,
+      requested_repos: requestedRepos,
       requested_labels: requestedLabels
     };
   }

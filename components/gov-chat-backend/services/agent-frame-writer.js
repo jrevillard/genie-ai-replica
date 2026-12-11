@@ -353,12 +353,10 @@ async function proxyAgentRun({
   // The shared posture resolution (one home with the fan-out carrier — no
   // double upstream calls, no drift). Any resolver problem except a 401 (the
   // request itself is invalid — it propagates) degrades to the NULL
-  // posture, and the NULL posture carries the deployment's own default:
-  // the legacy corpus (the same scope the legacy path answers from). The
-  // agent's scope is the SEARCH SCOPE, so an unreadable posture narrows the
-  // fan-out to the corpus that is always there — it does not empty the
-  // authorized set, which the agent's contract reads as "nothing is
-  // reachable" and fail-closes on.
+  // posture, and the NULL posture names NO graph (ADR agentic-017 D15: the
+  // fail-open is deleted): the request narrows nothing, and the agent
+  // derives the caller's own scope at its ingress. The legacy corpus is
+  // never a fallback for a scope that could not be read.
   // (`callerContext` is declared above, before the keepalive/close
   // handlers — the terminal reads it when it assembles the metadata.)
   try {
@@ -371,7 +369,7 @@ async function proxyAgentRun({
     if (error?.statusCode === 401) {
       throw error;
     }
-    logger.error('AgentFrameWriter.caller_context_failed_fail_closed', { queryId, error: error?.message });
+    logger.error('AgentFrameWriter.caller_context_unavailable', { queryId, error: error?.message });
     callerContext = queryService.buildAgentCallerContext(queryData, null);
   }
 

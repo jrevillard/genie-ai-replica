@@ -12,6 +12,7 @@ import os
 from dataclasses import dataclass
 
 from agent.config import NoAgentConfig, tolerant_flag, tolerant_positive_int
+from agent.scope import DeclaredScope, DeclaredScopeResolver, ScopeResolver
 from capabilities.adapters.arango_retrieval import ArangoRetrievalAdapter
 from capabilities.adapters.chunks import LegacyChunkAdapter
 from capabilities.adapters.docrepo import DocRepoAdapter
@@ -27,6 +28,7 @@ from capabilities.adapters.lane import ArangoAdmissionLane
 from capabilities.adapters.mcp import McpServerAdapter
 from capabilities.adapters.memory import ArangoMemoryStore
 from capabilities.adapters.okf import OkfAdapter
+from capabilities.adapters.okf_scope import OkfScopeResolver
 from capabilities.adapters.tei_embedding import TeiEmbeddingAdapter
 from capabilities.adapters.tei_reranking import TeiRerankingAdapter
 from capabilities.adapters.web_search import WebSearchAdapter
@@ -44,7 +46,13 @@ ARANGO_REQUEST_TIMEOUT_S = 10
 class StatelessAdapters:
     """The stateless half of the port assembly: the read adapters and the
     inner search port, built ONCE per process and shared by every request
-    (the executor that binds a caller context to them is per request)."""
+    (the executor that binds a caller context to them is per request).
+
+    The scope resolver rides here too, and it is the one member that keeps
+    a memo: the derived-scope cache is a latency optimization, not an
+    authority — the scope authority is the only authority, and every
+    replica derives the same scope for the same caller.
+    """
 
     docrepo: DocRepoAdapter
     okf: ConceptSource
@@ -52,6 +60,7 @@ class StatelessAdapters:
     search_port: DocumentCapabilityPort
     legacy_graph_name: str
     memory_store: ArangoMemoryStore | None = None
+    scope_resolver: ScopeResolver | None = None
 
     def bind_executor(self, context: CallerContext, bearer: str | None) -> AuthorizedExecutor:
         """The per-request executor: one trusted context bound to the five
@@ -336,6 +345,29 @@ def build_admission_lane(env=None) -> ArangoAdmissionLane:
     return lane
 
 
+def build_scope_resolver(env=None, *, okf_enabled: bool) -> ScopeResolver:
+    """The resolver the run ingress derives its corpus scope through.
+
+    The mode is BIMODAL (ADR agentic-017 D9, P5): with the OKF pillar
+    deployed, the caller's scope comes from the scope authority — one call,
+    with the caller's own bearer, fail-closed on an outage; without it,
+    there are no per-user data rights to derive and the DEPLOYMENT's
+    declared graph set is the authorization, which costs no call at all.
+
+    ``okf_enabled`` is REQUIRED and passed by the caller that already read
+    the posture (the assembly reads the flag ONCE, from the config that
+    also carries the retrieval knobs — the assembly and the retrieval must
+    not read it twice and disagree about it).
+    """
+    source = os.environ if env is None else env
+    if okf_enabled:
+        okf_url = str(source.get("AGENT_OKF_URL", ""))
+        if not okf_url:
+            raise ValueError("AGENT_OKF_URL must be set for the scope derivation (the scope authority base URL)")
+        return OkfScopeResolver(okf_url)
+    return DeclaredScopeResolver(DeclaredScope.from_env(source))
+
+
 def build_stateless_adapters(env=None) -> StatelessAdapters:
     """Assemble the stateless adapters from the environment.
 
@@ -379,6 +411,11 @@ def build_stateless_adapters(env=None) -> StatelessAdapters:
     # ``None`` keeps the memory path dark. It writes the agent's OWN store
     # (ADR-017 D2), never the corpus database.
     memory_store = build_memory_store(source, db_factory=store_factory)
+    # The scope resolver: the mode's authority, built from the SAME posture
+    # read above — the pillar deployed means the caller's scope is derived
+    # from the scope authority; without it, the deployment's declared graph
+    # set is the authorization.
+    scope_resolver = build_scope_resolver(source, okf_enabled=arango_config.okf_identity_enabled)
 
     return StatelessAdapters(
         docrepo=docrepo,
@@ -387,6 +424,7 @@ def build_stateless_adapters(env=None) -> StatelessAdapters:
         search_port=search,
         legacy_graph_name=arango_config.graph_name,
         memory_store=memory_store,
+        scope_resolver=scope_resolver,
     )
 
 

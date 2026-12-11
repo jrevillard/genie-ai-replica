@@ -1808,7 +1808,15 @@ services:
       # with ITS OWN graph name: when the two services carry different
       # names, every legacy hit reads as a foreign graph and is dropped, and
       # every answer degrades to the insufficiency statement.
-      - AGENT_AUTHORIZED_GRAPHS=${AGENT_AUTHORIZED_GRAPHS:-}
+      #
+      # The knob is the LEGACY MODE's authority (ADR agentic-017 D9/P5):
+      # without the OKF pillar there are no per-user data rights to derive,
+      # so the deployment's declared graph set IS the authorization. It
+      # therefore defaults to the deployment's own graph name — the same
+      # value the row above names — so a deployment that never set it keeps
+      # the corpus it serves; a deployment that declares a WIDER set names
+      # it explicitly.
+      - AGENT_AUTHORIZED_GRAPHS=${AGENT_AUTHORIZED_GRAPHS:-${ARANGO_GRAPH_NAME:-GRAPH}}
       - AGENT_AUTHORIZED_REPOS=${AGENT_AUTHORIZED_REPOS:-}
       - AGENT_PROBE_BEARER=${AGENT_PROBE_BEARER:-}
       # Query preparation (the preparation module's knobs, wired into the

@@ -2617,23 +2617,22 @@ describe('buildAgentCallerContext (story 2.4)', () => {
     context: { serviceLabels: ['taxes', 'taxes', '', 42, 'health'] }
   };
 
-  it('a null posture (no bearer / failed resolution) authorizes the legacy corpus', () => {
-    // The posture could not be read: the deployment's own default is the
-    // legacy corpus (mode legacy, fan-out not engaged), and the legacy path
-    // answers from it. The agent's contract fail-closes on an EMPTY set
-    // (nothing is reachable), so an empty set here would answer every
-    // question with the insufficiency statement.
-    // The context carries AUTHORIZATION only (#2502): the builder builds
-    // NO identity — toEqual pins the exact shape, so a user_id key here
-    // would fail this expectation.
+  it('a null posture (no bearer / failed resolution) requests NOTHING', () => {
+    // The posture could not be read. ADR agentic-017 D15: the fail-open is
+    // DELETED — the request names no graph, so it narrows nothing and the
+    // agent derives the caller's own scope at its ingress. The legacy
+    // corpus is never a fallback for a scope that could not be read.
+    // The context carries a REQUEST and no identity (#2502): the builder
+    // builds NO identity — toEqual pins the exact shape, so a user_id key
+    // here would fail this expectation.
     expect(queryService.buildAgentCallerContext(queryData, null)).toEqual({
-      authorized_graph_names: ['GRAPH'],
-      authorized_repos: [],
+      requested_graph_names: [],
+      requested_repos: [],
       requested_labels: ['taxes', 'health']
     });
   });
 
-  it('hybrid engaged: the legacy graph is prepended first, the OKF graphs after', () => {
+  it('hybrid engaged: the legacy graph is requested first, the OKF graphs after', () => {
     const posture = {
       available: true,
       mode: 'hybrid',
@@ -2643,11 +2642,11 @@ describe('buildAgentCallerContext (story 2.4)', () => {
       authz: { repos: [{ repo_id: 'r1', graph_name: 'OKF_a_v1' }] }
     };
     const context = queryService.buildAgentCallerContext(queryData, posture);
-    expect(context.authorized_graph_names).toEqual(['GRAPH', 'OKF_a_v1', 'OKF_b_v2']);
-    expect(context.authorized_repos).toEqual([{ repo_id: 'r1', graph_name: 'OKF_a_v1' }]);
+    expect(context.requested_graph_names).toEqual(['GRAPH', 'OKF_a_v1', 'OKF_b_v2']);
+    expect(context.requested_repos).toEqual([{ repo_id: 'r1', graph_name: 'OKF_a_v1' }]);
   });
 
-  it('okf_only engaged: the legacy graph is never in the set', () => {
+  it('okf_only engaged: the legacy graph is never requested', () => {
     const posture = {
       available: true,
       mode: 'okf_only',
@@ -2656,10 +2655,10 @@ describe('buildAgentCallerContext (story 2.4)', () => {
       legacyGraph: 'GRAPH',
       authz: { repos: [] }
     };
-    expect(queryService.buildAgentCallerContext(queryData, posture).authorized_graph_names).toEqual(['OKF_a_v1']);
+    expect(queryService.buildAgentCallerContext(queryData, posture).requested_graph_names).toEqual(['OKF_a_v1']);
   });
 
-  it('a repo row naming a graph outside the authorized set is dropped', () => {
+  it('a repo row naming a graph outside the requested set is dropped', () => {
     const posture = {
       available: true,
       mode: 'okf_only',
@@ -2669,11 +2668,11 @@ describe('buildAgentCallerContext (story 2.4)', () => {
       authz: {
         repos: [
           { repo_id: 'r-in', graph_name: 'OKF_a_v1' },
-          { repo_id: 'r-out', graph_name: 'OKF_not_authorized' }
+          { repo_id: 'r-out', graph_name: 'OKF_not_requested' }
         ]
       }
     };
-    expect(queryService.buildAgentCallerContext(queryData, posture).authorized_repos).toEqual([
+    expect(queryService.buildAgentCallerContext(queryData, posture).requested_repos).toEqual([
       { repo_id: 'r-in', graph_name: 'OKF_a_v1' }
     ]);
   });
@@ -2692,12 +2691,12 @@ describe('buildAgentCallerContext (story 2.4)', () => {
         ]
       }
     };
-    expect(queryService.buildAgentCallerContext(queryData, posture).authorized_repos).toEqual([
+    expect(queryService.buildAgentCallerContext(queryData, posture).requested_repos).toEqual([
       { repo_id: 'r-in', graph_name: 'OKF_a_v1' }
     ]);
   });
 
-  it('an unengaged hybrid posture authorizes the legacy corpus (the corpus that answers)', () => {
+  it('an unengaged hybrid posture requests the legacy corpus (the corpus that answers)', () => {
     const posture = {
       available: true,
       mode: 'hybrid',
@@ -2707,11 +2706,11 @@ describe('buildAgentCallerContext (story 2.4)', () => {
       authz: null
     };
     const context = queryService.buildAgentCallerContext(queryData, posture);
-    expect(context.authorized_graph_names).toEqual(['GRAPH']);
-    expect(context.authorized_repos).toEqual([]);
+    expect(context.requested_graph_names).toEqual(['GRAPH']);
+    expect(context.requested_repos).toEqual([]);
   });
 
-  it('the legacy mode authorizes the legacy corpus (the deployment has no OKF tier)', () => {
+  it('the legacy mode requests the legacy corpus (the deployment has no OKF tier)', () => {
     const posture = {
       available: true,
       mode: 'legacy',
@@ -2720,13 +2719,13 @@ describe('buildAgentCallerContext (story 2.4)', () => {
       legacyGraph: 'GRAPH',
       authz: null
     };
-    expect(queryService.buildAgentCallerContext(queryData, posture).authorized_graph_names).toEqual(['GRAPH']);
+    expect(queryService.buildAgentCallerContext(queryData, posture).requested_graph_names).toEqual(['GRAPH']);
   });
 
-  it('the okf_only mode authorizes nothing while the fan-out is not engaged', () => {
+  it('the okf_only mode requests nothing while the fan-out is not engaged', () => {
     // okf_only EXCLUDES the legacy corpus by definition — the mode says
     // "only the OKF repos". With no serving repo there is nothing to
-    // authorize, and the agent answers the insufficiency statement.
+    // request, and the agent answers the insufficiency statement.
     const posture = {
       available: true,
       mode: 'okf_only',
@@ -2735,6 +2734,6 @@ describe('buildAgentCallerContext (story 2.4)', () => {
       legacyGraph: 'GRAPH',
       authz: null
     };
-    expect(queryService.buildAgentCallerContext(queryData, posture).authorized_graph_names).toEqual([]);
+    expect(queryService.buildAgentCallerContext(queryData, posture).requested_graph_names).toEqual([]);
   });
 });

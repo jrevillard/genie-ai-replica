@@ -41,7 +41,7 @@ from tool_catalog import load_catalog
 pytestmark = pytest.mark.usefixtures("service_auth_bypass")
 
 
-CONTEXT = {"authorized_graph_names": ["GRAPH"]}
+CONTEXT = {"requested_graph_names": ["GRAPH"]}
 BODY = {"question": "What slots are free?", "deadline_ms": 30000, "context": CONTEXT}
 
 

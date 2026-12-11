@@ -9,12 +9,15 @@ implement the protocol declared here; the agent loop consumes it.
 
 What the contract fixes, and why:
 
-* **The caller context is trusted and server-assembled.** It carries the user id,
-  the authorized graph set, the authorized repositories and the request's
-  narrowing labels. The operation inputs carry none of it, so a model-generated
-  argument cannot widen the search and cannot change the request's narrowing:
-  the scope and the narrowing belong to the context, and what the model
-  contributes is the query itself.
+* **The caller context is trusted and server-assembled.** It carries the
+  authorized graph set, the authorized repositories and the request's
+  narrowing labels — never the caller's identity, which is derived once at
+  the ingress. The run BODY carries a request, not a context
+  (:class:`RequestedScope`): the agent derives the caller's own scope and
+  intersects it with the request. The operation inputs carry none of it, so a
+  model-generated argument cannot widen the search and cannot change the
+  request's narrowing: the scope and the narrowing belong to the context, and
+  what the model contributes is the query itself.
 * **Authorization precedes resolution.** A target outside the authorized set is
   refused without revealing whether it exists: the refusal must not become an
   existence oracle. The HTTP mapping of that refusal is not the port's business
@@ -217,6 +220,45 @@ class AuthorizedIdentities:
 
     repo_ids: frozenset[str]
     graph_names: frozenset[str]
+
+
+class RequestedScope(BaseModel):
+    """The scope the REQUEST asks for — what the run body carries.
+
+    The body carries a REQUEST, never an authorization: the agent derives
+    the caller's own scope at its ingress (ADR agentic-017 D9) and
+    intersects it with this request, which is a narrowing CEILING (ADR
+    agentic-018 T12). An empty field narrows NOTHING — a request that names
+    no graph asks for the whole derived scope, and a request that names a
+    graph outside the derived scope narrows to an empty intersection, which
+    the agent refuses.
+
+    ``requested_repos`` carries the same repository-to-graph pair the derived
+    context carries (:class:`AuthorizedRepo`) — the pair shape is ONE, so the
+    two sides cannot drift. When the request names graphs, every repository
+    it names must name one of them: a pair pointing outside the request's own
+    graph set is a contradictory request, refused here rather than resolved
+    into a scope that widens what was asked for.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    requested_graph_names: tuple[str, ...] = ()
+    requested_repos: tuple[AuthorizedRepo, ...] = ()
+    requested_labels: tuple[str, ...] = ()
+
+    @model_validator(mode="after")
+    def _the_pairs_stay_inside_the_requested_set(self) -> "RequestedScope":
+        if not self.requested_graph_names:
+            # No graph narrowing: the repositories name the graphs they serve,
+            # and the derived scope is what decides whether they are readable.
+            return self
+        outside = sorted(
+            repo.graph_name for repo in self.requested_repos if repo.graph_name not in self.requested_graph_names
+        )
+        if outside:
+            raise ValueError(f"a requested repository may not name a graph outside the requested set: {outside}")
+        return self
 
 
 class CallerContext(BaseModel):

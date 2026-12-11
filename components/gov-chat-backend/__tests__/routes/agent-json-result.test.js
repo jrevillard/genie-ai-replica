@@ -283,9 +283,9 @@ describe('POST /api/queries — the agentic success contract', () => {
       responseTime: expect.any(Number)
     });
 
-    // The agent leg carried the derived deadline, the question, the
-    // CallerContext (the REAL buildAgentCallerContext over the legacy
-    // posture — the legacy corpus is the authorized set) and the bearer.
+    // The agent leg carried the derived deadline, the question, the scope
+    // REQUEST (the REAL buildAgentCallerContext over the legacy posture —
+    // the legacy corpus is what it asks for) and the bearer.
     expect(axios.post).toHaveBeenCalledTimes(1);
     const [url, body, options] = axios.post.mock.calls[0];
     expect(url).toBe('http://agent-service:8010/v1/runs');
@@ -293,12 +293,12 @@ describe('POST /api/queries — the agentic success contract', () => {
       _internals.DEFAULT_UPSTREAM_TIMEOUT_MS - _internals.TRANSLATION_RESERVE_MS - _internals.FINALIZATION_MARGIN_MS
     );
     expect(body.question).toBe('What is the tax rate?');
-    // The context carries AUTHORIZATION only (#2502): no identity rides
-    // the body — toEqual pins the exact shape, so a user_id key here
+    // The context carries a REQUEST and no identity (#2502): no identity
+    // rides the body — toEqual pins the exact shape, so a user_id key here
     // would fail this expectation.
     expect(body.context).toEqual({
-      authorized_graph_names: ['GRAPH'],
-      authorized_repos: [],
+      requested_graph_names: ['GRAPH'],
+      requested_repos: [],
       requested_labels: []
     });
     expect(body.bearer).toBe(`Bearer ${validToken}`);
@@ -930,21 +930,21 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
     expect(collections.update).not.toHaveBeenCalled();
   });
 
-  it('a non-401 posture failure fails closed — the run still serves on the legacy corpus', async () => {
+  it('a non-401 posture failure requests NOTHING — the legacy corpus is not a fallback', async () => {
     queryService.resolveFanoutPosture.mockRejectedValue(new Error('resolver exploded'));
     axios.post.mockResolvedValue({ status: 200, headers: {}, data: answeredRunStream() });
 
     const response = await postQuery();
 
     // The run went out with the NULL posture (fail-closed direction) — the
-    // REAL buildAgentCallerContext turned it into the legacy corpus, the
-    // deployment's own default when the posture cannot be read. An EMPTY
-    // set here would authorize no search at all, and the agent's contract
-    // fail-closes on it: every answer would be the insufficiency statement.
+    // REAL buildAgentCallerContext turned it into a request that names NO
+    // graph (ADR agentic-017 D15: the fail-open is DELETED). The agent
+    // derives the caller's own scope at its ingress; the legacy corpus is
+    // never a fallback for a scope that could not be read.
     expect(axios.post).toHaveBeenCalledTimes(1);
     expect(axios.post.mock.calls[0][1].context).toEqual({
-      authorized_graph_names: ['GRAPH'],
-      authorized_repos: [],
+      requested_graph_names: [],
+      requested_repos: [],
       requested_labels: []
     });
     expect(response.status).toBe(201);

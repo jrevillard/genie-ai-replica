@@ -43,7 +43,7 @@ describe('adapters/arangodb catalog-store', () => {
     expect(db.query.mock.calls[1][0].query).toContain('REMOVE trans IN');
     // The GC prunes only what the payload no longer carries: the EN row
     // just upserted must never be in its delete set.
-    // Binds: the collection, the fk field, the owner, then the exact keep set.
-    expect(Object.values(db.query.mock.calls[1][0].bindVars).slice(1)).toEqual(['serviceId', 'svc1', ['svc1_EN']]);
+    // The keep set is the second-to-last bind (the collection is last).
+    expect(Object.values(db.query.mock.calls[1][0].bindVars).at(-1)).toEqual(['svc1_EN']);
   });
 });

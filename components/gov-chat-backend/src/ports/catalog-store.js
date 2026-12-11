@@ -12,9 +12,8 @@
 //   `replace: true` additionally removes the rows of that category the payload
 //   no longer carries; a merge never removes (#2226: a merge once pruned 14
 //   languages down to 2). The upsert sets createdAt on INSERT only, so an
-//   existing row keeps its creation time. The upsert and the prune are two
-//   statements with an accepted atomicity window: ArangoDB cannot express them
-//   as one (issue 1579) -- revisit when the driver allows it.
+//   existing row keeps its creation time. The two writes (upsert, prune) are
+//   not atomic: a connector documents its own engine's limits.
 // @property {(serviceKey: string, translations: Array<{languageCode: string, translation: string}>, englishName: string, options?: {replace?: boolean}) => Promise<number>} saveServiceTranslations
 //   The same for a service.
 //

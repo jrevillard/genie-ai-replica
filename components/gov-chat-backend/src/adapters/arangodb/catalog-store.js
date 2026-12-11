@@ -51,7 +51,8 @@ function createCatalogStore({ getDb }) {
   }
 
   return {
-    saveCategoryTranslations(categoryKey, translations, englishName, { replace = false } = {}) {
+    saveCategoryTranslations(categoryKey, translations, englishName, options) {
+      const { replace = false } = options || {};
       return upsertTranslations(
         'serviceCategoryTranslations',
         'serviceCategoryId',
@@ -62,7 +63,8 @@ function createCatalogStore({ getDb }) {
       );
     },
 
-    saveServiceTranslations(serviceKey, translations, englishName, { replace = false } = {}) {
+    saveServiceTranslations(serviceKey, translations, englishName, options) {
+      const { replace = false } = options || {};
       return upsertTranslations('serviceTranslations', 'serviceId', serviceKey, translations, englishName, replace);
     }
   };

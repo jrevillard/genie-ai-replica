@@ -10,8 +10,6 @@ class ServiceCategoryService {
     this.serviceCategories = null;
     this.services = null;
     this.categoryServices = null;
-    this.serviceCategoryTranslations = null;
-    this.serviceTranslations = null;
     this.initialized = false;
   }
 
@@ -25,8 +23,6 @@ class ServiceCategoryService {
       this.serviceCategories = this.db.collection('serviceCategories');
       this.services = this.db.collection('services');
       this.categoryServices = this.db.collection('categoryServices');
-      this.serviceCategoryTranslations = this.db.collection('serviceCategoryTranslations');
-      this.serviceTranslations = this.db.collection('serviceTranslations');
 
       // The catalog-store port's connector.
       this.catalogStore = require('../src/adapters/arangodb/catalog-store').createCatalogStore({

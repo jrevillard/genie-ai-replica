@@ -115,15 +115,13 @@ describe('ServiceCategoryService', () => {
   });
 
   describe('init', () => {
-    it('should initialize all 5 collections', async () => {
+    it('should initialize the collections it uses', async () => {
       expect(mockDb.collection).toHaveBeenCalledWith('serviceCategories');
       expect(mockDb.collection).toHaveBeenCalledWith('services');
       expect(mockDb.collection).toHaveBeenCalledWith('categoryServices');
-      expect(mockDb.collection).toHaveBeenCalledWith('serviceCategoryTranslations');
-      expect(mockDb.collection).toHaveBeenCalledWith('serviceTranslations');
       // A lookup that re-created the collection on every access would leave
       // the service writing to a handle no test can reach.
-      expect(mockDb.collection).toHaveBeenCalledTimes(5);
+      expect(mockDb.collection).toHaveBeenCalledTimes(3);
       expect(service.initialized).toBe(true);
     });
 

@@ -3,6 +3,7 @@ const os = require('os');
 const fs = require('fs').promises;
 const path = require('path');
 const logReader = require('../src/adapters/victorialogs/log-reader');
+const { createCollectionUsage } = require('../src/adapters/arangodb/collection-usage');
 
 // Escape LIKE wildcards so a user-supplied search term matches literally;
 // ArangoDB LIKE treats % and _ as wildcards unless backslash-escaped.
@@ -11,9 +12,13 @@ function escapeLikePattern(value) {
 }
 class AdminDashboardService {
   constructor() {
+    // The port's connector: wired once, never null, shape-checked here.
+    this.collectionUsage = createCollectionUsage({ getDb: () => this.db });
+    if (typeof this.collectionUsage.usageByCollection !== 'function') {
+      throw new TypeError('collectionUsage does not implement the collection-usage port (usageByCollection)');
+    }
     this.db = null;
     this.initialized = false;
-    this.collectionUsage = null;
     this.resourceUsageMonitor = new ResourceUsageMonitor();
     this.logsService = null;
     this.securityScanService = null;
@@ -36,16 +41,6 @@ class AdminDashboardService {
     }
     try {
       this.db = await dbService.getConnection('default');
-
-      // The collection-usage port's connector.
-      this.collectionUsage = require('../src/adapters/arangodb/collection-usage').createCollectionUsage({
-        getDb: () => this.db
-      });
-      for (const method of ['usageByCollection']) {
-        if (typeof this.collectionUsage[method] !== 'function') {
-          throw new TypeError(`collectionUsage does not implement the collection-usage port (${method})`);
-        }
-      }
 
       this.initialized = true;
       logger.info('AdminDashboardService database initialized');
@@ -397,10 +392,6 @@ class AdminDashboardService {
   async getDatabaseStats() {
     if (!this.db) {
       throw new Error('Database not initialized. Call init() first.');
-    }
-    if (!this.collectionUsage) {
-      // init() failed between the connection and the connector wiring.
-      throw new Error('collection-usage connector not initialized. Call init() first.');
     }
     logger.info('Getting database statistics');
 

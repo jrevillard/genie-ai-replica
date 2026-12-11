@@ -15,7 +15,9 @@ function createCollectionUsage({ getDb }) {
       const collections = await getDb().collections();
       return Promise.all(
         collections.map(async (collection) => {
-          const figures = await collection.figures();
+          // A collection without figures answers nothing: the shared decode
+          // reads missing values as 0.
+          const figures = (await collection.figures()) || {};
           const usage = readCollectionUsage(figures, collection.name);
           return { name: collection.name, count: usage.count, size: usage.size };
         })

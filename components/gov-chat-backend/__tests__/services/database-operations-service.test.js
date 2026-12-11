@@ -441,14 +441,16 @@ describe('DatabaseOperationsService', () => {
       expect(result.error).toBe('DB error');
     });
 
-    it('should skip collections without figures', async () => {
+    it('reports a collection without figures as empty instead of hiding it', async () => {
+      // The shared decode reads missing values as 0; a collection that answers
+      // nothing is still a collection the operator must see.
       const mockColl = createMockCollection('orphan');
       mockColl.figures = jest.fn().mockResolvedValue(null);
 
       mockDb.collections.mockResolvedValue([mockColl]);
 
       const result = await service.getDatabaseStats();
-      expect(result.collections).toEqual([]);
+      expect(result.collections).toEqual([expect.objectContaining({ name: 'orphan', count: 0, size: 0 })]);
     });
   });
 

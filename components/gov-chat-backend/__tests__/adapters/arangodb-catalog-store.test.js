@@ -159,4 +159,87 @@ describe('adapters/arangodb catalog-store', () => {
     // The keep set is the second-to-last bind (the collection is last).
     expect(Object.values(db.query.mock.calls[1][0].bindVars).at(-1)).toEqual(['svc1_EN']);
   });
+
+  describe('cascade deletes', () => {
+    function fakeDeleteDb(removed) {
+      const query = jest.fn().mockResolvedValue({});
+      const collections = {};
+      const collection = jest.fn((name) => (collections[name] ||= { remove: jest.fn().mockResolvedValue(removed) }));
+      const trx = {
+        step: jest.fn(async (fn) => fn()),
+        commit: jest.fn(),
+        abort: jest.fn().mockResolvedValue(undefined)
+      };
+      return { query, collection, collections, beginTransaction: jest.fn().mockResolvedValue(trx), trx };
+    }
+
+    it('removes a category cascade in graph-safe order, then the document', async () => {
+      const db = fakeDeleteDb({ _key: 'c1' });
+
+      const result = await createCatalogStore({ getDb: () => db }).deleteCategoryGraph('serviceCategories/c1');
+
+      expect(result).toEqual({ _key: 'c1' });
+      // A full document id is normalized by the adapter.
+      expect(db.collections.serviceCategories.remove).toHaveBeenCalledWith('c1');
+      const texts = db.query.mock.calls.map(([t]) => t.query);
+      expect(texts).toHaveLength(5);
+      expect(texts[0]).toContain('REMOVE trans IN serviceTranslations');
+      expect(texts[1]).toContain('REMOVE tedge IN serviceTranslationsEdge');
+      expect(texts[2]).toMatch(/REMOVE edge IN categoryServices[\s\S]*REMOVE service IN services/);
+      expect(texts[3]).toContain('REMOVE trans IN serviceCategoryTranslations');
+      expect(texts[4]).toContain('REMOVE edge IN serviceCategoryTranslationsEdge');
+      // The services' translation edges go while the services still exist:
+      // the edge cleanup precedes the services removal.
+      expect(texts.findIndex((t) => t.includes('serviceTranslationsEdge'))).toBeLessThan(
+        texts.findIndex((t) => t.includes('REMOVE service IN services'))
+      );
+      // The category id reaches the filters in document-id form.
+      expect(Object.values(db.query.mock.calls[0][0].bindVars)).toContain('serviceCategories/c1');
+      expect(Object.values(db.query.mock.calls[3][0].bindVars)).toContain('c1');
+    });
+
+    it('removes a service cascade and normalizes a full document id', async () => {
+      const db = fakeDeleteDb({ _key: 's1' });
+
+      const result = await createCatalogStore({ getDb: () => db }).deleteServiceGraph('services/s1');
+
+      expect(result).toEqual({ _key: 's1' });
+      expect(db.collections.services.remove).toHaveBeenCalledWith('s1');
+      const texts = db.query.mock.calls.map(([t]) => t.query);
+      expect(texts).toHaveLength(3);
+      expect(texts[0]).toContain('REMOVE trans IN serviceTranslations');
+      expect(texts[1]).toContain('REMOVE edge IN serviceTranslationsEdge');
+      expect(texts[2]).toContain('REMOVE edge IN categoryServices');
+      // The stored foreign keys are bare; the edge anchors are full ids.
+      expect(Object.values(db.query.mock.calls[0][0].bindVars)).toContain('s1');
+      expect(Object.values(db.query.mock.calls[1][0].bindVars)).toContain('services/s1');
+      expect(Object.values(db.query.mock.calls[2][0].bindVars)).toContain('services/s1');
+    });
+
+    it.each([
+      ['deleteCategoryGraph', 'services/s1'],
+      ['deleteServiceGraph', 'serviceCategories/c1']
+    ])('%s refuses a foreign collection id without touching the db', async (method, id) => {
+      const db = fakeDeleteDb({ _key: 'x' });
+
+      await expect(createCatalogStore({ getDb: () => db })[method](id)).rejects.toMatchObject({ statusCode: 404 });
+      // Fail closed: no cascade ran.
+      expect(db.query).not.toHaveBeenCalled();
+      expect(db.beginTransaction).not.toHaveBeenCalled();
+    });
+
+    it('answers the domain 404, with the driver cause, when the document vanished', async () => {
+      const db = fakeDeleteDb({ _key: 's1' });
+      const driverError = Object.assign(new Error('document not found'), { code: 404, errorNum: 1202 });
+      db.collection('services').remove.mockRejectedValue(driverError);
+
+      await expect(createCatalogStore({ getDb: () => db }).deleteServiceGraph('s1')).rejects.toMatchObject({
+        statusCode: 404,
+        cause: driverError
+      });
+      // Nothing commits when the document is gone: the abort is the mechanism.
+      expect(db.trx.commit).not.toHaveBeenCalled();
+      expect(db.trx.abort).toHaveBeenCalledTimes(1);
+    });
+  });
 });

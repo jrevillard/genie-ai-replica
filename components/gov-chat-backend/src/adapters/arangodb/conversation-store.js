@@ -4,21 +4,9 @@
 const { aql } = require('arangojs');
 const { documentKey } = require('./document-key');
 const { drain } = require('./cursor');
+const { inTransaction } = require('./transaction');
 const { NotFoundError } = require('../../domain/errors');
 const { isExpectedAbsence } = require('../../../shared-lib/arango-absence');
-
-// One transaction lifecycle for the connector's multi-write operations.
-async function inTransaction(db, write, action) {
-  const trx = await db.beginTransaction({ write });
-  try {
-    const result = await action(trx);
-    await trx.commit();
-    return result;
-  } catch (error) {
-    await trx.abort().catch(() => {});
-    throw error;
-  }
-}
 
 // The last message of a conversation, used by both list readers.
 // `convRef` is an AQL fragment naming the conversation key.

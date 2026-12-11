@@ -4,7 +4,8 @@
 // keeps its validation, merge-vs-replace policy and logging.
 const { aql } = require('arangojs');
 const { drain } = require('./cursor');
-const { documentKey } = require('./document-key');
+const { documentKey, strictDocumentKey } = require('./document-key');
+const { inTransaction } = require('./transaction');
 const { localeKey, localeFilter } = require('../../domain/catalog/locale');
 const { isExpectedAbsence } = require('../../../shared-lib/arango-absence');
 const { NotFoundError, ValidationError } = require('../../domain/errors');
@@ -74,6 +75,22 @@ function createCatalogStore({ getDb }) {
   }
 
   // A missing document is the domain's 404, whatever the driver's miss shape.
+  // The remove-side twin of documentOr404: an already-gone row is the same
+  // typed 404, with the driver error as cause.
+  const removeOr404 = async (db, collectionName, key, label) => {
+    try {
+      return await db.collection(collectionName).remove(key);
+    } catch (error) {
+      if (!isExpectedAbsence(error)) throw error;
+      const absence = new NotFoundError(`${label} ${key} not found`);
+      absence.cause = error;
+      // The retry wrapper grades by errorNum: a routine miss must not log
+      // at ERROR.
+      absence.errorNum = error.errorNum;
+      throw absence;
+    }
+  };
+
   const documentOr404 = async (collectionName, key, label) => {
     let document;
     try {
@@ -87,18 +104,25 @@ function createCatalogStore({ getDb }) {
     return document;
   };
 
+  // The same verdict for a remove: a row that vanished between the caller's
+  // existence check and the write is the domain 404, not a raw driver error
+  // (which carries `code` but no statusCode, so the HTTP layer would answer
+  // 500). The driver error rides as `cause`: "vanished between the check and
+  // the write" stays distinguishable from an id that never existed.
+  // Only a bare key or this collection's own prefix names a document here:
+  // a copied id from another collection is a miss, never another entity.
+  const strictKey = (id, collection, label) => {
+    const key = strictDocumentKey(id, collection);
+    if (key === null) throw new NotFoundError(`${label} ${id} not found`);
+    return key;
+  };
+
   return {
     async findCategoryWithServices(categoryId, locale) {
-      const categoryKey = documentKey(categoryId);
       // Only the collection's own prefix is accepted: a copied multi-segment id
       // must be a miss, not another category.
-      if (
-        typeof categoryId === 'string' &&
-        categoryId.includes('/') &&
-        categoryId !== `serviceCategories/${categoryKey}`
-      ) {
-        return null;
-      }
+      const categoryKey = strictDocumentKey(categoryId, 'serviceCategories');
+      if (categoryKey === null) return null;
       const cursor = await getDb().query(aql`
         LET category = DOCUMENT(${'serviceCategories/' + categoryKey})
         LET categoryTranslation = FIRST(
@@ -293,12 +317,12 @@ function createCatalogStore({ getDb }) {
         `);
     },
 
-    findCategory(categoryKey) {
-      return documentOr404('serviceCategories', categoryKey, 'Category');
+    async findCategory(categoryKey) {
+      return documentOr404('serviceCategories', strictKey(categoryKey, 'serviceCategories', 'Category'), 'Category');
     },
 
-    findService(serviceKey) {
-      return documentOr404('services', serviceKey, 'Service');
+    async findService(serviceKey) {
+      return documentOr404('services', strictKey(serviceKey, 'services', 'Service'), 'Service');
     },
 
     // The collection and the field are literal on purpose: the ArcadeDB
@@ -335,6 +359,122 @@ function createCatalogStore({ getDb }) {
     saveServiceTranslations(serviceKey, translations, englishName, options) {
       const { replace = false } = options || {};
       return upsertTranslations('serviceTranslations', 'serviceId', serviceKey, translations, englishName, replace);
+    },
+
+    // The cascade delete of a category: every row that hangs off it goes
+    // first, in the one order that keeps the translation graph resolvable
+    // (#1185) — the services' translation edges are removed while the
+    // services still exist (`_from` anchors resolve), then the services and
+    // their category edges, then the category's own translation rows and
+    // edges, then the document.
+    async deleteCategoryGraph(categoryKey) {
+      const db = getDb();
+      const key = strictKey(categoryKey, 'serviceCategories', 'Category');
+      const categoryId = `serviceCategories/${key}`;
+
+      // One unit: the whole cascade commits or nothing does.
+      return inTransaction(
+        db,
+        [
+          'serviceTranslations',
+          'serviceTranslationsEdge',
+          'categoryServices',
+          'services',
+          'serviceCategoryTranslations',
+          'serviceCategoryTranslationsEdge',
+          'serviceCategories'
+        ],
+        async (trx) => {
+          await trx.step(() =>
+            db.query(aql`
+        FOR edge IN categoryServices
+          FILTER edge._from == ${categoryId}
+          LET service = DOCUMENT(edge._to)
+          FOR trans IN serviceTranslations
+            FILTER trans.serviceId == service._key
+            REMOVE trans IN serviceTranslations
+      `)
+          );
+
+          await trx.step(() =>
+            db.query(aql`
+        FOR edge IN categoryServices
+          FILTER edge._from == ${categoryId}
+          LET service = DOCUMENT(edge._to)
+          FOR tedge IN serviceTranslationsEdge
+            FILTER tedge._from == service._id
+            REMOVE tedge IN serviceTranslationsEdge
+      `)
+          );
+
+          await trx.step(() =>
+            db.query(aql`
+        FOR edge IN categoryServices
+          FILTER edge._from == ${categoryId}
+          LET service = DOCUMENT(edge._to)
+          REMOVE edge IN categoryServices
+          REMOVE service IN services
+        FILTER service != null
+      `)
+          );
+
+          await trx.step(() =>
+            db.query(aql`
+        FOR trans IN serviceCategoryTranslations
+          FILTER trans.serviceCategoryId == ${key}
+          REMOVE trans IN serviceCategoryTranslations
+      `)
+          );
+
+          await trx.step(() =>
+            db.query(aql`
+        FOR edge IN serviceCategoryTranslationsEdge
+          FILTER edge._from == ${categoryId}
+          REMOVE edge IN serviceCategoryTranslationsEdge
+      `)
+          );
+
+          return trx.step(() => removeOr404(db, 'serviceCategories', key, 'Category'));
+        }
+      );
+    },
+
+    // The cascade delete of a service: its translation rows, their graph
+    // edges, the category edge, then the document.
+    async deleteServiceGraph(serviceKey) {
+      const db = getDb();
+      const key = strictKey(serviceKey, 'services', 'Service');
+      const serviceId = `services/${key}`;
+
+      // One unit: the whole cascade commits or nothing does.
+      return inTransaction(
+        db,
+        ['serviceTranslations', 'serviceTranslationsEdge', 'categoryServices', 'services'],
+        async (trx) => {
+          await trx.step(() =>
+            db.query(aql`
+              FOR trans IN serviceTranslations
+                FILTER trans.serviceId == ${key}
+                REMOVE trans IN serviceTranslations
+            `)
+          );
+          await trx.step(() =>
+            db.query(aql`
+              FOR edge IN serviceTranslationsEdge
+                FILTER edge._from == ${serviceId}
+                REMOVE edge IN serviceTranslationsEdge
+            `)
+          );
+          await trx.step(() =>
+            db.query(aql`
+              FOR edge IN categoryServices
+                FILTER edge._to == ${serviceId}
+                REMOVE edge IN categoryServices
+            `)
+          );
+          return trx.step(() => removeOr404(db, 'services', key, 'Service'));
+        }
+      );
     }
   };
 }

@@ -35,6 +35,15 @@
 //   not atomic: a connector documents its own engine's limits.
 // @property {(serviceKey: string, translations: Array<{languageCode: string, translation: string}>, englishName: string, options?: {replace?: boolean}) => Promise<number>} saveServiceTranslations
 //   The same for a service.
+// @property {(categoryKey: string) => Promise<Object>} deleteCategoryGraph
+//   Removes a category with everything that hangs off it: its services'
+//   translation rows and their graph edges, the services and their category
+//   edges, the category's translation rows and edges, then the category
+//   document. Resolves with the removed document; rejects with the domain 404
+//   when the category is absent.
+// @property {(serviceKey: string) => Promise<Object>} deleteServiceGraph
+//   Removes a service with its translation rows, their graph edges, its
+//   category edge, then the document. Same 404 contract.
 //
 // Implemented by adapters/arangodb/catalog-store.
 module.exports = {};

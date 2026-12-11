@@ -328,15 +328,15 @@ function createCatalogStore({ getDb }) {
     // The collection and the field are literal on purpose: the ArcadeDB
     // AQL-to-SQL translator cannot rewrite a dynamic collection or attribute
     // (shared/lib/tests pins this form as translatable).
-    findCategoryTranslations(categoryKey) {
+    async findCategoryTranslations(categoryKey) {
       return all(aql`
         FOR trans IN serviceCategoryTranslations
-          FILTER trans.serviceCategoryId == ${documentKey(categoryKey)}
+          FILTER trans.serviceCategoryId == ${strictKey(categoryKey, 'serviceCategories', 'Category')}
           RETURN { lang: LOWER(trans.languageCode), text: trans.translation }
       `);
     },
 
-    findServiceTranslations(serviceKey) {
+    async findServiceTranslations(serviceKey) {
       return all(aql`
         FOR trans IN serviceTranslations
           FILTER trans.serviceId == ${strictKey(serviceKey, 'services', 'Service')}
@@ -379,7 +379,7 @@ function createCatalogStore({ getDb }) {
     async nextServiceOrder(categoryKey) {
       const cursor = await getDb().query(aql`
         FOR edge IN categoryServices
-          FILTER edge._from == ${'serviceCategories/' + documentKey(categoryKey)}
+          FILTER edge._from == ${'serviceCategories/' + strictKey(categoryKey, 'serviceCategories', 'Category')}
           COLLECT AGGREGATE maxOrder = MAX(edge.order)
           RETURN maxOrder
       `);
@@ -391,7 +391,9 @@ function createCatalogStore({ getDb }) {
     },
 
     async renameCategory(categoryKey, nameEN) {
-      return getDb().collection('serviceCategories').update(documentKey(categoryKey), { nameEN });
+      return getDb()
+        .collection('serviceCategories')
+        .update(strictKey(categoryKey, 'serviceCategories', 'Category'), { nameEN });
     },
 
     async createServiceDocument({ categoryId, nameEN }) {
@@ -406,7 +408,7 @@ function createCatalogStore({ getDb }) {
       return getDb()
         .collection('categoryServices')
         .save({
-          _from: `serviceCategories/${documentKey(categoryKey)}`,
+          _from: `serviceCategories/${strictKey(categoryKey, 'serviceCategories', 'Category')}`,
           _to: `services/${strictKey(serviceKey, 'services', 'Service')}`,
           order
         });

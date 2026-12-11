@@ -299,6 +299,15 @@ describe('adapters/arangodb catalog-store', () => {
       expect(db.beginTransaction).not.toHaveBeenCalled();
     });
 
+    it('refuses a foreign collection id on the write paths too', async () => {
+      const db = fakeDb();
+      const store = createCatalogStore({ getDb: () => db });
+
+      await expect(store.renameService('serviceCategories/x', 'n')).rejects.toMatchObject({ statusCode: 404 });
+      await expect(store.renameCategory('services/x', 'n')).rejects.toMatchObject({ statusCode: 404 });
+      expect(db.query).not.toHaveBeenCalled();
+    });
+
     it('answers the domain 404, with the driver cause, when the document vanished', async () => {
       const db = fakeDeleteDb({ _key: 's1' });
       const driverError = Object.assign(new Error('document not found'), { code: 404, errorNum: 1202 });

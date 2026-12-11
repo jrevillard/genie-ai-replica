@@ -6,6 +6,7 @@ const logReader = require('../src/adapters/victorialogs/log-reader');
 const { createCollectionUsage } = require('../src/adapters/arangodb/collection-usage');
 const { createActiveUsers } = require('../src/adapters/arangodb/active-users');
 const { createUserDirectory } = require('../src/adapters/arangodb/user-directory');
+const { createAnalyticsStore } = require('../src/adapters/arangodb/analytics-store');
 
 class AdminDashboardService {
   constructor() {
@@ -24,6 +25,12 @@ class AdminDashboardService {
     for (const method of ['countUsers', 'countNewUsersInLastMonth', 'listRecentlyUpdatedUsers', 'searchUsers']) {
       if (typeof this.userDirectory[method] !== 'function') {
         throw new TypeError(`userDirectory does not implement the user-directory port (${method})`);
+      }
+    }
+    this.analyticsStore = createAnalyticsStore({ getDb: () => this.db });
+    for (const method of ['findMonthlyRecord', 'saveRecord']) {
+      if (typeof this.analyticsStore[method] !== 'function') {
+        throw new TypeError(`analyticsStore does not implement the analytics-store port (${method})`);
       }
     }
     this.resourceUsageMonitor = new ResourceUsageMonitor();
@@ -186,17 +193,17 @@ class AdminDashboardService {
       logger.debug(`Unique Monthly Active Users (MAUs): ${activeUsersValue}`);
 
       logger.debug("Fetching last month's analytics for trend calculation");
-      const lastMonthAnalyticsCursor = await this.db.query(
-        `
-        FOR a IN analytics
-          FILTER a.period == 'monthly' AND a.startDate >= @twoMonthsAgoDate AND a.startDate < @oneMonthAgoDate
-          SORT a.startDate DESC
-          LIMIT 1
-          RETURN a
-      `,
-        { oneMonthAgoDate, twoMonthsAgoDate }
+      // The AQL and the collection name belong to the analytics-store
+      // connector; the window and the trend policy stay here.
+      // The previous CALENDAR month: the record's identity is its month's
+      // start, so a rolling 30-day window can miss it after a short month.
+      const thisMonthStartIso = this._periodStart(now, 'monthly');
+      const prevMonthStart = new Date(thisMonthStartIso);
+      prevMonthStart.setUTCMonth(prevMonthStart.getUTCMonth() - 1);
+      const lastMonthAnalytics = await this.analyticsStore.findMonthlyRecord(
+        prevMonthStart.toISOString(),
+        thisMonthStartIso
       );
-      const lastMonthAnalytics = await lastMonthAnalyticsCursor.next();
       logger.debug(`Last month's analytics data: ${JSON.stringify(lastMonthAnalytics)}`);
 
       uptimeTrend = lastMonthAnalytics ? (parseFloat(systemUptime) - lastMonthAnalytics.uptime).toFixed(2) : null;
@@ -207,7 +214,7 @@ class AdminDashboardService {
       logger.debug('Storing current uptime in analytics collection');
       await this.storeAnalyticsData({
         period: 'monthly',
-        startDate: now.toISOString(),
+        startDate: thisMonthStartIso,
         uptime: parseFloat(systemUptime),
         uniqueUsers: activeUsersValue,
         // A day we could not measure is stored as null, not as 0 —
@@ -244,7 +251,7 @@ class AdminDashboardService {
         FOR q IN queries
         FILTER q.timestamp >= @twoMonthsAgoDate AND q.timestamp < @oneMonthAgoDate
         COLLECT AGGREGATE 
-        avgTime = AVERAGE(q.responseTime * 1000)
+        avgTime = AVERAGE(q.responseTime)
         RETURN avgTime`,
         { twoMonthsAgoDate, oneMonthAgoDate }
       );
@@ -258,22 +265,16 @@ class AdminDashboardService {
         `Response Time Trend Calculation: currentAvgTime=${queriesStats.avgTime}, lastMonthAvgTime=${lastMonthAvgTime}, responseTimeTrend=${responseTimeTrend}%`
       );
 
-      logger.debug("Fetching last month's error rate for trend calculation");
-      const lastMonthErrorRateCursor = await this.db.query(
-        `
-        FOR a IN analytics
-          FILTER a.period == 'monthly' AND a.startDate >= @twoMonthsAgoDate AND a.startDate < @oneMonthAgoDate
-          SORT a.startDate DESC
-          LIMIT 1
-          RETURN a.errorRate
-      `,
-        { twoMonthsAgoDate, oneMonthAgoDate }
-      );
-      const lastMonthErrorRate = (await lastMonthErrorRateCursor.next()) || 0;
+      // Same record as the uptime trend above: the monthly snapshot is the
+      // latest record of the window, so its errorRate is the one the old
+      // separate query returned. The window holds one record, not two reads.
+      const lastMonthErrorRate = lastMonthAnalytics?.errorRate ?? null;
       logger.debug(`Last month's error rate: ${lastMonthErrorRate}`);
 
       errorRateTrend =
-        lastMonthErrorRate && errorRateNumber !== null ? (errorRateNumber - lastMonthErrorRate).toFixed(2) : null;
+        lastMonthErrorRate !== null && errorRateNumber !== null
+          ? (errorRateNumber - lastMonthErrorRate).toFixed(2)
+          : null;
       logger.debug(
         `Error Rate Trend Calculation: currentErrorRate=${errorRate}, lastMonthErrorRate=${lastMonthErrorRate}, errorRateTrend=${errorRateTrend}%`
       );
@@ -281,7 +282,7 @@ class AdminDashboardService {
       logger.debug('Updating analytics with error rate');
       await this.storeAnalyticsData({
         period: 'daily',
-        startDate: now.toISOString(),
+        startDate: this._periodStart(now, 'daily'),
         uptime: parseFloat(systemUptime),
         uniqueUsers: activeUsersValue,
         // A day we could not measure is stored as null, not as 0 —
@@ -332,6 +333,27 @@ class AdminDashboardService {
   }
 
   /**
+   * The UTC boundary of the period a snapshot belongs to: the identity of a
+   * record is (period, boundary), so a poll within the same period updates
+   * the same row instead of adding one every 30 seconds. UTC on purpose (a
+   * key must not depend on the host's timezone); legacy rows from before the
+   * boundary identity stay as history and are never matched again.
+   * @param {Date} when
+   * @param {string} period
+   * @returns {string} an ISO timestamp
+   */
+  _periodStart(when, period) {
+    if (period !== 'monthly' && period !== 'daily') {
+      // A new period needs its boundary decided, not silently a day.
+      throw new Error(`Unknown analytics period: ${period}`);
+    }
+    const d = new Date(when);
+    d.setUTCHours(0, 0, 0, 0);
+    if (period === 'monthly') d.setUTCDate(1);
+    return d.toISOString();
+  }
+
+  /**
    * Store analytics data in the database
    * @param {Object} data - Analytics data to store
    */
@@ -341,34 +363,10 @@ class AdminDashboardService {
     }
     try {
       logger.debug(`Storing analytics data: ${JSON.stringify(data)}`);
-      const existingCursor = await this.db.query(
-        `
-        FOR a IN analytics
-          FILTER a.period == @period AND a.startDate == @startDate
-          LIMIT 1
-          RETURN a
-      `,
-        { period: data.period, startDate: data.startDate }
-      );
-
-      const existing = await existingCursor.next();
-      if (existing) {
-        logger.debug(`Updating existing analytics record with key ${existing._key}`);
-        await this.db.query(
-          `
-          UPDATE @key WITH @data IN analytics
-        `,
-          { key: existing._key, data }
-        );
-      } else {
-        logger.debug('Inserting new analytics record');
-        await this.db.query(
-          `
-          INSERT @data INTO analytics
-        `,
-          { data }
-        );
-      }
+      // The upsert (identity lookup, then update or insert) is the
+      // analytics-store connector's AQL; the service keeps the logging.
+      const { updated, key } = await this.analyticsStore.saveRecord(data);
+      logger.debug(updated ? `Analytics record updated (key ${key})` : 'Analytics record inserted');
     } catch (error) {
       logger.error(`Error storing analytics data: ${error.message}`);
     }

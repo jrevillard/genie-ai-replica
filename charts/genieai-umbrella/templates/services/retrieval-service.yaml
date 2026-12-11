@@ -115,6 +115,8 @@
     (dict "name" "RETRIEVER_ARANGO_SEARCH_START" "value" "chunk")
     (dict "name" "RETRIEVER_ARANGO_DISTANCE_STRATEGY" "value" ($opeaRetriever.retrieverArangoDistanceStrategy | default "COSINE" | toString))
     (dict "name" "RETRIEVER_ARANGO_FILTER_STRATEGY" "value" ($opeaRetriever.retrieverArangoFilterStrategy | default "OR" | toString))
+    (dict "name" "RETRIEVER_ARANGO_K" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverArangoK "default" "20")))
+    (dict "name" "RETRIEVER_ARANGO_SCORE_THRESHOLD" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverArangoScoreThreshold "default" "0.2")))
     (dict "name" "RETRIEVER_HYBRID_RETRIEVAL_ENABLED" "value" (include "genieai-umbrella.boolEnvValue" (dict "value" $opeaRetriever.retrieverHybridRetrievalEnabled "default" true)))
     (dict "name" "RETRIEVER_HYBRID_RRF_K" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverHybridRrfK "default" "60")))
     (dict "name" "RETRIEVER_HYBRID_BM25_CANDIDATES" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverHybridBm25Candidates "default" "50")))
@@ -230,7 +232,17 @@ spec:
   policyTypes:
     - Ingress
     - Egress
-  ingress: []
+  ingress:
+    # The agent-service is the caller (AGENT_RETRIEVAL_SERVICE_URL): the
+    # peer half of its egress row. The service authenticates no caller
+    # (internal data plane); the policy is the boundary.
+    - from:
+        - podSelector:
+            matchLabels:
+              genieai.io/component: agent-service
+      ports:
+        - protocol: TCP
+          port: 7010
   egress:
     # DNS resolution to kube-system.
     - to:

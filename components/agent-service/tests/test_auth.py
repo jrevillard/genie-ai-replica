@@ -22,8 +22,8 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 import auth
 
 
-def _rogue_mint(pem: str, claims: dict) -> str:
-    return jwt.encode(claims, pem, algorithm="RS256", headers={"kid": "test-key"})
+def _rogue_mint(pem: str, claims: dict, *, kid: str = "test-key") -> str:
+    return jwt.encode(claims, pem, algorithm="RS256", headers={"kid": kid})
 
 
 def _validate(token: str) -> dict:
@@ -233,6 +233,153 @@ def test_an_empty_answer_keeps_a_warm_cache_serving(service_auth, monkeypatch):
     assert payload["sub"] == service_auth.subject()
 
 
+def test_a_rotated_signing_key_is_picked_up_at_once(service_auth, monkeypatch):
+    """#2545: the realm ROTATED its signing key. The cached set is merely
+    OLD — not unusable — so a kid miss must force ONE cache-invalidated
+    refetch instead of refusing the bearer for the rest of the 300 s TTL
+    (per pod). The refresh carries the rotated key, the bearer validates,
+    and the cache serves it from then on."""
+    _validate(service_auth.mint(service_auth.claims()))  # warms the cache
+    # Fresh, but OLD enough for a forced refetch to be allowed.
+    auth._jwks_fetched_at -= auth._JWKS_FORCE_REFETCH_COOLDOWN + 1
+
+    rotated = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    rotated_pem = rotated.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode("ascii")
+    rotated_jwk = jwt.algorithms.RSAAlgorithm.to_jwk(rotated.public_key(), as_dict=True)
+    rotated_token = _rogue_mint(rotated_pem, service_auth.claims(), kid="rotated-key")
+
+    calls = []
+
+    async def _rotated_fetch():
+        calls.append(1)
+        return [*service_auth.keys(), {**rotated_jwk, "use": "sig", "alg": "RS256", "kid": "rotated-key"}]
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _rotated_fetch)
+    payload = _validate(rotated_token)
+    assert payload["sub"] == service_auth.subject()
+    assert len(calls) == 1, "exactly one forced refetch — the first lookup was served from the fresh cache"
+    assert "rotated-key" in auth._jwks_parsed, "the cache now carries the rotated key"
+
+
+def test_random_kids_cannot_storm_the_identity_provider(service_auth, monkeypatch):
+    """The forced refetch is BOUNDED: a caller sending random kids causes at
+    most ONE Keycloak GET per cooldown window, and every bearer is still
+    refused — the forced refetch mints no acceptance."""
+    _validate(service_auth.mint(service_auth.claims()))  # warms the cache
+    auth._jwks_fetched_at -= auth._JWKS_FORCE_REFETCH_COOLDOWN + 1  # old enough for a forced refetch, still TTL-fresh
+
+    calls = []
+
+    async def _counting_fetch():
+        calls.append(1)
+        return service_auth.keys()
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _counting_fetch)
+    for index in range(5):
+        with pytest.raises(auth.UserUnauthorized):
+            _validate(service_auth.mint(service_auth.claims(), kid=f"forged-{index}"))
+    assert len(calls) == 1, "one forced refetch per cooldown window — later misses must not fetch again"
+
+
+def test_a_just_fetched_set_skips_the_forced_refetch(service_auth, monkeypatch):
+    """A set the normal path fetched moments ago is the realm's answer as of
+    that moment: re-asking inside the window would reproduce it, so the kid
+    miss refuses the bearer WITHOUT a second back-to-back GET — a rotation
+    landing inside the window stands until the window lapses (the fleet's
+    bound, still bounded)."""
+    _validate(service_auth.mint(service_auth.claims()))  # warms the cache
+    # Deterministic, not wall-clock: the warm fetch must read as INSIDE the
+    # cooldown window even if the runner stalled between the two calls.
+    auth._jwks_fetched_at = time.time()
+
+    calls = []
+
+    async def _counting_fetch():
+        calls.append(1)
+        return service_auth.keys()
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _counting_fetch)
+    with pytest.raises(auth.UserUnauthorized):
+        _validate(service_auth.mint(service_auth.claims(), kid="forged-key"))
+    assert calls == [], "no GET reaches the identity provider inside the cooldown window"
+
+
+def test_a_failed_forced_refetch_is_the_typed_outage(service_auth, monkeypatch):
+    """#2508's rule holds on the forced path: a dead identity provider
+    during the FORCED refetch cannot answer the kid miss, so the ingress
+    answers the typed 503 — never a bad-token 401 the unconfirmed set
+    cannot support — and the FAILED attempt consumes the cooldown window,
+    so the dead provider is not fetched per request."""
+    _validate(service_auth.mint(service_auth.claims()))  # warms the cache
+    auth._jwks_fetched_at -= auth._JWKS_FORCE_REFETCH_COOLDOWN + 1  # old enough for a forced refetch, still TTL-fresh
+
+    attempts = []
+
+    async def _dead_fetch():
+        attempts.append(1)
+        raise ConnectionError("keycloak unreachable")
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _dead_fetch)
+    for index in range(3):
+        with pytest.raises(auth.IdentityProviderUnavailable):
+            _validate(service_auth.mint(service_auth.claims(), kid=f"forged-{index}"))
+    assert len(attempts) == 1, "one failed forced refetch per cooldown window — later misses must not retry"
+    assert "test-key" in auth._jwks_parsed, "the cached set survived the failed forced refetch"
+
+    # A bearer whose key the cached set CARRIES keeps validating across the
+    # same outage — the warm set still serves the requests it can answer.
+    assert _validate(service_auth.mint(service_auth.claims()))["sub"] == service_auth.subject()
+
+
+def test_concurrent_unknown_kid_misses_share_one_forced_fetch(service_auth, monkeypatch):
+    """The forced path keeps the single-flight promise under concurrency: N
+    simultaneous unknown-kid requests coalesce into ONE forced GET, and the
+    rest are refused from the cache — the cooldown check runs under the
+    lock, so a rotation burst cannot fan out into one GET per miss."""
+    _validate(service_auth.mint(service_auth.claims()))  # warms the cache
+    auth._jwks_fetched_at -= auth._JWKS_FORCE_REFETCH_COOLDOWN + 1  # old enough for a forced refetch, still TTL-fresh
+
+    calls = []
+
+    async def _slow_fetch():
+        calls.append(1)
+        await asyncio.sleep(0.01)
+        return service_auth.keys()
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _slow_fetch)
+
+    async def _many():
+        return await asyncio.gather(
+            *(auth.validate_user_bearer(service_auth.mint(service_auth.claims(), kid=f"forged-{i}")) for i in range(5)),
+            return_exceptions=True,
+        )
+
+    results = asyncio.run(_many())
+    assert len(results) == 5
+    assert all(isinstance(result, auth.UserUnauthorized) for result in results)
+    assert len(calls) == 1, "one forced GET for the whole burst — the cooldown check runs under the lock"
+
+
+def test_a_valid_bearer_never_forces_a_refetch(service_auth, monkeypatch):
+    """The fast path stays fast: a bearer whose key the CACHE carries is
+    served from the cache — the warm path never fetches, and never forces."""
+    calls = []
+
+    async def _counting_fetch():
+        calls.append(1)
+        return service_auth.keys()
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _counting_fetch)
+    token = service_auth.mint(service_auth.claims())
+    _validate(token)  # cold: one fetch
+    _validate(token)  # warm: the cache answers, no fetch, no forced refetch
+    assert len(calls) == 1
+
+
 @pytest.mark.parametrize(
     "bad_fetch", [pytest.param(empty_jwks_fetch, id="empty"), pytest.param(unusable_jwks_fetch, id="unusable")]
 )
@@ -312,7 +459,6 @@ def test_a_recovered_realm_is_picked_up_at_the_next_attempt(service_auth, monkey
     async def _recovered_fetch():
         return [*service_auth.keys(), {**rotated_jwk, "use": "sig", "alg": "RS256", "kid": "rotated-key"}]
 
-    monkeypatch.setattr(auth, "_fetch_jwks_http", _recovered_fetch)
     rotated_token = jwt.encode(
         service_auth.claims(),
         rotated_pem,
@@ -320,14 +466,16 @@ def test_a_recovered_realm_is_picked_up_at_the_next_attempt(service_auth, monkey
         headers={"kid": "rotated-key"},
     )
 
-    # Inside the outage window the warm set still answers, and the key it
-    # does not carry is the typed outage — the realm's current key set is
-    # unreadable.
+    # The realm is still answering unusably: the key the stale set does
+    # not carry is the typed outage — the realm's current key set is
+    # unreadable. (The forced refetch a kid miss makes finds the same
+    # unusable answer, so the verdict stands.)
     with pytest.raises(auth.IdentityProviderUnavailable):
         _validate(rotated_token)
 
-    # The window lapses: the next request reads the realm's current
-    # document, and the new key validates.
+    # The realm recovers: the next request reads its current document, and
+    # the new key validates.
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _recovered_fetch)
     auth._jwks_failed_at -= auth._JWKS_FAILURE_BACKOFF_SECONDS + 1
     assert _validate(rotated_token)["sub"] == service_auth.subject()
 
@@ -389,10 +537,13 @@ def test_a_transport_failure_after_an_unusable_answer_keeps_the_stale_verdict(se
 
 
 def test_a_transport_failure_alone_keeps_the_cached_set_current(service_auth, monkeypatch):
-    """The transport shape's presumption, on its own: a realm that did not
-    answer leaves its key set unchanged, so the cached set stays CURRENT
-    (the failed attempt counts as the attempt for the TTL window) and a
-    kid miss is the honest 401 — the set is not stale."""
+    """The transport shape: a realm that did not answer leaves its key set
+    PRESUMED UNCHANGED, so the cached set stays CURRENT (the failed
+    attempt counts as the attempt for the TTL window) — but the set it
+    left is UNCONFIRMED, so a kid miss cannot be its verdict: the typed
+    outage answers while the failure window holds (#2545's rule on the
+    forced path). Once the realm answers again, the kid miss is the
+    honest 401."""
     good = service_auth.mint(service_auth.claims())
     _validate(good)  # warms the cache
     auth._jwks_fetched_at -= auth._JWKS_CACHE_TTL_SECONDS + 1
@@ -402,6 +553,17 @@ def test_a_transport_failure_alone_keeps_the_cached_set_current(service_auth, mo
     assert auth._cache_is_fresh(time.time())
 
     unknown_kid = service_auth.mint(service_auth.claims(), kid="no-such-key")
+    with pytest.raises(auth.IdentityProviderUnavailable):
+        _validate(unknown_kid)
+
+    # The realm answers again: the set is confirmed, and a key it does
+    # not carry is the honest 401.
+    async def _real_fetch():
+        return service_auth.keys()
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _real_fetch)
+    auth._jwks_failed_at -= auth._JWKS_FAILURE_BACKOFF_SECONDS + 1
+    auth._jwks_fetched_at -= auth._JWKS_FORCE_REFETCH_COOLDOWN + 1
     with pytest.raises(auth.UserUnauthorized):
         _validate(unknown_kid)
 

@@ -89,10 +89,12 @@ a bad token.
 
 The same `503` answers when the realm's JWKS ANSWERED but no key could
 be read from what it answered (an empty document, or one whose keys
-cannot be parsed) while the service holds a cached key set that is past
-its TTL: the realm's current key set is unreadable, so a bearer whose
-key the cached set does not carry — it may be the realm's new key — is
-refused as an outage rather than as a bad token. A direct caller that
+cannot be parsed): the realm's current key set is unreadable, so a
+bearer whose key the cached set does not carry — it may be the realm's
+new key — is refused as an outage rather than as a bad token. It also
+answers while an unreachable realm leaves the cached set unconfirmed
+(the forced refetch a key miss makes could not reach the realm, so the
+cached set cannot say the key is not served). A direct caller that
 classifies refusals by status must treat that `503` as retryable (the
 realm heals it), not as a permanent refusal of the bearer.
 

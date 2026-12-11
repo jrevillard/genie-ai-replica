@@ -68,6 +68,29 @@ describe('adapters/arangodb catalog-store', () => {
     expect(Object.values(template.bindVars)).toContain('fr');
   });
 
+  it('keeps both spellings and the EN fallbacks in the tree AQL', async () => {
+    const db = fakeDb();
+    db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue([]) });
+    await createCatalogStore({ getDb: () => db }).listCategoriesWithServices('fr');
+
+    const text = db.query.mock.calls[0][0].query;
+    // EN is selected at both levels (the corpus speaks it).
+    expect((text.match(/'en'/g) || []).length).toBeGreaterThanOrEqual(2);
+    // Both levels project the pair: `name` (display) and `nameEN` (wire).
+    expect(text).toMatch(/name:\s*categoryName,\s*nameEN:\s*categoryNameEN/);
+    expect(text).toMatch(/name:\s*serviceName,\s*nameEN:\s*serviceNameEN/);
+    // The display falls back to EN when the locale has no translation.
+    expect(text).toMatch(
+      /LET categoryName = LENGTH\(TRIM\(categoryTranslation\)\) > 0 \? categoryTranslation : categoryNameEN/
+    );
+    expect(text).toMatch(
+      /LET serviceName = LENGTH\(TRIM\(serviceTranslation\)\) > 0 \? serviceTranslation : serviceNameEN/
+    );
+    // And the EN row falls back to the document's cached nameEN.
+    expect(text).toMatch(/LENGTH\(TRIM\(category\.nameEN\)\)/);
+    expect(text).toMatch(/LENGTH\(TRIM\(service\.nameEN\)\)/);
+  });
+
   it('runs the GC pass only on an explicit replace', async () => {
     const db = fakeDb();
 

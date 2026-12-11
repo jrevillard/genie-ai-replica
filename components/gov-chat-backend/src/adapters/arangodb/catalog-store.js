@@ -153,6 +153,85 @@ function createCatalogStore({ getDb }) {
       `);
     },
 
+    listAdminCategoriesWithServices(localeCode) {
+      return all(aql`
+          FOR category IN serviceCategories
+              SORT category.order ASC
+              LET categoryTranslations = (
+                  FOR trans IN serviceCategoryTranslations
+                      FILTER trans.serviceCategoryId == category._key
+                      FILTER LOWER(trans.languageCode) IN [ ${localeCode}, 'en' ]
+                      RETURN { code: LOWER(trans.languageCode), translation: trans.translation }
+              )
+              LET categoryTranslation = FIRST(
+                  FOR t IN categoryTranslations
+                      FILTER t.code == ${localeCode}
+                      RETURN t.translation
+              )
+              LET categoryTranslationEN = FIRST(
+                  FOR t IN categoryTranslations
+                      FILTER t.code == 'en'
+                      RETURN t.translation
+              )
+              // The EN translation row is the SSOT; the document's cached
+              // nameEN is the FALLBACK for an entity seeded outside the
+              // write path (the taxonomy seed script writes the document
+              // field and no translation row at all) — the same
+              // resolution the corpus's own EN lookup applies. A BLANK
+              // row counts as no row.
+              LET categoryNameEN = LENGTH(TRIM(categoryTranslationEN)) > 0
+                  ? categoryTranslationEN
+                  : (LENGTH(TRIM(category.nameEN)) > 0 ? category.nameEN : null)
+              // The DISPLAY name (name below) is the locale's translation,
+              // and NOTHING else — the public tree falls back to the
+              // ENGLISH name, the admin tree does not. The admin panel
+              // keys its label map by this display name (the file's labels
+              // ARE locale names), so an English fallback here would let
+              // two entities share one key and file a label under the
+              // wrong entity.
+              LET services = (
+                  FOR edge IN categoryServices
+                      FILTER edge._from == category._id
+                      FOR service IN services
+                          FILTER service._id == edge._to
+                          LET serviceTranslations = (
+                              FOR trans IN serviceTranslations
+                                  FILTER trans.serviceId == service._key
+                                  FILTER LOWER(trans.languageCode) IN [ ${localeCode}, 'en' ]
+                                  RETURN { code: LOWER(trans.languageCode), translation: trans.translation }
+                          )
+                          LET serviceTranslation = FIRST(
+                              FOR t IN serviceTranslations
+                                  FILTER t.code == ${localeCode}
+                                  RETURN t.translation
+                          )
+                          LET serviceTranslationEN = FIRST(
+                              FOR t IN serviceTranslations
+                                  FILTER t.code == 'en'
+                                  RETURN t.translation
+                          )
+                          LET serviceNameEN = LENGTH(TRIM(serviceTranslationEN)) > 0
+                              ? serviceTranslationEN
+                              : (LENGTH(TRIM(service.nameEN)) > 0 ? service.nameEN : null)
+                          // The display name stays the locale's translation —
+                          // the admin panel keys its label map by it (see
+                          // the category level above).
+                          SORT edge.order ASC
+                          RETURN {
+                              _key: service._key,
+                              name: serviceTranslation,
+                              nameEN: serviceNameEN
+                          }
+              )
+              RETURN {
+                  catKey: category._key,
+                  name: categoryTranslation,
+                  nameEN: categoryNameEN,
+                  children: services
+              }
+        `);
+    },
+
     findCategory(categoryKey) {
       return documentOr404('serviceCategories', categoryKey, 'Category');
     },

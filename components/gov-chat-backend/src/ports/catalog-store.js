@@ -12,6 +12,9 @@
 //   The stored service document. Rejects with the domain 404 when absent.
 // @property {(locale: string) => Promise<Array<{catKey: string, name: string|null, nameEN: string|null, children: Array<Object>}>>} listCategoriesWithServices
 //   The whole category tree for a locale (lower-case code), each entity carrying its displayed name and its English one.
+// @property {(locale: string) => Promise<Array<Object>>} listAdminCategoriesWithServices
+//   The admin variant of the tree: detailed services, and the display name is
+//   the locale's translation only (no EN fallback by design).
 // @property {(categoryKey: string) => Promise<Array<{lang: string, text: string}>>} findCategoryTranslations
 //   Every translation row of the category, locale lower-cased for the client.
 // @property {(serviceKey: string) => Promise<Array<{lang: string, text: string}>>} findServiceTranslations

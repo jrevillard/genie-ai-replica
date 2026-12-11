@@ -837,6 +837,11 @@ async function _ingestWithCap(repo_id, input, actor, maxConcepts = maxConceptsFr
       stage: 'adding',
       pages_done: 0,
       concepts_total: zipTotal,
+      // The slot is SHARED with the crawl and documents paths: a stale
+      // failure from a previous run must not survive beside this live import
+      // (the Building card renders it as "import failed" while the import is
+      // running).
+      error: null,
       started_at: new Date().toISOString()
     });
   }

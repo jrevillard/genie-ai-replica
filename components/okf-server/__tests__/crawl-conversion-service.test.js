@@ -450,6 +450,40 @@ describe('mode B — per-page streaming conversion', () => {
     expect(terminal.error).toContain('dataprep 502');
     expect(terminal.code).toBe('CONVERSION_FAILED');
   });
+
+  test("a failed crawl's terminal record is retried, and a strand that cannot be written is ARMED (#2524)", async () => {
+    // The keep-soft write this replaces left the repository reading 'adding'
+    // with no worker — the exact strand #1770 eliminates. The durable close
+    // retries the write once, and a second failure ARMS the strand: the arm
+    // is persisted, so ANY replica's sweep closes it (#2525).
+    mockSource(MD);
+    ingestService.ingestRepoConcepts.mockRejectedValueOnce(new Error('dataprep 502'));
+    const original = mockDb.query.getMockImplementation();
+    let closeAttempts = 0;
+    mockDb.query.mockImplementation(async (aql, bind) => {
+      // The ownership-scoped close ('RETURN 1') — the progress patches do
+      // not carry that marker.
+      if (typeof aql === 'string' && /RETURN 1/.test(aql)) {
+        closeAttempts += 1;
+        throw new Error('db down');
+      }
+      return original(aql, bind);
+    });
+    try {
+      await startJob();
+      await waitForTerminal();
+
+      expect(closeAttempts).toBe(2); // the write AND its retry
+      const arm = await mockDb.collection('okf_conversion_arms').document('r1');
+      expect(arm.repo_id).toBe('r1');
+      expect(arm.patch).toMatchObject({ status: 'failed', code: 'CONVERSION_FAILED' });
+    } finally {
+      mockDb.query.mockImplementation(original);
+      // Drain the armed strand: the module singleton must not leak an arm
+      // into this file's later tests (order dependence).
+      await conv.sweepInterruptedOnce();
+    }
+  });
 });
 
 // ---- mode A: single mega-concept conversion ---------------------------------

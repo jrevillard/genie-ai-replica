@@ -127,34 +127,46 @@ function programQuery() {
     // Every @param in the AQL must have a matching key in the bind object:
     // ArangoDB rejects the statement at PARSE time otherwise, and the
     // rejection is invisible to a mock that dispatches on the bind shape.
-    const params = (String(text).match(/@\w+/g) || []).map((p) => p.slice(1));
-    for (const p of params) {
-      if (!bind || !(p in bind)) {
-        throw new Error(`mock: the query binds @${p} but the bind object has no such key`);
+    // A COLLECTION-name bind (the '@@name' form) keeps its sigil in the
+    // key — the engine's own rule, documented in mocks/arango-mock.js.
+    const params = [...String(text).matchAll(/(@@?)([A-Za-z_][A-Za-z0-9_]*)/g)];
+    for (const [, sigil, name] of params) {
+      const key = sigil === '@@' ? `@${name}` : name;
+      if (!bind || !(key in bind)) {
+        throw new Error(`mock: the query binds ${key} but the bind object has no such key`);
       }
     }
     const store = (mockDb._stores && mockDb._stores.okf_repositories) || {};
     const live = store[bind && bind.repo_id];
 
+    // ── the ARMED strands (#2525) ─────────────────────────────────────────
+    // The arms are the cross-replica truth: one doc per repository, read by
+    // any replica's sweep. The statement is a bare collection scan.
+    if (text && /FOR\s+a\s+IN\s+@@arms\s+RETURN\s+a/.test(text)) {
+      const arms = (mockDb._stores && mockDb._stores.okf_conversion_arms) || {};
+      return { all: async () => Object.values(arms).map((a) => ({ ...a })) };
+    }
+
     // ── the conversion-record write ─────────────────────────────────────
     if (text && /UPDATE\s+doc\s+WITH\s*\{\s*conversion:/.test(text)) {
       const old = live && live.conversion;
       if (text.includes('RETURN 1')) {
-        // The CONDITIONAL close (closeConversionIfOwned): it writes only
-        // while the record is still THIS run's. Both halves of that guard
-        // are read out of the statement — a close that stopped stating
-        // them is a different statement, and the mock refuses to answer
-        // for it.
-        const cas = /doc\.conversion\.status\s*==\s*'queued'\s*&&\s*doc\.conversion\.started_at\s*==\s*@(\w+)/.exec(
+        // The CONDITIONAL close (the shared durable close): it writes only
+        // while the record is still THIS run's — the run's started_at token —
+        // and never onto a terminal record. Both halves of that guard are
+        // read out of the statement — a close that stopped stating them is a
+        // different statement, and the mock refuses to answer for it.
+        const cas = /doc\.conversion\.status\s+NOT IN\s+@(\w+)\s*&&\s*doc\.conversion\.started_at\s*==\s*@(\w+)/.exec(
           text
         );
         if (!cas) {
           throw new Error(
-            "mock: the conditional close no longer states the 'queued' status + started_at guard it models"
+            'mock: the conditional close no longer states the terminal exclusion + started_at ownership guard it models'
           );
         }
-        const startedAt = bind[cas[1]];
-        if (!old || old.status !== 'queued' || old.started_at !== startedAt) {
+        const terminal = bind[cas[1]] || [];
+        const startedAt = bind[cas[2]];
+        if (!old || terminal.includes(old.status) || old.started_at !== startedAt) {
           return { all: async () => [] }; // the FILTER matched no row
         }
         // Production always states the mergeObjects option (replace on a
@@ -1007,30 +1019,31 @@ describe('producer-service — startDocumentsConversion + run', () => {
     expect(authedAxios.get.mock.calls.filter((c) => String(c[0]).endsWith('/download'))).toHaveLength(0);
   });
 
-  it('a double database failure retries the close once, then re-arms a TARGETED sweep for the next start (#1770)', async () => {
+  it('a double database failure retries the close once, then arms the strand DURABLY (#1770/#2524/#2525)', async () => {
     // The start fails AND the failed-start close write fails too — the
     // repository would keep a 'queued' conversion no worker will ever run.
     // The close is retried once (a transient blip closes the record right
-    // away); on a second failure the interrupted-conversion sweep is RE-ARMED
-    // TARGETED to this repository, so the next start closes the strand without
-    // a restart. The targeting matters: the sweep's whole-collection form is
-    // only safe at boot (an empty registry) — a mid-process re-run over every
-    // repository could flip a CONCURRENT conversion's live record to failed.
+    // away); on a second failure the strand is ARMED.
+    //
+    // The arm is PERSISTED (okf_conversion_arms), named by the run's token:
+    // okf-server runs with replicas>=2, and an in-process arm died with the
+    // pod that raised it — the strand then survived until a restart that
+    // might never come (#2525). ANY replica's sweep closes it, and the close
+    // is ownership-scoped: it lands on the armed run's record only.
     mockDocs({ f1: 'alpha.md' });
     await mockDb.collection('okf_repositories').save({ _key: RID, repo_id: RID, name: 'Mine', domain: 'general' });
     const dbService = require('../shared-lib/db-connection-service');
     const crawlConversion = require('../services/crawl-conversion-service');
     let closeWriteFailures = 0; // armed at the queued patch: the next N CLOSE WRITES fail
     let closeAttempts = 0;
-    const sweepTargets = []; // the targets bind of each sweep execution (null = whole collection)
+    let runToken = null; // the started_at the queued write stamped — the run's token
     const programQueryImpl = mockDb.query.getMockImplementation();
     mockDb.query.mockImplementation(async (q, bind) => {
       const text = typeof q === 'string' ? q : q && q.query;
-      if (text && text.includes('MERGE(r.conversion')) sweepTargets.push(bind && bind.targets);
       const isClose =
         text && text.includes('UPDATE doc WITH { conversion') && bind && typeof bind.mergeObjects === 'boolean';
       if (isClose) {
-        closeAttempts += 1; // the compare-and-set close, not a progress patch
+        closeAttempts += 1; // the ownership-scoped close, not a progress patch
         if (closeWriteFailures > 0) {
           closeWriteFailures -= 1;
           throw new Error('db down'); // the failed-start record's WRITE fails (#1770)
@@ -1044,6 +1057,7 @@ describe('producer-service — startDocumentsConversion + run', () => {
         bind.patch &&
         bind.patch.status === 'queued'
       ) {
+        runToken = bind.patch.started_at;
         closeWriteFailures = 2; // the close AND its retry fail
         dbService.getConnection.mockImplementationOnce(async () => {
           throw new Error('db down'); // the STAMP's connection — the START failure
@@ -1057,23 +1071,26 @@ describe('producer-service — startDocumentsConversion + run', () => {
       ).rejects.toThrow(/db down/);
       // The close was attempted TWICE (initial + one retry) before giving up.
       expect(closeAttempts).toBe(2);
-      // The strand must not outlive the failure: the NEXT start re-runs the
-      // sweep (no restart needed), TARGETED to the armed repositories — a
-      // whole-collection re-run mid-process could flip a concurrent
-      // conversion's live record to failed.
-      // A second strand armed in the same window must not evict this one —
-      // the Set, not the old slot, is what remembers every armed repository.
-      crawlConversion.armInterruptedSweep('rid-other');
-      const sweepsBefore = sweepTargets.length;
-      await producer.startDocumentsConversion({ repo_id: RID, file_ids: ['f1'], requested_name: 'x' }).catch(() => {}); // the second start fails in the stamp again — irrelevant here
-      expect(sweepTargets.length).toBe(sweepsBefore + 1);
-      // The re-armed form is TARGETED: the bind carries BOTH armed repos.
-      expect(sweepTargets[sweepTargets.length - 1]).toEqual(expect.arrayContaining([RID, 'rid-other']));
+      // The strand is armed IN THE DATABASE, named by the run's token: any
+      // replica's sweep finds it there.
+      const arm = await mockDb.collection('okf_conversion_arms').document(RID);
+      expect(arm.repo_id).toBe(RID);
+      expect(arm.started_at).toBe(runToken);
+      expect(arm.patch).toMatchObject({ status: 'failed', code: 'CONVERSION_FAILED' });
+      // The strand must not outlive the failure: the sweep closes it — the
+      // armed close, ownership-scoped, with the run's OWN failure (not the
+      // sweep's generic "interrupted by server restart").
+      await crawlConversion.sweepInterruptedOnce();
+      const repoDoc = await mockDb.collection('okf_repositories').document(RID);
+      expect(repoDoc.conversion.status).toBe('failed');
+      expect(repoDoc.conversion.error).toBe('db down');
+      // The arm is consumed: a closed strand is not armed any more.
+      await expect(mockDb.collection('okf_conversion_arms').document(RID)).rejects.toThrow(/not found/);
     } finally {
       mockDb.query.mockImplementation(programQueryImpl);
       dbService.getConnection.mockImplementation(() => Promise.resolve(mockDb));
-      // Drain this test's armed latch: the module singleton must not leak a
-      // targeted arm into this file's later tests (order dependence).
+      // Drain this test's armed strand: the module singleton must not leak an
+      // arm into this file's later tests (order dependence).
       await crawlConversion.sweepInterruptedOnce();
     }
   });
@@ -1576,12 +1593,17 @@ describe('producer-service — startDocumentsConversion + run', () => {
     // MERGEs into the same attribute: the restore must leave that writer's
     // record alone.
     //
+    // The ownership guard is the run's started_at TOKEN: the zip path stamps
+    // its own token on its first write (the 'adding' write, exactly as
+    // ingest-service does), so the record it owns is no longer this run's
+    // and the close cannot land on it.
+    //
     // Accepted residual: a zip progress write that lands during this run's
-    // queued window WITHOUT flipping the status off 'queued' is wiped by the
-    // restore's replace — the window is one pre-flight long, only progress
-    // fields are affected, the CAS still guards the real clobber (a status
-    // change, as asserted below), and the zip writer's next merge re-writes
-    // its fields.
+    // queued window WITHOUT stamping a token is wiped by the restore's
+    // replace — the window is one pre-flight long, only progress fields are
+    // affected, the ownership guard still catches the real clobber (a writer
+    // that takes the record stamps its token, as asserted below), and the zip
+    // writer's next merge re-writes its fields.
     await mockDb.collection('okf_repositories').save({
       _key: RID,
       repo_id: RID,
@@ -1595,7 +1617,11 @@ describe('producer-service — startDocumentsConversion + run', () => {
       beforeThrow: () => {
         // the other writer takes the record while this run is in its pre-flight
         const store = mockDb._stores.okf_repositories;
-        store[RID].conversion = Object.assign({}, store[RID].conversion, { status: 'adding', pages_done: 2 });
+        store[RID].conversion = Object.assign({}, store[RID].conversion, {
+          status: 'adding',
+          pages_done: 2,
+          started_at: '2026-12-11T00:00:00.000Z'
+        });
         zipMerged = true;
       }
     });

@@ -139,7 +139,9 @@ def test_an_empty_document_is_never_a_warm_cache(service_auth, monkeypatch):
 
     monkeypatch.setattr(auth, "_fetch_jwks_http", _empty_fetch)
     token = service_auth.mint(service_auth.claims())
-    with pytest.raises(auth.UserUnauthorized):  # no key matches
+    # No key matches, and no cached set exists: the identity source is
+    # what is broken — the typed 503, never a bad-token 401.
+    with pytest.raises(auth.IdentityProviderUnavailable):
         _validate(token)
 
     # Keycloak recovers: the very next request fetches the real keys.
@@ -167,7 +169,7 @@ def test_an_outage_with_only_an_empty_document_answers_the_typed_503(service_aut
 
     monkeypatch.setattr(auth, "_fetch_jwks_http", _empty_fetch)
     token = service_auth.mint(service_auth.claims())
-    with pytest.raises(auth.UserUnauthorized):
+    with pytest.raises(auth.IdentityProviderUnavailable):
         _validate(token)
 
     async def _broken_fetch():
@@ -322,6 +324,20 @@ def test_a_refresh_whose_keys_all_fail_to_parse_keeps_the_warm_set(service_auth,
     payload = _validate(token)
     assert payload["sub"] == service_auth.subject()
     assert "test-key" in auth._jwks_parsed
+
+
+def test_a_cold_cache_and_a_document_no_key_can_be_read_from_is_an_idp_outage(service_auth, monkeypatch):
+    """The same document on a COLD cache: there is no known-good set to keep
+    serving, so the identity source is what is broken — the typed 503,
+    never a bad-token 401 (#2508)."""
+
+    async def _garbage_fetch():
+        # No modulus: RSAAlgorithm.from_jwk raises on it.
+        return [{"kid": "test-key", "kty": "RSA", "e": "AQAB"}]
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _garbage_fetch)
+    with pytest.raises(auth.IdentityProviderUnavailable):
+        _validate(service_auth.mint(service_auth.claims()))
 
 
 def test_a_cold_outage_is_not_retried_per_request(service_auth, monkeypatch):

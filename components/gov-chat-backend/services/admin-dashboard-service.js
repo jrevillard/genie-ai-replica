@@ -4,6 +4,7 @@ const fs = require('fs').promises;
 const path = require('path');
 const logReader = require('../src/adapters/victorialogs/log-reader');
 const { createCollectionUsage } = require('../src/adapters/arangodb/collection-usage');
+const { createActiveUsers } = require('../src/adapters/arangodb/active-users');
 
 // Escape LIKE wildcards so a user-supplied search term matches literally;
 // ArangoDB LIKE treats % and _ as wildcards unless backslash-escaped.
@@ -18,6 +19,10 @@ class AdminDashboardService {
     this.collectionUsage = createCollectionUsage({ getDb: () => this.db });
     if (typeof this.collectionUsage.summarizeCollectionUsage !== 'function') {
       throw new TypeError('collectionUsage does not implement the collection-usage port (summarizeCollectionUsage)');
+    }
+    this.activeUsers = createActiveUsers({ getDb: () => this.db });
+    if (typeof this.activeUsers.countUniqueActiveUsers !== 'function') {
+      throw new TypeError('activeUsers does not implement the active-users port (countUniqueActiveUsers)');
     }
     this.resourceUsageMonitor = new ResourceUsageMonitor();
     this.logsService = null;
@@ -175,16 +180,7 @@ class AdminDashboardService {
       const errorRateNumber = errorRate === null ? null : Number(errorRate);
 
       logger.debug('Fetching unique monthly active users from sessions collection (last 30 days)');
-      const mauCursor = await this.db.query(
-        `
-        FOR s IN sessions
-        FILTER s.startTime >= @oneMonthAgoDate
-        COLLECT userId = s.userId INTO groups
-        RETURN userId`,
-        { oneMonthAgoDate }
-      );
-      const uniqueUsers = await mauCursor.all();
-      activeUsersValue = uniqueUsers.length;
+      activeUsersValue = await this.activeUsers.countUniqueActiveUsers(oneMonthAgoDate);
       logger.debug(`Unique Monthly Active Users (MAUs): ${activeUsersValue}`);
 
       logger.debug("Fetching last month's analytics for trend calculation");
@@ -218,16 +214,7 @@ class AdminDashboardService {
       });
 
       logger.debug('Fetching MAUs for the previous 30-day period (two months ago to one month ago)');
-      const previousMauCursor = await this.db.query(
-        `
-        FOR s IN sessions
-        FILTER s.startTime >= @twoMonthsAgoDate AND s.startTime < @oneMonthAgoDate
-        COLLECT userId = s.userId INTO groups
-        RETURN userId`,
-        { twoMonthsAgoDate, oneMonthAgoDate }
-      );
-      const previousUniqueUsers = await previousMauCursor.all();
-      const previousMau = previousUniqueUsers.length;
+      const previousMau = await this.activeUsers.countUniqueActiveUsers(twoMonthsAgoDate, oneMonthAgoDate);
       logger.debug(`Previous MAUs (from ${twoMonthsAgoDate} to ${oneMonthAgoDate}): ${previousMau}`);
 
       activeUsersTrend = previousMau ? (((activeUsersValue - previousMau) / previousMau) * 100).toFixed(2) : null;

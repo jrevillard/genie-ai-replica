@@ -1009,6 +1009,30 @@ describe('AdminDashboardService', () => {
       expect(result.healthServices).toHaveLength(6);
     });
 
+    it('computes the MAU trend from the previous 30-day window', async () => {
+      mockDb.query
+        .mockResolvedValueOnce(createMockCursor(['u1', 'u2', 'u3', 'u4']))
+        .mockResolvedValueOnce(createMockCursor([]))
+        .mockResolvedValueOnce(createMockCursor([]))
+        .mockResolvedValueOnce(createMockCursor([]))
+        .mockResolvedValueOnce(createMockCursor(['u1', 'u2']))
+        .mockResolvedValueOnce(createMockCursor([{ avgTime: 100, count: 5 }]))
+        .mockResolvedValueOnce(createMockCursor([100]))
+        .mockResolvedValueOnce(createMockCursor([1]))
+        .mockResolvedValueOnce(createMockCursor([]))
+        .mockResolvedValueOnce(createMockCursor([]));
+
+      mockFs.statfs.mockResolvedValueOnce({
+        blocks: 1000000,
+        bsize: 4096,
+        bavail: 500000
+      });
+
+      const result = await adminDashboardService.getSystemHealth();
+      expect(result.metrics.monthlyActiveUsers).toBe(4);
+      expect(result.trends.activeUsers).toBe(100);
+    });
+
     it('should handle log file read errors', async () => {
       mockFs.readFile.mockRejectedValueOnce(new Error('ENOENT'));
 

@@ -48,6 +48,13 @@ SCOPE_CACHE_TTL_MS = 30_000
 SCOPE_REQUEST_TIMEOUT_S = 10.0
 
 
+def _refused_as_unavailable(refused: "_CredentialRefused") -> ScopeUnavailable:
+    """The ONE translation of a credential the authority refused: a
+    deployment fact (the two validators disagree), never the caller's
+    rights."""
+    return ScopeUnavailable("the scope authority refused the caller's credential")
+
+
 class _CredentialRefused(Exception):
     """The authority refused the credential the attempt carried.
 
@@ -125,9 +132,7 @@ class OkfScopeResolver:
             # A failure is never retained: the next caller attempts again (a
             # recovered authority is picked up at once).
             self._discard(key, entry)
-            # The authority and the ingress disagree about the caller's
-            # credential: a deployment fact, never the caller's rights.
-            raise ScopeUnavailable("the scope authority refused the caller's credential") from refused
+            raise _refused_as_unavailable(refused) from refused
         except BaseException:
             self._discard(key, entry)
             raise
@@ -140,7 +145,7 @@ class OkfScopeResolver:
         try:
             return await self._attempt(bearer)
         except _CredentialRefused as refused:
-            raise ScopeUnavailable("the scope authority refused the caller's credential") from refused
+            raise _refused_as_unavailable(refused) from refused
 
     def _prune(self) -> None:
         """Drop the entries that went stale — the memory bound. Only the

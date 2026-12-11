@@ -1069,10 +1069,10 @@ class QueryService {
     if (!posture) {
       return [];
     }
-    const legacyGraph = posture?.legacyGraph || process.env.ARANGO_GRAPH_NAME || 'GRAPH';
-    const engaged = posture?.engaged === true;
-    const mode = posture?.mode;
-    const authorized = Array.isArray(posture?.authorizedGraphs) ? posture.authorizedGraphs : [];
+    const legacyGraph = posture.legacyGraph || process.env.ARANGO_GRAPH_NAME || 'GRAPH';
+    const engaged = posture.engaged === true;
+    const mode = posture.mode;
+    const authorized = Array.isArray(posture.authorizedGraphs) ? posture.authorizedGraphs : [];
     if (mode === 'okf_only') {
       return engaged ? [...new Set(authorized)] : [];
     }

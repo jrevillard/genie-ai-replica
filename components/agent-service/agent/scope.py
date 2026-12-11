@@ -45,7 +45,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
 
-from capabilities.contract import AuthorizedRepo, CallerContext, RequestedScope
+from capabilities.contract import AuthorizedRepo, CallerContext, RequestedScope, authorized_repo_ids
 
 # The scope grammar's prefix: only a scope-shaped string is a grant.
 OKF_SCOPE_PREFIX = "okf:"
@@ -57,6 +57,9 @@ TOOLS_ADMIN_ROLE = "tools-admin"
 # posture is the role OR the wildcard, exactly as the scope authority
 # reads it (a read wildcard is NOT privilege: it grants reading, not the
 # steward class).
+# The admin wildcard's SHAPE (the authority ignores the tenant and matches
+# the repo segment ``*`` with the admin level): kept for documentation and
+# for the tests that pin the shape.
 ADMIN_WILDCARD_SCOPE = "okf:*:*:admin"
 
 # The working-graph-name prefix a published OKF repository carries (the
@@ -185,33 +188,33 @@ def parse_okf_scopes(claims: dict) -> frozenset[str]:
     return frozenset(found)
 
 
-def is_privileged_posture(claims: dict) -> bool:
-    """Whether the validated claims carry the privilege posture.
+def is_privileged_posture(scopes: frozenset[str], roles: list[str] | None = None) -> bool:
+    """Whether the caller carries the privilege posture.
 
-    The bootstrap realm role OR the admin wildcard — the same predicate the
-    scope authority reads (ADR agentic-018: both deployment-wide powers use
-    one predicate). A read wildcard is NOT privilege: it grants reading, not
-    the steward class.
+    The bootstrap realm role OR the admin wildcard, read from the ALREADY
+    PARSED scope set and realm roles. The wildcard is any
+    ``okf:<tenant>:*:admin`` grant, exactly as the scope authority reads it
+    (``scope-authz-service.js``: the repo segment ``*`` with the admin level,
+    the tenant ignored) — a literal-match-only test would diverge from the
+    authority whose posture this key exists to mirror. A read wildcard is
+    NOT privilege: it grants reading, not the steward class.
     """
-    payload = claims or {}
-    realm_access = payload.get("realm_access")
-    roles = realm_access.get("roles") if isinstance(realm_access, dict) else None
     if isinstance(roles, list) and TOOLS_ADMIN_ROLE in roles:
         return True
-    return ADMIN_WILDCARD_SCOPE in parse_okf_scopes(payload)
+    return any(scope.startswith(OKF_SCOPE_PREFIX) and scope.endswith(":*:admin") for scope in scopes)
 
 
 def scope_key_from_claims(claims: dict, *, tenant: str) -> ScopeKey:
     """The scope-equivalence key of a validated caller.
 
     ``tenant`` is the realm that signed the token, already normalised by the
-    ingress (the issuer aliases of one realm are one partition).
+    ingress (the issuer aliases of one realm are one partition). The claims
+    are parsed ONCE: both the scope set and the posture read the same parse.
     """
-    return ScopeKey(
-        tenant=tenant,
-        scopes=parse_okf_scopes(claims),
-        superadmin=is_privileged_posture(claims),
-    )
+    scopes = parse_okf_scopes(claims)
+    realm_access = (claims or {}).get("realm_access")
+    roles = realm_access.get("roles") if isinstance(realm_access, dict) else None
+    return ScopeKey(tenant=tenant, scopes=scopes, superadmin=is_privileged_posture(scopes, roles))
 
 
 def narrow_to_requested(derived: DerivedScope, requested: RequestedScope) -> DerivedScope:
@@ -246,11 +249,16 @@ def narrow_to_requested(derived: DerivedScope, requested: RequestedScope) -> Der
     if requested.requested_graph_names:
         allowed = frozenset(requested.requested_graph_names)
         graphs = tuple(graph for graph in graphs if graph in allowed)
-    if requested.requested_repos:
-        allowed_repo_ids = frozenset(repo.repo_id for repo in requested.requested_repos)
-        repos = tuple(repo for repo in repos if repo.repo_id in allowed_repo_ids)
     narrowed_graphs = frozenset(graphs)
-    repos = tuple(repo for repo in repos if repo.graph_name in narrowed_graphs)
+    # The contract's ONE derivation of a repo-id set (never a second inline
+    # projection that could drift from the executor's); None = the request
+    # names no repositories, so only the graph-follows rule applies.
+    allowed_repo_ids = authorized_repo_ids(requested.requested_repos) if requested.requested_repos else None
+    repos = tuple(
+        repo
+        for repo in repos
+        if repo.graph_name in narrowed_graphs and (allowed_repo_ids is None or repo.repo_id in allowed_repo_ids)
+    )
     if not graphs:
         raise ScopeRefused(
             "the request and the caller's scope do not overlap: the request names graphs "
@@ -331,9 +339,10 @@ def union_deployment_corpus(derived: DerivedScope, declared: DeclaredScope) -> D
     the repository-to-graph mapping (it is the per-caller one), and a
     deployment-level row would be a mapping the caller never earned.
 
-    The DECLARED graphs come FIRST: the deployment's own corpus is the leg
-    the legacy and hybrid postures put first (the BFF's request names it
-    first), so the search order is the one the pre-derivation path served.
+    The DECLARED graphs come FIRST: the deployment's own corpus leads the
+    search. The order is load-bearing downstream (the capability iterates
+    the graph names, ``capabilities/search_knowledge.py``), so it is a
+    contract stated here, in the core's own terms.
     """
     names = tuple(dict.fromkeys(tuple(declared.graph_names) + tuple(derived.graph_names)))
     return DerivedScope(graph_names=names, repos=derived.repos)
@@ -354,6 +363,9 @@ class DeclaredScopeResolver:
 
     def __init__(self, declared: DeclaredScope) -> None:
         self._declared = declared
+        # The answer is a pure function of immutable attributes: build it
+        # once, not once per request.
+        self._answer = DerivedScope(graph_names=declared.graph_names, repos=declared.repos)
 
     async def resolve(self, key: ScopeKey, bearer: str | None) -> DerivedScope:
         """The deployment's declared corpus."""
@@ -361,4 +373,4 @@ class DeclaredScopeResolver:
             raise ScopeUnavailable(
                 "the deployment declares no corpus graph: AGENT_AUTHORIZED_GRAPHS names the graphs the agent may read"
             )
-        return DerivedScope(graph_names=self._declared.graph_names, repos=self._declared.repos)
+        return self._answer

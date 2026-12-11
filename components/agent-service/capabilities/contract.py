@@ -194,6 +194,19 @@ class AuthorizedRepo(BaseModel):
     graph_name: str
 
 
+def the_pairs_stay_inside(graph_names: Iterable[str], repos: Iterable[AuthorizedRepo], *, subject: str) -> None:
+    """The ONE pair-coherence rule both sides of the contract enforce: every
+    repository pair names a graph of its own set.
+
+    ``subject`` names the reader in the message (``requested`` /
+    ``authorized``); the rule is one, so the two models cannot drift apart.
+    """
+    names = frozenset(graph_names)
+    outside = sorted(repo.graph_name for repo in repos if repo.graph_name not in names)
+    if outside:
+        raise ValueError(f"a {subject} repository may not name a graph outside the {subject} set: {outside}")
+
+
 def authorized_repo_ids(authorized_repos: Iterable[AuthorizedRepo]) -> frozenset[str]:
     """The repository ids of an authorized set — ONE derivation of them.
 
@@ -255,11 +268,7 @@ class RequestedScope(BaseModel):
             # No graph narrowing: the repositories name the graphs they serve,
             # and the derived scope is what decides whether they are readable.
             return self
-        outside = sorted(
-            repo.graph_name for repo in self.requested_repos if repo.graph_name not in self.requested_graph_names
-        )
-        if outside:
-            raise ValueError(f"a requested repository may not name a graph outside the requested set: {outside}")
+        the_pairs_stay_inside(self.requested_graph_names, self.requested_repos, subject="requested")
         return self
 
 
@@ -289,11 +298,7 @@ class CallerContext(BaseModel):
         repo_ids = [repo.repo_id for repo in self.authorized_repos]
         if len(set(repo_ids)) != len(repo_ids):
             raise ValueError("a repository id may appear once in the authorized repositories")
-        outside = sorted(
-            repo.graph_name for repo in self.authorized_repos if repo.graph_name not in self.authorized_graph_names
-        )
-        if outside:
-            raise ValueError(f"an authorized repository may not name a graph outside the authorized set: {outside}")
+        the_pairs_stay_inside(self.authorized_graph_names, self.authorized_repos, subject="authorized")
         return self
 
     @property

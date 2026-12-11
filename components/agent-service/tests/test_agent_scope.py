@@ -24,7 +24,6 @@ from agent.scope import (
     ScopeRefused,
     ScopeUnavailable,
     derive_caller_context,
-    is_privileged_posture,
     narrow_to_requested,
     parse_okf_scopes,
     scope_key_from_claims,
@@ -78,11 +77,21 @@ def test_a_non_scope_string_is_not_a_grant():
 
 def test_the_privilege_posture_is_the_role_or_the_admin_wildcard():
     """The bootstrap role OR the admin wildcard — the same predicate the
-    scope authority reads. A READ wildcard is not privilege."""
-    assert is_privileged_posture(_claims(realm_access={"roles": ["tools-admin"]})) is True
-    assert is_privileged_posture(_claims(okf_scopes=["okf:*:*:admin"])) is True
-    assert is_privileged_posture(_claims(okf_scopes=["okf:*:*:read"])) is False
-    assert is_privileged_posture(_claims()) is False
+    scope authority reads: ANY okf:<tenant>:*:admin grant is privilege (the
+    authority ignores the tenant and matches the repo segment), and a READ
+    wildcard is not."""
+
+    def posture(claims):
+        key = scope_key_from_claims(claims, tenant="t")
+        return key.superadmin
+
+    assert posture(_claims(realm_access={"roles": ["tools-admin"]})) is True
+    assert posture(_claims(okf_scopes=["okf:*:*:admin"])) is True
+    # The authority's rule, not a literal match: a tenant-bound wildcard is
+    # the same privilege.
+    assert posture(_claims(okf_scopes=["okf:acme:*:admin"])) is True
+    assert posture(_claims(okf_scopes=["okf:*:*:read"])) is False
+    assert posture(_claims()) is False
 
 
 def test_two_callers_with_the_same_grants_share_one_key():

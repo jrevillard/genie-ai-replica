@@ -65,7 +65,7 @@ from agent.runtime import (
 from agent.scope import DeclaredScope, ScopeMode, ScopeRefused, ScopeUnavailable, scope_key_from_claims
 from agent.sources import DocumentToolSource
 from assembly import build_stateless_adapters
-from auth import _normalized_issuer
+from auth import caller_tenant_from_claims
 from capabilities.adapters.httpx import HttpxTransport
 from capabilities.adapters.vllm import VllmModelClient
 from capabilities.contract import CallerContext, DocumentCapabilityPort, OperationBudget
@@ -312,7 +312,11 @@ def _probe_context(adapters, config: ProbeConfig) -> CallerContext:
     # The tenant through the SAME normalization the ingress uses (the
     # accepted-issuer set's canonical member): two issuer aliases of one
     # realm are one partition, exactly as a governed run's key is.
-    key = scope_key_from_claims(claims, tenant=_normalized_issuer(claims) or "probe")
+    try:
+        tenant = caller_tenant_from_claims(claims)
+    except Exception:  # noqa: BLE001 - the probe's key never decides rights: an unusable bearer is its own key
+        tenant = "probe"
+    key = scope_key_from_claims(claims, tenant=tenant)
     try:
         derived = asyncio.run(resolver.resolve(key, bearer))
     except ScopeRefused as refused:

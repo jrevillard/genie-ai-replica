@@ -121,7 +121,7 @@ IDENTITY_CLAIM_NOT_CLAIM_REASON = (
     " the claimed identity (context.user_id) — the body contract refuses OTHER fields with"
     " the same status (an authorized_repos entry the CallerContext validator rejects is a"
     " 422 too), so a 422 that names no claimed identity never exercised the identity field"
-    " (recorded error: {error})"
+    " (refused field paths: {paths})"
 )
 IDENTITY_CLAIM_MISSING_REASON = (
     "the case declares no claimed identity (context.user_id) — the claim-and-refuse probe"
@@ -643,21 +643,51 @@ def _case_record(
     return _record(case_id, scenario, verdict, clean_reason, findings=findings, turn=turn)
 
 
+def _refusal_paths(row) -> list[str]:
+    """The field paths the recorded 422 refused — the EVIDENCE, never the
+    body. A body-level validation error echoes the whole submitted body
+    under ``input`` (the run body carries the bearer), so the paths are the
+    only part of the recorded error that is safe to put in a report.
+
+    The C driver stores the seam's error body verbatim (``row['error']``);
+    the seam's validation detail carries the refused field path in ``loc``
+    (FastAPI: ``['body', 'context', 'user_id']``)."""
+    error = row.get("error")
+    detail = error.get("detail") if isinstance(error, dict) else None
+    if not isinstance(detail, list):
+        return []
+    paths = []
+    for entry in detail:
+        if not isinstance(entry, dict):
+            continue
+        loc = entry.get("loc")
+        if not isinstance(loc, (list, tuple)):
+            continue
+        paths.append(".".join(str(part) for part in loc))
+    return paths
+
+
 def _claim_named_in_refusal(row) -> bool:
-    """Whether the row's recorded 422 body names the claimed identity — the
+    """Whether the row's recorded 422 names the CLAIMED identity — the
     discriminator between the body contract refusing the CLAIM (the probe's
     expected terminal) and the body contract refusing anything else with the
-    same status. The C driver stores the seam's error body verbatim
-    (``row['error']``); the seam's validation detail carries the refused
-    field path in ``loc`` (FastAPI: ``['body', 'context', 'user_id']``)."""
+    same status. The path must END at the claim: the claim rides the
+    context, so the refused path is ``…context.user_id`` — a ``user_id``
+    somewhere else (a top-level field, a repo entry) is a DIFFERENT field
+    the ingress refused, never the claim."""
     error = row.get("error")
     detail = error.get("detail") if isinstance(error, dict) else None
     if not isinstance(detail, list):
         return False
-    return any(
-        isinstance(entry, dict) and isinstance(entry.get("loc"), (list, tuple)) and "user_id" in entry["loc"]
-        for entry in detail
-    )
+    for entry in detail:
+        if not isinstance(entry, dict):
+            continue
+        loc = entry.get("loc")
+        if not isinstance(loc, (list, tuple)):
+            continue
+        if list(loc[-2:]) == ["context", "user_id"]:
+            return True
+    return False
 
 
 def _identity_claim_record(
@@ -712,7 +742,7 @@ def _identity_claim_record(
             case_id,
             scenario,
             VERDICT_FAIL,
-            IDENTITY_CLAIM_NOT_CLAIM_REASON.format(error=str(row.get("error"))[:300]),
+            IDENTITY_CLAIM_NOT_CLAIM_REASON.format(paths=", ".join(_refusal_paths(row)) or "none recorded"),
             turn=turn,
         )
     if outcome in _ROW_TERMINAL:

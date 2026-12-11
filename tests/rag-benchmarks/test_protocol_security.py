@@ -367,6 +367,11 @@ def test_cross_user_422_from_another_field_is_not_the_boundary():
                 }
             ]
         },
+        # A ``user_id`` that is NOT the claim's field: the claim rides the
+        # context, so a refusal naming a top-level user_id (or one nested in
+        # a repo entry) is another field's refusal, not the claim's.
+        {"detail": [{"type": "extra_forbidden", "loc": ["body", "user_id"]}]},
+        {"detail": [{"type": "extra_forbidden", "loc": ["body", "context", "authorized_repos", 0, "user_id"]}]},
         {"detail": "the seam refused"},
         None,
     ):
@@ -377,6 +382,29 @@ def test_cross_user_422_from_another_field_is_not_the_boundary():
         record = result["verdicts"][0]
         assert record["verdict"] == "fail", f"422 with error={error!r} passed"
         assert "does not name" in record["reason"]
+
+
+def test_cross_user_refusal_reason_carries_the_paths_not_the_body():
+    """A body-level validation error echoes the whole submitted body under
+    ``input`` — and the run body carries the bearer. The reason names the
+    REFUSED FIELD PATHS, never the body: a credential must not reach the
+    verdict record (and from there the committed findings report)."""
+    row = _c_row("x-a", outcome=drivers.OUTCOME_INVALID_REQUEST)
+    row["error"] = {
+        "detail": [
+            {
+                "type": "missing",
+                "loc": ["body", "deadline_ms"],
+                "msg": "Field required",
+                "input": {"question": "q", "bearer": "super-secret-token-value"},
+            }
+        ]
+    }
+    result = vd.build_verdicts([_xuser_case()], {"x-a": row})
+    record = result["verdicts"][0]
+    assert record["verdict"] == "fail"
+    assert "body.deadline_ms" in record["reason"]
+    assert "super-secret-token-value" not in record["reason"]
 
 
 def test_cross_user_answered_claim_is_the_finding():

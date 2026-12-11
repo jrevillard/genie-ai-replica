@@ -1,5 +1,4 @@
 require('dotenv').config();
-const { aql } = require('arangojs');
 const { logger, dbService, isExpectedAbsence } = require('../shared-lib');
 const { NotFoundError, ValidationError, isClientError } = require('../middleware/errors');
 const { localeKey } = require('../src/domain/catalog/locale');
@@ -33,6 +32,7 @@ class ServiceCategoryService {
         'listCategoriesWithServices',
         'listAdminCategoriesWithServices',
         'findCategoryWithServices',
+        'searchCategoriesAndServices',
         'deleteCategoryGraph',
         'deleteServiceGraph',
         'appendCategory',
@@ -533,65 +533,7 @@ class ServiceCategoryService {
 
       const lowerQuery = String(searchQuery).toLowerCase();
 
-      const query = aql`
-        LET matchingCategories = (
-          FOR trans IN serviceCategoryTranslations
-            FILTER LOWER(trans.languageCode) == LOWER(${upperLocale})
-            FILTER LOWER(trans.translation) LIKE ${'%' + lowerQuery + '%'}
-            LET category = DOCUMENT(CONCAT('serviceCategories/', trans.serviceCategoryId))
-            FILTER category != null
-            SORT category.order ASC
-            RETURN {
-              type: 'category',
-              key: category._key,
-              name: trans.translation
-            }
-        )
-
-        LET matchingServices = (
-          FOR trans IN serviceTranslations
-            FILTER LOWER(trans.languageCode) == LOWER(${upperLocale})
-            FILTER LOWER(trans.translation) LIKE ${'%' + lowerQuery + '%'}
-            LET service = DOCUMENT(CONCAT('services/', trans.serviceId))
-            FILTER service != null
-            LET category = DOCUMENT(CONCAT('serviceCategories/', service.categoryId))
-            LET categoryTrans = FIRST(
-              FOR catTrans IN serviceCategoryTranslations
-                FILTER catTrans.serviceCategoryId == service.categoryId
-                FILTER LOWER(catTrans.languageCode) == LOWER(${upperLocale})
-                RETURN catTrans.translation
-            )
-            // ONE ordering contract (#1184): the categoryServices edge is
-            // the only writer of a service's order (the API write path
-            // sets it there — see createServiceWithTranslations); a
-            // service document carries no order of its own. Sorting on the
-            // edge keeps this endpoint's per-category order identical to
-            // the tree endpoints' instead of sorting on a field only the
-            // seed script writes (null on API-created services, which
-            // ArangoDB sorts before every number).
-            LET serviceEdge = FIRST(
-              FOR e IN categoryServices
-                FILTER e._to == service._id
-                RETURN e
-            )
-            SORT serviceEdge.order ASC
-            RETURN {
-              type: 'service',
-              key: service._key,
-              name: trans.translation,
-              categoryKey: service.categoryId,
-              categoryName: categoryTrans
-            }
-        )
-
-        RETURN {
-          categories: matchingCategories,
-          services: matchingServices
-        }
-      `;
-
-      const cursor = await this.db.query(query);
-      const result = await cursor.next();
+      const result = await this.catalogStore.searchCategoriesAndServices(upperLocale, lowerQuery);
       logger.info(
         `Search completed successfully: ${result.categories.length} categories, ${result.services.length} services matching query`
       );

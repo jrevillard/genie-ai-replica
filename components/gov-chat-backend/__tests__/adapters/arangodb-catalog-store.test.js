@@ -147,6 +147,20 @@ describe('adapters/arangodb catalog-store', () => {
     ).rejects.toThrow(/Duplicate languageCode/);
   });
 
+  it('searches both entity kinds and binds the locale and the term', async () => {
+    const db = fakeDb();
+    db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue({ categories: [], services: [] }) });
+
+    await expect(createCatalogStore({ getDb: () => db }).searchCategoriesAndServices('FR', 'tax')).resolves.toEqual({
+      categories: [],
+      services: []
+    });
+
+    const [template] = db.query.mock.calls[0];
+    expect(template.query.match(/LOWER\(@/g).length).toBeGreaterThanOrEqual(2);
+    expect(Object.values(template.bindVars)).toEqual(expect.arrayContaining(['FR', '%tax%']));
+  });
+
   it('runs the GC pass only on an explicit replace', async () => {
     const db = fakeDb();
 

@@ -139,7 +139,6 @@ describe('ChatHistoryService', () => {
       expect(mockDb.collection).toHaveBeenCalledWith('conversations');
       expect(mockDb.collection).toHaveBeenCalledWith('messages');
       expect(mockDb.collection).toHaveBeenCalledWith('userConversations');
-      expect(mockDb.collection).toHaveBeenCalledWith('conversationCategories');
       expect(mockDb.collection).toHaveBeenCalledWith('queryMessages');
       expect(chatHistoryService.initialized).toBe(true);
     });
@@ -844,6 +843,46 @@ describe('ChatHistoryService', () => {
         await chatHistoryService.linkQueryToConversation('query-1', 'conv-1', 'msg-1', { confidenceScore: '' });
 
         expect(mockQueryMessages.save.mock.calls[0][0].confidenceScore).toBe(1.0);
+      });
+    });
+
+    describe('category sync', () => {
+      async function linkWithCategory({ edgeExists, name }) {
+        mockMessages.document.mockResolvedValueOnce({ _key: 'msg-1', conversationId: 'conv-1' });
+        mockDb.query.mockResolvedValueOnce(createMockCursor([])); // query doc
+        mockDb.collection.mockImplementation((n) =>
+          n === 'queries'
+            ? Object.assign(createMockCollection(), {
+                document: jest.fn().mockResolvedValue({ _key: 'q1', categoryId: 'cat1' })
+              })
+            : createMockCollection()
+        );
+        const store = chatHistoryService.conversationStore;
+        jest.spyOn(store, 'ensureMessageQueryLink').mockResolvedValue({ created: true, link: { _key: 'e1' } });
+        jest.spyOn(store, 'hasConversationCategory').mockResolvedValue(edgeExists);
+        jest.spyOn(store, 'findCategoryName').mockResolvedValue(name);
+        const saveCat = jest.spyOn(store, 'saveConversationCategory').mockResolvedValue({});
+        const update = jest.spyOn(store, 'updateConversationFields').mockResolvedValue({});
+
+        await chatHistoryService.linkQueryToConversation('q1', 'conv-1', 'msg-1');
+        return { saveCat, update };
+      }
+
+      it('syncs the name and the edge when the category resolves', async () => {
+        const { saveCat, update } = await linkWithCategory({ edgeExists: false, name: 'Health' });
+        expect(update).toHaveBeenCalledWith('conv-1', { category: 'Health' });
+        expect(saveCat).toHaveBeenCalled();
+      });
+
+      it('skips the sync when the edge already exists', async () => {
+        const { saveCat, update } = await linkWithCategory({ edgeExists: true, name: 'Health' });
+        expect(update).not.toHaveBeenCalled();
+        expect(saveCat).not.toHaveBeenCalled();
+      });
+
+      it('writes no edge toward a category that does not resolve', async () => {
+        const { saveCat } = await linkWithCategory({ edgeExists: false, name: undefined });
+        expect(saveCat).not.toHaveBeenCalled();
       });
     });
 

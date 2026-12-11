@@ -41,7 +41,6 @@ class ChatHistoryService {
       this.conversations = this.db.collection('conversations');
       this.messages = this.db.collection('messages');
       this.userConversations = this.db.collection('userConversations');
-      this.conversationCategories = this.db.collection('conversationCategories');
       this.queryMessages = this.db.collection('queryMessages');
 
       // The conversation-store port's connector, shape-checked at wiring: a
@@ -594,13 +593,17 @@ class ChatHistoryService {
         const categoryName = await this.conversationStore.findCategoryName(query.categoryId);
         if (categoryName) {
           await this.conversationStore.updateConversationFields(conversationId, { category: categoryName });
+          await this.conversationStore.saveConversationCategory({
+            conversationKey: conversationId,
+            categoryId: query.categoryId,
+            relevanceScore: 1.0
+          });
+          logger.info(`Updated conversation ${conversationId} with category from query: ${query.categoryId}`);
+        } else {
+          // No name, no edge: a link to a category that does not resolve is
+          // worse than none (it makes every later link skip the sync).
+          logger.warn(`Unknown category ${query.categoryId} on query ${queryId}: conversation left uncategorized`);
         }
-        await this.conversationStore.saveConversationCategory({
-          conversationKey: conversationId,
-          categoryId: query.categoryId,
-          relevanceScore: 1.0
-        });
-        logger.info(`Updated conversation ${conversationId} with category from query: ${query.categoryId}`);
       }
 
       return edge;

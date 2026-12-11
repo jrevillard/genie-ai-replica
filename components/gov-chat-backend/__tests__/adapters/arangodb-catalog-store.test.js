@@ -135,7 +135,12 @@ describe('adapters/arangodb catalog-store', () => {
       const query = jest.fn().mockResolvedValue({});
       const collections = {};
       const collection = jest.fn((name) => (collections[name] ||= { remove: jest.fn().mockResolvedValue(removed) }));
-      return { query, collection, collections };
+      const trx = {
+        step: jest.fn(async (fn) => fn()),
+        commit: jest.fn(),
+        abort: jest.fn().mockResolvedValue(undefined)
+      };
+      return { query, collection, collections, beginTransaction: jest.fn().mockResolvedValue(trx), trx };
     }
 
     it('removes a category cascade in graph-safe order, then the document', async () => {
@@ -182,14 +187,16 @@ describe('adapters/arangodb catalog-store', () => {
     });
 
     it('answers the domain 404, with the driver cause, when the document vanished', async () => {
-      const db = fakeDb();
+      const db = fakeDeleteDb({ _key: 's1' });
       const driverError = Object.assign(new Error('document not found'), { code: 404, errorNum: 1202 });
-      db.collection.mockImplementation(() => ({ remove: jest.fn().mockRejectedValue(driverError) }));
+      db.collection('services').remove.mockRejectedValue(driverError);
 
       await expect(createCatalogStore({ getDb: () => db }).deleteServiceGraph('s1')).rejects.toMatchObject({
         statusCode: 404,
         cause: driverError
       });
+      // Nothing commits when the document is gone.
+      expect(db.trx.commit).not.toHaveBeenCalled();
     });
   });
 });

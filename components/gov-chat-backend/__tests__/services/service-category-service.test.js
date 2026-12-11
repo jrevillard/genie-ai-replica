@@ -94,7 +94,13 @@ beforeEach(() => {
       };
       return map[name] || createMockCollection();
     }),
-    query: jest.fn()
+    query: jest.fn(),
+    // The connector's cascades run in one stream transaction.
+    beginTransaction: jest.fn().mockResolvedValue({
+      step: jest.fn(async (fn) => fn()),
+      commit: jest.fn().mockResolvedValue(undefined),
+      abort: jest.fn().mockResolvedValue(undefined)
+    })
   };
 
   dbService.getConnection.mockResolvedValue(mockDb);

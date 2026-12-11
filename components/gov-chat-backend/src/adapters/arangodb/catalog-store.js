@@ -5,6 +5,7 @@
 const { aql } = require('arangojs');
 const { drain } = require('./cursor');
 const { documentKey } = require('./document-key');
+const { inTransaction } = require('./transaction');
 const { isExpectedAbsence } = require('../../../shared-lib/arango-absence');
 const { NotFoundError } = require('../../domain/errors');
 
@@ -78,17 +79,14 @@ function createCatalogStore({ getDb }) {
   // (which carries `code` but no statusCode, so the HTTP layer would answer
   // 500). The driver error rides as `cause`: "vanished between the check and
   // the write" stays distinguishable from an id that never existed.
-  const removeOr404 = async (collectionName, key, label) => {
-    try {
-      return await getDb().collection(collectionName).remove(documentKey(key));
-    } catch (error) {
-      if (isExpectedAbsence(error)) {
-        const absence = new NotFoundError(`${label} ${key} not found`);
-        absence.cause = error;
-        throw absence;
-      }
-      throw error;
+  // Only a bare key or this collection's own prefix names a document here:
+  // a copied id from another collection is a miss, never another entity.
+  const strictKey = (id, collection, label) => {
+    const key = documentKey(id);
+    if (typeof id === 'string' && id.includes('/') && id !== `${collection}/${key}`) {
+      throw new NotFoundError(`${label} ${id} not found`);
     }
+    return key;
   };
 
   return {
@@ -349,76 +347,133 @@ function createCatalogStore({ getDb }) {
     // edges, then the document.
     async deleteCategoryGraph(categoryKey) {
       const db = getDb();
-      const key = documentKey(categoryKey);
+      const key = strictKey(categoryKey, 'serviceCategories', 'Category');
       const categoryId = `serviceCategories/${key}`;
 
-      await db.query(aql`
+      // One unit: the whole cascade commits or nothing does.
+      return inTransaction(
+        db,
+        [
+          'serviceTranslations',
+          'serviceTranslationsEdge',
+          'categoryServices',
+          'services',
+          'serviceCategoryTranslations',
+          'serviceCategoryTranslationsEdge',
+          'serviceCategories'
+        ],
+        async (trx) => {
+          await trx.step(() =>
+            db.query(aql`
         FOR edge IN categoryServices
           FILTER edge._from == ${categoryId}
           LET service = DOCUMENT(edge._to)
           FOR trans IN serviceTranslations
             FILTER trans.serviceId == service._key
             REMOVE trans IN serviceTranslations
-      `);
+      `)
+          );
 
-      await db.query(aql`
+          await trx.step(() =>
+            db.query(aql`
         FOR edge IN categoryServices
           FILTER edge._from == ${categoryId}
           LET service = DOCUMENT(edge._to)
           FOR tedge IN serviceTranslationsEdge
             FILTER tedge._from == service._id
             REMOVE tedge IN serviceTranslationsEdge
-      `);
+      `)
+          );
 
-      await db.query(aql`
+          await trx.step(() =>
+            db.query(aql`
         FOR edge IN categoryServices
           FILTER edge._from == ${categoryId}
           LET service = DOCUMENT(edge._to)
           REMOVE edge IN categoryServices
           REMOVE service IN services
-      `);
+      `)
+          );
 
-      await db.query(aql`
+          await trx.step(() =>
+            db.query(aql`
         FOR trans IN serviceCategoryTranslations
           FILTER trans.serviceCategoryId == ${key}
           REMOVE trans IN serviceCategoryTranslations
-      `);
+      `)
+          );
 
-      await db.query(aql`
+          await trx.step(() =>
+            db.query(aql`
         FOR edge IN serviceCategoryTranslationsEdge
           FILTER edge._from == ${categoryId}
           REMOVE edge IN serviceCategoryTranslationsEdge
-      `);
+      `)
+          );
 
-      return removeOr404('serviceCategories', key, 'Category');
+          return trx.step(async () => {
+            try {
+              return await db.collection('serviceCategories').remove(key);
+            } catch (error) {
+              if (isExpectedAbsence(error)) {
+                const absence = new NotFoundError(`Category ${key} not found`);
+                absence.cause = error;
+                throw absence;
+              }
+              throw error;
+            }
+          });
+        }
+      );
     },
 
     // The cascade delete of a service: its translation rows, their graph
     // edges, the category edge, then the document.
     async deleteServiceGraph(serviceKey) {
       const db = getDb();
-      const key = documentKey(serviceKey);
+      const key = strictKey(serviceKey, 'services', 'Service');
       const serviceId = `services/${key}`;
 
-      await db.query(aql`
-        FOR trans IN serviceTranslations
-          FILTER trans.serviceId == ${key}
-          REMOVE trans IN serviceTranslations
-      `);
-
-      await db.query(aql`
-        FOR edge IN serviceTranslationsEdge
-          FILTER edge._from == ${serviceId}
-          REMOVE edge IN serviceTranslationsEdge
-      `);
-
-      await db.query(aql`
-        FOR edge IN categoryServices
-          FILTER edge._to == ${serviceId}
-          REMOVE edge IN categoryServices
-      `);
-
-      return removeOr404('services', key, 'Service');
+      // One unit: the whole cascade commits or nothing does.
+      return inTransaction(
+        db,
+        ['serviceTranslations', 'serviceTranslationsEdge', 'categoryServices', 'services'],
+        async (trx) => {
+          await trx.step(() =>
+            db.query(aql`
+              FOR trans IN serviceTranslations
+                FILTER trans.serviceId == ${key}
+                REMOVE trans IN serviceTranslations
+            `)
+          );
+          await trx.step(() =>
+            db.query(aql`
+              FOR edge IN serviceTranslationsEdge
+                FILTER edge._from == ${serviceId}
+                REMOVE edge IN serviceTranslationsEdge
+            `)
+          );
+          await trx.step(() =>
+            db.query(aql`
+              FOR edge IN categoryServices
+                FILTER edge._to == ${serviceId}
+                REMOVE edge IN categoryServices
+            `)
+          );
+          return trx.step(async () => {
+            try {
+              return await db.collection('services').remove(key);
+            } catch (error) {
+              if (isExpectedAbsence(error)) {
+                const absence = new NotFoundError(`Service ${key} not found`);
+                absence.cause = error;
+                throw absence;
+              }
+              throw error;
+            }
+          });
+        }
+      );
     }
   };
 }

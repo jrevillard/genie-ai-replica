@@ -226,7 +226,13 @@ class AdminDashboardService {
       const previousMau = await this.activeUsers.countUniqueActiveUsers(twoMonthsAgoDate, oneMonthAgoDate);
       logger.debug(`Previous MAUs (from ${twoMonthsAgoDate} to ${oneMonthAgoDate}): ${previousMau}`);
 
-      activeUsersTrend = previousMau ? (((activeUsersValue - previousMau) / previousMau) * 100).toFixed(2) : null;
+      // A zero baseline is a measurement: the percent change is undefined
+      // there, so it is reported as no trend -- but the two zeros are told
+      // apart by the presence test, not by falsiness.
+      activeUsersTrend =
+        previousMau != null && previousMau !== 0
+          ? (((activeUsersValue - previousMau) / previousMau) * 100).toFixed(2)
+          : null;
       logger.debug(
         `MAUs Trend Calculation: currentMAUs=${activeUsersValue}, previousMAUs=${previousMau}, activeUsersTrend=${activeUsersTrend}%`
       );
@@ -243,9 +249,10 @@ class AdminDashboardService {
       const lastMonthAvgTime = lastMonthQueriesStats.avgTime;
       logger.debug(`Last month's average response time (in milliseconds): ${lastMonthAvgTime}`);
 
-      responseTimeTrend = lastMonthAvgTime
-        ? (((queriesStats.avgTime - lastMonthAvgTime) / lastMonthAvgTime) * 100).toFixed(2)
-        : null;
+      responseTimeTrend =
+        lastMonthAvgTime != null && lastMonthAvgTime !== 0
+          ? (((queriesStats.avgTime - lastMonthAvgTime) / lastMonthAvgTime) * 100).toFixed(2)
+          : null;
       logger.debug(
         `Response Time Trend Calculation: currentAvgTime=${queriesStats.avgTime}, lastMonthAvgTime=${lastMonthAvgTime}, responseTimeTrend=${responseTimeTrend}%`
       );

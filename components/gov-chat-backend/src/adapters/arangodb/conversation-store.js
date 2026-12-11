@@ -3,6 +3,7 @@
 // its logging and error policy.
 const { aql } = require('arangojs');
 const { documentKey } = require('./document-key');
+const { QUERIES_COLLECTION } = require('./collections');
 const { drain } = require('./cursor');
 const { inTransaction } = require('./transaction');
 const { NotFoundError } = require('../../domain/errors');
@@ -24,7 +25,7 @@ const lastMessageOf = (convRef) => aql`
 const queryLinkTraversal = (messageRef) => aql`
   FOR edge IN queryMessages
     FILTER edge._to == ${messageRef}
-    FOR q IN queries
+    FOR q IN queries // the literal: an interpolated name would become a bind value
       FILTER q._id == edge._from
 `;
 
@@ -589,7 +590,7 @@ function createConversationStore({ getDb }) {
     async findQuery(queryId) {
       const key = queryDocKey(queryId);
       try {
-        return await getDb().collection('queries').document(key);
+        return await getDb().collection(QUERIES_COLLECTION).document(key);
       } catch (error) {
         // 1202 = document not found; a 404 for a missing collection or
         // database is an infrastructure fault and stays a 500.

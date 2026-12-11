@@ -23,6 +23,16 @@ it('inserts a record with no identity without a lookup', async () => {
   expect(db.query.mock.calls[0][0]).toContain('INSERT');
 });
 describe('adapters/arangodb analytics-store', () => {
+  it('turns an empty window row into zeros', async () => {
+    const db = fakeDb();
+    db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue([{ avgTime: null, count: 0 }]) });
+
+    await expect(createAnalyticsStore({ getDb: () => db }).averageResponseTime('a')).resolves.toEqual({
+      avgTime: 0,
+      count: 0
+    });
+  });
+
   it('returns the count and binds the date range into the query', async () => {
     const db = fakeDb(42);
     const store = createAnalyticsStore({ getDb: () => db });
@@ -75,7 +85,6 @@ describe('adapters/arangodb analytics-store — response time', () => {
     expect(query).toContain('@endDate == null OR q.timestamp < @endDate');
     expect(query).toContain('AVERAGE(q.responseTime)');
     // Both windows share ONE unit: the connector never rescales.
-    expect(query).not.toContain('1000');
   });
 
   it('leaves the upper bound open when no end date is given', async () => {

@@ -1,6 +1,6 @@
 // The ArangoDB connector of the analytics-store port. It owns the AQL, the
-// `analytics` collection name and the projections; the consuming service keeps
-// its date policy, logging and its own error handling.
+// collection names it reads (`analytics`, `queries`) and the projections; the
+// consuming service keeps its date policy, logging and its own error handling.
 const { ANALYTICS_COLLECTION, QUERIES_COLLECTION } = require('./collections');
 const { drain } = require('./cursor');
 const COUNT_UNIQUE_USERS_AQL = `

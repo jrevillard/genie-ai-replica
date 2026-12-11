@@ -53,7 +53,7 @@ numeric default exists anywhere in the enforcement path.
 | `AGENT_TOOL_MAX_RESULTS` | per-operation result count (the port's `OperationBudget.max_results`) |
 | `AGENT_TOOL_MAX_RESULT_BYTES` | per-operation result size, truncate-and-flag (the port's `OperationBudget.max_result_bytes`) |
 | `AGENT_RUN_SYSTEM_PROMPT` | optional two-tier prompt override; empty = the governed default |
-| `AGENT_LANE_SLOTS`, `AGENT_LANE_LOCK_PATH` | the admission lane: the slot count, and the base path the slot files live under (declared by the deployment — compose, the `env` template, ansible; on Kubernetes the chart value `agent.laneSlots`; shared by every request mode) |
+| `AGENT_LANE_SLOTS`, `AGENT_LANE_HEARTBEAT_MS`, `AGENT_LANE_LEASE_FRESH_MS` | the admission lane: the GLOBAL slot count, and the lease heartbeat pair — how often a run renews its claim, and how long an unrenewed claim stays unstealable (declared by the deployment — compose, the `env` template, ansible; on Kubernetes the chart values `agent.laneSlots` / `agent.laneHeartbeatMs` / `agent.laneLeaseFreshMs`; shared by every request mode) |
 
 Everything counts on the enforcing side: retries, tool calls and
 auxiliary model calls all claim the same monitor, and a refused dispatch
@@ -137,34 +137,38 @@ reserves, so the pair holds by construction when the timeout is set from
 the same numbers. A long agent run must surface as the agent's own honest
 `budget_exhausted`/`run_error`, never as a BFF timeout.
 
-## One replica, one pool, the 429
+## One store, one pool, the 429
 
-Iteration-1 deployment contract (compose `deploy.replicas` gated by
-`AGENT_ENABLED`, 0 or 1): agent-service runs at EXACTLY ONE replica, so
-the flock slot pool (`AGENT_LANE_SLOTS` slot files under
-`AGENT_LANE_LOCK_PATH`) is the global admission bound. The pool is the
-slot FILES — the run surface's lane and the no-agent pipeline's lane are
-separate instances over the same files, one pool. Every request mode
-passes through the same lane.
+The admission bound is the slot pool in the agent's OWN ArangoDB store
+(ADR-017 D7, issue #2406): `AGENT_LANE_SLOTS` slot docs in the
+`agentLaneSlots` collection, one pool shared by EVERY replica. A run
+claims a slot by conditional write (its own, or one past its freshness
+window — lazy reclaim, no reaper), renews it on a heartbeat
+(`AGENT_LANE_HEARTBEAT_MS`) keyed on the owner token (replica id + claim
+nonce), and release removes the claim by owner at run end. A renewal
+matching nothing means the lease was lost (stolen or expired-past-claim)
+and the run aborts through its own cancellation path — never continuing
+on a slot another replica owns. A run whose renewal cannot reach the
+store retries: nobody can steal while the store cannot answer either
+side. The chart serves the fixed TWO-replica posture (ADR-018 R1) behind
+a PodDisruptionBudget, with a 90-second stop grace so a rollout lets the
+current turn finish.
 
 Saturation behavior: when every slot is held, `POST /v1/runs` answers
 **`429`** (JSON `{"error": "admission_refused", ...}`, `Retry-After: 1`)
 BEFORE any stream byte or stage runs. Refusal, never queueing — the
 slots turn over with the runs they bound, and the honest signal is "busy
-now". A caller retries on the `Retry-After` hint.
+now". A caller retries on the `Retry-After` hint. The bound is GLOBAL:
+replicas share it and do not multiply it.
 
-Scaling beyond one replica requires an explicitly shared coordination
-mechanism with failure/lease semantics (deferred per AD-6) — a second
-replica today would silently double the pool.
-
-**Sizing the lane.** The pool is sized by the deployment: both knobs are
+**Sizing the lane.** The pool is sized by the deployment: the knobs are
 declared in every deployment channel, so an operator sizes the lane where
-the lane is configured (`AGENT_LANE_SLOTS` the slot count,
-`AGENT_LANE_LOCK_PATH` the base path the slot files live under — slot 0
-keeps the base name, slot `i` adds `.i`). Values below `1` are clamped up
-to `1` by the code — `AGENT_LANE_SLOTS=0` does NOT take the lane offline;
-a deployment that wants no runs scales the agent-service itself (drop the
-`agent` profile / set the replicas gate to `0`).
+the lane is configured (`AGENT_LANE_SLOTS` the GLOBAL slot count;
+per-replica fairness is `laneSlots / replicas`, and every replica can
+carry the whole bound alone — HPA is deferred). Values below `1` are
+clamped up to `1` by the code — `AGENT_LANE_SLOTS=0` does NOT take the
+lane offline; a deployment that wants no runs scales the agent-service
+itself (drop the `agent` profile / set the replicas gate to `0`).
 
 Two rules follow, and both are measured:
 

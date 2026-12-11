@@ -152,7 +152,10 @@ const keycloakAuthMiddleware = {
           // token with a past `exp` is classified TOKEN_EXPIRED from the
           // UNVERIFIED payload (the client contract pins that ordering) but
           // carries no marker: probing it would turn an unauthenticated flood
-          // into one outbound Keycloak GET per request.
+          // into one outbound Keycloak GET per request. The marker's key is
+          // the verifier's OWN export — the two components shared a bare
+          // string, so a rename on either side left both suites green while
+          // every genuine expiry silently stopped probing.
           // tokenIssuer comes from the UNVERIFIED payload. Today the shared
           // verifier resolves the issuer map BEFORE reporting expiry, so a
           // TOKEN_EXPIRED error always names an already-trusted iss — this
@@ -164,7 +167,7 @@ const keycloakAuthMiddleware = {
             token &&
             tokenIssuer &&
             tokenPayload &&
-            err.details?.signatureVerified === true &&
+            err.details?.[keycloakAuthService.SIGNATURE_VERIFIED_DETAIL] === true &&
             keycloakAuthService.getConfiguredIssuers().includes(tokenIssuer)
           ) {
             const statusResult = await keycloakAuthService.checkUserStatusInKeycloak(token, tokenIssuer);

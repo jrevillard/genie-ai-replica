@@ -1,0 +1,26 @@
+{{- /* The agent tier's PodDisruptionBudget (ADR-018 R1): the HA posture
+  is TWO replicas, and a voluntary eviction (a node drain, an upgrade)
+  must never take the tier below one serving replica. The gate reads the
+  ARITHMETIC, not presence: minAvailable is the resolved replica count
+  minus one, so a budget and its deployment can never disagree. The
+  generic generator (templates/_lib/_pdb-generator.tpl) covers only the
+  services.* namespace — the agent tier is values-gated outside it and
+  carries its own. */ -}}
+{{- $agent := .Values.agent | default dict -}}
+{{- if eq true (index $agent "enabled") -}}
+{{- $agentServer := $agent.server | default dict -}}
+{{- $replicas := int ($agentServer.replicas | default 2) -}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "genieai-common.fullname" . }}-agent-service-pdb
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "agent-service") | nindent 4 }}
+spec:
+  minAvailable: {{ sub $replicas 1 }}
+  selector:
+    matchLabels:
+      {{- include "genieai-common.serviceSelector" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "agent-service") | nindent 6 }}
+{{- end -}}

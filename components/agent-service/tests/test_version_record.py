@@ -24,6 +24,7 @@ from conftest import (
     orchestrator_config,
     peer_missing,
 )
+from fixtures.local_lane import LocalLane
 
 from agent.config import NoAgentConfig
 from agent.events import AgentEvent
@@ -41,7 +42,6 @@ from agent.version_record import (
 )
 from capabilities.adapters.vllm import VllmModelClient, VllmTransientError
 from capabilities.model import ModelTurn
-from lane import AdmissionLane
 from tool_catalog import DeclaredSource, build_tool_source_factory, load_catalog
 
 # ---------------------------------------------------------------------
@@ -232,7 +232,7 @@ def _orchestrator_with(model, port, tmp_path):
     )
     return RequestOrchestrator(
         config=orchestrator_config(),
-        lane=AdmissionLane(1, str(tmp_path / "lane.lock")),
+        lane=LocalLane(1),
         model_client=model,
         tool_source_factory=build_tool_source_factory(
             catalog=catalog,
@@ -321,7 +321,7 @@ def test_the_pre_loop_failure_path_emits_the_record(tmp_path):
 
     orchestrator = RequestOrchestrator(
         config=orchestrator_config(),
-        lane=AdmissionLane(1, str(tmp_path / "lane.lock")),
+        lane=LocalLane(1),
         model_client=ScriptedLoopModel((ModelTurn(content="never reached"),)),
         tool_source_factory=broken_factory,
         metadata_source=FakeMetadataSource(),

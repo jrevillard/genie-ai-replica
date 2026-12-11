@@ -70,13 +70,15 @@
 {{- if not (and (kindIs "bool" $servicesDocRepo.enabled) $servicesDocRepo.enabled) -}}
 {{- fail "agent.enabled is true but services.documentRepository.enabled is not: the agent's port assembly requires the document repository (AGENT_DOCREPO_URL) - switch the document repository on, or the agent tier off" -}}
 {{- end -}}
-{{- /* The tier is SINGLE-REPLICA by contract, and this is the enforcement
-  of it (values.yaml documents the why): the admission lane is a flock
-  slot pool INSIDE the container, so a second replica would own its own
-  pool and the global concurrency bound would silently double — two pods
-  each admitting what the chart and the tier gate claim only one may. */ -}}
-{{- if ne (int ($agentServer.replicas | default 1)) 1 -}}
-{{- fail "agent.server.replicas must stay 1: the admission lane is a flock slot pool inside the container - a second replica owns its own pool and the global bound doubles silently" -}}
+{{- /* The tier's HA posture (ADR-018 R1): the admission lane is a
+  store-backed GLOBAL bound (ADR-017 D7 — one slot pool the replicas
+  share, claimed by conditional write), so the single-replica pin is
+  gone. The deployment serves TWO replicas behind a PodDisruptionBudget
+  (templates/agent/pod-disruption-budget.yaml), and every replica can
+  carry the whole agent.laneSlots bound alone. HPA is deferred. */ -}}
+{{- $agentReplicas := int ($agentServer.replicas | default 2) -}}
+{{- if lt $agentReplicas 2 -}}
+{{- fail "agent.server.replicas must be at least 2: the admission lane is a store-backed global bound (ADR-017 D7) and the posture is two replicas with a PodDisruptionBudget (ADR-018 R1)" -}}
 {{- end -}}
 {{- /* The operator's own env rows (agent.server.env): the surface every
   mandatory knob below is set through, and the same rows the deployment's
@@ -378,7 +380,8 @@ error. */ -}}
     (dict "name" "AGENT_MEMORY_ITEM_MAX_BYTES" "value" "1024")
     (dict "name" "AGENT_MEMORY_TIMEOUT_MS" "value" "2000")
     (dict "name" "AGENT_LANE_SLOTS" "value" ($agent.laneSlots | default 1 | toString))
-    (dict "name" "AGENT_LANE_LOCK_PATH" "value" "/tmp/agent-service-lane.lock")
+    (dict "name" "AGENT_LANE_HEARTBEAT_MS" "value" ($agent.laneHeartbeatMs | default 10000 | toString))
+    (dict "name" "AGENT_LANE_LEASE_FRESH_MS" "value" ($agent.laneLeaseFreshMs | default 60000 | toString))
     (dict "name" "TRANSLATION_SERVICE_HOST_IP" "value" "vllm-translation")
     (dict "name" "TRANSLATION_SERVICE_PORT" "value" "9031")
     (dict "name" "VLLM_TRANSLATION_MODEL_ID" "value" "google/gemma-3-4b-it")
@@ -505,11 +508,12 @@ error. */ -}}
 {{- $svcVals := dict
     "image" (merge (deepCopy ($agentServer.image | default dict)) (dict "tag" (include "genieai-umbrella.agentImageTag" (dict "root" . "serviceTag" (($agentServer.image).tag | default "")))))
     "port" $port
-    "replicas" (int ($agentServer.replicas | default 1))
+    "replicas" (int ($agentServer.replicas | default 2))
     "resources" ($agentServer.resources | default dict)
     "securityContext" ($agentServer.securityContext | default dict)
     "volumes" (list (dict "name" "tool-catalog" "configMap" (dict "name" "agent-tool-catalog")))
     "volumeMounts" (list (dict "name" "tool-catalog" "mountPath" "/app/config" "readOnly" true))
+    "terminationGracePeriodSeconds" 90
     "env" $finalEnv
     "probes" (dict
       "readiness" (dict "httpGet" (dict "path" "/ready" "port" $port) "initialDelaySeconds" 10 "periodSeconds" 30 "timeoutSeconds" 10 "failureThreshold" 3)

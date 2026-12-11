@@ -39,6 +39,7 @@ from conftest import (
     orchestrator_config,
     run_budget,
 )
+from fixtures.local_lane import LocalLane
 
 from agent.budget import RunBudgetMonitor
 from agent.events import AgentEvent
@@ -60,7 +61,6 @@ from capabilities.contract import (
     QueryPreparationStatus,
 )
 from capabilities.model import ModelTurn, ToolCallRequest
-from lane import AdmissionLane
 from measurement.probe import PROBE_SYSTEM_PROMPT
 from preparation.config import PreparationConfig
 from preparation.prepare import PreparationResult, QueryPreparer
@@ -467,7 +467,7 @@ def test_an_absent_abstention_sink_passes_none_to_the_port():
 def _orchestrator(model, port, tmp_path, *, preparer_factory=None, config=None):
     return RequestOrchestrator(
         config=config if config is not None else orchestrator_config(),
-        lane=AdmissionLane(1, str(tmp_path / "lane.lock")),
+        lane=LocalLane(1),
         model_client=model,
         tool_source_factory=document_source_factory(lambda context, bearer: port),
         metadata_source=FakeMetadataSource(),

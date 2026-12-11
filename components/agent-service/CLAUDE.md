@@ -24,7 +24,7 @@ leak goes red and closing a leak goes red until the list shrinks with it.
 
 | Layer | What it is | Where |
 |---|---|---|
-| **HOST** | composition root + telemetry wiring | `app.py`, `assembly.py`, `lane.py`, `tracing.py`, `tool_catalog.py`, `skills_catalog.py`, `repo_layout.py` |
+| **HOST** | composition root + telemetry wiring | `app.py`, `auth.py`, `assembly.py`, `lane.py`, `tracing.py`, `tool_catalog.py`, `skills_catalog.py`, `repo_layout.py` |
 | **CORE** | decides | `agent/`, `pipelines/`, `preparation/`, and the contract modules of `capabilities/` |
 | **CAPABILITY** | the search capability | `capabilities/search_knowledge.py` |
 | **LEAF ADAPTERS** | reach the outside | `capabilities/adapters/` |
@@ -48,8 +48,8 @@ only the ports. The code that DECIDES never imports the code that REACHES
 | `measurement/` | the bounded smoke probe, the comparison harnesses and the config-B pipeline (evidence producers, not production paths). The architecture test names these surfaces as their own layer: a harness that assembles its own runtime to verify a deployment is NOT core. Config B — preparation → search_knowledge → prompt → one generation → verdict — lives in `measurement/noagent/`: it has no serving caller, so the core may not import it. |
 | `tests/` | pytest suite mirroring the module names. |
 | `app.py` | FastAPI surface: admission, stream, cancellation. Lazy per-process assembly. |
+| `auth.py` | the run ingress's authentication: the caller's own Keycloak bearer, validated against the realm's JWKS (cached, single-flight). |
 | `assembly.py` | the port assembly: builds the adapters and binds a caller's context to them. |
-| `lane.py` | the admission lane (flock slot pool on the host filesystem). |
 | `tool_catalog.py` / `skills_catalog.py` | the deployment-owned catalogs the HOST loads and validates. |
 | `repo_layout.py` | one walk-up rule that lets tests/harnesses resolve peers outside this component (#2309). |
 
@@ -87,13 +87,16 @@ only the ports. The code that DECIDES never imports the code that REACHES
 - **The SEAM stream**: the envelope in `agent/events.py` is the service's
   whole output. The BFF's `tests/test_wire_contract.py` guards the
   vocabulary drift, so a rename here fails the agent-service lane too.
-- **Admission**: a run is admitted through the flock slot pool BEFORE any
+- **Admission**: a run is admitted through the store slot pool BEFORE any
   stream byte exists. Saturated lane → `429` (JSON naming the saturation,
   `Retry-After`), missing budget knobs → `503` naming every missing knob,
   malformed request → `422`. Refusal, never queueing.
-- **Single-replica contract**: the lane is an intra-container bound; the
-  deployment flags `replicas` 0/1. Scaling beyond one replica needs shared
-  coordination (ADR-017 moves this to a database-backed bound).
+- **Multi-replica posture** (ADR-018 R1): the lane is a store-backed GLOBAL bound
+  (ADR-017 D7 — the conditional-write slot pool in the agent's own
+  `agentLaneSlots` collection, lazy reclaim, heartbeat renewal, no
+  reaper); the chart serves TWO replicas behind a PodDisruptionBudget and
+  `capabilities/adapters/lane.py` is the leaf adapter implementing the
+  port (`agent/lane.py`).
 - **Runtime selection**: `AGENT_RUNTIME_ID` names the driver in
   `agent/runtimes/` and is REQUIRED — an unset (or blank) value refuses,
   there is no default runtime to fall back to. The runtime is resolved at

@@ -38,6 +38,7 @@ from conftest import (
     wait_for_record,
 )
 from fastapi.testclient import TestClient
+from fixtures.local_lane import LocalLane
 
 import app as app_module
 from agent.continuation import parse_continuation, serialize_continuation
@@ -49,7 +50,6 @@ from agent.sources import DocumentToolSource, McpToolBinding, McpToolSource
 from assembly import build_web_search_port
 from capabilities.contract import CallerContext, PreparedQuery, QueryPreparationStatus
 from capabilities.model import ModelTurn, ToolCallRequest
-from lane import AdmissionLane
 from preparation.prepare import PreparationResult
 from tool_catalog import DeclaredSource, build_tool_source_factory, load_catalog
 
@@ -81,7 +81,7 @@ def _runtime(model, tmp_path, lane=None, memory_store=None, legacy_graph_name=""
     lane whose path the test controls). ``memory_store`` wires the memory
     leg (the episodic persist's own surface)."""
     if lane is None:
-        lane = AdmissionLane(1, str(tmp_path / "lane.lock"))
+        lane = LocalLane(1)
     catalog = load_catalog(
         SHIPPED_CATALOG,
         served_names={DocumentToolSource.source_id: DocumentToolSource.served_tool_names},
@@ -132,12 +132,16 @@ async def drain(gen, sink=None):
 
 
 def test_a_saturated_lane_answers_429_before_any_stream_byte(tmp_path, monkeypatch):
-    lane = AdmissionLane(1, str(tmp_path / "lane.lock"))
-    monkeypatch.setattr(app_module, "_RUNTIME", _runtime(ScriptedLoopModel(multihop_turns()), tmp_path))
+    lane = LocalLane(1)
+    # The lane is INJECTED (the #2181 pattern): the store-backed pool has
+    # no shared host path a second lane instance could coincide with —
+    # saturation is a property of the ONE lane the surface admits
+    # through.
+    monkeypatch.setattr(app_module, "_RUNTIME", _runtime(ScriptedLoopModel(multihop_turns()), tmp_path, lane=lane))
 
     async def scenario():
-        # The slot is held OUTSIDE the app's process plumbing — the pool is
-        # the slot files, so the app's own lane instance sees it held.
+        # The slot is held OUTSIDE the app's request plumbing, through the
+        # lane the surface admits through.
         async with lane.acquire():
             with TestClient(app_module.app) as client:
                 return client.post("/v1/runs", json=BODY)
@@ -158,7 +162,7 @@ def test_a_lane_refusal_is_transient_the_drained_lane_admits_the_next_run(tmp_pa
     (#2181). The holder is the app's OWN lane object (the lane= injection),
     so the refusal is a property of the admission, not of a same-path
     coincidence between two lane instances."""
-    lane = AdmissionLane(1, str(tmp_path / "lane.lock"))
+    lane = LocalLane(1)
     monkeypatch.setattr(app_module, "_RUNTIME", _runtime(ScriptedLoopModel(multihop_turns()), tmp_path, lane=lane))
 
     async def scenario():
@@ -178,12 +182,36 @@ def test_a_lane_refusal_is_transient_the_drained_lane_admits_the_next_run(tmp_pa
     assert admitted.headers["content-type"].startswith("text/event-stream")
 
 
-def test_an_unusable_lane_lock_path_answers_503_naming_the_knob(tmp_path, monkeypatch):
-    """A lock path the OS refuses to open (the parent directory is missing)
-    is a CONFIG refusal, never saturation: the surface answers the defined
-    503 naming the knob and the errno class — and never the absolute path,
-    which stays in the server log (#2278, second review round)."""
-    broken_lane = AdmissionLane(1, str(tmp_path / "no-such-dir" / "lane.lock"))
+class _BrokenWriteLane(LocalLane):
+    """The store-write-failure double: the port's shape, a claiming
+    acquire that raises the typed configuration error."""
+
+    def __init__(self, raise_fn):
+        super().__init__(1)
+        self._raise_fn = raise_fn
+
+    @asynccontextmanager
+    async def acquire(self):
+        self._raise_fn()
+        yield  # never reached
+
+
+def test_a_lane_store_write_failure_answers_503_with_no_knob(tmp_path, monkeypatch):
+    """A store WRITE failure at claim time (a store defect, never
+    saturation) is the typed configuration answer: the 503 names the
+    failure class and carries NO knob — the surface must not send the
+    operator to a knob that cannot fix a store outage (the #2278
+    discipline, carried to the store-backed lane)."""
+    from agent.lane import LaneConfigError
+
+    def _broken_acquire():
+        raise LaneConfigError(
+            "the admission lane store write failed: ConnectionError: the store is down",
+            None,
+            "ConnectionError",
+        )
+
+    broken_lane = _BrokenWriteLane(_broken_acquire)
     monkeypatch.setattr(
         app_module, "_RUNTIME", _runtime(ScriptedLoopModel(multihop_turns()), tmp_path, lane=broken_lane)
     )
@@ -195,34 +223,11 @@ def test_an_unusable_lane_lock_path_answers_503_naming_the_knob(tmp_path, monkey
     assert response.headers["content-type"].startswith("application/json")
     body = response.json()
     assert body["error"] == "lane_configuration_error"
-    assert body["knob"] == "AGENT_LANE_LOCK_PATH"
-    assert "Errno 2" in body["message"]
-    assert "no-such-dir" not in body["message"]
-
-
-def test_a_lane_lock_failure_that_is_not_a_path_defect_names_no_knob(tmp_path, monkeypatch):
-    """A flock failure of a non-busy errno is a HOST defect, not a lock-path
-    one: the 503 names the error but carries no knob — the surface must not
-    send the operator to a knob that cannot fix a lock-resource limit
-    (#2278 simplify)."""
-    import errno
-    import fcntl
-
-    def refuse(fd, flags):
-        raise OSError(errno.ENOLCK, "No record locks available")
-
-    monkeypatch.setattr(fcntl, "flock", refuse)
-    monkeypatch.setattr(app_module, "_RUNTIME", _runtime(ScriptedLoopModel(multihop_turns()), tmp_path))
-
-    with TestClient(app_module.app) as client:
-        response = client.post("/v1/runs", json=BODY)
-
-    assert response.status_code == 503
-    body = response.json()
-    assert body["error"] == "lane_configuration_error"
     assert body["knob"] is None
-    assert "No record locks available" in body["message"]
-    assert str(tmp_path) not in body["message"]
+    assert "ConnectionError" in body["message"]
+    # The full message (the store's diagnosis) stays in the server log —
+    # the body carries the reason, never the internals.
+    assert "the store is down" not in body["message"]
 
 
 def test_unconfigured_knobs_answer_503_naming_every_missing_knob(monkeypatch):
@@ -329,7 +334,7 @@ def test_a_refused_resume_answers_422_before_any_stream_byte(tmp_path, monkeypat
     422 JSON answer — the SSE 200 never opens, so the BFF's start-failure
     revert can fire and the recorded pause decision is decidable again."""
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
-    lane = AdmissionLane(1, str(tmp_path / "lane.lock"))
+    lane = LocalLane(1)
     monkeypatch.setattr(app_module, "_RUNTIME", _runtime(model, tmp_path, lane=lane))
     # One pending call, ZERO decisions: the coverage refusal — an honest,
     # deterministic cause that needs no clock control.
@@ -380,7 +385,7 @@ def test_a_continuation_bound_to_another_user_answers_422_before_any_stream_byte
     none. A continuation minted for another user refuses pre-stream with a
     clean client-facing message: never a hang, never a silent failure."""
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
-    lane = AdmissionLane(1, str(tmp_path / "lane.lock"))
+    lane = LocalLane(1)
     monkeypatch.setattr(app_module, "_RUNTIME", _runtime(model, tmp_path, lane=lane))
     body = _resume_body(_signed_continuation(user_id="someone-else"), [{"call_index": 0, "approve": True}])
 
@@ -649,6 +654,7 @@ def test_the_app_assembly_wires_preparation_into_the_run_surface(tmp_path, monke
         # the citation cards carry the documents' and the concepts' names.
         lambda env=None: adapters_stub(executor=port),
     )
+    monkeypatch.setattr(app_module, "build_admission_lane", lambda env=None: LocalLane(1))
     monkeypatch.setattr(
         app_module,
         "VllmModelClient",
@@ -678,7 +684,7 @@ def test_a_whitespace_only_language_records_none(tmp_path, monkeypatch):
 
 def test_a_budget_hit_ends_the_stream_honestly_with_no_answer_text(tmp_path, monkeypatch):
     exhausted = replace(orchestrator_config(), max_model_calls=1)
-    lane = AdmissionLane(1, str(tmp_path / "lane.lock"))
+    lane = LocalLane(1)
     catalog = load_catalog(
         SHIPPED_CATALOG,
         served_names={DocumentToolSource.source_id: DocumentToolSource.served_tool_names},
@@ -731,7 +737,7 @@ class _FailingOrchestrator:
     def __init__(self, record: RunUsageRecord) -> None:
         self._records: dict[str, RunUsageRecord] = {record.run_id: record}
 
-    async def run(self, request, sink=None):
+    async def run(self, request, sink=None, lease=None):
         from agent.events import AgentEvent
 
         if sink is not None:
@@ -1164,6 +1170,7 @@ def _assembled_app(monkeypatch, tmp_path, *, web_pair=False):
         "build_stateless_adapters",
         lambda env=None: adapters_stub(executor=fake_port()),
     )
+    monkeypatch.setattr(app_module, "build_admission_lane", lambda env=None: LocalLane(1))
     monkeypatch.setattr(
         app_module,
         "VllmModelClient",
@@ -1222,6 +1229,7 @@ def test_a_half_wired_web_pair_answers_503_naming_the_missing_knob(monkeypatch):
         "build_stateless_adapters",
         lambda env=None: adapters_stub(executor=fake_port()),
     )
+    monkeypatch.setattr(app_module, "build_admission_lane", lambda env=None: LocalLane(1))
     monkeypatch.setattr(app_module, "_RUNTIME", None)
     with TestClient(app_module.app) as client:
         response = client.post("/v1/runs", json=BODY)
@@ -1309,7 +1317,7 @@ def _mcp_runtime(model, tmp_path, adapter):
     """The app under test over an MCP source whose one binding requires
     approval: the approval set genuinely rides the registry (loop-level
     fixtures would mask a re-pause), and the adapter records every call."""
-    lane = AdmissionLane(1, str(tmp_path / "lane.lock"))
+    lane = LocalLane(1)
 
     def tool_source_factory(bundle):
         binding = McpToolBinding(

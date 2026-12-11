@@ -754,7 +754,7 @@ def test_normalize_chunk_id_strips_collection_prefix():
     assert normalize_chunk_id(None) is None
 
 
-def test_boot_validation_rejects_out_of_record_values():
+def test_adapter_load_rejects_out_of_record_values():
     for key, bad, good in (
         ("RETRIEVER_ARANGO_FILTER_STRATEGY", "XOR", "OR"),
         ("RETRIEVER_ARANGO_SEARCH_MODE", "hybrid", "vector"),
@@ -769,7 +769,7 @@ def test_boot_validation_rejects_out_of_record_values():
         ArangoConfig.load(env)
 
 
-def test_invalid_filter_strategy_boot_error_matches_the_recorded_pattern():
+def test_invalid_filter_strategy_load_error_matches_the_recorded_pattern():
     """An invalid env strategy is a ValueError from the adapter's
     fail-closed load — the host's lazy assembly turns it into a per-run
     503 naming the knob (the pod itself boots and stays up)."""

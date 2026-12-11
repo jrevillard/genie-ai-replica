@@ -61,12 +61,17 @@ from agent.sources import (
     WebSearchToolSource,
 )
 from agent.version_record import IMPLEMENTATION_VERSION
-from assembly import build_mcp_server_adapter, build_stateless_adapters, build_web_search_port, mcp_server_url_knob
+from assembly import (
+    build_admission_lane,
+    build_mcp_server_adapter,
+    build_stateless_adapters,
+    build_web_search_port,
+    mcp_server_url_knob,
+)
 from auth import IdentityProviderUnavailable, UserUnauthorized, caller_identity_from_claims, require_run_caller
 from capabilities.adapters.httpx import HttpxTransport
 from capabilities.adapters.vllm import VllmModelClient
 from capabilities.contract import CallerContext
-from lane import AdmissionLane
 from skills_catalog import load_skills, skills_catalogue_text
 from tool_catalog import DeclaredSource, build_tool_source_factory, load_catalog, read_catalog_json
 from tracing import setup_tracing
@@ -213,7 +218,11 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
         raise ValueError("AGENT_TOOL_CATALOG_PATH is not set: the run surface declares no tool without a catalog")
     transport = HttpxTransport(model_config.tls_verify)
     model_client = VllmModelClient(model_config, transport)
-    lane = AdmissionLane.from_config(noagent)
+    # The admission lane (ADR-017 D7): the slot pool lives in the agent's
+    # OWN store — one global bound, shared by every replica — and the
+    # collection is DEMANDED at build (fail-closed 503 naming the
+    # migrations tier, the same posture the memory store's demand has).
+    lane = build_admission_lane(env)
     # The preparation wiring (the preparation module): one per-run
     # preparer over the run's budget monitor; the discovery caches are
     # process-wide.
@@ -648,6 +657,15 @@ async def lifespan(app: fastapi.FastAPI):
         runtime = _RUNTIME
         if runtime is not None:
             await runtime.drain_memory_persists()
+            # The SIGTERM belt (ADR-018): the lane's leases release at run
+            # end; a claim the process still holds at shutdown (a release
+            # write that failed transiently) gets this second chance,
+            # best-effort. A pod killed past its grace leaves its docs to
+            # lazy reclaim.
+            try:
+                await runtime.lane.release_all()
+            except Exception:  # noqa: BLE001 - the drain never masks the stop
+                logger.warning("the shutdown lane release failed; lazy reclaim covers it")
 
 
 # The app is built from the MODULE attribute, not from a name bound at import
@@ -693,7 +711,9 @@ def _usage_frame(record) -> str:
     return f"data: {json.dumps({'usage_record': record.as_dict()})}\n\n"
 
 
-async def _run_stream(orchestrator: RequestOrchestrator, request: AgentRunRequest, admit_ctx) -> AsyncIterator[str]:
+async def _run_stream(
+    orchestrator: RequestOrchestrator, request: AgentRunRequest, admit_ctx, lease=None
+) -> AsyncIterator[str]:
     """The SEAM stream: every envelope event as it is emitted, then the
     terminal usage record.
 
@@ -705,7 +725,7 @@ async def _run_stream(orchestrator: RequestOrchestrator, request: AgentRunReques
     emitted, and the ``CancelledError`` propagates untouched.
     """
     events: asyncio.Queue[AgentEvent] = asyncio.Queue()
-    run_task = asyncio.ensure_future(orchestrator.run(request, sink=events.put_nowait))
+    run_task = asyncio.ensure_future(orchestrator.run(request, sink=events.put_nowait, lease=lease))
     getter = asyncio.ensure_future(events.get())
     # The run id, read off the envelope: it is the key of the run's usage
     # record (the seam takes it when the run ends on a refusal).
@@ -826,7 +846,7 @@ async def runs(body: RunRequestBody):
         )
     admit_ctx = runtime.admit()
     try:
-        await admit_ctx.__aenter__()
+        lease = await admit_ctx.__aenter__()
     except AdmissionRefused as refused:
         logger.info("run refused at the admission lane: %s", refused)
         return JSONResponse(
@@ -886,6 +906,6 @@ async def runs(body: RunRequestBody):
     # Construction only builds the generator object — the release from here
     # on is _run_stream's own (its finally).
     return StreamingResponse(
-        _run_stream(runtime, request, admit_ctx),
+        _run_stream(runtime, request, admit_ctx, lease),
         media_type="text/event-stream",
     )

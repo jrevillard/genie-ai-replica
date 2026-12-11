@@ -11,7 +11,7 @@ governed run and the probe read the same corpus.
 import os
 from dataclasses import dataclass
 
-from agent.config import tolerant_flag, tolerant_positive_int
+from agent.config import NoAgentConfig, tolerant_flag, tolerant_positive_int
 from capabilities.adapters.arango_retrieval import ArangoRetrievalAdapter
 from capabilities.adapters.chunks import LegacyChunkAdapter
 from capabilities.adapters.docrepo import DocRepoAdapter
@@ -23,6 +23,7 @@ from capabilities.adapters.env_config import (
     RerankingConfig,
 )
 from capabilities.adapters.httpx import HttpxTransport
+from capabilities.adapters.lane import ArangoAdmissionLane
 from capabilities.adapters.mcp import McpServerAdapter
 from capabilities.adapters.memory import ArangoMemoryStore
 from capabilities.adapters.okf import OkfAdapter
@@ -288,7 +289,10 @@ def build_memory_store(env=None, *, db_factory) -> ArangoMemoryStore | None:
     assembly with the missing piece named (ADR-017 D2: fail fast, never
     create schema at runtime). A store outage DURING a run stays fail-soft
     (the memory leg degrades to no memory); a store that was never
-    provisioned is a deployment defect and stops the boot.
+    provisioned is a deployment defect caught by the LAZY assembly — the
+    pod boots and stays up, every agentic run is refused with a 503
+    ``run_surface_unconfigured`` naming the store, and the failed build is
+    not cached, so the next request retries it.
     """
     source = os.environ if env is None else env
     # The same tolerant reader family every core config reads with — one
@@ -301,6 +305,35 @@ def build_memory_store(env=None, *, db_factory) -> ArangoMemoryStore | None:
     store = ArangoMemoryStore(db_factory(), ttl_s=ttl_s, max_per_scope=max_per_scope)
     store.require_provisioned()
     return store
+
+
+def build_admission_lane(env=None) -> ArangoAdmissionLane:
+    """The admission lane over the agent's own store (ADR-017 D7): the
+    slot pool is the ``agentLaneSlots`` collection the migrate tier
+    provisions — ONE bound, shared by every replica, so the deployment's
+    concurrency cap no longer multiplies with the replica count.
+
+    Built once per process at assembly; the collection is DEMANDED here
+    (fail-closed, naming the migrations tier — the agent never creates
+    schema). The store handle is the same factory the memory store uses
+    (the agent's OWN database, the ``ARANGO_REQUEST_TIMEOUT_S`` client),
+    so a store outage is the failure mode the agent already has: the
+    assembly refuses, and the deployment's migrations answer it. The
+    slot count and the lease heartbeat pair are the deployment's knobs
+    (``NoAgentConfig``); the freshness-exceeds-heartbeat pair is refused
+    at construction, naming both."""
+    source = os.environ if env is None else env
+    config = NoAgentConfig.load(source)
+    arango_config = ArangoConfig.load(source)
+    store_factory = _arango_db_factory(arango_config, request_timeout=ARANGO_REQUEST_TIMEOUT_S)
+    lane = ArangoAdmissionLane(
+        store_factory(),
+        slots=config.lane_slots,
+        heartbeat_ms=config.lane_heartbeat_ms,
+        lease_fresh_ms=config.lane_lease_fresh_ms,
+    )
+    lane.require_provisioned()
+    return lane
 
 
 def build_stateless_adapters(env=None) -> StatelessAdapters:

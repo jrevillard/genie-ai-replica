@@ -1059,6 +1059,15 @@ class UserAuthHarness:
         return claims
 
 
+async def unusable_jwks_fetch():
+    """The Keycloak round trip replaced by a document NO key can be read
+    from: no modulus, so ``RSAAlgorithm.from_jwk`` raises on it. The realm
+    ANSWERS — the shape the empty-document rule generalizes to (#2508).
+    One home for both auth suites: the unit case at the branch site and
+    the route case that answers it."""
+    return [{"kid": "test-key", "kty": "RSA", "e": "AQAB"}]
+
+
 @pytest.fixture
 def service_auth(monkeypatch, service_keypair):
     """The validator's world: lazy env settled, fresh cache, the Keycloak

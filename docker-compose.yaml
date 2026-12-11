@@ -1595,6 +1595,11 @@ services:
   agent-service:
     profiles: [agent]
     logging: *fluent-logging
+    # The stop grace covers ONE TURN (ADR-018): a French turn held its
+    # admission slot 47 s against docker's 10 s default stop timeout, so
+    # a stack redeploy would kill a mid-turn run. The chart's
+    # terminationGracePeriodSeconds carries the same number.
+    stop_grace_period: 90s
     # least-privilege hardening (same convention as the other Python
     # sidecars): no capabilities at all — uvicorn binds a high port and
     # writes nothing outside its own filesystem.
@@ -1657,16 +1662,18 @@ services:
       - AGENT_TOOL_TIMEOUT_MS=${AGENT_TOOL_TIMEOUT_MS:-}
       - AGENT_TOOL_MAX_RESULTS=${AGENT_TOOL_MAX_RESULTS:-}
       - AGENT_TOOL_MAX_RESULT_BYTES=${AGENT_TOOL_MAX_RESULT_BYTES:-}
-      # The admission lane — the flock slot pool that bounds how many runs
-      # may be in flight at once, shared by every request mode (one replica
-      # = the pool is the global bound; a saturated lane answers 429 with
-      # Retry-After). The shipped default admits ONE run at a time; size it
-      # with the concurrent workers STRICTLY BELOW the slot count
-      # (sizing: docs/agent-budget-deadline-pairs.md).
+      # The admission lane — the slot pool in the agent's OWN store
+      # (ADR-017 D7): the GLOBAL bound on runs in flight, shared by every
+      # replica (a saturated lane answers 429 with Retry-After). The
+      # shipped default admits ONE run at a time; size it with the
+      # concurrent workers STRICTLY BELOW the slot count (sizing:
+      # docs/agent-budget-deadline-pairs.md).
       - AGENT_LANE_SLOTS=${AGENT_LANE_SLOTS:-1}
-      # The pool's base path: the slot files live under it (slot 0 keeps the
-      # base name, slot i adds ".i").
-      - AGENT_LANE_LOCK_PATH=${AGENT_LANE_LOCK_PATH:-/tmp/agent-service-lane.lock}
+      # The lease heartbeat pair: how often a run renews its store claim,
+      # and how long an unrenewed claim stays unstealable (must exceed the
+      # heartbeat — the agent refuses the inverted pair by name).
+      - AGENT_LANE_HEARTBEAT_MS=${AGENT_LANE_HEARTBEAT_MS:-10000}
+      - AGENT_LANE_LEASE_FRESH_MS=${AGENT_LANE_LEASE_FRESH_MS:-60000}
       # The tool catalog — the deployment file that decides what a run may
       # call. Read at assembly, fail-closed (a missing file or a defect is
       # answered 503 naming it). The path is where the file lands inside

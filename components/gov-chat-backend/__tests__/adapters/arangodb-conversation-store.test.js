@@ -1059,14 +1059,19 @@ describe('adapters/arangodb conversation-store', () => {
     expect(queries.document).toHaveBeenNthCalledWith(1, 'q1');
     expect(queries.document).toHaveBeenNthCalledWith(2, 'q1');
 
-    // A foreign prefix is never resolved against queries.
-    await store.findQuery('messages/abc');
-    expect(queries.document).toHaveBeenLastCalledWith('messages/abc');
+    // A foreign prefix is a miss, never a lookup of another collection's key.
+    await expect(store.findQuery('messages/abc')).rejects.toMatchObject({ statusCode: 404 });
+    expect(queries.document).toHaveBeenCalledTimes(2); // the two valid reads only
 
     // Absent -> the domain's 404, not the driver error.
     const arangoMissing = Object.assign(new Error('not found'), { errorNum: 1202, code: 404 });
     queries.document.mockRejectedValueOnce(arangoMissing);
     await expect(store.findQuery('nope')).rejects.toMatchObject({ statusCode: 404 });
+
+    // A connection error is rethrown unchanged, never remapped to 404.
+    const refused = Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
+    queries.document.mockRejectedValueOnce(refused);
+    await expect(store.findQuery('q2')).rejects.toMatchObject({ code: 'ECONNREFUSED' });
   });
 
   it('binds each query the identifier it filters on', async () => {

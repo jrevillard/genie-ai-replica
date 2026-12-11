@@ -39,6 +39,7 @@ the deployment is ACTUALLY running. The values are read from the RETRIEVER
 block (not a second copy of the numbers), so one override moves the
 retriever and the Lab together — exactly as one .env line does in Compose. */ -}}
 {{- $opeaRetriever := index ($opea | default dict) "retriever" | default dict -}}
+{{- $opeaChatqna := index ($opea | default dict) "chatqna" | default dict -}}
 {{- $keycloakEnv := list
     (dict "name" "KEYCLOAK_URL" "value" (include "genieai-umbrella.keycloakPublicIssuer" .))
     (dict "name" "KEYCLOAK_REALM" "value" ($dataKeycloak.realm | default "genie" | toString))
@@ -72,7 +73,11 @@ and chatqna templates read, so one values override moves every lane
 that reads the row, exactly as the single ${RERANKING_STRATEGY} line
 does on Compose. The chatqna block's deprecated alias does not reach
 this lane (it wins for chatqna only); like the retriever, this lane
-reads the canonical key alone. */ -}}
+reads the canonical key alone. The RETRIEVER_ARANGO_* rows read the
+retriever block and RERANKER_TOP_N / RERANKING_THRESHOLD the chatqna
+block (their only home), the same keys and defaults their sibling
+lanes read (#2474) — the Testing Lab replays the routing gate and
+rerank under the values the deployment actually runs. */ -}}
 {{- $tuningEnv := list
     (dict "name" "RAGAS_JUDGE_BASE_URL" "value" (printf "%s/v1" $llmEndpoint))
     (dict "name" "RAGAS_JUDGE_MODEL" "value" (index (index ($opeaModels | default dict) "llm" | default dict) "modelId" | default "ibm-granite/granite-4.1-8b" | toString))
@@ -118,14 +123,14 @@ reads the canonical key alone. */ -}}
     (dict "name" "OKF_RAGAS_RUN_CONCURRENCY" "value" "2")
     (dict "name" "OKF_RAGAS_RERANK_CONCURRENCY" "value" "3")
     (dict "name" "OKF_RAGAS_SERVE_URL" "value" "http://chatqna:8888/v1/chatqna")
-    (dict "name" "RETRIEVER_ARANGO_K" "value" "20")
-    (dict "name" "RETRIEVER_ARANGO_FETCH_K" "value" "30")
-    (dict "name" "RETRIEVER_ARANGO_SCORE_THRESHOLD" "value" "0.2")
-    (dict "name" "RETRIEVER_ARANGO_DISTANCE_THRESHOLD" "value" "1")
-    (dict "name" "RETRIEVER_ARANGO_LAMBDA_MULT" "value" "0.5")
+    (dict "name" "RETRIEVER_ARANGO_K" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverArangoK "default" "20")))
+    (dict "name" "RETRIEVER_ARANGO_FETCH_K" "value" ($opeaRetriever.retrieverArangoFetchK | default "30" | toString))
+    (dict "name" "RETRIEVER_ARANGO_SCORE_THRESHOLD" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverArangoScoreThreshold "default" "0.2")))
+    (dict "name" "RETRIEVER_ARANGO_DISTANCE_THRESHOLD" "value" ($opeaRetriever.retrieverArangoDistanceThreshold | default "1" | toString))
+    (dict "name" "RETRIEVER_ARANGO_LAMBDA_MULT" "value" ($opeaRetriever.retrieverArangoLambdaMult | default "0.5" | toString))
     (dict "name" "RERANKING_STRATEGY" "value" ($opeaRetriever.rerankingStrategy | default "slice" | toString))
-    (dict "name" "RERANKER_TOP_N" "value" "3")
-    (dict "name" "RERANKING_THRESHOLD" "value" "0.75")
+    (dict "name" "RERANKER_TOP_N" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaChatqna.rerankerTopN "default" "3")))
+    (dict "name" "RERANKING_THRESHOLD" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaChatqna.rerankingThreshold "default" "0.75")))
     (dict "name" "CHATQNA_ENFORCE_ABSTENTION" "value" "true")
     (dict "name" "OKF_RAGAS_ANSWER_MAX_TOKENS" "value" "5000")
     (dict "name" "OKF_RAGAS_LONG_TIMEOUT_MS" "value" "3600000")

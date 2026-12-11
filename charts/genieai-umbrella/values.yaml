@@ -1827,6 +1827,13 @@ opea:
     # the variant suffix, because this image has no slim build.
     image: { repository: genie-ai-embedding, tag: "" }   # "" = the global imageTag (a literal tag here pins this one image)
     modelId: BAAI/bge-large-en-v1.5
+    # EMBEDDING_QUERY_INSTRUCTIONS: the deployer's query-instruction
+    # overrides (comma-separated `substring=instruction` pairs) for
+    # embedding models whose card specifies a query prefix. Empty = the
+    # built-in per-model table only. The retriever AND the agent render
+    # it from this one key (mirroring how modelId already moves
+    # TEI_EMBED_MODEL on both), so one override moves both consumers.
+    queryInstructions: ""
     # Operator-facing environment map, like the other orchestrators'
     # (`opea.chatqna.env` etc). A MAP so an overlay that sets one
     # variable keeps the chart's own rows beside it.

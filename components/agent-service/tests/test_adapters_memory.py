@@ -357,8 +357,7 @@ def test_the_stateless_adapters_carry_the_store_when_declared(monkeypatch):
     )
     env = {
         "AGENT_DOCREPO_URL": "http://docrepo.invalid",
-        "TEI_EMBEDDING_ENDPOINT": "http://tei.invalid/embed",
-        "TEI_RERANKING_ENDPOINT": "http://tei.invalid/rerank",
+        "AGENT_RETRIEVAL_SERVICE_URL": "http://retrieval.invalid",
         "AGENT_MEMORY_ENABLED": "1",
     }
     adapters = assembly.build_stateless_adapters(env)
@@ -381,8 +380,7 @@ def test_the_assembly_refuses_a_misprovisioned_store_by_name(monkeypatch):
     )
     env = {
         "AGENT_DOCREPO_URL": "http://docrepo.invalid",
-        "TEI_EMBEDDING_ENDPOINT": "http://tei.invalid/embed",
-        "TEI_RERANKING_ENDPOINT": "http://tei.invalid/rerank",
+        "AGENT_RETRIEVAL_SERVICE_URL": "http://retrieval.invalid",
         "AGENT_MEMORY_ENABLED": "1",
     }
     with pytest.raises(ValueError, match="agentMemories.*migrate tier"):
@@ -443,8 +441,7 @@ def test_the_corpus_adapters_read_the_corpus_database_and_the_store_writes_its_o
     monkeypatch.setattr(arango, "ArangoClient", Client)
     env = {
         "AGENT_DOCREPO_URL": "http://docrepo.invalid",
-        "TEI_EMBEDDING_ENDPOINT": "http://tei.invalid/embed",
-        "TEI_RERANKING_ENDPOINT": "http://tei.invalid/rerank",
+        "AGENT_RETRIEVAL_SERVICE_URL": "http://retrieval.invalid",
         "AGENT_MEMORY_ENABLED": "1",
         "ARANGO_DB": "genie-agent",
         "CORPUS_ARANGO_DB": "genie-ai",

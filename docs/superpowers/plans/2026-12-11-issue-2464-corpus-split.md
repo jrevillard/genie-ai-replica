@@ -324,7 +324,7 @@ def test_retrieve_posts_the_contract_and_reads_the_rows():
     assert payload == {
         "query": "q", "graph_names": ["GRAPH"], "allowed_repos": ["r1"],
         "k": 20, "labels": [], "rerank": True,
-    }
+    }  # filter_strategy is omitted when the caller passes none (the service default applies)
     assert answer.rows[0].repo_id == "r1" and answer.degraded == ("bm25",)
 
 def test_allowed_repos_none_is_omitted_not_sent_empty():
@@ -500,6 +500,8 @@ class ArangoConfig:
     username: str
     password: str | None
     database: str
+    graph_name: str
+    okf_identity_enabled: bool
 
     @classmethod
     def load(cls, env=None) -> "ArangoConfig":
@@ -509,6 +511,10 @@ class ArangoConfig:
             username=str(source.get("ARANGO_USERNAME", "root")),
             password=source.get("ARANGO_PASSWORD"),
             database=str(source.get("ARANGO_DB", "genie-ai")),
+            # Not a corpus read: the executor's legacy-corpus rule compares it
+            # against the authorized set, and the memory scope filters on it.
+            graph_name=str(source.get("ARANGO_GRAPH_NAME", "GRAPH")),
+            okf_identity_enabled=str(source.get("OKF_ENABLED", "0")).strip() == "1",
         )
 ```
 

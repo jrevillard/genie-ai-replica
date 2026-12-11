@@ -293,3 +293,24 @@ class ModelEndpointConfig:
             # no auth carries no credential and the header stays off).
             bearer=str(source.get("OPENAI_API_KEY") or source.get("VLLM_API_KEY", "")),
         )
+
+
+@dataclass(frozen=True)
+class RetrievalServiceConfig:
+    """The retrieval-service the agent reads the corpus behind (ADR agentic-018 T5).
+
+    ``base_url`` has no default: an unset value is refused at assembly, like
+    the other base URLs. ``timeout_seconds`` is the per-call HTTP bound - the
+    operation budget still bounds the whole operation around it.
+    """
+
+    base_url: str
+    timeout_seconds: float
+
+    @classmethod
+    def load(cls, env=None) -> "RetrievalServiceConfig":
+        source = os.environ if env is None else env
+        return cls(
+            base_url=str(source.get("AGENT_RETRIEVAL_SERVICE_URL", "")).strip(),
+            timeout_seconds=float(source.get("AGENT_RETRIEVAL_TIMEOUT_SECONDS", "120")),
+        )

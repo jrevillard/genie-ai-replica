@@ -31,8 +31,10 @@ from capabilities.adapters.env_config import (
     HybridConfig,
     ModelEndpointConfig,
     RerankingConfig,
+    RetrievalServiceConfig,
 )
 from capabilities.adapters.httpx import HttpxTransport
+from capabilities.adapters.retrieval_service import RetrievalServiceAdapter
 from capabilities.adapters.lane import ArangoAdmissionLane
 from capabilities.adapters.mcp import McpServerAdapter
 from capabilities.adapters.memory import ArangoMemoryStore
@@ -448,8 +450,8 @@ def build_stateless_adapters(env=None) -> StatelessAdapters:
     corpus_factory = _arango_db_factory(arango_config, database=arango_config.corpus_database)
     store_factory = _arango_db_factory(arango_config, request_timeout=ARANGO_REQUEST_TIMEOUT_S)
     # The RESOLVED environment, not the raw argument: inside one assembly
-    # the ``env`` argument means one thing — the mapping the adapters read.
-    search = build_search_capability(source, db_factory=corpus_factory, arango_config=arango_config)
+    # the ``env`` argument means one thing - the mapping the adapters read.
+    search = build_search_capability(source)
     # The agent's memory store (ADR agentic-011): built ONLY when the
     # deployment declares it (``AGENT_MEMORY_ENABLED=1`` — the presence
     # signal is the declared intent, never a knob another pillar owns);
@@ -473,47 +475,24 @@ def build_stateless_adapters(env=None) -> StatelessAdapters:
     )
 
 
-def build_search_capability(env=None, db_factory=None, arango_config=None):
-    """The search capability's wiring: the retrieval driver, the embedding
-    and reranking endpoints, and the graph's database.
+def build_search_capability(env=None, transport=None):
+    """The search capability's wiring: the retrieval-service client and the
+    confidence calibrator.
 
     Composition, not capability: the capability names WHAT it searches, the
-    host names WHAT it searches with.
+    host names WHAT it searches with. The corpus credential, the TEI
+    endpoints and the ``RETRIEVER_*`` family are the SERVICE's deployment
+    configuration now (ADR agentic-018 T5).
 
-    ``db_factory`` and ``arango_config`` are the assembly's, when it has
-    them: one client and one config for the whole port. Standalone (the
-    tests wire the capability on its own) they are built here.
+    ``transport`` is the assembly's when it has one (the tests inject a fake).
     """
-    hybrid_config = HybridConfig.load(env)
-    reranking_config = RerankingConfig.load(env)
-    embedding_config = EmbeddingConfig.load(env)
-    endpoints = ModelEndpointConfig.load(env)
-    if not endpoints.tei_embedding_endpoint:
-        raise ValueError("TEI_EMBEDDING_ENDPOINT must be set: the port has no default embedding endpoint")
-    if not endpoints.tei_reranking_endpoint:
-        raise ValueError("TEI_RERANKING_ENDPOINT must be set: the port has no default reranker endpoint")
-    if db_factory is None or arango_config is None:
-        # The driver import lives here, not at module import, so the port
-        # surface stays import-light for the tests that fake the adapters.
-        arango_config = ArangoConfig.load(env)
-        db_factory = _arango_db_factory(arango_config)
-
-    # The embedding call carries ITS OWN budget, under the knob names the
-    # deployed embed clients read — not the reranker's.
-    embedding = TeiEmbeddingAdapter(
-        endpoints.tei_embedding_endpoint,
-        connect_timeout_seconds=embedding_config.connect_timeout_seconds,
-        total_timeout_seconds=embedding_config.embed_timeout_seconds,
-        tls_verify=endpoints.tls_verify,
-        bearer=endpoints.bearer,
+    source = os.environ if env is None else env
+    service = RetrievalServiceConfig.load(source)
+    if not service.base_url:
+        raise ValueError("AGENT_RETRIEVAL_SERVICE_URL must be set: the corpus reads go through retrieval-service")
+    if transport is None:
+        transport = HttpxTransport(ModelEndpointConfig.load(source).tls_verify)
+    return SearchKnowledgeCapability(
+        RetrievalServiceAdapter(service.base_url, transport, service.timeout_seconds),
+        ScoreCalibrator.from_env(source),
     )
-    reranking = TeiRerankingAdapter(
-        endpoints.tei_reranking_endpoint, reranking_config, tls_verify=endpoints.tls_verify, bearer=endpoints.bearer
-    )
-
-    # The retriever factory is the HOST's: it is the side that knows which
-    # connector serves which corpus leg. The capability asks it per leg and
-    # drives what it gets back — the code that decides never builds the
-    # connector that reaches (ADR agentic-009, F2).
-    factory = build_leg_retriever_factory(db_factory, arango_config, hybrid_config)
-    return SearchKnowledgeCapability(embedding, reranking, factory, score_calibrator=ScoreCalibrator.from_env(env))

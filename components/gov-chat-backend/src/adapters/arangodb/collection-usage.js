@@ -11,7 +11,7 @@ const { readCollectionUsage } = require('../../../shared-lib/format-utils');
  */
 function createCollectionUsage({ getDb }) {
   return {
-    async listCollections() {
+    async usageByCollection() {
       const collections = await getDb().collections();
       return Promise.all(
         collections.map(async (collection) => {

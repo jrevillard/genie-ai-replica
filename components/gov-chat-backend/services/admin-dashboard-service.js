@@ -41,7 +41,7 @@ class AdminDashboardService {
       this.collectionUsage = require('../src/adapters/arangodb/collection-usage').createCollectionUsage({
         getDb: () => this.db
       });
-      for (const method of ['listCollections']) {
+      for (const method of ['usageByCollection']) {
         if (typeof this.collectionUsage[method] !== 'function') {
           throw new TypeError(`collectionUsage does not implement the collection-usage port (${method})`);
         }
@@ -395,7 +395,7 @@ class AdminDashboardService {
    * @returns {Promise<Object>} Database statistics
    */
   async getDatabaseStats() {
-    if (!this.db) {
+    if (!this.db || !this.collectionUsage) {
       throw new Error('Database not initialized. Call init() first.');
     }
     logger.info('Getting database statistics');
@@ -406,7 +406,7 @@ class AdminDashboardService {
       // belong to the collection-usage connector; a collection whose figures
       // are garbage rejects there, naming the collection (issue #1761 — the
       // old flat read summed undefineds into a "NaN GB" database size).
-      const usage = await this.collectionUsage.listCollections();
+      const usage = await this.collectionUsage.usageByCollection();
       const collectionStats = usage.map((collection) => {
         logger.debug(`Collection ${collection.name}: count=${collection.count}, size=${collection.size}`);
         return {

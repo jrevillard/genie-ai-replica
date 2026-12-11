@@ -29,15 +29,8 @@ class QueryService {
     if (typeof this.llmChat.chat !== 'function') {
       throw new TypeError('llmChat connector does not implement the llm-chat port (chat)');
     }
-    // The scope-catalog port's connector. getDb reads this.db at call time:
-    // the connection exists only after init().
-    this.scopeCatalog = require('../src/adapters/arangodb/scope-catalog').createScopeCatalog({ getDb: () => this.db });
-    for (const method of ['resolveCategoryId', 'resolveServiceIds']) {
-      if (typeof this.scopeCatalog?.[method] !== 'function') {
-        throw new TypeError(`scopeCatalog connector does not implement the scope-catalog port (${method})`);
-      }
-    }
     this.db = null;
+    this.scopeCatalog = null;
     this.queries = null;
     this.analyticsService = null; // Will be set via dependency injection
     this.chatHistoryService = null; // Will be set via dependency injection
@@ -87,37 +80,31 @@ class QueryService {
    * outside the write path (no translation row at all). The WIRE itself
    * is untouched: the retriever filters on what the client sent.
    */
-  async resolveScopeIds(context, { resolveCategory = true, resolveServices = true } = {}) {
-    // The category and the service resolutions are INDEPENDENT — the one
-    // never feeds the other — so they run in PARALLEL instead of paying
-    // both Arango round-trip latencies back to back.
-    const resolveCategoryId = async () => {
-      let categoryId = null;
-      if (resolveCategory && context?.categoryLabel) {
-        try {
-          categoryId = await this.scopeCatalog.resolveCategoryId(context.categoryLabel);
-        } catch (error) {
-          logger.error(`Error resolving categoryId: ${error.message}`);
-        }
+  async resolveScopeIds(context = {}) {
+    // The category and the service resolutions are INDEPENDENT - the one
+    // never feeds the other - so they run in PARALLEL instead of paying
+    // both Arango round-trip latencies back to back. The caller narrows the
+    // context to what it needs: a field it omits is never looked up.
+    const fromCatalogCategory = async () => {
+      if (!context.categoryLabel) return null;
+      try {
+        return await this.scopeCatalog.resolveCategoryId(context.categoryLabel);
+      } catch (error) {
+        logger.error(`Error resolving categoryId: ${error.message}`);
+        return null;
       }
-      return categoryId;
     };
-    const resolveServiceIds = async () => {
-      let serviceIds = [];
-      if (resolveServices && context?.serviceLabels?.length > 0) {
-        try {
-          serviceIds = await this.scopeCatalog.resolveServiceIds(context.serviceLabels);
-        } catch (error) {
-          logger.error(`Error resolving serviceIds: ${error.message}`);
-        }
+    const fromCatalogServices = async () => {
+      if (!context.serviceLabels?.length) return [];
+      try {
+        return await this.scopeCatalog.resolveServiceIds(context.serviceLabels);
+      } catch (error) {
+        logger.error(`Error resolving serviceIds: ${error.message}`);
+        return [];
       }
-      return serviceIds;
     };
-    const [categoryId, serviceIds] = await Promise.all([resolveCategoryId(), resolveServiceIds()]);
-    // One service can answer through BOTH paths (its translation row
-    // for one label, its own nameEN for another): the record counts it
-    // once.
-    return { categoryId, serviceIds: [...new Set(serviceIds)] };
+    const [categoryId, serviceIds] = await Promise.all([fromCatalogCategory(), fromCatalogServices()]);
+    return { categoryId, serviceIds };
   }
 
   /**
@@ -133,9 +120,10 @@ class QueryService {
     const needCategory = !categoryId && Boolean(queryData.context?.categoryLabel);
     const needServices = queryData.context?.serviceLabels?.length > 0 && serviceIds.length === 0;
     if (needCategory || needServices) {
-      const resolved = await this.resolveScopeIds(queryData.context, {
-        resolveCategory: needCategory,
-        resolveServices: needServices
+      // Only what is needed is named: the resolver looks up nothing else.
+      const resolved = await this.resolveScopeIds({
+        categoryLabel: needCategory ? queryData.context?.categoryLabel : null,
+        serviceLabels: needServices ? queryData.context?.serviceLabels : undefined
       });
       if (needCategory) {
         categoryId = resolved.categoryId;
@@ -168,6 +156,16 @@ class QueryService {
     }
     try {
       this.db = await this.dbService.getConnection('default');
+
+      // The scope-catalog port's connector, wired once the handle exists.
+      this.scopeCatalog = require('../src/adapters/arangodb/scope-catalog').createScopeCatalog({
+        getDb: () => this.db
+      });
+      for (const method of ['resolveCategoryId', 'resolveServiceIds']) {
+        if (typeof this.scopeCatalog?.[method] !== 'function') {
+          throw new TypeError(`scopeCatalog connector does not implement the scope-catalog port (${method})`);
+        }
+      }
       this.queries = this.db.collection('queries');
       this.initialized = true;
       logger.info('QueryService initialized successfully');

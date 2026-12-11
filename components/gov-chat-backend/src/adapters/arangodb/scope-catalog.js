@@ -3,15 +3,14 @@
 // foreign-key fields and the translation-then-nameEN fallback AQL; the query
 // service keeps its policy (which lookups to run, what to log, de-duplication).
 const { aql } = require('arangojs');
+const { drain } = require('./cursor');
 
 /**
  * @param {{getDb: () => Object}} deps - resolves the live Arango handle
  */
 function createScopeCatalog({ getDb }) {
-  const first = async (query) => {
-    const cursor = await getDb().query(query);
-    return cursor.next();
-  };
+  // Both queries carry LIMIT 1: the first row of one drained batch.
+  const first = async (query) => (await drain(getDb(), query))[0];
 
   return {
     async resolveCategoryId(englishLabel) {
@@ -33,27 +32,34 @@ function createScopeCatalog({ getDb }) {
     },
 
     async resolveServiceIds(englishLabels) {
-      const cursor = await getDb().query(aql`
+      const matched = await drain(
+        getDb(),
+        aql`
         FOR trans IN serviceTranslations
           FILTER LOWER(trans.languageCode) == 'en'
           FILTER trans.translation IN ${englishLabels}
           RETURN DISTINCT { label: trans.translation, serviceId: trans.serviceId }
-      `);
-      const matched = await cursor.all();
+      `
+      );
       const ids = matched.map((pair) => pair.serviceId);
       // A label the translation lookup did not answer for is the input of the
       // nameEN fallback (an entity imported outside the write path).
       const matchedLabels = new Set(matched.map((pair) => pair.label));
       const unmatched = englishLabels.filter((label) => !matchedLabels.has(label));
       if (unmatched.length > 0) {
-        const fallbackCursor = await getDb().query(aql`
+        const fallback = await drain(
+          getDb(),
+          aql`
           FOR svc IN services
             FILTER svc.nameEN IN ${unmatched}
             RETURN svc._key
-        `);
-        ids.push(...(await fallbackCursor.all()));
+        `
+        );
+        ids.push(...fallback);
       }
-      return ids;
+      // One service can answer through BOTH paths: the connector that sees
+      // them both counts it once.
+      return [...new Set(ids)];
     }
   };
 }

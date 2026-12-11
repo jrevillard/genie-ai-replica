@@ -27,26 +27,27 @@ describe('QueryService scope-catalog port', () => {
     jest.unmock('../../src/adapters/arangodb/scope-catalog');
   });
 
-  it('the constructor rejects a connector missing a port method', () => {
+  it('init rejects a connector missing a port method', async () => {
     jest.doMock('../../src/adapters/arangodb/scope-catalog', () => ({
       createScopeCatalog: () => ({ resolveCategoryId: jest.fn() })
     }));
-    expect(() => require('../../services/query-service')).toThrow(
-      /does not implement the scope-catalog port \(resolveServiceIds\)/
-    );
+    const service = require('../../services/query-service');
+    const { dbService } = require('../../shared-lib');
+    dbService.getConnection.mockResolvedValue({});
+    await expect(service.init()).rejects.toThrow(/does not implement the scope-catalog port \(resolveServiceIds\)/);
   });
 
-  it('resolves both ids through the connector and counts a service once', async () => {
+  it('resolves both ids through the connector, returning its answer unchanged', async () => {
     const service = freshService();
     const connector = fakeConnector({
       resolveCategoryId: jest.fn().mockResolvedValue('cat-1'),
-      resolveServiceIds: jest.fn().mockResolvedValue(['svc-1', 'svc-1', 'svc-2'])
+      resolveServiceIds: jest.fn().mockResolvedValue(['svc-1'])
     });
     service.scopeCatalog = connector;
 
     await expect(service.resolveScopeIds({ categoryLabel: 'Taxes', serviceLabels: ['Tax Payment'] })).resolves.toEqual({
       categoryId: 'cat-1',
-      serviceIds: ['svc-1', 'svc-2']
+      serviceIds: ['svc-1']
     });
     expect(connector.resolveCategoryId).toHaveBeenCalledWith('Taxes');
     expect(connector.resolveServiceIds).toHaveBeenCalledWith(['Tax Payment']);
@@ -57,7 +58,8 @@ describe('QueryService scope-catalog port', () => {
     const connector = fakeConnector({ resolveServiceIds: jest.fn().mockResolvedValue(['svc-1']) });
     service.scopeCatalog = connector;
 
-    await service.resolveScopeIds({ categoryLabel: 'Taxes', serviceLabels: ['A'] }, { resolveCategory: false });
+    // The caller names only what it needs: no categoryLabel, no category lookup.
+    await service.resolveScopeIds({ serviceLabels: ['A'] });
 
     expect(connector.resolveCategoryId).not.toHaveBeenCalled();
     expect(connector.resolveServiceIds).toHaveBeenCalledWith(['A']);

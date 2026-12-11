@@ -4,7 +4,11 @@
 const { createScopeCatalog } = require('../../src/adapters/arangodb/scope-catalog');
 
 function cursor(value) {
-  return { next: jest.fn().mockResolvedValue(value), all: jest.fn().mockResolvedValue(value) };
+  // next() answers the value, all() answers rows (an array stays as it is).
+  return {
+    next: jest.fn().mockResolvedValue(Array.isArray(value) ? value[0] : value),
+    all: jest.fn().mockResolvedValue(Array.isArray(value) ? value : [value])
+  };
 }
 
 function fakeDb() {
@@ -69,14 +73,13 @@ describe('adapters/arangodb scope-catalog', () => {
     expect(db.query).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps one id per answering path (the caller owns de-duplication)', async () => {
+  it('counts a service once when both paths answer for it', async () => {
     const db = fakeDb();
     db.query
       .mockResolvedValueOnce(cursor([{ label: 'Tomato', serviceId: 'svc-1' }]))
       .mockResolvedValueOnce(cursor(['svc-1']));
 
     await expect(createScopeCatalog({ getDb: () => db }).resolveServiceIds(['Tomato', 'Solanum'])).resolves.toEqual([
-      'svc-1',
       'svc-1'
     ]);
   });

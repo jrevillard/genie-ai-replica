@@ -129,11 +129,10 @@ def test_an_idp_outage_answers_503_not_401(service_auth, monkeypatch, shape):
     async def _broken_fetch():
         raise ConnectionError("keycloak unreachable")
 
-    monkeypatch.setattr(
-        auth_module,
-        "_fetch_jwks_http",
-        _broken_fetch if shape == "unreachable" else unusable_jwks_fetch,
-    )
+    # Explicit dispatch: a shape name added without its stub fails the
+    # case loudly instead of silently re-running the unusable one.
+    fetch_by_shape = {"unreachable": _broken_fetch, "unusable_document": unusable_jwks_fetch}
+    monkeypatch.setattr(auth_module, "_fetch_jwks_http", fetch_by_shape[shape])
     body = _body_with_bearer(service_auth)
     with TestClient(app_module.app) as client:
         response = client.post("/v1/runs", json=body)

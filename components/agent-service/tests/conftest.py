@@ -1112,14 +1112,14 @@ async def unusable_jwks_fetch():
 
 async def empty_jwks_fetch():
     """The Keycloak round trip replaced by an EMPTY document — the realm
-    mid-import shape (#2528). One home for both auth suites, like
+    mid-import shape (#2528). Shared home with
     ``unusable_jwks_fetch``."""
     return []
 
 
 async def broken_jwks_fetch():
     """The Keycloak round trip replaced by a transport failure — the realm
-    never answers. One home for both auth suites."""
+    never answers. Shared home with ``unusable_jwks_fetch``."""
     raise ConnectionError("keycloak unreachable")
 
 

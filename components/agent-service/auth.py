@@ -85,10 +85,11 @@ _jwks_fetched_at: float = 0.0
 # successful commit.
 _jwks_unreadable: bool = False
 # The last attempt that produced no usable key set (a transport failure,
-# or an unusable ANSWER): inside this short window the warm set keeps
-# serving without a fetch and no cached keys mean the typed outage. The
-# window is much shorter than the TTL so a recovered IdP is picked up
-# quickly.
+# or an unusable ANSWER on a warm cache — the COLD unusable answer does
+# not arm it: the realm answered, so the next request retries at once):
+# inside this short window the warm set keeps serving without a fetch and
+# no cached keys mean the typed outage. The window is much shorter than
+# the TTL so a recovered IdP is picked up quickly.
 _JWKS_FAILURE_BACKOFF_SECONDS = 30
 _jwks_failed_at: float = 0.0
 _jwks_failure: str = ""

@@ -117,8 +117,14 @@ async function ensureUser(systemDb, user, password) {
 
 /** The agent's collections and the indexes the memory store demands
  * (components/agent-service/capabilities/adapters/memory.py,
- * require_provisioned): the TTL index retires expired docs, the compound
- * index keeps the recall and the prune bounded to one user's compartment.
+ * require_provisioned): every entry of `collections` is created; the two
+ * memory indexes (the TTL index retires expired docs, the compound index
+ * keeps the recall and the prune bounded to one user's compartment) are
+ * applied ONLY to the entries of `memoryCollections`. The admission
+ * lane's slot collection (#2406, ADR-017 D7) carries NO index: claims
+ * are _key conditional writes, and a TTL index would delete expired
+ * claim docs behind the TTL monitor's timing - the lazy reclaim is the
+ * claim's own conditional write instead, deterministic.
  * Idempotent - a collection/index that exists is left alone. The handle
  * is the migrations connection's own view of the agent database
  * (Database.database(name) reuses the connection and its credential), so
@@ -126,7 +132,7 @@ async function ensureUser(systemDb, user, password) {
  * inherits the MIGRATIONS credential's rights (root on this tier), which is
  * exactly the split the slice establishes - the migrations credential owns
  * schema, the agent user owns data and holds no schema rights. */
-async function ensureStoreSchema(systemDb, database, collections) {
+async function ensureStoreSchema(systemDb, database, collections, memoryCollections) {
   const storeDb = systemDb.database(database);
   for (const name of collections) {
     const collection = storeDb.collection(name);
@@ -134,6 +140,7 @@ async function ensureStoreSchema(systemDb, database, collections) {
       await storeDb.createCollection(name);
       console.log(`  Created collection: ${database}/${name}`);
     }
+    if (!memoryCollections.includes(name)) continue;
     const indexes = await collection.indexes();
     if (!indexes.some((index) => index.type === 'ttl' && index.fields && index.fields[0] === 'expires_at')) {
       await collection.ensureIndex({ type: 'ttl', fields: ['expires_at'], expireAfter: 0 });
@@ -162,7 +169,7 @@ module.exports = {
     // The schema the agent DEMANDS at assembly (it never creates it):
     // created here, before the grants, so a failure leaves no
     // half-provisioned credential behind.
-    await ensureStoreSchema(db, manifest.database, manifest.agentCollections);
+    await ensureStoreSchema(db, manifest.database, manifest.agentCollections, manifest.memoryCollections || []);
 
     const wanted = wantedGrants(manifest, process.env);
     for (const grant of wanted) {

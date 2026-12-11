@@ -231,8 +231,22 @@ describe('run-store migration (ADR-017 D2)', () => {
     await withEnv(ENV, () => migration.up(db));
     for (const collection of MANIFEST.agentCollections) {
       expect(db.calls).toContain(`createCollection:${collection}`);
+    }
+    // The MEMORY collections carry the two indexes the memory store
+    // demands at assembly (a ttl on expires_at, a persistent on
+    // (scope.user_id, created_at)).
+    for (const collection of MANIFEST.memoryCollections) {
       expect(db.calls).toContain(`ensureIndex:${collection}:ttl`);
       expect(db.calls).toContain(`ensureIndex:${collection}:persistent`);
+    }
+    // The ADMISSION LANE's collection (#2406, ADR-017 D7) carries NO
+    // index: claims are _key conditional writes, and a ttl index would
+    // delete expired claim docs behind the TTL monitor's timing — the
+    // lazy reclaim is the claim's own conditional write instead,
+    // deterministic. The schema the store demands is created here and
+    // nowhere else.
+    for (const collection of MANIFEST.agentCollections.filter((c) => !MANIFEST.memoryCollections.includes(c))) {
+      expect(db.calls.filter((call) => call.startsWith(`ensureIndex:${collection}:`))).toEqual([]);
     }
     // Idempotent: a second run on the SAME state (the schema now exists)
     // creates nothing again.

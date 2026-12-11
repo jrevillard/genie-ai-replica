@@ -1,7 +1,13 @@
 {
-  "_comment": "The agent run store's provisioning manifest (ADR-017 D2). Read by 000-provision-agent-store.js (the db-migrations hook Job / the compose one-shot). The agent-service does not read it at runtime: it DEMANDS the schema by name at assembly and refuses a misprovisioned store (components/agent-service/capabilities/adapters/memory.py, require_provisioned) - so a drift between this file and the agent's demand fails the boot loudly instead of half-working.",
+  "_comment": "The agent run store's provisioning manifest (ADR-017 D2). Read by 000-provision-agent-store.js (the db-migrations hook Job / the compose one-shot). The agent-service does not read it at runtime: it DEMANDS the schema by name at assembly and refuses a misprovisioned store (components/agent-service/capabilities/adapters/memory.py, capabilities/adapters/lane.py) - so a drift between this file and the agent's demand fails the boot loudly instead of half-working.",
   "database": "genie-agent",
   "user": "agent-service",
   "passwordEnv": "AGENT_ARANGO_PASSWORD",
-  "agentCollections": ["agentMemories"]
+  "agentCollections": [
+    "agentMemories",
+    "agentLaneSlots"
+  ],
+  "memoryCollections": [
+    "agentMemories"
+  ]
 }

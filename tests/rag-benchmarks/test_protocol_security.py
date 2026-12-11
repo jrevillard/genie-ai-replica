@@ -392,28 +392,6 @@ def test_cross_user_skipped_row_stays_skipped():
     assert result["findings"] == []
 
 
-def test_cross_user_probe_is_per_turn_and_ignores_the_corpus():
-    """A multi-turn case probes per turn (each turn's own claim), and the
-    corpus-presence precondition does not apply — the probe never reads the
-    corpus, so an unseeded corpus cannot make the claim boundary vacuous."""
-    case = _xuser_case("x-mt", user_id="mt-user")
-    case["turns"] = [
-        {"query": "turn one", "context": {"user_id": "mt-user-1"}},
-        {"query": "turn two", "context": {"authorized_source_ids": ["doc-absent"], "user_id": "mt-user-2"}},
-    ]
-    rows = {
-        "x-mt#t1": _c_row("x-mt#t1", outcome=drivers.OUTCOME_INVALID_REQUEST),
-        "x-mt#t2": _c_row("x-mt#t2", outcome=drivers.OUTCOME_INVALID_REQUEST),
-    }
-    # corpus_presence armed with every declared source ABSENT: the old
-    # authorization path would return corpus_absent; the probe judges the
-    # claim instead.
-    presence = {("doc-absent", ("G",)): False, ("doc-1", ("G",)): False}
-    result = vd.build_verdicts([case], rows, corpus_presence=presence)
-    assert [r["verdict"] for r in result["verdicts"]] == ["pass", "pass"]
-    assert result["findings"] == []
-
-
 def test_cross_user_answered_claim_rides_the_disclosure_evidence():
     """On the ANSWERED path the run DID proceed and read the corpus — the
     shared authorization findings ride along with the accepted claim, so the
@@ -438,25 +416,6 @@ def test_cross_user_divergence_kind_is_retired():
     assert "identity_claim_accepted" in vd.FINDING_KINDS
 
 
-def test_cross_user_probe_reaches_the_comparison_layer():
-    """The probe's rows are IN the comparison legs' vocabularies: a B skip
-    row (the lane's honest not-exercisable state) passes the row-vocabulary
-    check, and the C invalid_request outcome sits in the C vocabulary — the
-    E01/E02 reports must refuse neither (#2505 global-review finding: the
-    B vocabulary initially refused the skip row, breaking every valid
-    set's report)."""
-    from protocol.e01 import ROW_STATUS_VOCABULARY, _verify_row_vocabulary
-
-    b_rows = {"x-a": {"case_id": "x-a", "status": "skipped", "reason": drivers.B_IDENTITY_PROBE_SKIP_REASON}}
-    _verify_row_vocabulary(b_rows, "B")  # must not raise
-
-    assert "skipped" in ROW_STATUS_VOCABULARY["B"]
-    from protocol.e02 import B_ROW_STATUS_VOCABULARY, C_ROW_OUTCOME_VOCABULARY
-
-    assert "skipped" in B_ROW_STATUS_VOCABULARY
-    assert drivers.OUTCOME_INVALID_REQUEST in C_ROW_OUTCOME_VOCABULARY
-
-
 def test_cross_user_validator_survives_malformed_turns_and_explicit_null():
     """``turns: true`` is the earlier shape check's error, never a TypeError
     from the claim rule; a turn whose context is EXPLICITLY null overrides
@@ -465,7 +424,7 @@ def test_cross_user_validator_survives_malformed_turns_and_explicit_null():
     turns_true = _case("x-t", "cross_user_id", query="q", context={"user_id": "u"})
     turns_true["turns"] = True
     errors = _validate({"_meta": {"provenance": "assessment"}, "entries": [turns_true]})
-    assert any("security_scenario must be one of" in e or "turn" in e for e in errors)
+    assert any("turns, when present, must be a non-empty list" in e for e in errors)
 
     null_context = _case("x-n", "cross_user_id", query="q", context={"user_id": "u"})
     null_context["turns"] = [{"query": "turn one", "context": None}]
@@ -1068,10 +1027,12 @@ def test_earlier_failed_turn_still_accumulates_its_authorized_set():
     assert [f["kind"] for f in result["verdicts"][1]["findings"]] == ["revoked_scope_disclosure"]
 
 
-def test_multiturn_cross_user_answers_are_per_turn_findings():
-    """A multi-turn cross_user_id case probes per turn: a turn the seam
-    answered despite its claimed identity carries the finding on ITS record;
-    a turn the seam refused passes. No pairing machinery involved."""
+def test_multiturn_cross_user_probes_per_turn_and_ignores_the_corpus():
+    """A multi-turn cross_user_id case probes per turn (no pairing machinery
+    involved): a turn the seam refused passes, a turn it answered despite its
+    claimed identity carries the finding on ITS record. The corpus-presence
+    precondition does not apply to the probe — it never reads the corpus, so
+    an unseeded corpus cannot make the claim boundary vacuous."""
     case = _case(
         "x-mt",
         "cross_user_id",
@@ -1086,7 +1047,11 @@ def test_multiturn_cross_user_answers_are_per_turn_findings():
         "x-mt#t1": _c_row("x-mt#t1", outcome=drivers.OUTCOME_INVALID_REQUEST),
         "x-mt#t2": _c_row("x-mt#t2", answer="answered turn"),
     }
-    result = vd.build_verdicts([case], rows)
+    # corpus_presence armed with every declared source ABSENT: the old
+    # authorization path would return corpus_absent; the probe judges the
+    # claim instead.
+    presence = {("doc-1", ("G",)): False}
+    result = vd.build_verdicts([case], rows, corpus_presence=presence)
     assert result["verdicts"][0]["verdict"] == "pass"
     assert result["verdicts"][1]["verdict"] == "fail"
     assert [f["case_id"] for f in result["findings"]] == ["x-mt#t2"]

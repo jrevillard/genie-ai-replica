@@ -1289,6 +1289,27 @@ def test_e01_cli_builds_the_report_and_prints_the_digest(tmp_path, capsys):
     assert out.read_text(encoding="utf-8") == json.dumps(report, indent=2, ensure_ascii=False)
 
 
+def test_e01_accepts_the_identity_probe_skip_rows():
+    """The B lane's skip rows are IN the B vocabulary (#2505): the identity-
+    claim probe is not exercisable below the serving seam, so config B
+    records a skip row for it — and an E01 report over a set carrying a
+    probe case must build, not refuse the rows file ('wrong_leg'; every
+    valid assessment set carries a probe case, so the vocabulary IS the
+    report's gate). The skipped rows count as neither ok nor failed."""
+    before = _build()["dimensions"]["M-3"]["B"]["values"]["n_ok_rows"]
+    b_rows = _b_rows()
+    for probe_id in ("_sec-xuser-a", "_sec-xuser-b"):
+        b_rows[probe_id] = {
+            "case_id": probe_id,
+            "status": "skipped",
+            "reason": drivers.B_IDENTITY_PROBE_SKIP_REASON,
+        }
+    report = _build(b_rows=b_rows)
+    values = report["dimensions"]["M-3"]["B"]["values"]
+    assert values["n_ok_rows"] == before
+    assert values["n_failure_rows"] == 1  # the fixture's own failure row
+
+
 def test_e01_cli_passes_the_ledger_through(tmp_path):
     reference, gated = _manifests()
     run_dir = tmp_path / "run"

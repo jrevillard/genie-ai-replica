@@ -8,9 +8,6 @@ class ServiceCategoryService {
   constructor() {
     logger.info('ServiceCategoryService constructor called');
     this.db = null;
-    this.serviceCategories = null;
-    this.services = null;
-    this.categoryServices = null;
     this.initialized = false;
   }
 
@@ -21,9 +18,6 @@ class ServiceCategoryService {
     }
     try {
       this.db = await dbService.getConnection('default');
-      this.serviceCategories = this.db.collection('serviceCategories');
-      this.services = this.db.collection('services');
-      this.categoryServices = this.db.collection('categoryServices');
 
       // The catalog-store port's connector.
       this.catalogStore = require('../src/adapters/arangodb/catalog-store').createCatalogStore({
@@ -40,7 +34,11 @@ class ServiceCategoryService {
         'listAdminCategoriesWithServices',
         'findCategoryWithServices',
         'deleteCategoryGraph',
-        'deleteServiceGraph'
+        'deleteServiceGraph',
+        'appendCategory',
+        'appendService',
+        'renameCategory',
+        'renameService'
       ]) {
         if (typeof this.catalogStore[method] !== 'function') {
           throw new TypeError(`catalogStore does not implement the catalog-store port (${method})`);
@@ -48,7 +46,7 @@ class ServiceCategoryService {
       }
 
       this.initialized = true;
-      logger.info('ServiceCategoryService initialized successfully with translation collections');
+      logger.info('ServiceCategoryService initialized successfully (catalog-store port wired)');
     } catch (error) {
       logger.error(`Error initializing ServiceCategoryService: ${error.message}`, { stack: error.stack });
       throw error;
@@ -77,33 +75,9 @@ class ServiceCategoryService {
       this._validateReplaceTranslations(payload);
       logger.info(`Creating service "${payload.nameEN}" under category ${categoryKey}`);
 
-      // 1. Get the current maximum order number for services IN THIS CATEGORY
-      const cursor = await this.db.query(aql`
-        FOR edge IN categoryServices
-          FILTER edge._from == ${'serviceCategories/' + categoryKey}
-          COLLECT AGGREGATE maxOrder = MAX(edge.order)
-          RETURN maxOrder
-      `);
-      const maxOrder = (await cursor.next()) || 0;
-      const newOrder = maxOrder + 1;
-      logger.info(`Determined new service order: ${newOrder}`);
-
-      // 2. Create the main service document
-      const serviceDoc = {
-        categoryId: categoryKey,
-        nameEN: payload.nameEN.trim()
-      };
-      const newService = await this.services.save(serviceDoc);
+      // One store operation: the order, the document and the edge together.
+      const newService = await this.catalogStore.appendService(categoryKey, payload.nameEN.trim());
       logger.info(`Service document created with key: ${newService._key}`);
-
-      // 3. Create the edge with the correct order
-      const edgeDoc = {
-        _from: `serviceCategories/${categoryKey}`,
-        _to: `services/${newService._key}`,
-        order: newOrder // Set the correct order here
-      };
-      await this.categoryServices.save(edgeDoc);
-      logger.info(`Edge created from category ${categoryKey} to service ${newService._key} with order ${newOrder}`);
 
       // 4. Save all translations — via the update path, with the replace
       // flag STRIPPED (#2226): a create has nothing to replace, so creation
@@ -271,7 +245,7 @@ class ServiceCategoryService {
       // translation write: the GC pass removes rows, so a failure after it
       // must not leave the payload's dropped rows already gone while the
       // parent still carries the old name.
-      await this.services.update(serviceKey, { nameEN });
+      await this.catalogStore.renameService(serviceKey, nameEN);
 
       // 3. Upsert the English translation beside the payload's rows in one
       // round trip. The rows the payload does not carry are removed ONLY
@@ -701,24 +675,11 @@ class ServiceCategoryService {
       this._validateReplaceTranslations(payload);
       logger.info(`Creating new category "${payload.nameEN}"`);
 
-      // 1. Get the current maximum order number for categories
-      const cursor = await this.db.query(aql`
-      FOR c IN serviceCategories
-        COLLECT AGGREGATE maxOrder = MAX(c.order)
-        RETURN maxOrder
-    `);
-      const maxOrder = (await cursor.next()) || 0;
-      const newOrder = maxOrder + 1;
-      logger.info(`Determined new category order: ${newOrder}`);
+      // One store operation: the order and the document together.
+      const newCategory = await this.catalogStore.appendCategory(payload.nameEN.trim());
+      logger.info(`Category document created with key: ${newCategory._key}`);
 
-      // 2. Create the category document with the correct order and nameEN
-      const categoryDoc = {
-        order: newOrder,
-        nameEN: payload.nameEN.trim()
-      };
-      const newCategory = await this.serviceCategories.save(categoryDoc);
-
-      // 3. Create the English and other translations (same logic as before)
+      // The English and other translations (same logic as before)
       // The replace flag is STRIPPED (#2226): a create has nothing to
       // replace — creation can never destroy a row.
       await this.updateCategoryWithTranslations(newCategory._key, { ...payload, replaceTranslations: undefined });
@@ -751,7 +712,7 @@ class ServiceCategoryService {
 
       // 1. Keep nameEN in sync on the parent category document BEFORE the
       // translation write (see the service path for the ordering rationale).
-      await this.serviceCategories.update(categoryKey, { nameEN });
+      await this.catalogStore.renameCategory(categoryKey, nameEN);
 
       // 2. Upsert the English translation beside the payload's rows in one
       // round trip. The rows the payload does not carry are removed ONLY

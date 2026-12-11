@@ -160,6 +160,88 @@ describe('adapters/arangodb catalog-store', () => {
     expect(Object.values(db.query.mock.calls[1][0].bindVars).at(-1)).toEqual(['svc1_EN']);
   });
 
+  describe('catalog structure writes', () => {
+    function fakeWriteDb() {
+      const query = jest.fn();
+      const collections = {};
+      const collection = jest.fn(
+        (name) =>
+          (collections[name] ||= {
+            save: jest.fn().mockResolvedValue({ _key: 'new-1' }),
+            update: jest.fn().mockResolvedValue({ _key: 'x' })
+          })
+      );
+      const trx = {
+        step: jest.fn(async (fn) => fn()),
+        commit: jest.fn(),
+        abort: jest.fn().mockResolvedValue(undefined)
+      };
+      return { query, collection, collections, trx, beginTransaction: jest.fn().mockResolvedValue(trx) };
+    }
+
+    it('appends a category with the next order in one transaction', async () => {
+      const db = fakeWriteDb();
+      db.query.mockResolvedValue({ next: jest.fn().mockResolvedValue(7) });
+
+      await expect(createCatalogStore({ getDb: () => db }).appendCategory('Health')).resolves.toEqual({
+        _key: 'new-1'
+      });
+
+      const [template] = db.query.mock.calls[0];
+      expect(template.query).toContain('FOR c IN serviceCategories');
+      expect(template.query).toContain('MAX(c.order)');
+      expect(db.collections.serviceCategories.save).toHaveBeenCalledWith({ order: 8, nameEN: 'Health' });
+      expect(db.trx.commit).toHaveBeenCalled();
+    });
+
+    it('aborts, never commits, when the append fails midway', async () => {
+      const db = fakeWriteDb();
+      db.query.mockResolvedValue({ next: jest.fn().mockResolvedValue(7) });
+      db.collection('services').save.mockRejectedValueOnce(new Error('boom'));
+
+      await expect(createCatalogStore({ getDb: () => db }).appendService('cat1', 'S')).rejects.toThrow('boom');
+
+      expect(db.trx.abort).toHaveBeenCalledTimes(1);
+      expect(db.trx.commit).not.toHaveBeenCalled();
+    });
+
+    it('appends a service with its ordered category edge in one transaction', async () => {
+      const db = fakeWriteDb();
+      db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(2) });
+
+      await expect(
+        createCatalogStore({ getDb: () => db }).appendService('serviceCategories/cat1', 'Tax filing')
+      ).resolves.toEqual({ _key: 'new-1' });
+
+      const [template] = db.query.mock.calls[0];
+      expect(template.query).toContain('FOR edge IN categoryServices');
+      expect(template.query).toContain('MAX(edge.order)');
+      expect(db.collections.services.save).toHaveBeenCalledWith({ categoryId: 'cat1', nameEN: 'Tax filing' });
+      expect(db.collections.categoryServices.save).toHaveBeenCalledWith({
+        _from: 'serviceCategories/cat1',
+        _to: 'services/new-1',
+        order: 3
+      });
+      expect(db.trx.commit).toHaveBeenCalled();
+    });
+
+    it('renames a category by bare key', async () => {
+      const db = fakeWriteDb();
+      const store = createCatalogStore({ getDb: () => db });
+
+      await store.renameCategory('serviceCategories/cat1', 'Health 2');
+      expect(db.collections.serviceCategories.update).toHaveBeenCalledWith('cat1', { nameEN: 'Health 2' });
+    });
+
+    it('renames a service by its bare key', async () => {
+      const db = fakeWriteDb();
+      const store = createCatalogStore({ getDb: () => db });
+
+      await store.renameService('services/svc1', 'Tax filing 2');
+      expect(db.collections.services.update).toHaveBeenCalledWith('svc1', { nameEN: 'Tax filing 2' });
+    });
+  });
+
   describe('cascade deletes', () => {
     function fakeDeleteDb(removed) {
       const query = jest.fn().mockResolvedValue({});
@@ -226,6 +308,36 @@ describe('adapters/arangodb catalog-store', () => {
       // Fail closed: no cascade ran.
       expect(db.query).not.toHaveBeenCalled();
       expect(db.beginTransaction).not.toHaveBeenCalled();
+    });
+
+    it('refuses a foreign collection id when saving translations', async () => {
+      const db = fakeDb();
+      const store = createCatalogStore({ getDb: () => db });
+
+      await expect(store.saveServiceTranslations('serviceCategories/x', [], 'n')).rejects.toMatchObject({
+        statusCode: 404
+      });
+      await expect(store.saveCategoryTranslations('services/x', [], 'n')).rejects.toMatchObject({ statusCode: 404 });
+      expect(db.query).not.toHaveBeenCalled();
+
+      // The collection's own prefix is accepted, like a bare key.
+      db.query.mockResolvedValue({});
+      await expect(store.saveServiceTranslations('services/x', [], 'n')).resolves.toBeDefined();
+    });
+
+    it('refuses a foreign collection id on the write paths too', async () => {
+      const collections = {};
+      const db = {
+        collection: jest.fn((name) => (collections[name] ||= { update: jest.fn() })),
+        query: jest.fn()
+      };
+      const store = createCatalogStore({ getDb: () => db });
+
+      await expect(store.renameService('serviceCategories/x', 'n')).rejects.toMatchObject({ statusCode: 404 });
+      await expect(store.renameCategory('services/x', 'n')).rejects.toMatchObject({ statusCode: 404 });
+      // The renames write through collection().update(): that is what must not run.
+      expect(collections.services.update).not.toHaveBeenCalled();
+      expect(collections.serviceCategories.update).not.toHaveBeenCalled();
     });
 
     it('answers the domain 404, with the driver cause, when the document vanished', async () => {

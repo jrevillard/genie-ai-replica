@@ -1,12 +1,22 @@
 // The catalog persistence the service-category domain needs: the translation
-// rows of the categories and of the services. The collections, their
-// foreign-key fields and the stored document shape stay in the connector.
+// rows and the structure (order, documents, category-service edges) of the
+// categories and of the services. The collections, their foreign-key fields
+// and the stored document shape stay in the connector.
 //
 // Locale rule: the connector normalizes (idempotently) on both sides -- the
 // write key is upper-case, the read filters lower-case -- so any case is
 // accepted everywhere. The service normalizes too, for its own validation.
 //
+// Ids are accepted as a bare key or as this collection's own <collection>/<key>
+// form; the connector normalizes them. An id naming another collection is a
+// miss (a 404 for reads that reject).
+//
 // @typedef {Object} CatalogStore
+// @property {(nameEN: string) => Promise<Object>} appendCategory
+//   Stores a category with the next order, one transaction; returns the stored document.
+// @property {(categoryId: string, nameEN: string) => Promise<Object>} appendService
+//   Stores a service and its ordered category edge, one transaction; returns
+//   the stored service document.
 // @property {(categoryId: string, locale: string) => Promise<{catKey: string, name: string|null, children: Array<string|null>}|null>} findCategoryWithServices
 //   The category with its services' translated names for a locale, null when
 //   it does not exist. `categoryId` is a bare key or `serviceCategories/<key>`:
@@ -25,7 +35,7 @@
 //   Every translation row of the category, locale lower-cased for the client.
 // @property {(serviceKey: string) => Promise<Array<{lang: string, text: string}>>} findServiceTranslations
 //   The same for a service.
-// @property {(categoryKey: string, translations: Array<{languageCode: string, translation: string}>, englishName: string, options?: {replace?: boolean}) => Promise<number>} saveCategoryTranslations
+// @property {(categoryId: string, translations: Array<{languageCode: string, translation: string}>, englishName: string, options?: {replace?: boolean}) => Promise<number>} saveCategoryTranslations
 //   Upserts the EN row (from englishName) and the given rows, returning how
 //   many were written. An omitted/empty list writes only the EN row.
 //   `replace: true` additionally removes the rows of that category the payload
@@ -33,17 +43,16 @@
 //   languages down to 2). The upsert sets createdAt on INSERT only, so an
 //   existing row keeps its creation time. The two writes (upsert, prune) are
 //   not atomic: a connector documents its own engine's limits.
-// @property {(serviceKey: string, translations: Array<{languageCode: string, translation: string}>, englishName: string, options?: {replace?: boolean}) => Promise<number>} saveServiceTranslations
+// @property {(serviceId: string, translations: Array<{languageCode: string, translation: string}>, englishName: string, options?: {replace?: boolean}) => Promise<number>} saveServiceTranslations
 //   The same for a service.
-// @property {(categoryKey: string) => Promise<Object>} deleteCategoryGraph
-//   Removes a category with everything that hangs off it: its services'
-//   translation rows and their graph edges, the services and their category
-//   edges, the category's translation rows and edges, then the category
-//   document. Resolves with the removed document; rejects with the domain 404
-//   when the category is absent.
-// @property {(serviceKey: string) => Promise<Object>} deleteServiceGraph
-//   Removes a service with its translation rows, their graph edges, its
-//   category edge, then the document. Same 404 contract.
+// @property {(categoryId: string, nameEN: string) => Promise<Object>} renameCategory
+//   Renames a category document, returning the updated one.
+// @property {(serviceId: string, nameEN: string) => Promise<Object>} renameService
+//   Renames a service document, returning the updated one.
+// @property {(categoryId: string) => Promise<Object>} deleteCategoryGraph
+//   Removes a category, its services and every row and edge that hangs off them, in one transaction; returns the removed document. Rejects with the domain 404 when the category is absent.
+// @property {(serviceId: string) => Promise<Object>} deleteServiceGraph
+//   Removes a service and every row and edge that hangs off it, in one transaction; returns the removed document. Rejects with the domain 404 when the service is absent.
 //
 // Implemented by adapters/arangodb/catalog-store.
 module.exports = {};

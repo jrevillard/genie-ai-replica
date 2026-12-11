@@ -3,6 +3,7 @@
 // foreign-key fields and the translation document shape; the catalog service
 // keeps its validation, merge-vs-replace policy and logging.
 const { aql } = require('arangojs');
+const { drain } = require('./cursor');
 const { documentKey } = require('./document-key');
 const { isExpectedAbsence } = require('../../../shared-lib/arango-absence');
 const { NotFoundError } = require('../../domain/errors');
@@ -11,11 +12,17 @@ const { NotFoundError } = require('../../domain/errors');
  * @param {{getDb: () => Object}} deps - resolves the live Arango handle
  */
 function createCatalogStore({ getDb }) {
-  // Async on purpose: a null db handle or a throwing query becomes a
-  // rejection, never a synchronous throw.
-  const all = async (query) => {
-    const cursor = await getDb().query(query);
-    return cursor.all();
+  const all = (query) => drain(getDb(), query);
+
+  // Async on purpose: a null db handle becomes a rejection, never a
+  // synchronous throw while the template is built.
+  const translationsOf = async (collectionName, fkField, ownerKey) => {
+    const collection = getDb().collection(collectionName);
+    return all(aql`
+      FOR trans IN ${collection}
+        FILTER trans[${fkField}] == ${documentKey(ownerKey)}
+        RETURN { lang: LOWER(trans.languageCode), text: trans.translation }
+    `);
   };
 
   // The EN row always comes from the English name (the SSOT).
@@ -84,19 +91,11 @@ function createCatalogStore({ getDb }) {
     },
 
     findCategoryTranslations(categoryKey) {
-      return all(aql`
-        FOR trans IN serviceCategoryTranslations
-          FILTER trans.serviceCategoryId == ${documentKey(categoryKey)}
-          RETURN { lang: LOWER(trans.languageCode), text: trans.translation }
-      `);
+      return translationsOf('serviceCategoryTranslations', 'serviceCategoryId', categoryKey);
     },
 
     findServiceTranslations(serviceKey) {
-      return all(aql`
-        FOR trans IN serviceTranslations
-          FILTER trans.serviceId == ${documentKey(serviceKey)}
-          RETURN { lang: LOWER(trans.languageCode), text: trans.translation }
-      `);
+      return translationsOf('serviceTranslations', 'serviceId', serviceKey);
     },
 
     saveCategoryTranslations(categoryKey, translations, englishName, options) {

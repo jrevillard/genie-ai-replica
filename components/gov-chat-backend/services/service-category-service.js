@@ -237,7 +237,7 @@ class ServiceCategoryService {
     try {
       // Existence first: an unknown id must answer 404 even when the
       // payload is also malformed. Validation still runs before any write.
-      await this._documentOr404(this.services, serviceKey, 'Service');
+      await this.catalogStore.findService(serviceKey);
       if (!payload.nameEN || typeof payload.nameEN !== 'string' || payload.nameEN.trim() === '') {
         throw new ValidationError('nameEN is required and must be a non-empty string');
       }
@@ -290,24 +290,6 @@ class ServiceCategoryService {
    * @param {String} label - Resource label for the error message.
    * @returns {Promise<Object>} The document.
    */
-  async _documentOr404(collection, key, label) {
-    let document;
-    try {
-      document = await collection.document(key);
-    } catch (error) {
-      if (isExpectedAbsence(error)) {
-        throw new NotFoundError(`${label} ${key} not found`);
-      }
-      throw error;
-    }
-    // The ArcadeDB adapter resolves a missing row as undefined instead of
-    // raising — without this the absence would pass as an existing record.
-    if (!document) {
-      throw new NotFoundError(`${label} ${key} not found`);
-    }
-    return document;
-  }
-
   /**
    * Rethrows a failure caught on a service-category path, logging it only
    * when it is a genuine fault.
@@ -396,18 +378,20 @@ class ServiceCategoryService {
     try {
       await this.init();
       logger.info(`Checking if category ${categoryKey} exists`);
-      // The absence verdict comes from _documentOr404: it classifies a
+      // The absence verdict comes from catalogStore.findCategory: it classifies a
       // missing row, the 3.12 no-match and the undefined-resolving adapter
       // as a typed NotFoundError, and rethrows every real fault (a missing
       // collection, a DB outage) untouched. A missing COLLECTION also
       // answers HTTP 404 (errorNum 1203), and reporting that as "no such
       // category" would render a broken deployment as an ordinary missing
       // resource.
-      await this._documentOr404(this.serviceCategories, categoryKey, 'Category');
+      await this.catalogStore.findCategory(categoryKey);
       logger.info(`Category existence check successful: ${categoryKey} exists`);
       return true;
     } catch (error) {
-      if (error instanceof NotFoundError) {
+      // Branded, not instanceof: the connector's error may come from another
+      // module registry (see isClientError).
+      if (error?.isAppError && error.statusCode === 404) {
         logger.info(`Category existence check: ${categoryKey} does not exist`);
         return false;
       }
@@ -802,7 +786,7 @@ class ServiceCategoryService {
       // Absence is classified by the canonical predicate and raised typed:
       // a raw driver 404 carries `code` but no `statusCode`, so the global
       // error middleware would render it a 500.
-      await this._documentOr404(this.services, serviceKey, 'Service');
+      await this.catalogStore.findService(serviceKey);
 
       // 1. Delete all translations for this service
       await this.db.query(aql`
@@ -1044,7 +1028,7 @@ class ServiceCategoryService {
     try {
       // Existence first: an unknown id must answer 404 even when the
       // payload is also malformed. Validation still runs before any write.
-      await this._documentOr404(this.serviceCategories, categoryKey, 'Category');
+      await this.catalogStore.findCategory(categoryKey);
       if (!payload.nameEN || typeof payload.nameEN !== 'string' || payload.nameEN.trim() === '') {
         throw new ValidationError('nameEN is required and must be a non-empty string');
       }

@@ -455,14 +455,14 @@ class ServiceCategoryService {
   async getCategoryWithServices(categoryKey, locale = 'en') {
     await this.init();
     try {
-      const upperLocale = this._readLocale(locale).toUpperCase();
-      logger.info(`Fetching category ${categoryKey} with services for locale ${upperLocale}`);
+      const localeCode = this._readLocale(locale);
+      logger.info(`Fetching category ${categoryKey} with services for locale ${localeCode.toUpperCase()}`);
       if (!categoryKey) {
         logger.warn('Invalid category key provided');
         throw new Error('Invalid category key');
       }
 
-      const result = await this.catalogStore.findCategoryWithServices(categoryKey, locale);
+      const result = await this.catalogStore.findCategoryWithServices(categoryKey, localeCode);
 
       if (!result) {
         // No extra log line here: the typed NotFoundError below is logged
@@ -471,7 +471,7 @@ class ServiceCategoryService {
       }
 
       if (!result.name) {
-        logger.warn(`Category ${categoryKey} has no translation in ${upperLocale}`);
+        logger.warn(`Category ${categoryKey} has no translation in ${localeCode.toUpperCase()}`);
       }
 
       logger.info(`Category with services retrieved successfully: ${categoryKey}`);

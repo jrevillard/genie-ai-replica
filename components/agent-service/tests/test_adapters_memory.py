@@ -420,10 +420,9 @@ def test_the_client_carries_a_short_request_timeout(monkeypatch):
 
 
 def test_the_corpus_adapters_read_the_corpus_database_and_the_store_writes_its_own(monkeypatch):
-    # ADR-017 D2: one credential, two databases. The corpus factory (the
-    # retrieval legs and the chunk reads) opens CORPUS_ARANGO_DB; the
-    # store's factory opens ARANGO_DB. A swap would point the memory
-    # writes at the corpus - the exact ownership violation the ADR ends.
+    # ADR-017 D2: one credential, two databases. Since the corpus split the
+    # corpus is retrieval-service's - the agent's own handle is the store's,
+    # and the chunk read no longer opens a corpus handle at all.
     import arango
 
     import assembly
@@ -444,15 +443,15 @@ def test_the_corpus_adapters_read_the_corpus_database_and_the_store_writes_its_o
         "AGENT_RETRIEVAL_SERVICE_URL": "http://retrieval.invalid",
         "AGENT_MEMORY_ENABLED": "1",
         "ARANGO_DB": "genie-agent",
-        "CORPUS_ARANGO_DB": "genie-ai",
     }
     adapters = assembly.build_stateless_adapters(env)
     # The store's handle opens at assembly (its schema is demanded there).
     assert opened == ["genie-agent"]
-    # The corpus handles open at USE (the chunk read here; the retrieval
-    # legs open theirs per search) - and they name the corpus database.
-    asyncio.run(adapters.chunks.read_chunks("GRAPH", "f1", 5))
-    assert opened == ["genie-agent", "genie-ai"]
+    # The legacy read goes through the retrieval-service adapter, which opens
+    # no Arango handle at all - only the store's exists.
+    from capabilities.adapters.retrieval_service import RetrievalServiceAdapter
+
+    assert isinstance(adapters.chunks, RetrievalServiceAdapter)
 
 
 def test_the_composition_root_wires_the_store_into_the_orchestrator(monkeypatch, tmp_path):

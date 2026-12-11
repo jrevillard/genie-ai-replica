@@ -96,3 +96,12 @@ class RetrievalServiceAdapter:
                 operation=OperationName.READ_SOURCE,
             )
         return str(body.get("content") or ""), bool(body.get("truncated"))
+
+    async def read_chunks(
+        self, graph_name: str, file_id: str, max_chunks: int, allowed_repos: list[str] | None = None
+    ) -> tuple[str, bool]:
+        """The ``ChunkReader`` port spelling of :meth:`read` - the executor's
+        legacy read path drives this name."""
+        return await self.read(
+            graph_name=graph_name, file_id=file_id, max_chunks=max_chunks, allowed_repos=allowed_repos
+        )

@@ -452,6 +452,9 @@ def build_stateless_adapters(env=None) -> StatelessAdapters:
     # The RESOLVED environment, not the raw argument: inside one assembly
     # the ``env`` argument means one thing - the mapping the adapters read.
     search = build_search_capability(source)
+    # One client, one door: the legacy chunk read goes through the same
+    # retrieval-service adapter the search drives.
+    retrieval = search._retrieval
     # The agent's memory store (ADR agentic-011): built ONLY when the
     # deployment declares it (``AGENT_MEMORY_ENABLED=1`` — the presence
     # signal is the declared intent, never a knob another pillar owns);
@@ -467,7 +470,7 @@ def build_stateless_adapters(env=None) -> StatelessAdapters:
     return StatelessAdapters(
         docrepo=docrepo,
         okf=concept,
-        chunks=LegacyChunkAdapter(corpus_factory),
+        chunks=retrieval,
         search_port=search,
         legacy_graph_name=arango_config.graph_name,
         memory_store=memory_store,

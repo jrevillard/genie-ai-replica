@@ -4,13 +4,13 @@
 
 import inspect
 
-from capabilities.adapters.chunks import LegacyChunkAdapter
 from capabilities.adapters.docrepo import DocRepoAdapter
 from capabilities.adapters.okf import OkfAdapter
+from capabilities.adapters.retrieval_service import RetrievalServiceAdapter
 from capabilities.sources import ChunkReader, ConceptSource, DocumentMetadataSource
 
 PAIRS = (
-    (LegacyChunkAdapter, ChunkReader),
+    (RetrievalServiceAdapter, ChunkReader),
     (DocRepoAdapter, DocumentMetadataSource),
     (OkfAdapter, ConceptSource),
 )

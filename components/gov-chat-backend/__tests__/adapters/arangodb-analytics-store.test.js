@@ -5,7 +5,9 @@ const { createAnalyticsStore } = require('../../src/adapters/arangodb/analytics-
 
 function fakeDb(cursorValues) {
   const query = jest.fn().mockResolvedValue({
-    next: jest.fn().mockResolvedValue(cursorValues)
+    next: jest.fn().mockResolvedValue(cursorValues),
+    // The shared drainer reads rows.
+    all: jest.fn().mockResolvedValue(cursorValues === undefined ? [] : [cursorValues])
   });
   return { query };
 }
@@ -82,41 +84,28 @@ describe('adapters/arangodb analytics-store — monthly records', () => {
 });
 
 describe('adapters/arangodb analytics-store — saveRecord', () => {
-  // Two cursors, one query each: the identity lookup, then the write.
-  function fakeUpsertDb(existingKey) {
-    const query = jest
-      .fn()
-      .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(existingKey) })
-      .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(null) });
-    return { query };
-  }
-
-  it('updates the record with the same period and start date', async () => {
-    const db = fakeUpsertDb('existing-1');
+  it('writes the identity-keyed record in one atomic upsert', async () => {
+    const db = fakeDb();
+    db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue({ updated: true, key: 'existing-1' }) });
     const store = createAnalyticsStore({ getDb: () => db });
     const record = { period: 'monthly', startDate: '2026-01-01T00:00:00.000Z', uptime: 99.5 };
 
     await expect(store.saveRecord(record)).resolves.toEqual({ updated: true, key: 'existing-1' });
 
-    expect(db.query).toHaveBeenCalledTimes(2);
-    const [findQuery, findBinds] = db.query.mock.calls[0];
-    expect(findBinds).toEqual({ period: 'monthly', startDate: '2026-01-01T00:00:00.000Z' });
-    expect(findQuery).toContain('a.period == @period AND a.startDate == @startDate');
-    const [updateQuery, updateBinds] = db.query.mock.calls[1];
-    expect(updateBinds).toEqual({ key: 'existing-1', data: record });
-    expect(updateQuery).toContain('UPDATE @key WITH @data IN analytics');
+    expect(db.query).toHaveBeenCalledTimes(1);
+    const [query, binds] = db.query.mock.calls[0];
+    expect(query).toContain('UPSERT { period: @period, startDate: @startDate }');
+    expect(query).toContain('INSERT @data');
+    expect(query).toContain('UPDATE @data');
+    expect(binds).toEqual({ period: 'monthly', startDate: '2026-01-01T00:00:00.000Z', data: record });
   });
 
-  it('inserts when no record carries the identity', async () => {
-    const db = fakeUpsertDb(undefined);
-    const store = createAnalyticsStore({ getDb: () => db });
-    const record = { period: 'daily', startDate: '2026-01-01T00:00:00.000Z', uptime: 99.5 };
+  it('falls back to not-updated when the upsert answers nothing', async () => {
+    const db = fakeDb();
+    db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(null) });
 
-    await expect(store.saveRecord(record)).resolves.toEqual({ updated: false });
-
-    expect(db.query).toHaveBeenCalledTimes(2);
-    const [insertQuery, insertBinds] = db.query.mock.calls[1];
-    expect(insertBinds).toEqual({ data: record });
-    expect(insertQuery).toContain('INSERT @data INTO analytics');
+    await expect(
+      createAnalyticsStore({ getDb: () => db }).saveRecord({ period: 'daily', startDate: 'd' })
+    ).resolves.toEqual({ updated: false });
   });
 });

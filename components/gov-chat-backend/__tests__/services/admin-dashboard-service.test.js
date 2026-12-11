@@ -878,26 +878,27 @@ describe('AdminDashboardService', () => {
       await adminDashboardService.init();
     });
 
-    it('should insert new analytics record', async () => {
-      mockDb.query.mockResolvedValueOnce(createMockCursor([])).mockResolvedValueOnce(createMockCursor([]));
+    it('writes an identified record in one atomic statement', async () => {
+      mockDb.query.mockResolvedValueOnce(createMockCursor([{ updated: true, key: 'existing-1' }]));
 
       await adminDashboardService.storeAnalyticsData({
         period: 'daily',
         startDate: '2026-05-26T00:00:00Z'
       });
-      expect(mockDb.query).toHaveBeenCalledTimes(2);
+
+      expect(mockDb.query).toHaveBeenCalledTimes(1);
+      const [query, binds] = mockDb.query.mock.calls[0];
+      expect(query).toContain('UPSERT { period: @period, startDate: @startDate }');
+      expect(binds).toMatchObject({ period: 'daily', startDate: '2026-05-26T00:00:00Z' });
     });
 
-    it('should update existing analytics record', async () => {
-      // The analytics-store connector projects the identity lookup down to
-      // the key, so the cursor carries a bare key string.
-      mockDb.query.mockResolvedValueOnce(createMockCursor(['existing-1'])).mockResolvedValueOnce(createMockCursor([]));
+    it('appends a record with no identity', async () => {
+      mockDb.query.mockResolvedValueOnce(createMockCursor([]));
 
-      await adminDashboardService.storeAnalyticsData({
-        period: 'daily',
-        startDate: '2026-05-26T00:00:00Z'
-      });
-      expect(mockDb.query).toHaveBeenCalledTimes(2);
+      await adminDashboardService.storeAnalyticsData({ event: 'optimize', timestamp: 't' });
+
+      expect(mockDb.query).toHaveBeenCalledTimes(1);
+      expect(mockDb.query.mock.calls[0][0]).toContain('INSERT @data');
     });
 
     it('should handle errors silently', async () => {
@@ -994,19 +995,16 @@ describe('AdminDashboardService', () => {
       const logContent = '[INFO] normal log\n[ERROR] error log\n';
       mockFs.readFile.mockResolvedValueOnce(logContent);
 
-      // Query order: MAU now, monthly snapshot, save monthly (lookup +
-      // insert), previous MAU, query stats, last month's query stats,
-      // save daily (lookup + insert).
+      // Query order: MAU now, monthly snapshot, the monthly upsert, previous
+      // MAU, query stats, last month's query stats, the daily upsert.
       mockDb.query
         .mockResolvedValueOnce(createMockCursor([2]))
         .mockResolvedValueOnce(createMockCursor([{ uptime: 99.5, errorRate: 2.5 }]))
-        .mockResolvedValueOnce(createMockCursor([]))
-        .mockResolvedValueOnce(createMockCursor([]))
+        .mockResolvedValueOnce(createMockCursor([{ updated: true, key: 'm1' }]))
         .mockResolvedValueOnce(createMockCursor([1]))
         .mockResolvedValueOnce(createMockCursor([{ avgTime: 150, count: 10 }]))
         .mockResolvedValueOnce(createMockCursor([100]))
-        .mockResolvedValueOnce(createMockCursor([]))
-        .mockResolvedValueOnce(createMockCursor([]));
+        .mockResolvedValueOnce(createMockCursor([{ updated: true, key: 'd1' }]));
 
       mockFs.statfs.mockResolvedValueOnce({
         blocks: 1000000,
@@ -1040,14 +1038,12 @@ describe('AdminDashboardService', () => {
     it('computes the MAU trend from the previous 30-day window', async () => {
       mockDb.query
         .mockResolvedValueOnce(createMockCursor([4])) // MAU now: the aggregate's number
-        .mockResolvedValueOnce(createMockCursor([])) // monthly snapshot
-        .mockResolvedValueOnce(createMockCursor([])) // save monthly: lookup
-        .mockResolvedValueOnce(createMockCursor([])) // save monthly: insert
+        .mockResolvedValueOnce(createMockCursor([{ uptime: 99, errorRate: 1 }])) // monthly snapshot
+        .mockResolvedValueOnce(createMockCursor([{ updated: true, key: 'm1' }])) // monthly upsert
         .mockResolvedValueOnce(createMockCursor([2])) // MAU previous window
         .mockResolvedValueOnce(createMockCursor([{ avgTime: 100, count: 5 }]))
         .mockResolvedValueOnce(createMockCursor([100]))
-        .mockResolvedValueOnce(createMockCursor([])) // save daily: lookup
-        .mockResolvedValueOnce(createMockCursor([])); // save daily: insert
+        .mockResolvedValueOnce(createMockCursor([{ updated: true, key: 'd1' }])); // daily upsert
 
       mockFs.statfs.mockResolvedValueOnce({
         blocks: 1000000,
@@ -1062,7 +1058,7 @@ describe('AdminDashboardService', () => {
       // The windows are chained, not swapped: the current one starts where the
       // previous one ends, and the current one has an open upper bound.
       const [, current] = mockDb.query.mock.calls[0];
-      const [, previous] = mockDb.query.mock.calls[4];
+      const [, previous] = mockDb.query.mock.calls[3];
       expect(current.endDate).toBeNull();
       expect(current.startDate).toBe(previous.endDate);
       expect(previous.startDate < current.startDate).toBe(true);

@@ -15,4 +15,5 @@
 //   update, the key it touched.
 //
 // Implemented by the arangodb connector; injected by the host.
+//   A record without period or startDate carries no identity: it is appended, never updated.
 module.exports = {};

@@ -197,12 +197,12 @@ class AdminDashboardService {
       // connector; the window and the trend policy stay here.
       // The previous CALENDAR month: the record's identity is its month's
       // start, so a rolling 30-day window can miss it after a short month.
-      const thisMonthStart = new Date(this._periodStart(now, 'monthly'));
-      const prevMonthStart = new Date(thisMonthStart);
+      const thisMonthStartIso = this._periodStart(now, 'monthly');
+      const prevMonthStart = new Date(thisMonthStartIso);
       prevMonthStart.setUTCMonth(prevMonthStart.getUTCMonth() - 1);
       const lastMonthAnalytics = await this.analyticsStore.findMonthlyRecord(
         prevMonthStart.toISOString(),
-        thisMonthStart.toISOString()
+        thisMonthStartIso
       );
       logger.debug(`Last month's analytics data: ${JSON.stringify(lastMonthAnalytics)}`);
 
@@ -214,7 +214,7 @@ class AdminDashboardService {
       logger.debug('Storing current uptime in analytics collection');
       await this.storeAnalyticsData({
         period: 'monthly',
-        startDate: this._periodStart(now, 'monthly'),
+        startDate: thisMonthStartIso,
         uptime: parseFloat(systemUptime),
         uniqueUsers: activeUsersValue,
         // A day we could not measure is stored as null, not as 0 —
@@ -341,13 +341,13 @@ class AdminDashboardService {
    * @returns {string} an ISO timestamp
    */
   _periodStart(when, period) {
-    const d = new Date(when);
-    if (period === 'monthly') {
-      d.setUTCDate(1);
-      d.setUTCHours(0, 0, 0, 0);
-    } else {
-      d.setUTCHours(0, 0, 0, 0);
+    if (period !== 'monthly' && period !== 'daily') {
+      // A new period needs its boundary decided, not silently a day.
+      throw new Error(`Unknown analytics period: ${period}`);
     }
+    const d = new Date(when);
+    d.setUTCHours(0, 0, 0, 0);
+    if (period === 'monthly') d.setUTCDate(1);
     return d.toISOString();
   }
 
@@ -364,11 +364,7 @@ class AdminDashboardService {
       // The upsert (identity lookup, then update or insert) is the
       // analytics-store connector's AQL; the service keeps the logging.
       const { updated, key } = await this.analyticsStore.saveRecord(data);
-      if (updated) {
-        logger.debug(`Analytics record updated (key ${key})`);
-      } else {
-        logger.debug('Analytics record inserted');
-      }
+      logger.debug(updated ? `Analytics record updated (key ${key})` : 'Analytics record inserted');
     } catch (error) {
       logger.error(`Error storing analytics data: ${error.message}`);
     }

@@ -20,7 +20,7 @@ describe('adapters/arangodb collection-usage', () => {
     ]);
     const usage = createCollectionUsage({ getDb: () => db });
 
-    await expect(usage.usageByCollection()).resolves.toEqual([
+    await expect(usage.summarizeCollectionUsage()).resolves.toEqual([
       { name: 'users', count: 100, size: 5000 },
       { name: 'messages', count: 7, size: 2048 }
     ]);
@@ -31,28 +31,30 @@ describe('adapters/arangodb collection-usage', () => {
     const db = fakeDb([fakeCollection('empty', { figures: {} })]);
     const usage = createCollectionUsage({ getDb: () => db });
 
-    await expect(usage.usageByCollection()).resolves.toEqual([{ name: 'empty', count: 0, size: 0 }]);
+    await expect(usage.summarizeCollectionUsage()).resolves.toEqual([{ name: 'empty', count: 0, size: 0 }]);
   });
 
   it('rejects naming the collection when a figure is garbage', async () => {
     const db = fakeDb([fakeCollection('weird', { count: 1, figures: { documentsSize: NaN } })]);
     const usage = createCollectionUsage({ getDb: () => db });
 
-    await expect(usage.usageByCollection()).rejects.toThrow('Collection "weird" reported an invalid byte size');
+    await expect(usage.summarizeCollectionUsage()).rejects.toThrow('Collection "weird" reported an invalid byte size');
   });
 
   it('rejects naming the collection when the count is garbage', async () => {
     const db = fakeDb([fakeCollection('weird', { count: NaN, figures: { documentsSize: 1 } })]);
     const usage = createCollectionUsage({ getDb: () => db });
 
-    await expect(usage.usageByCollection()).rejects.toThrow('Collection "weird" reported an invalid document count');
+    await expect(usage.summarizeCollectionUsage()).rejects.toThrow(
+      'Collection "weird" reported an invalid document count'
+    );
   });
 
   it('propagates a rejection from the figures read', async () => {
     const broken = { name: 'broken', figures: jest.fn().mockRejectedValue(new Error('lock timeout')) };
     const usage = createCollectionUsage({ getDb: () => fakeDb([broken]) });
 
-    await expect(usage.usageByCollection()).rejects.toThrow('lock timeout');
+    await expect(usage.summarizeCollectionUsage()).rejects.toThrow('lock timeout');
   });
 
   it('resolves the db handle at call time, not at construction', async () => {
@@ -60,6 +62,6 @@ describe('adapters/arangodb collection-usage', () => {
     const usage = createCollectionUsage({ getDb: () => db });
     db = fakeDb([fakeCollection('late', { count: 1, figures: { documentsSize: 1 } })]);
 
-    await expect(usage.usageByCollection()).resolves.toEqual([{ name: 'late', count: 1, size: 1 }]);
+    await expect(usage.summarizeCollectionUsage()).resolves.toEqual([{ name: 'late', count: 1, size: 1 }]);
   });
 });

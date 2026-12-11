@@ -4,7 +4,7 @@
 // summed and reported stays in the service.
 //
 // @typedef {Object} CollectionUsage
-// @property {() => Promise<Array<{name: string, count: number, size: number}>>} usageByCollection
+// @property {() => Promise<Array<{name: string, count: number, size: number}>>} summarizeCollectionUsage
 //   Every collection with its document count and byte size. A collection
 //   whose figures cannot be decoded rejects, naming the collection.
 //

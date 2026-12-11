@@ -12,13 +12,13 @@ function escapeLikePattern(value) {
 }
 class AdminDashboardService {
   constructor() {
-    // The port's connector: wired once, never null, shape-checked here.
-    this.collectionUsage = createCollectionUsage({ getDb: () => this.db });
-    if (typeof this.collectionUsage.usageByCollection !== 'function') {
-      throw new TypeError('collectionUsage does not implement the collection-usage port (usageByCollection)');
-    }
     this.db = null;
     this.initialized = false;
+    // The port's connector: wired once, never null, shape-checked here.
+    this.collectionUsage = createCollectionUsage({ getDb: () => this.db });
+    if (typeof this.collectionUsage.summarizeCollectionUsage !== 'function') {
+      throw new TypeError('collectionUsage does not implement the collection-usage port (summarizeCollectionUsage)');
+    }
     this.resourceUsageMonitor = new ResourceUsageMonitor();
     this.logsService = null;
     this.securityScanService = null;
@@ -401,7 +401,7 @@ class AdminDashboardService {
       // belong to the collection-usage connector; a collection whose figures
       // are garbage rejects there, naming the collection (issue #1761 — the
       // old flat read summed undefineds into a "NaN GB" database size).
-      const usage = await this.collectionUsage.usageByCollection();
+      const usage = await this.collectionUsage.summarizeCollectionUsage();
       const collectionStats = usage.map((collection) => {
         logger.debug(`Collection ${collection.name}: count=${collection.count}, size=${collection.size}`);
         return {

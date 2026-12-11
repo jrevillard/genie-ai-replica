@@ -14,6 +14,11 @@ class DatabaseOperationsService {
     this.appName = process.env.APP_NAME || 'huduma';
     this.db = null;
     this.initialized = false;
+    // Wired once, shape-checked here (the hexagon's rule).
+    this.collectionUsage = createCollectionUsage({ getDb: () => this.db });
+    if (typeof this.collectionUsage.summarizeCollectionUsage !== 'function') {
+      throw new TypeError('collectionUsage does not implement the collection-usage port (summarizeCollectionUsage)');
+    }
     logger.info('DatabaseOperationsService constructor called');
   }
 
@@ -399,7 +404,7 @@ class DatabaseOperationsService {
       logger.info('Fetching database statistics');
       // The driver walk and its figures() decode live in the collection-usage
       // connector (one copy, issue #1761).
-      const usage = await createCollectionUsage({ getDb: () => this.db }).usageByCollection();
+      const usage = await this.collectionUsage.summarizeCollectionUsage();
       const stats = await this.db.route('/_api/statistics').get();
 
       let totalSize = 0;

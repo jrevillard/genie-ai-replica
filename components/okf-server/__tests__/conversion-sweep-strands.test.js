@@ -218,6 +218,28 @@ describe('the conversion strands', () => {
       await fresh.sweepInterruptedOnce();
       expect(server.repos.get('r1').conversion.status).toBe('failed'); // and ran when idle
     });
+
+    it('the gate holds until the LAST concurrent zip import on a repo closes (refcount)', async () => {
+      // Nothing refuses a second zip import on a repository while one runs:
+      // a Set would drop the entry at the FIRST import's close and the gate
+      // would go blind on the second while it still runs.
+      const server = createServer();
+      server.repos.set('r1', { repo_id: 'r1', conversion: { status: 'queued', started_at: 'T1' } });
+      server.faults.wholesale = 1; // the first sweep fails
+      const fresh = await withServer(server);
+
+      await fresh.sweepInterruptedOnce(); // fails
+
+      fresh.beginZipRun('r-zip');
+      fresh.beginZipRun('r-zip'); // a second concurrent import on the same repo
+      fresh.endZipRun('r-zip'); // the first import closes
+      await fresh.sweepInterruptedOnce();
+      expect(server.repos.get('r1').conversion.status).toBe('queued'); // the second still runs
+
+      fresh.endZipRun('r-zip'); // the second import closes
+      await fresh.sweepInterruptedOnce();
+      expect(server.repos.get('r1').conversion.status).toBe('failed'); // and ran when idle
+    });
   });
 
   describe('the durable close (#2524)', () => {

@@ -1092,6 +1092,44 @@ describe('producer-service — startDocumentsConversion + run', () => {
     }
   });
 
+  it('every conversion write of the run carries the run token — the last writer owns the slot', async () => {
+    // The record's started_at names the run that owns the shared slot: the
+    // terminal close is scoped to it and the armed sweep matches it. A
+    // progress patch that did not carry it would leave the slot owned by
+    // whichever writer (a zip import takes it with its own) overwrote it
+    // last — and this run's close would then match nothing, with the run's
+    // final patch able to flip a closed record back to in-flight.
+    mockDocs({ f1: 'alpha.md' });
+    await mockDb.collection('okf_repositories').save({ _key: RID, repo_id: RID, name: 'Mine', domain: 'general' });
+    const programQueryImpl = mockDb.query.getMockImplementation();
+    const progressPatches = [];
+    mockDb.query.mockImplementation(async (q, bind) => {
+      const text = typeof q === 'string' ? q : q && q.query;
+      // The PROGRESS writes: the conversion MERGE without the close's
+      // mergeObjects marker (the close is ownership-scoped and carries the
+      // token in its FILTER, not in its patch).
+      if (text && text.includes('UPDATE doc WITH { conversion') && !(bind && typeof bind.mergeObjects === 'boolean')) {
+        progressPatches.push(bind && bind.patch);
+      }
+      return programQueryImpl(q, bind);
+    });
+    try {
+      await producer.startDocumentsConversion({
+        repo_id: RID,
+        file_ids: ['f1'],
+        requested_name: 'x',
+        classification: 'heuristics'
+      });
+      await producer.live.get(RID);
+    } finally {
+      mockDb.query.mockImplementation(programQueryImpl);
+    }
+
+    expect(progressPatches.length).toBeGreaterThan(2); // queued + converting + the stage patches
+    const tokens = [...new Set(progressPatches.map((p) => p.started_at))];
+    expect(tokens).toEqual([progressPatches[0].started_at]); // ONE token, the queued write's
+  });
+
   it('a slot-acquire rejection releases the reservation instead of 409-locking the repo', async () => {
     // The slot acquire sits INSIDE the runner's try: a rejection there must
     // still release the reservation, or the repo stays 409-locked forever

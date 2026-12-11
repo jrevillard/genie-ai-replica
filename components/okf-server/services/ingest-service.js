@@ -838,7 +838,9 @@ async function _ingestWithCap(repo_id, input, actor, maxConcepts = maxConceptsFr
     // sweep) would flip this LIVE record to failed mid-run. The registry
     // entry ends when the record closes (closeZipRecord below); an import
     // that dies between the two leaves the entry until the next restart —
-    // conservative: the sweep then waits instead of running.
+    // conservative, and scoped: the #2520 retry stays idle on THIS replica
+    // for the rest of the process (the sweep then waits instead of running,
+    // and the next restart clears the entry with the process).
     require('./crawl-conversion-service').beginZipRun(repo_id);
     await zipConvWrite({
       status: 'adding',

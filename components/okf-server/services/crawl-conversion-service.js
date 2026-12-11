@@ -187,13 +187,19 @@ function releaseConversion(repoId, settle) {
  * idle gate, which reads the reservation registry, cannot see it. This is
  * the registry it CAN see: without it, a wholesale re-run (#2520's retry of
  * a failed boot sweep) would flip a live import's record to failed mid-run.
+ *
+ * REF-COUNTED: nothing refuses a second zip import on a repository while
+ * one is running, so a Set would drop the entry at the FIRST import's close
+ * and the gate would go blind on the second while it still runs.
  */
-const zipRuns = new Set();
+const zipRuns = new Map();
 function beginZipRun(repoId) {
-  zipRuns.add(repoId);
+  zipRuns.set(repoId, (zipRuns.get(repoId) || 0) + 1);
 }
 function endZipRun(repoId) {
-  zipRuns.delete(repoId);
+  const left = (zipRuns.get(repoId) || 0) - 1;
+  if (left <= 0) zipRuns.delete(repoId);
+  else zipRuns.set(repoId, left);
 }
 
 /** Resolve the per-file cap in bytes (OKF_MAX_CRAWL_SOURCE_MB, 10 GB default). */
@@ -456,11 +462,10 @@ async function closeArmedStrands() {
  * latch, or the stranded repositories wait for the next restart (#2520).
  *
  * The record the whole-collection form writes is the ONE failed-record
- * vocabulary (failedConversionRecord / SWEEP_FAILED_RECORD): status, stage,
- * error, code and `summary: null` — a failed record carries no result, so
- * the previous run's counts must not survive beside the failure. The sweep
- * is ONE AQL statement and cannot call the helper, so its fields are spelled
- * out here.
+ * vocabulary (failedConversionRecord): status, stage, error, code and
+ * `summary: null` — a failed record carries no result, so the previous
+ * run's counts must not survive beside the failure. The sweep is ONE AQL
+ * statement and cannot call the helper, so its fields are spelled out here.
  */
 async function sweepInterruptedOnce() {
   await closeArmedStrands();

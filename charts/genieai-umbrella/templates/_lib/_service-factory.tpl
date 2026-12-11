@@ -55,13 +55,15 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
     spec:
-      {{- with $svc.terminationGracePeriodSeconds }}
-      # The stop grace: how long kubelet waits between SIGTERM and
-      # SIGKILL. The agent tier sizes it to ONE TURN (ADR-018: a French
-      # turn held its admission slot 47 s against the 30 s default, so a
-      # rollout would kill a mid-turn pod); every other service leaves it
-      # unset and gets the kubelet default.
-      terminationGracePeriodSeconds: {{ . }}
+      {{- /* The stop grace: how long kubelet waits between SIGTERM and
+      SIGKILL. The agent tier sizes it to ONE TURN (ADR-018: a French
+      turn held its admission slot 47 s against the 30 s default, so a
+      rollout would kill a mid-turn pod); every other service leaves it
+      unset and gets the kubelet default. The gate reads PRESENCE, not
+      truthiness — an explicit 0 means "no grace" and is a legal value
+      (the same falsy-0 trap the PDB generator's comment documents). */}}
+      {{- if and (hasKey $svc "terminationGracePeriodSeconds") (not (kindIs "invalid" (index $svc "terminationGracePeriodSeconds"))) }}
+      terminationGracePeriodSeconds: {{ index $svc "terminationGracePeriodSeconds" }}
       {{- end }}
       # Pod-level securityContext: seccompProfile is part of the
       # `restricted` profile the services opt into (the namespace itself

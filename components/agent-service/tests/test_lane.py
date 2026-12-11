@@ -16,7 +16,7 @@ import asyncio
 import pytest
 from fixtures.store_fake import FakeStoreDb
 
-from agent.lane import LaneBusyError
+from agent.lane import LaneBusyError, LaneConfigError
 from capabilities.adapters.lane import ArangoAdmissionLane
 
 
@@ -149,3 +149,66 @@ def test_slots_must_be_positive():
     db = FakeStoreDb(collection_exists=True)
     with pytest.raises(ValueError, match="at least one slot"):
         ArangoAdmissionLane(db, slots=0, heartbeat_ms=1, lease_fresh_ms=2)
+
+
+def test_a_cancellation_during_the_claim_releases_the_claimed_slot():
+    """A cancellation delivered while the claim round-trip is in flight
+    must not strand the doc the write just committed: the cancelled
+    acquisition releases its claim by owner (the flock pool's
+    _SlotClaim discipline, carried to the store pool)."""
+    import threading
+
+    async def scenario():
+        db = FakeStoreDb(collection_exists=True)
+        lane = _lane(slots=1, db=db, replica_id="replica-a")
+        gate = threading.Event()
+        original_insert = db.insert
+
+        def slow_insert(doc):
+            gate.wait(timeout=5)  # the claim's INSERT round-trip is in flight
+            original_insert(doc)  # the write COMMITS once the gate opens
+
+        db.insert = slow_insert
+        ctx = lane.acquire()
+        task = asyncio.ensure_future(ctx.__aenter__())
+        await asyncio.sleep(0.05)  # the scan is now blocked inside the write
+        task.cancel()
+        gate.set()  # the write commits while the cancellation is pending
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert db.docs == {}, "the stranded claim doc was released by the cancelled acquisition"
+
+    asyncio.run(scenario())
+
+
+def test_a_store_failure_on_the_claim_update_is_the_typed_configuration_answer():
+    """A store write failure on the claim's conditional UPDATE (the first
+    leg every claim runs) is the typed configuration answer — the honest
+    503, never a raw driver exception (the #2278 discipline, the same
+    treatment the INSERT leg already gets)."""
+
+    async def scenario():
+        db = FakeStoreDb(collection_exists=True)
+
+        def broken(query, count=None, batch_size=None, ttl=None, bind_vars=None):
+            raise ConnectionError("the store is down")
+
+        db.execute = broken
+        lane = _lane(slots=1, db=db)
+        with pytest.raises(LaneConfigError):
+            async with lane.acquire():
+                pass
+
+    asyncio.run(scenario())
+
+
+def test_non_positive_heartbeat_or_freshness_is_refused_by_name():
+    """A zero or negative heartbeat would run the renewal in a tight loop
+    (one conditional write per event-loop tick per held slot): the
+    constructor refuses the value, naming both knobs (the same
+    fail-closed treatment the freshness-exceeds-heartbeat pair gets)."""
+    db = FakeStoreDb(collection_exists=True)
+    with pytest.raises(ValueError, match="AGENT_LANE_HEARTBEAT_MS"):
+        ArangoAdmissionLane(db, slots=1, heartbeat_ms=0, lease_fresh_ms=60000)
+    with pytest.raises(ValueError, match="AGENT_LANE_LEASE_FRESH_MS"):
+        ArangoAdmissionLane(db, slots=1, heartbeat_ms=10000, lease_fresh_ms=-1)

@@ -15,7 +15,12 @@ renewal matching nothing resolves the lease's ``wait_lost`` and the run
 aborts through its own cancellation path — never continuing on a stolen
 slot. Release removes the doc by owner only, so a reclaimed slot survives
 a stale release. The freshness window (``AGENT_LANE_LEASE_FRESH_MS``)
-must exceed the heartbeat: a live holder's claim never expires.
+must exceed the heartbeat: a live holder's claim never expires — under
+SYNCHRONIZED clocks. The expiry comparison reads each claimant's own
+``time.time()``, so the replicas' clocks are a deployment assumption
+(the fleet's NTP discipline): a clock ahead by the freshness window can
+reclaim a live slot, and the victim aborts through the lease-loss path.
+The shipped window (60 s) is far above ordinary NTP skew.
 
 The store being down already disables the agent (the assembly demands the
 collection at build); a renewal that cannot REACH the store retries on the
@@ -94,6 +99,14 @@ class ArangoAdmissionLane:
     ) -> None:
         if slots < 1:
             raise ValueError("the lane needs at least one slot")
+        # A zero or negative heartbeat would run the renewal in a tight
+        # loop (one conditional write per event-loop tick per held slot):
+        # the pair is refused by name, the fail-closed treatment the
+        # freshness-exceeds-heartbeat rule below already gives.
+        if heartbeat_ms < 1:
+            raise ValueError(f"AGENT_LANE_HEARTBEAT_MS must be at least 1: got {heartbeat_ms}")
+        if lease_fresh_ms < 1:
+            raise ValueError(f"AGENT_LANE_LEASE_FRESH_MS must be at least 1: got {lease_fresh_ms}")
         if lease_fresh_ms <= heartbeat_ms:
             raise ValueError(
                 "AGENT_LANE_LEASE_FRESH_MS must exceed AGENT_LANE_HEARTBEAT_MS: "
@@ -174,14 +187,43 @@ class ArangoAdmissionLane:
             bind_vars={"key": key, "owner": owner},
         )
 
-    async def _scan(self, owner: str) -> str:
+    async def _scan(self, owner: str, claimed: dict[str, str]) -> str:
         """One non-blocking pass over the slots: the claimed key, or the
-        typed saturation refusal before any stage runs."""
+        typed saturation refusal before any stage runs. Each slot's write
+        is PRE-RECORDED into ``claimed`` (key -> owner) before its await —
+        a cancellation delivered mid-round-trip cannot register anything
+        after the fact, and a write that committed while its await was
+        dying is exactly what the record must name (the store pool's carry
+        of the deleted flock pool's _SlotClaim discipline). A write that
+        ANSWERED (matched, held, refused) leaves nothing unresolved: the
+        record is popped the moment the await returns, so the saturation
+        path raises with an empty record and no release round-trips."""
         for index in range(self._slots):
             key = str(index)
-            if await self._claim_renew(key, owner):
+            try:
+                claimed[key] = owner
+                renewed = await self._claim_renew(key, owner)
+                claimed.pop(key, None)
+            except LaneConfigError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - classified to the typed answer
+                # The UPDATE leg is the first write every claim runs: a
+                # store failure on it is the same honest 503 the INSERT
+                # leg answers — an admission that cannot write is never
+                # answered as saturation, and never as a raw 500. The
+                # claim stays recorded (the write may have committed
+                # behind the dying await); acquire's unwind releases it.
+                raise LaneConfigError(
+                    f"the admission lane store write failed: {type(exc).__name__}: {exc}",
+                    None,
+                    f"{type(exc).__name__}",
+                ) from exc
+            if renewed:
                 return key
-            if await self._insert_claim(key, owner):
+            claimed[key] = owner
+            inserted = await self._insert_claim(key, owner)
+            claimed.pop(key, None)
+            if inserted:
                 return key
         raise LaneBusyError(f"the admission lane is saturated: all {self._slots} slots are held; the run is refused")
 
@@ -197,9 +239,30 @@ class ArangoAdmissionLane:
         raises :class:`LaneConfigError` — the honest 503, never a
         saturation report. The heartbeat task lives exactly as long as
         the claim; release removes the doc by owner on every exit path —
-        return, exception and cancellation alike."""
+        return, exception and cancellation alike. A cancellation delivered
+        while the claim round-trip is in flight releases whatever write
+        already committed (the checkpoint after the scan hands the
+        delivery its chance, and the ``claimed`` record names the doc) —
+        a cancelled acquisition never strands a claimed slot."""
         owner = self._owner_token()
-        key = await self._scan(owner)
+        claimed: dict[str, str] = {}
+        try:
+            key = await self._scan(owner, claimed)
+            # A cancel requested while the scan ran but not yet delivered
+            # would otherwise strand the claim past this point (the raise
+            # below is synchronous): the checkpoint hands the event loop
+            # the delivery chance before the claim becomes the caller's.
+            await asyncio.sleep(0)
+        except BaseException:
+            for stranded_key, stranded_owner in claimed.items():
+                try:
+                    await self._release(stranded_key, stranded_owner)
+                except Exception:  # noqa: BLE001 - best-effort; lazy reclaim covers it
+                    logger.warning(
+                        "the cancelled admission released nothing for slot %s; lazy reclaim covers it",
+                        stranded_key,
+                    )
+            raise
         self._held[key] = owner
         lost = asyncio.Event()
         renew_task = asyncio.ensure_future(self._heartbeat(key, owner, lost))
@@ -213,11 +276,16 @@ class ArangoAdmissionLane:
                 pass
             except Exception:  # noqa: BLE001 - the heartbeat's own death never masks the run
                 logger.exception("the admission lane heartbeat task failed")
-            self._held.pop(key, None)
             try:
                 await self._release(key, owner)
             except Exception:  # noqa: BLE001 - release is best-effort; lazy reclaim covers it
                 logger.warning("the admission lane release failed for slot %s; lazy reclaim covers it", key)
+            else:
+                # The entry leaves _held only on a SUCCESSFUL release: a
+                # release write that failed transiently stays tracked, so
+                # the shutdown belt (release_all) can still see and retry
+                # it — the second chance the drain promises.
+                self._held.pop(key, None)
 
     async def _heartbeat(self, key: str, owner: str, lost: asyncio.Event) -> None:
         """Renew every heartbeat (ADR-017 D7's lease pair). A renewal that

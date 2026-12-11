@@ -1057,14 +1057,23 @@ expect_fail "the agent tier without its document repository" \
   $(valid_flags) --set agent.enabled=true --set services.documentRepository.enabled=false \
   $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep 'backend.env.AGENT_TRANSLATION')
 
-# 34. The tier's single-replica enforcement: the admission lane is a
-#     flock slot pool INSIDE the container, so a second replica would own
-#     its own pool and the global concurrency bound would double
-#     silently - the schema's minimum:1 admits 2, this guard is what
-#     refuses it by name.
-expect_fail "the agent tier with a second replica" \
-  "agent.server.replicas must stay 1" \
-  $(valid_flags) --set agent.enabled=true --set agent.server.replicas=2 \
+# 34. The tier's HA posture (ADR-018 R1): the admission lane is a
+#     store-backed GLOBAL bound (ADR-017 D7 - one slot pool in the
+#     agent's own database, shared by every replica), so the old
+#     single-replica enforcement is gone: TWO replicas render (the
+#     values default, the schema floor) behind a PodDisruptionBudget
+#     whose minAvailable is the resolved count minus one, and a
+#     single-replica value is what the schema refuses by name now.
+expect_ok "the agent tier with its two-replica posture" \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
+expect_render_contains "the agent tier's PDB reads the replica arithmetic" \
+  "minAvailable: 1" \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
+expect_fail "the agent tier pinned below the two-replica floor" \
+  "minimum: got 1, want 2" \
+  $(valid_flags) --set agent.enabled=true --set agent.server.replicas=1 \
   $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep 'backend.env.AGENT_TRANSLATION')
 
 # 34b. The tier's mandatory knobs (issue #2348): the ten budget knobs the

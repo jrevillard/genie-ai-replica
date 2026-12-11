@@ -222,6 +222,17 @@ describe('run-store migration (ADR-017 D2)', () => {
     expect(db.calls).toEqual([]);
   });
 
+  test('fails loudly on a manifest without memoryCollections', async () => {
+    // A copy missing the key would silently skip ALL index creation - the
+    // drift the manifest's comment says must fail the boot loudly.
+    const db = new FakeSystemDb();
+    const broken = JSON.parse(JSON.stringify(MANIFEST));
+    delete broken.memoryCollections;
+    jest.spyOn(fs, 'readFileSync').mockReturnValue(JSON.stringify(broken));
+    await expect(withEnv(ENV, () => migration.up(db))).rejects.toThrow(/memoryCollections/);
+    jest.restoreAllMocks();
+  });
+
   test("creates the agent's collections and the indexes the store demands", async () => {
     // The agent never creates schema (ADR-017 D2): it DEMANDS the
     // collection, a ttl index on expires_at and a persistent index on

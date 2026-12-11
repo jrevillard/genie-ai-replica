@@ -40,3 +40,8 @@ class LocalLane:
             yield _LocalLease()
         finally:
             self._sem.release()
+
+    async def release_all(self) -> None:
+        """Nothing to release: a local hold cannot outlive its context
+        exit (the port's shutdown-belt shape, implemented for the port)."""
+        return None

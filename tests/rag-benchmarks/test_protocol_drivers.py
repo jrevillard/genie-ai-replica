@@ -2055,15 +2055,16 @@ def test_the_config_b_driver_assembles_the_pipeline_it_ships(monkeypatch):
     monkeypatch.setenv("AGENT_PROBE_BEARER", "probe-bearer")
     monkeypatch.setenv("ARANGO_URL", "http://localhost:8529")
     monkeypatch.setenv("ARANGO_DB", "_system")
-    monkeypatch.setenv(
-        "AGENT_LANE_LOCK_PATH", str(Path(__file__).resolve().parent / "lane.lock")
-    )
-    # The Arango driver is never reached: the client is constructed, not
-    # called. The stub the protocol suite ships may shadow the library, so
-    # the attribute is set whatever the module carries.
+    # The admission lane is the STORE pool now (#2406, ADR-017 D7): the
+    # assembly demands the lane collection at build. The driver is never
+    # reached by a live store here: the client is constructed, not called,
+    # and the handle answers the demand affirmatively (the lane's
+    # conditional writes run only when the pipeline runs a case).
     monkeypatch.setattr(
         "arango.ArangoClient",
-        lambda hosts, **kw: type("C", (), {"db": lambda self, *a, **k: None})(),
+        lambda hosts, **kw: type(
+            "C", (), {"db": lambda self, *a, **k: type("DB", (), {"has_collection": lambda self, name: True})()}
+        )(),
         raising=False,
     )
 

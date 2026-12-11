@@ -169,7 +169,14 @@ module.exports = {
     // The schema the agent DEMANDS at assembly (it never creates it):
     // created here, before the grants, so a failure leaves no
     // half-provisioned credential behind.
-    await ensureStoreSchema(db, manifest.database, manifest.agentCollections, manifest.memoryCollections || []);
+    if (!Array.isArray(manifest.memoryCollections)) {
+      // A manifest copy without the key would silently skip ALL index
+      // creation - the drift the manifest's own comment says must fail
+      // loudly instead of half-working (the agent's demand then refuses
+      // every boot).
+      throw new Error('manifest.json is missing "memoryCollections": the array naming which agentCollections carry the memory store\'s indexes is required');
+    }
+    await ensureStoreSchema(db, manifest.database, manifest.agentCollections, manifest.memoryCollections);
 
     const wanted = wantedGrants(manifest, process.env);
     for (const grant of wanted) {

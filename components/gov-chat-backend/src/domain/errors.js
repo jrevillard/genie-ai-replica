@@ -45,7 +45,10 @@ class ValidationError extends AppError {
  * @returns {Boolean} True when the error is an expected client outcome.
  */
 function isClientError(error) {
-  return error instanceof AppError && error.statusCode < 500;
+  // Structural on purpose: an error can cross a module registry (an
+  // isolated test, a worker) where instanceof no longer holds, while its
+  // status code still identifies a client error.
+  return typeof error?.statusCode === 'number' && error.statusCode >= 400 && error.statusCode < 500;
 }
 
 module.exports = { AppError, NotFoundError, ForbiddenError, ValidationError, isClientError };

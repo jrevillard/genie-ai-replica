@@ -59,7 +59,7 @@ class ServiceCategoryService {
       // category must exist too — the edge save would otherwise fail after
       // the service document was already written. Direct document read (not
       // categoryExists) so a DB outage surfaces as 5xx, not a fake 404.
-      await this._documentOr404(this.serviceCategories, categoryKey, 'Category');
+      await this.catalogStore.findCategory(categoryKey);
       this._validateTranslationsPayload(payload.translations);
       this._validateReplaceTranslations(payload);
       logger.info(`Creating service "${payload.nameEN}" under category ${categoryKey}`);
@@ -943,20 +943,9 @@ class ServiceCategoryService {
       // Typed 404 for an unknown id, matching the write paths for the same
       // id: "no translation yet" and "no such category" must not share a
       // 200 [] answer.
-      await this._documentOr404(this.serviceCategories, categoryKey, 'Category');
+      await this.catalogStore.findCategory(categoryKey);
 
-      // Query to find all translations for the given serviceCategoryId
-      const query = aql`
-          FOR trans IN serviceCategoryTranslations
-            FILTER trans.serviceCategoryId == ${categoryKey}
-            RETURN {
-              lang: LOWER(trans.languageCode),
-              text: trans.translation
-            }
-        `;
-
-      const cursor = await this.db.query(query); //
-      const translations = await cursor.all();
+      const translations = await this.catalogStore.findCategoryTranslations(categoryKey);
       logger.info(`Found ${translations.length} translations for category ${categoryKey}`);
       return translations;
     } catch (error) {
@@ -982,20 +971,9 @@ class ServiceCategoryService {
 
       // Typed 404 for an unknown id, matching the write paths (see the
       // category read above).
-      await this._documentOr404(this.services, serviceKey, 'Service');
+      await this.catalogStore.findService(serviceKey);
 
-      // Query to find all translations for the given serviceId
-      const query = aql`
-          FOR trans IN serviceTranslations
-            FILTER trans.serviceId == ${serviceKey}
-            RETURN {
-              lang: LOWER(trans.languageCode),
-              text: trans.translation
-            }
-        `;
-
-      const cursor = await this.db.query(query); //
-      const translations = await cursor.all();
+      const translations = await this.catalogStore.findServiceTranslations(serviceKey);
       logger.info(`Found ${translations.length} translations for service ${serviceKey}`);
       return translations;
     } catch (error) {

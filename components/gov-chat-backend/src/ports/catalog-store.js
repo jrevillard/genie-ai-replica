@@ -6,6 +6,14 @@
 // the locale rule; the stored _key is built from it).
 //
 // @typedef {Object} CatalogStore
+// @property {(categoryKey: string) => Promise<Object>} findCategory
+//   The stored category document. Rejects with the domain 404 when absent.
+// @property {(serviceKey: string) => Promise<Object>} findService
+//   The stored service document. Rejects with the domain 404 when absent.
+// @property {(categoryKey: string) => Promise<Array<{lang: string, text: string}>>} findCategoryTranslations
+//   Every translation row of the category, locale lower-cased for the client.
+// @property {(serviceKey: string) => Promise<Array<{lang: string, text: string}>>} findServiceTranslations
+//   The same for a service.
 // @property {(categoryKey: string, translations: Array<{languageCode: string, translation: string}>, englishName: string, options?: {replace?: boolean}) => Promise<number>} saveCategoryTranslations
 //   Upserts the EN row (from englishName) and the given rows, returning how
 //   many were written. An omitted/empty list writes only the EN row.

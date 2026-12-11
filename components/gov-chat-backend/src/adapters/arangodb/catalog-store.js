@@ -3,11 +3,19 @@
 // foreign-key fields and the translation document shape; the catalog service
 // keeps its validation, merge-vs-replace policy and logging.
 const { aql } = require('arangojs');
+const { documentKey } = require('./document-key');
+const { isExpectedAbsence } = require('../../../shared-lib/arango-absence');
+const { NotFoundError } = require('../../domain/errors');
 
 /**
  * @param {{getDb: () => Object}} deps - resolves the live Arango handle
  */
 function createCatalogStore({ getDb }) {
+  const all = (query) =>
+    getDb()
+      .query(query)
+      .then((cursor) => cursor.all());
+
   // The EN row always comes from the English name (the SSOT).
   // `languageCode` is expected already normalized by the caller (the catalog
   // service owns the locale rule; this connector only stores its key).
@@ -50,7 +58,43 @@ function createCatalogStore({ getDb }) {
     return docs.length;
   }
 
+  // A missing document is the domain's 404, whatever the driver's miss shape.
+  const documentOr404 = async (collectionName, key, label) => {
+    try {
+      const document = await getDb().collection(collectionName).document(documentKey(key));
+      if (!document) throw Object.assign(new Error('missing'), { errorNum: 1202 });
+      return document;
+    } catch (error) {
+      if (isExpectedAbsence(error)) throw new NotFoundError(`${label} ${key} not found`);
+      throw error;
+    }
+  };
+
   return {
+    findCategory(categoryKey) {
+      return documentOr404('serviceCategories', categoryKey, 'Category');
+    },
+
+    findService(serviceKey) {
+      return documentOr404('services', serviceKey, 'Service');
+    },
+
+    findCategoryTranslations(categoryKey) {
+      return all(aql`
+        FOR trans IN serviceCategoryTranslations
+          FILTER trans.serviceCategoryId == ${documentKey(categoryKey)}
+          RETURN { lang: LOWER(trans.languageCode), text: trans.translation }
+      `);
+    },
+
+    findServiceTranslations(serviceKey) {
+      return all(aql`
+        FOR trans IN serviceTranslations
+          FILTER trans.serviceId == ${documentKey(serviceKey)}
+          RETURN { lang: LOWER(trans.languageCode), text: trans.translation }
+      `);
+    },
+
     saveCategoryTranslations(categoryKey, translations, englishName, options) {
       const { replace = false } = options || {};
       return upsertTranslations(

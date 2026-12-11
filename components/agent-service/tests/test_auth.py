@@ -33,6 +33,13 @@ def _require(bearer_header: str | None) -> dict:
     return asyncio.run(auth.require_run_caller(bearer_header))
 
 
+async def _garbage_fetch():
+    """A JWKS document no key can be read from: no modulus, so
+    ``RSAAlgorithm.from_jwk`` raises on it. The realm ANSWERS — the shape
+    the empty-document rule generalizes to (#2508)."""
+    return [{"kid": "test-key", "kty": "RSA", "e": "AQAB"}]
+
+
 def test_a_valid_user_bearer_is_accepted(service_auth):
     claims = service_auth.claims()
     payload = _validate(service_auth.mint(claims))
@@ -316,10 +323,6 @@ def test_a_refresh_whose_keys_all_fail_to_parse_keeps_the_warm_set(service_auth,
     _validate(token)  # warms the cache with the session key (kid test-key)
     auth._jwks_fetched_at -= auth._JWKS_CACHE_TTL_SECONDS + 1
 
-    async def _garbage_fetch():
-        # No modulus: RSAAlgorithm.from_jwk raises on it.
-        return [{"kid": "test-key", "kty": "RSA", "e": "AQAB"}]
-
     monkeypatch.setattr(auth, "_fetch_jwks_http", _garbage_fetch)
     payload = _validate(token)
     assert payload["sub"] == service_auth.subject()
@@ -330,10 +333,6 @@ def test_a_cold_cache_and_a_document_no_key_can_be_read_from_is_an_idp_outage(se
     """The same document on a COLD cache: there is no known-good set to keep
     serving, so the identity source is what is broken — the typed 503,
     never a bad-token 401 (#2508)."""
-
-    async def _garbage_fetch():
-        # No modulus: RSAAlgorithm.from_jwk raises on it.
-        return [{"kid": "test-key", "kty": "RSA", "e": "AQAB"}]
 
     monkeypatch.setattr(auth, "_fetch_jwks_http", _garbage_fetch)
     with pytest.raises(auth.IdentityProviderUnavailable):

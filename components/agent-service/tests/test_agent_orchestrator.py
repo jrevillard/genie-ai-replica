@@ -73,7 +73,7 @@ from agent.verification import INSUFFICIENCY_RESPONSE, VERDICT_POLICY_KNOB, VERD
 from agent.version_record import RUNTIME_UNRESOLVED
 from capabilities.contract import CallerContext, OperationBudget, OutcomeCode, ReadSourceResult
 from capabilities.model import ModelTurn, ToolCallRequest
-from lane import AdmissionLane
+from fixtures.local_lane import LocalLane
 from measurement.probe import PROBE_SYSTEM_PROMPT
 
 CONTEXT = CallerContext(authorized_graph_names=("GRAPH",))
@@ -95,7 +95,7 @@ def _orchestrator(model, port, lane_dir, *, config=None, slots=1, approval=None)
     def tool_source_factory(bundle):
         return document_source_factory(port_factory)(bundle)
 
-    lane = AdmissionLane(slots, str(lane_dir))
+    lane = LocalLane(slots)
     return (
         RequestOrchestrator(
             config=config if config is not None else orchestrator_config(),
@@ -375,6 +375,52 @@ def test_the_admission_claim_holds_for_the_whole_run_and_releases_after(tmp_path
         # Released: the next claim succeeds.
         async with orchestrator.admit():
             pass
+
+    asyncio.run(scenario())
+
+
+def test_a_lost_lease_aborts_the_run(tmp_path):
+    """ADR-017 D7: a lease whose renewal stopped matching (the slot was
+    stolen or expired past its claim window) resolves ``wait_lost`` — the
+    run aborts through its own cancellation path (the token reaches the
+    in-flight call, the ``CancelledError`` propagates), NEVER continuing
+    on a slot another replica owns."""
+    import asyncio as _asyncio
+
+    class _LostMidRunLease:
+        """A claim that loses itself at the first model call's exit."""
+
+        def __init__(self):
+            self._lost = _asyncio.Event()
+
+        def lose(self):
+            self._lost.set()
+
+        async def wait_lost(self):
+            await self._lost.wait()
+
+    class _LosesOnFirstCall:
+        def __init__(self, turns, lease):
+            self._inner = ScriptedLoopModel(turns)
+            self._lease = lease
+
+        async def complete(self, messages, tool_definitions, *, max_output_tokens, response_format=None, on_delta=None):
+            turn = await self._inner.complete(
+                messages, tool_definitions, max_output_tokens=max_output_tokens, response_format=response_format
+            )
+            self._lease.lose()  # the slot was stolen under us
+            await _asyncio.sleep(0)  # let the watcher's cancel land
+            return turn
+
+    turns = multihop_turns(judge_reply='{"verdict": "grounded"}')
+    orchestrator, _, _ = _orchestrator(ScriptedLoopModel(turns), None, tmp_path)
+    lease = _LostMidRunLease()
+    losing_model = _LosesOnFirstCall(turns, lease)
+    orchestrator._model_client = losing_model
+
+    async def scenario():
+        with pytest.raises(_asyncio.CancelledError):
+            await orchestrator.run(_request(), lease=lease)
 
     asyncio.run(scenario())
 
@@ -691,7 +737,7 @@ def test_a_port_factory_failure_answers_the_honest_terminal(tmp_path):
 
     orchestrator = RequestOrchestrator(
         config=orchestrator_config(),
-        lane=AdmissionLane(1, str(tmp_path / "lane.lock")),
+        lane=LocalLane(1),
         model_client=ScriptedLoopModel((ModelTurn(content="never reached"),)),
         tool_source_factory=broken_factory,
         metadata_source=FakeMetadataSource(),
@@ -755,7 +801,7 @@ def test_a_runtime_factory_failure_answers_the_honest_terminal(tmp_path):
 
     orchestrator = RequestOrchestrator(
         config=orchestrator_config(),
-        lane=AdmissionLane(1, str(tmp_path / "lane.lock")),
+        lane=LocalLane(1),
         model_client=ScriptedLoopModel((ModelTurn(content="never reached"),)),
         tool_source_factory=document_source_factory(lambda context, bearer: fake_port()),
         runtime_factory=broken_factory,
@@ -797,7 +843,7 @@ def test_a_runtime_that_does_not_satisfy_the_port_is_refused_with_the_honest_ter
 
     orchestrator = RequestOrchestrator(
         config=orchestrator_config(),
-        lane=AdmissionLane(1, str(tmp_path / "lane.lock")),
+        lane=LocalLane(1),
         model_client=ScriptedLoopModel((ModelTurn(content="never reached"),)),
         tool_source_factory=document_source_factory(lambda context, bearer: fake_port()),
         runtime_factory=lambda: _NotARuntime(),
@@ -823,7 +869,7 @@ def test_a_custom_runtime_is_driven_and_named_in_the_execution_version_record(tm
     runtime = _CustomRuntime()
     orchestrator = RequestOrchestrator(
         config=orchestrator_config(),
-        lane=AdmissionLane(1, str(tmp_path / "lane.lock")),
+        lane=LocalLane(1),
         model_client=ScriptedLoopModel((ModelTurn(content="never reached"),)),
         tool_source_factory=document_source_factory(lambda context, bearer: fake_port()),
         runtime_factory=lambda: runtime,
@@ -1101,7 +1147,7 @@ def test_a_multi_call_pause_mints_each_pending_call_its_own_declared_risk(tmp_pa
 
     orchestrator = RequestOrchestrator(
         config=orchestrator_config(),
-        lane=AdmissionLane(1, str(tmp_path / "lane.lock")),
+        lane=LocalLane(1),
         model_client=ScriptedLoopModel(()),
         tool_source_factory=two_tool_source_factory,
         metadata_source=FakeMetadataSource(),
@@ -1414,7 +1460,7 @@ def _resume_orchestrator(model, tmp_path, adapter=None, *, config=None):
 
     built = RequestOrchestrator(
         config=config if config is not None else orchestrator_config(),
-        lane=AdmissionLane(1, str(tmp_path / "lane.lock")),
+        lane=LocalLane(1),
         model_client=model,
         tool_source_factory=tool_source_factory,
         metadata_source=FakeMetadataSource(),
@@ -1821,7 +1867,7 @@ def test_a_run_whose_declared_fact_tool_settles_the_fact_keeps_its_answer(tmp_pa
     )
     orchestrator = RequestOrchestrator(
         config=orchestrator_config(),
-        lane=AdmissionLane(1, str(tmp_path / "lane.lock")),
+        lane=LocalLane(1),
         model_client=model,
         tool_source_factory=tool_source_factory,
         metadata_source=FakeMetadataSource(),

@@ -234,7 +234,12 @@ class NoAgentConfig:
 
     # --- admission lane ---
     lane_slots: int
-    lane_lock_path: str
+    # The lease heartbeat pair (ADR-017 D7): how often a run renews its
+    # store claim, and how long an unrenewed claim stays unstealable
+    # (must exceed the heartbeat — the adapter's constructor refuses the
+    # inverted pair, naming both knobs).
+    lane_heartbeat_ms: int
+    lane_lease_fresh_ms: int
 
     # --- metadata confidence ---
     # The rank-decay of the confidence average (deployed
@@ -280,7 +285,8 @@ class NoAgentConfig:
             translation_model_id=str(source.get("VLLM_TRANSLATION_MODEL_ID", "")),
             translation_timeout_seconds=_env_int(source, "TRANSLATION_SERVICE_TIMEOUT", 180),
             lane_slots=max(1, slots),
-            lane_lock_path=str(source.get("AGENT_LANE_LOCK_PATH", "/tmp/agent-service-lane.lock")),
+            lane_heartbeat_ms=_env_int(source, "AGENT_LANE_HEARTBEAT_MS", 10_000),
+            lane_lease_fresh_ms=_env_int(source, "AGENT_LANE_LEASE_FRESH_MS", 60_000),
             confidence_rank_decay=_env_float(source, "CONFIDENCE_RANK_DECAY", 0.5),
         )
 

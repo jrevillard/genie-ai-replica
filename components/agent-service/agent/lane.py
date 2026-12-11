@@ -1,15 +1,31 @@
 # Copyright (C) 2026 International Telecommunication Union (ITU)
 # SPDX-License-Identifier: Apache-2.0
-"""The admission lane's port: the slot the run holds, and the refusal.
+"""The admission lane's port: the slot the run holds, the claim handle a
+lost lease is observable through, and the refusal.
 
-The pool itself takes file locks on the host filesystem, so its
-implementation is host infrastructure (``lane.py`` at the service root). What
-the core needs is the shape it exchanges — one slot for the duration of the
-run — and the typed refusal it answers.
+The pool lives in the agent's own store (ADR-017 D7: the slot pool is a
+conditional-write collection the deployment's migrate tier provisions), so
+its implementation is a leaf adapter
+(``capabilities/adapters/lane.py``). What the core needs is the shape it
+exchanges — one slot for the duration of the run, a claim handle whose
+loss the run can observe, and the typed refusal it answers.
 """
 
 from contextlib import AbstractAsyncContextManager
 from typing import Protocol
+
+
+class LaneLease(Protocol):
+    """The claim a run holds; observable loss (ADR-017 D7).
+
+    A lease whose renewal stopped matching — the slot was stolen or
+    expired past its claim window — resolves ``wait_lost``: the run
+    aborts through its own cancellation path, never continuing on a slot
+    another replica owns."""
+
+    async def wait_lost(self) -> None:
+        """Resolve when the lease was lost; never resolves while held."""
+        ...
 
 
 class LaneBusyError(RuntimeError):
@@ -55,4 +71,4 @@ class LaneConfigError(RuntimeError):
 class Lane(Protocol):
     """One slot for the duration of the block; a refusal when none is free."""
 
-    def acquire(self) -> AbstractAsyncContextManager[None]: ...
+    def acquire(self) -> AbstractAsyncContextManager[LaneLease]: ...

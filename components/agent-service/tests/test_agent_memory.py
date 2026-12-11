@@ -33,7 +33,7 @@ from agent.memory import episodic_item_for_run, memory_block_for_run
 from agent.orchestrator import AgentRunRequest, RequestOrchestrator
 from capabilities.contract import AuthorizedRepo, CallerContext
 from capabilities.memory import MemoryItem, MemoryKind, MemoryProvenance, MemoryScope
-from lane import AdmissionLane
+from fixtures.local_lane import LocalLane
 
 _ANSWER_SCRIPT = multihop_turns(answer="the answer", judge_reply='{"verdict": "grounded"}')
 
@@ -59,7 +59,7 @@ def _memory_orchestrator(model, *, store=None, config=None, lane_dir, approval=N
 
     return RequestOrchestrator(
         config=config if config is not None else orchestrator_config(),
-        lane=AdmissionLane(1, str(lane_dir)),
+        lane=LocalLane(1),
         model_client=model,
         tool_source_factory=tool_source_factory,
         metadata_source=FakeMetadataSource(),

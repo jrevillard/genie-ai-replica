@@ -36,7 +36,7 @@ from capabilities.contract import (
     SearchHit,
     SearchKnowledgeResult,
 )
-from lane import AdmissionLane
+from fixtures.local_lane import LocalLane
 from measurement.noagent.generation import GenerationTransientError
 from measurement.noagent.pipeline import (
     PREPARATION_DEGRADED,
@@ -145,14 +145,14 @@ def _search_result(outcome=OutcomeCode.SUCCESS, hits=None):
     )
 
 
-def _default_lane(slots: int = 2) -> AdmissionLane:
+def _default_lane(slots: int = 2) -> LocalLane:
     """A per-call lane in its own temp directory: no fixed global path, so
     concurrent pytest processes (or a local run beside CI) never contend on
     the same slot files. The directory is removed at interpreter exit —
     no /tmp litter, no cross-run lock leakage."""
     directory = tempfile.mkdtemp(prefix="noagent-test-lane-")
     atexit.register(shutil.rmtree, directory, True)
-    return AdmissionLane(slots, os.path.join(directory, "lane.lock"))
+    return LocalLane(slots)
 
 
 def _pipeline(
@@ -485,7 +485,7 @@ def test_abstention_not_enforced_injects_nothing_and_flags_nothing():
 
 
 def test_lane_saturation_refuses_before_any_stage_runs(tmp_path):
-    lane = AdmissionLane(1, str(tmp_path / "lane.lock"))
+    lane = LocalLane(1)
     preparer = FakePreparer(_prepared())
     capability = FakeCapability(result=_search_result())
     generation = FakeGeneration()
@@ -508,7 +508,7 @@ def test_lane_saturation_refuses_before_any_stage_runs(tmp_path):
 
 
 def test_cancellation_mid_generation_propagates_and_releases_the_slot(tmp_path):
-    lane = AdmissionLane(1, str(tmp_path / "lane.lock"))
+    lane = LocalLane(1)
 
     class SlowGeneration(FakeGeneration):
         async def generate(self, system, user):

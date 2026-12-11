@@ -12,6 +12,8 @@ import json
 from conftest import REQUIRED_KNOBS, FakeConceptSource, FakeMetadataSource, ScriptedLoopModel
 
 import app as app_module
+
+from fixtures.local_lane import LocalLane
 from agent.registry import build_registry
 from agent.sources import ToolSourceContext
 from capabilities.contract import CallerContext, OperationBudget
@@ -82,6 +84,7 @@ def _assembled(monkeypatch, tmp_path, extra_tools):
     monkeypatch.setenv("AGENT_TOOL_CATALOG_PATH", str(_write_catalog(tmp_path, extra_tools)))
     monkeypatch.delenv("AGENT_MCP_SERVER_SCHEDULER_URL", raising=False)
     monkeypatch.setattr(app_module, "_RUNTIME", None)
+    monkeypatch.setattr(app_module, "build_admission_lane", lambda env=None: LocalLane(1))
     monkeypatch.setattr(app_module, "_MCP_DISCOVERY", {})
 
     model = ScriptedLoopModel(

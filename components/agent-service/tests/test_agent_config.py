@@ -29,7 +29,8 @@ def test_unset_env_answers_the_documented_defaults():
     assert config.answer_translation_enabled is False  # the gate is OFF by default
     assert config.translation_timeout_seconds == 180  # TRANSLATION_SERVICE_TIMEOUT
     assert config.lane_slots == 1
-    assert config.lane_lock_path == "/tmp/agent-service-lane.lock"
+    assert config.lane_heartbeat_ms == 10_000
+    assert config.lane_lease_fresh_ms == 60_000
     assert config.confidence_rank_decay == 0.5  # CONFIDENCE_RANK_DECAY
 
 

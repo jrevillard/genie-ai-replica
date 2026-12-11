@@ -13,6 +13,8 @@ import pytest
 from conftest import REQUIRED_KNOBS
 
 import app as app_module
+
+from fixtures.local_lane import LocalLane
 from agent.orchestrator import default_runtime_factory
 from agent.runtimes import RUNTIME_REGISTRY, runtime_factory_from_env
 
@@ -180,6 +182,7 @@ def test_the_assembly_carries_the_env_chosen_factory(monkeypatch, tmp_path):
     env["AGENT_MEMORY_STORE_URL"] = "http://memory.invalid"
 
     monkeypatch.setattr(app_module, "_RUNTIME", None)
+    monkeypatch.setattr(app_module, "build_admission_lane", lambda env=None: LocalLane(1))
     monkeypatch.setattr(app_module, "_MCP_DISCOVERY", {})
 
     orchestrator = app_module._build_orchestrator({**env, "AGENT_RUNTIME_ID": "custom-minimal-loop"})

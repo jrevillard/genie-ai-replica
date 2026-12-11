@@ -43,7 +43,7 @@ from agent.runtime import OUTCOME_ANSWERED, OUTCOME_ERROR, OUTCOME_PAUSED
 from agent.sources import McpToolBinding, McpToolSource
 from capabilities.contract import CallerContext
 from capabilities.model import ModelTurn, ToolCallRequest
-from lane import AdmissionLane
+from fixtures.local_lane import LocalLane
 from pipelines.base import PAUSE_SLOT_MARKER, PAUSE_STEP_KIND, SEGMENT_STEP_RESERVE
 from pipelines.driver import UnknownPlanError, build_executors, resolve_pipeline
 from pipelines.errand import ERRAND, ERRAND_PATIENT_NAME, bind_executors
@@ -113,7 +113,7 @@ def _errand_orchestrator(model, tmp_path, adapter, lane_name="lane.lock"):
 
     return RequestOrchestrator(
         config=orchestrator_config(),
-        lane=AdmissionLane(1, str(tmp_path / lane_name)),
+        lane=LocalLane(1),
         model_client=model,
         tool_source_factory=tool_source_factory,
         metadata_source=FakeMetadataSource(),

@@ -27,6 +27,8 @@ from conftest import (
 from fastapi.testclient import TestClient
 
 import app as app_module
+
+from fixtures.local_lane import LocalLane
 from agent.registry import ApprovalRequired, build_registry
 from agent.sources import ToolSourceContext
 from assembly import build_mcp_server_adapter, mcp_server_url_knob
@@ -102,6 +104,7 @@ def _assembled(monkeypatch, tmp_path, tools):
     monkeypatch.setenv("AGENT_TOOL_CATALOG_PATH", str(_write_catalog(tmp_path, tools)))
     monkeypatch.delenv("AGENT_MCP_SERVER_SCHEDULER_URL", raising=False)
     monkeypatch.setattr(app_module, "_RUNTIME", None)
+    monkeypatch.setattr(app_module, "build_admission_lane", lambda env=None: LocalLane(1))
     monkeypatch.setattr(app_module, "_MCP_DISCOVERY", {})
 
     model = ScriptedLoopModel(

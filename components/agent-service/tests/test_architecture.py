@@ -80,7 +80,7 @@ class Layout(NamedTuple):
 
 
 SERVICE_LAYOUT = Layout(
-    host=("app", "auth", "tracing", "lane", "assembly", "tool_catalog", "repo_layout", "skills_catalog"),
+    host=("app", "auth", "tracing", "assembly", "tool_catalog", "repo_layout", "skills_catalog"),
     # "pipelines" — core code above the runtime port (ADR agentic-006):
     # imports agent.*; the ONE agent.* module that imports pipelines is
     # agent.orchestrator (the plan-resolution edge, sanctioned by
@@ -116,6 +116,7 @@ DEEP_AGENTS_DRIVER = "agent.runtimes.deep_agents"
 PYDANTIC_AI_DRIVER = "agent.runtimes.pydantic_ai"
 # What the core and the adapters exchange.
 PORTS = (
+    "agent.lane",
     "capabilities.contract",
     "capabilities.identifiers",
     "capabilities.model",
@@ -149,13 +150,13 @@ IO_LIBRARIES = (
 # list says so.
 IO_LIBRARIES_NOT_YET_IMPORTED = (
     "aiohttp",
-    "socket",
     "starlette",
     "uvicorn",
     "sqlite3",
     "redis",
     "openai",
     "subprocess",
+    "fcntl",
 )
 TELEMETRY_SDK = "opentelemetry"
 
@@ -1077,7 +1078,7 @@ def test_the_rules_go_red_on_a_planted_violation(tmp_path: Path) -> None:
     package = tmp_path / "fakepkg"
     root = package.name
     layout = Layout(
-        host=("app", "tracing", "lane", "assembly"),
+        host=("app", "tracing", "assembly"),
         core_packages=("core",),
         core_modules=("contract", "model"),
         leaf_adapters="adapters",
@@ -1087,7 +1088,6 @@ def test_the_rules_go_red_on_a_planted_violation(tmp_path: Path) -> None:
     layers = {"ports": ("contract", "model"), "leaf adapters": ("adapters",), "capability": ("capability",)}
     clean = {
         "app.py": "import fakepkg.adapters.x\nimport requests\n",
-        "lane.py": '"""The host lane."""\n',
         "assembly.py": '"""The host assembly."""\n',
         "tracing.py": "import opentelemetry\n",
         "contract.py": "",

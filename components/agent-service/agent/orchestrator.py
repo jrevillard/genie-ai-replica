@@ -71,7 +71,7 @@ from .continuation import (
 )
 from .events import MESSAGE_TRUNCATION, EventEmitter, EventKind, EventSink, run_started_payload
 from .governance import governed_run
-from .lane import Lane, LaneBusyError
+from .lane import Lane, LaneBusyError, LaneLease
 from .loop import AgentLoop
 from .memory import episodic_item_for_run, memory_block_for_run, persist_run_episode
 from .pause import PAUSE_PIPELINE_SIMPLE, emit_pause, mint_continuation, new_pause_id
@@ -743,19 +743,28 @@ class RequestOrchestrator:
         # set exists only to keep the scheduled tasks alive until they fire.
         self._memory_persists: set[asyncio.Task] = set()
 
+    @property
+    def lane(self) -> Lane:
+        """The admission lane this orchestrator admits through — the
+        surface's shutdown drain reaches the lane's release-all belt
+        through it (ADR-018)."""
+        return self._lane
+
     @asynccontextmanager
-    async def admit(self) -> AsyncIterator[None]:
-        """Hold one admission-lane slot for the duration of the block.
+    async def admit(self) -> AsyncIterator["LaneLease"]:
+        """Hold one admission-lane slot for the duration of the block,
+        yielding the claim handle (ADR-017 D7).
 
         The claim must wrap the WHOLE run (every stage inside it — the same
         discipline the no-agent pipeline's lane acquire carries), so the
         slot releases on every exit path: return, error and cancellation
         alike. Saturation raises the typed :class:`AdmissionRefused` before
-        the block is entered.
-        """
+        the block is entered. The yielded lease is the run's to watch: a
+        lost lease (the slot stolen or expired past its claim window while
+        held) aborts the run — see :meth:`run`."""
         try:
-            async with self._lane.acquire():
-                yield
+            async with self._lane.acquire() as lease:
+                yield lease
         except LaneBusyError as busy:
             raise AdmissionRefused(str(busy)) from busy
 
@@ -794,8 +803,20 @@ class RequestOrchestrator:
         stream BEFORE the failure reaches the client."""
         return self._usage_records.pop(run_id, None)
 
-    async def run(self, request: AgentRunRequest, sink: EventSink | None = None) -> RunUsageRecord:
+    async def run(
+        self, request: AgentRunRequest, sink: EventSink | None = None, lease: "LaneLease | None" = None
+    ) -> RunUsageRecord:
         """One governed run to its terminal usage record; cancellation propagates.
+
+        ``lease`` is the admission claim the surface took in :meth:`admit`
+        (ADR-017 D7). While the run holds it, the run watches for its
+        loss: a lease whose renewal stopped matching (the slot was stolen
+        after its freshness window, or expired past claim) resolves the
+        lease's ``wait_lost``, and the run aborts through its own
+        cancellation path — the token reaches the in-flight model call
+        through the loop's cancellation hooks, the run unwinds as
+        cancelled (the partial record logged, no terminal event), NEVER
+        continuing on a slot another replica owns.
 
         The monitor, token and emitter are built HERE, so a cancellation
         leaves the monitor's partial counts readable: the ``CancelledError``
@@ -808,6 +829,22 @@ class RequestOrchestrator:
         monitor = RunBudgetMonitor(budget)
         token = CancellationToken()
         emitter = EventEmitter(run_id=run_id, sink=sink)
+        # The lease-loss watcher: the claim's heartbeat resolves
+        # ``wait_lost`` when the slot was stolen or expired past claim;
+        # this run cancels through its own token (never a second
+        # mechanism). The watcher lives exactly as long as the run — the
+        # done-callback cancels it on EVERY exit path (return, error,
+        # cancellation), no leaked waiter and no finally churn through the
+        # governed body.
+        if lease is not None:
+
+            async def _abort_on_lease_loss() -> None:
+                await lease.wait_lost()
+                logger.error("agent run %s: the admission lease was lost; the run aborts", run_id)
+                token.cancel()
+
+            loss_watcher = asyncio.ensure_future(_abort_on_lease_loss())
+            asyncio.current_task().add_done_callback(lambda _task: loss_watcher.cancel())
         # The execution-version record is built at run assembly,
         # BEFORE the loop — it rides the run_started event, which is what
         # the BFF persists into the queries doc AT START (cancelled,

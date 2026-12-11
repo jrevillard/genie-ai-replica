@@ -1,0 +1,263 @@
+# Copyright (C) 2026 International Telecommunication Union (ITU)
+# SPDX-License-Identifier: Apache-2.0
+"""The admission lane's store adapter (ADR-017 D7): the slot pool lives in
+the agent's own ArangoDB store, claimed by conditional write.
+
+The pool is the ``agentLaneSlots`` collection the deployment's migrate tier
+provisions (one doc per slot, keyed ``"0".."N-1"``); the adapter DEMANDS it
+at construction and never creates schema. A claim is a conditional UPDATE —
+it matches a doc this process owns, or one past its freshness window (lazy
+reclaim; no reaper) — with an INSERT fallback for the never-claimed slot;
+the INSERT's unique-constraint failure is the held-slot signal. Renewal is
+the same conditional write keyed on the owner token (replica id + claim
+nonce), re-run by a heartbeat task every ``AGENT_LANE_HEARTBEAT_MS``; a
+renewal matching nothing resolves the lease's ``wait_lost`` and the run
+aborts through its own cancellation path — never continuing on a stolen
+slot. Release removes the doc by owner only, so a reclaimed slot survives
+a stale release. The freshness window (``AGENT_LANE_LEASE_FRESH_MS``)
+must exceed the heartbeat: a live holder's claim never expires.
+
+The store being down already disables the agent (the assembly demands the
+collection at build); a renewal that cannot REACH the store retries on the
+next tick — nobody can steal while the store cannot answer either side.
+Every driver call runs off the event loop (``asyncio.to_thread``, the
+memory adapter's discipline), and every ``aql.execute`` passes its bind
+dict by keyword (the driver's second positional parameter is ``count``).
+"""
+
+import asyncio
+import logging
+import socket
+import time
+import uuid
+from collections.abc import Callable
+from contextlib import asynccontextmanager
+
+from agent.lane import LaneBusyError, LaneConfigError
+
+logger = logging.getLogger(__name__)
+
+_COLLECTION = "agentLaneSlots"
+
+# The claim/renew conditional write, ONE query for both: a doc this
+# process owns, or a doc past its freshness window (lazy reclaim).
+# Answers the matched keys — an empty answer means every live slot is
+# someone else's.
+_CLAIM_RENEW_AQL = (
+    "FOR d IN {collection} "
+    "FILTER d._key == @key AND (d.owner == @owner OR d.expires_at <= @now) "
+    "UPDATE d WITH {{ owner: @owner, expires_at: @expires, claimed_at: @now }} "
+    "IN {collection} "
+    "RETURN NEW._key"
+)
+
+# The release: REMOVE by owner, never touching a slot another replica
+# reclaimed.
+_RELEASE_AQL = (
+    "FOR d IN {collection} FILTER d._key == @key AND d.owner == @owner "
+    "REMOVE d IN {collection}"
+)
+
+# ArangoDB's unique-constraint violation — the INSERT onto an existing
+# slot's _key. The driver carries the server's error code on its
+# exceptions as ``error_code``.
+_UNIQUE_CONSTRAINT_ERROR_CODE = 1210
+
+
+def _unique_constraint(exc: Exception) -> bool:
+    """The INSERT hit an existing slot: the held-slot answer, not a
+    defect."""
+    return getattr(exc, "error_code", None) == _UNIQUE_CONSTRAINT_ERROR_CODE
+
+
+class _StoreLease:
+    """The claim handle: resolves ``wait_lost`` when the heartbeat loses."""
+
+    def __init__(self, lost: asyncio.Event) -> None:
+        self._lost = lost
+
+    async def wait_lost(self) -> None:
+        await self._lost.wait()
+
+
+class ArangoAdmissionLane:
+    """The N-slot admission pool in the agent's store; implements the
+    ``Lane`` port. One instance per process; every replica points at the
+    same collection, so the bound is global."""
+
+    def __init__(
+        self,
+        db,
+        *,
+        slots: int,
+        heartbeat_ms: int,
+        lease_fresh_ms: int,
+        replica_id: str | None = None,
+        now: Callable[[], float] = time.time,
+    ) -> None:
+        if slots < 1:
+            raise ValueError("the lane needs at least one slot")
+        if lease_fresh_ms <= heartbeat_ms:
+            raise ValueError(
+                "AGENT_LANE_LEASE_FRESH_MS must exceed AGENT_LANE_HEARTBEAT_MS: "
+                f"fresh={lease_fresh_ms}ms, heartbeat={heartbeat_ms}ms"
+            )
+        self._db = db
+        self._slots = slots
+        self._heartbeat_s = heartbeat_ms / 1000.0
+        self._fresh_s = lease_fresh_ms / 1000.0
+        # The replica id: the pod name in the deployed shape (the
+        # container's HOSTNAME), the dev checkout's host name, one stable
+        # token either way — the claim nonce is per claim.
+        self._replica = replica_id or socket.gethostname() or "agent-replica"
+        self._now = now
+        # The claims this process holds: slot key -> owner token (the
+        # shutdown release's belt needs the exact token, a prefix is not a
+        # match).
+        self._held: dict[str, str] = {}
+
+    def require_provisioned(self) -> None:
+        """Demand the lane's collection (the migrate tier creates it); a
+        misprovisioned store is the honest 503, never a silent no-op pool.
+        Same posture and same refusal text as the memory store's demand."""
+        try:
+            exists = self._db.has_collection(_COLLECTION)
+        except Exception as failure:  # noqa: BLE001 - any driver failure is the store's absence
+            raise ValueError(
+                f"the agent run store is not usable ({type(failure).__name__}: {failure}): "
+                "the deployment's migrate tier provisions the store (ADR-017 D2) - "
+                "run the migrations for this deployment before starting the agent"
+            ) from failure
+        if not exists:
+            raise ValueError(
+                f"the agent run store has no {_COLLECTION!r} collection: "
+                "the deployment's migrate tier provisions it (ADR-017 D2) - "
+                "run the migrations for this deployment before starting the agent"
+            )
+
+    def _owner_token(self) -> str:
+        return f"{self._replica}:{uuid.uuid4().hex}"
+
+    async def _claim_renew(self, key: str, owner: str) -> int:
+        """The conditional write: renew mine, or take an expired one.
+        Answers the matched-document count (0 = not mine to take)."""
+        now = self._now()
+        rows = await asyncio.to_thread(
+            self._db.aql.execute,
+            _CLAIM_RENEW_AQL.format(collection=_COLLECTION),
+            bind_vars={"key": key, "owner": owner, "now": now, "expires": now + self._fresh_s},
+        )
+        return len(list(rows or []))
+
+    async def _insert_claim(self, key: str, owner: str) -> bool:
+        """The never-claimed slot's INSERT; False = the slot is held (the
+        unique-constraint answer). Any other failure is the store's, and
+        it surfaces as the typed configuration answer — an admission that
+        cannot write is never answered as saturation."""
+        now = self._now()
+        doc = {"_key": key, "owner": owner, "expires_at": now + self._fresh_s, "claimed_at": now}
+        try:
+            await asyncio.to_thread(self._db.collection(_COLLECTION).insert, doc)
+            return True
+        except Exception as exc:  # noqa: BLE001 - classified below
+            if _unique_constraint(exc):
+                return False
+            raise LaneConfigError(
+                f"the admission lane store write failed: {type(exc).__name__}: {exc}",
+                None,
+                f"{type(exc).__name__}",
+            ) from exc
+
+    async def _release(self, key: str, owner: str) -> None:
+        """Remove the claim doc BY OWNER — a slot another replica
+        reclaimed keeps its new owner's doc."""
+        await asyncio.to_thread(
+            self._db.aql.execute,
+            _RELEASE_AQL.format(collection=_COLLECTION),
+            bind_vars={"key": key, "owner": owner},
+        )
+
+    async def _scan(self, owner: str) -> str:
+        """One non-blocking pass over the slots: the claimed key, or the
+        typed saturation refusal before any stage runs."""
+        for index in range(self._slots):
+            key = str(index)
+            if await self._claim_renew(key, owner):
+                return key
+            if await self._insert_claim(key, owner):
+                return key
+        raise LaneBusyError(
+            f"the admission lane is saturated: all {self._slots} slots are held; the run is refused"
+        )
+
+    @asynccontextmanager
+    async def acquire(self):
+        """Claim one slot for the duration of the block, yielding the
+        claim handle.
+
+        The claim runs off the loop (one conditional write per slot, the
+        INSERT fallback only on the never-claimed slot); when every slot
+        is held the run raises :class:`LaneBusyError` — before any stage
+        of the run has started. A store write failure of any other class
+        raises :class:`LaneConfigError` — the honest 503, never a
+        saturation report. The heartbeat task lives exactly as long as
+        the claim; release removes the doc by owner on every exit path —
+        return, exception and cancellation alike."""
+        owner = self._owner_token()
+        key = await self._scan(owner)
+        self._held[key] = owner
+        lost = asyncio.Event()
+        renew_task = asyncio.ensure_future(self._heartbeat(key, owner, lost))
+        try:
+            yield _StoreLease(lost)
+        finally:
+            renew_task.cancel()
+            try:
+                await renew_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:  # noqa: BLE001 - the heartbeat's own death never masks the run
+                logger.exception("the admission lane heartbeat task failed")
+            self._held.pop(key, None)
+            try:
+                await self._release(key, owner)
+            except Exception:  # noqa: BLE001 - release is best-effort; lazy reclaim covers it
+                logger.warning(
+                    "the admission lane release failed for slot %s; lazy reclaim covers it", key
+                )
+
+    async def _heartbeat(self, key: str, owner: str, lost: asyncio.Event) -> None:
+        """Renew every heartbeat (ADR-017 D7's lease pair). A renewal that
+        matches NOTHING is the definitive lost lease — stolen or expired
+        past claim — and resolves the lease; the run aborts. A renewal
+        that cannot REACH the store retries on the next tick: nobody can
+        steal while the store cannot answer either side, and an outage
+        must not abort a run the store still owes."""
+        while True:
+            await asyncio.sleep(self._heartbeat_s)
+            try:
+                matched = await self._claim_renew(key, owner)
+            except Exception:  # noqa: BLE001 - transient outage: retry, don't abort
+                logger.warning("the admission lane renewal could not reach the store; retrying")
+                continue
+            if matched == 0:
+                logger.error(
+                    "the admission lease on slot %s was lost (stolen or expired); the run aborts",
+                    key,
+                )
+                lost.set()
+                return
+
+    async def release_all(self) -> None:
+        """Best-effort release of every claim the process still holds —
+        the SIGTERM drain's belt (ADR-018). A run that ended between the
+        signal and the shutdown released through its own context exit; a
+        claim left here (a release write that failed transiently) gets
+        this second chance. A pod killed past its grace leaves its docs
+        to lazy reclaim."""
+        for key, owner in list(self._held.items()):
+            self._held.pop(key, None)
+            try:
+                await self._release(key, owner)
+            except Exception:  # noqa: BLE001 - best-effort; the drain never masks the stop
+                logger.warning("the shutdown release failed for slot %s", key)

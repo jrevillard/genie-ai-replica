@@ -899,6 +899,34 @@ function createConversationStore({ getDb }) {
       `);
     },
 
+    async deleteFolderGraph({ folderId, linkKeys = [], reparentChildren = false }) {
+      const db = getDb();
+      const folderKey = documentKey(folderId);
+      const folderFullId = `folders/${folderKey}`;
+      return inTransaction(db, ['folders', 'userFolders', 'folderConversations'], async (trx) => {
+        for (const key of linkKeys) {
+          await trx.step(() => db.collection('folderConversations').remove(key));
+        }
+        await trx.step(() =>
+          db.query(aql`
+            FOR edge IN userFolders
+              FILTER edge._to == ${folderFullId}
+              REMOVE edge IN userFolders
+          `)
+        );
+        if (reparentChildren) {
+          await trx.step(() =>
+            db.query(aql`
+              FOR folder IN folders
+                FILTER folder.parentFolderId == ${folderKey}
+                UPDATE folder WITH { parentFolderId: null } IN folders
+            `)
+          );
+        }
+        await trx.step(() => db.collection('folders').remove(folderKey));
+      });
+    },
+
     async findChildFolderKeys(folderId) {
       return all(aql`
         FOR folder IN folders

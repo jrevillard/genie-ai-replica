@@ -1074,6 +1074,30 @@ describe('adapters/arangodb conversation-store', () => {
     await expect(store.findQuery('q2')).rejects.toMatchObject({ code: 'ECONNREFUSED' });
   });
 
+  it('removes a folder graph in one transaction, reparenting or not', async () => {
+    const db = fakeDb();
+    const folders = { remove: jest.fn().mockResolvedValue(undefined) };
+    const folderConversations = { remove: jest.fn().mockResolvedValue(undefined) };
+    db.collection = jest.fn((name) => (name === 'folders' ? folders : folderConversations));
+    const trx = fakeTransaction();
+    db.beginTransaction = jest.fn().mockResolvedValue(trx);
+    const store = createConversationStore({ getDb: () => db });
+
+    await store.deleteFolderGraph({ folderId: 'folders/f1', linkKeys: ['e1', 'e2'], reparentChildren: true });
+
+    expect(folderConversations.remove).toHaveBeenNthCalledWith(1, 'e1');
+    expect(folderConversations.remove).toHaveBeenNthCalledWith(2, 'e2');
+    const texts = db.query.mock.calls.map(([template]) => template.query).join('\n');
+    expect(texts).toContain('REMOVE edge IN userFolders');
+    expect(texts).toContain('UPDATE folder WITH { parentFolderId: null } IN folders');
+    expect(folders.remove).toHaveBeenCalledWith('f1');
+    expect(trx.commit).toHaveBeenCalled();
+
+    db.query.mockClear();
+    await store.deleteFolderGraph({ folderId: 'f2', linkKeys: [], reparentChildren: false });
+    expect(db.query.mock.calls.map(([template]) => template.query).join('\n')).not.toContain('parentFolderId: null');
+  });
+
   it('binds each query the identifier it filters on', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });

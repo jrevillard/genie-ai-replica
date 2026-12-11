@@ -119,6 +119,10 @@
 //   the document itself. Returns the number of messages removed.
 // @property {(queryId: string) => Promise<Object>} findQuery
 //   The stored query document. Rejects when it does not exist.
+// @property {(graph: {folderId: string, linkKeys?: Array<string>, reparentChildren?: boolean}) => Promise<void>} deleteFolderGraph
+//   In one transaction: removes the given membership edges, the folder's user
+//   edges, optionally reparents its children to the root, and removes the
+//   folder document.
 // Implemented by adapters/arangodb/conversation-store. Wired by the legacy
 // chat-history service during the migration; the host injects it once that
 // service moves.

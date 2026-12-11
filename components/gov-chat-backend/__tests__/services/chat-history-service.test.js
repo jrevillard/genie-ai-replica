@@ -226,6 +226,7 @@ describe('ChatHistoryService', () => {
       'applyFolderOrder',
       'findFolderConversationLinks',
       'findChildFolderKeys',
+      'deleteFolderGraph',
       'findCategoryName',
       'saveConversation',
       'saveUserConversation',

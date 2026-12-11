@@ -27,7 +27,7 @@
  */
 const nodeCrypto = require('node:crypto');
 const { createJobRegistry } = require('./job-registry');
-const { findNearDuplicateGroupsDetailed } = require('./validation-service');
+const { findNearDuplicateGroupsDetailed, yieldNow } = require('./validation-service');
 const auditService = require('./audit-service');
 const ingestService = require('./ingest-service');
 const dbService = require('../shared-lib/db-connection-service');
@@ -38,7 +38,6 @@ const PAGE = 400; // rows per body-load pass
 const HEAD_CHARS = 24000; // the same prefix projection validation uses
 
 const norm = (s) => String(s || '').trim();
-const yieldNow = () => new Promise((resolve) => setImmediate(resolve));
 
 function normalizeBody(text) {
   return String(text || '')

@@ -89,14 +89,11 @@ function jaccard(a, b) {
 const DUP_MIN_BODY = 400; // too short to judge similarity meaningfully
 const DUP_SIM = 0.85; // measured (David, 2026-10-02): the NCD template sets sit at 0.896 — 0.9 missed them
 const DUP_MAX_COMPARISONS = 20000; // runaway guard for pathological repos
-// The comparison loop reads the clock every DUP_YIELD_CHECK comparisons, so
-// the real stall bound is that many comparisons' work PLUS the budget (the
-// budget alone is not the bound). DUP_YIELD_EVERY must stay a MULTIPLE of
-// DUP_YIELD_CHECK: the count floor is reachable only through the same clock
-// read the budget uses.
+// The event loop never waits longer than DUP_YIELD_MS plus the work between
+// two clock reads: one row's fingerprint in the construction phase, one
+// DUP_YIELD_CHECK-sized batch of comparisons in the comparison phase.
 const DUP_YIELD_MS = 25;
 const DUP_YIELD_CHECK = 50;
-const DUP_YIELD_EVERY = 500; // = 10 × DUP_YIELD_CHECK
 
 /** One turn of the event loop — the scan is CPU-bound and must breathe. */
 const yieldNow = () => new Promise((resolve) => setImmediate(resolve));
@@ -134,35 +131,35 @@ function countWindowPairs(cand) {
  * and how many comparisons ran. The legacy findNearDuplicateGroups keeps
  * its exact shape and delegates here.
  *
- * #2203 — the changes, all of them about a 10k-concept corpus:
- *  - the cap warn fires ONCE per scan. It fired once per candidate row
- *    (tens of thousands of identical lines per scan — 52,168 across the
- *    scans that ran — and that log storm saturated the event loop harder
- *    than the scan itself);
- *  - the scan YIELDS to the event loop — in the CONSTRUCTION phase too
- *    (building a row's shingle set costs milliseconds on a 24k-char body,
- *    so a single pass over 10k rows blocked the request path for the
- *    whole scan) and in the COMPARISON phase (every DUP_YIELD_CHECK
- *    comparisons, on a time budget, so the stall a comparison window
- *    causes is bounded even when the bodies are long);
- *  - the pairs the cap skipped are COUNTED (countWindowPairs), so the one
- *    warn line can say how much of the corpus went uncompared.
- *
- * Returns a Promise of { groups, complete, comparisons, cap, skipped_pairs }.
+ * #2203 — the scan yields to the event loop while it works, so a
+ * 10k-concept validation never holds the request path: the cap warn fires
+ * ONCE per scan (naming the corpus, the concepts it covered and the pairs
+ * the cap left uncompared), the construction and comparison phases breathe
+ * on a time budget, and a capped scan is reported as PARTIAL
+ * (`complete: false`). Returns a Promise of { groups, complete,
+ * comparisons, cap }.
  */
 async function findNearDuplicateGroupsDetailed(rows, { cap = DUP_MAX_COMPARISONS } = {}) {
-  // The candidates, built with their shingle fingerprints. The construction
-  // phase is CPU-bound like the comparison phase, so it yields too.
   const cand = [];
+  // ONE budget for the whole scan: the clock guard below yields whenever
+  // DUP_YIELD_MS has passed since the LAST yield of either phase, so the
+  // event loop never waits longer than the budget plus one row's work (or
+  // one DUP_YIELD_CHECK-sized batch of comparisons).
   let lastYield = Date.now();
-  for (const r of rows) {
-    if ((r.body_len || 0) < DUP_MIN_BODY) continue;
-    cand.push({ id: norm(r.concept_id), len: r.body_len, sh: shingles(r.body_head) });
+  const breathe = async () => {
     const now = Date.now();
     if (now - lastYield >= DUP_YIELD_MS) {
       lastYield = now;
       await yieldNow();
     }
+  };
+  // The candidates, built with their shingle fingerprints — building one
+  // costs milliseconds on a 24k-char body, so the construction pass is
+  // CPU-bound like the comparison pass and breathes with it.
+  for (const r of rows) {
+    if ((r.body_len || 0) < DUP_MIN_BODY) continue;
+    cand.push({ id: norm(r.concept_id), len: r.body_len, sh: shingles(r.body_head) });
+    await breathe();
   }
   cand.sort((a, b) => a.len - b.len);
   const parent = new Map(cand.map((c) => [c.id, c.id]));
@@ -175,27 +172,18 @@ async function findNearDuplicateGroupsDetailed(rows, { cap = DUP_MAX_COMPARISONS
   };
   let comparisons = 0;
   let capped = false;
-  for (let i = 0; i < cand.length; i += 1) {
+  outer: for (let i = 0; i < cand.length; i += 1) {
     for (let j = i + 1; j < cand.length; j += 1) {
       if (outsideWindow(cand[i].len, cand[j].len)) break;
       if (comparisons >= cap) {
+        // The cap has tripped: comparisons and groups are frozen from
+        // here on — walking the remaining candidates only re-checks the
+        // cap, so the scan stops.
         capped = true;
-        break;
+        break outer;
       }
       comparisons += 1;
-      // The yield cadence is bounded by WORK, not by a count alone: one
-      // comparison of two 24k-char bodies costs milliseconds, so a fixed
-      // count of comparisons would stall the event loop for as long as the
-      // corpus is wordy. The count floor keeps a fast corpus yielding
-      // (deterministic, and the event loop turns), the clock caps the
-      // stall of a slow one.
-      if (comparisons % DUP_YIELD_CHECK === 0) {
-        const now = Date.now();
-        if (comparisons % DUP_YIELD_EVERY === 0 || now - lastYield >= DUP_YIELD_MS) {
-          lastYield = now;
-          await yieldNow();
-        }
-      }
+      if (comparisons % DUP_YIELD_CHECK === 0) await breathe();
       if (cand[i].sh.size && jaccard(cand[i].sh, cand[j].sh) >= DUP_SIM) {
         const ra = find(cand[i].id);
         const rb = find(cand[j].id);
@@ -203,18 +191,18 @@ async function findNearDuplicateGroupsDetailed(rows, { cap = DUP_MAX_COMPARISONS
       }
     }
   }
-  const pairs = countWindowPairs(cand);
   if (capped) {
+    // The corpus, the concepts the scan COVERED (the rest fell under the
+    // length floor and were never near-duplicate checked) and the pairs
+    // the cap left uncompared.
+    const skipped = countWindowPairs(cand) - comparisons;
     logger.warn('validation near-dup scan hit the comparison cap — results may be partial', {
-      // The corpus, the concepts the scan COVERED (the rest fell under the
-      // length floor and were never near-duplicate checked) and the pairs
-      // the cap left uncompared.
       rows: rows.length,
       candidates: cand.length,
       min_body: DUP_MIN_BODY,
       comparisons,
       cap,
-      skipped_pairs: pairs - comparisons
+      skipped_pairs: skipped
     });
   }
   const groups = new Map();
@@ -227,8 +215,7 @@ async function findNearDuplicateGroupsDetailed(rows, { cap = DUP_MAX_COMPARISONS
     groups: [...groups.values()].filter((g) => g.length > 1),
     complete: !capped,
     comparisons,
-    cap,
-    skipped_pairs: pairs - comparisons
+    cap
   };
 }
 
@@ -382,19 +369,37 @@ async function computeReport(rows) {
   };
 }
 
-/** One meta query feeds every check. Body is bounded to a 24K head — enough
- * for the shingle fingerprint, cheap even on big bundles. */
+const ROWS_PAGE = 400; // rows per load pass — the same page size the dedup loader uses
+
+/**
+ * One meta query feeds every check. Body is bounded to a 24K head — enough
+ * for the shingle fingerprint, cheap even on big bundles. The load is PAGED
+ * (400 rows per pass) and yields between pages: a 10k-concept corpus is
+ * ~240 MB of JSON the driver would otherwise materialise in one pass the
+ * event loop could not yield through — the load phase was the one stage a
+ * big validation still blocked.
+ */
 async function loadRows(repo_id) {
   const db = await dbService.getConnection('default');
-  return (
-    await db.query(
-      'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" SORT m.concept_id ' +
-        'RETURN { concept_id: m.concept_id, title: m.title, is_index: m.is_index == true, links: m.links, ' +
-        'issues: m.conformance_issues, sources: m.frontmatter.sources, body_head: SUBSTRING(m.body, 0, 24000), ' +
-        'body_len: LENGTH(m.body) }',
-      { r: repo_id }
-    )
-  ).all();
+  const out = [];
+  let offset = 0;
+  for (;;) {
+    const page = await (
+      await db.query(
+        'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" SORT m.concept_id ' +
+          'LIMIT @offset, @page ' +
+          'RETURN { concept_id: m.concept_id, title: m.title, is_index: m.is_index == true, links: m.links, ' +
+          'issues: m.conformance_issues, sources: m.frontmatter.sources, body_head: SUBSTRING(m.body, 0, 24000), ' +
+          'body_len: LENGTH(m.body) }',
+        { r: repo_id, offset, page: ROWS_PAGE }
+      )
+    ).all();
+    out.push(...page);
+    await yieldNow();
+    if (page.length < ROWS_PAGE) break;
+    offset += ROWS_PAGE;
+  }
+  return out;
 }
 
 /** GET /repos/:repo_id/validation — the Step-7 issue list. */
@@ -547,5 +552,8 @@ module.exports = {
   findOrphans,
   findNearDuplicateGroups,
   findNearDuplicateGroupsDetailed,
-  citationState
+  citationState,
+  // the event-loop turn the CPU-bound passes of this module share with the
+  // dedup service (which consumes this module one-way)
+  yieldNow
 };

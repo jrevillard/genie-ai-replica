@@ -148,15 +148,10 @@
       </p>
       <p
         v-if="nearDupPartial && validationIssues.length > 0"
-        class="okf-step-validate__partial"
+        class="okf-step-validate__dedup-partial"
         data-test-id="okf-validate-near-dup-partial"
       >
-        {{
-          translate(
-            'okf.editor.dedup.partial',
-            'The near-duplicate scan hit its comparison cap — these groups may be partial.'
-          )
-        }}
+        {{ partialNotice }}
       </p>
       <p v-if="validationIssues.length === 0 && !nearDupPartial" class="okf-step-validate__all-clear">
         {{ translate('okf.validation.headline.ok', 'Looks good. Nothing to fix.') }}
@@ -612,7 +607,13 @@ export default {
     // capped scan is a PARTIAL result: the groups it lists are partial, and
     // a partial result must say so (the dedup panel already does).
     nearDupPartial() {
-      return !!(this.report && this.report.near_dup_complete === false);
+      return this.report?.near_dup_complete === false;
+    },
+    partialNotice() {
+      return this.translate(
+        'okf.editor.dedup.partial',
+        'The near-duplicate scan hit its comparison cap — these groups may be partial.'
+      );
     },
     // THE ISSUE LIST: the server report's issues + INDEX_FAILED rows from the
     // concept list (index failures are per-page operational state, not part
@@ -690,11 +691,7 @@ export default {
       // #2203 — a PARTIAL scan never earns the all-clear: the near-duplicate
       // check that found nothing may simply not have run. The panel says
       // the scan was partial instead of claiming there is nothing to fix.
-      if (this.nearDupPartial)
-        return this.translate(
-          'okf.editor.dedup.partial',
-          'The near-duplicate scan hit its comparison cap — these groups may be partial.'
-        );
+      if (this.nearDupPartial) return this.partialNotice;
       return this.translate('okf.validation.headline.ok', 'Looks good. Nothing to fix.');
     },
     summaryLine() {
@@ -1725,16 +1722,9 @@ export default {
   color: var(--danger);
   font-size: var(--text-sm);
 }
+/* #2203 — the validation report's partial-scan notice shares the dedup
+  panel's rule (the same warning box). */
 .okf-step-validate__dedup-partial {
-  margin: var(--space-sm) 0 0;
-  padding: var(--space-sm) var(--space-md);
-  background: var(--warning-bg);
-  color: var(--fg);
-  border-radius: var(--radius-sm);
-  font-size: var(--text-sm);
-}
-/* #2203 — the validation report's own partial-scan notice. */
-.okf-step-validate__partial {
   margin: var(--space-sm) 0 0;
   padding: var(--space-sm) var(--space-md);
   background: var(--warning-bg);

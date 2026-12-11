@@ -89,10 +89,11 @@ describe('computeReport — near-duplicates (#1036 Class B)', () => {
 
 /**
  * #2203 — the near-dup scan at 10k-concept scale. Live evidence: a 9,893
- * concept repository emitted 52,168 IDENTICAL warn lines (one per capped
- * comparison) and the event loop was saturated by the storm — the gateway
- * answered 502 while the validation ran. Three contracts:
- *   - the cap warn fires ONCE per scan, not once per comparison;
+ * concept repository emitted tens of thousands of IDENTICAL warn lines (the
+ * comparison-cap warning fired once per candidate row, on every scan) and
+ * the event loop was saturated by the storm — the gateway answered 502
+ * while the validation ran. Three contracts:
+ *   - the cap warn fires ONCE per scan, not once per row;
  *   - the scan YIELDS to the event loop, so a big validation never blocks the
  *     request path for seconds;
  *   - the report says the scan was PARTIAL (near_dup_complete: false).
@@ -112,27 +113,54 @@ describe('#2203 — the near-dup scan at scale', () => {
       return row({ concept_id: `c${i}`, body_head: body, body_len: body.length });
     });
 
+  // One clock-stubbed scan: the yields are counted off the setImmediate spy,
+  // so the assertions hold on any machine speed (no wall-clock timing).
+  const scanWithClock = async (rows, opts, nowFn) => {
+    const nowSpy = jest.spyOn(Date, 'now').mockImplementation(nowFn);
+    const spy = jest.spyOn(global, 'setImmediate');
+    try {
+      spy.mockClear();
+      const res = await validationService.findNearDuplicateGroupsDetailed(rows, opts);
+      return { res, yields: spy.mock.calls.length };
+    } finally {
+      spy.mockRestore();
+      nowSpy.mockRestore();
+    }
+  };
+
+  const capWarns = () => logger.warn.mock.calls.filter((c) => String(c[0]).includes('comparison cap'));
+
+  // One capped scan feeds both warn-shape tests: 21,945 pairs > the cap,
+  // 20,000 comparisons — the scan takes a real fraction of a second, so it
+  // runs once here instead of once per assertion.
+  let cappedReport;
+  let cappedWarnList;
+  let cappedWarn;
+  beforeAll(async () => {
+    cappedReport = await validationService.computeReport(sameLengthRows(210));
+    // captured BEFORE the per-test mockClear — the calls list is cleared by
+    // beforeEach, the captured arrays are not.
+    cappedWarnList = capWarns();
+    cappedWarn = cappedWarnList.find(([, d]) => d && d.comparisons === 20000);
+  });
+
   beforeEach(() => {
     logger.warn.mockClear();
   });
 
-  test('a capped scan logs ONE warn line — not one per comparison', async () => {
+  test('a capped scan logs ONE warn line — not one per comparison', () => {
     // C(210, 2) = 21,945 pairs > the 20,000 cap: the scan trips it.
-    const report = await validationService.computeReport(sameLengthRows(210));
-
-    expect(report.near_dup_complete).toBe(false);
-    const capWarns = logger.warn.mock.calls.filter((c) => String(c[0]).includes('comparison cap'));
-    expect(capWarns).toHaveLength(1);
-    expect(capWarns[0][1]).toMatchObject({ comparisons: 20000, cap: 20000 });
+    expect(cappedReport.near_dup_complete).toBe(false);
+    expect(cappedWarnList).toHaveLength(1);
+    expect(cappedWarn[1]).toMatchObject({ comparisons: 20000, cap: 20000 });
   });
 
-  test('the one warn line names the corpus and the pairs it skipped', async () => {
-    await validationService.computeReport(sameLengthRows(210));
-
-    const capWarns = logger.warn.mock.calls.filter((c) => String(c[0]).includes('comparison cap'));
-    expect(capWarns).toHaveLength(1);
-    const details = capWarns[0][1];
+  test('the one warn line names the corpus and the pairs it skipped', () => {
+    expect(cappedWarnList).toHaveLength(1);
+    const details = cappedWarn[1];
+    expect(details.rows).toBe(210);
     expect(details.candidates).toBe(210);
+    expect(details.min_body).toBe(400);
     // 21,945 pairs in total, 20,000 compared — the rest were skipped.
     expect(details.skipped_pairs).toBe(1945);
   });
@@ -141,43 +169,27 @@ describe('#2203 — the near-dup scan at scale', () => {
     const report = await validationService.computeReport(sameLengthRows(10));
 
     expect(report.near_dup_complete).toBe(true);
-    expect(logger.warn.mock.calls.filter((c) => String(c[0]).includes('comparison cap'))).toHaveLength(0);
+    expect(capWarns()).toHaveLength(0);
   });
 
   test('a big scan yields — a queued timer fires while it runs', async () => {
     // The 502 behind the gateway was the scan holding the event loop. The
     // timer below can only fire while the scan is running if the scan
-    // yields.
+    // yields. The clock is stubbed to advance 100 ms per read, so the
+    // budget expires on every clock read whatever the machine's speed —
+    // the yields are guaranteed, the timer is not racing the scan.
     let ticked = false;
     setTimeout(() => {
       ticked = true;
     }, 0);
-    const res = await validationService.findNearDuplicateGroupsDetailed(sameLengthRows(120));
+    let reads = 0;
+    const { res } = await scanWithClock(sameLengthRows(120), {}, () => {
+      reads += 1;
+      return reads * 100;
+    });
 
     expect(res.comparisons).toBeGreaterThan(1000); // C(120, 2) = 7,140 pairs
     expect(ticked).toBe(true);
-  });
-
-  test('the yields scale with the WORK — a single trailing yield would not pass', async () => {
-    // The timer above also passes for ONE yield after the whole scan: the
-    // event loop only turns once the scan is done. The yields are counted
-    // instead, and they must grow with the work.
-    const spy = jest.spyOn(global, 'setImmediate');
-    const yieldsFor = async (rows, opts) => {
-      spy.mockClear();
-      await validationService.findNearDuplicateGroupsDetailed(rows, opts);
-      return spy.mock.calls.length;
-    };
-    try {
-      // COMPARISON phase, count floor: C(100,2) = 4,950 pairs. The cap cuts
-      // the scan at 100 comparisons; the full scan compares all 4,950 — and
-      // yields every 500 of them.
-      const few = await yieldsFor(sameLengthRows(100), { cap: 100 });
-      const many = await yieldsFor(sameLengthRows(100), { cap: 20000 });
-      expect(many - few).toBeGreaterThanOrEqual(5);
-    } finally {
-      spy.mockRestore();
-    }
   });
 
   test('the fingerprint construction yields on its time budget', async () => {
@@ -196,52 +208,34 @@ describe('#2203 — the near-dup scan at scale', () => {
           'The clinical management of noncommunicable diseases requires attention. '.repeat(60 + i * 10);
         return row({ concept_id: `L${i}`, body_head: body, body_len: body.length });
       });
-    const realNow = Date.now;
     let reads = 0;
-    const nowSpy = jest.spyOn(Date, 'now').mockImplementation(() => {
+    const { res, yields } = await scanWithClock(spacedRows(10), {}, () => {
       reads += 1;
-      return realNow() + reads * 100; // each read is 100 ms after the last
+      return reads * 100; // each read is 100 ms after the last
     });
-    const spy = jest.spyOn(global, 'setImmediate');
-    try {
-      spy.mockClear();
-      const res = await validationService.findNearDuplicateGroupsDetailed(spacedRows(10));
 
-      expect(res.comparisons).toBe(0); // the spacing took the comparisons out
-      // 1 clock read before the loop + 1 per row = 11 reads; every one
-      // after the first expires the budget.
-      expect(spy.mock.calls.length).toBeGreaterThanOrEqual(9);
-    } finally {
-      spy.mockRestore();
-      nowSpy.mockRestore();
-    }
+    expect(res.comparisons).toBe(0); // the spacing took the comparisons out
+    // 1 clock read before the loop + 1 per row = 11 reads; every one
+    // after the first expires the budget.
+    expect(yields).toBeGreaterThanOrEqual(9);
   });
 
-  test('the comparison phase yields on its time budget before the count floor', async () => {
-    // The count floor fires every 500 comparisons; the time budget must
-    // fire long before that on a slow corpus — it is the branch that bounds
-    // the stall when one comparison costs milliseconds. The clock is
-    // stubbed: the construction reads (the init + one per row) all return
-    // the same instant, then every later read jumps 1000 ms forward. 25
-    // same-length rows compare C(25,2) = 300 pairs — under the 500 floor —
-    // and the comparison loop reads the clock every 50 comparisons, so the
-    // ONLY yields possible here come from the time branch: 6 of them.
+  test('the comparison phase yields on its time budget', async () => {
+    // The time budget is the branch that bounds the stall when one
+    // comparison costs milliseconds. The clock is stubbed: the construction
+    // reads (the init + one per row) all return the same instant, then
+    // every later read jumps 1000 ms forward. 25 same-length rows compare
+    // C(25,2) = 300 pairs, and the comparison loop reads the clock every 50
+    // comparisons, so the ONLY yields possible here come from the time
+    // branch: 6 of them. Removing the time branch turns this red.
     let reads = 0;
-    const nowSpy = jest.spyOn(Date, 'now').mockImplementation(() => {
+    const { res, yields } = await scanWithClock(sameLengthRows(25), {}, () => {
       reads += 1;
       return reads <= 26 ? 0 : (reads - 26) * 1000;
     });
-    const spy = jest.spyOn(global, 'setImmediate');
-    try {
-      spy.mockClear();
-      const res = await validationService.findNearDuplicateGroupsDetailed(sameLengthRows(25));
 
-      expect(res.comparisons).toBe(300); // under the 500 floor
-      expect(spy.mock.calls.length).toBeGreaterThanOrEqual(6);
-    } finally {
-      spy.mockRestore();
-      nowSpy.mockRestore();
-    }
+    expect(res.comparisons).toBe(300);
+    expect(yields).toBeGreaterThanOrEqual(6);
   });
 });
 

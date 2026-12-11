@@ -6291,7 +6291,8 @@ describe('CAP-3 okf-concept open branch', () => {
 
   it('a concept whose resolution meets a rejected session answers the generic open error', async () => {
     const wrapper = createChatBotWrapper();
-    documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: null, status: 'session-dead' });
+    // A rejected session is the resolver's `failed` arm (every throw maps there).
+    documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: null, status: 'failed' });
     await wrapper.vm.openSourceDocument({ id: 'old_concept', source: 'okf-concept', repoId: null, url: '' });
     expect(documentOpener.openOkfConcept).not.toHaveBeenCalled();
     expect(mockNotificationInfo).not.toHaveBeenCalled();
@@ -6616,7 +6617,8 @@ describe('W9 browse affordance (answer cards)', () => {
   it('a rejected session answers the generic open error — the redirect is not guaranteed', async () => {
     const wrapper = createChatBotWrapper();
     const vm = wrapper.vm;
-    documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: null, status: 'session-dead' });
+    // A rejected session is the resolver's `failed` arm (every throw maps there).
+    documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: null, status: 'failed' });
     const dispatchSpy = jest.spyOn(vm.$store, 'dispatch');
     await vm.browseSourceTree({ id: 'alpha_concept', source: 'okf-concept', repoId: null });
     // A 401 whose redirect never fires (a valid stored user, a revoked
@@ -6630,19 +6632,18 @@ describe('W9 browse affordance (answer cards)', () => {
     dispatchSpy.mockRestore();
   });
 
-  it('the resolved repository is written back onto the row — one resolve-repo per concept', async () => {
+  it('the resolved repository is grafted onto the row through the STORE mutation', async () => {
     const wrapper = createChatBotWrapper();
     const vm = wrapper.vm;
     const doc = { id: 'alpha_concept', source: 'okf-concept', repoId: null };
     documentOpener.resolveOkfRepoId.mockResolvedValue({ repoId: 'repo-9', status: 'resolved' });
-    const dispatchSpy = jest.spyOn(vm.$store, 'dispatch');
+    const commitSpy = jest.spyOn(vm.$store, 'commit');
     await vm.browseSourceTree(doc);
-    await vm.browseSourceTree(doc);
-    // The second tap must ride the row's written-back repository, not a
-    // second resolve-repo round trip.
-    expect(documentOpener.resolveOkfRepoId).toHaveBeenCalledTimes(1);
-    expect(doc.repoId).toBe('repo-9');
-    dispatchSpy.mockRestore();
+    // The write goes through the conversation store's mutation — a direct
+    // write on the state from a component is forbidden (the persistence
+    // watcher only rides conversation/ mutations).
+    expect(commitSpy).toHaveBeenCalledWith('conversation/patchSource', ['alpha_concept', { repoId: 'repo-9' }]);
+    commitSpy.mockRestore();
   });
 
   it("the browse resolves and opens the row's CONCEPT id, not its document id (#2184 review)", async () => {

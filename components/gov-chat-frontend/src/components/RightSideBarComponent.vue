@@ -480,10 +480,9 @@ export default {
             return;
           }
           repoId = outcome.repoId;
-          // The row keeps the resolved repository (the same graft the
-          // restore path's repair dispatch runs): the next tap on this row
-          // rides it instead of a second resolve-repo round trip.
-          doc.repoId = repoId;
+          // The row keeps the resolved repository, through the STORE's
+          // mutation — never a direct write on the relatedDocuments prop.
+          this.$store.commit('conversation/patchSource', [doc.id, { repoId }]);
         }
         try {
           await openOkfConcept(repoId, conceptId);
@@ -539,11 +538,10 @@ export default {
 
     // The ONE answer a surface owes when a repository could not be
     // resolved (#2184): the honest notice for a refusal, the generic open
-    // error for a transport failure (it proves nothing about availability),
-    // and nothing for a dead session (the login redirect IS the feedback).
+    // error for anything else (a failure proves nothing about availability,
+    // and an unanswered click is never an answer).
     notifyOkfRepoFailure(status) {
       const notice = okfRepoFailureNotice(status);
-      if (!notice) return;
       const message = this.translate(notice.key, notice.fallback);
       if (notice.level === 'info') notificationService.info(message);
       else notificationService.error(message);

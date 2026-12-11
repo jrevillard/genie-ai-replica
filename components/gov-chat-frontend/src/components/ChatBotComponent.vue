@@ -1558,10 +1558,13 @@ export default {
             return;
           }
           repoId = outcome.repoId;
-          // The row keeps the resolved repository (the same graft the
-          // restore path's repair dispatch runs): the next tap on this row
-          // rides it instead of a second resolve-repo round trip.
-          doc.repoId = repoId;
+          // The row keeps the resolved repository, through the STORE's
+          // mutation — the same graft the restore path's repair dispatch
+          // runs, and only the repository: the resolver answers the CURRENT
+          // bundle, and pinning a read to it could never produce a verdict
+          // (the mobile opener's rule). A component never writes the
+          // conversation state directly.
+          this.$store.commit('conversation/patchSource', [doc.id, { repoId }]);
         }
         try {
           await openOkfConcept(repoId, conceptId);
@@ -1619,11 +1622,10 @@ export default {
 
     // The ONE answer a surface owes when a repository could not be
     // resolved (#2184): the honest notice for a refusal, the generic open
-    // error for a transport failure (it proves nothing about availability),
-    // and nothing for a dead session (the login redirect IS the feedback).
+    // error for anything else (a failure proves nothing about availability,
+    // and an unanswered click is never an answer).
     notifyOkfRepoFailure(status) {
       const notice = okfRepoFailureNotice(status);
-      if (!notice) return;
       const message = this.translate(notice.key, notice.fallback);
       if (notice.level === 'info') notificationService.info(message);
       else notificationService.error(message);
@@ -1641,7 +1643,7 @@ export default {
     // behaviour) resolves the repository LIVE through okf-server before the
     // browser opens; an unresolved row answers the shared table
     // (notifyOkfRepoFailure): the honest notice for a refusal, the generic
-    // open error for a transport failure, nothing for a dead session.
+    // open error for anything else.
     // The ONE resolution point for BOTH surfaces: the sidebar emits
     // browse-document into handleBrowseDocument, which lands here.
     async browseSourceTree(doc) {
@@ -1658,9 +1660,9 @@ export default {
           return;
         }
         repoId = outcome.repoId;
-        // The row keeps the resolved repository: the next tap rides it
-        // instead of a second resolve-repo round trip.
-        doc.repoId = repoId;
+        // The row keeps the resolved repository, through the STORE's
+        // mutation (never a direct write on the conversation state).
+        this.$store.commit('conversation/patchSource', [doc.id, { repoId }]);
         // The resolution carries NO version pin: the resolver answers the
         // CURRENT bundle, and pinning to it could never produce a verdict
         // (the mobile opener's rule, okf_citation_open.dart).

@@ -71,7 +71,7 @@ export function okfConceptTitle(meta, conceptId) {
 export const OKF_REPO_RESOLVED = 'resolved';
 /** No visible repository holds the concept (404 is the anti-enumeration refusal). */
 export const OKF_REPO_UNAVAILABLE = 'unavailable';
-/** The resolution failed for any other reason — a transport failure. */
+/** The resolution failed for any other reason — a transport failure, a rejected session. */
 export const OKF_REPO_FAILED = 'failed';
 
 /**

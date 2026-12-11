@@ -185,13 +185,22 @@ def chart_commits():
         rc, out = git(
             "log", "--no-merges", "--format=%H", f"{base}..{head}", "--", *WATCHED
         )
-        if rc == 0:
-            # Zero chart commits in the diff-base range IS the answer
-            # (#2375): falling through to the merge-base range would
-            # compare OLDER chart commits the change never touched and
-            # print a branch-scoped verdict as if it validated this
-            # change.
-            return out.split("\n") if out else None
+        if rc != 0:
+            # The range that IS this change could not be read: the
+            # checkout does not carry the history it needs (a shallow
+            # clone, a grafted commit, a range longer than the fetched
+            # depth, a diff base that lives in another project — a
+            # merge request from a fork). Falling through to the
+            # fork-point range would judge a DIFFERENT pair of commits
+            # — the cross-branch laundering this path exists to prevent
+            # — so the gate says it checked nothing and FAILS.
+            return UNREADABLE
+        # Zero chart commits in the diff-base range IS the answer
+        # (#2375): falling through to the merge-base range would
+        # compare OLDER chart commits the change never touched and
+        # print a branch-scoped verdict as if it validated this
+        # change.
+        return out.split("\n") if out else None
     # No MR base: a branch pipeline. The comparison must still stay
     # inside THIS branch's commits. HEAD's history on a DIVERGED branch
     # carries the shared base's commits too, and "the last two
@@ -238,15 +247,15 @@ def main():
     commits = chart_commits()
     if commits is UNREADABLE:
         print(
-            "FAIL: the chart history could not be read — the gate checked "
-            "nothing.\n"
-            "  Neither the diff-base range, nor the fork-point range, nor "
-            "the last resort could be read.\n"
-            "  A checkout without the history (a shallow clone, a grafted "
-            "commit) turns this check into a no-op, and a green pipeline "
-            "would launder a missing version bump. Fetch the history the "
-            "gate reads — the chart:lint job deepens the checkout — and "
-            "re-run."
+            "FAIL: the chart history this change lives in could not be read — "
+            "the gate checked nothing.\n"
+            "  A checkout without that history (a shallow clone, a grafted "
+            "commit, a diff base in another project, a range longer than the "
+            "fetched depth) turns this check into a no-op, and a green "
+            "pipeline would launder a missing version bump.\n"
+            "  The chart:lint job fetches a bounded history before this step; "
+            "a range that outgrows that bound needs the bound raised — run "
+            "the gate on a full checkout to see the real verdict."
         )
         return 1
     if commits is None:
@@ -270,10 +279,11 @@ def main():
             "nothing.\n"
             f"  {previous_label} -> {newest[:8]} is not a readable range.\n"
             "  A checkout without the history (a shallow clone, a grafted "
-            "commit) turns this check into a no-op, and a green pipeline "
-            "would launder a missing version bump. Fetch the history the "
-            "gate reads — the chart:lint job deepens the checkout — and "
-            "re-run."
+            "commit, a range longer than the fetched depth) turns this check "
+            "into a no-op, and a green pipeline would launder a missing "
+            "version bump. The chart:lint job fetches a bounded history "
+            "before this step; run the gate on a full checkout to see the "
+            "real verdict."
         )
         return 1
     content = [

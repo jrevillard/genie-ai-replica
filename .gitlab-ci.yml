@@ -5783,6 +5783,13 @@ chart:lint:
     # a copied file the template does not list is never rendered, and a
     # listed file that is missing inlines as an empty dashboard.
     - ./scripts/sync-chart-dashboards.sh --check || { echo "grafana dashboard drift - run 'make chart-dashboards' and commit the result"; exit 1; }
+    # helm lint has no --api-versions flag, so it renders NONE of the
+    # operator-guarded CR templates (the OpenTelemetryCollector, the
+    # VictoriaMetrics/VictoriaLogs and the Grafana CRs — all skip on an
+    # empty Capabilities.APIVersions). Their coverage lives in the helm
+    # template renders below, which declare the operators' API versions
+    # through charts/ci/render-base-flags; a refactor that removed those
+    # renders would silently drop this coverage with it.
     - helm lint charts/genieai-umbrella --strict --kube-version $(cat charts/ci/kube-version)
     # The render-time guards, EXERCISED. `helm lint --strict` downgrades
     # every `fail()` to an INFO line and still exits 0 (helm 3.16.3
@@ -6196,14 +6203,20 @@ chart:lint:
     #     refspec fetch below ran and the gate still printed that line
     #     and exited 0). The refspec fetch alone does NOT fix it: the
     #     merge result is not one of refs/heads/*, so its own chain
-    #     stays grafted.
-    # Depth 50 covers a change's own commit range; a branch or an MR
-    # source that outgrows it falls through the gate's weaker paths (the
-    # branch path or the last resort), which still compare commits of
-    # THIS history. The 2.1 GB blob sits deep in history and never
-    # enters a depth-50 fetch.
+    #     stays grafted. The fetch may legitimately fail (a merge
+    #     request from a fork: origin is the fork and CI_COMMIT_SHA is
+    #     the merge result minted in the target project — "not our
+    #     ref"); it is therefore allowed to fail, and the gate itself
+    #     FAILS with the remedy when the history it needs is missing.
+    # The checkout fetch is bounded at 200: it must cover a change's
+    # OWN commit range (the diff-base range), and a range that outgrows
+    # the bound is a LOUD gate failure naming the bound, not a silent
+    # pass. 200 is far above the measured change ranges (9-40 commits
+    # on this project's longest branches). Measured cost: ~65 MB at
+    # depth 200, ~86 MB at 500 — the 2.1 GB blob that motivated the
+    # depth-1 checkout sits deeper than any of these fetches reach.
     - git fetch --quiet --deepen=50 origin "+refs/heads/*:refs/remotes/origin/*"
-    - git fetch --quiet --deepen=50 origin "$CI_COMMIT_SHA"
+    - git fetch --quiet --deepen=200 origin "$CI_COMMIT_SHA" || true
     - python3 scripts/ci/chart-version-check.py charts/genieai-umbrella
     # Clearing a block must never crash the render. Helm's `null`
     # DELETES a key, so a cleared block turns the tier it controls OFF

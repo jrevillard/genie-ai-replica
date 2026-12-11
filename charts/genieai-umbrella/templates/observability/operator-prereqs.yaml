@@ -55,7 +55,7 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: vmoperator-prereq
+  name: {{ include "genieai-common.fullname" . }}-vmoperator-prereq
   namespace: {{ .Values.namespace }}
   labels:
     {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "observability") | nindent 4 }}
@@ -70,7 +70,8 @@ data:
     cluster bootstrap prerequisite) and the next reconcile brings the
     tiers up on their own. This record covers the vmoperator's CRs
     only — the Grafana tier keeps its own operator prerequisite (the
-    grafana-operator, see the grafana-operator-prereq record).
+    grafana-operator, see this release's grafana-operator-prereq
+    record).
 {{- end }}
 {{- $grafanaMissing := list -}}
 {{- range (list "Grafana" "GrafanaDatasource" "GrafanaFolder" "GrafanaDashboard" "GrafanaAlertRuleGroup") }}
@@ -83,7 +84,7 @@ data:
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: grafana-operator-prereq
+  name: {{ include "genieai-common.fullname" . }}-grafana-operator-prereq
   namespace: {{ .Values.namespace }}
   labels:
     {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "observability") | nindent 4 }}
@@ -91,9 +92,13 @@ data:
   operator: >-
     skipped — this cluster does not serve every Grafana operator CRD
     the chart needs, so the kinds below were NOT rendered: {{ join ", " $grafanaMissing }}.
-    The Grafana tier stays dark. The release upgrade is NOT blocked by
-    it. Bring the Grafana Operator up to a version serving every kind
-    above (scripts/install-prereqs.sh --with-grafana — the operator is
+    The surfaces those kinds carry are dark — when the Grafana instance
+    itself is among them the whole tier is (the edge /grafana route,
+    rendered on the tier flag alone, then answers 500 against a Service
+    that does not exist); the other kinds only take their own surfaces.
+    The release upgrade is NOT blocked by it. Bring the Grafana
+    Operator up to a version serving every kind above
+    (scripts/install-prereqs.sh --with-grafana — the operator is
     a conditional prerequisite, needed only for
     observability.grafana.enabled=true) and the next reconcile brings
     the tier up on its own.

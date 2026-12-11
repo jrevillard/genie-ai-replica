@@ -33,6 +33,13 @@ kind: VMSingle
 metadata:
   name: vmetrics
   namespace: {{ .Values.namespace }}
+  annotations:
+    # Same keep policy as the VLSingle CR (see vlsingle.yaml): this CR
+    # owns the metrics tier's PVC, and the guard above can flip OFF on
+    # a served-CRD change — without the annotation, helm's upgrade
+    # would delete the CR and the operator would cascade the deletion
+    # to the tier's storage.
+    helm.sh/resource-policy: keep
   labels:
     {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "observability") | nindent 4 }}
 spec:

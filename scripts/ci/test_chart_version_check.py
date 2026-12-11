@@ -556,3 +556,18 @@ def test_a_checkout_without_the_history_fails_loudly_instead_of_passing(tmp_path
     code, first = _run(shallow)
     assert code == 1
     assert first.startswith("FAIL: the chart history could not be diffed")
+
+
+def test_a_merge_request_whose_range_cannot_be_read_fails_loudly(tmp_path):
+    """A diff base the checkout does not carry — the fork-merge-request
+    shape, where the base lives in the target project and `origin` is
+    the fork — used to fall through to the fork-point range and judge a
+    DIFFERENT pair of commits: a cross-branch laundering the diff-base
+    path exists to prevent (#2187). The gate now says it checked
+    nothing and FAILS."""
+    repo = tmp_path / "unreadable-range"
+    repo.mkdir()
+    _history(repo, [CHART_NOBUMP], main_count=0)
+    code, first = _run(repo, "mr", "0" * 40)
+    assert code == 1
+    assert first.startswith("FAIL: the chart history this change lives in could not be read")

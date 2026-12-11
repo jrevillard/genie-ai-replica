@@ -46,6 +46,18 @@ kind: VLSingle
 metadata:
   name: victorialogs
   namespace: {{ .Values.namespace }}
+  annotations:
+    # This CR owns the log tier's PVC: the operator cascades its
+    # deletion to the Deployment, the Service and the storage. The
+    # guard above can flip OFF on a served-CRD change (an operator
+    # upgrade moving the group's served version — it has moved before:
+    # logs.victoriametrics.com/v1beta1 -> operator.victoriametrics.com/v1)
+    # — and without this annotation helm's upgrade would DELETE a CR
+    # present in the previous release but absent from the new one,
+    # taking the tier's DATA with it. `keep` holds the CR through that
+    # flip and through a release uninstall; it makes the CR orphaned to
+    # helm (a re-install after an uninstall sees an existing object).
+    helm.sh/resource-policy: keep
   labels:
     {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "observability") | nindent 4 }}
 spec:

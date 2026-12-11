@@ -656,8 +656,9 @@ class ServiceCategoryService {
    * @returns {Promise<Object>} Search results
    */
   async searchCategoriesAndServices(searchQuery, locale = 'en') {
+    // Validated before the catch-all: a bad locale is a 400, not an empty 200.
+    const upperLocale = this._readLocale(locale).toUpperCase();
     try {
-      const upperLocale = this._readLocale(locale).toUpperCase();
       logger.info(`Searching categories and services for query "${searchQuery}" in locale ${upperLocale}`);
       if (!searchQuery) {
         logger.info('No search query provided, returning empty results');

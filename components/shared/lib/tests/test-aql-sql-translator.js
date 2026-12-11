@@ -96,7 +96,7 @@ const testSuite = [
     expectedSql: `UPDATE messages SET readStatus = true WHERE _key = :msgId`
   },
 
-  // --- from service-category-service.js ---
+  // --- from src/adapters/arangodb/catalog-store.js ---
   {
     description: 'service-category-service: Get All Categories with Services (Nested Loops)',
     aql: `FOR category IN serviceCategories SORT category.order ASC LET services = (FOR edge IN categoryServices FILTER edge._from == category._id FOR service IN services FILTER service._id == edge._to RETURN service.name) RETURN { name: category.name, services: services }`,

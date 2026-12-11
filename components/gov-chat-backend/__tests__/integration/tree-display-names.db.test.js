@@ -132,6 +132,11 @@ describeWithDatabase('the category tree (against a real ArangoDB)', () => {
     // The service is a singleton whose init() would dial the configured
     // ArangoDB; the test hands it THIS database instead.
     serviceCategoryService.db = db;
+    // The tree reads go through the catalog-store port: the injected
+    // database must back it too.
+    serviceCategoryService.catalogStore = require('../../src/adapters/arangodb/catalog-store').createCatalogStore({
+      getDb: () => db
+    });
     serviceCategoryService.initialized = true;
   }, HOOK_TIMEOUT_MS);
 

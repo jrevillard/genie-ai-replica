@@ -86,9 +86,14 @@ describe('adapters/arangodb catalog-store', () => {
     expect(text).toMatch(
       /LET serviceName = LENGTH\(TRIM\(serviceTranslation\)\) > 0 \? serviceTranslation : serviceNameEN/
     );
-    // And the EN row falls back to the document's cached nameEN.
-    expect(text).toMatch(/LENGTH\(TRIM\(category\.nameEN\)\)/);
-    expect(text).toMatch(/LENGTH\(TRIM\(service\.nameEN\)\)/);
+    // And the EN row falls back to the document's cached nameEN, but only
+    // for a blank row: the exact ternary is the guard.
+    expect(text).toMatch(
+      /categoryTranslationEN\)\)\s*>\s*0\s*\?\s*categoryTranslationEN\s*:\s*\(LENGTH\(TRIM\(category\.nameEN\)\)\s*>\s*0\s*\?\s*category\.nameEN\s*:\s*null\)/
+    );
+    expect(text).toMatch(
+      /serviceTranslationEN\)\)\s*>\s*0\s*\?\s*serviceTranslationEN\s*:\s*\(LENGTH\(TRIM\(service\.nameEN\)\)\s*>\s*0\s*\?\s*service\.nameEN\s*:\s*null\)/
+    );
   });
 
   it('runs the GC pass only on an explicit replace', async () => {

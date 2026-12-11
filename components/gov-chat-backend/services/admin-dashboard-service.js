@@ -1,8 +1,9 @@
-const { logger, dbService, parsePositiveInt, formatSize, readCollectionUsage } = require('../shared-lib');
+const { logger, dbService, parsePositiveInt, formatSize } = require('../shared-lib');
 const os = require('os');
 const fs = require('fs').promises;
 const path = require('path');
 const logReader = require('../src/adapters/victorialogs/log-reader');
+const { createCollectionUsage } = require('../src/adapters/arangodb/collection-usage');
 
 // Escape LIKE wildcards so a user-supplied search term matches literally;
 // ArangoDB LIKE treats % and _ as wildcards unless backslash-escaped.
@@ -13,6 +14,11 @@ class AdminDashboardService {
   constructor() {
     this.db = null;
     this.initialized = false;
+    // The port's connector: wired once, never null, shape-checked here.
+    this.collectionUsage = createCollectionUsage({ getDb: () => this.db });
+    if (typeof this.collectionUsage.summarizeCollectionUsage !== 'function') {
+      throw new TypeError('collectionUsage does not implement the collection-usage port (summarizeCollectionUsage)');
+    }
     this.resourceUsageMonitor = new ResourceUsageMonitor();
     this.logsService = null;
     this.securityScanService = null;
@@ -35,6 +41,7 @@ class AdminDashboardService {
     }
     try {
       this.db = await dbService.getConnection('default');
+
       this.initialized = true;
       logger.info('AdminDashboardService database initialized');
     } catch (error) {
@@ -390,34 +397,30 @@ class AdminDashboardService {
 
     try {
       logger.debug('Fetching collection statistics');
-      const collections = await this.db.collections();
-      const collectionStats = await Promise.all(
-        collections.map(async (collection) => {
-          const figures = await collection.figures();
-          // The driver-shape decode lives in shared-lib: count at the TOP
-          // level, byte sizes under figures.figures, missing defaults to 0,
-          // garbage throws naming the collection (issue #1761 — the old
-          // flat read summed undefineds into a "NaN GB" database size).
-          const usage = readCollectionUsage(figures, collection.name);
-          logger.debug(`Collection ${collection.name}: count=${usage.count}, size=${usage.size}`);
-          return {
-            name: collection.name,
-            count: usage.count,
-            size: usage.size,
-            sizeFormatted: formatSize(usage.size)
-          };
-        })
-      );
+      // The arangojs collection API and the driver-shape decode of figures()
+      // belong to the collection-usage connector; a collection whose figures
+      // are garbage rejects there, naming the collection (issue #1761 — the
+      // old flat read summed undefineds into a "NaN GB" database size).
+      const usage = await this.collectionUsage.summarizeCollectionUsage();
+      const collectionStats = usage.map((collection) => {
+        logger.debug(`Collection ${collection.name}: count=${collection.count}, size=${collection.size}`);
+        return {
+          name: collection.name,
+          count: collection.count,
+          size: collection.size,
+          sizeFormatted: formatSize(collection.size)
+        };
+      });
 
-      // No total tripwire needed: readCollectionUsage validated every
-      // collection, so the sum of finite non-negatives is one too.
+      // No total tripwire needed: the connector validated every collection,
+      // so the sum of finite non-negatives is one too.
       const totalSize = collectionStats.reduce((sum, coll) => sum + coll.size, 0);
       const formattedSize = formatSize(totalSize);
       logger.debug(`Total database size: ${totalSize} bytes, formatted: ${formattedSize}`);
 
       const response = {
         databaseSize: formattedSize,
-        totalTables: collections.length,
+        totalTables: collectionStats.length,
         collections: collectionStats
       };
       logger.debug(`Database stats response: ${JSON.stringify(response)}`);

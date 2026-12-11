@@ -1,12 +1,12 @@
-const { logger } = require('../shared-lib');
+const { logger, parsePositiveInt } = require('../shared-lib');
 const nodeCrypto = require('crypto'); // For generating cache key
 const { createRedisCacheClient } = require('../src/adapters/redis/cache-client');
 
 // Import backend modules
 const CpuTranslateBackend = require('../src/adapters/cpu-translation/translation');
 const GpuTranslateBackend = require('../src/adapters/vllm/translation');
-const { splitEdges } = require('../src/domain/translation/text-edges');
 const { normalizeInlineSpacing } = require('../src/domain/translation/markdown-normalize');
+const { planTranslationUnits, applyTranslations, flattenBatches } = require('../src/domain/translation/markdown-units');
 const { translationCacheKey } = require('../src/domain/translation/translation-cache-key');
 const { UnsupportedLanguageError } = require('./translation/unsupported-language');
 const { languageForLog } = require('../src/domain/translation/language-log');
@@ -17,7 +17,9 @@ const DEFAULT_THREADS = 4;
 const DEFAULT_BATCHES = 5;
 
 const intraOpNumThreads = parseInt(process.env.TRANSLATION_THREADS, 10) || DEFAULT_THREADS;
-const numParallelBatches = parseInt(process.env.TRANSLATION_BATCHES, 10) || DEFAULT_BATCHES;
+// The shared env-int policy: a typo or a non-positive value falls back to
+// the default, so it never reaches the batching.
+const numParallelBatches = parsePositiveInt(process.env.TRANSLATION_BATCHES, DEFAULT_BATCHES, { min: 1 });
 const cacheEnabled = process.env.TRANSLATION_CACHE === 'on';
 const translationBackend = process.env.TRANSLATION_BACKEND || 'auto';
 
@@ -564,8 +566,11 @@ class TranslationService {
         // punctuation) and a word-bounded core. Translate ONLY the cores so the
         // model never sees/drops edge chars like the ": " after **bold** — then
         // re-apply the original edges verbatim. Keeps "Heading: text" intact.
-        const edges = textNodes.map((node) => splitEdges(node.value));
-        const texts = edges.map((e) => e.core);
+        const { edges, batches } = planTranslationUnits(
+          textNodes.map((node) => node.value),
+          numParallelBatches
+        );
+        const texts = edges.map((edge) => edge.core);
         logger.info(`[TRANSLATION-SERVICE] Extracted ${texts.length} text nodes for translation`);
 
         if (texts.length === 0) {
@@ -574,17 +579,7 @@ class TranslationService {
         }
 
         // --- Controlled Concurrency Logic ---
-        const numBatches = numParallelBatches;
-        const batchSize = Math.ceil(texts.length / numBatches);
-        const batches = [];
-
-        logger.info(
-          `[TRANSLATION-SERVICE] Splitting ${texts.length} texts into ${numBatches} parallel batches of size ~${batchSize}`
-        );
-
-        for (let i = 0; i < texts.length; i += batchSize) {
-          batches.push(texts.slice(i, i + batchSize));
-        }
+        logger.info(`[TRANSLATION-SERVICE] Splitting ${texts.length} texts into ${batches.length} parallel batches`);
 
         // Create an array of promises, one for each batch
         const translationPromises = batches.map((batch, index) => {
@@ -607,7 +602,7 @@ class TranslationService {
         const translatedBatches = await Promise.all(translationPromises);
 
         // Flatten the array of arrays back into a single array
-        const translatedTexts = translatedBatches.flat();
+        const translatedTexts = flattenBatches(translatedBatches);
 
         const duration = Date.now() - startTime;
         logger.info(
@@ -625,9 +620,9 @@ class TranslationService {
         // Replace each node's core with its translation and re-apply the
         // original structural edges (lead/trail) verbatim.
         logger.debug('[TRANSLATION-SERVICE] Replacing translated text in AST...');
+        const translatedValues = applyTranslations(edges, translatedTexts);
         textNodes.forEach((node, index) => {
-          const e = edges[index];
-          node.value = e.lead + (translatedTexts[index] || '') + e.trail;
+          node.value = translatedValues[index];
         });
         logger.debug('[TRANSLATION-SERVICE] Text replacement completed');
 

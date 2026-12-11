@@ -23,6 +23,7 @@ view. JSDoc typedefs only; the module exports nothing (`module.exports = {}`).
 | `http-client`        | probe the deployment's own URLs                                                           | `adapters/self-probe`                  |
 | `conversation-store` | read conversations, messages, query links, folders (detail, list, path of a conversation) | `adapters/arangodb/conversation-store` |
 | `catalog-store`      | translation rows of categories and services                                               | `adapters/arangodb/catalog-store`      |
+| `collection-usage`   | document count and byte size per collection                                               | `adapters/arangodb/collection-usage`   |
 
 ## Adding a port
 

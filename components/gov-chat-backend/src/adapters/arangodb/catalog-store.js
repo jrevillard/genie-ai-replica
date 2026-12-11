@@ -74,167 +74,6 @@ function createCatalogStore({ getDb }) {
   };
 
   return {
-    listCategoriesWithServices(locale) {
-      return all(aql`
-      FOR category IN serviceCategories
-        SORT category.order ASC
-        LET categoryTranslations = (
-          FOR trans IN serviceCategoryTranslations
-            FILTER trans.serviceCategoryId == category._key
-            FILTER LOWER(trans.languageCode) IN [ ${lowerLocale(locale)}, 'en' ]
-            RETURN { code: LOWER(trans.languageCode), translation: trans.translation }
-        )
-        LET categoryTranslation = FIRST(
-          FOR t IN categoryTranslations
-            FILTER t.code == ${lowerLocale(locale)}
-            RETURN t.translation
-        )
-        LET categoryTranslationEN = FIRST(
-          FOR t IN categoryTranslations
-            FILTER t.code == 'en'
-            RETURN t.translation
-        )
-        // The EN translation row is the SSOT; the document's cached nameEN
-        // is the FALLBACK for an entity seeded outside the write path (the
-        // taxonomy seed script writes the document field and no translation
-        // row at all) — the same resolution the admin tree applies, and the
-        // one the corpus's own EN lookup applies. The write path keeps the
-        // two in sync, so the fallback can only fill a missing row with
-        // the very text the row would have carried. A BLANK row counts as
-        // no row: a blank name is the very symptom this tree must not
-        // publish.
-        LET categoryNameEN = LENGTH(TRIM(categoryTranslationEN)) > 0
-            ? categoryTranslationEN
-            : (LENGTH(TRIM(category.nameEN)) > 0 ? category.nameEN : null)
-        // The DISPLAY name: the locale's translation when there is one, the
-        // ENGLISH one otherwise. An entity with neither keeps a null name —
-        // it has nothing to show and nothing to scope on.
-        LET categoryName = LENGTH(TRIM(categoryTranslation)) > 0 ? categoryTranslation : categoryNameEN
-        // The LET's own name is not in scope inside its expression: the
-        // FOR below iterates the services COLLECTION.
-        LET services = (
-          FOR edge IN categoryServices
-            FILTER edge._from == category._id
-            FOR service IN services
-              FILTER service._id == edge._to
-              LET serviceTranslations = (
-                FOR trans IN serviceTranslations
-                  FILTER trans.serviceId == service._key
-                  FILTER LOWER(trans.languageCode) IN [ ${lowerLocale(locale)}, 'en' ]
-                  RETURN { code: LOWER(trans.languageCode), translation: trans.translation }
-              )
-              LET serviceTranslation = FIRST(
-                FOR t IN serviceTranslations
-                  FILTER t.code == ${lowerLocale(locale)}
-                  RETURN t.translation
-              )
-              LET serviceTranslationEN = FIRST(
-                FOR t IN serviceTranslations
-                  FILTER t.code == 'en'
-                  RETURN t.translation
-              )
-              // The same EN resolution the category gets.
-              LET serviceNameEN = LENGTH(TRIM(serviceTranslationEN)) > 0
-                  ? serviceTranslationEN
-                  : (LENGTH(TRIM(service.nameEN)) > 0 ? service.nameEN : null)
-              // And the same DISPLAY name: the locale's translation when
-              // there is one, the ENGLISH one otherwise — a service with
-              // no translation in the active locale stays offered.
-              LET serviceName = LENGTH(TRIM(serviceTranslation)) > 0 ? serviceTranslation : serviceNameEN
-              SORT edge.order ASC
-              // The KEY travels with the spellings: a client identifies a
-              // service by it, never by a name — neither spelling is
-              // unique inside a category.
-              RETURN { _key: service._key, name: serviceName, nameEN: serviceNameEN }
-        )
-        RETURN {
-          catKey: category._key,
-          name: categoryName,
-          nameEN: categoryNameEN,
-          children: services
-        }
-      `);
-    },
-
-    listAdminCategoriesWithServices(locale) {
-      return all(aql`
-          FOR category IN serviceCategories
-              SORT category.order ASC
-              LET categoryTranslations = (
-                  FOR trans IN serviceCategoryTranslations
-                      FILTER trans.serviceCategoryId == category._key
-                      FILTER LOWER(trans.languageCode) IN [ ${lowerLocale(locale)}, 'en' ]
-                      RETURN { code: LOWER(trans.languageCode), translation: trans.translation }
-              )
-              LET categoryTranslation = FIRST(
-                  FOR t IN categoryTranslations
-                      FILTER t.code == ${lowerLocale(locale)}
-                      RETURN t.translation
-              )
-              LET categoryTranslationEN = FIRST(
-                  FOR t IN categoryTranslations
-                      FILTER t.code == 'en'
-                      RETURN t.translation
-              )
-              // The EN translation row is the SSOT; the document's cached
-              // nameEN is the FALLBACK for an entity seeded outside the
-              // write path (the taxonomy seed script writes the document
-              // field and no translation row at all) — the same
-              // resolution the corpus's own EN lookup applies. A BLANK
-              // row counts as no row.
-              LET categoryNameEN = LENGTH(TRIM(categoryTranslationEN)) > 0
-                  ? categoryTranslationEN
-                  : (LENGTH(TRIM(category.nameEN)) > 0 ? category.nameEN : null)
-              // The DISPLAY name (name below) is the locale's translation,
-              // and NOTHING else — the public tree falls back to the
-              // ENGLISH name, the admin tree does not. The admin panel
-              // keys its label map by this display name (the file's labels
-              // ARE locale names), so an English fallback here would let
-              // two entities share one key and file a label under the
-              // wrong entity.
-              LET services = (
-                  FOR edge IN categoryServices
-                      FILTER edge._from == category._id
-                      FOR service IN services
-                          FILTER service._id == edge._to
-                          LET serviceTranslations = (
-                              FOR trans IN serviceTranslations
-                                  FILTER trans.serviceId == service._key
-                                  FILTER LOWER(trans.languageCode) IN [ ${lowerLocale(locale)}, 'en' ]
-                                  RETURN { code: LOWER(trans.languageCode), translation: trans.translation }
-                          )
-                          LET serviceTranslation = FIRST(
-                              FOR t IN serviceTranslations
-                                  FILTER t.code == ${lowerLocale(locale)}
-                                  RETURN t.translation
-                          )
-                          LET serviceTranslationEN = FIRST(
-                              FOR t IN serviceTranslations
-                                  FILTER t.code == 'en'
-                                  RETURN t.translation
-                          )
-                          LET serviceNameEN = LENGTH(TRIM(serviceTranslationEN)) > 0
-                              ? serviceTranslationEN
-                              : (LENGTH(TRIM(service.nameEN)) > 0 ? service.nameEN : null)
-                          // The display name stays the locale's translation —
-                          // the admin panel keys its label map by it (see
-                          // the category level above).
-                          SORT edge.order ASC
-                          RETURN {
-                              _key: service._key,
-                              name: serviceTranslation,
-                              nameEN: serviceNameEN
-                          }
-              )
-              RETURN {
-                  catKey: category._key,
-                  name: categoryTranslation,
-                  nameEN: categoryNameEN,
-                  children: services
-              }
-        `);
-    },
-
     async findCategoryWithServices(categoryId, locale) {
       const categoryKey = documentKey(categoryId);
       // Only the collection's own prefix is accepted: a copied multi-segment id
@@ -277,6 +116,167 @@ function createCatalogStore({ getDb }) {
         }
       `);
       return cursor.next();
+    },
+
+    listCategoriesWithServices(localeCode) {
+      return all(aql`
+      FOR category IN serviceCategories
+        SORT category.order ASC
+        LET categoryTranslations = (
+          FOR trans IN serviceCategoryTranslations
+            FILTER trans.serviceCategoryId == category._key
+            FILTER LOWER(trans.languageCode) IN [ ${lowerLocale(localeCode)}, 'en' ]
+            RETURN { code: LOWER(trans.languageCode), translation: trans.translation }
+        )
+        LET categoryTranslation = FIRST(
+          FOR t IN categoryTranslations
+            FILTER t.code == ${lowerLocale(localeCode)}
+            RETURN t.translation
+        )
+        LET categoryTranslationEN = FIRST(
+          FOR t IN categoryTranslations
+            FILTER t.code == 'en'
+            RETURN t.translation
+        )
+        // The EN translation row is the SSOT; the document's cached nameEN
+        // is the FALLBACK for an entity seeded outside the write path (the
+        // taxonomy seed script writes the document field and no translation
+        // row at all) — the same resolution the admin tree applies, and the
+        // one the corpus's own EN lookup applies. The write path keeps the
+        // two in sync, so the fallback can only fill a missing row with
+        // the very text the row would have carried. A BLANK row counts as
+        // no row: a blank name is the very symptom this tree must not
+        // publish.
+        LET categoryNameEN = LENGTH(TRIM(categoryTranslationEN)) > 0
+            ? categoryTranslationEN
+            : (LENGTH(TRIM(category.nameEN)) > 0 ? category.nameEN : null)
+        // The DISPLAY name: the locale's translation when there is one, the
+        // ENGLISH one otherwise. An entity with neither keeps a null name —
+        // it has nothing to show and nothing to scope on.
+        LET categoryName = LENGTH(TRIM(categoryTranslation)) > 0 ? categoryTranslation : categoryNameEN
+        // The LET's own name is not in scope inside its expression: the
+        // FOR below iterates the services COLLECTION.
+        LET services = (
+          FOR edge IN categoryServices
+            FILTER edge._from == category._id
+            FOR service IN services
+              FILTER service._id == edge._to
+              LET serviceTranslations = (
+                FOR trans IN serviceTranslations
+                  FILTER trans.serviceId == service._key
+                  FILTER LOWER(trans.languageCode) IN [ ${lowerLocale(localeCode)}, 'en' ]
+                  RETURN { code: LOWER(trans.languageCode), translation: trans.translation }
+              )
+              LET serviceTranslation = FIRST(
+                FOR t IN serviceTranslations
+                  FILTER t.code == ${lowerLocale(localeCode)}
+                  RETURN t.translation
+              )
+              LET serviceTranslationEN = FIRST(
+                FOR t IN serviceTranslations
+                  FILTER t.code == 'en'
+                  RETURN t.translation
+              )
+              // The same EN resolution the category gets.
+              LET serviceNameEN = LENGTH(TRIM(serviceTranslationEN)) > 0
+                  ? serviceTranslationEN
+                  : (LENGTH(TRIM(service.nameEN)) > 0 ? service.nameEN : null)
+              // And the same DISPLAY name: the locale's translation when
+              // there is one, the ENGLISH one otherwise — a service with
+              // no translation in the active locale stays offered.
+              LET serviceName = LENGTH(TRIM(serviceTranslation)) > 0 ? serviceTranslation : serviceNameEN
+              SORT edge.order ASC
+              // The KEY travels with the spellings: a client identifies a
+              // service by it, never by a name — neither spelling is
+              // unique inside a category.
+              RETURN { _key: service._key, name: serviceName, nameEN: serviceNameEN }
+        )
+        RETURN {
+          catKey: category._key,
+          name: categoryName,
+          nameEN: categoryNameEN,
+          children: services
+        }
+      `);
+    },
+
+    listAdminCategoriesWithServices(localeCode) {
+      return all(aql`
+          FOR category IN serviceCategories
+              SORT category.order ASC
+              LET categoryTranslations = (
+                  FOR trans IN serviceCategoryTranslations
+                      FILTER trans.serviceCategoryId == category._key
+                      FILTER LOWER(trans.languageCode) IN [ ${lowerLocale(localeCode)}, 'en' ]
+                      RETURN { code: LOWER(trans.languageCode), translation: trans.translation }
+              )
+              LET categoryTranslation = FIRST(
+                  FOR t IN categoryTranslations
+                      FILTER t.code == ${lowerLocale(localeCode)}
+                      RETURN t.translation
+              )
+              LET categoryTranslationEN = FIRST(
+                  FOR t IN categoryTranslations
+                      FILTER t.code == 'en'
+                      RETURN t.translation
+              )
+              // The EN translation row is the SSOT; the document's cached
+              // nameEN is the FALLBACK for an entity seeded outside the
+              // write path (the taxonomy seed script writes the document
+              // field and no translation row at all) — the same
+              // resolution the corpus's own EN lookup applies. A BLANK
+              // row counts as no row.
+              LET categoryNameEN = LENGTH(TRIM(categoryTranslationEN)) > 0
+                  ? categoryTranslationEN
+                  : (LENGTH(TRIM(category.nameEN)) > 0 ? category.nameEN : null)
+              // The DISPLAY name (name below) is the locale's translation,
+              // and NOTHING else — the public tree falls back to the
+              // ENGLISH name, the admin tree does not. The admin panel
+              // keys its label map by this display name (the file's labels
+              // ARE locale names), so an English fallback here would let
+              // two entities share one key and file a label under the
+              // wrong entity.
+              LET services = (
+                  FOR edge IN categoryServices
+                      FILTER edge._from == category._id
+                      FOR service IN services
+                          FILTER service._id == edge._to
+                          LET serviceTranslations = (
+                              FOR trans IN serviceTranslations
+                                  FILTER trans.serviceId == service._key
+                                  FILTER LOWER(trans.languageCode) IN [ ${lowerLocale(localeCode)}, 'en' ]
+                                  RETURN { code: LOWER(trans.languageCode), translation: trans.translation }
+                          )
+                          LET serviceTranslation = FIRST(
+                              FOR t IN serviceTranslations
+                                  FILTER t.code == ${lowerLocale(localeCode)}
+                                  RETURN t.translation
+                          )
+                          LET serviceTranslationEN = FIRST(
+                              FOR t IN serviceTranslations
+                                  FILTER t.code == 'en'
+                                  RETURN t.translation
+                          )
+                          LET serviceNameEN = LENGTH(TRIM(serviceTranslationEN)) > 0
+                              ? serviceTranslationEN
+                              : (LENGTH(TRIM(service.nameEN)) > 0 ? service.nameEN : null)
+                          // The display name stays the locale's translation —
+                          // the admin panel keys its label map by it (see
+                          // the category level above).
+                          SORT edge.order ASC
+                          RETURN {
+                              _key: service._key,
+                              name: serviceTranslation,
+                              nameEN: serviceNameEN
+                          }
+              )
+              RETURN {
+                  catKey: category._key,
+                  name: categoryTranslation,
+                  nameEN: categoryNameEN,
+                  children: services
+              }
+        `);
     },
 
     findCategory(categoryKey) {

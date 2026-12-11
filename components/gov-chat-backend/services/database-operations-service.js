@@ -2,7 +2,8 @@ require('dotenv').config();
 const fs = require('fs').promises;
 const path = require('path');
 const { aql } = require('arangojs');
-const { logger, dbService, formatSize, readCollectionUsage } = require('../shared-lib');
+const { logger, dbService, formatSize } = require('../shared-lib');
+const { createCollectionUsage } = require('../src/adapters/arangodb/collection-usage');
 
 class DatabaseOperationsService {
   constructor() {
@@ -13,6 +14,11 @@ class DatabaseOperationsService {
     this.appName = process.env.APP_NAME || 'huduma';
     this.db = null;
     this.initialized = false;
+    // Wired once, shape-checked here (the hexagon's rule).
+    this.collectionUsage = createCollectionUsage({ getDb: () => this.db });
+    if (typeof this.collectionUsage.summarizeCollectionUsage !== 'function') {
+      throw new TypeError('collectionUsage does not implement the collection-usage port (summarizeCollectionUsage)');
+    }
     logger.info('DatabaseOperationsService constructor called');
   }
 
@@ -396,28 +402,22 @@ class DatabaseOperationsService {
   async getDatabaseStats() {
     try {
       logger.info('Fetching database statistics');
-      const collections = await this.db.collections();
+      // The driver walk and its figures() decode live in the collection-usage
+      // connector (one copy, issue #1761).
+      const usage = await this.collectionUsage.summarizeCollectionUsage();
       const stats = await this.db.route('/_api/statistics').get();
 
       let totalSize = 0;
       const collectionStats = [];
 
-      for (const collection of collections) {
-        const figures = await collection.figures();
-        // The shared driver-shape decode (issue #1761): count at the TOP
-        // level, sizes under figures.figures, missing → 0, garbage → throw
-        // naming the collection. This dead-for-UI sibling once carried the
-        // exact `|| 0` silent-zero pattern and a nonexistent "alive" read.
-        if (figures) {
-          const usage = readCollectionUsage(figures, collection.name);
-          totalSize += usage.size;
-          collectionStats.push({
-            name: collection.name,
-            count: usage.count,
-            size: usage.size,
-            sizeFormatted: formatSize(usage.size)
-          });
-        }
+      for (const collection of usage) {
+        totalSize += collection.size;
+        collectionStats.push({
+          name: collection.name,
+          count: collection.count,
+          size: collection.size,
+          sizeFormatted: formatSize(collection.size)
+        });
       }
 
       const formattedSize = formatSize(totalSize);
@@ -426,7 +426,7 @@ class DatabaseOperationsService {
       return {
         success: true,
         databaseSize: formattedSize,
-        totalTables: collections.length,
+        totalTables: collectionStats.length,
         collections: collectionStats,
         systemStats: stats ? stats.body : null,
         server: {

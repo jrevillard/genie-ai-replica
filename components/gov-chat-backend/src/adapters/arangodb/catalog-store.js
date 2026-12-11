@@ -317,12 +317,16 @@ function createCatalogStore({ getDb }) {
         `);
     },
 
-    async searchCategoriesAndServices(upperLocale, lowerQuery) {
+    async searchCategoriesAndServices(upperLocale, query) {
+      // Any case is accepted, and the term is a LITERAL: % and _ are escaped
+      // so a search for "50%" cannot match everything.
+      const lowerQuery = String(query).toLowerCase();
+      const pattern = `%${lowerQuery.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_')}%`;
       const cursor = await getDb().query(aql`
         LET matchingCategories = (
           FOR trans IN serviceCategoryTranslations
             FILTER LOWER(trans.languageCode) == LOWER(${upperLocale})
-            FILTER LOWER(trans.translation) LIKE ${'%' + lowerQuery + '%'}
+            FILTER LOWER(trans.translation) LIKE ${pattern} ESCAPE '\\\\'
             LET category = DOCUMENT(CONCAT('serviceCategories/', trans.serviceCategoryId))
             FILTER category != null
             SORT category.order ASC
@@ -336,10 +340,9 @@ function createCatalogStore({ getDb }) {
         LET matchingServices = (
           FOR trans IN serviceTranslations
             FILTER LOWER(trans.languageCode) == LOWER(${upperLocale})
-            FILTER LOWER(trans.translation) LIKE ${'%' + lowerQuery + '%'}
+            FILTER LOWER(trans.translation) LIKE ${pattern} ESCAPE '\\\\'
             LET service = DOCUMENT(CONCAT('services/', trans.serviceId))
             FILTER service != null
-            LET category = DOCUMENT(CONCAT('serviceCategories/', service.categoryId))
             LET categoryTrans = FIRST(
               FOR catTrans IN serviceCategoryTranslations
                 FILTER catTrans.serviceCategoryId == service.categoryId

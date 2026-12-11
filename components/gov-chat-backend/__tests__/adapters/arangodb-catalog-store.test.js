@@ -157,6 +157,9 @@ describe('adapters/arangodb catalog-store', () => {
     });
 
     const [template] = db.query.mock.calls[0];
+    // Both entity kinds are really searched.
+    expect(template.query).toContain('IN serviceCategoryTranslations');
+    expect(template.query).toContain('IN serviceTranslations');
     expect(template.query.match(/LOWER\(@/g).length).toBeGreaterThanOrEqual(2);
     expect(Object.values(template.bindVars)).toEqual(expect.arrayContaining(['FR', '%tax%']));
   });

@@ -136,8 +136,8 @@ describe('ServiceCategoryService', () => {
     });
 
     it('initializes without reaching for a collection handle', async () => {
-      // The connector owns the collections: the service holds the db handle
-      // (the search query) and the port, nothing else.
+      // The connector owns the collections and the query text: the service
+      // holds the db handle only as the connector's connection source.
       expect(mockDb.collection).not.toHaveBeenCalled();
       expect(service.initialized).toBe(true);
     });

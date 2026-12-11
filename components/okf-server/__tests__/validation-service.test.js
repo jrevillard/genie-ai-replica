@@ -169,31 +169,78 @@ describe('#2203 — the near-dup scan at scale', () => {
       return spy.mock.calls.length;
     };
     try {
-      // COMPARISON phase: C(100,2) = 4,950 pairs. The cap cuts the scan at
-      // 100 comparisons; the full scan compares all 4,950 — and yields
-      // every 500 of them.
+      // COMPARISON phase, count floor: C(100,2) = 4,950 pairs. The cap cuts
+      // the scan at 100 comparisons; the full scan compares all 4,950 — and
+      // yields every 500 of them.
       const few = await yieldsFor(sameLengthRows(100), { cap: 100 });
       const many = await yieldsFor(sameLengthRows(100), { cap: 20000 });
       expect(many - few).toBeGreaterThanOrEqual(5);
-
-      // CONSTRUCTION phase: building a row's shingle set costs milliseconds
-      // on a long body, so a corpus of long bodies must yield WHILE the
-      // fingerprints are built. The bodies are spread far enough apart in
-      // length that NO pair is ever compared — every yield measured here
-      // is a construction yield.
-      const longBody = (i) =>
-        `concept-${i} ` +
-        'The clinical management of noncommunicable diseases requires continuous attention. '.repeat(280);
-      const longRows = (n) =>
-        Array.from({ length: n }, (_, i) => {
-          const body = longBody(i) + 'x'.repeat(i * 1500); // +6% length per row
-          return row({ concept_id: `L${i}`, body_head: body, body_len: body.length });
-        });
-      const twoRows = await yieldsFor(longRows(2));
-      const sixteenRows = await yieldsFor(longRows(16));
-      expect(sixteenRows - twoRows).toBeGreaterThanOrEqual(2);
     } finally {
       spy.mockRestore();
+    }
+  });
+
+  test('the fingerprint construction yields on its time budget', async () => {
+    // Building a row's shingle set costs milliseconds on a long body, so
+    // the construction pass over 10k rows is CPU-bound like the comparison
+    // pass. Machine-independent by construction: the clock is stubbed to
+    // advance 100 ms per read, so the 25 ms budget expires on every row
+    // after the first, whatever the machine's real speed. The rows are
+    // spaced more than 5% apart in length, so the comparison loop has
+    // NOTHING to compare — every yield measured here is a construction
+    // yield.
+    const spacedRows = (n) =>
+      Array.from({ length: n }, (_, i) => {
+        const body =
+          `concept-${i} `.padEnd(12) +
+          'The clinical management of noncommunicable diseases requires attention. '.repeat(60 + i * 10);
+        return row({ concept_id: `L${i}`, body_head: body, body_len: body.length });
+      });
+    const realNow = Date.now;
+    let reads = 0;
+    const nowSpy = jest.spyOn(Date, 'now').mockImplementation(() => {
+      reads += 1;
+      return realNow() + reads * 100; // each read is 100 ms after the last
+    });
+    const spy = jest.spyOn(global, 'setImmediate');
+    try {
+      spy.mockClear();
+      const res = await validationService.findNearDuplicateGroupsDetailed(spacedRows(10));
+
+      expect(res.comparisons).toBe(0); // the spacing took the comparisons out
+      // 1 clock read before the loop + 1 per row = 11 reads; every one
+      // after the first expires the budget.
+      expect(spy.mock.calls.length).toBeGreaterThanOrEqual(9);
+    } finally {
+      spy.mockRestore();
+      nowSpy.mockRestore();
+    }
+  });
+
+  test('the comparison phase yields on its time budget before the count floor', async () => {
+    // The count floor fires every 500 comparisons; the time budget must
+    // fire long before that on a slow corpus — it is the branch that bounds
+    // the stall when one comparison costs milliseconds. The clock is
+    // stubbed: the construction reads (the init + one per row) all return
+    // the same instant, then every later read jumps 1000 ms forward. 25
+    // same-length rows compare C(25,2) = 300 pairs — under the 500 floor —
+    // and the comparison loop reads the clock every 50 comparisons, so the
+    // ONLY yields possible here come from the time branch: 6 of them.
+    let reads = 0;
+    const nowSpy = jest.spyOn(Date, 'now').mockImplementation(() => {
+      reads += 1;
+      return reads <= 26 ? 0 : (reads - 26) * 1000;
+    });
+    const spy = jest.spyOn(global, 'setImmediate');
+    try {
+      spy.mockClear();
+      const res = await validationService.findNearDuplicateGroupsDetailed(sameLengthRows(25));
+
+      expect(res.comparisons).toBe(300); // under the 500 floor
+      expect(spy.mock.calls.length).toBeGreaterThanOrEqual(6);
+    } finally {
+      spy.mockRestore();
+      nowSpy.mockRestore();
     }
   });
 });

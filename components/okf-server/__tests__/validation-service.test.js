@@ -19,6 +19,9 @@ jest.mock('../services/ingest-service', () => ({
 jest.mock('../services/repository-service', () => ({
   getById: jest.fn(async () => ({ repo_id: 'repo-1', lifecycle_state: 'draft', version: null }))
 }));
+jest.mock('../shared-lib/logger', () => ({
+  logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }
+}));
 
 const db = require('../shared-lib/db-connection-service').__mockDb;
 const conceptMeta = require('../services/concept-meta-service');
@@ -40,8 +43,8 @@ function row(over = {}) {
 }
 
 describe('computeReport — orphans (#1036 Class A)', () => {
-  test('a page with no links out and none in is an orphan; linked pages are not', () => {
-    const report = validationService.computeReport([
+  test('a page with no links out and none in is an orphan; linked pages are not', async () => {
+    const report = await validationService.computeReport([
       row({ concept_id: 'index', links: [{ to_concept_id: 'a' }] }),
       row({ concept_id: 'a', links: [{ to_concept_id: 'b' }] }),
       row({ concept_id: 'b', links: [] }),
@@ -53,8 +56,8 @@ describe('computeReport — orphans (#1036 Class A)', () => {
     for (const i of report.issues) expect(i.remedy).toBeTruthy(); // #1030 bar
   });
 
-  test('a page linking only to itself counts as an orphan (self-loops are dropped)', () => {
-    const report = validationService.computeReport([row({ concept_id: 's', links: [{ to_concept_id: 's' }] })]);
+  test('a page linking only to itself counts as an orphan (self-loops are dropped)', async () => {
+    const report = await validationService.computeReport([row({ concept_id: 's', links: [{ to_concept_id: 's' }] })]);
     expect(report.issues.filter((i) => i.type === 'orphan')).toHaveLength(1);
   });
 });
@@ -63,20 +66,20 @@ describe('computeReport — near-duplicates (#1036 Class B)', () => {
   const filler = (seed) =>
     (seed + ' The clinical management of noncommunicable diseases requires continuous attention.').repeat(40);
 
-  test('near-identical bodies group; distinct content does not', () => {
+  test('near-identical bodies group; distinct content does not', async () => {
     const base = filler('alpha');
     const rows = [
       row({ concept_id: 'set-1', body_head: base, body_len: base.length }),
       row({ concept_id: 'set-2', body_head: base.replace('alpha', 'beta'), body_len: base.length }),
       row({ concept_id: 'other', body_head: filler('completely different content about maritime law'), body_len: 1400 })
     ];
-    const groups = validationService.findNearDuplicateGroups(rows);
+    const groups = await validationService.findNearDuplicateGroups(rows);
     expect(groups).toHaveLength(1);
     expect(groups[0].sort()).toEqual(['set-1', 'set-2']);
   });
 
-  test('short bodies are never compared (too small to judge)', () => {
-    const report = validationService.computeReport([
+  test('short bodies are never compared (too small to judge)', async () => {
+    const report = await validationService.computeReport([
       row({ concept_id: 'x1', body_head: 'tiny', body_len: 4 }),
       row({ concept_id: 'x2', body_head: 'tiny', body_len: 4 })
     ]);
@@ -84,9 +87,81 @@ describe('computeReport — near-duplicates (#1036 Class B)', () => {
   });
 });
 
+/**
+ * #2203 — the near-dup scan at 10k-concept scale. Live evidence: a 9,893
+ * concept repository emitted 52,168 IDENTICAL warn lines (one per capped
+ * comparison) and the event loop was saturated by the storm — the gateway
+ * answered 502 while the validation ran. Three contracts:
+ *   - the cap warn fires ONCE per scan, not once per comparison;
+ *   - the scan YIELDS to the event loop, so a big validation never blocks the
+ *     request path for seconds;
+ *   - the report says the scan was PARTIAL (near_dup_complete: false).
+ */
+describe('#2203 — the near-dup scan at scale', () => {
+  const { logger } = require('../shared-lib/logger');
+
+  // Same length for every row (the id is padded to keep the lengths equal),
+  // long enough to clear the 400-char floor: EVERY pair is inside the 5%
+  // length window, so the pair count is the full C(n, 2).
+  const bodyFor = (i) =>
+    `concept-${String(i).padStart(4, '0')} ` +
+    'The clinical management of noncommunicable diseases requires continuous attention. '.repeat(6);
+  const sameLengthRows = (n) =>
+    Array.from({ length: n }, (_, i) => {
+      const body = bodyFor(i);
+      return row({ concept_id: `c${i}`, body_head: body, body_len: body.length });
+    });
+
+  beforeEach(() => {
+    logger.warn.mockClear();
+  });
+
+  test('a capped scan logs ONE warn line — not one per comparison', async () => {
+    // C(210, 2) = 21,945 pairs > the 20,000 cap: the scan trips it.
+    const report = await validationService.computeReport(sameLengthRows(210));
+
+    expect(report.near_dup_complete).toBe(false);
+    const capWarns = logger.warn.mock.calls.filter((c) => String(c[0]).includes('comparison cap'));
+    expect(capWarns).toHaveLength(1);
+    expect(capWarns[0][1]).toMatchObject({ comparisons: 20000, cap: 20000 });
+  });
+
+  test('the one warn line names the corpus and the pairs it skipped', async () => {
+    await validationService.computeReport(sameLengthRows(210));
+
+    const capWarns = logger.warn.mock.calls.filter((c) => String(c[0]).includes('comparison cap'));
+    expect(capWarns).toHaveLength(1);
+    const details = capWarns[0][1];
+    expect(details.candidates).toBe(210);
+    // 21,945 pairs in total, 20,000 compared — the rest were skipped.
+    expect(details.skipped_pairs).toBe(1945);
+  });
+
+  test('a scan that fits under the cap says it is complete', async () => {
+    const report = await validationService.computeReport(sameLengthRows(10));
+
+    expect(report.near_dup_complete).toBe(true);
+    expect(logger.warn.mock.calls.filter((c) => String(c[0]).includes('comparison cap'))).toHaveLength(0);
+  });
+
+  test('a big scan yields — a queued timer fires while it runs', async () => {
+    // The 502 behind the gateway was the scan holding the event loop. The
+    // timer below can only fire while the scan is running if the scan
+    // yields.
+    let ticked = false;
+    setTimeout(() => {
+      ticked = true;
+    }, 0);
+    const res = await validationService.findNearDuplicateGroupsDetailed(sameLengthRows(120));
+
+    expect(res.comparisons).toBeGreaterThan(1000); // C(120, 2) = 7,140 pairs
+    expect(ticked).toBe(true);
+  });
+});
+
 describe('computeReport — citations (#1036 Option 2)', () => {
-  test('citing pages with no hub → one issue, hub_concept_id null', () => {
-    const report = validationService.computeReport([
+  test('citing pages with no hub → one issue, hub_concept_id null', async () => {
+    const report = await validationService.computeReport([
       row({ concept_id: 'a', sources: [{ id: 's1', resource: 'https://x' }] }),
       row({ concept_id: 'b', sources: [{ id: 's2', resource: 'https://y' }] }),
       row({ concept_id: 'plain' })
@@ -97,7 +172,7 @@ describe('computeReport — citations (#1036 Option 2)', () => {
     expect(report.citations.citing.sort()).toEqual(['a', 'b']);
   });
 
-  test('a bundled sources page is detected as the hub; unlinked citing pages counted', () => {
+  test('a bundled sources page is detected as the hub; unlinked citing pages counted', async () => {
     // #2198: the title branch is an EXACT match ('Sources'/'Citations'/
     // 'References') — the old substring rule let 'WHO Primary Sources Used
     // in this Bundle' hijack hub detection (and, in wireCitationHub, let an
@@ -111,13 +186,13 @@ describe('computeReport — citations (#1036 Option 2)', () => {
       }),
       row({ concept_id: 'b', sources: [{ id: 's2' }], links: [] })
     ];
-    const report = validationService.computeReport(rows);
+    const report = await validationService.computeReport(rows);
     const cit = report.issues.find((i) => i.type === 'citation');
     expect(cit.hub_concept_id).toBe('who-sources');
     expect(report.citations.needing_link).toEqual(['b']);
   });
 
-  test('no issue when every citing page already links to the hub', () => {
+  test('no issue when every citing page already links to the hub', async () => {
     const rows = [
       row({ concept_id: 'sources', title: 'Sources' }),
       row({
@@ -126,13 +201,13 @@ describe('computeReport — citations (#1036 Option 2)', () => {
         links: [{ to_concept_id: 'sources' }]
       })
     ];
-    expect(validationService.computeReport(rows).issues.filter((i) => i.type === 'citation')).toHaveLength(0);
+    expect((await validationService.computeReport(rows)).issues.filter((i) => i.type === 'citation')).toHaveLength(0);
   });
 });
 
 describe('computeReport — conformance mapping', () => {
-  test('blocker codes map to blocker severity; remedy always present', () => {
-    const report = validationService.computeReport([
+  test('blocker codes map to blocker severity; remedy always present', async () => {
+    const report = await validationService.computeReport([
       row({ concept_id: 'c1', issues: [{ code: 'MISSING_TYPE', message: 'no type' }] }),
       row({ concept_id: 'c2', issues: [{ code: 'UNPARSEABLE_STALE_AFTER', message: 'bad date' }] })
     ]);

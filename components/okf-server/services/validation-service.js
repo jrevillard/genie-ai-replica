@@ -89,14 +89,55 @@ function jaccard(a, b) {
 const DUP_MIN_BODY = 400; // too short to judge similarity meaningfully
 const DUP_SIM = 0.85; // measured (David, 2026-10-02): the NCD template sets sit at 0.896 — 0.9 missed them
 const DUP_MAX_COMPARISONS = 20000; // runaway guard for pathological repos
+const DUP_YIELD_EVERY = 500; // comparisons between event-loop yields
+
+/** One turn of the event loop — the scan is CPU-bound and must breathe. */
+const yieldNow = () => new Promise((resolve) => setImmediate(resolve));
+
+/**
+ * The length window of one candidate pair — the ONE definition the scan
+ * breaks on and the pair counter counts with (they must never disagree).
+ */
+const outsideWindow = (lenI, lenJ) => lenJ - lenI > Math.max(lenI, lenJ) * 0.05;
+
+/**
+ * How many pairs the scan WOULD compare, in O(n).
+ *
+ * The candidates are sorted by length, so the window of one candidate is a
+ * contiguous range whose end never moves backwards — a two-pointer walk
+ * counts the whole matrix without touching it. The count is what lets the
+ * cap report say how much of the corpus was left uncompared, WITHOUT
+ * walking the pairs the cap skipped (that walk is O(n²) — the very cost
+ * the cap exists to bound).
+ */
+function countWindowPairs(cand) {
+  let total = 0;
+  let end = 0;
+  for (let i = 0; i < cand.length; i += 1) {
+    if (end < i + 1) end = i + 1;
+    while (end < cand.length && !outsideWindow(cand[i].len, cand[end].len)) end += 1;
+    total += end - i - 1;
+  }
+  return total;
+}
 
 /**
  * #2232 — the SAME scan, reporting its stats: whether the comparison cap
  * was hit (a silent partial result is the failure this exists to prevent)
  * and how many comparisons ran. The legacy findNearDuplicateGroups keeps
  * its exact shape and delegates here.
+ *
+ * #2203 — three changes, all of them about a 10k-concept corpus:
+ *  - the cap warn fires ONCE per scan. It fired once per candidate row
+ *    (52,168 identical lines on a 9,893-concept repository) and that log
+ *    storm saturated the event loop harder than the scan itself;
+ *  - the scan YIELDS to the event loop every DUP_YIELD_EVERY comparisons,
+ *    so a big validation no longer holds the request path for seconds
+ *    (the gateway answered 502 while one ran);
+ *  - the pairs the cap skipped are COUNTED (countWindowPairs), so the one
+ *    warn line can say how much of the corpus went uncompared.
  */
-function findNearDuplicateGroupsDetailed(rows, { cap = DUP_MAX_COMPARISONS } = {}) {
+async function findNearDuplicateGroupsDetailed(rows, { cap = DUP_MAX_COMPARISONS } = {}) {
   const cand = rows
     .filter((r) => (r.body_len || 0) >= DUP_MIN_BODY)
     .map((r) => ({ id: norm(r.concept_id), len: r.body_len, sh: shingles(r.body_head) }))
@@ -113,21 +154,28 @@ function findNearDuplicateGroupsDetailed(rows, { cap = DUP_MAX_COMPARISONS } = {
   let capped = false;
   for (let i = 0; i < cand.length; i += 1) {
     for (let j = i + 1; j < cand.length; j += 1) {
-      if (cand[j].len - cand[i].len > Math.max(cand[i].len, cand[j].len) * 0.05) break;
+      if (outsideWindow(cand[i].len, cand[j].len)) break;
       if (comparisons >= cap) {
         capped = true;
-        logger.warn('validation near-dup scan hit the comparison cap — results may be partial', {
-          comparisons
-        });
         break;
       }
       comparisons += 1;
+      if (comparisons % DUP_YIELD_EVERY === 0) await yieldNow();
       if (cand[i].sh.size && jaccard(cand[i].sh, cand[j].sh) >= DUP_SIM) {
         const ra = find(cand[i].id);
         const rb = find(cand[j].id);
         if (ra !== rb) parent.set(ra, rb);
       }
     }
+  }
+  const pairs = countWindowPairs(cand);
+  if (capped) {
+    logger.warn('validation near-dup scan hit the comparison cap — results may be partial', {
+      candidates: cand.length,
+      comparisons,
+      cap,
+      skipped_pairs: pairs - comparisons
+    });
   }
   const groups = new Map();
   for (const c of cand) {
@@ -139,13 +187,14 @@ function findNearDuplicateGroupsDetailed(rows, { cap = DUP_MAX_COMPARISONS } = {
     groups: [...groups.values()].filter((g) => g.length > 1),
     complete: !capped,
     comparisons,
-    cap
+    cap,
+    skipped_pairs: pairs - comparisons
   };
 }
 
 /** Legacy shape — [[id, id, ...], ...], multi-member groups only. */
-function findNearDuplicateGroups(rows) {
-  return findNearDuplicateGroupsDetailed(rows).groups;
+async function findNearDuplicateGroups(rows) {
+  return (await findNearDuplicateGroupsDetailed(rows)).groups;
 }
 
 /**
@@ -200,8 +249,12 @@ function citationState(rows) {
  * Compose the unified issue list (pure — the DB wrapper feeds it rows).
  * Row shape: { concept_id, title, is_index, links, issues, sources,
  *              body_head, body_len }.
+ *
+ * #2203 — the report says whether the near-dup scan was COMPLETE: a capped
+ * scan is a partial result, and a partial result must be labelled as one
+ * (the same evidence-grade rule the dedup panel already follows).
  */
-function computeReport(rows) {
+async function computeReport(rows) {
   const issues = [];
   const titleOf = (r) => (r && (r.title || norm(r.concept_id))) || '';
 
@@ -236,7 +289,8 @@ function computeReport(rows) {
   }
 
   // 3. Near-duplicate groups (one issue per group).
-  for (const members of findNearDuplicateGroups(rows)) {
+  const near = await findNearDuplicateGroupsDetailed(rows);
+  for (const members of near.groups) {
     issues.push({
       type: 'near_duplicate',
       severity: 'warning',
@@ -269,6 +323,9 @@ function computeReport(rows) {
   return {
     issues,
     citations: cit,
+    // #2203 — the near-dup scan's own evidence grade: false when the
+    // comparison cap cut the scan short (the groups above are partial).
+    near_dup_complete: near.complete,
     summary: {
       total: issues.length,
       blockers: issues.filter((i) => i.severity === 'blocker').length,
@@ -300,7 +357,7 @@ async function getValidationReport(repo_id) {
     span.setAttribute('okf.repo_id', repo_id);
     const rows = await loadRows(repo_id);
     span.setAttribute('okf.concepts', rows.length);
-    const report = computeReport(rows);
+    const report = await computeReport(rows);
     logger.info('OKF validation report', {
       repo_id,
       concepts: rows.length,

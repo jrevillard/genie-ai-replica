@@ -146,6 +146,14 @@
           "
         />
       </p>
+      <p v-if="nearDupPartial" class="okf-step-validate__partial" data-test-id="okf-validate-near-dup-partial">
+        {{
+          translate(
+            'okf.editor.dedup.partial',
+            'The near-duplicate scan hit its comparison cap — these groups may be partial.'
+          )
+        }}
+      </p>
       <p v-if="validationIssues.length === 0" class="okf-step-validate__all-clear">
         {{ translate('okf.validation.headline.ok', 'Looks good. Nothing to fix.') }}
       </p>
@@ -595,6 +603,12 @@ export default {
     },
     repoId() {
       return (this.draft && this.draft.repo_id) || '';
+    },
+    // #2203 — the report says whether the near-dup scan was COMPLETE. A
+    // capped scan is a PARTIAL result: the groups it lists are partial, and
+    // a partial result must say so (the dedup panel already does).
+    nearDupPartial() {
+      return !!(this.report && this.report.near_dup_complete === false);
     },
     // THE ISSUE LIST: the server report's issues + INDEX_FAILED rows from the
     // concept list (index failures are per-page operational state, not part
@@ -1700,6 +1714,15 @@ export default {
   font-size: var(--text-sm);
 }
 .okf-step-validate__dedup-partial {
+  margin: var(--space-sm) 0 0;
+  padding: var(--space-sm) var(--space-md);
+  background: var(--warning-bg);
+  color: var(--fg);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+}
+/* #2203 — the validation report's own partial-scan notice. */
+.okf-step-validate__partial {
   margin: var(--space-sm) 0 0;
   padding: var(--space-sm) var(--space-md);
   background: var(--warning-bg);

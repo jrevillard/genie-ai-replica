@@ -40,7 +40,7 @@ jest.mock('../../src/host/admin/logs-service', () => {
   };
 });
 
-jest.mock('../../services/database-operations-service', () => {
+jest.mock('../../src/host/admin/database-operations-service', () => {
   return jest.fn().mockImplementation(() => ({
     init: jest.fn().mockResolvedValue(undefined),
     backupDatabase: jest.fn().mockResolvedValue({ success: true, message: 'Backup complete' }),
@@ -127,7 +127,7 @@ describe('adminController', () => {
       });
 
       it('should return 500 on error', async () => {
-        const DatabaseOperationsService = require('../../services/database-operations-service');
+        const DatabaseOperationsService = require('../../src/host/admin/database-operations-service');
         DatabaseOperationsService.mockImplementationOnce(() => ({
           init: jest.fn().mockRejectedValue(new Error('Backup failed'))
         }));
@@ -157,7 +157,7 @@ describe('adminController', () => {
       });
 
       it('should return 500 on error', async () => {
-        const DatabaseOperationsService = require('../../services/database-operations-service');
+        const DatabaseOperationsService = require('../../src/host/admin/database-operations-service');
         DatabaseOperationsService.mockImplementationOnce(() => ({
           init: jest.fn().mockRejectedValue(new Error('Optimization failed'))
         }));

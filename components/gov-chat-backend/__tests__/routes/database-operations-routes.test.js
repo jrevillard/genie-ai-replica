@@ -13,7 +13,7 @@ jest.mock('../../services/user-provisioning-service', () => ({
 }));
 
 // Mock database-operations-service with proper implementation
-jest.mock('../../services/database-operations-service', () => {
+jest.mock('../../src/host/admin/database-operations-service', () => {
   return jest.fn().mockImplementation(() => ({
     init: jest.fn().mockResolvedValue(undefined),
     backupDatabase: jest.fn().mockResolvedValue({
@@ -87,7 +87,7 @@ afterAll(() => {
 const { createApp } = require('../../index');
 const request = require('supertest');
 const { createValidToken } = require('../fixtures/tokens');
-const DatabaseOperationsService = require('../../services/database-operations-service');
+const DatabaseOperationsService = require('../../src/host/admin/database-operations-service');
 
 const { keycloakAuthMiddleware } = require('../../src/host/http/middleware/keycloak-auth-middleware');
 

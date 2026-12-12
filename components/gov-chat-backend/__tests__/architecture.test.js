@@ -26,11 +26,7 @@ const LEGACY_ALLOWLIST = [
 // new edge nor keep a stale one. Empty is the goal. (Inspired by agent-service
 // test_architecture.py, whose ratchet pins a module-level importer set by
 // equality; here it is the legacy targets a connector reaches.)
-const KNOWN_ADAPTER_IMPORTERS = [
-  'src/adapters/cpu-translation/translation.js -> services/translation/language-maps/nllb-200-map.js',
-  'src/adapters/vllm/translation.js -> services/translation/language-maps/gemma-3-map.js',
-  'src/adapters/vllm/translation.js -> services/translation/language-maps/translategemma-map.js'
-];
+const KNOWN_ADAPTER_IMPORTERS = [];
 // C4 ratchet: host -> legacy edges that exist today, one per line, each
 // removed by the MR that migrates the target. Equality-pinned like C3.
 const KNOWN_HOST_LEGACY_IMPORTS = [

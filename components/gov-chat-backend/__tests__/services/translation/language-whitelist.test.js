@@ -182,7 +182,7 @@ describe('the codes handed to the backend', () => {
     // canonical code from the model code. The NLLB map can: there "en" is
     // "eng_Latn", and the code the model is asked for is the one that has to
     // reach it.
-    backend.languageMap = require('../../../services/translation/language-maps/nllb-200-map.js');
+    backend.languageMap = require('../../../src/domain/translation/language-maps/nllb-200-map.js');
     const translate = jest.spyOn(backend, 'translate').mockResolvedValue(['bonjour']);
 
     await service.translate(['hello'], 'en', 'fr');

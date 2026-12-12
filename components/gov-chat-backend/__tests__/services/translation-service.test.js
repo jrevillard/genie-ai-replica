@@ -451,7 +451,7 @@ describe('TranslationService', () => {
       // The shipped NLLB map sends two languages to the same model code
       // ("man" and "mnk" are both "dyu_Latn"), so they are the same request
       // to the model and belong in the same cache entry.
-      const nllbMap = require('../../services/translation/language-maps/nllb-200-map.js');
+      const nllbMap = require('../../src/domain/translation/language-maps/nllb-200-map.js');
       const svc = serviceWithCache(stubBackendWithModelCodes(nllbMap.languageMap));
 
       await svc.translateMarkdown('hello', 'en', 'man');

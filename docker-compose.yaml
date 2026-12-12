@@ -733,12 +733,13 @@ services:
     environment:
       - ARANGO_URL=http://arango-vector-db:8529
       - ARANGO_DB=${ARANGO_DB:-genie-ai}
-      # Root, deliberately: this one-shot CREATES the collections and the
-      # indexes the per-service users are later granted on, and it runs
-      # BEFORE provision-service-users (which depends on it) - the
-      # per-service users do not exist yet, and DDL needs database-level rw
-      # anyway (measured on ArangoDB 3.12). The least-privilege identities
-      # are the services' runtime ones.
+      # The migrations credential (ARANGO_USER, root by default), never a
+      # served user: this one-shot CREATES the collections and the indexes
+      # the per-service users are later granted on, and it runs BEFORE
+      # provision-service-users (which depends on it) - those users do not
+      # exist yet, and DDL needs database-level rw anyway (measured on
+      # ArangoDB 3.12). The least-privilege identities are the services'
+      # runtime ones
       - ARANGO_USER=${ARANGO_USER:-root}
       - ARANGO_PASSWORD=${ARANGO_PASSWORD}
     deploy:

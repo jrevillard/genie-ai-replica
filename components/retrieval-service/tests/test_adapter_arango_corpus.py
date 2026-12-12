@@ -530,6 +530,7 @@ class _DdlDb:
 
 class _Forbidden(Exception):
     error_code = 11
+    http_code = 403
 
 
 def test_read_only_probe_passes_a_credential_refused_for_ddl():
@@ -539,10 +540,12 @@ def test_read_only_probe_passes_a_credential_refused_for_ddl():
 
 
 def test_read_only_probe_refuses_a_wrong_credential():
-    # 401 is a WRONG credential, not a read-only one: passing it would turn
-    # every later request into a 401 while the boot looked green.
+    # A 401 carries errorNum 11 too (ArangoDB labels it forbidden), so the
+    # error number alone cannot tell it from a read-only refusal: the HTTP
+    # code must. Passing it would turn every later request into a 401 while
+    # the boot looked green.
     class _Unauthorized(Exception):
-        error_code = 401
+        error_code = 11
         http_code = 401
 
     db = _DdlDb(refuse_with=_Unauthorized("unauthorized"))
@@ -550,9 +553,12 @@ def test_read_only_probe_refuses_a_wrong_credential():
         ArangoCorpusAdapter.assert_read_only(db)
 
 
-def test_read_only_probe_clears_a_sentinel_a_crashed_probe_left_behind():
+def test_read_only_probe_clears_a_leftover_sentinel_even_when_its_delete_is_refused():
+    # A crashed earlier probe left the sentinel; the credential is read-only,
+    # so its DELETE is refused too - the refusal must not escape.
     class _Duplicate(Exception):
         error_code = 1207
+        http_code = 409
 
     class _LeftoverDb(_DdlDb):
         def __init__(self):
@@ -565,9 +571,11 @@ def test_read_only_probe_clears_a_sentinel_a_crashed_probe_left_behind():
                 raise _Duplicate("duplicate name")
             raise _Forbidden("not allowed")
 
+        def delete_collection(self, name):
+            raise _Forbidden("not allowed")
+
     db = _LeftoverDb()
     ArangoCorpusAdapter.assert_read_only(db)
-    assert db.deleted == ["_readonly_probe"]
 
 
 def test_read_only_probe_refuses_a_ddl_capable_credential_and_cleans_up():

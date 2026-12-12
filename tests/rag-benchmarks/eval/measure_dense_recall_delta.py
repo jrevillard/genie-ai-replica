@@ -103,6 +103,11 @@ def _main(argv=None) -> int:
     parser.add_argument("--sweep", default="", help="comma-separated nProbe values to report against (read-only)")
     parser.add_argument("--scratch-index", type=int, default=0, help="nLists for a scratch index (DDL: drops afterwards)")
     args = parser.parse_args(argv)
+    if args.sweep.strip() and not args.scratch_index:
+        parser.error(
+            "--sweep needs --scratch-index: defaultNProbe is an index ATTRIBUTE (set at creation), "
+            "not a query knob - sweeping it over one index would report one measurement under several labels"
+        )
 
     from arango import ArangoClient
     from retrieval_service.adapters.arango_corpus import ArangoCorpusAdapter
@@ -137,20 +142,20 @@ def _main(argv=None) -> int:
     embeddings = asyncio.run(embed_all(queries))
 
     probes = [int(p) for p in args.sweep.split(",") if p.strip()] or [params.get("defaultNProbe") or 1]
-    if len(probes) > 1 and not args.scratch_index:
-        parser.error(
-            "--sweep needs --scratch-index: defaultNProbe is an index ATTRIBUTE (set at creation), "
-            "not a query knob - sweeping it over one index would report one measurement under several labels"
-        )
     scratch = None
     try:
         if args.scratch_index and params:
             scratch = f"vector_index_scratch_{args.scratch_index}"
         exact_aql = f"FOR doc IN @@c LET s = {score_func}(doc.embedding, @emb) SORT s {sort_order} LIMIT @k RETURN doc._key"
-        # The approximate leg reads the vector index; with a scratch index the
-        # query is hinted to it, otherwise the deployed one serves.
+        # The approximate leg reads the vector index with the SAME metric the
+        # exact leg ranks by (comparing two metrics would attribute the
+        # mismatch to the IVF approximation); with a scratch index the query
+        # is hinted to it, otherwise the deployed one serves. OPTIONS belongs
+        # to the FOR clause - AQL parses it there and nowhere else.
+        approx_func = "APPROX_NEAR_L2" if score_func == "L2_DISTANCE" else "APPROX_NEAR_COSINE"
+        approx_order = "ASC" if sort_order == "ASC" else "DESC"
         hint = f' OPTIONS {{ indexHint: "{scratch}" }}' if scratch else ""
-        approx_aql = f"FOR doc IN @@c LET s = APPROX_NEAR_COSINE(doc.embedding, @emb){hint} SORT s DESC LIMIT @k RETURN doc._key"
+        approx_aql = f"FOR doc IN @@c{hint} LET s = {approx_func}(doc.embedding, @emb) SORT s {approx_order} LIMIT @k RETURN doc._key"
         report = {
             "set": {"graph": args.graph, "collection": collection, "k": args.k, "queries": len(queries)},
             "index_params": params,

@@ -21,6 +21,11 @@ Job), per container:
 A workload with NO Arango credential at all (the frontend, a model server)
 is not judged: it holds no grant to judge.
 
+WHAT IT CANNOT SEE: a root password delivered under another Secret name than
+arango-root-secret, or under another env name than ARANGO_USER/ARANGO_USERNAME.
+The gate reads the render's names, not the live grants - the provisioner's
+corrective sweep is what actually bounds a user's grants.
+
 Usage:
     python3 scripts/ci/arango-credential-check.py <render.yaml>
 Exit 0 when every workload reads "no foreign grants", 1 otherwise.

@@ -5673,7 +5673,7 @@ chart:lint:
   stage: test
   interruptible: true
   before_script:
-    - apk add --no-cache curl bash tar python3 py3-yaml
+    - apk add --no-cache curl bash tar python3 py3-yaml py3-pytest
     # python3 + py3-yaml run scripts/ci/strict-yaml.py, the strict-parse
     # gate the script steps below invoke over every render this job made
     # (helm's parser and a default YAML load keep the LAST copy of a
@@ -6146,6 +6146,9 @@ chart:lint:
     # credential renders fine, passes kubeconform, and quietly undoes the
     # least-privilege posture; this gate reads the render and refuses it.
     - python3 scripts/ci/arango-credential-check.py /tmp/rendered.yaml
+    # ... and its own judging is tested: a gate that stops catching root
+    # credentials is a silently weaker audit, so its branches run here too.
+    - python3 -m pytest scripts/ci/test_arango_credential_check.py -q
     # The agent tier's own contract (scripts/ci/chart-agent-tier-check.py):
     # the tier renders whole when it is on, renders nothing when it is off,
     # and ONE switch drives both the workload and the backend's routing

@@ -31,7 +31,7 @@ metadata:
   name: {{ include "genieai-common.fullname" . }}-provision-service-users
   namespace: {{ $ns }}
   labels:
-    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "backend") | nindent 4 }}
+    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "migrate-service-users") | nindent 4 }}
   annotations:
     "helm.sh/hook": post-install,post-upgrade,post-rollback
     "helm.sh/hook-weight": "7"

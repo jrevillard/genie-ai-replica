@@ -340,7 +340,7 @@
       "mayDiffer": {
         "ARANGO_DB": "the chart's ArangoDB instance serves _system, ArangoDB's own database, which always exists; Compose uses a dedicated genie-ai database. Intentional divergence: moving an existing deployment means migrating every collection, not switching a value. The knob is data.arangodb.database (default _system)",
         "ARANGO_URL": "in-cluster Service DNS instead of the Compose service name",
-        "ARANGO_USER": "the chart's db-migrations Job renders ARANGO_USER=root (the deploy-time migrations credential it always ran as); Compose's db-migrations service inherits ARANGO_USER from the root env row, which this change re-points at the served backend user for the backend block - the compose one-shot should carry root too, but the row is shared, so the difference is the Compose file's inheritance, not a Kubernetes adaptation"
+        "ARANGO_USER": "the chart's db-migrations Job renders ARANGO_USER=root (the deploy-time migrations credential it always ran as); Compose's db-migrations service reads ${ARANGO_USER:-root} - root unless a .env overrides the migrations credential, which is the Compose file's deliberate knob, not a Kubernetes adaptation"
       }
     },
     "agent-run-store-migrations": {

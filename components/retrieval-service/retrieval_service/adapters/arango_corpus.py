@@ -131,9 +131,9 @@ class ArangoCorpusAdapter:
         The corpus credential is read-only by construction (ADR agentic-018
         T15, #2457: database-level ro, no collection rights beyond reads).
         ArangoDB exposes a user's access level only by refusing an operation,
-        so the probe IS a creation attempt on a sentinel collection: error 11
-        (or 403) is the pass - a 401 is a wrong credential, never a read-only
-        one. A granted creation is dropped immediately and then reported as a
+        so the probe IS a creation attempt on a sentinel collection: a 403
+        (forbidden, errorNum 11) is the pass - a 401 is a wrong credential,
+        never a read-only one, and ArangoDB labels it errorNum 11 too. A granted creation is dropped immediately and then reported as a
         failure; a sentinel a crashed earlier probe left behind is removed
         and the clean answer demanded. The service must never hold DDL
         rights: a schema write from the serving path is exactly what the
@@ -147,18 +147,22 @@ class ArangoCorpusAdapter:
                 created = True
             except Exception as failure:  # noqa: BLE001 - a refusal is the pass, judged below
                 # python-arango exposes error_code (ArangoDB's own number) and
-                # http_code. Only a FORBIDDEN answer proves read-only: 11 is
-                # forbidden, 403 is the HTTP spelling. A 401 is a WRONG
-                # CREDENTIAL, not a read-only one - passing it would turn every
-                # later request into a 401 while the boot looked green.
+                # http_code. The HTTP code decides: a read-only user is refused
+                # with 403 (errorNum 11 - forbidden), while a WRONG credential
+                # is 401, which ArangoDB also labels errorNum 11. Reading the
+                # error number alone would pass a typo'd password and leave
+                # every later request 401ing behind a green boot.
                 code = getattr(failure, "error_code", None)
                 http_code = getattr(failure, "http_code", None)
-                if code == 11 or http_code == 403:
+                if http_code == 403:
                     return
                 if attempt == 1 and code == 1207:
                     # A crashed earlier probe left the sentinel behind: it is
-                    # ours to remove, then the clean answer is demanded.
-                    db.delete_collection(sentinel)
+                    # ours to remove, then the clean answer is demanded. The
+                    # delete needs the credential that created it - a
+                    # read-only one is refused, which IS the pass.
+                    with contextlib.suppress(Exception):
+                        db.delete_collection(sentinel)
                     continue
                 raise
             if created:

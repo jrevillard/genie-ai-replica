@@ -1743,10 +1743,12 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 #   in-process run with nothing set falls to the code default
 #   (localhost), which inside a container is the container itself.
 # ARANGO_USERNAME:
-#   the database user the agent service authenticates with (never root: the
-#   migrate tier's run-store one-shot creates the least-privilege user).
-#   NOT the same spelling as the migrations tier, which reads ARANGO_USER
-#   (its own runner's historical spelling, kept for consistency with
+#   the spelling the Python services read for their database user - the
+#   agent service AND (via its own override) retrieval-service and the
+#   legacy retriever lane. Each defaults to its own least-privilege user
+#   (agent-service; retrieval-service), never root. NOT the same spelling
+#   as the Node services and the migrations tier, which read ARANGO_USER
+#   (the runner's historical spelling, kept for consistency with
 #   run-migrations.js): setting one does not move the other.
 # AGENT_ARANGO_DB / AGENT_ARANGO_USERNAME:
 #   the database and the least-privilege user the AGENT SERVICE authenticates

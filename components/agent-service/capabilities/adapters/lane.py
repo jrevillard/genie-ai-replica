@@ -73,6 +73,14 @@ _UNIQUE_CONSTRAINT_ERROR_CODE = 1210
 # in flight past it falls to lazy reclaim.
 _SETTLE_WAIT_S = 10
 
+# The shutdown belt's own retry budget: the drain is the LAST chance to
+# release a claim (the process exits right after it), so a transient store
+# error is retried HERE rather than left to the freshness window — the
+# claim would keep the slot unusable for a minute although the run is over.
+# The budget is bounded: the drain must not outlast the pod's stop grace.
+_RELEASE_ATTEMPTS = 3
+_RELEASE_BACKOFF_S = 0.2
+
 
 def _unique_constraint(exc: Exception) -> bool:
     """The INSERT hit an existing slot: the held-slot answer, not a
@@ -372,20 +380,28 @@ class ArangoAdmissionLane:
         the SIGTERM drain's belt (ADR-018). A run that ended between the
         signal and the shutdown released through its own context exit; a
         claim left here (a release write that failed transiently) gets
-        this second chance. A pod killed past its grace leaves its docs
-        to lazy reclaim."""
+        this second chance. The drain is the LAST chance — the process
+        exits right after it — so the belt retries a failed write ITSELF,
+        a bounded number of times: a claim left claimed would keep the
+        slot unusable until the freshness window lapses, and the lane
+        would be one slot short for a minute although the run is over. A
+        pod killed past its grace leaves its docs to lazy reclaim."""
         for key, owner in list(self._held.items()):
-            try:
-                await self._release(key, owner)
-            except Exception:  # noqa: BLE001 - best-effort; the drain never masks the stop
-                # The entry STAYS tracked: a release that failed is exactly
-                # what this belt exists to retry, and a pop before the write
-                # would lose the claim (the doc stays owned in the store).
-                logger.warning("the shutdown release failed for slot %s", key)
-            else:
+            for attempt in range(1, _RELEASE_ATTEMPTS + 1):
+                try:
+                    await self._release(key, owner)
+                except Exception:  # noqa: BLE001 - best-effort; the drain never masks the stop
+                    # The entry STAYS tracked: a release that failed is exactly
+                    # what this belt exists to retry, and a pop before the write
+                    # would lose the claim (the doc stays owned in the store).
+                    logger.warning("the shutdown release failed for slot %s (attempt %s)", key, attempt)
+                    if attempt < _RELEASE_ATTEMPTS:
+                        await asyncio.sleep(_RELEASE_BACKOFF_S)
+                    continue
                 # The entry leaves _held only when it is STILL this claim's
                 # entry: a claim that took the slot while the release
                 # awaited keeps its own tracking (the belt must not drop
                 # a live claim it did not release).
                 if self._held.get(key) == owner:
                     self._held.pop(key, None)
+                break

@@ -113,7 +113,13 @@ class RunFilesystem:
         return sorted(self._files)
 
     def glob(self, pattern: str) -> list[str]:
-        matcher = _glob_regex(normalize_name(pattern))
+        try:
+            canonical = normalize_name(pattern)
+        except ValueError as exc:
+            # A PATTERN is not a file name: the refusal says so, and the
+            # model is not told it named a file when it named a glob.
+            raise ValueError(f"a run-filesystem pattern must stay inside the workspace (got {pattern!r})") from exc
+        matcher = _glob_regex(canonical)
         return sorted(name for name in self._files if matcher.match(name))
 
     def grep(self, needle: str) -> list[tuple[str, str]]:

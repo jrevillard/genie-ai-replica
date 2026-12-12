@@ -605,6 +605,17 @@ def test_harness_libraries_are_imported_by_their_one_driver_only(
     assert _io_violations(SERVICE.name, modules, with_libraries, harness_libraries) == set()
 
 
+def _is_docstring_statement(node: ast.stmt) -> bool:
+    """True when the statement IS a docstring.
+
+    One rule, one place: a docstring is a STRING constant statement — a
+    module opening on ``42`` or ``None`` has no docstring
+    (``ast.get_docstring`` returns ``None`` for those).
+    """
+
+    return isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)
+
+
 def _docstring_lines(source: str) -> set[int]:
     """The lines the module's, classes' and functions' docstrings occupy.
 
@@ -624,7 +635,7 @@ def _docstring_lines(source: str) -> set[int]:
         if not body:
             continue
         first = body[0]
-        if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
+        if _is_docstring_statement(first):
             lines.update(range(first.value.lineno, (first.value.end_lineno or first.value.lineno) + 1))
     return lines
 
@@ -1227,24 +1238,21 @@ _LICENCE_HEADER = (
 _HEADER_EXCEPTIONS = {"pipelines/__init__.py"}
 
 
-def _opens_on_docstring(path: Path) -> bool:
-    """True when the module's first statement is its docstring.
+def _module_text(path: Path) -> str:
+    """The module's source, decoded leniently: a stray byte must not
+    crash the gate — it must REPORT the module, not abort the scan."""
 
-    A docstring is a STRING constant: a module opening on ``42`` or
-    ``None`` has no docstring (``ast.get_docstring`` returns ``None`` for
-    those), and the exemption is valid only for a real one.
-    """
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
+def _opens_on_docstring(path: Path) -> bool:
+    """True when the module's first statement is its docstring."""
 
     try:
-        body = ast.parse(path.read_text(encoding="utf-8")).body
+        body = ast.parse(_module_text(path)).body
     except SyntaxError:
         return False
-    return (
-        bool(body)
-        and isinstance(body[0], ast.Expr)
-        and isinstance(body[0].value, ast.Constant)
-        and isinstance(body[0].value.value, str)
-    )
+    return bool(body) and _is_docstring_statement(body[0])
 
 
 def _header_offenders(root: Path, exceptions: set[str]) -> tuple[list[str], list[str]]:
@@ -1265,10 +1273,13 @@ def _header_offenders(root: Path, exceptions: set[str]) -> tuple[list[str], list
     for path in sorted(root.rglob("*.py")):
         relative = path.relative_to(root).as_posix()
         parts = relative.split("/")
-        if "__pycache__" in parts or parts[0].startswith("."):
+        # A hidden directory at ANY depth is not the component's tree (a
+        # developer's ``.venv`` or an unpacked ``site-packages``): the
+        # graph this file's other rules read excludes them at any depth.
+        if any(part.startswith(".") for part in parts):
             continue
         found.add(relative)
-        opens_on_header = path.read_text(encoding="utf-8").startswith(_LICENCE_HEADER)
+        opens_on_header = _module_text(path).startswith(_LICENCE_HEADER)
         if relative in exceptions:
             if opens_on_header or not _opens_on_docstring(path):
                 stale.append(relative)

@@ -195,3 +195,11 @@ def test_normalize_refuses_a_relative_parent_walk():
     # An ABSOLUTE parent walk still clamps to the root (the docstring's
     # promise): only a LEADING `..` in the normalized form escapes.
     assert fs.write("/../x/../y", "x") == "y"
+
+
+def test_a_glob_pattern_escaping_the_root_is_refused_as_a_pattern():
+    """A pattern is not a file name: the refusal names the PATTERN, so the
+    model is not told it named a file when it named a glob."""
+    fs = RunFilesystem()
+    with pytest.raises(ValueError, match="pattern"):
+        fs.glob("../*.md")

@@ -285,21 +285,48 @@ def test_the_shutdown_belt_keeps_a_claim_whose_release_failed():
         ctx = lane.acquire()
         await ctx.__aenter__()
         original_release = lane._release
-        failures = {"left": 1}
+
+        async def failing_release(key, owner):
+            raise RuntimeError("transient store write failure")
+
+        lane._release = failing_release
+        await lane.release_all()  # every release write fails
+        assert "0" in lane._held, "the failed release stays tracked for a retry"
+        assert db.docs, "the claim doc is still owned in the store"
+        lane._release = original_release
+        await lane.release_all()  # the belt's second chance
+        assert lane._held == {}, "the successful retry drops the entry"
+        assert db.docs == {}, "the successful retry removed the claim doc"
+        await ctx.__aexit__(None, None, None)  # the run's own exit: the doc is already gone
+
+    asyncio.run(scenario())
+
+
+def test_the_belt_retries_a_failed_release_within_the_drain():
+    """The drain is the LAST chance: the belt retries the failed write
+    itself (bounded), so a transient store error does not leave the slot
+    claimed until the freshness window lapses — the lane would be one slot
+    short for a minute although the run is over."""
+
+    async def scenario():
+        db = FakeStoreDb(collection_exists=True)
+        lane = _lane(slots=1, db=db, replica_id="replica-a")
+        ctx = lane.acquire()
+        await ctx.__aenter__()
+        original_release = lane._release
+        attempts = {"count": 0}
 
         async def flaky_release(key, owner):
-            if failures["left"]:
-                failures["left"] -= 1
+            attempts["count"] += 1
+            if attempts["count"] == 1:
                 raise RuntimeError("transient store write failure")
             await original_release(key, owner)
 
         lane._release = flaky_release
-        await lane.release_all()  # the release write fails
-        assert "0" in lane._held, "the failed release stays tracked for a retry"
-        assert db.docs, "the claim doc is still owned in the store"
-        await lane.release_all()  # the belt's second chance
-        assert lane._held == {}, "the successful retry drops the entry"
-        assert db.docs == {}, "the successful retry removed the claim doc"
+        await lane.release_all()
+        assert attempts["count"] == 2, "the belt retried the failed release"
+        assert db.docs == {}, "the retry released the claim: the slot is not short for a minute"
+        assert lane._held == {}, "the released claim left the tracking entry"
         await ctx.__aexit__(None, None, None)  # the run's own exit: the doc is already gone
 
     asyncio.run(scenario())

@@ -49,6 +49,7 @@ const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
 const { isArangoNotFound, isArangoLockTimeout } = require('./arango-errors');
 const { DateTime } = require('luxon');
+const { parsePositiveInt } = require('../shared-lib/validation-utils'); // (#2537 reuse round) the ONE env-int policy
 const { withKeyedGate } = require('./keyed-gate');
 const auditService = require('./audit-service');
 const versionService = require('./version-service');
@@ -576,13 +577,56 @@ async function armRagDrain(db, repoId, repo, actor, opts = {}) {
 // this was the idiom's fourth private copy). Entries persist one settled
 // promise per repository ever transitioned — bounded by repo count.
 //
-// NOT under this gate: the direct version-mint endpoint (POST
-// /:repo_id/versions, trigger manual|crawl) — a mint racing a publish can
-// still double-version through the self-heal (bounded: the second
-// collision answers 409 MINT_RACE). Pre-existing; named so the boundary
-// is honest (#2536 review).
+// #2537 — the direct version-mint endpoint (POST /:repo_id/versions, trigger
+// manual|crawl) runs under this SAME gate: the repository controller wraps
+// its mint call in withRepoTransition (exported below), so a mint racing a
+// publish serializes behind it instead of double-versioning through the
+// self-heal. The wrap lives at the CONTROLLER, never inside mintVersion:
+// the publish transition calls mintVersion while HOLDING this gate, and an
+// inner wrap would self-deadlock.
+//
+// #2537 — the structural hold bound (the #2536 review's altitude F2): a
+// transition that wedges must not leave its caller hanging forever. Past
+// OKF_TRANSITION_HOLD_BOUND_MS (default 600000; 0 disables) the CALLER is
+// answered 503 TRANSITION_HOLD_BOUND while the in-flight work continues and
+// the gate stays held until the work actually settles — the keyed gate
+// tracks the work, never the caller's bounded view, so a timed-out hold
+// can never let a second transition overlap a running one. A work that
+// settles after its bound fired is logged (late completion), not silently
+// dropped.
 const repoTransitionGates = new Map();
-const withRepoTransition = (repoId, fn) => withKeyedGate(repoTransitionGates, repoId, fn);
+// (#2537 reuse round) shared-lib parsePositiveInt — one env-int policy in
+// the repo, not another private spelling. min:0 preserves the 0-disables
+// contract; garbage AND whitespace-only values fall back to the 600000
+// default (a whitespace value silently disables nothing).
+const parseHoldBoundMs = () => parsePositiveInt(process.env.OKF_TRANSITION_HOLD_BOUND_MS, 600000, { min: 0 });
+const withRepoTransition = (repoId, fn) => {
+  // (#2537 simplify round) the disable predicate lives ONCE — in
+  // keyed-gate (its `!(boundMs > 0)` early return runs before any timer or
+  // observer is wired), so these opts are fully inert when the bound is off
+  // (0) and the ternary + `undefined` branch carried nothing. The per-call
+  // parse stays — the lifecycle test mutates the env per test.
+  const holdBoundMs = parseHoldBoundMs();
+  return withKeyedGate(repoTransitionGates, repoId, fn, {
+    holdBoundMs,
+    boundError: () =>
+      new LifecycleError(
+        'TRANSITION_HOLD_BOUND',
+        `the transition held the repo gate past ${holdBoundMs}ms — the underlying work continues in the background and the gate stays held until it settles; retry shortly (a half-done publish is completed by the interrupted-publish retry)`,
+        503
+      ),
+    onBound: (key, ms) =>
+      logger.error('[OKF-LIFECYCLE] transition exceeded the repo-gate hold bound — caller answered 503', {
+        repo_id: key,
+        hold_bound_ms: ms
+      }),
+    onLateSettle: (key, heldMs) =>
+      logger.warn('[OKF-LIFECYCLE] transition settled after exceeding the hold bound (late completion)', {
+        repo_id: key,
+        held_ms: heldMs
+      })
+  });
+};
 
 /**
  * Apply ONE lifecycle transition.
@@ -1540,6 +1584,9 @@ function assertWritable(repo) {
 
 module.exports = {
   transition,
+  // #2537 — the repository controller wraps the direct mint in this (the
+  // mint serializes with publish/retract on the same per-repo gate).
+  withRepoTransition,
   _settleIngest,
   assertWritable,
   reingestFailed,

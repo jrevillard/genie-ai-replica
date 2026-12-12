@@ -66,7 +66,7 @@ describe('conceptService', () => {
       // silent: true — every caller maps a non-success to a handled state
       // (fetchOkfConcept's honest unavailable arm; the editor catch paths),
       // so the interceptor's global error toast stays off.
-      expect(mockGet).toHaveBeenCalledWith('/okf/repos/r-1/concepts/c-1', { silent: true });
+      expect(mockGet).toHaveBeenCalledWith('/okf/repos/r-1/concepts/c-1', {}, { silent: true });
       expect(mockGet.mock.calls[0][0].startsWith('/api/')).toBe(false);
     });
   });
@@ -81,7 +81,7 @@ describe('conceptService', () => {
       const out = await conceptService.getConceptTree('r-1', { limit: 200, offset: 200 });
       // silent: true — the 404 anti-enumeration refusal is an expected,
       // handled outcome (the browser renders the honest unavailable arm).
-      expect(mockGet).toHaveBeenCalledWith('/okf/repos/r-1/concept-tree?limit=200&offset=200', { silent: true });
+      expect(mockGet).toHaveBeenCalledWith('/okf/repos/r-1/concept-tree?limit=200&offset=200', {}, { silent: true });
       expect(mockGet.mock.calls[0][0].startsWith('/api/')).toBe(false);
       expect(out).toBe(page);
     });
@@ -89,7 +89,7 @@ describe('conceptService', () => {
     it('omits the query string when no paging opts are passed', async () => {
       mockGet.mockResolvedValue({ data: { total: 0, offset: 0, limit: 200, concepts: [] } });
       await conceptService.getConceptTree('r-1');
-      expect(mockGet).toHaveBeenCalledWith('/okf/repos/r-1/concept-tree', { silent: true });
+      expect(mockGet).toHaveBeenCalledWith('/okf/repos/r-1/concept-tree', {}, { silent: true });
     });
 
     it('maps a 404 (the anti-enumeration refusal) to null', async () => {

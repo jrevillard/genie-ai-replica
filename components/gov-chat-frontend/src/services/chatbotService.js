@@ -2,9 +2,8 @@
 import { assertApiClient } from '../ports/api-client';
 import httpApiClient from '../adapters/http';
 import keycloakAuthService from './keycloakAuthService';
-import { resolveApiBaseUrl } from '../adapters/http/base-url';
 
-const apiClient = assertApiClient(httpApiClient, ['amend', 'create']);
+const apiClient = assertApiClient(httpApiClient, ['amend', 'create', 'urlFor']);
 
 // The one thumb→rating mapping. The dialog's thumbs and the answer card's
 // inline thumbs are the same gesture and must reach analytics as the same
@@ -59,7 +58,7 @@ export default {
    */
   submitQueryStream(queryData, callbacks) {
     const controller = new AbortController();
-    const baseUrl = resolveApiBaseUrl();
+    const baseUrl = apiClient.urlFor('');
     const token = keycloakAuthService.getAccessToken();
     const url = `${baseUrl}/queries/stream`;
 

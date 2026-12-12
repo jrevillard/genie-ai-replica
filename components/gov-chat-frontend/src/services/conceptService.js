@@ -53,6 +53,7 @@ const conceptService = {
     try {
       const res = await apiClient.read(
         `/okf/repos/${encodeURIComponent(repoId)}/concepts/${encodeURIComponent(conceptId)}`,
+        {},
         { silent: true }
       );
       return res && res.data ? res.data : null;
@@ -80,9 +81,13 @@ const conceptService = {
       // silent: true (review r0) — the 404 anti-enumeration refusal is an
       // expected, handled outcome (the browser renders an honest "cannot be
       // browsed"), never a global error toast.
-      const res = await apiClient.read(`/okf/repos/${encodeURIComponent(repoId)}/concept-tree${qs}`, {
-        silent: true
-      });
+      const res = await apiClient.read(
+        `/okf/repos/${encodeURIComponent(repoId)}/concept-tree${qs}`,
+        {},
+        {
+          silent: true
+        }
+      );
       return res && res.data ? res.data : { total: 0, offset: 0, limit: 200, concepts: [] };
     } catch (err) {
       if (err && (err.status === 404 || err.status === 501)) return null;

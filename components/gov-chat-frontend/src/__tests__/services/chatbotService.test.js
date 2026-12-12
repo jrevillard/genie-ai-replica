@@ -232,7 +232,7 @@ describe('chatbotService', () => {
 
       expect(controller).toBeInstanceOf(AbortController);
       expect(mockFetch).toHaveBeenCalledWith(
-        'http://localhost:3000/api/queries/stream',
+        '/api/queries/stream',
         expect.objectContaining({
           method: 'POST',
           headers: expect.objectContaining({

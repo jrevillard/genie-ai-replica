@@ -20,7 +20,7 @@ jest.mock('../../services/user-provisioning-service', () => ({
 }));
 
 // Mock the TARGET service
-jest.mock('../../services/query-service', () => ({
+jest.mock('../../src/host/chat/query-service', () => ({
   initStreamQuery: jest.fn(),
   finalizeStreamQuery: jest.fn(),
   parseChatQnASSELine: jest.fn(),
@@ -124,7 +124,7 @@ const { createApp } = require('../../index');
 const request = require('supertest');
 const { createValidToken } = require('../fixtures/tokens');
 
-const queryService = require('../../services/query-service');
+const queryService = require('../../src/host/chat/query-service');
 const axios = require('axios');
 const { keycloakAuthMiddleware } = require('../../src/host/http/middleware/keycloak-auth-middleware');
 const { context, propagation, trace } = require('@opentelemetry/api');

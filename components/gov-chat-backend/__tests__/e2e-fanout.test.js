@@ -59,10 +59,10 @@ jest.mock('../services/translation-service', () => ({
 }));
 
 // The retrieval posture client — stubbed per scenario.
-jest.mock('../services/retrieval-config-client', () => {
+jest.mock('../src/host/chat/retrieval-config-client', () => {
   // The REAL module for everything but the network calls (see the fan-out
   // suite): the exported predicates must not be re-implemented in the mock.
-  const actual = jest.requireActual('../services/retrieval-config-client');
+  const actual = jest.requireActual('../src/host/chat/retrieval-config-client');
   return {
     ...actual,
     getRetrievalConfig: jest.fn(),
@@ -182,7 +182,7 @@ let queryService;
 
 beforeAll(async () => {
   // The REAL query service — only its DB seams are mocked.
-  queryService = require('../services/query-service');
+  queryService = require('../src/host/chat/query-service');
   const mockDb = {
     collection: jest.fn().mockReturnValue({
       save: jest.fn().mockResolvedValue({ _key: 'query-e2e-1' }),
@@ -236,7 +236,7 @@ function authPost(body, bearer) {
 
 describe('e2e fan-out wire-up (Story 1.1)', () => {
   it('legacy mode: the chatqna payload is byte-identical to the pre-1.1 shape', async () => {
-    const { getRetrievalConfig } = require('../services/retrieval-config-client');
+    const { getRetrievalConfig } = require('../src/host/chat/retrieval-config-client');
     getRetrievalConfig.mockResolvedValue(LEGACY_CONFIG);
 
     const res = await authPost(chatBody(), BEARER_A);
@@ -262,7 +262,7 @@ describe('e2e fan-out wire-up (Story 1.1)', () => {
 
   it('hybrid mode engaged: the payload carries the carrier with GRAPH first, OKF graphs after', async () => {
     process.env.ARANGO_GRAPH_NAME = 'GRAPH';
-    const client = require('../services/retrieval-config-client');
+    const client = require('../src/host/chat/retrieval-config-client');
     client.getRetrievalConfig.mockResolvedValue(HYBRID_CONFIG);
     client.getAuthorizedGraphs.mockResolvedValue({ graph_names: ['OKF_agro_v1', 'OKF_health_v2'] });
 
@@ -284,7 +284,7 @@ describe('e2e fan-out wire-up (Story 1.1)', () => {
 
   it('bearer scope isolation: two different users resolve different graph sets per turn', async () => {
     process.env.ARANGO_GRAPH_NAME = 'GRAPH';
-    const client = require('../services/retrieval-config-client');
+    const client = require('../src/host/chat/retrieval-config-client');
     client.getRetrievalConfig.mockImplementation(async (bearer) =>
       bearer === BEARER_B ? { ...HYBRID_CONFIG, serving_graph_count: 1 } : HYBRID_CONFIG
     );
@@ -306,7 +306,7 @@ describe('e2e fan-out wire-up (Story 1.1)', () => {
   });
 
   it('BEARER_TOKEN_EXPIRED: a 401 during posture resolution surfaces as HTTP 401 — chatqna is never called', async () => {
-    const client = require('../services/retrieval-config-client');
+    const client = require('../src/host/chat/retrieval-config-client');
     client.getRetrievalConfig.mockRejectedValue(new client.OkfAuthzUnauthorizedError('token expired'));
 
     const res = await authPost(chatBody(), BEARER_A);

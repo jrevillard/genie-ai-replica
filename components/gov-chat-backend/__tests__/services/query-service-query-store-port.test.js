@@ -7,10 +7,10 @@ jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: t
 jest.mock('arangojs', () => ({ aql: jest.fn() }));
 
 function freshService() {
-  return require('../../services/query-service');
+  return require('../../src/host/chat/query-service');
 }
 
-const { QUERY_STORE_METHODS } = require('../../services/query-service');
+const { QUERY_STORE_METHODS } = require('../../src/host/chat/query-service');
 
 function fakeStore(overrides = {}) {
   // Derived from the one list: a method added to the port shows here too.
@@ -31,7 +31,7 @@ describe('QueryService query-store port', () => {
     jest.doMock('../../src/adapters/arangodb/query-store', () => ({
       createQueryStore: () => ({ saveQuery: jest.fn(), updateQuery: jest.fn(), findQuery: jest.fn() })
     }));
-    const service = require('../../services/query-service');
+    const service = require('../../src/host/chat/query-service');
     const { dbService } = require('../../shared-lib');
     dbService.getConnection.mockResolvedValue({});
     await expect(service.init()).rejects.toThrow(/does not implement the query-store port \(removeQuery\)/);

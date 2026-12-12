@@ -60,7 +60,7 @@ jest.mock('../../services/chat-history-service', () => {
   };
 });
 
-jest.mock('../../services/query-service', () => ({}));
+jest.mock('../../src/host/chat/query-service', () => ({}));
 
 jest.mock(
   'swagger-jsdoc',

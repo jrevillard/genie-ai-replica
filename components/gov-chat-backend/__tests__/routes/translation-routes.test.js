@@ -37,7 +37,7 @@ jest.mock('../../services/chat-history-service', () => ({}));
 jest.mock('../../services/service-category-service', () => ({}));
 jest.mock('../../services/database-operations-service', () => ({}));
 jest.mock('../../services/weather-service', () => ({}));
-jest.mock('../../services/query-service', () => ({}));
+jest.mock('../../src/host/chat/query-service', () => ({}));
 jest.mock('../../services/session-service', () => ({
   getUserSessions: jest.fn(),
   endSession: jest.fn(),

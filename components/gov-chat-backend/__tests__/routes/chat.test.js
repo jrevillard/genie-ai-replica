@@ -65,7 +65,7 @@ jest.mock('../../services/chat-history-service', () => {
 });
 
 // Mock query-service (loaded for route registration alongside chat-history-service)
-jest.mock('../../services/query-service', () => ({}));
+jest.mock('../../src/host/chat/query-service', () => ({}));
 
 // Mock swagger dependencies
 jest.mock(

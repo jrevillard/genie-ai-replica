@@ -149,7 +149,7 @@ async function refuseUnsupportedLanguage(targetLanguage) {
 // cannot drift into storing different key sets for the same kind of query.
 //
 // "Not recorded" is encoded per field, following the parser convention in
-// query-service.js (parseChatQnASSELine):
+// src/host/chat/query-service.js (parseChatQnASSELine):
 // - Presence-keyed fields (self_confidence, query_translation_status) stay
 //   ABSENT. The Inspector renders the self-confidence block on
 //   hasOwnProperty, so an explicit null here would claim "feature was on,

@@ -41,9 +41,9 @@
 // legacy default takes over — a deployment-mode change during a long
 // upstream outage must not shadow the real posture for the whole outage.
 
-const { createRetrievalConfigConnector } = require('../src/adapters/okf/retrieval-config');
+const { createRetrievalConfigConnector } = require('../../adapters/okf/retrieval-config');
 const nodeCrypto = require('crypto');
-const { logger, parsePositiveInt } = require('../shared-lib');
+const { logger, parsePositiveInt } = require('../../../shared-lib');
 
 /**
  * Local positive-int env parse (self-contained — no shared-lib symbol touched

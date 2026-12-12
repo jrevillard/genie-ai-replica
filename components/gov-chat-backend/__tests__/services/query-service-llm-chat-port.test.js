@@ -17,6 +17,6 @@ describe('QueryService llm-chat port', () => {
 
   it('the constructor rejects a connector that does not implement chat', () => {
     jest.doMock('../../src/adapters/opea/llm-chat', () => ({}));
-    expect(() => require('../../services/query-service')).toThrow(/does not implement the llm-chat port/);
+    expect(() => require('../../src/host/chat/query-service')).toThrow(/does not implement the llm-chat port/);
   });
 });

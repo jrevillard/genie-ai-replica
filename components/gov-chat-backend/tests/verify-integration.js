@@ -1,7 +1,7 @@
 // verify-integration.js
 // Run this script to verify the integration between query service and analytics service
 require('dotenv').config();
-const QueryService = require('../services/query-service');
+const QueryService = require('../src/host/chat/query-service');
 const AnalyticsService = require('../services/analytics-service');
 
 async function verifyIntegration() {

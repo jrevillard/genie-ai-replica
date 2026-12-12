@@ -9,7 +9,7 @@ jest.mock('arangojs', () => ({ aql: jest.fn() }));
 // resetModules() in beforeEach gives every test its own singleton (and its own
 // shared-lib mock, so the logger the test holds is the one the service logs on).
 function freshService() {
-  return require('../../services/query-service');
+  return require('../../src/host/chat/query-service');
 }
 
 function fakeConnector(overrides = {}) {
@@ -31,7 +31,7 @@ describe('QueryService scope-catalog port', () => {
     jest.doMock('../../src/adapters/arangodb/scope-catalog', () => ({
       createScopeCatalog: () => ({ resolveCategoryId: jest.fn() })
     }));
-    const service = require('../../services/query-service');
+    const service = require('../../src/host/chat/query-service');
     const { dbService } = require('../../shared-lib');
     dbService.getConnection.mockResolvedValue({});
     await expect(service.init()).rejects.toThrow(/does not implement the scope-catalog port \(resolveServiceIds\)/);

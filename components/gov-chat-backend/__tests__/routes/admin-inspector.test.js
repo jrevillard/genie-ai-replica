@@ -38,7 +38,7 @@ jest.mock('../../services/security-scan-service', () => ({
   runSecurityScan: jest.fn()
 }));
 
-jest.mock('../../services/query-service', () => ({
+jest.mock('../../src/host/chat/query-service', () => ({
   getQueriesForInspector: jest.fn(),
   getQueryInspectorDetails: jest.fn()
 }));
@@ -102,7 +102,7 @@ const request = require('supertest');
 const { createValidToken } = require('../fixtures/tokens');
 
 const { keycloakAuthMiddleware } = require('../../src/host/http/middleware/keycloak-auth-middleware');
-const queryService = require('../../services/query-service');
+const queryService = require('../../src/host/chat/query-service');
 
 const validToken = createValidToken();
 

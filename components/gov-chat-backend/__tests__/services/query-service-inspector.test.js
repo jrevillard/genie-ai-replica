@@ -67,7 +67,7 @@ beforeEach(() => {
   dbService.getConnection.mockResolvedValue(mockDb);
 
   jest.isolateModules(() => {
-    queryService = require('../../services/query-service');
+    queryService = require('../../src/host/chat/query-service');
   });
 
   queryService.initialized = false;

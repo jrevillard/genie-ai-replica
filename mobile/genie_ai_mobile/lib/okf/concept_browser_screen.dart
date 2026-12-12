@@ -226,6 +226,19 @@ class _ConceptBrowserScreenState extends ConsumerState<ConceptBrowserScreen> {
                 tr('okfBrowser.currentNotice'),
                 style: TextStyle(color: tokens.muted, fontSize: tokens.textSm),
               ),
+              // #2595 — the honest fallback notice: SOME content in this
+              // session could not be translated, so the citizen reads the
+              // English original there. The controller's sticky flag says
+              // so; a fresh open clears it.
+              if (state.translationFailed)
+                Text(
+                  key: const ValueKey('okf-browser-translation-fallback'),
+                  tr('okfBrowser.translationFallback'),
+                  style: TextStyle(
+                    color: tokens.muted,
+                    fontSize: tokens.textSm,
+                  ),
+                ),
               const SizedBox(height: DsSpacing.sm),
               // The list header + filter: the editor's OkfConceptList chrome,
               // read-only (Files + count, then the filter input).

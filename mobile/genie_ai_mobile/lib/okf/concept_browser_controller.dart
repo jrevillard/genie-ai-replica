@@ -3,6 +3,8 @@ import 'package:openapi/api.dart';
 
 import 'concept_browser_repository.dart';
 import 'okf_browser_log.dart';
+import '../services/i18n_service.dart';
+import 'okf_translation_service.dart';
 
 /// The concept browser's state (#1939 — the mobile mirror of the web's W9
 /// browser semantics): stale-guarded progressive pages, the honest arms
@@ -23,6 +25,7 @@ class ConceptBrowserState {
     this.selectedUnavailable = false,
     this.history = const [],
     this.historyIndex = -1,
+    this.translationFailed = false,
   });
 
   final String? repoId;
@@ -58,6 +61,12 @@ class ConceptBrowserState {
   /// backToList so forward can re-open from the list.
   final int historyIndex;
 
+  /// #2595 — sticky within a browser session: SOME content (a tree title or
+  /// a card title/body) could not be translated, so the screen can say
+  /// "showing the original" instead of passing untranslated content off as
+  /// translated. A fresh open resets it; nothing mid-session un-arms it.
+  final bool translationFailed;
+
   static const Object _unset = Object();
 
   ConceptBrowserState copyWith({
@@ -74,6 +83,7 @@ class ConceptBrowserState {
     bool? selectedUnavailable,
     List<ConceptCard>? history,
     int? historyIndex,
+    bool? translationFailed,
   }) {
     return ConceptBrowserState(
       repoId: repoId == _unset ? this.repoId : repoId as String?,
@@ -89,6 +99,7 @@ class ConceptBrowserState {
       selectedUnavailable: selectedUnavailable ?? this.selectedUnavailable,
       history: history ?? this.history,
       historyIndex: historyIndex ?? this.historyIndex,
+      translationFailed: translationFailed ?? this.translationFailed,
     );
   }
 }
@@ -131,7 +142,21 @@ class ConceptBrowserController extends Notifier<ConceptBrowserState> {
   static const int _historyCap = 10;
 
   @override
-  ConceptBrowserState build() => const ConceptBrowserState();
+  ConceptBrowserState build() {
+    // #2595 — a locale switch while a repository is open re-opens it fresh
+    // in the new locale: the memos are locale-scoped, so already-translated
+    // content returns free, and no row ever renders in a stale language.
+    I18nService().addListener(_onLocaleChanged);
+    ref.onDispose(() => I18nService().removeListener(_onLocaleChanged));
+    return const ConceptBrowserState();
+  }
+
+  void _onLocaleChanged() {
+    final repoId = state.repoId;
+    if (repoId != null) {
+      open(repoId);
+    }
+  }
 
   bool _isUnavailable(Object e) =>
       e is ApiException && _unavailableCodes.contains(e.code);
@@ -187,6 +212,95 @@ class ConceptBrowserController extends Notifier<ConceptBrowserState> {
     return false;
   }
 
+  /// #2595 — translate a tree page's titles IN PLACE (the rows commit
+  /// right after). Per-title fallback: a failed translation keeps the
+  /// English title and reports the failure (the sticky flag arms on it).
+  /// Returns whether anything failed; never throws (the arm is the flag).
+  Future<bool> _translateRowTitles(List<ConceptTreeRow> rows) async {
+    try {
+      final svc = ref.read(okfTranslationServiceProvider);
+      final locale = svc.currentLocale;
+      if (!svc.needsTranslation(locale)) return false;
+      final titles = [
+        for (final r in rows)
+          if (r.title != null && r.title!.trim().isNotEmpty) r.title!,
+      ];
+      if (titles.isEmpty) return false;
+      final results = await svc.translateTitles(titles, locale);
+      final byTitle = {
+        for (var i = 0; i < titles.length; i++) titles[i]: results[i],
+      };
+      var failed = false;
+      for (final r in rows) {
+        final hit = r.title != null ? byTitle[r.title!] : null;
+        if (hit != null) {
+          if (hit.ok) {
+            r.title = hit.text;
+          } else {
+            failed = true;
+          }
+        }
+      }
+      return failed;
+    } catch (e) {
+      _log.warning('okf.browser.translate_rows_failed error=$e');
+      return true;
+    }
+  }
+
+  /// #2595 — translate one citizen card IN PLACE: the display title and
+  /// the markdown body, in parallel (one round trip of latency, not two,
+  /// on every cold open). Fallback-first — a failure keeps the English
+  /// original. Returns whether anything failed; never throws.
+  Future<bool> _translateCard(
+    String repoId,
+    String conceptId,
+    ConceptCard card,
+  ) async {
+    try {
+      final svc = ref.read(okfTranslationServiceProvider);
+      final locale = svc.currentLocale;
+      if (!svc.needsTranslation(locale)) return false;
+      final title = card.title.trim();
+      final body = card.body;
+      final results = await Future.wait<Object?>([
+        if (title.isNotEmpty)
+          svc.translateTitles([title], locale)
+        else
+          Future<Object?>.value(),
+        if (body != null && body.isNotEmpty)
+          svc.translateConceptBody(repoId, conceptId, body, locale)
+        else
+          Future<Object?>.value(),
+      ]);
+      var failed = false;
+      final titleResults = results[0] as List<OkfTranslationResult>?;
+      if (title.isNotEmpty) {
+        if (titleResults != null &&
+            titleResults.isNotEmpty &&
+            titleResults.first.ok) {
+          card.title = titleResults.first.text;
+        } else {
+          failed = true;
+        }
+      }
+      final bodyResult = results[1] as OkfTranslationResult?;
+      if (body != null && body.isNotEmpty) {
+        if (bodyResult != null && bodyResult.ok) {
+          card.body = bodyResult.text;
+        } else {
+          failed = true;
+        }
+      }
+      return failed;
+    } catch (e) {
+      _log.warning(
+        'okf.browser.translate_card_failed concept_id=$conceptId error=$e',
+      );
+      return true;
+    }
+  }
+
   /// Open a repository's browser: reset everything and load the first
   /// page. A superseded response (an older generation) never commits.
   Future<void> open(String repoId) async {
@@ -200,6 +314,10 @@ class ConceptBrowserController extends Notifier<ConceptBrowserState> {
       if (gen != _generation) return;
       final rows = page.concepts;
       final total = page.total;
+      final titleFailed = await _translateRowTitles(rows);
+      // The translation await opened a new stale window — re-run the guard
+      // so a superseded page never commits over a newer open.
+      if (gen != _generation) return;
       _knownIds.addAll(rows.map((r) => r.conceptId));
       state = state.copyWith(
         rows: rows,
@@ -208,6 +326,10 @@ class ConceptBrowserController extends Notifier<ConceptBrowserState> {
         treeComplete:
             rows.length < conceptBrowserPageSize || rows.length >= total,
       );
+      // The arm-only rule: nothing mid-session un-arms the flag.
+      if (titleFailed && !state.translationFailed) {
+        state = state.copyWith(translationFailed: true);
+      }
       _logTransition('tree_loaded', {
         'repo_id': repoId,
         'rows': rows.length,
@@ -243,6 +365,9 @@ class ConceptBrowserController extends Notifier<ConceptBrowserState> {
       final page = await repo.fetchTreePage(s.repoId!, offset: offset);
       if (gen != _generation) return;
       final loaded = page.concepts;
+      final titleFailed = await _translateRowTitles(loaded);
+      // The translation await opened a new stale window — re-run the guard.
+      if (gen != _generation) return;
       final rows = [
         ...s.rows,
         ...loaded.where((r) => !_knownIds.contains(r.conceptId)),
@@ -256,6 +381,9 @@ class ConceptBrowserController extends Notifier<ConceptBrowserState> {
         treeComplete:
             rows.length >= total || loaded.length < conceptBrowserPageSize,
       );
+      if (titleFailed && !state.translationFailed) {
+        state = state.copyWith(translationFailed: true);
+      }
       _logTransition('tree_extended', {
         'repo_id': s.repoId,
         'rows': rows.length,
@@ -294,6 +422,13 @@ class ConceptBrowserController extends Notifier<ConceptBrowserState> {
     try {
       final card = await repo.fetchCard(s.repoId!, conceptId);
       if (gen != _selectGeneration || repoGen != _generation) return;
+      // #2595 — translate the card in place (title + body, in parallel)
+      // before it lands; a failure keeps the English original. The helper
+      // swallows its own throws into the flag.
+      final transFailed = await _translateCard(s.repoId!, conceptId, card);
+      // The translation await opened a new stale window — re-run the guards
+      // so a superseded selection never commits over a newer one.
+      if (gen != _selectGeneration || repoGen != _generation) return;
       final atCurrent =
           s.historyIndex >= 0 &&
           s.historyIndex < s.history.length &&
@@ -317,6 +452,9 @@ class ConceptBrowserController extends Notifier<ConceptBrowserState> {
         // card, never a stale failure over a working one.
         error: null,
       );
+      if (transFailed && !state.translationFailed) {
+        state = state.copyWith(translationFailed: true);
+      }
     } catch (e) {
       if (gen != _selectGeneration || repoGen != _generation) return;
       if (_applyFailure(

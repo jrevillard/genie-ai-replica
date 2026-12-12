@@ -1059,6 +1059,7 @@ const Map<String, dynamic> zhLocale = {
   },
   'welcomeMessage': '欢迎！今天我能如何帮助您？',
   "okfBrowser": {
+    "translationFallback": "部分内容无法翻译 — 正在显示原文。",
     "title": "浏览知识库",
     "currentNotice": "显示当前已索引的内容，不一定是被引用的版本。",
     "selectHint": "从树中选择一个概念以在此阅读。",

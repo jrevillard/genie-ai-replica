@@ -1,7 +1,7 @@
 const path = require('path');
 const fs = require('fs');
 const { logger, dbService } = require('../shared-lib');
-const { NotFoundError } = require('../middleware/errors');
+const { NotFoundError, isClientError } = require('../middleware/errors');
 const { JIT_PROTECTED_FIELDS, RESET_PRESERVED_FIELDS, GOV_PROFILE_SECTIONS } = require('../src/domain/user/jit-fields');
 
 class UserProfileService {
@@ -9,6 +9,7 @@ class UserProfileService {
     this.dbService = dbService;
     this.db = null;
     this.users = null;
+    this.profileStore = null;
     this.uploadDir = process.env.UPLOAD_DIR || path.join(process.cwd(), 'Uploads');
     this.initialized = false;
     if (!fs.existsSync(this.uploadDir)) {
@@ -436,9 +437,9 @@ class UserProfileService {
         success: true
       };
     } catch (error) {
-      // Branded, not instanceof: the connector's error may come from another
-      // module registry (see isClientError).
-      if (error?.isAppError && error.statusCode === 404) {
+      // The shared predicate, not instanceof: the connector's error may come
+      // from another module registry. Only a 404 is an ordinary miss here.
+      if (isClientError(error) && error.statusCode === 404) {
         // A missing user is an ordinary 404 — warn, not error-grade with stack
         logger.warn('UserProfileService.reset_user_data_not_found', { userKey, error: error.message });
       } else {

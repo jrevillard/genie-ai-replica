@@ -1,6 +1,8 @@
-// The ArangoDB connector of the user-profile-store port. It owns the users
-// collection, the KEEP/MERGE AQL and the document writes; the profile service
-// keeps its preserve-set policy and logging.
+// The ArangoDB connector of the user-profile-store port: the atomic KEEP +
+// REPLACE of the reset path (one statement, so the read and the write cannot be
+// split), over the users collection. The profile service keeps its preserve-set
+// policy and logging -- and its other direct users-collection accesses, which
+// later slices will move here.
 const { aql } = require('arangojs');
 const { NotFoundError } = require('../../domain/errors');
 

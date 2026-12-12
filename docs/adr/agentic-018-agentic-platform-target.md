@@ -430,15 +430,30 @@ contention it must not carry). The CEILING — the QPS the resolver sustains at 
 is measured on the venue with `scripts/acceptance/probe_okf_authz_qps.py` and recorded here when
 that run lands; the measurement needs a deployment entitled to serve the fleet's concurrency.
 
-The ceiling today is NOT the resolver's: okf-server applies a GLOBAL rate limit of 1000 requests
-per 15 minutes PER CLIENT IP (`components/okf-server/index.js:38`). The bucket is per caller, so
-the shape of the measurement depends on the topology: the probe drives N workers from ONE host
-and shares one bucket with itself — the first 1000 requests answer 200 and every later one
-answers 429 — while a fleet of caller pods holds one bucket per caller pod. Either way the
-limiter, not the resolver, is what the run hits first. The probe therefore treats a 429 (and
-every other 4xx) as a FAILED objective: a limiter-shaped ceiling must never be recorded as the
-authorization authority's capacity. Lifting the limit for the derivation path — and then
-measuring the resolver's own ceiling — is the next slice of this admission work (#2486).
+*State (2026-12-12, issues #2482, #2486, #2498).* The surface rate limit no longer shapes the
+derivation. okf-server still limits its whole surface — 1000 requests per 15 minutes PER CLIENT
+IP — but the limit now protects the expensive WRITE surfaces (the 50 MB ingest batches, the
+conversions, the crawls) and the authorization derivation is EXEMPT from it
+(`components/okf-server/index.js`). Two consequences, both stated rather than ruled:
+
+  - The probe's ceiling is the RESOLVER's own capacity, at ONE pod. The limit is a per-process
+    budget (the store is the pod's memory), so a deployment of N replicas allows N x 1000 per
+    15 minutes on the write surfaces — a per-process guard, not a fleet-wide SLO.
+  - A 429 in the probe's census now means something ELSE answered (a proxy, an edge): the
+    derivation is not the limiter's business any more. The probe still treats a 429 (and every
+    other 4xx) as a FAILED objective — a limiter-shaped or auth-shaped ceiling must never be
+    recorded as the authorization authority's capacity.
+
+The CEILING itself is still NOT measured: the venue run
+(`scripts/acceptance/probe_okf_authz_qps.py`) is what takes the number, and this slice only
+removed the limiter that was standing in its place.
+
+The same slice closed the two HA residuals that stood between the replicas and the admission
+path. The boot-time sweeps and the PII poll path now consult a cross-replica LEASE before they
+declare a run interrupted (#2482): a sweep on a second replica no longer reaps the work a live
+peer still owns. The Studio's access caches carry the repository's ACCESS VERSION, so a grant
+served by one replica is visible on the other instead of hiding behind that replica's cache
+(#2498).
 
 **T18 — The scope default stays `open` (ruling R4).** `OKF_SCOPE_MODE` defaults to `open` — a
 recorded product decision (`components/okf-server/services/scope-authz-service.js:19`) — and
@@ -673,8 +688,9 @@ passes.
 - The grant model of a `closed` deployment, decided with its first slice.
 - The ANN recall delta and its SLO owner.
 - The okf-server authorization-QPS CEILING under fleet scale — the SLO and the measurement
-  procedure are settled (T13); the measured number awaits the venue run
-  (`scripts/acceptance/probe_okf_authz_qps.py`).
+  procedure are settled (T13), and the derivation is exempt from the surface rate limit so the
+  probe measures the resolver rather than the limiter (#2486); the measured number still awaits
+  the venue run (`scripts/acceptance/probe_okf_authz_qps.py`).
 - The ArangoDB single-to-cluster cutover, and the contention threshold for a separate run-store
   instance.
 - Whether the audit needs a regulation-grade export.

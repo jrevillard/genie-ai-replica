@@ -33,6 +33,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { isArangoNotFound } = require('./arango-errors');
+const runLease = require('../lib/run-lease');
 const { ensureCollection } = require('../db/collections');
 const config = require('../config');
 const dbService = require('../shared-lib/db-connection-service');
@@ -179,6 +180,10 @@ function reserveConversion(repoId) {
     settle = resolve;
   });
   live.set(repoId, inFlight);
+  // #2482 — the lease: the claim is what makes this process the owner of
+  // the conversion record, and the lease is how a peer replica learns it.
+  stampConversionLease(repoId);
+  ensureLeaseHeartbeat();
   return settle;
 }
 
@@ -190,6 +195,109 @@ function reserveConversion(repoId) {
 function releaseConversion(repoId, settle) {
   settle();
   live.delete(repoId);
+  // #2482 — the lease ends with the claim: a record nobody converts any
+  // more must not stay protected.
+  releaseConversionLease(repoId);
+  stopLeaseHeartbeatIfIdle();
+}
+
+// #2482 — the cross-replica lease on a running conversion (the head-suite
+// shape, from the shared vocabulary in lib/run-lease.js).
+//
+// THE CARRIER: the conversion record lives INSIDE the repo doc
+// (`repo.conversion`), and the documents path writes that object
+// wholesale — a lease inside it would be dropped by the next write of
+// that path. The lease therefore rides the repo doc as a SIBLING of the
+// record (`repo.conversion_liveness`), which every writer of the record
+// leaves alone.
+//
+// THE RULE: the boot sweep reaps a non-terminal record only when it
+// carries no lease or a STALE foreign one. A record whose lease is fresh
+// belongs to a live peer replica and is left alone.
+const LEASE_HEARTBEAT_MS = runLease.leaseHeartbeatMs();
+const LEASE_FRESH_MS = runLease.leaseFreshMs();
+
+/** The repositories this process is converting: the reservation registry
+ * (the crawl and documents paths) plus the zip imports (which take no
+ * reservation). */
+function leasedRepoIds() {
+  const ids = new Set(live.keys());
+  for (const handle of zipRuns) {
+    if (handle && handle.repo_id) ids.add(handle.repo_id);
+  }
+  return [...ids];
+}
+
+/**
+ * Stamp (or refresh) the lease of a repository this process is
+ * converting. A FOREIGN lease is never overwritten: it belongs to a peer
+ * that may hold the same repository (the zip path takes no reservation).
+ * Fire-and-forget: a failed stamp costs the peer its protection, and the
+ * run repairs itself — the damage is a transient false 'failed' on the
+ * card, not a lost run.
+ */
+function stampConversionLease(repoId) {
+  if (!repoId) return;
+  getDb()
+    .then((db) =>
+      db.query(
+        `LET doc = DOCUMENT(${COLLECTION}, @repo_id)
+         FILTER doc != null
+         FILTER doc.conversion_liveness == null || doc.conversion_liveness.instance == @instance
+         UPDATE doc WITH { conversion_liveness: { instance: @instance, at: @at } } IN ${COLLECTION}`,
+        { repo_id: repoId, instance: runLease.LEASE_INSTANCE, at: new Date().toISOString() }
+      )
+    )
+    .catch((err) => logger.warn('Conversion lease stamp failed (non-fatal)', { repo_id: repoId, error: err.message }));
+}
+
+/** Clear the lease of a repository this process just finished converting. */
+function releaseConversionLease(repoId) {
+  if (!repoId) return;
+  getDb()
+    .then((db) =>
+      db.query(
+        `LET doc = DOCUMENT(${COLLECTION}, @repo_id)
+         FILTER doc != null
+         FILTER doc.conversion_liveness != null && doc.conversion_liveness.instance == @instance
+         UPDATE doc WITH { conversion_liveness: null } IN ${COLLECTION}`,
+        { repo_id: repoId, instance: runLease.LEASE_INSTANCE }
+      )
+    )
+    .catch((err) =>
+      logger.warn('Conversion lease release failed (non-fatal)', { repo_id: repoId, error: err.message })
+    );
+}
+
+let leaseTimer = null;
+
+/** Start the lease heartbeat (one per process, while conversions run). */
+function ensureLeaseHeartbeat() {
+  if (leaseTimer) return;
+  leaseTimer = setInterval(() => {
+    const repos = leasedRepoIds();
+    if (!repos.length) return;
+    getDb()
+      .then((db) =>
+        db.query(
+          `FOR r IN ${COLLECTION}
+             FILTER r._key IN @repos
+             FILTER r.conversion_liveness == null || r.conversion_liveness.instance == @instance
+           UPDATE r WITH { conversion_liveness: { instance: @instance, at: @at } } IN ${COLLECTION}`,
+          { repos, instance: runLease.LEASE_INSTANCE, at: new Date().toISOString() }
+        )
+      )
+      .catch(() => {});
+  }, LEASE_HEARTBEAT_MS);
+  leaseTimer.unref();
+}
+
+/** Stop the heartbeat when no conversion runs here any more. */
+function stopLeaseHeartbeatIfIdle() {
+  if (leaseTimer && leasedRepoIds().length === 0) {
+    clearInterval(leaseTimer);
+    leaseTimer = null;
+  }
 }
 
 /**
@@ -209,14 +317,22 @@ function releaseConversion(repoId, settle) {
  * the zip path takes no reservation) would blind the gate for both.
  */
 const zipRuns = new Set();
-function beginZipRun() {
-  // The handle IS the release: an opaque token, unique per import.
-  const handle = Symbol('zip-run');
+function beginZipRun(repo_id) {
+  // The handle IS the release: an opaque token, unique per import. It
+  // carries the repository so the lease heartbeat knows which record this
+  // import owns (the zip path takes no reservation).
+  const handle = { repo_id: repo_id || null };
   zipRuns.add(handle);
+  stampConversionLease(handle.repo_id);
+  ensureLeaseHeartbeat();
   return handle;
 }
 function endZipRun(handle) {
-  if (handle) zipRuns.delete(handle);
+  if (handle) {
+    zipRuns.delete(handle);
+    releaseConversionLease(handle.repo_id);
+    stopLeaseHeartbeatIfIdle();
+  }
 }
 
 /** Resolve the per-file cap in bytes (OKF_MAX_CRAWL_SOURCE_MB, 10 GB default). */
@@ -521,13 +637,11 @@ async function sweepInterruptedOnce() {
   if (swept) return;
   // A whole-collection re-run is unsafe while a conversion runs HERE — the
   // reservation registry sees the crawl and documents paths, zipRuns sees
-  // the zip path (it takes no reservation). It is still not safe against
-  // ANOTHER replica's live run (#2482's cross-pod hazard, which the boot
-  // sweep carries too): this retry runs once, after a FAILED boot sweep,
-  // and a flipped run repairs itself — its next write re-stamps its token
-  // and its close records the true outcome over the flip — so the damage is
-  // a transient false 'failed' on the card, not a lost run. The real fix is
-  // #2482's per-run lease.
+  // the zip path (it takes no reservation). ANOTHER replica's live run is
+  // safe too: #2482's per-run lease rides the repo doc beside the record,
+  // and the statement below skips every record whose lease is FRESH (a
+  // live holder) — the ISO stamps compare lexicographically, so no date
+  // function is needed.
   if (live.size > 0 || zipRuns.size > 0) return;
   swept = true;
   try {
@@ -538,6 +652,8 @@ async function sweepInterruptedOnce() {
         FILTER r.conversion != null
           && r.conversion.status != null
           && r.conversion.status NOT IN @terminal
+        FILTER r.conversion_liveness == null || r.conversion_liveness.at == null
+          || (r.conversion_liveness.instance != @instance && r.conversion_liveness.at < @staleBefore)
         UPDATE r WITH { conversion: MERGE(r.conversion, {
         status: 'failed',
         stage: 'failed',
@@ -547,7 +663,11 @@ async function sweepInterruptedOnce() {
         finished_at: DATE_ISO8601(DATE_NOW())
       })} IN ${COLLECTION}
     `,
-      { terminal: TERMINAL_STATES }
+      {
+        terminal: TERMINAL_STATES,
+        instance: runLease.LEASE_INSTANCE,
+        staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS)
+      }
     );
   } catch (err) {
     // The latch must NOT be consumed by a sweep that did not run: the strands

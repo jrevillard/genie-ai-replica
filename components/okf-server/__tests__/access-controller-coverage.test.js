@@ -243,6 +243,30 @@ describe('access-controller.grantAccess — the three shapes', () => {
     expect(res.body).toMatchObject({ ok: true, granted: 1, failed: ['bad-one'], matched: 2 });
   });
 
+  // #2498 — the ACCESS VERSION: the cross-replica stamp of the access
+  // state. A grant bumps it on the repository doc, so every replica's
+  // caches (the holders memo, the negative role cache) know the answer
+  // moved.
+  test('#2498 — a grant bumps the repository ACCESS VERSION', async () => {
+    kc.findUserByUsername.mockResolvedValue({ id: 'u1', username: 'alice' });
+    const { res } = await drive(controller.grantAccess, { body: { usernames: ['alice'], level: 'admin' } });
+    expect(res.statusCode).toBe(200);
+    const repo = await mockDb.collection('okf_repositories').document(REPO);
+    expect(repo.access_version).toEqual(expect.any(String));
+    expect(repo.access_version.length).toBeGreaterThan(0);
+  });
+
+  test('#2498 — a revoke bumps the ACCESS VERSION too', async () => {
+    kc.findUserByUsername.mockResolvedValue({ id: 'u1', username: 'alice' });
+    kc.userScopes.mockReturnValue(['okf:t:' + REPO + ':admin']);
+    const before = (await mockDb.collection('okf_repositories').document(REPO)).access_version;
+    const { res } = await drive(controller.revokeAccess, { body: { usernames: ['alice'] } });
+    expect(res.statusCode).toBe(200);
+    const after = (await mockDb.collection('okf_repositories').document(REPO)).access_version;
+    expect(after).toBeDefined();
+    expect(after).not.toBe(before);
+  });
+
   test('an unconfigured facility is a 503 ACCESS_CONTROL_UNCONFIGURED', async () => {
     kc.isConfigured.mockReturnValue(false);
     const { res, next } = await drive(controller.grantAccess, { body: { usernames: ['a'] } });

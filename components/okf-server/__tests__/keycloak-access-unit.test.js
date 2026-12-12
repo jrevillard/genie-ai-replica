@@ -110,6 +110,35 @@ describe('keycloak-access-service HTTP seam', () => {
     expect(global.fetch.mock.calls.length).toBe(callsAfterFirst);
   });
 
+  // #2498 — the negative entry is bound to the ACCESS VERSION it was
+  // computed under: a grant served by ANOTHER replica bumps the version,
+  // and the entry of the old version must not answer for the new one.
+  test('#2498 — a version change makes the negative cache answer nothing (a grant on another replica)', async () => {
+    svc._resetRoleCache();
+    global.fetch
+      .mockResolvedValueOnce(respond(200, { access_token: 'tok' }))
+      .mockResolvedValueOnce(respond(404, JSON.stringify({ error: 'Could not find role' })))
+      .mockResolvedValueOnce(respond(404, JSON.stringify({ error: 'Could not find role' })));
+    await svc.roleMembers(SCOPE, { version: 'v1' });
+    const callsAfterFirst = global.fetch.mock.calls.length;
+
+    // Same version: the negative cache answers (the role really is missing).
+    await svc.roleMembers(SCOPE, { version: 'v1' });
+    expect(global.fetch.mock.calls.length).toBe(callsAfterFirst);
+
+    // A bumped version: the entry answers nothing — the access state moved,
+    // so "no grant ever ran" may be stale. Keycloak is asked again.
+    svc._clearTokenCache();
+    global.fetch.mockReset();
+    global.fetch
+      .mockResolvedValueOnce(respond(200, { access_token: 'tok' }))
+      .mockResolvedValueOnce(respond(200, [{ id: 'u1', username: 'holder' }]))
+      .mockResolvedValueOnce(respond(200, []));
+    const members = await svc.roleMembers(SCOPE, { version: 'v2' });
+    expect(members.roleExists).toBe(true);
+    expect(members.users).toEqual([{ id: 'u1', username: 'holder' }]);
+  });
+
   test('creating the role (a grant) invalidates the negative entry', async () => {
     svc._resetRoleCache();
     // Phase 1 — the role does not exist yet.

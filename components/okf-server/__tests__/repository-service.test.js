@@ -108,6 +108,21 @@ describe('repository-service', () => {
       expect(got.repo_id).toBe(created.repo_id);
     });
 
+    // #2482 — the internal stamps never leave the server: the conversion
+    // lease names the instance that holds the record (the topic-links
+    // lease's rule, verbatim) and the access version is the server-side
+    // cache stamp.
+    test('#2482 — the internal lease and access version stay inside the server', async () => {
+      const created = await repoService.create(validCreateInput(), ACTOR);
+      const db = require('../shared-lib/db-connection-service').__mockDb;
+      const row = db._stores.okf_repositories[created.repo_id];
+      row.conversion_liveness = { instance: 'pod-1:42', at: new Date().toISOString() };
+      row.access_version = 'v-1';
+      const got = await repoService.getById(created.repo_id);
+      expect(got.conversion_liveness).toBeUndefined();
+      expect(got.access_version).toBeUndefined();
+    });
+
     test('404 when not found', async () => {
       await expect(repoService.getById('nope')).rejects.toMatchObject({
         code: 'REPO_NOT_FOUND',

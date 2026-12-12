@@ -1,0 +1,111 @@
+// Copyright (C) 2026 International Telecommunication Union (ITU)
+// SPDX-License-Identifier: Apache-2.0
+//
+// The RUN LEASE (#2482) — the shared vocabulary every surface uses to say
+// "another replica still holds this work".
+//
+// The rule under test: a lease is FRESH when it is younger than the
+// freshness window AND it was not taken by this process. A fresh foreign
+// lease means "wait"; anything else (absent, stale, ours) means the work
+// has no live holder and may be reaped.
+
+const os = require('os');
+const runLease = require('../lib/run-lease');
+
+describe('the run lease (#2482)', () => {
+  afterEach(() => {
+    delete process.env.OKF_LEASE_HEARTBEAT_MS;
+    delete process.env.OKF_LEASE_FRESH_MS;
+  });
+
+  describe('the freshness rule', () => {
+    const FRESH_MS = 60000;
+
+    it('a FRESH FOREIGN lease protects the work (another replica holds it)', () => {
+      const lease = { instance: 'other-replica-host', at: new Date().toISOString() };
+      expect(runLease.isLeaseFresh(lease, FRESH_MS)).toBe(true);
+    });
+
+    it('a STALE foreign lease protects nothing (the holder died)', () => {
+      const lease = { instance: 'dead-replica-host', at: new Date(Date.now() - 10 * 60 * 1000).toISOString() };
+      expect(runLease.isLeaseFresh(lease, FRESH_MS)).toBe(false);
+    });
+
+    it('OUR OWN lease is not a cross-process signal (the in-process lock is the authority)', () => {
+      const lease = { instance: runLease.LEASE_INSTANCE, at: new Date().toISOString() };
+      expect(runLease.isLeaseFresh(lease, FRESH_MS)).toBe(false);
+    });
+
+    it('an ABSENT or unreadable lease protects nothing', () => {
+      expect(runLease.isLeaseFresh(null, FRESH_MS)).toBe(false);
+      expect(runLease.isLeaseFresh(undefined, FRESH_MS)).toBe(false);
+      expect(runLease.isLeaseFresh({}, FRESH_MS)).toBe(false);
+      expect(runLease.isLeaseFresh({ instance: 'other-replica-host', at: 'not-a-date' }, FRESH_MS)).toBe(false);
+    });
+
+    it('the instance names THIS process (host and pid)', () => {
+      expect(runLease.LEASE_INSTANCE).toContain(os.hostname());
+      expect(runLease.LEASE_INSTANCE).toContain(String(process.pid));
+    });
+
+    it('the stamp carries the instance and the instant', () => {
+      const stamp = runLease.leaseStamp();
+      expect(stamp.instance).toBe(runLease.LEASE_INSTANCE);
+      expect(Date.parse(stamp.at)).not.toBeNaN();
+    });
+  });
+
+  describe('the windows', () => {
+    it('the freshness window floors at TWO heartbeats (a lease that expires between two refreshes is no protection)', () => {
+      process.env.OKF_LEASE_HEARTBEAT_MS = '10000';
+      process.env.OKF_LEASE_FRESH_MS = '15000';
+      expect(runLease.leaseFreshMs()).toBe(20000);
+    });
+
+    it('the knobs are honoured', () => {
+      process.env.OKF_LEASE_HEARTBEAT_MS = '5000';
+      process.env.OKF_LEASE_FRESH_MS = '90000';
+      expect(runLease.leaseHeartbeatMs()).toBe(5000);
+      expect(runLease.leaseFreshMs()).toBe(90000);
+    });
+
+    it('the AQL cutoff is an instant in the past', () => {
+      const cutoff = runLease.leaseStaleBefore(60000);
+      expect(Date.parse(cutoff)).toBeLessThan(Date.now());
+      expect(Date.parse(cutoff)).toBeGreaterThan(Date.now() - 120000);
+    });
+  });
+
+  describe('the doc-borne statements', () => {
+    it('the refresh carries the own-instance predicate (a finishing run cannot stamp a foreign holder)', () => {
+      const aql = runLease.leaseRefreshAql('okf_head_test_runs');
+      expect(aql).toContain('d.liveness.instance == @instance');
+      expect(aql).toContain('okf_head_test_runs');
+    });
+
+    it('the release carries the own-instance predicate (a finishing run cannot erase the lease of the replica that took over)', () => {
+      const aql = runLease.leaseReleaseAql('okf_head_test_runs');
+      expect(aql).toContain('d.liveness.instance == @instance');
+      expect(aql).toContain('liveness: null');
+    });
+
+    it('the heartbeat refreshes the lease and releases it on stop', async () => {
+      jest.useFakeTimers();
+      try {
+        const db = { query: jest.fn().mockResolvedValue({ all: async () => [] }) };
+        const stop = runLease.startLeaseHeartbeat(db, 'okf_head_test_runs', 'run-1', 1000);
+        jest.advanceTimersByTime(1000);
+        const refresh = db.query.mock.calls.find((call) => String(call[0]).includes('liveness: { instance'));
+        expect(refresh).toBeDefined();
+        expect(refresh[1]).toMatchObject({ key: 'run-1', instance: runLease.LEASE_INSTANCE });
+
+        stop();
+        const release = db.query.mock.calls.find((call) => String(call[0]).includes('liveness: null'));
+        expect(release).toBeDefined();
+        expect(release[1]).toMatchObject({ key: 'run-1', instance: runLease.LEASE_INSTANCE });
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+  });
+});

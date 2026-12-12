@@ -1475,6 +1475,113 @@ describe('explain', () => {
     expect(healed.error && healed.error.code).toBe('EXPLAIN_INTERRUPTED');
   });
 
+  // #2482 — the cross-replica lease on a running run / re-score / explain.
+  // The in-flight maps die with the process, so a peer replica answering a
+  // poll — or running the boot sweep — would reap work a live replica
+  // still owns. The lease (liveness: {instance, at}) says "a peer holds
+  // this"; the readers wait instead.
+  describe('#2482 — the lease on a running run/explain', () => {
+    const FRESH_FOREIGN = () => ({ instance: 'other-replica-host', at: new Date().toISOString() });
+    const STALE_FOREIGN = () => ({
+      instance: 'dead-replica-host',
+      at: new Date(Date.now() - 10 * 60 * 1000).toISOString()
+    });
+
+    it('the boot sweep SKIPS a running run a PEER replica holds', async () => {
+      await __mockDb.collection('okf_head_test_runs').save({
+        _key: 'rr-peer-live',
+        repo_id: 'me',
+        suite_key: 's1',
+        kind: 'ragas_run',
+        status: 'running',
+        created_at: new Date().toISOString(),
+        liveness: FRESH_FOREIGN(),
+        payload: {}
+      });
+      __mockDb.query.mockResolvedValueOnce({
+        all: async () => [{ _key: 'rr-peer-live', suite_key: 's1', liveness: FRESH_FOREIGN() }]
+      });
+      __mockDb.query.mockResolvedValueOnce({ all: async () => [] });
+      await svc.sweepInterruptedRuns();
+      // The doc was never rewritten — the sweep left the peer's run alone.
+      expect(__mockDb._stores['okf_head_test_runs']['rr-peer-live'].status).toBe('running');
+    });
+
+    it('the boot sweep SKIPS a running explain a PEER replica holds', async () => {
+      await __mockDb.collection('okf_head_test_runs').save({
+        _key: 'rx-peer-live',
+        repo_id: 'me',
+        suite_key: 's1',
+        kind: 'ragas_explain',
+        status: 'running',
+        created_at: new Date().toISOString(),
+        liveness: FRESH_FOREIGN(),
+        payload: { run_key: 'rr-peer-live' }
+      });
+      __mockDb.query.mockResolvedValueOnce({ all: async () => [] });
+      __mockDb.query.mockResolvedValueOnce({
+        all: async () => [{ _key: 'rx-peer-live', suite_key: 's1', liveness: FRESH_FOREIGN() }]
+      });
+      await svc.sweepInterruptedRuns();
+      expect(__mockDb._stores['okf_head_test_runs']['rx-peer-live'].status).toBe('running');
+    });
+
+    it('the boot sweep still reaps a running run whose peer lease is STALE (the holder died)', async () => {
+      await __mockDb.collection('okf_head_test_runs').save({
+        _key: 'rr-peer-dead',
+        repo_id: 'me',
+        suite_key: 's1',
+        kind: 'ragas_run',
+        status: 'running',
+        created_at: new Date().toISOString(),
+        liveness: STALE_FOREIGN(),
+        payload: {}
+      });
+      __mockDb.query.mockResolvedValueOnce({
+        all: async () => [{ _key: 'rr-peer-dead', suite_key: 's1', liveness: STALE_FOREIGN() }]
+      });
+      __mockDb.query.mockResolvedValueOnce({ all: async () => [] });
+      await svc.sweepInterruptedRuns();
+      expect(__mockDb._stores['okf_head_test_runs']['rr-peer-dead'].status).toBe('failed');
+    });
+
+    it('the run poll does NOT reap a run a PEER replica holds (it waits)', async () => {
+      const { suite_key, run_key } = await makeSuiteWithRun();
+      const doc = __mockDb._stores['okf_head_test_runs'][run_key];
+      doc.status = 'running';
+      doc.liveness = FRESH_FOREIGN();
+      const out = await svc.getRunSuite('me', suite_key, run_key);
+      expect(out.status).toBe('running');
+      expect(__mockDb._stores['okf_head_test_runs'][run_key].status).toBe('running');
+    });
+
+    it('the run poll still reaps a run whose peer lease is STALE (the holder died)', async () => {
+      const { suite_key, run_key } = await makeSuiteWithRun();
+      const doc = __mockDb._stores['okf_head_test_runs'][run_key];
+      doc.status = 'running';
+      doc.liveness = STALE_FOREIGN();
+      const out = await svc.getRunSuite('me', suite_key, run_key);
+      expect(out.status).toBe('failed');
+      expect(out.error.code).toBe('RUN_INTERRUPTED');
+    });
+
+    it('a running explain past the horizon still reads as running while a PEER holds it', async () => {
+      const { suite_key, run_key } = await makeSuiteWithRun();
+      __mockDb._stores['okf_head_test_runs']['rx-peer-stale-1'] = {
+        _key: 'rx-peer-stale-1',
+        repo_id: 'me',
+        suite_key,
+        kind: 'ragas_explain',
+        status: 'running',
+        created_at: new Date(Date.now() - 20 * 60 * 1000).toISOString(),
+        liveness: FRESH_FOREIGN(),
+        payload: { run_key }
+      };
+      const doc = await svc.getExplainFailures('me', suite_key, run_key);
+      expect(doc.status).toBe('running');
+    });
+  });
+
   // Live 2026-10-19 (verification run rr1792392548082): the reference chunk
   // was retrieved VERBATIM — context recall 1.0, every reference token in the
   // retrieved union — and entity recall still scored 0.4–0.5, because the

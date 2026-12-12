@@ -49,6 +49,31 @@ describe('access-holders-service (#2192)', () => {
     expect(kc.usersWithAttribute.mock.calls.length).toBe(callsAfterFirst + 2);
   });
 
+  // #2498 — the cross-replica invalidation: a grant served by ANOTHER
+  // replica bumps the repository's ACCESS VERSION, and every cache entry
+  // computed under the older version answers nothing. The version is the
+  // shared fact; the memo and the negative role cache both read it.
+  it('#2498 — a version change makes the memo recompute (a grant on another replica)', async () => {
+    const repoV1 = { repo_id: 'r-1', name: 'R', access_version: 'v1' };
+    await holders.holdersFor(repoV1);
+    const callsAfterFirst = kc.usersWithAttribute.mock.calls.length;
+    // Same repository, bumped version — the answer may have changed.
+    const repoV2 = { repo_id: 'r-1', name: 'R', access_version: 'v2' };
+    await holders.holdersFor(repoV2);
+    expect(kc.usersWithAttribute.mock.calls.length).toBe(callsAfterFirst + 2);
+    // The role lookup carries the version, so the negative role cache
+    // answers only for the version it was computed under.
+    expect(kc.roleMembers).toHaveBeenLastCalledWith('okf:t:r-1:admin', { version: 'v2' });
+  });
+
+  it('#2498 — the SAME version is served from the memo (no recomputation)', async () => {
+    const repoV1 = { repo_id: 'r-1', name: 'R', access_version: 'v1' };
+    await holders.holdersFor(repoV1);
+    const callsAfterFirst = kc.usersWithAttribute.mock.calls.length;
+    await holders.holdersFor(repoV1);
+    expect(kc.usersWithAttribute.mock.calls.length).toBe(callsAfterFirst);
+  });
+
   it('a user holding BOTH levels is ONE row carrying both', async () => {
     kc.usersWithAttribute.mockResolvedValue([{ id: 'u9', username: 'admin-user' }]);
     kc.roleMembers.mockResolvedValue({ users: [], groups: [], roleExists: true });

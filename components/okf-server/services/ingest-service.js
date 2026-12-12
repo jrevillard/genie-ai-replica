@@ -725,7 +725,10 @@ async function ingestRepoConcepts(repo_id, input, actor) {
     // import's entry would keep the #2520 retry idle on this replica for
     // the rest of the process. (A release without a matching begin would
     // steal ANOTHER import's entry — the registry is ref-counted.)
-    const zipRun = input && input.zip ? require('./crawl-conversion-service').beginZipRun() : null;
+    // #2482 — the repository rides the handle: the zip path takes no
+    // conversion reservation, so the lease heartbeat needs the handle to
+    // know which record this import owns.
+    const zipRun = input && input.zip ? require('./crawl-conversion-service').beginZipRun(repo_id) : null;
     try {
       return await _ingestWithCap(repo_id, input, actor, maxConceptsFromEnv(), span, zipRun);
     } catch (err) {

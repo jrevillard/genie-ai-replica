@@ -1111,8 +1111,10 @@ describe('producer-service — startDocumentsConversion + run', () => {
       const text = typeof q === 'string' ? q : q && q.query;
       // The PROGRESS writes: the conversion MERGE without the close's
       // mergeObjects marker (the close is ownership-scoped and carries the
-      // token in its FILTER, not in its patch).
-      if (text && text.includes('UPDATE doc WITH { conversion') && !(bind && typeof bind.mergeObjects === 'boolean')) {
+      // token in its FILTER, not in its patch). The field is matched WITH
+      // its colon: the lease stamp writes the SIBLING field
+      // (conversion_liveness, #2482), not the conversion record.
+      if (text && text.includes('UPDATE doc WITH { conversion:') && !(bind && typeof bind.mergeObjects === 'boolean')) {
         progressPatches.push(bind && bind.patch);
       }
       return programQueryImpl(q, bind);

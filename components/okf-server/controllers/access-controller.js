@@ -23,6 +23,7 @@
 // it; grants take effect at the user's next login in both cases.
 
 const Joi = require('joi');
+const nodeCrypto = require('node:crypto');
 const keycloakAccess = require('../services/keycloak-access-service');
 const holdersService = require('../services/access-holders-service');
 const { parseOkfScope } = require('../services/scope-authz-service');
@@ -128,6 +129,32 @@ async function loadRepo(repoId) {
     throw new AccessError('REPO_NOT_FOUND', `Repository ${repoId} not found`, 404);
   }
   return doc;
+}
+
+/**
+ * Bump the repository's ACCESS VERSION — the cross-replica stamp of the
+ * access state (#2498).
+ *
+ * The Studio's caches (the holders memo, the negative role cache) live in
+ * the process that computed them. A grant served by THIS replica left the
+ * other replica's caches untouched, so its panel kept showing the state
+ * before the grant. The version is the shared fact both sides read: the
+ * write bumps it, and every cache entry computed under an older version
+ * answers nothing.
+ *
+ * It is written AFTER the Keycloak write: the version says "the access
+ * state at this version is in Keycloak", never "a change is on its way".
+ */
+async function bumpAccessVersion(repoId) {
+  const db = await dbService.getConnection();
+  await db
+    .collection('okf_repositories')
+    .update(repoId, { access_version: nodeCrypto.randomUUID() })
+    .catch((err) => {
+      // A failed stamp does not fail the grant: the write to Keycloak
+      // already landed, and the caches still expire on their TTL.
+      logger.warn('OKF access: access version bump failed', { repo_id: repoId, error: err.message });
+    });
 }
 
 async function audit(action, req, repoId, details) {
@@ -363,7 +390,8 @@ async function grantAccess(req, res, next) {
         }
       }
       await Promise.all(Array.from({ length: Math.min(5, users.length) }, worker));
-      holdersService.invalidate(repo.repo_id); // the holders changed
+      holdersService.invalidate(repo.repo_id); // the holders changed — THIS replica
+      await bumpAccessVersion(repo.repo_id); // ... and every other replica (#2498)
       await audit('repo.access.grant', req, repo.repo_id, {
         query: body.query,
         matched: users.length,
@@ -389,7 +417,8 @@ async function grantAccess(req, res, next) {
       await keycloakAccess.setUserScopes(user, nextScopes);
       granted.push(username);
     }
-    holdersService.invalidate(repo.repo_id); // the holders changed
+    holdersService.invalidate(repo.repo_id); // the holders changed — THIS replica
+    await bumpAccessVersion(repo.repo_id); // ... and every other replica (#2498)
     await audit('repo.access.grant', req, repo.repo_id, { usernames: granted, missing, level, scope });
     res.status(missing.length && !granted.length ? 404 : 200).json({
       ok: granted.length > 0,
@@ -423,7 +452,8 @@ async function revokeAccess(req, res, next) {
       await keycloakAccess.setUserScopes(user, kept);
       revoked.push(username);
     }
-    holdersService.invalidate(repo.repo_id); // the holders changed
+    holdersService.invalidate(repo.repo_id); // the holders changed — THIS replica
+    await bumpAccessVersion(repo.repo_id); // ... and every other replica (#2498)
     await audit('repo.access.revoke', req, repo.repo_id, { usernames: revoked, missing });
     res.status(missing.length && !revoked.length ? 404 : 200).json({ ok: revoked.length > 0, revoked, missing });
   } catch (err) {
@@ -441,7 +471,8 @@ async function grantGroupAccess(req, res, next) {
     const role = await keycloakAccess.ensureRole(scope);
     const grp = await keycloakAccess.ensureGroup(group);
     await keycloakAccess.setGroupRole(grp, role, true);
-    holdersService.invalidate(repo.repo_id); // the holders changed
+    holdersService.invalidate(repo.repo_id); // the holders changed — THIS replica
+    await bumpAccessVersion(repo.repo_id); // ... and every other replica (#2498)
     await audit('repo.access.grant_group', req, repo.repo_id, { group, level, scope });
     res.status(200).json({ ok: true, group, level, scope, note: 'effective at each member next login' });
   } catch (err) {
@@ -485,7 +516,8 @@ async function revokeGroupAccess(req, res, next) {
       await keycloakAccess.setGroupRole(grp, role, false);
       removed.push(lv);
     }
-    holdersService.invalidate(repo.repo_id); // the holders changed
+    holdersService.invalidate(repo.repo_id); // the holders changed — THIS replica
+    await bumpAccessVersion(repo.repo_id); // ... and every other replica (#2498)
     await audit('repo.access.revoke_group', req, repo.repo_id, { group, levels: removed });
     res.status(200).json({ ok: removed.length > 0, group, removed });
   } catch (err) {

@@ -387,7 +387,78 @@ describe('repo-wide CONCEPT PII rescan (the pii_state=error unblock)', () => {
   describe('boot sweep (orphans after a restart)', () => {
     it('marks interrupted running scans as failed and reports the count', async () => {
       await piiService.sweepInterruptedScans();
-      expect(mockDb.query).toHaveBeenCalledWith(expect.stringContaining('PII_SCAN_INTERRUPTED'));
+      expect(mockDb.query).toHaveBeenCalledWith(
+        expect.stringContaining('PII_SCAN_INTERRUPTED'),
+        expect.objectContaining({ instance: expect.any(String), staleBefore: expect.any(String) })
+      );
+    });
+
+    // #2482 — the boot sweep reaps a running scan only when NO replica holds
+    // it. The lease rides the scan doc (liveness: {instance, at}); the
+    // statement skips a record whose lease is FRESH (a live peer) and
+    // reaps one whose lease is absent or stale.
+    it('#2482 — the sweep statement skips a scan a PEER replica still holds (the lease filter)', async () => {
+      await piiService.sweepInterruptedScans();
+      const [statement, params] = mockDb.query.mock.calls.find((call) =>
+        String(call[0]).includes('PII_SCAN_INTERRUPTED')
+      );
+      expect(String(statement)).toContain('d.liveness');
+      expect(String(statement)).toContain('@staleBefore');
+      // The cutoff is a real instant, in the past.
+      expect(Date.parse(params.staleBefore)).toBeLessThan(Date.now());
+    });
+  });
+
+  // #2482 — the cross-replica lease on a running rescan.
+  describe('#2482 — the lease on a running rescan', () => {
+    const FRESH_FOREIGN = () => ({ instance: 'other-replica-host', at: new Date().toISOString() });
+    const STALE_FOREIGN = () => ({
+      instance: 'dead-replica-host',
+      at: new Date(Date.now() - 10 * 60 * 1000).toISOString()
+    });
+
+    it('the scan start stamps the lease (a peer can see this replica holds it)', async () => {
+      seedConcepts('repoA', ['c1']);
+      programEnumeration(['c1']);
+      mockSidecarPost.mockResolvedValue(sidecarRegions());
+
+      const { scan_key, done } = await piiService.beginRepoConceptScan('repoA');
+      const inFlight = mockDb._stores.okf_pii_scan_runs[scan_key];
+      expect(inFlight.liveness).toBeDefined();
+      expect(inFlight.liveness.instance).toContain(require('os').hostname());
+      await done;
+      // The terminal doc carries no lease — the scan is over.
+      expect(mockDb._stores.okf_pii_scan_runs[scan_key].liveness).toBeFalsy();
+    });
+
+    it('the poll does NOT reap a scan a PEER replica still holds (it waits)', async () => {
+      mockDb._stores.okf_pii_scan_runs = {
+        peerLive: {
+          _key: 'peerLive',
+          repo_id: 'repoA',
+          status: 'running',
+          created_at: new Date().toISOString(),
+          liveness: FRESH_FOREIGN()
+        }
+      };
+      const doc = await piiService.getRepoConceptScan('repoA', 'peerLive');
+      expect(doc.status).toBe('running');
+      expect(mockDb._stores.okf_pii_scan_runs.peerLive.status).toBe('running');
+    });
+
+    it('the poll still reaps a scan whose peer lease is STALE (the holder died)', async () => {
+      mockDb._stores.okf_pii_scan_runs = {
+        peerDead: {
+          _key: 'peerDead',
+          repo_id: 'repoA',
+          status: 'running',
+          created_at: new Date().toISOString(),
+          liveness: STALE_FOREIGN()
+        }
+      };
+      const doc = await piiService.getRepoConceptScan('repoA', 'peerDead');
+      expect(doc.status).toBe('failed');
+      expect(doc.error.code).toBe('PII_SCAN_INTERRUPTED');
     });
   });
 

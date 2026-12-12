@@ -327,7 +327,12 @@ async function setGroupRole(group, role, assign) {
  * outside this server is picked up when it expires — and the grant that
  * creates the role invalidates it at once.
  */
-const missingRoles = new Map(); // scope -> { at }
+// #2498 — the entry carries the ACCESS VERSION it was computed under: a
+// grant made on ANOTHER replica bumps the repository's version, and the
+// negative entry of the OLD version no longer answers for the new one.
+// Without it the cache hid a grant for the whole TTL (30 minutes) on every
+// replica but the one that served the grant.
+const missingRoles = new Map(); // scope -> { at, version }
 const MISSING_ROLE_TTL_MS = 30 * 60 * 1000; // the session TTL (Keycloak's SSO idle timeout)
 
 /**
@@ -346,18 +351,34 @@ function bumpRoleGeneration(scope) {
   roleGenerations.set(scope, (roleGenerations.get(scope) || 0) + 1);
 }
 
-function roleIsMissing(scope) {
+/**
+ * Is this scope's role known to be missing?
+ *
+ * @param {string} scope - the scope string
+ * @param {string} [version] - the access version the answer is asked for.
+ *   An entry computed under another version answers nothing (#2498): the
+ *   access state moved, so the "no grant ever ran" fact may be stale.
+ */
+function roleIsMissing(scope, version) {
   const entry = missingRoles.get(scope);
   if (!entry) return false;
   if (Date.now() - entry.at >= MISSING_ROLE_TTL_MS) {
     missingRoles.delete(scope);
     return false;
   }
+  if (entry.version !== version) return false;
   return true;
 }
 
 /** Direct user members + groups holding the role (raw-colon paths — verified live). */
-async function roleMembers(scope) {
+/**
+ * The members of a scope's realm role.
+ *
+ * @param {string} scope - the scope string
+ * @param {{version?: string}} [opts] - the access version the answer is
+ *   asked for (see roleIsMissing)
+ */
+async function roleMembers(scope, opts = {}) {
   // A role that does not exist yet (no grant ever ran, or the realm lost it)
   // HAS no members — Keycloak 404s both member listings. The groups leg always
   // treated that as empty; the users leg threw, surfacing "An error occurred"
@@ -366,7 +387,7 @@ async function roleMembers(scope) {
   //
   // #2192 — the negative cache: a role that is known missing is answered
   // without asking Keycloak at all.
-  if (roleIsMissing(scope)) {
+  if (roleIsMissing(scope, opts.version)) {
     // The negative cache HIT: the answer is known, and asking Keycloak
     // again would cost a round-trip to learn the same thing.
     logger.info('OKF access: role lookup answered from the negative cache', { scope });
@@ -396,7 +417,7 @@ async function roleMembers(scope) {
     // BOTH member listings 404 — the role genuinely does not exist. This is
     // the fact the negative cache is for.
     if ((roleGenerations.get(scope) || 0) === generation) {
-      missingRoles.set(scope, { at: Date.now() });
+      missingRoles.set(scope, { at: Date.now(), version: opts.version });
       logger.info('OKF access: role does not exist — negative-cached', { scope });
     } else {
       // A grant created the role while this lookup was in flight: the

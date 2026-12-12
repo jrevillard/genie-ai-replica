@@ -44,14 +44,20 @@ Env:
   P99_BUDGET_MS  the latency budget the p99 must stay inside (default 100 —
                   the SLO ADR agentic-018 T13 states)
 
-READ THE CENSUS BEFORE THE THROUGHPUT: okf-server applies a GLOBAL rate
-limit (1000 requests per 15 minutes per client IP — components/okf-server/
-index.js:38), and in-cluster every caller shares one bucket. A fleet-scale
-run against ONE okf-server therefore measures THAT limiter, not the
-resolver: the first 1000 requests answer 200 and every later one answers
-429. The probe treats a 429 (and every other 4xx) as a FAILED objective for
-exactly that reason — a limiter-shaped ceiling must never be recorded as the
-authorization authority's capacity.
+WHAT BUDGET THIS MEASURES (#2486, #2498): the DERIVATION carries NO rate
+limit of its own — it is exempt from okf-server's surface limit, which
+protects the expensive write surfaces (the 50 MB ingest batches, the
+conversions, the crawls). So the number this probe reports is the
+RESOLVER's own capacity under that concurrency: ONE pod's, not the
+deployment's. The surface limit itself is a PER-POD budget (1000 requests
+per 15 minutes per client IP — components/okf-server/index.js), so a
+deployment of N replicas allows N x that on the write surfaces.
+
+READ THE CENSUS BEFORE THE THROUGHPUT: a 429 (and every other 4xx) FAILS
+the objective — a limiter-shaped or auth-shaped ceiling must never be
+recorded as the authorization authority's capacity. With the derivation
+exempt, a 429 here means something ELSE answered (a proxy, an edge) — read
+it as the venue's shape, not as the resolver's.
 """
 import http.client
 import json

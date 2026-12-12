@@ -35,7 +35,30 @@ function createApp() {
   // batches legitimately carry tens of MB; the outer nginx already allows
   // client_max_body_size 50m. (10mb 413'd a 200-concept batch — 2026-09-01.)
   app.use(express.json({ limit: '50mb' }));
-  app.use(rateLimit({ windowMs: 15 * 60 * 1000, max: 1000 }));
+  // #2486/#2498 — the surface rate limit.
+  //
+  // WHAT IT PROTECTS: the expensive WRITE surfaces — the 50 MB ingest
+  // batches, the conversions, the crawls. It is a PER-POD budget (the
+  // store is this process's memory): with N replicas behind the Service
+  // the deployment-wide allowance is N x 1000 requests per 15 minutes per
+  // client IP. It is a per-process guard, NOT a fleet-wide SLO.
+  //
+  // WHAT IT DOES NOT PROTECT: the authorization derivation
+  // (GET /api/okf/authz/graphs). The admission critical path calls it
+  // once per agent run, and in-cluster every caller shares ONE bucket
+  // (the proxy's address), so a global budget turned a fleet-scale run
+  // into REFUSED RUNS — the consumer fails closed. The derivation is a
+  // memoized read: it carries no budget of its own, and the ceiling it
+  // sustains is what the ADR's acceptance probe measures (see
+  // scripts/acceptance/probe_okf_authz_qps.py — its numbers are ONE
+  // pod's, not the deployment's).
+  app.use(
+    rateLimit({
+      windowMs: 15 * 60 * 1000,
+      max: 1000,
+      skip: (req) => req.path === '/api/okf/authz/graphs'
+    })
+  );
   app.use(metricsMiddleware()); // OTel HTTP metrics → OTLP → VictoriaMetrics (MELT)
   app.use((req, res, next) => {
     req.startedAt = Date.now();

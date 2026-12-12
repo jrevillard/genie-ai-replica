@@ -161,6 +161,12 @@ function toResponse(doc) {
   // run (the container id). It is the service's own liveness signal, not the
   // caller's business, and the instance id has no business leaving the host.
   delete out.topic_links_heartbeat;
+  // #2482 — the CONVERSION lease is internal too (the same rule: the
+  // instance id has no business leaving the host), and so is the ACCESS
+  // VERSION — the server-side cache stamp that tells the replicas the
+  // access state moved. Neither is the caller's business.
+  delete out.conversion_liveness;
+  delete out.access_version;
   return out;
 }
 

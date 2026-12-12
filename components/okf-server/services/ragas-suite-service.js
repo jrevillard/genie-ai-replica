@@ -39,6 +39,7 @@
 
 const { logger } = require('../shared-lib/logger');
 const { isArangoNotFound } = require('./arango-errors');
+const runLease = require('../lib/run-lease');
 const { withSpan } = require('../shared-lib/tracing');
 const { createHash } = require('node:crypto');
 const dbService = require('../shared-lib/db-connection-service');
@@ -77,6 +78,14 @@ const norm = ragasAttributionService.norm;
 const { getServiceToken } = require('./service-token');
 
 const COLLECTION = 'okf_head_test_runs'; // kinds: ragas_suite | ragas_run | ragas_explain
+
+// #2482 — the cross-replica lease on a running run/re-score/explain (the
+// head-suite shape, from the shared vocabulary in lib/run-lease.js). The
+// in-flight maps below die with the process, so a peer replica answering a
+// poll — or running the boot sweep — would reap work a live replica still
+// owns. The lease says "a peer holds this"; the readers wait instead.
+const LEASE_HEARTBEAT_MS = runLease.leaseHeartbeatMs();
+const LEASE_FRESH_MS = runLease.leaseFreshMs();
 
 // ---------- config ---------------------------------------------------------
 
@@ -2040,6 +2049,9 @@ async function rescoreRun(repoId, suiteKey, runKey, opts = {}, ctx = {}) {
     suite_key: suiteKey,
     created_at: startedAt,
     created_by: (ctx.actor && ctx.actor.user_id) || 'system',
+    // #2482 — the lease: a peer replica sees this stamp and waits instead
+    // of reaping the re-score.
+    liveness: runLease.leaseStamp(),
     metrics,
     payload: {
       // The lineage is visible from the FIRST poll, not only once the run
@@ -2064,6 +2076,9 @@ async function rescoreRun(repoId, suiteKey, runKey, opts = {}, ctx = {}) {
     }
   };
   await db.collection(COLLECTION).save(placeholder);
+  // #2482 — the heartbeat that keeps the lease fresh for as long as the
+  // re-score lasts.
+  const releaseLease = runLease.startLeaseHeartbeat(db, COLLECTION, newRunKey, LEASE_HEARTBEAT_MS);
   // The progress is written into the run DOC — the panel polls the doc, and
   // the doc is the only place that survives more than one okf-server
   // process. Throttled, like the run path's progress write.
@@ -2226,6 +2241,8 @@ async function rescoreRun(repoId, suiteKey, runKey, opts = {}, ctx = {}) {
         .collection(COLLECTION)
         .replace(newRunKey, {
           ...placeholder,
+          // #2482 — a terminal doc carries no lease (the re-score is over).
+          liveness: null,
           status: cancelled ? 'cancelled' : 'failed',
           error: cancelled
             ? { code: 'RAGAS_JOB_CANCELLED', status: null, message: 're-score cancelled by user' }
@@ -2240,6 +2257,7 @@ async function rescoreRun(repoId, suiteKey, runKey, opts = {}, ctx = {}) {
       throw e;
     } finally {
       rescoreInFlight.delete(newRunKey);
+      releaseLease();
       // The cancel flag is a process-lifetime Set, and the re-score path
       // added to it (the shared cancel route adds the key it was given)
       // without ever removing it — one leaked entry per cancelled re-score.
@@ -2311,6 +2329,9 @@ async function beginRunSuite(repoId, suiteKey, payload = {}, opts = {}) {
     suite_key: suiteKey,
     created_at: new Date().toISOString(),
     created_by: (opts.actor && opts.actor.user_id) || 'system',
+    // #2482 — the lease: a peer replica sees this stamp and waits instead
+    // of reaping the run.
+    liveness: runLease.leaseStamp(),
     payload: {}
   };
   try {
@@ -2319,6 +2340,8 @@ async function beginRunSuite(repoId, suiteKey, payload = {}, opts = {}) {
     runInFlight.delete(suiteKey);
     throw e;
   }
+  // The heartbeat that keeps the lease fresh for as long as the run lasts.
+  const releaseLease = runLease.startLeaseHeartbeat(db, COLLECTION, runKey, LEASE_HEARTBEAT_MS);
   logger.info('ragas-suite.run_started', {
     repo_id: repoId,
     suite_key: suiteKey,
@@ -2364,6 +2387,8 @@ async function beginRunSuite(repoId, suiteKey, payload = {}, opts = {}) {
       const code = userCancelled ? 'RAGAS_JOB_CANCELLED' : typeof e.code === 'string' && e.code ? e.code : 'RUN_FAILED';
       const failDoc = {
         ...placeholder,
+        // #2482 — a terminal doc carries no lease (the run is over).
+        liveness: null,
         status: 'cancelled',
         error: { code, message: userCancelled ? 'run cancelled by user' : e.message }
       };
@@ -2376,7 +2401,10 @@ async function beginRunSuite(repoId, suiteKey, payload = {}, opts = {}) {
         );
       throw e;
     })
-    .finally(() => runInFlight.delete(suiteKey));
+    .finally(() => {
+      runInFlight.delete(suiteKey);
+      releaseLease();
+    });
   done.catch((e) =>
     logger.error('ragas-suite.run.async_failed', {
       repo_id: repoId,
@@ -3364,6 +3392,12 @@ async function getRunSuite(repoId, suiteKey, runKey) {
     if (explainLive && explainLive.run_key === runKey) {
       return { run_key: runKey, suite_key: suiteKey, status: 'running', progress: doc.progress || null };
     }
+    // #2482 — a FRESH FOREIGN lease means a peer replica holds this run:
+    // its in-process lock is not ours, so the reap below would fail a LIVE
+    // run. Wait for the holder instead.
+    if (runLease.isLeaseFresh(doc.liveness, LEASE_FRESH_MS)) {
+      return { run_key: runKey, suite_key: suiteKey, status: 'running', progress: doc.progress || null };
+    }
     // This process does not have it in flight — but the SIDECAR may still
     // be judging it (another replica owns it, or this server restarted
     // mid-leg). Ask the sidecar before declaring the work dead: the old
@@ -3520,13 +3554,24 @@ async function beginExplainFailures(repoId, suiteKey, payload = {}, opts = {}) {
     status: 'running',
     created_at: new Date().toISOString(),
     created_by: (opts.actor && opts.actor.user_id) || 'system',
+    // #2482 — the lease: a peer replica sees this stamp and waits instead
+    // of reaping the explain.
+    liveness: runLease.leaseStamp(),
     payload: { run_key: runKey }
   });
+  // #2482 — the heartbeat that keeps the lease fresh for as long as the
+  // explain lasts.
+  const releaseLease = runLease.startLeaseHeartbeat(db, COLLECTION, explainKey, LEASE_HEARTBEAT_MS);
   explainInFlight.set(suiteKey, { explain_key: explainKey, run_key: runKey });
   const failTerminal = async (e) => {
     const code = typeof e.code === 'string' && e.code ? e.code : 'EXPLAIN_FAILED';
     try {
-      await db.collection(COLLECTION).update(explainKey, { status: 'failed', error: { code, message: e.message } });
+      await db.collection(COLLECTION).update(explainKey, {
+        status: 'failed',
+        // #2482 — a terminal doc carries no lease (the explain is over).
+        liveness: null,
+        error: { code, message: e.message }
+      });
     } catch (updateErr) {
       logger.error('ragas-suite.explain.failed_doc_unwritable', {
         repo_id: repoId,
@@ -3544,7 +3589,10 @@ async function beginExplainFailures(repoId, suiteKey, payload = {}, opts = {}) {
       await failTerminal(e);
       throw e;
     })
-    .finally(() => explainInFlight.delete(suiteKey));
+    .finally(() => {
+      explainInFlight.delete(suiteKey);
+      releaseLease();
+    });
   done.catch((e) =>
     logger.error('ragas-suite.explain.async_failed', { repo_id: repoId, suite_key: suiteKey, error: e.message })
   );
@@ -3600,8 +3648,12 @@ async function getExplainFailures(repoId, suiteKey, runKey) {
   // renders the interruption instead of an empty advisor.
   const doc = rows[0];
   if (doc.status === 'running') {
+    // #2482 — the horizon below is for a writer that is GONE. A peer
+    // replica that still holds the explain (a FRESH FOREIGN lease) is not
+    // gone: its explain keeps running, and the poll must keep waiting.
+    const leaseFresh = runLease.isLeaseFresh(doc.liveness, LEASE_FRESH_MS);
     const ageMs = Date.now() - Date.parse(doc.created_at || '');
-    if (Number.isFinite(ageMs) && ageMs > EXPLAIN_STALE_MS) {
+    if (!leaseFresh && Number.isFinite(ageMs) && ageMs > EXPLAIN_STALE_MS) {
       return {
         ...doc,
         status: 'failed',
@@ -5395,12 +5447,16 @@ async function sweepInterruptedRuns() {
     // authority: a job it still reports as running is NOT interrupted.
     const rescoreKeys = new Set(rescoreInFlight.keys());
     const cursor = await db.query(
-      `FOR d IN ${COLLECTION} FILTER d.kind == "ragas_run" AND d.status == "running" RETURN KEEP(d, ["_key", "suite_key", "sidecar_job_id"])`
+      `FOR d IN ${COLLECTION} FILTER d.kind == "ragas_run" AND d.status == "running" RETURN KEEP(d, ["_key", "suite_key", "sidecar_job_id", "liveness"])`
     );
     const rows = await cursor.all();
     let swept = 0;
     for (const r of rows) {
       if (liveKeys.has(r._key) || rescoreKeys.has(r._key)) continue;
+      // #2482 — a FRESH FOREIGN lease means a peer replica holds this run:
+      // sweeping it would fail a LIVE run (and its judge leg keeps paying
+      // the GPU).
+      if (runLease.isLeaseFresh(r.liveness, LEASE_FRESH_MS)) continue;
       if (await sidecarJobIsLive(r.sidecar_job_id)) continue;
       await db
         .collection(COLLECTION)
@@ -5420,12 +5476,15 @@ async function sweepInterruptedRuns() {
     const liveExplainKeys = new Set([...explainInFlight.values()].map((v) => v.explain_key));
     const explainRows = await (
       await db.query(
-        `FOR d IN ${COLLECTION} FILTER d.kind == "ragas_explain" AND d.status == "running" RETURN KEEP(d, ["_key", "suite_key"])`
+        `FOR d IN ${COLLECTION} FILTER d.kind == "ragas_explain" AND d.status == "running" RETURN KEEP(d, ["_key", "suite_key", "liveness"])`
       )
     ).all();
     let sweptExplain = 0;
     for (const r of explainRows) {
       if (liveExplainKeys.has(r._key)) continue;
+      // #2482 — a FRESH FOREIGN lease means a peer replica holds this
+      // explain: sweeping it would fail a LIVE job.
+      if (runLease.isLeaseFresh(r.liveness, LEASE_FRESH_MS)) continue;
       await db
         .collection(COLLECTION)
         .replace(r._key, {

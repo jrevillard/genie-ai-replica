@@ -49,6 +49,7 @@ async function getDb() {
 // Shared strict ArangoDB error classifiers (2026-08-15 review fix — was a
 // local copy with a message-regex that masked transient failures as doc-absent).
 const { isArangoNotFound } = require('./arango-errors');
+const runLease = require('../lib/run-lease');
 
 /** firstExample that treats a not-found as null (real arangojs throws; the
  * unit mock returns null). Rejects falsy ids — an undefined bind key is
@@ -1550,6 +1551,14 @@ async function fetchFileBytes(fileId) {
 const PII_SCAN_RUNS_COLLECTION = 'okf_pii_scan_runs';
 let _scanRunsEnsured = false;
 
+// #2482 — the cross-replica lease on a running rescan (the head-suite
+// shape, from the shared vocabulary in lib/run-lease.js). The in-process
+// map below dies with the process, so a second replica answering the poll
+// would reap the first replica's LIVE scan; the lease says "a peer holds
+// this" and the poll waits instead.
+const LEASE_HEARTBEAT_MS = runLease.leaseHeartbeatMs();
+const LEASE_FRESH_MS = runLease.leaseFreshMs();
+
 /** Lazily create the run collection + its indexes (mirrors head-suite's
  * ensureCollection; the boot path in db/collections.js creates it too). */
 async function ensureScanRunsCollection(db) {
@@ -1837,7 +1846,10 @@ async function beginRepoConceptScan(repo_id, opts = {}) {
     status: 'running',
     created_at: new Date().toISOString(),
     created_by: (opts.actor && opts.actor.sub) || 'system',
-    progress: { phase: 'starting', done: 0, total: 0 }
+    progress: { phase: 'starting', done: 0, total: 0 },
+    // #2482 — the lease: a peer replica sees this stamp and waits instead
+    // of reaping the scan.
+    liveness: runLease.leaseStamp()
   };
   try {
     await db.collection(PII_SCAN_RUNS_COLLECTION).save(placeholder);
@@ -1847,6 +1859,8 @@ async function beginRepoConceptScan(repo_id, opts = {}) {
     conceptScanInFlight.delete(repo_id);
     throw e;
   }
+  // The heartbeat that keeps the lease fresh for as long as the scan runs.
+  const releaseLease = runLease.startLeaseHeartbeat(db, PII_SCAN_RUNS_COLLECTION, scanKey, LEASE_HEARTBEAT_MS);
   logger.info('PII concept rescan queued', { repo_id, scan_key: scanKey, actor: placeholder.created_by });
 
   // Progress reports land in the placeholder doc (throttled, never fatal).
@@ -1870,6 +1884,10 @@ async function beginRepoConceptScan(repo_id, opts = {}) {
         ...placeholder,
         ...tally,
         status: 'complete',
+        // #2482 — a terminal doc carries no lease: the scan is over, and a
+        // dead holder stamp is noise the next reader would have to reason
+        // about.
+        liveness: null,
         progress: { phase: 'complete', done: tally.scanned + tally.missing, total: tally.results.length },
         completed_at: new Date().toISOString()
       };
@@ -1886,6 +1904,8 @@ async function beginRepoConceptScan(repo_id, opts = {}) {
       const failDoc = {
         ...placeholder,
         status: 'failed',
+        // #2482 — no lease on a terminal doc (as above).
+        liveness: null,
         error: { code, message: e.message },
         ...(e.details ? { tally: e.details } : {}),
         completed_at: new Date().toISOString()
@@ -1902,7 +1922,10 @@ async function beginRepoConceptScan(repo_id, opts = {}) {
         });
       throw e;
     })
-    .finally(() => conceptScanInFlight.delete(repo_id));
+    .finally(() => {
+      conceptScanInFlight.delete(repo_id);
+      releaseLease();
+    });
   done.catch((e) => logger.error('pii.concept_rescan.async_failed', { repo_id, scan_key: scanKey, error: e.message }));
   return { scan_key: scanKey, done };
 }
@@ -1941,6 +1964,18 @@ async function getRepoConceptScan(repo_id, scan_key) {
     throw err;
   }
   if (doc.status === 'running') {
+    // #2482 — a FRESH FOREIGN lease means another replica holds this scan:
+    // its in-process lock is not ours, so the 'no live lock' rule below
+    // would reap a LIVE peer. Wait for the holder instead — the poll
+    // keeps reading 'running' until the holder terminalizes the doc.
+    if (runLease.isLeaseFresh(doc.liveness, LEASE_FRESH_MS)) {
+      return {
+        repo_id,
+        scan_key,
+        status: 'running',
+        progress: doc.progress || { phase: 'starting', done: 0, total: 0 }
+      };
+    }
     // A 'running' DOC with no live lock is an orphan — the worker died
     // without its terminal write. Reap lazily so the poll TERMINATES with
     // the truth instead of spinning forever on a ghost.
@@ -1965,16 +2000,25 @@ async function getRepoConceptScan(repo_id, scan_key) {
  * Boot-time self-heal (mirrors head-suite.sweepInterruptedRuns): the
  * in-memory lock dies with the process, so every 'running' doc after a
  * restart is an orphan. Dead scans become honest failures.
+ *
+ * #2482 — EXCEPT the ones a peer replica still holds: the sweep reaps a
+ * 'running' doc only when it carries no lease or a STALE foreign one (the
+ * lease vocabulary of lib/run-lease.js; the ISO stamps compare
+ * lexicographically, so no date function is needed).
  */
 async function sweepInterruptedScans() {
   const db = await getDb();
   await ensureScanRunsCollection(db);
   const swept = await (
     await db.query(
-      `FOR d IN ${PII_SCAN_RUNS_COLLECTION} FILTER d.status == 'running' UPDATE d WITH ` +
+      `FOR d IN ${PII_SCAN_RUNS_COLLECTION} FILTER d.status == 'running' ` +
+        `FILTER d.liveness == null || d.liveness.at == null ` +
+        `|| (d.liveness.instance != @instance && d.liveness.at < @staleBefore) ` +
+        `UPDATE d WITH ` +
         `{ status: 'failed', error: { code: 'PII_SCAN_INTERRUPTED', ` +
         `message: 'the server restarted while this rescan was executing — start a new one' }, ` +
-        `completed_at: DATE_ISO8601(DATE_NOW()) } IN ${PII_SCAN_RUNS_COLLECTION} RETURN 1`
+        `completed_at: DATE_ISO8601(DATE_NOW()) } IN ${PII_SCAN_RUNS_COLLECTION} RETURN 1`,
+      { instance: runLease.LEASE_INSTANCE, staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS) }
     )
   ).all();
   if (swept.length > 0) {

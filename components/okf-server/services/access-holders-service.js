@@ -119,13 +119,16 @@ function mergeLevel(userRows, groupRows, level, users, groups, via) {
  *
  * @param {string} repoId
  * @param {string} level
+ * @param {string} [version] - the repository's access version (the
+ *   cross-replica stamp, #2498): the negative role cache answers only for
+ *   the version it was computed under.
  */
-async function computeLevel(repoId, level) {
+async function computeLevel(repoId, level, version) {
   const scope = scopeFor(repoId, level);
   const attributeUsers = await keycloakAccess.usersWithAttribute(scope);
   let members;
   try {
-    members = await keycloakAccess.roleMembers(scope);
+    members = await keycloakAccess.roleMembers(scope, { version });
   } catch (err) {
     // A role that was never created has no members. The 404 is not an
     // error — it is the answer ("no grant ever ran"), and the role state
@@ -146,11 +149,14 @@ async function computeLevel(repoId, level) {
  *
  * @param {string} repoId
  * @param {string} level
+ * @param {string} [version] - the repository's access version. A memo
+ *   entry computed under another version is stale: a grant landed (on this
+ *   replica or on another one) and the answer changed (#2498).
  */
-async function levelValue(repoId, level) {
+async function levelValue(repoId, level, version) {
   const entry = memo.get(repoId);
   const cached = entry && entry.levels[level];
-  if (cached && Date.now() - cached.at < HOLDERS_TTL_MS) {
+  if (cached && cached.version === version && Date.now() - cached.at < HOLDERS_TTL_MS) {
     // The memo HIT is the whole point of the service: the second and third
     // asking cost NOTHING. Logged, because a silent cache is invisible to
     // whoever wonders why the answer is the same twice.
@@ -165,11 +171,11 @@ async function levelValue(repoId, level) {
   }
 
   const generation = generations.get(repoId) || 0;
-  const value = await computeLevel(repoId, level);
+  const value = await computeLevel(repoId, level, version);
 
   if ((generations.get(repoId) || 0) === generation) {
     const bucket = memo.get(repoId) || { levels: {} };
-    bucket.levels[level] = { at: Date.now(), value };
+    bucket.levels[level] = { at: Date.now(), value, version };
     memo.set(repoId, bucket);
     pruneExpired();
     logger.info('OKF access: holders computed', {
@@ -214,8 +220,11 @@ async function holdersFor(repo, opts = {}) {
   const wanted = opts.levels && opts.levels.length ? opts.levels : LEVELS;
   const levels = {};
   const roleState = {};
+  // #2498 — the repository's access version: the cross-replica stamp that
+  // says "the access state moved since this answer was computed".
+  const version = repo.access_version;
   for (const level of wanted) {
-    const value = await levelValue(repoId, level);
+    const value = await levelValue(repoId, level, version);
     levels[level] = value;
     roleState[scopeFor(repoId, level)] = value.role_exists ? 'present' : 'missing';
   }
@@ -251,7 +260,7 @@ async function holdersFor(repo, opts = {}) {
  * @param {string} level
  */
 async function holdersAtLevel(repo, level) {
-  const value = await levelValue(repo.repo_id, level);
+  const value = await levelValue(repo.repo_id, level, repo.access_version);
   return {
     users: [...(value.users || []), ...(value.role_users || [])],
     groups: value.groups || []

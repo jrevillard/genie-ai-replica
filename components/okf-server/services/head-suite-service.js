@@ -883,30 +883,29 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
     // must not claim rows were "written and discarded" — the arms split on
     // whether anything was actually lost.
     const stallWhy = () => {
-      if (genTruncatedCalls && genParseFailures) {
-        return (
-          'response truncated at the token budget (finish_reason "length") on ' +
-          genTruncatedCalls +
-          ' of ' +
-          genCalls +
-          ' call(s); up to ' +
-          genRowsDiscarded +
-          ' rows were written and discarded'
-        );
-      }
       if (genTruncatedCalls) {
-        return (
+        // the shared prefix covers every truncation arm; the tail splits on
+        // whether the parse failures actually cost rows
+        const prefix =
           'response truncated at the token budget (finish_reason "length") on ' +
           genTruncatedCalls +
           ' of ' +
           genCalls +
-          ' call(s) — the truncated responses still parsed, nothing was discarded'
-        );
+          ' call(s)';
+        return genParseFailures
+          ? prefix + '; up to ' + genRowsDiscarded + ' rows were written and discarded'
+          : prefix + ' — the truncated responses still parsed, nothing was discarded';
       }
       if (genParseFailures) {
         return genParseFailures + ' of ' + genCalls + ' call(s) returned unparseable JSON and were discarded whole';
       }
       return null;
+    };
+    // #2589 review — one bind for both warn sites (the builder is a pure
+    // closure over stable counters; call once, spread once)
+    const bindStallWhy = () => {
+      const why = stallWhy();
+      return why ? { why } : {};
     };
     try {
       // temperature 0.7 (not the extraction default 0.0) — adversarial
@@ -1139,7 +1138,7 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
               // and "the budget cut the JSON mid-row" are different failures
               // with different remedies, and the counters alone could not
               // tell them apart.
-              ...(stallWhy() ? { why: stallWhy() } : {})
+              ...bindStallWhy()
             });
             break;
           }
@@ -1172,7 +1171,7 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
             repo_id: repoId,
             calls: genCalls,
             unmet,
-            ...(stallWhy() ? { why: stallWhy() } : {})
+            ...bindStallWhy()
           });
         }
       }

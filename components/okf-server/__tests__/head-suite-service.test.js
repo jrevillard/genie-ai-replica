@@ -5032,16 +5032,10 @@ describe('#2173 — the generation tally', () => {
 describe('#2589/#2590 — the truncation was silent and the hollow stall read as success', () => {
   const { logger } = require('../shared-lib/logger');
   // a REAL truncation shape: finish_reason "length", JSON cut mid-row
-  const truncatedResponse = () => ({
-    data: {
-      choices: [
-        {
-          finish_reason: 'length',
-          message: { content: '{"positive": [{"query": "breast cancer scree', model: 'test-model' }
-        }
-      ]
-    }
+  const choiceResponse = (finishReason, content) => ({
+    data: { choices: [{ finish_reason: finishReason, message: { content, model: 'test-model' } }] }
   });
+  const truncatedResponse = () => choiceResponse('length', '{"positive": [{"query": "breast cancer scree');
   const minimalAsk = { n_positive: 3, n_negative: 0, n_negative_random: 0, n_meta: 0, n_near_miss: 0 };
 
   beforeEach(() => {
@@ -5109,13 +5103,9 @@ describe('#2589/#2590 — the truncation was silent and the hollow stall read as
   });
 
   it('a parse failure WITHOUT truncation (finish_reason "stop") names the unparseable outcome — the why has two arms', async () => {
-    frontmatterService.vllmChatCompletions.mockResolvedValue({
-      data: {
-        choices: [
-          { finish_reason: 'stop', message: { content: 'I cannot help with that request.', model: 'test-model' } }
-        ]
-      }
-    });
+    frontmatterService.vllmChatCompletions.mockResolvedValue(
+      choiceResponse('stop', 'I cannot help with that request.')
+    );
     const suite = await svc.generateSuite('me', minimalAsk, {});
     const rej = logger.warn.mock.calls.filter((c) => c[0] === 'head-suite.generate.call_rejected').map((c) => c[1]);
     expect(rej.length).toBeGreaterThan(0);
@@ -5128,9 +5118,6 @@ describe('#2589/#2590 — the truncation was silent and the hollow stall read as
   });
 
   it('the CAP-EXIT stall path names the budget cut too — the interleaved shape must not go mute (#2589 review)', async () => {
-    const choiceResponse = (finishReason, content) => ({
-      data: { choices: [{ finish_reason: finishReason, message: { content, model: 'test-model' } }] }
-    });
     let call = 0;
     frontmatterService.vllmChatCompletions.mockImplementation(async () => {
       call += 1;
@@ -5163,17 +5150,10 @@ describe('#2589/#2590 — the truncation was silent and the hollow stall read as
   });
 
   it('a truncation whose JSON still parsed does not claim rows were "written and discarded" (#2589 review)', async () => {
-    const choiceResponse = (finishReason, content) => ({
-      data: { choices: [{ finish_reason: finishReason, message: { content, model: 'test-model' } }] }
-    });
     frontmatterService.vllmChatCompletions.mockImplementation(async () =>
       choiceResponse('length', '{"positive": [{"query": "the only positive", "reason": "sole"}]}')
     );
-    const suite = await svc.generateSuite(
-      'me',
-      { n_positive: 3, n_negative: 0, n_negative_random: 0, n_meta: 0, n_near_miss: 0 },
-      {}
-    );
+    const suite = await svc.generateSuite('me', minimalAsk, {});
     const stall = logger.warn.mock.calls.filter((c) => c[0] === 'head-suite.generate.no_progress').map((c) => c[1]);
     expect(stall.length).toBeGreaterThan(0);
     expect(stall[0].why).toContain('truncated');

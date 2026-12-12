@@ -479,7 +479,7 @@ def test_cross_user_refusal_reason_reduces_an_unknown_type_and_a_long_path():
     row["error"] = {
         "detail": [
             {"type": "sk_super_secret_value", "loc": ["body", "context"]},
-            {"type": "missing", "loc": ["body", "context", "authorized_repos", 3]},
+            {"type": "missing", "loc": ["body", "context", "requested_repos", 3]},
             {"type": "missing", "loc": ["body"] + ["context"] * 12},
         ]
     }
@@ -490,7 +490,7 @@ def test_cross_user_refusal_reason_reduces_an_unknown_type_and_a_long_path():
     assert "sk_super_secret_value" not in record["reason"]
     assert "?: body.context" in record["reason"]
     # A position stays a position; a path over the budget is cut with its marker.
-    assert "authorized_repos.3" in record["reason"]
+    assert "requested_repos.3" in record["reason"]
     assert "…" in record["reason"]
 
 

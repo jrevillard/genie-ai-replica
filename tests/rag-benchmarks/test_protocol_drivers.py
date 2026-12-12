@@ -1965,7 +1965,7 @@ def test_c_payload_field_names_are_nameable_in_a_refusal():
     }
     payload = drivers.c_payload_for_case(case, deadline_ms=1000, bearer="tok")
     keys = set(payload) | set(payload["context"])
-    for entry in payload["context"]["authorized_repos"]:
+    for entry in payload["context"]["requested_repos"]:
         keys |= set(entry)
     assert keys <= drivers.RUN_BODY_FIELD_NAMES, f"the nameable set misses {sorted(keys)}"
     # The seam's body prefix is part of the same vocabulary.

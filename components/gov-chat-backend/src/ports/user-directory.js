@@ -26,6 +26,10 @@
 //   (name, email, exactEmail, role or all), with the total match count for
 //   the pagination block. An empty term matches every user. Both paged
 //   methods reject a non-integer or negative limit/offset with a TypeError.
+// @property {(userKey: string) => Promise<{sub: string|null, issSub: string|null}|null>} findIdentity
+//   The OIDC subject and provisioning identifier of one user document, or
+//   null when no document carries that key. A field is null when the record
+//   never bound it, or was already erased.
 //
 // Implemented by the arangodb connector; injected by the host.
 module.exports = {};

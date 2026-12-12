@@ -138,6 +138,32 @@ describe('adapters/arangodb user-directory', () => {
     expectDeclaredBindsMatchBound(db);
   });
 
+  it('resolves one user identity by key', async () => {
+    const db = fakeDb([{ next: { sub: 'uuid-1', issSub: 'iss#sub' } }]);
+    const directory = createUserDirectory({ getDb: () => db });
+
+    await expect(directory.findIdentity('u1')).resolves.toEqual({ sub: 'uuid-1', issSub: 'iss#sub' });
+
+    const [template] = db.query.mock.calls[0];
+    expect(template.query).toContain('FOR u IN users');
+    expect(template.query).toContain('FILTER u._key == ');
+    expect(template.query).toContain('RETURN { sub: u.sub, issSub: u.iss_sub }');
+    expect(Object.values(template.bindVars)).toContain('u1');
+  });
+
+  it('answers null when no document carries the key', async () => {
+    const directory = createUserDirectory({ getDb: () => fakeDb([{ next: undefined }]) });
+    await expect(directory.findIdentity('missing')).resolves.toBeNull();
+  });
+
+  it('normalizes an unbound identity field to null', async () => {
+    const db = fakeDb([{ next: { sub: '', issSub: null } }]);
+    await expect(createUserDirectory({ getDb: () => db }).findIdentity('u1')).resolves.toEqual({
+      sub: null,
+      issSub: null
+    });
+  });
+
   it('resolves the db handle at call time, not at construction', async () => {
     let db = null;
     const directory = createUserDirectory({ getDb: () => db });

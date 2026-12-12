@@ -1,9 +1,10 @@
 'use strict';
 
-const { aql } = require('arangojs');
 const { logger, dbService, erasureTombstoneKey, createClientCredentialsMinter } = require('../shared-lib');
 const { NotFoundError } = require('../middleware/errors');
 const { GOV_PROFILE_SECTIONS } = require('../src/domain/user/jit-fields');
+const { createUserDirectory } = require('../src/adapters/arangodb/user-directory');
+const { createUserDeletionStore } = require('../src/adapters/arangodb/user-deletion-store');
 const userProvisioningService = require('./user-provisioning-service');
 const userProfileService = require('./user-profile-service');
 
@@ -39,6 +40,35 @@ function serviceAccountMinter() {
   return _serviceAccountMinter;
 }
 
+// The connectors of the user-directory and user-deletion-store ports, one set
+// per resolved Arango handle (a WeakMap, so a fresh handle in a test or a
+// reconnect gets its own), shape-checked when wired.
+const USER_DIRECTORY_METHODS = ['findIdentity'];
+const USER_DELETION_STORE_METHODS = ['eraseUser', 'removeDuplicatesByIssSub'];
+const _storesByDb = new WeakMap();
+
+function storesFor(db) {
+  let stores = _storesByDb.get(db);
+  if (!stores) {
+    stores = {
+      userDirectory: createUserDirectory({ getDb: () => db }),
+      deletionStore: createUserDeletionStore({ getDb: () => db })
+    };
+    for (const method of USER_DIRECTORY_METHODS) {
+      if (typeof stores.userDirectory[method] !== 'function') {
+        throw new TypeError(`user-directory does not implement the port (${method})`);
+      }
+    }
+    for (const method of USER_DELETION_STORE_METHODS) {
+      if (typeof stores.deletionStore[method] !== 'function') {
+        throw new TypeError(`user-deletion-store does not implement the port (${method})`);
+      }
+    }
+    _storesByDb.set(db, stores);
+  }
+  return stores;
+}
+
 // Gov-profile sections and email-adjacent state nulled by the GDPR erasure,
 // derived from the shared constant — a profile section added to
 // GOV_PROFILE_SECTIONS is written AND erased; a hand-copied list here would
@@ -70,20 +100,13 @@ const keycloakProxyService = {
    */
   async _resolveKeycloakUserId(userKey) {
     const db = await dbService.getConnection('default');
-    const cursor = await db.query(
-      aql`
-        FOR u IN users
-          FILTER u._key == ${userKey}
-          RETURN { sub: u.sub, issSub: u.iss_sub }
-      `
-    );
-    const user = await cursor.next();
+    const identity = await storesFor(db).userDirectory.findIdentity(userKey);
 
-    if (!user) {
+    if (!identity) {
       throw new NotFoundError(`User ${userKey} not found`);
     }
 
-    return { sub: user.sub || null, issSub: user.issSub || null };
+    return identity;
   },
 
   /**
@@ -239,6 +262,7 @@ const keycloakProxyService = {
     // If ArangoDB update fails, user is already deleted from Keycloak (defense-in-depth)
     const erasedKey = issSub ? erasureTombstoneKey(issSub) : null;
     const db = await dbService.getConnection('default');
+    const { deletionStore } = storesFor(db);
     // Whether the erasure UPDATE committed — a failure BEFORE it did must not
     // destroy the uploads (the database record is still intact and an
     // operator may repair the account); a failure AFTER it did must still
@@ -248,32 +272,7 @@ const keycloakProxyService = {
     // only by an operator retrying the erasure.
     let erasureCommitted = false;
     try {
-      await db.query(
-        aql`
-          FOR u IN users
-            FILTER u._key == ${userKey}
-            UPDATE u WITH MERGE({
-              deleted: true,
-              // Tombstone digest — contract: shared/lib/erasure-tombstone.js.
-              // Written BEFORE iss_sub is nulled below, so provisioning can
-              // recognize and refuse the erased subject instead of re-INSERTing
-              // it from the still-valid token. On an already-erased document
-              // (iss_sub already null, issSub not resolvable) the existing
-              // tombstone is kept — overwriting it with null would destroy the
-              // protection on an idempotent re-delete.
-              erased_key: ${erasedKey} == null ? u.erased_key : ${erasedKey},
-              erasedAt: DATE_ISO8601(DATE_NOW()),
-              updatedAt: DATE_ISO8601(DATE_NOW()),
-              email: null,
-              name: null,
-              sub: null,
-              iss: null,
-              iss_sub: null,
-              roles: [],
-              active: false
-            }, ${ERASURE_SECTION_NULLS}) IN users
-        `
-      );
+      await deletionStore.eraseUser(userKey, erasedKey, ERASURE_SECTION_NULLS);
       erasureCommitted = true;
       // The only eviction, and it runs as soon as the erasure has committed: a
       // provision that raced the erasure may have re-cached the pre-erasure
@@ -290,13 +289,7 @@ const keycloakProxyService = {
       // commit time; the provisioning re-check is the belt-and-suspenders.
       // The filter needs a non-null issSub — the null-issSub path (an
       // already-erased record) is tracked in #1458.
-      await db.query(
-        aql`
-          FOR u IN users
-            FILTER u.iss_sub == ${issSub} AND u._key != ${userKey}
-            REMOVE u IN users
-        `
-      );
+      await deletionStore.removeDuplicatesByIssSub(issSub, userKey);
       logger.info('[KeycloakProxy] User erased', { userKey });
     } catch (arangoError) {
       // A late duplicate-removal failure lands here with the erasure already

@@ -155,7 +155,12 @@ function makeGate(root) {
     const v = [];
     for (const file of walk(path.join(src, 'domain'))) {
       for (const { spec } of scan(file).imports) {
-        if (spec.startsWith('.') || path.isAbsolute(spec)) continue;
+        // A package, or shared-lib under ANY spelling (a relative
+        // '../../shared-lib' resolves like a library at runtime): domain/
+        // may depend on neither.
+        const isPackage = !spec.startsWith('.') && !path.isAbsolute(spec);
+        const isSharedLib = /(^|\/)shared(-lib|\/lib)(\/|$)/.test(spec);
+        if (!isPackage && !isSharedLib) continue;
         if (PURE_LIBS.includes(spec)) continue;
         v.push(`${relRoot(file)} -> ${spec}`);
       }
@@ -302,7 +307,8 @@ describe('architecture: import boundaries', () => {
 
   test('each rule detects a planted violation', () => {
     const dir = fixture({
-      'src/domain/a.js': "require('../adapters/arangodb/x');\nrequire('express');\nrequire('node:fs');\n",
+      'src/domain/a.js':
+        "require('../adapters/arangodb/x');\nrequire('express');\nrequire('node:fs');\nrequire('../../shared-lib');\n",
       'src/adapters/arangodb/x.js': "require('../../vllm/y');\nrequire('../../../config');\n",
       'src/adapters/vllm/y.js': '',
       'src/ports/p.js': "require('../host/h');\nrequire('arangojs');\n",

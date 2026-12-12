@@ -1,12 +1,17 @@
 'use strict';
 
 // Closure-based references for jest.mock hoisting compatibility.
-// The service only ever calls httpService.get — the read-only analytics
+// The service only ever calls apiClient.read — the read-only analytics
 // routes are the only ones it consumes.
 const mockGet = jest.fn();
 
-jest.mock('@/services/httpService', () => ({
-  get: (...args) => mockGet(...args)
+jest.mock('@/adapters/http', () => ({
+  read: (...args) => mockGet(...args),
+  create: jest.fn(),
+  replace: jest.fn(),
+  amend: jest.fn(),
+  remove: jest.fn(),
+  urlFor: (path) => '/api' + path
 }));
 
 // Mock window.APP_CONFIG for baseUrl resolution

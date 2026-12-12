@@ -1,4 +1,7 @@
-import httpService from './httpService';
+import { assertApiClient } from '../ports/api-client';
+import httpApiClient from '../adapters/http';
+
+const apiClient = assertApiClient(httpApiClient, ['amend', 'create', 'read', 'remove']);
 
 /**
  * Service for managing chat history and conversations.
@@ -25,7 +28,7 @@ class ChatHistoryService {
         searchTerm: options.searchTerm || ''
       };
 
-      const response = await httpService.get('/chat/conversations', { params });
+      const response = await apiClient.read('/chat/conversations', { params });
       return response.data;
     } catch (error) {
       console.error('Error fetching user conversations:', error);
@@ -40,7 +43,7 @@ class ChatHistoryService {
    */
   async getConversation(conversationId) {
     try {
-      const response = await httpService.get(`/chat/conversations/${conversationId}`);
+      const response = await apiClient.read(`/chat/conversations/${conversationId}`);
       return response.data;
     } catch (error) {
       console.error(`Error fetching conversation ${conversationId}:`, error);
@@ -63,7 +66,7 @@ class ChatHistoryService {
         throw new Error('Title or initial message is required');
       }
 
-      const response = await httpService.post('/chat/conversations', conversationData);
+      const response = await apiClient.create('/chat/conversations', conversationData);
       return response.data;
     } catch (error) {
       console.error('Error creating conversation:', error);
@@ -89,7 +92,7 @@ class ChatHistoryService {
         throw new Error('Conversation ID is required');
       }
 
-      const response = await httpService.patch(`/chat/conversations/${conversationId}`, updateData);
+      const response = await apiClient.amend(`/chat/conversations/${conversationId}`, updateData);
       return response.data;
     } catch (error) {
       console.error(`Error updating conversation ${conversationId}:`, error);
@@ -108,7 +111,7 @@ class ChatHistoryService {
         throw new Error('Conversation ID is required');
       }
 
-      const response = await httpService.delete(`/chat/conversations/${conversationId}`);
+      const response = await apiClient.remove(`/chat/conversations/${conversationId}`);
       return response.data;
     } catch (error) {
       console.error(`Error deleting conversation ${conversationId}:`, error);
@@ -133,7 +136,7 @@ class ChatHistoryService {
         newestFirst: options.newestFirst || false
       };
 
-      const response = await httpService.get(`/chat/conversations/${conversationId}/messages`, { params });
+      const response = await apiClient.read(`/chat/conversations/${conversationId}/messages`, { params });
       return response.data;
     } catch (error) {
       console.error(`Error fetching messages for conversation ${conversationId}:`, error);
@@ -157,7 +160,7 @@ class ChatHistoryService {
         throw new Error('Conversation ID is required');
       }
 
-      const response = await httpService.post(
+      const response = await apiClient.create(
         `/chat/conversations/${messageData.conversationId}/messages`,
         messageData
       );
@@ -186,7 +189,7 @@ class ChatHistoryService {
         params.parentFolderId = options.parentFolderId;
       }
 
-      const response = await httpService.get('/chat/folders', { params });
+      const response = await apiClient.read('/chat/folders', { params });
       return response.data;
     } catch (error) {
       console.error('Error fetching user folders:', error);
@@ -201,7 +204,7 @@ class ChatHistoryService {
    */
   async getFolder(folderId) {
     try {
-      const response = await httpService.get(`/chat/folders/${folderId}`);
+      const response = await apiClient.read(`/chat/folders/${folderId}`);
       return response.data;
     } catch (error) {
       console.error(`Error fetching folder ${folderId}:`, error);
@@ -225,7 +228,7 @@ class ChatHistoryService {
         throw new Error('Folder name is required');
       }
 
-      const response = await httpService.post('/chat/folders', folderData);
+      const response = await apiClient.create('/chat/folders', folderData);
       return response.data;
     } catch (error) {
       console.error('Error creating folder:', error);
@@ -247,7 +250,7 @@ class ChatHistoryService {
    */
   async updateFolder(folderId, updateData) {
     try {
-      const response = await httpService.patch(`/chat/folders/${folderId}`, updateData);
+      const response = await apiClient.amend(`/chat/folders/${folderId}`, updateData);
       return response.data;
     } catch (error) {
       console.error(`Error updating folder ${folderId}:`, error);
@@ -263,7 +266,7 @@ class ChatHistoryService {
    */
   async deleteFolder(folderId, deleteContents = false) {
     try {
-      const response = await httpService.delete(`/chat/folders/${folderId}`, {
+      const response = await apiClient.remove(`/chat/folders/${folderId}`, {
         params: { deleteContents }
       });
 
@@ -284,7 +287,7 @@ class ChatHistoryService {
    */
   async addConversationToFolder(folderId, conversationId) {
     try {
-      const response = await httpService.post(`/chat/folders/${folderId}/conversations/${conversationId}`);
+      const response = await apiClient.create(`/chat/folders/${folderId}/conversations/${conversationId}`);
       return response.data;
     } catch (error) {
       console.error(`Error adding conversation ${conversationId} to folder ${folderId}:`, error);
@@ -299,7 +302,7 @@ class ChatHistoryService {
    */
   async getConversationFolder(conversationId) {
     try {
-      const response = await httpService.get(`/chat/conversations/${conversationId}/folder`);
+      const response = await apiClient.read(`/chat/conversations/${conversationId}/folder`);
       return response.data;
     } catch (error) {
       if (error.response && error.response.status === 404) {
@@ -319,7 +322,7 @@ class ChatHistoryService {
    */
   async moveConversation(conversationId, sourceFolderId, targetFolderId) {
     try {
-      const response = await httpService.post(`/chat/conversations/${conversationId}/move`, {
+      const response = await apiClient.create(`/chat/conversations/${conversationId}/move`, {
         sourceFolderId,
         targetFolderId
       });
@@ -339,7 +342,7 @@ class ChatHistoryService {
    */
   async removeConversationFromFolder(conversationId, currentFolderId) {
     try {
-      const response = await httpService.delete(`/chat/folders/${currentFolderId}/conversations/${conversationId}`);
+      const response = await apiClient.remove(`/chat/folders/${currentFolderId}/conversations/${conversationId}`);
       return response.data;
     } catch (error) {
       console.error(`Error removing conversation ${conversationId} from folder ${currentFolderId}:`, error);

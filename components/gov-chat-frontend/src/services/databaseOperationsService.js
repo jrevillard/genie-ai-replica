@@ -1,5 +1,8 @@
 // services/databasOperationsService.js
-import httpService from './httpService';
+import { assertApiClient } from '../ports/api-client';
+import httpApiClient from '../adapters/http';
+
+const apiClient = assertApiClient(httpApiClient, ['create', 'read']);
 
 /**
  * Service for database management operations
@@ -13,7 +16,7 @@ export default {
    */
   async backupDatabase() {
     try {
-      return await httpService.post('/database/backup');
+      return await apiClient.create('/database/backup');
     } catch (error) {
       console.error('Error backing up database:', error);
       throw error;
@@ -28,7 +31,7 @@ export default {
    */
   async optimizeDatabase() {
     try {
-      return await httpService.post('/database/optimize');
+      return await apiClient.create('/database/optimize');
     } catch (error) {
       console.error('Error optimizing database:', error);
       throw error;
@@ -42,7 +45,7 @@ export default {
    */
   async getDatabaseStats() {
     try {
-      return await httpService.get('/admin/database/stats');
+      return await apiClient.read('/admin/database/stats');
     } catch (error) {
       console.error('Error getting database stats:', error);
       throw error;

@@ -249,17 +249,29 @@ describe('#2203 — the near-dup scan at scale', () => {
     // yields below come from the monotonic stub alone.
     const frozen = Date.now();
     const nowSpy = jest.spyOn(Date, 'now').mockImplementation(() => frozen);
+    const prev = db.query.getMockImplementation();
     try {
+      // A scan that THROWS must not leave the wall clock frozen for the
+      // rest of the file (the okf-server jest config restores nothing):
+      // the restore lives in this finally, and it must run even when the
+      // scan fails.
+      db.query.mockImplementation(async () => {
+        throw new Error('the database is down');
+      });
+      await expect(validationService.getValidationReport('repo-1')).rejects.toThrow('the database is down');
+
+      db.query.mockImplementation(prev);
       let reads = 0;
       const { yields } = await scanWithClock(sameLengthRows(120), {}, () => {
         reads += 1;
         return BigInt(reads * 100_000_000); // +100 ms per read
       });
-
       expect(yields).toBeGreaterThan(0);
     } finally {
+      db.query.mockImplementation(prev);
       nowSpy.mockRestore();
     }
+    expect(Date.now()).not.toBe(frozen); // the freeze is gone
   });
 
   test('the paged load walks the concept_id keyset, not an offset', async () => {
@@ -374,14 +386,109 @@ describe('#2203 — the near-dup scan at scale', () => {
       const report = await validationService.getValidationReport('repo-1');
 
       expect(report.load_complete).toBe(false);
-      expect(report.load_partial_reason).toBe('corpus_changed_or_row_unreadable');
+      expect(report.load_partial_reason).toBe('rows_missing');
       expect(report.rows_loaded).toBe(1);
       expect(report.rows_eligible).toBe(3);
       const { logger } = require('../shared-lib/logger');
       expect(logger.warn).toHaveBeenCalledWith(
-        expect.stringContaining('the report covers a different corpus than the one it started from'),
+        expect.stringContaining('the report did not cover every row of the repository'),
         expect.objectContaining({ repo_id: 'repo-1', loaded: 1, eligible: 3 })
       );
+    } finally {
+      db.query.mockImplementation(prev);
+    }
+  });
+
+  test('the count is taken AFTER the walk, so a row that appeared mid-report is caught', async () => {
+    // The count is a DETECTOR, not a snapshot: its job is to differ from
+    // the rows the walk read exactly when the walk missed a row. A row
+    // that appears while the walk is past it is missed — the count asked
+    // AFTER the walk sees it, the count asked BEFORE it does not. The mock
+    // below answers the count query with 2 only when it is asked after the
+    // page query.
+    const prev = db.query.getMockImplementation();
+    let pagesServed = 0;
+    db.query.mockImplementation(async (text) => {
+      if (String(text).includes('COLLECT WITH COUNT')) {
+        return { all: async () => (pagesServed > 0 ? [2] : [1]) };
+      }
+      pagesServed += 1;
+      return {
+        all: async () => [
+          {
+            concept_id: 'c1',
+            title: 'T',
+            is_index: false,
+            links: [],
+            issues: [],
+            sources: null,
+            body_head: 'x',
+            body_len: 10
+          }
+        ]
+      };
+    });
+    try {
+      const report = await validationService.getValidationReport('repo-1');
+
+      expect(report.rows_loaded).toBe(1);
+      expect(report.rows_eligible).toBe(2); // the count ran after the walk
+      expect(report.load_complete).toBe(false);
+    } finally {
+      db.query.mockImplementation(prev);
+    }
+  });
+
+  test('a report that covers MORE than the repository is stale, not partial', async () => {
+    // A row deleted after the walk read it leaves the report a superset of
+    // the repository: the rows it holds are the ones that still exist. The
+    // comparison is '>=' for that reason — '==' would call a stale report
+    // partial, and '<' would call a complete one partial.
+    const prev = db.query.getMockImplementation();
+    db.query.mockImplementation(async (text) => {
+      if (String(text).includes('COLLECT WITH COUNT')) return { all: async () => [2] };
+      return {
+        all: async () => [
+          {
+            concept_id: 'c1',
+            title: 'T',
+            is_index: false,
+            links: [],
+            issues: [],
+            sources: null,
+            body_head: 'x',
+            body_len: 10
+          },
+          {
+            concept_id: 'c2',
+            title: 'T',
+            is_index: false,
+            links: [],
+            issues: [],
+            sources: null,
+            body_head: 'x',
+            body_len: 10
+          },
+          {
+            concept_id: 'c3',
+            title: 'T',
+            is_index: false,
+            links: [],
+            issues: [],
+            sources: null,
+            body_head: 'x',
+            body_len: 10
+          }
+        ]
+      };
+    });
+    try {
+      const report = await validationService.getValidationReport('repo-1');
+
+      expect(report.rows_loaded).toBe(3);
+      expect(report.rows_eligible).toBe(2);
+      expect(report.load_complete).toBe(true);
+      expect(report.load_partial_reason).toBeNull();
     } finally {
       db.query.mockImplementation(prev);
     }

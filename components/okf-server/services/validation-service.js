@@ -420,13 +420,14 @@ async function loadRows(repo_id) {
 }
 
 /**
- * How many rows the load was ELIGIBLE to read — the same filter, counted.
+ * How many rows the repository holds NOW — the same filter, counted.
  *
  * The count is what makes the load's completeness checkable: the keyset
- * skips a row whose concept_id is missing or duplicated, and the corpus can
- * change between the pages. Both show up as a gap between this number and
- * the rows actually loaded — the report then says so (load_complete: false)
- * instead of passing a partial corpus off as the whole one.
+ * skips a row whose concept_id is missing (it sorts before every string and
+ * the walk never reaches it), and a row that appears while the walk is past
+ * it is missed too. Both show up as a gap between this number and the rows
+ * actually loaded — the report then says so (load_complete: false) instead
+ * of passing a partial corpus off as the whole one.
  */
 async function countEligibleRows(repo_id) {
   const db = await dbService.getConnection('default');
@@ -444,28 +445,23 @@ async function countEligibleRows(repo_id) {
 async function getValidationReport(repo_id) {
   return withSpan('okf.validation.report', async (span) => {
     span.setAttribute('okf.repo_id', repo_id);
-    // The corpus the report was ELIGIBLE to read, counted BEFORE the load:
-    // the walk reads the corpus as it is while it runs, so a count taken
-    // after it would measure a different snapshot. A gap between the two
-    // means the report covers something else than the whole repository —
-    // the corpus moved under the walk, or a row the walk cannot read (its
-    // concept_id is missing, so it sorts before every string and the
-    // keyset never reaches it).
-    const eligible = await countEligibleRows(repo_id);
     const rows = await loadRows(repo_id);
-    const loadComplete = rows.length === eligible;
+    // How many rows the repository holds NOW — counted AFTER the walk, so
+    // the comparison detects the rows the walk could NOT read: a row whose
+    // concept_id is missing, or a row that appeared while the walk was past
+    // it. '>=' and not '==': a row deleted after the walk read it leaves the
+    // report a SUPERSET of the repository — stale, not partial.
+    const eligible = await countEligibleRows(repo_id);
+    const loadComplete = rows.length >= eligible;
     if (!loadComplete) {
       // A WARN, like the near-dup partial: under an active import the
       // corpus moves under every report, and an ERROR per report would be
       // the log noise this MR exists to remove.
-      logger.warn(
-        'OKF validation load: the report covers a different corpus than the one it started from — it is partial',
-        {
-          repo_id,
-          loaded: rows.length,
-          eligible
-        }
-      );
+      logger.warn('OKF validation load: the report did not cover every row of the repository — it is partial', {
+        repo_id,
+        loaded: rows.length,
+        eligible
+      });
     }
     span.setAttribute('okf.concepts', rows.length);
     const report = await computeReport(rows);
@@ -484,7 +480,10 @@ async function getValidationReport(repo_id) {
       // when the corpus the report covers is not the repository the report
       // started from.
       load_complete: loadComplete,
-      load_partial_reason: loadComplete ? null : 'corpus_changed_or_row_unreadable',
+      // The DIRECTION of the gap, so a consumer can act: 'rows_missing'
+      // means the walk read fewer rows than the repository holds (a row it
+      // cannot read, or one that appeared mid-report).
+      load_partial_reason: loadComplete ? null : 'rows_missing',
       rows_loaded: rows.length,
       rows_eligible: eligible
     };

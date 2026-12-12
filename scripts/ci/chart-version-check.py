@@ -169,7 +169,7 @@ def branch_fork_point():
     # through to the last resort: the last two chart commits of HEAD, a
     # pair this change never made. It now says the range is out of
     # reach, and the job deepens and asks again.
-    unreadable = False
+    unreadable = []
     rc, refs = git(
         "for-each-ref", "--format=%(objectname) %(refname)", "refs/remotes/origin/"
     )
@@ -182,13 +182,13 @@ def branch_fork_point():
             if rc == 0 and base and base != head:
                 candidates.add(base)
             elif rc != 0:
-                unreadable = True
+                unreadable.append((tip, ref))
     if not candidates:
         rc, base = git("merge-base", "HEAD", "origin/main")
         if rc == 0 and base and base != head:
             candidates.add(base)
         elif rc != 0:
-            unreadable = True
+            unreadable.append((None, "origin/main"))
     if not candidates:
         if unreadable and git("rev-parse", "--is-shallow-repository")[1] == "true":
             # The checkout carries this change's own history — HEAD is
@@ -222,7 +222,26 @@ def branch_fork_point():
             key=lambda sha: git("show", "-s", "--format=%ct", sha)[1] or "0",
             reverse=True,
         )
-    return maximal[0]
+    selected = maximal[0]
+    # A candidate whose fork point could NOT be read may be the CLOSER
+    # parent: the fork point of another ref then stands in for it, and
+    # the range the gate judges carries that parent's stack — commits
+    # this change never made (#2396). A candidate that cannot be the
+    # closer parent is harmless: its tip is already in HEAD's history,
+    # or below the fork point that was read.
+    for tip, _ref in unreadable:
+        if tip is not None and (
+            is_ancestor(tip, head) or is_ancestor(tip, selected)
+        ):
+            continue
+        if git("rev-parse", "--is-shallow-repository")[1] == "true":
+            # The checkout carries this change's own history — HEAD is
+            # not grafted — so the missing fork point is a depth bound,
+            # not a fact about the branch: a deeper fetch resolves it.
+            if not head_is_grafted():
+                return OUT_OF_REACH
+        break
+    return selected
 
 
 def shallow_roots():
@@ -271,16 +290,16 @@ def head_is_grafted():
 def range_is_certified(bound, head):
     """Whether the range bound..head excludes what the head can see.
 
-    The range EXCLUDES the bound's ancestors. When the bound's chain is
-    cut above a cut the head's chain reached, the commits between the
-    two cuts are visible from the head and INVISIBLE from the bound: the
-    range then carries the shared history with the other side — the
-    cross-branch laundering the diff-base path exists to prevent — and
-    the read still SUCCEEDS, so the gate cannot tell a complete range
-    from a truncated one by reading it. The comparison is made on the
-    CUTS, not on the range's contents: every commit the checkout cut
-    the head's chain at must be an ancestor of the bound as well, or
-    the bound's exclusion set is short of what the range needs.
+    The range EXCLUDES the bound's ancestors. When the head's chain is
+    cut where the bound's is not, the change's own commits fall out of
+    the range — a truncated range, whose read SUCCEEDS and whose
+    contents are short, so the gate cannot tell it from a complete one
+    by reading it.
+
+    The comparison is made on the CUTS, not on the range's contents:
+    every commit the checkout cut the head's chain at must be an
+    ancestor of the bound as well, or the bound's exclusion set is
+    short of what the range needs.
     """
     for root in shallow_roots():
         if is_ancestor(root, head) and not is_ancestor(root, bound):
@@ -321,6 +340,15 @@ def chart_commits():
     """
     base = os.environ.get("CI_MERGE_REQUEST_DIFF_BASE_SHA")
     if base:
+        rc, resolved_base = git("rev-parse", "--verify", f"{base}^{{commit}}")
+        if rc != 0 or not resolved_base:
+            # The base is not in this checkout AT ALL: a merge request
+            # from a fork, whose diff base lives in the target project.
+            # No depth of history reaches a commit this repository does
+            # not carry — the answer is that the history is unreadable,
+            # not that the fetch was too shallow.
+            return UNREADABLE
+        base = resolved_base
         if ancestry_cut(base):
             # The base's own ancestry is cut: the range would carry the
             # shared history with the target branch (the cross-branch
@@ -335,6 +363,16 @@ def chart_commits():
         # unbumped change here.
         rc, tip = git("rev-parse", "--verify", "HEAD^2")
         head = tip if rc == 0 and tip else "HEAD"
+        if not head_is_grafted() and not is_ancestor(base, head):
+            # The diff base is not in this change's history: the range
+            # would carry the commits between the two histories — the
+            # shared trunk — which this change never made. No depth of
+            # history brings the base into the change's line, so this
+            # is not a fetch that is too shallow. (A grafted checkout
+            # cannot answer the question at all: its history stops at
+            # the graft, and the fetch that undoes the graft is the
+            # job's own deepening step.)
+            return UNREADABLE
         if not range_is_certified(base, head):
             # The base's chain is cut above a cut the head's chain
             # reached: the range would carry the shared history between
@@ -438,7 +476,8 @@ def main():
             "FAIL: the chart history this change lives in could not be read — "
             "the gate checked nothing.\n"
             "  A checkout without that history (a shallow clone, a grafted "
-            f"commit, a diff base in another project, a range longer than "
+            f"commit, a diff base in another project, a diff base that is "
+            f"not in this change's history, a range longer than "
             f"{history_bound()}) turns this check into a no-op, and a green "
             "pipeline would launder a missing version bump.\n"
             "  The chart:lint job fetches a bounded history before this step; "

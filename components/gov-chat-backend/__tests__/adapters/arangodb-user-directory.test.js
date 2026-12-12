@@ -24,8 +24,7 @@ function fakeDb(handlers = []) {
 function expectDeclaredBindsMatchBound(db) {
   for (const [query, boundVars = {}] of db.query.mock.calls) {
     // A query is either the rendered string or the aql template object.
-    const queryText = typeof query === 'string' ? query : query.query;
-    const bindVars = typeof query === 'string' ? boundVars : query.bindVars;
+    const [queryText, bindVars = {}] = typeof query === 'string' ? [query, boundVars] : [query.query, query.bindVars];
     // String literals first: an '@' inside one (an email pattern) is not a bind.
     const withoutLiterals = queryText.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g, "''");
     const declared = new Set(Array.from(withoutLiterals.matchAll(/(?<!@)@([A-Za-z_][A-Za-z0-9_]*)/g), (m) => m[1]));

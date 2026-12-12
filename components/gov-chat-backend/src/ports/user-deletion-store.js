@@ -20,12 +20,11 @@
 //   Erases the user document: flags it deleted, writes the tombstone digest
 //   (keeps an existing one when erasedKey is null), nulls the identity fields
 //   and every field of sectionNulls, and stamps erasedAt/updatedAt.
-// @property {(issSub: string|null, userKey: string) => Promise<void>} removeDuplicatesByIssSub
+// @property {(issSub: string, userKey: string) => Promise<void>} removeDuplicatesByIssSub
 //   Removes every user document carrying issSub except userKey -- the
-//   duplicate a racing provision inserted under the same identity. A null
-//   issSub means "the already-erased set": it matches every document whose
-//   iss_sub is null, so callers pass null only deliberately (the hazard is
-//   tracked in #1458).
+//   duplicate a racing provision inserted under the same identity. Never
+//   pass null: it matches every erased document, not one duplicate (the
+//   pre-existing hazard is tracked in #1458).
 //
 // Implemented by adapters/arangodb/user-deletion-store.
 // The connector's members are checked at wiring from a list in the service:

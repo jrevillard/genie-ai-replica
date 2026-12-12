@@ -40,31 +40,29 @@ function serviceAccountMinter() {
   return _serviceAccountMinter;
 }
 
-// The connectors of the user-directory and user-deletion-store ports, one set
-// per resolved Arango handle (a WeakMap, so a fresh handle in a test or a
-// reconnect gets its own), shape-checked when wired.
-const USER_DIRECTORY_METHODS = ['findIdentity'];
-const USER_DELETION_STORE_METHODS = ['eraseUser', 'removeDuplicatesByIssSub'];
-const _storesByDb = new WeakMap();
+// The connectors of the user-directory and user-deletion-store ports, shape-
+// checked on each build: the Arango handle is a fresh proxy per call, so
+// caching per handle buys nothing.
+const STORE_PORTS = [
+  { key: 'userDirectory', port: 'user-directory', create: createUserDirectory, methods: ['findIdentity'] },
+  {
+    key: 'deletionStore',
+    port: 'user-deletion-store',
+    create: createUserDeletionStore,
+    methods: ['eraseUser', 'removeDuplicatesByIssSub']
+  }
+];
 
 function storesFor(db) {
-  let stores = _storesByDb.get(db);
-  if (!stores) {
-    stores = {
-      userDirectory: createUserDirectory({ getDb: () => db }),
-      deletionStore: createUserDeletionStore({ getDb: () => db })
-    };
-    for (const method of USER_DIRECTORY_METHODS) {
-      if (typeof stores.userDirectory[method] !== 'function') {
-        throw new TypeError(`user-directory does not implement the port (${method})`);
+  const stores = {};
+  for (const { key, port, create, methods } of STORE_PORTS) {
+    const connector = create({ getDb: () => db });
+    for (const method of methods) {
+      if (typeof connector[method] !== 'function') {
+        throw new TypeError(`${port} does not implement the port (${method})`);
       }
     }
-    for (const method of USER_DELETION_STORE_METHODS) {
-      if (typeof stores.deletionStore[method] !== 'function') {
-        throw new TypeError(`user-deletion-store does not implement the port (${method})`);
-      }
-    }
-    _storesByDb.set(db, stores);
+    stores[key] = connector;
   }
   return stores;
 }

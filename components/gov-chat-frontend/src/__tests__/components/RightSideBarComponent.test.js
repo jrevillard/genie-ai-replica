@@ -226,7 +226,8 @@ jest.mock('../../utils/document-opener', () => ({
   ...jest.requireActual('../../utils/document-opener'),
   openOkfConcept: jest.fn(),
   openOkfSource: jest.fn(),
-  openRepositoryDocument: jest.fn()
+  openRepositoryDocument: jest.fn(),
+  resolveOkfRepoId: jest.fn()
 }));
 jest.mock('../../services/notificationService', () => ({
   __esModule: true,
@@ -250,12 +251,64 @@ describe('CAP-3 okf-concept sidebar branch', () => {
     expect(wrapper.emitted('open-document')).toHaveLength(1);
   });
 
-  it('openDocument degrades an identity-less concept to the info notice', async () => {
+  it("openDocument resolves an identity-less concept's repository live (#2184)", async () => {
     const wrapper = mountSidebar();
+    documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: 'repo-7', status: 'resolved' });
+    documentOpener.openOkfConcept.mockResolvedValueOnce(undefined);
+    await wrapper.vm.openDocument({ id: 'old_concept', source: 'okf-concept', repoId: null, url: '' });
+    expect(documentOpener.resolveOkfRepoId).toHaveBeenCalledWith('old_concept');
+    expect(documentOpener.openOkfConcept).toHaveBeenCalledWith('repo-7', 'old_concept');
+    expect(notificationService.info).not.toHaveBeenCalled();
+  });
+
+  it('openDocument degrades a concept whose live resolution finds no repository to the info notice', async () => {
+    const wrapper = mountSidebar();
+    documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: null, status: 'unavailable' });
     await wrapper.vm.openDocument({ id: 'old_concept', source: 'okf-concept', repoId: null, url: '' });
     expect(documentOpener.openOkfConcept).not.toHaveBeenCalled();
-    expect(notificationService.info).toHaveBeenCalled();
+    // The FALLBACK text, not the key: vue-i18n 9's legacy $t reads a string
+    // second argument as a LOCALE override, so the message must go through
+    // the translate() shape that answers the fallback on a miss.
+    expect(notificationService.info).toHaveBeenCalledWith('This source is not available to view.');
     expect(wrapper.emitted('open-document')).toBeUndefined();
+  });
+
+  it('openDocument grafts NOTHING onto the row — the store owns that write', async () => {
+    const wrapper = mountSidebar();
+    const doc = { id: 'old_concept', source: 'okf-concept', repoId: null };
+    documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: 'repo-7', status: 'resolved' });
+    documentOpener.openOkfConcept.mockResolvedValueOnce(undefined);
+    const commitSpy = jest.spyOn(wrapper.vm.$store, 'commit');
+    await wrapper.vm.openDocument(doc);
+    // No direct write on the row, and no conversation mutation: the store's
+    // patchSource reaches only the sidebar's rows and the LAST message's
+    // sources, so a click-path graft would leave two copies of one
+    // citation on a restored transcript.
+    expect(doc.repoId).toBeNull();
+    expect(commitSpy).not.toHaveBeenCalledWith('conversation/patchSource', expect.anything());
+    commitSpy.mockRestore();
+  });
+
+  it('openDocument answers the generic open error when the live resolution FAILS (#2184 review)', async () => {
+    const wrapper = mountSidebar();
+    documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: null, status: 'failed' });
+    await wrapper.vm.openDocument({ id: 'old_concept', source: 'okf-concept', repoId: null, url: '' });
+    // A transport failure proves nothing about availability: the sidebar
+    // must not claim the source is gone.
+    expect(notificationService.info).not.toHaveBeenCalled();
+    expect(notificationService.error).toHaveBeenCalledWith('Could not open the document');
+    expect(wrapper.emitted('open-document')).toBeUndefined();
+  });
+
+  it('openDocument answers the generic open error when the resolution meets a rejected session', async () => {
+    const wrapper = mountSidebar();
+    // A rejected session is the resolver's `failed` arm (every throw maps there).
+    documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: null, status: 'failed' });
+    await wrapper.vm.openDocument({ id: 'old_concept', source: 'okf-concept', repoId: null, url: '' });
+    // Silence is never an answer: a 401 whose redirect never fires must
+    // still be surfaced.
+    expect(notificationService.info).not.toHaveBeenCalled();
+    expect(notificationService.error).toHaveBeenCalled();
   });
 
   it('openDocument opens an external url with noopener — the opener must not leak to it', async () => {
@@ -333,7 +386,7 @@ describe('CAP-4 sidebar origin rows', () => {
 // the parent (one instance for both surfaces), so the click only EMITS.
 // ===========================================================================
 describe('W9 sidebar browse affordance', () => {
-  it('renders the browse affordance on a working concept card and none without repo identity', () => {
+  it('renders the browse affordance on every concept card with a concept id — repo-less included (#2184)', () => {
     const wrapper = mountSidebar({
       relatedDocuments: [
         { id: 'working', title: 'Working', source: 'okf-concept', repoId: 'repo-1' },
@@ -342,9 +395,9 @@ describe('W9 sidebar browse affordance', () => {
       ]
     });
     const browses = wrapper.findAll('.document-browse-btn');
-    expect(browses.length).toBe(1);
+    expect(browses.length).toBe(2);
     expect(browses[0].attributes('data-testid')).toBe('document-browse-0');
-    expect(wrapper.findAll('[data-testid="document-browse-1"]').length).toBe(0);
+    expect(browses[1].attributes('data-testid')).toBe('document-browse-1');
     expect(wrapper.findAll('[data-testid="document-browse-2"]').length).toBe(0);
     wrapper.unmount();
   });
@@ -360,11 +413,15 @@ describe('W9 sidebar browse affordance', () => {
     wrapper.unmount();
   });
 
-  it('canBrowseSource mirrors the answer-card predicate', () => {
+  it('canBrowseSource mirrors the answer-card predicate — a repo-less row still browses (#2184)', () => {
     const wrapper = mountSidebar();
     expect(wrapper.vm.canBrowseSource({ id: 'c', source: 'okf-concept', repoId: 'r' })).toBe(true);
-    expect(wrapper.vm.canBrowseSource({ id: 'c', source: 'okf-concept', repoId: null })).toBe(false);
+    expect(wrapper.vm.canBrowseSource({ id: 'c', source: 'okf-concept', repoId: null })).toBe(true);
     expect(wrapper.vm.canBrowseSource({ id: 'doc', url: '/api/files/doc' })).toBe(false);
+    // The store's terminal "unavailable" marker keeps the affordance off.
+    expect(wrapper.vm.canBrowseSource({ id: 'c', source: 'okf-concept', repoId: 'r', titleResolved: false })).toBe(
+      false
+    );
     wrapper.unmount();
   });
 });

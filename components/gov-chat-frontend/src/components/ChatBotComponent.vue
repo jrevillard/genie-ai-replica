@@ -341,11 +341,13 @@
                         </button>
                       </template>
                     </div>
-                    <!-- W9 (concept tree browse): the browse affordance on a
-                         WORKING okf-concept card (repo identity present) — a
-                         sibling of the card button, never nested inside it.
-                         No repo identity (pre-CAP-1 row) or a legacy
-                         document: no affordance, no dead entry. -->
+                    <!-- W9 (concept tree browse): the browse affordance on an
+                         okf-concept card that names its concept — a sibling
+                         of the card button, never nested inside it. A
+                         repo-less row (pre-CAP-1) resolves its repository
+                         live at the click (#2184); a legacy document, a row
+                         without a concept id and a row the store settled as
+                         unavailable get no affordance, no dead entry. -->
                     <div v-if="canBrowseSource(d)" class="answer-source-browse">
                       <button
                         type="button"
@@ -758,6 +760,8 @@ import {
   openRepositoryDocument,
   openOkfConcept,
   openOkfSource,
+  resolveOkfRepoId,
+  okfRepoFailureNotice,
   fileTypeBadge
 } from '../utils/document-opener.js';
 import {
@@ -1528,18 +1532,44 @@ export default {
       // CAP-3 (chat-source resolution): an OKF concept has no doc-repository
       // file — the /api/files family 404s it by construction. Concepts open
       // as rendered markdown through okf-server under the caller's own
-      // scope; a concept without repo identity (persisted pre-CAP-1 row) or
-      // an unavailable one (restricted / retracted / deleted) degrades to an
-      // honest notice, never a dead link or a generic error.
+      // scope; a concept without repo identity (a persisted pre-CAP-1 row)
+      // RESOLVES its repository live (#2184), and a concept the server
+      // refuses (restricted / retracted / deleted) degrades to an honest
+      // notice, never a dead link or a generic error.
       if (isOkfConceptSource(doc)) {
-        if (!doc.repoId || !doc.id) {
+        // A row the store settled as DEFINITIVELY unavailable (restricted /
+        // retracted / deleted) never re-queries the resolver, and a row
+        // without a concept id has nothing to open.
+        if (doc.titleResolved === false || !doc.id) {
           notificationService.info(
             this.translate('chatbot.okfSourceUnavailable', 'This source is not available to view.')
           );
           return;
         }
+        // ONE concept key for the whole row: the resolution and the open
+        // must address the SAME concept, or the resolver validates one
+        // while the open asks for another (the mobile twin's rule).
+        const conceptId = doc.conceptId || doc.id;
+        let repoId = doc.repoId;
+        if (!repoId) {
+          const outcome = await resolveOkfRepoId(conceptId);
+          if (!outcome.repoId) {
+            this.notifyOkfRepoFailure(outcome.status);
+            return;
+          }
+          repoId = outcome.repoId;
+          // The row keeps NO graft. The store's repair dispatch owns that
+          // write at LOAD time (it reaches every message's sources); on a
+          // live answer it never runs, and the mobile twin writes back
+          // neither. A click-path write would have to go through the
+          // store's patchSource, which reaches only the sidebar's rows and
+          // the LAST message's sources — on a restored transcript (whose
+          // rows are per-message copies) that would leave two copies of one
+          // citation, one with a repository and one without. One cheap
+          // resolve-repo call per tap is the smaller cost.
+        }
         try {
-          await openOkfConcept(doc.repoId, doc.id);
+          await openOkfConcept(repoId, conceptId);
         } catch (err) {
           if (err && err.code === 'OKF_CONCEPT_UNAVAILABLE') {
             notificationService.info(
@@ -1592,23 +1622,57 @@ export default {
       }
     },
 
+    // The ONE answer a surface owes when a repository could not be
+    // resolved (#2184): the honest notice for a refusal, the generic open
+    // error for anything else (a failure proves nothing about availability,
+    // and an unanswered click is never an answer).
+    notifyOkfRepoFailure(status) {
+      const notice = okfRepoFailureNotice(status);
+      const message = this.translate(notice.key, notice.fallback);
+      if (notice.level === 'info') notificationService.info(message);
+      else notificationService.error(message);
+    },
+
     // ── W9 (concept tree browse) ─────────────────────────────────────────
     // canBrowseSource is the SHARED predicate (utils/okfCitation.js — one
-    // definition for both surfaces, review r0): a WORKING okf-concept row
-    // with repo identity; a pre-CAP-1 row never renders a dead affordance.
+    // definition for both surfaces, review r0): an okf-concept row that
+    // names its concept; a legacy document never renders a dead affordance.
     canBrowseSource,
 
     // Opens the shared modal at the cited concept (the okf store resets the
     // slice, starts the progressive index assembly and the first CAP-2 hop).
-    browseSourceTree(doc) {
+    // A row that carries NO repo identity (#2184 — the mobile opener's
+    // behaviour) resolves the repository LIVE through okf-server before the
+    // browser opens; an unresolved row answers the shared table
+    // (notifyOkfRepoFailure): the honest notice for a refusal, the generic
+    // open error for anything else.
+    // The ONE resolution point for BOTH surfaces: the sidebar emits
+    // browse-document into handleBrowseDocument, which lands here.
+    async browseSourceTree(doc) {
       if (!this.canBrowseSource(doc)) return;
+      let repoId = doc.repoId;
+      const bundleVersion = doc.bundleVersion;
+      // ONE concept key for the whole row (the resolution and the browser
+      // must address the same concept).
+      const conceptId = doc.conceptId || doc.id;
+      if (!repoId) {
+        const outcome = await resolveOkfRepoId(conceptId);
+        if (!outcome.repoId) {
+          this.notifyOkfRepoFailure(outcome.status);
+          return;
+        }
+        repoId = outcome.repoId;
+        // The row keeps NO graft — see the open path's note: the store's
+        // repair dispatch owns that write.
+        // The resolution carries NO version pin: the resolver answers the
+        // CURRENT bundle, and pinning to it could never produce a verdict
+        // (the mobile opener's rule, okf_citation_open.dart).
+      }
       // The citation's version rides as the pin (#2113): the browser flags
       // the drift when the repository moved past the cited text.
       this.$store.dispatch(
         'okf/openConceptBrowser',
-        doc.bundleVersion
-          ? { repoId: doc.repoId, conceptId: doc.id, bundleVersion: doc.bundleVersion }
-          : { repoId: doc.repoId, conceptId: doc.id }
+        bundleVersion ? { repoId, conceptId, bundleVersion } : { repoId, conceptId }
       );
     },
 

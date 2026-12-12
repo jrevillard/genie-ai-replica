@@ -6604,8 +6604,17 @@ chart:parity:
     # set for mayDiffer — the two surfaces agree on the contract, not on a
     # literal, the same posture the budget knobs ship. The floor was one
     # below its own count (the tree that recorded 422 measures 423) —
-    # 423 is the measured count.
-    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=423
+    # 423 was the measured count. The corpus split (#2464) moved it
+    # 423 → 430 by net +7, re-measured on the render, not derived
+    # (--min-compared=430 passes, 431 fails): the agent block stopped
+    # forwarding the RETRIEVER_*/RERANKING_*/TEI_*/CORPUS_* rows and the
+    # run-store Job's ARANGO_DB left, while the retrieval-service block
+    # gained RETRIEVER_ARANGO_K and RETRIEVER_ARANGO_SCORE_THRESHOLD and
+    # its previously composeOnly/notRead rows became compared, and
+    # AGENT_RETRIEVAL_SERVICE_URL joined as mayDiffer (not counted).
+    # When in doubt, trust the measurement: run the gate with the floor
+    # one above and one below.
+    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=430
     # Gate (c) of the parity manifest (the chart-CI half — the
     # config-validator suite is static and renders nothing): the agent
     # render above carries every non-waived agent-read knob under the

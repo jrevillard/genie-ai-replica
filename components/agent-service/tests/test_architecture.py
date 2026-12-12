@@ -99,6 +99,7 @@ SERVICE_LAYOUT = Layout(
         "capabilities.model",
         "capabilities.memory",
         "capabilities.sources",
+        "capabilities.score_calibration",
     ),
     leaf_adapters="capabilities.adapters",
     capability="capabilities.search_knowledge",
@@ -117,6 +118,7 @@ PYDANTIC_AI_DRIVER = "agent.runtimes.pydantic_ai"
 # What the core and the adapters exchange.
 PORTS = (
     "agent.lane",
+    "agent.scope",
     "capabilities.contract",
     "capabilities.identifiers",
     "capabilities.model",
@@ -231,6 +233,10 @@ KNOWN_ADAPTER_IMPORTERS = {
 # measurement import would have been invisible.
 KNOWN_MEASUREMENT_EDGES = {
     ("measurement.probe", "assembly"),
+    # The probe derives the scope-cache key for its own bearer: the tenant
+    # is normalized through the SAME issuer home the ingress uses, so two
+    # aliases of one realm are one partition there too.
+    ("measurement.probe", "auth"),
     ("measurement.probe", "capabilities.adapters"),
     ("measurement.v06_harness", "capabilities.adapters"),
     ("measurement.s05_pipeline_comparison", "assembly"),
@@ -1172,3 +1178,38 @@ def test_the_rules_go_red_on_a_planted_violation(tmp_path: Path) -> None:
         _internal_violations(root, core_modules(), tuple(_other_layers(layout)), _graph(package, with_libraries=False))
         == set()
     )
+
+
+# The corpus split's rule: the corpus adapters are gone and stay gone.
+# A planted module importing one is reported (the ratchet's shape), and
+# the real tree carries none of them.
+_CORPUS_ADAPTERS = ("arango_retrieval", "tei_reranking", "tei_embedding", "query_instruction", "chunks")
+
+
+def test_a_planted_import_of_a_deleted_corpus_adapter_is_reported(tmp_path: Path) -> None:
+    package = tmp_path / "fakepkg"
+    package.mkdir()
+    _plant(package, "adapters/__init__.py", "")
+    for name in _CORPUS_ADAPTERS:
+        _plant(package, f"adapters/{name}.py", "")
+    _plant(
+        package,
+        "adapters/sneak.py",
+        "from fakepkg.adapters.arango_retrieval import ArangoRetrievalAdapter\n",
+    )
+    forbidden = tuple(f"adapters.{name}" for name in _CORPUS_ADAPTERS)
+    assert _internal_violations(package.name, ["adapters.sneak"], forbidden, _graph(package, with_libraries=False)) == {
+        ("adapters.sneak", "adapters.arango_retrieval")
+    }
+    # The repair proves the report came from the import: a clean module is clean.
+    _plant(package, "adapters/sneak.py", "from fakepkg.adapters import x\n")
+    _plant(package, "adapters/x.py", "")
+    assert (
+        _internal_violations(package.name, ["adapters.sneak"], forbidden, _graph(package, with_libraries=False))
+        == set()
+    )
+
+
+def test_the_corpus_adapters_do_not_exist() -> None:
+    for name in _CORPUS_ADAPTERS:
+        assert not (SERVICE / "capabilities" / "adapters" / f"{name}.py").exists(), name

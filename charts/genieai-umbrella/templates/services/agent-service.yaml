@@ -263,14 +263,12 @@
 {{- $addressEnv := list
     (dict "name" "ARANGO_URL" "value" (include "genieai-umbrella.arangoURL" .))
     (dict "name" "ARANGO_DB" "value" ($agentStore.database | default "genie-agent" | toString))
-    (dict "name" "CORPUS_ARANGO_DB" "value" ($dataArangodb.database | default "_system" | toString))
     (dict "name" "ARANGO_USERNAME" "value" ($agentStore.user | default "agent-service" | toString))
     (dict "name" "ARANGO_GRAPH_NAME" "value" (index $opeaRetriever "arangoGraphName" | default "GRAPH" | toString))
     (dict "name" "AGENT_DOCREPO_URL" "value" (include "genieai-umbrella.serviceURL" (dict "root" . "name" "document-repository" "port" 80)))
     (dict "name" "OKF_ENABLED" "value" (ternary "1" "0" $okfEnabled))
     (dict "name" "AGENT_OKF_URL" "value" $okfUrl)
-    (dict "name" "TEI_EMBEDDING_ENDPOINT" "value" $embeddingEndpoint)
-    (dict "name" "TEI_RERANKING_ENDPOINT" "value" $rerankerEndpoint)
+    (dict "name" "AGENT_RETRIEVAL_SERVICE_URL" "value" (include "genieai-umbrella.serviceURL" (dict "root" . "name" "retrieval-service" "port" 7010)))
     (dict "name" "VLLM_ENDPOINT" "value" $llmEndpoint)
     (dict "name" "VLLM_TRANSLATION_ENDPOINT" "value" $translationEndpoint)
     (dict "name" "OTEL_EXPORTER_OTLP_ENDPOINT" "value" (include "genieai-umbrella.otlpEndpoint" .))
@@ -412,33 +410,14 @@ error. */ -}}
   constants this template's head describes, with no values key anywhere
   in the chart; a Kubernetes deployment overrides one through the tier's
   own operator rows (agent.server.env), which merge LAST and win. */ -}}
+{{- /* The two calibration rows stay the agent's: no consumer in
+  retrieval-service computes a confidence, so the confidence-time mapping
+  lives here (capabilities/score_calibration.py). Every other member of the
+  family is retrieval-service's deployment configuration now (ADR
+  agentic-018 T5). */ -}}
 {{- $knobEnv := list
-    (dict "name" "RETRIEVER_ARANGO_SEARCH_MODE" "value" ($opeaRetriever.retrieverArangoSearchMode | default "vector" | toString))
-    (dict "name" "RETRIEVER_ARANGO_SEARCH_START" "value" ($opeaRetriever.retrieverArangoSearchStart | default "chunk" | toString))
-    (dict "name" "RETRIEVER_ARANGO_DISTANCE_STRATEGY" "value" ($opeaRetriever.retrieverArangoDistanceStrategy | default "COSINE" | toString))
-    (dict "name" "RETRIEVER_ARANGO_FILTER_STRATEGY" "value" ($opeaRetriever.retrieverArangoFilterStrategy | default "OR" | toString))
-    (dict "name" "RETRIEVER_ARANGO_K" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverArangoK "default" "20")))
-    (dict "name" "RETRIEVER_ARANGO_SCORE_THRESHOLD" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverArangoScoreThreshold "default" "0.2")))
-    (dict "name" "RETRIEVER_HYBRID_RETRIEVAL_ENABLED" "value" (include "genieai-umbrella.boolEnvValue" (dict "value" $opeaRetriever.retrieverHybridRetrievalEnabled "default" true)))
-    (dict "name" "RETRIEVER_HYBRID_RRF_K" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverHybridRrfK "default" "60")))
-    (dict "name" "RETRIEVER_HYBRID_BM25_CANDIDATES" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverHybridBm25Candidates "default" "50")))
-    (dict "name" "RETRIEVER_HYBRID_DENSE_WEIGHT" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverHybridDenseWeight "default" "1.0")))
-    (dict "name" "RETRIEVER_HYBRID_LEXICAL_WEIGHT" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverHybridLexicalWeight "default" "1.0")))
-    (dict "name" "RETRIEVER_HYBRID_BM25_ANALYZER" "value" ($opeaRetriever.retrieverHybridBm25Analyzer | default "text_en" | toString))
-    (dict "name" "RERANKING_STRATEGY" "value" ($opeaRetriever.rerankingStrategy | default "slice" | toString))
-    (dict "name" "RERANKING_THRESHOLD" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaChatqna.rerankingThreshold "default" "0.75")))
-    (dict "name" "RERANKER_TOP_N" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaChatqna.rerankerTopN "default" "3")))
     (dict "name" "RERANKER_SCORE_CALIBRATION" "value" ($opeaChatqna.rerankerScoreCalibration | default "none" | toString))
     (dict "name" "RERANKER_SCORE_TEMPERATURE" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaChatqna.rerankerScoreTemperature "default" "1.0")))
-    (dict "name" "NOVELTY_SIGMOID_A" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaReranker.noveltySigmoidA "default" "20.0")))
-    (dict "name" "NOVELTY_SIGMOID_B" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaReranker.noveltySigmoidB "default" "0.25")))
-    (dict "name" "CONTEXT_DECAY_FACTOR" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaReranker.contextDecayFactor "default" "0.0025")))
-    (dict "name" "MIN_VALUE_THRESHOLD" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaReranker.minValueThreshold "default" "-1.0")))
-    (dict "name" "MODEL_RERANK_TIMEOUT_SECONDS" "value" "300")
-    (dict "name" "MODEL_CONNECT_TIMEOUT_SECONDS" "value" "30")
-    (dict "name" "MODEL_HUB_EMBED_TIMEOUT_SECONDS" "value" "600")
-    (dict "name" "TEI_EMBED_MODEL" "value" ($opeaEmbedding.modelId | default "BAAI/bge-large-en-v1.5" | toString))
-    (dict "name" "EMBEDDING_QUERY_INSTRUCTIONS" "value" ($opeaEmbedding.queryInstructions | default "" | toString))
 -}}
 {{- /* The secrets the operator provides: the agent's OWN ArangoDB
   credential (ADR-017 D2 - the least-privilege user the migrate tier
@@ -456,40 +435,6 @@ error. */ -}}
   is a hard install error there, not the last-wins merge plain kubectl
   performs (issue #1362). */ -}}
 {{- $finalEnv := include "genieai-umbrella.envRowsDedupe" (concat $addressEnv $budgetEnv $tuningEnv $knobEnv $secretEnv $existingRows | toJson) | fromJsonArray -}}
-{{- /* The knobs the agent's adapter refuses at load, judged on the FINAL
-  merged env: the recorded retrieval surface accepts ONE value for three
-  of the shared keys (search mode vector, search start chunk, distance
-  strategy COSINE) and a closed two-value set for the filter strategy
-  (AND, OR) — env_config.py refuses every other value with a boot
-  error naming the knob, and the operator's own agent.server.env rows
-  win the merge above, so a guard on the values keys alone would let a
-  documented override install a pod that crash-loops. The sweep reads
-  the row that actually ships, whatever surface set it, and refuses the
-  render by name — an install error is the earliest a wrong value can be
-  learned, and the whole sweep lives INSIDE the agent gate, so a legacy
-  tier running these values with the agent off renders untouched. */ -}}
-{{- range $row := $finalEnv -}}
-{{- $name := index $row "name" -}}
-{{- if not (hasKey $row "value") -}}
-{{- if has $name (list "RETRIEVER_ARANGO_SEARCH_MODE" "RETRIEVER_ARANGO_SEARCH_START" "RETRIEVER_ARANGO_DISTANCE_STRATEGY") -}}
-{{- fail (printf "%s is carried by a Secret reference, but the agent's adapter reads it as a literal and refuses every value but its one recorded one - these three knobs must ride a literal row." $name) -}}
-{{- end -}}
-{{- continue -}}
-{{- end -}}
-{{- $value := toString (index $row "value") -}}
-{{- if and (eq $name "RETRIEVER_ARANGO_SEARCH_MODE") (ne $value "vector") -}}
-{{- fail (printf "the agent pod would receive RETRIEVER_ARANGO_SEARCH_MODE=%q, but the agent's recorded retrieval surface serves vector only (the adapter refuses every other mode at load) - fix the winning row (an agent.server.env override, or the opea.retriever.retrieverArangoSearchMode values key), or switch the agent tier off." $value) -}}
-{{- end -}}
-{{- if and (eq $name "RETRIEVER_ARANGO_SEARCH_START") (ne $value "chunk") -}}
-{{- fail (printf "the agent pod would receive RETRIEVER_ARANGO_SEARCH_START=%q, but the agent's recorded retrieval surface starts every search at chunk (the adapter refuses every other start at load) - fix the winning row (an agent.server.env override, or the opea.retriever.retrieverArangoSearchStart values key), or switch the agent tier off." $value) -}}
-{{- end -}}
-{{- if and (eq $name "RETRIEVER_ARANGO_DISTANCE_STRATEGY") (ne $value "COSINE") -}}
-{{- fail (printf "the agent pod would receive RETRIEVER_ARANGO_DISTANCE_STRATEGY=%q, but the agent's recorded retrieval surface measures distance by COSINE (the adapter refuses every other strategy at load) - fix the winning row (an agent.server.env override, or the opea.retriever.retrieverArangoDistanceStrategy values key), or switch the agent tier off." $value) -}}
-{{- end -}}
-{{- if and (eq $name "RETRIEVER_ARANGO_FILTER_STRATEGY") (not (or (eq $value "AND") (eq $value "OR"))) -}}
-{{- fail (printf "the agent pod would receive RETRIEVER_ARANGO_FILTER_STRATEGY=%q, but the agent's recorded retrieval surface accepts AND or OR only (the adapter refuses every other strategy at load) - fix the winning row, or switch the agent tier off." $value) -}}
-{{- end -}}
-{{- end -}}
 {{- /* The PIN lives in the merge, not the helper: sprig merge keeps a
   NON-EMPTY existing value, so an operator's tag wins verbatim and the
   composed tag lands only when the values' tag is empty — the same
@@ -675,6 +620,16 @@ spec:
       ports:
         - protocol: TCP
           port: 8080
+    # The retrieval-service (AGENT_RETRIEVAL_SERVICE_URL): the corpus
+    # reads. Peer half of that service's ingress row - one without the
+    # other passes every render gate and silently drops the traffic.
+    - to:
+        - podSelector:
+            matchLabels:
+              genieai.io/component: retrieval-service
+      ports:
+        - protocol: TCP
+          port: 7010
     # Data tier: ArangoDB (8529) — pending verified peer labels.
     # Same port-scoped pattern as the backend's data-tier egress.
     - to:
@@ -694,8 +649,8 @@ spec:
     {{- if and (eq $gpuMode "external") $gpuNodeHost }}
 {{- include "genieai-umbrella.opeaGpuEgressRule" . | nindent 4 }}
     {{- else if eq $gpuMode "in-cluster" }}
-    # In-cluster GPU models (VLLM_ENDPOINT, TEI_EMBEDDING_ENDPOINT,
-    # TEI_RERANKING_ENDPOINT, VLLM_TRANSLATION_ENDPOINT). The model
+    # In-cluster GPU models (VLLM_ENDPOINT,
+    # VLLM_TRANSLATION_ENDPOINT). The model
     # Deployments carry `app: <name>` pod labels, not the
     # genieai.io/component convention.
     - to:

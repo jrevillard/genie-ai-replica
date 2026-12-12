@@ -3,40 +3,32 @@
 """The ``search_knowledge`` operation: the OPEA-free port of the recorded query path.
 
 Implements the contract's ``DocumentCapabilityPort.search_knowledge`` on top
-of the adapters. The behavior is frozen to the recorded query-path contract
-(``docs/baselines/v02-opea-query-path-contract.md``); the structure is free
-(clean-slate).
+of the retrieval-service port. The behavior is frozen to the recorded
+query-path contract (``docs/baselines/v02-opea-query-path-contract.md``); the
+structure is free (clean-slate).
 
 The recorded pipeline, as executed here:
 
-1. the caller context is validated (at least one authorized graph — nothing
+1. the caller context is validated (at least one authorized graph - nothing
    authorized means nothing searchable, an authorization failure);
-2. the prepared query is embedded through the model-specific instruction
-   contract (the PREFIXED text goes to the embedder; the RAW text goes to
-   the BM25 leg);
-3. per authorized graph (in context order): dense cosine + BM25 → RRF →
-   truncate to k → file_id enrichment → CAP-1 identity join;
-4. one reranking stage over the union of the graphs' candidates (the
-   recorded selection semantics; score-descending order into the result);
-5. the outcomes map onto the contract: every recorded empty case
-   (``no_documents_retrieved``, ``reranker_selected_nothing``,
-   ``reranker_input_too_long``) is an ``insufficient_evidence`` ANSWER with
-   its recorded reason kept distinct on the log surface
-   (``abstained.reason``), never silently merged; a partial dependency
-   degradation (BM25 leg failed, CAP-1 join failed on a deployment that RUNS
-   the OKF pillar) with hits is a ``degraded_availability`` answer; the
-   CAP-1 join's collection-level absence — the OKF pillar is not deployed,
-   so ``okf_concepts_meta`` does not exist — is the recorded "tolerated
-   absence", NOT a degradation: the chunks are served unattributed and the
-   answer stands; transport and protocol failures raise
-   ``TransientError`` — there is no fallback to the retrieval order.
+2. one retrieve call to retrieval-service carries the prepared query, the
+   authorized graphs, the caller's repository ceiling and the result budget
+   - the service owns the embed/BM25/fusion/rerank chain the agent used to
+   run itself (ADR agentic-018 T5);
+3. the outcomes map onto the contract: every recorded empty case
+   (``no_documents_retrieved``, ``reranker_input_too_long``) is an
+   ``insufficient_evidence`` ANSWER with its recorded reason kept distinct
+   on the log surface (``abstained.reason``), never silently merged; a
+   degraded channel with hits is a ``degraded_availability`` answer;
+   transport and protocol failures raise ``TransientError`` - there is no
+   fallback to the retrieval order.
 
 The operation never calls vLLM and never prepares a query: preparation is
 the loop's business, and the contract refuses non-prepared
 input before this code runs.
 
 Cancellation propagates unchanged: ``asyncio.CancelledError`` is never
-caught in this module (the contract's cancellation declaration — a cancelled
+caught in this module (the contract's cancellation declaration - a cancelled
 operation is neither a failure nor an insufficiency).
 """
 
@@ -44,6 +36,8 @@ import logging
 from collections.abc import Callable
 
 from pydantic import ValidationError
+
+from agent.scope import OKF_GRAPH_PREFIX
 
 from .contract import (
     RERANKER_INPUT_TOO_LONG_ABSTENTION_TEXT,
@@ -61,12 +55,7 @@ from .contract import (
     run_within_deadline,
 )
 from .identifiers import validate_graph_name
-from .retrieval import (
-    EmbeddingSource,
-    LegRetrieverFactory,
-    RerankerInputTooLongError,
-    RerankingSource,
-)
+from .retrieval import RerankerInputTooLongError, RetrievalServiceSource
 
 logger = logging.getLogger(__name__)
 
@@ -75,39 +64,33 @@ class SearchKnowledgeCapability:
     """The port implementation the agent loop talks to.
 
     Everything the capability reaches the corpus through is constructor-
-    injected: the embedding, the reranking, and the factory that hands it
-    the retriever serving one corpus leg. The host builds the connectors and
-    injects them — the capability that DECIDES never builds the connector
+    injected: the retrieval-service source. The host builds the connector
+    and injects it - the capability that DECIDES never builds the connector
     that REACHES (ADR agentic-009, F2). The service builds this during
     the runtime assembly, which the host runs lazily on the first
     request: a misconfigured knob raises there, and the host refuses
     every agentic run with a 503 naming the knob until the value is
-    fixed (no crash-loop — the pod boots and stays up).
+    fixed (no crash-loop - the pod boots and stays up).
     """
 
     name = OperationName.SEARCH_KNOWLEDGE
 
     @property
     def score_calibrator(self):
-        """The confidence-time score calibrator the wired reranking adapter
-        owns — the narrow public surface the no-agent pipeline reads (the
-        adapter itself stays internal: exposing ``rerank`` would invite a
-        caller past the capability's authorized-set check). The capability
-        itself never calibrates (calibration is a confidence-time
-        concern, never a selection one)."""
-        return self._reranking.calibrate
+        """The confidence-time score calibrator (see ``score_calibration``).
 
-    def __init__(
-        self,
-        embedding: EmbeddingSource,
-        reranking: RerankingSource,
-        retrievers: LegRetrieverFactory,
-    ):
-        self._embedding = embedding
-        self._reranking = reranking
-        # The factory is the HOST's: it knows which connector serves which
-        # leg. The capability asks it per leg and drives what it gets back.
-        self._retrievers = retrievers
+        The capability itself never calibrates - calibration is a
+        confidence-time concern, never a selection one; the no-agent
+        pipeline reads this narrow surface and applies it to the scores it
+        surfaces, nothing else."""
+        return self._score_calibrator
+
+    def __init__(self, retrieval: RetrievalServiceSource, score_calibrator=None):
+        self._retrieval = retrieval
+        # The calibrator is injected by the host (capabilities.score_calibration
+        # is a core module, not a port - the capability may not import it).
+        # The default is the no-op: the raw score passes through.
+        self._score_calibrator = score_calibrator or (lambda score: score)
 
     async def search_knowledge(
         self,
@@ -121,8 +104,7 @@ class SearchKnowledgeCapability:
         ``abstention_sink`` is an OPTIONAL per-call hook (default None): when
         the search ends in one of the recorded insufficiencies, the exact
         reason string (``no_documents_retrieved``, ``reranker_input_too_long``,
-        ``reranker_selected_nothing``, ``result_budget_exhausted``,
-        ``no_resolvable_candidates``) is handed
+        ``result_budget_exhausted``, ``no_resolvable_candidates``) is handed
         to it AFTER the log line, so a caller can surface the reason without
         scraping logs. It is pipeline-orchestration plumbing, not contract
         surface — the reason stays off the result type (the contract is
@@ -163,95 +145,71 @@ class SearchKnowledgeCapability:
         abstention_sink: "Callable[[str], None] | None" = None,
     ) -> SearchKnowledgeResult:
         labels = list(context.requested_labels)
+        # The caller's repository ceiling: the derived scope's repo ids, or
+        # None when the caller holds no repository rows (the legacy corpus) -
+        # an empty list would narrow the legacy corpus away, so it is never
+        # sent. The service may narrow this set, never widen it.
+        allowed = sorted(context.authorized_identities.repo_ids) or None
         try:
-            embedded = await self._embedding.embed(request.query.text)
-        except Exception as e:
-            # The recorded chat path fails the turn when the embedding stage
-            # fails; it never abstains on an embedding error.
-            raise TransientError(f"the embedding stage failed: {e}", operation=OperationName.SEARCH_KNOWLEDGE) from e
-
-        candidates: list[dict] = []
-        degraded = False
-        for graph_name in context.authorized_graph_names:
-            # The leg's label is opaque here: the retriever the host injected
-            # resolves it to the collection, the BM25 view and the CAP-1
-            # join's bind, and stamps the chunks it serves with the leg they
-            # came from.
-            retriever = self._retrievers.for_leg(graph_name)
-            try:
-                leg_results = await retriever.fused_candidates(embedded.embedding, embedded.raw_text, labels)
-            except Exception as e:
-                # Only the file_id-enrichment leg raises (its AQL runs
-                # unguarded, as recorded); the dense and BM25 legs swallow
-                # their own errors and return [] — so a full database outage
-                # surfaces as an empty retrieval below, matching the recorded
-                # behavior. The raise here is the enrichment's.
-                raise TransientError(
-                    f"the retrieval stage failed on graph {graph_name!r}: {e}",
-                    operation=OperationName.SEARCH_KNOWLEDGE,
-                ) from e
-            if retriever.bm25_degraded or retriever.cap1_degraded:
-                degraded = True
-            candidates.extend(leg_results)
-
-        if not candidates:
-            # The recorded distinct abstention: the retriever returned nothing.
-            logger.warning("abstained.reason=no_documents_retrieved")
-            return self._insufficient(request, "no_documents_retrieved", abstention_sink)
-
-        texts = [item["doc"].text for item in candidates]
-        # The adaptive strategy consumes the chunk embeddings the deployed
-        # propagation chain delivers; the dense leg carries them, the BM25
-        # view does not — a fusion-rescued candidate misaligns the vectors
-        # and adaptive hard-fails on it, exactly as recorded.
-        chunk_embeddings = [item["doc"].embedding for item in candidates]
-        try:
-            outcome = await self._reranking.rerank(
-                embedded.raw_text,
-                texts,
-                chunk_embeddings=chunk_embeddings,
-                query_embedding=embedded.embedding,
+            answer = await self._retrieval.retrieve(
+                query=request.query.text,
+                graph_names=list(context.authorized_graph_names),
+                allowed_repos=allowed,
+                # None: the service's pool size (RETRIEVER_ARANGO_K) decides
+                # what the reranker sees; the budget caps the hits below.
+                k=None,
+                labels=labels,
             )
         except RerankerInputTooLongError:
-            # The recorded abstention: TEI rejected the input (422 + Validation).
+            # The recorded abstention: the reranker rejected the input.
             logger.warning("abstained.reason=reranker_input_too_long")
             logger.info(RERANKER_INPUT_TOO_LONG_ABSTENTION_TEXT)
             return self._insufficient(request, "reranker_input_too_long", abstention_sink)
         except Exception as e:
-            # No fallback to the retrieval order: a reranker transport or
-            # protocol failure fails the turn.
-            raise TransientError(f"the reranking stage failed: {e}", operation=OperationName.SEARCH_KNOWLEDGE) from e
-        if outcome.selected_nothing:
-            # The recorded abstention, distinct from empty retrieval.
-            logger.warning("abstained.reason=reranker_selected_nothing")
-            return self._insufficient(request, "reranker_selected_nothing", abstention_sink)
+            # No fallback to the retrieval order: a transport or protocol
+            # failure fails the turn.
+            raise TransientError(f"the retrieval stage failed: {e}", operation=OperationName.SEARCH_KNOWLEDGE) from e
+        if not answer.rows:
+            # The recorded distinct abstention: the service returned nothing.
+            # This is also where a reranker that selected nothing now lands
+            # (the service owns the selection; an empty reranked set is empty
+            # rows) - the former reranker_selected_nothing case.
+            logger.warning("abstained.reason=no_documents_retrieved")
+            return self._insufficient(request, "no_documents_retrieved", abstention_sink)
 
-        # Map the selected positions back to their enriched candidates. The
-        # selection keeps TEI's score-descending order — the hits carry that
-        # order into the result (the selected passages keep the
-        # reranker's score-descending order all the way through).
-        # A candidate whose enrichment left ``file_ids`` empty is skipped,
-        # never cited with an empty identity: the deployed end-to-end path
-        # drops the unresolvable source at citation assembly (chatqna warns
-        # and skips it), and an empty ``concept_id``/``file_id`` would reach
-        # the BFF's ``source_documents`` unresolvable and collapse the
-        # no-agent dedup.
+        # A row whose identity did not resolve is skipped, never cited with
+        # an empty identity: the deployed end-to-end path drops the
+        # unresolvable source at citation assembly (chatqna warns and skips
+        # it), and an empty ``concept_id``/``file_id`` would reach the BFF's
+        # ``source_documents`` unresolvable and collapse the no-agent dedup.
         hits = []
-        for scored in outcome.selection:
-            doc = candidates[scored.position]["doc"]
-            if not doc.file_ids:
-                logger.warning(f"skipped candidate with no resolvable file_id: key={doc.key!r} graph={doc.graph_name}")
+        for row in answer.rows:
+            if not row.file_ids:
+                logger.warning(
+                    f"skipped candidate with no resolvable file_id: key={row.chunk_key!r} graph={row.graph_name}"
+                )
+                continue
+            if row.repo_id is None and row.graph_name.startswith(OKF_GRAPH_PREFIX):
+                # An OKF graph served this row but its identity did not
+                # resolve (the join was unconfigured or degraded): minting
+                # LegacyFileProvenance would hand the executor's legacy rule
+                # a citation it admits whenever the legacy graph is also
+                # authorized - a foreign concept dressed as a legacy file.
+                logger.warning(
+                    "skipped candidate whose OKF identity did not resolve: "
+                    f"key={row.chunk_key!r} graph={row.graph_name}"
+                )
                 continue
             try:
-                if doc.repo_id:
+                if row.repo_id:
                     provenance = OkfConceptProvenance(
-                        concept_id=doc.file_ids[0],
-                        repo_id=doc.repo_id,
-                        bundle_version=doc.bundle_version,
+                        concept_id=row.file_ids[0],
+                        repo_id=row.repo_id,
+                        bundle_version=row.bundle_version,
                     )
                 else:
-                    provenance = LegacyFileProvenance(file_id=doc.file_ids[0])
-                hit = SearchHit(provenance=provenance, text=doc.text, score=scored.score)
+                    provenance = LegacyFileProvenance(file_id=row.file_ids[0])
+                hit = SearchHit(provenance=provenance, text=row.text, score=row.score)
             except ValidationError as error:
                 # The hit comes from the corpus, not from the caller: a
                 # payload that does not match the contract (an identity or
@@ -278,7 +236,7 @@ class SearchKnowledgeCapability:
             # failure).
             logger.warning("abstained.reason=result_budget_exhausted")
             return self._insufficient(request, "result_budget_exhausted", abstention_sink, truncated=True)
-        outcome_code = OutcomeCode.DEGRADED_AVAILABILITY if degraded else OutcomeCode.SUCCESS
+        outcome_code = OutcomeCode.DEGRADED_AVAILABILITY if answer.degraded else OutcomeCode.SUCCESS
         return SearchKnowledgeResult(
             outcome=outcome_code,
             hits=tuple(hits),

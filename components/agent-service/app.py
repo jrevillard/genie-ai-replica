@@ -52,6 +52,7 @@ from agent.orchestrator import (
 from agent.registry import ToolDefinition
 from agent.runtime import run_build_off_loop
 from agent.runtimes import runtime_factory_from_env
+from agent.scope import ScopeRefused, ScopeUnavailable, scope_key_from_claims
 from agent.skills import SkillToolSource
 from agent.sources import (
     DocumentToolSource,
@@ -68,10 +69,16 @@ from assembly import (
     build_web_search_port,
     mcp_server_url_knob,
 )
-from auth import IdentityProviderUnavailable, UserUnauthorized, caller_identity_from_claims, require_run_caller
+from auth import (
+    IdentityProviderUnavailable,
+    UserUnauthorized,
+    caller_identity_from_claims,
+    caller_tenant_from_claims,
+    require_run_caller,
+)
 from capabilities.adapters.httpx import HttpxTransport
 from capabilities.adapters.vllm import VllmModelClient
-from capabilities.contract import CallerContext
+from capabilities.contract import CallerContext, RequestedScope
 from skills_catalog import load_skills, skills_catalogue_text
 from tool_catalog import DeclaredSource, build_tool_source_factory, load_catalog, read_catalog_json
 from tracing import setup_tracing
@@ -118,10 +125,11 @@ class TurnItem(BaseModel):
 class RunRequestBody(BaseModel):
     """One run request's body: the question, the agent-phase deadline
     (a REMAINING duration in milliseconds — the orchestrator caps it with
-    the deployment ceiling), the trusted caller context the BFF assembled
-    (AUTHORIZATION only — the identity is derived at the ingress from the
-    validated bearer, and ``extra="forbid"`` refuses a body that carries a
-    ``user_id`` in its context), and the optional UI locale the answer is
+    the deployment ceiling), the scope the REQUEST asks for (a narrowing
+    ceiling — the agent derives the caller's own scope at its ingress and
+    intersects it with this; the identity is derived at the ingress from
+    the validated bearer, and ``extra="forbid"`` refuses a body that
+    carries a ``user_id``), and the optional UI locale the answer is
     displayed in (the orchestrator records it on the usage record; the
     BFF's translation leg translates on the same terms as any answer).
     ``turns`` is the bounded prior
@@ -156,7 +164,7 @@ class RunRequestBody(BaseModel):
 
     question: str = Field(min_length=1)
     deadline_ms: int = Field(gt=0)
-    context: CallerContext
+    context: RequestedScope
     bearer: str | None = None
     language: str | None = Field(default=None, max_length=32)
     turns: tuple[TurnItem, ...] = ()
@@ -383,6 +391,9 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
         concept_source=adapters.okf,
         memory_store=adapters.memory_store,
         legacy_graph_name=adapters.legacy_graph_name,
+        # The scope resolver (ADR agentic-017 D9): the mode's authority,
+        # built by the assembly with the same posture read ONCE.
+        scope_resolver=adapters.scope_resolver,
         # The deployment's chosen runtime (AGENT_RUNTIME_ID) — resolved
         # HERE, at the assembly, so an unknown name (or a runtime whose
         # dependency the image does not carry) refuses at the assembly,
@@ -812,6 +823,11 @@ async def runs(body: RunRequestBody):
         # body's context, and every downstream consumer (the memory scope,
         # the pause binding, the resumed run's record) reads it HERE.
         caller_identity = caller_identity_from_claims(claims)
+        # The tenant (ADR agentic-018 R8): the realm that signed, read on
+        # the validated bearer and normalised so the issuer aliases of one
+        # realm are one partition. It rides the derived-scope cache key —
+        # never written anywhere.
+        tenant = caller_tenant_from_claims(claims)
     except UserUnauthorized as refused:
         logger.info("run refused at the ingress: %s", refused)
         return JSONResponse(
@@ -869,11 +885,37 @@ async def runs(body: RunRequestBody):
             },
             status_code=503,
         )
+    # The scope, derived at the point of use (ADR agentic-017 D9): the
+    # caller's own scope comes from the mode's authority, and the request's
+    # ceiling narrows it. Both refusals answer BEFORE the stream opens and
+    # release the claim they hold — a refusal is never a queued run.
+    #
+    # The derivation happens UNDER the admission claim, on purpose: the
+    # claim is the fleet's global concurrency bound, and the derivation is
+    # one upstream call per run — so the bound is what keeps the
+    # concurrent load on the scope authority bounded (the measurement
+    # ADR agentic-018 T13 asks for). Deriving it before the claim would
+    # let every arriving request open a derivation the lane never
+    # counted.
+    try:
+        caller_context = await runtime.resolve_scope(
+            key=scope_key_from_claims(claims, tenant=tenant),
+            bearer=body.bearer,
+            requested=body.context,
+        )
+    except ScopeUnavailable as unavailable:
+        logger.warning("run refused: the caller's scope could not be derived: %s", unavailable)
+        await admit_ctx.__aexit__(None, None, None)
+        return JSONResponse({"error": "scope_unavailable", "message": str(unavailable)}, status_code=503)
+    except ScopeRefused as refused:
+        logger.info("run refused: the caller's scope is empty: %s", refused)
+        await admit_ctx.__aexit__(None, None, None)
+        return JSONResponse({"error": "scope_refused", "message": str(refused)}, status_code=403)
     try:
         request = AgentRunRequest(
             question=body.question,
             deadline_ms=body.deadline_ms,
-            context=body.context,
+            context=caller_context,
             caller_identity=caller_identity,
             bearer=body.bearer,
             language=body.language,

@@ -749,8 +749,8 @@ services:
     # The agent run store's provisioning (ADR-017 D2): the same migrations
     # image, a second one-shot entry (scripts/run-store) - the database,
     # the least-privilege 'agent-service' user, its collections and
-    # indexes, and the two-step credential (store write + the interim
-    # corpus read slice 11 revokes). The agent service NEVER creates
+    # indexes, and its credential (the store write; no foreign grants,
+    # ADR-017 D19). The agent service NEVER creates
     # schema itself — why this one-shot exists; the demand-and-refuse
     # contract lives on the agent-service depends_on comment below.
     profiles: [agent]
@@ -763,10 +763,6 @@ services:
     depends_on:
       arango-vector-db:
         condition: service_healthy
-      db-migrations:
-        # The corpus database must exist before the interim read grant can
-        # land on it.
-        condition: service_completed_successfully
     build:
       context: .
       dockerfile: components/gov-chat-backend/Dockerfile.migrations
@@ -778,9 +774,6 @@ services:
       - genieai_network
     environment:
       - ARANGO_URL=http://arango-vector-db:8529
-      # The corpus database the interim read grant TARGETS (the script
-      # itself runs in _system - grants are a _system API).
-      - ARANGO_DB=${ARANGO_DB:-genie-ai}
       - ARANGO_USER=${ARANGO_USER:-root}
       - ARANGO_PASSWORD=${ARANGO_PASSWORD}
       - AGENT_ARANGO_PASSWORD=${AGENT_ARANGO_PASSWORD}
@@ -1785,16 +1778,16 @@ services:
       # legacy leg reads the legacy collection and the legacy graph, so a
       # diverging default silently drops every legacy hit and raises
       # AuthorizationError on every legacy read_source.
-      - TEI_EMBEDDING_ENDPOINT=${EMBEDDING_SERVICE_URL:-http://tei:80}
-      - TEI_RERANKING_ENDPOINT=${RERANKER_SERVICE_URL:-http://tei_reranker:80}
       - ARANGO_URL=${ARANGO_URL:-http://arango-vector-db:8529}
-      # Two databases, one credential (ADR-017 D2): ARANGO_DB is the
-      # agent's OWN run store (provisioned by agent-run-store-migrations),
-      # CORPUS_ARANGO_DB is where the corpus adapters read - the shared
-      # deployment database, where this credential holds only the interim
-      # read grant of slice 5.
+      # The agent's OWN run store (ADR-017 D2), provisioned by
+      # agent-run-store-migrations. The corpus is retrieval-service's:
+      # this credential holds nothing outside the store.
       - ARANGO_DB=${AGENT_ARANGO_DB:-genie-agent}
-      - CORPUS_ARANGO_DB=${ARANGO_DB:-genie-ai}
+      # The retrieval-service the corpus reads go behind (ADR agentic-018
+      # T5): the service holds the corpus credential, the agent holds only
+      # its own store's. Unset = the run surface refuses (503 naming the
+      # knob).
+      - AGENT_RETRIEVAL_SERVICE_URL=${AGENT_RETRIEVAL_SERVICE_URL:-}
       # The least-privilege user the migrate tier created: never root.
       - ARANGO_USERNAME=${AGENT_ARANGO_USERNAME:-agent-service}
       - ARANGO_PASSWORD=${AGENT_ARANGO_PASSWORD}
@@ -1808,7 +1801,15 @@ services:
       # with ITS OWN graph name: when the two services carry different
       # names, every legacy hit reads as a foreign graph and is dropped, and
       # every answer degrades to the insufficiency statement.
-      - AGENT_AUTHORIZED_GRAPHS=${AGENT_AUTHORIZED_GRAPHS:-}
+      #
+      # The knob is the LEGACY MODE's authority (ADR agentic-017 D9/P5):
+      # without the OKF pillar there are no per-user data rights to derive,
+      # so the deployment's declared graph set IS the authorization. It
+      # therefore defaults to the deployment's own graph name — the same
+      # value the row above names — so a deployment that never set it keeps
+      # the corpus it serves; a deployment that declares a WIDER set names
+      # it explicitly.
+      - AGENT_AUTHORIZED_GRAPHS=${AGENT_AUTHORIZED_GRAPHS:-${ARANGO_GRAPH_NAME:-GRAPH}}
       - AGENT_AUTHORIZED_REPOS=${AGENT_AUTHORIZED_REPOS:-}
       - AGENT_PROBE_BEARER=${AGENT_PROBE_BEARER:-}
       # Query preparation (the preparation module's knobs, wired into the
@@ -1848,45 +1849,12 @@ services:
       - OPENAI_API_KEY=${VLLM_API_KEY:-}
       - VLLM_API_KEY=${VLLM_API_KEY:-}
       - OPEA_SSL_SKIP_VERIFY=${OPEA_SSL_SKIP_VERIFY:-}
-      # The retrieval/rerank knob family — the SAME names, with the SAME
-      # defaults, the legacy query path reads (the retriever, chatqna and
-      # reranker blocks carry the identical rows), so one .env line tunes
-      # both lanes. The family, its defaults and its written waivers are
-      # pinned by the parity manifest (tests/config-validator/
-      # parity-manifest.json): the waived knobs (FETCH_K, DISTANCE_THRESHOLD,
-      # LAMBDA_MULT, the traversal and exact-scan/index-shape knobs) are
-      # deliberately NOT forwarded — the agent's env surface does not read
-      # them, and forwarding a dead knob would only pretend it is honored.
-      - RETRIEVER_ARANGO_SEARCH_MODE=${RETRIEVER_ARANGO_SEARCH_MODE:-vector}
-      - RETRIEVER_ARANGO_SEARCH_START=${RETRIEVER_ARANGO_SEARCH_START:-chunk}
-      - RETRIEVER_ARANGO_DISTANCE_STRATEGY=${RETRIEVER_ARANGO_DISTANCE_STRATEGY:-COSINE}
-      - RETRIEVER_ARANGO_FILTER_STRATEGY=${RETRIEVER_ARANGO_FILTER_STRATEGY:-OR}
-      - RETRIEVER_ARANGO_K=${RETRIEVER_ARANGO_K:-20}
-      - RETRIEVER_ARANGO_SCORE_THRESHOLD=${RETRIEVER_ARANGO_SCORE_THRESHOLD:-0.2}
-      - RETRIEVER_HYBRID_RETRIEVAL_ENABLED=${RETRIEVER_HYBRID_RETRIEVAL_ENABLED:-true}
-      - RETRIEVER_HYBRID_RRF_K=${RETRIEVER_HYBRID_RRF_K:-60}
-      - RETRIEVER_HYBRID_BM25_CANDIDATES=${RETRIEVER_HYBRID_BM25_CANDIDATES:-50}
-      - RETRIEVER_HYBRID_DENSE_WEIGHT=${RETRIEVER_HYBRID_DENSE_WEIGHT:-1.0}
-      - RETRIEVER_HYBRID_LEXICAL_WEIGHT=${RETRIEVER_HYBRID_LEXICAL_WEIGHT:-1.0}
-      - RETRIEVER_HYBRID_BM25_ANALYZER=${RETRIEVER_HYBRID_BM25_ANALYZER:-text_en}
-      - RERANKING_STRATEGY=${RERANKING_STRATEGY:-slice}
-      - RERANKING_THRESHOLD=${RERANKING_THRESHOLD:-0.75}
-      - RERANKER_TOP_N=${RERANKER_TOP_N:-3}
+      # The confidence-time calibration pair stays the agent's (the
+      # retrieval-service carries no confidence consumer); the rest of the
+      # family is the service's deployment configuration (ADR agentic-018
+      # T5), pinned there by the parity manifest.
       - RERANKER_SCORE_CALIBRATION=${RERANKER_SCORE_CALIBRATION:-none}
       - RERANKER_SCORE_TEMPERATURE=${RERANKER_SCORE_TEMPERATURE:-1.0}
-      - NOVELTY_SIGMOID_A=${NOVELTY_SIGMOID_A:-20.0}
-      - NOVELTY_SIGMOID_B=${NOVELTY_SIGMOID_B:-0.25}
-      - CONTEXT_DECAY_FACTOR=${CONTEXT_DECAY_FACTOR:-0.0025}
-      - MIN_VALUE_THRESHOLD=${MIN_VALUE_THRESHOLD:--1.0}
-      - MODEL_RERANK_TIMEOUT_SECONDS=${MODEL_RERANK_TIMEOUT_SECONDS:-300}
-      - MODEL_CONNECT_TIMEOUT_SECONDS=${MODEL_CONNECT_TIMEOUT_SECONDS:-30}
-      - MODEL_HUB_EMBED_TIMEOUT_SECONDS=${MODEL_HUB_EMBED_TIMEOUT_SECONDS:-600}
-      # The embedding model the deployment serves — the SAME fact the
-      # embedding tier's EMBEDDING_MODEL_ID names — so the agent resolves
-      # the query instruction for the model actually served, not for the
-      # code default. One .env line moves every consumer.
-      - TEI_EMBED_MODEL=${EMBEDDING_MODEL_ID:-BAAI/bge-large-en-v1.5}
-      - EMBEDDING_QUERY_INSTRUCTIONS=${EMBEDDING_QUERY_INSTRUCTIONS:-}
     volumes:
       # The tool catalog — read-only: the service reads the deployment's
       # file and never writes it.
@@ -1951,10 +1919,9 @@ services:
     # ported retrieval stages — dense + BM25 + RRF fusion + enrichment —
     # behind a versioned contract (POST /v1/retrieve, POST /v1/read) on
     # :7010. It carries no comps, no OpeaComponent, no OPEA protocol.
-    # NOTHING IS SWITCHED (#2464 wires the caller): the service deploys
-    # with the agent tier (the profile is the tier's) and serves no
-    # consumer until the corpus split lands. The legacy retriever keeps
-    # serving the legacy line; the agent keeps its own adapters.
+    # The agent-service is its caller (#2464, the corpus split): the agent
+    # reads the corpus behind this service through /v1/retrieve and
+    # /v1/read. The legacy retriever keeps serving the legacy line.
     profiles: [agent]
     logging: *fluent-logging
     # least-privilege hardening (same convention as the other Python
@@ -2012,6 +1979,8 @@ services:
       - RETRIEVER_ARANGO_SEARCH_START=${RETRIEVER_ARANGO_SEARCH_START:-chunk}
       - RETRIEVER_ARANGO_DISTANCE_STRATEGY=${RETRIEVER_ARANGO_DISTANCE_STRATEGY:-COSINE}
       - RETRIEVER_ARANGO_FILTER_STRATEGY=${RETRIEVER_ARANGO_FILTER_STRATEGY:-OR}
+      - RETRIEVER_ARANGO_K=${RETRIEVER_ARANGO_K:-20}
+      - RETRIEVER_ARANGO_SCORE_THRESHOLD=${RETRIEVER_ARANGO_SCORE_THRESHOLD:-0.2}
       - RETRIEVER_HYBRID_RETRIEVAL_ENABLED=${RETRIEVER_HYBRID_RETRIEVAL_ENABLED:-true}
       - RETRIEVER_HYBRID_RRF_K=${RETRIEVER_HYBRID_RRF_K:-60}
       - RETRIEVER_HYBRID_BM25_CANDIDATES=${RETRIEVER_HYBRID_BM25_CANDIDATES:-50}

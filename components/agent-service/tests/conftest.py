@@ -31,6 +31,7 @@ from agent.loop import AgentLoop
 from agent.orchestrator import OrchestratorConfig
 from agent.registry import build_registry
 from agent.runtime import build_run_inputs
+from agent.scope import DerivedScope, ScopeMode
 from agent.sources import DocumentToolSource
 from agent.stream_sink import answer_stream_sink
 from agent.verification import VerificationPipeline
@@ -895,15 +896,35 @@ def fake_port() -> AgentFakePort:
     return AgentFakePort(search_result=canned_search_result(), read_result=canned_read_result())
 
 
-def adapters_stub(*, executor=None, memory_store=None):
+class FakeScopeResolver:
+    """The scope resolver the composition-root suites patch over.
+
+    It answers the LEGACY mode's authority — the deployment's declared
+    corpus — so a run's derived scope is the declared graph and the
+    request's ceiling narrows it. The suites that exercise the OKF mode
+    (or a refusal) inject their own resolver instead.
+    """
+
+    mode = ScopeMode.LEGACY
+
+    def __init__(self, graph_names=("GRAPH",), repos=()):
+        self._graph_names = tuple(graph_names)
+        self._repos = tuple(repos)
+
+    async def resolve(self, key, bearer):
+        return DerivedScope(graph_names=self._graph_names, repos=self._repos)
+
+
+def adapters_stub(*, executor=None, memory_store=None, scope_resolver=None):
     """The stateless-adapters stub the assembly suites patch over the real
-    ``build_stateless_adapters``: the five keys the composition root reads,
-    with the executor binding's answer and the memory store as the per-test
-    knobs. The real ``StatelessAdapters`` dataclass carries two fields the
-    run surface never reads and the stub omits on purpose — ``chunks`` and
-    ``search_port`` (the per-request executor binding IS their half); a
-    future ``app.py`` read of either fails here with AttributeError naming
-    the stub, which is the signal to extend it. The patch lambdas keep the
+    ``build_stateless_adapters``: the keys the composition root reads, with
+    the executor binding's answer, the memory store and the scope resolver
+    as the per-test knobs. The real ``StatelessAdapters`` dataclass carries
+    two fields the run surface never reads and the stub omits on purpose —
+    ``chunks`` and ``search_port`` (the per-request executor binding IS
+    their half); a future ``app.py`` read of either fails here with
+    AttributeError naming the stub, which is the signal to extend it. The
+    patch lambdas keep the
     ONE-parameter call shape the real function serves
     (``build_stateless_adapters(env=None)`` — the app passes ``env``
     positionally), so a wrong call shape fails here instead of hiding
@@ -917,6 +938,7 @@ def adapters_stub(*, executor=None, memory_store=None):
             "okf": FakeConceptSource(),
             "legacy_graph_name": "GRAPH",
             "memory_store": memory_store,
+            "scope_resolver": scope_resolver if scope_resolver is not None else FakeScopeResolver(),
         },
     )()
 
@@ -1013,6 +1035,26 @@ def service_keypair():
     return pem, jwks
 
 
+@pytest.fixture(scope="session")
+def second_keypair():
+    """A SECOND RSA keypair (the PEM to sign with, the JWK to publish) —
+    what a realm's ROTATED key looks like: the key the cached set never
+    carried, and the key the recovered document carries. The recipe's one
+    home, beside ``service_keypair``."""
+    import jwt
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode("ascii")
+    jwk = jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key(), as_dict=True)
+    return pem, jwk
+
+
 class UserAuthHarness:
     """What an ingress-auth test drives: settled env, the patched Keycloak
     round trip serving the session JWKS, and the mint helper."""
@@ -1066,6 +1108,19 @@ async def unusable_jwks_fetch():
     One home for both auth suites: the unit case at the branch site and
     the route case that answers it."""
     return [{"kid": "test-key", "kty": "RSA", "e": "AQAB"}]
+
+
+async def empty_jwks_fetch():
+    """The Keycloak round trip replaced by an EMPTY document — the realm
+    mid-import shape (#2528). Shared home with
+    ``unusable_jwks_fetch``."""
+    return []
+
+
+async def broken_jwks_fetch():
+    """The Keycloak round trip replaced by a transport failure — the realm
+    never answers. Shared home with ``unusable_jwks_fetch``."""
+    raise ConnectionError("keycloak unreachable")
 
 
 @pytest.fixture

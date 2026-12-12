@@ -99,7 +99,6 @@ SERVICE_LAYOUT = Layout(
         "capabilities.model",
         "capabilities.memory",
         "capabilities.sources",
-        "capabilities.embedding_instruction",
         "capabilities.score_calibration",
     ),
     leaf_adapters="capabilities.adapters",

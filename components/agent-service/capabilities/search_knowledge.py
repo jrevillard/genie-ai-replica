@@ -104,8 +104,7 @@ class SearchKnowledgeCapability:
         ``abstention_sink`` is an OPTIONAL per-call hook (default None): when
         the search ends in one of the recorded insufficiencies, the exact
         reason string (``no_documents_retrieved``, ``reranker_input_too_long``,
-        ``reranker_selected_nothing``, ``result_budget_exhausted``,
-        ``no_resolvable_candidates``) is handed
+        ``result_budget_exhausted``, ``no_resolvable_candidates``) is handed
         to it AFTER the log line, so a caller can surface the reason without
         scraping logs. It is pipeline-orchestration plumbing, not contract
         surface — the reason stays off the result type (the contract is

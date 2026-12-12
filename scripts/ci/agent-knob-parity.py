@@ -128,7 +128,7 @@ def main() -> int:
             component = RETRIEVAL_COMPONENT
         else:
             continue
-        workload_name, env = workloads[component]
+        env = workloads[component][1]
         judged += 1
         if name not in env:
             drifts.append(

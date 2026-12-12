@@ -392,10 +392,10 @@ def build_stateless_adapters(env=None) -> StatelessAdapters:
     store_factory = _arango_db_factory(arango_config, request_timeout=ARANGO_REQUEST_TIMEOUT_S)
     # The RESOLVED environment, not the raw argument: inside one assembly
     # the ``env`` argument means one thing - the mapping the adapters read.
-    search = build_search_capability(source)
-    # One client, one door: the legacy chunk read goes through the same
-    # retrieval-service adapter the search drives.
-    retrieval = search._retrieval
+    # One client, one door: the search capability and the legacy chunk read
+    # share the retrieval-service adapter, built here once.
+    retrieval = build_retrieval_source(source)
+    search = build_search_capability(source, retrieval=retrieval)
     # The agent's memory store (ADR agentic-011): built ONLY when the
     # deployment declares it (``AGENT_MEMORY_ENABLED=1`` — the presence
     # signal is the declared intent, never a knob another pillar owns);
@@ -419,9 +419,8 @@ def build_stateless_adapters(env=None) -> StatelessAdapters:
     )
 
 
-def build_search_capability(env=None, transport=None):
-    """The search capability's wiring: the retrieval-service client and the
-    confidence calibrator.
+def build_retrieval_source(env=None, transport=None) -> RetrievalServiceAdapter:
+    """The one corpus door: the retrieval-service client.
 
     Composition, not capability: the capability names WHAT it searches, the
     host names WHAT it searches with. The corpus credential, the TEI
@@ -436,7 +435,18 @@ def build_search_capability(env=None, transport=None):
         raise ValueError("AGENT_RETRIEVAL_SERVICE_URL must be set: the corpus reads go through retrieval-service")
     if transport is None:
         transport = HttpxTransport(ModelEndpointConfig.load(source).tls_verify)
-    return SearchKnowledgeCapability(
-        RetrievalServiceAdapter(service.base_url, transport, service.timeout_seconds),
-        ScoreCalibrator.from_env(source),
-    )
+    return RetrievalServiceAdapter(service.base_url, transport, service.timeout_seconds)
+
+
+def build_search_capability(env=None, transport=None, retrieval=None):
+    """The search capability's wiring: the retrieval-service client and the
+    confidence calibrator.
+
+    ``retrieval`` is the assembly's already-built corpus door when it has
+    one (the legacy chunk read shares it); otherwise the client is built
+    here from ``transport``.
+    """
+    source = os.environ if env is None else env
+    if retrieval is None:
+        retrieval = build_retrieval_source(source, transport)
+    return SearchKnowledgeCapability(retrieval, ScoreCalibrator.from_env(source))

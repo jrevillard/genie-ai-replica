@@ -19,16 +19,6 @@ the ``mmr`` search mode, which the deployed search mode never selects).
 import os
 from dataclasses import dataclass
 
-# The deployment surfaces the record defines behavior for. A value outside
-# them is a configuration error at load, not a request-time fallback: the
-# record records no behavior for the others.
-SEARCH_MODE = "vector"
-SEARCH_START = "chunk"
-DISTANCE_STRATEGIES = ("COSINE",)
-FILTER_STRATEGIES = ("AND", "OR")
-# The reranking strategies the record defines.
-STRATEGIES = ("slice", "threshold", "slice_threshold", "knee_threshold", "adaptive")
-
 
 @dataclass(frozen=True)
 class ArangoConfig:

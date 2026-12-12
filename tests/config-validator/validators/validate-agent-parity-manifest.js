@@ -421,61 +421,42 @@ function validateAgentParityManifest(root = REPO_ROOT) {
     }
   }
 
-  // Gate (a), retriever half — a non-waived row whose consumers include
-  // "retriever" must reach the compose retriever block too (#2429's
-  // forwarding is ratcheted: deleting the row from BOTH surfaces would
-  // otherwise stay green everywhere, the config-parity-check floor only
-  // noticing single-surface loss). One-directional by design: the
-  // waived retriever-consumer rows (FETCH_K, the traversal family…) are
-  // the legacy lane's OWN knobs and legitimately ride its block — the
+  // Gate (a), retriever-consumer halves. A non-waived row whose consumers
+  // include "retriever" must reach BOTH compose blocks that read it: the
+  // legacy retriever lane (#2429's forwarding is ratcheted: deleting the
+  // row from both surfaces would otherwise stay green everywhere, the
+  // config-parity-check floor only noticing single-surface loss) and the
+  // retrieval service the corpus split moved the family to. Waived
+  // retriever-consumer rows (FETCH_K, the traversal family…) are the
+  // legacy lane's OWN knobs and legitimately ride its block: the
   // no-green-wash prohibition is about the AGENT surface a waiver
-  // protects, not this one.
-  const retrieverBlock = parseComposeServiceBlock(composeText, RETRIEVER_COMPOSE_SERVICE);
-  if (retrieverBlock === null) {
-    errors.push(`gate(a): the compose file has no ${RETRIEVER_COMPOSE_SERVICE} service block`);
-  } else {
+  // protects, not these.
+  const forwardHalf = (service, mapForm) => {
+    const block = parseComposeServiceBlock(composeText, service);
+    if (block === null) {
+      errors.push(`gate(a): the compose file has no ${service} service block`);
+      return;
+    }
     for (const row of variables) {
       if (!row || typeof row.name !== 'string' || row.waived) continue;
       // Class rows carry `consumers: []` and land in the skip above.
       if (!Array.isArray(row.consumers) || !row.consumers.includes('retriever')) continue;
-      const match = retrieverBlock.match(composeForwardRow(row.name, true));
+      const match = block.match(composeForwardRow(row.name, mapForm));
       if (!match) {
+        const shape = `${mapForm ? '' : '- '}${row.name}=\${${row.name}:-<default>}`;
         errors.push(
-          `gate(a): ${row.name} (the retriever reads it) but the compose ${RETRIEVER_COMPOSE_SERVICE} ` +
-            `block does not forward it as ${row.name}: \${${row.name}:-<default>}`
+          `gate(a): ${row.name} (the retriever reads it) but the compose ${service} ` +
+            `block does not forward it as ${shape}`
         );
       } else if (!sameDefault(String(row.default), stripQuotes(match[1]))) {
         errors.push(
-          `gate(a): ${row.name} — the compose retriever default ${match[1]} != the manifest default ${row.default}`
+          `gate(a): ${row.name} — the compose ${service} default ${match[1]} != the manifest default ${row.default}`
         );
       }
     }
-  }
-
-  // Gate (a), retrieval half - the family the corpus split moved: a
-  // non-waived row whose consumers include "retriever" (the retrieval
-  // service's row name) must reach the compose retrieval-service block
-  // too, the same ratchet the retriever half applies.
-  const retrievalBlock = parseComposeServiceBlock(composeText, RETRIEVAL_COMPOSE_SERVICE);
-  if (retrievalBlock === null) {
-    errors.push(`gate(a): the compose file has no ${RETRIEVAL_COMPOSE_SERVICE} service block`);
-  } else {
-    for (const row of variables) {
-      if (!row || typeof row.name !== 'string' || row.waived) continue;
-      if (!Array.isArray(row.consumers) || !row.consumers.includes('retriever')) continue;
-      const match = retrievalBlock.match(composeForwardRow(row.name, false));
-      if (!match) {
-        errors.push(
-          `gate(a): ${row.name} (the retrieval service reads it) but the compose ${RETRIEVAL_COMPOSE_SERVICE} ` +
-            `block does not forward it as - ${row.name}=\${${row.name}:-<default>}`
-        );
-      } else if (!sameDefault(String(row.default), stripQuotes(match[1]))) {
-        errors.push(
-          `gate(a): ${row.name} - the compose ${RETRIEVAL_COMPOSE_SERVICE} default ${match[1]} != the manifest default ${row.default}`
-        );
-      }
-    }
-  }
+  };
+  forwardHalf(RETRIEVER_COMPOSE_SERVICE, true);
+  forwardHalf(RETRIEVAL_COMPOSE_SERVICE, false);
 
   return { errors };
 }

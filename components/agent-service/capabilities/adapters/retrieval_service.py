@@ -28,8 +28,8 @@ class RetrievalServiceAdapter:
         self._timeout_s = timeout_s
 
     async def _post(self, path: str, payload: dict, operation: OperationName) -> tuple[int, object]:
-        """One POST: the transport's failure and a non-object body are the
-        contract's transient failure, with the cause kept."""
+        """One POST: the transport's failure is the contract's transient
+        failure, with the cause kept."""
         try:
             status, body = await self._transport.post_json(
                 f"{self._base_url}{path}", {}, payload, self._timeout_s
@@ -39,6 +39,20 @@ class RetrievalServiceAdapter:
                 f"retrieval-service {path} failed: {e}", operation=operation
             ) from e
         return status, body
+
+    def _body(self, status: int, body: object, operation: OperationName) -> dict:
+        """The answer body as the contract's object: a non-200 and a 200
+        whose body is not an object are both the transient failure."""
+        if status != 200:
+            raise TransientError(
+                f"retrieval-service answered {status}: {body}", operation=operation
+            )
+        if not isinstance(body, dict):
+            raise TransientError(
+                f"retrieval-service answered 200 with a non-object body: {body!r}",
+                operation=operation,
+            )
+        return body
 
     async def retrieve(
         self,
@@ -52,7 +66,6 @@ class RetrievalServiceAdapter:
     ) -> RetrieveAnswer:
         payload = {
             "query": query,
-            "graph_names": list(graph_names),
             "labels": list(labels),
             # The service's own default is false; the agent's recorded path
             # always reranked, and the equivalence with it needs the
@@ -83,16 +96,7 @@ class RetrievalServiceAdapter:
             status, body = await self._post("/v1/retrieve", batch, OperationName.SEARCH_KNOWLEDGE)
             if status == 422 and isinstance(body, dict) and body.get("error") == "reranker_input_too_long":
                 raise RerankerInputTooLongError(str(body.get("message", "")))
-            if status != 200:
-                raise TransientError(
-                    f"retrieval-service answered {status}: {body}",
-                    operation=OperationName.SEARCH_KNOWLEDGE,
-                )
-            if not isinstance(body, dict):
-                raise TransientError(
-                    f"retrieval-service answered 200 with a non-object body: {body!r}",
-                    operation=OperationName.SEARCH_KNOWLEDGE,
-                )
+            body = self._body(status, body, OperationName.SEARCH_KNOWLEDGE)
             rows.extend(RetrievedRow(**row) for row in body.get("results", []))
             degraded.update((body.get("degraded") or {}).keys())
         if len(batches) > 1:
@@ -116,16 +120,7 @@ class RetrievalServiceAdapter:
             # (the service's anti-oracle rule): the reader contract answers
             # empty, and the executor's empty_is_degradation decides.
             return "", False
-        if status != 200:
-            raise TransientError(
-                f"retrieval-service read answered {status}: {body}",
-                operation=OperationName.READ_SOURCE,
-            )
-        if not isinstance(body, dict):
-            raise TransientError(
-                f"retrieval-service read answered 200 with a non-object body: {body!r}",
-                operation=OperationName.READ_SOURCE,
-            )
+        body = self._body(status, body, OperationName.READ_SOURCE)
         return str(body.get("content") or ""), bool(body.get("truncated"))
 
     async def read_chunks(

@@ -91,7 +91,7 @@ jest.mock('../services/database-operations-service', () => ({}));
 jest.mock('../services/admin-dashboard-service', () => ({ getSystemHealth: jest.fn() }));
 jest.mock('../services/logs-service', () => ({ getLogsSummary: jest.fn() }));
 jest.mock('../services/security-scan-service', () => ({ getLastScanDetails: jest.fn(), runSecurityScan: jest.fn() }));
-jest.mock('../services/session-service', () => ({
+jest.mock('../src/host/identity/session-service', () => ({
   getUserSessions: jest.fn(),
   endSession: jest.fn(),
   createSession: jest.fn()

@@ -23,7 +23,7 @@ jest.mock('../../services/user-provisioning-service', () => ({
 }));
 
 // Mock session-service singleton (loaded by index.js)
-jest.mock('../../services/session-service', () => ({
+jest.mock('../../src/host/identity/session-service', () => ({
   getUserSessions: jest.fn(),
   endSession: jest.fn(),
   createSession: jest.fn()

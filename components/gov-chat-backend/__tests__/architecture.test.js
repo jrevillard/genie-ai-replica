@@ -50,7 +50,6 @@ const KNOWN_HOST_LEGACY_IMPORTS = [
   'src/host/http/controllers/adminController.js -> services/admin-dashboard-service',
   'src/host/http/controllers/adminController.js -> services/database-operations-service',
   'src/host/http/controllers/adminController.js -> services/logs-service',
-  'src/host/http/controllers/authController.js -> services/session-service',
   'src/host/http/routers/admin-routes.js -> services/query-service',
   'src/host/http/routers/admin-routes.js -> services/security-scan-service',
   'src/host/http/routers/query-routes.js -> services/translation-service',

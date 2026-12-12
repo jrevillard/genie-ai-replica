@@ -162,8 +162,18 @@ describe('adapters/arangodb user-directory', () => {
     });
 
     const [queryText, bindVars] = db.query.mock.calls[0];
-    expect(queryText).toContain('personalIdentification');
+    expect(queryText).toContain('HAS(u, "personalIdentification")');
+    expect(queryText).toContain(': u.name');
     expect(bindVars).toEqual({ userId: 'u1' });
+  });
+
+  it('answers null identity fields when the document has none', async () => {
+    const db = fakeDb([{ next: {} }]);
+
+    await expect(createUserDirectory({ getDb: () => db }).findUserIdentity('u1')).resolves.toEqual({
+      fullName: null,
+      email: null
+    });
   });
 
   it('resolves the db handle at call time, not at construction', async () => {

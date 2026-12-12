@@ -1352,20 +1352,21 @@ tier_flags() {
   cat "$(dirname "${CHART}")/ci/render-agent-flags"
 }
 #     a) the retrieval tier's key is the single home: one override moves
-#        chatqna, the retriever and the agent together (compose parity —
-#        one .env line tunes those lanes);
+#        chatqna, the retriever and the retrieval service that serves the
+#        agent's corpus reads together (compose parity — one .env line
+#        tunes those lanes; #2464 moved the family behind retrieval-service);
 expect_env_values "the RERANKING_STRATEGY override reaches every lane that reads it" \
   test-genieai-umbrella-chatqna RERANKING_STRATEGY threshold \
   test-genieai-umbrella-retriever RERANKING_STRATEGY threshold \
-  test-genieai-umbrella-agentservice RERANKING_STRATEGY threshold \
+  test-genieai-umbrella-retrievalservice RERANKING_STRATEGY threshold \
   -- $(tier_flags) --set opea.retriever.rerankingStrategy=threshold
 #     a2) the embedding query instruction is one key for both consumers
-#        (#2451): the retriever's query leg and the agent's retrieval tool
-#        read opea.embedding.queryInstructions, the same key the compose
-#        lane's EMBEDDING_QUERY_INSTRUCTIONS row tunes;
+#        (#2451): the retriever's query leg and the retrieval service the
+#        agent reads through render opea.embedding.queryInstructions, the
+#        same key the compose lane's EMBEDDING_QUERY_INSTRUCTIONS row tunes;
 expect_env_values "the embedding query instruction reaches both consumers" \
   test-genieai-umbrella-retriever EMBEDDING_QUERY_INSTRUCTIONS "Search query" \
-  test-genieai-umbrella-agentservice EMBEDDING_QUERY_INSTRUCTIONS "Search query" \
+  test-genieai-umbrella-retrievalservice EMBEDDING_QUERY_INSTRUCTIONS "Search query" \
   -- $(tier_flags) --set 'opea.embedding.queryInstructions=Search query'
 #     b) the legacy chatqna key stays effective for its deprecation
 #        window: an existing overlay must keep tuning its lane;
@@ -1376,7 +1377,7 @@ expect_env_values "the deprecated chatqna key still routes chatqna" \
 #        render the knob;
 expect_env_values "a quoted capitalized boolean renders ON" \
   test-genieai-umbrella-retriever RETRIEVER_HYBRID_RETRIEVAL_ENABLED "true" \
-  test-genieai-umbrella-agentservice RETRIEVER_HYBRID_RETRIEVAL_ENABLED "true" \
+  test-genieai-umbrella-retrievalservice RETRIEVER_HYBRID_RETRIEVAL_ENABLED "true" \
   -- $(tier_flags) --set-string opea.retriever.retrieverHybridRetrievalEnabled=True
 #     d) "1" is OFF — accepting it would CREATE a divergence: compose
 #        reads `=1` as OFF (`.lower() == "true"` never matches), and the

@@ -6,6 +6,12 @@ Reaches retrieval-service's versioned contract (ADR agentic-018 T5) over the
 shared HTTP transport seam: ``POST /v1/retrieve`` and ``POST /v1/read``. The
 service holds the deployment's corpus credential - this client carries none,
 and the caller's derived scope travels only as the ``allowed_repos`` ceiling.
+
+Every failure on the door is the contract's: a transport error (connection
+refused, DNS, the per-call timeout), a non-200 status, or a 200 whose body is
+not the JSON object the contract promises all surface as ``TransientError``
+(the 422 reranker refusal as its own abstention type) - never a raw driver
+exception, which the dispatcher does not map and the run would die of.
 """
 
 from capabilities.contract import OperationName, TransientError
@@ -21,26 +27,45 @@ class RetrievalServiceAdapter:
         self._transport = transport
         self._timeout_s = timeout_s
 
+    async def _post(self, path: str, payload: dict, operation: OperationName) -> tuple[int, object]:
+        """One POST: the transport's failure and a non-object body are the
+        contract's transient failure, with the cause kept."""
+        try:
+            status, body = await self._transport.post_json(
+                f"{self._base_url}{path}", {}, payload, self._timeout_s
+            )
+        except Exception as e:
+            raise TransientError(
+                f"retrieval-service {path} failed: {e}", operation=operation
+            ) from e
+        return status, body
+
     async def retrieve(
         self,
         *,
         query: str,
         graph_names: list[str],
         allowed_repos: list[str] | None,
-        k: int,
+        k: int | None,
         labels: list[str],
         filter_strategy: str | None = None,
     ) -> RetrieveAnswer:
         payload = {
             "query": query,
             "graph_names": list(graph_names),
-            "k": k,
             "labels": list(labels),
             # The service's own default is false; the agent's recorded path
             # always reranked, and the equivalence with it needs the
             # reranked pool.
             "rerank": True,
         }
+        # ``k`` is the service's candidate-pool size (the dense top-k, the
+        # fusion cut, the rerank input), NOT the caller's hit cap: the
+        # operation budget caps the RESULT, which the capability applies
+        # after the answer. Omitted, the service's deployment value applies
+        # (RETRIEVER_ARANGO_K, the recorded 20).
+        if k is not None:
+            payload["k"] = k
         if allowed_repos is not None:
             payload["allowed_repos"] = list(allowed_repos)
         if filter_strategy is not None:
@@ -55,14 +80,17 @@ class RetrievalServiceAdapter:
         batches = [graph_list[start : start + GRAPH_BATCH] for start in range(0, len(graph_list), GRAPH_BATCH)]
         for batch_graphs in batches:
             batch = dict(payload, graph_names=batch_graphs)
-            status, body = await self._transport.post_json(
-                f"{self._base_url}/v1/retrieve", {}, batch, self._timeout_s
-            )
+            status, body = await self._post("/v1/retrieve", batch, OperationName.SEARCH_KNOWLEDGE)
             if status == 422 and isinstance(body, dict) and body.get("error") == "reranker_input_too_long":
                 raise RerankerInputTooLongError(str(body.get("message", "")))
             if status != 200:
                 raise TransientError(
                     f"retrieval-service answered {status}: {body}",
+                    operation=OperationName.SEARCH_KNOWLEDGE,
+                )
+            if not isinstance(body, dict):
+                raise TransientError(
+                    f"retrieval-service answered 200 with a non-object body: {body!r}",
                     operation=OperationName.SEARCH_KNOWLEDGE,
                 )
             rows.extend(RetrievedRow(**row) for row in body.get("results", []))
@@ -82,9 +110,7 @@ class RetrievalServiceAdapter:
         payload = {"graph_name": graph_name, "file_id": file_id, "max_chunks": max_chunks}
         if allowed_repos is not None:
             payload["allowed_repos"] = list(allowed_repos)
-        status, body = await self._transport.post_json(
-            f"{self._base_url}/v1/read", {}, payload, self._timeout_s
-        )
+        status, body = await self._post("/v1/read", payload, OperationName.READ_SOURCE)
         if status == 404:
             # A ceiling refusal is indistinguishable from a missing read
             # (the service's anti-oracle rule): the reader contract answers
@@ -93,6 +119,11 @@ class RetrievalServiceAdapter:
         if status != 200:
             raise TransientError(
                 f"retrieval-service read answered {status}: {body}",
+                operation=OperationName.READ_SOURCE,
+            )
+        if not isinstance(body, dict):
+            raise TransientError(
+                f"retrieval-service read answered 200 with a non-object body: {body!r}",
                 operation=OperationName.READ_SOURCE,
             )
         return str(body.get("content") or ""), bool(body.get("truncated"))

@@ -145,7 +145,8 @@ def test_the_call_carries_the_per_call_fields_only():
     assert call["query"] == "q"
     assert call["graph_names"] == ["GRAPH"]
     assert call["labels"] == ["policy"]
-    assert call["k"] == BUDGET.max_results
+    # The budget caps the RESULT, never the pool: the client sends no k.
+    assert call["k"] is None
     assert call["filter_strategy"] is None
 
 
@@ -248,6 +249,23 @@ def test_a_row_without_file_ids_is_skipped_and_its_resolvable_sibling_survives(c
     assert skipped and skipped[0].levelno == logging.WARNING
 
 
+def test_an_okf_row_whose_identity_did_not_resolve_is_skipped_not_cited_as_legacy(caplog):
+    """A row served by an OKF graph with no repo_id is an UNATTRIBUTED OKF
+    row (the identity join was unconfigured or degraded), never a legacy
+    file: minting LegacyFileProvenance for it would hand the executor's
+    legacy rule a citation the fence then admits on a deployment that also
+    authorizes the legacy graph. It is skipped like an unresolvable row."""
+    rows = [row(text="concept", score=0.9, file_ids=["entities/x"], repo_id=None, graph="OKF_a_v1")]
+    capability = make_capability(FakeRetrievalService(rows=rows))
+    reasons = []
+    with caplog.at_level("WARNING"):
+        result = asyncio.run(capability.search_knowledge(context(), prepared(), BUDGET, abstention_sink=reasons.append))
+    assert result.outcome == OutcomeCode.INSUFFICIENT_EVIDENCE
+    assert result.hits == ()
+    assert reasons == ["no_resolvable_candidates"]
+    assert any("identity" in record.message for record in caplog.records)
+
+
 def test_an_okf_row_without_file_ids_is_skipped_not_cited_with_an_empty_concept():
     """The OKF branch is guarded too: a resolved ``repo_id`` with no
     resolvable ``file_ids`` never mints ``OkfConceptProvenance(concept_id="")``
@@ -303,7 +321,10 @@ def test_a_drifted_text_payload_is_a_transient_failure_too():
 def test_multi_graph_scope_is_one_call_and_the_rows_are_not_duplicated():
     """The service runs the per-graph legs and merges: the capability sends
     the whole authorized set in ONE call and maps the merged rows as served."""
-    rows = [row(text="from-GRAPH", graph="GRAPH", key="g1"), row(text="from-OKF_gov_v1", graph="OKF_gov_v1", key="o1")]
+    rows = [
+        row(text="from-GRAPH", graph="GRAPH", key="g1"),
+        row(text="from-OKF_gov_v1", graph="OKF_gov_v1", key="o1", repo_id="r1", bundle_version=1),
+    ]
     retrieval = FakeRetrievalService(rows=rows)
     capability = make_capability(retrieval)
     result = asyncio.run(capability.search_knowledge(context(graphs=("GRAPH", "OKF_gov_v1")), prepared(), BUDGET))
@@ -353,7 +374,7 @@ def test_max_results_truncates_and_flags():
     capability = make_capability(retrieval)
     budget = OperationBudget(timeout_ms=5000, max_results=2, max_result_bytes=1_000_000)
     result = asyncio.run(capability.search_knowledge(context(), prepared(), budget))
-    assert retrieval.calls[0]["k"] == 2
+    assert retrieval.calls[0]["k"] is None
     assert result.truncated is True
     assert len(result.hits) == 2
 

@@ -37,6 +37,8 @@ from collections.abc import Callable
 
 from pydantic import ValidationError
 
+from agent.scope import OKF_GRAPH_PREFIX
+
 from .contract import (
     RERANKER_INPUT_TOO_LONG_ABSTENTION_TEXT,
     AuthorizationError,
@@ -154,7 +156,9 @@ class SearchKnowledgeCapability:
                 query=request.query.text,
                 graph_names=list(context.authorized_graph_names),
                 allowed_repos=allowed,
-                k=budget.max_results,
+                # None: the service's pool size (RETRIEVER_ARANGO_K) decides
+                # what the reranker sees; the budget caps the hits below.
+                k=None,
                 labels=labels,
             )
         except RerankerInputTooLongError:
@@ -183,6 +187,14 @@ class SearchKnowledgeCapability:
         for row in answer.rows:
             if not row.file_ids:
                 logger.warning(f"skipped candidate with no resolvable file_id: key={row.chunk_key!r} graph={row.graph_name}")
+                continue
+            if row.repo_id is None and row.graph_name.startswith(OKF_GRAPH_PREFIX):
+                # An OKF graph served this row but its identity did not
+                # resolve (the join was unconfigured or degraded): minting
+                # LegacyFileProvenance would hand the executor's legacy rule
+                # a citation it admits whenever the legacy graph is also
+                # authorized - a foreign concept dressed as a legacy file.
+                logger.warning(f"skipped candidate whose OKF identity did not resolve: key={row.chunk_key!r} graph={row.graph_name}")
                 continue
             try:
                 if row.repo_id:

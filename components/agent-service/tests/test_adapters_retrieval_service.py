@@ -82,6 +82,20 @@ def test_allowed_repos_none_is_omitted_not_sent_empty():
     assert "allowed_repos" not in transport.calls[0][2]
 
 
+def test_k_none_is_omitted_so_the_service_pool_stays_its_deployment_value():
+    """The operation budget caps the RESULT, never the candidate pool: sending
+    it as ``k`` would shrink the dense top-k, the fusion cut and the rerank
+    input to the hit cap, silently changing which documents the reranker can
+    promote."""
+    transport = FakeTransport(body={"results": [], "degraded": {}})
+    asyncio.run(
+        adapter(transport).retrieve(
+            query="q", graph_names=["GRAPH"], allowed_repos=None, k=None, labels=[]
+        )
+    )
+    assert "k" not in transport.calls[0][2]
+
+
 def test_filter_strategy_rides_only_when_given():
     transport = FakeTransport(body={"results": [], "degraded": {}})
     client = adapter(transport)
@@ -179,5 +193,34 @@ def test_read_refusal_404_maps_to_the_reader_contract():
 
 def test_read_non_200_is_transient():
     transport = FakeTransport(status=500, body={"error": "boom"})
+    with pytest.raises(TransientError):
+        asyncio.run(adapter(transport).read(graph_name="GRAPH", file_id="f1", max_chunks=5))
+
+
+class _ConnDown:
+    async def post_json(self, url, headers, payload, timeout_s):
+        raise ConnectionError("All connection attempts failed")
+
+
+class _TimesOut:
+    async def post_json(self, url, headers, payload, timeout_s):
+        raise TimeoutError("timed out")
+
+
+@pytest.mark.parametrize("transport", [_ConnDown(), _TimesOut()], ids=["connect", "timeout"])
+def test_a_transport_failure_is_transient_on_both_paths(transport):
+    """The one door to the corpus: a down or slow service must be the
+    contract's transient failure, never a raw driver exception that escapes
+    the dispatcher's mapping and kills the run."""
+    with pytest.raises(TransientError):
+        asyncio.run(adapter(transport).retrieve(query="q", graph_names=["GRAPH"], allowed_repos=None, k=None, labels=[]))
+    with pytest.raises(TransientError):
+        asyncio.run(adapter(transport).read(graph_name="GRAPH", file_id="f1", max_chunks=5))
+
+
+def test_a_200_with_a_non_json_object_body_is_transient_not_an_attribute_error():
+    transport = FakeTransport(status=200, body=None)
+    with pytest.raises(TransientError):
+        asyncio.run(adapter(transport).retrieve(query="q", graph_names=["GRAPH"], allowed_repos=None, k=None, labels=[]))
     with pytest.raises(TransientError):
         asyncio.run(adapter(transport).read(graph_name="GRAPH", file_id="f1", max_chunks=5))

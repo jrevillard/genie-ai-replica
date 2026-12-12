@@ -54,8 +54,7 @@ const KNOWN_HOST_LEGACY_IMPORTS = [
   'src/host/http/routers/query-routes.js -> services/translation/unsupported-language',
   'src/host/http/routers/service-category-routes.js -> middleware/errors',
   'src/host/http/routers/translation-routes.js -> services/translation/unsupported-language',
-  'src/host/http/routers/user-routes.js -> middleware/errors',
-  'src/host/http/routers/user-routes.js -> services/keycloak-proxy-service'
+  'src/host/http/routers/user-routes.js -> middleware/errors'
 ];
 // Non-literal requires (deliberate plugin-style loading of routes and
 // services by name) that exist under src today, one file per line. Shrinks

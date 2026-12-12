@@ -35,6 +35,7 @@ view. JSDoc typedefs only; the module exports nothing (`module.exports = {}`).
 | `user-provisioning-store` | the JIT provisioning write path on a user document (legacy adoption, create-or-update from claims)                     | `adapters/arangodb/user-provisioning-store` |
 | `query-store`             | the queries document CRUD                                                                                              | `adapters/arangodb/query-store`             |
 | `query-discovery`         | saved, similar, popular and recommended query reads                                                                    | `adapters/arangodb/query-discovery`         |
+| `query-edges`             | sticky routed-graph read, category edge upsert/removal around a query                                                  | `adapters/arangodb/query-edges`             |
 | `database-maintenance`    | probe the database; stream a collection's documents for backup                                                         | `adapters/arangodb/database-maintenance`    |
 
 ## Adding a port

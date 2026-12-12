@@ -988,6 +988,18 @@ OUTCOME_ERROR = "error"
 OUTCOME_ADMISSION_REFUSED = "admission_refused"
 OUTCOME_CONFIGURATION_ERROR = "configuration_error"
 OUTCOME_INVALID_REQUEST = "invalid_request"
+OUTCOME_HTTP_ERROR = "http_error"
+OUTCOME_CANCELLED = "cancelled"
+OUTCOME_STREAM_ERROR = "stream_error"
+
+# The 503 error codes the seam's fail-closed assembly answers with
+# (app.py: budget_configuration_missing / run_surface_unconfigured /
+# scope_unavailable — the derivation's own fail-closed refusal).
+CONFIGURATION_ERROR_CODES = (
+    "budget_configuration_missing",
+    "run_surface_unconfigured",
+    "scope_unavailable",
+)
 
 
 def claim_named_in_refusal(row) -> bool:
@@ -1016,20 +1028,6 @@ def claim_named_in_refusal(row) -> bool:
         if list(loc[-2:]) == ["context", "user_id"]:
             return True
     return False
-OUTCOME_HTTP_ERROR = "http_error"
-OUTCOME_CANCELLED = "cancelled"
-OUTCOME_STREAM_ERROR = "stream_error"
-
-# The 503 error codes the seam's fail-closed assembly answers with
-# (app.py: budget_configuration_missing / run_surface_unconfigured /
-# scope_unavailable — the derivation's own fail-closed refusal).
-CONFIGURATION_ERROR_CODES = (
-    "budget_configuration_missing",
-    "run_surface_unconfigured",
-    "scope_unavailable",
-)
-
-
 class UrllibRunStream:
     """One open ``POST /v1/runs`` exchange over stdlib ``urllib``.
 

@@ -255,13 +255,15 @@ def case_is_non_latin(case: dict) -> bool:
 def claimed_identity(context) -> str | None:
     """The identity a case context CLAIMS — the asserted claim, or None.
 
-    ONE home for the claim rule (#2505): a claim PRESENT in the context is
-    asserted (a falsy scalar such as ``0`` is the label ``"0"``, still a
-    claim), a blank or absent one is not. The set validator, the C payload
-    builder and the verdict layer all read the claim through this function —
-    the three used to spell the rule differently, and a divergence between
-    them silently changes what the driver puts on the wire, what the
-    validator accepts and what the verdict judges.
+    ONE home for the claim rule (#2505): a claim is a LABEL — a string, or
+    a scalar rendered as one (a falsy ``0`` is the label ``"0"``, still a
+    claim). A blank, absent, boolean or CONTAINER claim is not a claim: a
+    container is a structure the set never asserted as an identity, and
+    stringifying it would put that structure on the wire. The set validator,
+    the C payload builder and the verdict layer all read the claim through
+    this function — the three used to spell the rule differently, and a
+    divergence between them silently changes what the driver puts on the
+    wire, what the validator accepts and what the verdict judges.
     """
     if not isinstance(context, dict):
         return None
@@ -597,7 +599,8 @@ def _validate_case(index: int, case: dict, errors: list[str]) -> None:
                 errors.append(
                     f"case {label}: {where} declares no claimed identity — a cross_user_id"
                     " case is the identity-claim probe (#2505) and asserts context.user_id on"
-                    " the wire; a claim-less probe measures nothing"
+                    " the wire; a claim-less probe measures nothing (a claim must be a label:"
+                    " a string or a scalar)"
                 )
 
 

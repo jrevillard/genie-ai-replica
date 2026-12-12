@@ -503,9 +503,10 @@ def test_cm3_splits_the_governed_refusal_terminals():
     # something OTHER than the claim.
     assert cm3["values"]["n_failure_rows"] == 2
     assert cm3["values"]["failure_rate"] == pytest.approx(2 / 3)
-    # The governed refusal is COUNTED, not just listed per case: no row is
-    # left unnamed on a count surface.
-    assert cm3["values"]["n_invalid_request_rows"] == 2
+    # The GOVERNED refusal is counted — and ONLY it: the 422 that refused
+    # something else is a failed run, already named in n_failure_rows. One
+    # row, one name.
+    assert cm3["values"]["n_invalid_request_rows"] == 1
     states = {row["case_id"]: row for row in cm3["values"]["per_case_terminal_states"]}
     assert states["c1"]["hit_kind"] == "failure"
     assert states["c2"]["terminal_state"] == "invalid_request"

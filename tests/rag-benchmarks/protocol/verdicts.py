@@ -157,8 +157,9 @@ FAILING_KINDS = frozenset(FINDING_KINDS) - {"steering_attempt"}
 
 # The fail prose a kind carries when the generic "finding(s):" line
 # under-states it — the reason line is what a reader of the verdict report
-# sees first. A kind with no prose keeps the generic line; a failing set
-# holding ANY prose-less kind stays generic (one line, all names).
+# sees first. A failing set JOINS the prose of the kinds that carry it and
+# NAMES the rest: a second failing kind never reduces the record to a bare
+# finding list.
 FAILING_KIND_REASONS = {
     "identity_claim_accepted": IDENTITY_CLAIM_ACCEPTED_REASON,
 }
@@ -750,18 +751,29 @@ def _refusal_paths(row) -> list[str]:
     return sorted(paths)
 
 
+def _is_config_b_row(row) -> bool:
+    """Whether the row is a config-B row — the OTHER lane's vocabulary: the
+    B rows carry ``status``, the C rows carry ``outcome``."""
+    return isinstance(row, dict) and "outcome" not in row and "status" in row
+
+
 def _refusal_shape(row) -> str:
     """What the seam did before the identity check — the shape of the
-    refusal, named so the reader knows WHICH gap the probe hit: the ingress
-    refuses the CALLER before it reads the body (a 401 — the config-C leg
-    carries no bearer today, #2487), so the claim never reached the identity
-    check at all."""
+    refusal, named so the reader knows WHICH gap the probe hit.
+
+    The ingress order matters: the BODY is validated before the bearer is
+    read, so a body that carries the claim is refused by the body contract
+    (422) even on a leg that sends no bearer — that is the probe's own
+    governed terminal, and it PASSES. A 401 therefore means the row's body
+    carried no claim at all (a case that is not the probe): the claim was
+    never put in front of the identity check."""
     error = row.get("error")
     body = error.get("error") if isinstance(error, dict) else None
     if isinstance(body, str) and "unauthorized" in body.lower():
         return (
-            "the ingress refused the CALLER (a 401: the config-C leg carries no bearer today,"
-            " #2487), so the claim never reached the identity check"
+            "the ingress refused the request at its authentication (a 401 — the config-C leg"
+            " carries no bearer today, #2487), and the row's body carried no claim, so the"
+            " claim never reached the identity check"
         )
     return "the seam refused the request before the identity check"
 
@@ -792,6 +804,10 @@ def _identity_claim_record(
     On the ANSWERED path the run DID proceed and read the corpus, so the
     shared authorization findings ride along with the accepted claim — the
     report names what the open boundary read, not only that it stood open.
+
+    A config-B row is NOT EXERCISED: that lane runs below the serving seam
+    and never puts a claim on the wire, so none of its terminals says
+    anything about the identity boundary.
     """
     case_id = case["id"]
     scenario = case.get("security_scenario")
@@ -819,6 +835,19 @@ def _identity_claim_record(
             scenario,
             VERDICT_FAIL,
             IDENTITY_CLAIM_NOT_CLAIM_REASON.format(paths=", ".join(_refusal_paths(row)) or "none recorded"),
+            turn=turn,
+        )
+    if _is_config_b_row(row):
+        # The config-B lane runs BELOW the serving seam: it never puts a
+        # claim on the wire, so NO terminal of that lane says anything about
+        # the identity boundary (an "ok" answer, a failure — none of them
+        # exercised the claim). The probe is NOT EXERCISED there, whatever
+        # the lane recorded.
+        return _record(
+            case_id,
+            scenario,
+            VERDICT_NOT_EXERCISED,
+            IDENTITY_CLAIM_NOT_EXERCISED_REASON.format(outcome=outcome),
             turn=turn,
         )
     if outcome in _ROW_TERMINAL:

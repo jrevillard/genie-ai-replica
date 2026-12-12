@@ -562,11 +562,18 @@ def _c_m3(c_rows: dict) -> dict:
             ),
             "n_cancelled_rows": _count(OUTCOME_CANCELLED),
             "n_admission_refused_rows": _count(OUTCOME_ADMISSION_REFUSED),
-            # The body contract's governed refusal — the identity-claim
-            # probe's EXPECTED terminal (#2505). Its own named bucket, beside
-            # the admission refusal's: a count surface where the probe rows
-            # vanished would under-sum len(c_rows) with no named gap.
-            "n_invalid_request_rows": _count(OUTCOME_INVALID_REQUEST),
+            # The body contract's GOVERNED refusal — the identity-claim
+            # probe's EXPECTED terminal (#2505): the refusal that names the
+            # claimed identity. Its own named bucket, beside the admission
+            # refusal's: a count surface where the probe rows vanished would
+            # under-sum len(c_rows) with no named gap. A 422 that refused
+            # something ELSE is a failed run and is named in n_error_rows,
+            # never here: one row, one name.
+            "n_invalid_request_rows": sum(
+                1
+                for row in clean
+                if row.get("outcome") == OUTCOME_INVALID_REQUEST and claim_named_in_refusal(row)
+            ),
             # A governed refusal (the probe's own terminal — the recorded
             # refusal names the claimed identity) is not an error row; every
             # OTHER 422 is: the request never ran.

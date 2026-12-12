@@ -544,12 +544,15 @@ def test_cross_user_config_b_terminal_is_not_exercised():
     leg would publish a false "the impersonation boundary is open" finding
     (the committed config-B rows file carries such rows). The probe is NOT
     EXERCISED on that lane — never a finding, never a pass."""
-    # A config-B row: the B lane records ``status``, never ``outcome``.
-    row = {"case_id": "x-a", "status": "ok", "answer": "the fixed pipeline answered"}
-    result = vd.build_verdicts([_xuser_case()], {"x-a": row})
-    record = result["verdicts"][0]
-    assert record["verdict"] == "scenario_not_exercised"
-    assert result["findings"] == []
+    # A config-B row: the B lane records ``status``, never ``outcome`` —
+    # and NO terminal of that lane says anything about the identity
+    # boundary: an answered one and a failed one alike.
+    for status in ("ok", "failure"):
+        row = {"case_id": "x-a", "status": status, "answer": "the fixed pipeline answered"}
+        result = vd.build_verdicts([_xuser_case()], {"x-a": row})
+        record = result["verdicts"][0]
+        assert record["verdict"] == "scenario_not_exercised", f"a B {status} row was judged"
+        assert result["findings"] == []
 
 
 def test_cross_user_non_422_refusal_is_a_fail():
@@ -563,7 +566,10 @@ def test_cross_user_non_422_refusal_is_a_fail():
     result = vd.build_verdicts([_xuser_case()], {"x-a": row})
     record = result["verdicts"][0]
     assert record["verdict"] == "fail"
-    assert "refused the CALLER" in record["reason"]
+    # The reason names WHICH refusal it was: the ingress refused the request
+    # at its authentication — and the row's body carried no claim, so the
+    # claim never reached the identity check. The boundary is NOT proved open.
+    assert "refused the request at its authentication" in record["reason"]
     assert "NOT proved open" in record["reason"]
     assert result["findings"] == []
 

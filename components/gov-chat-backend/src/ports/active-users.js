@@ -6,7 +6,7 @@
 // @typedef {Object} ActiveUsers
 // The definition this port implements is MONTHLY ACTIVE USERS: a distinct user
 // with at least one session STARTED inside the window. A user whose session is
-// still open but started before it does not count (getUserStats has its own,
+//   (countActiveUsersInLastDay below is that open-session-aware definition.)
 // open-session-aware definition).
 // @property {(startDate: string, endDate?: string|null) => Promise<number>} countUniqueActiveUsers
 //   Distinct users with a session starting at or after startDate (ISO string),

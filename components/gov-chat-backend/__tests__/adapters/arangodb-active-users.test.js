@@ -46,6 +46,10 @@ describe('adapters/arangodb active-users', () => {
     expect(query).toContain('FOR s IN sessions');
   });
 
+  it('falls back to 0 when the aggregate answers nothing', async () => {
+    await expect(createActiveUsers({ getDb: () => fakeDb(undefined) }).countActiveUsersInLastDay()).resolves.toBe(0);
+  });
+
   it('binds both bounds when an end of the window is given', async () => {
     const db = fakeDb(1);
     const activeUsers = createActiveUsers({ getDb: () => db });

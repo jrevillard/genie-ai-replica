@@ -20,14 +20,13 @@ const COUNT_UNIQUE_ACTIVE_USERS_AQL = `
 function createActiveUsers({ getDb }) {
   return {
     async countActiveUsersInLastDay() {
-      // The literal collection: an interpolated name would become a bind
-      // value (and the ArcadeDB translator needs the literal).
+      // A plain JS template: the name is resolved before AQL sees it.
       const [total] = await drain(
         getDb(),
         `
         LET oneDayAgo = DATE_SUBTRACT(DATE_NOW(), 1, "day")
         RETURN LENGTH(
-          FOR s IN sessions
+          FOR s IN ${SESSIONS_COLLECTION}
             FILTER s.startTime >= oneDayAgo OR s.active == true
             COLLECT userId = s.userId
             RETURN 1

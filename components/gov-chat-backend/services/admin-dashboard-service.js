@@ -18,8 +18,10 @@ class AdminDashboardService {
       throw new TypeError('collectionUsage does not implement the collection-usage port (summarizeCollectionUsage)');
     }
     this.activeUsers = createActiveUsers({ getDb: () => this.db });
-    if (typeof this.activeUsers.countUniqueActiveUsers !== 'function') {
-      throw new TypeError('activeUsers does not implement the active-users port (countUniqueActiveUsers)');
+    for (const method of ['countUniqueActiveUsers', 'countActiveUsersInLastDay']) {
+      if (typeof this.activeUsers[method] !== 'function') {
+        throw new TypeError(`activeUsers does not implement the active-users port (${method})`);
+      }
     }
     this.userDirectory = createUserDirectory({ getDb: () => this.db });
     for (const method of ['countUsers', 'countNewUsersInLastMonth', 'listRecentlyUpdatedUsers', 'searchUsers']) {

@@ -348,12 +348,15 @@ describe('QueryService — Inspector methods', () => {
       );
     });
 
-    it('should handle ArangoDB error code 1202', async () => {
+    it('answers the typed 404 for a missing query, keeping the driver error', async () => {
       const error = new Error('document not found');
       error.errorNum = 1202;
       mockQueriesCollection.document.mockRejectedValueOnce(error);
 
-      await expect(queryService.getQueryInspectorDetails('bad-id')).rejects.toThrow('document not found');
+      await expect(queryService.getQueryInspectorDetails('bad-id')).rejects.toMatchObject({
+        statusCode: 404,
+        cause: error
+      });
     });
   });
 });

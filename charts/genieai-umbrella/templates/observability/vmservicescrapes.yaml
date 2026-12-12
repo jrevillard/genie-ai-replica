@@ -5,11 +5,17 @@
 {{- $servicesFrontend := $services.frontend | default dict -}}
 {{- $servicesDocumentRepository := $services.documentRepository | default dict -}}
 {{- $servicesRedisCache := $services.redisCache | default dict -}}
-{{- if $obsMetrics.enabled }}
+{{- if and $obsMetrics.enabled (.Capabilities.APIVersions.Has "operator.victoriametrics.com/v1beta1/VMServiceScrape") }}
 {{- /*
   VMServiceScrapes — one per Service the chart renders that exposes a
   Prometheus-friendly metrics surface. Reconciled by vmoperator; the
   CRD group is operator.victoriametrics.com/v1beta1.
+
+  The guard above renders these CRs ONLY where the vmoperator's CRD is
+  served — see the guard's reasoning in vlsingle.yaml (an unmappable
+  kind aborts the whole atomic upgrade; the absence is RECORDED in the
+  operator-prereqs ConfigMap instead). VMServiceScrape is served at
+  v1beta1.
 
   selector.matchLabels targets `genieai.io/component: <slug>` — the
   label every chart-rendered Service emits via the

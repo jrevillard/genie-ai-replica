@@ -61,11 +61,36 @@ DEFAULT_CHART = "charts/genieai-umbrella"
 # release (its files/ are rendered by the umbrella), so it counts too.
 WATCHED = (DEFAULT_CHART, "charts/genieai-common", "charts/genieai-assets")
 
+# The gate's own "I could not read the history" answer. It is NOT the
+# definitive "this change carries no chart commit" (None): a gate that
+# knows it checked nothing must not answer PASS, because the job that
+# owns the contract would launder a missing version bump into a green
+# pipeline.
+UNREADABLE = object()
+
 
 def git(*args):
-    """(returncode, stdout) for one git invocation."""
-    proc = subprocess.run(["git"] + list(args), capture_output=True, text=True)
-    return proc.returncode, proc.stdout.strip()
+    """(returncode, stdout) for one git invocation.
+
+    The output is decoded leniently: git echoes a malformed byte on
+    stderr (a corrupt .git/shallow: "fatal: bad shallow line"), and a
+    strict decode would raise out of this helper — killing the gate
+    with a traceback instead of a verdict.
+    """
+    proc = subprocess.run(["git"] + list(args), capture_output=True)
+    return proc.returncode, proc.stdout.decode("utf-8", "replace").strip()
+
+
+def history_bound():
+    """The depth the job's history fetch reached, named with its knob.
+
+    The CI job exports it (CHART_HISTORY_DEPTH) because the bound is the
+    operator's sizing knob; naming the variable AND its value in the
+    failure makes the remedy self-sufficient — the reader knows which
+    knob to raise without opening the job config.
+    """
+    depth = os.environ.get("CHART_HISTORY_DEPTH")
+    return f"CHART_HISTORY_DEPTH={depth}" if depth else "the job's fetch bound"
 
 
 def chart_version(ref, chart):
@@ -151,6 +176,35 @@ def branch_fork_point():
     return maximal[0]
 
 
+def ancestry_cut(sha):
+    """True when the commit's own ancestry is cut short (a shallow root).
+
+    The diff-base range EXCLUDES the base's ancestors. When that set is
+    cut, the exclusion the range assumes is not the one the checkout can
+    prove: git treats a shallow root as parentless, so what the range
+    contains depends on the fetch window rather than on the history. The
+    gate cannot certify such a range and refuses it.
+
+    Git answers the question natively: a shallow root's parent is not in
+    the object store, so resolving the parent fails.
+
+    A full checkout has no shallow boundary at all, and there a commit
+    without a parent is the repository's FIRST commit — which excludes
+    nothing, so nothing is cut. The two cases are told apart by git
+    itself (`--is-shallow-repository`).
+
+    A base the checkout does not carry AT ALL is the other shape of the
+    same hole: the range read fails, and the gate reports that it
+    checked nothing.
+    """
+    rc, shallow = git("rev-parse", "--is-shallow-repository")
+    if rc == 0 and shallow.strip() == "false":
+        return False
+    rc, _ = git("rev-parse", "--verify", f"{sha}^")
+    return rc != 0
+
+
+
 def chart_commits():
     """The chart-touching commits of THIS change, newest first.
 
@@ -162,10 +216,16 @@ def chart_commits():
     Returns None when a range that IS this change (the diff-base range
     or the merge-base range) was consulted and holds zero chart commits —
     a definitive answer the caller must report as such, not a reason to
-    look at older history.
+    look at older history. Returns UNREADABLE when not even the last
+    resort could be read: the gate knows it checked nothing.
     """
     base = os.environ.get("CI_MERGE_REQUEST_DIFF_BASE_SHA")
     if base:
+        if ancestry_cut(base):
+            # The base's own ancestry is cut: the exclusion the range
+            # assumes is not one the checkout can prove, so the gate
+            # cannot certify what the range would contain.
+            return UNREADABLE
         # A merged-result checkout's HEAD is the merge commit: first
         # parent the target branch, second parent THIS change. Walking
         # from HEAD^2 keeps the comparison inside this change's own
@@ -177,13 +237,22 @@ def chart_commits():
         rc, out = git(
             "log", "--no-merges", "--format=%H", f"{base}..{head}", "--", *WATCHED
         )
-        if rc == 0:
-            # Zero chart commits in the diff-base range IS the answer
-            # (#2375): falling through to the merge-base range would
-            # compare OLDER chart commits the change never touched and
-            # print a branch-scoped verdict as if it validated this
-            # change.
-            return out.split("\n") if out else None
+        if rc != 0:
+            # The range that IS this change could not be read: the
+            # checkout does not carry the history it needs (a shallow
+            # clone, a grafted commit, a range longer than the fetched
+            # depth, a diff base that lives in another project — a
+            # merge request from a fork). Falling through to the
+            # fork-point range would judge a DIFFERENT pair of commits
+            # — the cross-branch laundering this path exists to prevent
+            # — so the gate says it checked nothing and FAILS.
+            return UNREADABLE
+        # Zero chart commits in the diff-base range IS the answer
+        # (#2375): falling through to the merge-base range would
+        # compare OLDER chart commits the change never touched and
+        # print a branch-scoped verdict as if it validated this
+        # change.
+        return out.split("\n") if out else None
     # No MR base: a branch pipeline. The comparison must still stay
     # inside THIS branch's commits. HEAD's history on a DIVERGED branch
     # carries the shared base's commits too, and "the last two
@@ -214,7 +283,32 @@ def chart_commits():
     # Weaker than a bounded range, but the gate still compares two
     # commits of THIS history rather than nothing.
     rc, out = git("log", "--no-merges", "-2", "--format=%H", "--", *WATCHED)
-    return out.split("\n") if rc == 0 and out else []
+    if rc != 0:
+        # Not even the last resort could be read: the gate knows it
+        # checked nothing, and that is a FAILURE, not an answer.
+        return UNREADABLE
+    return out.split("\n") if out else []
+
+
+def fail_unreadable(headline, detail=""):
+    """The gate's loud failure when it could not check what it must check.
+
+    The remedy is the same whatever could not be read — the history is
+    missing, and the history is what the bound controls — so it is
+    written once here and the call sites pass only what differs.
+    """
+    print(
+        f"FAIL: {headline}\n"
+        + (f"  {detail}\n" if detail else "")
+        + "  A checkout without that history (a shallow clone, a grafted "
+        f"commit, a range longer than {history_bound()}) turns this check "
+        "into a no-op, and a green pipeline would launder a missing "
+        "version bump.\n"
+        "  The chart:lint job fetches a bounded history before this step; "
+        "a range that outgrows that bound needs the bound raised — run "
+        "the gate on a full checkout to see the real verdict."
+    )
+    return 1
 
 
 def main():
@@ -224,6 +318,11 @@ def main():
         else os.environ.get("CHART", DEFAULT_CHART)
     )
     commits = chart_commits()
+    if commits is UNREADABLE:
+        return fail_unreadable(
+            "the chart history this change lives in could not be read — "
+            "the gate checked nothing."
+        )
     if commits is None:
         print("no chart commits in this change — nothing to check")
         return 0
@@ -240,8 +339,11 @@ def main():
 
     rc, changed = git("diff", "--name-only", f"{previous}..{newest}", "--", *WATCHED)
     if rc != 0:
-        print("could not diff the chart history — nothing to check")
-        return 0
+        return fail_unreadable(
+            "the chart history could not be diffed — the gate checked "
+            "nothing.",
+            f"{previous_label} -> {newest[:8]} is not a readable range.",
+        )
     content = [
         name
         for name in changed.split("\n")

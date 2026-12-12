@@ -35,6 +35,21 @@ describe('adapters/arangodb active-users', () => {
     }
   });
 
+  it('counts the open-session-aware active users of the last day', async () => {
+    const db = fakeDb(5);
+
+    await expect(createActiveUsers({ getDb: () => db }).countActiveUsersInLastDay()).resolves.toBe(5);
+
+    const [query] = db.query.mock.calls[0];
+    // The second definition is explicit in the query.
+    expect(query).toContain('s.startTime >= oneDayAgo OR s.active == true');
+    expect(query).toContain('FOR s IN sessions');
+  });
+
+  it('falls back to 0 when the aggregate answers nothing', async () => {
+    await expect(createActiveUsers({ getDb: () => fakeDb(undefined) }).countActiveUsersInLastDay()).resolves.toBe(0);
+  });
+
   it('binds both bounds when an end of the window is given', async () => {
     const db = fakeDb(1);
     const activeUsers = createActiveUsers({ getDb: () => db });

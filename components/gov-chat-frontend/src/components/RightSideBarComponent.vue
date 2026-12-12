@@ -90,11 +90,14 @@
                   </button>
                 </template>
               </div>
-              <!-- W9 (concept tree browse): the browse affordance on a
-                   WORKING okf-concept card — one dialog (owned by the parent)
-                   opens from either surface, so the sidebar's citations get
-                   the same browse path the answer cards have. Emits to the
-                   parent; no repo identity (pre-CAP-1 row) → no affordance. -->
+              <!-- W9 (concept tree browse): the browse affordance on an
+                   okf-concept card that names its concept — one dialog
+                   (owned by the parent) opens from either surface, so the
+                   sidebar's citations get the same browse path the answer
+                   cards have. Emits to the parent; a repo-less row
+                   (pre-CAP-1) resolves its repository live at the click
+                   (#2184), a legacy document and a row the store settled as
+                   unavailable get no affordance. -->
               <div v-if="canBrowseSource(doc)" class="document-browse">
                 <button
                   type="button"
@@ -187,6 +190,8 @@ import {
   openRepositoryDocument,
   openOkfConcept,
   openOkfSource,
+  resolveOkfRepoId,
+  okfRepoFailureNotice,
   fileTypeBadge
 } from '../utils/document-opener.js';
 import {
@@ -202,6 +207,7 @@ import { Files, FileText, HelpCircle, ChevronUp, ChevronDown, Languages, Externa
 import DsCard from './ds/Card.vue';
 import SidebarHandle from './SidebarHandle.vue';
 import { SIDEBAR_DEFAULTS, SIDEBAR_MIN_WIDTHS, SIDEBAR_MAX_WIDTHS } from '../composables/sidebarLayout.js';
+import translateMixin from '../mixins/translateMixin.js';
 
 export default {
   name: 'RightSideBarComponent',
@@ -219,6 +225,12 @@ export default {
     Languages,
     Library
   },
+
+  // The shared translate(key, fallback) helper — the same one the chat
+  // surface uses for its notices. vue-i18n 9's legacy API reads a string
+  // second argument to $t as a LOCALE override, never a default message,
+  // so the fallback has to ride this shape.
+  mixins: [translateMixin],
 
   props: {
     currentLocale: {
@@ -452,15 +464,40 @@ export default {
 
       // CAP-3 (chat-source resolution): an OKF concept has no doc-repository
       // file — it opens as rendered markdown through okf-server under the
-      // caller's own scope. No repo identity (persisted pre-CAP-1 row) or an
-      // unavailable concept degrades to an honest notice, never a dead link.
+      // caller's own scope. A concept without repo identity (a persisted
+      // pre-CAP-1 row) RESOLVES its repository live (#2184); a concept the
+      // server refuses degrades to an honest notice, never a dead link.
       if (isOkfConceptSource(doc)) {
-        if (!doc.repoId || !doc.id) {
+        // A row the store settled as DEFINITIVELY unavailable (restricted /
+        // retracted / deleted) never re-queries the resolver, and a row
+        // without a concept id has nothing to open.
+        if (doc.titleResolved === false || !doc.id) {
           notificationService.info(this.$t('chatbot.okfSourceUnavailable'));
           return;
         }
+        // ONE concept key for the whole row: the resolution and the open
+        // must address the SAME concept, or the resolver validates one
+        // while the open asks for another (the mobile twin's rule).
+        const conceptId = doc.conceptId || doc.id;
+        let repoId = doc.repoId;
+        if (!repoId) {
+          const outcome = await resolveOkfRepoId(conceptId);
+          if (!outcome.repoId) {
+            this.notifyOkfRepoFailure(outcome.status);
+            return;
+          }
+          repoId = outcome.repoId;
+          // The row keeps NO graft. The store's repair dispatch owns that
+          // write at LOAD time (it reaches every message's sources); on a
+          // live answer it never runs, and the mobile twin writes back
+          // neither. A click-path write would have to go through the
+          // store's patchSource, which reaches only the sidebar's rows and
+          // the LAST message's sources — on a restored transcript (whose
+          // rows are per-message copies) that would leave two copies of one
+          // citation, one with a repository and one without.
+        }
         try {
-          await openOkfConcept(doc.repoId, doc.id);
+          await openOkfConcept(repoId, conceptId);
           this.$emit('open-document', doc);
         } catch (error) {
           if (error && error.code === 'OKF_CONCEPT_UNAVAILABLE') {
@@ -509,6 +546,17 @@ export default {
           console.error('There was a problem opening the original source:', error);
         }
       }
+    },
+
+    // The ONE answer a surface owes when a repository could not be
+    // resolved (#2184): the honest notice for a refusal, the generic open
+    // error for anything else (a failure proves nothing about availability,
+    // and an unanswered click is never an answer).
+    notifyOkfRepoFailure(status) {
+      const notice = okfRepoFailureNotice(status);
+      const message = this.translate(notice.key, notice.fallback);
+      if (notice.level === 'info') notificationService.info(message);
+      else notificationService.error(message);
     },
 
     // ── W9 (concept tree browse) ─────────────────────────────────────────

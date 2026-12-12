@@ -119,7 +119,7 @@ deploy/ansible/
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `gitlab_url` | `https://opensource.unicc.org` | GitLab instance URL |
+| `gitlab_url` | `https://gitlab.com` | GitLab instance URL |
 
 ### Secrets (group_vars/gitlab_runners/vault.yml)
 
@@ -136,8 +136,7 @@ consumes the derived `gitlab_runner_instances` lookup:
 ```yaml
 gitlab_runner_instances_by_host:
   genieai-runner:
-    - { name: "genie-ai-runner-cpu", url: "https://opensource.unicc.org", token_key: "genieai-runner" }
-    - { name: "genie-ai-runner-cpu-gitlab-com", url: "https://gitlab.com", token_key: "gitlab-com-cpu" }
+    - { name: "genie-ai-runner-cpu", url: "https://gitlab.com", token_key: "gitlab-com-cpu" }
 gitlab_runner_instances: "{{ gitlab_runner_instances_by_host[inventory_hostname] | default([], true) }}"
 ```
 
@@ -149,10 +148,9 @@ gitlab_runner_instances: "{{ gitlab_runner_instances_by_host[inventory_hostname]
   fails loudly before any template is written.
 - **Missing token** — the per-instance assert fails on a `token_key` that does
   not resolve in the vault; it never renders a broken `config.toml`.
-- **Transition** (GitLab.com migration, 2026-11): both hosts serve UNICC AND
-  gitlab.com; `concurrent`/`limit` are daemon-wide and shared across the
-  instances. At cutover, remove the `opensource.unicc.org` entry from each
-  host's list and re-run the playbook.
+- **Cutover** (GitLab.com migration): the runners serve gitlab.com only —
+  each host's list carries its single gitlab.com entry, and the legacy
+  self-hosted instance is gone. `concurrent`/`limit` stay daemon-wide.
 
 ### Security (group_vars/gitlab_runners/vars.yml)
 

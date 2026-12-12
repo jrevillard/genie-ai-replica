@@ -661,6 +661,27 @@ describe('setTokenVerifier', () => {
       new TypeError('token-verifier does not implement the port (acceptedIssuers)')
     );
   });
+
+  it('returns a handle that restores the previous verifier', async () => {
+    const verifier = {
+      verify: jest
+        .fn()
+        .mockResolvedValue({ iss_sub: 'iss#sub', sub: 'sub', iss: 'http://localhost:8080/realms/genie' }),
+      acceptedIssuers: jest.fn().mockReturnValue([]),
+      checkAccountStatus: jest.fn()
+    };
+    const req = { path: '/api/chat', originalUrl: '/api/chat', headers: { authorization: 'Bearer a-token' } };
+    const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+    const next = jest.fn();
+
+    const restore = setTokenVerifier(verifier);
+    await keycloakAuthMiddleware.authenticate(req, res, next);
+    expect(verifier.verify).toHaveBeenCalledWith('a-token');
+
+    restore();
+    await keycloakAuthMiddleware.authenticate(req, res, next);
+    expect(mockVerifyToken).toHaveBeenCalledWith('a-token');
+  });
 });
 
 describe('requireAdmin', () => {

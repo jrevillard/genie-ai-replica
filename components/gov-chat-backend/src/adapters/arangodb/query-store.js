@@ -1,5 +1,5 @@
-// The ArangoDB connector of the query-store port: the document CRUD over the
-// `queries` collection. It owns the collection name, the document-id format and
+// The ArangoDB connector of the query-store port: the document CRUD, the admin
+// search and the Inspector reads over the `queries` collection. It owns the collection name, the document-id format and
 // the write options; the consuming service keeps its policy, logging and error
 // handling. The `queryCategories`/`sessionQueries` edge maintenance is NOT here
 // yet -- it is a separate concern the service still performs directly.
@@ -113,8 +113,8 @@ function createQueryStore({ getDb }) {
 
     async findInspectorQueries(criteria, { limit, offset }) {
       const filter = inspectorFilter(criteria);
-      // Sequential on purpose: the Inspector's total and its page must come
-      // from the same view of the collection.
+      // Sequential on purpose: the page is read before its total. Without a
+      // stream transaction a concurrent write can still skew the pair.
       const cursor = await getDb().query(aql`
         FOR q IN queries
           ${filter}

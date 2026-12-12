@@ -9,7 +9,7 @@ const { BUILTIN_ROLES, BUILTIN_ROLE_PREFIX } = require('../../domain/user/keyclo
 const BUILTIN_ROLE_FILTER = `${BUILTIN_ROLES.map((role) => `r != "${role}"`).join(
   ' AND '
 )} AND r NOT LIKE "${BUILTIN_ROLE_PREFIX}%"`;
-// One soft-delete policy for every query below.
+// One soft-delete policy for the admin listings below.
 const NON_DELETED = 'u.deleted != true';
 
 const { escapeLikePattern } = require('./like-pattern');
@@ -107,13 +107,20 @@ function createUserDirectory({ getDb }) {
     },
 
     async findUserIdentity(userId) {
+      // Deliberately unfiltered by soft-delete: the Inspector resolves the
+      // owner of an existing query, and a hidden owner hides the citation.
       const cursor = await getDb().query(
         `FOR u IN users
            FILTER u._key == @userId
-           RETURN { fullName: u.fullName, email: u.email }`,
+           RETURN {
+             fullName: HAS(u, "personalIdentification") ? u.personalIdentification.fullName : u.name,
+             email: u.email
+           }`,
         { userId }
       );
-      return (await cursor.next()) ?? null;
+      const user = await cursor.next();
+      if (!user) return null;
+      return { fullName: user.fullName || null, email: user.email || null };
     },
 
     async searchUsers({ field, term, limit, offset }) {

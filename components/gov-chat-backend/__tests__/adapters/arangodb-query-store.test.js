@@ -77,6 +77,10 @@ describe('adapters/arangodb query-store', () => {
     expect(Object.values(page.bindVars).slice(-2)).toEqual([10, 5]);
     expect(Object.values(page.bindVars)).toEqual(expect.arrayContaining(['u1', 'tax', true, ['a']]));
     expect(count.query).toContain('COLLECT WITH COUNT INTO total');
+    // The count carries the SAME filter as the page: a divergence is phantom pages.
+    expect(count.query).toContain('q.userId == @value');
+    expect(count.query).toContain('q.userFeedback == null');
+    expect(Object.values(count.bindVars)).toEqual(Object.values(page.bindVars).slice(0, -2));
   });
 
   it('searches with no criterion: no FILTER clause, zero total on an empty count', async () => {
@@ -113,6 +117,10 @@ describe('adapters/arangodb query-store', () => {
     expect(page.query).toMatch(/context:\s*q\.context/);
     expect(count.query).toContain('COLLECT WITH COUNT INTO total');
     expect(count.query).toContain('q.isAnswered == true');
+    // Same filter and binds as the page, minus the LIMIT pair.
+    expect(count.query).toContain('q.userId == @value');
+    expect(count.query).toMatch(/confidence_score >= @value/);
+    expect(Object.values(count.bindVars)).toEqual(Object.values(page.bindVars).slice(0, -2));
   });
 
   it('grades a missing document as the domain 404, keeping the driver error', async () => {

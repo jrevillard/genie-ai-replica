@@ -153,6 +153,19 @@ describe('adapters/arangodb user-directory', () => {
     await expect(empty.findUserIdentity('missing')).resolves.toBeNull();
   });
 
+  it('derives the identity display name like the listings do', async () => {
+    const db = fakeDb([{ next: { fullName: 'Ada Lovelace', email: 'ada@example.org' } }]);
+
+    await expect(createUserDirectory({ getDb: () => db }).findUserIdentity('u1')).resolves.toEqual({
+      fullName: 'Ada Lovelace',
+      email: 'ada@example.org'
+    });
+
+    const [queryText, bindVars] = db.query.mock.calls[0];
+    expect(queryText).toContain('personalIdentification');
+    expect(bindVars).toEqual({ userId: 'u1' });
+  });
+
   it('resolves the db handle at call time, not at construction', async () => {
     let db = null;
     const directory = createUserDirectory({ getDb: () => db });

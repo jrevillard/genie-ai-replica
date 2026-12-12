@@ -11,6 +11,7 @@ const { translationCacheKey } = require('../src/domain/translation/translation-c
 const { UnsupportedLanguageError } = require('./translation/unsupported-language');
 const { languageForLog } = require('../src/domain/translation/language-log');
 const { normalizeRequestedLanguage } = require('../src/domain/translation/language-request');
+const { BACKEND_DECISION, decideBackend } = require('../src/domain/translation/backend-selection');
 
 // --- Read settings from environment variables ---
 const DEFAULT_THREADS = 4;
@@ -130,40 +131,36 @@ class TranslationService {
       const gpuBackend = new GpuTranslateBackend();
       const gpuApiConfigured = Boolean(gpuNodeHost) || gpuBackend.endpointExplicit;
 
-      if (gpuApiConfigured) {
-        // A configured GPU API is mandatory. No value of TRANSLATION_BACKEND
-        // changes that — `cpu`, `gpu`, `auto` and unset all resolve here — so
-        // the knob is not an input to this decision and none of its values
-        // gets special treatment.
-        //
-        // A failure below propagates: the backend is not optional in
-        // `index.js`, so the service refuses to start rather than translating
-        // with a model the deployment did not ask for.
+      // The policy itself is pure and lives in the domain
+      // (src/domain/translation/backend-selection.js); this method only
+      // interprets its outcome with the I/O each one needs.
+      const decision = decideBackend({ gpuApiConfigured, requestedBackend: translationBackend });
+
+      if (decision === BACKEND_DECISION.GPU) {
+        // A configured GPU API is mandatory, and a failure propagates: the
+        // backend is not optional in `index.js`, so the service refuses to
+        // start rather than translating with a model the deployment did not
+        // ask for.
         this.backend = await startBackend(gpuBackend);
         this.backendType = 'gpu';
-        logger.info(
-          `[TRANSLATION-SERVICE] GPU API configured — GPU backend selected and initialized (TRANSLATION_BACKEND=${translationBackend})`
-        );
+        if (gpuApiConfigured) {
+          logger.info(
+            `[TRANSLATION-SERVICE] GPU API configured — GPU backend selected and initialized (TRANSLATION_BACKEND=${translationBackend})`
+          );
+        } else {
+          logger.info('[TRANSLATION-SERVICE] GPU backend selected and initialized');
+        }
         return this.backend;
       }
 
-      // No GPU API configured: the CPU backend is a legitimate outcome here,
-      // and TRANSLATION_BACKEND decides between the two.
-      if (translationBackend === 'cpu') {
+      if (decision === BACKEND_DECISION.CPU) {
         this.backend = await startBackend(new CpuTranslateBackend());
         this.backendType = 'cpu';
         logger.info('[TRANSLATION-SERVICE] CPU backend selected and initialized');
         return this.backend;
       }
 
-      if (translationBackend === 'gpu') {
-        this.backend = await startBackend(gpuBackend);
-        this.backendType = 'gpu';
-        logger.info('[TRANSLATION-SERVICE] GPU backend selected and initialized');
-        return this.backend;
-      }
-
-      if (translationBackend === 'auto') {
+      if (decision === BACKEND_DECISION.PROBE_GPU_THEN_CPU) {
         // One-shot choice between the two available backends, made once at
         // startup — the same pattern as the dataprep device resolution
         // (`_resolve_docling_device`). A backend that dies later is a failure

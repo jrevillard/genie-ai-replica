@@ -1,6 +1,12 @@
 // Unit test of the Keycloak token-verifier adapter with the auth service
 // injected: the adapter's contract is "delegate each port member to the
 // identity provider, in the port's vocabulary".
+jest.mock('../../../shared-lib/keycloak-auth-service', () => ({
+  verifyToken: jest.fn(),
+  getConfiguredIssuers: jest.fn(),
+  checkUserStatusInKeycloak: jest.fn()
+}));
+
 const { createTokenVerifier } = require('../../src/adapters/keycloak/token-verifier');
 
 describe('adapters/keycloak token-verifier', () => {
@@ -46,5 +52,17 @@ describe('adapters/keycloak token-verifier', () => {
       disabled: true
     });
     expect(authService.checkUserStatusInKeycloak).toHaveBeenCalledWith('a-token', 'http://kc/realms/genie');
+  });
+
+  it('builds the default connector over the shared auth service', () => {
+    const defaultVerifier = createTokenVerifier();
+
+    for (const method of ['verify', 'acceptedIssuers', 'checkAccountStatus']) {
+      expect(typeof defaultVerifier[method]).toBe('function');
+    }
+  });
+
+  it('rejects an injected auth service missing a port member', () => {
+    expect(() => createTokenVerifier({ authService: { verifyToken: jest.fn() } })).toThrow(TypeError);
   });
 });

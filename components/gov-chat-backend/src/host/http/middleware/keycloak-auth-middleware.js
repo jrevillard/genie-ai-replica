@@ -24,10 +24,15 @@ assertPort(tokenVerifier, 'token-verifier', TOKEN_VERIFIER_METHODS);
 /**
  * Replace the token verifier (tests, or a host that wires another connector).
  * @param {Object} verifier - A connector implementing the token-verifier port
+ * @returns {() => void} restores the previous verifier
  */
 function setTokenVerifier(verifier) {
   assertPort(verifier, 'token-verifier', TOKEN_VERIFIER_METHODS);
+  const previous = tokenVerifier;
   tokenVerifier = verifier;
+  return () => {
+    tokenVerifier = previous;
+  };
 }
 
 /**

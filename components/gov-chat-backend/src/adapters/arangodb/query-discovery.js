@@ -37,7 +37,7 @@ function createQueryDiscovery({ getDb }) {
 
     async findSimilarQueries(rawWords, limit) {
       // A literal, not a wildcard: the words come from a user's text.
-      const words = rawWords.map(escapeLikePattern);
+      const words = rawWords.map((word) => escapeLikePattern(word.toLowerCase()));
       return all(aql`
         FOR q IN queries // the literal: an interpolated name becomes a bind value
           LET score = (

@@ -35,8 +35,10 @@ describe('QueryService query-discovery port', () => {
     }));
     const service = require('../../services/query-service');
     const { dbService } = require('../../shared-lib');
-    dbService.getConnection.mockResolvedValue({});
-    await expect(service.init()).rejects.toThrow(/does not implement the query-discovery port \(findPopularQueries\)/);
+    // A db that can answer the collection open, so the port check is what fails.
+    dbService.getConnection.mockResolvedValue({ collection: jest.fn(() => ({})) });
+    await expect(service.init()).rejects.toThrow(TypeError);
+    await expect(service.init()).rejects.toThrow(/query-discovery port \(findPopularQueries\)/);
   });
 
   it('shapes the saved-query page from the connector answer', async () => {

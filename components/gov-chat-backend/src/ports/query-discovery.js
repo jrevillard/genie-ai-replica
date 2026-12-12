@@ -22,4 +22,5 @@
 //
 // Implemented by adapters/arangodb/query-discovery. The host will inject it
 // once the legacy service moves; for now the service wires it itself.
+//   The words match LITERALLY: LIKE metacharacters in them are not wildcards.
 module.exports = {};

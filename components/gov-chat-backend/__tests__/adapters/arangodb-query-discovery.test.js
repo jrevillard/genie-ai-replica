@@ -12,7 +12,7 @@ function fakeDb() {
 }
 
 describe('adapters/arangodb query-discovery', () => {
-  it('pages saved queries and counts them with the same filter, in parallel', async () => {
+  it('pages saved queries and counts them with the same filter', async () => {
     const db = fakeDb();
     const rows = [{ _key: 'q1' }, { _key: 'q2' }];
     db.query.mockResolvedValueOnce(cursor(rows)).mockResolvedValueOnce(cursor([7]));
@@ -51,19 +51,17 @@ describe('adapters/arangodb query-discovery', () => {
     const rows = [{ _key: 'q1' }];
     db.query.mockResolvedValueOnce(cursor(rows));
 
-    await expect(createQueryDiscovery({ getDb: () => db }).findSimilarQueries(['tax', 'rate'], 5)).resolves.toBe(rows);
-    // The words reach the AQL as the caller wrote them; escaping happens once,
-    // in the adapter (a wildcard left raw would match far too much).
-    expect(Object.values(db.query.mock.calls[0][0].bindVars)).toEqual(expect.arrayContaining([['tax', 'rate']]));
-    // A word reaches the AQL as the caller wrote it; the adapter escapes it
-    // exactly once (a wildcard there would match far too much).
-    const [pin] = db.query.mock.calls[0];
-    expect(Object.values(pin.bindVars)).toEqual(expect.arrayContaining([['tax', 'rate']]));
+    await expect(createQueryDiscovery({ getDb: () => db }).findSimilarQueries(['Tax', '50%_off'], 5)).resolves.toBe(
+      rows
+    );
+    // Escaped exactly once, in the adapter, and lower-cased: a metacharacter is
+    // a literal (a wildcard left raw would match far too much).
+    expect(Object.values(db.query.mock.calls[0][0].bindVars)).toEqual(expect.arrayContaining([['tax', '50\\%\\_off']]));
     const [template] = db.query.mock.calls[0];
     expect(template.query).toContain('IN queries');
     expect(template.query).toContain('FOR word IN @value');
     expect(template.query).toContain('FILTER LENGTH(score) > 0');
-    expect(Object.values(template.bindVars)).toEqual(expect.arrayContaining([['tax', 'rate'], 5]));
+    expect(Object.values(template.bindVars)).toEqual(expect.arrayContaining([['tax', '50\\%\\_off'], 5]));
   });
 
   it('groups popular queries by text with a count', async () => {

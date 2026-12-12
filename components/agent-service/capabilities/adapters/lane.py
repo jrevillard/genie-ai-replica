@@ -73,15 +73,11 @@ _UNIQUE_CONSTRAINT_ERROR_CODE = 1210
 # in flight past it falls to lazy reclaim.
 _SETTLE_WAIT_S = 10
 
-# The shutdown belt's own retry budget: the drain is the LAST chance to
+# The shutdown belt's retry budget: the drain is the LAST chance to
 # release a claim (the process exits right after it), so a transient store
-# error is retried HERE rather than left to the freshness window — the
-# claim would keep the slot unusable for a minute although the run is over.
-# The budget is bounded, and bounded for the WHOLE belt (not per claim):
-# the store's own call bound (10 s) times the attempts times the number of
-# claims would outlast the pod's stop grace, and a drain that is SIGKILLed
-# leaves exactly the state this belt exists to prevent. Every claim still
-# gets its FIRST attempt; the retries are what the budget bounds.
+# error is retried HERE rather than left to the freshness window. The
+# attempts and the backoff are the belt's; the budget bounds the WHOLE
+# belt's retries, so the drain stays inside the pod's stop grace.
 _RELEASE_ATTEMPTS = 3
 _RELEASE_BACKOFF_S = 0.2
 _RELEASE_BUDGET_S = 45
@@ -345,18 +341,28 @@ class ArangoAdmissionLane:
             except Exception:  # noqa: BLE001 - the heartbeat's own death never masks the run
                 logger.exception("the admission lane heartbeat task failed")
             try:
-                await self._release(key, owner)
+                await self._release_tracked(key, owner)
             except Exception:  # noqa: BLE001 - release is best-effort; lazy reclaim covers it
                 logger.warning("the admission lane release failed for slot %s; lazy reclaim covers it", key)
-            else:
-                # The entry leaves _held only on a SUCCESSFUL release: a
-                # release write that failed transiently stays tracked, so
-                # the shutdown belt (release_all) can still see and retry
-                # it — the second chance the drain promises. It leaves
-                # only when it is STILL this claim's entry: a claim that
-                # took the slot while the release awaited keeps its own.
-                if self._held.get(key) == owner:
-                    self._held.pop(key, None)
+
+    async def _release_tracked(self, key: str, owner: str) -> None:
+        """Release the claim and, only on a SUCCESSFUL write, drop its
+        tracking entry.
+
+        One home for the rule, because two paths release a claim (the
+        run-end and the shutdown belt) and the rule has two clauses: the
+        entry leaves ``_held`` only when the write that released the
+        claim SUCCEEDED (a write that failed transiently stays tracked,
+        so the belt can still see and retry it — the second chance the
+        drain promises), and only when the entry is STILL this claim's (a
+        claim that took the slot while the write awaited keeps its own
+        tracking — the belt must not drop a live claim it did not
+        release). A failed write raises and leaves the entry in place.
+        """
+
+        await self._release(key, owner)
+        if self._held.get(key) == owner:
+            self._held.pop(key, None)
 
     async def _heartbeat(self, key: str, owner: str, lost: asyncio.Event) -> None:
         """Renew every heartbeat (ADR-017 D7's lease pair). A renewal that
@@ -389,29 +395,40 @@ class ArangoAdmissionLane:
         exits right after it — so the belt retries a failed write ITSELF,
         a bounded number of times: a claim left claimed would keep the
         slot unusable until the freshness window lapses, and the lane
-        would be one slot short for a minute although the run is over. A
-        pod killed past its grace leaves its docs to lazy reclaim."""
+        would be one slot short for a minute although the run is over.
+        The claims are released TOGETHER (independent writes on distinct
+        slots): the drain's wall time is the slowest claim's, not the
+        sum, and the drain must stay inside the pod's stop grace. The
+        retries are bounded by a budget for the WHOLE belt. A pod killed
+        past its grace leaves its docs to lazy reclaim."""
         deadline = time.monotonic() + _RELEASE_BUDGET_S
-        for key, owner in list(self._held.items()):
-            for attempt in range(1, _RELEASE_ATTEMPTS + 1):
-                try:
-                    await self._release(key, owner)
-                except Exception:  # noqa: BLE001 - best-effort; the drain never masks the stop
-                    # The entry STAYS tracked: a release that failed is exactly
-                    # what this belt exists to retry, and a pop before the write
-                    # would lose the claim (the doc stays owned in the store).
-                    logger.warning("the shutdown release failed for slot %s (attempt %s)", key, attempt)
-                    if attempt < _RELEASE_ATTEMPTS and time.monotonic() < deadline:
-                        await asyncio.sleep(_RELEASE_BACKOFF_S)
-                        continue
-                    # The belt's budget is spent: this claim waits for lazy
-                    # reclaim. Every claim still got its FIRST attempt — the
-                    # budget bounds the RETRIES.
-                    break
-                # The entry leaves _held only when it is STILL this claim's
-                # entry: a claim that took the slot while the release
-                # awaited keeps its own tracking (the belt must not drop
-                # a live claim it did not release).
-                if self._held.get(key) == owner:
-                    self._held.pop(key, None)
-                break
+        claims = list(self._held.items())
+        await asyncio.gather(*(self._release_claim(key, owner, deadline) for key, owner in claims))
+
+    async def _release_claim(self, key: str, owner: str, deadline: float) -> None:
+        """Release one claim, retrying a failed write within the belt's
+        budget.
+
+        A claim the belt could not release keeps its tracking entry: the
+        doc stays owned until the freshness window lapses, and the entry
+        is what a later drain (or an operator) can act on.
+
+        The budget is a wall-clock deadline of this belt's own, not the
+        component's ``run_within_deadline``: that helper CANCELS the work
+        it bounds, and the belt must let every claim's first attempt
+        finish before it gives up on the retries.
+        """
+
+        for attempt in range(1, _RELEASE_ATTEMPTS + 1):
+            try:
+                await self._release_tracked(key, owner)
+            except Exception:  # noqa: BLE001 - best-effort; the drain never masks the stop
+                logger.warning("the shutdown release failed for slot %s (attempt %s)", key, attempt)
+                if attempt < _RELEASE_ATTEMPTS and time.monotonic() < deadline:
+                    await asyncio.sleep(_RELEASE_BACKOFF_S)
+                    continue
+                # The belt's budget is spent: the claim waits for the lazy
+                # reclaim. Every claim still got its FIRST attempt — the
+                # budget bounds the RETRIES.
+                return
+            return

@@ -13,13 +13,18 @@ fixture's own contract (see ``fixtures/store_fake.py``).
 
 import asyncio
 import threading
+import time
+from pathlib import Path
 
 import pytest
+from conftest import assert_module_aql_fakes_faithful
 from fixtures.store_fake import FakeStoreDb
 
 from agent.lane import LaneBusyError, LaneConfigError
 from capabilities.adapters import lane as lane_module
 from capabilities.adapters.lane import ArangoAdmissionLane
+
+assert_module_aql_fakes_faithful(Path(__file__))
 
 
 def _gated_insert(db, gate, committed=None, entered=None):
@@ -270,7 +275,67 @@ def test_the_unwind_release_outlives_the_dying_write():
     asyncio.run(scenario())
 
 
-def test_the_shutdown_belt_keeps_a_claim_whose_release_failed():
+async def _claimed_lane(slots: int = 1):
+    """One store, one replica and the given number of claimed slots."""
+
+    db = FakeStoreDb(collection_exists=True)
+    lane = _lane(slots=slots, db=db, replica_id="replica-a")
+    contexts = []
+    for _ in range(slots):
+        ctx = lane.acquire()
+        await ctx.__aenter__()
+        contexts.append(ctx)
+    return db, lane, contexts
+
+
+def _breaking_store(db, *, failures: int | None = 0, on_remove=None):
+    """A store whose REMOVE (the release write) fails.
+
+    The file's own seam: the store, not the adapter's private method —
+    the belt's release is proven against the write the store actually
+    sees. ``failures`` is the number of REMOVE calls that fail (0 = none,
+    None = all of them); ``on_remove`` is called with the slot key before
+    each REMOVE.
+    """
+
+    original = db.execute
+    calls = {"count": 0}
+
+    def execute(query, count=None, batch_size=None, ttl=None, bind_vars=None):
+        if "REMOVE" in query:
+            calls["count"] += 1
+            if on_remove is not None:
+                on_remove(bind_vars["key"])
+            if failures is None or calls["count"] <= failures:
+                raise ConnectionError("the store is down")
+        return original(query, count, batch_size, ttl, bind_vars)
+
+    db.execute = execute
+    return calls
+
+
+class _FakeClock:
+    """The lane module's own clock, scripted.
+
+    Only the module's ``time`` reference is replaced — the event loop's
+    own clock is untouched. The scripted monotonic values decide when the
+    belt's budget runs out, without the test waiting for it.
+    """
+
+    def __init__(self, monotonic_values: list[float]):
+        self._values = list(monotonic_values)
+        self._last = 0.0
+
+    def monotonic(self) -> float:
+        if self._values:
+            self._last = self._values.pop(0)
+        return self._last
+
+    def time(self) -> float:
+        return time.time()
+
+
+def test_the_shutdown_belt_keeps_a_claim_whose_release_failed(monkeypatch):
     """#2571: a release write that fails transiently stays tracked.
 
     The belt exists to RETRY a release the run-end path could not write
@@ -281,169 +346,116 @@ def test_the_shutdown_belt_keeps_a_claim_whose_release_failed():
     """
 
     async def scenario():
-        db = FakeStoreDb(collection_exists=True)
-        lane = _lane(slots=1, db=db, replica_id="replica-a")
-        ctx = lane.acquire()
-        await ctx.__aenter__()
-        original_release = lane._release
-
-        async def failing_release(key, owner):
-            raise RuntimeError("transient store write failure")
-
-        lane._release = failing_release
+        db, lane, contexts = await _claimed_lane()
+        monkeypatch.setattr(lane_module, "_RELEASE_BACKOFF_S", 0)
+        _breaking_store(db, failures=lane_module._RELEASE_ATTEMPTS)
         await lane.release_all()  # every release write fails
         assert "0" in lane._held, "the failed release stays tracked for a retry"
         assert db.docs, "the claim doc is still owned in the store"
-        lane._release = original_release
-        await lane.release_all()  # the belt's second chance
+        await lane.release_all()  # the belt's second chance (the store healed)
         assert lane._held == {}, "the successful retry drops the entry"
         assert db.docs == {}, "the successful retry removed the claim doc"
-        await ctx.__aexit__(None, None, None)  # the run's own exit: the doc is already gone
+        for ctx in contexts:
+            await ctx.__aexit__(None, None, None)  # the run's own exit: the doc is already gone
 
     asyncio.run(scenario())
 
 
-def test_the_belt_retries_a_failed_release_within_the_drain():
+def test_the_belt_retries_a_failed_release_within_the_drain(monkeypatch):
     """The drain is the LAST chance: the belt retries the failed write
     itself (bounded), so a transient store error does not leave the slot
     claimed until the freshness window lapses — the lane would be one slot
     short for a minute although the run is over."""
 
     async def scenario():
-        db = FakeStoreDb(collection_exists=True)
-        lane = _lane(slots=1, db=db, replica_id="replica-a")
-        ctx = lane.acquire()
-        await ctx.__aenter__()
-        original_release = lane._release
-        attempts = {"count": 0}
-
-        async def flaky_release(key, owner):
-            attempts["count"] += 1
-            if attempts["count"] == 1:
-                raise RuntimeError("transient store write failure")
-            await original_release(key, owner)
-
-        lane._release = flaky_release
+        db, lane, contexts = await _claimed_lane()
+        monkeypatch.setattr(lane_module, "_RELEASE_BACKOFF_S", 0)
+        calls = _breaking_store(db, failures=1)
         await lane.release_all()
-        assert attempts["count"] == 2, "the belt retried the failed release"
+        assert calls["count"] == 2, "the belt retried the failed release"
         assert db.docs == {}, "the retry released the claim: the slot is not short for a minute"
         assert lane._held == {}, "the released claim left the tracking entry"
-        await ctx.__aexit__(None, None, None)  # the run's own exit: the doc is already gone
+        for ctx in contexts:
+            await ctx.__aexit__(None, None, None)  # the run's own exit: the doc is already gone
 
     asyncio.run(scenario())
 
 
-def test_the_belt_does_not_drop_a_claim_that_replaced_the_one_it_released():
-    """A claim that took the slot DURING the belt's release await is not
-    the claim the belt released: popping by key alone would drop the live
-    claim's tracking entry, and the belt could never retry it. The entry
-    leaves ``_held`` only when it is still the one that was released.
-    """
+def test_the_belt_releases_the_claims_together():
+    """The claims are independent writes on distinct slots: released
+    together, the drain's wall time is the slowest claim's, not the sum —
+    the drain must stay inside the pod's stop grace whatever the number
+    of claims."""
 
     async def scenario():
-        db = FakeStoreDb(collection_exists=True)
-        lane = _lane(slots=1, db=db, replica_id="replica-a")
-        ctx = lane.acquire()
-        await ctx.__aenter__()
-        original_release = lane._release
+        db, lane, contexts = await _claimed_lane(slots=2)
+        original = db.execute
+        state = {"in_flight": 0, "peak": 0}
 
-        async def reclaiming_release(key, owner):
-            lane._held[key] = "replica-b:other-claim"  # the slot is taken over mid-await
-            await original_release(key, owner)
+        def execute(query, count=None, batch_size=None, ttl=None, bind_vars=None):
+            if "REMOVE" in query:
+                state["in_flight"] += 1
+                state["peak"] = max(state["peak"], state["in_flight"])
+                time.sleep(0.1)
+                state["in_flight"] -= 1
+            return original(query, count, batch_size, ttl, bind_vars)
 
-        lane._release = reclaiming_release
+        db.execute = execute
         await lane.release_all()
-        assert lane._held.get("0") == "replica-b:other-claim", "the belt dropped a claim it did not release"
-        await ctx.__aexit__(None, None, None)
-
-    asyncio.run(scenario())
-
-
-def test_the_run_end_release_does_not_drop_a_claim_that_replaced_its_own():
-    """The same invariant on the run-end path: the claim that took the
-    slot while the release was in flight keeps its tracking entry."""
-
-    async def scenario():
-        db = FakeStoreDb(collection_exists=True)
-        lane = _lane(slots=1, db=db, replica_id="replica-a")
-        ctx = lane.acquire()
-        await ctx.__aenter__()
-        original_release = lane._release
-
-        async def reclaiming_release(key, owner):
-            lane._held[key] = "replica-b:other-claim"
-            await original_release(key, owner)
-
-        lane._release = reclaiming_release
-        await ctx.__aexit__(None, None, None)
-        assert lane._held.get("0") == "replica-b:other-claim", "the run-end release dropped a claim it did not release"
+        assert state["peak"] == 2, "the claims were released one after the other"
+        assert db.docs == {}, "both claims were released"
+        for ctx in contexts:
+            await ctx.__aexit__(None, None, None)
 
     asyncio.run(scenario())
 
 
 def test_the_belt_stops_retrying_when_its_budget_is_spent(monkeypatch):
-    """The belt's budget bounds the WHOLE belt, not each claim.
-
-    The store's own call bound (10 s) times the attempts times the number
-    of claims would outlast the pod's stop grace: a drain that is
-    SIGKILLed leaves exactly the state the belt exists to prevent. The
-    budget bounds the RETRIES — every claim still gets its first attempt.
-    """
+    """The belt's budget bounds the retries: a claim whose write keeps
+    failing is given its first attempt and then left to the lazy
+    reclaim — the drain must not outlast the pod's stop grace."""
 
     async def scenario():
-        db = FakeStoreDb(collection_exists=True)
-        lane = _lane(slots=1, db=db, replica_id="replica-a")
-        ctx = lane.acquire()
-        await ctx.__aenter__()
-        original_release = lane._release
-        attempts = {"count": 0}
-
-        async def failing_release(key, owner):
-            attempts["count"] += 1
-            raise RuntimeError("transient store write failure")
-
-        lane._release = failing_release
-        monkeypatch.setattr(lane_module, "_RELEASE_BUDGET_S", 0)  # the budget is spent
+        db, lane, contexts = await _claimed_lane()
+        monkeypatch.setattr(lane_module, "_RELEASE_BACKOFF_S", 0)
+        # The scripted clock: the belt's deadline is computed from the
+        # first reading, and the retry check reads a clock already past it.
+        monkeypatch.setattr(lane_module, "time", _FakeClock([0.0, 100.0]))
+        calls = _breaking_store(db, failures=None)
         await lane.release_all()
-        assert attempts["count"] == 1, "the belt did not retry past its budget"
+        assert calls["count"] == 1, "the belt did not retry past its budget"
         assert "0" in lane._held, "the claim stays tracked for the lazy reclaim"
-        lane._release = original_release
-        await ctx.__aexit__(None, None, None)
+        for ctx in contexts:
+            await ctx.__aexit__(None, None, None)
 
     asyncio.run(scenario())
 
 
-def test_the_belt_budget_bounds_the_whole_belt_not_each_claim(monkeypatch):
-    """The budget is for the WHOLE belt: a claim that comes after the
-    budget is spent gets its FIRST attempt and no retry.
+@pytest.mark.parametrize("trigger", ["belt", "run-end"])
+def test_a_claim_that_replaced_the_released_one_keeps_its_tracking_entry(trigger):
+    """A claim that took the slot DURING the release await is not the
+    claim that was released: dropping the tracking entry by key alone
+    would lose the live claim, and nothing could retry it. The entry
+    leaves ``_held`` only when it is still the one that was released.
 
-    A budget recomputed per claim would give every claim a fresh one, so
-    a store that keeps failing would hold the drain for attempts x claims
-    x the store's own call bound — past the pod's stop grace, and a
-    SIGKILLed drain leaves exactly the state the belt exists to prevent.
+    Both release paths carry the rule (the run-end release and the
+    shutdown belt), so both are covered here.
     """
 
     async def scenario():
-        db = FakeStoreDb(collection_exists=True)
-        lane = _lane(slots=2, db=db, replica_id="replica-a")
-        ctx_a = lane.acquire()
-        await ctx_a.__aenter__()
-        ctx_b = lane.acquire()
-        await ctx_b.__aenter__()
-        attempts: dict[str, int] = {}
+        db, lane, contexts = await _claimed_lane()
+        original = db.execute
 
-        async def slow_first_release(key, owner):
-            attempts[key] = attempts.get(key, 0) + 1
-            if key == "0":
-                await asyncio.sleep(1.0)  # the first claim's release burns the budget
-            raise RuntimeError("transient store write failure")
+        def execute(query, count=None, batch_size=None, ttl=None, bind_vars=None):
+            if "REMOVE" in query:
+                lane._held[bind_vars["key"]] = "replica-b:other-claim"  # taken over mid-await
+            return original(query, count, batch_size, ttl, bind_vars)
 
-        lane._release = slow_first_release
-        monkeypatch.setattr(lane_module, "_RELEASE_BUDGET_S", 0.5)
-        await lane.release_all()
-        assert attempts.get("0") == 1, "the first claim was retried past the budget"
-        assert attempts.get("1") == 1, "the budget was recomputed per claim: the second claim was retried"
-        await ctx_a.__aexit__(None, None, None)
-        await ctx_b.__aexit__(None, None, None)
+        db.execute = execute
+        if trigger == "belt":
+            await lane.release_all()
+        else:
+            await contexts[0].__aexit__(None, None, None)
+        assert lane._held.get("0") == "replica-b:other-claim", "the release dropped a claim it did not release"
 
     asyncio.run(scenario())

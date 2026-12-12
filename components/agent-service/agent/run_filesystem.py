@@ -23,8 +23,15 @@ _DEFAULT_MAX_FILE_CHARS = 64_000
 _DEFAULT_MAX_TOTAL_CHARS = 512_000
 _DEFAULT_MAX_FILES = 128
 
+# The one refusal, per subject: a NAME must name a file, a PATTERN must
+# name something to match. One place, so the two cannot drift.
+_REFUSALS = {
+    "name": "a run-filesystem name must name a file inside the workspace",
+    "pattern": "a run-filesystem pattern must name something inside the workspace",
+}
 
-def normalize_name(raw: str) -> str:
+
+def normalize_name(raw: str, *, subject: str = "name") -> str:
     """One canonical virtual-POSIX name per model-written path.
 
     Backslashes become slashes (a model's Windows habit must not create a
@@ -33,13 +40,16 @@ def normalize_name(raw: str) -> str:
     virtual root clamps to it (``/../x`` is ``x``) and a result that
     names nothing (empty, ``.``) or escapes it (a leading ``..`` segment
     — there is no outside to name) is refused.
+
+    ``subject`` names what was refused — a file NAME or a glob PATTERN —
+    so the message tells the model which of the two it got wrong.
     """
     cleaned = posixpath.normpath(raw.replace("\\", "/")).lstrip("/")
     # A LEADING `..` survives normpath (only a parent with something
     # before it resolves): `../x` stays `../x` and would be keyed outside
     # the virtual root. Any leading parent segment escapes.
-    if not cleaned or cleaned == "." or cleaned.split("/", 1)[0] == "..":
-        raise ValueError(f"a run-filesystem name must name a file inside the workspace (got {raw!r})")
+    if not cleaned or cleaned == "." or cleaned == ".." or cleaned.startswith("../"):
+        raise ValueError(f"{_REFUSALS[subject]} (got {raw!r})")
     return cleaned
 
 
@@ -113,15 +123,9 @@ class RunFilesystem:
         return sorted(self._files)
 
     def glob(self, pattern: str) -> list[str]:
-        try:
-            canonical = normalize_name(pattern)
-        except ValueError as exc:
-            # A PATTERN is not a file name: the refusal says so, and the
-            # model is not told it named a file when it named a glob.
-            raise ValueError(
-                f"a run-filesystem pattern must name something inside the workspace (got {pattern!r})"
-            ) from exc
-        matcher = _glob_regex(canonical)
+        # A PATTERN is not a file name: the refusal says so, and the model
+        # is not told it named a file when it named a glob.
+        matcher = _glob_regex(normalize_name(pattern, subject="pattern"))
         return sorted(name for name in self._files if matcher.match(name))
 
     def grep(self, needle: str) -> list[tuple[str, str]]:

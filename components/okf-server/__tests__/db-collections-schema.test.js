@@ -6,12 +6,19 @@
 // these constants); this suite is the drift guard between the two.
 
 const path = require('path');
-const { COLLECTIONS, INDEXES, EXTERNAL_INDEXES } = require('../db/collections');
+const { COLLECTIONS, EXTRA_COLLECTIONS, INDEXES, EXTERNAL_INDEXES } = require('../db/collections');
 const ddl = require(path.join(__dirname, '../../gov-chat-backend/scripts/provision/ddl/okf-server'));
 
 describe('the migrate tier carries the OKF schema okf-server demands', () => {
   test('every demanded control-plane collection is provisioned', () => {
     for (const name of COLLECTIONS) expect(ddl.COLLECTIONS).toContain(name);
+  });
+
+  test('every extra collection is provisioned too', () => {
+    // Demanded at boot since #2457: a rename on one side only would pass
+    // every other test and exit 1 on a real deployment's boot.
+    for (const name of EXTRA_COLLECTIONS) expect(ddl.EXTRA_COLLECTIONS).toContain(name);
+    for (const name of ddl.EXTRA_COLLECTIONS) expect(EXTRA_COLLECTIONS).toContain(name);
   });
 
   test('the control-plane indexes are transcribed exactly', () => {

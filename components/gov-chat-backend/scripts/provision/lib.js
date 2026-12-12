@@ -52,6 +52,10 @@ async function heldGrants(systemDb, user) {
  * Apply the wanted grants, then clear everything else the user holds.
  * Idempotent AND corrective: shrinking the wanted set revokes on the next
  * run, which is how an owner's grant is narrowed without a manual step.
+ * The sweep is SERVER-WIDE, not corpus-scoped: heldGrants lists every
+ * database the user can see, so a grant an operator added by hand on
+ * another database is revoked too - the provisioner is the ONE source of
+ * these users' grants, by design.
  * @returns {Promise<{applied: number, cleared: number}>}
  */
 async function setGrants(systemDb, user, wanted) {

@@ -10,7 +10,12 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from measure_dense_recall_delta import percentile_nearest_rank, recall_at_k, summarize, worst_verdict
+from measure_dense_recall_delta import (
+    percentile_nearest_rank,
+    recall_at_k,
+    summarize,
+    worst_verdict,
+)
 
 
 def test_recall_at_k_counts_the_overlap_of_the_top_k():
@@ -68,6 +73,9 @@ def test_worst_verdict_is_the_worst_by_severity_not_alphabetical():
 def test_worst_verdict_demotes_accept_on_a_degenerate_index():
     probes = [{"metrics": {"verdict": "accept"}}]
     assert worst_verdict(probes, {"nLists": 1}) == ("no-data", True)
+    # An ABSENT nLists is unknown (the server's default), never degenerate.
+    assert worst_verdict(probes, {}) == ("accept", False)
+    assert worst_verdict(probes, {"nLists": None}) == ("accept", False)
     # A non-accept verdict is never relabelled by the degeneracy.
     probes = [{"metrics": {"verdict": "reject"}}]
     assert worst_verdict(probes, {"nLists": 1}) == ("reject", False)

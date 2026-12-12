@@ -90,7 +90,9 @@ def worst_verdict(probes: list, measured_params: dict) -> tuple:
     verdicts = [p["metrics"]["verdict"] for p in probes] or ["no-data"]
     worst = max(verdicts, key=lambda v: _VERDICT_RANK.get(v, 1))
     degenerate = False
-    if (measured_params.get("nLists") or 0) <= 1 and worst == "accept":
+    n_lists = measured_params.get("nLists")
+    # A MISSING nLists is unknown (the server's own default), not degenerate.
+    if n_lists is not None and n_lists <= 1 and worst == "accept":
         worst = "no-data"
         degenerate = True
     return worst, degenerate
@@ -161,6 +163,8 @@ def _main(argv=None) -> int:
     embeddings = asyncio.run(embed_all(queries))
 
     probes = [int(p) for p in args.sweep.split(",") if p.strip()] or [params.get("defaultNProbe") or 1]
+    if args.scratch_index and not params:
+        parser.error("--scratch-index needs a deployed vector index to clone (none on this collection)")
     scratch = None
     try:
         if args.scratch_index and params:
@@ -193,8 +197,8 @@ def _main(argv=None) -> int:
                 # skips its finally and leaves the index behind.
                 try:
                     db.collection(collection).delete_index(scratch)
-                except Exception:  # noqa: BLE001 - absent is the normal case
-                    pass
+                except Exception as drop_failure:  # noqa: BLE001 - absent is the normal case
+                    print(f"note: no scratch index to drop ({drop_failure})", file=sys.stderr)
                 db.collection(collection).add_index(
                     {
                         "name": scratch,
@@ -221,7 +225,9 @@ def _main(argv=None) -> int:
         with open(args.out, "w") as handle:
             json.dump(report, handle, indent=2)
         print(json.dumps(report, indent=2))
-        return 2 if worst == "reject" else 0
+        # Distinct codes: a caller reading only the exit code must not take a
+        # no-data (or degenerate) run for an accepted delta.
+        return {"accept": 0, "no-data": 3}.get(worst, 2)
     finally:
         if scratch:
             try:

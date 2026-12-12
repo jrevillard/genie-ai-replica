@@ -102,9 +102,25 @@ module.exports = {
       await ensure(db, name, INDEXES[name]);
     }
     // EXTERNAL collections: index-only when the owning service created them.
+    // NEVER drop here: document-repository owns this collection and its
+    // indexes - a same-fields index with a different definition is reported,
+    // not rewritten under a serving service.
     for (const [name, idxs] of Object.entries(EXTERNAL_INDEXES)) {
-      if (!(await db.collection(name).exists())) continue;
-      await ensure(db, name, idxs);
+      const col = db.collection(name);
+      if (!(await col.exists())) continue;
+      const shape = (i) => JSON.stringify({ type: i.type, fields: i.fields || [], unique: !!i.unique, sparse: !!i.sparse });
+      const existing = (await col.indexes()) || [];
+      for (const idx of idxs) {
+        if (existing.some((i) => shape(i) === shape(idx))) continue;
+        const same = existing.find((i) => JSON.stringify(i.fields || []) === JSON.stringify(idx.fields || []));
+        if (same) {
+          throw new Error(
+            `${name} carries an index on ${(idx.fields || []).join(',')} with a different definition than okf-server expects ` +
+              `(${JSON.stringify(same)} vs ${JSON.stringify(idx)}): the collection is document-repository's - fix its DDL, okf-server does not rewrite it`
+          );
+        }
+        await col.ensureIndex(idx);
+      }
     }
   },
   COLLECTIONS,

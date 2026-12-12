@@ -140,7 +140,7 @@ class ArangoCorpusAdapter:
         rights: a schema write from the serving path is exactly what the
         least-privilege posture removes.
         """
-        sentinel = "_readonly_probe"
+        sentinel = "_genie_readonly_probe"
         for attempt in (1, 2):
             created = False
             try:

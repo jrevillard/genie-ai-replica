@@ -582,8 +582,8 @@ def test_read_only_probe_refuses_a_ddl_capable_credential_and_cleans_up():
     db = _DdlDb()
     with pytest.raises(ValueError, match="read-only"):
         ArangoCorpusAdapter.assert_read_only(db)
-    assert db.created == ["_readonly_probe"]
-    assert db.deleted == ["_readonly_probe"]
+    assert db.created == ["_genie_readonly_probe"]
+    assert db.deleted == ["_genie_readonly_probe"]
 
 
 def test_read_only_probe_re_raises_an_unexpected_failure():

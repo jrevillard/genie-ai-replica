@@ -535,6 +535,29 @@ async function stampRepoGraphName(repo_id, graph_name, bundle_version = null) {
  * pages (LIMIT offset, limit) and returns { total, offset, limit, concepts }
  * so the client can fetch in chunks with a REAL progress bar; without opts
  * the legacy full-array shape is returned (all other callers unchanged). */
+const treeIndexReady = new Set();
+
+/** Ensure a persistent index exists on [fields]; cache the verdict per
+ * collection so steady-state reads pay nothing. Never throws. */
+async function ensureTreeIndex(db, collection, fields) {
+  const key = `${collection}:${fields.join(',')}`;
+  if (treeIndexReady.has(key)) return;
+  try {
+    const col = db.collection(collection);
+    const existing = await col.indexes();
+    if (!existing.some((i) => i.type === 'persistent' && (i.fields || []).join(',') === fields.join(','))) {
+      await col.ensureIndex({ type: 'persistent', fields });
+      logger.info(`okf.tree index created (large-repo read path)`, { collection, fields });
+    }
+    treeIndexReady.add(key);
+  } catch (err) {
+    // Non-fatal by design: the batched IN-join full scan still serves the
+    // page; the index is a scale optimization. NOT cached on failure — the
+    // next call retries.
+    logger.warn(`okf.tree index check failed (non-fatal)`, { collection, fields, error: err.message });
+  }
+}
+
 async function listConceptsMeta(repo_id, opts = {}) {
   if (!repo_id) return [];
   const db = await getDb();
@@ -598,10 +621,12 @@ async function listConceptsMeta(repo_id, opts = {}) {
  * evidence: the original per-row correlated join (200 subqueries × an
  * un-indexed 483k-row _LINKS_TO scan) took >300 s per page on Bali — the
  * dialog 504'd before anything rendered. Two-part fix:
- *   1. PERSISTENT INDEXES on `okf_concepts_meta.repo_id` and each graph's
- *      `_LINKS_TO.from_concept_id` (the migrate tier's schema since #2457:
- *      a runtime ensure needs DDL rights the serving credential does not
- *      hold).
+ *   1. PERSISTENT INDEXES on `okf_concepts_meta.repo_id` (the migrate
+ *      tier's schema since #2457) and each graph's `_LINKS_TO.from_concept_id`
+ *      (ensured lazily on first read: the graph is BORN at ingest under a
+ *      name no migration can know, so okf-server - which creates the graph
+ *      itself - is the only owner that can index it; non-fatal on failure,
+ *      the batched scan below still serves).
  *   2. BATCHED JOIN — the page's links come from ONE filtered edges scan
  *      (`from_concept_id IN <page ids>`, index-served) collected per from,
  *      instead of one correlated scan PER ROW. */
@@ -633,8 +658,11 @@ async function listConceptTree(repo_id, opts = {}) {
     // transient DB fault THROWS and surfaces as a 500 instead of silently
     // serving a link-less index for a drained repo (review r0).
     const edgesReady = await db.collection(edgeName).exists();
-    // Scale indexes (see the helper above): always the meta lookup, the
-    // edges lookup only when this repo's graph was actually drained.
+    // Scale indexes (see the helper above): the meta lookup is the migrate
+    // tier's (okf_concepts_meta is a control-plane collection); the edges
+    // lookup is ensured here, only when this repo's graph was actually
+    // drained - the graph is born at ingest, so no migration owns it.
+    if (edgesReady) await ensureTreeIndex(db, edgeName, ['from_concept_id']);
     const PAGEQ =
       'FOR m IN okf_concepts_meta FILTER m.repo_id == @rid SORT m.title, m.concept_id LIMIT @offset, @limit';
     const rows = edgesReady
@@ -836,7 +864,8 @@ async function countByIndexStatus(repo_id, index_status) {
   if (!repo_id || !index_status) return 0;
   const db = await getDb();
   // #1647 ride-along: the FILTER m.repo_id read is index-served on large
-  // repos (same lazy index the W9 tree join uses; cached per process).
+  // repos by the migrate tier's index (okf_concepts_meta is a control-plane
+  // collection, #2457) - no runtime ensure here.
   const rows = await (
     await db.query(
       'FOR m IN okf_concepts_meta FILTER m.repo_id == @rid AND m.index_status == @st COLLECT WITH COUNT INTO n RETURN n',

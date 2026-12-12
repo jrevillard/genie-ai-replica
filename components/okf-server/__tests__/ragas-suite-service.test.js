@@ -1594,12 +1594,33 @@ describe('explain', () => {
 
     it('#2482 — the poll answers carry no lease stamp (the instance id never leaves the host)', async () => {
       const { suite_key, run_key } = await makeSuiteWithRun();
+      // A TERMINAL doc is the one the poll answers raw (a running one gets
+      // the explicit envelope) — so this is the path the strip covers.
       const doc = __mockDb._stores.okf_head_test_runs[run_key];
-      doc.status = 'running';
+      expect(doc.status).toBe('done');
       doc.liveness = { instance: 'pod-1:42', at: new Date().toISOString() };
       const out = await svc.getRunSuite('me', suite_key, run_key);
-      expect(out.status).toBe('running');
+      expect(out.status).toBe('done');
       expect(out.liveness).toBeUndefined();
+    });
+
+    it('#2482 — the RAGAS surfaces start the lease HEARTBEAT (a long job outlives its stamp)', async () => {
+      const spy = jest.spyOn(runLease, 'startLeaseHeartbeat');
+      const { suite_key, run_key } = await makeSuiteWithRun();
+      expect(spy).toHaveBeenCalledWith(expect.anything(), 'okf_head_test_runs', run_key, expect.any(Number));
+      spy.mockClear();
+      const rescored = await svc.rescoreRun('me', suite_key, run_key, {}, {});
+      expect(spy).toHaveBeenCalledWith(expect.anything(), 'okf_head_test_runs', rescored.run_key, expect.any(Number));
+      spy.mockClear();
+      const explained = await svc.beginExplainFailures('me', suite_key, { run_key }, {});
+      expect(spy).toHaveBeenCalledWith(
+        expect.anything(),
+        'okf_head_test_runs',
+        explained.explain_key,
+        expect.any(Number)
+      );
+      spy.mockRestore();
+      await explained.done;
     });
 
     it('#2482 — a REFUSED re-score starts no heartbeat (a lease renewed forever is a strand nobody can close)', async () => {

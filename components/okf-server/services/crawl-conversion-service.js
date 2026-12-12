@@ -244,7 +244,8 @@ function stampConversionLease(repoId) {
         `LET doc = DOCUMENT(${COLLECTION}, @repo_id)
          FILTER doc != null
          FILTER doc.conversion_liveness == null || doc.conversion_liveness.at == null
-          || doc.conversion_liveness.instance == @instance || doc.conversion_liveness.at <= @staleBefore
+          || doc.conversion_liveness.instance == null || doc.conversion_liveness.instance == @instance
+          || doc.conversion_liveness.at <= @staleBefore
          UPDATE doc WITH { conversion_liveness: { instance: @instance, at: @at } } IN ${COLLECTION}`,
         {
           repo_id: repoId,
@@ -289,7 +290,8 @@ function ensureLeaseHeartbeat() {
           `FOR r IN ${COLLECTION}
              FILTER r._key IN @repos
              FILTER r.conversion_liveness == null || r.conversion_liveness.at == null
-               || r.conversion_liveness.instance == @instance || r.conversion_liveness.at <= @staleBefore
+               || r.conversion_liveness.instance == null || r.conversion_liveness.instance == @instance
+               || r.conversion_liveness.at <= @staleBefore
            UPDATE r WITH { conversion_liveness: { instance: @instance, at: @at } } IN ${COLLECTION}`,
           {
             repos,
@@ -711,11 +713,20 @@ function scheduleStrandResweep() {
   resweepTimer = setTimeout(() => {
     resweepTimer = null;
     // The same idle gate as the boot sweep: a conversion whose lease stamp
-    // failed is not protected by a lease.
-    if (live.size > 0 || zipRuns.size > 0) return;
+    // failed is not protected by a lease. The gate DEFERS the sweep, it
+    // never consumes it: a busy process would otherwise lose the re-sweep
+    // for good and the strands it skipped would never close.
+    if (live.size > 0 || zipRuns.size > 0) {
+      scheduleStrandResweep();
+      return;
+    }
     closeArmedStrands()
       .then(() => sweepStrands())
-      .catch((err) => logger.warn('Conversion strand re-sweep failed (non-fatal)', { error: err.message }));
+      .then(() => scheduleStrandResweep())
+      .catch((err) => {
+        logger.warn('Conversion strand re-sweep failed (non-fatal)', { error: err.message });
+        scheduleStrandResweep();
+      });
   }, LEASE_FRESH_MS);
   resweepTimer.unref();
 }

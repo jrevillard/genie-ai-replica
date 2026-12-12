@@ -66,6 +66,7 @@ const repositoryService = require('../services/repository-service');
 const headTestService = require('../services/head-test-service');
 const { actorFrom } = require('../controllers/actor-from');
 const { __mockDb } = require('../shared-lib/db-connection-service');
+const runLease = require('../lib/run-lease');
 
 const FM = {
   topic: ['cancer-screening', 'cardiovascular-disease'],
@@ -2951,6 +2952,25 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
     __mockDb._stores.okf_head_test_runs.xStalePoll.suite_key = suite._key;
     const out = await svc.getRunSuite('me', suite._key, 'xStalePoll');
     expect(out.status).toBe('failed');
+  });
+
+  it('#2482 — the run poll answer carries no lease stamp (the instance id never leaves the host)', async () => {
+    const suite = await seedSuite({ positive: 1 });
+    await seed2373Doc('xStamped', { instance: 'pod-1:42', at: LEASE_AT_NOW() });
+    __mockDb._stores.okf_head_test_runs.xStamped.suite_key = suite._key;
+    __mockDb._stores.okf_head_test_runs.xStamped.status = 'done';
+    const out = await svc.getRunSuite('me', suite._key, 'xStamped');
+    expect(out.liveness).toBeUndefined();
+  });
+
+  it('#2482 — the head-suite runs start the lease HEARTBEAT (a long run outlives its stamp)', async () => {
+    const spy = jest.spyOn(runLease, 'startLeaseHeartbeat');
+    const suite = await seedSuite({ positive: 1 });
+    headTestService.routingTest.mockResolvedValue(fakeResult(true, 0.5, 0));
+    const { run_key, done } = await svc.beginRunSuite('me', suite._key, {});
+    expect(spy).toHaveBeenCalledWith(expect.anything(), 'okf_head_test_runs', run_key, expect.any(Number));
+    spy.mockRestore();
+    await done;
   });
 
   it('#2373 — the run path takes the lease at begin and releases it at completion', async () => {

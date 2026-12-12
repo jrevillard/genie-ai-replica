@@ -2875,7 +2875,8 @@ async function getRunSuite(repoId, suiteKey, runKey, opts = {}) {
   if (doc.kind === 'explain') {
     const payload = doc.payload || {};
     await redactPairAdvice(payload, opts);
-    return { ...doc, payload };
+    // #2482 — the lease stamp never leaves the host.
+    return runLease.stripLease({ ...doc, payload });
   }
   // #2345 — the reader tolerance: a run doc minted before the explicit
   // terminal carried NO status; absent-status on a non-running, non-failed

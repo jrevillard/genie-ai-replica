@@ -17,10 +17,6 @@ const okfRoutes = require('./routes/okf-routes');
 const internalRoutes = require('./routes/internal-routes');
 const errorHandler = require('./middleware/error-handler');
 
-/**
- * Create an isolated Express app (createApp pattern for testability).
- * @returns {import('express').Express}
- */
 /** The authorization derivation — the path the surface limit exempts. */
 const DERIVATION_PATH = '/api/okf/authz/graphs';
 
@@ -42,6 +38,10 @@ function isDerivationRequest(req) {
   return !(length > 0);
 }
 
+/**
+ * Create an isolated Express app (createApp pattern for testability).
+ * @returns {import('express').Express}
+ */
 function createApp() {
   const app = express();
   app.set('trust proxy', 1); // trust Kong proxy → correct req.ip for audit source_ip

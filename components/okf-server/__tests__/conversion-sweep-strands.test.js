@@ -98,8 +98,11 @@ function programQuery(mockDb, faults) {
       // The lease predicate is part of the statement's contract: a
       // statement that dropped it would reap a live peer's record, so the
       // mock refuses to model one.
-      if (!/conversion_liveness/.test(text)) {
+      if (!/conversion_liveness/.test(text) || !/conversion_liveness\.at <= @staleBefore/.test(text)) {
         throw new Error('mock: the boot sweep no longer states the lease predicate it models');
+      }
+      if (/conversion_liveness\.instance != @instance/.test(text)) {
+        throw new Error('mock: the boot sweep judges the lease by whose it looks, not by its age');
       }
       for (const repo of Object.values((mockDb._stores && mockDb._stores[REPOS]) || {})) {
         const conv = repo && repo.conversion;
@@ -294,6 +297,39 @@ describe('the conversion strands', () => {
       }
     });
 
+    it('#2482 — the re-sweep is DEFERRED, not consumed, while this process converts', async () => {
+      jest.useFakeTimers();
+      try {
+        const faults = { close: 0, wholesale: 0 };
+        const { fresh, mockDb } = await withServer(faults);
+        seedRepo(mockDb, 'r1', { status: 'queued', started_at: 'T1' });
+        mockDb._stores[REPOS].r1.conversion_liveness = {
+          instance: 'other-replica-host',
+          at: new Date().toISOString()
+        };
+
+        await fresh.sweepInterruptedOnce();
+        expect(readRepo(mockDb, 'r1').conversion.status).toBe('queued');
+
+        // This process takes a conversion: the re-sweep's idle gate blocks
+        // it — but the gate DEFERS it, it never consumes it (a consumed
+        // re-sweep would leave the skipped strand unrepaired for good).
+        fresh.live.set('r-busy', Promise.resolve());
+        await jest.advanceTimersByTimeAsync(61 * 1000);
+        await jest.advanceTimersByTimeAsync(0);
+        expect(readRepo(mockDb, 'r1').conversion.status).toBe('queued');
+
+        // The conversion ends: the deferred re-sweep runs and closes the
+        // record the boot sweep skipped.
+        fresh.live.delete('r-busy');
+        await jest.advanceTimersByTimeAsync(61 * 1000);
+        await jest.advanceTimersByTimeAsync(0);
+        expect(readRepo(mockDb, 'r1').conversion.status).toBe('failed');
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('#2482 — a claim does NOT overwrite a FRESH foreign lease (it belongs to a live peer)', async () => {
       const faults = { close: 0, wholesale: 0 };
       const { fresh, mockDb } = await withServer(faults);
@@ -307,6 +343,13 @@ describe('the conversion strands', () => {
       await new Promise((resolve) => setImmediate(resolve));
 
       expect(readRepo(mockDb, 'r1').conversion_liveness.instance).toBe('other-replica-host');
+      // The take-over clauses: a DEAD peer's lease is taken over (its
+      // holder is gone), and so is a lease that names no holder.
+      const stamp = mockDb.query.mock.calls
+        .map((call) => String(call[0]))
+        .find((text) => text.includes('UPDATE doc WITH { conversion_liveness'));
+      expect(stamp).toContain('doc.conversion_liveness.instance == @instance');
+      expect(stamp).toContain('doc.conversion_liveness.at <= @staleBefore');
     });
 
     it('#2482 — a ZIP import holds a lease too (it takes no reservation)', async () => {

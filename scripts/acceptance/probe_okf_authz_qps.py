@@ -51,8 +51,10 @@ ingest batches, the conversions, the crawls). The exemption is the
 derivation's OWN shape (a bodyless GET): the JSON body is parsed before the
 authentication, so an exemption that accepted a body would be an unbounded
 read-and-parse for an unauthenticated caller. This probe drives a bodyless
-GET, so it measures the resolver: the number it reports is the RESOLVER's
-own capacity under that concurrency — ONE pod's, not the deployment's. The surface limit itself is a PER-POD budget (1000 requests
+GET, so it measures the resolver: the number it reports is the
+RESOLVER's own capacity under that concurrency — ONE pod's, not the
+deployment's (the fleet's ceiling is the sum over the pods behind the
+Service). The surface limit itself is a PER-POD budget (1000 requests
 per 15 minutes per client IP — components/okf-server/index.js), so a
 deployment of N replicas allows N x that on the write surfaces.
 

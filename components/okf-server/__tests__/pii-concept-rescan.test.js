@@ -464,6 +464,11 @@ describe('repo-wide CONCEPT PII rescan (the pii_state=error unblock)', () => {
       );
       expect(String(statement)).toContain('d.liveness');
       expect(String(statement)).toContain('@staleBefore');
+      // The rule is the AGE, not whose the lease looks: a container
+      // restarted in the same pod has the same hostname:pid, so an
+      // own-instance clause would protect its predecessor's strand.
+      expect(String(statement)).toContain('d.liveness.at <= @staleBefore');
+      expect(String(statement)).not.toContain('d.liveness.instance != @instance');
       // The cutoff is a real instant, in the past.
       expect(Date.parse(params.staleBefore)).toBeLessThan(Date.now());
     });

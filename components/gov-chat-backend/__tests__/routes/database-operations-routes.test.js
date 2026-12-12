@@ -32,7 +32,6 @@ jest.mock('../../src/host/admin/database-operations-service', () => {
 jest.mock('../../src/host/admin/analytics-service', () => ({
   init: jest.fn().mockResolvedValue(undefined)
 }));
-jest.mock('../../services/user-profile-service', () => ({}));
 jest.mock('../../src/host/admin/admin-dashboard-service', () => ({}));
 jest.mock('../../src/host/identity/user-profile-service', () => ({}));
 jest.mock('../../services/query-service', () => ({}));

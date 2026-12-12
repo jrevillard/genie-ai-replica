@@ -41,7 +41,6 @@ jest.mock('../../src/host/identity/session-service', () => ({
   endSession: jest.fn(),
   createSession: jest.fn()
 }));
-jest.mock('../../services/translation-service', () => ({}));
 jest.mock('../../src/host/admin/database-operations-service', () => ({}));
 jest.mock('../../src/host/chat/translation-service', () => ({}));
 jest.mock('../../src/host/admin/logs-service', () => ({

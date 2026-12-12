@@ -11,8 +11,9 @@ violation). The retrieval logic is PORTED from
 `genie-ai-overlay/retriever/genieai_retriever_arangodb.py`; the TEI
 embedding/reranking contracts and the selection policies are ported from the
 recorded query path (`components/agent-service/capabilities/adapters/`). The
-legacy retriever keeps serving the legacy line; the agent keeps its own
-adapters until #2464.
+legacy retriever keeps serving the legacy line; the agent-service reads the
+corpus behind this service (#2464, the corpus split) through the versioned
+contract below.
 
 ## The contract
 
@@ -118,9 +119,9 @@ legacy retirement (ADR agentic-018 R3):
   is refused at request time — the flip is gated on a measured recall
   delta, ADR agentic-018 T16, slice #2459).
 
-The parity manifest of the `RETRIEVER_*` / `RERANKING_*` family stays with
-the agent and the legacy retriever (#2403); it becomes this service's with
-#2464.
+The parity manifest of the `RETRIEVER_*` / `RERANKING_*` family (#2403) is
+this service's reader-side contract since #2464: the agent-service keeps only
+the confidence-time calibration pair.
 
 ## Development
 

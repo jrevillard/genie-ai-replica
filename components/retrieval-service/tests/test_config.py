@@ -28,6 +28,16 @@ def test_defaults_match_the_legacy_retriever():
     assert cfg.distance_strategy == "COSINE"
     assert cfg.use_approx_search is False
     assert cfg.filter_strategy == "OR"
+    # The request's own defaults, when the caller omits them (the agent
+    # omits both: the pool size and the threshold are this deployment's).
+    assert cfg.k == 20
+    assert cfg.score_threshold == 0.2
+
+
+def test_k_and_score_threshold_are_the_deployment_s_knobs():
+    cfg = ArangoConfig.load({"RETRIEVER_ARANGO_K": "5", "RETRIEVER_ARANGO_SCORE_THRESHOLD": "0.5"})
+    assert cfg.k == 5
+    assert cfg.score_threshold == 0.5
 
 
 def test_hybrid_defaults_match_the_legacy_retriever():

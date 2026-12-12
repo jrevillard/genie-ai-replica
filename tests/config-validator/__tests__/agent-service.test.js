@@ -163,13 +163,14 @@ describe('the agent service compose block forwards the shared corpus/model endpo
     env = parseEnvTemplate(ENV_PATH);
   });
 
-  test('the TEI pair and the LLM endpoint ride the shared spellings', () => {
-    // The run surface's assembly reads these fail-closed: an unset TEI
-    // endpoint is a 503 naming it, and the LLM endpoint is what the
-    // generation leg calls. The same `${}` spellings the OPEA services
-    // read, so one .env line moves both worlds.
-    expect(agentBlock).toMatch(/- TEI_EMBEDDING_ENDPOINT=\$\{EMBEDDING_SERVICE_URL:-http:\/\/tei:80\}/);
-    expect(agentBlock).toMatch(/- TEI_RERANKING_ENDPOINT=\$\{RERANKER_SERVICE_URL:-http:\/\/tei_reranker:80\}/);
+  test('the retrieval-service URL and the LLM endpoint ride the shared spellings', () => {
+    // The run surface's assembly reads these fail-closed: an unset
+    // retrieval-service URL is a 503 naming it, and the LLM endpoint is
+    // what the generation leg calls. The TEI pair is the SERVICE's now
+    // (ADR agentic-018 T5): the agent reaches no TEI endpoint directly.
+    expect(agentBlock).toMatch(/- AGENT_RETRIEVAL_SERVICE_URL=\$\{AGENT_RETRIEVAL_SERVICE_URL:-\}/);
+    expect(agentBlock).not.toMatch(/- TEI_EMBEDDING_ENDPOINT=/);
+    expect(agentBlock).not.toMatch(/- TEI_RERANKING_ENDPOINT=/);
     expect(agentBlock).toMatch(/- VLLM_ENDPOINT=\$\{VLLM_ENDPOINT:-http:\/\/vllm:8000\}/);
   });
 
@@ -179,11 +180,11 @@ describe('the agent service compose block forwards the shared corpus/model endpo
     // read_source. The credential has no default (a placeholder would
     // authenticate nothing).
     expect(agentBlock).toMatch(/- ARANGO_URL=\$\{ARANGO_URL:-http:\/\/arango-vector-db:8529\}/);
-    // Two databases, one credential (ADR-017 D2): ARANGO_DB is the agent's
-    // OWN run store, CORPUS_ARANGO_DB the shared database its corpus reads
-    // still open (the interim grant).
+    // One database, one credential (ADR-017 D2/D19): ARANGO_DB is the
+    // agent's OWN run store - the corpus is retrieval-service's and the
+    // agent opens no corpus handle.
     expect(agentBlock).toMatch(/- ARANGO_DB=\$\{AGENT_ARANGO_DB:-genie-agent\}/);
-    expect(agentBlock).toMatch(/- CORPUS_ARANGO_DB=\$\{ARANGO_DB:-genie-ai\}/);
+    expect(agentBlock).not.toMatch(/- CORPUS_ARANGO_DB=/);
     // One spelling for the database user: ARANGO_USERNAME, everywhere the
     // agent service reads. The user is the least-privilege one the migrate
     // tier creates - never root.
@@ -208,7 +209,7 @@ describe('the agent service compose block forwards the shared corpus/model endpo
     // ARANGO_DB / ARANGO_PASSWORD / ARANGO_GRAPH_NAME / VLLM_ENDPOINT are
     // documented at their own sections; the agent section carries only the
     // four knobs that were homeless.
-    for (const name of ['TEI_EMBEDDING_ENDPOINT', 'TEI_RERANKING_ENDPOINT', 'ARANGO_URL', 'ARANGO_USERNAME']) {
+    for (const name of ['AGENT_RETRIEVAL_SERVICE_URL', 'ARANGO_URL', 'ARANGO_USERNAME']) {
       const documented = env.documented.find((entry) => entry.name === name);
       expect(documented).toBeDefined();
     }

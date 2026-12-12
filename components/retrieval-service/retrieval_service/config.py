@@ -71,6 +71,8 @@ class ArangoConfig:
     distance_strategy: str
     use_approx_search: bool
     filter_strategy: str
+    k: int
+    score_threshold: float
 
     @classmethod
     def load(cls, env=None) -> "ArangoConfig":
@@ -114,6 +116,11 @@ class ArangoConfig:
             # instead of an unknown-knob error.
             use_approx_search=str(source.get("RETRIEVER_ARANGO_USE_APPROX_SEARCH", "false")).lower() == "true",
             filter_strategy=filter_strategy,
+            # The request's defaults when the caller omits them: the same
+            # numbers the legacy query path served (the parity manifest pins
+            # them against this reader).
+            k=int(source.get("RETRIEVER_ARANGO_K", 20)),
+            score_threshold=float(source.get("RETRIEVER_ARANGO_SCORE_THRESHOLD", 0.2)),
         )
 
 

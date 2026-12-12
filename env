@@ -1736,17 +1736,14 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 #   agent demands what they name and the one-shot creates what it names.
 # AGENT_ARANGO_DB=
 # AGENT_ARANGO_USERNAME=
-# CORPUS_ARANGO_DB:
-#   the corpus database the agent's READ legs use (code default: ARANGO_DB;
-#   Compose sets it to ${ARANGO_DB:-genie-ai}, the chart to
-#   data.arangodb.database - _system by default). Separate from
-#   AGENT_ARANGO_DB: the run store and the corpus share the server, not the
-#   database (ADR-017 D2). The run-store one-shot also reads ARANGO_DB to
-#   TARGET its interim corpus read grant - it runs in _system and never
-#   connects to the corpus database itself.
-# CORPUS_ARANGO_DB=
-# TEI_EMBEDDING_ENDPOINT=
-# TEI_RERANKING_ENDPOINT=
+# AGENT_RETRIEVAL_SERVICE_URL:
+#   the retrieval-service the agent reads the corpus behind (ADR agentic-018
+#   T5). The service holds the corpus credential; the agent's Arango user
+#   holds nothing outside its own run store (ADR-017 D19 - no foreign
+#   grants). Unset = the run surface refuses (503 naming the knob).
+#   Compose: AGENT_RETRIEVAL_SERVICE_URL= ; the chart derives
+#   http://retrieval-service:7010 ; ansible renders the same default.
+# AGENT_RETRIEVAL_SERVICE_URL=
 # ARANGO_URL=
 # ARANGO_USERNAME=
 # AGENT_AUTHORIZED_GRAPHS=GRAPH

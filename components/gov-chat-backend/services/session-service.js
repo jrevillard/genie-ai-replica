@@ -1,6 +1,19 @@
 require('dotenv').config();
 const { logger, dbService } = require('../shared-lib');
 
+// The members of the session-store port this consumer uses (src/ports/session-store.js
+// is the prose contract). A connector missing one is a code defect, not a runtime case.
+const SESSION_STORE_METHODS = [
+  'findActiveSession',
+  'findUserSessions',
+  'findExpiredSessions',
+  'findSession',
+  'endSession',
+  'removeUserSessionLinks',
+  'removeSessionQueryLinks',
+  'sessionStatistics'
+];
+
 class SessionService {
   constructor() {
     this.sessionExpirationTime = parseInt(process.env.SESSION_EXPIRATION_TIME, 10) || 30 * 60 * 1000; // 30 minutes in milliseconds
@@ -27,6 +40,11 @@ class SessionService {
         getDb: () => this.db,
         logger
       });
+      for (const method of SESSION_STORE_METHODS) {
+        if (typeof this.sessionStore[method] !== 'function') {
+          throw new TypeError(`sessionStore connector does not implement the session-store port (${method})`);
+        }
+      }
       this.userSessions = this.db.collection('userSessions');
 
       this.initialized = true;

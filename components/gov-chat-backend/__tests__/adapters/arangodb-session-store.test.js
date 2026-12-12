@@ -1,0 +1,103 @@
+// Unit test of the arangodb session-store adapter with a fake db: it pins the
+// collections each query addresses (as AQL literals, never bind values), the
+// bind values, and the shapes the session service consumes.
+const { createSessionStore } = require('../../src/adapters/arangodb/session-store');
+
+function fakeDb() {
+  const cursor = { next: jest.fn(), all: jest.fn() };
+  const db = { collection: jest.fn(), query: jest.fn().mockResolvedValue(cursor) };
+  return { db, cursor };
+}
+
+function lastQuery(db) {
+  return db.query.mock.calls[db.query.mock.calls.length - 1][0];
+}
+
+describe('adapters/arangodb session-store', () => {
+  it('finds the newest active session, addressing the sessions collection literally', async () => {
+    const { db, cursor } = fakeDb();
+    cursor.next.mockResolvedValue({ _key: 's1', userId: 'u1' });
+
+    await expect(createSessionStore({ getDb: () => db }).findActiveSession('u1')).resolves.toEqual({
+      _key: 's1',
+      userId: 'u1'
+    });
+
+    const query = lastQuery(db);
+    expect(query.query).toContain('FOR session IN sessions');
+    expect(Object.values(query.bindVars)).toContain('u1');
+    expect(query.query).toMatch(/FILTER session\.endTime == null/);
+    expect(query.query).toMatch(/LIMIT 1/);
+  });
+
+  it('answers null when no active session exists', async () => {
+    const { db, cursor } = fakeDb();
+    cursor.next.mockResolvedValue(undefined);
+
+    await expect(createSessionStore({ getDb: () => db }).findActiveSession('u1')).resolves.toBeNull();
+  });
+
+  it('matches the legacy key as an alternative identity', async () => {
+    const { db, cursor } = fakeDb();
+    cursor.next.mockResolvedValue(null);
+
+    await createSessionStore({ getDb: () => db }).findActiveSession('u1', { legacyKey: 'legacy-1' });
+
+    const query = lastQuery(db);
+    expect(Object.values(query.bindVars)).toContain('u1');
+    expect(Object.values(query.bindVars)).toContain('legacy-1');
+  });
+
+  it('lists at most `limit` expired sessions with the limit as a bind value', async () => {
+    const { db, cursor } = fakeDb();
+    const expired = [{ _key: 's1' }, { _key: 's2' }];
+    cursor.all.mockResolvedValue(expired);
+
+    await expect(
+      createSessionStore({ getDb: () => db }).findExpiredSessions('2026-01-01T00:00:00.000Z', 100)
+    ).resolves.toEqual(expired);
+
+    const query = lastQuery(db);
+    expect(query.query).toContain('FOR session IN sessions');
+    expect(query.query).toMatch(/LIMIT @value\d+/);
+    expect(Object.values(query.bindVars)).toEqual(expect.arrayContaining(['2026-01-01T00:00:00.000Z', 100]));
+    expect(query.query).toMatch(/session\.lastActiveTime == null OR session\.lastActiveTime </);
+  });
+
+  it('removes the userSessions links of a session and answers how many', async () => {
+    const { db, cursor } = fakeDb();
+    cursor.all.mockResolvedValue([{ _id: 'userSessions/e1' }, { _id: 'userSessions/e2' }]);
+
+    await expect(createSessionStore({ getDb: () => db }).removeUserSessionLinks('sessions/s1')).resolves.toBe(2);
+
+    const query = lastQuery(db);
+    expect(query.query).toContain('FOR edge IN userSessions');
+    expect(query.query).toContain('REMOVE edge IN userSessions');
+    expect(Object.values(query.bindVars)).toContain('sessions/s1');
+  });
+
+  it('removes the sessionQueries links of a session and answers how many', async () => {
+    const { db, cursor } = fakeDb();
+    cursor.all.mockResolvedValue([]);
+
+    await expect(createSessionStore({ getDb: () => db }).removeSessionQueryLinks('sessions/s1')).resolves.toBe(0);
+
+    const query = lastQuery(db);
+    expect(query.query).toContain('FOR edge IN sessionQueries');
+    expect(query.query).toContain('REMOVE edge IN sessionQueries');
+    expect(Object.values(query.bindVars)).toContain('sessions/s1');
+  });
+
+  it('answers the statistics document over the period', async () => {
+    const { db, cursor } = fakeDb();
+    const stats = { totalSessions: 2, activeSessions: 1, uniqueUsers: 2, avgSessionDuration: 10, sessionsByDevice: [] };
+    cursor.next.mockResolvedValue(stats);
+
+    await expect(
+      createSessionStore({ getDb: () => db }).sessionStatistics('2026-01-01', '2026-02-01')
+    ).resolves.toEqual(stats);
+
+    const query = lastQuery(db);
+    expect(Object.values(query.bindVars)).toEqual(expect.arrayContaining(['2026-01-01', '2026-02-01']));
+  });
+});

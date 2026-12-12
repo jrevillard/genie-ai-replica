@@ -11,8 +11,8 @@
 // @property {(userId: string, opts?: {legacyKey?: string|null, activeOnly?: boolean}) => Promise<Array<Object>>} findUserSessions
 //   The user's sessions, newest first; activeOnly keeps the active ones.
 // @property {(expirationTime: string, limit: number) => Promise<Array<Object>>} findExpiredSessions
-//   At most `limit` still-active sessions whose start AND last activity are
-//   older than the given ISO instant.
+//   At most `limit` still-active sessions whose start is older than the given
+//   ISO instant, and whose last activity is older too or was never recorded.
 // @property {(sessionId: string) => Promise<Object>} findSession
 // @property {(sessionId: string) => Promise<{session: Object, changed: boolean}>} endSession
 //   Marks inactive with an end time. An already-inactive session is returned

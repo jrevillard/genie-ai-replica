@@ -166,7 +166,13 @@ describe('adapters/arangodb analytics-store — dashboard aggregate', () => {
 
   it('summarizes an empty window as zero counters', async () => {
     const db = fakeDb();
-    const empty = { queries: 0, categories: [], feedback: { avg: 0, count: 0 }, users: 0, topQueries: [] };
+    const empty = {
+      queries: { total: 0, unanswered: 0, answeredPercentage: 0, avgResponseTime: 0 },
+      categories: [],
+      feedback: { total: 0, positive: 0, neutral: 0, negative: 0, positivePercentage: 0, negativePercentage: 0 },
+      users: { activeCount: 0 },
+      topQueries: []
+    };
     db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue([empty]) });
     const store = createAnalyticsStore({ getDb: () => db });
 
@@ -180,7 +186,8 @@ describe('adapters/arangodb analytics-store — activity series', () => {
     ['daily', '%Y-%m-%d'],
     ['weekly', '%Y-W%W'],
     ['monthly', '%Y-%m'],
-    ['quarterly', '%Y-%m-%d']
+    ['quarterly', '%Y-%m-%d'],
+    ['toString', '%Y-%m-%d']
   ])('groups the %s interval with its DATE_FORMAT token', async (interval, dateFormat) => {
     const rows = [{ date: '2026-01-15', totalQueries: 10, uniqueUsers: 3 }];
     const db = fakeDb();

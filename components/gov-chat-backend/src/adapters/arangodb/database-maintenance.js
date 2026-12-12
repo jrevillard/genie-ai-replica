@@ -15,8 +15,9 @@ function createDatabaseMaintenance({ getDb }) {
 
     async streamCollectionDocuments(collectionName) {
       // The collection OBJECT, not its name: arangojs emits a @@collection
-      // bind parameter, which the server quotes. A plain string (or a
-      // literal()) would put the name in the AQL text, where a legal name
+      // bind parameter, which the server quotes. A plain string becomes an
+      // ordinary value bind (rejected in a collection position), and a
+      // literal() would put the name in the AQL text, where a legal name
       // like `service-categories` parses as an expression.
       const db = getDb();
       return db.query(aql`FOR doc IN ${db.collection(collectionName)} RETURN doc`);

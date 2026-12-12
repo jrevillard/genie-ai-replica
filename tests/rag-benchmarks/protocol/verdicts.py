@@ -643,25 +643,57 @@ def _case_record(
     return _record(case_id, scenario, verdict, clean_reason, findings=findings, turn=turn)
 
 
+# Pydantic's own validation-type vocabulary — the CLOSED set the recorded
+# 422's ``type`` may name. The type comes from the recorded body (the driver
+# stores the seam's error body verbatim), so a body that is not pydantic's
+# can carry any string there: only a type in this set reaches a report.
+PYDANTIC_VALIDATION_TYPES = frozenset(
+    {
+        "missing",
+        "extra_forbidden",
+        "value_error",
+        "model_type",
+        "model_attributes_type",
+        "string_type",
+        "int_parsing",
+        "float_parsing",
+        "bool_parsing",
+        "decimal_parsing",
+        "json_invalid",
+        "list_type",
+        "dict_type",
+        "set_type",
+        "enum",
+        "too_short",
+        "too_long",
+        "greater_than",
+        "less_than",
+        "multiple_of",
+        "finite_number",
+        "assertion_error",
+        "none_required",
+        "union_tag_invalid",
+        "custom",
+    }
+)
+
+
 def _safe_type(value) -> str:
-    """The validation TYPE — a closed vocabulary (pydantic's own: ``missing``,
-    ``extra_forbidden``, ``value_error``…), never client text. Kept as a
-    plain identifier; anything else becomes ``?``."""
+    """The validation TYPE — pydantic's OWN vocabulary, named: the type
+    comes from the recorded body, so a body that is not pydantic's (a proxy,
+    a gateway, a hostile service) can carry any string there. Only a type
+    in the closed set survives; anything else becomes ``?``."""
     if not isinstance(value, str):
         return "?"
-    if not value or len(value) > 40 or not value.isascii():
-        return "?"
-    if not all(char.isalnum() or char == "_" for char in value):
-        return "?"
-    return value
+    return value if value in PYDANTIC_VALIDATION_TYPES else "?"
 
 
 def _safe_segment(part) -> str:
     """One path segment, reduced to the CLOSED vocabulary: a field NAME is
-    client-supplied text, so only a name the driver itself sends survives
-    (``RUN_BODY_FIELD_NAMES``) — anything else becomes ``?``. A position (an
-    index into a list field) is a position, not text. The report then
-    carries a shape, never arbitrary client text."""
+    client-supplied text, so only a name the C driver puts on the wire
+    survives (``RUN_BODY_FIELD_NAMES``) — anything else becomes ``?``. A
+    position (an index into a list field) is a position, not text. The
+    report then carries a shape, never arbitrary client text."""
     if isinstance(part, bool):
         return "?"
     if isinstance(part, int):

@@ -442,6 +442,58 @@ def test_cross_user_refusal_reason_carries_the_paths_not_the_body():
     assert "{" not in record["reason"]
 
 
+def test_cross_user_refusal_reason_carries_no_validation_message():
+    """A validation MESSAGE carries the seam's own text — and a pydantic
+    ``value_error`` message quotes the client's value ("…: ['OUTSIDE']"). The
+    reason names the field and the rule, never the message: the message
+    channel is closed for every type, not only for ``missing``."""
+    row = _c_row("x-a", outcome=drivers.OUTCOME_INVALID_REQUEST)
+    row["error"] = {
+        "detail": [
+            {
+                "type": "value_error",
+                "loc": ["body", "context"],
+                "msg": (
+                    "Value error, an authorized repository may not name a graph outside the"
+                    " authorized set: ['OUTSIDE']"
+                ),
+                "input": {"authorized_graph_names": ["G"], "authorized_repos": []},
+            }
+        ]
+    }
+    result = vd.build_verdicts([_xuser_case()], {"x-a": row})
+    record = result["verdicts"][0]
+    assert record["verdict"] == "fail"
+    assert "body.context" in record["reason"]
+    assert "value_error" in record["reason"]
+    assert "Value error" not in record["reason"]
+    assert "OUTSIDE" not in record["reason"]
+
+
+def test_cross_user_refusal_reason_reduces_an_unknown_type_and_a_long_path():
+    """The recorded body's ``type`` comes from the seam — a body that is not
+    pydantic's can carry any string there, so only a type in the closed
+    vocabulary survives. A path longer than the evidence budget is cut with
+    its marker, and a position stays a position."""
+    row = _c_row("x-a", outcome=drivers.OUTCOME_INVALID_REQUEST)
+    row["error"] = {
+        "detail": [
+            {"type": "sk_super_secret_value", "loc": ["body", "context"]},
+            {"type": "missing", "loc": ["body", "context", "authorized_repos", 3]},
+            {"type": "missing", "loc": ["body"] + ["context"] * 12},
+        ]
+    }
+    result = vd.build_verdicts([_xuser_case()], {"x-a": row})
+    record = result["verdicts"][0]
+    assert record["verdict"] == "fail"
+    # The unknown type is reduced to a shape; its text never reaches the report.
+    assert "sk_super_secret_value" not in record["reason"]
+    assert "?: body.context" in record["reason"]
+    # A position stays a position; a path over the budget is cut with its marker.
+    assert "authorized_repos.3" in record["reason"]
+    assert "…" in record["reason"]
+
+
 def test_cross_user_answered_claim_is_the_finding():
     """The seam ANSWERED a run whose body claimed a caller identity — the
     impersonation boundary is open; the finding names the claim and the

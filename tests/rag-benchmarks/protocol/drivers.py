@@ -1088,12 +1088,14 @@ class UrllibCTransport:
         return UrllibRunStream(url, payload, timeout)
 
 
-# The run body's field names — the CLOSED vocabulary the C driver sends
-# (``c_payload_for_case`` below) and the seam's own body model. A refused
-# field path carries a client-supplied key NAME, so a report may only name a
-# field from this set: anything else is reduced to a shape by the verdict
-# layer, never echoed as text. The seam's body prefix (``body``) and the
-# turn item's fields are part of the same vocabulary.
+# The run body's field names — the CLOSED vocabulary the C driver puts on
+# the wire (``c_payload_for_case`` below), plus the seam's body prefix
+# (``body``). A refused field path carries a client-supplied key NAME, so a
+# report may only name a field from this set: anything else is reduced to a
+# shape by the verdict layer, never echoed as text. The set is the DRIVER's
+# vocabulary on purpose: a field the driver never sends can never be
+# refused, so it needs no name — and a driver that starts sending one must
+# extend this set (the driver's own test says so).
 RUN_BODY_FIELD_NAMES = frozenset(
     {
         "body",
@@ -1101,19 +1103,12 @@ RUN_BODY_FIELD_NAMES = frozenset(
         "deadline_ms",
         "context",
         "bearer",
-        "language",
-        "turns",
-        "plan",
-        "resume",
-        "turn_id",
         "authorized_graph_names",
         "authorized_repos",
         "requested_labels",
         "user_id",
         "repo_id",
         "graph_name",
-        "role",
-        "content",
     }
 )
 

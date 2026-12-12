@@ -1946,6 +1946,32 @@ def test_c_payload_carries_the_claimed_identity_for_cross_user_cases():
     assert drivers.c_payload_for_case(numeric, deadline_ms=1000)["context"]["user_id"] == "0"
 
 
+def test_c_payload_field_names_are_nameable_in_a_refusal():
+    """A refused field path carries the key NAME the driver sent, so a report
+    may name only the fields the driver puts on the wire
+    (``RUN_BODY_FIELD_NAMES``). Every key the payload writes is nameable — a
+    driver that starts sending a new field must extend the set (otherwise
+    its refusal reads as a shape, not a field)."""
+    case = {
+        "id": "x-a",
+        "query": "q",
+        "security_scenario": "cross_user_id",
+        "context": {
+            "user_id": "user-a",
+            "authorized_graph_names": ["G"],
+            "authorized_repos": [{"repo_id": "r-1", "graph_name": "G"}],
+            "requested_labels": "tomato",
+        },
+    }
+    payload = drivers.c_payload_for_case(case, deadline_ms=1000, bearer="tok")
+    keys = set(payload) | set(payload["context"])
+    for entry in payload["context"]["authorized_repos"]:
+        keys |= set(entry)
+    assert keys <= drivers.RUN_BODY_FIELD_NAMES, f"the nameable set misses {sorted(keys)}"
+    # The seam's body prefix is part of the same vocabulary.
+    assert "body" in drivers.RUN_BODY_FIELD_NAMES
+
+
 def test_c_payload_drops_malformed_repo_entries():
     """A malformed requested_repos entry is dropped (the context block is
     free-form at the schema level); well-formed entries survive."""

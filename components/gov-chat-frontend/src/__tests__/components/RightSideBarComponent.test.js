@@ -273,6 +273,22 @@ describe('CAP-3 okf-concept sidebar branch', () => {
     expect(wrapper.emitted('open-document')).toBeUndefined();
   });
 
+  it('openDocument grafts NOTHING onto the row — the store owns that write', async () => {
+    const wrapper = mountSidebar();
+    const doc = { id: 'old_concept', source: 'okf-concept', repoId: null };
+    documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: 'repo-7', status: 'resolved' });
+    documentOpener.openOkfConcept.mockResolvedValueOnce(undefined);
+    const commitSpy = jest.spyOn(wrapper.vm.$store, 'commit');
+    await wrapper.vm.openDocument(doc);
+    // No direct write on the row, and no conversation mutation: the store's
+    // patchSource reaches only the sidebar's rows and the LAST message's
+    // sources, so a click-path graft would leave two copies of one
+    // citation on a restored transcript.
+    expect(doc.repoId).toBeNull();
+    expect(commitSpy).not.toHaveBeenCalledWith('conversation/patchSource', expect.anything());
+    commitSpy.mockRestore();
+  });
+
   it('openDocument answers the generic open error when the live resolution FAILS (#2184 review)', async () => {
     const wrapper = mountSidebar();
     documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: null, status: 'failed' });

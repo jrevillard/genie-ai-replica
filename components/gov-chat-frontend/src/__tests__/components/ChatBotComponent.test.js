@@ -6632,6 +6632,24 @@ describe('W9 browse affordance (answer cards)', () => {
     dispatchSpy.mockRestore();
   });
 
+  it('the click path grafts NOTHING onto the row — the store owns that write', async () => {
+    const wrapper = createChatBotWrapper();
+    const vm = wrapper.vm;
+    const doc = { id: 'alpha_concept', source: 'okf-concept', repoId: null };
+    documentOpener.resolveOkfRepoId.mockResolvedValue({ repoId: 'repo-9', status: 'resolved' });
+    const commitSpy = jest.spyOn(vm.$store, 'commit');
+    await vm.browseSourceTree(doc);
+    // A write-back would have to go through the store's patchSource, which
+    // reaches only the sidebar's rows and the LAST message's sources — on
+    // a restored transcript (per-message copies) it would leave two copies
+    // of one citation, one with a repository and one without. The click
+    // path therefore grafts nothing: no direct write on the row, and no
+    // conversation mutation.
+    expect(doc.repoId).toBeNull();
+    expect(commitSpy).not.toHaveBeenCalledWith('conversation/patchSource', expect.anything());
+    commitSpy.mockRestore();
+  });
+
   it("the browse resolves and opens the row's CONCEPT id, not its document id (#2184 review)", async () => {
     const wrapper = createChatBotWrapper();
     const vm = wrapper.vm;

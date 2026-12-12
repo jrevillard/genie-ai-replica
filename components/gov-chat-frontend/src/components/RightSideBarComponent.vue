@@ -480,11 +480,14 @@ export default {
             return;
           }
           repoId = outcome.repoId;
-          // The row keeps NO graft: the store's repair dispatch owns that
-          // write (it reaches EVERY message's sources), and a click-path
-          // write here would land on the sidebar's copy of the row while
-          // the chat surface shows another — two copies of one citation,
-          // one with a repository and one without.
+          // The row keeps NO graft. The store's repair dispatch owns that
+          // write at LOAD time (it reaches every message's sources); on a
+          // live answer it never runs, and the mobile twin writes back
+          // neither. A click-path write would have to go through the
+          // store's patchSource, which reaches only the sidebar's rows and
+          // the LAST message's sources — on a restored transcript (whose
+          // rows are per-message copies) that would leave two copies of one
+          // citation, one with a repository and one without.
         }
         try {
           await openOkfConcept(repoId, conceptId);

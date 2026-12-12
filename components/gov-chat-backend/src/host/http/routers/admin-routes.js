@@ -1089,7 +1089,8 @@ module.exports = (adminService, logsService) => {
       const result = await queryService.getQueryInspectorDetails(req.params.queryId);
       res.json(result);
     } catch (error) {
-      if (error.message === 'document not found' || (error.errorNum && error.errorNum === 1202)) {
+      // The service answers the typed 404 (its cause carries the driver error).
+      if (error.statusCode === 404 || error.errorNum === 1202) {
         return res.status(404).json({ success: false, message: 'Query not found' });
       }
       logger.error(`[ADMIN-ROUTES] Error in Query Inspector details: ${error.message}`, { stack: error.stack });

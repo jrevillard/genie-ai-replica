@@ -31,6 +31,7 @@ view. JSDoc typedefs only; the module exports nothing (`module.exports = {}`).
 | `translation`        | translate text through a backend                                                          | `adapters/vllm`, `adapters/cpu-translation` |
 | `analytics-store`    | analytics reads and the monthly snapshot upsert                                           | `adapters/arangodb/analytics-store`         |
 | `user-profile-store` | the profile reset that preserves a field set                                              | `adapters/arangodb/user-profile-store`      |
+| `query-store`        | the queries document CRUD                                                                 | `adapters/arangodb/query-store`             |
 | `query-discovery`    | saved, similar, popular and recommended query reads                                       | `adapters/arangodb/query-discovery`         |
 
 ## Adding a port

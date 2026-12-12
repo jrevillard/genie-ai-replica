@@ -4,10 +4,7 @@
 // same handle) plus the query-message link and the two document reads.
 const { createConversationStore } = require('./conversation-store');
 const { documentKey } = require('./document-key');
-
-const CONVERSATIONS_COLLECTION = 'conversations';
-const MESSAGES_COLLECTION = 'messages';
-const QUERY_MESSAGES_COLLECTION = 'queryMessages';
+const { CONVERSATIONS_COLLECTION, MESSAGES_COLLECTION, QUERY_MESSAGES_COLLECTION } = require('./collections');
 
 /**
  * @param {{getDb: () => Object}} deps - resolves the live Arango handle on
@@ -46,7 +43,7 @@ function createChatHistory({ getDb }) {
      *   confidenceScore?: number, userId?: string}} link
      * @returns {Promise<Object>} the stored edge
      */
-    async appendQueryToConversation({ queryId, messageId, responseType, confidenceScore, userId }) {
+    appendQueryToConversation({ queryId, messageId, responseType, confidenceScore, userId }) {
       const edge = {
         _from: `queries/${documentKey(queryId)}`,
         _to: `messages/${documentKey(messageId)}`,

@@ -1142,4 +1142,8 @@ function createConversationStore({ getDb }) {
   };
 }
 
-module.exports = { createConversationStore };
+// The connector's member names, derived from the factory itself: a method
+// added or removed is checked without a second hand-kept list.
+const CONVERSATION_STORE_METHODS = Object.freeze(Object.keys(createConversationStore({ getDb: () => null })));
+
+module.exports = { createConversationStore, CONVERSATION_STORE_METHODS };

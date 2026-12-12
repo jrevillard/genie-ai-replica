@@ -14,9 +14,10 @@
 // @property {(queryId: string, userId: string) => Promise<Array|{forbidden: true}|null>} findMessagesForQuery
 //   (array on success, { forbidden: true } when the query belongs to another user, null when it does not exist)
 //
-// The same connector serves the chat-history domain's own persistence: the
-// conversation-store surface over the chat-history collections (see
-// ./conversation-store.js) plus the three needs below.
+// The chat-history domain's own persistence is a SECOND contract on the same
+// connector (not the ChatHistory one above): the conversation-store surface
+// over the chat-history collections (see ./conversation-store.js) plus the
+// three needs below.
 //
 // @typedef {Object} ChatHistoryStore
 // @property {(conversationId: string) => Promise<Object>} findConversation

@@ -5,62 +5,14 @@ const { traceQuery } = require('../src/adapters/arangodb/tracing');
 const { pickAllowedFields } = require('../src/domain/chat/history/conversation-fields');
 const { documentKey } = require('../src/adapters/arangodb/document-key');
 const { paginationOf } = require('../src/domain/pagination');
-
-// The port-shape check the services share: a connector missing a member is a
-// code defect, and it must surface at wiring, not at the first request.
-function assertPort(connector, portName, methods) {
-  for (const method of methods) {
-    if (typeof connector[method] !== 'function') {
-      throw new TypeError(`${portName} does not implement the port (${method})`);
-    }
-  }
-}
+const { assertPort } = require('../src/domain/port-check');
+const { CONVERSATION_STORE_METHODS } = require('../src/adapters/arangodb/conversation-store');
 
 // What this service consumes from the chat-history port: the conversation-store
-// surface plus its own three persistence needs (src/ports/chat-history.js).
+// surface (its member names come from that connector, never a second list) plus
+// its own three persistence needs (src/ports/chat-history.js).
 const CHAT_HISTORY_METHODS = [
-  'findConversationDetail',
-  'findConversationMessages',
-  'findQueryOwner',
-  'findMessagesForQuery',
-  'findUserConversations',
-  'findFolderDetail',
-  'findUserFolders',
-  'findConversationFolder',
-  'findFolderPath',
-  'findOriginatingQuery',
-  'getConversationStats',
-  'searchConversations',
-  'searchFolders',
-  'findRecentConversations',
-  'ensureMessageQueryLink',
-  'appendMessage',
-  'linkReferenceDocuments',
-  'markMessagesAsRead',
-  'touchUserConversation',
-  'createFolder',
-  'updateFolder',
-  'hasFolderAccess',
-  'hasConversationAccess',
-  'findMembershipEdgeByConversation',
-  'findMembershipEdgeInFolder',
-  'saveFolderConversation',
-  'removeFolderConversation',
-  'moveConversationMembership',
-  'applyFolderOrder',
-  'touchConversationStats',
-  'findFolderConversationLinks',
-  'findChildFolderKeys',
-  'deleteFolderGraph',
-  'findCategoryName',
-  'saveConversation',
-  'saveUserConversation',
-  'saveConversationCategory',
-  'ensureConversationCategory',
-  'deleteConversationGraph',
-  'findQuery',
-  'updateConversationFields',
-  'replaceConversationCategory',
+  ...CONVERSATION_STORE_METHODS,
   'findConversation',
   'findMessage',
   'appendQueryToConversation'
@@ -71,8 +23,7 @@ class ChatHistoryService {
     if (ChatHistoryService.instance) {
       return ChatHistoryService.instance;
     }
-    this.connector = null; // the chat-history port's connector, injected by the host
-    this.conversationStore = null;
+    this.conversationStore = null; // the chat-history port's connector, injected by the host
     this.initialized = false;
     logger.info('ChatHistoryService constructor called');
     ChatHistoryService.instance = this;
@@ -94,7 +45,7 @@ class ChatHistoryService {
    */
   setConnector(connector) {
     assertPort(connector, 'chat-history', CHAT_HISTORY_METHODS);
-    this.connector = connector;
+    this.conversationStore = connector;
   }
 
   async init() {
@@ -103,11 +54,10 @@ class ChatHistoryService {
       return;
     }
     // The connector is injected at composition (setConnector); init only
-    // adopts it. Initializing without one is a wiring defect.
-    if (!this.connector) {
+    // flips the flag. Initializing without one is a wiring defect.
+    if (!this.conversationStore) {
       throw new TypeError('chat-history connector is not set');
     }
-    this.conversationStore = this.connector;
     this.initialized = true;
     logger.info('ChatHistoryService initialized successfully');
   }

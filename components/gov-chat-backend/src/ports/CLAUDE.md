@@ -29,6 +29,7 @@ view. JSDoc typedefs only; the module exports nothing (`module.exports = {}`).
 | `user-directory`          | read and search the user directory (admin surface, one user's identity)                                                | `adapters/arangodb/user-directory`          |
 | `active-users`            | count distinct active users over a period                                                                              | `adapters/arangodb/active-users`            |
 | `translation`             | translate text through a backend                                                                                       | `adapters/vllm`, `adapters/cpu-translation` |
+| `token-verifier`          | decide who a bearer token says the caller is (verify, trusted issuers, account status)                                 | `adapters/keycloak`                         |
 | `analytics-store`         | analytics reads (aggregates, activity series, category satisfaction) and the monthly snapshot upsert                   | `adapters/arangodb/analytics-store`         |
 | `user-profile-store`      | the profile reset that preserves a field set                                                                           | `adapters/arangodb/user-profile-store`      |
 | `user-deletion-store`     | the deleted-state transitions of a user document (tombstone lookup, soft-delete reads, duplicate removal, soft delete) | `adapters/arangodb/user-deletion-store`     |

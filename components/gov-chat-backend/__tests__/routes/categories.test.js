@@ -5,11 +5,15 @@ require('../setup-env');
 // Mock shared-lib — virtual because it only exists after Docker packaging
 jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });
 
-// Mock keycloak-auth-service (used by middleware)
-jest.mock('../../services/keycloak-auth-service', () => ({
-  verifyToken: jest.fn(),
-  checkUserStatusInKeycloak: jest.fn()
-}));
+// Mock the token-verifier connector (used by the auth middleware)
+jest.mock('../../src/adapters/keycloak/token-verifier', () => {
+  const verifier = {
+    verify: jest.fn(),
+    acceptedIssuers: jest.fn().mockReturnValue([]),
+    checkAccountStatus: jest.fn()
+  };
+  return { createTokenVerifier: () => verifier };
+});
 
 // Mock user-provisioning-service (used by middleware)
 jest.mock('../../services/user-provisioning-service', () => ({
@@ -87,7 +91,7 @@ const { createValidToken } = require('../fixtures/tokens');
 const { createMockUser } = require('../fixtures/users');
 
 // Get references to mocked modules
-const keycloakAuthService = require('../../services/keycloak-auth-service');
+const tokenVerifier = require('../../src/adapters/keycloak/token-verifier').createTokenVerifier();
 const userProvisioningService = require('../../services/user-provisioning-service');
 const serviceCategoryService = require('../../services/service-category-service');
 
@@ -104,13 +108,13 @@ beforeEach(() => {
   jest.clearAllMocks();
 
   // Default: middleware passes through with valid user
-  keycloakAuthService.verifyToken.mockResolvedValue({
+  tokenVerifier.verify.mockResolvedValue({
     sub: 'user-123',
     iss: 'http://localhost:8080/realms/genie',
     iss_sub: 'http://localhost:8080/realms/genie#user-123',
     realm_access: { roles: ['user'] }
   });
-  keycloakAuthService.checkUserStatusInKeycloak.mockResolvedValue(null);
+  tokenVerifier.checkAccountStatus.mockResolvedValue(null);
   userProvisioningService.provisionUser.mockResolvedValue(mockUser);
 });
 

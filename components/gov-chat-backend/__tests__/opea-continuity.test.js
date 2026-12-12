@@ -23,10 +23,14 @@ jest.mock(
   { virtual: true }
 );
 
-// Mock keycloak-auth-service
+// Mock the token-verifier connector
 const mockVerifyToken = jest.fn();
-jest.mock('../services/keycloak-auth-service', () => ({
-  verifyToken: (...args) => mockVerifyToken(...args)
+jest.mock('../src/adapters/keycloak/token-verifier', () => ({
+  createTokenVerifier: () => ({
+    verify: (...args) => mockVerifyToken(...args),
+    acceptedIssuers: () => [],
+    checkAccountStatus: jest.fn()
+  })
 }));
 
 // Mock user-provisioning-service

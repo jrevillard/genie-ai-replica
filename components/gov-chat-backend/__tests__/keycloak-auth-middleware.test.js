@@ -14,14 +14,16 @@ jest.mock(
   { virtual: true }
 );
 
-// Mock keycloak-auth-service
+// Mock the token-verifier connector the middleware wires by default
 const mockVerifyToken = jest.fn();
 const mockCheckUserStatusInKeycloak = jest.fn();
 const mockConfiguredIssuers = jest.fn().mockReturnValue(['http://localhost:8080/realms/genie']);
-jest.mock('../services/keycloak-auth-service', () => ({
-  verifyToken: (...args) => mockVerifyToken(...args),
-  checkUserStatusInKeycloak: (...args) => mockCheckUserStatusInKeycloak(...args),
-  getConfiguredIssuers: (...args) => mockConfiguredIssuers(...args)
+jest.mock('../src/adapters/keycloak/token-verifier', () => ({
+  createTokenVerifier: () => ({
+    verify: (...args) => mockVerifyToken(...args),
+    checkAccountStatus: (...args) => mockCheckUserStatusInKeycloak(...args),
+    acceptedIssuers: (...args) => mockConfiguredIssuers(...args)
+  })
 }));
 
 // Mock user-provisioning-service
@@ -34,6 +36,7 @@ jest.mock('../services/user-provisioning-service', () => ({
 
 const {
   keycloakAuthMiddleware,
+  setTokenVerifier,
   isPublicRoute,
   PUBLIC_PATHS
 } = require('../src/host/http/middleware/keycloak-auth-middleware');
@@ -649,6 +652,14 @@ describe('keycloakAuthMiddleware.authenticate', () => {
     expect(req.claims.iss).toBe('http://localhost:8080/realms/genie');
     expect(req.claims.sub).toBe('12345678');
     expect(req.claims.realm_access).toEqual({ roles: ['user', 'admin'] });
+  });
+});
+
+describe('setTokenVerifier', () => {
+  it('rejects a connector that does not implement the token-verifier port', () => {
+    expect(() => setTokenVerifier({ verify: jest.fn() })).toThrow(
+      new TypeError('token-verifier does not implement the port (acceptedIssuers)')
+    );
   });
 });
 

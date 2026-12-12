@@ -24,8 +24,9 @@
  *    are legal here; the caller owns the message it shows.
  */
 
-// The decision vocabulary. Strings rather than an enum object so the
-// outcome reads the same in a log line and in a test assertion.
+// The decision vocabulary. A frozen enum object whose values are plain
+// strings, so an outcome reads the same in a log line and in a test
+// assertion.
 const BACKEND_DECISION = Object.freeze({
   GPU: 'gpu',
   CPU: 'cpu',
@@ -40,20 +41,23 @@ const BACKEND_DECISION = Object.freeze({
  * @param {boolean} config.gpuApiConfigured - Whether the deployment NAMED a
  *   GPU API (a GPU node host, or an explicit translation endpoint).
  * @param {string} [config.requestedBackend] - TRANSLATION_BACKEND as the
- *   deployment set it. Unset or empty means `auto`, the same default the
- *   service applies when it reads the environment.
- * @returns {'gpu'|'cpu'|'probe-gpu-then-cpu'|'invalid'} The outcome. `invalid`
- *   is the refusal: the caller reports it with the value it received.
+ *   deployment set it. Undefined or empty means `auto`, the same default the
+ *   service applies when it reads the environment; any other non-string
+ *   (null included) is refused rather than guessed.
+ * @returns {string} One of the BACKEND_DECISION values. Called with no
+ *   argument at all, the defaults (no GPU API named, `auto`) yield
+ *   BACKEND_DECISION.PROBE_GPU_THEN_CPU. BACKEND_DECISION.INVALID is the
+ *   refusal: the caller reports it with the value it received.
  */
 function decideBackend({ gpuApiConfigured, requestedBackend } = {}) {
   // A configured GPU API outranks the knob AND its validation: the knob is
   // not consulted at all on this branch.
   if (gpuApiConfigured) return BACKEND_DECISION.GPU;
 
-  // Unset and empty are `auto` (the service's own env default). Only the two
-  // empty forms are normalized: any other value is matched exactly, so
-  // `CPU` or `autoo` is a refusal rather than a silent guess.
-  const requested = requestedBackend || 'auto';
+  // Undefined and empty are `auto` (the service's own env default). Only
+  // these two forms are normalized: any other value is matched exactly, so
+  // `CPU`, `autoo` or null is a refusal rather than a silent guess.
+  const requested = requestedBackend === undefined || requestedBackend === '' ? 'auto' : requestedBackend;
 
   switch (requested) {
     case 'cpu':

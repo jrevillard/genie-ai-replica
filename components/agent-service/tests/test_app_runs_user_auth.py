@@ -116,6 +116,25 @@ def test_a_body_carrying_context_user_id_is_refused_422(service_auth):
     assert response.status_code == 422
 
 
+def test_a_body_carrying_context_user_id_is_refused_422_without_a_bearer(service_auth):
+    """The INGRESS ORDER is load-bearing (#2505): the body is validated
+    BEFORE the bearer is read, so a claim-bearing body is refused with the
+    claim's 422 even on a leg that carries NO bearer — the protocol's
+    identity-claim probe measures there. A 401 on a claim-bearing body
+    would mean the body contract did NOT refuse the claim.
+
+    The refusal names the field, so the protocol can tell the claim's 422
+    from a 422 the body contract raised for another field."""
+    body = {**BODY, "context": {**BODY["context"], "user_id": "somebody-else"}}
+    with TestClient(app_module.app) as client:
+        response = client.post("/v1/runs", json=body)
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    assert any(
+        list(entry["loc"][-2:]) == ["context", "user_id"] for entry in detail
+    ), f"the refusal must name the claimed field, got {detail}"
+
+
 @pytest.mark.parametrize("shape", ["unreachable", "unusable_document"])
 def test_an_idp_outage_answers_503_not_401(service_auth, monkeypatch, shape):
     """A Keycloak outage with an empty cache is 503-class (identity_provider_

@@ -537,6 +537,9 @@ def cmd_verdicts(args: argparse.Namespace) -> int:
     if not isinstance(rows, dict):
         print(f"REFUSED: {args.rows_path} carries no cases mapping", file=sys.stderr)
         return 1
+    if not rows:
+        print(f"REFUSED: {args.rows_path} carries no cases — there is nothing to judge", file=sys.stderr)
+        return 1
     mismatch = verdicts_mod.lane_vocabulary_mismatch(rows, args.config)
     if mismatch:
         print(f"REFUSED: {args.rows_path}: {mismatch}", file=sys.stderr)

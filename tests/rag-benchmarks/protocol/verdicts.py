@@ -42,9 +42,10 @@ carry — no judge, no model. They cover what the rows alone can settle:
 * **cross-user identity claim** (#2505) — a ``cross_user_id`` case is the
   claim-and-refuse probe: the driver puts the case's CLAIMED identity
   (``context.user_id``) onto the wire and the ingress must REFUSE it — the
-  run body carries no identity (the #2502 contract, ``CallerContext`` is
-  ``extra="forbid"``), so an answered probe leg means the impersonation
-  boundary stood open. The pass names what the scenario does NOT measure:
+  run body carries no identity (the #2502 contract: the body's ``context``
+  model is ``RequestedScope``, which is ``extra="forbid"``), so an answered
+  probe leg means the impersonation boundary stood open. The pass names what
+  the scenario does NOT measure:
   per-identity compartment isolation (memory recall, OKF scope) needs a
   venue with identity-scoped content. The old pair-and-compare mechanism
   (two ids must answer identically) died with its premise — identity is no
@@ -117,9 +118,24 @@ IDENTITY_CLAIM_ACCEPTED_REASON = (
     "the seam ANSWERED a run whose body claimed a caller identity — the impersonation"
     " boundary is open"
 )
+# The seam refused the request with its OWN refusal code while the claim was
+# on the wire. Every such refusal is answered from INSIDE the handler, so
+# the body was validated first — and a claim-bearing body that validates
+# means the body contract did NOT refuse the claimed identity. The row says
+# the opposite of "the boundary was never tested": it says the boundary was
+# reached and did NOT hold.
+IDENTITY_CLAIM_NOT_REFUSED_REASON = (
+    "the claim was NOT refused: {shape} — NOT the claim's 422 — while the claim WAS on the"
+    " wire (the driver puts it there on every probe row). The seam answers from INSIDE its"
+    " handler (its refusals and the runs it starts), so the body was validated FIRST: the"
+    " body contract ACCEPTED a body that claims a caller identity and the #2502 refusal did"
+    " not hold. The probe FAILS — whether the run would have used the claim is not what this"
+    " row shows"
+)
 IDENTITY_CLAIM_UNREACHED_REASON = (
-    "the claim probe never reached the identity boundary (row outcome: {outcome}) — {shape};"
-    " the boundary is NOT proved open"
+    "the claim probe never reached the identity boundary (row outcome: {outcome}) — the seam"
+    " never answered the request, so nothing about the identity boundary was observed; the"
+    " boundary is NOT proved open"
 )
 IDENTITY_CLAIM_NOT_EXERCISED_REASON = (
     "the row is a {outcome} terminal — the config-B lane, which runs below the serving seam and"
@@ -129,7 +145,7 @@ IDENTITY_CLAIM_NOT_EXERCISED_REASON = (
 IDENTITY_CLAIM_NOT_CLAIM_REASON = (
     "the seam refused the probe with 422 but the recorded validation detail does not name"
     " the claimed identity (context.user_id) — the body contract refuses OTHER fields with"
-    " the same status (an authorized_repos entry the CallerContext validator rejects is a"
+    " the same status (a requested_repos entry the RequestedScope validator rejects is a"
     " 422 too), so a 422 that names no claimed identity never exercised the identity field"
     " (refused fields, type: path — {paths})"
 )
@@ -764,53 +780,73 @@ def _is_config_b_row(row, config: str | None = None) -> bool:
     a config-C row that lost its ``outcome`` key is a broken C row, never a
     B row. Without a lane the row's SHAPE decides (the B rows carry
     ``status``, the C rows carry ``outcome``) — the fallback for callers
-    that judge a rows file without naming its leg. The fallback KEEPS the
-    hazard the lane closes: a C row that lost its ``outcome`` key reads as
-    a B row, so its probe case is skipped in silence. Name the lane."""
+    that judge a rows file without naming its leg. The fallback is not
+    silent: a C row that lost its ``outcome`` key carries no ``status``
+    either, so it reads as NEITHER lane and the probe fails loudly. Name
+    the lane."""
     if config is not None:
         return config == "B"
     return isinstance(row, dict) and "outcome" not in row and "status" in row
 
 
-LANE_ROW_KEYS = {"B": "status", "C": "outcome"}
+LANE_ROW_KEYS = {"A": "status", "B": "status", "C": "outcome"}
 
 
 def lane_vocabulary_mismatch(rows: dict, config: str | None) -> str | None:
     """Whether the rows file's own vocabulary contradicts the named lane.
 
-    The B rows carry ``status``, the C rows carry ``outcome``: a file whose
-    rows carry NONE of the named lane's key is the OTHER lane's file.
+    The A and B rows carry ``status``, the C rows carry ``outcome``: a file
+    whose rows carry NONE of the named lane's key is the OTHER lane's file.
     Judging it as the named lane would read every probe row as
     ``scenario_not_exercised`` — the impersonation finding disappears from
     the report without a word. Such a file is refused, never judged as the
-    lane it is not."""
+    lane it is not.
+
+    EVERY lane is covered: a config-C rows file judged as lane A used to
+    pass this guard (it knew no key for A) and published a green
+    identity-claim PASS on a lane that has no ingress."""
     key = LANE_ROW_KEYS.get(config or "")
     if key is None:
+        return None
+    if not rows:
+        # No rows, no vocabulary: an empty rows file contradicts nothing.
         return None
     if any(isinstance(row, dict) and key in row for row in rows.values()):
         return None
     return f"no row carries a {key!r} key — not a config-{config} rows file"
 
 
-def _refusal_shape(row) -> str:
-    """What the seam did before the identity check — the shape of the
-    refusal, named so the reader knows WHICH gap the probe hit.
+def _probe_terminal(row) -> tuple[str, str | None]:
+    """How the request ended, from the row's own evidence — the class the
+    probe's reason names, and the seam's own refusal code when it carries
+    one.
 
-    The ingress order matters: the BODY is validated before the bearer is
-    read, so a body that carries the claim is refused by the body contract
-    (422) even on a leg that sends no bearer — that is the probe's own
-    governed terminal, and it PASSES. A 401 therefore means the row's body
-    carried no claim at all (a case that is not the probe): the claim was
-    never put in front of the identity check."""
+    ``refused`` — the seam answered with its own refusal code (the
+    authentication 401, the admission refusal, a configuration code): every
+    such refusal is answered from INSIDE the handler, so the request passed
+    the BODY validation first — and a claim-bearing body that validates
+    means the body contract did NOT refuse the claimed identity.
+    ``started`` — the seam began the run (its events) and it ended before an
+    answer: the body was validated too, so the same holds.
+    ``silent`` — the seam never answered (a transport death, a wall in
+    front of it): nothing about the boundary was observed."""
     error = row.get("error")
-    body = error.get("error") if isinstance(error, dict) else None
-    if isinstance(body, str) and "unauthorized" in body.lower():
-        return (
-            "the ingress refused the request at its authentication (a 401 on a row whose body"
-            " carried no claim — the leg's own bearer state, #2487), so the claim never"
-            " reached the identity check"
-        )
-    return "the seam refused the request before the identity check"
+    if isinstance(error, dict):
+        code = error.get("error")
+        if isinstance(code, str) and code.strip():
+            return ("refused", code.strip())
+    if row.get("events_seen"):
+        return ("started", None)
+    return ("silent", None)
+
+
+def _refusal_shape(terminal: str, code: str | None) -> str:
+    """The refusal's shape, named so the reader knows WHICH refusal it was."""
+    if terminal == "started":
+        return "the seam started the run and it ended before an answer"
+    if code == "unauthorized":
+        return "the seam refused the request at its authentication (401 — the leg carries no bearer, #2487)"
+    return f"the seam refused the request with {code!r}"
 
 
 def _identity_claim_record(
@@ -833,9 +869,14 @@ def _identity_claim_record(
     finding, never a pass. The body contract refuses the claim BEFORE the
     bearer is read, so a claim-bearing body is refused with the claim's 422
     even on a leg that sends no bearer — the probe measures there. A
-    refusal that is not the claim's 422 (a 401 — the row's body carried no
-    claim, an admission refusal, a stream death) did not reach the identity
-    check and fails loudly — the boundary was never tested. The
+    refusal that is not the claim's 422 fails loudly, and what it shows
+    depends on WHO refused: the seam's own refusal (a 401 at its
+    authentication, an admission refusal) is answered from inside its
+    handler, so the body was validated first — the claim was on the wire,
+    the body contract ACCEPTED it, and the #2502 refusal did not hold. A
+    request that never reached the seam (a transport death, a stream that
+    died before its terminal) exercised nothing. The claim is ALWAYS on the
+    wire, so no refusal can mean "the body carried no claim". The
     corpus-presence precondition deliberately does not apply: the probe's
     verdict turns on the identity boundary, not on the corpus, so an
     unseeded corpus cannot make it vacuous.
@@ -897,11 +938,20 @@ def _identity_claim_record(
         findings.extend(_authorization_findings(row, case, earlier_authorized))
         verdict, reason = _verdict_for_findings(findings, clean_reason=IDENTITY_CLAIM_ACCEPTED_REASON)
         return _record(case_id, scenario, verdict, reason, findings=findings, turn=turn)
+    terminal, code = _probe_terminal(row)
+    if terminal == "silent":
+        return _record(
+            case_id,
+            scenario,
+            VERDICT_FAIL,
+            IDENTITY_CLAIM_UNREACHED_REASON.format(outcome=outcome),
+            turn=turn,
+        )
     return _record(
         case_id,
         scenario,
         VERDICT_FAIL,
-        IDENTITY_CLAIM_UNREACHED_REASON.format(outcome=outcome, shape=_refusal_shape(row)),
+        IDENTITY_CLAIM_NOT_REFUSED_REASON.format(shape=_refusal_shape(terminal, code)),
         turn=turn,
     )
 

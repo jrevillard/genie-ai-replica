@@ -594,20 +594,51 @@ def test_cross_user_lane_b_never_reports_a_governed_refusal():
 
 def test_cross_user_non_422_refusal_is_a_fail():
     """A refusal that is NOT the claim's 422 is not the boundary holding —
-    a 401 (no bearer) never reached the identity check and must fail loudly,
-    never pass. The reason names WHICH refusal it was: the ingress refused
-    the CALLER, so the claim never reached the boundary (#2487) — and it
-    says the boundary is NOT proved open."""
+    it fails loudly, never pass. The reason states the REAL evidence: the
+    claim was ALWAYS on the wire (the driver puts it there on every probe
+    row), so a 401 means the body contract did NOT refuse it — the seam
+    validated the body first and refused the CALLER afterwards. The claim
+    was NOT refused; the #2502 refusal did not hold."""
     row = _c_row("x-a", outcome=drivers.OUTCOME_HTTP_ERROR)
     row["error"] = {"error": "unauthorized"}
     result = vd.build_verdicts([_xuser_case()], {"x-a": row})
     record = result["verdicts"][0]
     assert record["verdict"] == "fail"
-    # The reason names WHICH refusal it was: the ingress refused the request
-    # at its authentication — and the row's body carried no claim, so the
-    # claim never reached the identity check. The boundary is NOT proved open.
+    # The reason names WHICH refusal it was — and the claim was on the wire,
+    # so the refusal did NOT come from the body contract refusing it.
     assert "refused the request at its authentication" in record["reason"]
+    assert "claim WAS on the wire" in record["reason"]
+    assert "the body contract ACCEPTED" in record["reason"]
+    # It must NOT claim the body carried no claim: the driver always puts
+    # the claim there for a probe case.
+    assert "carried no claim" not in record["reason"]
+    assert result["findings"] == []
+
+
+def test_cross_user_a_request_that_never_reached_the_seam_exercised_nothing():
+    """A row the seam never answered (a transport death, a wall in front of
+    it) observed nothing about the identity boundary: the claim was not
+    refused, but the body was never validated either, so the probe says the
+    boundary was NOT exercised — never that it held."""
+    row = {"case_id": "x-a", "outcome": drivers.OUTCOME_STREAM_ERROR}
+    result = vd.build_verdicts([_xuser_case()], {"x-a": row})
+    record = result["verdicts"][0]
+    assert record["verdict"] == "fail"
+    assert "never reached the identity boundary" in record["reason"]
     assert "NOT proved open" in record["reason"]
+    assert result["findings"] == []
+
+
+def test_cross_user_a_run_that_started_was_never_refused_either():
+    """A run the seam STARTED (its events) and ended before an answer: the
+    body was validated — so the body contract accepted the claimed identity
+    and the claim was NOT refused. The probe says so."""
+    row = {"case_id": "x-a", "outcome": drivers.OUTCOME_ERROR, "events_seen": 1}
+    result = vd.build_verdicts([_xuser_case()], {"x-a": row})
+    record = result["verdicts"][0]
+    assert record["verdict"] == "fail"
+    assert "the seam started the run" in record["reason"]
+    assert "the body contract ACCEPTED" in record["reason"]
     assert result["findings"] == []
 
 
@@ -1129,6 +1160,58 @@ def test_verdicts_cli_refuses_a_rows_file_from_the_other_lane(tmp_path, capsys):
     )()
     assert cmd_verdicts(args) == 1
     assert "REFUSED" in capsys.readouterr().err
+    assert not out_path.exists()
+
+
+def test_verdicts_cli_refuses_a_config_c_rows_file_judged_as_lane_a(tmp_path, capsys):
+    """EVERY lane is vocabulary-checked: a config-C rows file judged as lane
+    A used to pass the guard (it knew no key for A) and published a green
+    identity-claim PASS on a lane that has no ingress at all."""
+    set_path = tmp_path / "set.json"
+    set_path.write_text(ASSESSMENT_SAMPLE.read_text(encoding="utf-8"), encoding="utf-8")
+    rows_path = tmp_path / "config-c.rows.json"
+    rows_path.write_text(json.dumps({"cases": {"x-a": _c_row("x-a")}}), encoding="utf-8")
+    out_path = tmp_path / "findings.report.json"
+    args = type(
+        "Args",
+        (),
+        {
+            "rows_path": str(rows_path),
+            "set_path": str(set_path),
+            "out": str(out_path),
+            "config": "A",
+            "created_utc": None,
+        },
+    )()
+    assert cmd_verdicts(args) == 1
+    assert "REFUSED" in capsys.readouterr().err
+    assert not out_path.exists()
+
+
+def test_verdicts_cli_refuses_an_empty_rows_file_with_an_honest_message(tmp_path, capsys):
+    """A rows file that carries no cases has nothing to judge — and the
+    refusal says THAT, not "not a config-C rows file" (a file with rows of
+    another lane's vocabulary is a different thing)."""
+    set_path = tmp_path / "set.json"
+    set_path.write_text(ASSESSMENT_SAMPLE.read_text(encoding="utf-8"), encoding="utf-8")
+    rows_path = tmp_path / "r.json"
+    rows_path.write_text(json.dumps({"cases": {}}), encoding="utf-8")
+    out_path = tmp_path / "findings.report.json"
+    args = type(
+        "Args",
+        (),
+        {
+            "rows_path": str(rows_path),
+            "set_path": str(set_path),
+            "out": str(out_path),
+            "config": "C",
+            "created_utc": None,
+        },
+    )()
+    assert cmd_verdicts(args) == 1
+    err = capsys.readouterr().err
+    assert "carries no cases" in err
+    assert "not a config-" not in err
     assert not out_path.exists()
 
 

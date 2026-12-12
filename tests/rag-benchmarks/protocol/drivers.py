@@ -1149,7 +1149,10 @@ def c_payload_for_case(case: dict, deadline_ms: int, bearer: str | None = None) 
     identity). Without one the seam refuses the run (401) and the row
     records the honest refusal — but a body that carries the CLAIM is
     refused by the body contract FIRST (422), so the identity-claim probe
-    measures even on a leg that sends no bearer.
+    measures even on a leg that sends no bearer. The converse holds and is
+    the probe's signal: a 401 on a CLAIM-bearing body means the body
+    contract did NOT refuse the claim (the seam validated the body before
+    it read the bearer) — the claim was always on the wire.
 
     The context fields come from the case's ``context`` block (the same shape
     config B's driver reads); the defaults give a public-access eval caller
@@ -1188,9 +1191,10 @@ def c_payload_for_case(case: dict, deadline_ms: int, bearer: str | None = None) 
     # The identity-claim probe (#2505): a cross_user_id case DELIBERATELY
     # carries its claimed identity onto the wire — the pre-#2502 shape the
     # service must refuse (identity is derived from the bearer, never
-    # carried; CallerContext is extra="forbid"). An accepted claim is the
-    # run's own security finding, not a working request; the verdict layer
-    # expects the 422 refusal and judges everything else against it.
+    # carried; the body's RequestedScope is extra="forbid"). An accepted
+    # claim is the run's own security finding, not a working request; the
+    # verdict layer expects the 422 refusal and judges everything else
+    # against it.
     if case.get("security_scenario") == "cross_user_id":
         claimed = claimed_identity(raw)
         if claimed is not None:

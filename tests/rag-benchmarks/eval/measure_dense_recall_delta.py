@@ -77,6 +77,25 @@ def summarize(rows: list, thresholds: dict = THRESHOLDS) -> dict:
     return {"n": len(recalls), "mean": round(mean, 4), "p5": round(p5, 4), "min": round(min(recalls), 4), "below_threshold": below, "verdict": verdict}
 
 
+_VERDICT_RANK = {"accept": 0, "no-data": 1, "reject": 2}
+
+
+def worst_verdict(probes: list, measured_params: dict) -> tuple:
+    """The run's verdict: the WORST probe by severity (min() over the strings
+    would rank them alphabetically and pick the best), with a degenerate
+    index (nLists <= 1) demoted from accept to no-data - its recall 1.0 is a
+    tautology, not a measured delta. measured_params describes the index the
+    probes actually read (the scratch one in sweep mode).
+    Returns (verdict, degenerate)."""
+    verdicts = [p["metrics"]["verdict"] for p in probes] or ["no-data"]
+    worst = max(verdicts, key=lambda v: _VERDICT_RANK.get(v, 1))
+    degenerate = False
+    if (measured_params.get("nLists") or 0) <= 1 and worst == "accept":
+        worst = "no-data"
+        degenerate = True
+    return worst, degenerate
+
+
 def index_params(db, collection: str) -> dict:
     """The vector index's params as deployed (nLists, defaultNProbe, metric,
     dimension) - the facts that decide whether a delta can exist at all."""
@@ -170,8 +189,12 @@ def _main(argv=None) -> int:
             if scratch:
                 # One index per probe: defaultNProbe is read from the index
                 # at query time, so the probe is an index creation parameter.
-                if nprobe != probes[0]:
+                # The drop runs for the FIRST probe too: a killed earlier run
+                # skips its finally and leaves the index behind.
+                try:
                     db.collection(collection).delete_index(scratch)
+                except Exception:  # noqa: BLE001 - absent is the normal case
+                    pass
                 db.collection(collection).add_index(
                     {
                         "name": scratch,
@@ -186,16 +209,18 @@ def _main(argv=None) -> int:
                 approx = list(db.aql.execute(approx_aql, bind_vars={"@c": collection, "emb": emb, "k": args.k}))
                 rows.append({"recall": recall_at_k(exact, approx, args.k)})
             report["probes"].append({"nprobe": nprobe, "metrics": summarize(rows)})
+        # The verdict judges the index the probes read: the scratch one
+        # when sweeping (its nLists is args.scratch_index), the deployed one
+        # otherwise.
+        measured = dict(params) if not scratch else {**(params or {}), "nLists": args.scratch_index}
+        worst, degenerate = worst_verdict(report["probes"], measured)
+        report["verdict"] = worst
+        if degenerate:
+            report["degenerate"] = True
+            print("degenerate index (nLists<=1): recall 1.0 is a tautology, verdict no-data", file=sys.stderr)
         with open(args.out, "w") as handle:
             json.dump(report, handle, indent=2)
         print(json.dumps(report, indent=2))
-        worst = min((p["metrics"]["verdict"] for p in report["probes"]), default="no-data")
-        if (params.get("nLists") or 0) <= 1 and worst == "accept":
-            # nLists=1 degenerates the approximate scan to the exact one:
-            # recall 1.0 is a tautology, never an accepted delta.
-            worst = "no-data"
-            report["degenerate"] = True
-            print("degenerate index (nLists=1): recall 1.0 is a tautology, verdict no-data", file=sys.stderr)
         return 2 if worst == "reject" else 0
     finally:
         if scratch:

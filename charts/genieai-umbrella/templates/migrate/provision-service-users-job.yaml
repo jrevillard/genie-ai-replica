@@ -24,7 +24,6 @@ service unable to authenticate.
 {{- $imgTag := include "genieai-umbrella.imageTag" (dict "root" . "serviceTag" ($img.tag | default "")) }}
 {{- $opeaVals := .Values.opea | default dict }}
 {{- $baseTag := include "genieai-umbrella.imageTagBase" (dict "tag" $imgTag "suffix" ($opeaVals.imageTagSuffix | default "")) }}
-{{- $credentials := $dataArangodb.arangoCredentials | default dict }}
 apiVersion: batch/v1
 kind: Job
 metadata:

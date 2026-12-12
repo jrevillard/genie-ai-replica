@@ -228,7 +228,6 @@ metadata:
           provisioning Job reads them all), so a missing one is a
           CreateContainerConfigError on that pod and a failing hook. Rendered
           under the same conditions as the workloads that read them. */ -}}
-          {{- $arangoCredentials := $arangodb.arangoCredentials | default dict }}
           {{- $credentialConsumers := list }}
           {{- if and $arangodb.enabled $backend.enabled }}{{- $credentialConsumers = append $credentialConsumers "backend" }}{{- end }}
           {{- if and $arangodb.enabled ($services.documentRepository | default dict).enabled }}{{- $credentialConsumers = append $credentialConsumers "documentRepository" }}{{- end }}
@@ -242,6 +241,7 @@ metadata:
           {{- $identity := include "genieai-umbrella.arangoCredentialIdentity" (dict "root" $ "credential" $key) | fromJson }}
           required_secrets="$required_secrets {{ $identity.secret }}"
           {{- end }}
+          missing=""
           for name in $required_secrets; do
             kubectl get secret "$name" -n "$ns" >/dev/null 2>&1 || missing="$missing $name"
           done

@@ -10,7 +10,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from measure_dense_recall_delta import percentile_nearest_rank, recall_at_k, summarize
+from measure_dense_recall_delta import percentile_nearest_rank, recall_at_k, summarize, worst_verdict
 
 
 def test_recall_at_k_counts_the_overlap_of_the_top_k():
@@ -55,3 +55,19 @@ def test_summarize_accepts_only_when_mean_and_p5_clear_their_lines():
 
 def test_summarize_reports_no_data_on_an_empty_set():
     assert summarize([])["verdict"] == "no-data"
+
+
+def test_worst_verdict_is_the_worst_by_severity_not_alphabetical():
+    # min() over the strings would answer 'accept' (a < n < r).
+    probes = [{"metrics": {"verdict": "accept"}}, {"metrics": {"verdict": "reject"}}]
+    assert worst_verdict(probes, {"nLists": 64}) == ("reject", False)
+    probes = [{"metrics": {"verdict": "accept"}}, {"metrics": {"verdict": "no-data"}}]
+    assert worst_verdict(probes, {"nLists": 64}) == ("no-data", False)
+
+
+def test_worst_verdict_demotes_accept_on_a_degenerate_index():
+    probes = [{"metrics": {"verdict": "accept"}}]
+    assert worst_verdict(probes, {"nLists": 1}) == ("no-data", True)
+    # A non-accept verdict is never relabelled by the degeneracy.
+    probes = [{"metrics": {"verdict": "reject"}}]
+    assert worst_verdict(probes, {"nLists": 1}) == ("reject", False)

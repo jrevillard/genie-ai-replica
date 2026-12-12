@@ -103,12 +103,8 @@ module.exports = {
     }
     // EXTERNAL collections: index-only when the owning service created them.
     for (const [name, idxs] of Object.entries(EXTERNAL_INDEXES)) {
-      const col = db.collection(name);
-      if (!(await col.exists())) continue;
-      const have = new Set((await col.indexes()).map((i) => (i.fields || []).join(',')));
-      for (const idx of idxs) {
-        if (!have.has(idx.fields.join(','))) await col.ensureIndex(idx);
-      }
+      if (!(await db.collection(name).exists())) continue;
+      await ensure(db, name, idxs);
     }
   },
   COLLECTIONS,

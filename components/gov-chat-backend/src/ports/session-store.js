@@ -27,5 +27,9 @@
 //   Totals, active count, unique users, average duration and the per-device
 //   breakdown over the period.
 //
+// `sessionId` is the document key or the full `_id` for the document methods
+// (findSession, endSession); the link removals match edges by full `_id` and
+// need the full id.
+//
 // Implemented by the arangodb connector; injected by the host.
 module.exports = {};

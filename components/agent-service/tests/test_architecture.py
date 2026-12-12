@@ -1286,10 +1286,10 @@ def _header_offenders(root: Path, exceptions: set[str]) -> tuple[list[str], list
         relative = path.relative_to(root).as_posix()
         parts = relative.split("/")
         # Not the component's tree: a hidden directory at ANY depth (a
-        # developer's ``.venv``) and a ``__pycache__`` are the graph's
-        # own exclusions — a vendored module is not a module of the
-        # component, and reporting it would be red locally and green in
-        # CI for a reason unrelated to the code.
+        # developer's ``.venv``) and a ``__pycache__`` are excluded — a
+        # vendored module is not a module of the component, and reporting
+        # it would be red locally and green in CI for a reason unrelated
+        # to the code.
         if any(part.startswith(".") for part in parts) or "__pycache__" in parts:
             continue
         found.add(relative)
@@ -1366,9 +1366,9 @@ def test_the_header_rule_catches_the_shapes_it_catches(tmp_path: Path) -> None:
 def test_the_header_rule_ignores_a_vendored_tree_at_any_depth(tmp_path: Path) -> None:
     """A hidden directory at ANY depth is not the component's tree.
 
-    A developer's ``.venv`` (or an unpacked ``site-packages``) under the
-    component must not turn every vendored module into an offender: that
-    is red locally and green in CI for a reason unrelated to the code.
+    A developer's ``.venv`` under the component must not turn every
+    vendored module into an offender: that is red locally and green in CI
+    for a reason unrelated to the code.
     """
 
     (tmp_path / "pkg" / ".venv" / "lib").mkdir(parents=True)
@@ -1387,8 +1387,33 @@ def test_the_header_rule_reports_a_module_it_cannot_decode(tmp_path: Path) -> No
     checked on — the gate names it instead of accepting it in silence.
     """
 
-    (tmp_path / "bad.py").write_bytes(b"# \xff\xfe not utf-8\n")
+    # The fixture CARRIES the header: a lenient decode would read it as a
+    # compliant module and accept it in silence — that is the defect this
+    # test pins (a plain non-header file was reported either way).
+    (tmp_path / "bad.py").write_bytes(_LICENCE_HEADER.encode("utf-8") + b"x = '\xff'\n")
 
     offenders, stale = _header_offenders(tmp_path, set())
     assert offenders == ["bad.py"]
     assert stale == []
+
+
+def test_the_header_rule_ignores_a_pycache_tree(tmp_path: Path) -> None:
+    """A ``__pycache__`` is not the component's tree either: the compiled
+    copy of a module must not be reported as an offender."""
+
+    (tmp_path / "pkg" / "__pycache__").mkdir(parents=True)
+    (tmp_path / "pkg" / "__pycache__" / "cached.py").write_text("import os\n", encoding="utf-8")
+
+    offenders, stale = _header_offenders(tmp_path, set())
+    assert offenders == []
+    assert stale == []
+
+
+def test_the_code_text_read_survives_a_stray_byte(tmp_path: Path) -> None:
+    """The file's other rules read the deciding modules' source: a stray
+    byte must not abort the scan (it is scanned like any other text)."""
+
+    path = tmp_path / "stray.py"
+    path.write_bytes(b"x = '\xff'\n")
+
+    assert isinstance(_code_text(path), str)

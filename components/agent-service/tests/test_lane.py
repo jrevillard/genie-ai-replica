@@ -411,3 +411,39 @@ def test_the_belt_stops_retrying_when_its_budget_is_spent(monkeypatch):
         await ctx.__aexit__(None, None, None)
 
     asyncio.run(scenario())
+
+
+def test_the_belt_budget_bounds_the_whole_belt_not_each_claim(monkeypatch):
+    """The budget is for the WHOLE belt: a claim that comes after the
+    budget is spent gets its FIRST attempt and no retry.
+
+    A budget recomputed per claim would give every claim a fresh one, so
+    a store that keeps failing would hold the drain for attempts x claims
+    x the store's own call bound — past the pod's stop grace, and a
+    SIGKILLed drain leaves exactly the state the belt exists to prevent.
+    """
+
+    async def scenario():
+        db = FakeStoreDb(collection_exists=True)
+        lane = _lane(slots=2, db=db, replica_id="replica-a")
+        ctx_a = lane.acquire()
+        await ctx_a.__aenter__()
+        ctx_b = lane.acquire()
+        await ctx_b.__aenter__()
+        attempts: dict[str, int] = {}
+
+        async def slow_first_release(key, owner):
+            attempts[key] = attempts.get(key, 0) + 1
+            if key == "0":
+                await asyncio.sleep(1.0)  # the first claim's release burns the budget
+            raise RuntimeError("transient store write failure")
+
+        lane._release = slow_first_release
+        monkeypatch.setattr(lane_module, "_RELEASE_BUDGET_S", 0.5)
+        await lane.release_all()
+        assert attempts.get("0") == 1, "the first claim was retried past the budget"
+        assert attempts.get("1") == 1, "the budget was recomputed per claim: the second claim was retried"
+        await ctx_a.__aexit__(None, None, None)
+        await ctx_b.__aexit__(None, None, None)
+
+    asyncio.run(scenario())

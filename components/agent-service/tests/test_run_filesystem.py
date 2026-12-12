@@ -201,7 +201,7 @@ def test_a_glob_pattern_escaping_the_root_is_refused_as_a_pattern():
     """A pattern is not a file name: the refusal names the PATTERN, so the
     model is not told it named a file when it named a glob."""
     fs = RunFilesystem()
-    with pytest.raises(ValueError, match="pattern"):
+    with pytest.raises(ValueError, match="must name something"):
         fs.glob("../*.md")
 
 
@@ -210,5 +210,5 @@ def test_an_empty_glob_pattern_is_refused_as_a_pattern():
     pattern must NAME something, so it is honest for the empty pattern as
     well as for the escaping one."""
     fs = RunFilesystem()
-    with pytest.raises(ValueError, match="pattern"):
+    with pytest.raises(ValueError, match="must name something"):
         fs.glob("")

@@ -249,13 +249,13 @@ describe('#2203 — the near-dup scan at scale', () => {
     // yields below come from the monotonic stub alone.
     const frozen = Date.now();
     const nowSpy = jest.spyOn(Date, 'now').mockImplementation(() => frozen);
-    let reads = 0;
-    const { yields } = await scanWithClock(sameLengthRows(120), {}, () => {
-      reads += 1;
-      return BigInt(reads * 100_000_000); // +100 ms per read
-    });
-
     try {
+      let reads = 0;
+      const { yields } = await scanWithClock(sameLengthRows(120), {}, () => {
+        reads += 1;
+        return BigInt(reads * 100_000_000); // +100 ms per read
+      });
+
       expect(yields).toBeGreaterThan(0);
     } finally {
       nowSpy.mockRestore();
@@ -290,24 +290,68 @@ describe('#2203 — the near-dup scan at scale', () => {
       };
     });
     try {
-      await validationService.getValidationReport('repo-1');
+      const report = await validationService.getValidationReport('repo-1');
 
       const pages = calls.filter((c) => !c.text.includes('COLLECT WITH COUNT'));
       expect(pages.length).toBe(2);
       expect(pages[1].text).toContain('m.concept_id > @last');
       expect(pages[1].text).not.toContain('@offset');
       expect(pages[1].binds.last).toBe('c0399'); // the last id of page 1
+      // The healthy path: the corpus was covered whole.
+      expect(report.load_complete).toBe(true);
+      expect(report.rows_loaded).toBe(401);
+      expect(report.rows_eligible).toBe(401);
+      expect(report.load_partial_reason).toBeNull();
+    } finally {
+      db.query.mockImplementation(prev);
+    }
+  });
+
+  test('the walk does not stop on a JavaScript idea of the order', async () => {
+    // The database orders strings with ICU collation; JavaScript compares
+    // code units. The two disagree on case ('B' is 0x42, 'a' is 0x61), so a
+    // walk that checks the cursor with JavaScript stops on a HEALTHY
+    // corpus — it truncated two thirds of a repository while the report
+    // still claimed completeness. The ordering is the engine's alone: the
+    // pages below arrive in the database's order ('a…' then 'B…') and the
+    // walk must read all of them.
+    const page = (prefix, from, to) =>
+      Array.from({ length: to - from }, (_, i) => ({
+        concept_id: `${prefix}${String(from + i).padStart(4, '0')}`,
+        title: 'T',
+        is_index: false,
+        links: [],
+        issues: [],
+        sources: null,
+        body_head: 'x',
+        body_len: 10
+      }));
+    const pages = [page('a', 0, 400), page('B', 400, 800), page('C', 800, 801)];
+    let served = 0;
+    const prev = db.query.getMockImplementation();
+    db.query.mockImplementation(async (text) => {
+      if (String(text).includes('COLLECT WITH COUNT')) return { all: async () => [801] };
+      const index = served;
+      served += 1;
+      return { all: async () => pages[index] };
+    });
+    try {
+      const report = await validationService.getValidationReport('repo-1');
+
+      expect(report.rows_loaded).toBe(801);
+      expect(report.load_complete).toBe(true);
     } finally {
       db.query.mockImplementation(prev);
     }
   });
 
   test('a corpus the load could NOT cover is reported as partial', async () => {
-    // The keyset skips a meta row whose concept_id is missing or duplicated
-    // (it sorts before every string / the strict '>' passes it), and the
-    // corpus can change between the pages. Either way the report covers
-    // LESS than the repository — the payload must say so (load_complete:
-    // false) instead of passing a partial corpus off as the whole one.
+    // The corpus moves under the walk (an import writes while the report
+    // loads), or a row the walk cannot read (its concept_id is missing, so
+    // it sorts before every string and the keyset never reaches it). Either
+    // way the report covers LESS than the repository — the payload must say
+    // so (load_complete: false) instead of passing a partial corpus off as
+    // the whole one.
     const prev = db.query.getMockImplementation();
     db.query.mockImplementation(async (text) => {
       if (String(text).includes('COLLECT WITH COUNT')) return { all: async () => [3] };
@@ -330,11 +374,12 @@ describe('#2203 — the near-dup scan at scale', () => {
       const report = await validationService.getValidationReport('repo-1');
 
       expect(report.load_complete).toBe(false);
+      expect(report.load_partial_reason).toBe('corpus_changed_or_row_unreadable');
       expect(report.rows_loaded).toBe(1);
       expect(report.rows_eligible).toBe(3);
       const { logger } = require('../shared-lib/logger');
-      expect(logger.error).toHaveBeenCalledWith(
-        expect.stringContaining('the loaded corpus is smaller than the eligible one'),
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('the report covers a different corpus than the one it started from'),
         expect.objectContaining({ repo_id: 'repo-1', loaded: 1, eligible: 3 })
       );
     } finally {

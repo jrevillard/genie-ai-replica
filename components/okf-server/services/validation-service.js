@@ -390,11 +390,11 @@ const ROWS_PAGE = 400; // rows per load pass — the same page size the dedup lo
  *
  * THE KEYSET'S INVARIANT: a meta row's concept_id is a non-empty string,
  * unique per repository — enforced by the unique index on (repo_id,
- * concept_id). A row that breaks it (a null or empty concept_id sorts
- * BEFORE every string and is therefore excluded from every page; a
- * duplicate is skipped by the strict '>' predicate) is not loaded at all —
- * countEligibleRows below counts those rows too, so the report says the
- * corpus it covers is partial instead of hiding the gap.
+ * concept_id). A row written outside the guarded writer path can break it:
+ * a row whose concept_id is missing sorts BEFORE every string and is
+ * therefore excluded from every page, and the walk cannot read it at all.
+ * countEligibleRows below counts those rows too, so the gap shows up in the
+ * report instead of hiding.
  */
 async function loadRows(repo_id) {
   const db = await dbService.getConnection('default');
@@ -444,19 +444,28 @@ async function countEligibleRows(repo_id) {
 async function getValidationReport(repo_id) {
   return withSpan('okf.validation.report', async (span) => {
     span.setAttribute('okf.repo_id', repo_id);
-    const rows = await loadRows(repo_id);
-    // The corpus the load was ELIGIBLE to read: a gap means the report
-    // covers less than the repository (a row the keyset skips, a corpus
-    // that changed between the pages) — the report must say so rather than
-    // pass a partial corpus off as the whole one.
+    // The corpus the report was ELIGIBLE to read, counted BEFORE the load:
+    // the walk reads the corpus as it is while it runs, so a count taken
+    // after it would measure a different snapshot. A gap between the two
+    // means the report covers something else than the whole repository —
+    // the corpus moved under the walk, or a row the walk cannot read (its
+    // concept_id is missing, so it sorts before every string and the
+    // keyset never reaches it).
     const eligible = await countEligibleRows(repo_id);
+    const rows = await loadRows(repo_id);
     const loadComplete = rows.length === eligible;
     if (!loadComplete) {
-      logger.error('OKF validation load: the loaded corpus is smaller than the eligible one — the report is partial', {
-        repo_id,
-        loaded: rows.length,
-        eligible
-      });
+      // A WARN, like the near-dup partial: under an active import the
+      // corpus moves under every report, and an ERROR per report would be
+      // the log noise this MR exists to remove.
+      logger.warn(
+        'OKF validation load: the report covers a different corpus than the one it started from — it is partial',
+        {
+          repo_id,
+          loaded: rows.length,
+          eligible
+        }
+      );
     }
     span.setAttribute('okf.concepts', rows.length);
     const report = await computeReport(rows);
@@ -470,9 +479,12 @@ async function getValidationReport(repo_id) {
       repo_id,
       generated_at: new Date().toISOString(),
       ...report,
-      // The load's own evidence grade: false when the corpus the report
-      // covers is not the whole repository (a partial report, stated).
+      // The load's own evidence grade — a DIFFERENT fact from
+      // near_dup_complete (that one is the scan's comparison cap): false
+      // when the corpus the report covers is not the repository the report
+      // started from.
       load_complete: loadComplete,
+      load_partial_reason: loadComplete ? null : 'corpus_changed_or_row_unreadable',
       rows_loaded: rows.length,
       rows_eligible: eligible
     };

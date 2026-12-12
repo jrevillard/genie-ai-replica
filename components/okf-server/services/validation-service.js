@@ -391,10 +391,10 @@ const ROWS_PAGE = 400; // rows per load pass — the same page size the dedup lo
  * THE KEYSET'S INVARIANT: a meta row's concept_id is a non-empty string,
  * unique per repository — enforced by the unique index on (repo_id,
  * concept_id). A row written outside the guarded writer path can break it:
- * a row whose concept_id is missing sorts BEFORE every string and is
- * therefore excluded from every page, and the walk cannot read it at all.
- * countEligibleRows below counts those rows too, so the gap shows up in the
- * report instead of hiding.
+ * a row whose concept_id is missing is NULL in AQL, and NULL never
+ * satisfies the walk's `concept_id > @last` comparison — so the walk
+ * cannot read it at all. listEligibleIds below sees it as eligible, and
+ * the report says the corpus is partial instead of hiding the gap.
  */
 async function loadRows(repo_id) {
   const db = await dbService.getConnection('default');
@@ -420,25 +420,28 @@ async function loadRows(repo_id) {
 }
 
 /**
- * How many rows the repository holds NOW — the same filter, counted.
+ * The concept_ids the repository holds NOW — the eligible rows, by
+ * IDENTITY rather than by count.
  *
- * The count is what makes the load's completeness checkable: the keyset
- * skips a row whose concept_id is missing (it sorts before every string and
- * the walk never reaches it), and a row that appears while the walk is past
- * it is missed too. Both show up as a gap between this number and the rows
- * actually loaded — the report then says so (load_complete: false) instead
- * of passing a partial corpus off as the whole one.
+ * The completeness check compares identities, not counts: a count cannot
+ * tell a MISSED row from a row REMOVED while the walk was running (the two
+ * cancel out, and the report then calls a partial corpus complete), while
+ * the ids can — every eligible id the walk did not read is a row the report
+ * does not cover. The scan is the one the count did, plus the ids it
+ * returns (a few hundred KB against the corpus' megabytes of bodies).
  */
-async function countEligibleRows(repo_id) {
+async function listEligibleIds(repo_id) {
   const db = await dbService.getConnection('default');
   const rows = await (
     await db.query(
       'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" ' +
-        'COLLECT WITH COUNT INTO c RETURN c',
+        'RETURN { eligible_id: m.concept_id }',
       { r: repo_id }
     )
   ).all();
-  return (rows && rows[0]) || 0;
+  // A row whose concept_id is MISSING comes back as null — that is the
+  // row the walk can never read, and it must stay visible here.
+  return rows.map((r) => (r && r.eligible_id !== undefined ? r.eligible_id : null));
 }
 
 /** GET /repos/:repo_id/validation — the Step-7 issue list. */
@@ -446,13 +449,19 @@ async function getValidationReport(repo_id) {
   return withSpan('okf.validation.report', async (span) => {
     span.setAttribute('okf.repo_id', repo_id);
     const rows = await loadRows(repo_id);
-    // How many rows the repository holds NOW — counted AFTER the walk, so
-    // the comparison detects the rows the walk could NOT read: a row whose
-    // concept_id is missing, or a row that appeared while the walk was past
-    // it. '>=' and not '==': a row deleted after the walk read it leaves the
-    // report a SUPERSET of the repository — stale, not partial.
-    const eligible = await countEligibleRows(repo_id);
-    const loadComplete = rows.length >= eligible;
+    // The repository's ids NOW, read AFTER the walk, and compared by
+    // IDENTITY — not by count. A count cannot tell a MISSED row from a row
+    // REMOVED while the walk was running: the two cancel out and the
+    // report then calls a partial corpus complete. The ids can — every
+    // eligible id the walk did not read is a row the report does not cover.
+    const eligibleIds = await listEligibleIds(repo_id);
+    const readIds = new Set(rows.map((r) => r.concept_id));
+    // Every eligible id the walk did NOT read is a row the report does
+    // not cover — including the rows whose concept_id is missing (the
+    // walk can never read those: null never satisfies the keyset
+    // comparison, so it is never in readIds).
+    const missed = eligibleIds.filter((id) => !readIds.has(id));
+    const loadComplete = missed.length === 0;
     if (!loadComplete) {
       // A WARN, like the near-dup partial: under an active import the
       // corpus moves under every report, and an ERROR per report would be
@@ -460,7 +469,8 @@ async function getValidationReport(repo_id) {
       logger.warn('OKF validation load: the report did not cover every row of the repository — it is partial', {
         repo_id,
         loaded: rows.length,
-        eligible
+        eligible: eligibleIds.length,
+        missed: missed.length
       });
     }
     span.setAttribute('okf.concepts', rows.length);
@@ -477,15 +487,18 @@ async function getValidationReport(repo_id) {
       ...report,
       // The load's own evidence grade — a DIFFERENT fact from
       // near_dup_complete (that one is the scan's comparison cap): false
-      // when the corpus the report covers is not the repository the report
-      // started from.
+      // when the report does not cover every row the repository holds.
       load_complete: loadComplete,
       // The DIRECTION of the gap, so a consumer can act: 'rows_missing'
-      // means the walk read fewer rows than the repository holds (a row it
-      // cannot read, or one that appeared mid-report).
+      // means the walk did not read every row the repository holds (a row
+      // it cannot read, or one that appeared mid-report).
       load_partial_reason: loadComplete ? null : 'rows_missing',
       rows_loaded: rows.length,
-      rows_eligible: eligible
+      rows_eligible: eligibleIds.length,
+      // How many of the repository's rows the report does NOT cover — the
+      // count the verdict rests on (rows_loaded and rows_eligible alone
+      // cannot tell a covered row from a superseded one).
+      rows_missed: missed.length
     };
   });
 }

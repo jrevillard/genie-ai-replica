@@ -99,29 +99,23 @@ function createSessionStore({ getDb, logger = null }) {
     },
 
     async removeUserSessionLinks(sessionId) {
-      const removed = await drain(
-        getDb(),
-        aql`
+      const cursor = await getDb().query(aql`
         FOR edge IN ${USER_SESSIONS}
           FILTER edge._to == ${sessionId}
           REMOVE edge IN ${USER_SESSIONS}
           RETURN edge._id
-      `
-      );
-      return removed.length;
+      `);
+      return (await cursor.all()).length;
     },
 
     async removeSessionQueryLinks(sessionId) {
-      const removed = await drain(
-        getDb(),
-        aql`
+      const cursor = await getDb().query(aql`
         FOR edge IN ${SESSION_QUERIES}
           FILTER edge._from == ${sessionId}
           REMOVE edge IN ${SESSION_QUERIES}
           RETURN edge._id
-      `
-      );
-      return removed.length;
+      `);
+      return (await cursor.all()).length;
     },
 
     async sessionStatistics(startDate, endDate) {

@@ -29,6 +29,8 @@ describe('adapters/arangodb session-store', () => {
     expect(Object.values(query.bindVars)).toContain('u1');
     expect(query.query).toMatch(/FILTER session\.endTime == null/);
     expect(query.query).toMatch(/LIMIT 1\b/);
+    expect(query.query).toMatch(/FILTER session\.active == true/);
+    expect(query.query).toMatch(/SORT session\.startTime DESC/);
   });
 
   it('answers null when no active session exists', async () => {
@@ -107,7 +109,7 @@ describe('adapters/arangodb session-store', () => {
 
     const query = lastQuery(db);
     expect(query.query).toContain('FOR session IN sessions');
-    expect(query.query).toMatch(/LIMIT @value\d+/);
+    expect(query.query).not.toMatch(/LIMIT 100/);
     expect(Object.values(query.bindVars)).toEqual(expect.arrayContaining(['2026-01-01T00:00:00.000Z', 100]));
     expect(query.query).toMatch(/session\.lastActiveTime == null OR session\.lastActiveTime </);
   });

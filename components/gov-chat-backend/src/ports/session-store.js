@@ -24,8 +24,9 @@
 //   Removes the edges that attach the session to its queries, answering how
 //   many were removed.
 // @property {(startDate: string, endDate: string) => Promise<Object>} sessionStatistics
-//   Totals, active count, unique users, average duration and the per-device
-//   breakdown over the period.
+//   Totals, unique users, average duration and the per-device breakdown over
+//   the period; `activeSessions` is a point-in-time count of the active ones,
+//   not limited to the period (as the query has always answered).
 //
 // `sessionId` is the document key or the full `_id` for the document methods
 // (findSession, endSession); the link removals match edges by full `_id` and

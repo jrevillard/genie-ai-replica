@@ -871,6 +871,42 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
     // catch left stalled:false and a fallback-only suite stamped success.
     let genAborted = false;
     let genError = null;
+    // #2589 — the TRUNCATION story, hoisted like the rest of the tally: how
+    // many calls the token budget cut (finish_reason "length"), how many
+    // responses were unparseable, and how many requested rows died whole
+    // with them. The old loop dropped all three on the floor.
+    let genTruncatedCalls = 0;
+    let genParseFailures = 0;
+    let genRowsDiscarded = 0;
+    // #2589 — ONE builder for the stall story, shared by the grace path and
+    // the cap-exit path (#2589 review): a truncation whose JSON still parsed
+    // must not claim rows were "written and discarded" — the arms split on
+    // whether anything was actually lost.
+    const stallWhy = () => {
+      if (genTruncatedCalls) {
+        // the shared prefix covers every truncation arm; the tail splits on
+        // whether the parse failures actually cost rows
+        const prefix =
+          'response truncated at the token budget (finish_reason "length") on ' +
+          genTruncatedCalls +
+          ' of ' +
+          genCalls +
+          ' call(s)';
+        return genParseFailures
+          ? prefix + '; up to ' + genRowsDiscarded + ' rows were written and discarded'
+          : prefix + ' — the truncated responses still parsed, nothing was discarded';
+      }
+      if (genParseFailures) {
+        return genParseFailures + ' of ' + genCalls + ' call(s) returned unparseable JSON and were discarded whole';
+      }
+      return null;
+    };
+    // #2589 review — one bind for both warn sites (the builder is a pure
+    // closure over stable counters; call once, spread once)
+    const bindStallWhy = () => {
+      const why = stallWhy();
+      return why ? { why } : {};
+    };
     try {
       // temperature 0.7 (not the extraction default 0.0) — adversarial
       // negatives must VARY generation to generation. Story 1-8f: the ask
@@ -1031,8 +1067,31 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
           timeoutMs: SUITE_GEN_CALL_BUDGET_MULTIPLIER * modelCache.defaultCallBudget()
         });
         if (resp.model) genModels.add(resp.model);
-        const content = resp.data && resp.data.choices && resp.data.choices[0] && resp.data.choices[0].message;
-        const parsed = parseJsonObject(content && content.content);
+        // #2589 — inspect the CHOICE, not just the message: finish_reason
+        // "length" means the token budget cut the JSON mid-row and the parse
+        // below discards the whole response. Every rejection logs the reason,
+        // the content size and the batch it took with it.
+        const choice = resp.data && resp.data.choices && resp.data.choices[0];
+        const content = choice && choice.message;
+        const finishReason = (choice && choice.finish_reason) || null;
+        const contentText = content && typeof content.content === 'string' ? content.content : '';
+        const parsed = parseJsonObject(contentText);
+        const truncated = finishReason === 'length';
+        if (truncated) genTruncatedCalls += 1;
+        if (!parsed) {
+          genParseFailures += 1;
+          genRowsDiscarded += rowsInCall;
+          logger.warn('head-suite.generate.call_rejected', {
+            repo_id: repoId,
+            call,
+            finish_reason: finishReason,
+            content_length: contentText.length,
+            rows_expected: rowsInCall,
+            outcome: truncated
+              ? 'truncated at the token budget — the partial JSON was discarded whole'
+              : 'unparseable — the whole response was discarded'
+          });
+        }
         const before =
           llm.positive.length +
           llm.negative.length +
@@ -1074,7 +1133,12 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
               call,
               stall_rounds: stallRounds,
               have: have(),
-              want: ask
+              want: ask,
+              // #2589 — the stall must say WHY: "the model repeated itself"
+              // and "the budget cut the JSON mid-row" are different failures
+              // with different remedies, and the counters alone could not
+              // tell them apart.
+              ...bindStallWhy()
             });
             break;
           }
@@ -1100,7 +1164,15 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
         const unmet = Object.fromEntries(Object.entries(ask).map(([k, v]) => [k, Math.max(0, v - atCap[k])]));
         if (Object.values(unmet).some((v) => v > 0)) {
           genStalled = true;
-          logger.warn('head-suite.generate.call_cap_unmet', { repo_id: repoId, calls: genCalls, unmet });
+          // #2589 review — the cap-exit stall says WHY too: the interleaved
+          // shape (one new row, echo, repeat) lands here, not on the grace
+          // path, and the budget-cut reason must survive the detour.
+          logger.warn('head-suite.generate.call_cap_unmet', {
+            repo_id: repoId,
+            calls: genCalls,
+            unmet,
+            ...bindStallWhy()
+          });
         }
       }
     } catch (e) {
@@ -1304,7 +1376,14 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
     // positives — the rows the run scores — are absent. The doc persists
     // (the record is worth keeping) but reads as FAILED everywhere it
     // renders, so no Saved-suites list can offer it as valid coverage.
-    const hollowAborted = genAborted && dedupedPositives.length === 0;
+    // #2590 — the gate widens to the HOLLOW condition itself: ZERO positives
+    // kept, regardless of how the LLM leg ended. A STALL (no exception — the
+    // model never produced a usable positive across the grace and the cap)
+    // mints exactly the same empty coverage an abort does, and the doc must
+    // read as FAILED either way. An explicit negatives-only ask
+    // (n_positive: 0) is not hollow — zero was the delivery. error/guidance
+    // stay abort-only: a stall has no exception to name.
+    const hollow = nPositive > 0 && dedupedPositives.length === 0;
     const generation = {
       requested: {
         positive: nPositive,
@@ -1325,14 +1404,19 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
         boundary_migrated: boundaryRows.length
       },
       discarded_invalid: discarded.length,
+      // #2589 — the truncation counters (see the hoisted block): a suite
+      // whose every call was cut at the token budget says so in its record.
+      truncated_calls: genTruncatedCalls,
+      parse_failures: genParseFailures,
+      rows_discarded: genRowsDiscarded,
       stalled: genStalled,
-      // #2476 — abort != stall: stalled says the model stopped making
+      // #2476/#2590 — abort != stall: stalled says the model stopped making
       // progress; aborted says the CALL THREW. The error (class + message)
       // and the guidance ride the tally only on an abort; status:'failed'
-      // stamps only the HOLLOW abort (the gate above).
+      // stamps the HOLLOW gate (zero positives vs the ask — abort OR stall).
       aborted: genAborted,
       ...(genAborted ? { error: genError, guidance: SUITE_ABORT_GUIDANCE } : {}),
-      ...(hollowAborted ? { status: 'failed' } : {}),
+      ...(hollow ? { status: 'failed' } : {}),
       calls: genCalls
     };
     const suiteDoc = {

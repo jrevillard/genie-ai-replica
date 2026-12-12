@@ -176,3 +176,22 @@ def test_glob_star_does_not_cross_directory_separators():
     fs.write("notes/top.md", "y")
     assert fs.glob("notes/*.md") == ["notes/top.md"]
     assert fs.glob("notes/**/*.md") == ["notes/a/b.md", "notes/top.md"]
+
+
+def test_normalize_refuses_a_relative_parent_walk():
+    """#2572: `../x` names a file OUTSIDE the virtual root.
+
+    `posixpath.normpath` resolves the parent segment only when something
+    precedes it (`a/../b` is `b`); a LEADING `..` survives, and the guard
+    refused only the bare `..`. The name was accepted and keyed outside
+    the root, so a later `read("x")` could not see what `write("../x")`
+    wrote.
+    """
+    fs = RunFilesystem()
+    for raw in ("../x", "..\\x", "../../x", "a/../../x"):
+        with pytest.raises(ValueError):
+            fs.write(raw, "x")
+    assert fs.ls() == []
+    # An ABSOLUTE parent walk still clamps to the root (the docstring's
+    # promise): only a LEADING `..` in the normalized form escapes.
+    assert fs.write("/../x/../y", "x") == "y"

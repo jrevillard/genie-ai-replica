@@ -267,3 +267,39 @@ def test_the_unwind_release_outlives_the_dying_write():
         assert db.docs == {}, "the release outlived the write and removed what it committed"
 
     asyncio.run(scenario())
+
+
+def test_the_shutdown_belt_keeps_a_claim_whose_release_failed():
+    """#2571: a release write that fails transiently stays tracked.
+
+    The belt exists to RETRY a release the run-end path could not write
+    (``acquire``'s own comment states the rule). Popping the entry before
+    the write makes a failed release forget its claim: the doc stays owned
+    in the store and nothing in the process can retry it. The entry must
+    leave ``_held`` only when the release succeeded.
+    """
+
+    async def scenario():
+        db = FakeStoreDb(collection_exists=True)
+        lane = _lane(slots=1, db=db, replica_id="replica-a")
+        ctx = lane.acquire()
+        await ctx.__aenter__()
+        original_release = lane._release
+        failures = {"left": 1}
+
+        async def flaky_release(key, owner):
+            if failures["left"]:
+                failures["left"] -= 1
+                raise RuntimeError("transient store write failure")
+            await original_release(key, owner)
+
+        lane._release = flaky_release
+        await lane.release_all()  # the release write fails
+        assert "0" in lane._held, "the failed release stays tracked for a retry"
+        assert db.docs, "the claim doc is still owned in the store"
+        await lane.release_all()  # the belt's second chance
+        assert lane._held == {}, "the successful retry drops the entry"
+        assert db.docs == {}, "the successful retry removed the claim doc"
+        await ctx.__aexit__(None, None, None)  # the run's own exit: the doc is already gone
+
+    asyncio.run(scenario())

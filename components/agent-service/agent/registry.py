@@ -1,5 +1,3 @@
-import copy
-
 # Copyright (C) 2026 International Telecommunication Union (ITU)
 # SPDX-License-Identifier: Apache-2.0
 """The server-side tool registry — the authorization surface.
@@ -27,6 +25,7 @@ rides the same registration, one fact channel: the pause mint reads it
 off the run's registry.
 """
 
+import copy
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, Protocol

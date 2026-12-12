@@ -1213,3 +1213,24 @@ def test_a_planted_import_of_a_deleted_corpus_adapter_is_reported(tmp_path: Path
 def test_the_corpus_adapters_do_not_exist() -> None:
     for name in _CORPUS_ADAPTERS:
         assert not (SERVICE / "capabilities" / "adapters" / f"{name}.py").exists(), name
+
+
+def test_every_module_opens_on_the_licence_header() -> None:
+    """The component's naming convention: every ``.py`` file starts with the
+    ITU copyright line and the SPDX identifier (``CLAUDE.md``; the one
+    exception today is ``pipelines/__init__.py``, which opens on its
+    docstring). A header-position gate or a reader scanning for the licence
+    misses a module whose first line is an import.
+    """
+
+    header = "# Copyright (C) 2026 International Telecommunication Union (ITU)\n# SPDX-License-Identifier: Apache-2.0\n"
+    exceptions = {"pipelines/__init__.py"}
+    offenders = []
+    for path in sorted(SERVICE.rglob("*.py")):
+        relative = path.relative_to(SERVICE).as_posix()
+        parts = relative.split("/")
+        if "__pycache__" in parts or parts[0].startswith(".") or relative in exceptions:
+            continue
+        if not path.read_text(encoding="utf-8").startswith(header):
+            offenders.append(relative)
+    assert offenders == []

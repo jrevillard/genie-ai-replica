@@ -31,11 +31,14 @@ def normalize_name(raw: str) -> str:
     second file), leading slashes drop (no root), dot segments resolve
     (``a/./b`` and ``a/x/../b`` are ``a/b``), a parent walk beyond the
     virtual root clamps to it (``/../x`` is ``x``) and a result that
-    names nothing (empty, ``.``) or escapes it (a bare ``..`` — there is
-    no outside to name) is refused.
+    names nothing (empty, ``.``) or escapes it (a leading ``..`` segment
+    — there is no outside to name) is refused.
     """
     cleaned = posixpath.normpath(raw.replace("\\", "/")).lstrip("/")
-    if cleaned == ".." or not cleaned or cleaned == ".":
+    # A LEADING `..` survives normpath (only a parent with something
+    # before it resolves): `../x` stays `../x` and would be keyed outside
+    # the virtual root. Any leading parent segment escapes.
+    if not cleaned or cleaned == "." or cleaned.split("/", 1)[0] == "..":
         raise ValueError(f"a run-filesystem name must name a file inside the workspace (got {raw!r})")
     return cleaned
 

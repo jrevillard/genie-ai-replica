@@ -372,8 +372,12 @@ class ArangoAdmissionLane:
         this second chance. A pod killed past its grace leaves its docs
         to lazy reclaim."""
         for key, owner in list(self._held.items()):
-            self._held.pop(key, None)
             try:
                 await self._release(key, owner)
             except Exception:  # noqa: BLE001 - best-effort; the drain never masks the stop
+                # The entry STAYS tracked: a release that failed is exactly
+                # what this belt exists to retry, and a pop before the write
+                # would lose the claim (the doc stays owned in the store).
                 logger.warning("the shutdown release failed for slot %s", key)
+            else:
+                self._held.pop(key, None)

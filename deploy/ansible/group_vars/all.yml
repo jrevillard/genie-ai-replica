@@ -164,6 +164,16 @@ agent_pause_secret: ""
 # the agent service authenticates with it. REQUIRED when the agent runs
 # (agent_enabled=1) - set a per-venue random value.
 agent_arango_password: ""
+# Per-service ArangoDB user passwords (#2457, ADR agentic-018 T15): the
+# migrate tier's provision-service-users one-shot creates one user per
+# service with these, and each service authenticates with its own - never
+# root. Set a per-venue random value for each (vault.yml on real venues).
+backend_arango_password: ""
+document_repository_arango_password: ""
+dataprep_arango_password: ""
+retrieval_service_arango_password: ""
+okf_server_arango_password: ""
+retriever_arango_password: ""
 # The retrieval-service the agent reads the corpus behind (ADR agentic-018
 # T5). The default is the in-stack service's address; override per venue.
 agent_retrieval_service_url: ""

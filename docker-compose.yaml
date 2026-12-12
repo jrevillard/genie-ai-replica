@@ -733,8 +733,8 @@ services:
     environment:
       - ARANGO_URL=http://arango-vector-db:8529
       - ARANGO_DB=${ARANGO_DB:-genie-ai}
-      - ARANGO_USER=${ARANGO_USER:-root}
-      - ARANGO_PASSWORD=${ARANGO_PASSWORD}
+      - ARANGO_USER=${BACKEND_ARANGO_USERNAME:-backend}
+      - ARANGO_PASSWORD=${BACKEND_ARANGO_PASSWORD}
     deploy:
       replicas: 1
       placement:
@@ -852,10 +852,10 @@ services:
       start_period: 90s
     environment:
       # Secrets (required, no defaults in code)
-      - ARANGO_PASSWORD=${ARANGO_PASSWORD}
+      - ARANGO_PASSWORD=${BACKEND_ARANGO_PASSWORD}
       - ARANGO_DB=${ARANGO_DB:-genie-ai}
       - ARANGO_URL=http://arango-vector-db:8529
-      - ARANGO_USER=${ARANGO_USER:-root}
+      - ARANGO_USER=${BACKEND_ARANGO_USERNAME:-backend}
       # Keycloak OIDC discovery — must use the public URL (via NGINX proxy),
       # not the internal Docker URL, so the issuer matches the JWT's iss claim.
       - KEYCLOAK_URL=https://${NGINX_PUBLIC_DOMAIN:-localhost}${NGINX_HTTPS_PORT:+:${NGINX_HTTPS_PORT}}/auth
@@ -1124,8 +1124,8 @@ services:
       # ArangoDB — same database as the graphs; direct arangojs, no ORM.
       - ARANGO_URL=${ARANGO_URL:-http://arango-vector-db:8529}
       - ARANGO_DB=${ARANGO_DB:-genie-ai}
-      - ARANGO_USER=${ARANGO_USER:-root}
-      - ARANGO_PASSWORD=${ARANGO_PASSWORD}
+      - ARANGO_USER=${OKF_SERVER_ARANGO_USERNAME:-okf-server}
+      - ARANGO_PASSWORD=${OKF_SERVER_ARANGO_PASSWORD}
       # Repository soft-delete grace window (hours) before hard delete.
       - OKF_DELETE_GRACE_HOURS=${OKF_DELETE_GRACE_HOURS:-168}
       # Bundle-store POST timeout during publish (large bundles + ClamAV scan)
@@ -1947,8 +1947,8 @@ services:
       # is the deployment's corpus credential (the same default every
       # corpus reader carries).
       - ARANGO_URL=${ARANGO_URL:-http://arango-vector-db:8529}
-      - ARANGO_USERNAME=${RETRIEVAL_SERVICE_ARANGO_USERNAME:-${ARANGO_USERNAME:-root}}
-      - ARANGO_PASSWORD=${RETRIEVAL_SERVICE_ARANGO_PASSWORD:-${ARANGO_PASSWORD}}
+      - ARANGO_USERNAME=${RETRIEVAL_SERVICE_ARANGO_USERNAME:-retrieval-service}
+      - ARANGO_PASSWORD=${RETRIEVAL_SERVICE_ARANGO_PASSWORD}
       - ARANGO_DB=${ARANGO_DB:-genie-ai}
       # The model-service endpoints, the SAME spellings the agent lane and
       # the legacy retriever carry, so one .env line moves all three.
@@ -2239,7 +2239,7 @@ services:
     image: ${GENIE_AI_DOCUMENT_REPOSITORY_IMAGE:-${GENIE_AI_REGISTRY:-registry.gitlab.com/international-telecommunications-union/genie-ai}/genie-ai-document-repository}:${GENIE_AI_DOCUMENT_REPOSITORY_IMAGE_TAG:-${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-latest}}}
     environment:
       # Secrets (required, no defaults in code)
-      - ARANGO_PASSWORD=${ARANGO_PASSWORD}
+      - ARANGO_PASSWORD=${DOCUMENT_REPOSITORY_ARANGO_PASSWORD}
       - ARANGO_DB=${ARANGO_DB:-genie-ai}
       - ARANGO_URL=http://arango-vector-db:8529
       - KEYCLOAK_URL=https://${NGINX_PUBLIC_DOMAIN:-localhost}${NGINX_HTTPS_PORT:+:${NGINX_HTTPS_PORT}}/auth
@@ -3188,8 +3188,8 @@ services:
       ARANGO_URL: http://arango-vector-db:8529
       ARANGO_DB: ${ARANGO_DB:-genie-ai}
       ARANGO_GRAPH_NAME: ${ARANGO_GRAPH_NAME:-GRAPH}
-      ARANGO_USERNAME: ${ARANGO_USERNAME:-root}
-      ARANGO_PASSWORD: ${ARANGO_PASSWORD}
+      ARANGO_USERNAME: ${DATAPREP_ARANGO_USERNAME:-dataprep}
+      ARANGO_PASSWORD: ${DATAPREP_ARANGO_PASSWORD}
       # IVF lists probed per vector query — sets `defaultNProbe` on the
       # `vector_index` this service maintains (recreated on drift at the next
       # ingest). Default 1 = the legacy langchain-arangodb behavior. Only
@@ -3379,8 +3379,8 @@ services:
       # ArangoDB connection
       ARANGO_URL: http://arango-vector-db:8529
       ARANGO_DB: ${ARANGO_DB:-genie-ai}
-      ARANGO_USERNAME: ${ARANGO_USERNAME:-root}
-      ARANGO_PASSWORD: ${ARANGO_PASSWORD}
+      ARANGO_USERNAME: ${RETRIEVER_ARANGO_USERNAME:-retrieval-service}
+      ARANGO_PASSWORD: ${RETRIEVER_ARANGO_PASSWORD}
       ARANGO_GRAPH_NAME: ${ARANGO_GRAPH_NAME:-GRAPH}
       # Vector search tuning
       RETRIEVER_COMPONENT_NAME: GENIE_RETRIEVER_ARANGODB

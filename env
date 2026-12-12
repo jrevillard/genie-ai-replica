@@ -33,9 +33,31 @@
 # Uncomment and set for per-deployment database isolation (e.g. el-salvador)
 # ARANGO_DB=el-salvador
 
-# ArangoDB root password (vector + graph database)
-# Used by: backend, document-repository, dataprep, retriever
+# ArangoDB root password (vector + graph database) - the migrate tier and
+# the database itself. Served services authenticate with their OWN users
+# below (ADR agentic-018 T15, #2457): root is never handed to a service.
+# Used by: arango-vector-db, db-migrations, agent-run-store-migrations,
+# provision-service-users
 ARANGO_PASSWORD=
+
+# Per-service ArangoDB users' passwords (#2457) - created and granted by the
+# provision-service-users one-shot (scripts/provision/manifest.json), one
+# user per service, never root. Generate each with
+# python3 -c "import secrets; print(secrets.token_urlsafe(32))".
+# Used by: backend
+BACKEND_ARANGO_PASSWORD=
+# Used by: document-repository
+DOCUMENT_REPOSITORY_ARANGO_PASSWORD=
+# Used by: dataprep-arango-service (keeps database-level rw: it creates each
+# graph, its BM25 view and its vector index at ingest)
+DATAPREP_ARANGO_PASSWORD=
+# Used by: retrieval-service (read-only on the corpus database)
+RETRIEVAL_SERVICE_ARANGO_PASSWORD=
+# Used by: okf-server
+OKF_SERVER_ARANGO_PASSWORD=
+# Used by: retriever-arango-service (the legacy lane, read-only like
+# retrieval-service)
+RETRIEVER_ARANGO_PASSWORD=
 
 # The agent run store's user password (ADR-017 D2) - a LEAST-PRIVILEGE
 # credential, NOT the root one above: the migrate tier creates the

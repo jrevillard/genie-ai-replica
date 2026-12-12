@@ -89,7 +89,7 @@ jest.mock('../services/chat-history-service', () => ({}));
 jest.mock('../services/service-category-service', () => ({}));
 jest.mock('../services/database-operations-service', () => ({}));
 jest.mock('../services/admin-dashboard-service', () => ({ getSystemHealth: jest.fn() }));
-jest.mock('../services/logs-service', () => ({ getLogsSummary: jest.fn() }));
+jest.mock('../src/host/admin/logs-service', () => ({ getLogsSummary: jest.fn() }));
 jest.mock('../services/security-scan-service', () => ({ getLastScanDetails: jest.fn(), runSecurityScan: jest.fn() }));
 jest.mock('../services/session-service', () => ({
   getUserSessions: jest.fn(),

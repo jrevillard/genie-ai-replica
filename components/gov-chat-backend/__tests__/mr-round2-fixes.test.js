@@ -80,8 +80,8 @@ describe('MELT wrapper (components/shared/lib/melt)', () => {
 
 // ----- LogsService -----
 
-describe('LogsService (components/gov-chat-backend/services/logs-service.js)', () => {
-  const src = readBackend('services/logs-service.js');
+describe('LogsService (components/gov-chat-backend/src/host/admin/logs-service.js)', () => {
+  const src = readBackend('src/host/admin/logs-service.js');
 
   it('finding #11 — searchLogs wires client.count() for `total` (not allRows.length)', () => {
     // Tight regex: the actual call site is `client.count({ q, start, end })`.
@@ -231,7 +231,7 @@ describe('Logger service-name', () => {
 describe('source-inspection contract (sanity)', () => {
   it('reads source files from the resolved paths', () => {
     const fs = require('fs');
-    expect(fs.existsSync(path.resolve(BACKEND, 'services/logs-service.js'))).toBe(true);
+    expect(fs.existsSync(path.resolve(BACKEND, 'src/host/admin/logs-service.js'))).toBe(true);
     expect(fs.existsSync(path.resolve(COMPONENTS_SHARED, 'lib/melt/index.js'))).toBe(true);
   });
 });

@@ -1,5 +1,5 @@
 const AdminDashboardService = require('../../../../services/admin-dashboard-service');
-const LogsService = require('../../../../services/logs-service');
+const LogsService = require('../../admin/logs-service');
 const { logger } = require('../../../../shared-lib');
 
 const adminController = {
@@ -111,7 +111,7 @@ const adminController = {
   async getLogsSummary(req, res) {
     try {
       // Use the module-level singleton (the exported `module.exports =
-      // logsService` at services/logs-service.js:989 IS the singleton)
+      // logsService` in src/host/admin/logs-service.js IS the singleton)
       // instead of `new LogsService()` — the per-request instance
       // bypasses the singleton's `setVictoriaLogsClient(client)` seam
       // and any future setter behaviour (auth headers, mock injection).

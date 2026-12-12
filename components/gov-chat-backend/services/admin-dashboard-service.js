@@ -544,7 +544,7 @@ class AdminDashboardService {
       // unchanged so the route layer keeps its existing 400 / 500
       // semantics. The admin UI renders the degraded banner on the 503
       // envelope, not on a custom envelope field.
-      const { LogsService } = require('./logs-service');
+      const { LogsService } = require('../src/host/admin/logs-service');
       LogsService._vlOrThrow(vlErr);
     }
 
@@ -598,7 +598,7 @@ class AdminDashboardService {
    * @returns {{start: string, end: string}} ISO strings
    */
   _yesterdayRange() {
-    const { _defaultStartIso, _defaultEndIso } = require('./logs-service');
+    const { _defaultStartIso, _defaultEndIso } = require('../src/host/admin/logs-service');
     return {
       start: _defaultStartIso('yesterday'),
       end: _defaultEndIso('yesterday')

@@ -29,7 +29,7 @@ jest.mock('../../services/admin-dashboard-service', () => ({
   runDiagnostics: jest.fn()
 }));
 
-jest.mock('../../services/logs-service', () => ({
+jest.mock('../../src/host/admin/logs-service', () => ({
   getLogsSummary: jest.fn()
 }));
 
@@ -120,7 +120,7 @@ beforeAll(() => {
 
   // Load admin routes with the mocked services
   const adminService = require('../../services/admin-dashboard-service');
-  const logsService = require('../../services/logs-service');
+  const logsService = require('../../src/host/admin/logs-service');
   const adminRoutes = require('../../src/host/http/routers/admin-routes');
   const router = adminRoutes(adminService, logsService);
   app.use('/api/admin', router);

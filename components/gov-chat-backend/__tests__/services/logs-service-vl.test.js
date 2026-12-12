@@ -56,7 +56,7 @@ beforeEach(() => {
   const { isValidDateStr } = require('../../src/domain/security/path-sanitizer');
   isValidDateStr.mockReturnValue(true);
   jest.isolateModules(() => {
-    logsService = require('../../services/logs-service');
+    logsService = require('../../src/host/admin/logs-service');
     logsService.initialized = false;
     logsService.setVictoriaLogsClient(mockVlClient);
   });

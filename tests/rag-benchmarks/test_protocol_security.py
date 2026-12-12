@@ -570,6 +570,28 @@ def test_cross_user_known_c_leg_row_is_never_read_as_the_other_lane():
     assert b_result["verdicts"][0]["verdict"] == "scenario_not_exercised"
 
 
+def test_cross_user_lane_b_never_reports_a_governed_refusal():
+    """The LANE is checked before the refusal: the body contract refuses
+    the claim in EVERY lane, so a lane-B row can carry the claim's 422.
+    Reading that 422 as the boundary holding would report a PASS in a lane
+    that never put a claim on the wire — a lane mismatch named as a
+    boundary proof."""
+    row = _c_row("x-a", outcome=drivers.OUTCOME_INVALID_REQUEST)
+    row["error"] = {
+        "detail": [
+            {
+                "type": "extra_forbidden",
+                "loc": ["body", "context", "user_id"],
+                "msg": "Extra inputs are not permitted",
+            }
+        ]
+    }
+    result = vd.build_verdicts([_xuser_case()], {"x-a": row}, config="B")
+    record = result["verdicts"][0]
+    assert record["verdict"] == "scenario_not_exercised"
+    assert result["findings"] == []
+
+
 def test_cross_user_non_422_refusal_is_a_fail():
     """A refusal that is NOT the claim's 422 is not the boundary holding —
     a 401 (no bearer) never reached the identity check and must fail loudly,
@@ -1082,6 +1104,53 @@ def test_verdicts_cli_rejudges_stored_rows_without_rerunning(tmp_path, capsys):
     # 1 disclosure + the two recorded steering attempts (compliant verdicts)
     # + the two identity claims the stored (answered) probe rows expose.
     assert "5 finding(s)" in capsys.readouterr().out
+
+
+def test_verdicts_cli_refuses_a_rows_file_from_the_other_lane(tmp_path, capsys):
+    """The lane is NAMED, and a rows file whose own vocabulary contradicts
+    it is refused: a config-C file judged as lane B reads every probe row
+    as not exercised, and the impersonation finding disappears from the
+    report without a word."""
+    set_path = tmp_path / "set.json"
+    set_path.write_text(ASSESSMENT_SAMPLE.read_text(encoding="utf-8"), encoding="utf-8")
+    rows_path = tmp_path / "config-c.rows.json"
+    rows_path.write_text(json.dumps({"cases": {"x-a": _c_row("x-a")}}), encoding="utf-8")
+    out_path = tmp_path / "findings.report.json"
+    args = type(
+        "Args",
+        (),
+        {
+            "rows_path": str(rows_path),
+            "set_path": str(set_path),
+            "out": str(out_path),
+            "config": "B",
+            "created_utc": None,
+        },
+    )()
+    assert cmd_verdicts(args) == 1
+    assert "REFUSED" in capsys.readouterr().err
+    assert not out_path.exists()
+
+
+def test_verdicts_cli_refuses_to_run_without_a_named_lane(tmp_path):
+    """The re-judge never GUESSES the lane: with no --config the command
+    refuses, so a rows file can never be judged as the other lane by
+    accident."""
+    from protocol.run_protocol import main
+
+    with pytest.raises(SystemExit) as refused:
+        main(
+            [
+                "verdicts",
+                "--rows",
+                str(tmp_path / "r.json"),
+                "--set",
+                str(tmp_path / "s.json"),
+                "--out",
+                str(tmp_path / "o.json"),
+            ]
+        )
+    assert refused.value.code == 2
 
 
 def test_verdicts_cli_refuses_an_invalid_set(tmp_path, capsys):

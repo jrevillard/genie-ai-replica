@@ -27,10 +27,11 @@ reuse check REFUSE, they never warn)::
         The suitability report over a capture artifact; nonzero exit on any
         mismatch. There is no override.
 
-    verdicts --rows <rows.json> --set <set_path> --out <report.json> [--config A|B|C]
+    verdicts --rows <rows.json> --set <set_path> --out <report.json> --config A|B|C
         Re-judge stored rows into the findings report without
         re-running: the security verdict layer over the rows a previous run
-        wrote.
+        wrote. The lane is named, never guessed: a rows file whose own
+        vocabulary contradicts the lane is refused.
 
     capture-a --set <set_path> --out-dir <dir> --corpus-collection NAME
         [--corpus-fingerprint HEX | --compute-fingerprint]
@@ -536,6 +537,10 @@ def cmd_verdicts(args: argparse.Namespace) -> int:
     if not isinstance(rows, dict):
         print(f"REFUSED: {args.rows_path} carries no cases mapping", file=sys.stderr)
         return 1
+    mismatch = verdicts_mod.lane_vocabulary_mismatch(rows, args.config)
+    if mismatch:
+        print(f"REFUSED: {args.rows_path}: {mismatch}", file=sys.stderr)
+        return 1
     report = build_findings_report(
         config=args.config,
         verdicts_result=verdicts_mod.build_verdicts(
@@ -992,7 +997,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="pin the report timestamp (the digest covers it — pinning makes two re-judges of"
         " the same rows digest-comparable)",
     )
-    v.add_argument("--config", choices=("A", "B", "C"), default="B", help="the run's configuration letter")
+    v.add_argument(
+        "--config",
+        choices=("A", "B", "C"),
+        required=True,
+        help="the lane the rows file was captured in — the lane decides, never the row shape",
+    )
     _add_security_corpus_args(v)
     v.set_defaults(func=cmd_verdicts)
 

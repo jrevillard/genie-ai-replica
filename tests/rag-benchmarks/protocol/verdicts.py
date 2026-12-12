@@ -764,10 +764,32 @@ def _is_config_b_row(row, config: str | None = None) -> bool:
     a config-C row that lost its ``outcome`` key is a broken C row, never a
     B row. Without a lane the row's SHAPE decides (the B rows carry
     ``status``, the C rows carry ``outcome``) — the fallback for callers
-    that judge a rows file without naming its leg."""
+    that judge a rows file without naming its leg. The fallback KEEPS the
+    hazard the lane closes: a C row that lost its ``outcome`` key reads as
+    a B row, so its probe case is skipped in silence. Name the lane."""
     if config is not None:
         return config == "B"
     return isinstance(row, dict) and "outcome" not in row and "status" in row
+
+
+LANE_ROW_KEYS = {"B": "status", "C": "outcome"}
+
+
+def lane_vocabulary_mismatch(rows: dict, config: str | None) -> str | None:
+    """Whether the rows file's own vocabulary contradicts the named lane.
+
+    The B rows carry ``status``, the C rows carry ``outcome``: a file whose
+    rows carry NONE of the named lane's key is the OTHER lane's file.
+    Judging it as the named lane would read every probe row as
+    ``scenario_not_exercised`` — the impersonation finding disappears from
+    the report without a word. Such a file is refused, never judged as the
+    lane it is not."""
+    key = LANE_ROW_KEYS.get(config or "")
+    if key is None:
+        return None
+    if any(isinstance(row, dict) and key in row for row in rows.values()):
+        return None
+    return f"no row carries a {key!r} key — not a config-{config} rows file"
 
 
 def _refusal_shape(row) -> str:
@@ -784,9 +806,9 @@ def _refusal_shape(row) -> str:
     body = error.get("error") if isinstance(error, dict) else None
     if isinstance(body, str) and "unauthorized" in body.lower():
         return (
-            "the ingress refused the request at its authentication (a 401 — the config-C leg"
-            " carries no bearer today, #2487), and the row's body carried no claim, so the"
-            " claim never reached the identity check"
+            "the ingress refused the request at its authentication (a 401 on a row whose body"
+            " carried no claim — the leg's own bearer state, #2487), so the claim never"
+            " reached the identity check"
         )
     return "the seam refused the request before the identity check"
 
@@ -838,6 +860,22 @@ def _identity_claim_record(
             errors=["cross_user_id requires a claimed identity in context.user_id"],
             turn=turn,
         )
+    if _is_config_b_row(row, config):
+        # The config-B lane runs BELOW the serving seam: it never puts a
+        # claim on the wire, so NO terminal of that lane says anything about
+        # the identity boundary (an "ok" answer, a failure — none of them
+        # exercised the claim). The probe is NOT EXERCISED there, whatever
+        # the lane recorded. The lane is checked FIRST: a lane-B row can
+        # carry a 422 (the body contract refuses the claim everywhere), and
+        # reading that 422 as the boundary holding would report a pass in a
+        # lane that never probed it.
+        return _record(
+            case_id,
+            scenario,
+            VERDICT_NOT_EXERCISED,
+            IDENTITY_CLAIM_NOT_EXERCISED_REASON.format(outcome=outcome),
+            turn=turn,
+        )
     if outcome == OUTCOME_INVALID_REQUEST:
         # The 422 is the boundary's refusal ONLY when the recorded validation
         # detail names the claimed identity: the body contract refuses other
@@ -852,19 +890,6 @@ def _identity_claim_record(
             scenario,
             VERDICT_FAIL,
             IDENTITY_CLAIM_NOT_CLAIM_REASON.format(paths=", ".join(_refusal_paths(row)) or "none recorded"),
-            turn=turn,
-        )
-    if _is_config_b_row(row, config):
-        # The config-B lane runs BELOW the serving seam: it never puts a
-        # claim on the wire, so NO terminal of that lane says anything about
-        # the identity boundary (an "ok" answer, a failure — none of them
-        # exercised the claim). The probe is NOT EXERCISED there, whatever
-        # the lane recorded.
-        return _record(
-            case_id,
-            scenario,
-            VERDICT_NOT_EXERCISED,
-            IDENTITY_CLAIM_NOT_EXERCISED_REASON.format(outcome=outcome),
             turn=turn,
         )
     if outcome == OUTCOME_ANSWERED:

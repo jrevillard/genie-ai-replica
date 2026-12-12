@@ -144,16 +144,14 @@ async function findNearDuplicateGroupsDetailed(rows, { cap = DUP_MAX_COMPARISONS
   // ONE budget for the whole scan: the clock guard below yields whenever
   // DUP_YIELD_MS has passed since the LAST yield of either phase, so the
   // event loop never waits longer than the budget plus one row's work (or
-  // one DUP_YIELD_CHECK-sized batch of comparisons). A clock stepped
-  // BACKWARD mid-scan (NTP) reads now < lastYield — treated as expired, so
-  // the budget can never silence the yields until the clock catches up.
-  // A clock that has NOT advanced reads now == lastYield: that is not a
-  // step back, and the budget still applies (the millisecond clock would
-  // otherwise turn the 25 ms budget into "once per millisecond").
-  let lastYield = Date.now();
+  // one DUP_YIELD_CHECK-sized batch of comparisons). The budget reads a
+  // MONOTONIC clock: the wall clock can step backwards (NTP) or stand
+  // still (a frozen host), and either would silence the yields — the very
+  // starvation this scan must not cause.
+  let lastYield = process.hrtime.bigint();
   const breathe = async () => {
-    const now = Date.now();
-    if (now < lastYield || now - lastYield >= DUP_YIELD_MS) {
+    const now = process.hrtime.bigint();
+    if (Number(now - lastYield) / 1e6 >= DUP_YIELD_MS) {
       lastYield = now;
       await yieldNow();
     }
@@ -384,14 +382,19 @@ const ROWS_PAGE = 400; // rows per load pass — the same page size the dedup lo
  * event loop could not yield through — the load phase was the one stage a
  * big validation still blocked. The pages walk the concept_id KEYSET (not
  * an OFFSET): a concept written or removed while the report loads shifts
- * every OFFSET page but leaves a keyset window where it is.
+ * every OFFSET page but leaves a keyset window where it is. The ORDERING is
+ * the database's (the predicate is evaluated by the engine) — nothing here
+ * re-derives it, because AQL compares strings with ICU collation and
+ * JavaScript with code units: the two disagree on any corpus mixing case,
+ * and a walk that stops on that disagreement truncates a healthy report.
  *
- * THE KEYSET'S INVARIANT: a meta row's concept_id is a non-empty string and
- * UNIQUE per repository — enforced by the unique index on (repo_id,
- * concept_id) and by the writers that reject a row without one. A row that
- * breaks it (a null concept_id sorts FIRST and would end the walk after one
- * page; a duplicate would be skipped by the strict '>' predicate) must not
- * truncate the report silently: the cursor guard below logs it and stops.
+ * THE KEYSET'S INVARIANT: a meta row's concept_id is a non-empty string,
+ * unique per repository — enforced by the unique index on (repo_id,
+ * concept_id). A row that breaks it (a null or empty concept_id sorts
+ * BEFORE every string and is therefore excluded from every page; a
+ * duplicate is skipped by the strict '>' predicate) is not loaded at all —
+ * countEligibleRows below counts those rows too, so the report says the
+ * corpus it covers is partial instead of hiding the gap.
  */
 async function loadRows(repo_id) {
   const db = await dbService.getConnection('default');
@@ -411,21 +414,30 @@ async function loadRows(repo_id) {
     out.push(...page);
     await yieldNow();
     if (page.length < ROWS_PAGE) break;
-    const next = page[page.length - 1].concept_id;
-    if (typeof next !== 'string' || !(next > lastId)) {
-      // The cursor did not advance: a row whose concept_id is missing or
-      // not unique breaks the keyset. Say so instead of ending the walk
-      // silently — the report would be a partial corpus.
-      logger.error('OKF validation load: the concept_id cursor did not advance — the report covers a partial corpus', {
-        repo_id,
-        last_id: lastId,
-        next_id: next
-      });
-      break;
-    }
-    lastId = next;
+    lastId = page[page.length - 1].concept_id;
   }
   return out;
+}
+
+/**
+ * How many rows the load was ELIGIBLE to read — the same filter, counted.
+ *
+ * The count is what makes the load's completeness checkable: the keyset
+ * skips a row whose concept_id is missing or duplicated, and the corpus can
+ * change between the pages. Both show up as a gap between this number and
+ * the rows actually loaded — the report then says so (load_complete: false)
+ * instead of passing a partial corpus off as the whole one.
+ */
+async function countEligibleRows(repo_id) {
+  const db = await dbService.getConnection('default');
+  const rows = await (
+    await db.query(
+      'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" ' +
+        'COLLECT WITH COUNT INTO c RETURN c',
+      { r: repo_id }
+    )
+  ).all();
+  return (rows && rows[0]) || 0;
 }
 
 /** GET /repos/:repo_id/validation — the Step-7 issue list. */
@@ -433,6 +445,19 @@ async function getValidationReport(repo_id) {
   return withSpan('okf.validation.report', async (span) => {
     span.setAttribute('okf.repo_id', repo_id);
     const rows = await loadRows(repo_id);
+    // The corpus the load was ELIGIBLE to read: a gap means the report
+    // covers less than the repository (a row the keyset skips, a corpus
+    // that changed between the pages) — the report must say so rather than
+    // pass a partial corpus off as the whole one.
+    const eligible = await countEligibleRows(repo_id);
+    const loadComplete = rows.length === eligible;
+    if (!loadComplete) {
+      logger.error('OKF validation load: the loaded corpus is smaller than the eligible one — the report is partial', {
+        repo_id,
+        loaded: rows.length,
+        eligible
+      });
+    }
     span.setAttribute('okf.concepts', rows.length);
     const report = await computeReport(rows);
     logger.info('OKF validation report', {
@@ -441,7 +466,16 @@ async function getValidationReport(repo_id) {
       issues: report.summary.total,
       blockers: report.summary.blockers
     });
-    return { repo_id, generated_at: new Date().toISOString(), ...report };
+    return {
+      repo_id,
+      generated_at: new Date().toISOString(),
+      ...report,
+      // The load's own evidence grade: false when the corpus the report
+      // covers is not the whole repository (a partial report, stated).
+      load_complete: loadComplete,
+      rows_loaded: rows.length,
+      rows_eligible: eligible
+    };
   });
 }
 

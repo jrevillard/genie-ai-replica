@@ -197,18 +197,12 @@ def test_normalize_refuses_a_relative_parent_walk():
     assert fs.write("/../x/../y", "x") == "y"
 
 
-def test_a_glob_pattern_escaping_the_root_is_refused_as_a_pattern():
+@pytest.mark.parametrize("pattern", ["../*.md", "", "."], ids=["escaping", "empty", "dot"])
+def test_a_glob_pattern_that_names_nothing_inside_is_refused_as_a_pattern(pattern):
     """A pattern is not a file name: the refusal names the PATTERN, so the
-    model is not told it named a file when it named a glob."""
+    model is not told it named a file when it named a glob — and it says
+    the pattern must NAME something, which is honest for the escaping
+    pattern and for the one that names nothing."""
     fs = RunFilesystem()
     with pytest.raises(ValueError, match="must name something"):
-        fs.glob("../*.md")
-
-
-def test_an_empty_glob_pattern_is_refused_as_a_pattern():
-    """A pattern that names nothing is refused too — the message says a
-    pattern must NAME something, so it is honest for the empty pattern as
-    well as for the escaping one."""
-    fs = RunFilesystem()
-    with pytest.raises(ValueError, match="must name something"):
-        fs.glob("")
+        fs.glob(pattern)

@@ -48,7 +48,7 @@ jest.mock('../services/logs-service', () => createServiceMock());
 jest.mock('../services/database-operations-service', () => createServiceMock());
 jest.mock('../services/weather-service', () => createServiceMock());
 jest.mock('../services/security-scan-service', () => createServiceMock());
-jest.mock('../services/translation-service', () => createServiceMock());
+jest.mock('../src/host/chat/translation-service', () => createServiceMock());
 jest.mock('../services/user-provisioning-service', () => createServiceMock());
 
 const mockUse = jest.fn();

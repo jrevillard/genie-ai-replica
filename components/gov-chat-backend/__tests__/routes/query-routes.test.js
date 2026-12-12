@@ -6,7 +6,7 @@ process.env.OPEA_STREAMING = 'true';
 process.env.CHATQNA_STREAM_TIMEOUT = '5000';
 
 const { Readable } = require('stream');
-const translationService = require('../../services/translation-service');
+const translationService = require('../../src/host/chat/translation-service');
 
 // Mock shared-lib — virtual because it only exists after Docker packaging
 jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });
@@ -60,7 +60,7 @@ jest.mock('../../services/chat-history-service', () => ({}));
 jest.mock('../../services/service-category-service', () => ({}));
 jest.mock('../../services/database-operations-service', () => ({}));
 jest.mock('../../services/weather-service', () => ({}));
-jest.mock('../../services/translation-service', () => ({
+jest.mock('../../src/host/chat/translation-service', () => ({
   translate: jest.fn(),
   translateMarkdown: jest.fn(),
   init: jest.fn(),
@@ -1667,7 +1667,7 @@ describe('GET /:queryId', () => {
   });
 
   describe('SSE translation', () => {
-    const translationService = require('../../services/translation-service');
+    const translationService = require('../../src/host/chat/translation-service');
 
     it('should emit translation SSE event for non-EN language', async () => {
       const mockStream = setupSSEStream();

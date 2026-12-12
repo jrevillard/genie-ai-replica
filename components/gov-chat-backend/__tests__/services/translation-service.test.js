@@ -95,7 +95,7 @@ beforeEach(() => {
   savedEnvVars = {};
 
   jest.isolateModules(() => {
-    translationService = require('../../services/translation-service');
+    translationService = require('../../src/host/chat/translation-service');
   });
   translationService.initialized = false;
 });
@@ -134,7 +134,7 @@ describe('TranslationService', () => {
     it('should force CPU backend when TRANSLATION_BACKEND=cpu', async () => {
       setEnv('TRANSLATION_BACKEND', 'cpu');
       jest.isolateModules(() => {
-        translationService = require('../../services/translation-service');
+        translationService = require('../../src/host/chat/translation-service');
       });
       translationService.initialized = false;
       translationService.backend = null;
@@ -145,7 +145,7 @@ describe('TranslationService', () => {
     it('should force GPU backend when TRANSLATION_BACKEND=gpu', async () => {
       setEnv('TRANSLATION_BACKEND', 'gpu');
       jest.isolateModules(() => {
-        translationService = require('../../services/translation-service');
+        translationService = require('../../src/host/chat/translation-service');
       });
       translationService.initialized = false;
       translationService.backend = null;
@@ -156,7 +156,7 @@ describe('TranslationService', () => {
     it('should return existing backend if already selected', async () => {
       setEnv('TRANSLATION_BACKEND', 'cpu');
       jest.isolateModules(() => {
-        translationService = require('../../services/translation-service');
+        translationService = require('../../src/host/chat/translation-service');
       });
       translationService.initialized = false;
       translationService.backend = new CpuTranslateBackend();
@@ -169,7 +169,7 @@ describe('TranslationService', () => {
     it('should throw on invalid backend value', async () => {
       setEnv('TRANSLATION_BACKEND', 'invalid');
       jest.isolateModules(() => {
-        translationService = require('../../services/translation-service');
+        translationService = require('../../src/host/chat/translation-service');
       });
       translationService.initialized = false;
       translationService.backend = null;
@@ -190,7 +190,7 @@ describe('TranslationService', () => {
       setEnv('TRANSLATION_BACKEND', env.backend);
       setEnv('GPU_NODE_HOST', env.gpuNodeHost);
       jest.isolateModules(() => {
-        translationService = require('../../services/translation-service');
+        translationService = require('../../src/host/chat/translation-service');
       });
       translationService.initialized = false;
       translationService.backend = null;
@@ -278,7 +278,7 @@ describe('TranslationService', () => {
     it('should return languages from backend', () => {
       setEnv('TRANSLATION_BACKEND', 'cpu');
       jest.isolateModules(() => {
-        translationService = require('../../services/translation-service');
+        translationService = require('../../src/host/chat/translation-service');
       });
       translationService.initialized = false;
       translationService.backend = new CpuTranslateBackend();
@@ -349,7 +349,7 @@ describe('TranslationService', () => {
     const withGpuBackend = () => {
       setEnv('TRANSLATION_BACKEND', 'auto');
       jest.isolateModules(() => {
-        translationService = require('../../services/translation-service');
+        translationService = require('../../src/host/chat/translation-service');
       });
       translationService.initialized = true;
       translationService.backendType = 'gpu';
@@ -373,7 +373,7 @@ describe('TranslationService', () => {
       // process while the service reported itself ready on a dead backend.
       setEnv('TRANSLATION_BACKEND', 'auto');
       jest.isolateModules(() => {
-        translationService = require('../../services/translation-service');
+        translationService = require('../../src/host/chat/translation-service');
       });
       // selectBackend constructs its own instances, so the failures have to be
       // queued on the constructors rather than on an instance held here.
@@ -404,7 +404,7 @@ describe('TranslationService', () => {
     const serviceWithCache = (backend) => {
       setEnv('TRANSLATION_CACHE', 'on');
       jest.isolateModules(() => {
-        translationService = require('../../services/translation-service');
+        translationService = require('../../src/host/chat/translation-service');
       });
       translationService.initialized = true;
       translationService.backend = backend;
@@ -479,7 +479,7 @@ describe('TranslationService', () => {
       // the options THIS service created, not a leftover
       mockRedis.options = undefined;
       jest.isolateModules(() => {
-        require('../../services/translation-service');
+        require('../../src/host/chat/translation-service');
       });
 
       const options = mockRedis.options;

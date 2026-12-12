@@ -60,7 +60,7 @@ jest.mock('../services/logs-service', () => ({}));
 jest.mock('../services/database-operations-service', () => ({}));
 jest.mock('../services/weather-service', () => ({}));
 jest.mock('../services/security-scan-service', () => ({}));
-jest.mock('../services/translation-service', () => ({}));
+jest.mock('../src/host/chat/translation-service', () => ({}));
 jest.mock('../services/user-provisioning-service', () => ({ initialize: jest.fn() }));
 
 // Mock analytics controller (required by analytics-routes factory)

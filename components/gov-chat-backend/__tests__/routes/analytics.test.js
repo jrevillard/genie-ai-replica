@@ -74,7 +74,7 @@ jest.mock('../../services/logs-service', () => ({}));
 jest.mock('../../services/database-operations-service', () => ({}));
 jest.mock('../../services/weather-service', () => ({}));
 jest.mock('../../services/security-scan-service', () => ({}));
-jest.mock('../../services/translation-service', () => ({}));
+jest.mock('../../src/host/chat/translation-service', () => ({}));
 
 // NOTE: Do NOT mock AnalyticsController — the route file instantiates it internally
 // with the mocked analytics-service. The controller constructor validates getDashboardAnalytics.

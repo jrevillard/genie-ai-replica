@@ -427,6 +427,18 @@ describe('UserProfileService', () => {
       expect(logger.warn).toHaveBeenCalled();
     });
 
+    it('grades a real reset failure as an error with its stack', async () => {
+      const { logger } = require('../../shared-lib');
+      mockDb.query.mockRejectedValueOnce(new Error('connection lost'));
+
+      await expect(userProfileService.resetUserData('u1')).rejects.toThrow('connection lost');
+
+      expect(logger.error).toHaveBeenCalledWith(
+        'UserProfileService.reset_user_data_failed',
+        expect.objectContaining({ error: 'connection lost' })
+      );
+    });
+
     it('should not delete user files and rethrow when the reset query fails', async () => {
       mockDb.query.mockRejectedValueOnce(new Error('query fail'));
 

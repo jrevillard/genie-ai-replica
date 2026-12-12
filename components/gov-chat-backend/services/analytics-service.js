@@ -1,5 +1,15 @@
 require('dotenv').config();
 const { logger, dbService } = require('../shared-lib');
+
+// The analytics-store port members this consumer uses (src/ports/analytics-store.js
+// is the contract). A connector missing one is a code defect, not a runtime case.
+const ANALYTICS_STORE_METHODS = [
+  'countUniqueUsers',
+  'listCategorySatisfaction',
+  'listQueryActivityByBucket',
+  'probe',
+  'summarizeDashboard'
+];
 const ServiceCategoryService = require('../services/service-category-service');
 const {
   SATISFACTION_PERIOD_KEYS,
@@ -50,6 +60,11 @@ class AnalyticsService {
       this.analyticsStore = require('../src/adapters/arangodb/analytics-store').createAnalyticsStore({
         getDb: () => this.db
       });
+      for (const method of ANALYTICS_STORE_METHODS) {
+        if (typeof this.analyticsStore[method] !== 'function') {
+          throw new TypeError(`analyticsStore connector does not implement the analytics-store port (${method})`);
+        }
+      }
       this.events = this.db.collection('events');
       this.queriesCollection = this.db.collection('queries');
       this.usersCollection = this.db.collection('users');

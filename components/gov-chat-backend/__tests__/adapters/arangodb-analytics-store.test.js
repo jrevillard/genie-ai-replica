@@ -159,9 +159,6 @@ describe('adapters/arangodb analytics-store — dashboard aggregate', () => {
     expect(query).toContain('FOR a IN analytics');
     expect(query).toContain("a.type == 'query'");
     expect(query).toContain("a.type == 'feedback'");
-    // The per-top-query average is over the requested window, like every
-    // other aggregate of the statement.
-    expect(query).toContain('FILTER q.timestamp >= @startDate AND q.timestamp <= @endDate');
   });
 
   it('passes the aggregate row through unchanged', async () => {

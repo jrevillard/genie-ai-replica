@@ -22,7 +22,8 @@
 //   The query, category, feedback, user and top-query aggregate of
 //   [startDate, endDate] as one object (zero counters when the window holds
 //   none); null only when the store answers no row at all. The shape is the
-//   aggregate's own; the service localizes and defaults it.
+//   aggregate's own; the service localizes and defaults it. Each top query's
+//   average response time is over its whole recorded history, not the window.
 // @property {(startDate: string, endDate: string, interval: string) => Promise<Array<{date: string, totalQueries: number, uniqueUsers: number}>>} listQueryActivityByBucket
 //   Query activity of [startDate, endDate] grouped by time bucket: one row per
 //   non-empty bucket with its label, query count and distinct users. `interval`

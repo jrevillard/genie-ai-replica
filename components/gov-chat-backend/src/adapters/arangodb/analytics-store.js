@@ -163,7 +163,6 @@ const DASHBOARD_AQL = `
           FILTER q.type == 'query'
           FILTER q.data.text == queryText
           FILTER q.data.responseTime > 0
-          FILTER q.timestamp >= @startDate AND q.timestamp <= @endDate
           RETURN q.data.responseTime
       )
 

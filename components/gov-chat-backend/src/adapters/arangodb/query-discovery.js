@@ -3,6 +3,7 @@
 // consuming service keeps its policy (significant words, fallbacks, logging
 // and error handling).
 const { aql } = require('arangojs');
+const { escapeLikePattern } = require('./like-pattern');
 const { drain } = require('./cursor');
 
 /**
@@ -34,7 +35,9 @@ function createQueryDiscovery({ getDb }) {
       return { queries, totalCount: totals[0] || 0 };
     },
 
-    async findSimilarQueries(words, limit) {
+    async findSimilarQueries(rawWords, limit) {
+      // A literal, not a wildcard: the words come from a user's text.
+      const words = rawWords.map(escapeLikePattern);
       return all(aql`
         FOR q IN queries
           LET score = (

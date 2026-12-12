@@ -28,8 +28,13 @@ describe('adapters/arangodb query-discovery', () => {
     expect(page.query).toContain('IN queries');
     expect(page.query).toContain('FILTER q.userId == @value');
     expect(page.query).toContain('FILTER q.metadata.isSaved == true');
-    expect(Object.values(page.bindVars)).toEqual(expect.arrayContaining(['u1', 2, 4]));
+    // LIMIT is (offset, limit): pinned by position, the classic swap.
+    expect(Object.values(page.bindVars).slice(-2)).toEqual([4, 2]);
     expect(count.query).toContain('COLLECT WITH COUNT INTO total');
+    // The total is the user's saved queries, not the whole collection.
+    expect(count.query).toContain('FILTER q.userId == @value');
+    expect(count.query).toContain('FILTER q.metadata.isSaved == true');
+    expect(Object.values(count.bindVars)).toEqual(expect.arrayContaining(['u1']));
   });
 
   it('answers a zero total when the count returns no row', async () => {

@@ -1,17 +1,17 @@
-const { logger, parsePositiveInt } = require('../shared-lib');
+const { logger, parsePositiveInt } = require('../../../shared-lib');
 const nodeCrypto = require('crypto'); // For generating cache key
-const { createRedisCacheClient } = require('../src/adapters/redis/cache-client');
+const { createRedisCacheClient } = require('../../adapters/redis/cache-client');
 
 // Import backend modules
-const CpuTranslateBackend = require('../src/adapters/cpu-translation/translation');
-const GpuTranslateBackend = require('../src/adapters/vllm/translation');
-const { normalizeInlineSpacing } = require('../src/domain/translation/markdown-normalize');
-const { planTranslationUnits, applyTranslations, flattenBatches } = require('../src/domain/translation/markdown-units');
-const { translationCacheKey } = require('../src/domain/translation/translation-cache-key');
-const { UnsupportedLanguageError } = require('../src/domain/translation/unsupported-language');
-const { languageForLog } = require('../src/domain/translation/language-log');
-const { normalizeRequestedLanguage } = require('../src/domain/translation/language-request');
-const { BACKEND_DECISION, decideBackend } = require('../src/domain/translation/backend-selection');
+const CpuTranslateBackend = require('../../adapters/cpu-translation/translation');
+const GpuTranslateBackend = require('../../adapters/vllm/translation');
+const { normalizeInlineSpacing } = require('../../domain/translation/markdown-normalize');
+const { planTranslationUnits, applyTranslations, flattenBatches } = require('../../domain/translation/markdown-units');
+const { translationCacheKey } = require('../../domain/translation/translation-cache-key');
+const { UnsupportedLanguageError } = require('../../domain/translation/unsupported-language');
+const { languageForLog } = require('../../domain/translation/language-log');
+const { normalizeRequestedLanguage } = require('../../domain/translation/language-request');
+const { BACKEND_DECISION, decideBackend } = require('../../domain/translation/backend-selection');
 
 // --- Read settings from environment variables ---
 const DEFAULT_THREADS = 4;

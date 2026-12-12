@@ -13,7 +13,7 @@ jest.mock('../../services/user-provisioning-service', () => ({
 }));
 
 // Mock the TARGET service
-jest.mock('../../services/translation-service', () => ({
+jest.mock('../../src/host/chat/translation-service', () => ({
   translate: jest.fn(),
   translateMarkdown: jest.fn()
 }));
@@ -92,7 +92,7 @@ const { createApp } = require('../../index');
 const request = require('supertest');
 const { createValidToken } = require('../fixtures/tokens');
 
-const translationService = require('../../services/translation-service');
+const translationService = require('../../src/host/chat/translation-service');
 const { keycloakAuthMiddleware } = require('../../src/host/http/middleware/keycloak-auth-middleware');
 const { UnsupportedLanguageError } = require('../../src/domain/translation/unsupported-language');
 

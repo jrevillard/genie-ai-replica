@@ -15,7 +15,7 @@ jest.mock('unist-util-visit', () => {
   throw new Error('unist-util-visit imported before the port guard');
 });
 
-const { BACKEND_PORT_MEMBERS } = require('../../services/translation-service');
+const { BACKEND_PORT_MEMBERS } = require('../../src/host/chat/translation-service');
 
 describe('TranslationService backend port', () => {
   beforeEach(() => {
@@ -35,7 +35,7 @@ describe('TranslationService backend port', () => {
       delete backend[missing];
       jest.doMock('../../src/adapters/cpu-translation/translation', () => jest.fn(() => backend));
       jest.doMock('../../src/adapters/vllm/translation', () => jest.fn(() => backend));
-      const service = require('../../services/translation-service');
+      const service = require('../../src/host/chat/translation-service');
 
       await expect(service.selectBackend()).rejects.toThrow(
         new RegExp(`does not implement the translation port \\(${missing}\\)`)

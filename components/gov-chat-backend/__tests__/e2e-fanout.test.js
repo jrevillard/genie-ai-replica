@@ -51,7 +51,7 @@ jest.mock('axios', () => ({
 }));
 
 // Translation service (loaded by query-routes; unused in these streams).
-jest.mock('../services/translation-service', () => ({
+jest.mock('../src/host/chat/translation-service', () => ({
   translate: jest.fn(),
   translateMarkdown: jest.fn(),
   translateStream: jest.fn(),

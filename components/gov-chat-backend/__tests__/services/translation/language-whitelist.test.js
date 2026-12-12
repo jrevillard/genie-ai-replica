@@ -46,7 +46,7 @@ jest.mock(
 const cacheFlagBeforeSuite = process.env.TRANSLATION_CACHE;
 process.env.TRANSLATION_CACHE = 'on';
 
-const TranslationService = require('../../../services/translation-service');
+const TranslationService = require('../../../src/host/chat/translation-service');
 const GpuTranslateBackend = require('../../../src/adapters/vllm/translation');
 
 afterAll(() => {

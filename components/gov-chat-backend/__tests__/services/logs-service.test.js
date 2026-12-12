@@ -54,7 +54,7 @@ describe('LogsService (smoke — post-T8 single-channel contract)', () => {
     // The typed error is the only public class surface that survived
     // T8 (VlFilesDisabledError + the file-source helpers were all
     // dropped). Routes + the global error middleware reach for it via
-    // `require('./logs-service').VlUnavailableError`.
+    // `require('../src/host/admin/logs-service').VlUnavailableError`.
     it('is exported and carries the standard 503 envelope', () => {
       const { VlUnavailableError } = require('../../services/logs-service');
       const err = new VlUnavailableError();

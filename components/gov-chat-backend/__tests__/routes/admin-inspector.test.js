@@ -69,12 +69,12 @@ jest.mock('../../services/chat-history-service', () => ({}));
 jest.mock('../../src/host/catalog/service-category-service', () => ({}));
 jest.mock('../../services/database-operations-service', () => ({}));
 jest.mock('../../src/host/weather/weather-service', () => ({}));
-jest.mock('../../services/translation-service', () => ({
+jest.mock('../../src/host/chat/translation-service', () => ({
   translate: jest.fn()
 }));
 
 jest.mock(
-  '../../routes/translation-routes',
+  '../../src/host/http/routers/translation-routes',
   () => {
     const express = require('express');
     return express.Router();

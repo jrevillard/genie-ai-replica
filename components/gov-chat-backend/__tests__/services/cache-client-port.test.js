@@ -4,7 +4,7 @@
 jest.mock('dotenv', () => ({ config: jest.fn() }));
 jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });
 
-const { CACHE_PORT_MEMBERS } = require('../../services/translation-service');
+const { CACHE_PORT_MEMBERS } = require('../../src/host/chat/translation-service');
 
 describe('TranslationService cache-client port', () => {
   test('the needed members are exactly these', () => {
@@ -27,7 +27,7 @@ describe('TranslationService cache-client port', () => {
     });
 
     jest.isolateModules(() => {
-      expect(() => require('../../services/translation-service')).toThrow(
+      expect(() => require('../../src/host/chat/translation-service')).toThrow(
         new RegExp(`cache-client port \\(${missing}\\)`)
       );
     });

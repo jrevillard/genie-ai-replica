@@ -37,7 +37,6 @@ const KNOWN_HOST_LEGACY_IMPORTS = [
   'src/host/main.js -> services/logs-service',
   'src/host/main.js -> services/query-service',
   'src/host/main.js -> services/security-scan-service',
-  'src/host/main.js -> services/translation-service',
   'src/host/main.js -> services/user-profile-service',
   'src/host/main.js -> services/user-provisioning-service',
   'src/host/http/controllers/adminController.js -> services/admin-dashboard-service',
@@ -45,7 +44,6 @@ const KNOWN_HOST_LEGACY_IMPORTS = [
   'src/host/http/controllers/adminController.js -> services/logs-service',
   'src/host/http/routers/admin-routes.js -> services/query-service',
   'src/host/http/routers/admin-routes.js -> services/security-scan-service',
-  'src/host/http/routers/query-routes.js -> services/translation-service',
   'src/host/http/routers/user-routes.js -> services/keycloak-proxy-service'
 ];
 // Non-literal requires (deliberate plugin-style loading of routes and

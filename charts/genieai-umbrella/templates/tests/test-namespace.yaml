@@ -233,14 +233,14 @@ metadata:
           {{- if and $arangodb.enabled $backend.enabled }}{{- $credentialConsumers = append $credentialConsumers "backend" }}{{- end }}
           {{- if and $arangodb.enabled ($services.documentRepository | default dict).enabled }}{{- $credentialConsumers = append $credentialConsumers "documentRepository" }}{{- end }}
           {{- if $dataprepOn }}{{- $credentialConsumers = append $credentialConsumers "dataprep" }}{{- end }}
-          {{- if and $arangodb.enabled (eq true $agentTier.enabled) }}{{- $credentialConsumers = append $credentialConsumers "retrievalService" }}{{- end }}
+          {{- /* retrieval-service reads it when the agent tier is on, the legacy retriever when the OPEA tier serves it - either alone needs the Secret */}}
+          {{- if and $arangodb.enabled (or (eq true $agentTier.enabled) (eq (include "genieai-umbrella.opeaGate" (dict "name" "retriever" "Values" .Values)) "true")) }}{{- $credentialConsumers = append $credentialConsumers "retrievalService" }}{{- end }}
           {{- if and $arangodb.enabled (eq true $okfTier.enabled) }}{{- $credentialConsumers = append $credentialConsumers "okfServer" }}{{- end }}
           {{- range $key := $credentialConsumers }}
-          {{- $cred := index $arangoCredentials $key | default dict }}
-          {{- /* the same derivation the workloads and the provisioner use: the
-            USER name, never the camelCase values key */}}
-          {{- $user := $cred.user | default $key }}
-          required_secrets="$required_secrets {{ $cred.secretName | default (printf "arango-%s-secret" $user) }}"
+          {{- /* the ONE derivation (arangoCredentialIdentity) the workloads
+            and the provisioner consume */}}
+          {{- $identity := include "genieai-umbrella.arangoCredentialIdentity" (dict "root" $ "credential" $key) | fromJson }}
+          required_secrets="$required_secrets {{ $identity.secret }}"
           {{- end }}
           for name in $required_secrets; do
             kubectl get secret "$name" -n "$ns" >/dev/null 2>&1 || missing="$missing $name"

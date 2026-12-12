@@ -133,7 +133,8 @@ class ArangoCorpusAdapter:
         ArangoDB exposes a user's access level only by refusing an operation,
         so the probe IS a creation attempt on a sentinel collection: a 403
         (forbidden, errorNum 11) is the pass - a 401 is a wrong credential,
-        never a read-only one, and ArangoDB labels it errorNum 11 too. A granted creation is dropped immediately and then reported as a
+        never a read-only one, and ArangoDB labels it errorNum 11 too. A
+        granted creation is dropped immediately and then reported as a
         failure; a sentinel a crashed earlier probe left behind is removed
         and the clean answer demanded. The service must never hold DDL
         rights: a schema write from the serving path is exactly what the

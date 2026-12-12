@@ -67,7 +67,18 @@ if (require.main === module) {
   // fails request after request; the deploy's restart policy retries the
   // exit, and the log names the gap. An ArangoDB that is momentarily down at
   // boot takes the same path (the shared service's own error is the cause).
-  assertSchema()
+  // Bounded retry first: a cluster restart brings ArangoDB up after this pod,
+  // and the shared service's own retry only covers request-time reconnects -
+  // a hard exit on the first refusal would crash-loop through the database's
+  // startup. After the window the refusal is real (a misprovisioned schema
+  // does not heal) and the exit names it.
+  const demand = (attempt = 1) =>
+    assertSchema().catch((err) => {
+      if (attempt >= 10) throw err;
+      logger.warn('OKF schema not reachable yet, retrying', { attempt, error: err.message });
+      return new Promise((resolve) => setTimeout(resolve, 3000 * attempt)).then(() => demand(attempt + 1));
+    });
+  demand()
     .then((collections) => logger.info('OKF control-plane schema present', { collections }))
     .catch((err) => {
       logger.error('OKF schema not provisioned', { error: err.message });

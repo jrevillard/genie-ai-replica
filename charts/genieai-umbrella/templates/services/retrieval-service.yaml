@@ -98,7 +98,6 @@
     (dict "name" "OTEL_EXPORTER_OTLP_ENDPOINT" "value" (include "genieai-umbrella.otlpEndpoint" .))
     (dict "name" "OTEL_SERVICE_NAME" "value" "retrieval-service")
     (dict "name" "ARANGO_URL" "value" (include "genieai-umbrella.arangoURL" .))
-    
     (dict "name" "ARANGO_DB" "value" ($dataArangodb.database | default "_system" | toString))
     (dict "name" "TEI_EMBEDDING_ENDPOINT" "value" $embeddingEndpoint)
     (dict "name" "TEI_RERANKING_ENDPOINT" "value" $rerankerEndpoint)

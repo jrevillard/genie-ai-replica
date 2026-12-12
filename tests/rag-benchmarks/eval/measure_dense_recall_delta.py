@@ -154,7 +154,10 @@ def _main(argv=None) -> int:
         # to the FOR clause - AQL parses it there and nowhere else.
         approx_func = "APPROX_NEAR_L2" if score_func == "L2_DISTANCE" else "APPROX_NEAR_COSINE"
         approx_order = "ASC" if sort_order == "ASC" else "DESC"
-        hint = f' OPTIONS {{ indexHint: "{scratch}" }}' if scratch else ""
+        # Name the index explicitly in both paths: a leftover scratch index (a
+        # killed earlier run skips its finally) would otherwise let the planner
+        # pick an index the report's index_params does not describe.
+        hint = f' OPTIONS {{ indexHint: "{scratch or params.get("name")}" }}' if (scratch or params.get("name")) else ""
         approx_aql = f"FOR doc IN @@c{hint} LET s = {approx_func}(doc.embedding, @emb) SORT s {approx_order} LIMIT @k RETURN doc._key"
         report = {
             "set": {"graph": args.graph, "collection": collection, "k": args.k, "queries": len(queries)},
@@ -187,6 +190,12 @@ def _main(argv=None) -> int:
             json.dump(report, handle, indent=2)
         print(json.dumps(report, indent=2))
         worst = min((p["metrics"]["verdict"] for p in report["probes"]), default="no-data")
+        if (params.get("nLists") or 0) <= 1 and worst == "accept":
+            # nLists=1 degenerates the approximate scan to the exact one:
+            # recall 1.0 is a tautology, never an accepted delta.
+            worst = "no-data"
+            report["degenerate"] = True
+            print("degenerate index (nLists=1): recall 1.0 is a tautology, verdict no-data", file=sys.stderr)
         return 2 if worst == "reject" else 0
     finally:
         if scratch:

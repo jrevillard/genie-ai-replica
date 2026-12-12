@@ -80,17 +80,14 @@ spec:
             - name: ARANGO_DB
               value: {{ $dataArangodb.database | default "_system" | quote }}
             {{- range $key := list "backend" "documentRepository" "dataprep" "retrievalService" "okfServer" }}
-            {{- $cred := index $credentials $key | default dict }}
-            {{- $user := $cred.user | default $key }}
-            # The user's password, from the operator-provided Secret the
-            # service workload reads too (one Secret, one value - a drift
-            # between the two would lock the service out of its own grants).
-            # The env name derives from the USER, the same rule as the
-            # provisioner manifest: <USER with '-' as '_', upper>_ARANGO_PASSWORD.
-            - name: {{ $cred.passwordKey | default (printf "%s_ARANGO_PASSWORD" (upper (replace "-" "_" $user))) }}
+            {{- /* the ONE derivation (arangoCredentialIdentity): the workload
+              reads the same Secret and key this Job writes - a drift between
+              the two would lock the service out of its own grants */}}
+            {{- $identity := include "genieai-umbrella.arangoCredentialIdentity" (dict "root" $ "credential" $key) | fromJson }}
+            - name: {{ $identity.key }}
               valueFrom:
                 secretKeyRef:
-                  name: {{ $cred.secretName | default (printf "arango-%s-secret" $user) }}
-                  key: {{ $cred.passwordKey | default (printf "%s_ARANGO_PASSWORD" (upper (replace "-" "_" $user))) }}
+                  name: {{ $identity.secret }}
+                  key: {{ $identity.key }}
             {{- end }}
 {{- end -}}

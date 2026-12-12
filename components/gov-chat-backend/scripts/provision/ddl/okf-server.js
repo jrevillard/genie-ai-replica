@@ -81,9 +81,17 @@ const EXTRA_COLLECTIONS = [
 async function ensure(db, name, indexes) {
   const col = db.collection(name);
   if (!(await col.exists())) await col.create();
-  const have = new Set((await col.indexes()).map((i) => (i.fields || []).join(',')));
+  // The DEFINITION, not the fields: an older deployment may carry a
+  // non-unique index on the same fields, and ensureIndex-by-name would keep
+  // it (the first definition wins) and silently drop the uniqueness the
+  // service relies on. A same-fields index with a different definition is
+  // dropped first, then recreated.
+  const shape = (i) => JSON.stringify({ type: i.type, fields: i.fields || [], unique: !!i.unique, sparse: !!i.sparse });
+  const existing = (await col.indexes()) || [];
   for (const idx of indexes || []) {
-    if (have.has(idx.fields.join(','))) continue;
+    const same = existing.find((i) => JSON.stringify(i.fields || []) === JSON.stringify(idx.fields || []));
+    if (same && shape(same) === shape(idx)) continue;
+    if (same && same.name) await col.dropIndex(same.name);
     await col.ensureIndex(idx);
   }
 }

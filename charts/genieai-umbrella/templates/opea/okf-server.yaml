@@ -55,7 +55,6 @@ retriever and the Lab together — exactly as one .env line does in Compose. */ 
 {{- $arangoEnv := list
     (dict "name" "ARANGO_URL" "value" (include "genieai-umbrella.arangoURL" .))
     (dict "name" "ARANGO_DB" "value" ($dataArangodb.database | default "_system" | toString))
-    
 -}}
 {{- $secretEnv := include "genieai-umbrella.arangoCredentialEnv" (dict "root" . "credential" "okfServer") | fromJsonArray -}}
 {{- $kcSecretEnv := list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "KC_OKF_SERVER_CLIENT_SECRET" "secret" "okf-server-client-secret" "key" "KC_OKF_SERVER_CLIENT_SECRET" "optional" true) | fromJson)

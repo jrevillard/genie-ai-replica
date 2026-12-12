@@ -272,18 +272,33 @@ db-connection-service reads in every Node service. One helper, so the seven temp
 on the values key they read or the env names they emit.
 Args: root, credential (a key of data.arangodb.arangoCredentials), userVar (the env name the service reads its user from; default ARANGO_USER).
 */}}
-{{- define "genieai-umbrella.arangoCredentialEnv" -}}
+{{- /* One credential's resolved identity, as JSON {"user","secret","key"} - the
+ONE derivation the workloads, the provisioning Job and the test hook consume
+(they used to derive it three times, in three code paths).
+Args: root, credential (a key of data.arangodb.arangoCredentials). */ -}}
+{{- define "genieai-umbrella.arangoCredentialIdentity" -}}
 {{- $data := .root.Values.data | default dict -}}
 {{- $arangodb := $data.arangodb | default dict -}}
 {{- $credentials := $arangodb.arangoCredentials | default dict -}}
 {{- $cred := index $credentials .credential | default dict -}}
 {{- $user := $cred.user | default .credential -}}
+{{- dict
+    "user" $user
+    "secret" ($cred.secretName | default (printf "arango-%s-secret" $user))
+    "key" ($cred.passwordKey | default (printf "%s_ARANGO_PASSWORD" (upper (replace "-" "_" $user))))
+  | toJson -}}
+{{- end -}}
+
+{{- define "genieai-umbrella.arangoCredentialEnv" -}}
 {{- /* The defaults derive from the USER name - the same rule the provisioner
   manifest follows (<USER with '-' as '_', upper>_ARANGO_PASSWORD,
   arango-<user>-secret): a cleared value must never make the workload read a
-  Secret the provisioner does not write. */ -}}
-{{- $secret := $cred.secretName | default (printf "arango-%s-secret" $user) -}}
-{{- $key := $cred.passwordKey | default (printf "%s_ARANGO_PASSWORD" (upper (replace "-" "_" $user))) -}}
+  Secret the provisioner does not write. One derivation for every consumer:
+  arangoCredentialIdentity. */ -}}
+{{- $identity := include "genieai-umbrella.arangoCredentialIdentity" (dict "root" .root "credential" .credential) | fromJson -}}
+{{- $user := $identity.user -}}
+{{- $secret := $identity.secret -}}
+{{- $key := $identity.key -}}
 {{- $userVar := .userVar | default "ARANGO_USER" -}}
 {{- list
     (dict "name" $userVar "value" $user)

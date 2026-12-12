@@ -39,11 +39,14 @@ describe('the okf-server DDL entry', () => {
       collection: (name) => ({
         exists: async () => true,
         create: async () => calls.push(`create:${name}`),
+        // The server's own answer shape: every index carries unique/sparse
+        // booleans, present or not.
         indexes: async () =>
           name === 'okf_repositories'
-            ? ddl.INDEXES.okf_repositories.map((idx) => ({ type: idx.type, fields: idx.fields }))
+            ? ddl.INDEXES.okf_repositories.map((idx) => ({ type: idx.type, fields: idx.fields, unique: !!idx.unique, sparse: !!idx.sparse }))
             : [],
-        ensureIndex: async () => calls.push(`ensure:${name}`)
+        ensureIndex: async () => calls.push(`ensure:${name}`),
+        dropIndex: async (indexName) => calls.push(`drop:${name}:${indexName}`)
       })
     };
     await ddl.up(db);
@@ -52,5 +55,33 @@ describe('the okf-server DDL entry', () => {
     // reports, so they ARE ensured - what idempotency pins is the collection
     // create and an already-present index:
     expect(calls.filter((c) => c === 'ensure:okf_repositories')).toEqual([]);
+  });
+
+  test('a same-fields index with the wrong definition is dropped and recreated', async () => {
+    // An older deployment's non-unique [graph_name] index: ensureIndex-by-name
+    // would keep it and the uniqueness would be silently absent.
+    const calls = [];
+    const db = {
+      collection: (name) => ({
+        exists: async () => true,
+        create: async () => {},
+        indexes: async () =>
+          name === 'okf_repositories'
+            ? ddl.INDEXES.okf_repositories.map((idx) => ({
+                name: `idx_${(idx.fields || []).join('_')}`,
+                type: idx.type,
+                fields: idx.fields,
+                unique: false,
+                sparse: false
+              }))
+            : [],
+        ensureIndex: async (def) => calls.push(`ensure:${name}:${def.fields.join(',')}`),
+        dropIndex: async (indexName) => calls.push(`drop:${indexName}`)
+      })
+    };
+    await ddl.up(db);
+    // the unique graph_name index was recreated, the non-unique one dropped
+    expect(calls).toContain('drop:idx_graph_name');
+    expect(calls).toContain('ensure:okf_repositories:graph_name');
   });
 });

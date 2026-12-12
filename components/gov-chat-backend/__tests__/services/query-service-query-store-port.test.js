@@ -1,0 +1,87 @@
+// The query-store seam: QueryService persists and reads query documents
+// through the injected connector, keeps its own policy (what to write, the
+// error grading and logging) and refuses a connector that does not implement
+// the port.
+jest.mock('dotenv', () => ({ config: jest.fn() }));
+jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });
+jest.mock('arangojs', () => ({ aql: jest.fn() }));
+
+function freshService() {
+  return require('../../services/query-service');
+}
+
+function fakeStore(overrides = {}) {
+  return {
+    saveQuery: jest.fn().mockResolvedValue({ _key: 'q1' }),
+    updateQuery: jest.fn().mockResolvedValue({ _key: 'q1' }),
+    findQuery: jest.fn().mockResolvedValue({ _key: 'q1' }),
+    removeQuery: jest.fn().mockResolvedValue({ _key: 'q1' }),
+    ...overrides
+  };
+}
+
+describe('QueryService query-store port', () => {
+  beforeEach(() => {
+    jest.resetModules();
+    jest.unmock('../../src/adapters/arangodb/query-store');
+  });
+
+  it('init rejects a connector missing a port method', async () => {
+    jest.doMock('../../src/adapters/arangodb/query-store', () => ({
+      createQueryStore: () => ({ saveQuery: jest.fn(), updateQuery: jest.fn(), findQuery: jest.fn() })
+    }));
+    const service = require('../../services/query-service');
+    const { dbService } = require('../../shared-lib');
+    dbService.getConnection.mockResolvedValue({});
+    await expect(service.init()).rejects.toThrow(/does not implement the query-store port \(removeQuery\)/);
+  });
+
+  it('reads a query through the connector', async () => {
+    const service = freshService();
+    const store = fakeStore({ findQuery: jest.fn().mockResolvedValue({ _key: 'q1', text: 'hi' }) });
+    service.queryStore = store;
+
+    await expect(service.getQuery('q1')).resolves.toEqual({ _key: 'q1', text: 'hi' });
+    expect(store.findQuery).toHaveBeenCalledWith('q1');
+  });
+
+  it('persists feedback through the connector and returns its updated document', async () => {
+    const service = freshService();
+    const updated = { _key: 'q1', userFeedback: { rating: 5 } };
+    const store = fakeStore({ updateQuery: jest.fn().mockResolvedValue(updated) });
+    service.queryStore = store;
+
+    await expect(service.addFeedback('q1', { rating: 5 })).resolves.toBe(updated);
+    expect(store.updateQuery).toHaveBeenCalledWith('q1', {
+      userFeedback: expect.objectContaining({ rating: 5, comment: '' })
+    });
+  });
+
+  it('deletes the edges then the document through the connector', async () => {
+    const service = freshService();
+    const store = fakeStore();
+    service.queryStore = store;
+    service.db = { query: jest.fn().mockResolvedValue({}) };
+
+    await expect(service.deleteQuery('q1')).resolves.toEqual({ _key: 'q1' });
+    expect(service.db.query).toHaveBeenCalledTimes(2);
+    expect(store.removeQuery).toHaveBeenCalledWith('q1');
+  });
+
+  it('keeps the invalid-id policy before touching the connector', async () => {
+    const service = freshService();
+    const store = fakeStore();
+    service.queryStore = store;
+
+    await expect(service.markQueryAsAnswered('', 100)).rejects.toThrow('Invalid query ID provided');
+    expect(store.updateQuery).not.toHaveBeenCalled();
+  });
+
+  it('grades the driver 404 into the domain NotFoundError', async () => {
+    const service = freshService();
+    const error = Object.assign(new Error('document not found'), { name: 'ArangoError', errorNum: 1202 });
+    service.queryStore = fakeStore({ updateQuery: jest.fn().mockRejectedValue(error) });
+
+    await expect(service.markQueryAsAnswered('q1', 100)).rejects.toThrow('Query not found');
+  });
+});

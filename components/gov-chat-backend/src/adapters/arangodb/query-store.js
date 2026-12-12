@@ -1,0 +1,36 @@
+// The ArangoDB connector of the query-store port: the document CRUD over the
+// `queries` collection. It owns the collection name, the document-id format and
+// the write options; the consuming service keeps its policy, logging and error
+// handling. The `queryCategories`/`sessionQueries` edge maintenance is NOT here
+// yet -- it is a separate concern the service still performs directly.
+const { QUERIES_COLLECTION } = require('./collections');
+
+/**
+ * @param {{getDb: () => Object}} deps - resolves the live Arango handle
+ */
+function createQueryStore({ getDb }) {
+  const queries = () => getDb().collection(QUERIES_COLLECTION);
+  return {
+    async saveQuery(document) {
+      return queries().save(document);
+    },
+
+    async updateQuery(queryId, patch) {
+      // returnNew: the callers that echo the result (feedback, answered,
+      // response time, category) serve the UPDATED document, never the write
+      // metadata.
+      const result = await queries().update(queryId, patch, { returnNew: true });
+      return result.new;
+    },
+
+    async findQuery(queryId) {
+      return queries().document(queryId);
+    },
+
+    async removeQuery(queryId) {
+      return queries().remove(queryId);
+    }
+  };
+}
+
+module.exports = { createQueryStore };

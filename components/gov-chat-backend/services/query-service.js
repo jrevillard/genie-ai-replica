@@ -31,7 +31,7 @@ class QueryService {
     }
     this.db = null;
     this.scopeCatalog = null;
-    this.queries = null;
+    this.queryStore = null;
     this.analyticsService = null; // Will be set via dependency injection
     this.chatHistoryService = null; // Will be set via dependency injection
     this.initialized = false;
@@ -166,7 +166,15 @@ class QueryService {
           throw new TypeError(`scopeCatalog connector does not implement the scope-catalog port (${method})`);
         }
       }
-      this.queries = this.db.collection('queries');
+      // The query-store port's connector, wired once the handle exists.
+      this.queryStore = require('../src/adapters/arangodb/query-store').createQueryStore({
+        getDb: () => this.db
+      });
+      for (const method of ['saveQuery', 'updateQuery', 'findQuery', 'removeQuery']) {
+        if (typeof this.queryStore?.[method] !== 'function') {
+          throw new TypeError(`queryStore connector does not implement the query-store port (${method})`);
+        }
+      }
       this.initialized = true;
       logger.info('QueryService initialized successfully');
     } catch (error) {
@@ -501,7 +509,7 @@ class QueryService {
       text: queryText
     };
 
-    const query = await this.queries.save(basicQueryDoc);
+    const query = await this.queryStore.saveQuery(basicQueryDoc);
     const queryId = query._key;
     logger.info('QueryService.stream_query_created', { queryId });
 
@@ -790,12 +798,12 @@ class QueryService {
     };
     // Story 1.3 — persist the routed set (empty persists too: it RESETS stickiness).
     this._persistRoutedGraphs(updateData, metadata, queryId);
-    await this.queries.update(queryId, updateData);
+    await this.queryStore.updateQuery(queryId, updateData);
 
     // Record analytics
     if (this.analyticsService) {
       try {
-        await this.analyticsService.recordQuery(await this.queries.document(queryId));
+        await this.analyticsService.recordQuery(await this.queryStore.findQuery(queryId));
       } catch (error) {
         logger.error('QueryService.stream_analytics_failed', { queryId, error: error.message });
       }
@@ -895,7 +903,7 @@ class QueryService {
       };
 
       logger.debug('QueryService.saving_query_document', { basicQueryDoc });
-      const query = await this.queries.save(basicQueryDoc);
+      const query = await this.queryStore.saveQuery(basicQueryDoc);
       const queryId = query._key;
       logger.info('QueryService.query_created', { queryId });
 
@@ -924,7 +932,7 @@ class QueryService {
         };
         // Story 1.3 — sticky persistence (empty persists too: RESETS stickiness).
         this._persistRoutedGraphs(updateData, opeaMetadata, queryId);
-        await this.queries.update(queryId, updateData);
+        await this.queryStore.updateQuery(queryId, updateData);
       } else {
         // *** EXISTING OPEA CALL LOGIC (NOW USING WORKER THREAD) ***
         const opeaUrl = opeaChatQnaUrl();
@@ -994,12 +1002,12 @@ class QueryService {
         };
         // Story 1.3 — sticky persistence (empty persists too: RESETS stickiness).
         this._persistRoutedGraphs(updateData, opeaMetadata, queryId);
-        await this.queries.update(queryId, updateData);
+        await this.queryStore.updateQuery(queryId, updateData);
       }
 
       // Record the query in analytics
       if (this.analyticsService) {
-        await this.analyticsService.recordQuery(await this.queries.document(queryId));
+        await this.analyticsService.recordQuery(await this.queryStore.findQuery(queryId));
       }
 
       const totalDuration = Date.now() - startTime;
@@ -1052,13 +1060,7 @@ class QueryService {
       };
 
       // Update the query with feedback
-      const updatedQuery = await this.queries.update(
-        queryId,
-        {
-          userFeedback
-        },
-        { returnNew: true }
-      );
+      const updatedQuery = await this.queryStore.updateQuery(queryId, { userFeedback });
 
       // Update analytics if service is set
       if (this.analyticsService) {
@@ -1078,7 +1080,7 @@ class QueryService {
         queryId,
         durationMs: Date.now() - startTime
       });
-      return updatedQuery.new;
+      return updatedQuery;
     } catch (error) {
       logger.error('QueryService.add_feedback_failed', {
         queryId,
@@ -1099,7 +1101,7 @@ class QueryService {
     const startTime = Date.now();
     try {
       logger.info('QueryService.get_query_start', { queryId });
-      const query = await this.queries.document(queryId);
+      const query = await this.queryStore.findQuery(queryId);
       logger.info('QueryService.query_retrieved', {
         queryId,
         durationMs: Date.now() - startTime
@@ -1126,20 +1128,13 @@ class QueryService {
     const startTime = Date.now();
     try {
       logger.info('QueryService.mark_as_answered_start', { queryId, responseTime });
-      const updatedQuery = await this.queries.update(
-        queryId,
-        {
-          isAnswered: true,
-          responseTime
-        },
-        { returnNew: true }
-      );
+      const updatedQuery = await this.queryStore.updateQuery(queryId, { isAnswered: true, responseTime });
 
       logger.info('QueryService.query_marked_answered', {
         queryId,
         durationMs: Date.now() - startTime
       });
-      return updatedQuery.new;
+      return updatedQuery;
     } catch (error) {
       logger.error('QueryService.mark_as_answered_failed', {
         queryId,
@@ -1169,20 +1164,16 @@ class QueryService {
       }
 
       // Update the query with response time
-      const updatedQuery = await this.queries.update(
-        queryId,
-        {
-          responseTime,
-          updatedAt: new Date().toISOString()
-        },
-        { returnNew: true }
-      );
+      const updatedQuery = await this.queryStore.updateQuery(queryId, {
+        responseTime,
+        updatedAt: new Date().toISOString()
+      });
 
       logger.info('QueryService.query_response_time_updated', {
         queryId,
         durationMs: Date.now() - startTime
       });
-      return updatedQuery.new;
+      return updatedQuery;
     } catch (error) {
       logger.error('QueryService.update_query_response_time_failed', {
         queryId,
@@ -1212,7 +1203,7 @@ class QueryService {
         updateData.serviceId = serviceId;
       }
 
-      const updatedQuery = await this.queries.update(queryId, updateData, { returnNew: true });
+      const updatedQuery = await this.queryStore.updateQuery(queryId, updateData);
 
       // Update or create edge between query and category
       try {
@@ -1250,7 +1241,7 @@ class QueryService {
         queryId,
         durationMs: Date.now() - startTime
       });
-      return updatedQuery.new;
+      return updatedQuery;
     } catch (error) {
       logger.error('QueryService.set_query_category_failed', {
         queryId,
@@ -1425,7 +1416,7 @@ class QueryService {
         // Continue even if edge deletion fails
       }
 
-      const result = await this.queries.remove(queryId);
+      const result = await this.queryStore.removeQuery(queryId);
       logger.info('QueryService.query_deleted', {
         queryId,
         durationMs: Date.now() - startTime
@@ -1526,7 +1517,7 @@ class QueryService {
       };
 
       logger.debug('QueryService.saving_query_with_criteria', { basicQueryDoc });
-      const query = await this.queries.save(basicQueryDoc);
+      const query = await this.queryStore.saveQuery(basicQueryDoc);
       logger.info('QueryService.query_saved', {
         queryId: query._key,
         durationMs: Date.now() - startTime
@@ -1861,7 +1852,7 @@ class QueryService {
         updatedAt: new Date().toISOString()
       };
 
-      const updatedQuery = await this.queries.update(queryId, updateData);
+      const updatedQuery = await this.queryStore.updateQuery(queryId, updateData);
 
       logger.info('QueryService.query_marked_as_answered', {
         queryId,
@@ -2075,7 +2066,7 @@ class QueryService {
     try {
       logger.info('QueryService.get_query_inspector_details_start', { queryId });
 
-      const queryDoc = await this.queries.document(queryId);
+      const queryDoc = await this.queryStore.findQuery(queryId);
 
       let userName = null;
       if (queryDoc.userId) {

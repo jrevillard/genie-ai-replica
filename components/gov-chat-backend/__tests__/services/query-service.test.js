@@ -178,13 +178,14 @@ describe('QueryService', () => {
   });
 
   describe('init', () => {
-    it('should initialize collections on first call', async () => {
-      // EVERY collection the service opens: these assertions were once
-      // edited down to the two translation collections — removing either
-      // original init left the test green. The scope resolution's
-      // collections now belong to the scope-catalog connector.
-      expect(mockDb.collection).toHaveBeenCalledWith('queries');
-      expect(mockDb.collection).toHaveBeenCalledTimes(1);
+    it('should wire the ports on first call', async () => {
+      // The collections the service used to open now belong to their
+      // connectors (scope-catalog, query-store): init wires the ports, it no
+      // longer opens a collection itself.
+      expect(mockDb.collection).not.toHaveBeenCalled();
+      for (const method of ['saveQuery', 'updateQuery', 'findQuery', 'removeQuery']) {
+        expect(queryService.queryStore[method]).toEqual(expect.any(Function));
+      }
       expect(queryService.initialized).toBe(true);
     });
 
@@ -1150,7 +1151,8 @@ describe('QueryService', () => {
           response: 'Response text',
           responseTime: 500,
           isAnswered: true
-        })
+        }),
+        { returnNew: true }
       );
     });
 
@@ -1495,9 +1497,11 @@ describe('QueryService', () => {
   describe('markQueryAsAnswered', () => {
     it('should mark query as answered with response time', async () => {
       mockQueriesCollection.update.mockResolvedValueOnce({
-        _key: 'query-1',
-        isAnswered: true,
-        responseTime: 500
+        new: {
+          _key: 'query-1',
+          isAnswered: true,
+          responseTime: 500
+        }
       });
       const result = await queryService.markQueryAsAnswered('query-1', 500);
       expect(mockQueriesCollection.update).toHaveBeenCalledWith(
@@ -1506,7 +1510,8 @@ describe('QueryService', () => {
           isAnswered: true,
           responseTime: 500,
           updatedAt: expect.any(String)
-        })
+        }),
+        { returnNew: true }
       );
       expect(result.isAnswered).toBe(true);
       expect(result.responseTime).toBe(500);

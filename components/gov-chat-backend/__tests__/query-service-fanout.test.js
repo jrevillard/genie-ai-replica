@@ -90,6 +90,17 @@ function fanoutWarnings() {
 
 let queryService;
 
+// The query-store port's fake: the document CRUD the service performs goes
+// through it (the collection mock's save/update are the same jest.fn's).
+function installQueryStore(collection) {
+  queryService.queryStore = {
+    saveQuery: collection.save,
+    updateQuery: collection.update,
+    findQuery: jest.fn(),
+    removeQuery: jest.fn()
+  };
+}
+
 beforeEach(() => {
   jest.clearAllMocks();
 
@@ -110,7 +121,7 @@ beforeEach(() => {
   });
   queryService.initialized = true;
   queryService.db = mockDb;
-  queryService.queries = mockDb.collection();
+  installQueryStore(mockDb.collection());
   // The scope resolution is a real path here, not a swallowed TypeError.
   queryService.scopeCatalog = {
     resolveCategoryId: jest.fn().mockResolvedValue('cat-1'),
@@ -537,7 +548,7 @@ describe('QueryService sticky routing (Story 1.3 — conversation continuity)', 
       query: jest.fn().mockResolvedValue({ all: jest.fn().mockResolvedValue(rows) })
     };
     queryService.db = mockDb;
-    queryService.queries = mockDb.collection();
+    installQueryStore(mockDb.collection());
     return mockDb;
   }
 
@@ -590,7 +601,7 @@ describe('QueryService sticky routing (Story 1.3 — conversation continuity)', 
 
   it('STICKY_PERSISTED: finalize writes distinct OKF graph names, legacy excluded', async () => {
     process.env.ARANGO_GRAPH_NAME = 'GRAPH';
-    const mockDb = stickyDb([[]]);
+    stickyDb([[]]);
     const metadata = {
       source_documents: [
         { document_id: 'a', graph_name: 'OKF_agro_v1' },
@@ -602,7 +613,7 @@ describe('QueryService sticky routing (Story 1.3 — conversation continuity)', 
     };
     await queryService.finalizeStreamQuery('query-1', 'answer', 100, metadata);
 
-    const updateArg = mockDb.collection().update.mock.calls[0][1];
+    const updateArg = queryService.queryStore.updateQuery.mock.calls[0][1];
     expect(updateArg.okfRoutedGraphs).toEqual(['OKF_agro_v1', 'OKF_health_v2']);
   });
 

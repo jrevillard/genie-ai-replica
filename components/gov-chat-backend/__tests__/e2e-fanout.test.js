@@ -193,7 +193,13 @@ beforeAll(async () => {
   const { dbService } = require('../shared-lib');
   dbService.getConnection.mockResolvedValue(mockDb);
   queryService.db = mockDb;
-  queryService.queries = mockDb.collection();
+  const collection = mockDb.collection();
+  queryService.queryStore = {
+    saveQuery: collection.save,
+    updateQuery: collection.update,
+    findQuery: jest.fn(),
+    removeQuery: jest.fn()
+  };
   queryService.initialized = true;
 
   const { createApp } = require('../index');

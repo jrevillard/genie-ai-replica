@@ -65,7 +65,7 @@ jest.mock('../../services/chat-history-service', () => ({}));
 jest.mock('../../src/host/admin/logs-service', () => ({}));
 jest.mock('../../src/host/admin/database-operations-service', () => ({}));
 jest.mock('../../services/weather-service', () => ({}));
-jest.mock('../../services/security-scan-service', () => ({}));
+jest.mock('../../src/host/admin/security-scan-service', () => ({}));
 jest.mock('../../services/translation-service', () => ({}));
 
 // Mock analytics controller (required to prevent errors when index.js loads analytics-routes)

@@ -59,7 +59,7 @@ jest.mock('../services/service-category-service', () => ({}));
 jest.mock('../src/host/admin/logs-service', () => ({}));
 jest.mock('../src/host/admin/database-operations-service', () => ({}));
 jest.mock('../services/weather-service', () => ({}));
-jest.mock('../services/security-scan-service', () => ({}));
+jest.mock('../src/host/admin/security-scan-service', () => ({}));
 jest.mock('../services/translation-service', () => ({}));
 jest.mock('../services/user-provisioning-service', () => ({ initialize: jest.fn() }));
 

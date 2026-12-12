@@ -86,7 +86,7 @@ jest.mock('os', () => ({
   cpus: jest.fn().mockReturnValue([{ model: 'Test CPU' }])
 }));
 
-const securityScanService = require('../../services/security-scan-service');
+const securityScanService = require('../../src/host/admin/security-scan-service');
 
 describe('SecurityScanService', () => {
   beforeEach(() => {

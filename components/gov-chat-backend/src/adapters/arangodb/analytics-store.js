@@ -196,12 +196,13 @@ const DASHBOARD_AQL = `
 
 // The bucket label is AQL's DATE_FORMAT token, so the interval-to-format
 // mapping belongs here, beside the query that consumes it.
-const DATE_FORMAT_BY_INTERVAL = {
-  hourly: '%Y-%m-%dT%H:00:00Z',
-  daily: '%Y-%m-%d',
-  weekly: '%Y-W%W',
-  monthly: '%Y-%m'
-};
+const DAILY_DATE_FORMAT = '%Y-%m-%d';
+const DATE_FORMAT_BY_INTERVAL = new Map([
+  ['hourly', '%Y-%m-%dT%H:00:00Z'],
+  ['daily', DAILY_DATE_FORMAT],
+  ['weekly', '%Y-W%W'],
+  ['monthly', '%Y-%m']
+]);
 
 const QUERY_ACTIVITY_BY_BUCKET_AQL = `
   FOR q IN ${QUERIES_COLLECTION}
@@ -255,8 +256,8 @@ function createAnalyticsStore({ getDb }) {
     },
 
     async probe() {
-      const cursor = await getDb().query(PROBE_AQL);
-      return (await cursor.next()) ?? null;
+      const [row] = await drain(getDb(), PROBE_AQL);
+      return row ?? null;
     },
 
     async summarizeDashboard(startDate, endDate) {
@@ -265,9 +266,7 @@ function createAnalyticsStore({ getDb }) {
     },
 
     async listQueryActivityByBucket(startDate, endDate, interval) {
-      const dateFormat = Object.hasOwn(DATE_FORMAT_BY_INTERVAL, interval)
-        ? DATE_FORMAT_BY_INTERVAL[interval]
-        : DATE_FORMAT_BY_INTERVAL.daily;
+      const dateFormat = DATE_FORMAT_BY_INTERVAL.get(interval) ?? DAILY_DATE_FORMAT;
       return drain(getDb(), QUERY_ACTIVITY_BY_BUCKET_AQL, { startDate, endDate, dateFormat });
     },
 

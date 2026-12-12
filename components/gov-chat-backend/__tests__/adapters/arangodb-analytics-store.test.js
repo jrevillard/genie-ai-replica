@@ -164,19 +164,13 @@ describe('adapters/arangodb analytics-store — dashboard aggregate', () => {
     expect(query).toContain('FILTER q.timestamp >= @startDate AND q.timestamp <= @endDate');
   });
 
-  it('summarizes an empty window as zero counters', async () => {
+  it('passes the aggregate row through unchanged', async () => {
     const db = fakeDb();
-    const empty = {
-      queries: { total: 0, unanswered: 0, answeredPercentage: 0, avgResponseTime: 0 },
-      categories: [],
-      feedback: { total: 0, positive: 0, neutral: 0, negative: 0, positivePercentage: 0, negativePercentage: 0 },
-      users: { activeCount: 0 },
-      topQueries: []
-    };
-    db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue([empty]) });
+    const row = { sentinel: true };
+    db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue([row]) });
     const store = createAnalyticsStore({ getDb: () => db });
 
-    await expect(store.summarizeDashboard('a', 'b')).resolves.toEqual(empty);
+    await expect(store.summarizeDashboard('a', 'b')).resolves.toBe(row);
   });
 });
 

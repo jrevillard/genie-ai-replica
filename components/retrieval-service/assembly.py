@@ -103,7 +103,9 @@ def build_assembly(
             elif getattr(e, "http_code", None) in (401, 403):
                 # A refused CREDENTIAL, not an unreachable database: an
                 # operator sent to the network would debug the wrong thing.
-                missing.append(f"ARANGO credential refused (HTTP {e.http_code}: check ARANGO_USERNAME/ARANGO_PASSWORD) ({e})")
+                missing.append(
+                    f"ARANGO credential refused (HTTP {e.http_code}: check ARANGO_USERNAME/ARANGO_PASSWORD) ({e})"
+                )
             else:
                 missing.append(f"ARANGO connection ({e})")
     if not arango.password:

@@ -5014,3 +5014,163 @@ describe('#2173 — the generation tally', () => {
     }
   });
 });
+
+// ===========================================================================
+// #2589 / #2590 — the silent truncation and the hollow stall.
+//
+// LIVE (2026-12-12, suite s1797076871213-ffaa8d): every generation call came
+// back truncated at the token budget (finish_reason "length"); the parse
+// returned null; nothing was logged; the suite minted ZERO positives with
+// deterministic-fallback negatives and read everywhere as a valid suite.
+//
+// #2589 — the failure must be LOUD: per-call rejection log (finish_reason,
+// content length, outcome) + tally counters (truncated_calls / parse_failures
+// / rows_discarded) + the stall warn naming the budget cut.
+// #2590 — the hollow gate widens: ZERO positives stamps generation.status
+// "failed" regardless of abort vs stall (the ask must want positives);
+// error/guidance stay abort-only.
+describe('#2589/#2590 — the truncation was silent and the hollow stall read as success', () => {
+  const { logger } = require('../shared-lib/logger');
+  // a REAL truncation shape: finish_reason "length", JSON cut mid-row
+  const choiceResponse = (finishReason, content) => ({
+    data: { choices: [{ finish_reason: finishReason, message: { content, model: 'test-model' } }] }
+  });
+  const truncatedResponse = () => choiceResponse('length', '{"positive": [{"query": "breast cancer scree');
+  const minimalAsk = { n_positive: 3, n_negative: 0, n_negative_random: 0, n_meta: 0, n_near_miss: 0 };
+
+  beforeEach(() => {
+    __mockDb.query.mockResolvedValue({ all: async () => [] });
+  });
+
+  it('a token-budget truncation is LOUD: per-call rejection log with finish_reason + content length, tally counters on the doc', async () => {
+    frontmatterService.vllmChatCompletions.mockImplementation(async () => truncatedResponse());
+    const suite = await svc.generateSuite('me', minimalAsk, {});
+    const rej = logger.warn.mock.calls.filter((c) => c[0] === 'head-suite.generate.call_rejected').map((c) => c[1]);
+    expect(rej.length).toBeGreaterThan(0);
+    expect(rej[0]).toMatchObject({ finish_reason: 'length' });
+    expect(rej[0].content_length).toBeGreaterThan(0);
+    const g = suite.payload.generation;
+    expect(g.calls).toBeGreaterThan(0);
+    expect(g.truncated_calls).toBe(g.calls);
+    expect(g.parse_failures).toBe(g.calls);
+    expect(g.rows_discarded).toBeGreaterThan(0);
+  });
+
+  it('the stall warn names the budget cut — a reader can tell "model echoed duplicates" from "budget cut the JSON mid-row" (#2589)', async () => {
+    frontmatterService.vllmChatCompletions.mockImplementation(async () => truncatedResponse());
+    await svc.generateSuite('me', minimalAsk, {});
+    const stall = logger.warn.mock.calls.filter((c) => c[0] === 'head-suite.generate.no_progress').map((c) => c[1]);
+    expect(stall.length).toBeGreaterThan(0);
+    expect(stall[0].why).toContain('token budget');
+    expect(stall[0].why).toContain('discarded');
+  });
+
+  it('a STALLED zero-positive suite stamps generation.status "failed" — abort or stall, never a silent success (#2590)', async () => {
+    frontmatterService.vllmChatCompletions.mockImplementation(async () => truncatedResponse());
+    const suite = await svc.generateSuite('me', minimalAsk, {});
+    expect(suite.payload.generation.status).toBe('failed');
+    expect(suite.payload.generation.stalled).toBe(true);
+    expect(suite.payload.generation.aborted).toBe(false);
+    // a STALL has no exception to name — error/guidance stay abort-only
+    expect(suite.payload.generation.error).toBeUndefined();
+    expect(suite.payload.generation.guidance).toBeUndefined();
+  });
+
+  it('an ABORTED zero-positive suite is also status "failed", with the error and guidance named (abort-only stamping)', async () => {
+    frontmatterService.vllmChatCompletions.mockRejectedValue(new Error('vllm down'));
+    const suite = await svc.generateSuite('me', minimalAsk, {});
+    const g = suite.payload.generation;
+    expect(g.status).toBe('failed');
+    expect(g.aborted).toBe(true);
+    expect(g.error).toContain('vllm down');
+    expect(g.guidance).toBeTruthy();
+  });
+
+  it('a healthy suite carries NO failed status and clean counters (regression guard)', async () => {
+    frontmatterService.vllmChatCompletions.mockResolvedValue(
+      llmResponse({
+        positive: [{ query: 'maternal health check schedule', reason: 'topic' }],
+        negative: [],
+        keywords: []
+      })
+    );
+    const suite = await svc.generateSuite('me', { n_positive: 1 }, {});
+    const g = suite.payload.generation;
+    expect(g.status).toBeUndefined();
+    expect(g.truncated_calls).toBe(0);
+    expect(g.parse_failures).toBe(0);
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  it('a parse failure WITHOUT truncation (finish_reason "stop") names the unparseable outcome — the why has two arms', async () => {
+    frontmatterService.vllmChatCompletions.mockResolvedValue(
+      choiceResponse('stop', 'I cannot help with that request.')
+    );
+    const suite = await svc.generateSuite('me', minimalAsk, {});
+    const rej = logger.warn.mock.calls.filter((c) => c[0] === 'head-suite.generate.call_rejected').map((c) => c[1]);
+    expect(rej.length).toBeGreaterThan(0);
+    expect(rej[0]).toMatchObject({ finish_reason: 'stop' });
+    expect(rej[0].outcome).toContain('unparseable');
+    const stall = logger.warn.mock.calls.filter((c) => c[0] === 'head-suite.generate.no_progress').map((c) => c[1]);
+    expect(stall[0].why).toContain('unparseable JSON');
+    expect(suite.payload.generation.parse_failures).toBeGreaterThan(0);
+    expect(suite.payload.generation.truncated_calls).toBe(0);
+  });
+
+  it('the CAP-EXIT stall path names the budget cut too — the interleaved shape must not go mute (#2589 review)', async () => {
+    let call = 0;
+    frontmatterService.vllmChatCompletions.mockImplementation(async () => {
+      call += 1;
+      // every call makes progress (one fresh row) but says finish_reason
+      // "length" — the cap exit (60 calls, 60 of the requested 100) lands
+      // on the interleaved shape the grace never sees.
+      return choiceResponse(
+        'length',
+        JSON.stringify({ positive: [{ query: 'unique positive ' + call, reason: 'one per call' }] })
+      );
+    });
+    const suite = await svc.generateSuite('me', { n_positive: 100 }, {});
+    const cap = logger.warn.mock.calls.filter((c) => c[0] === 'head-suite.generate.call_cap_unmet').map((c) => c[1]);
+    expect(cap.length).toBeGreaterThan(0);
+    expect(cap[0].why).toContain('token budget');
+    expect(suite.payload.generation.stalled).toBe(true);
+    expect(suite.payload.generation.truncated_calls).toBe(60);
+    expect(suite.payload.generation.parse_failures).toBe(0);
+  });
+
+  it('an ABORTED NEGATIVES-ONLY suite is not failed — the #2476 stamp narrowed with the gate (pin)', async () => {
+    frontmatterService.vllmChatCompletions.mockRejectedValue(new Error('vllm down'));
+    const suite = await svc.generateSuite('me', { n_positive: 0, n_negative: 2 }, {});
+    const g = suite.payload.generation;
+    expect(g.status).toBeUndefined();
+    expect(g.aborted).toBe(true);
+    expect(g.error).toContain('vllm down');
+    expect(g.guidance).toBeTruthy();
+    expect(suite.payload.negative.length).toBeGreaterThan(0);
+  });
+
+  it('a truncation whose JSON still parsed does not claim rows were "written and discarded" (#2589 review)', async () => {
+    frontmatterService.vllmChatCompletions.mockImplementation(async () =>
+      choiceResponse('length', '{"positive": [{"query": "the only positive", "reason": "sole"}]}')
+    );
+    const suite = await svc.generateSuite('me', minimalAsk, {});
+    const stall = logger.warn.mock.calls.filter((c) => c[0] === 'head-suite.generate.no_progress').map((c) => c[1]);
+    expect(stall.length).toBeGreaterThan(0);
+    expect(stall[0].why).toContain('truncated');
+    expect(stall[0].why).not.toContain('up to 0 rows');
+    expect(suite.payload.generation.truncated_calls).toBeGreaterThan(0);
+    expect(suite.payload.generation.parse_failures).toBe(0);
+    expect(suite.payload.generation.rows_discarded).toBe(0);
+    // 1 of 3 positives kept — STALLED, not hollow: the failed stamp is for
+    // ZERO positives; the shortfall lives in requested-vs-kept + stalled.
+    expect(suite.payload.generation.stalled).toBe(true);
+    expect(suite.payload.generation.status).toBeUndefined();
+  });
+
+  it('a negatives-only ask (n_positive: 0) that delivers zero positives is NOT hollow — the gate respects the ask', async () => {
+    frontmatterService.vllmChatCompletions.mockResolvedValue(llmResponse({ positive: [], negative: [], keywords: [] }));
+    const suite = await svc.generateSuite('me', { n_positive: 0, n_negative: 2 }, {});
+    expect(suite.payload.generation.status).toBeUndefined();
+    expect(suite.payload.positive).toHaveLength(0);
+  });
+});

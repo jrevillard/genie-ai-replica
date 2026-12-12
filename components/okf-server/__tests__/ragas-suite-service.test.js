@@ -50,7 +50,7 @@ const repositoryService = require('../services/repository-service');
 const headTestService = require('../services/head-test-service');
 const { __mockDb } = require('../shared-lib/db-connection-service');
 const runLease = require('../lib/run-lease');
-const { canonicalPredicate, candidateFilter } = require('./mocks/lease-predicate');
+const { canonicalPredicate, candidateFilter, requireProjection } = require('./mocks/lease-predicate');
 
 function llmResponse(obj) {
   return { data: { choices: [{ message: { content: JSON.stringify(obj) } }] } };
@@ -1608,8 +1608,12 @@ describe('explain', () => {
       }
       const runSweep = calls.find((c) => c.includes('d.kind == "ragas_run"'));
       const explainSweep = calls.find((c) => c.includes('d.kind == "ragas_explain"'));
-      expect(runSweep).toContain('liveness');
-      expect(explainSweep).toContain('liveness');
+      // The projection is the sweep's ONLY way to see the lease (it has no
+      // re-read guard, unlike the head-suite's): a projected field that is
+      // RENAMED is a field the sweep does not see, and every peer-held run
+      // then looks unleased and reapable. The key list is pinned whole.
+      requireProjection(runSweep, ['_key', 'suite_key', 'sidecar_job_id', 'liveness'], 'the RAGAS run sweep');
+      requireProjection(explainSweep, ['_key', 'suite_key', 'liveness'], 'the RAGAS explain sweep');
     });
 
     it('#2482 — the poll answers carry no lease stamp (the instance id never leaves the host)', async () => {

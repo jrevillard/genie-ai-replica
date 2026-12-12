@@ -37,7 +37,7 @@ jest.mock('axios', () => ({
 
 const piiService = require('../services/pii-service');
 const runLease = require('../lib/run-lease');
-const { requireCandidateFilter, requireLeasePredicate, requirePayload } = require('./mocks/lease-predicate');
+const { requireCandidateFilter, requireLeasePayload, requireLeasePredicate } = require('./mocks/lease-predicate');
 const conceptMetaService = require('../services/concept-meta-service');
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 
@@ -421,7 +421,7 @@ describe('repo-wide CONCEPT PII rescan (the pii_state=error unblock)', () => {
             'd.liveness.instance == null || d.liveness.at <= @staleBefore',
           'boot sweep'
         );
-        requirePayload(text, 'liveness: null', 'boot sweep');
+        requireLeasePayload(text, 'liveness', 'null', 'boot sweep');
         const staleBefore = Date.parse(bind.staleBefore);
         const scans = Object.values(mockDb._stores.okf_pii_scan_runs || {});
         const reaped = [];

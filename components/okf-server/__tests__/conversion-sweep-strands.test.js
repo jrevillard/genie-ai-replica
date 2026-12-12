@@ -40,8 +40,8 @@ const {
   canonicalPredicate,
   leasePredicate,
   requireCandidateFilter,
-  requireLeasePredicate,
-  requirePayload
+  requireLeasePayload,
+  requireLeasePredicate
 } = require('./mocks/lease-predicate');
 
 /**
@@ -89,7 +89,7 @@ const LEASE_PREDICATES = {
 /** The lease the stamp and the heartbeat write: the holder and the
  * instant. A lease with a static holder protects nothing — every replica
  * would read it as its own — and a lease with no instant cannot be aged. */
-const LEASE_PAYLOAD = 'conversion_liveness: { instance: @instance, at: @at }';
+const LEASE_PAYLOAD = '{ instance: @instance, at: @at }';
 
 /**
  * Program the mock's query dispatch — the statements are DISPATCHED ON and
@@ -182,7 +182,7 @@ function programQuery(mockDb, faults) {
     if (/_key IN @repos/.test(text)) {
       requireCandidateFilter(text, LEASE_CANDIDATES.held, 'lease heartbeat');
       requireLeasePredicate(text, 'conversion_liveness', LEASE_PREDICATES.heartbeat, 'lease heartbeat');
-      requirePayload(text, LEASE_PAYLOAD, 'lease heartbeat');
+      requireLeasePayload(text, 'conversion_liveness', LEASE_PAYLOAD, 'lease heartbeat');
       const repos = (mockDb._stores && mockDb._stores[REPOS]) || {};
       for (const repoId of bind.repos || []) {
         const repo = repos[repoId];
@@ -205,7 +205,7 @@ function programQuery(mockDb, faults) {
       if (/conversion_liveness: null/.test(text)) {
         requireCandidateFilter(text, LEASE_CANDIDATES.repo, 'lease release');
         requireLeasePredicate(text, 'conversion_liveness', LEASE_PREDICATES.release, 'lease release');
-        requirePayload(text, 'conversion_liveness: null', 'lease release');
+        requireLeasePayload(text, 'conversion_liveness', 'null', 'lease release');
         if (repo.conversion_liveness && repo.conversion_liveness.instance === bind.instance) {
           repo.conversion_liveness = null;
         }
@@ -213,7 +213,7 @@ function programQuery(mockDb, faults) {
       }
       requireCandidateFilter(text, LEASE_CANDIDATES.repo, 'lease stamp');
       requireLeasePredicate(text, 'conversion_liveness', LEASE_PREDICATES.stamp, 'lease stamp');
-      requirePayload(text, LEASE_PAYLOAD, 'lease stamp');
+      requireLeasePayload(text, 'conversion_liveness', LEASE_PAYLOAD, 'lease stamp');
       // A FRESH foreign lease is never overwritten — it belongs to a live
       // peer. A stale one is taken over: its holder is gone.
       const lease = repo.conversion_liveness;

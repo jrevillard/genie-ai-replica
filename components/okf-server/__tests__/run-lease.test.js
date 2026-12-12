@@ -11,7 +11,7 @@
 
 const os = require('os');
 const runLease = require('../lib/run-lease');
-const { requireLeasePredicate, requirePayload } = require('./mocks/lease-predicate');
+const { requireLeasePayload, requireLeasePredicate } = require('./mocks/lease-predicate');
 
 /**
  * The doc-borne lease predicate, WHOLE. These two statements govern the
@@ -112,13 +112,13 @@ describe('the run lease (#2482)', () => {
       // The stamp it writes is the lease: a refresh that dropped the
       // instant would leave a lease nobody can age, and a static holder
       // would make every replica read it as its own.
-      requirePayload(aql, 'liveness: { instance: @instance, at: @at }', 'lease refresh');
+      requireLeasePayload(aql, 'liveness', '{ instance: @instance, at: @at }', 'lease refresh');
     });
 
     it('the release carries the own-instance predicate (a finishing run cannot erase the lease of the replica that took over)', () => {
       const aql = runLease.leaseReleaseAql('okf_head_test_runs');
       requireLeasePredicate(aql, 'd.liveness', DOC_BORNE_PREDICATE, 'lease release');
-      requirePayload(aql, 'liveness: null', 'lease release');
+      requireLeasePayload(aql, 'liveness', 'null', 'lease release');
     });
 
     it('the heartbeat refreshes the lease and releases it on stop', async () => {

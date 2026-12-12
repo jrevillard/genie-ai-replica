@@ -140,7 +140,11 @@ class ArangoCorpusAdapter:
         rights: a schema write from the serving path is exactly what the
         least-privilege posture removes.
         """
-        sentinel = "_genie_readonly_probe"
+        # NO leading underscore: ArangoDB refuses system-style collection
+        # names for non-superadmin users with errorNum 1208 BEFORE any
+        # authorization check (measured on 3.12), so an underscore name would
+        # never reach the 403 this probe reads - and would fail every boot.
+        sentinel = "genie_readonly_probe"
         for attempt in (1, 2):
             created = False
             try:

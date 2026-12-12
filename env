@@ -44,14 +44,20 @@ ARANGO_PASSWORD=
 # provision-service-users one-shot (scripts/provision/manifest.json), one
 # user per service, never root. Generate each with
 # python3 -c "import secrets; print(secrets.token_urlsafe(32))".
+# The user rows are optional overrides: each service defaults to the user the
+# provisioning one-shot creates (the manifest), so setting a USERNAME without
+# matching it to a provisioned user locks the service out.
 # Used by: backend
+# BACKEND_ARANGO_USERNAME=backend
 BACKEND_ARANGO_PASSWORD=
 # Used by: document-repository
 DOCUMENT_REPOSITORY_ARANGO_PASSWORD=
 # Used by: dataprep-arango-service (keeps database-level rw: it creates each
 # graph, its BM25 view and its vector index at ingest)
 DATAPREP_ARANGO_PASSWORD=
-# Used by: retrieval-service (read-only on the corpus database)
+# Used by: retrieval-service and the legacy retriever lane (one user; read-only
+# on the corpus database)
+# RETRIEVAL_SERVICE_ARANGO_USERNAME=retrieval-service
 RETRIEVAL_SERVICE_ARANGO_PASSWORD=
 # Used by: okf-server
 OKF_SERVER_ARANGO_PASSWORD=

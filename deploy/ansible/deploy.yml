@@ -982,6 +982,22 @@
         owner: "{{ ansible_user }}"
         group: "{{ ansible_user }}"
 
+    - name: Refuse an empty per-service ArangoDB password (#2457)
+      # The provisioning one-shot requires every password and the served
+      # services authenticate with them: an empty one (a vault.yml that was
+      # not updated) must fail HERE, by name, not as a crash-loop absorbed by
+      # the stabilization timeout.
+      ansible.builtin.assert:
+        that: "{{ item.value | default('') | length > 0 }}"
+        fail_msg: "{{ item.name }} is empty: set it in the deployment's vault (the per-service ArangoDB users' passwords)."
+        quiet: true
+      loop:
+        - { name: backend_arango_password, value: "{{ backend_arango_password | default('') }}" }
+        - { name: document_repository_arango_password, value: "{{ document_repository_arango_password | default('') }}" }
+        - { name: dataprep_arango_password, value: "{{ dataprep_arango_password | default('') }}" }
+        - { name: retrieval_service_arango_password, value: "{{ retrieval_service_arango_password | default('') }}" }
+        - { name: okf_server_arango_password, value: "{{ okf_server_arango_password | default('') }}" }
+
     - name: Deploy Docker stack
       ansible.builtin.shell: |
         docker stack deploy --resolve-image always -c {{ deploy_dir }}/docker-compose.resolved.yaml {{ stack_name }}
@@ -1100,23 +1116,6 @@
       until: provision_service_users_tasks.stdout | default('') is search('Complete')
       retries: "{{ (deploy_stabilization_timeout | int) // 30 }}"
       delay: 30
-
-    - name: Refuse an empty per-service ArangoDB password (#2457)
-      # The provisioning one-shot requires every password and the served
-      # services authenticate with them: an empty one (a vault.yml that was
-      # not updated) must fail HERE, by name, not as a crash-loop absorbed by
-      # the stabilization timeout.
-      ansible.builtin.assert:
-        that: "{{ item.value | default('') | length > 0 }}"
-        fail_msg: "{{ item.name }} is empty: set it in the deployment's vault (the per-service ArangoDB users' passwords)."
-        quiet: true
-      loop:
-        - { name: backend_arango_password, value: "{{ backend_arango_password | default('') }}" }
-        - { name: document_repository_arango_password, value: "{{ document_repository_arango_password | default('') }}" }
-        - { name: dataprep_arango_password, value: "{{ dataprep_arango_password | default('') }}" }
-        - { name: retrieval_service_arango_password, value: "{{ retrieval_service_arango_password | default('') }}" }
-        - { name: okf_server_arango_password, value: "{{ okf_server_arango_password | default('') }}" }
-      when: _compose_changed | bool
 
     - name: Smoke test - backend health
       ansible.builtin.uri:

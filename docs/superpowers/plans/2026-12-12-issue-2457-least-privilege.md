@@ -15,7 +15,7 @@
 - All shared artifacts (code, comments, commits, MR text) in **English**.
 - Never push to `main` or `release/*`; never merge, never enable auto-merge. The MR targets `feat/agentic-foundations/prd`.
 - One MR closes TWO issues: the body carries `Closes #2457` and `Closes #2459`.
-- The branch is `fix/issue-2457-least-privilege`, worktree `/home/jerome/git_projects/ITU/genie-ai/.claude/worktrees/issue-2457`.
+- The branch is `fix/issue-2457-least-privilege` (one worktree per branch).
 - Chart version bumps **once**, in `charts/genieai-umbrella/Chart.yaml` (`version` AND `appVersion` mirror it), above 0.2.246.
 - #2459: **nothing flips**. `USE_APPROX_SEARCH` / `NUM_CENTROIDS` stay waived in `tests/config-validator/parity-manifest.json`; the manifest is unchanged except where #2457's credential rows force it. The recall delta is measured and reported; the operator accepts it.
 - KISS/LEAN: smallest change per site, existing conventions, no speculative abstraction. Out-of-scope discoveries become filed issues, never wider diffs.

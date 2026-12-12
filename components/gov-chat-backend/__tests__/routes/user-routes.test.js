@@ -18,7 +18,7 @@ jest.mock('../../src/host/identity/user-profile-service', () => ({
   updateUserProfile: jest.fn(),
   resetUserData: jest.fn()
 }));
-jest.mock('../../services/keycloak-proxy-service', () => ({
+jest.mock('../../src/host/identity/keycloak-proxy-service', () => ({
   updateOwnProfile: jest.fn(),
   deleteUser: jest.fn()
 }));
@@ -98,7 +98,7 @@ const request = require('supertest');
 const { createValidToken } = require('../fixtures/tokens');
 
 const userProfileService = require('../../src/host/identity/user-profile-service');
-const keycloakProxyService = require('../../services/keycloak-proxy-service');
+const keycloakProxyService = require('../../src/host/identity/keycloak-proxy-service');
 const { keycloakAuthMiddleware } = require('../../src/host/http/middleware/keycloak-auth-middleware');
 
 const validToken = createValidToken();

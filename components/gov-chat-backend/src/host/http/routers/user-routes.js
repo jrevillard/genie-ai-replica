@@ -5,7 +5,7 @@ const { keycloakAuthMiddleware } = require('../middleware/keycloak-auth-middlewa
 const { AppError } = require('../../../domain/errors');
 const { logger } = require('../../../../shared-lib');
 const { isBuiltinRole } = require('../../../domain/user/keycloak-roles');
-const keycloakProxyService = require('../../../../services/keycloak-proxy-service');
+const keycloakProxyService = require('../../identity/keycloak-proxy-service');
 const { JIT_FORWARD_FIELDS } = require('../../../domain/user/jit-fields');
 
 /**

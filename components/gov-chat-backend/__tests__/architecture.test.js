@@ -40,8 +40,7 @@ const KNOWN_HOST_LEGACY_IMPORTS = [
   'src/host/http/controllers/adminController.js -> services/database-operations-service',
   'src/host/http/controllers/adminController.js -> services/logs-service',
   'src/host/http/routers/admin-routes.js -> services/query-service',
-  'src/host/http/routers/admin-routes.js -> services/security-scan-service',
-  'src/host/http/routers/user-routes.js -> services/keycloak-proxy-service'
+  'src/host/http/routers/admin-routes.js -> services/security-scan-service'
 ];
 // Non-literal requires (deliberate plugin-style loading of routes and
 // services by name) that exist under src today, one file per line. Shrinks

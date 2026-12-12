@@ -58,7 +58,7 @@ jest.mock('../src/host/identity/user-profile-service', () => ({
   deleteUserFiles: jest.fn().mockResolvedValue(undefined)
 }));
 
-const keycloakProxyService = require('../services/keycloak-proxy-service');
+const keycloakProxyService = require('../src/host/identity/keycloak-proxy-service');
 const { dbService } = require('../shared-lib');
 
 function mockCursor(result) {

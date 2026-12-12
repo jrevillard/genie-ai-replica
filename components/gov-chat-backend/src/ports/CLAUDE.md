@@ -32,6 +32,7 @@ view. JSDoc typedefs only; the module exports nothing (`module.exports = {}`).
 | `analytics-store`    | analytics reads and the monthly snapshot upsert                                           | `adapters/arangodb/analytics-store`         |
 | `user-profile-store` | the profile reset that preserves a field set                                              | `adapters/arangodb/user-profile-store`      |
 | `user-deletion-store`| the deleted-state transitions of a user document (tombstone lookup, duplicate removal, soft delete) | `adapters/arangodb/user-deletion-store` |
+| `query-store`        | the queries document CRUD                                                                 | `adapters/arangodb/query-store`             |
 
 ## Adding a port
 

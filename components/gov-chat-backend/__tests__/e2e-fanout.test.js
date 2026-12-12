@@ -193,7 +193,14 @@ beforeAll(async () => {
   const { dbService } = require('../shared-lib');
   dbService.getConnection.mockResolvedValue(mockDb);
   queryService.db = mockDb;
-  queryService.queries = mockDb.collection();
+  const collection = mockDb.collection();
+  queryService.queryStore = {
+    saveQuery: collection.save,
+    // The port's contract: the updated document (never driver metadata).
+    updateQuery: jest.fn(async (id, patch) => ({ _key: id, ...patch })),
+    findQuery: jest.fn(async (id) => ({ _key: id })),
+    removeQuery: jest.fn()
+  };
   queryService.initialized = true;
 
   const { createApp } = require('../index');

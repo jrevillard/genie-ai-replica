@@ -5,6 +5,7 @@
 // later slices will move here.
 const { aql } = require('arangojs');
 const { NotFoundError } = require('../../domain/errors');
+const { drain } = require('./cursor');
 
 /**
  * @param {{getDb: () => Object}} deps - resolves the live Arango handle
@@ -12,13 +13,15 @@ const { NotFoundError } = require('../../domain/errors');
 function createUserProfileStore({ getDb }) {
   return {
     async resetProfileKeeping(userKey, preserveFields) {
-      const cursor = await getDb().query(aql`
-        FOR u IN users
-          FILTER u._key == ${userKey}
-          REPLACE u WITH MERGE(KEEP(u, ${preserveFields}), { updatedAt: DATE_ISO8601(DATE_NOW()) }) IN users
-          RETURN LENGTH(ATTRIBUTES(KEEP(u, ${preserveFields})))
-      `);
-      const rows = await cursor.all();
+      const rows = await drain(
+        getDb(),
+        aql`
+          FOR u IN users
+            FILTER u._key == ${userKey}
+            REPLACE u WITH MERGE(KEEP(u, ${preserveFields}), { updatedAt: DATE_ISO8601(DATE_NOW()) }) IN users
+            RETURN LENGTH(ATTRIBUTES(KEEP(u, ${preserveFields})))
+        `
+      );
       if (rows.length === 0) {
         throw new NotFoundError(`User with ID ${userKey} not found`);
       }

@@ -62,10 +62,6 @@ jest.mock('arangojs', () => ({
   aql: (strings, ...values) => ({ _aql: true, strings, values })
 }));
 
-// The real module: the classes carry the AppError brand and the shared
-// predicate, whatever registry the service was loaded in.
-jest.mock('../../middleware/errors', () => require('../../src/domain/errors'));
-
 jest.mock('../../src/domain/security/path-sanitizer', () => ({
   sanitizePath: jest.fn((base, name) => `${base}/${name}`)
 }));

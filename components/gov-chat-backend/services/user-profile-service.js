@@ -1,7 +1,7 @@
 const path = require('path');
 const fs = require('fs');
 const { logger, dbService } = require('../shared-lib');
-const { NotFoundError, isClientError } = require('../middleware/errors');
+const { NotFoundError } = require('../middleware/errors');
 const { JIT_PROTECTED_FIELDS, RESET_PRESERVED_FIELDS, GOV_PROFILE_SECTIONS } = require('../src/domain/user/jit-fields');
 
 class UserProfileService {
@@ -21,6 +21,14 @@ class UserProfileService {
       uploadDir: this.uploadDir,
       logger
     });
+    // The profile-store port's connector: wired once, shape-checked here
+    // (the sibling's lifecycle).
+    this.profileStore = require('../src/adapters/arangodb/user-profile-store').createUserProfileStore({
+      getDb: () => this.db
+    });
+    if (typeof this.profileStore.resetProfileKeeping !== 'function') {
+      throw new TypeError('profileStore does not implement the user-profile-store port (resetProfileKeeping)');
+    }
     logger.info('UserProfileService.initialized');
   }
 
@@ -32,14 +40,6 @@ class UserProfileService {
     try {
       this.db = await this.dbService.getConnection('default');
       this.users = this.db.collection('users');
-
-      // The profile-store port's connector, shape-checked at wiring.
-      this.profileStore = require('../src/adapters/arangodb/user-profile-store').createUserProfileStore({
-        getDb: () => this.db
-      });
-      if (typeof this.profileStore.resetProfileKeeping !== 'function') {
-        throw new TypeError('profileStore does not implement the user-profile-store port (resetProfileKeeping)');
-      }
 
       this.initialized = true;
       logger.info('UserProfileService database initialized');
@@ -437,9 +437,8 @@ class UserProfileService {
         success: true
       };
     } catch (error) {
-      // The shared predicate, not instanceof: the connector's error may come
-      // from another module registry. Only a 404 is an ordinary miss here.
-      if (isClientError(error) && error.statusCode === 404) {
+      // Only a 404 is an ordinary miss here.
+      if (error instanceof NotFoundError) {
         // A missing user is an ordinary 404 — warn, not error-grade with stack
         logger.warn('UserProfileService.reset_user_data_not_found', { userKey, error: error.message });
       } else {

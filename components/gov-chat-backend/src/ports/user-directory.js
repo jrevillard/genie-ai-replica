@@ -1,4 +1,4 @@
-// The user-directory reads the admin surface needs. It grows one method per
+// The user-directory reads the admin surface and the user-identity resolution need. It grows one method per
 // real need, in business vocabulary: the AQL, the collection names and the
 // user projection stay in the connector; the service keeps its pagination
 // policy, logging and response assembly.
@@ -26,6 +26,10 @@
 //   (name, email, exactEmail, role or all), with the total match count for
 //   the pagination block. An empty term matches every user. Both paged
 //   methods reject a non-integer or negative limit/offset with a TypeError.
+// @property {(userKey: string) => Promise<{sub: string|null, issSub: string|null}|null>} findIdentity
+//   The OIDC subject and provisioning identifier of one user document, or
+//   null when no document carries that key. A field is null when the record
+//   never bound it, or was already erased.
 //
 // Implemented by the arangodb connector; injected by the host.
 module.exports = {};

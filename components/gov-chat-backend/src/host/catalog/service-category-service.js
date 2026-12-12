@@ -2,6 +2,7 @@ require('dotenv').config();
 const { logger, dbService, isExpectedAbsence } = require('../../../shared-lib');
 const { NotFoundError, ValidationError, isClientError } = require('../../domain/errors');
 const { localeKey } = require('../../domain/catalog/locale');
+const { assertPort } = require('../../domain/port-check');
 
 class ServiceCategoryService {
   constructor() {
@@ -22,7 +23,7 @@ class ServiceCategoryService {
       this.catalogStore = require('../../adapters/arangodb/catalog-store').createCatalogStore({
         getDb: () => this.db
       });
-      for (const method of [
+      assertPort(this.catalogStore, 'catalog-store', [
         'saveCategoryTranslations',
         'saveServiceTranslations',
         'findCategory',
@@ -39,11 +40,7 @@ class ServiceCategoryService {
         'appendService',
         'renameCategory',
         'renameService'
-      ]) {
-        if (typeof this.catalogStore[method] !== 'function') {
-          throw new TypeError(`catalogStore does not implement the catalog-store port (${method})`);
-        }
-      }
+      ]);
 
       this.initialized = true;
       logger.info('ServiceCategoryService initialized successfully (catalog-store port wired)');

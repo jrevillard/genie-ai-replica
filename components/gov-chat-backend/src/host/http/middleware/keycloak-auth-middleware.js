@@ -1,20 +1,13 @@
 'use strict';
 
-const { createTokenVerifier } = require('../../../../src/adapters/keycloak/token-verifier');
+const { createTokenVerifier } = require('../../../adapters/keycloak/token-verifier');
+const { assertPort } = require('../../../domain/port-check');
 const userProvisioningService = require('../../identity/user-provisioning-service');
 const { logger } = require('../../../../shared-lib');
 
 // The token-verifier port's members. A connector that misses one is a wiring
 // defect and must surface at construction, never at the first request.
 const TOKEN_VERIFIER_METHODS = ['verify', 'acceptedIssuers', 'checkAccountStatus'];
-
-function assertPort(connector, portName, methods) {
-  for (const method of methods) {
-    if (typeof connector?.[method] !== 'function') {
-      throw new TypeError(`${portName} does not implement the port (${method})`);
-    }
-  }
-}
 
 // The verifier is injected: the host wires the Keycloak connector, tests
 // substitute their own. The default keeps the existing callers working.

@@ -34,7 +34,7 @@ describe('QueryService query-store port', () => {
     const service = require('../../src/host/chat/query-service');
     const { dbService } = require('../../shared-lib');
     dbService.getConnection.mockResolvedValue({});
-    await expect(service.init()).rejects.toThrow(/does not implement the query-store port \(removeQuery\)/);
+    await expect(service.init()).rejects.toThrow(/query-store does not implement the port \(removeQuery\)/);
   });
 
   it('reads a query through the connector', async () => {

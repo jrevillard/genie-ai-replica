@@ -1,6 +1,7 @@
 'use strict';
 
 const { randomUUID } = require('crypto');
+const { assertPort } = require('../../domain/port-check');
 const { logger, dbService, erasureTombstoneKey } = require('../../../shared-lib');
 const { createRedisCacheClient } = require('../../adapters/redis/cache-client');
 const userDeletionStoreAdapter = require('../../adapters/arangodb/user-deletion-store');
@@ -75,16 +76,6 @@ function getDb() {
     });
   }
   return _dbPromise;
-}
-
-// The port-shape check the stores share: a connector missing a member is a
-// code defect, and it must surface at wiring, not at the first request.
-function assertPort(connector, portName, methods) {
-  for (const method of methods) {
-    if (typeof connector[method] !== 'function') {
-      throw new TypeError(`${portName} does not implement the port (${method})`);
-    }
-  }
 }
 
 /**

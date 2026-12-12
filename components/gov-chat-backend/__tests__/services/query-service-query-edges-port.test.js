@@ -33,7 +33,7 @@ describe('QueryService query-edges port', () => {
     const service = require('../../src/host/chat/query-service');
     const { dbService } = require('../../shared-lib');
     dbService.getConnection.mockResolvedValue({});
-    await expect(service.init()).rejects.toThrow(/does not implement the query-edges port \(upsertCategoryEdge\)/);
+    await expect(service.init()).rejects.toThrow(/query-edges does not implement the port \(upsertCategoryEdge\)/);
   });
 
   it('loads the sticky set through the connector', async () => {

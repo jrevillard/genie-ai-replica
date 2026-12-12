@@ -34,7 +34,7 @@ describe('QueryService scope-catalog port', () => {
     const service = require('../../src/host/chat/query-service');
     const { dbService } = require('../../shared-lib');
     dbService.getConnection.mockResolvedValue({});
-    await expect(service.init()).rejects.toThrow(/does not implement the scope-catalog port \(resolveServiceIds\)/);
+    await expect(service.init()).rejects.toThrow(/scope-catalog does not implement the port \(resolveServiceIds\)/);
   });
 
   it('resolves both ids through the connector, returning its answer unchanged', async () => {

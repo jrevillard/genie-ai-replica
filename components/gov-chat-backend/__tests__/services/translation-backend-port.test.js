@@ -37,9 +37,7 @@ describe('TranslationService backend port', () => {
       jest.doMock('../../src/adapters/vllm/translation', () => jest.fn(() => backend));
       const service = require('../../src/host/chat/translation-service');
 
-      await expect(service.selectBackend()).rejects.toThrow(
-        new RegExp(`does not implement the translation port \\(${missing}\\)`)
-      );
+      await expect(service.selectBackend()).rejects.toThrow(new RegExp(`does not implement the port \\(${missing}\\)`));
       // The refused backend never paid its own init (a CPU model load takes
       // minutes); the missing-init row has no init to check.
       if (missing !== 'init') expect(backend.init).not.toHaveBeenCalled();

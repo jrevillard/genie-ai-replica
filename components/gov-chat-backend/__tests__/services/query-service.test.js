@@ -234,7 +234,7 @@ describe('QueryService', () => {
         };
         delete port[missing];
         expect(() => queryService.setChatHistoryService(port)).toThrow(
-          new RegExp(`does not implement the chat-history port \\(${missing}\\)`)
+          new RegExp(`chat-history does not implement the port \\(${missing}\\)`)
         );
       }
     );

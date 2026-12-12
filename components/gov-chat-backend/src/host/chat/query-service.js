@@ -1,10 +1,11 @@
 require('dotenv').config();
 const { logger, dbService } = require('../../../shared-lib');
+const { parsePositiveInt } = require('../../../shared-lib');
+const { assertPort } = require('../../domain/port-check');
 const { NotFoundError } = require('../../domain/errors');
 const { pickUserText } = require('../../domain/chat/pick-user-text');
 const { pickLanguage } = require('../../domain/chat/pick-language');
 const api = require('@opentelemetry/api');
-const { parsePositiveInt } = require('../../../shared-lib');
 const retrievalConfigClient = require('./retrieval-config-client');
 
 // The user-visible question stored in queries.text for the Query Inspector is
@@ -21,14 +22,6 @@ function opeaChatQnaUrl() {
   return `http://${process.env.OPEA_HOST || DEFAULT_OPEA_HOST}:${process.env.OPEA_PORT || DEFAULT_OPEA_PORT}/v1/chatqna`;
 }
 
-// The one wiring check: a connector must implement every member its port names.
-const assertPort = (connector, portName, methods) => {
-  for (const method of methods) {
-    if (typeof connector?.[method] !== 'function') {
-      throw new TypeError(`${portName} connector does not implement the ${portName} port (${method})`);
-    }
-  }
-};
 const QUERY_STORE_METHODS = [
   'saveQuery',
   'updateQuery',
@@ -43,9 +36,7 @@ class QueryService {
   constructor() {
     this.dbService = dbService; // Store the service reference instead of the promise
     this.llmChat = require('../../adapters/opea/llm-chat'); // the llm-chat port's connector, injectable
-    if (typeof this.llmChat.chat !== 'function') {
-      throw new TypeError('llmChat connector does not implement the llm-chat port (chat)');
-    }
+    assertPort(this.llmChat, 'llm-chat', ['chat']);
     this.db = null;
     this.scopeCatalog = null;
     this.queryDiscovery = null;

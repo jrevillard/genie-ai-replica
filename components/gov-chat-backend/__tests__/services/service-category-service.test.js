@@ -132,7 +132,7 @@ describe('ServiceCategoryService', () => {
       });
       svc.initialized = false;
 
-      await expect(svc.init()).rejects.toThrow(/does not implement the catalog-store port/);
+      await expect(svc.init()).rejects.toThrow(/catalog-store does not implement the port/);
     });
 
     it('initializes without reaching for a collection handle', async () => {

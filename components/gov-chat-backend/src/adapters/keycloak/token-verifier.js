@@ -7,6 +7,8 @@
 // UserInfo probe) inside the connector.
 'use strict';
 
+const { assertPort } = require('../../domain/port-check');
+
 /**
  * @param {Object} [deps]
  * @param {Object} [deps.authService] - The Keycloak auth service (injectable
@@ -18,11 +20,7 @@ function createTokenVerifier({ authService } = {}) {
   const service = authService || require('../../../shared-lib/keycloak-auth-service');
   // A partial injection must fail here, at construction, not later inside a
   // request where the failure is swallowed into a 401/500.
-  for (const method of ['verifyToken', 'getConfiguredIssuers', 'checkUserStatusInKeycloak']) {
-    if (typeof service[method] !== 'function') {
-      throw new TypeError(`keycloak auth service does not implement the port (${method})`);
-    }
-  }
+  assertPort(service, 'keycloak-auth-service', ['verifyToken', 'getConfiguredIssuers', 'checkUserStatusInKeycloak']);
   return {
     verify(token) {
       return service.verifyToken(token);

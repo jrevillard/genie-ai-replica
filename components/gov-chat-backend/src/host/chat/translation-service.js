@@ -1,3 +1,4 @@
+const { assertPort } = require('../../domain/port-check');
 const { logger, parsePositiveInt } = require('../../../shared-lib');
 const nodeCrypto = require('crypto'); // For generating cache key
 const { createRedisCacheClient } = require('../../adapters/redis/cache-client');
@@ -46,19 +47,11 @@ const BACKEND_PORT_MEMBERS = ['init', 'translate', 'getLanguageCode', 'getSuppor
 // driver 'error' event with no listener kills the process.
 const CACHE_PORT_MEMBERS = ['get', 'set', 'on'];
 
-function assertBackendPort(backend) {
-  for (const method of BACKEND_PORT_MEMBERS) {
-    if (typeof backend[method] !== 'function') {
-      throw new TypeError(`translation backend does not implement the translation port (${method})`);
-    }
-  }
-}
-
 // The check runs BEFORE the backend's own init (a CPU model load takes
 // minutes): a connector missing a member is a code defect, and it must not
 // pay the load first.
 async function startBackend(backend) {
-  assertBackendPort(backend);
+  assertPort(backend, 'translation', BACKEND_PORT_MEMBERS);
   await backend.init();
   return backend;
 }

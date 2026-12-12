@@ -656,7 +656,7 @@ describe('keycloakAuthMiddleware.authenticate', () => {
 });
 
 describe('setTokenVerifier', () => {
-  it('rejects a connector that does not implement the token-verifier port', () => {
+  it('rejects a connector that token-verifier does not implement the port', () => {
     expect(() => setTokenVerifier({ verify: jest.fn() })).toThrow(
       new TypeError('token-verifier does not implement the port (acceptedIssuers)')
     );

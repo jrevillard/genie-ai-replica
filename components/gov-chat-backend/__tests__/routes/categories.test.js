@@ -64,7 +64,7 @@ jest.mock('../../services/query-service', () => ({}));
 jest.mock('../../services/chat-history-service', () => ({}));
 jest.mock('../../services/logs-service', () => ({}));
 jest.mock('../../services/database-operations-service', () => ({}));
-jest.mock('../../services/weather-service', () => ({}));
+jest.mock('../../src/host/weather/weather-service', () => ({}));
 jest.mock('../../services/security-scan-service', () => ({}));
 jest.mock('../../services/translation-service', () => ({}));
 

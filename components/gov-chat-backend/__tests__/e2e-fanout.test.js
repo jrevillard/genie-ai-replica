@@ -101,7 +101,7 @@ jest.mock('../services/user-provisioning-service', () => ({
   initialize: jest.fn(),
   markUserAsDeleted: jest.fn()
 }));
-jest.mock('../services/weather-service', () => ({}));
+jest.mock('../src/host/weather/weather-service', () => ({}));
 
 jest.mock(
   'swagger-jsdoc',

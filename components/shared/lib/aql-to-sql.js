@@ -618,15 +618,19 @@ class AqlToSqlTranslator {
   /**
    * Build the SQL SET pairs of an UPDATE payload.
    *
-   * The payload is split on bare commas, so a literal that holds one
-   * breaks the split into fragments whose value is cut in half (#2549).
-   * A fragment that cannot be read MUST NOT become a SET clause: the
-   * statement would write a rewritten value - so the payload is refused
-   * instead. A paren-aware split is the deeper fix (#2564).
+   * The payload's entries are separated by the commas OUTSIDE the string
+   * literals: a value that holds a comma is ONE entry and survives whole
+   * (#2564). The bare split cut it in half and the rejoin wrote a
+   * rewritten value (`status: "x,y"` became `SET status = "x, y"`).
    *
-   * The key/value separator is the FIRST colon of the fragment: a
-   * bind variable (`:currentTime`) carries a colon of its own, and the
-   * value keeps every colon after the separator.
+   * An entry that cannot be read MUST NOT become a SET clause - the
+   * statement would write a wrong value - so the payload is refused
+   * instead: an entry with no key/value separator, a key that is a
+   * literal, a value whose literal is left open, an empty entry.
+   *
+   * The key/value separator is the first colon OUTSIDE the literals: a
+   * bind variable (`:currentTime`) carries a colon of its own, and a
+   * colon inside a quoted key or a quoted value is content.
    *
    * The values go through the expression translation: an AQL literal
    * escape becomes its SQL form on the emit path (#2532).
@@ -635,25 +639,46 @@ class AqlToSqlTranslator {
    * @returns {string} the SQL SET pairs
    */
   _translateUpdatePayload(payload) {
-    // A comma separates two payload entries only OUTSIDE a string literal:
-    // a value that holds a comma is ONE entry and survives whole. The
-    // naive split cut it in half and the rejoin rewrote the value
-    // (`status: "x,y"` was written `SET status = "x, y"`).
-    return this._splitTopLevel(payload)
-      .map((fragment) => {
-        const separator = fragment.indexOf(':');
+    // The split keeps every entry, including an empty one: an entry that
+    // is not there cannot be dropped silently - the rest of the payload
+    // would be applied without it.
+    return this._splitClauses(payload, [], true)
+      .map((segment) => {
+        const fragment = segment.content;
+        const spans = this._literalSpans(fragment);
+        // The separator is the first colon that is not inside a literal.
+        let separator = -1;
+        for (let i = 0; i < fragment.length; i++) {
+          if (fragment[i] !== ':') continue;
+          if (spans.some(([from, to]) => from <= i && i < to)) continue;
+          separator = i;
+          break;
+        }
         if (separator === -1) {
+          const cause = !fragment
+            ? 'the payload holds an empty entry'
+            : fragment.includes(':')
+              ? 'its key/value separator is inside a literal'
+              : 'it is not a key/value pair';
           throw new AqlUnsupportedShapeError(
-            'An UPDATE payload value could not be read: ' + `'${fragment.trim()}' is not a key/value pair.`
+            'An UPDATE payload value could not be read: ' + `'${fragment.trim()}' ${cause}.`
           );
         }
         const key = fragment.slice(0, separator).trim();
         const value = fragment.slice(separator + 1).trim();
+        // A key that is a literal is not an attribute name: the SQL SET
+        // clause cannot carry it.
+        if (spans.some(([from, to]) => from === 0 && to >= separator)) {
+          throw new AqlUnsupportedShapeError(
+            'An UPDATE payload value could not be read: ' +
+              `'${fragment.trim()}' names its key as a literal, not an attribute.`
+          );
+        }
         // A literal the value leaves open would be written truncated (and
         // the SQL unterminated): the AQL itself holds an unterminated
         // literal, which no split can repair.
-        const spans = this._literalSpans(value);
-        const tail = value.slice(spans.length ? spans[spans.length - 1][1] : 0);
+        const valueSpans = this._literalSpans(value);
+        const tail = value.slice(valueSpans.length ? valueSpans[valueSpans.length - 1][1] : 0);
         if (tail.includes("'") || tail.includes('"')) {
           throw new AqlUnsupportedShapeError(
             'An UPDATE payload value could not be read: ' + `'${fragment.trim()}' holds an unterminated literal.`
@@ -929,7 +954,14 @@ class AqlToSqlTranslator {
           const setPairs = this._translateUpdatePayload(updates);
           finalSql =
             `UPDATE ${updateColl} SET ${setPairs}` + finalSql.replace(` FROM ${coll} LET ${varName} = @this`, '');
-          finalSql = finalSql.replaceAll(`${varName}.`, '');
+          // The loop variable's prefix is stripped from the emitted
+          // statement - but NOT from inside a string literal: a value
+          // that holds the prefix (`note: 'a, u.b'`) must survive whole.
+          finalSql = this._replaceOutsideLiterals(
+            finalSql,
+            new RegExp(`${escapeRegExp(varName)}\\.`, 'g'), // nosemgrep: eslint.detect-non-literal-regexp
+            () => ''
+          );
           type = 'update';
         }
       } else if (clause.type === 'REMOVE') {
@@ -937,7 +969,13 @@ class AqlToSqlTranslator {
         if (match) {
           const removeColl = match[2];
           finalSql = `DELETE FROM ${removeColl}` + finalSql.replace(` FROM ${coll} LET ${varName} = @this`, '');
-          finalSql = finalSql.replaceAll(`${varName}.`, '');
+          // The same prefix strip as the UPDATE branch, and with the same
+          // rule: a string literal keeps the prefix it holds.
+          finalSql = this._replaceOutsideLiterals(
+            finalSql,
+            new RegExp(`${escapeRegExp(varName)}\\.`, 'g'), // nosemgrep: eslint.detect-non-literal-regexp
+            () => ''
+          );
           type = 'delete';
         }
       }
@@ -1133,8 +1171,8 @@ class AqlToSqlTranslator {
     // place: the expression paths funnel through here, and the conversion
     // is idempotent (a doubled quote contains no backslash), so nested
     // calls that pass through again change nothing (#2532). The UPDATE
-    // payload's own split is naive - a literal holding a comma breaks it -
-    // and that is a separate defect (#2549).
+    // payload has its own split, which reads the separators outside the
+    // literals (#2564).
     return this._aqlLiteralsToSql(expr);
   }
 

@@ -34,7 +34,8 @@ const translator = new AqlToSqlTranslator([
 // the joined stream, which is what the translation emits (#2529's premise - that
 // they apply per outer iteration - holds only for a correlated subquery).
 
-// The suite with REFINED expectedSql based on MetaAI feedback (159 cases)
+// The suite with REFINED expectedSql based on MetaAI feedback. The run's
+// summary prints the case count: a number in this comment would go stale.
 const testSuite = [
   // --- from admin-dashboard-service.js (19 tests) ---
   {
@@ -304,12 +305,13 @@ const testSuite = [
   },
   {
     description: '[CHS-14] markMessagesAsRead update last viewed',
-    // The UPDATE family returns the updated documents, so the statement
-    // ends with RETURN AFTER - once, after the WHERE ([CHS-12], [CHS-13],
-    // [AUTH-6]). The translator still emits no RETURN clause at all.
+    // The AQL names no RETURN clause, so the statement carries none: the
+    // UPDATE family only ends with RETURN AFTER when the AQL asks for
+    // RETURN NEW/OLD ([CHS-12], [CHS-13], [AUTH-6]). The bind variable
+    // survives the payload split, and the WHERE stays before the SET's
+    // value.
     aql: `FOR edge IN userConversations FILTER edge._from == 'users/123' AND edge._to == 'conversations/abc' UPDATE edge WITH { lastViewedAt: @currentTime } IN userConversations`,
-    expectedSql: `UPDATE userConversations SET lastViewedAt = :currentTime WHERE _from == 'users/123' AND _to == 'conversations/abc' RETURN AFTER`,
-    knownIssue: '#2549'
+    expectedSql: `UPDATE userConversations SET lastViewedAt = :currentTime WHERE _from == 'users/123' AND _to == 'conversations/abc'`
   },
   {
     description: '[CHS-15] getConversationOwnerId',
@@ -1005,6 +1007,32 @@ const testSuite = [
     // translated: the statement must not set a column the AQL never
     // named, and the translator must not crash on it either.
     aql: `UPDATE { _key: 'x', note } IN coll`,
+    expectedError: 'UPDATE payload value could not be read',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2564-5] an UPDATE payload with an empty entry is refused (#2564)',
+    // The payload's entries are the commas outside the literals: an
+    // entry that is not there is not dropped silently - the rest of the
+    // payload would be applied without it.
+    aql: `UPDATE { _key: 'x', , count: 2 } IN coll`,
+    expectedError: 'UPDATE payload value could not be read',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2564-6] a FOR-loop UPDATE value keeps the loop prefix it holds (#2564)',
+    // The loop variable's prefix is stripped from the emitted statement,
+    // but not from inside a string literal: the value survives whole.
+    aql: `FOR u IN users FILTER u.k == 1 UPDATE u WITH { note: 'a, u.b' } IN users`,
+    expectedSql: `UPDATE users SET note = 'a, u.b' WHERE k == 1`
+  },
+  {
+    description: '[#2564-7] an UPDATE payload whose key holds a comma is refused (#2564)',
+    // The key is read outside the literals too: a comma inside the
+    // quoted key is content, and the payload it leaves cannot be read.
+    aql: `UPDATE { _key: 'a,b', note: 'x' } IN coll`,
     expectedError: 'UPDATE payload value could not be read',
     expectedErrorStatus: 400,
     expectedErrorCode: 'aql_unsupported_shape'

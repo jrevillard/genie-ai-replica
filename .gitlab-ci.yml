@@ -5160,9 +5160,15 @@ test:aql-translator:
     # The install is in the script, not in a before_script override: the
     # base's before_script (the workspace reset) is inherited that way.
     - cd components/shared/lib && npm ci
-    - node tests/test-aql-sql-translator-full.js
-    - node tests/test-aql-sql-translator.js
-    - node tests/test-aql-regex-hardening.js
+    # Every suite runs, even when an earlier one fails: a JUnit report
+    # that only exists on a green run is missing exactly when it is
+    # read. The job still fails on the first failure.
+    - |
+      status=0
+      node tests/test-aql-sql-translator-full.js || status=$?
+      node tests/test-aql-sql-translator.js || status=$?
+      node tests/test-aql-regex-hardening.js || status=$?
+      exit $status
   artifacts:
     when: always
     expire_in: *retention_short

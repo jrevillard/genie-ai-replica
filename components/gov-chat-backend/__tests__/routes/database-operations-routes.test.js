@@ -35,7 +35,7 @@ jest.mock('../../services/analytics-service', () => ({
   init: jest.fn().mockResolvedValue(undefined)
 }));
 jest.mock('../../services/query-service', () => ({}));
-jest.mock('../../services/chat-history-service', () => ({}));
+jest.mock('../../src/host/chat/history/chat-history-service', () => ({}));
 jest.mock('../../services/service-category-service', () => ({}));
 jest.mock('../../services/weather-service', () => ({}));
 jest.mock('../../services/translation-service', () => ({}));

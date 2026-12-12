@@ -31,7 +31,7 @@ jest.mock('../../services/session-service', () => ({
 }));
 
 // Mock chat-history-service — the core service under test
-jest.mock('../../services/chat-history-service', () => {
+jest.mock('../../src/host/chat/history/chat-history-service', () => {
   return {
     getUserConversations: jest.fn(),
     createConversation: jest.fn(),
@@ -122,7 +122,7 @@ const { createMockUser } = require('../fixtures/users');
 // Get references to mocked modules
 const tokenVerifier = require('../../src/adapters/keycloak/token-verifier').createTokenVerifier();
 const userProvisioningService = require('../../services/user-provisioning-service');
-const chatHistoryService = require('../../services/chat-history-service');
+const chatHistoryService = require('../../src/host/chat/history/chat-history-service');
 
 const mockUser = createMockUser();
 const validToken = createValidToken();

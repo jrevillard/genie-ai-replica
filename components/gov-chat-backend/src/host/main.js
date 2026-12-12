@@ -752,7 +752,7 @@ async function initializeServices() {
     AdminDashboardService: require('../../services/admin-dashboard-service'),
     AnalyticsService: require('../../services/analytics-service'),
     QueryService: require('../../services/query-service'),
-    ChatHistoryService: require('../../services/chat-history-service'),
+    ChatHistoryService: require('./chat/history/chat-history-service'),
     ServiceCategoryService: require('../../services/service-category-service'),
     LogsService: require('../../services/logs-service'),
     DatabaseOperationsService: require('../../services/database-operations-service'),

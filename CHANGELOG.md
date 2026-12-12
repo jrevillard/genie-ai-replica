@@ -160,7 +160,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   truncated at the token budget; up to N rows were written and discarded"); and the hollow-suite
   gate widens to the stall path — `generation.status: "failed"` whenever ZERO positives were
   kept and the ask wanted positives, abort OR stall (the #2476 gate fired on abort only).
-  `error`/`guidance` stay abort-only; a negatives-only ask (`n_positive: 0`) is untouched.
+  `error`/`guidance` stay abort-only; a negatives-only ask (`n_positive: 0`) is untouched — and no longer
+  badges FAILED on an LLM abort either (the #2476 stamp narrowed with the gate: the ask was met from
+  deterministic fillers, and the tally still records `aborted` + `error` + `guidance` for the outage).
 - **The #2536 residuals are closed — nothing deferred (#2537)**: (1) the direct version-mint endpoint (`POST /api/okf/repos/:repo_id/versions`, trigger manual/crawl) now runs under the SAME per-repo transition gate as publish/retract — a mint racing a publish serializes behind it instead of double-versioning through the self-heal (the wrap lives in the repository controller, never inside `mintVersion`: publish calls it while holding the gate); (2) a structural **hold bound** on repo transitions: past `OKF_TRANSITION_HOLD_BOUND_MS` (default 600000 ms; `0` disables) a wedged transition's CALLER is answered **503 `TRANSITION_HOLD_BOUND`** while the in-flight work continues and the gate stays held until the work actually settles — a timed-out hold can never let a second transition overlap a running one, and a late completion is logged; (3) the ingest worker's private claim mutex consolidated onto the one keyed gate (`services/keyed-gate.js`) — the idiom's last private copy (the backend `query-routes` translation chain was examined and is NOT a keyed-gate candidate: it is a per-request-local sequencer inside one SSE response).
 - **Fixed** the double-publish race: two concurrent publishes of one repository both minted a version and the loser
   answered a raw 500 (#2536, live 2026-12-11 on a 4,342-concept repo — one steward action produced `okf:v1` AND

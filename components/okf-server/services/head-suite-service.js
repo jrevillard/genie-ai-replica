@@ -878,6 +878,36 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
     let genTruncatedCalls = 0;
     let genParseFailures = 0;
     let genRowsDiscarded = 0;
+    // #2589 — ONE builder for the stall story, shared by the grace path and
+    // the cap-exit path (#2589 review): a truncation whose JSON still parsed
+    // must not claim rows were "written and discarded" — the arms split on
+    // whether anything was actually lost.
+    const stallWhy = () => {
+      if (genTruncatedCalls && genParseFailures) {
+        return (
+          'response truncated at the token budget (finish_reason "length") on ' +
+          genTruncatedCalls +
+          ' of ' +
+          genCalls +
+          ' call(s); up to ' +
+          genRowsDiscarded +
+          ' rows were written and discarded'
+        );
+      }
+      if (genTruncatedCalls) {
+        return (
+          'response truncated at the token budget (finish_reason "length") on ' +
+          genTruncatedCalls +
+          ' of ' +
+          genCalls +
+          ' call(s) — the truncated responses still parsed, nothing was discarded'
+        );
+      }
+      if (genParseFailures) {
+        return genParseFailures + ' of ' + genCalls + ' call(s) returned unparseable JSON and were discarded whole';
+      }
+      return null;
+    };
     try {
       // temperature 0.7 (not the extraction default 0.0) — adversarial
       // negatives must VARY generation to generation. Story 1-8f: the ask
@@ -1109,23 +1139,7 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
               // and "the budget cut the JSON mid-row" are different failures
               // with different remedies, and the counters alone could not
               // tell them apart.
-              ...(genTruncatedCalls || genParseFailures
-                ? {
-                    why:
-                      genTruncatedCalls > 0
-                        ? 'response truncated at the token budget (finish_reason "length") on ' +
-                          genTruncatedCalls +
-                          ' of ' +
-                          genCalls +
-                          ' call(s); up to ' +
-                          genRowsDiscarded +
-                          ' rows were written and discarded'
-                        : genParseFailures +
-                          ' of ' +
-                          genCalls +
-                          ' call(s) returned unparseable JSON and were discarded whole'
-                  }
-                : {})
+              ...(stallWhy() ? { why: stallWhy() } : {})
             });
             break;
           }
@@ -1151,7 +1165,15 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
         const unmet = Object.fromEntries(Object.entries(ask).map(([k, v]) => [k, Math.max(0, v - atCap[k])]));
         if (Object.values(unmet).some((v) => v > 0)) {
           genStalled = true;
-          logger.warn('head-suite.generate.call_cap_unmet', { repo_id: repoId, calls: genCalls, unmet });
+          // #2589 review — the cap-exit stall says WHY too: the interleaved
+          // shape (one new row, echo, repeat) lands here, not on the grace
+          // path, and the budget-cut reason must survive the detour.
+          logger.warn('head-suite.generate.call_cap_unmet', {
+            repo_id: repoId,
+            calls: genCalls,
+            unmet,
+            ...(stallWhy() ? { why: stallWhy() } : {})
+          });
         }
       }
     } catch (e) {
@@ -1389,10 +1411,10 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
       parse_failures: genParseFailures,
       rows_discarded: genRowsDiscarded,
       stalled: genStalled,
-      // #2476 — abort != stall: stalled says the model stopped making
+      // #2476/#2590 — abort != stall: stalled says the model stopped making
       // progress; aborted says the CALL THREW. The error (class + message)
       // and the guidance ride the tally only on an abort; status:'failed'
-      // stamps only the HOLLOW abort (the gate above).
+      // stamps the HOLLOW gate (zero positives vs the ask — abort OR stall).
       aborted: genAborted,
       ...(genAborted ? { error: genError, guidance: SUITE_ABORT_GUIDANCE } : {}),
       ...(hollow ? { status: 'failed' } : {}),

@@ -5127,6 +5127,66 @@ describe('#2589/#2590 — the truncation was silent and the hollow stall read as
     expect(suite.payload.generation.truncated_calls).toBe(0);
   });
 
+  it('the CAP-EXIT stall path names the budget cut too — the interleaved shape must not go mute (#2589 review)', async () => {
+    const choiceResponse = (finishReason, content) => ({
+      data: { choices: [{ finish_reason: finishReason, message: { content, model: 'test-model' } }] }
+    });
+    let call = 0;
+    frontmatterService.vllmChatCompletions.mockImplementation(async () => {
+      call += 1;
+      // every call makes progress (one fresh row) but says finish_reason
+      // "length" — the cap exit (60 calls, 60 of the requested 100) lands
+      // on the interleaved shape the grace never sees.
+      return choiceResponse(
+        'length',
+        JSON.stringify({ positive: [{ query: 'unique positive ' + call, reason: 'one per call' }] })
+      );
+    });
+    const suite = await svc.generateSuite('me', { n_positive: 100 }, {});
+    const cap = logger.warn.mock.calls.filter((c) => c[0] === 'head-suite.generate.call_cap_unmet').map((c) => c[1]);
+    expect(cap.length).toBeGreaterThan(0);
+    expect(cap[0].why).toContain('token budget');
+    expect(suite.payload.generation.stalled).toBe(true);
+    expect(suite.payload.generation.truncated_calls).toBe(60);
+    expect(suite.payload.generation.parse_failures).toBe(0);
+  });
+
+  it('an ABORTED NEGATIVES-ONLY suite is not failed — the #2476 stamp narrowed with the gate (pin)', async () => {
+    frontmatterService.vllmChatCompletions.mockRejectedValue(new Error('vllm down'));
+    const suite = await svc.generateSuite('me', { n_positive: 0, n_negative: 2 }, {});
+    const g = suite.payload.generation;
+    expect(g.status).toBeUndefined();
+    expect(g.aborted).toBe(true);
+    expect(g.error).toContain('vllm down');
+    expect(g.guidance).toBeTruthy();
+    expect(suite.payload.negative.length).toBeGreaterThan(0);
+  });
+
+  it('a truncation whose JSON still parsed does not claim rows were "written and discarded" (#2589 review)', async () => {
+    const choiceResponse = (finishReason, content) => ({
+      data: { choices: [{ finish_reason: finishReason, message: { content, model: 'test-model' } }] }
+    });
+    frontmatterService.vllmChatCompletions.mockImplementation(async () =>
+      choiceResponse('length', '{"positive": [{"query": "the only positive", "reason": "sole"}]}')
+    );
+    const suite = await svc.generateSuite(
+      'me',
+      { n_positive: 3, n_negative: 0, n_negative_random: 0, n_meta: 0, n_near_miss: 0 },
+      {}
+    );
+    const stall = logger.warn.mock.calls.filter((c) => c[0] === 'head-suite.generate.no_progress').map((c) => c[1]);
+    expect(stall.length).toBeGreaterThan(0);
+    expect(stall[0].why).toContain('truncated');
+    expect(stall[0].why).not.toContain('up to 0 rows');
+    expect(suite.payload.generation.truncated_calls).toBeGreaterThan(0);
+    expect(suite.payload.generation.parse_failures).toBe(0);
+    expect(suite.payload.generation.rows_discarded).toBe(0);
+    // 1 of 3 positives kept — STALLED, not hollow: the failed stamp is for
+    // ZERO positives; the shortfall lives in requested-vs-kept + stalled.
+    expect(suite.payload.generation.stalled).toBe(true);
+    expect(suite.payload.generation.status).toBeUndefined();
+  });
+
   it('a negatives-only ask (n_positive: 0) that delivers zero positives is NOT hollow — the gate respects the ask', async () => {
     frontmatterService.vllmChatCompletions.mockResolvedValue(llmResponse({ positive: [], negative: [], keywords: [] }));
     const suite = await svc.generateSuite('me', { n_positive: 0, n_negative: 2 }, {});

@@ -30,7 +30,14 @@ const assertPort = (connector, portName, methods) => {
     }
   }
 };
-const QUERY_STORE_METHODS = ['saveQuery', 'updateQuery', 'findQuery', 'removeQuery'];
+const QUERY_STORE_METHODS = [
+  'saveQuery',
+  'updateQuery',
+  'findQuery',
+  'removeQuery',
+  'searchInspectorQueries',
+  'findQueryOwner'
+];
 const QUERY_EDGES_METHODS = ['findStickyGraphs', 'upsertCategoryEdge', 'removeQueryEdges'];
 
 class QueryService {
@@ -1830,89 +1837,29 @@ class QueryService {
 
       logger.info('QueryService.get_queries_for_inspector_start', { options });
 
-      const filterConditions = [];
-
-      if (options.userId) {
-        filterConditions.push(aql`q.userId == ${options.userId}`);
-      }
-
+      // The options are parsed here (an unparsable one filters nothing); the
+      // AQL over the criteria is the query-store port's.
+      const criteria = {};
+      if (options.userId) criteria.userId = options.userId;
       if (options.startDate) {
         const startDate = new Date(options.startDate);
-        if (!isNaN(startDate.getTime())) {
-          filterConditions.push(aql`q.timestamp >= ${startDate.toISOString()}`);
-        }
+        if (!isNaN(startDate.getTime())) criteria.startDate = startDate.toISOString();
       }
-
       if (options.endDate) {
         const endDate = new Date(options.endDate);
-        if (!isNaN(endDate.getTime())) {
-          filterConditions.push(aql`q.timestamp <= ${endDate.toISOString()}`);
-        }
+        if (!isNaN(endDate.getTime())) criteria.endDate = endDate.toISOString();
       }
-
       if (options.minConfidence !== undefined && options.minConfidence !== '') {
         const minConf = parseFloat(options.minConfidence);
-        if (!isNaN(minConf)) {
-          filterConditions.push(aql`q.metadata.confidence_score >= ${minConf}`);
-        }
+        if (!isNaN(minConf)) criteria.minConfidence = minConf;
       }
-
       if (options.maxConfidence !== undefined && options.maxConfidence !== '') {
         const maxConf = parseFloat(options.maxConfidence);
-        if (!isNaN(maxConf)) {
-          filterConditions.push(aql`q.metadata.confidence_score <= ${maxConf}`);
-        }
+        if (!isNaN(maxConf)) criteria.maxConfidence = maxConf;
       }
+      if (options.searchText) criteria.searchText = options.searchText;
 
-      if (options.searchText) {
-        filterConditions.push(aql`LOWER(q.text) LIKE CONCAT("%", LOWER(${options.searchText}), "%")`);
-      }
-
-      filterConditions.push(aql`q.isAnswered == true`);
-
-      let filterQuery;
-      if (filterConditions.length > 0) {
-        filterQuery = aql`FILTER `;
-        for (let i = 0; i < filterConditions.length; i++) {
-          if (i > 0) {
-            filterQuery = aql`${filterQuery} AND `;
-          }
-          filterQuery = aql`${filterQuery} ${filterConditions[i]}`;
-        }
-      } else {
-        filterQuery = aql``;
-      }
-
-      const query = aql`
-        FOR q IN queries
-          ${filterQuery}
-          SORT q.timestamp DESC
-          LIMIT ${offset}, ${limit}
-          RETURN {
-            _key: q._key,
-            userId: q.userId,
-            timestamp: q.timestamp,
-            text: q.text,
-            response: q.response,
-            responseTime: q.responseTime,
-            context: q.context,
-            metadata: q.metadata,
-            userFeedback: q.userFeedback,
-            contextOption: q.contextOption
-          }
-      `;
-
-      const cursor = await this.db.query(query);
-      const queries = await cursor.all();
-
-      const countQuery = aql`
-        FOR q IN queries
-          ${filterQuery}
-          COLLECT WITH COUNT INTO total
-          RETURN total
-      `;
-      const countCursor = await this.db.query(countQuery);
-      const totalCount = (await countCursor.next()) || 0;
+      const { queries, totalCount } = await this.queryStore.searchInspectorQueries(criteria, { limit, offset });
 
       logger.info('QueryService.get_queries_for_inspector_complete', {
         resultCount: queries.length,
@@ -1953,12 +1900,7 @@ class QueryService {
       let userName = null;
       if (queryDoc.userId) {
         try {
-          const userCursor = await this.db.query(aql`
-            FOR u IN users
-              FILTER u._key == ${queryDoc.userId}
-              RETURN { fullName: u.fullName, email: u.email }
-          `);
-          const user = await userCursor.next();
+          const user = await this.queryStore.findQueryOwner(queryDoc.userId);
           if (user) {
             userName = user.fullName || user.email;
           }

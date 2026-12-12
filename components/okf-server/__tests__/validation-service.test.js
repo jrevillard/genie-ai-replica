@@ -114,9 +114,11 @@ describe('#2203 — the near-dup scan at scale', () => {
     });
 
   // One clock-stubbed scan: the yields are counted off the setImmediate spy,
-  // so the assertions hold on any machine speed (no wall-clock timing).
-  const scanWithClock = async (rows, opts, nowFn) => {
-    const nowSpy = jest.spyOn(Date, 'now').mockImplementation(nowFn);
+  // so the assertions hold on any machine speed (no wall-clock timing). The
+  // budget reads the MONOTONIC clock (process.hrtime.bigint), so that is
+  // what the stub drives.
+  const scanWithClock = async (rows, opts, hrFn) => {
+    const hrSpy = jest.spyOn(process.hrtime, 'bigint').mockImplementation(hrFn);
     const spy = jest.spyOn(global, 'setImmediate');
     try {
       spy.mockClear();
@@ -124,7 +126,7 @@ describe('#2203 — the near-dup scan at scale', () => {
       return { res, yields: spy.mock.calls.length };
     } finally {
       spy.mockRestore();
-      nowSpy.mockRestore();
+      hrSpy.mockRestore();
     }
   };
 
@@ -185,7 +187,7 @@ describe('#2203 — the near-dup scan at scale', () => {
     let reads = 0;
     const { res } = await scanWithClock(sameLengthRows(120), {}, () => {
       reads += 1;
-      return reads * 100;
+      return BigInt(reads * 100_000_000); // +100 ms per read
     });
 
     expect(res.comparisons).toBeGreaterThan(1000); // C(120, 2) = 7,140 pairs
@@ -211,7 +213,7 @@ describe('#2203 — the near-dup scan at scale', () => {
     let reads = 0;
     const { res, yields } = await scanWithClock(spacedRows(10), {}, () => {
       reads += 1;
-      return reads * 100; // each read is 100 ms after the last
+      return BigInt(reads * 100_000_000); // +100 ms per read
     });
 
     expect(res.comparisons).toBe(0); // the spacing took the comparisons out
@@ -231,28 +233,33 @@ describe('#2203 — the near-dup scan at scale', () => {
     let reads = 0;
     const { res, yields } = await scanWithClock(sameLengthRows(25), {}, () => {
       reads += 1;
-      return reads <= 26 ? 0 : (reads - 26) * 1000;
+      return reads <= 26 ? 0n : BigInt((reads - 26) * 1_000_000_000);
     });
 
     expect(res.comparisons).toBe(300);
     expect(yields).toBeGreaterThanOrEqual(6);
   });
 
-  test('a clock stepped BACKWARD cannot silence the yields', async () => {
-    // An NTP step backwards mid-scan leaves `now - lastYield` hugely
-    // negative: the budget would never expire again and the scan would hold
-    // the event loop for the rest of its run — the exact 502 this MR fixes.
-    // The trace below steps an hour into the past every 10th read and stays
-    // there (a shifted clock, not a catching-up one): the OLD guard never
-    // yields on it, the backward-aware guard does.
+  test('the yield budget does not depend on the wall clock', async () => {
+    // The wall clock can step backwards (NTP) or stand still (a frozen
+    // host): a budget read from it would either never expire again or
+    // expire on every read — and a scan that stops yielding holds the event
+    // loop for its whole run, the exact 502 this MR fixes. The budget reads
+    // a monotonic clock, so a FROZEN wall clock does not silence it: the
+    // yields below come from the monotonic stub alone.
+    const frozen = Date.now();
+    const nowSpy = jest.spyOn(Date, 'now').mockImplementation(() => frozen);
     let reads = 0;
-    const { yields } = await scanWithClock(sameLengthRows(30), {}, () => {
+    const { yields } = await scanWithClock(sameLengthRows(120), {}, () => {
       reads += 1;
-      const base = reads <= 9 ? reads : reads - 3600000;
-      return base;
+      return BigInt(reads * 100_000_000); // +100 ms per read
     });
 
-    expect(yields).toBeGreaterThan(0);
+    try {
+      expect(yields).toBeGreaterThan(0);
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 
   test('the paged load walks the concept_id keyset, not an offset', async () => {
@@ -277,15 +284,59 @@ describe('#2203 — the near-dup scan at scale', () => {
     const prev = db.query.getMockImplementation();
     db.query.mockImplementation(async (text, binds) => {
       calls.push({ text: String(text), binds });
-      return { all: async () => (calls.length === 1 ? page1 : page2) };
+      if (String(text).includes('COLLECT WITH COUNT')) return { all: async () => [401] };
+      return {
+        all: async () => (calls.filter((c) => !c.text.includes('COLLECT WITH COUNT')).length === 1 ? page1 : page2)
+      };
     });
     try {
       await validationService.getValidationReport('repo-1');
 
-      expect(calls.length).toBe(2);
-      expect(calls[1].text).toContain('m.concept_id > @last');
-      expect(calls[1].text).not.toContain('@offset');
-      expect(calls[1].binds.last).toBe('c0399'); // the last id of page 1
+      const pages = calls.filter((c) => !c.text.includes('COLLECT WITH COUNT'));
+      expect(pages.length).toBe(2);
+      expect(pages[1].text).toContain('m.concept_id > @last');
+      expect(pages[1].text).not.toContain('@offset');
+      expect(pages[1].binds.last).toBe('c0399'); // the last id of page 1
+    } finally {
+      db.query.mockImplementation(prev);
+    }
+  });
+
+  test('a corpus the load could NOT cover is reported as partial', async () => {
+    // The keyset skips a meta row whose concept_id is missing or duplicated
+    // (it sorts before every string / the strict '>' passes it), and the
+    // corpus can change between the pages. Either way the report covers
+    // LESS than the repository — the payload must say so (load_complete:
+    // false) instead of passing a partial corpus off as the whole one.
+    const prev = db.query.getMockImplementation();
+    db.query.mockImplementation(async (text) => {
+      if (String(text).includes('COLLECT WITH COUNT')) return { all: async () => [3] };
+      return {
+        all: async () => [
+          {
+            concept_id: 'c1',
+            title: 'T',
+            is_index: false,
+            links: [],
+            issues: [],
+            sources: null,
+            body_head: 'x',
+            body_len: 10
+          }
+        ]
+      };
+    });
+    try {
+      const report = await validationService.getValidationReport('repo-1');
+
+      expect(report.load_complete).toBe(false);
+      expect(report.rows_loaded).toBe(1);
+      expect(report.rows_eligible).toBe(3);
+      const { logger } = require('../shared-lib/logger');
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.stringContaining('the loaded corpus is smaller than the eligible one'),
+        expect.objectContaining({ repo_id: 'repo-1', loaded: 1, eligible: 3 })
+      );
     } finally {
       db.query.mockImplementation(prev);
     }

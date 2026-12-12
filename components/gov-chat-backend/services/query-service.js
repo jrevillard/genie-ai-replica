@@ -30,13 +30,6 @@ const assertPort = (connector, portName, methods) => {
     }
   }
 };
-const QUERY_DISCOVERY_METHODS = [
-  'findSavedQueries',
-  'findSimilarQueries',
-  'findPopularQueries',
-  'findRecentQueries',
-  'findRecommendedTexts'
-];
 
 class QueryService {
   constructor() {
@@ -183,7 +176,13 @@ class QueryService {
       this.queryDiscovery = require('../src/adapters/arangodb/query-discovery').createQueryDiscovery({
         getDb: () => this.db
       });
-      assertPort(this.queryDiscovery, 'query-discovery', QUERY_DISCOVERY_METHODS);
+      assertPort(this.queryDiscovery, 'query-discovery', [
+        'findSavedQueries',
+        'findSimilarQueries',
+        'findPopularQueries',
+        'findRecentQueries',
+        'findRecommendedTexts'
+      ]);
       this.queries = this.db.collection('queries');
       this.initialized = true;
       logger.info('QueryService initialized successfully');

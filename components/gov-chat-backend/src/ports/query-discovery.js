@@ -20,6 +20,6 @@
 //   Query texts from other users that share a category or a service with the
 //   caller's history, at most `limit`, in random order.
 //
-// Implemented by adapters/arangodb/query-discovery; injected by the host.
-//   The words match LITERALLY: LIKE metacharacters in them are not wildcards.
+// Implemented by adapters/arangodb/query-discovery. The host will inject it
+// once the legacy service moves; for now the service wires it itself.
 module.exports = {};

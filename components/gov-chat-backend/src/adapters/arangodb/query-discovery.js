@@ -17,7 +17,7 @@ function createQueryDiscovery({ getDb }) {
       // Page and count are independent: one latency unit, not two.
       const [queries, totals] = await Promise.all([
         all(aql`
-          FOR q IN queries
+          FOR q IN queries // the literal: an interpolated name becomes a bind value
             FILTER q.userId == ${userId}
             FILTER q.metadata.isSaved == true
             SORT q.timestamp DESC
@@ -25,7 +25,7 @@ function createQueryDiscovery({ getDb }) {
             RETURN q
         `),
         all(aql`
-          FOR q IN queries
+          FOR q IN queries // the literal: an interpolated name becomes a bind value
             FILTER q.userId == ${userId}
             FILTER q.metadata.isSaved == true
             COLLECT WITH COUNT INTO total
@@ -39,7 +39,7 @@ function createQueryDiscovery({ getDb }) {
       // A literal, not a wildcard: the words come from a user's text.
       const words = rawWords.map(escapeLikePattern);
       return all(aql`
-        FOR q IN queries
+        FOR q IN queries // the literal: an interpolated name becomes a bind value
           LET score = (
             FOR word IN ${words}
               FILTER LOWER(q.text) LIKE CONCAT("%", word, "%")
@@ -54,7 +54,7 @@ function createQueryDiscovery({ getDb }) {
 
     async findPopularQueries(limit) {
       return all(aql`
-        FOR q IN queries
+        FOR q IN queries // the literal: an interpolated name becomes a bind value
           COLLECT text = q.text WITH COUNT INTO count
           SORT count DESC
           LIMIT ${limit}
@@ -64,7 +64,7 @@ function createQueryDiscovery({ getDb }) {
 
     async findRecentQueries(userId, limit) {
       return all(aql`
-        FOR q IN queries
+        FOR q IN queries // the literal: an interpolated name becomes a bind value
           FILTER q.userId == ${userId}
           SORT q.timestamp DESC
           LIMIT ${limit}
@@ -75,7 +75,7 @@ function createQueryDiscovery({ getDb }) {
     async findRecommendedTexts({ userId, categories, services, limit }) {
       return all(aql`
         LET categorySimilar = (
-          FOR q IN queries
+          FOR q IN queries // the literal: an interpolated name becomes a bind value
             FILTER q.userId != ${userId}
             FILTER q.categoryId IN ${categories}
             SORT q.timestamp DESC
@@ -84,7 +84,7 @@ function createQueryDiscovery({ getDb }) {
         )
 
         LET serviceSimilar = (
-          FOR q IN queries
+          FOR q IN queries // the literal: an interpolated name becomes a bind value
             FILTER q.userId != ${userId}
             FILTER q.serviceId IN ${services}
             SORT q.timestamp DESC

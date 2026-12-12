@@ -33,10 +33,6 @@ describe('decideBackend', () => {
     it.each([undefined, ''])('treats %p as auto (the service env default)', (requestedBackend) => {
       expect(decide(requestedBackend)).toBe(BACKEND_DECISION.PROBE_GPU_THEN_CPU);
     });
-
-    it('is called with no argument at all', () => {
-      expect(decideBackend()).toBe(BACKEND_DECISION.PROBE_GPU_THEN_CPU);
-    });
   });
 
   describe('invalid values are refused', () => {

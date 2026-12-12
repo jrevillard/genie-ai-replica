@@ -48,12 +48,10 @@ const DEFAULT_REQUESTED_BACKEND = 'auto';
  *   deployment set it. Undefined or empty means `auto`, the same default the
  *   service applies when it reads the environment; any other value
  *   (null included) is matched exactly and refused if unknown.
- * @returns {string} One of the BACKEND_DECISION values. Called with no
- *   argument at all, the defaults (no GPU API named, `auto`) yield
- *   BACKEND_DECISION.PROBE_GPU_THEN_CPU. BACKEND_DECISION.INVALID is the
- *   refusal: the caller reports it with the value it received.
+ * @returns {string} One of the BACKEND_DECISION values. BACKEND_DECISION.INVALID
+ *   is the refusal: the caller reports it with the value it received.
  */
-function decideBackend({ gpuApiConfigured, requestedBackend } = {}) {
+function decideBackend({ gpuApiConfigured, requestedBackend }) {
   // A configured GPU API outranks the knob AND its validation: the knob is
   // not consulted at all on this branch.
   if (gpuApiConfigured) return BACKEND_DECISION.GPU;

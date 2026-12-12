@@ -4,10 +4,13 @@
 // logging.
 //
 // @typedef {Object} ActiveUsers
-// The definition this port implements is MONTHLY ACTIVE USERS: a distinct user
-// with at least one session STARTED inside the window. A user whose session is
-//   (countActiveUsersInLastDay below is that open-session-aware definition.)
-// open-session-aware definition).
+// Two definitions live here, each named by its method:
+// - countUniqueActiveUsers is MONTHLY ACTIVE USERS: a distinct user with at
+//   least one session STARTED inside the window (a session still open but
+//   started before it does not count);
+// - countActiveUsersInLastDay is the admin dashboard's other definition: a
+//   distinct user with a session started in the last day OR still marked
+//   active.
 // @property {(startDate: string, endDate?: string|null) => Promise<number>} countUniqueActiveUsers
 //   Distinct users with a session starting at or after startDate (ISO string),
 //   and before endDate when it is given. An omitted endDate leaves the upper

@@ -138,6 +138,7 @@ retriever and the Lab together — exactly as one .env line does in Compose. */ 
     (dict "name" "OKF_TOPIC_LINK_HEARTBEAT_MS" "value" "")
     (dict "name" "OKF_TOPIC_LINK_HEARTBEAT_FRESH_MS" "value" "")
     (dict "name" "OKF_LLM_CALL_BUDGET_MS" "value" "")
+    (dict "name" "OKF_TRANSITION_HOLD_BOUND_MS" "value" "")
     (dict "name" "OKF_INGEST_WORKER_REAP_GRACE_MS" "value" "3600000")
     (dict "name" "OKF_INGEST_WORKER_MAX_CLAIMS" "value" "8")
     (dict "name" "DATAPREP_URL" "value" "http://dataprep:5000")

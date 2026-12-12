@@ -1231,6 +1231,11 @@ services:
       # effective default x5 for its head-suite asks. Empty passthrough: unset,
       # the code default applies.
       - OKF_LLM_CALL_BUDGET_MS=${OKF_LLM_CALL_BUDGET_MS:-}
+      # #2537 — the repo-transition hold bound (see the `env` template block
+      # near OKF_TOPIC_LINK_*). Empty passthrough: unset, the code default
+      # (600000) applies. Compose has no env_file:, so without this line an
+      # operator's .env value never reaches the container (AC9).
+      - OKF_TRANSITION_HOLD_BOUND_MS=${OKF_TRANSITION_HOLD_BOUND_MS:-}
 
       # #2196 — the topic-link LEASE: the run leaves a lease on the repository
       # so a second instance cannot resume a live run. The refresh interval is

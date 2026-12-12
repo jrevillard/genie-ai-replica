@@ -38,7 +38,6 @@ jest.mock('../../src/host/identity/user-profile-service', () => ({}));
 jest.mock('../../src/host/admin/analytics-service', () => ({}));
 jest.mock('../../src/host/admin/admin-dashboard-service', () => ({}));
 jest.mock('../../src/host/chat/query-service', () => ({}));
-jest.mock('../../services/chat-history-service', () => ({}));
 jest.mock('../../src/host/catalog/service-category-service', () => ({}));
 jest.mock('../../src/host/admin/logs-service', () => ({}));
 jest.mock('../../src/host/weather/weather-service', () => ({}));
@@ -46,6 +45,7 @@ jest.mock('../../src/host/admin/database-operations-service', () => ({}));
 jest.mock('../../src/host/chat/translation-service', () => ({}));
 jest.mock('../../src/host/identity/user-provisioning-service', () => ({ initialize: jest.fn() }));
 jest.mock('../../src/host/admin/security-scan-service', () => ({}));
+jest.mock('../../src/host/chat/history/chat-history-service', () => ({}));
 jest.mock(
   '../../src/host/http/controllers/analyticsController',
   () =>

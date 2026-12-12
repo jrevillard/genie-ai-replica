@@ -499,7 +499,7 @@ Key functions:
 - `getTimeSeriesData`: OPEA usage trends over time
 
 ### Chat History Service
-**File**: `chat-history-service.js`
+**File**: `../src/host/chat/history/chat-history-service.js`
 **Type**: Singleton Service
 **OPEA Integration**: Manages conversation persistence
 

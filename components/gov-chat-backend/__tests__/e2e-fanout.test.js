@@ -85,7 +85,6 @@ jest.mock('../src/host/http/middleware/keycloak-auth-middleware', () => ({
 // Heavy services loaded by index.js (unused by the stream route).
 jest.mock('../src/host/admin/analytics-service', () => ({ recordQuery: jest.fn(), recordFeedback: jest.fn() }));
 jest.mock('../src/host/identity/user-profile-service', () => ({}));
-jest.mock('../services/chat-history-service', () => ({}));
 jest.mock('../src/host/catalog/service-category-service', () => ({}));
 jest.mock('../src/host/admin/database-operations-service', () => ({}));
 jest.mock('../src/host/admin/admin-dashboard-service', () => ({ getSystemHealth: jest.fn() }));
@@ -99,6 +98,7 @@ jest.mock('../src/host/admin/security-scan-service', () => ({
   endSession: jest.fn(),
   createSession: jest.fn()
 }));
+jest.mock('../src/host/chat/history/chat-history-service', () => ({}));
 jest.mock('../src/host/identity/user-provisioning-service', () => ({
   provisionUser: jest.fn(),
   initialize: jest.fn(),

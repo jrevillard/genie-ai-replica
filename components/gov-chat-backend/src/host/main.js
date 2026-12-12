@@ -752,13 +752,13 @@ async function initializeServices() {
     AnalyticsService: require('./admin/analytics-service'),
     AdminDashboardService: require('./admin/admin-dashboard-service'),
     QueryService: require('./chat/query-service'),
-    ChatHistoryService: require('../../services/chat-history-service'),
     ServiceCategoryService: require('./catalog/service-category-service'),
     LogsService: require('./admin/logs-service'),
     WeatherService: require('./weather/weather-service'),
     DatabaseOperationsService: require('./admin/database-operations-service'),
     TranslationService: require('./chat/translation-service'),
-    SecurityScanService: require('./admin/security-scan-service')
+    SecurityScanService: require('./admin/security-scan-service'),
+    ChatHistoryService: require('./chat/history/chat-history-service')
   };
 
   const importService = (name) => {

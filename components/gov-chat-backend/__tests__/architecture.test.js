@@ -29,7 +29,7 @@ const LEGACY_ALLOWLIST = [
 const KNOWN_ADAPTER_IMPORTERS = [];
 // C4 ratchet: host -> legacy edges that exist today, one per line, each
 // removed by the MR that migrates the target. Equality-pinned like C3.
-const KNOWN_HOST_LEGACY_IMPORTS = ['src/host/main.js -> services/chat-history-service'];
+const KNOWN_HOST_LEGACY_IMPORTS = [];
 // Non-literal requires (deliberate plugin-style loading of routes and
 // services by name) that exist under src today, one file per line. Shrinks
 // only: convert a loader to a static map and remove its line.

@@ -73,11 +73,11 @@ jest.mock(
 jest.mock('../../src/host/admin/analytics-service', () => ({}));
 jest.mock('../../src/host/identity/user-profile-service', () => ({}));
 jest.mock('../../src/host/chat/query-service', () => ({}));
-jest.mock('../../services/chat-history-service', () => ({}));
 jest.mock('../../src/host/catalog/service-category-service', () => ({}));
 jest.mock('../../src/host/weather/weather-service', () => ({}));
 jest.mock('../../src/host/chat/translation-service', () => ({}));
 jest.mock('../../src/host/admin/database-operations-service', () => ({}));
+jest.mock('../../src/host/chat/history/chat-history-service', () => ({}));
 
 // Mock keycloak-auth-middleware — allow pass-through, override for 401/403 tests
 jest.mock('../../src/host/http/middleware/keycloak-auth-middleware', () => ({

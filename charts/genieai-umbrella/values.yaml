@@ -392,6 +392,13 @@ data:
     # for an existing deployment, migrated collection by collection.
     # Compose uses `genie-ai` (docker-compose.yaml) — an intentional
     # divergence, declared in scripts/ci/config-parity-allowlist.json.
+    # RESIDUAL (#2457): a database-level grant on _system reaches EVERY
+    # database (ArangoDB folds _system into collection access), so the
+    # per-service users' grants also cover the agent store. dataprep and
+    # okf-server need database-level rw for their ingest/settle DDL, so
+    # nothing narrower exists while the corpus lives in _system; a
+    # dedicated corpus database is the fix, a deployment migration of
+    # its own.
     database: _system
     storageSize: 50Gi
     # Covers the dbserver AND the agency volume (the agency keeps its own size only).

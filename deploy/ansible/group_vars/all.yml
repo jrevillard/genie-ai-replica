@@ -173,7 +173,6 @@ document_repository_arango_password: ""
 dataprep_arango_password: ""
 retrieval_service_arango_password: ""
 okf_server_arango_password: ""
-retriever_arango_password: ""
 # The retrieval-service the agent reads the corpus behind (ADR agentic-018
 # T5). The default is the in-stack service's address; override per venue.
 agent_retrieval_service_url: ""

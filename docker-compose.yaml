@@ -733,8 +733,14 @@ services:
     environment:
       - ARANGO_URL=http://arango-vector-db:8529
       - ARANGO_DB=${ARANGO_DB:-genie-ai}
-      - ARANGO_USER=${BACKEND_ARANGO_USERNAME:-backend}
-      - ARANGO_PASSWORD=${BACKEND_ARANGO_PASSWORD}
+      # Root, deliberately: this one-shot CREATES the collections and the
+      # indexes the per-service users are later granted on, and it runs
+      # BEFORE provision-service-users (which depends on it) - the
+      # per-service users do not exist yet, and DDL needs database-level rw
+      # anyway (measured on ArangoDB 3.12). The least-privilege identities
+      # are the services' runtime ones.
+      - ARANGO_USER=${ARANGO_USER:-root}
+      - ARANGO_PASSWORD=${ARANGO_PASSWORD}
     deploy:
       replicas: 1
       placement:
@@ -855,6 +861,11 @@ services:
       db-migrations:
         condition: service_completed_successfully
       backend-init:
+        condition: service_completed_successfully
+      provision-service-users:
+        # Compose-only boot ordering (Swarm strips depends_on): the service's
+        # Arango user and its grants exist before it starts. In Swarm the
+        # one-shot runs as a separate stack service first.
         condition: service_completed_successfully
     restart: unless-stopped
     build:
@@ -1091,6 +1102,11 @@ services:
     depends_on:
       keycloak-config:
         condition: service_healthy
+      provision-service-users:
+        # Compose-only boot ordering (Swarm strips depends_on): the service's
+        # Arango user and its grants exist before it starts. In Swarm the
+        # one-shot runs as a separate stack service first.
+        condition: service_completed_successfully
     restart: unless-stopped
     build:
       context: components/
@@ -1962,6 +1978,12 @@ services:
         max_attempts: 10
 
   retrieval-service:
+    depends_on:
+      provision-service-users:
+        # Compose-only boot ordering (Swarm strips depends_on): the service's
+        # Arango user and its grants exist before it starts. In Swarm the
+        # one-shot runs as a separate stack service first.
+        condition: service_completed_successfully
     # The in-house retrieval service (ADR agentic-018 T5, issue #2411): the
     # ported retrieval stages — dense + BM25 + RRF fusion + enrichment —
     # behind a versioned contract (POST /v1/retrieve, POST /v1/read) on
@@ -1994,7 +2016,9 @@ services:
       # is the deployment's corpus credential (the same default every
       # corpus reader carries).
       - ARANGO_URL=${ARANGO_URL:-http://arango-vector-db:8529}
-      - ARANGO_USER=${RETRIEVAL_SERVICE_ARANGO_USERNAME:-retrieval-service}
+      # The service reads ARANGO_USERNAME (retrieval_service/config.py), not
+      # the ARANGO_USER spelling the Node services share.
+      - ARANGO_USERNAME=${RETRIEVAL_SERVICE_ARANGO_USERNAME:-retrieval-service}
       - ARANGO_PASSWORD=${RETRIEVAL_SERVICE_ARANGO_PASSWORD}
       - ARANGO_DB=${ARANGO_DB:-genie-ai}
       # The model-service endpoints, the SAME spellings the agent lane and
@@ -2275,6 +2299,11 @@ services:
         condition: service_healthy
       document-repository-init:
         condition: service_completed_successfully
+      provision-service-users:
+        # Compose-only boot ordering (Swarm strips depends_on): the service's
+        # Arango user and its grants exist before it starts. In Swarm the
+        # one-shot runs as a separate stack service first.
+        condition: service_completed_successfully
     restart: unless-stopped
     build:
       context: components/
@@ -2286,6 +2315,7 @@ services:
     image: ${GENIE_AI_DOCUMENT_REPOSITORY_IMAGE:-${GENIE_AI_REGISTRY:-registry.gitlab.com/international-telecommunications-union/genie-ai}/genie-ai-document-repository}:${GENIE_AI_DOCUMENT_REPOSITORY_IMAGE_TAG:-${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-latest}}}
     environment:
       # Secrets (required, no defaults in code)
+      - ARANGO_USER=${DOCUMENT_REPOSITORY_ARANGO_USERNAME:-document-repository}
       - ARANGO_PASSWORD=${DOCUMENT_REPOSITORY_ARANGO_PASSWORD}
       - ARANGO_DB=${ARANGO_DB:-genie-ai}
       - ARANGO_URL=http://arango-vector-db:8529
@@ -3147,6 +3177,11 @@ services:
         condition: service_healthy
       keycloak:
         condition: service_healthy
+      provision-service-users:
+        # Compose-only boot ordering (Swarm strips depends_on): the service's
+        # Arango user and its grants exist before it starts. In Swarm the
+        # one-shot runs as a separate stack service first.
+        condition: service_completed_successfully
     restart: unless-stopped
     build:
       context: .
@@ -3414,6 +3449,11 @@ services:
     depends_on:
       arango-vector-db:
         condition: service_healthy
+      provision-service-users:
+        # Compose-only boot ordering (Swarm strips depends_on): the service's
+        # Arango user and its grants exist before it starts. In Swarm the
+        # one-shot runs as a separate stack service first.
+        condition: service_completed_successfully
     restart: unless-stopped
     build:
       context: .
@@ -3426,8 +3466,11 @@ services:
       # ArangoDB connection
       ARANGO_URL: http://arango-vector-db:8529
       ARANGO_DB: ${ARANGO_DB:-genie-ai}
-      ARANGO_USER: ${RETRIEVER_ARANGO_USERNAME:-retrieval-service}
-      ARANGO_PASSWORD: ${RETRIEVER_ARANGO_PASSWORD}
+      # The retriever reads ARANGO_USERNAME (genie-ai-overlay/retriever/config.py).
+      # Same user as retrieval-service, so same password variable - one
+      # password for one user, never two variables that must be kept equal.
+      ARANGO_USERNAME: ${RETRIEVER_ARANGO_USERNAME:-retrieval-service}
+      ARANGO_PASSWORD: ${RETRIEVAL_SERVICE_ARANGO_PASSWORD}
       ARANGO_GRAPH_NAME: ${ARANGO_GRAPH_NAME:-GRAPH}
       # Vector search tuning
       RETRIEVER_COMPONENT_NAME: GENIE_RETRIEVER_ARANGODB

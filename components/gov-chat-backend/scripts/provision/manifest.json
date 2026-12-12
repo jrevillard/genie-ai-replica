@@ -1,5 +1,5 @@
 {
-  "_comment": "Per-service ArangoDB users (ADR agentic-018 T15, #2457). Read by 2026-12-12-service-users.js and by the deployment templates (compose env rows, chart arangoCredentials values). database 'corpus' resolves at run time from ARANGO_DB. ddl true: the owner's schema is created by this tier's ddl/<owner>.js. databaseGrant: the database-level access level (default ro); an owner keeps rw only while its DDL or its ingest-time schema creation needs it - measured on ArangoDB 3.12, collection-level rw never allows create/rename/index. collections: the serving grants, collection -> 'rw' | 'ro'.",
+  "_comment": "Per-service ArangoDB users (ADR agentic-018 T15, #2457). Read by 2026-12-12-service-users.js and by the deployment templates (compose env rows, chart arangoCredentials values). database 'corpus' resolves at run time from ARANGO_DB. ddl true: the owner's schema is created by this tier's ddl/<owner>.js. databaseGrant: the database-level access level (default ro); an owner keeps rw only while its DDL or its ingest-time schema creation needs it - measured on ArangoDB 3.12, collection-level rw never allows create/rename/index. collections: the serving grants, collection -> 'rw' | 'ro'. RESIDUAL: on a deployment whose corpus database is _system (the chart default), a database-level grant reaches EVERY database (User::collectionAuthLevel folds _system in) - so dataprep/okf-server's rw (their ingest/settle DDL needs it) also covers the agent store, and retrieval-service's ro can read it. The fix is a dedicated corpus database, a deployment migration of its own (documented in charts/genieai-umbrella/values.yaml at data.arangodb.database).",
   "users": {
     "backend": {
       "passwordEnv": "BACKEND_ARANGO_PASSWORD",
@@ -87,7 +87,7 @@
         "okf_async_jobs": "rw",
         "okf_conversion_arms": "rw",
         "okf_repo_frontmatter": "rw",
-        "okf_repo_frontmatter_summary": "rw",
+        "okf_repositories_frontmatter_summary": "rw",
         "okf_model_configs": "rw",
         "okf_studio_drafts": "rw",
         "okf_head_test_runs": "rw"

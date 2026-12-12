@@ -1,9 +1,8 @@
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
-// Ensures the four OKF control-plane collections exist in the same ArangoDB
-// database as the graphs (ADR-okf-018), with app-layer indexes — via the SHARED
-// db-connection-service. Called once on boot (fire-and-forget — must NOT crash
-// boot if Arango is momentarily down; the shared service handles reconnection).
+// The OKF control-plane schema's definitions, in the same ArangoDB database as
+// the graphs (ADR-okf-018) — created by the migrate tier, DEMANDED at boot by
+// assertSchema (#2457: the serving credential holds no DDL rights).
 
 const dbService = require('../shared-lib/db-connection-service');
 
@@ -103,6 +102,16 @@ const INDEXES = {
 // bootstrap must NEVER create them. `files` is queried by okf-server on hot
 // paths (the mint Pending-zip gate and the ingest worker filter by repo_id
 // on every poll); without the index those full-scan the files collection.
+// Collections the OKF services touch besides the control plane (the
+// migrate tier creates them too - scripts/provision/ddl/okf-server.js).
+const EXTRA_COLLECTIONS = [
+  'okf_repo_frontmatter',
+  'okf_repositories_frontmatter_summary',
+  'okf_model_configs',
+  'okf_studio_drafts',
+  'okf_head_test_runs'
+];
+
 const EXTERNAL_INDEXES = {
   // okf_repo_id: the stamp producer-service writes on SOURCE documents. PII
   // discovery unions it with repo_id (services/pii-service.js discoverRepoFiles)
@@ -138,7 +147,7 @@ async function getDb() {
 async function assertSchema() {
   const db = await getDb();
   const existing = new Set((await db.listCollections()).map((c) => c.name));
-  const missing = COLLECTIONS.filter((name) => !existing.has(name));
+  const missing = [...COLLECTIONS, ...EXTRA_COLLECTIONS].filter((name) => !existing.has(name));
   if (missing.length) {
     throw new Error(
       `the OKF schema is not provisioned (missing: ${missing.join(', ')}): ` +
@@ -160,7 +169,7 @@ async function assertSchema() {
       }
     }
   }
-  return COLLECTIONS;
+  return [...COLLECTIONS, ...EXTRA_COLLECTIONS];
 }
 
-module.exports = { assertSchema, COLLECTIONS, INDEXES, EXTERNAL_INDEXES };
+module.exports = { assertSchema, COLLECTIONS, EXTRA_COLLECTIONS, INDEXES, EXTERNAL_INDEXES };

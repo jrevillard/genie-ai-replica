@@ -237,7 +237,10 @@ metadata:
           {{- if and $arangodb.enabled (eq true $okfTier.enabled) }}{{- $credentialConsumers = append $credentialConsumers "okfServer" }}{{- end }}
           {{- range $key := $credentialConsumers }}
           {{- $cred := index $arangoCredentials $key | default dict }}
-          required_secrets="$required_secrets {{ $cred.secretName | default (printf "arango-%s-secret" $key) }}"
+          {{- /* the same derivation the workloads and the provisioner use: the
+            USER name, never the camelCase values key */}}
+          {{- $user := $cred.user | default $key }}
+          required_secrets="$required_secrets {{ $cred.secretName | default (printf "arango-%s-secret" $user) }}"
           {{- end }}
           for name in $required_secrets; do
             kubectl get secret "$name" -n "$ns" >/dev/null 2>&1 || missing="$missing $name"

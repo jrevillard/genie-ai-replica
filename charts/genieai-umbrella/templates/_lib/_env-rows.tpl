@@ -278,8 +278,12 @@ Args: root, credential (a key of data.arangodb.arangoCredentials), userVar (the 
 {{- $credentials := $arangodb.arangoCredentials | default dict -}}
 {{- $cred := index $credentials .credential | default dict -}}
 {{- $user := $cred.user | default .credential -}}
-{{- $secret := $cred.secretName | default (printf "arango-%s-secret" .credential) -}}
-{{- $key := $cred.passwordKey | default (printf "%s_ARANGO_PASSWORD" (upper .credential)) -}}
+{{- /* The defaults derive from the USER name - the same rule the provisioner
+  manifest follows (<USER with '-' as '_', upper>_ARANGO_PASSWORD,
+  arango-<user>-secret): a cleared value must never make the workload read a
+  Secret the provisioner does not write. */ -}}
+{{- $secret := $cred.secretName | default (printf "arango-%s-secret" $user) -}}
+{{- $key := $cred.passwordKey | default (printf "%s_ARANGO_PASSWORD" (upper (replace "-" "_" $user))) -}}
 {{- $userVar := .userVar | default "ARANGO_USER" -}}
 {{- list
     (dict "name" $userVar "value" $user)

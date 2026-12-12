@@ -75,11 +75,10 @@
   fail-soft-skipped until an overlay materializes it. The same Secret the
   legacy retriever's template reads. */ -}}
 {{- $okfIdentitySecretEnv := list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "OKF_IDENTITY_CLIENT_SECRET" "secret" "okf-identity-secret" "key" "OKF_IDENTITY_CLIENT_SECRET" "optional" true) | fromJson) -}}
-{{- /* The corpus credential: the deployment service credential the whole
-  serving set is scoped to. The least-privilege per-service user lands with
-  slice #2457; until then the corpus credential the other corpus readers
-  use (the same Secret row the legacy retriever's template carries). */ -}}
-{{- $secretEnv := include "genieai-umbrella.arangoCredentialEnv" (dict "root" . "credential" "retrievalService") | fromJsonArray -}}
+{{- /* The corpus credential: the least-privilege retrieval-service user
+  (#2457) - read-only at database level, so the read-only assertion at
+  startup passes. The legacy retriever carries the same user and Secret. */ -}}
+{{- $secretEnv := include "genieai-umbrella.arangoCredentialEnv" (dict "root" . "credential" "retrievalService" "userVar" "ARANGO_USERNAME") | fromJsonArray -}}
 {{- $gpuSecretEnv := include "genieai-umbrella.gpuApiKeyEnv" (dict "keys" (list "OPENAI_API_KEY" "VLLM_API_KEY")) | fromJsonArray -}}
 {{- /* The operator's own env rows (retrieval.server.env): the surface every
   override is set through, merged LAST (the operator's row wins). */ -}}
@@ -88,9 +87,9 @@
   Only the stages the service carries are forwarded: the traversal,
   fan-out, routing and summarizer knobs stay the legacy lane's own.
 
-  ARANGO_USERNAME renders the corpus credential the other corpus readers
-  render (the least-privilege per-service user lands with slice #2457); a
-  deployment that names a dedicated user today overrides the row through
+  ARANGO_USERNAME renders the corpus credential (the least-privilege
+  per-service user, #2457) under the spelling this service's config reads;
+  a deployment that names a dedicated user overrides the row through
   retrieval.server.env — the only override surface, the same rule the
   agent tier's agent.server.env rows carry. */ -}}
 {{- $derivedEnv := list

@@ -23,8 +23,15 @@ def test_recall_at_k_ignores_order_beyond_the_cut():
     assert recall_at_k(["a", "b"], ["b", "a"], 2) == 1.0
 
 
-def test_recall_at_k_is_vacuous_for_k_zero():
+def test_recall_at_k_is_vacuous_for_an_empty_exact_set():
     assert recall_at_k(["a"], ["b"], 0) == 1.0
+    assert recall_at_k([], ["b"], 5) == 1.0
+
+
+def test_recall_at_k_denominator_is_the_exact_set_available():
+    # A collection smaller than k: every exact neighbour returned -> 1.0,
+    # not 2/100.
+    assert recall_at_k(["a", "b"], ["a", "b"], 100) == 1.0
 
 
 def test_percentile_is_nearest_rank():

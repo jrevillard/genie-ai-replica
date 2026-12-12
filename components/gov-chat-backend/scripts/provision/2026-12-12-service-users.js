@@ -77,18 +77,25 @@ async function up(db, { manifestPath = MANIFEST_PATH } = {}) {
 
   for (const [user, owner] of Object.entries(manifest.users)) {
     await ensureUser(db, user, passwords[user]);
-    if (owner.ddl) {
-      // The DDL runs while the user holds database-level rw; the serving
-      // grants below narrow it back for an owner that serves read-only.
-      await db.setUserAccessLevel(user, { database, grant: 'rw' });
-      const modulePath = path.join(__dirname, owner.ddlModule);
-      await require(modulePath).up(db, database);
-    }
     const serving = rows
       .filter((row) => row.user === user)
       .map(({ database: dbName, collection, grant }) => ({ database: dbName, collection, grant }));
+    let ddlFailure = null;
+    if (owner.ddl) {
+      // The DDL runs while the user holds database-level rw; the serving
+      // grants below narrow it back. A failed DDL must STILL narrow - the
+      // user would otherwise keep rw until a later successful run.
+      await db.setUserAccessLevel(user, { database, grant: 'rw' });
+      const modulePath = path.join(__dirname, owner.ddlModule);
+      try {
+        await require(modulePath).up(db, database);
+      } catch (err) {
+        ddlFailure = err;
+      }
+    }
     const result = await setGrants(db, user, serving);
     console.log(`  ${user}: ${result.applied} grant(s) set, ${result.cleared} cleared`);
+    if (ddlFailure) throw ddlFailure;
   }
 }
 

@@ -72,7 +72,7 @@ const EXTERNAL_INDEXES = {
 /** Collections the OKF services touch besides the control plane. */
 const EXTRA_COLLECTIONS = [
   'okf_repo_frontmatter',
-  'okf_repo_frontmatter_summary',
+  'okf_repositories_frontmatter_summary',
   'okf_model_configs',
   'okf_studio_drafts',
   'okf_head_test_runs'

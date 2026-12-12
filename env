@@ -55,9 +55,8 @@ DATAPREP_ARANGO_PASSWORD=
 RETRIEVAL_SERVICE_ARANGO_PASSWORD=
 # Used by: okf-server
 OKF_SERVER_ARANGO_PASSWORD=
-# Used by: retriever-arango-service (the legacy lane, read-only like
-# retrieval-service)
-RETRIEVER_ARANGO_PASSWORD=
+# (The legacy retriever lane shares RETRIEVAL_SERVICE_ARANGO_PASSWORD: one
+# user, one password.)
 
 # The agent run store's user password (ADR-017 D2) - a LEAST-PRIVILEGE
 # credential, NOT the root one above: the migrate tier creates the

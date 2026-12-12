@@ -41,7 +41,7 @@ def _run(tmp_path, docs):
     target = tmp_path / "render.yaml"
     target.write_text(yaml.safe_dump_all(docs))
     return subprocess.run(
-        [sys.executable, str(SCRIPT), str(target)], capture_output=True, text=True, timeout=60
+        [sys.executable, str(SCRIPT), str(target)], capture_output=True, text=True, timeout=60, check=False
     )
 
 
@@ -88,6 +88,29 @@ def test_a_migrate_lookalike_is_still_served(tmp_path):
         name="genieai-umbrella-db-migrations-proxy",
     )
     assert _run(tmp_path, docs).returncode == 1
+
+
+def test_root_through_env_from_is_foreign(tmp_path):
+    # envFrom mounts EVERY key of the Secret: root's password arrives without
+    # an ARANGO_PASSWORD row, so the row-only check would pass it.
+    docs = [
+        {
+            "kind": "Deployment",
+            "metadata": {"name": "genieai-umbrella-backend"},
+            "spec": {
+                "template": {
+                    "spec": {
+                        "containers": [
+                            {"name": "c", "env": [{"name": "ARANGO_USER", "value": "backend"}], "envFrom": [{"secretRef": {"name": "arango-root-secret"}}]}
+                        ]
+                    }
+                }
+            },
+        }
+    ]
+    result = _run(tmp_path, docs)
+    assert result.returncode == 1
+    assert "genieai-umbrella-backend: FOREIGN" in result.stdout
 
 
 def test_a_workload_with_no_arango_credential_is_not_judged(tmp_path):

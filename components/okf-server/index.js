@@ -62,14 +62,18 @@ if (require.main === module) {
   // Demand the OKF schema BEFORE accepting requests: the migrate tier is its
   // only creator (#2457 - a runtime ensure needs DDL rights the serving
   // credential does not hold), so a missing collection is a misprovisioned
-  // deployment and the boot refuses with it named. Non-fatal in the sense
-  // that the process still listens (the refusal is in the log and /ready
-  // answers unready through the DB's own failure), matching the old boot's
-  // never-hang contract.
+  // deployment and the boot REFUSES with it named - exit 1, never listen.
+  // A process that listens without its schema answers /health OK and then
+  // fails request after request; the deploy's restart policy retries the
+  // exit, and the log names the gap. An ArangoDB that is momentarily down at
+  // boot takes the same path (the shared service's own error is the cause).
   assertSchema()
     .then((collections) => logger.info('OKF control-plane schema present', { collections }))
-    .catch((err) => logger.error('OKF schema not provisioned', { error: err.message }))
-    .finally(() => {
+    .catch((err) => {
+      logger.error('OKF schema not provisioned', { error: err.message });
+      process.exit(1);
+    })
+    .then(() => {
       app.listen(PORT, () => logger.info(`OKF Server listening on port ${PORT}`));
       // Story 2.9.4: the ingestion worker drains Pending OKF files docs
       // (crawlWorker pattern). Opt-out via OKF_INGEST_WORKER_ENABLED=false.

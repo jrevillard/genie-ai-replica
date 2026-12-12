@@ -43,12 +43,15 @@ THRESHOLDS = {"mean": ACCEPT_RECALL_MEAN, "p5": ACCEPT_RECALL_P5}
 
 
 def recall_at_k(exact: list, approx: list, k: int) -> float:
-    """|exact[:k] ∩ approx[:k]| / k - the fraction of the exact top-k the
-    approximate scan also returned. 1.0 when k == 0 (nothing to lose)."""
-    if k <= 0:
-        return 1.0
+    """|exact[:k] ∩ approx[:k]| / |exact[:k]| - the fraction of the exact
+    top-k the approximate scan also returned. The denominator is what the
+    exact scan could actually return: a collection smaller than k has fewer
+    than k neighbours, and dividing by k would cap a perfect match below 1.0.
+    1.0 when the exact set is empty (nothing to lose)."""
     top_exact, top_approx = exact[:k], approx[:k]
-    return len(set(top_exact) & set(top_approx)) / k
+    if not top_exact:
+        return 1.0
+    return len(set(top_exact) & set(top_approx)) / len(set(top_exact))
 
 
 def percentile_nearest_rank(values: list, pct: float) -> float:
@@ -103,8 +106,8 @@ def _main(argv=None) -> int:
 
     from arango import ArangoClient
     from retrieval_service.adapters.arango_corpus import ArangoCorpusAdapter
-    from retrieval_service.config import ArangoConfig
     from retrieval_service.adapters.tei_embedding import TeiEmbeddingAdapter
+    from retrieval_service.config import ArangoConfig
 
     cfg = ArangoConfig.load(os.environ)
     client = ArangoClient(hosts=cfg.url)
@@ -121,24 +124,28 @@ def _main(argv=None) -> int:
     )
     score_func, sort_order = adapter._score_func()
 
-    queries = [json.loads(line)["query"] for line in open(args.queries) if line.strip()]
+    with open(args.queries) as handle:
+        queries = [json.loads(line)["query"] for line in handle if line.strip()]
     import asyncio
 
-    embeddings = asyncio.run(embedder.embed([q for q in queries], os.environ.get("TEI_EMBED_MODEL", "")))
+    async def embed_all(texts):
+        # The served embedder's own entry: one query at a time (TEI's native
+        # body carries one input), the instruction prefix applied by the
+        # adapter itself - the same text the deployment embeds.
+        return [(await embedder.embed_query(text)).embedding for text in texts]
+
+    embeddings = asyncio.run(embed_all(queries))
 
     probes = [int(p) for p in args.sweep.split(",") if p.strip()] or [params.get("defaultNProbe") or 1]
+    if len(probes) > 1 and not args.scratch_index:
+        parser.error(
+            "--sweep needs --scratch-index: defaultNProbe is an index ATTRIBUTE (set at creation), "
+            "not a query knob - sweeping it over one index would report one measurement under several labels"
+        )
     scratch = None
     try:
         if args.scratch_index and params:
             scratch = f"vector_index_scratch_{args.scratch_index}"
-            db.collection(collection).add_index(
-                {
-                    "name": scratch,
-                    "type": "vector",
-                    "fields": ["embedding"],
-                    "params": {"dimension": params["dimension"], "metric": params["metric"], "nLists": args.scratch_index, "defaultNProbe": probes[0]},
-                }
-            )
         exact_aql = f"FOR doc IN @@c LET s = {score_func}(doc.embedding, @emb) SORT s {sort_order} LIMIT @k RETURN doc._key"
         # The approximate leg reads the vector index; with a scratch index the
         # query is hinted to it, otherwise the deployed one serves.
@@ -152,6 +159,19 @@ def _main(argv=None) -> int:
             "venue_note": "nLists=1 degenerates the approximate scan to the exact one: a delta needs many lists and a probe below them",
         }
         for nprobe in probes:
+            if scratch:
+                # One index per probe: defaultNProbe is read from the index
+                # at query time, so the probe is an index creation parameter.
+                if nprobe != probes[0]:
+                    db.collection(collection).delete_index(scratch)
+                db.collection(collection).add_index(
+                    {
+                        "name": scratch,
+                        "type": "vector",
+                        "fields": ["embedding"],
+                        "params": {"dimension": params["dimension"], "metric": params["metric"], "nLists": args.scratch_index, "defaultNProbe": nprobe},
+                    }
+                )
             rows = []
             for emb in embeddings:
                 exact = list(db.aql.execute(exact_aql, bind_vars={"@c": collection, "emb": emb, "k": args.k}))
@@ -167,8 +187,8 @@ def _main(argv=None) -> int:
         if scratch:
             try:
                 db.collection(collection).delete_index(scratch)
-            except Exception:  # noqa: BLE001 - the drop is best-effort, the report already carries the numbers
-                pass
+            except Exception as drop_failure:  # noqa: BLE001 - the drop is best-effort, the report already carries the numbers
+                print(f"warning: could not drop the scratch index {scratch}: {drop_failure}", file=sys.stderr)
 
 
 if __name__ == "__main__":

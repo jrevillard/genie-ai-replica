@@ -529,13 +529,45 @@ class _DdlDb:
 
 
 class _Forbidden(Exception):
-    error_num = 11
+    error_code = 11
 
 
 def test_read_only_probe_passes_a_credential_refused_for_ddl():
     db = _DdlDb(refuse_with=_Forbidden("not allowed"))
     ArangoCorpusAdapter.assert_read_only(db)
     assert db.created == []
+
+
+def test_read_only_probe_refuses_a_wrong_credential():
+    # 401 is a WRONG credential, not a read-only one: passing it would turn
+    # every later request into a 401 while the boot looked green.
+    class _Unauthorized(Exception):
+        error_code = 401
+        http_code = 401
+
+    db = _DdlDb(refuse_with=_Unauthorized("unauthorized"))
+    with pytest.raises(_Unauthorized):
+        ArangoCorpusAdapter.assert_read_only(db)
+
+
+def test_read_only_probe_clears_a_sentinel_a_crashed_probe_left_behind():
+    class _Duplicate(Exception):
+        error_code = 1207
+
+    class _LeftoverDb(_DdlDb):
+        def __init__(self):
+            super().__init__()
+            self.calls = 0
+
+        def create_collection(self, name):
+            self.calls += 1
+            if self.calls == 1:
+                raise _Duplicate("duplicate name")
+            raise _Forbidden("not allowed")
+
+    db = _LeftoverDb()
+    ArangoCorpusAdapter.assert_read_only(db)
+    assert db.deleted == ["_readonly_probe"]
 
 
 def test_read_only_probe_refuses_a_ddl_capable_credential_and_cleans_up():

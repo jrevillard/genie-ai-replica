@@ -352,8 +352,8 @@ async function persistArm(key, arm) {
     await save();
     return true;
   } catch (err) {
-    // The collection may simply not exist yet (a boot-time ensure that
-    // failed): create it and try once more.
+    // One retry for a transient write failure (the schema itself is demanded
+    // at boot - a missing collection never reaches here).
     try {
       await save();
       return true;

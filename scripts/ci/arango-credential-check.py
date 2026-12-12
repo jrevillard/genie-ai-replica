@@ -10,7 +10,8 @@ authenticates with its OWN ArangoDB user, and only the migrate tier's Jobs
 Reads ONE rendered chart and, per workload (Deployment / StatefulSet /
 Job), per container:
 
-  - FOREIGN  when the container reads ``arango-root-secret`` and the
+  - FOREIGN  when the container reads ``arango-root-secret`` (an
+             ``ARANGO_PASSWORD`` row or an ``envFrom`` secretRef) and the
              workload is not a migrate-tier Job;
   - FOREIGN  when the container carries an ``ARANGO_PASSWORD`` row but no
              ``ARANGO_USER`` row, or ``ARANGO_USER=root``, outside the
@@ -51,6 +52,16 @@ def _secret_name(row: dict) -> str:
     return (((row or {}).get("valueFrom") or {}).get("secretKeyRef") or {}).get("name") or ""
 
 
+def _env_from_secrets(container: dict) -> list:
+    """The Secret names envFrom mounts - every key of each Secret lands in
+    the environment, arango-root-secret's included."""
+    return [
+        (entry.get("secretRef") or {}).get("name") or ""
+        for entry in container.get("envFrom") or []
+        if isinstance(entry, dict) and entry.get("secretRef")
+    ]
+
+
 def _is_migrate(name: str) -> bool:
     return any(name.endswith(suffix) for suffix in MIGRATE_WORKLOADS)
 
@@ -73,8 +84,8 @@ def check(docs) -> dict:
             rows = _env_rows(container)
             password = rows.get("ARANGO_PASSWORD")
             user_row = rows.get("ARANGO_USER") or rows.get("ARANGO_USERNAME")
-            reads_root = _secret_name(password) == ROOT_SECRET
-            if not (password or user_row):
+            reads_root = _secret_name(password) == ROOT_SECRET or ROOT_SECRET in _env_from_secrets(container)
+            if not (password or user_row or reads_root):
                 continue
             judged = True
             if _is_migrate(name):

@@ -185,7 +185,9 @@ class SearchKnowledgeCapability:
         hits = []
         for row in answer.rows:
             if not row.file_ids:
-                logger.warning(f"skipped candidate with no resolvable file_id: key={row.chunk_key!r} graph={row.graph_name}")
+                logger.warning(
+                    f"skipped candidate with no resolvable file_id: key={row.chunk_key!r} graph={row.graph_name}"
+                )
                 continue
             if row.repo_id is None and row.graph_name.startswith(OKF_GRAPH_PREFIX):
                 # An OKF graph served this row but its identity did not
@@ -193,7 +195,10 @@ class SearchKnowledgeCapability:
                 # LegacyFileProvenance would hand the executor's legacy rule
                 # a citation it admits whenever the legacy graph is also
                 # authorized - a foreign concept dressed as a legacy file.
-                logger.warning(f"skipped candidate whose OKF identity did not resolve: key={row.chunk_key!r} graph={row.graph_name}")
+                logger.warning(
+                    "skipped candidate whose OKF identity did not resolve: "
+                    f"key={row.chunk_key!r} graph={row.graph_name}"
+                )
                 continue
             try:
                 if row.repo_id:

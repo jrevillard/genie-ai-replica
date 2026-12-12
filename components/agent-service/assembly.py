@@ -29,17 +29,17 @@ from capabilities.adapters.env_config import (
     RetrievalServiceConfig,
 )
 from capabilities.adapters.httpx import HttpxTransport
-from capabilities.adapters.retrieval_service import RetrievalServiceAdapter
 from capabilities.adapters.lane import ArangoAdmissionLane
 from capabilities.adapters.mcp import McpServerAdapter
 from capabilities.adapters.memory import ArangoMemoryStore
 from capabilities.adapters.okf import OkfAdapter
 from capabilities.adapters.okf_scope import OkfScopeResolver
+from capabilities.adapters.retrieval_service import RetrievalServiceAdapter
 from capabilities.adapters.web_search import WebSearchAdapter
 from capabilities.contract import CallerContext, DocumentCapabilityPort, OperationName, TransientError, WebSearchPort
 from capabilities.executor import AuthorizedExecutor
-from capabilities.score_calibration import ScoreCalibrator
 from capabilities.retrieval import RetrievalServiceSource
+from capabilities.score_calibration import ScoreCalibrator
 from capabilities.search_knowledge import SearchKnowledgeCapability
 from capabilities.sources import ConceptSource
 

@@ -139,7 +139,10 @@ def test_a_wider_graph_scope_is_batched_at_the_contract_cap():
     graphs = [f"G{index:03d}" for index in range(65)]
     bodies = [
         {"results": [{"chunk_key": "a", "text": "a", "score": 0.1, "graph_name": "G000"}], "degraded": {}},
-        {"results": [{"chunk_key": "b", "text": "b", "score": 0.9, "graph_name": "G064"}], "degraded": {"bm25": ["G064"]}},
+        {
+            "results": [{"chunk_key": "b", "text": "b", "score": 0.9, "graph_name": "G064"}],
+            "degraded": {"bm25": ["G064"]},
+        },
     ]
 
     class BatchedTransport:
@@ -213,7 +216,9 @@ def test_a_transport_failure_is_transient_on_both_paths(transport):
     contract's transient failure, never a raw driver exception that escapes
     the dispatcher's mapping and kills the run."""
     with pytest.raises(TransientError):
-        asyncio.run(adapter(transport).retrieve(query="q", graph_names=["GRAPH"], allowed_repos=None, k=None, labels=[]))
+        asyncio.run(
+            adapter(transport).retrieve(query="q", graph_names=["GRAPH"], allowed_repos=None, k=None, labels=[])
+        )
     with pytest.raises(TransientError):
         asyncio.run(adapter(transport).read(graph_name="GRAPH", file_id="f1", max_chunks=5))
 
@@ -221,6 +226,8 @@ def test_a_transport_failure_is_transient_on_both_paths(transport):
 def test_a_200_with_a_non_json_object_body_is_transient_not_an_attribute_error():
     transport = FakeTransport(status=200, body=None)
     with pytest.raises(TransientError):
-        asyncio.run(adapter(transport).retrieve(query="q", graph_names=["GRAPH"], allowed_repos=None, k=None, labels=[]))
+        asyncio.run(
+            adapter(transport).retrieve(query="q", graph_names=["GRAPH"], allowed_repos=None, k=None, labels=[])
+        )
     with pytest.raises(TransientError):
         asyncio.run(adapter(transport).read(graph_name="GRAPH", file_id="f1", max_chunks=5))

@@ -21,18 +21,14 @@ def test_none_calibration_returns_the_raw_score():
 
 
 def test_sigmoid_calibration_maps_for_confidence():
-    calibrate = ScoreCalibrator.from_env(
-        {"RERANKER_SCORE_CALIBRATION": "sigmoid", "RERANKER_SCORE_TEMPERATURE": "1.0"}
-    )
+    calibrate = ScoreCalibrator.from_env({"RERANKER_SCORE_CALIBRATION": "sigmoid", "RERANKER_SCORE_TEMPERATURE": "1.0"})
     assert calibrate(0.0) == pytest.approx(0.5)
     assert calibrate(-10000.0) == pytest.approx(0.0)
     assert calibrate(10000.0) == pytest.approx(1.0)
 
 
 def test_temperature_scales_the_sigmoid():
-    warm = ScoreCalibrator.from_env(
-        {"RERANKER_SCORE_CALIBRATION": "sigmoid", "RERANKER_SCORE_TEMPERATURE": "2.0"}
-    )
+    warm = ScoreCalibrator.from_env({"RERANKER_SCORE_CALIBRATION": "sigmoid", "RERANKER_SCORE_TEMPERATURE": "2.0"})
     assert warm(1.0) == pytest.approx(1 / (1 + math.exp(-0.5)))
 
 

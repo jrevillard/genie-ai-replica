@@ -31,22 +31,16 @@ class RetrievalServiceAdapter:
         """One POST: the transport's failure is the contract's transient
         failure, with the cause kept."""
         try:
-            status, body = await self._transport.post_json(
-                f"{self._base_url}{path}", {}, payload, self._timeout_s
-            )
+            status, body = await self._transport.post_json(f"{self._base_url}{path}", {}, payload, self._timeout_s)
         except Exception as e:
-            raise TransientError(
-                f"retrieval-service {path} failed: {e}", operation=operation
-            ) from e
+            raise TransientError(f"retrieval-service {path} failed: {e}", operation=operation) from e
         return status, body
 
     def _body(self, status: int, body: object, operation: OperationName) -> dict:
         """The answer body as the contract's object: a non-200 and a 200
         whose body is not an object are both the transient failure."""
         if status != 200:
-            raise TransientError(
-                f"retrieval-service answered {status}: {body}", operation=operation
-            )
+            raise TransientError(f"retrieval-service answered {status}: {body}", operation=operation)
         if not isinstance(body, dict):
             raise TransientError(
                 f"retrieval-service answered 200 with a non-object body: {body!r}",

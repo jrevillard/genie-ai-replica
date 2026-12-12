@@ -16,8 +16,8 @@ from pydantic import ValidationError
 
 from assembly import build_search_capability
 from capabilities.contract import (
-    AuthorizedRepo,
     AuthorizationError,
+    AuthorizedRepo,
     CallerContext,
     LegacyFileProvenance,
     OkfConceptProvenance,
@@ -204,7 +204,10 @@ def test_reranker_input_too_long_is_insufficient_evidence_with_the_recorded_reas
 
 
 def test_success_keeps_the_service_order_and_scores():
-    rows = [row(text="beta", score=0.6, file_ids=["f2"], key="c2"), row(text="alpha", score=0.7, file_ids=["f1"], key="c1")]
+    rows = [
+        row(text="beta", score=0.6, file_ids=["f2"], key="c2"),
+        row(text="alpha", score=0.7, file_ids=["f1"], key="c1"),
+    ]
     capability = make_capability(FakeRetrievalService(rows=rows))
     result = asyncio.run(capability.search_knowledge(context(), prepared(), BUDGET))
     assert result.outcome == OutcomeCode.SUCCESS
@@ -299,7 +302,9 @@ def test_a_drifted_identity_payload_is_a_transient_failure_not_a_raw_validation_
     """The hit's identity comes from the corpus: a payload that does not
     match the contract (a bundle version of the wrong type) surfaces as the
     contract's transient failure, never a raw pydantic error."""
-    drifted = RetrievedRow(chunk_key="c1", text="alpha", score=0.9, file_ids=["f1"], repo_id="repo-1", bundle_version={"a": 1})
+    drifted = RetrievedRow(
+        chunk_key="c1", text="alpha", score=0.9, file_ids=["f1"], repo_id="repo-1", bundle_version={"a": 1}
+    )
     capability = make_capability(FakeRetrievalService(rows=[drifted]))
     with pytest.raises(TransientError, match="hit that does not match the contract"):
         asyncio.run(capability.search_knowledge(context(), prepared(), BUDGET))
@@ -376,7 +381,10 @@ def test_max_results_truncates_and_flags():
 
 
 def test_max_result_bytes_truncates_and_flags():
-    rows = [row(text="x" * 1000, score=0.9, file_ids=["f1"], key="c1"), row(text="y" * 1000, score=0.8, file_ids=["f2"], key="c2")]
+    rows = [
+        row(text="x" * 1000, score=0.9, file_ids=["f1"], key="c1"),
+        row(text="y" * 1000, score=0.8, file_ids=["f2"], key="c2"),
+    ]
     capability = make_capability(FakeRetrievalService(rows=rows))
     budget = OperationBudget(timeout_ms=5000, max_results=5, max_result_bytes=1200)
     result = asyncio.run(capability.search_knowledge(context(), prepared(), budget))

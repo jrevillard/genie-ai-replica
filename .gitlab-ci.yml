@@ -5732,13 +5732,18 @@ chart:lint:
     # CLONE (its largest single blob is 33.5 MB), and it stays out of
     # reach because a fetch by NAME never walks to the repository root.
     CHART_HISTORY_DEPTH: "200"
-    # The depth the chart version gate stops deepening at. The gate reads
-    # the change's OWN commit range, and that range starts at a commit the
-    # fetch may not have reached: the branch's fork point, or the merge
-    # request's diff base. The bound is ADAPTIVE — the gate says "out of
-    # reach" (exit 3) and the job deepens and asks again — so this number
-    # is where the deepening stops, not where it starts. Measured cost:
-    # ~65 MB at 200, ~86 MB at 500.
+    # The number of commits the chart version gate's job may ADD to the
+    # history it fetched first. The gate reads the change's OWN commit
+    # range, and that range starts at a commit the first fetch may not
+    # have reached: the branch's fork point, or the merge request's diff
+    # base. The bound is ADAPTIVE — the gate says "out of reach" (exit
+    # 3) and the job deepens and asks again — so this number is the
+    # budget that deepening spends, not where it starts. The loop issues
+    # two deepens per round (the branch tips, whose chains the
+    # fork-point scan reads, and the checkout's own chain, the range's
+    # upper end) and BOTH count against it: it is the volume the job
+    # fetches, not one chain's depth. Measured cost of the fetch
+    # volume: ~65 MB at 200, ~86 MB at 500.
     CHART_HISTORY_MAX_DEPTH: "500"
   before_script:
     - apk add --no-cache curl bash tar python3 py3-yaml py3-pytest
@@ -6369,9 +6374,21 @@ chart:lint:
     # anyway.
     - |
       set -u
-      depth=0
+      # The depth the fetched history has reached: the job's own first
+      # fetch (CHART_HISTORY_DEPTH) plus what the loop adds. The loop
+      # issues two deepens per round — the branch tips, whose chains the
+      # fork-point scan reads, and the checkout's own chain, the range's
+      # upper end — and in a branch pipeline BOTH land on the same
+      # chain, so the counter follows the deepest one and counts both.
+      depth="${CHART_HISTORY_DEPTH:-200}"
       step=50
       max="${CHART_HISTORY_MAX_DEPTH:-500}"
+      case "$max" in
+        '' | *[!0-9]*)
+          echo "CHART_HISTORY_MAX_DEPTH must be a number of commits (got '$max')" >&2
+          exit 1
+          ;;
+      esac
       while :; do
         status=0
         python3 scripts/ci/chart-version-check.py charts/genieai-umbrella || status=$?
@@ -6381,14 +6398,17 @@ chart:lint:
           fi
           break
         fi
-        if [ $((depth + step)) -gt "$max" ]; then
+        # The counter follows what the fetches apply: a counter that
+        # read less than the job fetched would let the bound pass while
+        # the history grew past it.
+        if [ $((depth + 2 * step)) -gt "$max" ]; then
           echo "the chart version gate could not read this change's commit range within ${max} commits of history — raise CHART_HISTORY_MAX_DEPTH" >&2
           exit 1
         fi
-        depth=$((depth + step))
-        step=$((step * 2))
+        depth=$((depth + 2 * step))
         git fetch --quiet --deepen="$step" origin "+refs/heads/*:refs/remotes/origin/*" || true
         git fetch --quiet --deepen="$step" origin "$CI_COMMIT_SHA" || true
+        step=$((step * 2))
       done
     # Clearing a block must never crash the render. Helm's `null`
     # DELETES a key, so a cleared block turns the tier it controls OFF

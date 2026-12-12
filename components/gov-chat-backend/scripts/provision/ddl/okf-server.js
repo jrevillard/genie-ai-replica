@@ -33,7 +33,10 @@ const COLLECTIONS = [
 /** collection -> [index definitions] (db/collections.js INDEXES + the
  * per-service lazy indexes, exact field lists). */
 const INDEXES = {
-  okf_head_tuning_ledger: [{ type: 'persistent', fields: ['repo_id'] }, { type: 'persistent', fields: ['applied_at'] }],
+  okf_head_tuning_ledger: [
+    { type: 'persistent', fields: ['repo_id'] },
+    { type: 'persistent', fields: ['applied_at'] }
+  ],
   okf_repositories: [
     { type: 'persistent', fields: ['graph_name'], unique: true },
     { type: 'persistent', fields: ['domain'] },
@@ -46,13 +49,25 @@ const INDEXES = {
     { type: 'persistent', fields: ['index_status', 'updated_at'] },
     { type: 'persistent', fields: ['repo_id', 'index_status', 'updated_at'] }
   ],
-  okf_versions: [{ type: 'persistent', fields: ['repo_id'] }, { type: 'persistent', fields: ['repo_id', 'bundle_version'], unique: true }],
-  okf_audit_logs: [{ type: 'persistent', fields: ['ts'] }, { type: 'persistent', fields: ['repo_id', 'ts'] }],
+  okf_versions: [
+    { type: 'persistent', fields: ['repo_id'] },
+    { type: 'persistent', fields: ['repo_id', 'bundle_version'], unique: true }
+  ],
+  okf_audit_logs: [
+    { type: 'persistent', fields: ['ts'] },
+    { type: 'persistent', fields: ['repo_id', 'ts'] }
+  ],
   okf_sources: [{ type: 'persistent', fields: ['repo_id'], unique: true }],
   okf_bundle_manifest: [{ type: 'persistent', fields: ['domain'] }],
-  okf_pii_scan_runs: [{ type: 'persistent', fields: ['repo_id'] }, { type: 'persistent', fields: ['created_at'] }],
+  okf_pii_scan_runs: [
+    { type: 'persistent', fields: ['repo_id'] },
+    { type: 'persistent', fields: ['created_at'] }
+  ],
   okf_evaluation_contexts: [{ type: 'persistent', fields: ['name'] }],
-  okf_repo_frontmatter: [{ type: 'persistent', fields: ['repo_id'] }, { type: 'persistent', fields: ['repo_id', 'field'] }],
+  okf_repo_frontmatter: [
+    { type: 'persistent', fields: ['repo_id'] },
+    { type: 'persistent', fields: ['repo_id', 'field'] }
+  ],
   okf_model_configs: [{ type: 'persistent', fields: ['name'], unique: true }],
   okf_studio_drafts: [{ type: 'persistent', fields: ['updated_at'] }],
   okf_head_test_runs: [
@@ -66,7 +81,10 @@ const INDEXES = {
 /** EXTERNAL collections - owned by another service, indexed only when they
  * exist (the boot ensure's shape). */
 const EXTERNAL_INDEXES = {
-  files: [{ type: 'persistent', fields: ['repo_id'] }, { type: 'persistent', fields: ['okf_repo_id'] }]
+  files: [
+    { type: 'persistent', fields: ['repo_id'] },
+    { type: 'persistent', fields: ['okf_repo_id'] }
+  ]
 };
 
 /** Collections the OKF services touch besides the control plane. */

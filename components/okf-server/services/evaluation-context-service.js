@@ -636,7 +636,7 @@ function withCarrierIds(doc) {
 /** LIST the contexts (newest first). */
 async function listContexts() {
   const db = await dbService.getConnection();
-    // `@@collection` is a COLLECTION-NAME bind parameter: the engine reads its
+  // `@@collection` is a COLLECTION-NAME bind parameter: the engine reads its
   // value under the key `@collection` — the sigil stays in the key. The key
   // `collection` leaves the placeholder empty and the engine refuses the
   // whole query ("no value specified for declared bind parameter

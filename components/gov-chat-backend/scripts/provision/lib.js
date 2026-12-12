@@ -70,7 +70,9 @@ async function setGrants(systemDb, user, wanted) {
     console.log(`  Granted ${grant.grant}: ${grant.database}${grant.collection ? '/' + grant.collection : ''}`);
   }
   const isWanted = (held) =>
-    wanted.some((want) => want.database === held.database && want.collection === held.collection && want.grant === held.grant);
+    wanted.some(
+      (want) => want.database === held.database && want.collection === held.collection && want.grant === held.grant
+    );
   let cleared = 0;
   for (const held of await heldGrants(systemDb, user)) {
     if (isWanted(held)) continue;

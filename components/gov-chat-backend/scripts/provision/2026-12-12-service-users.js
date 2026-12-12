@@ -60,9 +60,7 @@ async function up(db, { manifestPath = MANIFEST_PATH } = {}) {
     const envName = manifest.users[user].passwordEnv;
     const value = process.env[envName];
     if (!value) {
-      throw new Error(
-        `${envName} is required: it is the ${user} user's password, supplied by the deployment's Secret`
-      );
+      throw new Error(`${envName} is required: it is the ${user} user's password, supplied by the deployment's Secret`);
     }
     passwords[user] = value;
   }

@@ -43,7 +43,12 @@ describe('the okf-server DDL entry', () => {
         // booleans, present or not.
         indexes: async () =>
           name === 'okf_repositories'
-            ? ddl.INDEXES.okf_repositories.map((idx) => ({ type: idx.type, fields: idx.fields, unique: !!idx.unique, sparse: !!idx.sparse }))
+            ? ddl.INDEXES.okf_repositories.map((idx) => ({
+                type: idx.type,
+                fields: idx.fields,
+                unique: !!idx.unique,
+                sparse: !!idx.sparse
+              }))
             : [],
         ensureIndex: async () => calls.push(`ensure:${name}`),
         dropIndex: async (indexName) => calls.push(`drop:${name}:${indexName}`)

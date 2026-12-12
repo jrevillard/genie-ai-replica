@@ -659,5 +659,5 @@ module.exports = {
   listModelsPreview,
   testConnection,
   resolveModelOverride,
-  judgeFidelity,
+  judgeFidelity
 };

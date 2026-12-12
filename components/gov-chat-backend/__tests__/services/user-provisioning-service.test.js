@@ -74,7 +74,7 @@ afterEach(() => {
 
 describe('UserProvisioningService', () => {
   describe('initialize', () => {
-    it('creates no schema at boot (the erased_key index is the migrate tier\'s)', async () => {
+    it("creates no schema at boot (the erased_key index is the migrate tier's)", async () => {
       // #2457: with a least-privilege credential, a boot-time ensureIndex is
       // refused at runtime (error 11). initialize() must not attempt DDL.
       const ensureIndex = jest.fn();

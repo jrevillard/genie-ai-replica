@@ -170,7 +170,6 @@ describe('concept-meta-service.listConceptTree (W9 tree index)', () => {
     expect(String(pageCall[0])).toContain('`OKF_r1_LINKS_TO`');
   });
 
-
   test('no drained graph: links degrade to [] (steward on a draft), the page still serves', async () => {
     seedConcepts('draft1', 2); // no OKF_draft1_LINKS_TO docs → exists() false
     const page = await conceptMeta.listConceptTree('draft1', { limit: 200, offset: 0 });

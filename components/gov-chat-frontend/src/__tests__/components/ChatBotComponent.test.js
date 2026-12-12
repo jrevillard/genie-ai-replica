@@ -6280,18 +6280,10 @@ describe('CAP-3 okf-concept open branch', () => {
     expect(mockNotificationInfo).toHaveBeenCalledWith(enChatbot.okfSourceUnavailable);
   });
 
-  it('a concept whose live resolution FAILS keeps the generic open-error wording', async () => {
+  it('a failed or rejected-session resolution answers the generic open error', async () => {
     const wrapper = createChatBotWrapper();
-    documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: null, status: 'failed' });
-    await wrapper.vm.openSourceDocument({ id: 'old_concept', source: 'okf-concept', repoId: null, url: '' });
-    expect(documentOpener.openOkfConcept).not.toHaveBeenCalled();
-    expect(mockNotificationError).toHaveBeenCalled();
-    expect(mockNotificationInfo).not.toHaveBeenCalled();
-  });
-
-  it('a concept whose resolution meets a rejected session answers the generic open error', async () => {
-    const wrapper = createChatBotWrapper();
-    // A rejected session is the resolver's `failed` arm (every throw maps there).
+    // Every throw maps to the resolver's `failed` arm — a transport failure
+    // and a rejected session are the same answer.
     documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: null, status: 'failed' });
     await wrapper.vm.openSourceDocument({ id: 'old_concept', source: 'okf-concept', repoId: null, url: '' });
     expect(documentOpener.openOkfConcept).not.toHaveBeenCalled();
@@ -6597,27 +6589,11 @@ describe('W9 browse affordance (answer cards)', () => {
     dispatchSpy.mockRestore();
   });
 
-  it('a repo-less row whose resolution FAILS answers the generic open error, never an unavailability claim', async () => {
+  it('a failed or rejected-session resolution answers the generic open error, never an unavailability claim', async () => {
     const wrapper = createChatBotWrapper();
     const vm = wrapper.vm;
-    documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: null, status: 'failed' });
-    const dispatchSpy = jest.spyOn(vm.$store, 'dispatch');
-    await vm.browseSourceTree({ id: 'alpha_concept', source: 'okf-concept', repoId: null });
-    // A transport failure proves nothing about availability: the browse
-    // must not claim the source is gone, and it must not open either.
-    expect(mockNotificationInfo).not.toHaveBeenCalled();
-    expect(mockNotificationError).toHaveBeenCalled();
-    expect(dispatchSpy).not.toHaveBeenCalledWith(
-      'okf/openConceptBrowser',
-      expect.objectContaining({ conceptId: 'alpha_concept' })
-    );
-    dispatchSpy.mockRestore();
-  });
-
-  it('a rejected session answers the generic open error — the redirect is not guaranteed', async () => {
-    const wrapper = createChatBotWrapper();
-    const vm = wrapper.vm;
-    // A rejected session is the resolver's `failed` arm (every throw maps there).
+    // Every throw maps to the resolver's `failed` arm — a transport failure
+    // and a rejected session are the same answer.
     documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: null, status: 'failed' });
     const dispatchSpy = jest.spyOn(vm.$store, 'dispatch');
     await vm.browseSourceTree({ id: 'alpha_concept', source: 'okf-concept', repoId: null });

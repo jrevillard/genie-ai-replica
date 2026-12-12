@@ -404,12 +404,4 @@ describe('okfRepoFailureNotice', () => {
       fallback: 'Could not open the document'
     });
   });
-
-  it('answers every failure with the generic error — silence is never an answer', () => {
-    expect(okfRepoFailureNotice('failed')).toEqual({
-      level: 'error',
-      key: 'chatbot.documentOpenError',
-      fallback: 'Could not open the document'
-    });
-  });
 });

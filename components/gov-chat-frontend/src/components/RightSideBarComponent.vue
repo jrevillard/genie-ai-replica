@@ -207,6 +207,7 @@ import { Files, FileText, HelpCircle, ChevronUp, ChevronDown, Languages, Externa
 import DsCard from './ds/Card.vue';
 import SidebarHandle from './SidebarHandle.vue';
 import { SIDEBAR_DEFAULTS, SIDEBAR_MIN_WIDTHS, SIDEBAR_MAX_WIDTHS } from '../composables/sidebarLayout.js';
+import translateMixin from '../mixins/translateMixin.js';
 
 export default {
   name: 'RightSideBarComponent',
@@ -224,6 +225,12 @@ export default {
     Languages,
     Library
   },
+
+  // The shared translate(key, fallback) helper — the same one the chat
+  // surface uses for its notices. vue-i18n 9's legacy API reads a string
+  // second argument to $t as a LOCALE override, never a default message,
+  // so the fallback has to ride this shape.
+  mixins: [translateMixin],
 
   props: {
     currentLocale: {
@@ -550,15 +557,6 @@ export default {
       const message = this.translate(notice.key, notice.fallback);
       if (notice.level === 'info') notificationService.info(message);
       else notificationService.error(message);
-    },
-
-    // The same helper ChatBotComponent defines: $t(key) alone, and the
-    // fallback when the key is missing. vue-i18n 9's legacy API reads a
-    // STRING second argument to $t as a LOCALE override, never a default
-    // message — the fallback must ride this shape, not $t's.
-    translate(key, fallback) {
-      const value = this.$t(key);
-      return value !== key ? value : fallback || key;
     },
 
     // ── W9 (concept tree browse) ─────────────────────────────────────────

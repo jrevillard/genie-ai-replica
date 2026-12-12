@@ -246,37 +246,44 @@ describe('#2203 — the near-dup scan at scale', () => {
     // expire on every read — and a scan that stops yielding holds the event
     // loop for its whole run, the exact 502 this MR fixes. The budget reads
     // a monotonic clock, so a FROZEN wall clock does not silence it: the
-    // yields below come from the monotonic stub alone.
+    // scan below runs UNDER the freeze, and the yields it produces come
+    // from the monotonic stub alone.
     const frozen = Date.now();
     const nowSpy = jest.spyOn(Date, 'now').mockImplementation(() => frozen);
     const prev = db.query.getMockImplementation();
-    // A scan that THROWS must not leave the wall clock frozen for the
-    // rest of the file (the okf-server jest config restores nothing): the
-    // restore lives in the finally BELOW, and it must run even when the
-    // scan fails. The rejection is asserted OUTSIDE that finally — an
-    // assertion inside it swallows the rejection and the finally never
-    // runs on the failure path.
-    await expect(
-      (async () => {
-        try {
-          db.query.mockImplementation(async () => {
-            throw new Error('the database is down');
-          });
-          await validationService.getValidationReport('repo-1');
-        } finally {
-          db.query.mockImplementation(prev);
-          nowSpy.mockRestore();
-        }
-      })()
-    ).rejects.toThrow('the database is down');
-    expect(Date.now()).not.toBe(frozen); // the freeze is gone
+    try {
+      // A scan that THROWS must not leave the wall clock frozen for the
+      // rest of the file (the okf-server jest config restores nothing):
+      // the restore lives in the finally below, and it must run even when
+      // the scan fails. The rejection is asserted OUTSIDE that inner
+      // finally — an assertion inside it swallows the rejection and the
+      // finally never runs on the failure path.
+      await expect(
+        (async () => {
+          try {
+            db.query.mockImplementation(async () => {
+              throw new Error('the database is down');
+            });
+            await validationService.getValidationReport('repo-1');
+          } finally {
+            db.query.mockImplementation(prev);
+          }
+        })()
+      ).rejects.toThrow('the database is down');
 
-    let reads = 0;
-    const { yields } = await scanWithClock(sameLengthRows(120), {}, () => {
-      reads += 1;
-      return BigInt(reads * 100_000_000); // +100 ms per read
-    });
-    expect(yields).toBeGreaterThan(0);
+      // The scan runs UNDER the freeze: a budget read from the wall clock
+      // would never expire here and the scan would stop yielding.
+      let reads = 0;
+      const { yields } = await scanWithClock(sameLengthRows(120), {}, () => {
+        reads += 1;
+        return BigInt(reads * 100_000_000); // +100 ms per read
+      });
+      expect(yields).toBeGreaterThan(0);
+    } finally {
+      db.query.mockImplementation(prev);
+      nowSpy.mockRestore();
+    }
+    expect(Date.now()).not.toBe(frozen); // the freeze is gone
   });
 
   test('the paged load walks the concept_id keyset, not an offset', async () => {
@@ -458,6 +465,44 @@ describe('#2203 — the near-dup scan at scale', () => {
       expect(report.rows_loaded).toBe(2);
       expect(report.rows_eligible).toBe(2);
       expect(report.rows_missed).toBe(1); // R3 — the counts alone cannot see it
+      expect(report.load_complete).toBe(false);
+      expect(report.load_partial_reason).toBe('rows_missing');
+    } finally {
+      db.query.mockImplementation(prev);
+    }
+  });
+
+  test('two eligible rows sharing ONE concept id leave the report partial', async () => {
+    // The unique index on (repo_id, concept_id) is the guard, but a write
+    // outside the guarded path can break it. The walk's keyset is STRICT
+    // (`concept_id > @last`), so it reads the first of the two and skips
+    // the second — and the id is in readIds either way, so the identity
+    // comparison sees nothing. The count conjunct is what catches it.
+    const prev = db.query.getMockImplementation();
+    db.query.mockImplementation(async (text) => {
+      if (String(text).includes('eligible_id')) {
+        return { all: async () => [{ eligible_id: 'c1' }, { eligible_id: 'c1' }] };
+      }
+      return {
+        all: async () => [
+          {
+            concept_id: 'c1',
+            title: 'T',
+            is_index: false,
+            links: [],
+            issues: [],
+            sources: null,
+            body_head: 'x',
+            body_len: 10
+          }
+        ]
+      };
+    });
+    try {
+      const report = await validationService.getValidationReport('repo-1');
+
+      expect(report.rows_loaded).toBe(1);
+      expect(report.rows_eligible).toBe(2);
       expect(report.load_complete).toBe(false);
       expect(report.load_partial_reason).toBe('rows_missing');
     } finally {

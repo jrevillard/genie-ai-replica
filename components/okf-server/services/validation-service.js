@@ -427,8 +427,12 @@ async function loadRows(repo_id) {
  * tell a MISSED row from a row REMOVED while the walk was running (the two
  * cancel out, and the report then calls a partial corpus complete), while
  * the ids can — every eligible id the walk did not read is a row the report
- * does not cover. The scan is the one the count did, plus the ids it
- * returns (a few hundred KB against the corpus' megabytes of bodies).
+ * does not cover.
+ *
+ * The scan is the one the count did, plus the ids it returns: at the
+ * measured 9,893-concept corpus that is ~10k projected documents, ~300 KB
+ * and (with the batch size below) a couple of round trips — negligible
+ * against the ~240 MB of bodies the walk itself already moves.
  */
 async function listEligibleIds(repo_id) {
   const db = await dbService.getConnection('default');
@@ -436,7 +440,11 @@ async function listEligibleIds(repo_id) {
     await db.query(
       'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" ' +
         'RETURN { eligible_id: m.concept_id }',
-      { r: repo_id }
+      { r: repo_id },
+      // An explicit batch size: the transfer is deliberate, not a driver
+      // default (the default cursor batch is 1000 — ~10 round trips for a
+      // 10k-concept corpus, for a list this small).
+      { batchSize: 5000 }
     )
   ).all();
   // A row whose concept_id is MISSING comes back as null — that is the
@@ -461,7 +469,12 @@ async function getValidationReport(repo_id) {
     // walk can never read those: null never satisfies the keyset
     // comparison, so it is never in readIds).
     const missed = eligibleIds.filter((id) => !readIds.has(id));
-    const loadComplete = missed.length === 0;
+    // The count conjunct catches what the ids alone cannot: TWO eligible
+    // rows sharing one concept_id. The walk's keyset is strict, so it
+    // reads the first and skips the second — and the id is in readIds
+    // either way, so the id comparison sees nothing. The unique index on
+    // (repo_id, concept_id) is the guard; this is the belt to its braces.
+    const loadComplete = missed.length === 0 && rows.length >= eligibleIds.length;
     if (!loadComplete) {
       // A WARN, like the near-dup partial: under an active import the
       // corpus moves under every report, and an ERROR per report would be
@@ -494,6 +507,9 @@ async function getValidationReport(repo_id) {
       // it cannot read, or one that appeared mid-report).
       load_partial_reason: loadComplete ? null : 'rows_missing',
       rows_loaded: rows.length,
+      // How many eligible rows the repository holds NOW. It can be SMALLER
+      // than rows_loaded: a row deleted after the walk read it leaves the
+      // report a superset (stale, not partial).
       rows_eligible: eligibleIds.length,
       // How many of the repository's rows the report does NOT cover — the
       // count the verdict rests on (rows_loaded and rows_eligible alone

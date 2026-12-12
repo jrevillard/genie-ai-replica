@@ -1,0 +1,73 @@
+// The ArangoDB connector of the query-edges port: the sticky routed-graph
+// read and the `queryCategories`/`sessionQueries` edge maintenance around a
+// query document. It owns the AQL, the collection names and the document-id
+// format; the consuming service keeps its policy (when to maintain an edge,
+// what to log, and whether a failure is fatal).
+const { aql } = require('arangojs');
+
+/**
+ * @param {{getDb: () => Object}} deps - resolves the live Arango handle on
+ *   each call (the service may reconnect)
+ */
+function createQueryEdges({ getDb }) {
+  return {
+    async findStickyGraphs(sessionId) {
+      // The most recent query that has PERSISTED a routed set -- an EMPTY set
+      // counts, so routing that moves on resets the session's stickiness.
+      const cursor = await getDb().query(
+        `FOR q IN queries
+           FILTER q.sessionId == @sessionId AND q.okfRoutedGraphs != null
+           SORT q.timestamp DESC
+           LIMIT 1
+           RETURN q.okfRoutedGraphs`,
+        { sessionId }
+      );
+      const rows = await cursor.all();
+      return Array.isArray(rows[0]) ? rows[0] : [];
+    },
+
+    async upsertCategoryEdge(queryId, categoryId) {
+      const edgeCursor = await getDb().query(aql`
+        FOR edge IN queryCategories
+          FILTER edge._from == ${'queries/' + queryId}
+          RETURN edge
+      `);
+
+      const existingEdge = await edgeCursor.next();
+
+      if (existingEdge) {
+        await getDb()
+          .collection('queryCategories')
+          .update(existingEdge._key, {
+            _to: `serviceCategories/${categoryId}`,
+            updatedAt: new Date().toISOString()
+          });
+        return { created: false };
+      }
+
+      await getDb()
+        .collection('queryCategories')
+        .save({
+          _from: `queries/${queryId}`,
+          _to: `serviceCategories/${categoryId}`,
+          createdAt: new Date().toISOString()
+        });
+      return { created: true };
+    },
+
+    async removeQueryEdges(queryId) {
+      await getDb().query(aql`
+        FOR edge IN sessionQueries
+          FILTER edge._to == ${'queries/' + queryId}
+          REMOVE edge IN sessionQueries
+      `);
+      await getDb().query(aql`
+        FOR edge IN queryCategories
+          FILTER edge._from == ${'queries/' + queryId}
+          REMOVE edge IN queryCategories
+      `);
+    }
+  };
+}
+
+module.exports = { createQueryEdges };

@@ -1215,6 +1215,37 @@ def test_the_corpus_adapters_do_not_exist() -> None:
         assert not (SERVICE / "capabilities" / "adapters" / f"{name}.py").exists(), name
 
 
+_LICENCE_HEADER = (
+    "# Copyright (C) 2026 International Telecommunication Union (ITU)\n# SPDX-License-Identifier: Apache-2.0\n"
+)
+# The one documented exception (``CLAUDE.md``): the package opens on its
+# docstring. An exception is only valid while it is still NEEDED — a file
+# that gained the header must lose the exemption, or the exemption hides
+# the next regression on that path.
+_HEADER_EXCEPTIONS = {"pipelines/__init__.py"}
+
+
+def _header_offenders(root: Path, exceptions: set[str]) -> tuple[list[str], list[str]]:
+    """The modules that do not open on the licence header, and the
+    exemptions that became unnecessary (their file opens on the header)."""
+
+    offenders: list[str] = []
+    stale: list[str] = []
+    for path in sorted(root.rglob("*.py")):
+        relative = path.relative_to(root).as_posix()
+        parts = relative.split("/")
+        if "__pycache__" in parts or parts[0].startswith("."):
+            continue
+        opens_on_header = path.read_text(encoding="utf-8").startswith(_LICENCE_HEADER)
+        if relative in exceptions:
+            if opens_on_header:
+                stale.append(relative)
+            continue
+        if not opens_on_header:
+            offenders.append(relative)
+    return offenders, stale
+
+
 def test_every_module_opens_on_the_licence_header() -> None:
     """The component's naming convention: every ``.py`` file starts with the
     ITU copyright line and the SPDX identifier (``CLAUDE.md``; the one
@@ -1223,14 +1254,29 @@ def test_every_module_opens_on_the_licence_header() -> None:
     misses a module whose first line is an import.
     """
 
-    header = "# Copyright (C) 2026 International Telecommunication Union (ITU)\n# SPDX-License-Identifier: Apache-2.0\n"
-    exceptions = {"pipelines/__init__.py"}
-    offenders = []
-    for path in sorted(SERVICE.rglob("*.py")):
-        relative = path.relative_to(SERVICE).as_posix()
-        parts = relative.split("/")
-        if "__pycache__" in parts or parts[0].startswith(".") or relative in exceptions:
-            continue
-        if not path.read_text(encoding="utf-8").startswith(header):
-            offenders.append(relative)
+    offenders, stale = _header_offenders(SERVICE, _HEADER_EXCEPTIONS)
     assert offenders == []
+    assert stale == [], "an exemption that is no longer needed must be dropped"
+
+
+def test_the_header_rule_catches_the_shapes_it_catches(tmp_path: Path) -> None:
+    """The rule must be ABLE to fail — proven on a synthetic tree, so the
+    empty offender set above means "every module opens on the header", not
+    "the rule reads nothing". An exemption that became unnecessary is
+    reported too: it would hide the next regression on that path."""
+
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "offender.py").write_text("import copy\n", encoding="utf-8")
+    (tmp_path / "pkg" / "good.py").write_text(_LICENCE_HEADER + "x = 1\n", encoding="utf-8")
+    (tmp_path / "pkg" / "exempt.py").write_text('"""docstring first."""\n', encoding="utf-8")
+
+    offenders, stale = _header_offenders(tmp_path, {"pkg/exempt.py"})
+    assert offenders == ["pkg/offender.py"]
+    assert stale == []
+
+    # The exempt file gains the header: the exemption is now hiding a file
+    # that DOES follow the rule, and the rule reports it as stale.
+    (tmp_path / "pkg" / "exempt.py").write_text(_LICENCE_HEADER + '"""docstring first."""\n', encoding="utf-8")
+    offenders, stale = _header_offenders(tmp_path, {"pkg/exempt.py"})
+    assert offenders == ["pkg/offender.py"]
+    assert stale == ["pkg/exempt.py"]

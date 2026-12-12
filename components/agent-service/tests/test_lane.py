@@ -303,3 +303,51 @@ def test_the_shutdown_belt_keeps_a_claim_whose_release_failed():
         await ctx.__aexit__(None, None, None)  # the run's own exit: the doc is already gone
 
     asyncio.run(scenario())
+
+
+def test_the_belt_does_not_drop_a_claim_that_replaced_the_one_it_released():
+    """A claim that took the slot DURING the belt's release await is not
+    the claim the belt released: popping by key alone would drop the live
+    claim's tracking entry, and the belt could never retry it. The entry
+    leaves ``_held`` only when it is still the one that was released.
+    """
+
+    async def scenario():
+        db = FakeStoreDb(collection_exists=True)
+        lane = _lane(slots=1, db=db, replica_id="replica-a")
+        ctx = lane.acquire()
+        await ctx.__aenter__()
+        original_release = lane._release
+
+        async def reclaiming_release(key, owner):
+            lane._held[key] = "replica-b:other-claim"  # the slot is taken over mid-await
+            await original_release(key, owner)
+
+        lane._release = reclaiming_release
+        await lane.release_all()
+        assert lane._held.get("0") == "replica-b:other-claim", "the belt dropped a claim it did not release"
+        await ctx.__aexit__(None, None, None)
+
+    asyncio.run(scenario())
+
+
+def test_the_run_end_release_does_not_drop_a_claim_that_replaced_its_own():
+    """The same invariant on the run-end path: the claim that took the
+    slot while the release was in flight keeps its tracking entry."""
+
+    async def scenario():
+        db = FakeStoreDb(collection_exists=True)
+        lane = _lane(slots=1, db=db, replica_id="replica-a")
+        ctx = lane.acquire()
+        await ctx.__aenter__()
+        original_release = lane._release
+
+        async def reclaiming_release(key, owner):
+            lane._held[key] = "replica-b:other-claim"
+            await original_release(key, owner)
+
+        lane._release = reclaiming_release
+        await ctx.__aexit__(None, None, None)
+        assert lane._held.get("0") == "replica-b:other-claim", "the run-end release dropped a claim it did not release"
+
+    asyncio.run(scenario())

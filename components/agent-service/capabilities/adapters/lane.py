@@ -339,8 +339,11 @@ class ArangoAdmissionLane:
                 # The entry leaves _held only on a SUCCESSFUL release: a
                 # release write that failed transiently stays tracked, so
                 # the shutdown belt (release_all) can still see and retry
-                # it — the second chance the drain promises.
-                self._held.pop(key, None)
+                # it — the second chance the drain promises. It leaves
+                # only when it is STILL this claim's entry: a claim that
+                # took the slot while the release awaited keeps its own.
+                if self._held.get(key) == owner:
+                    self._held.pop(key, None)
 
     async def _heartbeat(self, key: str, owner: str, lost: asyncio.Event) -> None:
         """Renew every heartbeat (ADR-017 D7's lease pair). A renewal that
@@ -380,4 +383,9 @@ class ArangoAdmissionLane:
                 # would lose the claim (the doc stays owned in the store).
                 logger.warning("the shutdown release failed for slot %s", key)
             else:
-                self._held.pop(key, None)
+                # The entry leaves _held only when it is STILL this claim's
+                # entry: a claim that took the slot while the release
+                # awaited keeps its own tracking (the belt must not drop
+                # a live claim it did not release).
+                if self._held.get(key) == owner:
+                    self._held.pop(key, None)

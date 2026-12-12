@@ -421,18 +421,18 @@ async function loadRows(repo_id) {
 
 /**
  * The concept_ids the repository holds NOW — the eligible rows, by
- * IDENTITY rather than by count.
+ * IDENTITY (with a count conjunct on the verdict — see getValidationReport).
  *
- * The completeness check compares identities, not counts: a count cannot
- * tell a MISSED row from a row REMOVED while the walk was running (the two
- * cancel out, and the report then calls a partial corpus complete), while
- * the ids can — every eligible id the walk did not read is a row the report
- * does not cover.
+ * The ids are what the completeness check leans on: a count cannot tell a
+ * MISSED row from a row REMOVED while the walk was running (the two cancel
+ * out, and the report then calls a partial corpus complete), while the ids
+ * can — every eligible id the walk did not read is a row the report does
+ * not cover.
  *
- * The scan is the one the count did, plus the ids it returns: at the
- * measured 9,893-concept corpus that is ~10k projected documents, ~300 KB
- * and (with the batch size below) a couple of round trips — negligible
- * against the ~240 MB of bodies the walk itself already moves.
+ * The scan is the one the count did, plus the ids it returns: one projected
+ * document per eligible row (the #2203 corpus, measured 2026-11-26, held
+ * 9,893 concepts — so ~10k documents of an id and nothing else), against
+ * the ~240 MB of bodies the walk itself already moves.
  */
 async function listEligibleIds(repo_id) {
   const db = await dbService.getConnection('default');
@@ -441,9 +441,10 @@ async function listEligibleIds(repo_id) {
       'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" ' +
         'RETURN { eligible_id: m.concept_id }',
       { r: repo_id },
-      // An explicit batch size: the transfer is deliberate, not a driver
-      // default (the default cursor batch is 1000 — ~10 round trips for a
-      // 10k-concept corpus, for a list this small).
+      // An explicit batch size, so the transfer is deliberate rather than
+      // a driver default (the default cursor batch is 1000). The arango
+      // path honours it; the ArcadeDB adapter takes two arguments and
+      // ignores it — the id list is small either way.
       { batchSize: 5000 }
     )
   ).all();
@@ -457,11 +458,12 @@ async function getValidationReport(repo_id) {
   return withSpan('okf.validation.report', async (span) => {
     span.setAttribute('okf.repo_id', repo_id);
     const rows = await loadRows(repo_id);
-    // The repository's ids NOW, read AFTER the walk, and compared by
-    // IDENTITY — not by count. A count cannot tell a MISSED row from a row
-    // REMOVED while the walk was running: the two cancel out and the
-    // report then calls a partial corpus complete. The ids can — every
-    // eligible id the walk did not read is a row the report does not cover.
+    // The repository's ids NOW, read AFTER the walk. The verdict rests on
+    // the IDS (plus one count conjunct — see below): a count alone cannot
+    // tell a MISSED row from a row REMOVED while the walk was running (the
+    // two cancel out and the report then calls a partial corpus complete),
+    // while the ids can — every eligible id the walk did not read is a row
+    // the report does not cover.
     const eligibleIds = await listEligibleIds(repo_id);
     const readIds = new Set(rows.map((r) => r.concept_id));
     // Every eligible id the walk did NOT read is a row the report does
@@ -470,11 +472,17 @@ async function getValidationReport(repo_id) {
     // comparison, so it is never in readIds).
     const missed = eligibleIds.filter((id) => !readIds.has(id));
     // The count conjunct catches what the ids alone cannot: TWO eligible
-    // rows sharing one concept_id. The walk's keyset is strict, so it
-    // reads the first and skips the second — and the id is in readIds
-    // either way, so the id comparison sees nothing. The unique index on
-    // (repo_id, concept_id) is the guard; this is the belt to its braces.
+    // rows sharing one concept_id. A duplicate pair that straddles a page
+    // boundary is read ONCE (the keyset is strict — `concept_id > @last`),
+    // and the shared id is in readIds either way, so the id comparison
+    // sees nothing. The unique index on (repo_id, concept_id) is the
+    // guard; this is the belt to its braces.
     const loadComplete = missed.length === 0 && rows.length >= eligibleIds.length;
+    // WHY the report is partial, when it is: an id the walk did not read
+    // (a row it cannot read, or one that appeared mid-report), or the
+    // duplicate case above, where every id was read but fewer rows than
+    // the repository holds.
+    const loadPartialReason = loadComplete ? null : missed.length > 0 ? 'rows_missing' : 'duplicate_ids';
     if (!loadComplete) {
       // A WARN, like the near-dup partial: under an active import the
       // corpus moves under every report, and an ERROR per report would be
@@ -483,7 +491,8 @@ async function getValidationReport(repo_id) {
         repo_id,
         loaded: rows.length,
         eligible: eligibleIds.length,
-        missed: missed.length
+        missed: missed.length,
+        reason: loadPartialReason
       });
     }
     span.setAttribute('okf.concepts', rows.length);
@@ -502,18 +511,24 @@ async function getValidationReport(repo_id) {
       // near_dup_complete (that one is the scan's comparison cap): false
       // when the report does not cover every row the repository holds.
       load_complete: loadComplete,
-      // The DIRECTION of the gap, so a consumer can act: 'rows_missing'
-      // means the walk did not read every row the repository holds (a row
-      // it cannot read, or one that appeared mid-report).
-      load_partial_reason: loadComplete ? null : 'rows_missing',
+      // WHY the report is partial, so a consumer can act:
+      // 'rows_missing' — the walk did not read every eligible id (a row it
+      // cannot read, or one that appeared mid-report);
+      // 'duplicate_ids' — every eligible id was read, yet the repository
+      // holds MORE eligible rows than the walk read (two rows sharing one
+      // concept_id: the strict keyset reads the first and skips the
+      // second). Here rows_missed is 0 — the gap is in rows, not in ids.
+      load_partial_reason: loadPartialReason,
       rows_loaded: rows.length,
       // How many eligible rows the repository holds NOW. It can be SMALLER
       // than rows_loaded: a row deleted after the walk read it leaves the
       // report a superset (stale, not partial).
       rows_eligible: eligibleIds.length,
-      // How many of the repository's rows the report does NOT cover — the
-      // count the verdict rests on (rows_loaded and rows_eligible alone
-      // cannot tell a covered row from a superseded one).
+      // How many ELIGIBLE IDS the walk did not read — the count the
+      // identity half of the verdict rests on (rows_loaded and
+      // rows_eligible alone cannot tell a covered row from a superseded
+      // one). Zero in the 'duplicate_ids' case: the gap is in rows, not in
+      // ids.
       rows_missed: missed.length
     };
   });

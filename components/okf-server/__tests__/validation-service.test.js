@@ -504,7 +504,51 @@ describe('#2203 — the near-dup scan at scale', () => {
       expect(report.rows_loaded).toBe(1);
       expect(report.rows_eligible).toBe(2);
       expect(report.load_complete).toBe(false);
-      expect(report.load_partial_reason).toBe('rows_missing');
+      // Every id WAS read — the gap is in rows, not in ids, and the reason
+      // must say so: a consumer reading 'rows_missing' would hunt for an id
+      // the walk skipped, and there is none.
+      expect(report.rows_missed).toBe(0);
+      expect(report.load_partial_reason).toBe('duplicate_ids');
+    } finally {
+      db.query.mockImplementation(prev);
+    }
+  });
+
+  test('the eligible-id read asks for an explicit batch size', async () => {
+    // The id list is one document per eligible row — a 10k-concept
+    // repository is 10k documents. The driver's default cursor batch is
+    // 1000, so an unset batch size turns one transfer into ten round
+    // trips. The read therefore asks for a deliberate size (the value is a
+    // tuning knob: what the gate pins is that a size is asked for, not
+    // which one).
+    const prev = db.query.getMockImplementation();
+    const options = [];
+    db.query.mockImplementation(async (text, binds, opts) => {
+      if (String(text).includes('eligible_id')) {
+        options.push(opts);
+        return { all: async () => [{ eligible_id: 'c1' }] };
+      }
+      return {
+        all: async () => [
+          {
+            concept_id: 'c1',
+            title: 'T',
+            is_index: false,
+            links: [],
+            issues: [],
+            sources: null,
+            body_head: 'x',
+            body_len: 10
+          }
+        ]
+      };
+    });
+    try {
+      await validationService.getValidationReport('repo-1');
+
+      expect(options.length).toBe(1);
+      expect(options[0]).toEqual(expect.objectContaining({ batchSize: expect.any(Number) }));
+      expect(options[0].batchSize).toBeGreaterThan(0);
     } finally {
       db.query.mockImplementation(prev);
     }

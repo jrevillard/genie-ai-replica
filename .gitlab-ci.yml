@@ -5141,6 +5141,54 @@ test:backend:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
       when: on_success
 
+# The ArcadeDB AQL translator's regression suites are STANDALONE node
+# scripts (components/shared/lib/tests/test-aql-*.js): no jest testMatch
+# covers them and no CI job ran them, so a refactor that reintroduced a
+# translator defect shipped green (#2531). They are the gate for the
+# translator's shapes — the only automated layer these shapes have, since
+# ArcadeDB is not a documented deployment mode.
+#
+# A case that declares knownIssue is a KNOWN DEFECT (the expectation is
+# the shape the translator SHOULD emit, the defect is filed and linked):
+# it is reported and counted, but it does not fail the run. A NEW shape
+# that breaks fails the job.
+test:aql-translator:
+  extends: .test_node
+  script:
+    # shared/lib carries the translator AND the modules the suites load
+    # (logger -> winston, db-connection-service -> arangojs/axios/jose).
+    # The install is in the script, not in a before_script override: the
+    # base's before_script (the workspace reset) is inherited that way.
+    - cd components/shared/lib && npm ci
+    # Every suite runs, even when an earlier one fails: a JUnit report
+    # that only exists on a green run is missing exactly when it is
+    # read. The job still fails on the first failure.
+    - |
+      status=0
+      node tests/test-aql-sql-translator-full.js || status=$?
+      node tests/test-aql-sql-translator.js || status=$?
+      node tests/test-aql-regex-hardening.js || status=$?
+      exit $status
+  artifacts:
+    when: always
+    expire_in: *retention_short
+    reports:
+      junit:
+        - components/shared/lib/reports/aql-translator-full.xml
+        - components/shared/lib/reports/aql-translator.xml
+        - components/shared/lib/reports/aql-regex-hardening.xml
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        # The whole of shared/lib: the translator, the suites, the
+        # lockfile the job installs from, and the modules the suites
+        # load at module level.
+        - "components/shared/lib/**/*"
+        - ".gitlab-ci.yml"
+      when: on_success
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
+      when: on_success
+
 # The husk report script (scripts/report-husk-user-docs.js) decides which
 # user documents the deletion wave removes. The unit suite pins the AQL
 # TEMPLATE's substrings and the JS predicate — but a template edit that

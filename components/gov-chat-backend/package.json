@@ -55,6 +55,7 @@
       "^\\.\\./\\.\\./\\.\\./shared-lib/melt$": "<rootDir>/../shared/lib/melt/index.js",
       "^\\.\\./\\.\\./\\.\\./shared-lib/format-utils$": "<rootDir>/../shared/lib/format-utils.js",
       "^\\.\\./shared-lib$": "<rootDir>/../shared/lib/index.js",
+      "^\\.\\./\\.\\./\\.\\./shared-lib$": "<rootDir>/../shared/lib/index.js",
       "^\\.\\./\\.\\./\\.\\./\\.\\./shared-lib$": "<rootDir>/../shared/lib/index.js",
       "^\\.\\./\\.\\./shared-lib$": "<rootDir>/../shared/lib/index.js",
       "^\\.\\./shared-lib/validation-utils$": "<rootDir>/../shared/lib/validation-utils.js",

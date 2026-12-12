@@ -4406,7 +4406,7 @@ test:backend-arango:
         - "components/gov-chat-backend/__tests__/integration/**"
         # The AQL this gate exercises now lives here too.
         - "components/gov-chat-backend/src/adapters/arangodb/**"
-        - "components/gov-chat-backend/services/service-category-service.js"
+        - "components/gov-chat-backend/src/host/catalog/service-category-service.js"
         - "components/gov-chat-backend/package.json"
         - "components/gov-chat-backend/package-lock.json"
         - "docker-compose.yaml"

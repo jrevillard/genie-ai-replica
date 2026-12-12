@@ -106,7 +106,7 @@ beforeEach(() => {
   dbService.getConnection.mockResolvedValue(mockDb);
 
   jest.isolateModules(() => {
-    service = require('../../services/service-category-service');
+    service = require('../../src/host/catalog/service-category-service');
     // The service is loaded in an isolated registry, so the error classes it
     // sees are NOT the ones the outer registry holds: `instanceof` across
     // the two boundaries is false. Capture them from inside the isolation.
@@ -128,7 +128,7 @@ describe('ServiceCategoryService', () => {
       jest.doMock('../../src/adapters/arangodb/catalog-store', () => ({ createCatalogStore: () => ({}) }));
       let svc;
       jest.isolateModules(() => {
-        svc = require('../../services/service-category-service');
+        svc = require('../../src/host/catalog/service-category-service');
       });
       svc.initialized = false;
 

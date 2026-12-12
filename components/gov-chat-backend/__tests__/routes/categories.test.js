@@ -32,8 +32,8 @@ jest.mock('../../src/host/identity/session-service', () => ({
 // Automock the real service: the mock can only expose what the service
 // implements, so a route calling a method the service lacks cannot pass its
 // own test.
-jest.mock('../../services/service-category-service', () =>
-  jest.createMockFromModule('../../services/service-category-service')
+jest.mock('../../src/host/catalog/service-category-service', () =>
+  jest.createMockFromModule('../../src/host/catalog/service-category-service')
 );
 
 // Mock swagger dependencies
@@ -59,7 +59,7 @@ jest.mock(
 // Mock all other services loaded by index.js
 jest.mock('../../services/user-profile-service', () => ({}));
 jest.mock('../../services/admin-dashboard-service', () => ({}));
-jest.mock('../../services/analytics-service', () => ({}));
+jest.mock('../../src/host/admin/analytics-service', () => ({}));
 jest.mock('../../services/query-service', () => ({}));
 jest.mock('../../services/chat-history-service', () => ({}));
 jest.mock('../../services/logs-service', () => ({}));
@@ -93,7 +93,7 @@ const { createMockUser } = require('../fixtures/users');
 // Get references to mocked modules
 const tokenVerifier = require('../../src/adapters/keycloak/token-verifier').createTokenVerifier();
 const userProvisioningService = require('../../services/user-provisioning-service');
-const serviceCategoryService = require('../../services/service-category-service');
+const serviceCategoryService = require('../../src/host/catalog/service-category-service');
 
 const mockUser = createMockUser();
 const validToken = createValidToken();

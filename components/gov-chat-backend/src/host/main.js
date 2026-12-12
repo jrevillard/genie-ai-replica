@@ -410,7 +410,7 @@ function createApp({ services = {} } = {}) {
   // Secure static serving for frontend files
   try {
     app.use(
-      express.static('dist', {
+      express.static(path.join(__dirname, '..', '..', 'dist'), {
         setHeaders: (res, staticPath) => {
           if (staticPath.endsWith('.html')) {
             res.setHeader('Cache-Control', 'no-cache');
@@ -750,10 +750,10 @@ async function initializeServices() {
   const serviceModules = {
     UserProfileService: require('../../services/user-profile-service'),
     AdminDashboardService: require('../../services/admin-dashboard-service'),
-    AnalyticsService: require('../../services/analytics-service'),
+    AnalyticsService: require('./admin/analytics-service'),
     QueryService: require('../../services/query-service'),
     ChatHistoryService: require('../../services/chat-history-service'),
-    ServiceCategoryService: require('../../services/service-category-service'),
+    ServiceCategoryService: require('./catalog/service-category-service'),
     LogsService: require('../../services/logs-service'),
     DatabaseOperationsService: require('../../services/database-operations-service'),
     WeatherService: require('./weather/weather-service'),

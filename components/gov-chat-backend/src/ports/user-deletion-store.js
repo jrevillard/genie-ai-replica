@@ -20,7 +20,7 @@
 //   Erases the user document: flags it deleted, writes the tombstone digest
 //   (keeps an existing one when erasedKey is null), nulls the identity fields
 //   and every field of sectionNulls, and stamps erasedAt/updatedAt.
-// @property {(issSub: string, userKey: string) => Promise<void>} removeDuplicatesByIssSub
+// @property {(issSub: string|null, userKey: string) => Promise<void>} removeDuplicatesByIssSub
 //   Removes every user document carrying issSub except userKey -- the
 //   duplicate a racing provision inserted under the same identity.
 //

@@ -1,4 +1,4 @@
-// The user-directory reads the admin surface needs. It grows one method per
+// The user-directory reads the admin surface and the user-identity resolution need. It grows one method per
 // real need, in business vocabulary: the AQL, the collection names and the
 // user projection stay in the connector; the service keeps its pagination
 // policy, logging and response assembly.

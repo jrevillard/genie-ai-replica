@@ -60,7 +60,7 @@ describe('adapters/arangodb user-deletion-store', () => {
     expect(template.query).toContain('erased_key: ');
     expect(template.query).toContain('? u.erased_key');
     expect(template.query).toContain('iss_sub: null');
-    expect(Object.values(template.bindVars)).toEqual(expect.arrayContaining(['u1', 'digest', sectionNulls]));
+    expect(template.bindVars).toEqual({ value0: 'u1', value1: 'digest', value2: sectionNulls });
   });
 
   it('removes the racing duplicates by iss_sub, keeping the erased key', async () => {
@@ -72,7 +72,7 @@ describe('adapters/arangodb user-deletion-store', () => {
     expect(template.query).toContain('FILTER u.iss_sub == ');
     expect(template.query).toContain('u._key != ');
     expect(template.query).toContain('REMOVE u IN users');
-    expect(Object.values(template.bindVars)).toEqual(expect.arrayContaining(['iss#sub', 'u1']));
+    expect(template.bindVars).toEqual({ value0: 'iss#sub', value1: 'u1' });
   });
 
   it('answers null when no document matches the soft delete', async () => {

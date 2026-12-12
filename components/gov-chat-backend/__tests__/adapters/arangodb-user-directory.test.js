@@ -22,7 +22,10 @@ function fakeDb(handlers = []) {
 // and a declared var left unbound fails too. Check both directions on every
 // query the adapter issued.
 function expectDeclaredBindsMatchBound(db) {
-  for (const [queryText, bindVars = {}] of db.query.mock.calls) {
+  for (const [query, boundVars = {}] of db.query.mock.calls) {
+    // A query is either the rendered string or the aql template object.
+    const queryText = typeof query === 'string' ? query : query.query;
+    const bindVars = typeof query === 'string' ? boundVars : query.bindVars;
     // String literals first: an '@' inside one (an email pattern) is not a bind.
     const withoutLiterals = queryText.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g, "''");
     const declared = new Set(Array.from(withoutLiterals.matchAll(/(?<!@)@([A-Za-z_][A-Za-z0-9_]*)/g), (m) => m[1]));
@@ -149,6 +152,7 @@ describe('adapters/arangodb user-directory', () => {
     expect(template.query).toContain('FILTER u._key == ');
     expect(template.query).toContain('RETURN { sub: u.sub, issSub: u.iss_sub }');
     expect(Object.values(template.bindVars)).toContain('u1');
+    expectDeclaredBindsMatchBound(db);
   });
 
   it('answers null when no document carries the key', async () => {
@@ -162,6 +166,7 @@ describe('adapters/arangodb user-directory', () => {
       sub: null,
       issSub: null
     });
+    expectDeclaredBindsMatchBound(db);
   });
 
   it('resolves the db handle at call time, not at construction', async () => {

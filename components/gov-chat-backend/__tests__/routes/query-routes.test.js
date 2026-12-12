@@ -55,7 +55,7 @@ jest.mock('../../services/admin-dashboard-service', () => ({
   runDiagnostics: jest.fn()
 }));
 jest.mock('../../services/user-profile-service', () => ({}));
-jest.mock('../../services/analytics-service', () => ({}));
+jest.mock('../../src/host/admin/analytics-service', () => ({}));
 jest.mock('../../services/chat-history-service', () => ({}));
 jest.mock('../../src/host/catalog/service-category-service', () => ({}));
 jest.mock('../../services/database-operations-service', () => ({}));

@@ -1,5 +1,5 @@
 require('dotenv').config();
-const { logger, dbService } = require('../shared-lib');
+const { logger, dbService } = require('../../../shared-lib');
 
 // The analytics-store port members this consumer uses (src/ports/analytics-store.js
 // is the contract). A connector missing one is a code defect, not a runtime case.
@@ -10,13 +10,13 @@ const ANALYTICS_STORE_METHODS = [
   'probe',
   'summarizeDashboard'
 ];
-const ServiceCategoryService = require('../src/host/catalog/service-category-service');
+const ServiceCategoryService = require('../catalog/service-category-service');
 const {
   SATISFACTION_PERIOD_KEYS,
   CURRENT_PERIOD_KEY,
   PREVIOUS_PERIOD_KEY,
   SATISFACTION_WEEK_DURATION_MS
-} = require('../src/domain/analytics/satisfaction-periods');
+} = require('../../domain/analytics/satisfaction-periods');
 
 /**
  * Build the five weekly satisfaction periods, most recent first.
@@ -57,7 +57,7 @@ class AnalyticsService {
 
       this.analytics = this.db.collection('analytics');
       // The analytics-store port's connector.
-      this.analyticsStore = require('../src/adapters/arangodb/analytics-store').createAnalyticsStore({
+      this.analyticsStore = require('../../adapters/arangodb/analytics-store').createAnalyticsStore({
         getDb: () => this.db
       });
       for (const method of ANALYTICS_STORE_METHODS) {

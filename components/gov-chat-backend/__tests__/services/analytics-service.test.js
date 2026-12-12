@@ -83,7 +83,7 @@ beforeEach(() => {
   dbService.getConnection.mockResolvedValue(mockDb);
 
   jest.isolateModules(() => {
-    analyticsService = require('../../services/analytics-service');
+    analyticsService = require('../../src/host/admin/analytics-service');
   });
   analyticsService.initialized = false;
 });
@@ -115,7 +115,7 @@ describe('AnalyticsService', () => {
       const { dbService: ds } = require('../../shared-lib');
       ds.getConnection.mockRejectedValueOnce(new Error('DB down'));
       jest.isolateModules(() => {
-        analyticsService = require('../../services/analytics-service');
+        analyticsService = require('../../src/host/admin/analytics-service');
       });
       analyticsService.initialized = false;
       await expect(analyticsService.init()).rejects.toThrow('DB down');

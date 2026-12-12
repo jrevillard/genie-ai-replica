@@ -52,7 +52,7 @@ const createMockServices = () => ({
 
 jest.mock('../services/user-profile-service', () => ({}));
 jest.mock('../services/admin-dashboard-service', () => ({}));
-jest.mock('../services/analytics-service', () => ({}));
+jest.mock('../src/host/admin/analytics-service', () => ({}));
 jest.mock('../services/query-service', () => ({}));
 jest.mock('../services/chat-history-service', () => ({}));
 jest.mock('../src/host/catalog/service-category-service', () => ({}));

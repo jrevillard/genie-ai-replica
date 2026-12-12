@@ -750,7 +750,7 @@ async function initializeServices() {
   const serviceModules = {
     UserProfileService: require('../../services/user-profile-service'),
     AdminDashboardService: require('../../services/admin-dashboard-service'),
-    AnalyticsService: require('../../services/analytics-service'),
+    AnalyticsService: require('./admin/analytics-service'),
     QueryService: require('../../services/query-service'),
     ChatHistoryService: require('../../services/chat-history-service'),
     ServiceCategoryService: require('./catalog/service-category-service'),

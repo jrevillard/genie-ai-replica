@@ -33,8 +33,8 @@ jest.mock('../../services/session-service', () => ({
 // Automock the real service: the mock can only expose what the service
 // implements, so a route calling a method the service lacks cannot pass its
 // own test. The controller constructor validates getDashboardAnalytics.
-jest.mock('../../services/analytics-service', () =>
-  Object.assign(jest.createMockFromModule('../../services/analytics-service'), {
+jest.mock('../../src/host/admin/analytics-service', () =>
+  Object.assign(jest.createMockFromModule('../../src/host/admin/analytics-service'), {
     // The automock returns undefined; the controller uses this to label the
     // series points, so it keeps the identity behaviour the test asserts.
     formatDateLabel: jest.fn((t) => t),
@@ -96,7 +96,7 @@ const { createMockUser } = require('../fixtures/users');
 // Get references to mocked modules
 const tokenVerifier = require('../../src/adapters/keycloak/token-verifier').createTokenVerifier();
 const userProvisioningService = require('../../services/user-provisioning-service');
-const analyticsService = require('../../services/analytics-service');
+const analyticsService = require('../../src/host/admin/analytics-service');
 
 const mockUser = createMockUser();
 const validToken = createValidToken();

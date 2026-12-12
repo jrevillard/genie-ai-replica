@@ -970,6 +970,8 @@ module.exports = (queryService) => {
       res.json(query);
     } catch (error) {
       logger.error(`Error getting query ${req.params.queryId}: ${error.message}`, { stack: error.stack });
+      // The store answers a typed 404: keep it (the swagger documents it).
+      if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
       res.status(500).json({ message: error.message });
     }
   });

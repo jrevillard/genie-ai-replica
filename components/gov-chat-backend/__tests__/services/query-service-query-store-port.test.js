@@ -10,12 +10,13 @@ function freshService() {
   return require('../../services/query-service');
 }
 
+const { QUERY_STORE_METHODS } = require('../../services/query-service');
+
 function fakeStore(overrides = {}) {
+  // Derived from the one list: a method added to the port shows here too.
   return {
-    saveQuery: jest.fn().mockResolvedValue({ _key: 'q1' }),
-    updateQuery: jest.fn().mockResolvedValue({ _key: 'q1' }),
-    findQuery: jest.fn().mockResolvedValue({ _key: 'q1' }),
-    removeQuery: jest.fn().mockResolvedValue({ _key: 'q1' }),
+    ...Object.fromEntries(QUERY_STORE_METHODS.map((method) => [method, jest.fn().mockResolvedValue({ _key: 'q1' })])),
+    ...overrides,
     ...overrides
   };
 }

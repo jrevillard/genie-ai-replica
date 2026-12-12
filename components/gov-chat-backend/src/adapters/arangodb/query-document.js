@@ -1,6 +1,6 @@
 // One read of a queries document for the connectors that need it: the id rule
 // and the driver-absence grading live here, once.
-const { documentKey } = require('./document-key');
+const { strictDocumentKey } = require('./document-key');
 const { NotFoundError } = require('../../domain/errors');
 
 /**
@@ -9,7 +9,9 @@ const { NotFoundError } = require('../../domain/errors');
  * @returns {Promise<Object>} the stored query document
  */
 async function findQueryDocument(db, queryId) {
-  const key = documentKey(queryId);
+  const key = strictDocumentKey(queryId, 'queries');
+  // A copied id from another collection is a miss, never another query.
+  if (key === null) throw new NotFoundError(`Query ${queryId} not found`);
   try {
     return await db.collection('queries').document(key);
   } catch (error) {

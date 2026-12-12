@@ -1123,12 +1123,6 @@ class QueryService {
   }
 
   /**
-   * Mark a query as answered
-   * @param {String} queryId - Query ID
-   * @param {Number} responseTime - Response time in milliseconds
-   * @returns {Promise<Object>} The updated query
-   */
-  /**
    * Update the response time for a query
    * @param {String} queryId - Query ID
    * @param {Number} responseTime - Response time in milliseconds
@@ -1843,7 +1837,6 @@ class QueryService {
       });
 
       // The updated document: the route decides what of it it publishes.
-      if (!updatedQuery) throw new NotFoundError('Query not found');
       return updatedQuery;
     } catch (error) {
       logger.error('QueryService.mark_query_as_answered_failed', {

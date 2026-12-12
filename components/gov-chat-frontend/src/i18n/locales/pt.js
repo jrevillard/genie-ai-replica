@@ -1394,6 +1394,7 @@ export default {
     okfOriginalSource: 'Fonte original',
     okfBrowseRepo: 'Explorar o repositório',
     okfBrowser: {
+      translationFallback: 'Alguns conteúdos não puderam ser traduzidos — exibindo o original.',
       title: 'Explorar o repositório',
       currentNotice: 'Mostra o que está indexado agora — não necessariamente a versão citada.',
       filter: 'Filtrar conceitos…',

@@ -176,7 +176,11 @@ function initialBrowserState() {
     // semantic); browserGo moves the index. Seeded with startConceptId on
     // open; cleared by every openBrowser reset.
     history: [],
-    historyIndex: -1
+    historyIndex: -1,
+    // #2594 — sticky within a browser session: SOME content could not be
+    // translated, so the dialog can say "showing the original" instead of
+    // passing untranslated rows off as translated. A fresh open resets it.
+    translationFailed: false
   };
 }
 
@@ -2966,10 +2970,22 @@ const actions = {
         return { ok: false, code: 'UNAVAILABLE' };
       }
       const rows = Array.isArray(page.concepts) ? page.concepts : [];
+      let titleFailed = false;
+      try {
+        titleFailed = await translateBrowserRows(rows);
+      } catch {
+        titleFailed = true;
+      }
+      if (stale()) return { ok: true, stale: true };
       commit('appendBrowserConcepts', { repoId, rows });
       const total = typeof page.total === 'number' ? page.total : rows.length;
       const complete = rows.length < PAGE || rows.length >= total;
-      commit('setBrowser', { total, loading: false, treeComplete: complete });
+      commit('setBrowser', {
+        total,
+        loading: false,
+        treeComplete: complete,
+        translationFailed: titleFailed || state.browser.translationFailed
+      });
       return { ok: true };
     } catch (err) {
       if (stale()) return { ok: false, stale: true, message: err.message };
@@ -3003,10 +3019,22 @@ const actions = {
         return { ok: false, code: 'UNAVAILABLE' };
       }
       const rows = Array.isArray(page.concepts) ? page.concepts : [];
+      let titleFailed = false;
+      try {
+        titleFailed = await translateBrowserRows(rows);
+      } catch {
+        titleFailed = true;
+      }
+      if (stale()) return { ok: true, stale: true };
       commit('appendBrowserConcepts', { repoId, rows });
       const total = typeof page.total === 'number' ? page.total : state.browser.concepts.length;
       const complete = rows.length < PAGE || state.browser.concepts.length >= total;
-      commit('setBrowser', { total, extending: false, treeComplete: complete });
+      commit('setBrowser', {
+        total,
+        extending: false,
+        treeComplete: complete,
+        translationFailed: titleFailed || state.browser.translationFailed
+      });
       return { ok: true };
     } catch (err) {
       if (stale()) return { ok: false, stale: true, message: err.message };
@@ -3034,8 +3062,23 @@ const actions = {
       // while this one was in flight — the slower earlier fetch must not
       // overwrite the newer selection.
       if (state.browser.selectedConceptId !== conceptId) return { ok: false, code: 'STALE' };
+      // #2594 — translate the card in place (title + body) before it lands;
+      // a failure keeps the English original and arms the session flag.
+      let transFailed = false;
+      try {
+        transFailed = await translateBrowserConcept(repoId, conceptId, meta);
+      } catch {
+        transFailed = true;
+      }
+      // The translation await opened a new stale window — re-run both guards
+      // so a superseded hop never commits over a newer selection.
+      if (state.browser.repoId !== repoId) return { ok: false, code: 'STALE' };
+      if (state.browser.selectedConceptId !== conceptId) return { ok: false, code: 'STALE' };
       commit('setBrowserSelected', { conceptId, concept: meta });
       commit('setBrowserSelectedLoading', false);
+      commit('setBrowser', {
+        translationFailed: transFailed || state.browser.translationFailed
+      });
       return { ok: true };
     } catch (err) {
       if (state.browser.repoId !== repoId) return { ok: false, code: 'STALE' };
@@ -3096,6 +3139,76 @@ let ragasService;
 let modelConfigService;
 // W9 — the browser's per-hop fetch rides the shared unavailable mapping.
 let documentOpener;
+// #2594 — the browser's client-direct translation (the FAQ call shape).
+let okfTranslationService;
+let i18nInstance;
+/** The selected UI locale, read from the app's i18n instance (legacy mode —
+ * a plain string). Tests and bare stores without i18n get 'en', which the
+ * service's gate turns into a no-op. */
+function browserLocale() {
+  try {
+    if (!i18nInstance) i18nInstance = require('@/i18n').default;
+    return i18nInstance.locale || 'en';
+  } catch {
+    return 'en';
+  }
+}
+/** Translate a tree page's titles IN PLACE (the rows commit right after).
+ * Per-title fallback: a failed translation keeps the English title and arms
+ * the flag. Returns whether anything failed. */
+async function translateBrowserRows(rows) {
+  const locale = browserLocale();
+  if (!okfTranslationService.needsTranslation(locale)) return false;
+  const titles = [];
+  for (const r of rows) {
+    if (typeof r.title === 'string' && r.title.trim() && !titles.includes(r.title)) {
+      titles.push(r.title);
+    }
+  }
+  if (titles.length === 0) return false;
+  const res = await okfTranslationService.translateTitles(titles, locale);
+  const byTitle = new Map();
+  titles.forEach((t, i) => byTitle.set(t, res[i]));
+  let failed = false;
+  for (const r of rows) {
+    const hit = typeof r.title === 'string' ? byTitle.get(r.title) : null;
+    if (hit) {
+      if (hit && hit.ok) r.title = hit.text;
+      else failed = true;
+    }
+  }
+  return failed;
+}
+/** Translate one CAP-2 concept card IN PLACE: the display title (frontmatter
+ * first, the dialog's precedence) and the markdown body. Fallback-first — a
+ * failure keeps the English original. Returns whether anything failed. */
+async function translateBrowserConcept(repoId, conceptId, meta) {
+  if (!meta || typeof meta !== 'object') return false;
+  const locale = browserLocale();
+  if (!okfTranslationService.needsTranslation(locale)) return false;
+  let failed = false;
+  const fmTitle =
+    meta.frontmatter && typeof meta.frontmatter.title === 'string' && meta.frontmatter.title.trim()
+      ? meta.frontmatter.title
+      : null;
+  const plainTitle = typeof meta.title === 'string' && meta.title.trim() ? meta.title : null;
+  const title = fmTitle || plainTitle;
+  if (title) {
+    const res = await okfTranslationService.translateTitles([title], locale);
+    if (res[0] && res[0].ok) {
+      if (fmTitle) meta.frontmatter.title = res[0].text;
+      else meta.title = res[0].text;
+    } else {
+      failed = true;
+    }
+  }
+  if (typeof meta.body === 'string' && meta.body) {
+    const res = await okfTranslationService.translateConceptBody(repoId, conceptId, meta.body, locale);
+    if (res && res.ok) meta.body = res.text;
+    else failed = true;
+  }
+  return failed;
+}
 function ensureServices() {
   if (!studioService) studioService = require('@/services/studioService').default;
   if (!repoOkfService) repoOkfService = require('@/services/repoOkfService').default;
@@ -3106,6 +3219,9 @@ function ensureServices() {
   if (!ragasService) ragasService = require('@/services/ragasService').default;
   if (!modelConfigService) modelConfigService = require('@/services/modelConfigService').default;
   if (!documentOpener) documentOpener = require('@/utils/document-opener');
+  if (!okfTranslationService) {
+    okfTranslationService = require('@/services/okfTranslationService').default;
+  }
 }
 
 const actionsWithServices = {};

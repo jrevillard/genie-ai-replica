@@ -46,6 +46,53 @@ jest.mock('@/services/crawlerToOkfService', () => ({
   default: { convertCrawlToOkf: jest.fn() }
 }));
 
+('use strict');
+
+/**
+ * STAGE 1 (header mocks) — inserted into
+ * src/__tests__/store/modules/okf-browser.test.js after the existing
+ * jest.mock blocks, before `const Vuex = require('vuex')`, by the wave
+ * script. The describe additions live in the ADDITION stage file.
+ */
+
+// #2594 — the translation seam. mockI18n carries the active locale; existing
+// suites run under 'en' (the gate closed — zero translate calls), the
+// translation describe flips it.
+const mockI18n = { locale: 'en' };
+const mockNeedsTranslation = jest.fn();
+const mockTranslateTitles = jest.fn();
+const mockTranslateConceptBody = jest.fn();
+
+jest.mock('@/i18n', () => ({
+  __esModule: true,
+  default: {
+    get locale() {
+      return mockI18n.locale;
+    }
+  }
+}));
+
+jest.mock('@/services/okfTranslationService', () => ({
+  __esModule: true,
+  SOURCE_LANG: 'en',
+  needsTranslation: (...a) => mockNeedsTranslation(...a),
+  translateConceptBody: (...a) => mockTranslateConceptBody(...a),
+  translateTitles: (...a) => mockTranslateTitles(...a),
+  default: {
+    SOURCE_LANG: 'en',
+    needsTranslation: (...a) => mockNeedsTranslation(...a),
+    translateConceptBody: (...a) => mockTranslateConceptBody(...a),
+    translateTitles: (...a) => mockTranslateTitles(...a)
+  }
+}));
+
+beforeEach(() => {
+  mockI18n.locale = 'en';
+  mockNeedsTranslation.mockReset().mockReturnValue(false);
+  mockTranslateTitles.mockReset();
+  mockTranslateConceptBody.mockReset();
+});
+
 const Vuex = require('vuex');
 const okfModule = require('@/store/modules/okf').default;
 
@@ -425,5 +472,132 @@ describe('okf store — browser history (issue #1836: the browser has back/forwa
     expect(b.selectedConceptId).toBe(null);
     expect(b.history).toEqual(['a', 'b']);
     expect(b.historyIndex).toBe(1);
+  });
+});
+
+('use strict');
+
+/**
+ * STAGE 2 (store RED additions) — appended to
+ * src/__tests__/store/modules/okf-browser.test.js by the wave script.
+ * The mock declarations + jest.mock calls live in the HEADER file; this
+ * block is the describe only.
+ */
+
+// ── #2594 — the browser slice translates what it shows ──────────────────────
+describe('okf store — browser slice translation (#2594)', () => {
+  // openConceptBrowser fires fetchConceptTree without awaiting it; the
+  // translation hop adds microtask turns to that walk — flush before
+  // asserting on the committed slice.
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  test('a fr locale translates tree-page titles in place; en never calls the translator', async () => {
+    // fr: the titles leave the endpoint call and land in the rows.
+    mockI18n.locale = 'fr';
+    mockNeedsTranslation.mockImplementation((l) => l === 'fr');
+    mockTranslateTitles.mockImplementation(async (titles) => titles.map((t) => ({ ok: true, text: `FR:${t}` })));
+    mockTreePage.mockImplementation(async (_r, { offset }) => page(2, offset, 2));
+    const store = buildStore();
+    await store.dispatch('okf/openConceptBrowser', { repoId: 'r1' });
+    await flush();
+    expect(mockTranslateTitles).toHaveBeenCalledWith(['T0', 'T1'], 'fr');
+    expect(store.state.okf.browser.concepts.map((c) => c.title)).toEqual(['FR:T0', 'FR:T1']);
+    expect(store.state.okf.browser.translationFailed).toBe(false);
+
+    // en: the gate stops every translate call; rows stay as served.
+    jest.clearAllMocks();
+    mockNeedsTranslation.mockImplementation((l) => l !== 'en');
+    mockI18n.locale = 'en';
+    const store2 = buildStore();
+    await store2.dispatch('okf/openConceptBrowser', { repoId: 'r1' });
+    await flush();
+    expect(mockTranslateTitles).not.toHaveBeenCalled();
+    expect(store2.state.okf.browser.concepts.map((c) => c.title)).toEqual(['T0', 'T1']);
+  });
+
+  test('a per-item title failure keeps the original and arms translationFailed; a fresh open resets it', async () => {
+    mockI18n.locale = 'fr';
+    mockNeedsTranslation.mockImplementation(() => true);
+    mockTranslateTitles.mockImplementation(async (titles) => [
+      { ok: true, text: `FR:${titles[0]}` },
+      { ok: false, text: titles[1] }
+    ]);
+    mockTreePage.mockImplementation(async (_r, { offset }) => page(2, offset, 2));
+    const store = buildStore();
+    await store.dispatch('okf/openConceptBrowser', { repoId: 'r1' });
+    await flush();
+    expect(store.state.okf.browser.concepts.map((c) => c.title)).toEqual(['FR:T0', 'T1']);
+    expect(store.state.okf.browser.translationFailed).toBe(true);
+
+    // The flag is a browser-session state: a new open resets it (the
+    // openBrowser reset), not a stale warning from a previous session.
+    mockTranslateTitles.mockImplementation(async (titles) => titles.map((t) => ({ ok: true, text: `FR:${t}` })));
+    await store.dispatch('okf/openConceptBrowser', { repoId: 'r1' });
+    await flush();
+    expect(store.state.okf.browser.translationFailed).toBe(false);
+  });
+
+  test('a concept visit translates the title (frontmatter) and the body in place', async () => {
+    mockI18n.locale = 'fr';
+    mockNeedsTranslation.mockImplementation(() => true);
+    mockTranslateTitles.mockImplementation(async (titles) => titles.map((t) => ({ ok: true, text: `FR:${t}` })));
+    mockTranslateConceptBody.mockImplementation(async (_r, _c, md) => ({ ok: true, text: `FR:${md}` }));
+    mockFetchConcept.mockResolvedValue({ frontmatter: { title: 'Concept T' }, body: '## Hello', links: [] });
+    const store = buildStore();
+    await store.dispatch('okf/openConceptBrowser', { repoId: 'r1' });
+    await store.dispatch('okf/browserVisitConcept', { repoId: 'r1', conceptId: 'c1' });
+    expect(mockTranslateTitles).toHaveBeenCalledWith(['Concept T'], 'fr');
+    expect(mockTranslateConceptBody).toHaveBeenCalledWith('r1', 'c1', '## Hello', 'fr');
+    const sel = store.state.okf.browser.selectedConcept;
+    expect(sel.frontmatter.title).toBe('FR:Concept T');
+    expect(sel.body).toBe('FR:## Hello');
+    expect(store.state.okf.browser.translationFailed).toBe(false);
+  });
+
+  test('a body translation failure keeps the English body and arms translationFailed', async () => {
+    mockI18n.locale = 'fr';
+    mockNeedsTranslation.mockImplementation(() => true);
+    mockTranslateTitles.mockImplementation(async (titles) => titles.map((t) => ({ ok: true, text: `FR:${t}` })));
+    mockTranslateConceptBody.mockImplementation(async (_r, _c, md) => ({ ok: false, text: md }));
+    mockFetchConcept.mockResolvedValue({ frontmatter: { title: 'Concept T' }, body: '## Hello', links: [] });
+    const store = buildStore();
+    await store.dispatch('okf/openConceptBrowser', { repoId: 'r1' });
+    await store.dispatch('okf/browserVisitConcept', { repoId: 'r1', conceptId: 'c1' });
+    const sel = store.state.okf.browser.selectedConcept;
+    expect(sel.frontmatter.title).toBe('FR:Concept T'); // title still translated
+    expect(sel.body).toBe('## Hello'); // body kept in English
+    expect(store.state.okf.browser.translationFailed).toBe(true);
+  });
+
+  test('back/forward land the translated body on the selection (the service memo dedupes the calls)', async () => {
+    mockI18n.locale = 'fr';
+    mockNeedsTranslation.mockImplementation(() => true);
+    mockTranslateTitles.mockImplementation(async (titles) => titles.map((t) => ({ ok: true, text: `FR:${t}` })));
+    // The mock models the production service's memo: a repeat (concept,
+    // locale) read returns the SAME translation — back/forward re-fetches
+    // the card, the memo keeps the body from double-prefixing. The memo
+    // contract itself is pinned by the service's own suite.
+    const bodyMemo = new Map();
+    mockTranslateConceptBody.mockImplementation(async (_r, c, md) => {
+      if (!bodyMemo.has(c)) bodyMemo.set(c, `FR:${md}`);
+      return { ok: true, text: bodyMemo.get(c) };
+    });
+    // A FRESH card per fetch — the real fetchOkfConcept never re-hands a
+    // mutated object; the store edits fetched cards in place.
+    mockFetchConcept.mockImplementation(async () => ({
+      frontmatter: { title: 'T' },
+      body: '## Hello',
+      links: []
+    }));
+    mockTreePage.mockImplementation(async (_r, { offset }) => page(2, offset, 2));
+    const store = buildStore();
+    await store.dispatch('okf/openConceptBrowser', { repoId: 'r1', conceptId: 'c0' });
+    await store.dispatch('okf/browserVisitConcept', { repoId: 'r1', conceptId: 'c1' });
+    await store.dispatch('okf/browserBack');
+    expect(store.state.okf.browser.selectedConceptId).toBe('c0');
+    expect(store.state.okf.browser.selectedConcept.body).toBe('FR:## Hello');
+    await store.dispatch('okf/browserForward');
+    expect(store.state.okf.browser.selectedConceptId).toBe('c1');
+    expect(store.state.okf.browser.selectedConcept.body).toBe('FR:## Hello');
   });
 });

@@ -1384,6 +1384,7 @@ export default {
     okfOriginalSource: 'Chanzo asili',
     okfBrowseRepo: 'Vinjari ghala',
     okfBrowser: {
+      translationFallback: 'Baadhi ya maudhui hayakuweza kutafsiriwa — toleo la asili linaonyeshwa.',
       title: 'Vinjari ghala',
       currentNotice: 'Inaonyesha kilichopangwa kwa faharasa sasa — si lazima liwe toleo lililotajwa.',
       filter: 'Chuja dhana…',

@@ -49,6 +49,19 @@
     <template v-else>
       <p v-if="error" class="okf-browser__error" data-testid="okf-browser-error">{{ error }}</p>
 
+      <!-- #2594 — the honest fallback notice: SOME content in this
+           browser session could not be translated (a title or a body), so
+           the citizen reads the English original there. Never blocks — the
+           store's sticky flag says so instead. -->
+      <p v-if="browser.translationFailed" class="okf-browser__notice" data-testid="okf-browser-translation-fallback">
+        {{
+          translate(
+            'chatbot.okfBrowser.translationFallback',
+            'Some content could not be translated — showing the original.'
+          )
+        }}
+      </p>
+
       <div class="okf-browser__panes">
         <!-- THE TREE — the editor's and wizard's own OkfConceptList,
              read-only (no steward verbs; the footer's disabled buttons and

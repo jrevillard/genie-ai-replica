@@ -1,0 +1,194 @@
+'use strict';
+
+/**
+ * #2594 — the OKF browser's client-direct translation helper.
+ *
+ * The contract under test: the browser translates repository content to the
+ * selected UI locale through the EXISTING translation endpoints, in the same
+ * call shape the FAQ surface ships — `source_lang: 'en'` as a constant (the
+ * deployment's ingestion-language knob lives server-side; this client never
+ * claims to know it). Fallback-first: a failed, empty or malformed response
+ * keeps the English original and reports ok:false — reading a concept is
+ * never blocked by the translator. The in-session memo makes a repeat read of
+ * the same (concept, locale) — back/forward navigation included — cost zero
+ * round trips.
+ */
+
+const mockPost = jest.fn();
+
+jest.mock('@/services/httpService', () => ({
+  __esModule: true,
+  default: { post: (...a) => mockPost(...a) }
+}));
+
+// A fresh module per test: the memo is module state, and a clean memo per
+// test is what lets each case prove its own call pattern. No test-only
+// reset export — the production module carries none.
+function loadFresh() {
+  let mod;
+  jest.isolateModules(() => {
+    mod = require('@/services/okfTranslationService').default;
+  });
+  return mod;
+}
+
+const okResponse = (data) => Promise.resolve({ data });
+
+beforeEach(() => {
+  mockPost.mockReset();
+});
+
+describe('okfTranslationService — gate (#2594)', () => {
+  test('needsTranslation is false for en and empty, true for any other locale', () => {
+    const svc = loadFresh();
+    expect(svc.needsTranslation('en')).toBe(false);
+    expect(svc.needsTranslation('')).toBe(false);
+    expect(svc.needsTranslation(undefined)).toBe(false);
+    expect(svc.needsTranslation('fr')).toBe(true);
+    expect(svc.needsTranslation('zh')).toBe(true);
+  });
+
+  test('the source language is the FAQ constant en — never a config read', () => {
+    const svc = loadFresh();
+    expect(svc.SOURCE_LANG).toBe('en');
+  });
+});
+
+describe('okfTranslationService — translateConceptBody', () => {
+  test('posts the markdown endpoint with the FAQ call shape and returns the translation', async () => {
+    const svc = loadFresh();
+    mockPost.mockReturnValue(okResponse({ translated_markdown: '## Bonjour' }));
+    const res = await svc.translateConceptBody('r1', 'c1', '## Hello', 'fr');
+    expect(mockPost).toHaveBeenCalledWith('translate/markdown', {
+      markdown: '## Hello',
+      source_lang: 'en',
+      target_lang: 'fr'
+    });
+    expect(res).toEqual({ ok: true, text: '## Bonjour' });
+  });
+
+  test('an en locale never reaches the endpoint (gate, memo-independent)', async () => {
+    const svc = loadFresh();
+    const res = await svc.translateConceptBody('r1', 'c1', '## Hello', 'en');
+    expect(mockPost).not.toHaveBeenCalled();
+    expect(res).toEqual({ ok: false, text: '## Hello' });
+  });
+
+  test('an HTTP failure keeps the English original and reports ok:false', async () => {
+    const svc = loadFresh();
+    mockPost.mockReturnValue(Promise.reject(new Error('network down')));
+    const res = await svc.translateConceptBody('r1', 'c1', '## Hello', 'fr');
+    expect(res).toEqual({ ok: false, text: '## Hello' });
+  });
+
+  test('a 400 refusal (unsupported language) keeps the original, no throw', async () => {
+    const svc = loadFresh();
+    const err = new Error('refused');
+    err.status = 400;
+    mockPost.mockReturnValue(Promise.reject(err));
+    const res = await svc.translateConceptBody('r1', 'c1', '## Hello', 'xx');
+    expect(res).toEqual({ ok: false, text: '## Hello' });
+  });
+
+  test('an empty or malformed payload is not a translation — ok:false, original kept', async () => {
+    const svc = loadFresh();
+    mockPost.mockReturnValue(okResponse({ translated_markdown: '' }));
+    const empty = await svc.translateConceptBody('r1', 'c1', '## Hello', 'fr');
+    expect(empty).toEqual({ ok: false, text: '## Hello' });
+
+    mockPost.mockReturnValue(okResponse({}));
+    const missing = await svc.translateConceptBody('r1', 'c2', '## Hello', 'fr');
+    expect(missing).toEqual({ ok: false, text: '## Hello' });
+  });
+
+  test('the memo answers a repeat (concept, locale) read with ZERO round trips', async () => {
+    const svc = loadFresh();
+    mockPost.mockReturnValue(okResponse({ translated_markdown: '## Bonjour' }));
+    await svc.translateConceptBody('r1', 'c1', '## Hello', 'fr');
+    const again = await svc.translateConceptBody('r1', 'c1', '## Hello', 'fr');
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    expect(again).toEqual({ ok: true, text: '## Bonjour' });
+    // A different locale is a different memo entry — the call happens.
+    mockPost.mockReturnValue(okResponse({ translated_markdown: '## Hola' }));
+    const es = await svc.translateConceptBody('r1', 'c1', '## Hello', 'es');
+    expect(mockPost).toHaveBeenCalledTimes(2);
+    expect(es.text).toBe('## Hola');
+    // A different concept likewise.
+    await svc.translateConceptBody('r1', 'c2', '## World', 'es');
+    expect(mockPost).toHaveBeenCalledTimes(3);
+  });
+
+  test('a failed translation is retried on the next read — the memo caches successes only', async () => {
+    const svc = loadFresh();
+    mockPost.mockReturnValueOnce(Promise.reject(new Error('down')));
+    const first = await svc.translateConceptBody('r1', 'c1', '## Hello', 'fr');
+    expect(first.ok).toBe(false);
+    mockPost.mockReturnValueOnce(okResponse({ translated_markdown: '## Bonjour' }));
+    const second = await svc.translateConceptBody('r1', 'c1', '## Hello', 'fr');
+    expect(mockPost).toHaveBeenCalledTimes(2);
+    expect(second.ok).toBe(true);
+  });
+});
+
+describe('okfTranslationService — translateTitles (tree rows, batch)', () => {
+  test('batches one call and maps results back by index', async () => {
+    const svc = loadFresh();
+    mockPost.mockReturnValue(okResponse({ translated_texts: ['Salut', 'Monde'] }));
+    const res = await svc.translateTitles(['Hello', 'World'], 'fr');
+    expect(mockPost).toHaveBeenCalledWith('translate', {
+      texts: ['Hello', 'World'],
+      source_lang: 'en',
+      target_lang: 'fr'
+    });
+    expect(res).toEqual([
+      { ok: true, text: 'Salut' },
+      { ok: true, text: 'Monde' }
+    ]);
+  });
+
+  test('an en locale returns every title untranslated with no call', async () => {
+    const svc = loadFresh();
+    const res = await svc.translateTitles(['Hello', 'World'], 'en');
+    expect(mockPost).not.toHaveBeenCalled();
+    expect(res).toEqual([
+      { ok: false, text: 'Hello' },
+      { ok: false, text: 'World' }
+    ]);
+  });
+
+  test('a short response falls back per item — the missing indexes keep the original', async () => {
+    const svc = loadFresh();
+    mockPost.mockReturnValue(okResponse({ translated_texts: ['Salut'] }));
+    const res = await svc.translateTitles(['Hello', 'World'], 'fr');
+    expect(res).toEqual([
+      { ok: true, text: 'Salut' },
+      { ok: false, text: 'World' }
+    ]);
+  });
+
+  test('a failed batch call falls back for every title, no throw', async () => {
+    const svc = loadFresh();
+    mockPost.mockReturnValue(Promise.reject(new Error('down')));
+    const res = await svc.translateTitles(['Hello', 'World'], 'fr');
+    expect(res).toEqual([
+      { ok: false, text: 'Hello' },
+      { ok: false, text: 'World' }
+    ]);
+  });
+
+  test('an empty input makes no call and returns an empty mapping', async () => {
+    const svc = loadFresh();
+    const res = await svc.translateTitles([], 'fr');
+    expect(mockPost).not.toHaveBeenCalled();
+    expect(res).toEqual([]);
+  });
+
+  test('titles memo per (locale, text): a repeated title costs nothing extra', async () => {
+    const svc = loadFresh();
+    mockPost.mockReturnValue(okResponse({ translated_texts: ['Salut'] }));
+    await svc.translateTitles(['Hello'], 'fr');
+    const res = await svc.translateTitles(['Hello'], 'fr');
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    expect(res).toEqual([{ ok: true, text: 'Salut' }]);
+  });
+});

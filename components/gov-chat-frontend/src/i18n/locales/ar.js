@@ -1373,6 +1373,7 @@ export default {
     okfOriginalSource: 'المصدر الأصلي',
     okfBrowseRepo: 'استعراض المستودع',
     okfBrowser: {
+      translationFallback: 'تعذّرت ترجمة بعض المحتوى — يتم عرض النص الأصلي.',
       title: 'استعراض المستودع',
       currentNotice: 'يعرض ما هو مفهرس الآن — وليس بالضرورة النسخة التي تم الاستشهاد بها.',
       filter: 'تصفية المفاهيم…',

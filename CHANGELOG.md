@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The OKF browser translates to the selected UI locale** (#2594). The web concept
+  browser (Vue 3) translates repository concept titles and bodies through the EXISTING
+  translation endpoints — the same call shape the FAQ surface ships, with the English
+  original kept on any failure and a notice saying so (the `translationFailed` flag);
+  reading a concept never blocks on the translator. A per-session memo (backed by the
+  service's permanent Redis cache) keeps back/forward navigation and revisited pages
+  free of round trips. When the UI locale is English the browser is byte-identical to
+  before.
 - **Added** the identity-join credential wiring to the Kubernetes surface (#2435): the
   genieai-umbrella chart's retriever now carries OKF_IDENTITY_JOIN_URL / OKF_IDENTITY_CLIENT_ID /
   OKF_KEYCLOAK_TOKEN_URL (values, unset by default) and OKF_IDENTITY_CLIENT_SECRET through the

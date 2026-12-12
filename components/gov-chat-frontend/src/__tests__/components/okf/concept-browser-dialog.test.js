@@ -354,3 +354,17 @@ describe('ConceptBrowserDialog — download verb', () => {
     expect(notificationService.error).toHaveBeenCalled();
   });
 });
+
+describe('ConceptBrowserDialog — translation fallback notice (#2594)', () => {
+  it('says so when some content could not be translated — the store flag renders the notice', () => {
+    const w = mountDialog(BROWSER({ translationFailed: true }));
+    const notice = w.find('[data-testid="okf-browser-translation-fallback"]');
+    expect(notice.exists()).toBe(true);
+    expect(notice.text()).toContain('original');
+  });
+
+  it('stays silent when everything translated (or the locale is en)', () => {
+    const w = mountDialog(BROWSER({ translationFailed: false }));
+    expect(w.find('[data-testid="okf-browser-translation-fallback"]').exists()).toBe(false);
+  });
+});

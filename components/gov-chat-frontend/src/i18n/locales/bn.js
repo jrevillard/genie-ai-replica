@@ -1382,6 +1382,7 @@ export default {
     okfOriginalSource: 'মূল উৎস',
     okfBrowseRepo: 'ভাণ্ডার ব্রাউজ করুন',
     okfBrowser: {
+      translationFallback: 'কিছু সামগ্রী অনুবাদ করা যায়নি — মূল পাঠ দেখানো হচ্ছে।',
       title: 'ভাণ্ডার ব্রাউজ করুন',
       currentNotice: 'এখন যা সূচিবদ্ধ আছে তা দেখানো হচ্ছে — সেই সংস্করণই নয় যেটি উদ্ধৃত হয়েছিল।',
       filter: 'ধারণা ফিল্টার করুন…',

@@ -1,6 +1,15 @@
 require('dotenv').config();
-const { aql } = require('arangojs');
 const { logger, dbService } = require('../shared-lib');
+
+// The analytics-store port members this consumer uses (src/ports/analytics-store.js
+// is the contract). A connector missing one is a code defect, not a runtime case.
+const ANALYTICS_STORE_METHODS = [
+  'countUniqueUsers',
+  'listCategorySatisfaction',
+  'listQueryActivityByBucket',
+  'probe',
+  'summarizeDashboard'
+];
 const ServiceCategoryService = require('../services/service-category-service');
 const {
   SATISFACTION_PERIOD_KEYS,
@@ -51,6 +60,11 @@ class AnalyticsService {
       this.analyticsStore = require('../src/adapters/arangodb/analytics-store').createAnalyticsStore({
         getDb: () => this.db
       });
+      for (const method of ANALYTICS_STORE_METHODS) {
+        if (typeof this.analyticsStore[method] !== 'function') {
+          throw new TypeError(`analyticsStore connector does not implement the analytics-store port (${method})`);
+        }
+      }
       this.events = this.db.collection('events');
       this.queriesCollection = this.db.collection('queries');
       this.usersCollection = this.db.collection('users');
@@ -203,160 +217,16 @@ class AnalyticsService {
       logger.info(`Getting dashboard analytics from ${validStartDate} to ${validEndDate} with locale ${locale}`);
 
       try {
-        const testCursor = await this.db.query(`
-          RETURN {
-            test: "Connection is working"
-          }
-        `);
-        const testResult = await testCursor.next();
+        const testResult = await this.analyticsStore.probe();
         logger.info('Test query result:', testResult);
       } catch (testError) {
         logger.error(`Test query failed: ${testError.message}`, { stack: testError.stack });
         return this.getEmptyDashboardData();
       }
 
-      const analyticsQuery = `
-        LET totalQueriesCount = (
-          FOR a IN analytics
-            FILTER a.type == 'query'
-            FILTER a.timestamp >= @startDate AND a.timestamp <= @endDate
-            COLLECT WITH COUNT INTO count
-            RETURN count
-        )[0]
-        
-        LET unansweredQueriesCount = (
-          FOR a IN analytics
-            FILTER a.type == 'query'
-            FILTER a.timestamp >= @startDate AND a.timestamp <= @endDate
-            FILTER a.data.isAnswered == false
-            COLLECT WITH COUNT INTO count
-            RETURN count
-        )[0]
-        
-        LET averageResponseTimeValue = (
-          FOR a IN analytics
-            FILTER a.type == 'query'
-            FILTER a.timestamp >= @startDate AND a.timestamp <= @endDate
-            FILTER a.data.responseTime > 0
-            COLLECT AGGREGATE avgTime = AVG(a.data.responseTime)
-            RETURN avgTime
-        )[0]
-        
-        LET categoryDistributionData = (
-          FOR a IN analytics
-            FILTER a.type == 'query'
-            FILTER a.timestamp >= @startDate AND a.timestamp <= @endDate
-            FILTER a.data.categoryId != null
-            COLLECT categoryId = a.data.categoryId WITH COUNT INTO catCount
-            
-            RETURN {
-              categoryId: categoryId,
-              count: catCount,
-              value: catCount
-            }
-        )
-        
-        LET feedbackStatsData = (
-          LET feedbacksData = (
-            FOR a IN analytics
-              FILTER a.type == 'feedback'
-              FILTER a.timestamp >= @startDate AND a.timestamp <= @endDate
-              RETURN a
-          )
-          
-          LET totalFeedbackCount = LENGTH(feedbacksData)
-          LET positiveFeedbackCount = (
-            FOR f IN feedbacksData
-              FILTER f.data.rating >= 4
-              COLLECT WITH COUNT INTO count
-              RETURN count
-          )[0] || 0
-          
-          LET negativeFeedbackCount = (
-            FOR f IN feedbacksData
-              FILTER f.data.rating <= 2
-              COLLECT WITH COUNT INTO count
-              RETURN count
-          )[0] || 0
-          
-          LET neutralFeedbackCount = totalFeedbackCount - positiveFeedbackCount - negativeFeedbackCount
-          
-          RETURN {
-            total: totalFeedbackCount,
-            positive: positiveFeedbackCount,
-            neutral: neutralFeedbackCount,
-            negative: negativeFeedbackCount,
-            positivePercentage: totalFeedbackCount > 0 ? (positiveFeedbackCount / totalFeedbackCount) * 100 : 0,
-            negativePercentage: totalFeedbackCount > 0 ? (negativeFeedbackCount / totalFeedbackCount) * 100 : 0
-          }
-        )
-        
-        LET userStatsData = (
-          LET activeUsersData = (
-            FOR a IN analytics
-              FILTER a.type == 'query'
-              FILTER a.timestamp >= @startDate AND a.timestamp <= @endDate
-              FILTER a.userId != null
-              
-              COLLECT userId = a.userId
-              
-              RETURN userId
-          )
-          
-          RETURN {
-            activeCount: LENGTH(activeUsersData)
-          }
-        )
-        
-        LET topQueriesData = (
-          FOR a IN analytics
-            FILTER a.type == 'query'
-            FILTER a.timestamp >= @startDate AND a.timestamp <= @endDate
-            
-            COLLECT queryText = a.data.text WITH COUNT INTO queryTextCount
-            LET responseTimeData = (
-              FOR q IN analytics
-                FILTER q.type == 'query'
-                FILTER q.data.text == queryText
-                FILTER q.data.responseTime > 0
-                RETURN q.data.responseTime
-            )
-            
-            LET avgResponseTimeForQuery = LENGTH(responseTimeData) > 0 ? 
-              AVERAGE(responseTimeData) : 0
-              
-            SORT queryTextCount DESC
-            LIMIT 5
-            
-            RETURN {
-              text: queryText,
-              count: queryTextCount,
-              avgTime: ROUND(avgResponseTimeForQuery * 10) / 10
-            }
-        )
-        
-        RETURN {
-          queries: {
-            total: totalQueriesCount || 0,
-            unanswered: unansweredQueriesCount || 0,
-            answeredPercentage: totalQueriesCount > 0 ? ((totalQueriesCount - unansweredQueriesCount) / totalQueriesCount) * 100 : 0,
-            avgResponseTime: averageResponseTimeValue || 0
-          },
-          categories: categoryDistributionData,
-          feedback: feedbackStatsData,
-          users: userStatsData,
-          topQueries: topQueriesData
-        }
-      `;
-
       logger.info('Executing dashboard analytics query...');
 
-      const analyticsData = await this.db
-        .query(analyticsQuery, {
-          startDate: validStartDate,
-          endDate: validEndDate
-        })
-        .then((cursor) => cursor.next());
+      const analyticsData = await this.analyticsStore.summarizeDashboard(validStartDate, validEndDate);
 
       if (!analyticsData) {
         logger.info('No analytics data found, returning empty data');
@@ -486,45 +356,8 @@ class AnalyticsService {
         `Getting time series data for metric: ${metricType}, interval: ${interval}, from ${startDateISO} to ${endDateISO}`
       );
 
-      let dateFormat;
-      switch (interval) {
-        case 'hourly':
-          dateFormat = '%Y-%m-%dT%H:00:00Z';
-          break;
-        case 'daily':
-          dateFormat = '%Y-%m-%d';
-          break;
-        case 'weekly':
-          dateFormat = '%Y-W%W';
-          break;
-        case 'monthly':
-          dateFormat = '%Y-%m';
-          break;
-        default:
-          dateFormat = '%Y-%m-%d';
-      }
-
-      const baseQuery = `
-      FOR q IN queries
-        FILTER q.timestamp >= @startDate AND q.timestamp <= @endDate
-        COLLECT dateGroup = DATE_FORMAT(q.timestamp, @dateFormat) INTO groups
-        LET uniqueUsers = LENGTH(UNIQUE(groups[*].q.userId))
-        LET totalQueries = LENGTH(groups)
-        RETURN {
-          date: dateGroup,
-          totalQueries: totalQueries,
-          uniqueUsers: uniqueUsers
-        }
-    `;
-
       logger.info('Executing time series data query...');
-      const cursor = await this.db.query(baseQuery, {
-        startDate: startDateISO,
-        endDate: endDateISO,
-        dateFormat
-      });
-
-      const dailyBreakdown = await cursor.all();
+      const dailyBreakdown = await this.analyticsStore.listQueryActivityByBucket(startDateISO, endDateISO, interval);
 
       const chartData = dailyBreakdown.map((day) => ({
         timestamp: day.date,
@@ -637,22 +470,7 @@ class AnalyticsService {
 
       // Batch query for all categories per period
       for (const period of timePeriods) {
-        const feedbackQuery = aql`
-          FOR q IN queries
-            FILTER q.userFeedback != null
-            FILTER q.userFeedback.rating != null
-            FILTER DATE_TIMESTAMP(q.timestamp) >= ${period.start} AND DATE_TIMESTAMP(q.timestamp) <= ${period.end}
-            COLLECT categoryId = q.categoryId AGGREGATE
-              totalRatings = COUNT(),
-              sumRatings = SUM(TO_NUMBER(q.userFeedback.rating))
-            FILTER totalRatings > 0
-            RETURN {
-              categoryId,
-              average: (sumRatings / totalRatings)
-            }
-        `;
-        const feedbackCursor = await this.db.query(feedbackQuery);
-        const categoryResults = await feedbackCursor.all();
+        const categoryResults = await this.analyticsStore.listCategorySatisfaction(period.start, period.end);
 
         // Calculate average of non-zero category values
         const categoryValues = categoryResults.map((r) => Math.floor((r.average / 5) * 100)).filter((v) => v > 0);
@@ -795,23 +613,8 @@ class AnalyticsService {
 
       // Batch query for all feedback per period
       for (const [periodIndex, period] of timePeriods.entries()) {
-        const feedbackQuery = aql`
-          FOR q IN queries
-            FILTER q.userFeedback != null
-            FILTER q.userFeedback.rating != null
-            FILTER DATE_TIMESTAMP(q.timestamp) >= ${period.start} AND DATE_TIMESTAMP(q.timestamp) <= ${period.end}
-            COLLECT categoryId = q.categoryId AGGREGATE
-              totalRatings = COUNT(),
-              sumRatings = SUM(TO_NUMBER(q.userFeedback.rating))
-            RETURN {
-              categoryId,
-              average: totalRatings > 0 ? (sumRatings / totalRatings) : 0
-            }
-        `;
-
         try {
-          const feedbackCursor = await this.db.query(feedbackQuery);
-          const feedbackResults = await feedbackCursor.all();
+          const feedbackResults = await this.analyticsStore.listCategorySatisfaction(period.start, period.end);
 
           logger.debug(`DEBUG: Feedback results for period ${period.key}:`, feedbackResults.length);
 

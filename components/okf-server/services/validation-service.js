@@ -390,9 +390,10 @@ const ROWS_PAGE = 400; // rows per load pass — the same page size the dedup lo
  *
  * THE KEYSET'S INVARIANT: a meta row's concept_id is a non-empty string,
  * unique per repository — enforced by the unique index on (repo_id,
- * concept_id). A row written outside the guarded writer path can break it:
- * a row whose concept_id is missing is NULL in AQL, and NULL never
- * satisfies the walk's `concept_id > @last` comparison — so the walk
+ * concept_id). The index is SPARSE (ArangoDB's default: a document whose
+ * indexed attribute is null or missing is not indexed at all), so a row
+ * whose concept_id is missing is not covered by it — and NULL never
+ * satisfies the walk's `concept_id > @last` comparison, so the walk
  * cannot read it at all. listEligibleIds below sees it as eligible, and
  * the report says the corpus is partial instead of hiding the gap.
  */
@@ -429,11 +430,12 @@ async function loadRows(repo_id) {
  * can — every eligible id the walk did not read is a row the report does
  * not cover.
  *
- * The scan is the one the deleted count query did (the same filter, one
- * column less), plus the ids it returns: one projected document per
- * eligible row (the #2203 corpus — the log-storm evidence of 2026-11-26 —
- * held 9,893 concepts, so ~10k documents of an id and nothing else), against
- * the ~240 MB of bodies the walk itself already moves.
+ * The scan is the one the deleted count query did (the same filter; one
+ * column per row instead of a count), plus the ids it returns: one
+ * projected document per eligible row (the #2203 corpus — the log-storm
+ * evidence of 2026-11-26 — held 9,893 concepts, so ~10k documents of an id
+ * and nothing else), against the ~240 MB of bodies the walk itself already
+ * moves.
  */
 async function listEligibleIds(repo_id) {
   const db = await dbService.getConnection('default');
@@ -480,7 +482,9 @@ async function getValidationReport(repo_id) {
     // (Both copies landing in ONE page are both read: the report then
     // covers every row, and 'complete' is the honest verdict — the
     // duplicate itself is what the unique index on
-    // (repo_id, concept_id) guards, and this is the belt to its braces.)
+    // (repo_id, concept_id) guards, when that index is there: it is
+    // ensured at boot, fire-and-forget, and a failed ensure leaves it
+    // missing. This is the belt to its braces.)
     const loadComplete = missed.length === 0 && rows.length >= eligibleIds.length;
     // WHY the report is partial, when it is: an id the walk did not read
     // (a row it cannot read, or one that appeared mid-report), or the

@@ -473,13 +473,14 @@ describe('#2203 — the near-dup scan at scale', () => {
   });
 
   test('two eligible rows sharing ONE concept id, split across a page boundary, leave the report partial', async () => {
-    // The unique index on (repo_id, concept_id) is the guard, but a write
-    // outside the guarded path can break it. The walk's keyset is STRICT
+    // The unique index on (repo_id, concept_id) is the guard — but it is
+    // ensured at boot (fire-and-forget), so a failed ensure leaves it
+    // missing and a duplicate can exist. The walk's keyset is STRICT
     // (`concept_id > @last`), so when the pair STRADDLES a page boundary
-    // the copy on the next page is dropped — the row is missed, while the
-    // shared id is in readIds either way, so the identity comparison sees
-    // nothing. The count conjunct is what catches it. (Both copies inside
-    // ONE page are both read — the companion test below.)
+    // the copy that would fall on the next page is dropped — the row is
+    // missed, while the shared id is in readIds either way, so the identity
+    // comparison sees nothing. The count conjunct is what catches it. (Both
+    // copies inside ONE page are both read — the companion test below.)
     const prev = db.query.getMockImplementation();
     db.query.mockImplementation(async (text) => {
       if (String(text).includes('eligible_id')) {

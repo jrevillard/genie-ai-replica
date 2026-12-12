@@ -263,3 +263,26 @@ operator override for the same name failed the install). */ -}}
 {{- if kindIs "invalid" $v -}}{{- $v = .default -}}{{- end -}}
 {{- $v | toString -}}
 {{- end -}}
+
+{{/*
+One service's ArangoDB credential rows (#2457): ARANGO_USER as a
+literal (the user the migrate tier provisions) plus ARANGO_PASSWORD from
+the service's own Secret. ARANGO_USER is the one spelling the shared
+db-connection-service reads in every Node service. One helper, so the seven templates cannot drift
+on the values key they read or the env names they emit.
+Args: root, credential (a key of data.arangodb.arangoCredentials), userVar (the env name the service reads its user from; default ARANGO_USER).
+*/}}
+{{- define "genieai-umbrella.arangoCredentialEnv" -}}
+{{- $data := .root.Values.data | default dict -}}
+{{- $arangodb := $data.arangodb | default dict -}}
+{{- $credentials := $arangodb.arangoCredentials | default dict -}}
+{{- $cred := index $credentials .credential | default dict -}}
+{{- $user := $cred.user | default .credential -}}
+{{- $secret := $cred.secretName | default (printf "arango-%s-secret" .credential) -}}
+{{- $key := $cred.passwordKey | default (printf "%s_ARANGO_PASSWORD" (upper .credential)) -}}
+{{- $userVar := .userVar | default "ARANGO_USER" -}}
+{{- list
+    (dict "name" $userVar "value" $user)
+    (dict "name" "ARANGO_PASSWORD" "valueFrom" (dict "secretKeyRef" (dict "name" $secret "key" $key)))
+  | toJson -}}
+{{- end -}}

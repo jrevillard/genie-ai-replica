@@ -127,7 +127,7 @@ Service, same address the backend is given. */ -}}
 {{- if $obsLogs.enabled -}}
 {{- $urls = concat $urls (list (dict "name" "VICTORIALOGS_URL" "value" (printf "http://vlsingle-victorialogs.%s.svc.cluster.local:9428" $ns))) -}}
 {{- end }}
-{{- $secretEnv := list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "ARANGO_PASSWORD" "secret" "arango-root-secret" "key" "password" "optional" true) | fromJson) -}}
+{{- $secretEnv := include "genieai-umbrella.arangoCredentialEnv" (dict "root" . "credential" "documentRepository") | fromJsonArray -}}
 {{- $existingEnv := index $vals.services.documentRepository "env" | default dict -}}
 {{- $existingRows := include "genieai-umbrella.envMapRows" $existingEnv | fromJsonArray -}}
 {{- /* The operator's rows come LAST and envRowsDedupe keeps ONE row per

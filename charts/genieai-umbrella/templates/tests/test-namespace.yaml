@@ -223,7 +223,22 @@ metadata:
           # Secret is not asserted there.
           required_secrets="$required_secrets kc-dataprep-client-secret"
           {{- end }}
-          missing=""
+          {{- /* #2457: the per-service ArangoDB credentials. Each served service
+          mounts its own Secret through a NON-optional secretKeyRef (and the
+          provisioning Job reads them all), so a missing one is a
+          CreateContainerConfigError on that pod and a failing hook. Rendered
+          under the same conditions as the workloads that read them. */ -}}
+          {{- $arangoCredentials := $arangodb.arangoCredentials | default dict }}
+          {{- $credentialConsumers := list }}
+          {{- if and $arangodb.enabled $backend.enabled }}{{- $credentialConsumers = append $credentialConsumers "backend" }}{{- end }}
+          {{- if and $arangodb.enabled ($services.documentRepository | default dict).enabled }}{{- $credentialConsumers = append $credentialConsumers "documentRepository" }}{{- end }}
+          {{- if $dataprepOn }}{{- $credentialConsumers = append $credentialConsumers "dataprep" }}{{- end }}
+          {{- if and $arangodb.enabled (eq true $agentTier.enabled) }}{{- $credentialConsumers = append $credentialConsumers "retrievalService" }}{{- end }}
+          {{- if and $arangodb.enabled (eq true $okfTier.enabled) }}{{- $credentialConsumers = append $credentialConsumers "okfServer" }}{{- end }}
+          {{- range $key := $credentialConsumers }}
+          {{- $cred := index $arangoCredentials $key | default dict }}
+          required_secrets="$required_secrets {{ $cred.secretName | default (printf "arango-%s-secret" $key) }}"
+          {{- end }}
           for name in $required_secrets; do
             kubectl get secret "$name" -n "$ns" >/dev/null 2>&1 || missing="$missing $name"
           done

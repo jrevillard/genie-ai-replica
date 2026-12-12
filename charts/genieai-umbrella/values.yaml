@@ -420,6 +420,38 @@ data:
     # node and the pod is declared NotReady while the database answers
     # (#1606). One value for all three probe specs.
     probeTimeoutSeconds: 10
+    # Per-service ArangoDB users (#2457, ADR agentic-018 T15): each corpus
+    # consumer authenticates with its OWN user, never root. The migrate
+    # tier's provisioning Job (templates/migrate/provision-service-users-job.yaml)
+    # creates the users from the same manifest, and the chart's credential
+    # gate asserts that only the migrate Jobs read the root Secret.
+    # `secretName` carries the user's password under `passwordKey` - an
+    # operator-provided Secret, like every other credential in this chart.
+    arangoCredentials:
+      backend:
+        user: backend
+        secretName: arango-backend-secret
+        passwordKey: BACKEND_ARANGO_PASSWORD
+      documentRepository:
+        user: document-repository
+        secretName: arango-document-repository-secret
+        passwordKey: DOCUMENT_REPOSITORY_ARANGO_PASSWORD
+      dataprep:
+        user: dataprep
+        secretName: arango-dataprep-secret
+        passwordKey: DATAPREP_ARANGO_PASSWORD
+      retrievalService:
+        user: retrieval-service
+        secretName: arango-retrieval-service-secret
+        passwordKey: RETRIEVAL_SERVICE_ARANGO_PASSWORD
+      retriever:
+        user: retrieval-service
+        secretName: arango-retrieval-service-secret
+        passwordKey: RETRIEVAL_SERVICE_ARANGO_PASSWORD
+      okfServer:
+        user: okf-server
+        secretName: arango-okf-server-secret
+        passwordKey: OKF_SERVER_ARANGO_PASSWORD
   keycloak:
     # Gates the Keycloak CR. The operator itself is a cluster
     # bootstrap prerequisite — NOT a chart dependency.

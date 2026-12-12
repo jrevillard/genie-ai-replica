@@ -102,14 +102,13 @@ Secret (okf-identity-secret, key OKF_IDENTITY_CLIENT_SECRET), optional — the
 enrichment stays fail-soft-skipped until an overlay materializes it. The
 parity gate asserts this row exists in the render (secretProvided). */ -}}
 {{- $okfIdentitySecretEnv := list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "OKF_IDENTITY_CLIENT_SECRET" "secret" "okf-identity-secret" "key" "OKF_IDENTITY_CLIENT_SECRET" "optional" true) | fromJson) -}}
-{{- $arangoSecretEnv := list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "ARANGO_PASSWORD" "secret" "arango-root-secret" "key" "password" "optional" true) | fromJson) -}}
+{{- $arangoSecretEnv := include "genieai-umbrella.arangoCredentialEnv" (dict "root" . "credential" "retriever") | fromJsonArray -}}
 {{- $gpuSecretEnv := include "genieai-umbrella.gpuApiKeyEnv" (dict "keys" (list "HF_TOKEN" "VLLM_API_KEY")) | fromJsonArray -}}
 {{- /* opea.retriever.env: see the parity gate. */ -}}
 {{- $opeaEnvRows := include "genieai-umbrella.envMapRows" ($opeaRetriever.env | default dict) | fromJsonArray -}}
 {{- $arangoEnv := list
     (dict "name" "ARANGO_URL" "value" (include "genieai-umbrella.arangoURL" .))
     (dict "name" "ARANGO_DB" "value" ($dataArangodb.database | default "_system" | toString))
-    (dict "name" "ARANGO_USERNAME" "value" "root")
 -}}
 {{- /* The readiness probe carries NO initialDelaySeconds: the
 startupProbe below owns the slow start, and a readiness delay adds a

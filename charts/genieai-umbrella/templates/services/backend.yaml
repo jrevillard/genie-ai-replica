@@ -163,7 +163,6 @@ in hybrid mode — MUST match the retriever's own ARANGO_GRAPH_NAME
     (dict "name" "KEYCLOAK_CLIENT_ID" "value" ($dataKeycloak.webClientId | default "genie-app" | toString))
     (dict "name" "ARANGO_URL" "value" (include "genieai-umbrella.arangoURL" .))
     (dict "name" "ARANGO_DB" "value" ($dataArangodb.database | default "_system" | toString))
-    (dict "name" "ARANGO_USER" "value" "root")
     (dict "name" "ARANGO_GRAPH_NAME" "value" (index $opeaRetriever "arangoGraphName" | default "GRAPH" | toString))
     (dict "name" "KEYCLOAK_PUBLIC_URL" "value" (index ($dataKeycloak | default dict) "publicUrl" | default "" | toString))
     (dict "name" "KEYCLOAK_JWKS_URL" "value" (index ($dataKeycloak | default dict) "jwksUrl" | default "" | toString))
@@ -217,7 +216,7 @@ the backend's translation endpoint is what declares one. */ -}}
 {{- $urls = concat $urls (list (dict "name" "VICTORIALOGS_URL" "value" (printf "http://vlsingle-victorialogs.%s.svc.cluster.local:9428" $ns))) -}}
 {{- end }}
 {{- $urls = concat $urls $translationEnv -}}
-{{- $secretEnv := list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "ARANGO_PASSWORD" "secret" "arango-root-secret" "key" "password" "optional" true) | fromJson) -}}
+{{- $secretEnv := include "genieai-umbrella.arangoCredentialEnv" (dict "root" . "credential" "backend") | fromJsonArray -}}
 {{- $secretEnv = concat $secretEnv $translationSecrets -}}
 {{- $existing := index $backendVals.services.backend "env" | default dict -}}
 {{- $existingRows := include "genieai-umbrella.envMapRows" $existing | fromJsonArray -}}

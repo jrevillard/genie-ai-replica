@@ -55,9 +55,9 @@ retriever and the Lab together — exactly as one .env line does in Compose. */ 
 {{- $arangoEnv := list
     (dict "name" "ARANGO_URL" "value" (include "genieai-umbrella.arangoURL" .))
     (dict "name" "ARANGO_DB" "value" ($dataArangodb.database | default "_system" | toString))
-    (dict "name" "ARANGO_USER" "value" "root")
+    
 -}}
-{{- $arangoSecretEnv := list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "ARANGO_PASSWORD" "secret" "arango-root-secret" "key" "password" "optional" true) | fromJson) -}}
+{{- $secretEnv := include "genieai-umbrella.arangoCredentialEnv" (dict "root" . "credential" "okfServer") | fromJsonArray -}}
 {{- $kcSecretEnv := list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "KC_OKF_SERVER_CLIENT_SECRET" "secret" "okf-server-client-secret" "key" "KC_OKF_SERVER_CLIENT_SECRET" "optional" true) | fromJson)
     (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "KC_OKF_ACCESS_CLIENT_SECRET" "secret" "keycloak-proxy-client-secret" "key" "KEYCLOAK_PROXY_CLIENT_SECRET" "optional" true) | fromJson) -}}
 {{- $ragasSecretEnv := list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "RAGAS_INTERNAL_SECRET" "secret" "okf-internal-secret" "key" "OKF_INTERNAL_SECRET" "optional" true) | fromJson)
@@ -208,7 +208,7 @@ variant suffix (this image has no slim build). */ -}}
     "image" (merge (deepCopy ($okfServer.image | default dict)) (dict "repository" "genie-ai-okf-server" "tag" (include "genieai-umbrella.opeaImageTag" (dict "root" . "key" "okf-server" "serviceTag" (($okfServer.image).tag | default "")))))
     "port" 3002
     "resources" (dict "requests" (dict "cpu" "200m" "memory" "512Mi") "limits" (dict "cpu" "2" "memory" "4Gi"))
-    "env" (include "genieai-umbrella.envRowsDedupe" (concat $keycloakEnv $obsEnv $arangoEnv $arangoSecretEnv $kcSecretEnv $ragasSecretEnv $gpuSecretEnv $tuningEnv $routeGateEnv $opeaEnvRows | toJson) | fromJsonArray)
+    "env" (include "genieai-umbrella.envRowsDedupe" (concat $keycloakEnv $obsEnv $arangoEnv $secretEnv $kcSecretEnv $ragasSecretEnv $gpuSecretEnv $tuningEnv $routeGateEnv $opeaEnvRows | toJson) | fromJsonArray)
     "probes" (dict
       "readiness" (dict "httpGet" (dict "path" "/health" "port" 3002) "initialDelaySeconds" 10 "periodSeconds" 10 "failureThreshold" 5)
       "liveness"  (dict "httpGet" (dict "path" "/health" "port" 3002) "initialDelaySeconds" 30 "periodSeconds" 10 "failureThreshold" 5)

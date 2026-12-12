@@ -853,3 +853,18 @@ describe('SessionService', () => {
     });
   });
 });
+
+describe('the session-store port shape', () => {
+  it('refuses a connector that misses a port member at init', async () => {
+    await jest.isolateModulesAsync(async () => {
+      const { dbService } = require('../shared-lib');
+      dbService.getConnection.mockResolvedValue(mockDb);
+      const adapter = require('../src/adapters/arangodb/session-store');
+      jest.spyOn(adapter, 'createSessionStore').mockReturnValue({ findActiveSession: jest.fn() });
+      const service = require('../services/session-service');
+      service.initialized = false;
+
+      await expect(service.init()).rejects.toThrow(/session-store port \(findUserSessions\)/);
+    });
+  });
+});

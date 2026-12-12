@@ -154,13 +154,10 @@ function makeGate(root) {
   function r1() {
     const v = [];
     for (const file of walk(path.join(src, 'domain'))) {
-      for (const { spec } of scan(file).imports) {
-        // A package, or shared-lib under ANY spelling (a relative
-        // '../../shared-lib' resolves like a library at runtime): domain/
-        // may depend on neither.
-        const isPackage = !spec.startsWith('.') && !path.isAbsolute(spec);
-        const isSharedLib = /(^|\/)shared(-lib|\/lib)(\/|$)/.test(spec);
-        if (!isPackage && !isSharedLib) continue;
+      for (const { spec, target } of scan(file).imports) {
+        // scan() leaves a package or a shared-lib spec (any spelling) with
+        // no in-tree target; domain/ may depend on neither.
+        if (target !== null) continue;
         if (PURE_LIBS.includes(spec)) continue;
         v.push(`${relRoot(file)} -> ${spec}`);
       }

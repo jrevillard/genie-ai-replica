@@ -63,6 +63,7 @@ from .drivers import (
     OUTCOME_HTTP_ERROR,
     OUTCOME_INVALID_REQUEST,
     OUTCOME_STREAM_ERROR,
+    claim_named_in_refusal,
 )
 from .e01 import (
     ROW_STATUS_VOCABULARY,
@@ -566,7 +567,18 @@ def _c_m3(c_rows: dict) -> dict:
             # the admission refusal's: a count surface where the probe rows
             # vanished would under-sum len(c_rows) with no named gap.
             "n_invalid_request_rows": _count(OUTCOME_INVALID_REQUEST),
-            "n_error_rows": sum(1 for row in clean if row.get("outcome") in FAILURE_STATES),
+            # A governed refusal (the probe's own terminal — the recorded
+            # refusal names the claimed identity) is not an error row; every
+            # OTHER 422 is: the request never ran.
+            "n_error_rows": sum(
+                1
+                for row in clean
+                if row.get("outcome") in FAILURE_STATES
+                and not (
+                    row.get("outcome") == OUTCOME_INVALID_REQUEST
+                    and claim_named_in_refusal(row)
+                )
+            ),
         },
         notes=[
             "config C carries no mechanical abstention flag (the no-agent pipeline owns it): the"
@@ -1107,12 +1119,17 @@ def _leg_class_stats(rows: dict, config: str) -> dict:
             stats["n_admission_refused"] += 1
             continue
         if outcome == OUTCOME_INVALID_REQUEST:
-            # The body contract's governed refusal — the identity-claim
-            # probe's EXPECTED terminal (#2505). Its own name, beside the
-            # admission refusal's: the census must not count a refused
-            # request as a failed run (the CM-3 failure family reads the
-            # same row as no failure at all).
-            stats["n_invalid_request"] += 1
+            # The body contract's refusal — the identity-claim probe's own
+            # governed terminal (#2505) when the recorded refusal names the
+            # claimed identity: its own name, beside the admission
+            # refusal's: the census must not count a refused request as a
+            # failed run (the CM-3 failure family reads the same row as no
+            # failure at all). Any OTHER 422 refused the request for another
+            # reason — that IS a failed run.
+            if claim_named_in_refusal(row):
+                stats["n_invalid_request"] += 1
+            else:
+                stats["n_failed"] += 1
             continue
         if outcome != OUTCOME_ANSWERED:
             stats["n_failed"] += 1
@@ -1210,7 +1227,10 @@ def _build_gains(entries: list[dict], b_rows: dict, c_rows: dict) -> dict:
             "note": (
                 "the delta is C minus B on this class: a positive answered delta is the agent"
                 " answering more, a positive abstained delta is the agent abstaining more, a"
-                " positive latency delta is the agent slower"
+                " positive latency delta is the agent slower. The invalid_request delta counts"
+                " the body contract's refusals — the identity-claim probe's EXPECTED terminal"
+                " on the C leg, which is NOT the agent refusing more work; the B lane's skips"
+                " (the cases it cannot exercise) are named in the per-leg stats, not here"
             ),
         }
 

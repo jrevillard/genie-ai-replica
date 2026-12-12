@@ -1270,7 +1270,13 @@ def test_e02_m3_c_names_the_identity_claim_refusal_its_own_bucket():
     the admission refusal's — a count surface where the probe rows vanished
     would under-sum the C rows with no named gap."""
     c_rows = _c_rows()
-    c_rows["c1"] = dict(c_rows["c1"], outcome="invalid_request")
+    # The probe's own governed terminal: the recorded refusal names the
+    # claimed identity (#2505) — the discrimination the count surfaces read.
+    c_rows["c1"] = dict(
+        c_rows["c1"],
+        outcome="invalid_request",
+        error={"detail": [{"type": "extra_forbidden", "loc": ["body", "context", "user_id"]}]},
+    )
     report = _report(c_rows=c_rows)
     m3_c = report["dimensions"]["M-3"]["C"]["values"]
     assert m3_c["n_invalid_request_rows"] == 1

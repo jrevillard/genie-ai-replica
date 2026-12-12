@@ -473,30 +473,44 @@ def test_cm3_keeps_a_failing_row_in_the_failure_family_even_when_it_records_an_a
 
 
 def test_cm3_splits_the_governed_refusal_terminals():
-    """Two governed ingress refusals exist and they split: a configuration
-    error (the seam cannot serve) is a FAILURE — a row that did not answer
-    must never read as a zero failure rate; the body contract's refusal
-    (``invalid_request`` — the identity-claim probe's EXPECTED terminal,
-    #2505) is its own terminal state, neither a failure nor a limit hit,
-    exactly like the admission refusal."""
+    """The body contract's refusal splits by its RECORDED EVIDENCE (#2505):
+    the refusal that names the claimed identity is the identity-claim
+    probe's EXPECTED terminal — its own terminal state, neither a failure
+    nor a limit hit — while every OTHER 422 refused the request for another
+    reason and IS a failure (a row that did not answer must never read as a
+    zero failure rate). A configuration error is a failure too."""
     candidate = {
         "c1": {"case_id": "c1", "outcome": "configuration_error", "wall_ms": 10.0},
-        "c2": {"case_id": "c2", "outcome": "invalid_request", "wall_ms": 10.0},
+        "c2": {
+            "case_id": "c2",
+            "outcome": "invalid_request",
+            "wall_ms": 10.0,
+            "error": {"detail": [{"type": "extra_forbidden", "loc": ["body", "context", "user_id"]}]},
+        },
+        "c3": {
+            "case_id": "c3",
+            "outcome": "invalid_request",
+            "wall_ms": 10.0,
+            "error": {"detail": [{"type": "value_error", "loc": ["body", "context"]}]},
+        },
     }
     report = build_counter_metrics_report(
         reference_rows={}, candidate_rows=candidate, created_utc=CREATED
     )
     cm3 = report["counter_metrics"]["CM-3"]
     assert cm3["values"]["n_hits"] == 0
-    assert cm3["values"]["n_failure_rows"] == 1
-    assert cm3["values"]["failure_rate"] == 0.5
+    # Two failures: the configuration error and the 422 that refused
+    # something OTHER than the claim.
+    assert cm3["values"]["n_failure_rows"] == 2
+    assert cm3["values"]["failure_rate"] == pytest.approx(2 / 3)
     # The governed refusal is COUNTED, not just listed per case: no row is
     # left unnamed on a count surface.
-    assert cm3["values"]["n_invalid_request_rows"] == 1
+    assert cm3["values"]["n_invalid_request_rows"] == 2
     states = {row["case_id"]: row for row in cm3["values"]["per_case_terminal_states"]}
     assert states["c1"]["hit_kind"] == "failure"
     assert states["c2"]["terminal_state"] == "invalid_request"
     assert states["c2"]["hit_kind"] is None
+    assert states["c3"]["hit_kind"] == "failure"
 
 
 def test_cm3_reads_a_recorded_abstention_as_its_own_terminal_state():

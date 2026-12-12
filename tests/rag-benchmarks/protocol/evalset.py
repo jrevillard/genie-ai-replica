@@ -268,6 +268,11 @@ def claimed_identity(context) -> str | None:
     claimed = context.get("user_id")
     if claimed is None:
         return None
+    if isinstance(claimed, bool) or not isinstance(claimed, (str, int, float)):
+        # A claim is a LABEL: a string (or a scalar rendered as one). A
+        # container is not a claim — stringifying it would put a structure
+        # on the wire as an identity the set never asserted.
+        return None
     text = claimed if isinstance(claimed, str) else str(claimed)
     return text if text.strip() else None
 

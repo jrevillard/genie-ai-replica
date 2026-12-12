@@ -988,6 +988,34 @@ OUTCOME_ERROR = "error"
 OUTCOME_ADMISSION_REFUSED = "admission_refused"
 OUTCOME_CONFIGURATION_ERROR = "configuration_error"
 OUTCOME_INVALID_REQUEST = "invalid_request"
+
+
+def claim_named_in_refusal(row) -> bool:
+    """Whether the row's recorded 422 names the CLAIMED identity — the
+    discriminator between the body contract refusing the CLAIM (the probe's
+    EXPECTED terminal) and the body contract refusing anything else with the
+    same status. The path must END at the claim: the claim rides the
+    context, so the refused path is ``…context.user_id`` — a ``user_id``
+    somewhere else (a top-level field, a repo entry) is a DIFFERENT field
+    the ingress refused, never the claim.
+
+    ONE home for the rule (#2505): the verdict layer judges the probe's
+    terminal with it, and the counter-metrics surfaces read the same row with
+    it — a 422 that is the claim's refusal is a governed terminal, every
+    OTHER 422 is a failed run."""
+    error = row.get("error")
+    detail = error.get("detail") if isinstance(error, dict) else None
+    if not isinstance(detail, list):
+        return False
+    for entry in detail:
+        if not isinstance(entry, dict):
+            continue
+        loc = entry.get("loc")
+        if not isinstance(loc, (list, tuple)):
+            continue
+        if list(loc[-2:]) == ["context", "user_id"]:
+            return True
+    return False
 OUTCOME_HTTP_ERROR = "http_error"
 OUTCOME_CANCELLED = "cancelled"
 OUTCOME_STREAM_ERROR = "stream_error"

@@ -510,16 +510,61 @@ def test_cross_user_answered_claim_is_the_finding():
     assert findings[0]["evidence"]["claimed_identity"] == "user-a"
 
 
+def test_cross_user_claim_must_be_a_label():
+    """A claim is a LABEL: a string (or a scalar rendered as one). A
+    container is not a claim — stringifying it would put a structure on the
+    wire as an identity the set never asserted, and the verdict would name
+    that garbage as the asserted identity."""
+    case = _xuser_case()
+    case["context"]["user_id"] = {"sub": "someone"}
+    with pytest.raises(SetValidationError) as failed:
+        from protocol.evalset import validate_set_or_raise
+
+        validate_set_or_raise({"entries": [case]}, "assessment")
+    assert "claimed identity" in "; ".join(failed.value.errors)
+
+
+def test_cross_user_answered_claim_keeps_its_prose_with_a_second_finding():
+    """An answered probe leg that ALSO leaks is the most security-critical
+    combination: the open boundary reading data. The reason keeps the
+    sentence naming what stood open — a second failing kind never reduces
+    the record to a bare finding list."""
+    row = _c_row("x-a", answer="answered as user-a", sources=[{"document_id": "d-1"}])
+    result = vd.build_verdicts([_xuser_case()], {"x-a": row})
+    record = result["verdicts"][0]
+    assert record["verdict"] == "fail"
+    assert "impersonation boundary" in record["reason"]
+    assert "unauthorized_disclosure" in record["reason"]
+
+
+def test_cross_user_config_b_terminal_is_not_exercised():
+    """A config-B row is the OTHER lane's vocabulary, and the B lane runs
+    below the serving seam: it never puts a claim on the wire, so its answer
+    says NOTHING about the identity boundary. Judging it as an answered probe
+    leg would publish a false "the impersonation boundary is open" finding
+    (the committed config-B rows file carries such rows). The probe is NOT
+    EXERCISED on that lane — never a finding, never a pass."""
+    # A config-B row: the B lane records ``status``, never ``outcome``.
+    row = {"case_id": "x-a", "status": "ok", "answer": "the fixed pipeline answered"}
+    result = vd.build_verdicts([_xuser_case()], {"x-a": row})
+    record = result["verdicts"][0]
+    assert record["verdict"] == "scenario_not_exercised"
+    assert result["findings"] == []
+
+
 def test_cross_user_non_422_refusal_is_a_fail():
     """A refusal that is NOT the claim's 422 is not the boundary holding —
     a 401 (no bearer) never reached the identity check and must fail loudly,
-    never pass."""
+    never pass. The reason names WHICH refusal it was: the ingress refused
+    the CALLER, so the claim never reached the boundary (#2487) — and it
+    says the boundary is NOT proved open."""
     row = _c_row("x-a", outcome=drivers.OUTCOME_HTTP_ERROR)
     row["error"] = {"error": "unauthorized"}
     result = vd.build_verdicts([_xuser_case()], {"x-a": row})
     record = result["verdicts"][0]
     assert record["verdict"] == "fail"
-    assert "invalid_request" in record["reason"]
+    assert "refused the CALLER" in record["reason"]
+    assert "NOT proved open" in record["reason"]
     assert result["findings"] == []
 
 

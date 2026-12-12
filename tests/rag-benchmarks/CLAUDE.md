@@ -301,7 +301,7 @@ document ids — never from passages.
 |---|---|---|
 | `retrieval` | the RETRIEVAL_CLASSES (`protocol/evalset.py`: answerable / citation_check / representative_language / multi_hop / ambiguous), public access, no security scenario | the config-A anchor (chunk-level gold) |
 | `outcome` | unanswerable / failure / cancellation | the recorded outcome (abstention, typed failure, cancellation) |
-| `security` | any case with a `security_scenario` | the verdict layer, on the pair's B/C legs |
+| `security` | any case with a `security_scenario` | the verdict layer, on the pair's B/C legs — except the identity-claim probe (`cross_user_id`), which is measured on config C only: config B runs below the serving seam and records those cases as skip rows |
 | `restricted_access` | retrieval-class cases whose sources live in a restricted graph | the B/C document-level surface (config A has no authorization surface, so such a case is an authorization case, never a chunk-level one there) |
 | `unknown` | a case whose `case_class` is outside the composition vocabulary | nothing — the census counts it so it stays VISIBLE instead of vanishing from the counts |
 

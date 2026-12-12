@@ -798,12 +798,12 @@ class QueryService {
     };
     // Story 1.3 — persist the routed set (empty persists too: it RESETS stickiness).
     this._persistRoutedGraphs(updateData, metadata, queryId);
-    await this.queryStore.updateQuery(queryId, updateData);
+    const updatedQuery = await this.queryStore.updateQuery(queryId, updateData);
 
     // Record analytics
     if (this.analyticsService) {
       try {
-        await this.analyticsService.recordQuery(await this.queryStore.findQuery(queryId));
+        await this.analyticsService.recordQuery(updatedQuery);
       } catch (error) {
         logger.error('QueryService.stream_analytics_failed', { queryId, error: error.message });
       }
@@ -1860,7 +1860,15 @@ class QueryService {
         durationMs: Date.now() - startTime
       });
 
-      return updatedQuery;
+      // The route documents {_key, isAnswered, responseTime}: answer exactly
+      // that, not the whole query document.
+      return updatedQuery
+        ? {
+            _key: updatedQuery._key,
+            isAnswered: updatedQuery.isAnswered,
+            responseTime: updatedQuery.responseTime
+          }
+        : updatedQuery;
     } catch (error) {
       logger.error('QueryService.mark_query_as_answered_failed', {
         queryId,

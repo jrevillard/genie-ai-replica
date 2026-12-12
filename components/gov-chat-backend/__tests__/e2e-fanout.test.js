@@ -196,8 +196,9 @@ beforeAll(async () => {
   const collection = mockDb.collection();
   queryService.queryStore = {
     saveQuery: collection.save,
-    updateQuery: collection.update,
-    findQuery: jest.fn(),
+    // The port's contract: the updated document (never driver metadata).
+    updateQuery: jest.fn(async (id, patch) => ({ _key: id, ...patch })),
+    findQuery: jest.fn(async (id) => ({ _key: id })),
     removeQuery: jest.fn()
   };
   queryService.initialized = true;

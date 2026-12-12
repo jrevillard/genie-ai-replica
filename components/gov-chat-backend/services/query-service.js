@@ -22,6 +22,16 @@ function opeaChatQnaUrl() {
   return `http://${process.env.OPEA_HOST || DEFAULT_OPEA_HOST}:${process.env.OPEA_PORT || DEFAULT_OPEA_PORT}/v1/chatqna`;
 }
 
+// The one wiring check: a connector must implement every member its port names.
+const assertPort = (connector, portName, methods) => {
+  for (const method of methods) {
+    if (typeof connector?.[method] !== 'function') {
+      throw new TypeError(`${portName} connector does not implement the ${portName} port (${method})`);
+    }
+  }
+};
+const QUERY_STORE_METHODS = ['saveQuery', 'updateQuery', 'findQuery', 'removeQuery'];
+
 class QueryService {
   constructor() {
     this.dbService = dbService; // Store the service reference instead of the promise
@@ -161,20 +171,12 @@ class QueryService {
       this.scopeCatalog = require('../src/adapters/arangodb/scope-catalog').createScopeCatalog({
         getDb: () => this.db
       });
-      for (const method of ['resolveCategoryId', 'resolveServiceIds']) {
-        if (typeof this.scopeCatalog?.[method] !== 'function') {
-          throw new TypeError(`scopeCatalog connector does not implement the scope-catalog port (${method})`);
-        }
-      }
+      assertPort(this.scopeCatalog, 'scope-catalog', ['resolveCategoryId', 'resolveServiceIds']);
       // The query-store port's connector, wired once the handle exists.
       this.queryStore = require('../src/adapters/arangodb/query-store').createQueryStore({
         getDb: () => this.db
       });
-      for (const method of ['saveQuery', 'updateQuery', 'findQuery', 'removeQuery']) {
-        if (typeof this.queryStore?.[method] !== 'function') {
-          throw new TypeError(`queryStore connector does not implement the query-store port (${method})`);
-        }
-      }
+      assertPort(this.queryStore, 'query-store', QUERY_STORE_METHODS);
       this.initialized = true;
       logger.info('QueryService initialized successfully');
     } catch (error) {
@@ -200,11 +202,11 @@ class QueryService {
     // The injected connector must satisfy the chat-history port. Synchronous
     // on purpose: the caller in index.js does not await, so a throw here is a
     // startup error, not an unhandled rejection.
-    for (const method of ['createConversationFromQuery', 'linkQueryToConversation', 'findMessagesForQuery']) {
-      if (typeof chatHistoryService?.[method] !== 'function') {
-        throw new TypeError(`chatHistoryService does not implement the chat-history port (${method})`);
-      }
-    }
+    assertPort(chatHistoryService, 'chat-history', [
+      'createConversationFromQuery',
+      'linkQueryToConversation',
+      'findMessagesForQuery'
+    ]);
     this.chatHistoryService = chatHistoryService;
     logger.info('QueryService.chat_history_service_set');
   }
@@ -910,6 +912,7 @@ class QueryService {
       let opeaResponseContent = null;
       let opeaMetadata = null;
       let opeaResponseTime = 0;
+      let persistedQuery = null;
       const opeaStartTime = Date.now();
 
       // *** START: TEST MODE LOGIC ***
@@ -932,7 +935,7 @@ class QueryService {
         };
         // Story 1.3 — sticky persistence (empty persists too: RESETS stickiness).
         this._persistRoutedGraphs(updateData, opeaMetadata, queryId);
-        await this.queryStore.updateQuery(queryId, updateData);
+        persistedQuery = await this.queryStore.updateQuery(queryId, updateData);
       } else {
         // *** EXISTING OPEA CALL LOGIC (NOW USING WORKER THREAD) ***
         const opeaUrl = opeaChatQnaUrl();
@@ -1005,9 +1008,10 @@ class QueryService {
         await this.queryStore.updateQuery(queryId, updateData);
       }
 
-      // Record the query in analytics
+      // Record the query in analytics: the persisted document, not a re-read
+      // (the write already returned it).
       if (this.analyticsService) {
-        await this.analyticsService.recordQuery(await this.queryStore.findQuery(queryId));
+        await this.analyticsService.recordQuery(persistedQuery ?? (await this.queryStore.findQuery(queryId)));
       }
 
       const totalDuration = Date.now() - startTime;
@@ -1124,28 +1128,6 @@ class QueryService {
    * @param {Number} responseTime - Response time in milliseconds
    * @returns {Promise<Object>} The updated query
    */
-  async markAsAnswered(queryId, responseTime = 0) {
-    const startTime = Date.now();
-    try {
-      logger.info('QueryService.mark_as_answered_start', { queryId, responseTime });
-      const updatedQuery = await this.queryStore.updateQuery(queryId, { isAnswered: true, responseTime });
-
-      logger.info('QueryService.query_marked_answered', {
-        queryId,
-        durationMs: Date.now() - startTime
-      });
-      return updatedQuery;
-    } catch (error) {
-      logger.error('QueryService.mark_as_answered_failed', {
-        queryId,
-        error: error.message,
-        stack: error.stack,
-        durationMs: Date.now() - startTime
-      });
-      throw error;
-    }
-  }
-
   /**
    * Update the response time for a query
    * @param {String} queryId - Query ID
@@ -1860,14 +1842,9 @@ class QueryService {
         durationMs: Date.now() - startTime
       });
 
-      // The route documents {_key, isAnswered, responseTime}: answer exactly
-      // that, not the whole query document (and never an empty 200).
+      // The updated document: the route decides what of it it publishes.
       if (!updatedQuery) throw new NotFoundError('Query not found');
-      return {
-        _key: updatedQuery._key,
-        isAnswered: updatedQuery.isAnswered,
-        responseTime: updatedQuery.responseTime
-      };
+      return updatedQuery;
     } catch (error) {
       logger.error('QueryService.mark_query_as_answered_failed', {
         queryId,
@@ -2119,3 +2096,4 @@ class QueryService {
 // Singleton instance
 const instance = new QueryService();
 module.exports = instance;
+module.exports.QUERY_STORE_METHODS = QUERY_STORE_METHODS;

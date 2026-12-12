@@ -1124,7 +1124,12 @@ module.exports = (queryService) => {
 
       const updatedQuery = await queryService.markQueryAsAnswered(queryId, responseTime);
 
-      res.json(updatedQuery);
+      // The documented shape of this endpoint (swagger): exactly these three.
+      res.json({
+        _key: updatedQuery._key,
+        isAnswered: updatedQuery.isAnswered,
+        responseTime: updatedQuery.responseTime
+      });
     } catch (error) {
       logger.error(`Error marking query ${req.params.queryId} as answered: ${error.message}`, { stack: error.stack });
       next(error);

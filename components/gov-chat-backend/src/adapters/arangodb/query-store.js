@@ -4,6 +4,7 @@
 // handling. The `queryCategories`/`sessionQueries` edge maintenance is NOT here
 // yet -- it is a separate concern the service still performs directly.
 const { QUERIES_COLLECTION } = require('./collections');
+const { findQueryDocument } = require('./query-document');
 
 /**
  * @param {{getDb: () => Object}} deps - resolves the live Arango handle
@@ -23,8 +24,9 @@ function createQueryStore({ getDb }) {
       return result.new;
     },
 
-    async findQuery(queryId) {
-      return queries().document(queryId);
+    findQuery(queryId) {
+      // The shared read: one id rule, one 404 grading.
+      return findQueryDocument(getDb(), queryId);
     },
 
     async removeQuery(queryId) {

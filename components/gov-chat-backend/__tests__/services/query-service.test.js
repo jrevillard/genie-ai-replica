@@ -298,25 +298,6 @@ describe('QueryService', () => {
     });
   });
 
-  describe('markAsAnswered', () => {
-    it('should mark query as answered with response time', async () => {
-      mockQueriesCollection.update.mockResolvedValueOnce({
-        new: { _key: 'query-1', isAnswered: true, responseTime: 500 }
-      });
-      const result = await queryService.markAsAnswered('query-1', 500);
-      expect(result.isAnswered).toBe(true);
-      expect(result.responseTime).toBe(500);
-    });
-
-    it('should default responseTime to 0', async () => {
-      mockQueriesCollection.update.mockResolvedValueOnce({
-        new: { _key: 'query-1', isAnswered: true, responseTime: 0 }
-      });
-      const result = await queryService.markAsAnswered('query-1');
-      expect(result.responseTime).toBe(0);
-    });
-  });
-
   describe('updateQueryResponseTime', () => {
     it('should update response time', async () => {
       mockQueriesCollection.update.mockResolvedValueOnce({

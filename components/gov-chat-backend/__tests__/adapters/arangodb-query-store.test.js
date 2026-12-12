@@ -52,11 +52,14 @@ describe('adapters/arangodb query-store', () => {
     expect(collection.remove).toHaveBeenCalledWith('q1');
   });
 
-  it('propagates the driver error unchanged (the service grades it)', async () => {
+  it('grades a missing document as the domain 404, keeping the driver error', async () => {
     const { db, collection } = fakeDb();
     const error = Object.assign(new Error('document not found'), { name: 'ArangoError', errorNum: 1202 });
     collection.document.mockRejectedValue(error);
 
-    await expect(createQueryStore({ getDb: () => db }).findQuery('missing')).rejects.toBe(error);
+    await expect(createQueryStore({ getDb: () => db }).findQuery('missing')).rejects.toMatchObject({
+      statusCode: 404,
+      cause: error
+    });
   });
 });

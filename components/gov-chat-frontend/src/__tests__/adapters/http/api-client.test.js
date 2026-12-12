@@ -92,15 +92,12 @@ describe('assertApiClient', () => {
     expect(assertApiClient(client, ['read', 'create'])).toBe(client);
   });
 
-  it('names the missing capability in a TypeError', () => {
-    const client = { read: jest.fn() };
-
+  it.each([
+    ['a client missing a method', { read: jest.fn() }, 'amend'],
+    ['no client at all', undefined, 'read']
+  ])('names the missing capability in a TypeError for %s', (_, client, missing) => {
     expect(() => assertApiClient(client, ['read', 'amend'])).toThrow(
-      new TypeError('The injected api client is missing the "amend" capability')
+      new TypeError(`The injected api client is missing the "${missing}" capability`)
     );
-  });
-
-  it('reports a missing connector as a missing capability', () => {
-    expect(() => assertApiClient(undefined, ['read'])).toThrow(TypeError);
   });
 });

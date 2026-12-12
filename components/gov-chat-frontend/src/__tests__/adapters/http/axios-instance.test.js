@@ -235,6 +235,7 @@ describe('error notifications', () => {
       )
     ).rejects.toBeDefined();
 
+    expect(notificationService.error).toHaveBeenCalled();
     for (const [message] of notificationService.error.mock.calls) {
       expect(message).not.toContain('internalTrace');
       expect(message).not.toContain('stack');

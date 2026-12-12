@@ -2,8 +2,9 @@
  * documentFileService coverage (David's standing rule, 2026-10-30: coverage
  * must INCREASE with every feature MR). The service sat at 61% — every method
  * is driven here against a mocked apiClient: verb + URL + payload/options
- * (the silent flags and responseType/text contract included) and the
- * rethrow-on-error behavior the dialogs rely on.
+ * (the silent flags included; the blob/responseType path lives in
+ * documentFileService.test.js) and the rethrow-on-error behavior the
+ * dialogs rely on.
  */
 jest.mock('../../adapters/http', () => ({
   __esModule: true,

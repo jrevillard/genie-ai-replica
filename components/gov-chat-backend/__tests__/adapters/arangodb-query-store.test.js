@@ -10,8 +10,12 @@ function fakeDb() {
     document: jest.fn(),
     remove: jest.fn()
   };
-  const db = { collection: jest.fn().mockReturnValue(collection) };
+  const db = { collection: jest.fn().mockReturnValue(collection), query: jest.fn() };
   return { db, collection };
+}
+
+function cursor(rows) {
+  return { all: jest.fn().mockResolvedValue(rows), next: jest.fn().mockResolvedValue(rows[0] ?? null) };
 }
 
 describe('adapters/arangodb query-store', () => {
@@ -50,6 +54,73 @@ describe('adapters/arangodb query-store', () => {
 
     await expect(createQueryStore({ getDb: () => db }).removeQuery('q1')).resolves.toEqual({ _key: 'q1' });
     expect(collection.remove).toHaveBeenCalledWith('q1');
+  });
+
+  it('pages and counts the queries matching every criterion', async () => {
+    const { db } = fakeDb();
+    const rows = [{ _key: 'q1' }];
+    db.query.mockResolvedValueOnce(cursor(rows)).mockResolvedValueOnce(cursor([4]));
+
+    const result = await createQueryStore({ getDb: () => db }).searchQueries(
+      { userId: 'u1', text: 'tax', isAnswered: true, hasFeedback: false, tags: ['a'] },
+      { limit: 5, offset: 10 }
+    );
+
+    expect(result).toEqual({ queries: rows, totalCount: 4 });
+    expect(db.query).toHaveBeenCalledTimes(2);
+    const [page, count] = db.query.mock.calls.map(([template]) => template);
+    expect(page.query).toContain('FOR q IN queries');
+    expect(page.query).toContain('q.userId == @value');
+    expect(page.query).toContain('q.userFeedback == null');
+    expect(page.query).toContain(' AND ');
+    // LIMIT is (offset, limit): pinned by position, the classic swap.
+    expect(Object.values(page.bindVars).slice(-2)).toEqual([10, 5]);
+    expect(Object.values(page.bindVars)).toEqual(expect.arrayContaining(['u1', 'tax', true, ['a']]));
+    expect(count.query).toContain('COLLECT WITH COUNT INTO total');
+    // The count carries the SAME filter as the page: a divergence is phantom pages.
+    expect(count.query).toContain('q.userId == @value');
+    expect(count.query).toContain('q.userFeedback == null');
+    expect(Object.values(count.bindVars)).toEqual(Object.values(page.bindVars).slice(0, -2));
+  });
+
+  it('searches with no criterion: no FILTER clause, zero total on an empty count', async () => {
+    const { db } = fakeDb();
+    db.query.mockResolvedValueOnce(cursor([])).mockResolvedValueOnce(cursor([]));
+
+    await expect(createQueryStore({ getDb: () => db }).searchQueries({}, { limit: 10, offset: 0 })).resolves.toEqual({
+      queries: [],
+      totalCount: 0
+    });
+    expect(db.query.mock.calls[0][0].query).not.toContain('FILTER');
+  });
+
+  it('pages the answered queries and projects the Inspector read model', async () => {
+    const { db } = fakeDb();
+    const rows = [{ _key: 'q1', text: 't' }];
+    db.query.mockResolvedValueOnce(cursor(rows)).mockResolvedValueOnce(cursor([9]));
+
+    const result = await createQueryStore({ getDb: () => db }).findInspectorQueries(
+      {
+        userId: 'u1',
+        startDate: '2025-01-01T00:00:00.000Z',
+        minConfidence: 0.5,
+        searchText: 'tax'
+      },
+      { limit: 20, offset: 0 }
+    );
+
+    expect(result).toEqual({ queries: rows, totalCount: 9 });
+    const [page, count] = db.query.mock.calls.map(([template]) => template);
+    expect(page.query).toContain('q.isAnswered == true');
+    expect(page.query).toContain('q.metadata.confidence_score >= @value');
+    expect(page.query).toMatch(/metadata:\s*q\.metadata/);
+    expect(page.query).toMatch(/context:\s*q\.context/);
+    expect(count.query).toContain('COLLECT WITH COUNT INTO total');
+    expect(count.query).toContain('q.isAnswered == true');
+    // Same filter and binds as the page, minus the LIMIT pair.
+    expect(count.query).toContain('q.userId == @value');
+    expect(count.query).toMatch(/confidence_score >= @value/);
+    expect(Object.values(count.bindVars)).toEqual(Object.values(page.bindVars).slice(0, -2));
   });
 
   it('grades a missing document as the domain 404, keeping the driver error', async () => {

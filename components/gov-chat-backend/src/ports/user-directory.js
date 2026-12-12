@@ -26,6 +26,9 @@
 //   (name, email, exactEmail, role or all), with the total match count for
 //   the pagination block. An empty term matches every user. Both paged
 //   methods reject a non-integer or negative limit/offset with a TypeError.
+// @property {(userId: string) => Promise<{fullName: string|null, email: string|null}|null>} findUserIdentity
+//   The stored identity of one user (full name and email), null when no user
+//   carries that key. The caller decides which field to display.
 // @property {(userKey: string) => Promise<{sub: string|null, issSub: string|null}|null>} findIdentity
 //   The OIDC subject and provisioning identifier of one user document, or
 //   null when no document carries that key. A field is null when the record

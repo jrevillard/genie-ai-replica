@@ -140,6 +140,44 @@ describe('adapters/arangodb user-directory', () => {
     expectDeclaredBindsMatchBound(db);
   });
 
+  it('reads one user identity, null when the key matches none', async () => {
+    const identity = { fullName: 'Ada Lovelace', email: 'ada@example.org' };
+    const db = fakeDb([{ next: identity }]);
+
+    await expect(createUserDirectory({ getDb: () => db }).findUserIdentity('u1')).resolves.toEqual(identity);
+    const [query, bindVars] = db.query.mock.calls[0];
+    expect(query).toContain('FOR u IN users');
+    expect(query).toContain('FILTER u._key == @userId');
+    expect(bindVars).toEqual({ userId: 'u1' });
+    expectDeclaredBindsMatchBound(db);
+
+    const empty = createUserDirectory({ getDb: () => fakeDb([{ next: null }]) });
+    await expect(empty.findUserIdentity('missing')).resolves.toBeNull();
+  });
+
+  it('derives the identity display name like the listings do', async () => {
+    const db = fakeDb([{ next: { fullName: 'Ada Lovelace', email: 'ada@example.org' } }]);
+
+    await expect(createUserDirectory({ getDb: () => db }).findUserIdentity('u1')).resolves.toEqual({
+      fullName: 'Ada Lovelace',
+      email: 'ada@example.org'
+    });
+
+    const [queryText, bindVars] = db.query.mock.calls[0];
+    expect(queryText).toContain('HAS(u, "personalIdentification")');
+    expect(queryText).toContain(': u.name');
+    expect(bindVars).toEqual({ userId: 'u1' });
+  });
+
+  it('answers null identity fields when the document has none', async () => {
+    const db = fakeDb([{ next: {} }]);
+
+    await expect(createUserDirectory({ getDb: () => db }).findUserIdentity('u1')).resolves.toEqual({
+      fullName: null,
+      email: null
+    });
+  });
+
   it('resolves one user identity by key', async () => {
     const db = fakeDb([{ next: { sub: 'uuid-1', issSub: 'iss#sub' } }]);
     const directory = createUserDirectory({ getDb: () => db });

@@ -14,6 +14,15 @@
 //   The query document AS STORED. Rejects when it does not exist.
 // @property {(queryId: string) => Promise<Object>} removeQuery
 //   Deletes the query document and resolves to the removal result.
+// @property {(criteria: Object, page: {limit: number, offset: number}) => Promise<{queries: Array<Object>, totalCount: number}>} searchQueries
+//   One page of query documents matching the criteria (newest first) plus the
+//   total match count for the pagination block. An absent criterion is not
+//   filtered on; the connector owns which document field each criterion reads.
+// @property {(criteria: Object, page: {limit: number, offset: number}) => Promise<{queries: Array<Object>, totalCount: number}>} findInspectorQueries
+//   One page of ANSWERED query documents matching the criteria, projected for
+//   the Query Inspector, plus the total match count. The projection is the
+//   Inspector's read model: it carries the text, the response, the context and
+//   the metadata.
 //
 // Implemented by adapters/arangodb/query-store; injected by the host.
 module.exports = {};

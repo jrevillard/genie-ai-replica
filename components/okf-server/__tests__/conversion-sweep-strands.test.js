@@ -156,6 +156,9 @@ function programQuery(mockDb, faults) {
     // overwriting a live peer's lease.
     if (/_key IN @repos/.test(text)) {
       requireLeasePredicate(text, 'conversion_liveness', LEASE_PREDICATES.heartbeat, 'lease heartbeat');
+      if (!statementUpdate(text).includes('at: @at')) {
+        throw new Error('mock: the lease heartbeat no longer stamps the lease it models');
+      }
       const repos = (mockDb._stores && mockDb._stores[REPOS]) || {};
       for (const repoId of bind.repos || []) {
         const repo = repos[repoId];
@@ -186,6 +189,9 @@ function programQuery(mockDb, faults) {
         return { all: async () => [1] };
       }
       requireLeasePredicate(text, 'conversion_liveness', LEASE_PREDICATES.stamp, 'lease stamp');
+      if (!statementUpdate(text).includes('at: @at')) {
+        throw new Error('mock: the lease stamp no longer stamps the lease it models');
+      }
       // A FRESH foreign lease is never overwritten — it belongs to a live
       // peer. A stale one is taken over: its holder is gone.
       const lease = repo.conversion_liveness;
@@ -384,10 +390,11 @@ describe('the conversion strands', () => {
 
     // #2482 — the HEARTBEAT is the lease's refresh, and its predicate is
     // the one that keeps it from overwriting a live peer's lease. The
-    // statement's clause SET is pinned here (the mock models the effect,
-    // but a dropped clause would change WHICH records the statement
-    // claims — the mock cannot see that, so the text is pinned too).
-    it('#2482 — the lease HEARTBEAT states the take-over clause set, and never overwrites a live peer', async () => {
+    // predicate is pinned WHOLE here (the mock models the effect, but a
+    // dropped, negated, reconnected or added clause would change WHICH
+    // records the statement claims — the mock cannot see that, so the
+    // text is pinned too).
+    it('#2482 — the lease HEARTBEAT states the take-over predicate, and never overwrites a live peer', async () => {
       jest.useFakeTimers();
       try {
         const faults = { close: 0, wholesale: 0 };

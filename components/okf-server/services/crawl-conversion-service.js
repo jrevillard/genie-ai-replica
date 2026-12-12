@@ -212,11 +212,14 @@ function releaseConversion(repoId, settle) {
 // leaves alone.
 //
 // THE SCOPE: the lease is the CONVERSION SLOT's, not a run's — one field
-// on the repo doc, so it carries ONE holder. The slot is single-tenant by
-// design (the crawl and the documents path take the reservation), so one
-// holder is one run. The zip path takes NO reservation and shares the
-// slot (#2533): there the lease protects the SLOT, so a run that ends
-// must not clear the protection a sibling run still needs.
+// on the repo doc, so it carries ONE holder. The slot is single-tenant
+// WITHIN a process: the crawl and the documents path take the
+// reservation, and the zip path takes none (#2533). ACROSS replicas the
+// reservation does not travel — a second claim is not refused, only
+// unleased (its stamp is refused while the peer's lease is fresh), and it
+// runs unprotected until the peer's run ends (#2605). Either way the lease
+// protects the SLOT, so a run that ends must not clear the protection a
+// sibling run still needs.
 //
 // THE RULE: the boot sweep reaps a non-terminal record only when it
 // carries no lease or a STALE foreign one. A record whose lease is fresh

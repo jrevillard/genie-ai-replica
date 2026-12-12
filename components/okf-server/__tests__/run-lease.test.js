@@ -11,6 +11,17 @@
 
 const os = require('os');
 const runLease = require('../lib/run-lease');
+const { statementUpdate, requireLeasePredicate } = require('./mocks/lease-predicate');
+
+/**
+ * The doc-borne lease predicate, WHOLE. These two statements govern the
+ * PII rescan, the head-suite runs and the RAGAS runs — the surfaces
+ * #2482 is about — so their predicate is a contract, not a detail: a
+ * clause that is present but inert (negated), reconnected (|| -> &&) or
+ * added would change what they protect, and a needle check is satisfied
+ * by all of them.
+ */
+const DOC_BORNE_PREDICATE = 'FILTER d._key == @key && d.liveness != null && d.liveness.instance == @instance';
 
 describe('the run lease (#2482)', () => {
   afterEach(() => {
@@ -96,14 +107,17 @@ describe('the run lease (#2482)', () => {
   describe('the doc-borne statements', () => {
     it('the refresh carries the own-instance predicate (a finishing run cannot stamp a foreign holder)', () => {
       const aql = runLease.leaseRefreshAql('okf_head_test_runs');
-      expect(aql).toContain('d.liveness.instance == @instance');
       expect(aql).toContain('okf_head_test_runs');
+      requireLeasePredicate(aql, 'd.liveness', DOC_BORNE_PREDICATE, 'lease refresh');
+      // The stamp it writes is the lease: a refresh that dropped the
+      // instant would leave a lease nobody can age.
+      expect(statementUpdate(aql)).toContain('liveness: { instance: @instance, at: @at }');
     });
 
     it('the release carries the own-instance predicate (a finishing run cannot erase the lease of the replica that took over)', () => {
       const aql = runLease.leaseReleaseAql('okf_head_test_runs');
-      expect(aql).toContain('d.liveness.instance == @instance');
-      expect(aql).toContain('liveness: null');
+      requireLeasePredicate(aql, 'd.liveness', DOC_BORNE_PREDICATE, 'lease release');
+      expect(statementUpdate(aql)).toContain('liveness: null');
     });
 
     it('the heartbeat refreshes the lease and releases it on stop', async () => {

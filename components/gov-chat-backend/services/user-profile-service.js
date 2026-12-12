@@ -1,7 +1,7 @@
 const path = require('path');
 const fs = require('fs');
 const { logger, dbService } = require('../shared-lib');
-const { NotFoundError } = require('../middleware/errors');
+const { NotFoundError, isNotFound } = require('../middleware/errors');
 const { JIT_PROTECTED_FIELDS, RESET_PRESERVED_FIELDS, GOV_PROFILE_SECTIONS } = require('../src/domain/user/jit-fields');
 
 class UserProfileService {
@@ -438,7 +438,7 @@ class UserProfileService {
       };
     } catch (error) {
       // Only a 404 is an ordinary miss here.
-      if (error instanceof NotFoundError) {
+      if (isNotFound(error)) {
         // A missing user is an ordinary 404 — warn, not error-grade with stack
         logger.warn('UserProfileService.reset_user_data_not_found', { userKey, error: error.message });
       } else {

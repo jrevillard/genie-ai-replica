@@ -16,8 +16,9 @@ describe('adapters/arangodb user-profile-store', () => {
     ).resolves.toBe(4);
 
     const [template] = db.query.mock.calls[0];
-    // The KEEP is server-side: the read and the write cannot be split. Asserted
-    // on the static text, not on the driver's placeholder spelling.
+    // The KEEP is server-side: the read and the write cannot be split. The
+    // static text is asserted as such; the bind SHAPE below is deliberately
+    // pinned to the driver's (valueN names, equal values deduped).
     const text = template.query;
     expect(text).toContain('REPLACE u WITH MERGE(KEEP(u, ');
     expect(text).toContain('updatedAt: DATE_ISO8601(DATE_NOW())');
@@ -27,6 +28,10 @@ describe('adapters/arangodb user-profile-store', () => {
   it('answers the domain 404 when the user is gone', async () => {
     const store = createUserProfileStore({ getDb: () => fakeDb([]) });
 
-    await expect(store.resetProfileKeeping('missing', [])).rejects.toMatchObject({ statusCode: 404 });
+    await expect(store.resetProfileKeeping('missing', [])).rejects.toMatchObject({
+      name: 'NotFoundError',
+      statusCode: 404,
+      message: 'User with ID missing not found'
+    });
   });
 });

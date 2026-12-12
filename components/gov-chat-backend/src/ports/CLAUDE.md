@@ -11,23 +11,26 @@ view. JSDoc typedefs only; the module exports nothing (`module.exports = {}`).
 
 ## Existing ports
 
-| Port                 | Capability                                                                                | Connector(s)                           |
-| -------------------- | ----------------------------------------------------------------------------------------- | -------------------------------------- |
-| `llm-chat`           | ask the assistant, get the answer                                                         | `adapters/opea`                        |
-| `chat-history`       | a query becomes a conversation                                                            | legacy `services/chat-history-service` |
-| `session-store`      | persist/read sessions                                                                     | `adapters/arangodb/session-store`      |
-| `file-store`         | store user uploads                                                                        | `adapters/local-fs`                    |
-| `log-reader`         | read the log store                                                                        | `adapters/victorialogs`                |
-| `retrieval-config`   | ask OKF what may be retrieved                                                             | `adapters/okf`                         |
-| `weather-provider`   | forecast for a point                                                                      | `adapters/open-meteo`                  |
-| `http-client`        | probe the deployment's own URLs                                                           | `adapters/self-probe`                  |
-| `conversation-store` | read conversations, messages, query links, folders (detail, list, path of a conversation) | `adapters/arangodb/conversation-store` |
-| `catalog-store`      | translation rows of categories and services                                               | `adapters/arangodb/catalog-store`      |
-| `collection-usage`   | document count and byte size per collection                                               | `adapters/arangodb/collection-usage`   |
-| `scope-catalog`      | resolve EN category/service labels to ids                                                 | `adapters/arangodb/scope-catalog`      |
-| `cache-client`       | read/write the translation cache                                                          | `adapters/redis/cache-client`          |
-| `user-directory`     | read and search the user directory for the admin surface                                  | `adapters/arangodb/user-directory`     |
-| `active-users`       | count distinct active users over a period                                                 | `adapters/arangodb/active-users`       |
+| Port                 | Capability                                                                                | Connector(s)                                |
+| -------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `llm-chat`           | ask the assistant, get the answer                                                         | `adapters/opea`                             |
+| `chat-history`       | a query becomes a conversation                                                            | legacy `services/chat-history-service`      |
+| `session-store`      | persist/read sessions                                                                     | `adapters/arangodb/session-store`           |
+| `file-store`         | store user uploads                                                                        | `adapters/local-fs`                         |
+| `log-reader`         | read the log store                                                                        | `adapters/victorialogs`                     |
+| `retrieval-config`   | ask OKF what may be retrieved                                                             | `adapters/okf`                              |
+| `weather-provider`   | forecast for a point                                                                      | `adapters/open-meteo`                       |
+| `http-client`        | probe the deployment's own URLs                                                           | `adapters/self-probe`                       |
+| `conversation-store` | read conversations, messages, query links, folders (detail, list, path of a conversation) | `adapters/arangodb/conversation-store`      |
+| `catalog-store`      | translation rows of categories and services                                               | `adapters/arangodb/catalog-store`           |
+| `collection-usage`   | document count and byte size per collection                                               | `adapters/arangodb/collection-usage`        |
+| `scope-catalog`      | resolve EN category/service labels to ids                                                 | `adapters/arangodb/scope-catalog`           |
+| `cache-client`       | read/write the translation cache                                                          | `adapters/redis/cache-client`               |
+| `user-directory`     | read and search the user directory for the admin surface                                  | `adapters/arangodb/user-directory`          |
+| `active-users`       | count distinct active users over a period                                                 | `adapters/arangodb/active-users`            |
+| `translation`        | translate text through a backend                                                          | `adapters/vllm`, `adapters/cpu-translation` |
+| `analytics-store`    | analytics reads and the monthly snapshot upsert                                           | `adapters/arangodb/analytics-store`         |
+| `user-profile-store` | the profile reset that preserves a field set                                              | `adapters/arangodb/user-profile-store`      |
 
 ## Adding a port
 

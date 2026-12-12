@@ -431,7 +431,7 @@ describe('UserProfileService', () => {
 
       expect(logger.error).toHaveBeenCalledWith(
         'UserProfileService.reset_user_data_failed',
-        expect.objectContaining({ error: 'connection lost' })
+        expect.objectContaining({ error: 'connection lost', stack: expect.any(String) })
       );
     });
 

@@ -6259,7 +6259,13 @@ chart:lint:
           echo "warning: could not fetch the target branch $target from origin"
         fi
       fi
-    - git fetch --quiet --deepen=50 origin "+refs/heads/*:refs/remotes/origin/*"
+    # Every branch tip at depth 50 — the fork-point scan's candidates.
+    # The BRANCH path (a push: no merge-request base) is the only one
+    # that reads them; the merge-request path works from the diff base
+    # and HEAD^2. This fetch is the job's biggest download (every branch
+    # of the repository, fifty commits deep), so the merge-request path
+    # skips it.
+    - 'if [ -z "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ]; then git fetch --quiet --deepen=50 origin "+refs/heads/*:refs/remotes/origin/*"; fi'
     - git fetch --quiet --deepen="$CHART_HISTORY_DEPTH" origin "$CI_COMMIT_SHA" || true
     - python3 scripts/ci/chart-version-check.py charts/genieai-umbrella
     # Clearing a block must never crash the render. Helm's `null`

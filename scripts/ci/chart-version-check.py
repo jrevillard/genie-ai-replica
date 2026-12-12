@@ -185,38 +185,24 @@ def ancestry_cut(sha):
     contains depends on the fetch window rather than on the history. The
     gate cannot certify such a range and refuses it.
 
+    Git answers the question natively: a shallow root's parent is not in
+    the object store, so resolving the parent fails.
+
+    A full checkout has no shallow boundary at all, and there a commit
+    without a parent is the repository's FIRST commit — which excludes
+    nothing, so nothing is cut. The two cases are told apart by git
+    itself (`--is-shallow-repository`).
+
     A base the checkout does not carry AT ALL is the other shape of the
     same hole: the range read fails, and the gate reports that it
     checked nothing.
     """
-    rc, path = git("rev-parse", "--git-path", "shallow")
-    if rc != 0 or not path:
+    rc, shallow = git("rev-parse", "--is-shallow-repository")
+    if rc == 0 and shallow.strip() == "false":
         return False
-    try:
-        # errors="replace": the file holds hex, but a byte that is not
-        # UTF-8 must not make this function raise — a gate that dies on
-        # a malformed file has no verdict to give.
-        with open(path, encoding="utf-8", errors="replace") as handle:
-            lines = [line.strip().lower() for line in handle]
-    except FileNotFoundError:
-        # No shallow boundary at all: nothing is cut.
-        return False
-    except OSError:
-        # Unreadable: the boundary is unknown, so the range cannot be
-        # certified — the conservative answer is LOUD.
-        return True
-    if any("�" in line for line in lines):
-        # A line git could not parse: the shallow boundary is unknown,
-        # so the exclusion set cannot be certified — loud, not a verdict
-        # on a range the gate cannot vouch for.
-        return True
-    roots = set(lines)
-    # The base arrives as a full SHA from the pipeline, but the
-    # comparison is done on the RESOLVED commit (and case-folded): a
-    # non-canonical SHA would otherwise slip past the guard silently.
-    rc, full = git("rev-parse", "--verify", f"{sha}^{{commit}}")
-    candidate = (full if rc == 0 and full else sha).strip().lower()
-    return candidate in roots
+    rc, _ = git("rev-parse", "--verify", f"{sha}^")
+    return rc != 0
+
 
 
 def chart_commits():

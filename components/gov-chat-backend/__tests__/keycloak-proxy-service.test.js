@@ -554,7 +554,10 @@ describe('keycloak-proxy-service', () => {
 
       // Keycloak 404 should NOT throw — erasure is idempotent
       await expect(keycloakProxyService.deleteUser('user-key')).resolves.not.toThrow();
-      expect(db.query).toHaveBeenCalledTimes(3); // resolve + erasure + duplicate cleanup (404 did not abort)
+      // resolve + erasure. The duplicate cleanup is SKIPPED: with a null issSub
+      // its filter would match every erased document, not one racing duplicate
+      // (#1458). The 404 still did not abort the erasure.
+      expect(db.query).toHaveBeenCalledTimes(2);
 
       // The existing tombstone must survive the re-erasure (kept, not nulled)
       const reAql = db.query.mock.calls[1][0];

@@ -260,7 +260,6 @@ const keycloakProxyService = {
     // If ArangoDB update fails, user is already deleted from Keycloak (defense-in-depth)
     const erasedKey = issSub ? erasureTombstoneKey(issSub) : null;
     const db = await dbService.getConnection('default');
-    const { deletionStore } = storesFor(db);
     // Whether the erasure UPDATE committed — a failure BEFORE it did must not
     // destroy the uploads (the database record is still intact and an
     // operator may repair the account); a failure AFTER it did must still
@@ -270,6 +269,7 @@ const keycloakProxyService = {
     // only by an operator retrying the erasure.
     let erasureCommitted = false;
     try {
+      const { deletionStore } = storesFor(db);
       await deletionStore.eraseUser(userKey, erasedKey, ERASURE_SECTION_NULLS);
       erasureCommitted = true;
       // The only eviction, and it runs as soon as the erasure has committed: a
@@ -285,9 +285,11 @@ const keycloakProxyService = {
       // under the same iss_sub (new _key — the UPDATE above never matches it).
       // With iss_sub still known here, this closes the #1440 INSERT window at
       // commit time; the provisioning re-check is the belt-and-suspenders.
-      // The filter needs a non-null issSub — the null-issSub path (an
-      // already-erased record) is tracked in #1458.
-      await deletionStore.removeDuplicatesByIssSub(issSub, userKey);
+      // The filter needs a non-null issSub: on an already-erased record it
+      // would match every erased document, not one racing duplicate (#1458).
+      if (issSub) {
+        await deletionStore.removeDuplicatesByIssSub(issSub, userKey);
+      }
       logger.info('[KeycloakProxy] User erased', { userKey });
     } catch (arangoError) {
       // A late duplicate-removal failure lands here with the erasure already

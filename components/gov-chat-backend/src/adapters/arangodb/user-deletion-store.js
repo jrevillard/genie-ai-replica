@@ -29,6 +29,7 @@ function createUserDeletionStore({ getDb }) {
     },
 
     async eraseUser(userKey, erasedKey, sectionNulls) {
+      // Tombstone digest contract: shared/lib/erasure-tombstone.js.
       // The tombstone digest is written BEFORE iss_sub is nulled, so
       // provisioning can recognize and refuse the erased subject instead of
       // re-INSERTing it from the still-valid token. On an already-erased

@@ -4614,6 +4614,11 @@ class GenieArangoDataprep(OpeaArangoDataprep):
         ADR-017, D13): the retriever never writes schema — it degrades
         dense-only, observably, while the view is missing.
 
+        The one schema-writing service left at runtime (ADR agentic-018
+        T15, #2457): the graph and its view are born at ingest under a name
+        no migration can know, so dataprep's Arango user keeps
+        database-level rw while every other service is narrowed.
+
         Runs on every ingest of the graph and is idempotent: the registration
         path covers new graphs; the healthy-graph path covers graphs that
         pre-date view-at-ingest, so an existing repo is never dense-only
@@ -4665,6 +4670,10 @@ class GenieArangoDataprep(OpeaArangoDataprep):
         member collection is missing (a partial teardown), drop the
         DEFINITION (collections untouched) and re-register — auto-creation
         fills exactly the gaps. A healthy graph is a no-op return.
+
+        The graph create/rename needs database-level rw on the corpus
+        database (ArangoDB refuses it at collection level) - the recorded
+        exception of ADR agentic-018 T15, #2457.
 
         Also creates the graph's <GRAPH>_BM25_VIEW — on EVERY ingest of the
         graph (healthy graphs included), so graphs that pre-date

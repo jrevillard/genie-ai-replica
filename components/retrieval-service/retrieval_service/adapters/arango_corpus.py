@@ -123,6 +123,38 @@ class ArangoCorpusAdapter:
         self._bm25_views_warned: dict[str, str] = {}
         self._identity_skip_warned = False
 
+    @staticmethod
+    def assert_read_only(db) -> None:
+        """Demand a credential that cannot create schema, and fail by name.
+
+        The corpus credential is read-only by construction (ADR agentic-018
+        T15, #2457: database-level ro, no collection rights beyond reads).
+        ArangoDB exposes a user's access level only by refusing an operation,
+        so the probe IS a creation attempt on a sentinel collection: error 11
+        (or 403) is the pass, and a granted creation is dropped immediately
+        and then reported as a failure - the service must never hold DDL
+        rights, because a schema write from the serving path is exactly what
+        the least-privilege posture removes.
+        """
+        sentinel = "_readonly_probe"
+        try:
+            db.create_collection(sentinel)
+        except Exception as failure:  # noqa: BLE001 - every refusal is the pass
+            code = getattr(failure, "error_num", None) or getattr(failure, "http_code", None)
+            if code in (11, 401, 403) or "forbidden" in str(failure).lower():
+                return
+            raise
+        # The credential could create a collection: clean up, then refuse.
+        try:
+            db.delete_collection(sentinel)
+        except Exception:  # noqa: BLE001 - the refusal below is the outcome
+            pass
+        raise ValueError(
+            "the corpus ArangoDB credential is not read-only: it can create collections. "
+            "The retrieval service must authenticate with its own read-only user "
+            "(database-level ro, ADR agentic-018 T15) - never root or a read-write one."
+        )
+
     # ------------------------------------------------------------------
     # The dense leg
     # ------------------------------------------------------------------

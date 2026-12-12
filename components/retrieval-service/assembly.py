@@ -87,11 +87,16 @@ def build_assembly(
         try:
             client = ArangoClient(hosts=arango.url)
             db = client.db(name=arango.database, username=arango.username, password=arango.password, verify=True)
+            # The corpus credential must be read-only (ADR agentic-018 T15,
+            # #2457): a DDL-capable one is a readiness refusal, named - never
+            # a silently-privileged serving path.
+            ArangoCorpusAdapter.assert_read_only(db)
         except Exception as e:
             # The connection failure is a readiness fact, not a boot crash:
             # the pod stays up and /ready names the corpus leg.
             logger.error(f"ArangoDB connection failed: {e}")
             db = None
+            missing.append(str(e) if isinstance(e, ValueError) else f"ARANGO connection ({e})")
     if not arango.password:
         missing.append("ARANGO_PASSWORD")
 

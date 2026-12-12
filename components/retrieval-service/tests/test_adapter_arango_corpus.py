@@ -508,3 +508,45 @@ def test_fetch_chunk_embeddings_skips_rows_already_carrying_vectors():
     asyncio.run(adapter.fetch_chunk_embeddings("GRAPH", chunks))
     assert db.calls == []  # nothing to fetch, no query issued
     assert chunks[0].embedding == [0.5]
+
+
+class _DdlDb:
+    """A db whose collection creation either succeeds or is refused."""
+
+    def __init__(self, refuse_with=None):
+        self.refuse_with = refuse_with
+        self.created: list[str] = []
+        self.deleted: list[str] = []
+
+    def create_collection(self, name):
+        if self.refuse_with is not None:
+            raise self.refuse_with
+        self.created.append(name)
+        return {"name": name}
+
+    def delete_collection(self, name):
+        self.deleted.append(name)
+
+
+class _Forbidden(Exception):
+    error_num = 11
+
+
+def test_read_only_probe_passes_a_credential_refused_for_ddl():
+    db = _DdlDb(refuse_with=_Forbidden("not allowed"))
+    ArangoCorpusAdapter.assert_read_only(db)
+    assert db.created == []
+
+
+def test_read_only_probe_refuses_a_ddl_capable_credential_and_cleans_up():
+    db = _DdlDb()
+    with pytest.raises(ValueError, match="read-only"):
+        ArangoCorpusAdapter.assert_read_only(db)
+    assert db.created == ["_readonly_probe"]
+    assert db.deleted == ["_readonly_probe"]
+
+
+def test_read_only_probe_re_raises_an_unexpected_failure():
+    db = _DdlDb(refuse_with=RuntimeError("connection reset"))
+    with pytest.raises(RuntimeError, match="connection reset"):
+        ArangoCorpusAdapter.assert_read_only(db)

@@ -667,8 +667,10 @@ class AqlToSqlTranslator {
         const key = fragment.slice(0, separator).trim();
         const value = fragment.slice(separator + 1).trim();
         // A key that is a literal is not an attribute name: the SQL SET
-        // clause cannot carry it.
-        if (spans.some(([from, to]) => from === 0 && to >= separator)) {
+        // clause cannot carry it. The key's FIRST character decides - a
+        // key that opens with a quote is a literal whatever follows it
+        // (`'a': 1` and `'a' : 1` are the same shape).
+        if (spans.some(([from]) => from === 0)) {
           throw new AqlUnsupportedShapeError(
             'An UPDATE payload value could not be read: ' +
               `'${fragment.trim()}' names its key as a literal, not an attribute.`
@@ -734,7 +736,15 @@ class AqlToSqlTranslator {
     if (match) {
       const varName = match[1];
       const coll = match[2];
-      const filters = this._translateExpression(match[3]).replace(new RegExp(`${escapeRegExp(varName)}\\.`, 'gi'), ''); // nosemgrep: eslint.detect-non-literal-regexp
+      // The loop variable's prefix is stripped from the filter - but NOT
+      // from inside a string literal: a literal that holds the prefix
+      // (`u.name == 'u.x'`) is a VALUE, and rewriting it would make the
+      // DELETE match the wrong rows.
+      const filters = this._replaceOutsideLiterals(
+        this._translateExpression(match[3]),
+        new RegExp(`${escapeRegExp(varName)}\\.`, 'gi'), // nosemgrep: eslint.detect-non-literal-regexp
+        () => ''
+      );
       let finalSql = `DELETE FROM ${coll} WHERE ${filters}`;
       if (match[4] === 'OLD') {
         finalSql += ' RETURN BEFORE';
@@ -947,22 +957,38 @@ class AqlToSqlTranslator {
       } else if (clause.type === 'LIMIT') {
         finalSql += this._limitClause(clause.content);
       } else if (clause.type === 'UPDATE') {
-        const match = clause.content.match(/(\w+)\s+WITH\s+{([^}]+)}\s+IN\s+(\w+)/i);
-        if (match) {
-          const updates = match[2];
-          const updateColl = match[3];
-          const setPairs = this._translateUpdatePayload(updates);
-          finalSql =
-            `UPDATE ${updateColl} SET ${setPairs}` + finalSql.replace(` FROM ${coll} LET ${varName} = @this`, '');
-          // The loop variable's prefix is stripped from the emitted
-          // statement - but NOT from inside a string literal: a value
-          // that holds the prefix (`note: 'a, u.b'`) must survive whole.
-          finalSql = this._replaceOutsideLiterals(
-            finalSql,
-            new RegExp(`${escapeRegExp(varName)}\\.`, 'g'), // nosemgrep: eslint.detect-non-literal-regexp
-            () => ''
+        // The payload is read outside the string literals: a `}` inside a
+        // literal is content, not the end of the payload, and a nested
+        // group is counted so the closing brace is the one that matches
+        // the opening one (#2564).
+        const withMatch = clause.content.match(/(\w+)\s+WITH\s+\{/i);
+        const payload = withMatch
+          ? this._readBracedPayload(clause.content, withMatch.index + withMatch[0].length - 1)
+          : null;
+        if (payload) {
+          const collection = clause.content.slice(payload.closeIndex + 1).match(/^\s*IN\s+(\w+)/i);
+          if (collection) {
+            const setPairs = this._translateUpdatePayload(payload.content);
+            finalSql =
+              `UPDATE ${collection[1]} SET ${setPairs}` + finalSql.replace(` FROM ${coll} LET ${varName} = @this`, '');
+            // The loop variable's prefix is stripped from the emitted
+            // statement - but NOT from inside a string literal: a value
+            // that holds the prefix (`note: 'a, u.b'`) must survive whole.
+            finalSql = this._replaceOutsideLiterals(
+              finalSql,
+              new RegExp(`${escapeRegExp(varName)}\\.`, 'g'), // nosemgrep: eslint.detect-non-literal-regexp
+              () => ''
+            );
+            type = 'update';
+          }
+        } else if (withMatch) {
+          // The payload is never closed: it cannot be read, and a WRITE
+          // that cannot be read must not fall back to the SELECT the
+          // statement would otherwise be - the caller answers 400 with
+          // the cause instead (#2564).
+          throw new AqlUnsupportedShapeError(
+            "An UPDATE payload value could not be read: the payload's closing brace is missing."
           );
-          type = 'update';
         }
       } else if (clause.type === 'REMOVE') {
         const match = clause.content.match(/(\w+)\s+IN\s+(\w+)/i);
@@ -1074,6 +1100,50 @@ class AqlToSqlTranslator {
       i++;
     }
     return spans;
+  }
+
+  /**
+   * The content of the brace group that opens at `openIndex`, and the
+   * index of the brace that closes it. The scan skips the string
+   * literals: a `}` inside a literal is content, never the end of the
+   * group, and a nested group is counted so the closing brace is the
+   * one that matches the opening one (#2564).
+   *
+   * @param {string} text - the text to scan
+   * @param {number} openIndex - the index of the opening brace
+   * @returns {{content: string, closeIndex: number}|null} the group's
+   *   content and its closing brace, or null when the group is never
+   *   closed
+   */
+  _readBracedPayload(text, openIndex) {
+    let quote = null;
+    let depth = 0;
+    for (let i = openIndex; i < text.length; i++) {
+      const char = text[i];
+      if (quote) {
+        if (char === '\\' && i + 1 < text.length) {
+          i++;
+          continue;
+        }
+        if (char === quote) quote = null;
+        continue;
+      }
+      if (char === "'" || char === '"') {
+        quote = char;
+        continue;
+      }
+      if (char === '{') {
+        depth++;
+        continue;
+      }
+      if (char === '}') {
+        depth--;
+        if (depth === 0) {
+          return { content: text.slice(openIndex + 1, i), closeIndex: i };
+        }
+      }
+    }
+    return null;
   }
 
   /**

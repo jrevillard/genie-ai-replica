@@ -1038,6 +1038,41 @@ const testSuite = [
     expectedErrorCode: 'aql_unsupported_shape'
   },
   {
+    description: '[#2564-8] a FOR-loop UPDATE payload value holding a brace survives the payload read (#2564)',
+    // The payload's closing brace is the one that matches the opening
+    // one: a `}` inside a literal is content, so the payload is read
+    // whole and the statement stays the WRITE it is.
+    aql: `FOR u IN users UPDATE u WITH { note: 'a}b' } IN users`,
+    expectedSql: `UPDATE users SET note = 'a}b'`
+  },
+  {
+    description: '[#2564-9] a FOR-loop UPDATE payload whose key is a literal is refused (#2564)',
+    // The key is an attribute name: a key that opens with a quote is a
+    // literal, and the SQL SET clause cannot carry one.
+    aql: `FOR u IN users UPDATE u WITH { 'a' : 1 } IN users`,
+    expectedError: 'UPDATE payload value could not be read',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2564-10] a FOR-loop UPDATE payload that is never closed is refused (#2564)',
+    // A payload that cannot be read must not fall back to the SELECT the
+    // statement would otherwise be: a WRITE that reads as a READ writes
+    // nothing and says nothing.
+    aql: `FOR u IN users UPDATE u WITH { note: 'a' IN users`,
+    expectedError: 'UPDATE payload value could not be read',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2564-11] a REMOVE filter keeps the loop prefix its literal holds (#2564)',
+    // The loop variable's prefix is stripped from the filter - but not
+    // from inside a string literal: the literal is a VALUE, and
+    // rewriting it would make the DELETE match the wrong rows.
+    aql: `FOR u IN users FILTER u.name == 'u.x' REMOVE u IN users`,
+    expectedSql: `DELETE FROM users WHERE name == 'u.x'`
+  },
+  {
     description: '[#2534-5] a multi-argument aggregate keeps its arguments (#2534)',
     // The aggregate list was split on bare commas, so a function call
     // with several arguments was cut in half: the fragments no longer

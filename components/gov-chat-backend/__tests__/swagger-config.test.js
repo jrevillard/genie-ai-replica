@@ -37,7 +37,7 @@ const createServiceMock = () => ({
   getHealth: jest.fn(() => Promise.resolve({ status: 'ok' }))
 });
 
-jest.mock('../services/user-profile-service', () => createServiceMock());
+jest.mock('../src/host/identity/user-profile-service', () => createServiceMock());
 jest.mock('../services/admin-dashboard-service', () => createServiceMock());
 jest.mock('../src/host/admin/analytics-service', () => createServiceMock());
 jest.mock('../services/query-service', () => createServiceMock());
@@ -51,7 +51,7 @@ jest.mock('../services/database-operations-service', () => createServiceMock());
 jest.mock('../src/host/weather/weather-service', () => createServiceMock());
 jest.mock('../services/security-scan-service', () => createServiceMock());
 jest.mock('../src/host/chat/translation-service', () => createServiceMock());
-jest.mock('../services/user-provisioning-service', () => createServiceMock());
+jest.mock('../src/host/identity/user-provisioning-service', () => createServiceMock());
 
 const mockUse = jest.fn();
 const mockGet = jest.fn();

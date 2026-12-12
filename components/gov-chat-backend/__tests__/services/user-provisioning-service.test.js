@@ -25,7 +25,7 @@ jest.mock('arangojs', () => ({
 
 // #1438: the reactivation gate consults Keycloak through this helper
 const mockCheckUserStatusInKeycloak = jest.fn();
-jest.mock('../../services/keycloak-auth-service', () => ({
+jest.mock('../../../shared/lib/keycloak-auth-service', () => ({
   checkUserStatusInKeycloak: (...args) => mockCheckUserStatusInKeycloak(...args)
 }));
 
@@ -63,7 +63,7 @@ beforeEach(() => {
   dbService.getConnection.mockResolvedValue(mockDb);
 
   jest.isolateModules(() => {
-    userProvisioningService = require('../../services/user-provisioning-service');
+    userProvisioningService = require('../../src/host/identity/user-provisioning-service');
   });
   userProvisioningService._reset();
 });
@@ -1277,7 +1277,7 @@ describe('UserProvisioningService', () => {
 
     it('should not crash initialization when the subscriber cannot be created', async () => {
       jest.isolateModules(() => {
-        userProvisioningService = require('../../services/user-provisioning-service');
+        userProvisioningService = require('../../src/host/identity/user-provisioning-service');
       });
       userProvisioningService._reset();
       const MockRedisBroken = require('ioredis');

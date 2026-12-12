@@ -50,7 +50,7 @@ const createMockServices = () => ({
   translationService: {}
 });
 
-jest.mock('../services/user-profile-service', () => ({}));
+jest.mock('../src/host/identity/user-profile-service', () => ({}));
 jest.mock('../services/admin-dashboard-service', () => ({}));
 jest.mock('../src/host/admin/analytics-service', () => ({}));
 jest.mock('../services/query-service', () => ({}));
@@ -61,7 +61,7 @@ jest.mock('../services/database-operations-service', () => ({}));
 jest.mock('../src/host/weather/weather-service', () => ({}));
 jest.mock('../services/security-scan-service', () => ({}));
 jest.mock('../src/host/chat/translation-service', () => ({}));
-jest.mock('../services/user-provisioning-service', () => ({ initialize: jest.fn() }));
+jest.mock('../src/host/identity/user-provisioning-service', () => ({ initialize: jest.fn() }));
 
 // Mock analytics controller (required by analytics-routes factory)
 jest.mock('../src/host/http/controllers/analyticsController', () => {

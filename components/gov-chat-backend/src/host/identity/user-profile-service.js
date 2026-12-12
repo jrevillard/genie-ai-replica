@@ -1,8 +1,8 @@
 const path = require('path');
 const fs = require('fs');
-const { logger, dbService } = require('../shared-lib');
-const { NotFoundError, isNotFound } = require('../middleware/errors');
-const { JIT_PROTECTED_FIELDS, RESET_PRESERVED_FIELDS, GOV_PROFILE_SECTIONS } = require('../src/domain/user/jit-fields');
+const { logger, dbService } = require('../../../shared-lib');
+const { NotFoundError, isNotFound } = require('../../domain/errors');
+const { JIT_PROTECTED_FIELDS, RESET_PRESERVED_FIELDS, GOV_PROFILE_SECTIONS } = require('../../domain/user/jit-fields');
 
 class UserProfileService {
   constructor() {
@@ -17,13 +17,13 @@ class UserProfileService {
       logger.info('UserProfileService.created_upload_dir', { path: this.uploadDir });
     }
     // The file-store port's connector (src/adapters/local-fs).
-    this.fileStore = require('../src/adapters/local-fs/file-store').createFileStore({
+    this.fileStore = require('../../adapters/local-fs/file-store').createFileStore({
       uploadDir: this.uploadDir,
       logger
     });
     // The profile-store port's connector: wired once, shape-checked here
     // (the sibling's lifecycle).
-    this.profileStore = require('../src/adapters/arangodb/user-profile-store').createUserProfileStore({
+    this.profileStore = require('../../adapters/arangodb/user-profile-store').createUserProfileStore({
       getDb: () => this.db
     });
     if (typeof this.profileStore.resetProfileKeeping !== 'function') {

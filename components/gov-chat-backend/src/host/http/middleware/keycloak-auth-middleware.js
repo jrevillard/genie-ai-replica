@@ -1,7 +1,7 @@
 'use strict';
 
 const { createTokenVerifier } = require('../../../../src/adapters/keycloak/token-verifier');
-const userProvisioningService = require('../../../../services/user-provisioning-service');
+const userProvisioningService = require('../../identity/user-provisioning-service');
 const { logger } = require('../../../../shared-lib');
 
 // The token-verifier port's members. A connector that misses one is a wiring
@@ -193,7 +193,7 @@ const keycloakAuthMiddleware = {
                 const issSub = `${tokenIssuer}#${tokenPayload.sub}`;
 
                 // Find user in ArangoDB and mark as deleted
-                const userProvisioningService = require('../../../../services/user-provisioning-service');
+                const userProvisioningService = require('../../identity/user-provisioning-service');
                 await userProvisioningService.markUserAsDeleted(issSub);
                 logger.info(`[KeycloakAuth Middleware] Marked user as deleted in ArangoDB: ${issSub}`);
               } catch (updateErr) {

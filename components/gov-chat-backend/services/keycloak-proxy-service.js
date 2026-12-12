@@ -5,8 +5,8 @@ const { NotFoundError } = require('../middleware/errors');
 const { GOV_PROFILE_SECTIONS } = require('../src/domain/user/jit-fields');
 const { createUserDirectory } = require('../src/adapters/arangodb/user-directory');
 const { createUserDeletionStore } = require('../src/adapters/arangodb/user-deletion-store');
-const userProvisioningService = require('./user-provisioning-service');
-const userProfileService = require('./user-profile-service');
+const userProvisioningService = require('../src/host/identity/user-provisioning-service');
+const userProfileService = require('../src/host/identity/user-profile-service');
 
 const KEYCLOAK_URL = process.env.KEYCLOAK_URL;
 const KEYCLOAK_REALM = process.env.KEYCLOAK_REALM;

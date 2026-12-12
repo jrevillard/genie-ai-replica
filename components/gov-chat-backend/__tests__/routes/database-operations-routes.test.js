@@ -6,7 +6,7 @@ require('../setup-env');
 jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });
 
 // Mock user-provisioning-service (used by middleware)
-jest.mock('../../services/user-provisioning-service', () => ({
+jest.mock('../../src/host/identity/user-provisioning-service', () => ({
   provisionUser: jest.fn(),
   initialize: jest.fn(),
   markUserAsDeleted: jest.fn()
@@ -30,10 +30,10 @@ jest.mock('../../services/database-operations-service', () => {
 
 // Mock ALL other services loaded by index.js (even unused ones)
 jest.mock('../../services/admin-dashboard-service', () => ({}));
-jest.mock('../../services/user-profile-service', () => ({}));
 jest.mock('../../src/host/admin/analytics-service', () => ({
   init: jest.fn().mockResolvedValue(undefined)
 }));
+jest.mock('../../src/host/identity/user-profile-service', () => ({}));
 jest.mock('../../services/query-service', () => ({}));
 jest.mock('../../services/chat-history-service', () => ({}));
 jest.mock('../../src/host/catalog/service-category-service', () => ({}));

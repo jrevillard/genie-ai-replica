@@ -748,7 +748,7 @@ async function initializeServices() {
   // Static map of the services the composition root loads: literal specs,
   // so the import-boundary gate sees every edge (no non-literal require).
   const serviceModules = {
-    UserProfileService: require('../../services/user-profile-service'),
+    UserProfileService: require('./identity/user-profile-service'),
     AdminDashboardService: require('../../services/admin-dashboard-service'),
     AnalyticsService: require('./admin/analytics-service'),
     QueryService: require('../../services/query-service'),
@@ -782,7 +782,7 @@ async function initializeServices() {
     translationService = await importService('TranslationService');
 
     // Initialize user provisioning schema (indexes, legacy cleanup)
-    const userProvisioningService = require('../../services/user-provisioning-service');
+    const userProvisioningService = require('./identity/user-provisioning-service');
     await userProvisioningService.initialize();
 
     logger.info('Constructing service map');

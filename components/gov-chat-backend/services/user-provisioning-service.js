@@ -649,11 +649,19 @@ const userProvisioningService = {
       try {
         await deletionStoreFor(db).removeUser(user._key);
       } catch (removeError) {
-        // A concurrent waiter may have removed it first (error 1202) — the
+        // A concurrent waiter may have removed it first (error 1202) - the
         // erasure wins either way; never 500 an erased caller for losing it.
-        logger.warn('[UserProvisioning] Duplicate removal raced another provision', {
-          error: removeError.message
-        });
+        // Anything else is a real fault and must not read as a benign race.
+        if (removeError.errorNum === 1202) {
+          logger.warn('[UserProvisioning] Duplicate removal raced another provision', {
+            error: removeError.message
+          });
+        } else {
+          logger.error('[UserProvisioning] Duplicate removal failed', {
+            error: removeError.message,
+            stack: removeError.stack
+          });
+        }
       }
       if (_cacheEpoch === epochAtStart) {
         _cache.set(issSub, { user: erasedInWindow, expiresAt: Date.now() + CACHE_TTL_MS });

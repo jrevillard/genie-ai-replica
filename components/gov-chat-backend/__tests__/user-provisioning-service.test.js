@@ -105,8 +105,12 @@ describe('userProvisioningService', () => {
 
       await userProvisioningService.provisionUser({ ...mockJwtPayload, iss_sub: ISS_SUB });
 
-      const tombstoneQuery = mockQuery.mock.calls[0][0];
-      expect(tombstoneQuery.strings.join('')).toContain('u.erased_key == ');
+      // Located by content: the tombstone lookup is not necessarily the first
+      // query the flow issues.
+      const tombstoneQuery = mockQuery.mock.calls
+        .map(([template]) => template)
+        .find((template) => template.strings.join('').includes('u.erased_key == '));
+      expect(tombstoneQuery).toBeDefined();
       expect(tombstoneQuery.values).toContain(
         require('../../shared/lib/erasure-tombstone').erasureTombstoneKey(ISS_SUB)
       );

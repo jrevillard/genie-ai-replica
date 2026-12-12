@@ -1,8 +1,39 @@
 'use strict';
 
-const keycloakAuthService = require('../../../../services/keycloak-auth-service');
+const { createTokenVerifier } = require('../../../../src/adapters/keycloak/token-verifier');
 const userProvisioningService = require('../../../../services/user-provisioning-service');
 const { logger } = require('../../../../shared-lib');
+
+// The token-verifier port's members. A connector that misses one is a wiring
+// defect and must surface at construction, never at the first request.
+const TOKEN_VERIFIER_METHODS = ['verify', 'acceptedIssuers', 'checkAccountStatus'];
+
+function assertPort(connector, portName, methods) {
+  for (const method of methods) {
+    if (typeof connector?.[method] !== 'function') {
+      throw new TypeError(`${portName} does not implement the port (${method})`);
+    }
+  }
+}
+
+// The verifier is injected: the host wires the Keycloak connector, tests
+// substitute their own. The default keeps the existing callers working.
+let tokenVerifier = createTokenVerifier();
+assertPort(tokenVerifier, 'token-verifier', TOKEN_VERIFIER_METHODS);
+
+/**
+ * Replace the token verifier (tests, or a host that wires another connector).
+ * @param {Object} verifier - A connector implementing the token-verifier port
+ * @returns {() => void} restores the previous verifier
+ */
+function setTokenVerifier(verifier) {
+  assertPort(verifier, 'token-verifier', TOKEN_VERIFIER_METHODS);
+  const previous = tokenVerifier;
+  tokenVerifier = verifier;
+  return () => {
+    tokenVerifier = previous;
+  };
+}
 
 /**
  * Public routes that do not require authentication
@@ -94,7 +125,7 @@ const keycloakAuthMiddleware = {
       }
 
       try {
-        const decoded = await keycloakAuthService.verifyToken(token);
+        const decoded = await tokenVerifier.verify(token);
 
         // Provision or update user in ArangoDB. The auth context rides along
         // so the provisioner's reactivation gate (#1438) can consult Keycloak
@@ -153,13 +184,8 @@ const keycloakAuthMiddleware = {
           // (or a caller bypass verifyToken), the probe still refuses to GET
           // `${issuer}/protocol/openid-connect/userinfo` for a non-configured
           // issuer.
-          if (
-            token &&
-            tokenIssuer &&
-            tokenPayload &&
-            keycloakAuthService.getConfiguredIssuers().includes(tokenIssuer)
-          ) {
-            const statusResult = await keycloakAuthService.checkUserStatusInKeycloak(token, tokenIssuer);
+          if (token && tokenIssuer && tokenPayload && tokenVerifier.acceptedIssuers().includes(tokenIssuer)) {
+            const statusResult = await tokenVerifier.checkAccountStatus(token, tokenIssuer);
             if (statusResult && statusResult.disabled) {
               // Update ArangoDB user to reflect disabled status
               try {
@@ -226,6 +252,7 @@ const keycloakAuthMiddleware = {
 
 module.exports = {
   keycloakAuthMiddleware,
+  setTokenVerifier,
   PUBLIC_PATHS,
   isPublicRoute
 };

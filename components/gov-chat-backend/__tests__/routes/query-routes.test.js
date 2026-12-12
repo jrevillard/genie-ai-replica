@@ -12,12 +12,6 @@ const translationService = require('../../services/translation-service');
 jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });
 jest.mock('../../shared-lib/validation-utils', () => require('../mocks/shared-lib'), { virtual: true });
 
-// Mock keycloak-auth-service (used by middleware)
-jest.mock('../../services/keycloak-auth-service', () => ({
-  verifyToken: jest.fn(),
-  checkUserStatusInKeycloak: jest.fn()
-}));
-
 // Mock user-provisioning-service (used by middleware)
 jest.mock('../../services/user-provisioning-service', () => ({
   provisionUser: jest.fn(),

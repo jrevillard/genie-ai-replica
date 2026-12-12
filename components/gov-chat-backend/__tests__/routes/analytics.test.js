@@ -65,7 +65,7 @@ jest.mock(
 );
 
 // Mock all other services loaded by index.js
-jest.mock('../../services/user-profile-service', () => ({}));
+jest.mock('../../src/host/identity/user-profile-service', () => ({}));
 jest.mock('../../services/admin-dashboard-service', () => ({}));
 jest.mock('../../services/query-service', () => ({}));
 jest.mock('../../services/chat-history-service', () => ({}));

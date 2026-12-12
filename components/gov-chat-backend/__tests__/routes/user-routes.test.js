@@ -13,7 +13,7 @@ jest.mock('../../services/user-provisioning-service', () => ({
 }));
 
 // Mock the TARGET services
-jest.mock('../../services/user-profile-service', () => ({
+jest.mock('../../src/host/identity/user-profile-service', () => ({
   getUserProfile: jest.fn(),
   updateUserProfile: jest.fn(),
   resetUserData: jest.fn()
@@ -97,7 +97,7 @@ const { createApp } = require('../../index');
 const request = require('supertest');
 const { createValidToken } = require('../fixtures/tokens');
 
-const userProfileService = require('../../services/user-profile-service');
+const userProfileService = require('../../src/host/identity/user-profile-service');
 const keycloakProxyService = require('../../services/keycloak-proxy-service');
 const { keycloakAuthMiddleware } = require('../../src/host/http/middleware/keycloak-auth-middleware');
 

@@ -54,7 +54,7 @@ jest.mock('ioredis', () => require('./mocks/ioredis'));
 // Mock the uploads cleaner the erasure calls (#1441; surfaced through the
 // filesDeletionFailed flag by #1460) — fs-touching singleton,
 // its behavior is covered by user-profile-service.test.js
-jest.mock('../services/user-profile-service', () => ({
+jest.mock('../src/host/identity/user-profile-service', () => ({
   deleteUserFiles: jest.fn().mockResolvedValue(undefined)
 }));
 
@@ -233,7 +233,7 @@ describe('keycloak-proxy-service', () => {
     // flag — a failed cleanup after a committed erasure keeps the 200 but the
     // caller (and the clients behind it) must be able to see it.
     it('should return filesDeletionFailed=false when the uploads cleanup succeeds', async () => {
-      const userProfileService = require('../services/user-profile-service');
+      const userProfileService = require('../src/host/identity/user-profile-service');
       keycloakProxyService._clearTokenCache();
       global.fetch = jest.fn().mockResolvedValueOnce(mockTokenResponse()).mockResolvedValueOnce(mockOkResponse(204));
 
@@ -247,7 +247,7 @@ describe('keycloak-proxy-service', () => {
     });
 
     it('should return filesDeletionFailed=true (not throw) when the uploads cleanup fails', async () => {
-      const userProfileService = require('../services/user-profile-service');
+      const userProfileService = require('../src/host/identity/user-profile-service');
       const { logger } = require('../shared-lib');
       userProfileService.deleteUserFiles.mockRejectedValueOnce(new Error('EACCES: permission denied'));
       keycloakProxyService._clearTokenCache();
@@ -434,7 +434,7 @@ describe('keycloak-proxy-service', () => {
     });
 
     it('should delete the uploaded files directory after the erasure commits (#1441)', async () => {
-      const userProfileService = require('../services/user-profile-service');
+      const userProfileService = require('../src/host/identity/user-profile-service');
       keycloakProxyService._clearTokenCache();
       global.fetch = jest.fn().mockResolvedValueOnce(mockTokenResponse()).mockResolvedValueOnce(mockOkResponse(204));
 
@@ -452,7 +452,7 @@ describe('keycloak-proxy-service', () => {
       // The erasure is committed once the ArangoDB write succeeds; a leftover
       // uploads directory (rm EACCES/EBUSY) must not answer 500 for an
       // erasure that already happened — warn instead.
-      const userProfileService = require('../services/user-profile-service');
+      const userProfileService = require('../src/host/identity/user-profile-service');
       userProfileService.deleteUserFiles.mockRejectedValueOnce(new Error('EACCES: permission denied'));
       keycloakProxyService._clearTokenCache();
       global.fetch = jest.fn().mockResolvedValueOnce(mockTokenResponse()).mockResolvedValueOnce(mockOkResponse(204));
@@ -473,7 +473,7 @@ describe('keycloak-proxy-service', () => {
       // The duplicate-removal REMOVE runs after the committed erasure UPDATE;
       // its failure must not skip the uploads cleanup — the files belong to an
       // erased account whether or not the racing duplicate existed.
-      const userProfileService = require('../services/user-profile-service');
+      const userProfileService = require('../src/host/identity/user-profile-service');
       keycloakProxyService._clearTokenCache();
       global.fetch = jest.fn().mockResolvedValueOnce(mockTokenResponse()).mockResolvedValueOnce(mockOkResponse(204));
 
@@ -494,7 +494,7 @@ describe('keycloak-proxy-service', () => {
       // operator who repairs the database can still recover the account, so
       // its uploaded files must survive the failed erasure (irreversible side
       // effect only after a committed erasure).
-      const userProfileService = require('../services/user-profile-service');
+      const userProfileService = require('../src/host/identity/user-profile-service');
       keycloakProxyService._clearTokenCache();
       global.fetch = jest.fn().mockResolvedValueOnce(mockTokenResponse()).mockResolvedValueOnce(mockOkResponse(204));
 

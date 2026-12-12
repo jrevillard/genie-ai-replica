@@ -30,7 +30,7 @@ jest.mock('../../services/database-operations-service', () => {
 
 // Mock ALL other services loaded by index.js (even unused ones)
 jest.mock('../../services/admin-dashboard-service', () => ({}));
-jest.mock('../../services/user-profile-service', () => ({}));
+jest.mock('../../src/host/identity/user-profile-service', () => ({}));
 jest.mock('../../services/analytics-service', () => ({
   init: jest.fn().mockResolvedValue(undefined)
 }));

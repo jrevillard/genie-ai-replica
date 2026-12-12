@@ -31,7 +31,7 @@ jest.mock('../../services/admin-dashboard-service', () => ({
   searchUsers: jest.fn(),
   runDiagnostics: jest.fn()
 }));
-jest.mock('../../services/user-profile-service', () => ({}));
+jest.mock('../../src/host/identity/user-profile-service', () => ({}));
 jest.mock('../../services/analytics-service', () => ({}));
 jest.mock('../../services/query-service', () => ({}));
 jest.mock('../../services/chat-history-service', () => ({}));

@@ -63,7 +63,7 @@ jest.mock(
   { virtual: true }
 );
 
-jest.mock('../../services/user-profile-service', () => ({}));
+jest.mock('../../src/host/identity/user-profile-service', () => ({}));
 jest.mock('../../services/analytics-service', () => ({}));
 jest.mock('../../services/chat-history-service', () => ({}));
 jest.mock('../../services/service-category-service', () => ({}));

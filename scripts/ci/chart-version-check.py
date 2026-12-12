@@ -182,16 +182,12 @@ def ancestry_cut(sha):
     The diff-base range EXCLUDES the base's ancestors. When that set is
     cut, the exclusion the range assumes is not the one the checkout can
     prove: git treats a shallow root as parentless, so what the range
-    really contains depends on the fetch window rather than on the
-    history. The gate cannot certify such a range and refuses it.
+    contains depends on the fetch window rather than on the history. The
+    gate cannot certify such a range and refuses it.
 
-    This is a NET, not a verdict on a measured leak: in the fetch
-    shapes measured on this repository (the base grafted at depth 1,
-    with the checkout's chain deepened to the fork point and past it),
-    git drops the base from .git/shallow as soon as a fetch brings its
-    parents, and the range stayed exactly the change's own commits. The
-    reachable failure of a truncated base is its ABSENCE — the range
-    read fails and the gate is loud.
+    A base the checkout does not carry AT ALL is the other shape of the
+    same hole: the range read fails, and the gate reports that it
+    checked nothing.
     """
     rc, path = git("rev-parse", "--git-path", "shallow")
     if rc != 0 or not path:
@@ -308,6 +304,27 @@ def chart_commits():
     return out.split("\n") if out else []
 
 
+def fail_unreadable(headline, detail=""):
+    """The gate's loud failure when it could not check what it must check.
+
+    The remedy is the same whatever could not be read — the history is
+    missing, and the history is what the bound controls — so it is
+    written once here and the call sites pass only what differs.
+    """
+    print(
+        f"FAIL: {headline}\n"
+        + (f"  {detail}\n" if detail else "")
+        + "  A checkout without that history (a shallow clone, a grafted "
+        f"commit, a range longer than {history_bound()}) turns this check "
+        "into a no-op, and a green pipeline would launder a missing "
+        "version bump.\n"
+        "  The chart:lint job fetches a bounded history before this step; "
+        "a range that outgrows that bound needs the bound raised — run "
+        "the gate on a full checkout to see the real verdict."
+    )
+    return 1
+
+
 def main():
     chart = (
         sys.argv[1]
@@ -316,18 +333,10 @@ def main():
     )
     commits = chart_commits()
     if commits is UNREADABLE:
-        print(
-            "FAIL: the chart history this change lives in could not be read — "
-            "the gate checked nothing.\n"
-            "  A checkout without that history (a shallow clone, a grafted "
-            f"commit, a diff base in another project, a range longer than "
-            f"{history_bound()}) turns this check into a no-op, and a green "
-            "pipeline would launder a missing version bump.\n"
-            "  The chart:lint job fetches a bounded history before this step; "
-            "a range that outgrows that bound needs the bound raised — run "
-            "the gate on a full checkout to see the real verdict."
+        return fail_unreadable(
+            "the chart history this change lives in could not be read — "
+            "the gate checked nothing."
         )
-        return 1
     if commits is None:
         print("no chart commits in this change — nothing to check")
         return 0
@@ -344,18 +353,11 @@ def main():
 
     rc, changed = git("diff", "--name-only", f"{previous}..{newest}", "--", *WATCHED)
     if rc != 0:
-        print(
-            "FAIL: the chart history could not be diffed — the gate checked "
-            "nothing.\n"
-            f"  {previous_label} -> {newest[:8]} is not a readable range.\n"
-            "  A checkout without the history (a shallow clone, a grafted "
-            f"commit, a range longer than {history_bound()}) turns this "
-            "check into a no-op, and a green pipeline would launder a "
-            "missing version bump. The chart:lint job fetches a bounded "
-            "history before this step; run the gate on a full checkout to "
-            "see the real verdict."
+        return fail_unreadable(
+            "the chart history could not be diffed — the gate checked "
+            "nothing.",
+            f"{previous_label} -> {newest[:8]} is not a readable range.",
         )
-        return 1
     content = [
         name
         for name in changed.split("\n")

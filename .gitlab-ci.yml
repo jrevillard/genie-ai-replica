@@ -6199,73 +6199,66 @@ chart:lint:
     # push, not per batch"); this gate makes it enforceable.
     # The gate reads git history, and the runner checkout is depth-1
     # (global GIT_DEPTH — a full clone is a 2.1 GB download, see the
-    # variables block). Two SHALLOW fetches, both bounded:
-    #   * every branch tip at depth 50 — the fork-point scan's
-    #     candidates: the branch path only needs each candidate's
-    #     fork point to resolve against the branch's own (deepened)
-    #     chain, and 50 covers that window;
-    #   * THIS checkout's own chain — --deepen on the checked-out
-    #     commit un-grafts it. A depth-1 checkout GRAFTS its commit:
-    #     git treats it as parentless, so the merge result's second
-    #     parent (HEAD^2) cannot be resolved and the commit cannot be
-    #     diffed against its parent — every path of the gate then ends
-    #     in the silent exit 0 ("could not diff the chart history —
-    #     nothing to check"), and an unbumped chart change passes CI
-    #     green (measured in a live pipeline: the refspec fetch below
-    #     ran and the gate still printed that line and exited 0). The
-    #     refspec fetch alone does NOT fix it: the
-    #     merge result is not one of refs/heads/*, so its own chain
-    #     stays grafted. The fetch may legitimately fail (a merge
+    # variables block). A depth-1 checkout GRAFTS its commit: git treats
+    # it as parentless, so the merge result's second parent (HEAD^2)
+    # cannot be resolved and the commit cannot be diffed against its
+    # parent. The fetches below are what un-graft it, and they are
+    # SHALLOW and BOUNDED — the three of them cover different windows:
+    #   * the TARGET BRANCH, deepened from its tip (this step): the
+    #     diff base is an ancestor of that tip (it is the merge-base
+    #     with this change), so deepening the branch brings the base
+    #     AND the ancestry the diff-base range EXCLUDES. The branch is
+    #     fetched BY NAME because a fetch of a SHA walks that SHA's
+    #     ancestry to the REPOSITORY ROOT and brings the root's blobs
+    #     with it — the 2.1 GB full clone the variables block exists to
+    #     avoid (the largest single blob is 33.5 MB; the bulk is
+    #     history);
+    #   * every branch tip at depth 50 (the wildcard step): the
+    #     fork-point scan's candidates — the branch path only needs each
+    #     candidate's fork point to resolve against the branch's own
+    #     (deepened) chain, and 50 covers that window;
+    #   * THIS checkout's own chain (the CI_COMMIT_SHA step): the merge
+    #     result is not one of refs/heads/*, so the two fetches above
+    #     do NOT un-graft it. This fetch may legitimately fail (a merge
     #     request from a fork: origin is the fork and CI_COMMIT_SHA is
     #     the merge result minted in the target project — "not our
     #     ref"); it is therefore allowed to fail, and the gate itself
     #     FAILS with the remedy when the history it needs is missing.
-    # The checkout fetch reaches CHART_HISTORY_DEPTH (the job's
-    # variable): it must cover the change's OWN commit range (the
-    # diff-base range), and a range that outgrows the bound is a LOUD
-    # gate failure naming the bound, not a silent pass.
     #
-    # The TARGET BRANCH comes first, deepened from its tip. The diff
-    # base is an ancestor of that tip (it is the merge-base with this
-    # change), so deepening the branch brings the base AND its ancestry
-    # — the ancestry the diff-base range EXCLUDES, and which a depth
-    # fetch cuts (the range would then carry the shared history with
-    # the target branch: the cross-branch laundering the gate's own
-    # comment names). The branch is fetched BY NAME because a fetch of
-    # a SHA walks that SHA's ancestry to the REPOSITORY ROOT and brings
-    # the root's blobs with it — the 2.1 GB full clone the variables
-    # block exists to avoid (the largest single blob is 33.5 MB; the
-    # bulk is history). The window is bounded at CHART_HISTORY_DEPTH
-    # commits from the tip: a base further back than that is absent,
-    # and the gate says so rather than judging a range it cannot
-    # certify.
-    #
-    # The base's presence comes from the UNION of the fetches below, not
-    # from any one of them: the target branch's chain (this step),
-    # every branch tip at depth 50 (the wildcard step), and the
-    # checkout's own chain (the CI_COMMIT_SHA step). Each covers a
-    # different window, and the gate's range needs the base AND the
-    # ancestry it excludes.
-    - 'if [ -n "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}" ]; then git fetch --quiet --deepen="$CHART_HISTORY_DEPTH" origin "+refs/heads/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME:refs/remotes/origin/chart-target" || echo "warning: could not fetch the target branch $CI_MERGE_REQUEST_TARGET_BRANCH_NAME from origin (for a merge request from a fork the branch lives in the target project — the next step fetches it there)"; fi'
-    # A merge request from a FORK has its diff base in the TARGET
-    # project while the checkout's origin is the fork. The target is
-    # fetched anonymously (a public target needs no credential), and
-    # with the job token as the fallback. The token's reach is the
-    # target's inbound job-token allowlist: it is the FORK's token
-    # when the pipeline runs in the fork, so it only works when the
-    # target allowlists the fork's project.
-    #
-    # The INVARIANT this step keys on: CI_MERGE_REQUEST_PROJECT_PATH is
-    # the MR's TARGET project, CI_PROJECT_PATH is the project the
-    # pipeline RUNS in. They differ exactly when the pipeline runs in
-    # the fork (a detached MR pipeline) — the one configuration where
-    # the checkout's origin is not the project holding the diff base.
-    # When they are equal (a same-project MR, or a fork MR whose
-    # pipelines run in the target) this step does not run: origin is
-    # already the project that holds the base. A private target that
-    # refuses both fetches leaves the base absent, and the gate says
-    # so.
-    - 'if [ -n "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}" ] && [ -n "${CI_MERGE_REQUEST_PROJECT_PATH:-}" ] && [ "${CI_MERGE_REQUEST_PROJECT_PATH}" != "${CI_PROJECT_PATH:-}" ]; then git fetch --quiet --deepen="$CHART_HISTORY_DEPTH" "${CI_SERVER_URL}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "+refs/heads/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME:refs/remotes/origin/chart-target" || git fetch --quiet --deepen="$CHART_HISTORY_DEPTH" "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "+refs/heads/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME:refs/remotes/origin/chart-target" || echo "warning: could not fetch the target branch $CI_MERGE_REQUEST_TARGET_BRANCH_NAME from the target project"; fi'
+    # The base's presence comes from the UNION of these fetches, not from
+    # any one of them: each covers a different window, and the gate's
+    # range needs the base AND the ancestry it excludes. A range that
+    # outgrows CHART_HISTORY_DEPTH (the job's variable) is a LOUD gate
+    # failure naming the bound, not a silent pass.
+    - |
+      target="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}"
+      if [ -n "$target" ]; then
+        refspec="+refs/heads/$target:refs/remotes/origin/chart-target"
+        depth="--deepen=$CHART_HISTORY_DEPTH"
+        # origin first. Then the MR's TARGET project, which is a DIFFERENT
+        # project exactly when the pipeline RUNS in the fork (a detached MR
+        # pipeline) — the one case where origin does not hold the diff
+        # base: the INVARIANT is that CI_MERGE_REQUEST_PROJECT_PATH is the
+        # MR's TARGET project and CI_PROJECT_PATH the project the pipeline
+        # RUNS in. When they are equal (a same-project MR, or a fork MR
+        # whose pipelines run in the target) origin already holds the base
+        # and the target project is not consulted. The target is fetched
+        # anonymously first (a public target needs no credential), then
+        # with the job token: that token's reach is the target's inbound
+        # job-token allowlist, and it is the FORK's token when the
+        # pipeline runs in the fork, so it only works when the target
+        # allowlists the fork's project. A private target that refuses
+        # both fetches leaves the base absent, and the gate says so.
+        if git fetch --quiet $depth origin "$refspec"; then
+          :
+        elif [ -n "${CI_MERGE_REQUEST_PROJECT_PATH:-}" ] && [ "${CI_MERGE_REQUEST_PROJECT_PATH}" != "${CI_PROJECT_PATH:-}" ]; then
+          git fetch --quiet $depth "${CI_SERVER_URL}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
+            || git fetch --quiet $depth "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
+            || echo "warning: could not fetch the target branch $target from the target project"
+        else
+          echo "warning: could not fetch the target branch $target from origin"
+        fi
+      fi
     - git fetch --quiet --deepen=50 origin "+refs/heads/*:refs/remotes/origin/*"
     - git fetch --quiet --deepen="$CHART_HISTORY_DEPTH" origin "$CI_COMMIT_SHA" || true
     - python3 scripts/ci/chart-version-check.py charts/genieai-umbrella

@@ -1518,6 +1518,8 @@ container_scanning:
   [
     "components/gov-chat-backend/scripts/migrations/**/*",
     "components/gov-chat-backend/scripts/run-store/**/*",
+    "components/gov-chat-backend/scripts/provision/**/*",
+    ".dockerignore",
     "components/gov-chat-backend/Dockerfile.migrations",
     ".gitlab-ci.yml"
   ]

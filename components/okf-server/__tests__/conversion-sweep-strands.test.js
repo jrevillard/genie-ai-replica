@@ -105,12 +105,10 @@ function programQuery(mockDb, faults) {
         const conv = repo && repo.conversion;
         if (!conv || !conv.status || (bind.terminal || []).includes(conv.status)) continue;
         // The lease rule: reap iff the record carries no lease, or a STALE
-        // foreign one. A fresh lease (a live peer) is left alone.
+        // one. A fresh lease (a live holder — this replica's or a peer's)
+        // is left alone.
         const lease = repo.conversion_liveness;
-        if (lease && lease.at) {
-          if (lease.instance === bind.instance) continue;
-          if (!(lease.at < bind.staleBefore)) continue;
-        }
+        if (lease && lease.at && lease.instance && !(lease.at <= bind.staleBefore)) continue;
         repo.conversion = {
           ...conv,
           status: 'failed',
@@ -133,8 +131,12 @@ function programQuery(mockDb, faults) {
         }
         return { all: async () => [1] };
       }
-      // A FOREIGN lease is never overwritten — it belongs to a peer.
-      if (!repo.conversion_liveness || repo.conversion_liveness.instance === bind.instance) {
+      // A FRESH foreign lease is never overwritten — it belongs to a live
+      // peer. A stale one is taken over: its holder is gone.
+      const lease = repo.conversion_liveness;
+      const freshForeign =
+        lease && lease.at && lease.instance && lease.instance !== bind.instance && !(lease.at <= bind.staleBefore);
+      if (!freshForeign) {
         repo.conversion_liveness = { instance: bind.instance, at: bind.at };
       }
       return { all: async () => [1] };
@@ -226,6 +228,103 @@ describe('the conversion strands', () => {
       expect(readRepo(mockDb, 'r1').conversion.status).toBe('queued');
     });
 
+    it('#2482 — the boot sweep RAN: it reaps the unleased repository and leaves the leased one', async () => {
+      const faults = { close: 0, wholesale: 0 };
+      const { fresh, mockDb } = await withServer(faults);
+      seedRepo(mockDb, 'r1', { status: 'queued', started_at: 'T1' });
+      seedRepo(mockDb, 'r2', { status: 'queued', started_at: 'T2' });
+      mockDb._stores[REPOS].r1.conversion_liveness = {
+        instance: 'other-replica-host',
+        at: new Date().toISOString()
+      };
+
+      await fresh.sweepInterruptedOnce();
+
+      // The unleased repository was reaped — the sweep RAN (a sweep that
+      // failed leaves both records alone, and the sweep swallows its own
+      // errors: without this second assertion the "the leased one survives"
+      // test would pass on a sweep that never ran).
+      expect(readRepo(mockDb, 'r2').conversion.status).toBe('failed');
+      expect(readRepo(mockDb, 'r1').conversion.status).toBe('queued');
+    });
+
+    it("#2482 — the boot sweep reaps a conversion whose lease is THIS instance's and stale (a restart repeats the pid)", async () => {
+      const faults = { close: 0, wholesale: 0 };
+      const { fresh, mockDb } = await withServer(faults);
+      seedRepo(mockDb, 'r1', { status: 'queued', started_at: 'T1' });
+      // The same hostname:pid as this process — a container restarted in the
+      // same pod has the same identity, so the sweep must judge the lease
+      // by its AGE, not by whose it looks.
+      mockDb._stores[REPOS].r1.conversion_liveness = {
+        instance: require('os').hostname() + ':1',
+        at: new Date(Date.now() - 10 * 60 * 1000).toISOString()
+      };
+
+      await fresh.sweepInterruptedOnce();
+
+      expect(readRepo(mockDb, 'r1').conversion.status).toBe('failed');
+    });
+
+    it('#2482 — the strands are swept AGAIN after the freshness window (a holder that dies)', async () => {
+      jest.useFakeTimers();
+      try {
+        const faults = { close: 0, wholesale: 0 };
+        const { fresh, mockDb } = await withServer(faults);
+        seedRepo(mockDb, 'r1', { status: 'queued', started_at: 'T1' });
+        // A peer holds the record: the boot sweep leaves it alone.
+        mockDb._stores[REPOS].r1.conversion_liveness = {
+          instance: 'other-replica-host',
+          at: new Date().toISOString()
+        };
+
+        await fresh.sweepInterruptedOnce();
+        expect(readRepo(mockDb, 'r1').conversion.status).toBe('queued');
+
+        // The peer dies: its lease ages past the freshness window, and the
+        // re-sweep closes the record — nothing else would (the conversion
+        // path has no poll-side reap).
+        await jest.advanceTimersByTimeAsync(61 * 1000);
+        // The re-sweep's own promise chain (the arms close, then the sweep)
+        // settles on the microtask queue.
+        await jest.advanceTimersByTimeAsync(0);
+
+        expect(readRepo(mockDb, 'r1').conversion.status).toBe('failed');
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('#2482 — a claim does NOT overwrite a FRESH foreign lease (it belongs to a live peer)', async () => {
+      const faults = { close: 0, wholesale: 0 };
+      const { fresh, mockDb } = await withServer(faults);
+      seedRepo(mockDb, 'r1', { status: 'queued', started_at: 'T1' });
+      mockDb._stores[REPOS].r1.conversion_liveness = {
+        instance: 'other-replica-host',
+        at: new Date().toISOString()
+      };
+
+      fresh.reserveConversion('r1');
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(readRepo(mockDb, 'r1').conversion_liveness.instance).toBe('other-replica-host');
+    });
+
+    it('#2482 — a ZIP import holds a lease too (it takes no reservation)', async () => {
+      const faults = { close: 0, wholesale: 0 };
+      const { fresh, mockDb } = await withServer(faults);
+      seedRepo(mockDb, 'r1', { status: 'adding', started_at: 'T1' });
+
+      const handle = fresh.beginZipRun('r1');
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(readRepo(mockDb, 'r1').conversion_liveness).toBeDefined();
+      expect(readRepo(mockDb, 'r1').conversion_liveness.instance).toContain(require('os').hostname());
+
+      fresh.endZipRun(handle);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(readRepo(mockDb, 'r1').conversion_liveness).toBeFalsy();
+    });
+
     it('#2482 — the boot sweep still reaps a conversion whose peer lease is STALE (the holder died)', async () => {
       const faults = { close: 0, wholesale: 0 };
       const { fresh, mockDb } = await withServer(faults);
@@ -245,7 +344,7 @@ describe('the conversion strands', () => {
       const { fresh, mockDb } = await withServer(faults);
       seedRepo(mockDb, 'r1', { status: 'queued', started_at: 'T1' });
 
-      const settle = fresh.reserveConversion('r1');
+      fresh.reserveConversion('r1');
       await new Promise((resolve) => setImmediate(resolve));
 
       expect(readRepo(mockDb, 'r1').conversion_liveness).toBeDefined();

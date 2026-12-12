@@ -26,11 +26,17 @@ const { createApp } = require('../index');
 const DERIVATION = '/api/okf/authz/graphs';
 const BUDGET = 1000; // the per-pod budget of the surface limit
 
+/** Spend the whole surface budget (the next request answers 429). */
+async function exhaust(app) {
+  for (let i = 0; i < BUDGET; i++) {
+    await request(app).get('/health');
+  }
+}
+
 describe('the surface rate limit', () => {
   it('answers 429 once the protected surface spent its budget', async () => {
     const app = createApp();
     for (let i = 0; i < BUDGET; i++) {
-      // eslint-disable-next-line no-await-in-loop
       const res = await request(app).get('/health');
       expect(res.status).toBe(200);
     }
@@ -38,19 +44,38 @@ describe('the surface rate limit', () => {
     expect(exhausted.status).toBe(429);
   }, 60000);
 
+  it('a request that CARRIES A BODY is not exempt (the body is parsed before the auth)', async () => {
+    const app = createApp();
+    await exhaust(app);
+    // The body is read and parsed BEFORE the authentication, so an
+    // unbounded path that accepts a body is a free denial of service: the
+    // exemption covers the derivation's own shape — a bodyless GET — and a
+    // body-carrying request is bounded like every other one.
+    const withBody = await request(app)
+      .post(DERIVATION)
+      .set('Content-Type', 'application/json')
+      .send({ pad: 'x'.repeat(1024) });
+    expect(withBody.status).toBe(429);
+  });
+
+  it('the trailing-slash spelling of the derivation is exempt too (express routes it)', async () => {
+    const app = createApp();
+    await exhaust(app);
+    const res = await request(app).get(`${DERIVATION}/`);
+    expect(res.status).not.toBe(429);
+  });
+
   it('the authorization derivation is exempt — it neither answers 429 nor spends the surface budget', async () => {
     const app = createApp();
     // The derivation answers the AUTH gate, not the limiter: the limit must
     // not touch it.
     for (let i = 0; i < 5; i++) {
-      // eslint-disable-next-line no-await-in-loop
       const res = await request(app).get(DERIVATION);
       expect(res.status).not.toBe(429);
     }
     // Those five calls did NOT spend the surface budget: the budget is
     // still whole (the next 1000 fit, the one after that does not).
     for (let i = 0; i < BUDGET; i++) {
-      // eslint-disable-next-line no-await-in-loop
       const res = await request(app).get('/health');
       expect(res.status).toBe(200);
     }

@@ -74,6 +74,19 @@ describe('access-holders-service (#2192)', () => {
     expect(kc.usersWithAttribute.mock.calls.length).toBe(callsAfterFirst);
   });
 
+  it('#2498 — the PICKER recomputes when the version moves (it feeds has_access)', async () => {
+    const repoV1 = { repo_id: 'r-1', name: 'R', access_version: 'v1' };
+    await holders.holdersAtLevel(repoV1, 'read');
+    const callsAfterFirst = kc.usersWithAttribute.mock.calls.length;
+    // The same version: the memo answers.
+    await holders.holdersAtLevel(repoV1, 'read');
+    expect(kc.usersWithAttribute.mock.calls.length).toBe(callsAfterFirst);
+    // A bumped version: the answer may have changed, so it is recomputed.
+    const repoV2 = { repo_id: 'r-1', name: 'R', access_version: 'v2' };
+    await holders.holdersAtLevel(repoV2, 'read');
+    expect(kc.usersWithAttribute.mock.calls.length).toBe(callsAfterFirst + 1);
+  });
+
   it('a user holding BOTH levels is ONE row carrying both', async () => {
     kc.usersWithAttribute.mockResolvedValue([{ id: 'u9', username: 'admin-user' }]);
     kc.roleMembers.mockResolvedValue({ users: [], groups: [], roleExists: true });

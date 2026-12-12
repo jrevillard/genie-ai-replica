@@ -243,9 +243,15 @@ function stampConversionLease(repoId) {
       db.query(
         `LET doc = DOCUMENT(${COLLECTION}, @repo_id)
          FILTER doc != null
-         FILTER doc.conversion_liveness == null || doc.conversion_liveness.instance == @instance
+         FILTER doc.conversion_liveness == null || doc.conversion_liveness.at == null
+          || doc.conversion_liveness.instance == @instance || doc.conversion_liveness.at <= @staleBefore
          UPDATE doc WITH { conversion_liveness: { instance: @instance, at: @at } } IN ${COLLECTION}`,
-        { repo_id: repoId, instance: runLease.LEASE_INSTANCE, at: new Date().toISOString() }
+        {
+          repo_id: repoId,
+          instance: runLease.LEASE_INSTANCE,
+          at: new Date().toISOString(),
+          staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS)
+        }
       )
     )
     .catch((err) => logger.warn('Conversion lease stamp failed (non-fatal)', { repo_id: repoId, error: err.message }));
@@ -282,9 +288,15 @@ function ensureLeaseHeartbeat() {
         db.query(
           `FOR r IN ${COLLECTION}
              FILTER r._key IN @repos
-             FILTER r.conversion_liveness == null || r.conversion_liveness.instance == @instance
+             FILTER r.conversion_liveness == null || r.conversion_liveness.at == null
+               || r.conversion_liveness.instance == @instance || r.conversion_liveness.at <= @staleBefore
            UPDATE r WITH { conversion_liveness: { instance: @instance, at: @at } } IN ${COLLECTION}`,
-          { repos, instance: runLease.LEASE_INSTANCE, at: new Date().toISOString() }
+          {
+            repos,
+            instance: runLease.LEASE_INSTANCE,
+            at: new Date().toISOString(),
+            staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS)
+          }
         )
       )
       .catch(() => {});
@@ -645,15 +657,33 @@ async function sweepInterruptedOnce() {
   if (live.size > 0 || zipRuns.size > 0) return;
   swept = true;
   try {
-    const db = await getDb();
-    await db.query(
-      `
+    await sweepStrands();
+    scheduleStrandResweep();
+  } catch (err) {
+    // The latch must NOT be consumed by a sweep that did not run: the strands
+    // are still there, and the NEXT start retries it (#2520). Before this, a
+    // failed boot sweep consumed the one-shot latch and the stranded
+    // repositories stayed stranded until the next restart.
+    swept = false;
+    logger.warn('Conversion sweep failed (non-fatal) — the next start retries it', { error: err.message });
+  }
+}
+
+/**
+ * The strands sweep itself: every non-terminal record whose lease is NOT
+ * fresh. It is safe at any time — a live peer's record carries a fresh
+ * lease and is skipped, and so does this process's own run.
+ */
+async function sweepStrands() {
+  const db = await getDb();
+  await db.query(
+    `
       FOR r IN ${COLLECTION}
         FILTER r.conversion != null
           && r.conversion.status != null
           && r.conversion.status NOT IN @terminal
         FILTER r.conversion_liveness == null || r.conversion_liveness.at == null
-          || (r.conversion_liveness.instance != @instance && r.conversion_liveness.at < @staleBefore)
+          || r.conversion_liveness.instance == null || r.conversion_liveness.at <= @staleBefore
         UPDATE r WITH { conversion: MERGE(r.conversion, {
         status: 'failed',
         stage: 'failed',
@@ -663,20 +693,31 @@ async function sweepInterruptedOnce() {
         finished_at: DATE_ISO8601(DATE_NOW())
       })} IN ${COLLECTION}
     `,
-      {
-        terminal: TERMINAL_STATES,
-        instance: runLease.LEASE_INSTANCE,
-        staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS)
-      }
-    );
-  } catch (err) {
-    // The latch must NOT be consumed by a sweep that did not run: the strands
-    // are still there, and the NEXT start retries it (#2520). Before this, a
-    // failed boot sweep consumed the one-shot latch and the stranded
-    // repositories stayed stranded until the next restart.
-    swept = false;
-    logger.warn('Conversion sweep failed (non-fatal) — the next start retries it', { error: err.message });
-  }
+    { terminal: TERMINAL_STATES, staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS) }
+  );
+}
+
+let resweepTimer = null;
+
+/**
+ * The RE-SWEEP: the boot sweep SKIPS a record whose lease is fresh (a peer
+ * replica holds it). A holder that dies leaves that record stranded — the
+ * conversion path has no poll-side reap, so nothing else would ever close
+ * it. The strands are swept AGAIN once the freshness window has passed: a
+ * lease that was fresh then is stale now.
+ */
+function scheduleStrandResweep() {
+  if (resweepTimer) return;
+  resweepTimer = setTimeout(() => {
+    resweepTimer = null;
+    // The same idle gate as the boot sweep: a conversion whose lease stamp
+    // failed is not protected by a lease.
+    if (live.size > 0 || zipRuns.size > 0) return;
+    closeArmedStrands()
+      .then(() => sweepStrands())
+      .catch((err) => logger.warn('Conversion strand re-sweep failed (non-fatal)', { error: err.message }));
+  }, LEASE_FRESH_MS);
+  resweepTimer.unref();
 }
 
 /**

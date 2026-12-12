@@ -76,6 +76,23 @@ describe('the run lease (#2482)', () => {
     });
   });
 
+  describe('the lease never leaves the host', () => {
+    it('the stripped document carries no lease stamp', () => {
+      const doc = { _key: 'r1', status: 'running', liveness: { instance: 'pod-1:42', at: 'now' } };
+      const stripped = runLease.stripLease(doc);
+      expect(stripped.liveness).toBeUndefined();
+      expect(stripped._key).toBe('r1');
+      // The source document is untouched.
+      expect(doc.liveness).toBeDefined();
+    });
+
+    it('a document without a lease passes through unchanged', () => {
+      const doc = { _key: 'r1', status: 'running' };
+      expect(runLease.stripLease(doc)).toEqual(doc);
+      expect(runLease.stripLease(null)).toBeNull();
+    });
+  });
+
   describe('the doc-borne statements', () => {
     it('the refresh carries the own-instance predicate (a finishing run cannot stamp a foreign holder)', () => {
       const aql = runLease.leaseRefreshAql('okf_head_test_runs');

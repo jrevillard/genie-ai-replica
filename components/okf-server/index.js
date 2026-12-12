@@ -21,6 +21,27 @@ const errorHandler = require('./middleware/error-handler');
  * Create an isolated Express app (createApp pattern for testability).
  * @returns {import('express').Express}
  */
+/** The authorization derivation — the path the surface limit exempts. */
+const DERIVATION_PATH = '/api/okf/authz/graphs';
+
+/**
+ * Is this request the authorization derivation?
+ *
+ * The exemption is narrow on purpose. The JSON body reader is mounted
+ * BEFORE the authentication, so a body on an unbounded path costs a full
+ * read and parse before the 401 — an unbounded path that accepts a body is
+ * a free denial of service. The derivation is a bodyless GET, so the
+ * exemption covers exactly that: never a request that carries a body, and
+ * never another method.
+ */
+function isDerivationRequest(req) {
+  if (req.method !== 'GET') return false;
+  if (req.path !== DERIVATION_PATH && req.path !== `${DERIVATION_PATH}/`) return false;
+  if (req.headers['transfer-encoding']) return false;
+  const length = Number(req.headers['content-length'] || 0);
+  return !(length > 0);
+}
+
 function createApp() {
   const app = express();
   app.set('trust proxy', 1); // trust Kong proxy → correct req.ip for audit source_ip
@@ -56,7 +77,7 @@ function createApp() {
     rateLimit({
       windowMs: 15 * 60 * 1000,
       max: 1000,
-      skip: (req) => req.path === '/api/okf/authz/graphs'
+      skip: isDerivationRequest
     })
   );
   app.use(metricsMiddleware()); // OTel HTTP metrics → OTLP → VictoriaMetrics (MELT)

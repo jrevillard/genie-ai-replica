@@ -45,11 +45,14 @@ Env:
                   the SLO ADR agentic-018 T13 states)
 
 WHAT BUDGET THIS MEASURES (#2486, #2498): the DERIVATION carries NO rate
-limit of its own — it is exempt from okf-server's surface limit, which
-protects the expensive write surfaces (the 50 MB ingest batches, the
-conversions, the crawls). So the number this probe reports is the
-RESOLVER's own capacity under that concurrency: ONE pod's, not the
-deployment's. The surface limit itself is a PER-POD budget (1000 requests
+limit of its own — a bodyless GET on that path is exempt from okf-server's
+surface limit, which protects the expensive write surfaces (the 50 MB
+ingest batches, the conversions, the crawls). The exemption is the
+derivation's OWN shape (a bodyless GET): the JSON body is parsed before the
+authentication, so an exemption that accepted a body would be an unbounded
+read-and-parse for an unauthenticated caller. This probe drives a bodyless
+GET, so it measures the resolver: the number it reports is the RESOLVER's
+own capacity under that concurrency — ONE pod's, not the deployment's. The surface limit itself is a PER-POD budget (1000 requests
 per 15 minutes per client IP — components/okf-server/index.js), so a
 deployment of N replicas allows N x that on the write surfaces.
 

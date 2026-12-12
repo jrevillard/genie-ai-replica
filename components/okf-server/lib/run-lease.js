@@ -149,6 +149,24 @@ function startLeaseHeartbeat(db, collection, key, heartbeatMs) {
   };
 }
 
+/**
+ * The document without its lease stamp.
+ *
+ * The lease names the instance that holds the work (`hostname:pid`) — the
+ * service's own liveness signal. The instance id has no business leaving
+ * the host (the topic-links lease's rule, verbatim), so every response
+ * that carries the raw document passes through here.
+ *
+ * @param {object} [doc] - the document
+ * @returns {object} the document without its lease
+ */
+function stripLease(doc) {
+  if (!doc || typeof doc !== 'object' || !('liveness' in doc)) return doc;
+  const copy = { ...doc };
+  delete copy.liveness;
+  return copy;
+}
+
 module.exports = {
   LEASE_INSTANCE,
   leaseHeartbeatMs,
@@ -158,5 +176,6 @@ module.exports = {
   leaseStaleBefore,
   leaseRefreshAql,
   leaseReleaseAql,
-  startLeaseHeartbeat
+  startLeaseHeartbeat,
+  stripLease
 };

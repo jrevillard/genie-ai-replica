@@ -2076,9 +2076,6 @@ async function rescoreRun(repoId, suiteKey, runKey, opts = {}, ctx = {}) {
     }
   };
   await db.collection(COLLECTION).save(placeholder);
-  // #2482 — the heartbeat that keeps the lease fresh for as long as the
-  // re-score lasts.
-  const releaseLease = runLease.startLeaseHeartbeat(db, COLLECTION, newRunKey, LEASE_HEARTBEAT_MS);
   // The progress is written into the run DOC — the panel polls the doc, and
   // the doc is the only place that survives more than one okf-server
   // process. Throttled, like the run path's progress write.
@@ -2121,6 +2118,8 @@ async function rescoreRun(repoId, suiteKey, runKey, opts = {}, ctx = {}) {
     );
     err.code = 'NO_SCORABLE_ROWS';
     err.status = 409;
+    // The refusal is not a run: no in-flight entry, no lease to renew.
+    rescoreInFlight.delete(newRunKey);
     throw err;
   }
   const samples = scorable.map(({ r }) => {
@@ -2133,6 +2132,11 @@ async function rescoreRun(repoId, suiteKey, runKey, opts = {}, ctx = {}) {
       reference_contexts: e.reference_passages || []
     };
   });
+  // #2482 — the heartbeat starts HERE, after the refusal above: a heartbeat
+  // started before it would outlive the refusal (nothing would release it)
+  // and keep the lease of a run that never started fresh forever — a strand
+  // no sweep and no poll could ever close.
+  const releaseLease = runLease.startLeaseHeartbeat(db, COLLECTION, newRunKey, LEASE_HEARTBEAT_MS);
   const done = (async () => {
     try {
       await runJudgePhase({
@@ -3429,7 +3433,8 @@ async function getRunSuite(repoId, suiteKey, runKey) {
       abstained: (doc.payload && doc.payload.abstained) || null
     };
   }
-  return doc;
+  // #2482 — the lease stamp never leaves the host.
+  return runLease.stripLease(doc);
 }
 
 async function listRuns(repoId, payload = {}) {
@@ -3654,17 +3659,19 @@ async function getExplainFailures(repoId, suiteKey, runKey) {
     const leaseFresh = runLease.isLeaseFresh(doc.liveness, LEASE_FRESH_MS);
     const ageMs = Date.now() - Date.parse(doc.created_at || '');
     if (!leaseFresh && Number.isFinite(ageMs) && ageMs > EXPLAIN_STALE_MS) {
-      return {
+      return runLease.stripLease({
         ...doc,
         status: 'failed',
         error: {
           code: 'EXPLAIN_INTERRUPTED',
           message: 'the explain job did not complete (it was likely interrupted by a server restart); start it again'
         }
-      };
+      });
     }
   }
-  return doc;
+  // #2482 — the lease stamp never leaves the host (the instance id has no
+  // business in a caller's hands).
+  return runLease.stripLease(doc);
 }
 
 /**
@@ -5462,6 +5469,8 @@ async function sweepInterruptedRuns() {
         .collection(COLLECTION)
         .replace(r._key, {
           ...(await db.collection(COLLECTION).document(r._key)),
+          // #2482 — a terminal doc carries no lease.
+          liveness: null,
           status: 'failed',
           error: { code: 'RUN_INTERRUPTED', message: 'interrupted by a server restart — start a new run' }
         })
@@ -5489,6 +5498,8 @@ async function sweepInterruptedRuns() {
         .collection(COLLECTION)
         .replace(r._key, {
           ...(await db.collection(COLLECTION).document(r._key)),
+          // #2482 — a terminal doc carries no lease.
+          liveness: null,
           status: 'failed',
           error: {
             code: 'EXPLAIN_INTERRUPTED',

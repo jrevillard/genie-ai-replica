@@ -434,7 +434,11 @@ that run lands; the measurement needs a deployment entitled to serve the fleet's
 derivation. okf-server still limits its whole surface — 1000 requests per 15 minutes PER CLIENT
 IP — but the limit now protects the expensive WRITE surfaces (the 50 MB ingest batches, the
 conversions, the crawls) and the authorization derivation is EXEMPT from it
-(`components/okf-server/index.js`). Two consequences, both stated rather than ruled:
+(`components/okf-server/index.js`) — a bodyless GET on that path, which is
+the derivation's own shape: the JSON body is parsed BEFORE the
+authentication, so an exemption that accepted a body would hand an
+unauthenticated caller an unbounded read-and-parse. Two consequences, both
+stated rather than ruled:
 
   - The probe's ceiling is the RESOLVER's own capacity, at ONE pod. The limit is a per-process
     budget (the store is the pod's memory), so a deployment of N replicas allows N x 1000 per

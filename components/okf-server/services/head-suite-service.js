@@ -2881,8 +2881,9 @@ async function getRunSuite(repoId, suiteKey, runKey, opts = {}) {
   // terminal carried NO status; absent-status on a non-running, non-failed
   // run IS completion (the old implicit contract). Suite docs polled
   // through this endpoint keep passing through untouched.
-  if (doc.kind === 'run') return { ...doc, status: doc.status || 'done' };
-  return doc;
+  if (doc.kind === 'run') return runLease.stripLease({ ...doc, status: doc.status || 'done' });
+  // #2482 — the lease stamp never leaves the host.
+  return runLease.stripLease(doc);
 }
 
 // ---------- 1-8g-w: interrupted-run sweep ----------

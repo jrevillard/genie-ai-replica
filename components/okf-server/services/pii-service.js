@@ -1993,7 +1993,8 @@ async function getRepoConceptScan(repo_id, scan_key) {
       .catch(() => {});
     return { repo_id, scan_key, status: 'failed', error: failDoc.error };
   }
-  return doc;
+  // #2482 — the lease stamp never leaves the host.
+  return runLease.stripLease(doc);
 }
 
 /**
@@ -2012,13 +2013,13 @@ async function sweepInterruptedScans() {
   const swept = await (
     await db.query(
       `FOR d IN ${PII_SCAN_RUNS_COLLECTION} FILTER d.status == 'running' ` +
-        `FILTER d.liveness == null || d.liveness.at == null ` +
-        `|| (d.liveness.instance != @instance && d.liveness.at < @staleBefore) ` +
+        `FILTER d.liveness == null || d.liveness.at == null || d.liveness.instance == null ` +
+        `|| d.liveness.at <= @staleBefore ` +
         `UPDATE d WITH ` +
         `{ status: 'failed', error: { code: 'PII_SCAN_INTERRUPTED', ` +
         `message: 'the server restarted while this rescan was executing — start a new one' }, ` +
-        `completed_at: DATE_ISO8601(DATE_NOW()) } IN ${PII_SCAN_RUNS_COLLECTION} RETURN 1`,
-      { instance: runLease.LEASE_INSTANCE, staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS) }
+        `liveness: null, completed_at: DATE_ISO8601(DATE_NOW()) } IN ${PII_SCAN_RUNS_COLLECTION} RETURN 1`,
+      { staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS) }
     )
   ).all();
   if (swept.length > 0) {

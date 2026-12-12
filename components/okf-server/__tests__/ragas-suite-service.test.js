@@ -49,6 +49,7 @@ const frontmatterService = require('../services/frontmatter-service');
 const repositoryService = require('../services/repository-service');
 const headTestService = require('../services/head-test-service');
 const { __mockDb } = require('../shared-lib/db-connection-service');
+const runLease = require('../lib/run-lease');
 
 function llmResponse(obj) {
   return { data: { choices: [{ message: { content: JSON.stringify(obj) } }] } };
@@ -1543,6 +1544,78 @@ describe('explain', () => {
       __mockDb.query.mockResolvedValueOnce({ all: async () => [] });
       await svc.sweepInterruptedRuns();
       expect(__mockDb._stores['okf_head_test_runs']['rr-peer-dead'].status).toBe('failed');
+    });
+
+    it('#2482 — the run STAMPS the lease (a peer can see this replica holds it)', async () => {
+      const { suite_key } = await makeSuiteWithRun();
+      const begun = await svc.beginRunSuite('me', suite_key, { mode: 'whatif' }, {});
+      // The placeholder carries the lease while the run is in flight.
+      const stored = __mockDb._stores.okf_head_test_runs[begun.run_key];
+      expect(stored.liveness).toBeDefined();
+      expect(stored.liveness.instance).toContain(require('os').hostname());
+      await begun.done;
+    });
+
+    it('#2482 — the re-score STAMPS the lease too', async () => {
+      const { suite_key, run_key } = await makeSuiteWithRun();
+      const begun = await svc.rescoreRun('me', suite_key, run_key, {}, {});
+      const stored = __mockDb._stores.okf_head_test_runs[begun.run_key];
+      expect(stored.liveness).toBeDefined();
+      expect(stored.liveness.instance).toContain(require('os').hostname());
+      await begun.done;
+    });
+
+    it('#2482 — the explain STAMPS the lease too', async () => {
+      const { suite_key, run_key } = await makeSuiteWithRun();
+      const begun = await svc.beginExplainFailures('me', suite_key, { run_key }, {});
+      const stored = __mockDb._stores.okf_head_test_runs[begun.explain_key];
+      expect(stored.liveness).toBeDefined();
+      expect(stored.liveness.instance).toContain(require('os').hostname());
+      await begun.done;
+    });
+
+    it("#2482 — the sweep's projection carries the lease (the sweep must SEE it)", async () => {
+      const calls = [];
+      const prev = __mockDb.query.getMockImplementation();
+      __mockDb.query.mockImplementation(async (aql, bind) => {
+        calls.push(String(aql));
+        return prev ? prev(aql, bind) : { all: async () => [] };
+      });
+      try {
+        await svc.sweepInterruptedRuns();
+      } finally {
+        __mockDb.query.mockImplementation(prev || (() => Promise.resolve({ all: async () => [] })));
+      }
+      const runSweep = calls.find((c) => c.includes('d.kind == "ragas_run"'));
+      const explainSweep = calls.find((c) => c.includes('d.kind == "ragas_explain"'));
+      expect(runSweep).toContain('liveness');
+      expect(explainSweep).toContain('liveness');
+    });
+
+    it('#2482 — the poll answers carry no lease stamp (the instance id never leaves the host)', async () => {
+      const { suite_key, run_key } = await makeSuiteWithRun();
+      const doc = __mockDb._stores.okf_head_test_runs[run_key];
+      doc.status = 'running';
+      doc.liveness = { instance: 'pod-1:42', at: new Date().toISOString() };
+      const out = await svc.getRunSuite('me', suite_key, run_key);
+      expect(out.status).toBe('running');
+      expect(out.liveness).toBeUndefined();
+    });
+
+    it('#2482 — a REFUSED re-score starts no heartbeat (a lease renewed forever is a strand nobody can close)', async () => {
+      const { suite_key, run_key } = await makeSuiteWithRun();
+      // Every row abstained: there is nothing to re-judge, so the re-score
+      // is refused. A heartbeat started before the refusal would outlive it
+      // (nothing would release it) and keep the lease of a run that never
+      // started fresh forever — a strand no sweep and no poll could close.
+      const source = await svc.getRunSuite('me', suite_key, run_key);
+      for (const row of source.payload.results) row.answer = null;
+      const spy = jest.spyOn(runLease, 'startLeaseHeartbeat');
+      await expect(svc.rescoreRun('me', suite_key, run_key, {}, {})).rejects.toMatchObject({
+        code: 'NO_SCORABLE_ROWS'
+      });
+      expect(spy).not.toHaveBeenCalled();
+      spy.mockRestore();
     });
 
     it('the run poll does NOT reap a run a PEER replica holds (it waits)', async () => {

@@ -256,6 +256,33 @@ describe('access-controller.grantAccess — the three shapes', () => {
     expect(repo.access_version.length).toBeGreaterThan(0);
   });
 
+  test('#2498 — EVERY access write bumps a version that MOVES', async () => {
+    kc.findUserByUsername.mockResolvedValue({ id: 'u1', username: 'alice' });
+    kc.userScopes.mockReturnValue([]);
+    kc.usersMatching.mockResolvedValue([{ id: 'u1', username: 'alice' }]);
+    kc.ensureRole.mockResolvedValue({ id: 'role-1', name: 'okf:t:' + REPO + ':read' });
+    kc.ensureGroup.mockResolvedValue({ id: 'g1', name: 'curators' });
+    kc.findGroupByName.mockResolvedValue({ id: 'g1', name: 'curators' });
+    const version = async () => (await mockDb.collection('okf_repositories').document(REPO)).access_version;
+
+    const versions = [];
+    await drive(controller.grantAccess, { body: { usernames: ['alice'], level: 'admin' } });
+    versions.push(await version());
+    await drive(controller.grantAccess, { body: { query: 'agri' } });
+    versions.push(await version());
+    await drive(controller.revokeAccess, { body: { usernames: ['alice'] } });
+    versions.push(await version());
+    await drive(controller.grantGroupAccess, { body: { group: 'curators', level: 'read' } });
+    versions.push(await version());
+    await drive(controller.revokeGroupAccess, { body: { group: 'curators' } });
+    versions.push(await version());
+
+    expect(versions.every(Boolean)).toBe(true);
+    // Every write MOVES the version: a version that repeated would let the
+    // other replica's caches answer with the state before the write.
+    expect(new Set(versions).size).toBe(versions.length);
+  });
+
   test('#2498 — a revoke bumps the ACCESS VERSION too', async () => {
     kc.findUserByUsername.mockResolvedValue({ id: 'u1', username: 'alice' });
     kc.userScopes.mockReturnValue(['okf:t:' + REPO + ':admin']);

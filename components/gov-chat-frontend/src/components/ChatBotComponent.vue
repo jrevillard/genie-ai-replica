@@ -1558,13 +1558,12 @@ export default {
             return;
           }
           repoId = outcome.repoId;
-          // The row keeps the resolved repository, through the STORE's
-          // mutation — the same graft the restore path's repair dispatch
-          // runs, and only the repository: the resolver answers the CURRENT
-          // bundle, and pinning a read to it could never produce a verdict
-          // (the mobile opener's rule). A component never writes the
-          // conversation state directly.
-          this.$store.commit('conversation/patchSource', [doc.id, { repoId }]);
+          // The row keeps NO graft: the store's repair dispatch owns that
+          // write (it reaches EVERY message's sources), and a click-path
+          // write would land on a different copy of the row than the one
+          // this surface shows — two copies of one citation, one with a
+          // repository and one without. One cheap resolve-repo call per tap
+          // is the smaller cost.
         }
         try {
           await openOkfConcept(repoId, conceptId);
@@ -1660,9 +1659,8 @@ export default {
           return;
         }
         repoId = outcome.repoId;
-        // The row keeps the resolved repository, through the STORE's
-        // mutation (never a direct write on the conversation state).
-        this.$store.commit('conversation/patchSource', [doc.id, { repoId }]);
+        // The row keeps NO graft — see the open path's note: the store's
+        // repair dispatch owns that write.
         // The resolution carries NO version pin: the resolver answers the
         // CURRENT bundle, and pinning to it could never produce a verdict
         // (the mobile opener's rule, okf_citation_open.dart).

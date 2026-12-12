@@ -6632,20 +6632,6 @@ describe('W9 browse affordance (answer cards)', () => {
     dispatchSpy.mockRestore();
   });
 
-  it('the resolved repository is grafted onto the row through the STORE mutation', async () => {
-    const wrapper = createChatBotWrapper();
-    const vm = wrapper.vm;
-    const doc = { id: 'alpha_concept', source: 'okf-concept', repoId: null };
-    documentOpener.resolveOkfRepoId.mockResolvedValue({ repoId: 'repo-9', status: 'resolved' });
-    const commitSpy = jest.spyOn(vm.$store, 'commit');
-    await vm.browseSourceTree(doc);
-    // The write goes through the conversation store's mutation — a direct
-    // write on the state from a component is forbidden (the persistence
-    // watcher only rides conversation/ mutations).
-    expect(commitSpy).toHaveBeenCalledWith('conversation/patchSource', ['alpha_concept', { repoId: 'repo-9' }]);
-    commitSpy.mockRestore();
-  });
-
   it("the browse resolves and opens the row's CONCEPT id, not its document id (#2184 review)", async () => {
     const wrapper = createChatBotWrapper();
     const vm = wrapper.vm;

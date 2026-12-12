@@ -36,22 +36,6 @@ function createSidebarStore() {
     state: () => ({ accessToken: 'mock-access-token' }),
     getters: {
       accessToken: (state) => state.accessToken
-    },
-    // The conversation module the sidebar's graft writes through — the
-    // namespaced mutation the store owns (a component never writes the
-    // conversation state directly).
-    modules: {
-      conversation: {
-        namespaced: true,
-        state: () => ({ messages: [], relatedDocuments: [] }),
-        mutations: {
-          patchSource(state, [docId, fields]) {
-            state.relatedDocuments.forEach((doc) => {
-              if (doc.id === docId) Object.assign(doc, fields);
-            });
-          }
-        }
-      }
     }
   });
 }
@@ -287,19 +271,6 @@ describe('CAP-3 okf-concept sidebar branch', () => {
     // the translate() shape that answers the fallback on a miss.
     expect(notificationService.info).toHaveBeenCalledWith('This source is not available to view.');
     expect(wrapper.emitted('open-document')).toBeUndefined();
-  });
-
-  it('openDocument grafts the resolved repository onto the row through the STORE mutation', async () => {
-    const wrapper = mountSidebar();
-    const doc = { id: 'old_concept', source: 'okf-concept', repoId: null };
-    documentOpener.resolveOkfRepoId.mockResolvedValueOnce({ repoId: 'repo-7', status: 'resolved' });
-    documentOpener.openOkfConcept.mockResolvedValueOnce(undefined);
-    const commitSpy = jest.spyOn(wrapper.vm.$store, 'commit');
-    await wrapper.vm.openDocument(doc);
-    // The write goes through the conversation store's mutation — never a
-    // direct write on the relatedDocuments prop.
-    expect(commitSpy).toHaveBeenCalledWith('conversation/patchSource', ['old_concept', { repoId: 'repo-7' }]);
-    commitSpy.mockRestore();
   });
 
   it('openDocument answers the generic open error when the live resolution FAILS (#2184 review)', async () => {

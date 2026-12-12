@@ -147,9 +147,7 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
       withTree('agent-parity-a2-', files, (root) => {
         const { errors } = validateAgentParityManifest(root);
         expect(
-          errors.some(
-            (e) => e.includes('gate(a)') && e.includes('RERANKER_SCORE_CALIBRATION') && e.includes('sigmoid')
-          )
+          errors.some((e) => e.includes('gate(a)') && e.includes('RERANKER_SCORE_CALIBRATION') && e.includes('sigmoid'))
         ).toBe(true);
       });
     });
@@ -295,9 +293,7 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
       withTree('agent-parity-b5-', files, (root) => {
         const { errors } = validateAgentParityManifest(root);
         expect(
-          errors.some(
-            (e) => e.includes('gate(b)') && e.includes('RETRIEVER_ARANGO_K') && e.includes('cannot resolve')
-          )
+          errors.some((e) => e.includes('gate(b)') && e.includes('RETRIEVER_ARANGO_K') && e.includes('cannot resolve'))
         ).toBe(true);
       });
     });

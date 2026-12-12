@@ -15,7 +15,7 @@ view. JSDoc typedefs only; the module exports nothing (`module.exports = {}`).
 | ---------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------- |
 | `llm-chat`             | ask the assistant, get the answer                                                                    | `adapters/opea`                             |
 | `chat-history`         | a query becomes a conversation                                                                       | legacy `services/chat-history-service`      |
-| `session-store`        | persist/read sessions                                                                                | `adapters/arangodb/session-store`           |
+| `session-store`        | persist/read/remove sessions, their links and statistics                                             | `adapters/arangodb/session-store`           |
 | `file-store`           | store user uploads                                                                                   | `adapters/local-fs`                         |
 | `log-reader`           | read the log store                                                                                   | `adapters/victorialogs`                     |
 | `retrieval-config`     | ask OKF what may be retrieved                                                                        | `adapters/okf`                              |
@@ -30,11 +30,11 @@ view. JSDoc typedefs only; the module exports nothing (`module.exports = {}`).
 | `active-users`         | count distinct active users over a period                                                            | `adapters/arangodb/active-users`            |
 | `translation`          | translate text through a backend                                                                     | `adapters/vllm`, `adapters/cpu-translation` |
 | `analytics-store`      | analytics reads (aggregates, activity series, category satisfaction) and the monthly snapshot upsert | `adapters/arangodb/analytics-store`         |
-| `database-maintenance` | probe the database; stream a collection's documents for backup                                       | `adapters/arangodb/database-maintenance`    |
 | `user-profile-store`   | the profile reset that preserves a field set                                                         | `adapters/arangodb/user-profile-store`      |
 | `user-deletion-store`  | the deleted-state transitions of a user document (tombstone lookup, duplicate removal, soft delete)  | `adapters/arangodb/user-deletion-store`     |
 | `query-store`          | the queries document CRUD                                                                            | `adapters/arangodb/query-store`             |
 | `query-discovery`      | saved, similar, popular and recommended query reads                                                  | `adapters/arangodb/query-discovery`         |
+| `database-maintenance` | probe the database; stream a collection's documents for backup                                       | `adapters/arangodb/database-maintenance`    |
 
 ## Adding a port
 

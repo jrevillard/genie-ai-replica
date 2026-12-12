@@ -1,21 +1,29 @@
 require('dotenv').config();
-const { logger, dbService } = require('../shared-lib');
+const { logger } = require('../shared-lib');
 const { NotFoundError, ForbiddenError } = require('../middleware/errors');
 const { traceQuery } = require('../src/adapters/arangodb/tracing');
 const { pickAllowedFields } = require('../src/domain/chat/history/conversation-fields');
-const { createConversationStore } = require('../src/adapters/arangodb/conversation-store');
 const { documentKey } = require('../src/adapters/arangodb/document-key');
 const { paginationOf } = require('../src/domain/pagination');
+const { assertPort } = require('../src/domain/port-check');
+const { CONVERSATION_STORE_METHODS } = require('../src/adapters/arangodb/conversation-store');
 
-//const initDB = dbService.getConnection();
+// What this service consumes from the chat-history port: the conversation-store
+// surface (its member names come from that connector, never a second list) plus
+// its own three persistence needs (src/ports/chat-history.js).
+const CHAT_HISTORY_METHODS = [
+  ...CONVERSATION_STORE_METHODS,
+  'findConversation',
+  'findMessage',
+  'appendQueryToConversation'
+];
 
 class ChatHistoryService {
   constructor() {
     if (ChatHistoryService.instance) {
       return ChatHistoryService.instance;
     }
-    this.dbService = dbService; // Store the service reference instead of the promise
-    this.conversationStore = null;
+    this.conversationStore = null; // the chat-history port's connector, injected by the host
     this.initialized = false;
     logger.info('ChatHistoryService constructor called');
     ChatHistoryService.instance = this;
@@ -29,77 +37,29 @@ class ChatHistoryService {
     return ChatHistoryService.instance;
   }
 
+  /**
+   * Inject the chat-history port's connector (the ArangoDB adapter in
+   * production, a test double in the suite). Shape-checked here so a
+   * connector missing a member fails at wiring, naming it.
+   * @param {Object} connector
+   */
+  setConnector(connector) {
+    assertPort(connector, 'chat-history', CHAT_HISTORY_METHODS);
+    this.conversationStore = connector;
+  }
+
   async init() {
     if (this.initialized) {
       logger.debug('ChatHistoryService already initialized, skipping');
       return;
     }
-    try {
-      this.db = await this.dbService.getConnection();
-
-      this.conversations = this.db.collection('conversations');
-      this.messages = this.db.collection('messages');
-      this.userConversations = this.db.collection('userConversations');
-      this.queryMessages = this.db.collection('queryMessages');
-
-      // The conversation-store port's connector, shape-checked at wiring: a
-      // connector missing a method must fail here, naming it, not 500 later.
-      this.conversationStore = createConversationStore({ getDb: () => this.db });
-      for (const method of [
-        'findConversationDetail',
-        'findConversationMessages',
-        'findQueryOwner',
-        'findMessagesForQuery',
-        'findUserConversations',
-        'findFolderDetail',
-        'findUserFolders',
-        'findConversationFolder',
-        'findFolderPath',
-        'findOriginatingQuery',
-        'getConversationStats',
-        'searchConversations',
-        'searchFolders',
-        'findRecentConversations',
-        'ensureMessageQueryLink',
-        'appendMessage',
-        'linkReferenceDocuments',
-        'markMessagesAsRead',
-        'touchUserConversation',
-        'createFolder',
-        'updateFolder',
-        'hasFolderAccess',
-        'hasConversationAccess',
-        'findMembershipEdgeByConversation',
-        'findMembershipEdgeInFolder',
-        'saveFolderConversation',
-        'removeFolderConversation',
-        'moveConversationMembership',
-        'applyFolderOrder',
-        'touchConversationStats',
-        'findFolderConversationLinks',
-        'findChildFolderKeys',
-        'deleteFolderGraph',
-        'findCategoryName',
-        'saveConversation',
-        'saveUserConversation',
-        'saveConversationCategory',
-        'ensureConversationCategory',
-        'deleteConversationGraph',
-        'findQuery',
-        'updateConversationFields',
-        'replaceConversationCategory'
-      ]) {
-        if (typeof this.conversationStore[method] !== 'function') {
-          throw new TypeError(`conversationStore does not implement the conversation-store port (${method})`);
-        }
-      }
-
-      this.initialized = true;
-      logger.info('ChatHistoryService initialized successfully');
-    } catch (error) {
-      logger.error(`Error initializing ChatHistoryService: ${error.message}`, { stack: error.stack });
-      throw error;
+    // The connector is injected at composition (setConnector); init only
+    // flips the flag. Initializing without one is a wiring defect.
+    if (!this.conversationStore) {
+      throw new TypeError('chat-history connector is not set');
     }
+    this.initialized = true;
+    logger.info('ChatHistoryService initialized successfully');
   }
 
   /**
@@ -240,18 +200,14 @@ class ChatHistoryService {
 
       // Link to originating query if provided
       if (messageData.queryId) {
-        const edgeDoc = {
-          _from: `queries/${documentKey(messageData.queryId)}`,
-          _to: `messages/${message._key}`,
-          responseType: messageData.responseType || 'primary',
-          createdAt: new Date().toISOString().split('.')[0] + 'Z'
-        };
-
-        if (messageData.confidenceScore !== undefined) edgeDoc.confidenceScore = Number(messageData.confidenceScore);
-        if (messageData.userId) edgeDoc.userId = messageData.userId;
-
         try {
-          await this.queryMessages.save(edgeDoc);
+          await this.conversationStore.appendQueryToConversation({
+            queryId: messageData.queryId,
+            messageId: message._key,
+            responseType: messageData.responseType,
+            confidenceScore: messageData.confidenceScore,
+            userId: messageData.userId
+          });
         } catch (error) {
           logger.error(`Failed to create queryMessages edge:`, error);
           throw error;
@@ -556,8 +512,8 @@ class ChatHistoryService {
 
       // Ensure all IDs exist
       const query = await this.conversationStore.findQuery(queryId);
-      await this.conversations.document(conversationId);
-      const message = await this.messages.document(messageId);
+      await this.conversationStore.findConversation(conversationId);
+      const message = await this.conversationStore.findMessage(messageId);
 
       // Check if message belongs to conversation
       if (message.conversationId !== conversationId) {

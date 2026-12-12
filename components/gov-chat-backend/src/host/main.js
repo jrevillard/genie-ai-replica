@@ -706,6 +706,7 @@ async function initializeServices() {
 
   // Pre-initialization connection test
   logger.info('Performing pre-initialization connection test');
+  let defaultDbConnection;
   try {
     const defaultConnection = await Promise.race([
       dbService.getConnection('default'),
@@ -714,6 +715,7 @@ async function initializeServices() {
       )
     ]);
     logger.info('Pre-initialization connection test successful');
+    defaultDbConnection = defaultConnection;
 
     try {
       const version = await defaultConnection.version();
@@ -828,6 +830,16 @@ async function initializeServices() {
     if (services.adminDashboardService && typeof services.adminDashboardService.getSystemHealth !== 'function') {
       logger.warn('AdminDashboardService missing getSystemHealth method');
     }
+
+    // The chat-history service owns no Arango handle: its port connector (the
+    // adapter) is injected here, before init adopts it. Required lazily, like
+    // the services above, so importing the host does not load the driver.
+    // Reuse the handle the pre-initialization test already resolved: another
+    // getConnection() repeats its health check and log lines for nothing
+    // (the pre-init catch rethrows, so the handle is always set here).
+    const chatHistoryDb = defaultDbConnection;
+    const { createChatHistory } = require('../adapters/arangodb/chat-history');
+    services.chatHistoryService.setConnector(createChatHistory({ getDb: () => chatHistoryDb }));
 
     // Initialize services with detailed error logging and optional service handling
     logger.info('Initializing services');

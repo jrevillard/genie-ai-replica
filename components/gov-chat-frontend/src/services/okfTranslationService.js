@@ -44,8 +44,21 @@ export function needsTranslation(locale) {
 
 // Module-state memos, keyed per locale. Successes only — a failure must be
 // retryable (the translator may be back on the next read).
+// bodyMemo holds FULL translated documents (up to the concept ceiling, two
+// orders larger than the FAQ body this shape was built for), so it is an
+// LRU bounded at ~a browsing session's working set; titleMemo holds short
+// strings and stays unbounded.
+const BODY_MEMO_CAP = 100;
 const bodyMemo = new Map(); // `${locale}:${repoId}:${conceptId}` -> { ok, text }
 const titleMemo = new Map(); // `${locale}:${title}` -> { ok, text }
+function memoBody(key, value) {
+  bodyMemo.delete(key);
+  bodyMemo.set(key, value);
+  if (bodyMemo.size > BODY_MEMO_CAP) {
+    const oldest = bodyMemo.keys().next().value;
+    bodyMemo.delete(oldest);
+  }
+}
 
 /**
  * Translate one concept's markdown body.
@@ -62,8 +75,13 @@ export async function translateConceptBody(repoId, conceptId, markdown, locale) 
   const key = `${locale}:${repoId}:${conceptId}`;
   const hit = bodyMemo.get(key);
   // A COPY — the memo entry must not alias into a caller that mutates the
-  // result (translateTitles has always copied; this arm matches it).
-  if (hit) return { ...hit };
+  // result (translateTitles has always copied; this arm matches it) — and a
+  // hit refreshes recency.
+  if (hit) {
+    bodyMemo.delete(key);
+    bodyMemo.set(key, hit);
+    return { ...hit };
+  }
   let result;
   try {
     const res = await httpService.post(
@@ -87,7 +105,7 @@ export async function translateConceptBody(repoId, conceptId, markdown, locale) 
     );
     result = { ok: false, text: markdown };
   }
-  if (result.ok) bodyMemo.set(key, result);
+  if (result.ok) memoBody(key, result);
   return result;
 }
 
@@ -129,7 +147,6 @@ export async function translateTitles(titles, locale) {
         (err && err.status) || 'no status',
         (err && err.message) || err
       );
-      translated = null;
     }
     pending.forEach((t, i) => {
       const hit = translated && typeof translated[i] === 'string' && translated[i].length > 0;

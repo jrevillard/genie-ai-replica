@@ -128,6 +128,21 @@ describe('okfTranslationService — translateConceptBody', () => {
     expect(mockPost).toHaveBeenCalledTimes(3);
   });
 
+  test('the body memo is an LRU bounded at 100 — the oldest concept evicts', async () => {
+    const svc = loadFresh();
+    mockPost.mockImplementation((_endpoint, payload) => okResponse({ translated_markdown: 'T:' + payload.markdown }));
+    for (let i = 0; i < 100; i++) await svc.translateConceptBody('r1', 'c' + i, 'md' + i, 'fr');
+    expect(mockPost).toHaveBeenCalledTimes(100);
+    // The 101st concept evicts the oldest (c0); re-reading c0 re-fires.
+    await svc.translateConceptBody('r1', 'c100', 'md100', 'fr');
+    expect(mockPost).toHaveBeenCalledTimes(101);
+    await svc.translateConceptBody('r1', 'c0', 'md0', 'fr');
+    expect(mockPost).toHaveBeenCalledTimes(102);
+    // A recent entry (c99) is still cached — no call.
+    await svc.translateConceptBody('r1', 'c99', 'md99', 'fr');
+    expect(mockPost).toHaveBeenCalledTimes(102);
+  });
+
   test('a failed translation is retried on the next read — the memo caches successes only', async () => {
     const svc = loadFresh();
     mockPost.mockReturnValueOnce(Promise.reject(new Error('down')));

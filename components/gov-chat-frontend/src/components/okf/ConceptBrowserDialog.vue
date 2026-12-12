@@ -191,7 +191,7 @@ import DsDialog from '../ds/Dialog.vue';
 import DsButton from '../ds/Button.vue';
 import DsSpinner from '../ds/Spinner.vue';
 import OkfConceptList from './editor/ConceptList.vue';
-import { downloadOkfConcept } from '../../utils/document-opener';
+import { browserCardTitle, downloadOkfConcept } from '../../utils/document-opener';
 import notificationService from '../../services/notificationService';
 
 export default {
@@ -282,13 +282,12 @@ export default {
       ];
     },
     selectedTitle() {
+      // The title rungs are the SHARED browserCardTitle (the store's
+      // translation hook reads the same helper — translating a field this
+      // computed would not render is a quiet no-op); the humanized id is
+      // this dialog's own final fallback.
       const c = this.selectedConcept;
-      const fmTitle = c && c.frontmatter && c.frontmatter.title;
-      return (
-        (typeof fmTitle === 'string' && fmTitle.trim()) ||
-        (c && c.title) ||
-        String(this.selectedConceptId || '').replace(/_/g, ' ')
-      );
+      return browserCardTitle(c) || String(this.selectedConceptId || '').replace(/_/g, ' ');
     },
     /** The selected concept's outgoing links (the CAP-2 card carries the
      * stored meta links[]) normalized to hops — the parser-derived structure

@@ -59,16 +59,19 @@ function fakeStore(browserState) {
   return store;
 }
 
-function mountDialog(browserState) {
+function mountDialog(browserState, i18n, props) {
   return mount(ConceptBrowserDialog, {
     global: {
-      mocks: { $store: fakeStore(browserState) },
+      mocks: {
+        $store: fakeStore(browserState),
+        ...(i18n ? { $i18n: i18n } : {})
+      },
       stubs: {
         DsDialog: { template: '<div class="ds-dialog-stub"><slot /></div>' },
         DsSpinner: true
       }
     },
-    props: { visible: true }
+    props: { visible: true, ...props }
   });
 }
 
@@ -375,16 +378,7 @@ describe('ConceptBrowserDialog — a locale switch mid-session (#2594)', () => {
     // REACTIVE: the real vue-i18n locale is; a plain object never triggers
     // the watcher's effect.
     const i18n = reactive({ locale: 'fr' });
-    const w = mount(ConceptBrowserDialog, {
-      global: {
-        mocks: { $store: fakeStore(BROWSER({ repoId: 'repo-1', startConceptId: 'c1' })), $i18n: i18n },
-        stubs: {
-          DsDialog: { template: '<div class="ds-dialog-stub"><slot /></div>' },
-          DsSpinner: true
-        }
-      },
-      props: { visible: true }
-    });
+    const w = mountDialog(BROWSER({ repoId: 'repo-1', startConceptId: 'c1' }), i18n);
     await w.vm.$nextTick();
     i18n.locale = 'de';
     await w.vm.$nextTick();
@@ -396,16 +390,7 @@ describe('ConceptBrowserDialog — a locale switch mid-session (#2594)', () => {
 
   it('does nothing when the dialog is closed', async () => {
     const i18n = reactive({ locale: 'fr' });
-    const w = mount(ConceptBrowserDialog, {
-      global: {
-        mocks: { $store: fakeStore(BROWSER({ visible: false })), $i18n: i18n },
-        stubs: {
-          DsDialog: { template: '<div class="ds-dialog-stub"><slot /></div>' },
-          DsSpinner: true
-        }
-      },
-      props: { visible: false }
-    });
+    const w = mountDialog(BROWSER({ visible: false }), i18n, { visible: false });
     await w.vm.$nextTick();
     i18n.locale = 'de';
     await w.vm.$nextTick();

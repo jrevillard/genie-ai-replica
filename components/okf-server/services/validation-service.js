@@ -390,12 +390,16 @@ const ROWS_PAGE = 400; // rows per load pass — the same page size the dedup lo
  *
  * THE KEYSET'S INVARIANT: a meta row's concept_id is a non-empty string,
  * unique per repository — enforced by the unique index on (repo_id,
- * concept_id). The index is SPARSE (ArangoDB's default: a document whose
- * indexed attribute is null or missing is not indexed at all), so a row
- * whose concept_id is missing is not covered by it — and NULL never
- * satisfies the walk's `concept_id > @last` comparison, so the walk
- * cannot read it at all. listEligibleIds below sees it as eligible, and
- * the report says the corpus is partial instead of hiding the gap.
+ * concept_id). That index is NOT sparse (ArangoDB's default for a
+ * persistent index: a document whose indexed attribute is missing is
+ * indexed as null and uniqueness-checked like any other value), so at
+ * most ONE row with a missing concept_id can exist per repository — and
+ * only if the index is missing at all: it is ensured at boot,
+ * fire-and-forget, so a failed ensure leaves it absent. Either way, NULL
+ * never satisfies the walk's `concept_id > @last` comparison, so the
+ * walk cannot read such a row at all. listEligibleIds below sees it as
+ * eligible, and the report says the corpus is partial instead of hiding
+ * the gap.
  */
 async function loadRows(repo_id) {
   const db = await dbService.getConnection('default');
@@ -477,8 +481,9 @@ async function getValidationReport(repo_id) {
     // The count conjunct catches what the ids alone cannot: TWO eligible
     // rows sharing one concept_id, where the pair STRADDLES a page
     // boundary. The keyset is strict (`concept_id > @last`), so the copy
-    // on the next page is dropped — the row is missed, while the shared
-    // id is in readIds either way, so the id comparison sees nothing.
+    // that would fall on the next page is dropped — the row is missed,
+    // while the shared id is in readIds either way, so the id comparison
+    // sees nothing.
     // (Both copies landing in ONE page are both read: the report then
     // covers every row, and 'complete' is the honest verdict — the
     // duplicate itself is what the unique index on
@@ -527,8 +532,8 @@ async function getValidationReport(repo_id) {
       // 'duplicate_ids' — every eligible id was read, yet the repository
       // holds MORE eligible rows than the walk read (two rows sharing one
       // concept_id whose pair straddles a page boundary: the strict keyset
-      // drops the copy on the next page). Here rows_missed is 0 — the gap
-      // is in rows, not in ids.
+      // drops the copy that would fall on the next page). Here rows_missed
+      // is 0 — the gap is in rows, not in ids.
       load_partial_reason: loadPartialReason,
       rows_loaded: rows.length,
       // How many eligible rows the repository holds NOW. It can be SMALLER

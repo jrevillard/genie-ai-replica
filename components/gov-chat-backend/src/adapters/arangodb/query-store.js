@@ -1,12 +1,25 @@
 // The ArangoDB connector of the query-store port: the document CRUD, the
-// admin search and the Inspector reads over the `queries` collection. It owns the collection name, the document-id format and
-// the write options; the consuming service keeps its policy, logging and error
-// handling. The `queryCategories`/`sessionQueries` edge maintenance is NOT here
-// yet -- it is a separate concern the service still performs directly.
+// admin search and the Inspector reads over the `queries` collection. It owns
+// the collection name, the document-id format and the write options; the
+// consuming service keeps its policy, logging and error handling. The
+// `queryCategories`/`sessionQueries` edge maintenance is NOT here yet -- it is
+// a separate concern the service still performs directly.
 const { aql } = require('arangojs');
 const { QUERIES_COLLECTION } = require('./collections');
 const { documentKey } = require('./document-key');
 const { findQueryDocument } = require('./query-document');
+const { drain } = require('./cursor');
+
+// One FILTER clause from a condition list; an empty list adds none.
+function filterOf(conditions) {
+  if (conditions.length === 0) return aql``;
+  let filter = aql`FILTER `;
+  conditions.forEach((condition, index) => {
+    if (index > 0) filter = aql`${filter} AND `;
+    filter = aql`${filter} ${condition}`;
+  });
+  return filter;
+}
 
 // The FILTER fragment for the admin search criteria. An absent criterion adds
 // no condition; the caller decides which criteria to pass.
@@ -34,13 +47,7 @@ function searchFilter(criteria) {
       ) == LENGTH(${criteria.tags})
     `);
   }
-  if (conditions.length === 0) return aql``;
-  let filter = aql`FILTER `;
-  conditions.forEach((condition, index) => {
-    if (index > 0) filter = aql`${filter} AND `;
-    filter = aql`${filter} ${condition}`;
-  });
-  return filter;
+  return filterOf(conditions);
 }
 
 // The FILTER fragment for the Inspector read model (already normalized by the
@@ -56,12 +63,30 @@ function inspectorFilter(criteria) {
     conditions.push(aql`q.metadata.confidence_score <= ${criteria.maxConfidence}`);
   if (criteria.searchText) conditions.push(aql`LOWER(q.text) LIKE CONCAT("%", LOWER(${criteria.searchText}), "%")`);
   conditions.push(aql`q.isAnswered == true`);
-  let filter = aql`FILTER `;
-  conditions.forEach((condition, index) => {
-    if (index > 0) filter = aql`${filter} AND `;
-    filter = aql`${filter} ${condition}`;
-  });
-  return filter;
+  return filterOf(conditions);
+}
+
+// One page and its total. Sequential: the page is read before its total, and
+// without a stream transaction a concurrent write can still skew the pair.
+async function pageAndCount(db, filter, projection, { limit, offset }) {
+  const pageCursor = await db.query(aql`
+    FOR q IN queries
+      ${filter}
+      SORT q.timestamp DESC
+      LIMIT ${offset}, ${limit}
+      RETURN ${projection}
+  `);
+  const queries = await pageCursor.all();
+  const [totalCount] = await drain(
+    db,
+    aql`
+    FOR q IN queries
+      ${filter}
+      COLLECT WITH COUNT INTO total
+      RETURN total
+  `
+  );
+  return { queries, totalCount: totalCount || 0 };
 }
 
 /**
@@ -92,56 +117,23 @@ function createQueryStore({ getDb }) {
     },
 
     async searchQueries(criteria, { limit, offset }) {
-      const filter = searchFilter(criteria);
-      const cursor = await getDb().query(aql`
-        FOR q IN queries
-          ${filter}
-          SORT q.timestamp DESC
-          LIMIT ${offset}, ${limit}
-          RETURN q
-      `);
-      const queries = await cursor.all();
-      const countCursor = await getDb().query(aql`
-        FOR q IN queries
-          ${filter}
-          COLLECT WITH COUNT INTO total
-          RETURN total
-      `);
-      const totalCount = (await countCursor.next()) || 0;
-      return { queries, totalCount };
+      return pageAndCount(getDb(), searchFilter(criteria), aql`q`, { limit, offset });
     },
 
     async findInspectorQueries(criteria, { limit, offset }) {
-      const filter = inspectorFilter(criteria);
-      // Sequential on purpose: the page is read before its total. Without a
-      // stream transaction a concurrent write can still skew the pair.
-      const cursor = await getDb().query(aql`
-        FOR q IN queries
-          ${filter}
-          SORT q.timestamp DESC
-          LIMIT ${offset}, ${limit}
-          RETURN {
-            _key: q._key,
-            userId: q.userId,
-            timestamp: q.timestamp,
-            text: q.text,
-            response: q.response,
-            responseTime: q.responseTime,
-            context: q.context,
-            metadata: q.metadata,
-            userFeedback: q.userFeedback,
-            contextOption: q.contextOption
-          }
-      `);
-      const queries = await cursor.all();
-      const countCursor = await getDb().query(aql`
-        FOR q IN queries
-          ${filter}
-          COLLECT WITH COUNT INTO total
-          RETURN total
-      `);
-      const totalCount = (await countCursor.next()) || 0;
-      return { queries, totalCount };
+      const projection = aql`{
+        _key: q._key,
+        userId: q.userId,
+        timestamp: q.timestamp,
+        text: q.text,
+        response: q.response,
+        responseTime: q.responseTime,
+        context: q.context,
+        metadata: q.metadata,
+        userFeedback: q.userFeedback,
+        contextOption: q.contextOption
+      }`;
+      return pageAndCount(getDb(), inspectorFilter(criteria), projection, { limit, offset });
     }
   };
 }

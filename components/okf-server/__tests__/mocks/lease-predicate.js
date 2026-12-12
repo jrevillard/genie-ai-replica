@@ -1,20 +1,72 @@
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
 //
-// The lease predicate a lease-bearing statement states, in ONE canonical
-// form.
+// The CONTRACT of a lease-bearing statement, in ONE canonical form.
 //
-// #2482: a lease statement is a CONTRACT, and the mocks model its EFFECT —
-// so a statement that states a different predicate is a different
-// statement, and the mock refuses to model it. A clause-set check on
-// needles is not enough: a clause that is present but inert (negated),
-// reconnected (|| -> &&) or added changes what the statement protects, and
-// a needle check is satisfied by all of them.
+// #2482: a lease statement is a contract, and the mocks model its EFFECT —
+// so a statement that states a different contract is a different statement,
+// and the mock refuses to model it. A clause-set check on needles is not
+// enough: a clause that is present but inert (negated), reconnected
+// (|| -> &&) or added changes what the statement does, and a needle check
+// is satisfied by all of them.
 //
-// The guard's scope is the LEASE PREDICATE — the clauses that decide what
-// the lease protects. The statement's other clauses are outside it: a
-// filter that does not name the lease field cannot change what the lease
-// protects, and a filter that DOES name it lands inside the window below.
+// The contract of a statement is three parts, and the mock pins all three:
+//
+//  - the CANDIDATE filter — which records the statement may touch. The
+//    mock decides the same question from its own model, so the two must
+//    agree.
+//  - the LEASE PREDICATE — the clauses that decide which of those records
+//    the lease exempts.
+//  - the PAYLOAD — what the statement writes (the lease it stamps, or the
+//    failure it records).
+//
+// The comparison is CANONICAL: the clauses are compared as sets, so their
+// order carries no meaning (a disjunction and a conjunction are both
+// commutative) while a dropped, negated, reconnected or added clause is a
+// different contract.
+
+/**
+ * The canonical form of a clause list: the clauses, trimmed, the FILTER
+ * keyword stripped, the conjuncts of each clause sorted, and the clauses
+ * themselves sorted.
+ *
+ * @param {string} clauseList the normalized clause list
+ * @returns {string} its canonical form
+ */
+function canonicalPredicate(clauseList) {
+  return String(clauseList)
+    .split('||')
+    .map((disjunct) =>
+      disjunct
+        .trim()
+        .replace(/^FILTER\s+/, '')
+        .split('&&')
+        .map((conjunct) => conjunct.trim())
+        .sort()
+        .join(' && ')
+    )
+    .sort()
+    .join(' || ');
+}
+
+/**
+ * The CANDIDATE filter a statement states: the text of its first FILTER,
+ * up to the next FILTER or the UPDATE.
+ *
+ * @param {string} text the AQL statement
+ * @returns {string|null} the normalized candidate filter, or null when
+ *   the statement has none
+ */
+function candidateFilter(text) {
+  const flat = String(text).replace(/\s+/g, ' ');
+  const at = flat.indexOf('FILTER ');
+  if (at < 0) return null;
+  const next = flat.indexOf(' FILTER ', at + 1);
+  const update = flat.indexOf(' UPDATE ', at);
+  const ends = [next, update].filter((end) => end >= 0);
+  const end = ends.length ? Math.min(...ends) : flat.length;
+  return flat.slice(at, end).trim();
+}
 
 /**
  * The lease predicate a statement states: the text from the FILTER that
@@ -36,25 +88,6 @@ function leasePredicate(text, field) {
 }
 
 /**
- * The canonical form of a lease predicate: its disjuncts, trimmed and
- * sorted. The order of the disjuncts carries no meaning (a disjunction is
- * commutative), so the comparison does not pin it — a reordering is not a
- * different predicate, while a dropped, negated, reconnected or added
- * clause is. The leading FILTER keyword is stripped: it belongs to the
- * statement, not to the clause it opens.
- *
- * @param {string} predicate the normalized predicate
- * @returns {string} its canonical form
- */
-function canonicalPredicate(predicate) {
-  return String(predicate)
-    .split('||')
-    .map((clause) => clause.trim().replace(/^FILTER\s+/, ''))
-    .sort()
-    .join(' || ');
-}
-
-/**
  * The UPDATE a statement performs, as one normalized string.
  *
  * @param {string} text the AQL statement
@@ -64,6 +97,26 @@ function statementUpdate(text) {
   const flat = String(text).replace(/\s+/g, ' ');
   const at = flat.indexOf(' UPDATE ');
   return at < 0 ? '' : flat.slice(at);
+}
+
+/**
+ * Refuse to model a statement whose candidate filter is not the one the
+ * mock models: the filter decides which records the statement may touch,
+ * and the mock decides the same question.
+ *
+ * @param {string} text the AQL statement
+ * @param {string} expected the filter the mock models
+ * @param {string} what what the statement is (the error names it)
+ */
+function requireCandidateFilter(text, expected, what) {
+  const actual = candidateFilter(text);
+  if (actual === null || canonicalPredicate(actual) !== canonicalPredicate(expected)) {
+    throw new Error(
+      `mock: the ${what} no longer states the candidate filter it models\n` +
+        `  modelled: ${canonicalPredicate(expected)}\n` +
+        `  stated:   ${actual === null ? 'no candidate filter at all' : canonicalPredicate(actual)}`
+    );
+  }
 }
 
 /**
@@ -86,4 +139,32 @@ function requireLeasePredicate(text, field, expected, what) {
   }
 }
 
-module.exports = { leasePredicate, canonicalPredicate, statementUpdate, requireLeasePredicate };
+/**
+ * Refuse to model a statement whose PAYLOAD is not the one the mock
+ * models: the payload is what the lease becomes (the holder and the
+ * instant), and a lease with a static holder protects nothing.
+ *
+ * @param {string} text the AQL statement
+ * @param {string} expected the payload the mock models
+ * @param {string} what what the statement is (the error names it)
+ */
+function requirePayload(text, expected, what) {
+  const actual = statementUpdate(text);
+  if (!actual.includes(expected)) {
+    throw new Error(
+      `mock: the ${what} no longer writes the payload it models\n` +
+        `  modelled: ${expected}\n` +
+        `  stated:   ${actual || 'no update at all'}`
+    );
+  }
+}
+
+module.exports = {
+  canonicalPredicate,
+  candidateFilter,
+  leasePredicate,
+  statementUpdate,
+  requireCandidateFilter,
+  requireLeasePredicate,
+  requirePayload
+};

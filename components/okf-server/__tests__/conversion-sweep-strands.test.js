@@ -36,17 +36,35 @@ jest.mock('../shared-lib/tracing', () => ({
 const ARM_COLLECTION = 'okf_conversion_arms';
 const REPOS = 'okf_repositories';
 
-const { leasePredicate, statementUpdate, requireLeasePredicate } = require('./mocks/lease-predicate');
+const {
+  canonicalPredicate,
+  leasePredicate,
+  requireCandidateFilter,
+  requireLeasePredicate,
+  requirePayload
+} = require('./mocks/lease-predicate');
 
 /**
- * The lease predicate each lease-bearing statement must state, EXACTLY.
+ * The contract of each lease-bearing statement: the CANDIDATE filter (the
+ * records the statement may touch), the LEASE PREDICATE (the clauses that
+ * decide which of them the lease exempts) and the PAYLOAD (what it
+ * writes).
  *
- * A predicate is not a set of needles: a clause that is present but
- * inert (negated), reconnected (|| -> &&) or added changes what the
- * statement protects — and a needle check is satisfied by all of them.
- * The mock models the statement's EFFECT, so it refuses to model a
- * statement whose predicate is not the one it models.
+ * A contract is not a set of needles: a clause that is present but inert
+ * (negated), reconnected (|| -> &&) or added changes what the statement
+ * does — and a needle check is satisfied by all of them. The mock models
+ * the statement's EFFECT, so it refuses to model a statement whose
+ * contract is not the one it models.
  */
+const LEASE_CANDIDATES = {
+  // the stamp and the release touch ONE repository: it must exist.
+  repo: 'FILTER doc != null',
+  // the heartbeat touches the repositories this process holds.
+  held: 'FILTER r._key IN @repos',
+  // the sweep touches every repository that carries a conversion record.
+  sweep: 'FILTER r.conversion != null && r.conversion.status != null && r.conversion.status NOT IN @terminal'
+};
+
 const LEASE_PREDICATES = {
   // the TAKE-OVER predicate (the stamp): a lease this process may claim —
   // absent, incomplete, its own, or stale.
@@ -67,6 +85,11 @@ const LEASE_PREDICATES = {
   // the RELEASE predicate: only THIS process's own lease.
   release: 'FILTER doc.conversion_liveness != null && doc.conversion_liveness.instance == @instance'
 };
+
+/** The lease the stamp and the heartbeat write: the holder and the
+ * instant. A lease with a static holder protects nothing — every replica
+ * would read it as its own — and a lease with no instant cannot be aged. */
+const LEASE_PAYLOAD = 'conversion_liveness: { instance: @instance, at: @at }';
 
 /**
  * Program the mock's query dispatch — the statements are DISPATCHED ON and
@@ -127,9 +150,11 @@ function programQuery(mockDb, faults) {
         faults.wholesale -= 1;
         throw new Error('db down');
       }
-      // The lease predicate is the statement's contract: a statement
-      // that states a different one would reap a live holder's record,
+      // The statement's contract: the records it may touch and the lease
+      // predicate that exempts the ones a live holder still owns. A
+      // statement that states a different one is a different statement,
       // so the mock refuses to model it.
+      requireCandidateFilter(text, LEASE_CANDIDATES.sweep, 'boot sweep');
       requireLeasePredicate(text, 'conversion_liveness', LEASE_PREDICATES.reap, 'boot sweep');
       for (const repo of Object.values((mockDb._stores && mockDb._stores[REPOS]) || {})) {
         const conv = repo && repo.conversion;
@@ -155,10 +180,9 @@ function programQuery(mockDb, faults) {
     // while a conversion runs, and its filter is what stops it from
     // overwriting a live peer's lease.
     if (/_key IN @repos/.test(text)) {
+      requireCandidateFilter(text, LEASE_CANDIDATES.held, 'lease heartbeat');
       requireLeasePredicate(text, 'conversion_liveness', LEASE_PREDICATES.heartbeat, 'lease heartbeat');
-      if (!statementUpdate(text).includes('at: @at')) {
-        throw new Error('mock: the lease heartbeat no longer stamps the lease it models');
-      }
+      requirePayload(text, LEASE_PAYLOAD, 'lease heartbeat');
       const repos = (mockDb._stores && mockDb._stores[REPOS]) || {};
       for (const repoId of bind.repos || []) {
         const repo = repos[repoId];
@@ -179,19 +203,17 @@ function programQuery(mockDb, faults) {
       const repo = ((mockDb._stores && mockDb._stores[REPOS]) || {})[bind.repo_id];
       if (!repo) return { all: async () => [] };
       if (/conversion_liveness: null/.test(text)) {
+        requireCandidateFilter(text, LEASE_CANDIDATES.repo, 'lease release');
         requireLeasePredicate(text, 'conversion_liveness', LEASE_PREDICATES.release, 'lease release');
-        if (!statementUpdate(text).includes('conversion_liveness: null')) {
-          throw new Error('mock: the lease release no longer clears the lease it models');
-        }
+        requirePayload(text, 'conversion_liveness: null', 'lease release');
         if (repo.conversion_liveness && repo.conversion_liveness.instance === bind.instance) {
           repo.conversion_liveness = null;
         }
         return { all: async () => [1] };
       }
+      requireCandidateFilter(text, LEASE_CANDIDATES.repo, 'lease stamp');
       requireLeasePredicate(text, 'conversion_liveness', LEASE_PREDICATES.stamp, 'lease stamp');
-      if (!statementUpdate(text).includes('at: @at')) {
-        throw new Error('mock: the lease stamp no longer stamps the lease it models');
-      }
+      requirePayload(text, LEASE_PAYLOAD, 'lease stamp');
       // A FRESH foreign lease is never overwritten — it belongs to a live
       // peer. A stale one is taken over: its holder is gone.
       const lease = repo.conversion_liveness;
@@ -427,7 +449,9 @@ describe('the conversion strands', () => {
         // is absent, incomplete, its own, or stale. A statement that drops
         // a clause (or negates, reconnects or adds one) claims a
         // DIFFERENT set of records.
-        expect(leasePredicate(beat, 'conversion_liveness')).toBe(LEASE_PREDICATES.heartbeat);
+        expect(canonicalPredicate(leasePredicate(beat, 'conversion_liveness'))).toBe(
+          canonicalPredicate(LEASE_PREDICATES.heartbeat)
+        );
 
         // The effect: this process's own lease is REFRESHED (a new
         // stamp), and the peer's fresh lease is left alone.

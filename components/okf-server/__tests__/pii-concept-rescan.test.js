@@ -37,7 +37,7 @@ jest.mock('axios', () => ({
 
 const piiService = require('../services/pii-service');
 const runLease = require('../lib/run-lease');
-const { statementUpdate, requireLeasePredicate } = require('./mocks/lease-predicate');
+const { requireCandidateFilter, requireLeasePredicate, requirePayload } = require('./mocks/lease-predicate');
 const conceptMetaService = require('../services/concept-meta-service');
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 
@@ -408,10 +408,12 @@ describe('repo-wide CONCEPT PII rescan (the pii_state=error unblock)', () => {
       mockDb.query.mockImplementation(async (q, bind) => {
         const text = typeof q === 'string' ? q : q && q.query ? String(q.query) : '';
         if (!text.includes('PII_SCAN_INTERRUPTED')) return { all: async () => [] };
-        // The lease predicate, EXACTLY — not a set of needles: a clause
-        // that is present but inert (negated), reconnected (|| -> &&) or
-        // added changes what the sweep reaps, and a needle check is
-        // satisfied by all of them.
+        // The statement's contract: the records it may touch, the lease
+        // predicate that exempts the ones a live holder still owns, and
+        // the payload it writes. A clause that is present but inert
+        // (negated), reconnected (|| -> &&) or added changes what the
+        // sweep reaps — and a needle check is satisfied by all of them.
+        requireCandidateFilter(text, "FILTER d.status == 'running'", 'boot sweep');
         requireLeasePredicate(
           text,
           'd.liveness',
@@ -419,9 +421,7 @@ describe('repo-wide CONCEPT PII rescan (the pii_state=error unblock)', () => {
             'd.liveness.instance == null || d.liveness.at <= @staleBefore',
           'boot sweep'
         );
-        if (!statementUpdate(text).includes('liveness: null')) {
-          throw new Error('mock: the boot sweep no longer clears the lease it models');
-        }
+        requirePayload(text, 'liveness: null', 'boot sweep');
         const staleBefore = Date.parse(bind.staleBefore);
         const scans = Object.values(mockDb._stores.okf_pii_scan_runs || {});
         const reaped = [];

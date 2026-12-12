@@ -82,6 +82,34 @@ describe('adapters/arangodb user-deletion-store', () => {
     expect(Object.values(template.bindVars)).toEqual(expect.arrayContaining(['iss#sub', 'T']));
   });
 
+  it('erases the document: identity nulls, section nulls and the kept tombstone', async () => {
+    const { db, query } = fakeDb(undefined);
+    const sectionNulls = { healthMedical: null, emailVerified: null };
+
+    await createUserDeletionStore({ getDb: () => db }).eraseUser('u1', 'digest', sectionNulls);
+
+    const [template] = query.mock.calls[0];
+    expect(template.query).toContain('FILTER u._key == ');
+    expect(template.query).toContain('UPDATE u WITH MERGE({');
+    expect(template.query).toContain('deleted: true');
+    expect(template.query).toContain('erased_key: ');
+    expect(template.query).toContain('? u.erased_key');
+    expect(template.query).toContain('iss_sub: null');
+    expect(template.bindVars).toEqual({ value0: 'u1', value1: 'digest', value2: sectionNulls });
+  });
+
+  it('removes the racing duplicates by iss_sub, keeping the erased key', async () => {
+    const { db, query } = fakeDb(undefined);
+
+    await createUserDeletionStore({ getDb: () => db }).removeDuplicatesByIssSub('iss#sub', 'u1');
+
+    const [template] = query.mock.calls[0];
+    expect(template.query).toContain('FILTER u.iss_sub == ');
+    expect(template.query).toContain('u._key != ');
+    expect(template.query).toContain('REMOVE u IN users');
+    expect(template.bindVars).toEqual({ value0: 'iss#sub', value1: 'u1' });
+  });
+
   it('answers null when no document matches the soft delete', async () => {
     const { db } = fakeDb(undefined);
     await expect(createUserDeletionStore({ getDb: () => db }).markDeleted('missing', 'T')).resolves.toBeNull();

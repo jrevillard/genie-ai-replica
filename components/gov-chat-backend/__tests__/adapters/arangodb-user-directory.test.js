@@ -22,7 +22,9 @@ function fakeDb(handlers = []) {
 // and a declared var left unbound fails too. Check both directions on every
 // query the adapter issued.
 function expectDeclaredBindsMatchBound(db) {
-  for (const [queryText, bindVars = {}] of db.query.mock.calls) {
+  for (const [query, boundVars = {}] of db.query.mock.calls) {
+    // A query is either the rendered string or the aql template object.
+    const [queryText, bindVars = {}] = typeof query === 'string' ? [query, boundVars] : [query.query, query.bindVars];
     // String literals first: an '@' inside one (an email pattern) is not a bind.
     const withoutLiterals = queryText.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g, "''");
     const declared = new Set(Array.from(withoutLiterals.matchAll(/(?<!@)@([A-Za-z_][A-Za-z0-9_]*)/g), (m) => m[1]));
@@ -135,6 +137,36 @@ describe('adapters/arangodb user-directory', () => {
     for (const fragment of fragments) {
       expect(db.query.mock.calls[1][0]).toContain(fragment);
     }
+    expectDeclaredBindsMatchBound(db);
+  });
+
+  it('resolves one user identity by key', async () => {
+    const db = fakeDb([{ next: { sub: 'uuid-1', issSub: 'iss#sub' } }]);
+    const directory = createUserDirectory({ getDb: () => db });
+
+    await expect(directory.findIdentity('u1')).resolves.toEqual({ sub: 'uuid-1', issSub: 'iss#sub' });
+
+    const [template] = db.query.mock.calls[0];
+    expect(template.query).toContain('FOR u IN users');
+    expect(template.query).toContain('FILTER u._key == ');
+    expect(template.query).toContain('RETURN { sub: u.sub, issSub: u.iss_sub }');
+    expect(Object.values(template.bindVars)).toContain('u1');
+    expectDeclaredBindsMatchBound(db);
+  });
+
+  it('answers null when no document carries the key', async () => {
+    const db = fakeDb([{ next: undefined }]);
+    const directory = createUserDirectory({ getDb: () => db });
+    await expect(directory.findIdentity('missing')).resolves.toBeNull();
+    expectDeclaredBindsMatchBound(db);
+  });
+
+  it('normalizes an unbound identity field to null', async () => {
+    const db = fakeDb([{ next: { sub: '', issSub: null } }]);
+    await expect(createUserDirectory({ getDb: () => db }).findIdentity('u1')).resolves.toEqual({
+      sub: null,
+      issSub: null
+    });
     expectDeclaredBindsMatchBound(db);
   });
 

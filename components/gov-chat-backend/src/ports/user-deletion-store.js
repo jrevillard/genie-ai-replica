@@ -1,8 +1,7 @@
-// The deleted-state transitions of a user document that provisioning needs:
-// recognizing an erased identity, recognizing a soft-deleted one, dropping a
-// provision written into the erasure's race window, and soft-deleting an
-// account. The AQL, the collection name and the document shape stay in the
-// connector.
+// The deletion lifecycle of a user document: recognizing an erased identity,
+// a soft-deleted one, the GDPR erasure, dropping a provision written into the
+// erasure's race window, and soft-deleting an account. The AQL, the collection
+// name and the document shape stay in the connector.
 //
 // @typedef {Object} UserDeletionStore
 // @property {(erasedKey: string) => Promise<Object|null>} findErasedTombstone
@@ -24,6 +23,15 @@
 //   Soft-deletes the user document of issSub, stamping deletedAt and updatedAt
 //   with `at`; resolves to the updated document, or null when no document
 //   matched.
+// @property {(userKey: string, erasedKey: string|null, sectionNulls: Object) => Promise<void>} eraseUser
+//   Erases the user document: flags it deleted, writes the tombstone digest
+//   (keeps an existing one when erasedKey is null), nulls the identity fields
+//   and every field of sectionNulls, and stamps erasedAt/updatedAt.
+// @property {(issSub: string, userKey: string) => Promise<void>} removeDuplicatesByIssSub
+//   Removes every user document carrying issSub except userKey -- the
+//   duplicate a racing provision inserted under the same identity. Never
+//   pass null: it matches every erased document, not one duplicate (the
+//   pre-existing hazard is tracked in #1458).
 //
 // Implemented by adapters/arangodb/user-deletion-store.
 // The connector's members are checked at wiring from a list in the service:

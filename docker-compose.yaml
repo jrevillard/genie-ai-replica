@@ -804,7 +804,9 @@ services:
     # user per served service, its grants, and the schema its owner used to
     # create at runtime. Runs as the migrations credential; the
     # least-privilege identities are the services' own. Every served
-    # service waits for it (depends_on ... service_completed_successfully).
+    # service waits for it (depends_on ... service_completed_successfully;
+    # Compose-only - Swarm strips depends_on and runs the one-shot as a
+    # separate stack service first).
     cap_drop:
       - ALL
     security_opt:
@@ -864,9 +866,6 @@ services:
       backend-init:
         condition: service_completed_successfully
       provision-service-users:
-        # Compose-only boot ordering (Swarm strips depends_on): the service's
-        # Arango user and its grants exist before it starts. In Swarm the
-        # one-shot runs as a separate stack service first.
         condition: service_completed_successfully
     restart: unless-stopped
     build:
@@ -1104,9 +1103,6 @@ services:
       keycloak-config:
         condition: service_healthy
       provision-service-users:
-        # Compose-only boot ordering (Swarm strips depends_on): the service's
-        # Arango user and its grants exist before it starts. In Swarm the
-        # one-shot runs as a separate stack service first.
         condition: service_completed_successfully
     restart: unless-stopped
     build:
@@ -1981,9 +1977,6 @@ services:
   retrieval-service:
     depends_on:
       provision-service-users:
-        # Compose-only boot ordering (Swarm strips depends_on): the service's
-        # Arango user and its grants exist before it starts. In Swarm the
-        # one-shot runs as a separate stack service first.
         condition: service_completed_successfully
     # The in-house retrieval service (ADR agentic-018 T5, issue #2411): the
     # ported retrieval stages — dense + BM25 + RRF fusion + enrichment —
@@ -2011,11 +2004,9 @@ services:
       - OTEL_SERVICE_NAME=retrieval-service
       # The corpus credential: a DEPLOYMENT SERVICE credential of its own,
       # scoped to the whole serving set — never a caller token, never
-      # user-issuable (ADR agentic-017 D12). The overrides let a deployment
-      # name a dedicated user today; the least-privilege per-service user
-      # and its provisioning land with slice #2457. Until then the default
-      # is the deployment's corpus credential (the same default every
-      # corpus reader carries).
+      # user-issuable (ADR agentic-017 D12). The default is the
+      # least-privilege retrieval-service user the provisioning one-shot
+      # creates (#2457); the overrides let a deployment name another.
       - ARANGO_URL=${ARANGO_URL:-http://arango-vector-db:8529}
       # The service reads ARANGO_USERNAME (retrieval_service/config.py), not
       # the ARANGO_USER spelling the Node services share.
@@ -2301,9 +2292,6 @@ services:
       document-repository-init:
         condition: service_completed_successfully
       provision-service-users:
-        # Compose-only boot ordering (Swarm strips depends_on): the service's
-        # Arango user and its grants exist before it starts. In Swarm the
-        # one-shot runs as a separate stack service first.
         condition: service_completed_successfully
     restart: unless-stopped
     build:
@@ -3179,9 +3167,6 @@ services:
       keycloak:
         condition: service_healthy
       provision-service-users:
-        # Compose-only boot ordering (Swarm strips depends_on): the service's
-        # Arango user and its grants exist before it starts. In Swarm the
-        # one-shot runs as a separate stack service first.
         condition: service_completed_successfully
     restart: unless-stopped
     build:
@@ -3451,9 +3436,6 @@ services:
       arango-vector-db:
         condition: service_healthy
       provision-service-users:
-        # Compose-only boot ordering (Swarm strips depends_on): the service's
-        # Arango user and its grants exist before it starts. In Swarm the
-        # one-shot runs as a separate stack service first.
         condition: service_completed_successfully
     restart: unless-stopped
     build:

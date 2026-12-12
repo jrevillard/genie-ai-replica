@@ -58,8 +58,8 @@ class ArangoConfig:
 
     ONE database: the corpus. The service holds a deployment service
     credential scoped to the whole serving set (ADR agentic-017 D12) — never
-    a caller token. The least-privilege per-service user is slice #2457's;
-    until it lands, the deployment wires the corpus credential it has.
+    a caller token. The user is the least-privilege read-only one the
+    migrate tier provisions (#2457).
     """
 
     url: str

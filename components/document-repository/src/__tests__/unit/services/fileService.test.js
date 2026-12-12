@@ -1035,7 +1035,6 @@ describe('fileService', () => {
       };
       const { dbService } = require('../../__mocks__/shared-lib');
       dbService.getConnection.mockResolvedValue(mockDb);
-      fileService._bundleIndexEnsured = false;
 
       const found = await fileService.findBundleByRepoVersion('repo-1', 18);
       // #2457: the lookup index is the migrate tier's - the service
@@ -1067,7 +1066,6 @@ describe('fileService', () => {
       };
       const { dbService } = require('../../__mocks__/shared-lib');
       dbService.getConnection.mockResolvedValue(mockDb);
-      fileService._bundleIndexEnsured = true; // already ensured this process
 
       expect(await fileService.findBundleByRepoVersion('repo-1', 99)).toBeNull();
     });

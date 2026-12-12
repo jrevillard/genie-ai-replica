@@ -6145,7 +6145,13 @@ chart:lint:
     # read the root Secret. A served service re-pointed at the root
     # credential renders fine, passes kubeconform, and quietly undoes the
     # least-privilege posture; this gate reads the render and refuses it.
+    # Every posture, not just the core one: okf, the legacy retriever lane,
+    # dataprep and retrieval-service render only in the full/okf/legacy
+    # renders, and each carries an Arango credential of its own.
     - python3 scripts/ci/arango-credential-check.py /tmp/rendered.yaml
+    - python3 scripts/ci/arango-credential-check.py /tmp/rendered-full.yaml
+    - python3 scripts/ci/arango-credential-check.py /tmp/rendered-okf-incluster.yaml
+    - python3 scripts/ci/arango-credential-check.py /tmp/rendered-legacy-query-standalone.yaml
     # ... and its own judging is tested: a gate that stops catching root
     # credentials is a silently weaker audit, so its branches run here too.
     - python3 -m pytest scripts/ci/test_arango_credential_check.py -q

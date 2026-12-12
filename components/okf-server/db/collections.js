@@ -154,6 +154,20 @@ async function assertSchema() {
         "the deployment's migrate tier provisions it (ADR-018 T15) - run the migrations for this deployment before starting okf-server"
     );
   }
+  // The control-plane indexes are demanded too: a collection that exists
+  // without its index boots green and degrades to full scans - exactly the
+  // silent class the removed lazy ensures existed for.
+  for (const [name, idxs] of Object.entries(INDEXES)) {
+    const have = new Set(((await db.collection(name).indexes()) || []).map((i) => (i.fields || []).join(',')));
+    for (const idx of idxs) {
+      if (!have.has(idx.fields.join(','))) {
+        throw new Error(
+          `the OKF schema is not provisioned: index ${name}(${idx.fields.join(',')}) is missing - ` +
+            "the deployment's migrate tier creates it (ADR-018 T15)"
+        );
+      }
+    }
+  }
   // EXTERNAL collections are indexed, not owned: index them only when the
   // owning service has created them.
   for (const [name, idxs] of Object.entries(EXTERNAL_INDEXES)) {

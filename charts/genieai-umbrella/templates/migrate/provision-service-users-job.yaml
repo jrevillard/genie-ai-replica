@@ -78,7 +78,10 @@ spec:
                   key: password
             - name: ARANGO_DB
               value: {{ $dataArangodb.database | default "_system" | quote }}
-            {{- range $key := list "backend" "documentRepository" "dataprep" "retrievalService" "okfServer" }}
+            {{- /* every credential the values declare: a new user added there is
+              provisioned without a second edit here */}}
+            {{- $credentials := $dataArangodb.arangoCredentials | default dict }}
+            {{- range $key := keys $credentials | sortAlpha }}
             {{- /* the ONE derivation (arangoCredentialIdentity): the workload
               reads the same Secret and key this Job writes - a drift between
               the two would lock the service out of its own grants */}}

@@ -86,10 +86,9 @@ Two deployment credentials, never a caller token:
 
 - **Corpus**: `ARANGO_URL` / `ARANGO_USERNAME` / `ARANGO_PASSWORD` — the
   deployment service credential scoped to the whole serving set
-  (ADR agentic-017 D12). The least-privilege per-service user lands with
-  slice #2457; until then the deployment wires the corpus credential it
-  has (Compose carries `RETRIEVAL_SERVICE_ARANGO_USERNAME`/`_PASSWORD`
-  overrides over the shared corpus credential).
+  (ADR agentic-017 D12), authenticating as the least-privilege read-only
+  `retrieval-service` user the migrate tier provisions (#2457). Compose
+  carries `RETRIEVAL_SERVICE_ARANGO_USERNAME`/`_PASSWORD` overrides.
 - **Identity join**: `OKF_IDENTITY_*` — a client-credentials service
   account for the okf-server batched endpoint
   (`POST /api/okf/concepts/resolve-repos`, #2412). Unset = the enrichment

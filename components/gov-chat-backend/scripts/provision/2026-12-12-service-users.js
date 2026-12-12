@@ -49,14 +49,6 @@ function wantedGrants(manifest, database) {
   return rows;
 }
 
-/** The collections the manifest declares for one owner - the union of its
- * collection rows; used by the DDL modules so a manifest and a DDL entry
- * cannot drift on a name. */
-function declaredCollections(manifest, user) {
-  const owner = (manifest.users || {})[user];
-  return Object.keys((owner && owner.collections) || {});
-}
-
 async function up(db, { manifestPath = MANIFEST_PATH } = {}) {
   const manifest = readManifest(manifestPath);
   const database = corpusDatabase();
@@ -75,8 +67,9 @@ async function up(db, { manifestPath = MANIFEST_PATH } = {}) {
     passwords[user] = value;
   }
 
+  const knownUsers = await db.listUsers();
   for (const [user, owner] of Object.entries(manifest.users)) {
-    await ensureUser(db, user, passwords[user]);
+    await ensureUser(db, user, passwords[user], knownUsers);
     const serving = rows
       .filter((row) => row.user === user)
       .map(({ database: dbName, collection, grant }) => ({ database: dbName, collection, grant }));
@@ -99,7 +92,7 @@ async function up(db, { manifestPath = MANIFEST_PATH } = {}) {
   }
 }
 
-module.exports = { up, wantedGrants, declaredCollections, corpusDatabase };
+module.exports = { up, wantedGrants, corpusDatabase };
 
 // The CLI entrypoint: the chart hook Job and the compose one-shot run THIS
 // file with `node`; the suite's require() stays inert. Same connection shape

@@ -10,8 +10,9 @@ resolves.
 
 The corpus credential is a deployment service credential of its own
 (ADR agentic-017 D12): the env surface is the fleet's standard
-``ARANGO_URL`` / ``ARANGO_USERNAME`` / ``ARANGO_PASSWORD``; the
-least-privilege per-service user is slice #2457's.
+``ARANGO_URL`` / ``ARANGO_USERNAME`` / ``ARANGO_PASSWORD``; the user is
+the least-privilege read-only one the migrate tier provisions (#2457), and
+the startup assertion refuses a credential that can write schema.
 """
 
 import logging

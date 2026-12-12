@@ -264,14 +264,6 @@ operator override for the same name failed the install). */ -}}
 {{- $v | toString -}}
 {{- end -}}
 
-{{/*
-One service's ArangoDB credential rows (#2457): ARANGO_USER as a
-literal (the user the migrate tier provisions) plus ARANGO_PASSWORD from
-the service's own Secret. ARANGO_USER is the one spelling the shared
-db-connection-service reads in every Node service. One helper, so the seven templates cannot drift
-on the values key they read or the env names they emit.
-Args: root, credential (a key of data.arangodb.arangoCredentials), userVar (the env name the service reads its user from; default ARANGO_USER).
-*/}}
 {{- /* One credential's resolved identity, as JSON {"user","secret","key"} - the
 ONE derivation the workloads, the provisioning Job and the test hook consume
 (they used to derive it three times, in three code paths).
@@ -289,6 +281,13 @@ Args: root, credential (a key of data.arangodb.arangoCredentials). */ -}}
   | toJson -}}
 {{- end -}}
 
+{{/*
+One service's ArangoDB credential rows (#2457): the user (as a literal - the
+user the migrate tier provisions) under `userVar`, plus ARANGO_PASSWORD from
+the service's own Secret. The identity comes from arangoCredentialIdentity, so
+the workloads, the provisioning Job and the test hook cannot drift on it.
+Args: root, credential (a key of data.arangodb.arangoCredentials), userVar (the env name the service reads its user from; default ARANGO_USER - the spelling the shared db-connection-service reads in every Node service).
+*/}}
 {{- define "genieai-umbrella.arangoCredentialEnv" -}}
 {{- /* The defaults derive from the USER name - the same rule the provisioner
   manifest follows (<USER with '-' as '_', upper>_ARANGO_PASSWORD,

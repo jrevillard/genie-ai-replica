@@ -10,22 +10,6 @@
  */
 
 /**
- * Create the user, or refresh an existing one's password and re-activate it.
- * The password is the deployment Secret's value: one Secret, one value, so a
- * rotation lands on the next run.
- */
-async function ensureUser(systemDb, user, password) {
-  const users = await systemDb.listUsers();
-  if (users.some((entry) => entry.user === user)) {
-    await systemDb.updateUser(user, { passwd: password, active: true });
-    console.log(`  User already exists (password refreshed): ${user}`);
-  } else {
-    await systemDb.createUser(user, password);
-    console.log(`  Created user: ${user}`);
-  }
-}
-
-/**
  * Every access level the user holds, flattened: [{database, collection|null,
  * grant}] - database levels first, then the per-collection levels each
  * database object carries.
@@ -46,6 +30,24 @@ async function heldGrants(systemDb, user) {
     }
   }
   return held;
+}
+
+/**
+ * Create the user, or refresh an existing one's password and re-activate it.
+ * The password is the deployment Secret's value: one Secret, one value, so a
+ * rotation lands on the next run. `knownUsers` is the listUsers() read the
+ * caller already did (the provisioner loops over every user - one read, not
+ * one per user).
+ */
+async function ensureUser(systemDb, user, password, knownUsers) {
+  const users = knownUsers || (await systemDb.listUsers());
+  if (users.some((entry) => entry.user === user)) {
+    await systemDb.updateUser(user, { passwd: password, active: true });
+    console.log(`  User already exists (password refreshed): ${user}`);
+  } else {
+    await systemDb.createUser(user, password);
+    console.log(`  Created user: ${user}`);
+  }
 }
 
 /**

@@ -529,7 +529,7 @@
       "chart": "retrieval-service",
       "mayDiffer": {
         "ARANGO_URL": "in-cluster Service DNS instead of the Compose service name",
-        "ARANGO_PASSWORD": "Compose resolves the credential from the deployment env (the RETRIEVAL_SERVICE_ARANGO_PASSWORD override over the shared corpus credential); the chart reads the arango-root-secret Secret the same row the legacy retriever's template reads — same credential class, different delivery. The dedicated user and its Secret land with slice #2457",
+        "ARANGO_PASSWORD": "Compose resolves the credential from the deployment env (RETRIEVAL_SERVICE_ARANGO_PASSWORD); the chart reads the same per-service user from arango-retrieval-service-secret (#2457). Same user, different Secret delivery.",
         "ARANGO_DB": "the chart's ArangoDB instance serves _system, Compose uses a dedicated genie-ai database - the same adaptation the other services' ARANGO_DB row carries (data.arangodb.database)",
         "TEI_EMBEDDING_ENDPOINT": "the chart reaches the embedding model through the OPEA tier's GPU block (the in-cluster Service, or the external node's path); Compose names the compose service",
         "TEI_RERANKING_ENDPOINT": "the chart reaches the reranking model through the OPEA tier's GPU block (the in-cluster Service, or the external node's path); Compose names the compose service",

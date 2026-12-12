@@ -451,10 +451,6 @@ data:
         user: retrieval-service
         secretName: arango-retrieval-service-secret
         passwordKey: RETRIEVAL_SERVICE_ARANGO_PASSWORD
-      retriever:
-        user: retrieval-service
-        secretName: arango-retrieval-service-secret
-        passwordKey: RETRIEVAL_SERVICE_ARANGO_PASSWORD
       okfServer:
         user: okf-server
         secretName: arango-okf-server-secret

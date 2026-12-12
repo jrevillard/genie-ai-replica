@@ -80,13 +80,9 @@ if (require.main === module) {
       logger.warn('OKF schema not reachable yet, retrying', { attempt, error: err.message });
       return new Promise((resolve) => setTimeout(resolve, 3000 * attempt)).then(() => demand(attempt + 1));
     });
-  demand()
-    .then((collections) => logger.info('OKF control-plane schema present', { collections }))
-    .catch((err) => {
-      logger.error('OKF schema not provisioned', { error: err.message });
-      process.exit(1);
-    })
-    .then(() => {
+  demand().then(
+    (collections) => {
+      logger.info('OKF control-plane schema present', { collections });
       app.listen(PORT, () => logger.info(`OKF Server listening on port ${PORT}`));
       // Story 2.9.4: the ingestion worker drains Pending OKF files docs
       // (crawlWorker pattern). Opt-out via OKF_INGEST_WORKER_ENABLED=false.
@@ -139,7 +135,12 @@ if (require.main === module) {
       windowRefresh.ready.catch((err) =>
         logger.error('OKF ceiling window probe failed (non-fatal)', { error: err.message })
       );
-    });
+    },
+    (err) => {
+      logger.error('OKF schema not provisioned', { error: err.message });
+      process.exit(1);
+    }
+  );
 }
 
 module.exports = { createApp };

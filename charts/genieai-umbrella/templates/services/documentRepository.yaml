@@ -3,9 +3,10 @@
     - the ArangoDB Service from the data tier (kube-arangodb operator owns
       the Service name — the hostname comes from the arangoHost helper
       which honors .Values.data.arangodb.mode)
-    - the `arango-root-secret` Secret in this namespace, operator-provided
-      via their secret backend of choice; supplies ARANGO_PASSWORD via
-      secretKeyRef below
+    - the `arango-document-repository-secret` Secret in this namespace,
+      operator-provided via their secret backend of choice; supplies
+      ARANGO_PASSWORD via secretKeyRef below (the per-service user's
+      credential, #2457 - never the root Secret)
   Both prerequisites are required for this Deployment's pods to schedule
   and become ready.
 */ -}}{{- $services := .Values.services | default dict -}}

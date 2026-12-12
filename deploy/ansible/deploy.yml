@@ -1052,6 +1052,7 @@
         | reject('search', 'backend-init')
         | reject('search', 'secrets-ssl-init')
         | reject('search', 'agent-run-store-migrations')
+        | reject('search', 'provision-service-users')
         | reject('search', '0/0')
         | select('search', '(^|\s)0/\d')
         | length == 0
@@ -1083,6 +1084,22 @@
       retries: "{{ (deploy_stabilization_timeout | int) // 30 }}"
       delay: 30
       when: (agent_enabled | default('0') | string | trim) == '1'
+
+    - name: Verify the per-service-users one-shot completed successfully (#2457)
+      # Same shape as the agent run-store check above: the replica gate
+      # exempts the one-shot BY NAME (it completes and sits at 0/1 forever),
+      # which cannot tell a COMPLETED one-shot from a FAILED one - and a
+      # failed provisioning leaves every served service without its Arango
+      # user. The NEWEST task only, and the state string Docker actually
+      # prints ("Complete ...").
+      ansible.builtin.shell: >
+        docker service ps {{ stack_name }}_provision-service-users
+        --format '{{ "{{" }}.CurrentState{{ "}}" }}' | head -n 1
+      register: provision_service_users_tasks
+      changed_when: false
+      until: provision_service_users_tasks.stdout | default('') is search('Complete')
+      retries: "{{ (deploy_stabilization_timeout | int) // 30 }}"
+      delay: 30
 
     - name: Smoke test - backend health
       ansible.builtin.uri:

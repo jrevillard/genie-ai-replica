@@ -8,11 +8,13 @@ flips anything - it measures and reports.
 
 WHERE IT MEASURES: the retrieval path the platform serves is
 ``components/retrieval-service`` - its ``ArangoCorpusAdapter.dense_search`` is
-the exact scan the deployment answers with today. This script imports that
-adapter's own ``_score_func`` and AQL shape by driving the adapter for the
-exact leg, and runs ``APPROX_NEAR_COSINE`` over the same collection for the
-approximate leg, so a later refactor of the served path moves the script with
-it.
+the exact scan the deployment answers with today. This script reads the
+adapter's score function (``_score_func``) so the exact leg ranks exactly as
+the served scan does, and runs the matching ``APPROX_NEAR_*`` over the same
+collection for the approximate leg. The exact AQL here is a reduced copy of
+the served one (no filter clause, no threshold): a change to the served
+ranking must be mirrored here, and the metric agreement is pinned by
+reading the adapter rather than restating it.
 
 WHY nLists MATTERS (measured on the forge venue, 2026-12-12): the live
 ``GRAPH_SOURCE.vector_index`` carries ``nLists: 1, defaultNProbe: 1``. With
@@ -56,12 +58,16 @@ def recall_at_k(exact: list, approx: list, k: int) -> float:
 
 def percentile_nearest_rank(values: list, pct: float) -> float:
     """The nearest-rank percentile (no interpolation): the smallest value
-    whose rank covers pct% of the samples. pct in (0, 100]."""
-    if not values:
-        return 0.0
-    ordered = sorted(values)
-    rank = max(1, int(-(-pct * len(ordered) // 100)))  # ceil
-    return ordered[min(rank, len(ordered)) - 1]
+    whose rank covers pct% of the samples. pct in (0, 100]. The ONE
+    implementation lives in the protocol harness; this only adapts its
+    None-for-empty to 0.0 (the summary's neutral value)."""
+    # The suite runs from the repo root (pytest) or the script's own dir:
+    # tests/rag-benchmarks (the protocol package's root) is one level up
+    # from eval/.
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from protocol.coexistence import _percentile
+
+    return _percentile(sorted(values), pct) or 0.0
 
 
 def summarize(rows: list, thresholds: dict = THRESHOLDS) -> dict:
@@ -222,8 +228,9 @@ def _main(argv=None) -> int:
         if degenerate:
             report["degenerate"] = True
             print("degenerate index (nLists<=1): recall 1.0 is a tautology, verdict no-data", file=sys.stderr)
-        with open(args.out, "w") as handle:
-            json.dump(report, handle, indent=2)
+        from harness import write_json
+
+        write_json(args.out, report)
         print(json.dumps(report, indent=2))
         # Distinct codes: a caller reading only the exit code must not take a
         # no-data (or degenerate) run for an accepted delta.

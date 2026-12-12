@@ -78,6 +78,8 @@ const EXTRA_COLLECTIONS = [
   'okf_head_test_runs'
 ];
 
+const shape = (i) => JSON.stringify({ type: i.type, fields: i.fields || [], unique: !!i.unique, sparse: !!i.sparse });
+
 async function ensure(db, name, indexes) {
   const col = db.collection(name);
   if (!(await col.exists())) await col.create();
@@ -108,7 +110,6 @@ module.exports = {
     for (const [name, idxs] of Object.entries(EXTERNAL_INDEXES)) {
       const col = db.collection(name);
       if (!(await col.exists())) continue;
-      const shape = (i) => JSON.stringify({ type: i.type, fields: i.fields || [], unique: !!i.unique, sparse: !!i.sparse });
       const existing = (await col.indexes()) || [];
       for (const idx of idxs) {
         if (existing.some((i) => shape(i) === shape(idx))) continue;

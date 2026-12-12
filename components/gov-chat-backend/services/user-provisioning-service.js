@@ -4,6 +4,7 @@ const { aql } = require('arangojs');
 const { randomUUID } = require('crypto');
 const { logger, dbService, erasureTombstoneKey } = require('../shared-lib');
 const { createRedisCacheClient } = require('../src/adapters/redis/cache-client');
+const { createUserDeletionStore } = require('../src/adapters/arangodb/user-deletion-store');
 const keycloakAuthService = require('./keycloak-auth-service');
 
 /**
@@ -74,6 +75,28 @@ function getDb() {
     });
   }
   return _dbPromise;
+}
+
+/**
+ * The user-deletion-store port's connector, one per resolved Arango handle
+ * (a WeakMap, so a fresh handle in a test or a reconnect gets its own) and
+ * shape-checked when it is wired (the sibling services' lifecycle).
+ */
+const USER_DELETION_STORE_METHODS = ['findErasedTombstone', 'removeUser', 'markDeleted'];
+let _deletionStores = new WeakMap();
+
+function deletionStoreFor(db) {
+  let store = _deletionStores.get(db);
+  if (!store) {
+    store = createUserDeletionStore({ getDb: () => db });
+    for (const method of USER_DELETION_STORE_METHODS) {
+      if (typeof store[method] !== 'function') {
+        throw new TypeError(`user-deletion-store does not implement the port (${method})`);
+      }
+    }
+    _deletionStores.set(db, store);
+  }
+  return store;
 }
 
 /**
@@ -227,21 +250,6 @@ function publishInvalidation(issSub) {
 let _initialized = false;
 
 /**
- * The erasure tombstone lookup — the single definition of the filter that
- * recognizes an erased subject. Used both by the entry check in _doProvision
- * and its post-UPSERT re-check; the two MUST stay identical.
- * @param {string} erasedKey - SHA-256 digest of the token's iss_sub
- * @returns {Object} aql query
- */
-function tombstoneLookup(erasedKey) {
-  return aql`
-    FOR u IN users
-      FILTER u.iss_sub == null AND u.deleted == true AND u.erased_key == ${erasedKey}
-      RETURN u
-  `;
-}
-
-/**
  * The reactivation gate (#1438) — the single statement of the policy shared
  * by both write paths that clear the deleted flag (the legacy-migration
  * UPDATE and the deleted-check UPSERT). Keycloak is the authoritative source
@@ -285,6 +293,7 @@ const userProvisioningService = {
     _cache.clear();
     _locks.clear();
     _dbPromise = null;
+    _deletionStores = new WeakMap();
     _lastRevalWarnAt = 0;
     _initialized = false;
     _cacheEpoch = 0;
@@ -506,8 +515,7 @@ const userProvisioningService = {
     // see initialize()). The erased document is returned as-is
     // (deleted: true) — the middleware answers 403 for deleted users.
     const erasedKey = erasureTombstoneKey(issSub);
-    const erasedCursor = await db.query(tombstoneLookup(erasedKey));
-    const erasedUser = await erasedCursor.next();
+    const erasedUser = await deletionStoreFor(db).findErasedTombstone(erasedKey);
     if (erasedUser) {
       // Log the tombstone digest prefix only — persisting the erased iss_sub
       // here would re-materialize the identity this check exists to protect.
@@ -633,14 +641,13 @@ const userProvisioningService = {
     // UPDATE it may have refreshed a racer's duplicate. Either way the result
     // document is removed (the erasure never sees it — it carries a new _key)
     // and the erased document is served instead.
-    const recheckCursor = await db.query(tombstoneLookup(erasedKey));
-    const erasedInWindow = await recheckCursor.next();
+    const erasedInWindow = await deletionStoreFor(db).findErasedTombstone(erasedKey);
     if (erasedInWindow) {
       logger.info(
         `[UserProvisioning] Removed a provision written for an erased user (tombstone ${erasedKey.substring(0, 12)})`
       );
       try {
-        await db.query(aql`REMOVE { _key: ${user._key} } IN users`);
+        await deletionStoreFor(db).removeUser(user._key);
       } catch (removeError) {
         // A concurrent waiter may have removed it first (error 1202) — the
         // erasure wins either way; never 500 an erased caller for losing it.
@@ -694,16 +701,7 @@ const userProvisioningService = {
     const db = await dbService.getConnection('default');
     const now = new Date().toISOString();
 
-    const cursor = await db.query(
-      aql`
-        FOR u IN users
-          FILTER u.iss_sub == ${issSub}
-          UPDATE u WITH { deleted: true, deletedAt: ${now}, updatedAt: ${now} } IN users
-          RETURN NEW
-      `
-    );
-
-    const result = await cursor.next();
+    const result = await deletionStoreFor(db).markDeleted(issSub, now);
     // Invalidate only AFTER the UPDATE committed — a broadcast sent before
     // it lets another replica evict, re-provision (its deleted-check still
     // misses) and re-cache the still-active profile, recreating the very

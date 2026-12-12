@@ -100,6 +100,18 @@ describe('userProvisioningService', () => {
       expect(result).toEqual(newUser);
     });
 
+    it('looks the erasure tombstone up through the deletion store, by the bound digest', async () => {
+      mockCursor.next.mockResolvedValue({ new: { _key: 'users/1' }, old: null });
+
+      await userProvisioningService.provisionUser({ ...mockJwtPayload, iss_sub: ISS_SUB });
+
+      const tombstoneQuery = mockQuery.mock.calls[0][0];
+      expect(tombstoneQuery.strings.join('')).toContain('u.erased_key == ');
+      expect(tombstoneQuery.values).toContain(
+        require('../../shared/lib/erasure-tombstone').erasureTombstoneKey(ISS_SUB)
+      );
+    });
+
     it('should update mutable fields and preserve createdAt for existing user', async () => {
       const existingUser = {
         _key: 'users/456',

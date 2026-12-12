@@ -185,10 +185,19 @@ def ancestry_cut(sha):
     if rc != 0 or not path:
         return False
     try:
-        with open(path, encoding="utf-8") as handle:
-            return sha in {line.strip() for line in handle}
+        # errors="replace": the file holds hex, but a byte that is not
+        # UTF-8 must not make this function raise — a gate that dies on
+        # a malformed file has no verdict to give.
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            roots = {line.strip().lower() for line in handle}
     except OSError:
         return False
+    # The base arrives as a full SHA from the pipeline, but the
+    # comparison is done on the RESOLVED commit (and case-folded): a
+    # non-canonical SHA would otherwise slip past the guard silently.
+    rc, full = git("rev-parse", "--verify", f"{sha}^{{commit}}")
+    candidate = (full if rc == 0 and full else sha).strip().lower()
+    return candidate in roots
 
 
 def chart_commits():

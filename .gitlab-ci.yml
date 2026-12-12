@@ -6223,16 +6223,20 @@ chart:lint:
     # diff-base range), and a range that outgrows the bound is a LOUD
     # gate failure naming the bound, not a silent pass.
     #
-    # The diff base ITSELF comes FIRST. A base older than the deepened
-    # window (a long-lived branch) is absent from the object store, and
-    # the range that IS the change cannot be read without it. Fetched
-    # by NAME, DEEPENED (not --depth: a depth fetch cuts the ancestry
-    # the diff-base range EXCLUDES, and the range would then carry the
-    # shared history with the target branch — the cross-branch
-    # laundering the gate's own comment names). The 2.1 GB blob the
-    # variables block exists to avoid sits deeper than any of these
-    # windows.
-    - 'if [ -n "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ]; then git fetch --quiet --deepen="$CHART_HISTORY_DEPTH" origin "$CI_MERGE_REQUEST_DIFF_BASE_SHA" || echo "warning: could not fetch the diff base $CI_MERGE_REQUEST_DIFF_BASE_SHA from origin (for a merge request from a fork the base lives in the target project — the next step fetches it there)"; fi'
+    # The TARGET BRANCH comes first, deepened from its tip. The diff
+    # base is an ancestor of that tip (it is the merge-base with this
+    # change), so deepening the branch brings the base AND its ancestry
+    # — the ancestry the diff-base range EXCLUDES, and which a depth
+    # fetch cuts (the range would then carry the shared history with
+    # the target branch: the cross-branch laundering the gate's own
+    # comment names). The branch is fetched BY NAME because a fetch of
+    # a SHA walks that SHA's ancestry to the REPOSITORY ROOT and brings
+    # the root's blobs with it — the 2.1 GB one the variables block
+    # exists to avoid. The window is bounded at CHART_HISTORY_DEPTH
+    # commits from the tip: a base further back than that is absent,
+    # and the gate says so rather than judging a range it cannot
+    # certify.
+    - 'if [ -n "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}" ]; then git fetch --quiet --deepen="$CHART_HISTORY_DEPTH" origin "+refs/heads/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME:refs/remotes/origin/target" || echo "warning: could not fetch the target branch $CI_MERGE_REQUEST_TARGET_BRANCH_NAME from origin (for a merge request from a fork the branch lives in the target project — the next step fetches it there)"; fi'
     # A merge request from a FORK has its diff base in the TARGET
     # project while the checkout's origin is the fork. The target is
     # fetched anonymously (a public target needs no credential), and
@@ -6244,7 +6248,7 @@ chart:lint:
     # does not run at all (the paths are equal there). A private
     # target that refuses both fetches leaves the base absent, and the
     # gate says so.
-    - 'if [ -n "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ] && [ -n "${CI_MERGE_REQUEST_PROJECT_PATH:-}" ] && [ "${CI_MERGE_REQUEST_PROJECT_PATH}" != "${CI_PROJECT_PATH:-}" ]; then git fetch --quiet --deepen="$CHART_HISTORY_DEPTH" "${CI_SERVER_URL}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$CI_MERGE_REQUEST_DIFF_BASE_SHA" || git fetch --quiet --deepen="$CHART_HISTORY_DEPTH" "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$CI_MERGE_REQUEST_DIFF_BASE_SHA" || echo "warning: could not fetch the diff base $CI_MERGE_REQUEST_DIFF_BASE_SHA from the target project"; fi'
+    - 'if [ -n "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}" ] && [ -n "${CI_MERGE_REQUEST_PROJECT_PATH:-}" ] && [ "${CI_MERGE_REQUEST_PROJECT_PATH}" != "${CI_PROJECT_PATH:-}" ]; then git fetch --quiet --deepen="$CHART_HISTORY_DEPTH" "${CI_SERVER_URL}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "+refs/heads/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME:refs/remotes/origin/target" || git fetch --quiet --deepen="$CHART_HISTORY_DEPTH" "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "+refs/heads/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME:refs/remotes/origin/target" || echo "warning: could not fetch the target branch $CI_MERGE_REQUEST_TARGET_BRANCH_NAME from the target project"; fi'
     - git fetch --quiet --deepen=50 origin "+refs/heads/*:refs/remotes/origin/*"
     - git fetch --quiet --deepen="$CHART_HISTORY_DEPTH" origin "$CI_COMMIT_SHA" || true
     - python3 scripts/ci/chart-version-check.py charts/genieai-umbrella

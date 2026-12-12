@@ -46,13 +46,10 @@ jest.mock('@/services/crawlerToOkfService', () => ({
   default: { convertCrawlToOkf: jest.fn() }
 }));
 
-('use strict');
-
 /**
- * STAGE 1 (header mocks) — inserted into
- * src/__tests__/store/modules/okf-browser.test.js after the existing
- * jest.mock blocks, before `const Vuex = require('vuex')`, by the wave
- * script. The describe additions live in the ADDITION stage file.
+ * #2594 — the translation seam under test. mockI18n carries the active
+ * locale; existing suites run under 'en' (the gate closed — zero translate
+ * calls), the translation describe at the tail flips it.
  */
 
 // #2594 — the translation seam. mockI18n carries the active locale; existing
@@ -65,9 +62,17 @@ const mockTranslateConceptBody = jest.fn();
 
 jest.mock('@/i18n', () => ({
   __esModule: true,
+  // The REAL vue-i18n 9 createI18n() object: locale lives on .global (the
+  // legacy composer; main.js reads/writes i18n.global.locale). The mock
+  // mirrors that shape — a mock shaped any other way greens a helper that
+  // reads the wrong path (it did: the first cut read the root .locale and
+  // every translation test passed while production would have short-circuited
+  // to 'en' forever).
   default: {
-    get locale() {
-      return mockI18n.locale;
+    global: {
+      get locale() {
+        return mockI18n.locale;
+      }
     }
   }
 }));
@@ -474,15 +479,6 @@ describe('okf store — browser history (issue #1836: the browser has back/forwa
     expect(b.historyIndex).toBe(1);
   });
 });
-
-('use strict');
-
-/**
- * STAGE 2 (store RED additions) — appended to
- * src/__tests__/store/modules/okf-browser.test.js by the wave script.
- * The mock declarations + jest.mock calls live in the HEADER file; this
- * block is the describe only.
- */
 
 // ── #2594 — the browser slice translates what it shows ──────────────────────
 describe('okf store — browser slice translation (#2594)', () => {

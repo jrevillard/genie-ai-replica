@@ -59,11 +59,18 @@ describe('okfTranslationService — translateConceptBody', () => {
     const svc = loadFresh();
     mockPost.mockReturnValue(okResponse({ translated_markdown: '## Bonjour' }));
     const res = await svc.translateConceptBody('r1', 'c1', '## Hello', 'fr');
-    expect(mockPost).toHaveBeenCalledWith('translate/markdown', {
-      markdown: '## Hello',
-      source_lang: 'en',
-      target_lang: 'fr'
-    });
+    expect(mockPost).toHaveBeenCalledWith(
+      'translate/markdown',
+      {
+        markdown: '## Hello',
+        source_lang: 'en',
+        target_lang: 'fr'
+      },
+      // silent: the interceptor's error toast stays off — a refused or dead
+      // translator is an EXPECTED fallback here (the FAQ precedent never
+      // toasted). timeout: a hung translator must not park the spinner.
+      { silent: true, timeout: 60000 }
+    );
     expect(res).toEqual({ ok: true, text: '## Bonjour' });
   });
 
@@ -74,11 +81,14 @@ describe('okfTranslationService — translateConceptBody', () => {
     expect(res).toEqual({ ok: false, text: '## Hello' });
   });
 
-  test('an HTTP failure keeps the English original and reports ok:false', async () => {
+  test('an HTTP failure keeps the English original, reports ok:false, and leaves a trace', async () => {
     const svc = loadFresh();
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     mockPost.mockReturnValue(Promise.reject(new Error('network down')));
     const res = await svc.translateConceptBody('r1', 'c1', '## Hello', 'fr');
     expect(res).toEqual({ ok: false, text: '## Hello' });
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   test('a 400 refusal (unsupported language) keeps the original, no throw', async () => {
@@ -135,11 +145,15 @@ describe('okfTranslationService — translateTitles (tree rows, batch)', () => {
     const svc = loadFresh();
     mockPost.mockReturnValue(okResponse({ translated_texts: ['Salut', 'Monde'] }));
     const res = await svc.translateTitles(['Hello', 'World'], 'fr');
-    expect(mockPost).toHaveBeenCalledWith('translate', {
-      texts: ['Hello', 'World'],
-      source_lang: 'en',
-      target_lang: 'fr'
-    });
+    expect(mockPost).toHaveBeenCalledWith(
+      'translate',
+      {
+        texts: ['Hello', 'World'],
+        source_lang: 'en',
+        target_lang: 'fr'
+      },
+      { silent: true, timeout: 60000 }
+    );
     expect(res).toEqual([
       { ok: true, text: 'Salut' },
       { ok: true, text: 'Monde' }

@@ -24,6 +24,19 @@ import httpService from './httpService';
 /** The FAQ constant — see the module doc. */
 export const SOURCE_LANG = 'en';
 
+/**
+ * Bounded wait per translation call. Concept bodies run two orders larger
+ * than the FAQ body this call shape was built for, and a hung translator
+ * must never park the reader's spinner: a call that exceeds the budget is
+ * a fallback (the English original, kept) like any other failure.
+ */
+const TRANSLATE_TIMEOUT_MS = 60000;
+
+/** The options every call carries: the interceptor's error toast stays off
+ * (a refused or dead translator is an EXPECTED fallback here — the FAQ
+ * precedent never toasted) and the wait is bounded. */
+const CALL_OPTIONS = { silent: true, timeout: TRANSLATE_TIMEOUT_MS };
+
 /** True only for a locale the browser should translate INTO. */
 export function needsTranslation(locale) {
   return typeof locale === 'string' && locale !== '' && locale !== SOURCE_LANG;
@@ -48,21 +61,30 @@ export async function translateConceptBody(repoId, conceptId, markdown, locale) 
   if (!needsTranslation(locale) || !markdown) return { ok: false, text: markdown || '' };
   const key = `${locale}:${repoId}:${conceptId}`;
   const hit = bodyMemo.get(key);
-  if (hit) return hit;
+  // A COPY — the memo entry must not alias into a caller that mutates the
+  // result (translateTitles has always copied; this arm matches it).
+  if (hit) return { ...hit };
   let result;
   try {
-    const res = await httpService.post('translate/markdown', {
-      markdown,
-      source_lang: SOURCE_LANG,
-      target_lang: locale
-    });
+    const res = await httpService.post(
+      'translate/markdown',
+      { markdown, source_lang: SOURCE_LANG, target_lang: locale },
+      CALL_OPTIONS
+    );
     const translated = res && res.data && res.data.translated_markdown;
     result =
       typeof translated === 'string' && translated.length > 0
         ? { ok: true, text: translated }
         : { ok: false, text: markdown };
-  } catch {
-    // The refusal and the outage land in the same arm: the original, kept.
+  } catch (err) {
+    // The refusal and the outage land in the same arm: the original, kept
+    // — but the failure leaves a trace (ops needs to tell a dead backend
+    // from an unsupported locale).
+    console.warn(
+      `[okfTranslationService] translate/markdown failed for ${repoId}/${conceptId}:`,
+      (err && err.status) || 'no status',
+      (err && err.message) || err
+    );
     result = { ok: false, text: markdown };
   }
   if (result.ok) bodyMemo.set(key, result);
@@ -94,14 +116,19 @@ export async function translateTitles(titles, locale) {
   if (pending.length > 0) {
     let translated = null;
     try {
-      const res = await httpService.post('translate', {
-        texts: pending,
-        source_lang: SOURCE_LANG,
-        target_lang: locale
-      });
+      const res = await httpService.post(
+        'translate',
+        { texts: pending, source_lang: SOURCE_LANG, target_lang: locale },
+        CALL_OPTIONS
+      );
       const rows = res && res.data && res.data.translated_texts;
       translated = Array.isArray(rows) ? rows : null;
-    } catch {
+    } catch (err) {
+      console.warn(
+        '[okfTranslationService] batch title translate failed:',
+        (err && err.status) || 'no status',
+        (err && err.message) || err
+      );
       translated = null;
     }
     pending.forEach((t, i) => {

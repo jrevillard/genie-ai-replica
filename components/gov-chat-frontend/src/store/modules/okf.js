@@ -3148,7 +3148,11 @@ let i18nInstance;
 function browserLocale() {
   try {
     if (!i18nInstance) i18nInstance = require('@/i18n').default;
-    return i18nInstance.locale || 'en';
+    // vue-i18n 9: the createI18n() object carries NO top-level locale — the
+    // active locale lives on .global (the legacy composer; main.js reads and
+    // writes i18n.global.locale). Reading the root .locale yields undefined
+    // and the gate would close forever (the review-round 1 finding).
+    return (i18nInstance.global && i18nInstance.global.locale) || 'en';
   } catch {
     return 'en';
   }

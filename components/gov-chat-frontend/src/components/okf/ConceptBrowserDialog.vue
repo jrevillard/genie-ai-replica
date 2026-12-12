@@ -321,6 +321,18 @@ export default {
     }
   },
   watch: {
+    // #2594 — a locale switch mid-session re-opens the SAME browser fresh
+    // in the new locale: the memos are locale-scoped, so already-translated
+    // content comes back free, and no row ever renders in a stale language.
+    // The session restarts (history + the sticky fallback flag reset) — a
+    // language change is a new reading session, not a patch over the old one.
+    '$i18n.locale'(next, prev) {
+      if (next === prev || !this.visible || !this.browser.repoId) return;
+      this.$store.dispatch('okf/openConceptBrowser', {
+        repoId: this.browser.repoId,
+        conceptId: this.browser.startConceptId || undefined
+      });
+    },
     // Leaving a concept: remember where the reader was in it (#1836).
     selectedConceptId(next, prev) {
       if (prev && this.$refs.markdownEl) {

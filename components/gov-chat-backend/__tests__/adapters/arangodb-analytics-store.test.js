@@ -126,6 +126,93 @@ describe('adapters/arangodb analytics-store — monthly records', () => {
   });
 });
 
+describe('adapters/arangodb analytics-store — dashboard aggregate', () => {
+  it('probes with one trivial read and returns the row it answered', async () => {
+    const db = fakeDb({ test: 'Connection is working' });
+    const store = createAnalyticsStore({ getDb: () => db });
+
+    await expect(store.probe()).resolves.toEqual({ test: 'Connection is working' });
+
+    expect(db.query).toHaveBeenCalledTimes(1);
+    expect(db.query.mock.calls[0][0]).toContain('RETURN {');
+  });
+
+  it('probes to null when the store answers nothing', async () => {
+    const store = createAnalyticsStore({ getDb: () => fakeDb(undefined) });
+
+    await expect(store.probe()).resolves.toBeNull();
+  });
+
+  it('summarizes the window in one query over the analytics collection', async () => {
+    const summary = { queries: { total: 5 }, categories: [], feedback: {}, users: {}, topQueries: [] };
+    const db = fakeDb(summary);
+    const store = createAnalyticsStore({ getDb: () => db });
+
+    await expect(store.summarizeDashboard('2026-01-01T00:00:00.000Z', '2026-02-01T00:00:00.000Z')).resolves.toEqual(
+      summary
+    );
+
+    expect(db.query).toHaveBeenCalledTimes(1);
+    const [query, bindVars] = db.query.mock.calls[0];
+    expect(bindVars).toEqual({ startDate: '2026-01-01T00:00:00.000Z', endDate: '2026-02-01T00:00:00.000Z' });
+    // The collection name is literal AQL text, not a bind parameter.
+    expect(query).toContain('FOR a IN analytics');
+    expect(query).toContain("a.type == 'query'");
+    expect(query).toContain("a.type == 'feedback'");
+  });
+
+  it('passes the aggregate row through unchanged', async () => {
+    const db = fakeDb();
+    const row = { sentinel: true };
+    db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue([row]) });
+    const store = createAnalyticsStore({ getDb: () => db });
+
+    await expect(store.summarizeDashboard('a', 'b')).resolves.toBe(row);
+  });
+});
+
+describe('adapters/arangodb analytics-store — activity series', () => {
+  it.each([
+    ['hourly', '%Y-%m-%dT%H:00:00Z'],
+    ['daily', '%Y-%m-%d'],
+    ['weekly', '%Y-W%W'],
+    ['monthly', '%Y-%m'],
+    ['quarterly', '%Y-%m-%d'],
+    ['toString', '%Y-%m-%d']
+  ])('groups the %s interval with its DATE_FORMAT token', async (interval, dateFormat) => {
+    const rows = [{ date: '2026-01-15', totalQueries: 10, uniqueUsers: 3 }];
+    const db = fakeDb();
+    db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue(rows) });
+    const store = createAnalyticsStore({ getDb: () => db });
+
+    await expect(store.listQueryActivityByBucket('s', 'e', interval)).resolves.toEqual(rows);
+
+    const [query, bindVars] = db.query.mock.calls[0];
+    expect(bindVars).toEqual({ startDate: 's', endDate: 'e', dateFormat });
+    expect(query).toContain('FOR q IN queries');
+    expect(query).toContain('DATE_FORMAT(q.timestamp, @dateFormat)');
+    expect(query).toContain('UNIQUE(groups[*].q.userId)');
+  });
+});
+
+describe('adapters/arangodb analytics-store — category satisfaction', () => {
+  it('binds the period bounds and returns one average per category', async () => {
+    const rows = [{ categoryId: 'cat1', average: 4 }];
+    const db = fakeDb();
+    db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue(rows) });
+    const store = createAnalyticsStore({ getDb: () => db });
+
+    await expect(store.listCategorySatisfaction(1000, 2000)).resolves.toEqual(rows);
+
+    const [query, bindVars] = db.query.mock.calls[0];
+    expect(bindVars).toEqual({ from: 1000, to: 2000 });
+    expect(query).toContain('FOR q IN queries');
+    expect(query).toContain('q.userFeedback.rating != null');
+    expect(query).toContain('DATE_TIMESTAMP(q.timestamp) >= @from AND DATE_TIMESTAMP(q.timestamp) <= @to');
+    expect(query).toContain('COLLECT categoryId = q.categoryId');
+  });
+});
+
 describe('adapters/arangodb analytics-store — saveRecord', () => {
   it('writes the identity-keyed record in one atomic upsert', async () => {
     const db = fakeDb();

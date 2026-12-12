@@ -654,7 +654,9 @@ def _code_text(path: Path, *, keep_docstrings: bool = False) -> str:
     states as often as a message does.
     """
 
-    source = path.read_text(encoding="utf-8")
+    # Lenient decode: a stray byte in a module must not abort the scan
+    # (the replacement characters are scanned like any other text).
+    source = path.read_text(encoding="utf-8", errors="replace")
     lines = source.splitlines(keepends=True)
     docstrings = _docstring_lines(source)
     try:
@@ -1238,18 +1240,28 @@ _LICENCE_HEADER = (
 _HEADER_EXCEPTIONS = {"pipelines/__init__.py"}
 
 
-def _module_text(path: Path) -> str:
-    """The module's source, decoded leniently: a stray byte must not
-    crash the gate — it must REPORT the module, not abort the scan."""
+def _module_text(path: Path) -> str | None:
+    """The module's source, or ``None`` when it is not valid UTF-8.
 
-    return path.read_text(encoding="utf-8", errors="replace")
+    A stray byte must not crash the gate: the module is REPORTED (a
+    source Python cannot read is not a source the convention can be
+    checked on), not silently accepted.
+    """
+
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return None
 
 
 def _opens_on_docstring(path: Path) -> bool:
     """True when the module's first statement is its docstring."""
 
+    text = _module_text(path)
+    if text is None:
+        return False
     try:
-        body = ast.parse(_module_text(path)).body
+        body = ast.parse(text).body
     except SyntaxError:
         return False
     return bool(body) and _is_docstring_statement(body[0])
@@ -1273,18 +1285,20 @@ def _header_offenders(root: Path, exceptions: set[str]) -> tuple[list[str], list
     for path in sorted(root.rglob("*.py")):
         relative = path.relative_to(root).as_posix()
         parts = relative.split("/")
-        # A hidden directory at ANY depth is not the component's tree (a
-        # developer's ``.venv`` or an unpacked ``site-packages``): the
-        # graph this file's other rules read excludes them at any depth.
-        if any(part.startswith(".") for part in parts):
+        # Not the component's tree: a hidden directory at ANY depth (a
+        # developer's ``.venv``) and a ``__pycache__`` are the graph's
+        # own exclusions — a vendored module is not a module of the
+        # component, and reporting it would be red locally and green in
+        # CI for a reason unrelated to the code.
+        if any(part.startswith(".") for part in parts) or "__pycache__" in parts:
             continue
         found.add(relative)
-        opens_on_header = _module_text(path).startswith(_LICENCE_HEADER)
+        text = _module_text(path)
         if relative in exceptions:
-            if opens_on_header or not _opens_on_docstring(path):
+            if text is None or text.startswith(_LICENCE_HEADER) or not _opens_on_docstring(path):
                 stale.append(relative)
             continue
-        if not opens_on_header:
+        if text is None or not text.startswith(_LICENCE_HEADER):
             offenders.append(relative)
     stale.extend(sorted(exceptions - found))
     return offenders, sorted(stale)
@@ -1347,3 +1361,34 @@ def test_the_header_rule_catches_the_shapes_it_catches(tmp_path: Path) -> None:
     offenders, stale = _header_offenders(tmp_path, {"pkg/exempt.py"})
     assert offenders == ["pkg/offender.py"]
     assert stale == ["pkg/exempt.py"]
+
+
+def test_the_header_rule_ignores_a_vendored_tree_at_any_depth(tmp_path: Path) -> None:
+    """A hidden directory at ANY depth is not the component's tree.
+
+    A developer's ``.venv`` (or an unpacked ``site-packages``) under the
+    component must not turn every vendored module into an offender: that
+    is red locally and green in CI for a reason unrelated to the code.
+    """
+
+    (tmp_path / "pkg" / ".venv" / "lib").mkdir(parents=True)
+    (tmp_path / "pkg" / ".venv" / "lib" / "vendored.py").write_text("import os\n", encoding="utf-8")
+    (tmp_path / "pkg" / "keep.py").write_text(_LICENCE_HEADER + "x = 1\n", encoding="utf-8")
+
+    offenders, stale = _header_offenders(tmp_path, set())
+    assert offenders == []
+    assert stale == []
+
+
+def test_the_header_rule_reports_a_module_it_cannot_decode(tmp_path: Path) -> None:
+    """A stray byte must not crash the gate: the module is REPORTED.
+
+    A source Python cannot read is not a source the convention can be
+    checked on — the gate names it instead of accepting it in silence.
+    """
+
+    (tmp_path / "bad.py").write_bytes(b"# \xff\xfe not utf-8\n")
+
+    offenders, stale = _header_offenders(tmp_path, set())
+    assert offenders == ["bad.py"]
+    assert stale == []

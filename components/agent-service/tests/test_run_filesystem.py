@@ -203,3 +203,12 @@ def test_a_glob_pattern_escaping_the_root_is_refused_as_a_pattern():
     fs = RunFilesystem()
     with pytest.raises(ValueError, match="pattern"):
         fs.glob("../*.md")
+
+
+def test_an_empty_glob_pattern_is_refused_as_a_pattern():
+    """A pattern that names nothing is refused too — the message says a
+    pattern must NAME something, so it is honest for the empty pattern as
+    well as for the escaping one."""
+    fs = RunFilesystem()
+    with pytest.raises(ValueError, match="pattern"):
+        fs.glob("")

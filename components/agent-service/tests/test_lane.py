@@ -18,6 +18,7 @@ import pytest
 from fixtures.store_fake import FakeStoreDb
 
 from agent.lane import LaneBusyError, LaneConfigError
+from capabilities.adapters import lane as lane_module
 from capabilities.adapters.lane import ArangoAdmissionLane
 
 
@@ -376,5 +377,37 @@ def test_the_run_end_release_does_not_drop_a_claim_that_replaced_its_own():
         lane._release = reclaiming_release
         await ctx.__aexit__(None, None, None)
         assert lane._held.get("0") == "replica-b:other-claim", "the run-end release dropped a claim it did not release"
+
+    asyncio.run(scenario())
+
+
+def test_the_belt_stops_retrying_when_its_budget_is_spent(monkeypatch):
+    """The belt's budget bounds the WHOLE belt, not each claim.
+
+    The store's own call bound (10 s) times the attempts times the number
+    of claims would outlast the pod's stop grace: a drain that is
+    SIGKILLed leaves exactly the state the belt exists to prevent. The
+    budget bounds the RETRIES — every claim still gets its first attempt.
+    """
+
+    async def scenario():
+        db = FakeStoreDb(collection_exists=True)
+        lane = _lane(slots=1, db=db, replica_id="replica-a")
+        ctx = lane.acquire()
+        await ctx.__aenter__()
+        original_release = lane._release
+        attempts = {"count": 0}
+
+        async def failing_release(key, owner):
+            attempts["count"] += 1
+            raise RuntimeError("transient store write failure")
+
+        lane._release = failing_release
+        monkeypatch.setattr(lane_module, "_RELEASE_BUDGET_S", 0)  # the budget is spent
+        await lane.release_all()
+        assert attempts["count"] == 1, "the belt did not retry past its budget"
+        assert "0" in lane._held, "the claim stays tracked for the lazy reclaim"
+        lane._release = original_release
+        await ctx.__aexit__(None, None, None)
 
     asyncio.run(scenario())

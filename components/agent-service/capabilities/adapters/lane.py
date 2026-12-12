@@ -77,9 +77,14 @@ _SETTLE_WAIT_S = 10
 # release a claim (the process exits right after it), so a transient store
 # error is retried HERE rather than left to the freshness window — the
 # claim would keep the slot unusable for a minute although the run is over.
-# The budget is bounded: the drain must not outlast the pod's stop grace.
+# The budget is bounded, and bounded for the WHOLE belt (not per claim):
+# the store's own call bound (10 s) times the attempts times the number of
+# claims would outlast the pod's stop grace, and a drain that is SIGKILLed
+# leaves exactly the state this belt exists to prevent. Every claim still
+# gets its FIRST attempt; the retries are what the budget bounds.
 _RELEASE_ATTEMPTS = 3
 _RELEASE_BACKOFF_S = 0.2
+_RELEASE_BUDGET_S = 45
 
 
 def _unique_constraint(exc: Exception) -> bool:
@@ -386,6 +391,7 @@ class ArangoAdmissionLane:
         slot unusable until the freshness window lapses, and the lane
         would be one slot short for a minute although the run is over. A
         pod killed past its grace leaves its docs to lazy reclaim."""
+        deadline = time.monotonic() + _RELEASE_BUDGET_S
         for key, owner in list(self._held.items()):
             for attempt in range(1, _RELEASE_ATTEMPTS + 1):
                 try:
@@ -395,9 +401,13 @@ class ArangoAdmissionLane:
                     # what this belt exists to retry, and a pop before the write
                     # would lose the claim (the doc stays owned in the store).
                     logger.warning("the shutdown release failed for slot %s (attempt %s)", key, attempt)
-                    if attempt < _RELEASE_ATTEMPTS:
+                    if attempt < _RELEASE_ATTEMPTS and time.monotonic() < deadline:
                         await asyncio.sleep(_RELEASE_BACKOFF_S)
-                    continue
+                        continue
+                    # The belt's budget is spent: this claim waits for lazy
+                    # reclaim. Every claim still got its FIRST attempt — the
+                    # budget bounds the RETRIES.
+                    break
                 # The entry leaves _held only when it is STILL this claim's
                 # entry: a claim that took the slot while the release
                 # awaited keeps its own tracking (the belt must not drop

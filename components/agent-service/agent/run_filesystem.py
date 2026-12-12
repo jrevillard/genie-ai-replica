@@ -118,7 +118,9 @@ class RunFilesystem:
         except ValueError as exc:
             # A PATTERN is not a file name: the refusal says so, and the
             # model is not told it named a file when it named a glob.
-            raise ValueError(f"a run-filesystem pattern must stay inside the workspace (got {pattern!r})") from exc
+            raise ValueError(
+                f"a run-filesystem pattern must name something inside the workspace (got {pattern!r})"
+            ) from exc
         matcher = _glob_regex(canonical)
         return sorted(name for name in self._files if matcher.match(name))
 

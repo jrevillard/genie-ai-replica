@@ -30,7 +30,14 @@ const assertPort = (connector, portName, methods) => {
     }
   }
 };
-const QUERY_STORE_METHODS = ['saveQuery', 'updateQuery', 'findQuery', 'removeQuery'];
+const QUERY_STORE_METHODS = [
+  'saveQuery',
+  'updateQuery',
+  'findQuery',
+  'removeQuery',
+  'searchQueries',
+  'findInspectorQueries'
+];
 
 class QueryService {
   constructor() {
@@ -43,6 +50,7 @@ class QueryService {
     this.scopeCatalog = null;
     this.queryDiscovery = null;
     this.queryStore = null;
+    this.userDirectory = null;
     this.analyticsService = null; // Will be set via dependency injection
     this.chatHistoryService = null; // Will be set via dependency injection
     this.initialized = false;
@@ -189,6 +197,11 @@ class QueryService {
         getDb: () => this.db
       });
       assertPort(this.queryStore, 'query-store', QUERY_STORE_METHODS);
+      // The user-directory port's connector, for the Inspector's identity read.
+      this.userDirectory = require('../src/adapters/arangodb/user-directory').createUserDirectory({
+        getDb: () => this.db
+      });
+      assertPort(this.userDirectory, 'user-directory', ['findUserIdentity']);
       this.initialized = true;
       logger.info('QueryService initialized successfully');
     } catch (error) {
@@ -1253,98 +1266,7 @@ class QueryService {
     try {
       logger.info('QueryService.search_queries_start', { criteria, limit, offset });
 
-      const filterConditions = [];
-
-      if (criteria.userId) {
-        filterConditions.push(aql`q.userId == ${criteria.userId}`);
-      }
-
-      if (criteria.sessionId) {
-        filterConditions.push(aql`q.sessionId == ${criteria.sessionId}`);
-      }
-
-      if (criteria.text) {
-        filterConditions.push(aql`LOWER(q.text) LIKE CONCAT("%", LOWER(${criteria.text}), "%")`);
-      }
-
-      if (criteria.categoryId) {
-        filterConditions.push(aql`q.categoryId == ${criteria.categoryId}`);
-      }
-
-      if (criteria.serviceId) {
-        filterConditions.push(aql`q.serviceId == ${criteria.serviceId}`);
-      }
-
-      if (criteria.isAnswered !== undefined) {
-        filterConditions.push(aql`q.isAnswered == ${criteria.isAnswered}`);
-      }
-
-      if (criteria.startDate) {
-        filterConditions.push(aql`q.timestamp >= ${criteria.startDate}`);
-      }
-
-      if (criteria.endDate) {
-        filterConditions.push(aql`q.timestamp <= ${criteria.endDate}`);
-      }
-
-      if (criteria.hasFeedback !== undefined) {
-        if (criteria.hasFeedback) {
-          filterConditions.push(aql`q.userFeedback != null`);
-        } else {
-          filterConditions.push(aql`q.userFeedback == null`);
-        }
-      }
-
-      if (criteria.minRating !== undefined) {
-        filterConditions.push(aql`q.userFeedback.rating >= ${criteria.minRating}`);
-      }
-
-      if (criteria.maxRating !== undefined) {
-        filterConditions.push(aql`q.userFeedback.rating <= ${criteria.maxRating}`);
-      }
-
-      if (criteria.tags && criteria.tags.length > 0) {
-        filterConditions.push(aql`
-          LENGTH(
-            FOR tag IN ${criteria.tags}
-              FILTER tag IN q.metadata.tags
-              RETURN tag
-          ) == LENGTH(${criteria.tags})
-        `);
-      }
-
-      let filterQuery;
-      if (filterConditions.length > 0) {
-        filterQuery = aql`FILTER `;
-        for (let i = 0; i < filterConditions.length; i++) {
-          if (i > 0) {
-            filterQuery = aql`${filterQuery} AND `;
-          }
-          filterQuery = aql`${filterQuery} ${filterConditions[i]}`;
-        }
-      } else {
-        filterQuery = aql``;
-      }
-
-      const query = aql`
-        FOR q IN queries
-          ${filterQuery}
-          SORT q.timestamp DESC
-          LIMIT ${offset}, ${limit}
-          RETURN q
-      `;
-
-      const cursor = await this.db.query(query);
-      const queries = await cursor.all();
-
-      const countQuery = aql`
-        FOR q IN queries
-          ${filterQuery}
-          COLLECT WITH COUNT INTO total
-          RETURN total
-      `;
-      const countCursor = await this.db.query(countQuery);
-      const totalCount = (await countCursor.next()) || 0;
+      const { queries, totalCount } = await this.queryStore.searchQueries(criteria, { limit, offset });
 
       logger.info('QueryService.search_queries_completed', {
         resultCount: queries.length,
@@ -1862,89 +1784,29 @@ class QueryService {
 
       logger.info('QueryService.get_queries_for_inspector_start', { options });
 
-      const filterConditions = [];
-
-      if (options.userId) {
-        filterConditions.push(aql`q.userId == ${options.userId}`);
-      }
-
+      // The option parsing stays here; the AQL and the read-model projection
+      // belong to the query-store connector.
+      const criteria = {};
+      if (options.userId) criteria.userId = options.userId;
       if (options.startDate) {
         const startDate = new Date(options.startDate);
-        if (!isNaN(startDate.getTime())) {
-          filterConditions.push(aql`q.timestamp >= ${startDate.toISOString()}`);
-        }
+        if (!isNaN(startDate.getTime())) criteria.startDate = startDate.toISOString();
       }
-
       if (options.endDate) {
         const endDate = new Date(options.endDate);
-        if (!isNaN(endDate.getTime())) {
-          filterConditions.push(aql`q.timestamp <= ${endDate.toISOString()}`);
-        }
+        if (!isNaN(endDate.getTime())) criteria.endDate = endDate.toISOString();
       }
-
       if (options.minConfidence !== undefined && options.minConfidence !== '') {
         const minConf = parseFloat(options.minConfidence);
-        if (!isNaN(minConf)) {
-          filterConditions.push(aql`q.metadata.confidence_score >= ${minConf}`);
-        }
+        if (!isNaN(minConf)) criteria.minConfidence = minConf;
       }
-
       if (options.maxConfidence !== undefined && options.maxConfidence !== '') {
         const maxConf = parseFloat(options.maxConfidence);
-        if (!isNaN(maxConf)) {
-          filterConditions.push(aql`q.metadata.confidence_score <= ${maxConf}`);
-        }
+        if (!isNaN(maxConf)) criteria.maxConfidence = maxConf;
       }
+      if (options.searchText) criteria.searchText = options.searchText;
 
-      if (options.searchText) {
-        filterConditions.push(aql`LOWER(q.text) LIKE CONCAT("%", LOWER(${options.searchText}), "%")`);
-      }
-
-      filterConditions.push(aql`q.isAnswered == true`);
-
-      let filterQuery;
-      if (filterConditions.length > 0) {
-        filterQuery = aql`FILTER `;
-        for (let i = 0; i < filterConditions.length; i++) {
-          if (i > 0) {
-            filterQuery = aql`${filterQuery} AND `;
-          }
-          filterQuery = aql`${filterQuery} ${filterConditions[i]}`;
-        }
-      } else {
-        filterQuery = aql``;
-      }
-
-      const query = aql`
-        FOR q IN queries
-          ${filterQuery}
-          SORT q.timestamp DESC
-          LIMIT ${offset}, ${limit}
-          RETURN {
-            _key: q._key,
-            userId: q.userId,
-            timestamp: q.timestamp,
-            text: q.text,
-            response: q.response,
-            responseTime: q.responseTime,
-            context: q.context,
-            metadata: q.metadata,
-            userFeedback: q.userFeedback,
-            contextOption: q.contextOption
-          }
-      `;
-
-      const cursor = await this.db.query(query);
-      const queries = await cursor.all();
-
-      const countQuery = aql`
-        FOR q IN queries
-          ${filterQuery}
-          COLLECT WITH COUNT INTO total
-          RETURN total
-      `;
-      const countCursor = await this.db.query(countQuery);
-      const totalCount = (await countCursor.next()) || 0;
+      const { queries, totalCount } = await this.queryStore.findInspectorQueries(criteria, { limit, offset });
 
       logger.info('QueryService.get_queries_for_inspector_complete', {
         resultCount: queries.length,
@@ -1985,12 +1847,7 @@ class QueryService {
       let userName = null;
       if (queryDoc.userId) {
         try {
-          const userCursor = await this.db.query(aql`
-            FOR u IN users
-              FILTER u._key == ${queryDoc.userId}
-              RETURN { fullName: u.fullName, email: u.email }
-          `);
-          const user = await userCursor.next();
+          const user = await this.userDirectory.findUserIdentity(queryDoc.userId);
           if (user) {
             userName = user.fullName || user.email;
           }

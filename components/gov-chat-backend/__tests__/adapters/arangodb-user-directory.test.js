@@ -138,6 +138,21 @@ describe('adapters/arangodb user-directory', () => {
     expectDeclaredBindsMatchBound(db);
   });
 
+  it('reads one user identity, null when the key matches none', async () => {
+    const identity = { fullName: 'Ada Lovelace', email: 'ada@example.org' };
+    const db = fakeDb([{ next: identity }]);
+
+    await expect(createUserDirectory({ getDb: () => db }).findUserIdentity('u1')).resolves.toEqual(identity);
+    const [query, bindVars] = db.query.mock.calls[0];
+    expect(query).toContain('FOR u IN users');
+    expect(query).toContain('FILTER u._key == @userId');
+    expect(bindVars).toEqual({ userId: 'u1' });
+    expectDeclaredBindsMatchBound(db);
+
+    const empty = createUserDirectory({ getDb: () => fakeDb([{ next: null }]) });
+    await expect(empty.findUserIdentity('missing')).resolves.toBeNull();
+  });
+
   it('resolves the db handle at call time, not at construction', async () => {
     let db = null;
     const directory = createUserDirectory({ getDb: () => db });

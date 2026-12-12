@@ -106,6 +106,16 @@ function createUserDirectory({ getDb }) {
       return cursor.all();
     },
 
+    async findUserIdentity(userId) {
+      const cursor = await getDb().query(
+        `FOR u IN users
+           FILTER u._key == @userId
+           RETURN { fullName: u.fullName, email: u.email }`,
+        { userId }
+      );
+      return (await cursor.next()) ?? null;
+    },
+
     async searchUsers({ field, term, limit, offset }) {
       if (!Number.isInteger(limit) || limit < 0 || !Number.isInteger(offset) || offset < 0) {
         throw new TypeError('searchUsers needs non-negative integer limit and offset');

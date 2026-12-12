@@ -26,6 +26,9 @@
 //   (name, email, exactEmail, role or all), with the total match count for
 //   the pagination block. An empty term matches every user. Both paged
 //   methods reject a non-integer or negative limit/offset with a TypeError.
+// @property {(userId: string) => Promise<{fullName: string|null, email: string|null}|null>} findUserIdentity
+//   The stored identity of one user (full name and email), null when no user
+//   carries that key. The caller decides which field to display.
 //
 // Implemented by the arangodb connector; injected by the host.
 module.exports = {};

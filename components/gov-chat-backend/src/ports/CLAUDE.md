@@ -26,13 +26,13 @@ view. JSDoc typedefs only; the module exports nothing (`module.exports = {}`).
 | `collection-usage`     | document count and byte size per collection                                                          | `adapters/arangodb/collection-usage`        |
 | `scope-catalog`        | resolve EN category/service labels to ids                                                            | `adapters/arangodb/scope-catalog`           |
 | `cache-client`         | read/write the translation cache                                                                     | `adapters/redis/cache-client`               |
-| `user-directory`       | read and search the user directory for the admin surface                                             | `adapters/arangodb/user-directory`          |
+| `user-directory`       | read and search the user directory for the admin surface, one user's identity                        | `adapters/arangodb/user-directory`          |
 | `active-users`         | count distinct active users over a period                                                            | `adapters/arangodb/active-users`            |
 | `translation`          | translate text through a backend                                                                     | `adapters/vllm`, `adapters/cpu-translation` |
 | `analytics-store`      | analytics reads (aggregates, activity series, category satisfaction) and the monthly snapshot upsert | `adapters/arangodb/analytics-store`         |
 | `user-profile-store`   | the profile reset that preserves a field set                                                         | `adapters/arangodb/user-profile-store`      |
 | `user-deletion-store`  | the deleted-state transitions of a user document (tombstone lookup, duplicate removal, soft delete)  | `adapters/arangodb/user-deletion-store`     |
-| `query-store`          | the queries document CRUD                                                                            | `adapters/arangodb/query-store`             |
+| `query-store`          | the queries document CRUD and the admin query reads (search page, Inspector page)                    | `adapters/arangodb/query-store`             |
 | `query-discovery`      | saved, similar, popular and recommended query reads                                                  | `adapters/arangodb/query-discovery`         |
 | `database-maintenance` | probe the database; stream a collection's documents for backup                                       | `adapters/arangodb/database-maintenance`    |
 

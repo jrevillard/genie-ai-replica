@@ -69,6 +69,31 @@ describe('QueryService query-store port', () => {
     expect(store.removeQuery).toHaveBeenCalledWith('q1');
   });
 
+  it('searches queries through the connector', async () => {
+    const service = freshService();
+    const store = fakeStore({ searchQueries: jest.fn().mockResolvedValue({ queries: [], totalCount: 0 }) });
+    service.queryStore = store;
+
+    await expect(service.searchQueries({ userId: 'u1' }, 5, 0)).resolves.toEqual({
+      queries: [],
+      pagination: expect.any(Object)
+    });
+    expect(store.searchQueries).toHaveBeenCalledWith({ userId: 'u1' }, { limit: 5, offset: 0 });
+  });
+
+  it('reads the Inspector page through the connector with the normalized criteria', async () => {
+    const service = freshService();
+    const store = fakeStore({ findInspectorQueries: jest.fn().mockResolvedValue({ queries: [], totalCount: 0 }) });
+    service.queryStore = store;
+
+    await service.getQueriesForInspector({ userId: 'u1', minConfidence: '0.5', startDate: '2025-01-01' });
+
+    expect(store.findInspectorQueries).toHaveBeenCalledWith(
+      { userId: 'u1', startDate: new Date('2025-01-01').toISOString(), minConfidence: 0.5 },
+      { limit: 50, offset: 0 }
+    );
+  });
+
   it('keeps the invalid-id policy before touching the connector', async () => {
     const service = freshService();
     const store = fakeStore();

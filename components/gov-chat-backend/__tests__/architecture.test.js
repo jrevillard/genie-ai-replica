@@ -26,11 +26,7 @@ const LEGACY_ALLOWLIST = [
 // new edge nor keep a stale one. Empty is the goal. (Inspired by agent-service
 // test_architecture.py, whose ratchet pins a module-level importer set by
 // equality; here it is the legacy targets a connector reaches.)
-const KNOWN_ADAPTER_IMPORTERS = [
-  'src/adapters/cpu-translation/translation.js -> services/translation/language-maps/nllb-200-map.js',
-  'src/adapters/vllm/translation.js -> services/translation/language-maps/gemma-3-map.js',
-  'src/adapters/vllm/translation.js -> services/translation/language-maps/translategemma-map.js'
-];
+const KNOWN_ADAPTER_IMPORTERS = [];
 // C4 ratchet: host -> legacy edges that exist today, one per line, each
 // removed by the MR that migrates the target. Equality-pinned like C3.
 const KNOWN_HOST_LEGACY_IMPORTS = [
@@ -54,10 +50,6 @@ const KNOWN_HOST_LEGACY_IMPORTS = [
   'src/host/http/routers/admin-routes.js -> services/query-service',
   'src/host/http/routers/admin-routes.js -> services/security-scan-service',
   'src/host/http/routers/query-routes.js -> services/translation-service',
-  'src/host/http/routers/query-routes.js -> services/translation/unsupported-language',
-  'src/host/http/routers/service-category-routes.js -> middleware/errors',
-  'src/host/http/routers/translation-routes.js -> services/translation/unsupported-language',
-  'src/host/http/routers/user-routes.js -> middleware/errors',
   'src/host/http/routers/user-routes.js -> services/keycloak-proxy-service'
 ];
 // Non-literal requires (deliberate plugin-style loading of routes and
@@ -162,8 +154,10 @@ function makeGate(root) {
   function r1() {
     const v = [];
     for (const file of walk(path.join(src, 'domain'))) {
-      for (const { spec } of scan(file).imports) {
-        if (spec.startsWith('.') || path.isAbsolute(spec)) continue;
+      for (const { spec, target } of scan(file).imports) {
+        // scan() leaves a package or a shared-lib spec (any spelling) with
+        // no in-tree target; domain/ may depend on neither.
+        if (target !== null) continue;
         if (PURE_LIBS.includes(spec)) continue;
         v.push(`${relRoot(file)} -> ${spec}`);
       }
@@ -308,9 +302,23 @@ describe('architecture: import boundaries', () => {
     expect(gate.dynamicRequires().sort()).toEqual([...KNOWN_DYNAMIC_REQUIRES].sort());
   });
 
+  test('R1 flags shared-lib in domain under a relative spelling', () => {
+    // scan() classifies shared-lib as a logical spec (target null) whatever
+    // the prefix resolves to; C1 skips it, so R1 must not.
+    const dir = fixture({ 'src/domain/a.js': "require('../../shared-lib');\n" });
+    try {
+      const g = makeGate(dir);
+      expect(g.r1()).toEqual(['src/domain/a.js -> ../../shared-lib']);
+      expect(g.c1()).toEqual([]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('each rule detects a planted violation', () => {
     const dir = fixture({
-      'src/domain/a.js': "require('../adapters/arangodb/x');\nrequire('express');\nrequire('node:fs');\n",
+      'src/domain/a.js':
+        "require('../adapters/arangodb/x');\nrequire('express');\nrequire('node:fs');\nrequire('../../shared-lib');\n",
       'src/adapters/arangodb/x.js': "require('../../vllm/y');\nrequire('../../../config');\n",
       'src/adapters/vllm/y.js': '',
       'src/ports/p.js': "require('../host/h');\nrequire('arangojs');\n",

@@ -1219,20 +1219,32 @@ _LICENCE_HEADER = (
     "# Copyright (C) 2026 International Telecommunication Union (ITU)\n# SPDX-License-Identifier: Apache-2.0\n"
 )
 # The one documented exception (``CLAUDE.md``): the package opens on its
-# docstring. An exception is only valid while it is still NEEDED — a file
-# that gained the header must lose the exemption, or the exemption hides
-# the next regression on that path.
+# docstring. An exception is valid only while its PREMISE holds: the path
+# exists, the file opens on a docstring, and it does not open on the
+# header (a file that gained the header follows the rule and no longer
+# needs the exemption). A broken premise is reported — an exemption that
+# outlives its premise hides the next regression on that path.
 _HEADER_EXCEPTIONS = {"pipelines/__init__.py"}
 
 
 def _opens_on_docstring(path: Path) -> bool:
-    """True when the module's first statement is its docstring."""
+    """True when the module's first statement is its docstring.
+
+    A docstring is a STRING constant: a module opening on ``42`` or
+    ``None`` has no docstring (``ast.get_docstring`` returns ``None`` for
+    those), and the exemption is valid only for a real one.
+    """
 
     try:
         body = ast.parse(path.read_text(encoding="utf-8")).body
     except SyntaxError:
         return False
-    return bool(body) and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant)
+    return (
+        bool(body)
+        and isinstance(body[0], ast.Expr)
+        and isinstance(body[0].value, ast.Constant)
+        and isinstance(body[0].value.value, str)
+    )
 
 
 def _header_offenders(root: Path, exceptions: set[str]) -> tuple[list[str], list[str]]:
@@ -1277,7 +1289,7 @@ def test_every_module_opens_on_the_licence_header() -> None:
 
     offenders, stale = _header_offenders(SERVICE, _HEADER_EXCEPTIONS)
     assert offenders == []
-    assert stale == [], "an exemption that is no longer needed must be dropped"
+    assert stale == [], "an exemption whose premise no longer holds must be dropped"
 
 
 def test_the_header_rule_catches_the_shapes_it_catches(tmp_path: Path) -> None:
@@ -1306,6 +1318,14 @@ def test_the_header_rule_catches_the_shapes_it_catches(tmp_path: Path) -> None:
     # premise is gone (the file now carries neither the header nor the
     # docstring the exception is for), and the rule reports it.
     (tmp_path / "pkg" / "exempt.py").write_text("import os\n", encoding="utf-8")
+    offenders, stale = _header_offenders(tmp_path, {"pkg/exempt.py"})
+    assert offenders == ["pkg/offender.py"]
+    assert stale == ["pkg/exempt.py"]
+
+    # A first statement that is a constant but NOT a string is not a
+    # docstring (``ast.get_docstring`` returns ``None`` for it): the
+    # exemption's premise is still gone, and the rule reports it.
+    (tmp_path / "pkg" / "exempt.py").write_text("42\n", encoding="utf-8")
     offenders, stale = _header_offenders(tmp_path, {"pkg/exempt.py"})
     assert offenders == ["pkg/offender.py"]
     assert stale == ["pkg/exempt.py"]

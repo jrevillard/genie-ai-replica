@@ -279,7 +279,7 @@ The following services must be running (depending on deployment mode):
 
 The service reads the supported languages from the language registry
 (`language-registry.json` — in the source tree a symlink to
-`components/gov-chat-backend/services/translation/language-maps/language-registry.json`,
+`components/gov-chat-backend/src/domain/translation/language-maps/language-registry.json`,
 the single source shared with the backend's per-model language maps). Each
 registry entry carries the canonical code, the display name and the script:
 

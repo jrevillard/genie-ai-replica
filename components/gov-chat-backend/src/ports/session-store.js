@@ -1,14 +1,31 @@
 // The session persistence the identity domain needs. Session POLICY (what
-// an active session is, when it expires) stays in the domain; this port only
-// stores and retrieves. It grows one method per need: no speculative surface.
+// an active session is, when it expires, what to do with an expired one)
+// stays in the domain; this port only stores, retrieves and removes. It grows
+// one method per need: no speculative surface.
 //
 // @typedef {Object} SessionStore
+// @property {(userId: string, opts?: {legacyKey?: string|null}) => Promise<Object|null>} findActiveSession
+//   The newest active, not-yet-ended session of the user (the legacy key is
+//   matched as an alternative identity), or null when there is none. Whether
+//   it has expired is the caller's decision.
 // @property {(userId: string, opts?: {legacyKey?: string|null, activeOnly?: boolean}) => Promise<Array<Object>>} findUserSessions
 //   The user's sessions, newest first; activeOnly keeps the active ones.
+// @property {(expirationTime: string, limit: number) => Promise<Array<Object>>} findExpiredSessions
+//   At most `limit` still-active sessions whose start AND last activity are
+//   older than the given ISO instant.
 // @property {(sessionId: string) => Promise<Object>} findSession
 // @property {(sessionId: string) => Promise<{session: Object, changed: boolean}>} endSession
 //   Marks inactive with an end time. An already-inactive session is returned
 //   as is with changed=false; changed=true means this call performed the update.
+// @property {(sessionId: string) => Promise<number>} removeUserSessionLinks
+//   Removes the edges that attach the session to its user, answering how many
+//   were removed.
+// @property {(sessionId: string) => Promise<number>} removeSessionQueryLinks
+//   Removes the edges that attach the session to its queries, answering how
+//   many were removed.
+// @property {(startDate: string, endDate: string) => Promise<Object>} sessionStatistics
+//   Totals, active count, unique users, average duration and the per-device
+//   breakdown over the period.
 //
 // Implemented by the arangodb connector; injected by the host.
 module.exports = {};

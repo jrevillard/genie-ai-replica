@@ -15,7 +15,7 @@ view. JSDoc typedefs only; the module exports nothing (`module.exports = {}`).
 | -------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------- |
 | `llm-chat`           | ask the assistant, get the answer                                                         | `adapters/opea`                             |
 | `chat-history`       | a query becomes a conversation                                                            | legacy `services/chat-history-service`      |
-| `session-store`      | persist/read sessions                                                                     | `adapters/arangodb/session-store`           |
+| `session-store`      | persist/read/remove sessions, their links and statistics                                  | `adapters/arangodb/session-store`           |
 | `file-store`         | store user uploads                                                                        | `adapters/local-fs`                         |
 | `log-reader`         | read the log store                                                                        | `adapters/victorialogs`                     |
 | `retrieval-config`   | ask OKF what may be retrieved                                                             | `adapters/okf`                              |

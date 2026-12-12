@@ -11,6 +11,37 @@ function createSessionStore({ getDb, logger = null }) {
   const sessions = () => getDb().collection(SESSIONS_COLLECTION);
 
   return {
+    async findActiveSession(userId, { legacyKey = null } = {}) {
+      const userFilter = legacyKey
+        ? aql`FILTER session.userId == ${userId} || session.userId == ${legacyKey}`
+        : aql`FILTER session.userId == ${userId}`;
+      const cursor = await getDb().query(aql`
+        // The literal, not an interpolation: arangojs would bind a string.
+        FOR session IN sessions
+          ${userFilter}
+          FILTER session.active == true
+          FILTER session.endTime == null
+          SORT session.startTime DESC
+          LIMIT 1
+          RETURN session
+      `);
+      const session = await cursor.next();
+      return session || null;
+    },
+
+    async findExpiredSessions(expirationTime, limit) {
+      const cursor = await getDb().query(aql`
+        // The literal, not an interpolation: arangojs would bind a string.
+        FOR session IN sessions
+          FILTER session.active == true
+          FILTER session.startTime < ${expirationTime}
+          FILTER session.lastActiveTime == null OR session.lastActiveTime < ${expirationTime}
+          LIMIT ${limit}
+          RETURN session
+      `);
+      return cursor.all();
+    },
+
     async findUserSessions(userId, { legacyKey = null, activeOnly = false } = {}) {
       const userFilter = legacyKey
         ? aql`FILTER session.userId == ${userId} || session.userId == ${legacyKey}`
@@ -58,6 +89,79 @@ function createSessionStore({ getDb, logger = null }) {
         { returnNew: true }
       );
       return { session: updated.new, changed: true };
+    },
+
+    async removeUserSessionLinks(sessionId) {
+      const cursor = await getDb().query(aql`
+        // The literal, not an interpolation: arangojs would bind a string.
+        FOR edge IN userSessions
+          FILTER edge._to == ${sessionId}
+          REMOVE edge IN userSessions
+          RETURN edge._id
+      `);
+      return (await cursor.all()).length;
+    },
+
+    async removeSessionQueryLinks(sessionId) {
+      const cursor = await getDb().query(aql`
+        // The literal, not an interpolation: arangojs would bind a string.
+        FOR edge IN sessionQueries
+          FILTER edge._from == ${sessionId}
+          REMOVE edge IN sessionQueries
+          RETURN edge._id
+      `);
+      return (await cursor.all()).length;
+    },
+
+    async sessionStatistics(startDate, endDate) {
+      const cursor = await getDb().query(aql`
+        LET totalSessions = (
+          FOR session IN sessions
+            FILTER session.startTime >= ${startDate} && session.startTime <= ${endDate}
+            COLLECT WITH COUNT INTO count
+            RETURN count
+        )[0]
+
+        LET activeSessions = (
+          FOR session IN sessions
+            FILTER session.active == true
+            COLLECT WITH COUNT INTO count
+            RETURN count
+        )[0]
+
+        LET uniqueUsers = (
+          FOR session IN sessions
+            FILTER session.startTime >= ${startDate} && session.startTime <= ${endDate}
+            COLLECT userId = session.userId WITH COUNT INTO count
+            RETURN count
+        )[0]
+
+        LET avgSessionDuration = (
+          FOR session IN sessions
+            FILTER session.startTime >= ${startDate} && session.startTime <= ${endDate}
+            FILTER session.endTime != null
+            LET duration = DATE_DIFF(session.startTime, session.endTime, "ms")
+            COLLECT AGGREGATE avgDuration = AVG(duration)
+            RETURN avgDuration
+        )[0]
+
+        LET sessionsByDevice = (
+          FOR session IN sessions
+            FILTER session.startTime >= ${startDate} && session.startTime <= ${endDate}
+            FILTER session.deviceInfo != null
+            COLLECT deviceType = session.deviceInfo.type WITH COUNT INTO count
+            RETURN { deviceType, count }
+        )
+
+        RETURN {
+          totalSessions,
+          activeSessions,
+          uniqueUsers,
+          avgSessionDuration,
+          sessionsByDevice
+        }
+      `);
+      return cursor.next();
     }
   };
 }

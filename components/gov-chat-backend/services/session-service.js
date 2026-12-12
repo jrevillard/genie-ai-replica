@@ -1,5 +1,4 @@
 require('dotenv').config();
-const { aql } = require('arangojs');
 const { logger, dbService } = require('../shared-lib');
 
 class SessionService {
@@ -8,7 +7,6 @@ class SessionService {
     this.db = null;
     this.sessions = null;
     this.userSessions = null;
-    this.sessionQueries = null;
     this.initialized = false;
     this._lastCleanupTime = 0;
     this._cleanupIntervalMs = 5 * 60 * 1000; // Throttle: cleanup at most every 5 minutes
@@ -30,7 +28,6 @@ class SessionService {
         logger
       });
       this.userSessions = this.db.collection('userSessions');
-      this.sessionQueries = this.db.collection('sessionQueries');
 
       this.initialized = true;
       logger.info(`SessionService initialized successfully with expiration time: ${this.sessionExpirationTime}ms`);
@@ -95,31 +92,7 @@ class SessionService {
     try {
       logger.info(`Fetching active session for user ${userId}`);
 
-      let query;
-      if (legacyKey) {
-        query = aql`
-          FOR session IN sessions
-            FILTER session.userId == ${userId} || session.userId == ${legacyKey}
-            FILTER session.active == true
-            FILTER session.endTime == null
-            SORT session.startTime DESC
-            LIMIT 1
-            RETURN session
-        `;
-      } else {
-        query = aql`
-          FOR session IN sessions
-            FILTER session.userId == ${userId}
-            FILTER session.active == true
-            FILTER session.endTime == null
-            SORT session.startTime DESC
-            LIMIT 1
-            RETURN session
-        `;
-      }
-
-      const cursor = await this.db.query(query);
-      const session = await cursor.next();
+      const session = await this.sessionStore.findActiveSession(userId, { legacyKey });
 
       if (!session) {
         logger.info(`No active session found for user ${userId}`);
@@ -250,17 +223,7 @@ class SessionService {
 
       const expirationTime = new Date(Date.now() - this.sessionExpirationTime).toISOString();
 
-      const query = aql`
-        FOR session IN sessions
-          FILTER session.active == true
-          FILTER session.startTime < ${expirationTime}
-          FILTER session.lastActiveTime == null OR session.lastActiveTime < ${expirationTime}
-          LIMIT 100
-          RETURN session
-      `;
-
-      const cursor = await this.db.query(query);
-      const expiredSessions = await cursor.all();
+      const expiredSessions = await this.sessionStore.findExpiredSessions(expirationTime, 100);
 
       let endedCount = 0;
       let edgesRemoved = 0;
@@ -288,24 +251,12 @@ class SessionService {
   async _removeSessionEdges(sessionId) {
     let removed = 0;
     try {
-      const userSessionEdges = await this.db.query(aql`
-        FOR edge IN userSessions
-          FILTER edge._to == ${sessionId}
-          REMOVE edge IN userSessions
-          RETURN edge._id
-      `);
-      removed += (await userSessionEdges.all()).length;
+      removed += await this.sessionStore.removeUserSessionLinks(sessionId);
     } catch (error) {
       logger.warn(`Failed to clean userSessions edges for ${sessionId}: ${error.message}`);
     }
     try {
-      const queryEdges = await this.db.query(aql`
-        FOR edge IN sessionQueries
-          FILTER edge._from == ${sessionId}
-          REMOVE edge IN sessionQueries
-          RETURN edge._id
-      `);
-      removed += (await queryEdges.all()).length;
+      removed += await this.sessionStore.removeSessionQueryLinks(sessionId);
     } catch (error) {
       logger.warn(`Failed to clean sessionQueries edges for ${sessionId}: ${error.message}`);
     }
@@ -316,56 +267,7 @@ class SessionService {
     try {
       logger.info(`Fetching session statistics from ${startDate} to ${endDate}`);
 
-      const query = aql`
-        LET totalSessions = (
-          FOR session IN sessions
-            FILTER session.startTime >= ${startDate} && session.startTime <= ${endDate}
-            COLLECT WITH COUNT INTO count
-            RETURN count
-        )[0]
-        
-        LET activeSessions = (
-          FOR session IN sessions
-            FILTER session.active == true
-            COLLECT WITH COUNT INTO count
-            RETURN count
-        )[0]
-        
-        LET uniqueUsers = (
-          FOR session IN sessions
-            FILTER session.startTime >= ${startDate} && session.startTime <= ${endDate}
-            COLLECT userId = session.userId WITH COUNT INTO count
-            RETURN count
-        )[0]
-        
-        LET avgSessionDuration = (
-          FOR session IN sessions
-            FILTER session.startTime >= ${startDate} && session.startTime <= ${endDate}
-            FILTER session.endTime != null
-            LET duration = DATE_DIFF(session.startTime, session.endTime, "ms")
-            COLLECT AGGREGATE avgDuration = AVG(duration)
-            RETURN avgDuration
-        )[0]
-        
-        LET sessionsByDevice = (
-          FOR session IN sessions
-            FILTER session.startTime >= ${startDate} && session.startTime <= ${endDate}
-            FILTER session.deviceInfo != null
-            COLLECT deviceType = session.deviceInfo.type WITH COUNT INTO count
-            RETURN { deviceType, count }
-        )
-        
-        RETURN {
-          totalSessions,
-          activeSessions,
-          uniqueUsers,
-          avgSessionDuration,
-          sessionsByDevice
-        }
-      `;
-
-      const cursor = await this.db.query(query);
-      const stats = await cursor.next();
+      const stats = await this.sessionStore.sessionStatistics(startDate, endDate);
       logger.info(`Session statistics retrieved successfully: ${JSON.stringify(stats)}`);
       return stats;
     } catch (error) {

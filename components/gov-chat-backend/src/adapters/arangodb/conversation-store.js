@@ -1142,8 +1142,10 @@ function createConversationStore({ getDb }) {
   };
 }
 
-// The connector's member names, derived from the factory itself: a method
-// added or removed is checked without a second hand-kept list.
+// The connector's member names, derived from the factory itself so a port
+// check follows the surface without a second hand-kept list. What it cannot
+// see is a RENAME: the list shrinks with the factory and the check passes,
+// while the renamed call fails on its first request.
 const CONVERSATION_STORE_METHODS = Object.freeze(Object.keys(createConversationStore({ getDb: () => null })));
 
 module.exports = { createConversationStore, CONVERSATION_STORE_METHODS };

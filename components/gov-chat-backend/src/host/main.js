@@ -835,8 +835,9 @@ async function initializeServices() {
     // adapter) is injected here, before init adopts it. Required lazily, like
     // the services above, so importing the host does not load the driver.
     // Reuse the handle the pre-initialization test already resolved: another
-    // getConnection() repeats its health check and log lines for nothing.
-    const chatHistoryDb = defaultDbConnection || (await dbService.getConnection('default'));
+    // getConnection() repeats its health check and log lines for nothing
+    // (the pre-init catch rethrows, so the handle is always set here).
+    const chatHistoryDb = defaultDbConnection;
     const { createChatHistory } = require('../adapters/arangodb/chat-history');
     services.chatHistoryService.setConnector(createChatHistory({ getDb: () => chatHistoryDb }));
 

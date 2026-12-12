@@ -1,5 +1,4 @@
 require('dotenv').config();
-const { aql } = require('arangojs');
 const { logger, dbService } = require('../shared-lib');
 const { NotFoundError } = require('../middleware/errors');
 const { pickUserText } = require('../src/domain/chat/pick-user-text');
@@ -38,6 +37,7 @@ const QUERY_STORE_METHODS = [
   'searchQueries',
   'findInspectorQueries'
 ];
+const QUERY_EDGES_METHODS = ['findStickyGraphs', 'upsertCategoryEdge', 'removeQueryEdges'];
 
 class QueryService {
   constructor() {
@@ -51,6 +51,8 @@ class QueryService {
     this.queryDiscovery = null;
     this.queryStore = null;
     this.userDirectory = null;
+    this.queryEdges = null;
+    this.conversationStore = null;
     this.analyticsService = null; // Will be set via dependency injection
     this.chatHistoryService = null; // Will be set via dependency injection
     this.initialized = false;
@@ -202,6 +204,16 @@ class QueryService {
         getDb: () => this.db
       });
       assertPort(this.userDirectory, 'user-directory', ['findUserIdentity']);
+      // The query-edges port's connector: the sticky read and the edge upkeep.
+      this.queryEdges = require('../src/adapters/arangodb/query-edges').createQueryEdges({
+        getDb: () => this.db
+      });
+      assertPort(this.queryEdges, 'query-edges', QUERY_EDGES_METHODS);
+      // The conversation-store port's connector, for the message lookup.
+      this.conversationStore = require('../src/adapters/arangodb/conversation-store').createConversationStore({
+        getDb: () => this.db
+      });
+      assertPort(this.conversationStore, 'conversation-store', ['findMessageConversation']);
       this.initialized = true;
       logger.info('QueryService initialized successfully');
     } catch (error) {
@@ -758,22 +770,10 @@ class QueryService {
    * @returns {Promise<string[]>} Sticky graph names (possibly empty)
    */
   async _loadStickyGraphs(sessionId, queryId) {
-    // The most recent query that has PERSISTED a routed set — an EMPTY set
-    // counts. Sticky sets must reset when routing moves on: loading "most
-    // recent NON-empty" glued a session to a graph that had stopped serving
-    // for the rest of the conversation (the authorized-intersection protects
-    // against revocation, not against a graph that stopped SERVING while
-    // still authorized — review 2026-10-29).
-    const cursor = await this.db.query(
-      `FOR q IN queries
-         FILTER q.sessionId == @sessionId AND q.okfRoutedGraphs != null
-         SORT q.timestamp DESC
-         LIMIT 1
-         RETURN q.okfRoutedGraphs`,
-      { sessionId }
-    );
-    const rows = await cursor.all();
-    const sticky = Array.isArray(rows[0]) ? rows[0] : [];
+    // The connector owns the "most recent PERSISTED set, empty included" rule
+    // (see the query-edges port): loading "most recent NON-empty" glued a
+    // session to a graph that had stopped serving.
+    const sticky = await this.queryEdges.findStickyGraphs(sessionId);
     logger.info('QueryService.sticky_loaded', { queryId, sessionId, sticky_count: sticky.length });
     return sticky;
   }
@@ -1208,28 +1208,13 @@ class QueryService {
 
       // Update or create edge between query and category
       try {
-        const edgeCursor = await this.db.query(aql`
-          FOR edge IN queryCategories
-            FILTER edge._from == ${'queries/' + queryId}
-            RETURN edge
-        `);
-
-        const existingEdge = await edgeCursor.next();
-
-        if (existingEdge) {
-          logger.debug('QueryService.updating_query_category_edge', { queryId });
-          await this.db.collection('queryCategories').update(existingEdge._key, {
-            _to: `serviceCategories/${categoryId}`,
-            updatedAt: new Date().toISOString()
-          });
-        } else {
-          logger.debug('QueryService.creating_query_category_edge', { queryId });
-          await this.db.collection('queryCategories').save({
-            _from: `queries/${queryId}`,
-            _to: `serviceCategories/${categoryId}`,
-            createdAt: new Date().toISOString()
-          });
-        }
+        const { created } = await this.queryEdges.upsertCategoryEdge(queryId, categoryId);
+        logger.debug(
+          created ? 'QueryService.creating_query_category_edge' : 'QueryService.updating_query_category_edge',
+          {
+            queryId
+          }
+        );
       } catch (error) {
         logger.error('QueryService.update_query_category_edge_failed', {
           queryId,
@@ -1306,17 +1291,7 @@ class QueryService {
 
       // Delete edges connected to the query
       try {
-        await this.db.query(aql`
-          FOR edge IN sessionQueries
-            FILTER edge._to == ${'queries/' + queryId}
-            REMOVE edge IN sessionQueries
-        `);
-
-        await this.db.query(aql`
-          FOR edge IN queryCategories
-            FILTER edge._from == ${'queries/' + queryId}
-            REMOVE edge IN queryCategories
-        `);
+        await this.queryEdges.removeQueryEdges(queryId);
         logger.info('QueryService.edges_deleted', { queryId });
       } catch (error) {
         logger.error('QueryService.delete_edges_failed', {
@@ -1729,20 +1704,12 @@ class QueryService {
         logger.error('QueryService.chat_history_service_not_set');
         throw new Error('Chat history service is not set');
       }
+      if (!this.conversationStore) {
+        logger.error('QueryService.conversation_store_not_set');
+        throw new Error('Conversation store is not set');
+      }
 
-      const messageCursor = await this.db.query(
-        `
-      FOR msg IN messages
-        FILTER msg._key == @messageId
-        RETURN {
-          _key: msg._key,
-          conversationId: msg.conversationId
-        }
-    `,
-        { messageId }
-      );
-
-      const message = await messageCursor.next();
+      const message = await this.conversationStore.findMessageConversation(messageId);
 
       if (!message) {
         logger.warn('QueryService.message_not_found', { messageId });

@@ -1155,6 +1155,37 @@ describe('adapters/arangodb conversation-store', () => {
     expect(template.query).toContain('updated: @');
   });
 
+  it('reads the conversation of one message', async () => {
+    const db = fakeDb();
+    const cursor = { next: jest.fn().mockResolvedValue({ conversationId: 'conv-1' }) };
+    db.query.mockResolvedValueOnce(cursor);
+
+    await expect(createConversationStore({ getDb: () => db }).findMessageConversation('msg-1')).resolves.toEqual({
+      conversationId: 'conv-1'
+    });
+
+    const [template] = db.query.mock.calls[0];
+    expect(template.query).toContain('FOR msg IN messages');
+    expect(template.query).toContain('FILTER msg._key == @');
+    expect(Object.values(template.bindVars)).toEqual(['msg-1']);
+  });
+
+  it('answers null when no message carries the key', async () => {
+    const db = fakeDb();
+    db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(null) });
+
+    await expect(createConversationStore({ getDb: () => db }).findMessageConversation('missing')).resolves.toBeNull();
+  });
+
+  it('normalizes a missing conversationId to null', async () => {
+    const db = fakeDb();
+    db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue({}) });
+
+    await expect(createConversationStore({ getDb: () => db }).findMessageConversation('msg-1')).resolves.toEqual({
+      conversationId: null
+    });
+  });
+
   it('binds each query the identifier it filters on', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });

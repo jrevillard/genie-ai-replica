@@ -62,10 +62,11 @@ describe('QueryService query-store port', () => {
     const service = freshService();
     const store = fakeStore();
     service.queryStore = store;
-    service.db = { query: jest.fn().mockResolvedValue({}) };
+    // The edge upkeep is the query-edges port's (its own suite pins it).
+    service.queryEdges = { removeQueryEdges: jest.fn().mockResolvedValue(undefined) };
 
     await expect(service.deleteQuery('q1')).resolves.toEqual({ _key: 'q1' });
-    expect(service.db.query).toHaveBeenCalledTimes(2);
+    expect(service.queryEdges.removeQueryEdges).toHaveBeenCalledWith('q1');
     expect(store.removeQuery).toHaveBeenCalledWith('q1');
   });
 

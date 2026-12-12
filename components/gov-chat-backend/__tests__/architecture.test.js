@@ -30,11 +30,9 @@ const KNOWN_ADAPTER_IMPORTERS = [];
 // C4 ratchet: host -> legacy edges that exist today, one per line, each
 // removed by the MR that migrates the target. Equality-pinned like C3.
 const KNOWN_HOST_LEGACY_IMPORTS = [
-  'src/host/main.js -> services/chat-history-service',
-  'src/host/main.js -> services/query-service',
-  'src/host/main.js -> services/security-scan-service',
   'src/host/http/routers/admin-routes.js -> services/query-service',
-  'src/host/http/routers/admin-routes.js -> services/security-scan-service'
+  'src/host/main.js -> services/chat-history-service',
+  'src/host/main.js -> services/query-service'
 ];
 // Non-literal requires (deliberate plugin-style loading of routes and
 // services by name) that exist under src today, one file per line. Shrinks

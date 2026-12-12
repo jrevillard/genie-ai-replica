@@ -93,8 +93,8 @@ describe('LogsService (components/gov-chat-backend/src/host/admin/logs-service.j
 
 // ----- SecurityScanService -----
 
-describe('SecurityScanService (services/security-scan-service.js)', () => {
-  const src = readBackend('services/security-scan-service.js');
+describe('SecurityScanService (src/host/admin/security-scan-service.js)', () => {
+  const src = readBackend('src/host/admin/security-scan-service.js');
 
   it('finding #3 — _processLogsViaVL returns failedLogins matched against VL rows (not literal [])', () => {
     // The MAIN return of _processLogsViaVL (the post-scan return, not the

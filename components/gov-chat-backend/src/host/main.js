@@ -757,8 +757,8 @@ async function initializeServices() {
     LogsService: require('./admin/logs-service'),
     WeatherService: require('./weather/weather-service'),
     DatabaseOperationsService: require('./admin/database-operations-service'),
-    SecurityScanService: require('../../services/security-scan-service'),
-    TranslationService: require('./chat/translation-service')
+    TranslationService: require('./chat/translation-service'),
+    SecurityScanService: require('./admin/security-scan-service')
   };
 
   const importService = (name) => {

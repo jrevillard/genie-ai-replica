@@ -33,7 +33,7 @@ jest.mock('../../src/host/admin/logs-service', () => ({
   getLogsSummary: jest.fn()
 }));
 
-jest.mock('../../services/security-scan-service', () => ({
+jest.mock('../../src/host/admin/security-scan-service', () => ({
   getLastScanDetails: jest.fn(),
   runSecurityScan: jest.fn()
 }));

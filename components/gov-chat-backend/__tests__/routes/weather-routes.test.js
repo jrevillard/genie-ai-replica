@@ -41,7 +41,7 @@ jest.mock('../../src/host/identity/session-service', () => ({
 jest.mock('../../src/host/admin/database-operations-service', () => ({}));
 jest.mock('../../src/host/chat/translation-service', () => ({}));
 jest.mock('../../src/host/admin/logs-service', () => ({}));
-jest.mock('../../services/security-scan-service', () => ({}));
+jest.mock('../../src/host/admin/security-scan-service', () => ({}));
 
 // Mock swagger dependencies
 jest.mock(

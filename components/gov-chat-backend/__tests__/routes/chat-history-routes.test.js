@@ -89,8 +89,8 @@ jest.mock('../../src/host/admin/logs-service', () => ({}));
 jest.mock('../../src/host/weather/weather-service', () => ({}));
 jest.mock('../../src/host/admin/admin-dashboard-service', () => ({}));
 jest.mock('../../src/host/admin/database-operations-service', () => ({}));
-jest.mock('../../services/security-scan-service', () => ({}));
 jest.mock('../../src/host/chat/translation-service', () => ({}));
+jest.mock('../../src/host/admin/security-scan-service', () => ({}));
 
 jest.mock(
   '../../src/host/http/controllers/analyticsController',

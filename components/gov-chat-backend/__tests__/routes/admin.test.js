@@ -44,7 +44,7 @@ jest.mock('../../src/host/admin/logs-service', () => {
 });
 
 // Mock securityScanService (imported directly by admin-routes.js)
-jest.mock('../../services/security-scan-service', () => ({
+jest.mock('../../src/host/admin/security-scan-service', () => ({
   getLastScanDetails: jest.fn(),
   runSecurityScan: jest.fn()
 }));
@@ -104,7 +104,7 @@ const { createValidToken } = require('../fixtures/tokens');
 const { keycloakAuthMiddleware } = require('../../src/host/http/middleware/keycloak-auth-middleware');
 const adminService = require('../../src/host/admin/admin-dashboard-service');
 const logsService = require('../../src/host/admin/logs-service');
-const securityScanService = require('../../services/security-scan-service');
+const securityScanService = require('../../src/host/admin/security-scan-service');
 
 const validToken = createValidToken();
 

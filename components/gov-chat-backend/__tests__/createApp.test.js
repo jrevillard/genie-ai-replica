@@ -59,9 +59,9 @@ jest.mock('../src/host/catalog/service-category-service', () => ({}));
 jest.mock('../src/host/admin/logs-service', () => ({}));
 jest.mock('../src/host/weather/weather-service', () => ({}));
 jest.mock('../src/host/admin/database-operations-service', () => ({}));
-jest.mock('../services/security-scan-service', () => ({}));
 jest.mock('../src/host/chat/translation-service', () => ({}));
 jest.mock('../src/host/identity/user-provisioning-service', () => ({ initialize: jest.fn() }));
+jest.mock('../src/host/admin/security-scan-service', () => ({}));
 
 // Mock analytics controller (required by analytics-routes factory)
 jest.mock('../src/host/http/controllers/analyticsController', () => {

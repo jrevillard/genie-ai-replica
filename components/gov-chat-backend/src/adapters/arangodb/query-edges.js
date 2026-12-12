@@ -27,7 +27,9 @@ function createQueryEdges({ getDb }) {
     },
 
     async upsertCategoryEdge(queryId, categoryId) {
-      const edgeCursor = await getDb().query(aql`
+      // One handle for the read and the write: a reconnect must not split them.
+      const db = getDb();
+      const edgeCursor = await db.query(aql`
         FOR edge IN queryCategories
           FILTER edge._from == ${'queries/' + queryId}
           RETURN edge
@@ -36,22 +38,18 @@ function createQueryEdges({ getDb }) {
       const existingEdge = await edgeCursor.next();
 
       if (existingEdge) {
-        await getDb()
-          .collection('queryCategories')
-          .update(existingEdge._key, {
-            _to: `serviceCategories/${categoryId}`,
-            updatedAt: new Date().toISOString()
-          });
+        await db.collection('queryCategories').update(existingEdge._key, {
+          _to: `serviceCategories/${categoryId}`,
+          updatedAt: new Date().toISOString()
+        });
         return { created: false };
       }
 
-      await getDb()
-        .collection('queryCategories')
-        .save({
-          _from: `queries/${queryId}`,
-          _to: `serviceCategories/${categoryId}`,
-          createdAt: new Date().toISOString()
-        });
+      await db.collection('queryCategories').save({
+        _from: `queries/${queryId}`,
+        _to: `serviceCategories/${categoryId}`,
+        createdAt: new Date().toISOString()
+      });
       return { created: true };
     },
 

@@ -54,6 +54,10 @@ describe('QueryService query-edges port', () => {
     await expect(service.deleteQuery('q1')).resolves.toEqual({ _key: 'q1' });
     expect(edges.removeQueryEdges).toHaveBeenCalledWith('q1');
     expect(service.queryStore.removeQuery).toHaveBeenCalledWith('q1');
+    // The order the name promises: the edges go before the document.
+    expect(edges.removeQueryEdges.mock.invocationCallOrder[0]).toBeLessThan(
+      service.queryStore.removeQuery.mock.invocationCallOrder[0]
+    );
   });
 
   it('continues when the edge removal fails', async () => {
@@ -80,6 +84,18 @@ describe('QueryService query-edges port', () => {
     expect(edges.upsertCategoryEdge).toHaveBeenCalledWith('q1', 'cat-1');
     const { logger } = require('../../shared-lib');
     expect(logger.debug).toHaveBeenCalledWith('QueryService.updating_query_category_edge', { queryId: 'q1' });
+  });
+
+  it('logs the creation when the connector created the edge', async () => {
+    const service = freshService();
+    const edges = fakeEdges({ upsertCategoryEdge: jest.fn().mockResolvedValue({ created: true }) });
+    service.queryEdges = edges;
+    service.queryStore = { updateQuery: jest.fn().mockResolvedValue({ _key: 'q1' }) };
+
+    await service.setQueryCategory('q1', 'cat-1');
+
+    const { logger } = require('../../shared-lib');
+    expect(logger.debug).toHaveBeenCalledWith('QueryService.creating_query_category_edge', { queryId: 'q1' });
   });
 
   it('continues when the category edge upsert fails', async () => {

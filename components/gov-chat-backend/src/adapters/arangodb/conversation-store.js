@@ -179,7 +179,8 @@ function createConversationStore({ getDb }) {
           FILTER msg._key == ${messageId}
           RETURN { conversationId: msg.conversationId }
       `);
-      return (await cursor.next()) || null;
+      const row = await cursor.next();
+      return row ? { conversationId: row.conversationId ?? null } : null;
     },
 
     async findMessagesForQuery(queryId) {

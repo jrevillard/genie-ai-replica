@@ -50,12 +50,6 @@ describe('api-client adapter', () => {
     );
   });
 
-  it('creates against an absolute endpoint when the caller opts out of the base URL', async () => {
-    await apiClient.create('https://elsewhere.example/raw', {}, {}, false);
-
-    expect(axiosInstance.post).toHaveBeenCalledWith('https://elsewhere.example/raw', {}, {});
-  });
-
   it('replaces, amends and removes a resource', async () => {
     await apiClient.replace('users/1', { name: 'A' });
     await apiClient.amend('users/1', { name: 'B' });

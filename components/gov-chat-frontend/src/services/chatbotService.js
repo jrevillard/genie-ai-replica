@@ -2,6 +2,7 @@
 import { assertApiClient } from '../ports/api-client';
 import httpApiClient from '../adapters/http';
 import keycloakAuthService from './keycloakAuthService';
+import { resolveApiBaseUrl } from '../adapters/http/base-url';
 
 const apiClient = assertApiClient(httpApiClient, ['amend', 'create']);
 
@@ -58,7 +59,7 @@ export default {
    */
   submitQueryStream(queryData, callbacks) {
     const controller = new AbortController();
-    const baseUrl = window.APP_CONFIG?.apiUrl || process.env.VUE_APP_API_URL || 'http://localhost:3000/api';
+    const baseUrl = resolveApiBaseUrl();
     const token = keycloakAuthService.getAccessToken();
     const url = `${baseUrl}/queries/stream`;
 

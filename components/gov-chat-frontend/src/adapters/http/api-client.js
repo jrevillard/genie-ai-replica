@@ -16,9 +16,8 @@ export function createApiClient({ axiosInstance, baseUrl }) {
       });
     },
 
-    create(endpoint, payload = {}, options = {}, withBaseUrl = true) {
-      const url = withBaseUrl ? joinEndpoint(baseUrl, endpoint) : endpoint;
-      return axiosInstance.post(url, payload, options);
+    create(endpoint, payload = {}, options = {}) {
+      return axiosInstance.post(joinEndpoint(baseUrl, endpoint), payload, options);
     },
 
     replace(endpoint, payload = {}, options = {}) {
@@ -34,7 +33,9 @@ export function createApiClient({ axiosInstance, baseUrl }) {
     },
 
     urlFor(path) {
-      return `${baseUrl}${path}`;
+      // Same joining rule as every request: a link must not differ from the
+      // URL the request would have used.
+      return joinEndpoint(baseUrl, path);
     }
   };
 }

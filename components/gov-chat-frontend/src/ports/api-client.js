@@ -17,7 +17,7 @@
  * @property {(endpoint: string, query?: Object, options?: Object) => Promise<ApiResponse>} read
  *   Read a resource. `query` is the query-parameter bag (or `{params}`);
  *   `options` carries transport options such as a timeout.
- * @property {(endpoint: string, payload?: *, options?: Object, withBaseUrl?: boolean) => Promise<ApiResponse>} create
+ * @property {(endpoint: string, payload?: *, options?: Object) => Promise<ApiResponse>} create
  *   Create a resource (or run a command endpoint) with `payload`.
  * @property {(endpoint: string, payload?: *, options?: Object) => Promise<ApiResponse>} replace
  *   Replace a resource wholesale with `payload`.

@@ -8,11 +8,7 @@ const apiClient = assertApiClient(httpApiClient, ['read']);
  * Service for interacting with the Analytics API
  */
 class AnalyticsService {
-  /**
-   * Base URL for the analytics API endpoints
-   */
   constructor() {
-    this.baseUrl = window.APP_CONFIG?.apiUrl || process.env.VUE_APP_API_URL || '/api';
     this.$i18n = null; // Will be set after initialization
   }
 

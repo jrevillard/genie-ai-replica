@@ -1783,6 +1783,10 @@ class QueryService {
         logger.error('QueryService.chat_history_service_not_set');
         throw new Error('Chat history service is not set');
       }
+      if (!this.conversationStore) {
+        logger.error('QueryService.conversation_store_not_set');
+        throw new Error('Conversation store is not set');
+      }
 
       const message = await this.conversationStore.findMessageConversation(messageId);
 

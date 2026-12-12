@@ -1177,6 +1177,15 @@ describe('adapters/arangodb conversation-store', () => {
     await expect(createConversationStore({ getDb: () => db }).findMessageConversation('missing')).resolves.toBeNull();
   });
 
+  it('normalizes a missing conversationId to null', async () => {
+    const db = fakeDb();
+    db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue({}) });
+
+    await expect(createConversationStore({ getDb: () => db }).findMessageConversation('msg-1')).resolves.toEqual({
+      conversationId: null
+    });
+  });
+
   it('binds each query the identifier it filters on', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });

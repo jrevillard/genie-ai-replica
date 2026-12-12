@@ -156,8 +156,10 @@ describe('adapters/arangodb user-directory', () => {
   });
 
   it('answers null when no document carries the key', async () => {
-    const directory = createUserDirectory({ getDb: () => fakeDb([{ next: undefined }]) });
+    const db = fakeDb([{ next: undefined }]);
+    const directory = createUserDirectory({ getDb: () => db });
     await expect(directory.findIdentity('missing')).resolves.toBeNull();
+    expectDeclaredBindsMatchBound(db);
   });
 
   it('normalizes an unbound identity field to null', async () => {

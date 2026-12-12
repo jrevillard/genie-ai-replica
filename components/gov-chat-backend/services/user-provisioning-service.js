@@ -361,8 +361,9 @@ const userProvisioningService = {
         error: indexError.message
       });
     }
-    // The shape check is static (it touches no handle), so it runs every
-    // boot whatever the database's state: a connector missing a port member
+    // The shape check is static (the factories only close over getDb at
+    // construction, they never call it), so it runs every boot whatever the
+    // database's state, on an inert handle: a connector missing a port member
     // fails here, not at the first request.
     assertPort(
       userDeletionStoreAdapter.createUserDeletionStore({ getDb: () => null }),

@@ -759,17 +759,29 @@ describe('userProvisioningService', () => {
   });
 
   describe('port shape at boot', () => {
-    it('rejects the boot when a store connector misses a port member', async () => {
+    const spies = [];
+    afterEach(() => {
+      for (const spy of spies.splice(0)) spy.mockRestore();
+    });
+
+    it('rejects the boot when the provisioning-store connector misses a port member', async () => {
       const adapter = require('../src/adapters/arangodb/user-provisioning-store');
-      const spy = jest
-        .spyOn(adapter, 'createUserProvisioningStore')
-        .mockReturnValue({ findLegacyUserByEmail: jest.fn() });
+      spies.push(
+        jest.spyOn(adapter, 'createUserProvisioningStore').mockReturnValue({ findLegacyUserByEmail: jest.fn() })
+      );
 
       await expect(userProvisioningService.initialize()).rejects.toThrow(
         /user-provisioning-store does not implement the port \(adoptLegacyUser\)/
       );
+    });
 
-      spy.mockRestore();
+    it('rejects the boot when the deletion-store connector misses a port member', async () => {
+      const adapter = require('../src/adapters/arangodb/user-deletion-store');
+      spies.push(jest.spyOn(adapter, 'createUserDeletionStore').mockReturnValue({ findErasedTombstone: jest.fn() }));
+
+      await expect(userProvisioningService.initialize()).rejects.toThrow(
+        /user-deletion-store does not implement the port \(isSoftDeleted\)/
+      );
     });
   });
 });

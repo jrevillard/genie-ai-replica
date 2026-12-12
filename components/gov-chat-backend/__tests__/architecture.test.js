@@ -302,6 +302,19 @@ describe('architecture: import boundaries', () => {
     expect(gate.dynamicRequires().sort()).toEqual([...KNOWN_DYNAMIC_REQUIRES].sort());
   });
 
+  test('R1 flags shared-lib in domain under a relative spelling', () => {
+    // scan() classifies shared-lib as a logical spec (target null) whatever
+    // the prefix resolves to; C1 skips it, so R1 must not.
+    const dir = fixture({ 'src/domain/a.js': "require('../../shared-lib');\n" });
+    try {
+      const g = makeGate(dir);
+      expect(g.r1()).toEqual(['src/domain/a.js -> ../../shared-lib']);
+      expect(g.c1()).toEqual([]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('each rule detects a planted violation', () => {
     const dir = fixture({
       'src/domain/a.js':

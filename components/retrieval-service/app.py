@@ -114,8 +114,10 @@ def create_app(assembly=None) -> FastAPI:
             service_computed = True
 
         filter_strategy = body.filter_strategy or asm.arango.filter_strategy
-        score_threshold = body.score_threshold
-        k = body.k
+        # The request names them when it wants to; otherwise the deployment's
+        # own defaults apply (RETRIEVER_ARANGO_K / _SCORE_THRESHOLD).
+        score_threshold = body.score_threshold if body.score_threshold is not None else asm.arango.score_threshold
+        k = body.k if "k" in body.model_fields_set else asm.arango.k
 
         # The per-graph legs run CONCURRENTLY (the legacy fan-out's shape),
         # bounded by the same admission semaphore the record uses

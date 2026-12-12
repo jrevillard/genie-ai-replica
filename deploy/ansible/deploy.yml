@@ -76,6 +76,14 @@
       certbot_replicas:
         pattern: '^[0-9]+$'
         accepted: 'a non-negative integer (0 = not deployed)'
+      certbot_staging:
+        # An unquoted YAML boolean is a BOOLEAN, and the operator may write
+        # either spelling: the case-insensitive pattern accepts "true",
+        # "True", "false", "False" and the 1/0 pair (quoted or not). A value
+        # outside this set is refused rather than silently choosing the
+        # production-certificate path (#2480).
+        pattern: '(?i)^(true|false|1|0)$'
+        accepted: 'true (staging) or false (production), or 1 / 0 — quoted or not'
   tasks:
     - name: Refuse a profile flag value this deployment cannot interpret
       ansible.builtin.assert:
@@ -821,7 +829,7 @@
         that:
           - retriever_arango_search_mode | default('vector', true) == 'vector'
           - retriever_arango_search_start | default('chunk', true) == 'chunk'
-          - retriever_arango_distance_strategy | default('COSINE', true) == 'COSINE'
+          - retriever_arango_distance_strategy | default('COSINE', true) | trim | upper in ['COSINE', 'EUCLIDEAN_DISTANCE']
           - retriever_arango_filter_strategy | default('OR', true) | trim | upper in ['AND', 'OR']
         fail_msg: >-
           The agent tier is enabled (agent_enabled=1) with a retrieval knob the

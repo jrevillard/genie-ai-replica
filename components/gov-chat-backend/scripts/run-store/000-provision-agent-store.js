@@ -11,19 +11,16 @@
  *   1. create the agent database when absent;
  *   2. create (or adopt) the agent user, its password from the deployment's
  *      Secret (AGENT_ARANGO_PASSWORD);
- *   3. grant the two-step credential:
+ *   3. grant the credential:
  *      - the agent database: read at database level (access, NO schema
  *        rights - creating collections and indexes requires database-level
  *        rw, which the agent must never hold), read/write on the agent's
- *        own collections (the store's writes);
- *      - the corpus database: read at database level - the interim grant
- *        for the corpus reads the current path still performs
- *        (<GRAPH>_SOURCE, okf_concepts_meta). Named honestly: ArangoDB
- *        grants collection access only inside a database the user can
- *        already read, so this interim grant is corpus-wide. Slice 11
- *        revokes it;
+ *        own collections (the store's writes). Nothing else: the corpus
+ *        reads go through retrieval-service (ADR-017 D19 - no foreign
+ *        grants);
  *   4. sweep every other grant the user holds - idempotent AND corrective,
- *      so a stale grant from an older deployment never outlives this run.
+ *      so a stale grant from an older deployment - including the corpus
+ *      interim grant an older deployment made - never outlives this run.
  *
  * The manifest (manifest.json, beside this file) is the ONE source of the
  * database name, the user, the collections and the password variable.
@@ -33,14 +30,6 @@
  * wildcard, the current database's level and the _system database's level
  * (User::collectionAuthLevel) - a single _system grant would hand the user
  * the whole server.
- *
- * Known and accepted for this slice: on a deployment whose corpus database
- * IS _system (the chart's data.arangodb.database default), the interim
- * corpus read above lands on _system and therefore reaches every
- * database - the same corpus-wide interim read the ADR names, at its
- * widest. Slice 11 (#2411) revokes it and tightens D19's check; until
- * then the credential is still far narrower than root (no writes outside
- * the agent's collections, no schema rights anywhere).
  */
 
 const fs = require('fs');
@@ -53,13 +42,12 @@ function readManifest() {
 }
 
 /** The wanted grants: [{database, collection|null, grant}]. A null
- * collection is the database-level grant. ARANGO_DB names the corpus
- * database the interim read grant TARGETS - not one this connection
- * reads: the script runs in _system (grants are a _system API), and the
- * chart orders its Job after db-migrations so the corpus exists. */
-function wantedGrants(manifest, env) {
-  const corpusDatabase = env.ARANGO_DB || 'genie-ai';
-  const grants = [
+ * collection is the database-level grant. The corpus database is NOT among
+ * them: the corpus reads go through retrieval-service since the corpus
+ * split (ADR-017 D19 - no foreign grants), and the corrective sweep below
+ * clears any interim grant an older deployment left. */
+function wantedGrants(manifest) {
+  return [
     { database: manifest.database, collection: null, grant: 'ro' },
     ...manifest.agentCollections.map((collection) => ({
       database: manifest.database,
@@ -67,10 +55,6 @@ function wantedGrants(manifest, env) {
       grant: 'rw'
     }))
   ];
-  if (corpusDatabase !== manifest.database) {
-    grants.push({ database: corpusDatabase, collection: null, grant: 'ro' });
-  }
-  return grants;
 }
 
 /** Every access level the user holds, flattened:
@@ -180,7 +164,7 @@ module.exports = {
     }
     await ensureStoreSchema(db, manifest.database, manifest.agentCollections, manifest.memoryCollections);
 
-    const wanted = wantedGrants(manifest, process.env);
+    const wanted = wantedGrants(manifest);
     for (const grant of wanted) {
       await db.setUserAccessLevel(manifest.user, {
         database: grant.database,

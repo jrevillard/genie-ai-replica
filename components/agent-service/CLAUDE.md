@@ -69,15 +69,18 @@ only the ports. The code that DECIDES never imports the code that REACHES
 - **Ports** are named by the datum they expose: `retrieval.py`, `model.py`,
   `memory.py`, `sources.py`, `contract.py`, `identifiers.py`,
   `citations.py`, `executor.py`.
-- **Adapters** are named by the system they reach: `arango_retrieval.py`,
-  `tei_reranking.py`, `tei_embedding.py`, `vllm.py`, `docrepo.py`, `okf.py`,
-  `chunks.py`, `mcp.py`, `web_search.py`, `http.py`/`httpx.py`.
-- **Environment knobs**: `capabilities/adapters/env_config.py` is THE env
-  surface of the search adapters. Every retrieval/rerank/embedding knob is
-  read there under the SAME name and code default the legacy query path
-  uses, and the set is pinned by `tests/config-validator/parity-manifest.json`
-  (#2403) with three CI gates. Adding a knob means adding a manifest row and
-  forwarding it on compose + chart.
+- **Adapters** are named by the system they reach: `retrieval_service.py`
+  (THE corpus door - the agent reads behind retrieval-service, ADR
+  agentic-018 T5), `vllm.py`, `docrepo.py`, `okf.py`,
+  `mcp.py`, `web_search.py`, `memory.py`, `lane.py`, `http.py`/`httpx.py`.
+- **Environment knobs**: `capabilities/adapters/env_config.py` is the
+  agent's env surface (the store, the model transport, the
+  retrieval-service client). The `RETRIEVER_*`/`RERANKING_*` family is
+  retrieval-service's deployment configuration since the corpus split
+  (#2464) and its parity manifest pins it there (#2403); the agent keeps
+  only `RERANKER_SCORE_CALIBRATION`/`_TEMPERATURE`
+  (`capabilities/score_calibration.py`). Adding a knob means adding a
+  manifest row and forwarding it on compose + chart.
 - **Tests mirror the module name**: `test_adapters_<adapter>.py`,
   `test_agent_<topic>.py`, `test_app*.py`. Shared fixtures live in
   `tests/fixtures/` and `tests/conftest.py`.

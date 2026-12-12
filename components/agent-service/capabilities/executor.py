@@ -202,7 +202,16 @@ class AuthorizedExecutor:
             async with asyncio.TaskGroup() as group:
                 metadata_task = group.create_task(self._docrepo.fetch_metadata(file_id, self._bearer))
                 chunks_task = group.create_task(
-                    self._chunks.read_chunks(self._legacy_graph_name, file_id, budget.max_results)
+                    self._chunks.read_chunks(
+                        self._legacy_graph_name,
+                        file_id,
+                        budget.max_results,
+                        # The ceiling the agent derived - the caller's
+                        # repository ids, or None when it holds none (an empty
+                        # list would narrow the legacy corpus away). The
+                        # service may narrow this set, never widen it.
+                        allowed_repos=sorted(self._authorized_repos) or None,
+                    )
                 )
             return metadata_task.result(), chunks_task.result()
 

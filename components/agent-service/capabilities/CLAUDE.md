@@ -23,7 +23,7 @@ decides" apart from "the code that reaches".
 
 | Port module | Exposes |
 |---|---|
-| `retrieval.py` | embedding, reranking, per-leg retrieval driver |
+| `retrieval.py` | the retrieval-service port (retrieve + read) and its row/answer shapes |
 | `model.py` | the bounded model client |
 | `memory.py` | conversation memory |
 | `sources.py` | source reading (document capability) |
@@ -34,23 +34,26 @@ decides" apart from "the code that reaches".
 
 ## `adapters/` in one line each
 
-`env_config.py` (THE env-knob surface of the search adapters),
-`arango_retrieval.py` (corpus reads), `tei_embedding.py` / `tei_reranking.py`
-(TEI calls + evidence selection), `vllm.py` (model endpoint), `docrepo.py`
-(document repository), `okf.py` (OKF), `chunks.py` (legacy chunk reads),
+`env_config.py` (the env-knob surface: the store, the model transport and
+the retrieval-service client), `retrieval_service.py` (THE corpus door:
+retrieval-service's `POST /v1/retrieve` and `POST /v1/read`, ADR agentic-018
+T5), `vllm.py` (model endpoint), `docrepo.py`
+(document repository), `okf.py` (OKF),
 `mcp.py` (MCP servers), `web_search.py` (SearxNG), `memory.py` (memory
-store), `query_instruction.py` (embedding-instruction contract: reads
-`TEI_EMBED_MODEL` and `EMBEDDING_QUERY_INSTRUCTIONS`), `http.py` / `httpx.py`
+store), `lane.py` (the admission lane over the store), `http.py` / `httpx.py`
 (the transport).
 
 ## Conventions
 
 - Every adapter module docstring names the system it reaches and the
   recorded contract it ports.
-- `env_config.py` is the single place env knobs are read, under the SAME
-  names and defaults as the legacy query path; the set is pinned by
-  `tests/config-validator/parity-manifest.json` (#2403, ADR-017 D18) with
-  three gates (compose forward parity, agent-code defaults, chart render).
+- `env_config.py` is the single place the agent's env knobs are read. The
+  `RETRIEVER_*`/`RERANKING_*` family is retrieval-service's deployment
+  configuration since the corpus split (#2464); the agent keeps only the
+  confidence-time calibration pair (`capabilities/score_calibration.py`),
+  and the parity manifest (`tests/config-validator/parity-manifest.json`,
+  ADR-017 D18) pins the family against the service's reader with three gates
+  (compose forward parity, code defaults, chart render).
   A new knob = a manifest row + compose + chart forwarding.
 - Configuration errors are the adapter's fail-closed load, caught by the
   host's LAZY runtime assembly (first request — the pod boots and stays

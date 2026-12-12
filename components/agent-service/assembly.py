@@ -12,26 +12,34 @@ import os
 from dataclasses import dataclass
 
 from agent.config import NoAgentConfig, tolerant_flag, tolerant_positive_int
-from capabilities.adapters.arango_retrieval import ArangoRetrievalAdapter
-from capabilities.adapters.chunks import LegacyChunkAdapter
+from agent.scope import (
+    OKF_GRAPH_PREFIX,
+    DeclaredScope,
+    DeclaredScopeResolver,
+    DerivedScope,
+    ScopeKey,
+    ScopeMode,
+    ScopeResolver,
+    union_deployment_corpus,
+)
 from capabilities.adapters.docrepo import DocRepoAdapter
 from capabilities.adapters.env_config import (
     ArangoConfig,
-    EmbeddingConfig,
-    HybridConfig,
     ModelEndpointConfig,
-    RerankingConfig,
+    RetrievalServiceConfig,
 )
 from capabilities.adapters.httpx import HttpxTransport
 from capabilities.adapters.lane import ArangoAdmissionLane
 from capabilities.adapters.mcp import McpServerAdapter
 from capabilities.adapters.memory import ArangoMemoryStore
 from capabilities.adapters.okf import OkfAdapter
-from capabilities.adapters.tei_embedding import TeiEmbeddingAdapter
-from capabilities.adapters.tei_reranking import TeiRerankingAdapter
+from capabilities.adapters.okf_scope import OkfScopeResolver
+from capabilities.adapters.retrieval_service import RetrievalServiceAdapter
 from capabilities.adapters.web_search import WebSearchAdapter
 from capabilities.contract import CallerContext, DocumentCapabilityPort, OperationName, TransientError, WebSearchPort
 from capabilities.executor import AuthorizedExecutor
+from capabilities.retrieval import RetrievalServiceSource
+from capabilities.score_calibration import ScoreCalibrator
 from capabilities.search_knowledge import SearchKnowledgeCapability
 from capabilities.sources import ConceptSource
 
@@ -44,14 +52,21 @@ ARANGO_REQUEST_TIMEOUT_S = 10
 class StatelessAdapters:
     """The stateless half of the port assembly: the read adapters and the
     inner search port, built ONCE per process and shared by every request
-    (the executor that binds a caller context to them is per request)."""
+    (the executor that binds a caller context to them is per request).
+
+    The scope resolver rides here too, and it is the one member that keeps
+    a memo: the derived-scope cache is a latency optimization, not an
+    authority — the scope authority is the only authority, and every
+    replica derives the same scope for the same caller.
+    """
 
     docrepo: DocRepoAdapter
     okf: ConceptSource
-    chunks: LegacyChunkAdapter
+    chunks: RetrievalServiceSource
     search_port: DocumentCapabilityPort
     legacy_graph_name: str
     memory_store: ArangoMemoryStore | None = None
+    scope_resolver: ScopeResolver | None = None
 
     def bind_executor(self, context: CallerContext, bearer: str | None) -> AuthorizedExecutor:
         """The per-request executor: one trusted context bound to the five
@@ -66,48 +81,6 @@ class StatelessAdapters:
             chunks=self.chunks,
             search_port=self.search_port,
         )
-
-
-class _LegRetrieverFactory:
-    """The host's retriever factory: it hands the capability the connector
-    that serves one corpus leg.
-
-    The leg label is opaque to the capability and resolved here — the host
-    is the side that knows the corpus platform's collections, views and
-    identifiers (ADR agentic-009, F3).
-
-    The factory is PUBLIC and its wiring is public: the suite that drives
-    the capability over a fake corpus drives THIS factory (not a replay of
-    it), so the wiring the capability is tested against is the wiring that
-    ships.
-    """
-
-    def __init__(self, db_factory, arango_config: ArangoConfig, hybrid_config: HybridConfig):
-        self.db_factory = db_factory
-        self.arango_config = arango_config
-        self.hybrid_config = hybrid_config
-        # The BM25-view caches span the legs and the requests: the retriever
-        # instance is per leg, the caches are the factory's (ensured = the
-        # views known present, warned = the graphs already reported).
-        self.ensured_bm25_views: set[str] = set()
-        self.warned_bm25_views: set[str] = set()
-
-    def for_leg(self, leg: str) -> ArangoRetrievalAdapter:
-        return ArangoRetrievalAdapter(
-            self.db_factory(leg),
-            self.arango_config,
-            self.hybrid_config,
-            graph_name=leg,
-            ensured_bm25_views=self.ensured_bm25_views,
-            warned_bm25_views=self.warned_bm25_views,
-        )
-
-
-def build_leg_retriever_factory(
-    db_factory, arango_config: ArangoConfig, hybrid_config: HybridConfig
-) -> _LegRetrieverFactory:
-    """The factory the host injects into the search capability."""
-    return _LegRetrieverFactory(db_factory, arango_config, hybrid_config)
 
 
 class _PillarNotDeployed:
@@ -125,41 +98,32 @@ class _PillarNotDeployed:
         )
 
 
-def _arango_db_factory(arango_config: ArangoConfig, *, database: str | None = None, request_timeout=None):
+def _arango_db_factory(arango_config: ArangoConfig, *, request_timeout=None):
     """The one Arango client and the one factory the assembly hands out.
 
     The client is built HERE (the import stays a call-time import, so the
     seam stays import-light) and the factory closes over it: two copies of
     this closure were two clients, two factories and two signatures.
 
-    ``database`` names the handle's database when the caller needs the
-    OTHER one of the two this config carries (ADR-017 D2: the run store and
-    the corpus share the server, not the database): the corpus adapters
-    read ``corpus_database``, the memory store writes ``database``. Left
-    unset, the handle is the store's - the credential's home.
+    The store is the agent's ONLY database handle (ADR-017 D2): the corpus
+    reads go through retrieval-service since the corpus split, so there is
+    no second database to name.
 
     ``request_timeout`` is the driver's per-call HTTP bound, an EXPLICIT
-    choice by the caller (never inferred from ``database``): the store's
-    client takes ``ARANGO_REQUEST_TIMEOUT_S`` because the store's DEMAND
-    (memory.require_provisioned) can run against an unreachable store, and
-    the driver default is 60 s per call. The corpus client keeps the
-    driver default: its legs run off the loop under the tool deadline
-    (AGENT_TOOL_TIMEOUT_MS), and a short bound there would fail a
-    legitimately slow AQL on a large graph before the configured budget
-    does.
+    choice by the caller: the store's client takes ``ARANGO_REQUEST_TIMEOUT_S``
+    because the store's DEMAND (memory.require_provisioned) can run against
+    an unreachable store, and the driver default is 60 s per call.
     """
     import arango
 
-    target = database or arango_config.database
     client_kwargs = {"request_timeout": request_timeout} if request_timeout is not None else {}
     client = arango.ArangoClient(hosts=arango_config.url, **client_kwargs)
 
     def db_factory(_graph_name: str = ""):
-        # One factory for the whole assembly: the search capability names
-        # the graph it searches, the chunk adapter does not — the handle is
-        # the same database either way.
+        # The signature stays per-leg for the callers that pass a graph
+        # name; the store ignores it - one database, the agent's own.
         return client.db(
-            target,
+            arango_config.database,
             username=arango_config.username,
             password=arango_config.password,
         )
@@ -336,24 +300,81 @@ def build_admission_lane(env=None) -> ArangoAdmissionLane:
     return lane
 
 
+class _ScopePlusDeclaredCorpus:
+    """The host's OKF-mode resolver: the authority's per-user answer plus
+    the deployment's declared corpus.
+
+    The COMPOSITION is the host's, not the adapter's: the leaf adapter
+    answers the authority's per-user scope and decides nothing about it,
+    and this wrapper applies the core's union rule
+    (:func:`agent.scope.union_deployment_corpus`). A third mode would add
+    its own wrapper — the rule lives in one place either way.
+    """
+
+    mode = ScopeMode.OKF
+
+    def __init__(self, inner: ScopeResolver, declared: DeclaredScope) -> None:
+        self._inner = inner
+        self._declared = declared
+
+    async def resolve(self, key: ScopeKey, bearer: str | None) -> DerivedScope:
+        return union_deployment_corpus(await self._inner.resolve(key, bearer), self._declared)
+
+
+def build_scope_resolver(env=None, *, okf_enabled: bool) -> ScopeResolver:
+    """The resolver the run ingress derives its corpus scope through.
+
+    The mode is BIMODAL (ADR agentic-017 D9, P5): with the OKF pillar
+    deployed, the caller's scope comes from the scope authority — one call,
+    with the caller's own bearer, fail-closed on an outage — plus the
+    deployment's declared corpus (the deployment-scoped half, which no
+    per-user right governs); without the pillar, there are no per-user data
+    rights to derive and the declared corpus IS the authorization, which
+    costs no call at all.
+
+    ``okf_enabled`` is REQUIRED and passed by the caller that already read
+    the posture (the assembly reads the flag ONCE, from the config that
+    also carries the retrieval knobs — the assembly and the retrieval must
+    not read it twice and disagree about it).
+    """
+    source = os.environ if env is None else env
+    declared = DeclaredScope.from_env(source)
+    if okf_enabled:
+        okf_url = str(source.get("AGENT_OKF_URL", ""))
+        if not okf_url:
+            raise ValueError("AGENT_OKF_URL must be set for the scope derivation (the scope authority base URL)")
+        governed = [name for name in declared.graph_names if name.startswith(OKF_GRAPH_PREFIX)]
+        if governed:
+            # The declared corpus is the half that carries no per-user
+            # rights; an OKF repository's working graph is per-user
+            # governed, and declaring it here would let any request that
+            # names it read the repository past the authority's answer.
+            raise ValueError(
+                "AGENT_AUTHORIZED_GRAPHS must not name OKF repository graph(s) "
+                f"({', '.join(governed)}): the scope authority governs those per caller, and the "
+                "declared corpus is the deployment-scoped half that carries no per-user rights"
+            )
+        return _ScopePlusDeclaredCorpus(OkfScopeResolver(okf_url), declared)
+    return DeclaredScopeResolver(declared)
+
+
 def build_stateless_adapters(env=None) -> StatelessAdapters:
     """Assemble the stateless adapters from the environment.
 
-    The search capability is wired here (a missing TEI endpoint is its own
-    boot error); doc-repo and okf-server need their base URLs. Shared by
-    the probe and the run surface — one port assembly, so a governed run
-    reads the same corpus the probe measures.
+    The search capability is wired here (a missing retrieval-service URL is
+    its own boot error); doc-repo and okf-server need their base URLs.
+    Shared by the probe and the run surface - one port assembly, so a
+    governed run reads the same corpus the probe measures.
 
-    The OKF pillar's posture is the deployment's own ``OKF_ENABLED`` — the
+    The OKF pillar's posture is the deployment's own ``OKF_ENABLED`` - the
     same variable the backend, the frontend and the OKF tier read. When the
-    pillar is NOT deployed, the okf-server base URL is not required — the
-    assembly runs in the legacy posture, the concept read refuses with the
-    honest reason, and the retrieval does not attempt the OKF identity join.
+    pillar is NOT deployed, the okf-server base URL is not required - the
+    assembly runs in the legacy posture, and the concept read refuses with
+    the honest reason.
 
-    Two database handles, one credential (ADR-017 D2): the corpus adapters
-    (retrieval, chunks) read ``corpus_database``, and the agent's own store
-    (memory) is ``database``. They are the same handle when the deployment
-    names one database.
+    One database handle, one credential (ADR-017 D2): the agent's own store
+    (memory, the lane) is ``database`` - the corpus is retrieval-service's,
+    reached over HTTP, and the agent opens no corpus handle at all.
     """
     source = os.environ if env is None else env
     docrepo = build_metadata_source(source)
@@ -368,69 +389,64 @@ def build_stateless_adapters(env=None) -> StatelessAdapters:
     # dependency only a live assembly needs, and keeping it off the module
     # import path keeps importing the seam (loop/budget/events consumers)
     # free of it.
-    corpus_factory = _arango_db_factory(arango_config, database=arango_config.corpus_database)
     store_factory = _arango_db_factory(arango_config, request_timeout=ARANGO_REQUEST_TIMEOUT_S)
     # The RESOLVED environment, not the raw argument: inside one assembly
-    # the ``env`` argument means one thing — the mapping the adapters read.
-    search = build_search_capability(source, db_factory=corpus_factory, arango_config=arango_config)
+    # the ``env`` argument means one thing - the mapping the adapters read.
+    # One client, one door: the search capability and the legacy chunk read
+    # share the retrieval-service adapter, built here once.
+    retrieval = build_retrieval_source(source)
+    search = build_search_capability(source, retrieval=retrieval)
     # The agent's memory store (ADR agentic-011): built ONLY when the
     # deployment declares it (``AGENT_MEMORY_ENABLED=1`` — the presence
     # signal is the declared intent, never a knob another pillar owns);
     # ``None`` keeps the memory path dark. It writes the agent's OWN store
     # (ADR-017 D2), never the corpus database.
     memory_store = build_memory_store(source, db_factory=store_factory)
+    # The scope resolver: the mode's authority, built from the SAME posture
+    # read above — the pillar deployed means the caller's scope is derived
+    # from the scope authority; without it, the deployment's declared graph
+    # set is the authorization.
+    scope_resolver = build_scope_resolver(source, okf_enabled=arango_config.okf_identity_enabled)
 
     return StatelessAdapters(
         docrepo=docrepo,
         okf=concept,
-        chunks=LegacyChunkAdapter(corpus_factory),
+        chunks=retrieval,
         search_port=search,
         legacy_graph_name=arango_config.graph_name,
         memory_store=memory_store,
+        scope_resolver=scope_resolver,
     )
 
 
-def build_search_capability(env=None, db_factory=None, arango_config=None):
-    """The search capability's wiring: the retrieval driver, the embedding
-    and reranking endpoints, and the graph's database.
+def build_retrieval_source(env=None, transport=None) -> RetrievalServiceAdapter:
+    """The one corpus door: the retrieval-service client.
 
     Composition, not capability: the capability names WHAT it searches, the
-    host names WHAT it searches with.
+    host names WHAT it searches with. The corpus credential, the TEI
+    endpoints and the ``RETRIEVER_*`` family are the SERVICE's deployment
+    configuration now (ADR agentic-018 T5).
 
-    ``db_factory`` and ``arango_config`` are the assembly's, when it has
-    them: one client and one config for the whole port. Standalone (the
-    tests wire the capability on its own) they are built here.
+    ``transport`` is the assembly's when it has one (the tests inject a fake).
     """
-    hybrid_config = HybridConfig.load(env)
-    reranking_config = RerankingConfig.load(env)
-    embedding_config = EmbeddingConfig.load(env)
-    endpoints = ModelEndpointConfig.load(env)
-    if not endpoints.tei_embedding_endpoint:
-        raise ValueError("TEI_EMBEDDING_ENDPOINT must be set: the port has no default embedding endpoint")
-    if not endpoints.tei_reranking_endpoint:
-        raise ValueError("TEI_RERANKING_ENDPOINT must be set: the port has no default reranker endpoint")
-    if db_factory is None or arango_config is None:
-        # The driver import lives here, not at module import, so the port
-        # surface stays import-light for the tests that fake the adapters.
-        arango_config = ArangoConfig.load(env)
-        db_factory = _arango_db_factory(arango_config)
+    source = os.environ if env is None else env
+    service = RetrievalServiceConfig.load(source)
+    if not service.base_url:
+        raise ValueError("AGENT_RETRIEVAL_SERVICE_URL must be set: the corpus reads go through retrieval-service")
+    if transport is None:
+        transport = HttpxTransport(ModelEndpointConfig.load(source).tls_verify)
+    return RetrievalServiceAdapter(service.base_url, transport, service.timeout_seconds)
 
-    # The embedding call carries ITS OWN budget, under the knob names the
-    # deployed embed clients read — not the reranker's.
-    embedding = TeiEmbeddingAdapter(
-        endpoints.tei_embedding_endpoint,
-        connect_timeout_seconds=embedding_config.connect_timeout_seconds,
-        total_timeout_seconds=embedding_config.embed_timeout_seconds,
-        tls_verify=endpoints.tls_verify,
-        bearer=endpoints.bearer,
-    )
-    reranking = TeiRerankingAdapter(
-        endpoints.tei_reranking_endpoint, reranking_config, tls_verify=endpoints.tls_verify, bearer=endpoints.bearer
-    )
 
-    # The retriever factory is the HOST's: it is the side that knows which
-    # connector serves which corpus leg. The capability asks it per leg and
-    # drives what it gets back — the code that decides never builds the
-    # connector that reaches (ADR agentic-009, F2).
-    factory = build_leg_retriever_factory(db_factory, arango_config, hybrid_config)
-    return SearchKnowledgeCapability(embedding, reranking, factory)
+def build_search_capability(env=None, transport=None, retrieval=None):
+    """The search capability's wiring: the retrieval-service client and the
+    confidence calibrator.
+
+    ``retrieval`` is the assembly's already-built corpus door when it has
+    one (the legacy chunk read shares it); otherwise the client is built
+    here from ``transport``.
+    """
+    source = os.environ if env is None else env
+    if retrieval is None:
+        retrieval = build_retrieval_source(source, transport)
+    return SearchKnowledgeCapability(retrieval, ScoreCalibrator.from_env(source))

@@ -2,7 +2,7 @@
 
 jest.mock('@/services/conceptService', () => ({
   __esModule: true,
-  default: { get: jest.fn() }
+  default: { get: jest.fn(), resolveRepo: jest.fn() }
 }));
 
 const {
@@ -13,7 +13,9 @@ const {
   openOkfSource,
   downloadOkfConcept,
   fetchOkfConceptTitle,
-  fetchOkfConcept
+  fetchOkfConcept,
+  resolveOkfRepoId,
+  okfRepoFailureNotice
 } = require('@/utils/document-opener');
 const conceptService = require('@/services/conceptService').default;
 
@@ -90,6 +92,30 @@ describe('openRepositoryDocument', () => {
   it('carries the HTTP status on the failure (W5: the caller distinguishes refusal from outage)', async () => {
     global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 403, statusText: 'Forbidden' });
     await expect(openRepositoryDocument('doc-9', 'token-1')).rejects.toMatchObject({ status: 403 });
+  });
+});
+
+describe('openOkfConcept (popup guard)', () => {
+  const originalOpen = window.open;
+  const originalCreate = URL.createObjectURL;
+  const originalRevoke = URL.revokeObjectURL;
+
+  beforeEach(() => {
+    conceptService.get.mockReset();
+  });
+  afterEach(() => {
+    window.open = originalOpen;
+    URL.createObjectURL = originalCreate;
+    URL.revokeObjectURL = originalRevoke;
+  });
+
+  it('answers a failure when the popup is blocked — a swallowed tab is not a success', async () => {
+    conceptService.get.mockResolvedValueOnce({ frontmatter: { title: 'Alpha' }, body: '# Alpha' });
+    URL.createObjectURL = jest.fn(() => 'blob:mock');
+    URL.revokeObjectURL = jest.fn();
+    window.open = jest.fn(() => null);
+    await expect(openOkfConcept('repo-1', 'alpha_concept')).rejects.toThrow();
+    expect(URL.createObjectURL).toHaveBeenCalled();
   });
 });
 
@@ -178,7 +204,9 @@ describe('OKF concept flows (document-opener)', () => {
     const createObjectURL = jest.fn(() => 'blob:concept');
     URL.createObjectURL = createObjectURL;
     URL.revokeObjectURL = jest.fn();
-    window.open = jest.fn();
+    // window.open answers the opened WindowProxy or null when blocked —
+    // the stub mirrors the real contract, or the popup guard would fire.
+    window.open = jest.fn(() => ({}));
     // jsdom's Blob lacks .text() — carry the constructor parts on the instance.
     const RealBlob = global.Blob;
     global.Blob = class extends RealBlob {
@@ -311,5 +339,69 @@ describe('OKF concept flows (document-opener)', () => {
   it('fetchOkfConceptTitle falls back to the humanized id when frontmatter lacks a title', async () => {
     conceptService.get.mockResolvedValueOnce({ frontmatter: {}, body: '' });
     await expect(fetchOkfConceptTitle('repo-1', 'alpha_two')).resolves.toBe('alpha two');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// resolveOkfRepoId (#2184): the live repository resolution behind a
+// repo-less citation row. ONE answer for every surface: the resolved
+// repository, or the reason it could not be resolved.
+// ---------------------------------------------------------------------------
+describe('resolveOkfRepoId', () => {
+  beforeEach(() => {
+    conceptService.resolveRepo.mockReset();
+  });
+
+  it('answers the repository that serves the concept', async () => {
+    conceptService.resolveRepo.mockResolvedValueOnce({ repo_id: 'repo-1', bundle_version: 'v3' });
+    await expect(resolveOkfRepoId('alpha_concept')).resolves.toEqual({
+      repoId: 'repo-1',
+      status: 'resolved'
+    });
+  });
+
+  it('answers unavailable when no visible repository holds the concept', async () => {
+    conceptService.resolveRepo.mockResolvedValueOnce(null);
+    await expect(resolveOkfRepoId('alpha_concept')).resolves.toEqual({
+      repoId: null,
+      status: 'unavailable'
+    });
+  });
+
+  it('answers failed when the session is rejected — the login redirect is not guaranteed', async () => {
+    // httpService redirects only when the stored user is missing or expired;
+    // a rejected token with a valid stored user answers 401 with NO redirect,
+    // so the failure must still be ANSWERED (generic open error), never
+    // swallowed as a silent session hand-off.
+    const err = new Error('unauthorized');
+    err.status = 401;
+    conceptService.resolveRepo.mockRejectedValueOnce(err);
+    await expect(resolveOkfRepoId('alpha_concept')).resolves.toEqual({
+      repoId: null,
+      status: 'failed'
+    });
+  });
+
+  it('answers failed on any other failure — a transport failure proves nothing about availability', async () => {
+    conceptService.resolveRepo.mockRejectedValueOnce(new Error('network down'));
+    await expect(resolveOkfRepoId('alpha_concept')).resolves.toEqual({
+      repoId: null,
+      status: 'failed'
+    });
+  });
+});
+
+describe('okfRepoFailureNotice', () => {
+  it('gives the honest notice for a refusal and the generic error for a failure', () => {
+    expect(okfRepoFailureNotice('unavailable')).toEqual({
+      level: 'info',
+      key: 'chatbot.okfSourceUnavailable',
+      fallback: 'This source is not available to view.'
+    });
+    expect(okfRepoFailureNotice('failed')).toEqual({
+      level: 'error',
+      key: 'chatbot.documentOpenError',
+      fallback: 'Could not open the document'
+    });
   });
 });

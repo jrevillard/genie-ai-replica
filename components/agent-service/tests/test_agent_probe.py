@@ -539,8 +539,7 @@ def test_a_tool_call_without_an_id_is_a_response_shape_defect():
 
 def _live_env(**overrides):
     values = {
-        "TEI_EMBEDDING_ENDPOINT": "http://tei.invalid/embed",
-        "TEI_RERANKING_ENDPOINT": "http://rerank.invalid",
+        "AGENT_RETRIEVAL_SERVICE_URL": "http://retrieval.invalid",
         "ARANGO_URL": "http://arango.invalid:8529",
         "AGENT_DOCREPO_URL": "http://docrepo.invalid",
         # The pillar is deployed in this env: the okf-server base URL is
@@ -553,8 +552,17 @@ def _live_env(**overrides):
     return {**values, **overrides}
 
 
+def _legacy_env(**overrides):
+    """The env of a deployment WITHOUT the OKF pillar: the legacy mode,
+    where the deployment's declared corpus is the authority."""
+    values = _live_env(OKF_ENABLED="0")
+    del values["AGENT_OKF_URL"]
+    return {**values, **overrides}
+
+
 def test_build_port_assembles_the_executor_and_its_context():
-    port, context = build_port(ProbeConfig.load(env=_live_env()), env=_live_env())
+    env = _legacy_env()
+    port, context = build_port(ProbeConfig.load(env=env), env=env)
     # The context carries AUTHORIZATION only (#2502) — no identity.
     assert context.authorized_graph_names == ("GRAPH",)
     # The executor enforces the context's set — the probe caller walks the
@@ -563,7 +571,7 @@ def test_build_port_assembles_the_executor_and_its_context():
 
 
 def test_build_port_resolves_authorized_repo_pairs():
-    env = _live_env(AGENT_AUTHORIZED_REPOS="repo-a:GRAPH, repo-b:GRAPH")
+    env = _legacy_env(AGENT_AUTHORIZED_REPOS="repo-a:GRAPH, repo-b:GRAPH")
     _, context = build_port(ProbeConfig.load(env=env), env=env)
     assert [(repo.repo_id, repo.graph_name) for repo in context.authorized_repos] == [
         ("repo-a", "GRAPH"),
@@ -572,17 +580,177 @@ def test_build_port_resolves_authorized_repo_pairs():
 
 
 def test_build_port_refuses_a_malformed_repo_pair():
-    env = _live_env(AGENT_AUTHORIZED_REPOS="repo-a")
+    env = _legacy_env(AGENT_AUTHORIZED_REPOS="repo-a")
     with pytest.raises(ValueError, match="repo_id:graph_name"):
         build_port(ProbeConfig.load(env=env), env=env)
 
 
-@pytest.mark.parametrize("knob", ["AGENT_DOCREPO_URL", "AGENT_OKF_URL", "AGENT_AUTHORIZED_GRAPHS"])
+@pytest.mark.parametrize("knob", ["AGENT_DOCREPO_URL", "AGENT_AUTHORIZED_GRAPHS"])
 def test_build_port_refuses_a_missing_knob_by_name(knob):
-    env = _live_env()
+    env = _legacy_env()
     del env[knob]
     with pytest.raises(ValueError, match=knob):
         build_port(ProbeConfig.load(env=env), env=env)
+
+
+def test_build_port_refuses_a_missing_okf_url_by_name():
+    """With the pillar deployed, the scope authority's base URL is a knob
+    the operator must name."""
+    env = _live_env()
+    del env["AGENT_OKF_URL"]
+    with pytest.raises(ValueError, match="AGENT_OKF_URL"):
+        build_port(ProbeConfig.load(env=env), env=env)
+
+
+def test_the_okf_leg_refuses_an_empty_probe_bearer_by_name():
+    """In OKF mode the probe's scope is derived with the caller's own
+    bearer: an empty bearer refuses the probe BY NAME — never a silent
+    kill, and never the legacy corpus standing in for it."""
+    env = _live_env()
+    with pytest.raises(ValueError, match="AGENT_PROBE_BEARER"):
+        build_port(ProbeConfig.load(env=env), env=env)
+
+
+def test_the_okf_leg_measures_the_scope_the_authority_answers(monkeypatch):
+    """The probe measures the scope the authority answers for the probe's
+    bearer — the same derivation a governed run takes."""
+    from conftest import FakeScopeResolver, adapters_stub
+
+    import measurement.probe as probe_module
+    from agent.scope import ScopeMode
+
+    seen = {}
+
+    class RecordingResolver(FakeScopeResolver):
+        mode = ScopeMode.OKF
+
+        async def resolve(self, key, bearer):
+            seen["bearer"] = bearer
+            seen["key"] = key
+            return await super().resolve(key, bearer)
+
+    env = _live_env(AGENT_PROBE_BEARER="Bearer probe-token")
+    monkeypatch.setattr(
+        probe_module,
+        "build_stateless_adapters",
+        lambda env=None: adapters_stub(scope_resolver=RecordingResolver(graph_names=("OKF_a_v1",))),
+    )
+    _, context = build_port(ProbeConfig.load(env=env), env=env)
+    assert context.authorized_graph_names == ("OKF_a_v1",)
+    assert seen["bearer"] == "Bearer probe-token"
+
+
+def test_the_okf_leg_names_an_authority_refusal_instead_of_raising_it(monkeypatch):
+    """The probe's own standard: every refusal is NAMED. An authority that
+    cannot answer raises the probe's ValueError naming the knobs, never a
+    raw ScopeUnavailable traceback out of build_port."""
+    from conftest import adapters_stub
+
+    import measurement.probe as probe_module
+    from agent.scope import ScopeMode, ScopeUnavailable
+
+    class UnavailableResolver:
+        mode = ScopeMode.OKF
+
+        async def resolve(self, key, bearer):
+            raise ScopeUnavailable("the scope authority could not be reached")
+
+    env = _live_env(AGENT_PROBE_BEARER="Bearer probe-token")
+    monkeypatch.setattr(
+        probe_module,
+        "build_stateless_adapters",
+        lambda env=None: adapters_stub(scope_resolver=UnavailableResolver()),
+    )
+    with pytest.raises(ValueError, match="AGENT_OKF_URL"):
+        build_port(ProbeConfig.load(env=env), env=env)
+
+
+def test_the_okf_leg_points_a_rights_refusal_at_the_token(monkeypatch):
+    """A refusal that is a RIGHTS fact points at the token: the URL
+    answered — the outage advice would send the operator auditing a knob
+    that works."""
+    from conftest import adapters_stub
+
+    import measurement.probe as probe_module
+    from agent.scope import ScopeMode, ScopeRefused
+
+    class RefusingResolver:
+        mode = ScopeMode.OKF
+
+        async def resolve(self, key, bearer):
+            raise ScopeRefused("the scope authority grants this caller no read scope")
+
+    env = _live_env(AGENT_PROBE_BEARER="Bearer probe-token")
+    monkeypatch.setattr(
+        probe_module,
+        "build_stateless_adapters",
+        lambda env=None: adapters_stub(scope_resolver=RefusingResolver()),
+    )
+    with pytest.raises(ValueError, match="AGENT_PROBE_BEARER") as refused:
+        build_port(ProbeConfig.load(env=env), env=env)
+    assert "AGENT_OKF_URL" not in str(refused.value)
+
+
+def test_a_bearer_whose_payload_is_not_an_object_yields_no_claims():
+    """The cache key reads claims by NAME: a payload that decodes to JSON
+    that is not an object is no claims — the empty-claims key, never an
+    AttributeError."""
+    import base64
+
+    def _b64(raw: str) -> str:
+        return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
+
+    from measurement.probe import _claims_of
+
+    token = _b64('{"alg":"none"}') + "." + _b64('["a","b"]') + ".x"
+    assert _claims_of("Bearer " + token) == {}
+    assert _claims_of("Bearer " + _b64('{"alg":"none"}') + "." + _b64("not json") + ".x") == {}
+
+
+def test_the_okf_leg_keys_the_tenant_through_the_ingress_normalizer(monkeypatch):
+    """The probe's cache key carries the SAME normalized tenant a governed
+    run's does: the internal-host alias of the deployment's realm rewrites
+    onto the public issuer: the raw-iss key would split one realm into
+    two partitions here too."""
+    import base64
+    import json
+
+    from conftest import FakeScopeResolver, adapters_stub
+
+    import auth as auth_module
+    import measurement.probe as probe_module
+    from agent.scope import ScopeMode
+
+    def _b64(payload: dict) -> str:
+        return base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=")
+
+    monkeypatch.setenv("KEYCLOAK_INTERNAL_URL", "http://keycloak-internal:8080")
+    auth_module._reset_for_testing()
+    alias = f"http://keycloak-internal:8080/realms/{auth_module._realm()}"
+    canonical = f"{auth_module._public_base()}/realms/{auth_module._realm()}"
+    # An unverified-decode bearer is enough: the key never decides rights,
+    # the claim is what the key reads.
+    bearer = "Bearer " + _b64({"alg": "none"}) + "." + _b64({"iss": alias, "sub": "probe-user"}) + ".x"
+
+    seen = {}
+
+    class RecordingResolver(FakeScopeResolver):
+        mode = ScopeMode.OKF
+
+        async def resolve(self, key, bearer):
+            seen["key"] = key
+            return await super().resolve(key, bearer)
+
+    env = _live_env(AGENT_PROBE_BEARER=bearer)
+    monkeypatch.setattr(
+        probe_module,
+        "build_stateless_adapters",
+        lambda env=None: adapters_stub(scope_resolver=RecordingResolver(graph_names=("OKF_a_v1",))),
+    )
+    _, context = build_port(ProbeConfig.load(env=env), env=env)
+    assert context.authorized_graph_names == ("OKF_a_v1",)
+    assert seen["key"].tenant == canonical
+    auth_module._reset_for_testing()
 
 
 def test_build_port_assembles_without_the_okf_pillar():

@@ -82,8 +82,8 @@ class FakeChunks:
         self.truncated = truncated
         self.calls = []
 
-    async def read_chunks(self, graph_name, file_id, max_chunks):
-        self.calls.append({"graph_name": graph_name, "file_id": file_id})
+    async def read_chunks(self, graph_name, file_id, max_chunks, allowed_repos=None):
+        self.calls.append({"graph_name": graph_name, "file_id": file_id, "allowed_repos": allowed_repos})
         return self.content, self.truncated
 
 
@@ -146,7 +146,7 @@ def test_legacy_read_authorized_succeeds_with_provenance_and_content():
     assert result.content == "alpha beta"
     assert docrepo.calls[0]["file_id"] == "42"
     assert docrepo.calls[0]["bearer"] == "tok"
-    assert chunks.calls == [{"graph_name": "GRAPH", "file_id": "42"}]
+    assert chunks.calls == [{"graph_name": "GRAPH", "file_id": "42", "allowed_repos": ["r-1"]}]
 
 
 def test_legacy_read_unauthorized_refuses_before_any_resolution():
@@ -168,6 +168,19 @@ def test_a_repository_id_never_answers_for_the_legacy_graph():
     narrow = ctx(graphs=("OKF_a_v1",), repos=(AuthorizedRepo(repo_id="GRAPH", graph_name="OKF_a_v1"),))
     with pytest.raises(AuthorizationError):
         asyncio.run(executor(narrow).read_source(narrow, legacy_target(), BUDGET))
+
+
+def test_the_legacy_read_without_repository_rows_sends_no_ceiling():
+    seen = {}
+
+    class Chunks:
+        async def read_chunks(self, graph_name, file_id, max_chunks, allowed_repos=None):
+            seen["allowed_repos"] = allowed_repos
+            return "text", False
+
+    bare = ctx(graphs=("GRAPH",), repos=())
+    asyncio.run(executor(bare, chunks=Chunks()).read_source(bare, legacy_target(), BUDGET))
+    assert seen["allowed_repos"] is None
 
 
 def test_legacy_read_unknown_file_is_an_insufficiency():
@@ -404,7 +417,7 @@ def test_search_hit_cap_truncates():
 
 def test_timeout_breach_is_transient():
     class SlowChunks(FakeChunks):
-        async def read_chunks(self, graph_name, file_id, max_chunks):
+        async def read_chunks(self, graph_name, file_id, max_chunks, allowed_repos=None):
             await asyncio.sleep(1)
             return "x", False
 

@@ -22,7 +22,7 @@ from capabilities.model import ModelTurn
 pytestmark = pytest.mark.usefixtures("service_auth_bypass")
 
 
-CONTEXT = {"authorized_graph_names": ["GRAPH"]}
+CONTEXT = {"requested_graph_names": ["GRAPH"]}
 BODY = {"question": "Triage this permit.", "deadline_ms": 30000, "context": CONTEXT}
 
 _SKILL_MD = """---

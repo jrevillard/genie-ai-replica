@@ -166,6 +166,7 @@ def test_the_assembly_carries_the_env_chosen_factory(monkeypatch, tmp_path):
         okf=object(),
         legacy_graph_name="GRAPH",
         memory_store=None,
+        scope_resolver=None,
     )
     monkeypatch.setattr(app_module, "build_stateless_adapters", lambda env=None: fake_adapters)
 

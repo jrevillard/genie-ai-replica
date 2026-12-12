@@ -35,6 +35,10 @@ class ConceptSource(Protocol):
 
 @runtime_checkable
 class ChunkReader(Protocol):
-    """Reads one legacy file's chunks out of its graph's source collection."""
+    """Reads one legacy file's chunks through retrieval-service's
+    ``POST /v1/read`` (the corpus credential is the service's; the caller's
+    repository ceiling rides ``allowed_repos``)."""
 
-    async def read_chunks(self, graph_name: str, file_id: str, max_chunks: int) -> tuple[str, bool]: ...
+    async def read_chunks(
+        self, graph_name: str, file_id: str, max_chunks: int, allowed_repos: list[str] | None = None
+    ) -> tuple[str, bool]: ...

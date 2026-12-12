@@ -9,12 +9,15 @@ implement the protocol declared here; the agent loop consumes it.
 
 What the contract fixes, and why:
 
-* **The caller context is trusted and server-assembled.** It carries the user id,
-  the authorized graph set, the authorized repositories and the request's
-  narrowing labels. The operation inputs carry none of it, so a model-generated
-  argument cannot widen the search and cannot change the request's narrowing:
-  the scope and the narrowing belong to the context, and what the model
-  contributes is the query itself.
+* **The caller context is trusted and server-assembled.** It carries the
+  authorized graph set, the authorized repositories and the request's
+  narrowing labels — never the caller's identity, which is derived once at
+  the ingress. The run BODY carries a request, not a context
+  (:class:`RequestedScope`): the agent derives the caller's own scope and
+  intersects it with the request. The operation inputs carry none of it, so a
+  model-generated argument cannot widen the search and cannot change the
+  request's narrowing: the scope and the narrowing belong to the context, and
+  what the model contributes is the query itself.
 * **Authorization precedes resolution.** A target outside the authorized set is
   refused without revealing whether it exists: the refusal must not become an
   existence oracle. The HTTP mapping of that refusal is not the port's business
@@ -191,6 +194,19 @@ class AuthorizedRepo(BaseModel):
     graph_name: str
 
 
+def the_pairs_stay_inside(graph_names: Iterable[str], repos: Iterable[AuthorizedRepo], *, subject: str) -> None:
+    """The ONE pair-coherence rule both sides of the contract enforce: every
+    repository pair names a graph of its own set.
+
+    ``subject`` names the reader in the message (``requested`` /
+    ``authorized``); the rule is one, so the two models cannot drift apart.
+    """
+    names = frozenset(graph_names)
+    outside = sorted(repo.graph_name for repo in repos if repo.graph_name not in names)
+    if outside:
+        raise ValueError(f"a {subject} repository may not name a graph outside the {subject} set: {outside}")
+
+
 def authorized_repo_ids(authorized_repos: Iterable[AuthorizedRepo]) -> frozenset[str]:
     """The repository ids of an authorized set — ONE derivation of them.
 
@@ -219,6 +235,43 @@ class AuthorizedIdentities:
     graph_names: frozenset[str]
 
 
+class RequestedScope(BaseModel):
+    """The scope the REQUEST asks for — what the run body carries.
+
+    The body carries a REQUEST, never an authorization: the agent derives
+    the caller's own scope at its ingress (ADR agentic-017 D9) and
+    intersects it with this request, which is a narrowing CEILING (ADR
+    agentic-018 T12). An empty request — one that names no graph and no
+    repository — narrows everything away: the intersection with nothing is
+    empty, and the agent refuses it (the shape an unreadable deployment
+    posture produces; ADR agentic-017 D15). A request that names a graph
+    outside the derived scope narrows to an empty intersection, which the
+    agent refuses just the same.
+
+    ``requested_repos`` carries the same repository-to-graph pair the derived
+    context carries (:class:`AuthorizedRepo`) — the pair shape is ONE, so the
+    two sides cannot drift. When the request names graphs, every repository
+    it names must name one of them: a pair pointing outside the request's own
+    graph set is a contradictory request, refused here rather than resolved
+    into a scope that widens what was asked for.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    requested_graph_names: tuple[str, ...] = ()
+    requested_repos: tuple[AuthorizedRepo, ...] = ()
+    requested_labels: tuple[str, ...] = ()
+
+    @model_validator(mode="after")
+    def _the_pairs_stay_inside_the_requested_set(self) -> "RequestedScope":
+        if not self.requested_graph_names:
+            # No graph narrowing: the repositories name the graphs they serve,
+            # and the derived scope is what decides whether they are readable.
+            return self
+        the_pairs_stay_inside(self.requested_graph_names, self.requested_repos, subject="requested")
+        return self
+
+
 class CallerContext(BaseModel):
     """The trusted caller context — assembled server-side, never by the model.
     It carries the caller's AUTHORIZATION only: the identity is derived once
@@ -245,11 +298,7 @@ class CallerContext(BaseModel):
         repo_ids = [repo.repo_id for repo in self.authorized_repos]
         if len(set(repo_ids)) != len(repo_ids):
             raise ValueError("a repository id may appear once in the authorized repositories")
-        outside = sorted(
-            repo.graph_name for repo in self.authorized_repos if repo.graph_name not in self.authorized_graph_names
-        )
-        if outside:
-            raise ValueError(f"an authorized repository may not name a graph outside the authorized set: {outside}")
+        the_pairs_stay_inside(self.authorized_graph_names, self.authorized_repos, subject="authorized")
         return self
 
     @property

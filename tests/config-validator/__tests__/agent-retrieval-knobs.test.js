@@ -34,9 +34,10 @@ const adapterSource = () => fs.readFileSync(path.join(REPO_ROOT, ENV_CONFIG_FILE
  * blocks (retriever, okf-server) carry identical rows, so a global
  * replace would mutate the wrong service and prove the wrong leg. */
 function rewriteAgentRow(composeText, row, replacement) {
-  const block = parseComposeServiceBlock(composeText, 'agent-service');
-  if (block === null) throw new Error('the agent-service compose block was not found');
-  if (!block.includes(row)) throw new Error(`the row "${row}" is not in the agent-service compose block`);
+  // The knob rows are retrieval-service's since the corpus split.
+  const block = parseComposeServiceBlock(composeText, 'retrieval-service');
+  if (block === null) throw new Error('the retrieval-service compose block was not found');
+  if (!block.includes(row)) throw new Error(`the row "${row}" is not in the retrieval-service compose block`);
   return composeText.replace(block, () => block.replace(row, replacement));
 }
 
@@ -78,8 +79,8 @@ describe('#2425 — the compose surface refuses the combinations the agent lane 
     // adapter dropping a knob the gate expects — refuses with a named
     // drift error, exercised by the missing-read case below.)
     const widened = adapterSource().replace(
-      'DISTANCE_STRATEGIES = ("COSINE",)',
-      'DISTANCE_STRATEGIES = ("COSINE", "EUCLIDEAN")'
+      /DISTANCE_STRATEGIES = \("COSINE"(, "EUCLIDEAN_DISTANCE")?\)/,
+      'DISTANCE_STRATEGIES = ("COSINE", "EUCLIDEAN_DISTANCE", "EUCLIDEAN")'
     );
     expect(widened).not.toBe(adapterSource());
     const result = check(['AGENT_ENABLED=1', 'RETRIEVER_ARANGO_DISTANCE_STRATEGY=EUCLIDEAN'], compose(), widened);

@@ -9,7 +9,7 @@ approved one. The shipped-posture pin: the knob unset costs the entries
 
 import json
 
-from conftest import REQUIRED_KNOBS, FakeConceptSource, FakeMetadataSource, ScriptedLoopModel
+from conftest import REQUIRED_KNOBS, FakeConceptSource, FakeMetadataSource, FakeScopeResolver, ScriptedLoopModel
 from fixtures.local_lane import LocalLane
 
 import app as app_module
@@ -101,6 +101,7 @@ def _assembled(monkeypatch, tmp_path, extra_tools):
                 "okf": FakeConceptSource(),
                 "legacy_graph_name": "GRAPH",
                 "memory_store": None,
+                "scope_resolver": FakeScopeResolver(),
             },
         )(),
     )

@@ -357,8 +357,7 @@ def test_the_stateless_adapters_carry_the_store_when_declared(monkeypatch):
     )
     env = {
         "AGENT_DOCREPO_URL": "http://docrepo.invalid",
-        "TEI_EMBEDDING_ENDPOINT": "http://tei.invalid/embed",
-        "TEI_RERANKING_ENDPOINT": "http://tei.invalid/rerank",
+        "AGENT_RETRIEVAL_SERVICE_URL": "http://retrieval.invalid",
         "AGENT_MEMORY_ENABLED": "1",
     }
     adapters = assembly.build_stateless_adapters(env)
@@ -381,8 +380,7 @@ def test_the_assembly_refuses_a_misprovisioned_store_by_name(monkeypatch):
     )
     env = {
         "AGENT_DOCREPO_URL": "http://docrepo.invalid",
-        "TEI_EMBEDDING_ENDPOINT": "http://tei.invalid/embed",
-        "TEI_RERANKING_ENDPOINT": "http://tei.invalid/rerank",
+        "AGENT_RETRIEVAL_SERVICE_URL": "http://retrieval.invalid",
         "AGENT_MEMORY_ENABLED": "1",
     }
     with pytest.raises(ValueError, match="agentMemories.*migrate tier"):
@@ -412,20 +410,14 @@ def test_the_client_carries_a_short_request_timeout(monkeypatch):
         assembly.ArangoConfig.load({"ARANGO_URL": "http://arango.invalid:8529"}),
         request_timeout=assembly.ARANGO_REQUEST_TIMEOUT_S,
     )
-    # The corpus client keeps the driver default (its legs run off the loop
-    # under the tool deadline): the bound is the caller's EXPLICIT choice,
-    # never inferred from which database the handle names.
-    assembly._arango_db_factory(assembly.ArangoConfig.load({}), database="the-corpus-db")
     assert seen[0].get("request_timeout") == assembly.ARANGO_REQUEST_TIMEOUT_S
-    assert "request_timeout" not in seen[1]
     assert assembly.ARANGO_REQUEST_TIMEOUT_S <= 10  # a SHORT bound, not merely a bound
 
 
 def test_the_corpus_adapters_read_the_corpus_database_and_the_store_writes_its_own(monkeypatch):
-    # ADR-017 D2: one credential, two databases. The corpus factory (the
-    # retrieval legs and the chunk reads) opens CORPUS_ARANGO_DB; the
-    # store's factory opens ARANGO_DB. A swap would point the memory
-    # writes at the corpus - the exact ownership violation the ADR ends.
+    # ADR-017 D2: one credential, two databases. Since the corpus split the
+    # corpus is retrieval-service's - the agent's own handle is the store's,
+    # and the chunk read no longer opens a corpus handle at all.
     import arango
 
     import assembly
@@ -443,19 +435,18 @@ def test_the_corpus_adapters_read_the_corpus_database_and_the_store_writes_its_o
     monkeypatch.setattr(arango, "ArangoClient", Client)
     env = {
         "AGENT_DOCREPO_URL": "http://docrepo.invalid",
-        "TEI_EMBEDDING_ENDPOINT": "http://tei.invalid/embed",
-        "TEI_RERANKING_ENDPOINT": "http://tei.invalid/rerank",
+        "AGENT_RETRIEVAL_SERVICE_URL": "http://retrieval.invalid",
         "AGENT_MEMORY_ENABLED": "1",
         "ARANGO_DB": "genie-agent",
-        "CORPUS_ARANGO_DB": "genie-ai",
     }
     adapters = assembly.build_stateless_adapters(env)
     # The store's handle opens at assembly (its schema is demanded there).
     assert opened == ["genie-agent"]
-    # The corpus handles open at USE (the chunk read here; the retrieval
-    # legs open theirs per search) - and they name the corpus database.
-    asyncio.run(adapters.chunks.read_chunks("GRAPH", "f1", 5))
-    assert opened == ["genie-agent", "genie-ai"]
+    # The legacy read goes through the retrieval-service adapter, which opens
+    # no Arango handle at all - only the store's exists.
+    from capabilities.adapters.retrieval_service import RetrievalServiceAdapter
+
+    assert isinstance(adapters.chunks, RetrievalServiceAdapter)
 
 
 def test_the_composition_root_wires_the_store_into_the_orchestrator(monkeypatch, tmp_path):

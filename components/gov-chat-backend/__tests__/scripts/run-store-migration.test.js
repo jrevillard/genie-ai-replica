@@ -175,8 +175,10 @@ describe('run-store migration (ADR-017 D2)', () => {
     for (const collection of MANIFEST.agentCollections) {
       expect(db.calls).toContain(`grant:${MANIFEST.database}:${collection}:rw`);
     }
-    // The interim corpus read - database-level, the grant slice 11 revokes.
-    expect(db.calls).toContain('grant:genie-ai:*:ro');
+    // The corpus interim grant is REVOKED (ADR-017 D19, the corpus split):
+    // the agent's credential holds nothing outside its own store.
+    expect(db.calls.filter((call) => call === 'grant:genie-ai:*:ro')).toEqual([]);
+    expect(db.grants['genie-ai']).toBeUndefined();
     // Never a grant on _system (it would hand over the whole server).
     expect(db.calls.filter((call) => call.startsWith('grant:_system'))).toEqual([]);
     // Never database-level rw anywhere (schema rights belong to migrations).
@@ -188,13 +190,17 @@ describe('run-store migration (ADR-017 D2)', () => {
       users: [MANIFEST.user],
       grants: {
         _system: { permission: 'rw', collections: {} },
-        'some-old-db': { permission: 'rw', collections: { legacy: 'rw' } }
+        'some-old-db': { permission: 'rw', collections: { legacy: 'rw' } },
+        'genie-ai': { permission: 'ro', collections: {} }
       }
     });
     await withEnv(ENV, () => migration.up(db));
     expect(db.calls).toContain('clear:_system:*');
     expect(db.calls).toContain('clear:some-old-db:*');
     expect(db.calls).toContain('clear:some-old-db:legacy');
+    // The corrective half of the revocation: a corpus grant an older
+    // deployment left is cleared by the sweep.
+    expect(db.calls).toContain('clear:genie-ai:*');
     const grantsAfterFirst = JSON.parse(JSON.stringify(db.grants));
 
     // Idempotency is proven on the STATE the first run left behind (not a

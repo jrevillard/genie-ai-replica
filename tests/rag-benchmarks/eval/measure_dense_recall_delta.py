@@ -38,6 +38,11 @@ import json
 import os
 import sys
 
+# tests/rag-benchmarks, the protocol package's root, is one level up from
+# eval/ - inserted ONCE here, not per call.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from protocol.coexistence import _percentile  # noqa: E402 - after the path insert
+
 ACCEPT_RECALL_MEAN = 0.95
 ACCEPT_RECALL_P5 = 0.85
 
@@ -61,12 +66,6 @@ def percentile_nearest_rank(values: list, pct: float) -> float:
     whose rank covers pct% of the samples. pct in (0, 100]. The ONE
     implementation lives in the protocol harness; this only adapts its
     None-for-empty to 0.0 (the summary's neutral value)."""
-    # The suite runs from the repo root (pytest) or the script's own dir:
-    # tests/rag-benchmarks (the protocol package's root) is one level up
-    # from eval/.
-    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    from protocol.coexistence import _percentile
-
     return _percentile(sorted(values), pct) or 0.0
 
 
@@ -181,7 +180,7 @@ def _main(argv=None) -> int:
         # mismatch to the IVF approximation); with a scratch index the query
         # is hinted to it, otherwise the deployed one serves. OPTIONS belongs
         # to the FOR clause - AQL parses it there and nowhere else.
-        approx_func = "APPROX_NEAR_L2" if score_func == "L2_DISTANCE" else "APPROX_NEAR_COSINE"
+        approx_func = "APPROX_NEAR_L2_DISTANCE" if score_func == "L2_DISTANCE" else "APPROX_NEAR_COSINE"
         approx_order = "ASC" if sort_order == "ASC" else "DESC"
         # Name the index explicitly in both paths: a leftover scratch index (a
         # killed earlier run skips its finally) would otherwise let the planner

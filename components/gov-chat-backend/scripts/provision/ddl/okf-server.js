@@ -106,7 +106,6 @@ async function ensure(db, name, indexes) {
   // it (the first definition wins) and silently drop the uniqueness the
   // service relies on. A same-fields index with a different definition is
   // dropped first, then recreated.
-  const shape = (i) => JSON.stringify({ type: i.type, fields: i.fields || [], unique: !!i.unique, sparse: !!i.sparse });
   const existing = (await col.indexes()) || [];
   for (const idx of indexes || []) {
     const same = existing.find((i) => JSON.stringify(i.fields || []) === JSON.stringify(idx.fields || []));
@@ -133,10 +132,14 @@ module.exports = {
         if (existing.some((i) => shape(i) === shape(idx))) continue;
         const same = existing.find((i) => JSON.stringify(i.fields || []) === JSON.stringify(idx.fields || []));
         if (same) {
-          throw new Error(
-            `${name} carries an index on ${(idx.fields || []).join(',')} with a different definition than okf-server expects ` +
-              `(${JSON.stringify(same)} vs ${JSON.stringify(idx)}): the collection is document-repository's - fix its DDL, okf-server does not rewrite it`
+          // The collection is document-repository's: its schema is not ours to
+          // rewrite, and the index is an optimization of okf-server's PII
+          // discovery - a mismatch warns instead of failing the whole install.
+          console.warn(
+            `  WARNING: ${name} carries an index on ${(idx.fields || []).join(',')} with a different definition than okf-server expects ` +
+              `(${JSON.stringify(same)} vs ${JSON.stringify(idx)}): document-repository owns it - fix its DDL, okf-server does not rewrite it`
           );
+          continue;
         }
         await col.ensureIndex(idx);
       }

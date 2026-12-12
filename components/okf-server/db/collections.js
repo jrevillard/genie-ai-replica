@@ -157,10 +157,14 @@ async function assertSchema() {
   // The control-plane indexes are demanded too: a collection that exists
   // without its index boots green and degrades to full scans - exactly the
   // silent class the removed lazy ensures existed for.
+  // The DEFINITION, not the fields (the DDL's own comparison): a non-unique
+  // index where the service relies on uniqueness boots green and silently
+  // loses the guarantee.
+  const shape = (i) => JSON.stringify({ type: i.type, fields: i.fields || [], unique: !!i.unique, sparse: !!i.sparse });
   for (const [name, idxs] of Object.entries(INDEXES)) {
-    const have = new Set(((await db.collection(name).indexes()) || []).map((i) => (i.fields || []).join(',')));
+    const have = new Set(((await db.collection(name).indexes()) || []).map(shape));
     for (const idx of idxs) {
-      if (!have.has(idx.fields.join(','))) {
+      if (!have.has(shape(idx))) {
         throw new Error(
           `the OKF schema is not provisioned: index ${name}(${idx.fields.join(',')}) is missing - ` +
             "the deployment's migrate tier creates it (ADR-018 T15)"

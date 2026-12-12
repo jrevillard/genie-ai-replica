@@ -3450,9 +3450,9 @@ services:
       ARANGO_URL: http://arango-vector-db:8529
       ARANGO_DB: ${ARANGO_DB:-genie-ai}
       # The retriever reads ARANGO_USERNAME (genie-ai-overlay/retriever/config.py).
-      # Same user as retrieval-service, so same password variable - one
-      # password for one user, never two variables that must be kept equal.
-      ARANGO_USERNAME: ${RETRIEVER_ARANGO_USERNAME:-retrieval-service}
+      # Same user as retrieval-service, so the SAME user and password
+      # variables - one identity, never two variables that must be kept equal.
+      ARANGO_USERNAME: ${RETRIEVAL_SERVICE_ARANGO_USERNAME:-retrieval-service}
       ARANGO_PASSWORD: ${RETRIEVAL_SERVICE_ARANGO_PASSWORD}
       ARANGO_GRAPH_NAME: ${ARANGO_GRAPH_NAME:-GRAPH}
       # Vector search tuning

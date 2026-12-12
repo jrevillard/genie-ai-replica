@@ -1,4 +1,4 @@
-const AdminDashboardService = require('../../../../services/admin-dashboard-service');
+const AdminDashboardService = require('../../admin/admin-dashboard-service');
 const LogsService = require('../../admin/logs-service');
 const { logger } = require('../../../../shared-lib');
 

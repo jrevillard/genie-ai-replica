@@ -20,7 +20,7 @@ jest.mock('../../services/session-service', () => ({
 }));
 
 // Mock adminDashboardService with ALL methods validated by route constructor
-jest.mock('../../services/admin-dashboard-service', () => ({
+jest.mock('../../src/host/admin/admin-dashboard-service', () => ({
   getSystemHealth: jest.fn(),
   getDatabaseStats: jest.fn(),
   getLogs: jest.fn(),
@@ -102,7 +102,7 @@ const { createValidToken } = require('../fixtures/tokens');
 
 // Get references to mocked modules
 const { keycloakAuthMiddleware } = require('../../src/host/http/middleware/keycloak-auth-middleware');
-const adminService = require('../../services/admin-dashboard-service');
+const adminService = require('../../src/host/admin/admin-dashboard-service');
 const logsService = require('../../src/host/admin/logs-service');
 const securityScanService = require('../../services/security-scan-service');
 

@@ -83,7 +83,7 @@ jest.mock(
 );
 
 jest.mock('../../services/user-profile-service', () => ({}));
-jest.mock('../../services/admin-dashboard-service', () => ({}));
+jest.mock('../../src/host/admin/admin-dashboard-service', () => ({}));
 jest.mock('../../services/analytics-service', () => ({}));
 jest.mock('../../services/service-category-service', () => ({}));
 jest.mock('../../src/host/admin/logs-service', () => ({}));

@@ -116,8 +116,8 @@ describe('SecurityScanService (services/security-scan-service.js)', () => {
 
 // ----- AdminDashboardService -----
 
-describe('AdminDashboardService (services/admin-dashboard-service.js)', () => {
-  const src = readBackend('services/admin-dashboard-service.js');
+describe('AdminDashboardService (src/host/admin/admin-dashboard-service.js)', () => {
+  const src = readBackend('src/host/admin/admin-dashboard-service.js');
 
   it('finding #10 — getLogs forwards `q` and `offset` to logsService.getLogsInRange', () => {
     // Find `async getLogs` body and assert `q` / `offset` reach the inner call.
@@ -141,7 +141,7 @@ describe('AdminDashboardService (services/admin-dashboard-service.js)', () => {
     // contract is asserted where the query is written.
     const directorySrc = readBackend('src/adapters/arangodb/user-directory.js');
     for (const [source, label] of [
-      [src, 'services/admin-dashboard-service.js'],
+      [src, 'src/host/admin/admin-dashboard-service.js'],
       [directorySrc, 'src/adapters/arangodb/user-directory.js']
     ]) {
       expectNoBadPattern(source, `${label} AQL LIMIT template-literal`, /LIMIT\s+\$\{[^}]+\}/g);

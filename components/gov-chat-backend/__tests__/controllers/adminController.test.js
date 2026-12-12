@@ -14,7 +14,7 @@ jest.mock('arangojs', () => ({
 const adminController = require('../../src/host/http/controllers/adminController');
 
 // Mock the services
-jest.mock('../../services/admin-dashboard-service', () => {
+jest.mock('../../src/host/admin/admin-dashboard-service', () => {
   return jest.fn().mockImplementation(() => ({
     init: jest.fn().mockResolvedValue(undefined),
     getSystemHealth: jest.fn().mockResolvedValue({ status: 'healthy', uptime: 3600 }),
@@ -97,7 +97,7 @@ describe('adminController', () => {
       });
 
       it('should return 500 on error', async () => {
-        const AdminDashboardService = require('../../services/admin-dashboard-service');
+        const AdminDashboardService = require('../../src/host/admin/admin-dashboard-service');
         AdminDashboardService.mockImplementationOnce(() => ({
           init: jest.fn().mockRejectedValue(new Error('Database connection failed'))
         }));
@@ -194,7 +194,7 @@ describe('adminController', () => {
       });
 
       it('should return 500 on error', async () => {
-        const AdminDashboardService = require('../../services/admin-dashboard-service');
+        const AdminDashboardService = require('../../src/host/admin/admin-dashboard-service');
         AdminDashboardService.mockImplementationOnce(() => ({
           init: jest.fn().mockRejectedValue(new Error('Logs unavailable'))
         }));
@@ -292,7 +292,7 @@ describe('adminController', () => {
       });
 
       it('should return 500 on error', async () => {
-        const AdminDashboardService = require('../../services/admin-dashboard-service');
+        const AdminDashboardService = require('../../src/host/admin/admin-dashboard-service');
         AdminDashboardService.mockImplementationOnce(() => ({
           init: jest.fn().mockRejectedValue(new Error('Stats failed'))
         }));
@@ -319,7 +319,7 @@ describe('adminController', () => {
       });
 
       it('should return 500 on error', async () => {
-        const AdminDashboardService = require('../../services/admin-dashboard-service');
+        const AdminDashboardService = require('../../src/host/admin/admin-dashboard-service');
         AdminDashboardService.mockImplementationOnce(() => ({
           init: jest.fn().mockRejectedValue(new Error('Metrics failed'))
         }));
@@ -347,7 +347,7 @@ describe('adminController', () => {
       });
 
       it('should return 500 on error', async () => {
-        const AdminDashboardService = require('../../services/admin-dashboard-service');
+        const AdminDashboardService = require('../../src/host/admin/admin-dashboard-service');
         AdminDashboardService.mockImplementationOnce(() => ({
           init: jest.fn().mockRejectedValue(new Error('Diagnostics failed'))
         }));

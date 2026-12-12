@@ -21,4 +21,5 @@
 //   caller's history, at most `limit`, in random order.
 //
 // Implemented by adapters/arangodb/query-discovery; injected by the host.
+//   The words match LITERALLY: LIKE metacharacters in them are not wildcards.
 module.exports = {};

@@ -52,6 +52,13 @@ describe('adapters/arangodb query-discovery', () => {
     db.query.mockResolvedValueOnce(cursor(rows));
 
     await expect(createQueryDiscovery({ getDb: () => db }).findSimilarQueries(['tax', 'rate'], 5)).resolves.toBe(rows);
+    // The words reach the AQL as the caller wrote them; escaping happens once,
+    // in the adapter (a wildcard left raw would match far too much).
+    expect(Object.values(db.query.mock.calls[0][0].bindVars)).toEqual(expect.arrayContaining([['tax', 'rate']]));
+    // A word reaches the AQL as the caller wrote it; the adapter escapes it
+    // exactly once (a wildcard there would match far too much).
+    const [pin] = db.query.mock.calls[0];
+    expect(Object.values(pin.bindVars)).toEqual(expect.arrayContaining([['tax', 'rate']]));
     const [template] = db.query.mock.calls[0];
     expect(template.query).toContain('IN queries');
     expect(template.query).toContain('FOR word IN @value');

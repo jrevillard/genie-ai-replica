@@ -539,7 +539,8 @@ describe('QueryService fan-out carrier — createQuery non-stream path (Story 1.
 
 describe('QueryService sticky routing (Story 1.3 — conversation continuity)', () => {
   function stickyDb(rows) {
-    // _loadStickyGraphs uses this.db.query(aql, bindVars) → cursor.all().
+    // _loadStickyGraphs delegates to the query-edges connector, which reads
+    // over this fake handle (plain string query) → cursor.all().
     // The Arango driver returns the rows directly; the mock must match.
     const mockDb = {
       collection: jest.fn().mockReturnValue({
@@ -550,6 +551,11 @@ describe('QueryService sticky routing (Story 1.3 — conversation continuity)', 
     };
     queryService.db = mockDb;
     installQueryStore(mockDb.collection());
+    // The real connector over the fake handle: the sticky read it performs is
+    // the one the assertions below inspect on mockDb.query.
+    queryService.queryEdges = require('../src/adapters/arangodb/query-edges').createQueryEdges({
+      getDb: () => mockDb
+    });
     return mockDb;
   }
 

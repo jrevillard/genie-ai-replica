@@ -173,6 +173,16 @@ function createConversationStore({ getDb }) {
       return { found: ownerIds.length > 0, ownerId: ownerIds[0] };
     },
 
+    async findMessageConversation(messageId) {
+      const cursor = await getDb().query(aql`
+        FOR msg IN messages
+          FILTER msg._key == ${messageId}
+          RETURN { conversationId: msg.conversationId }
+      `);
+      const row = await cursor.next();
+      return row ? { conversationId: row.conversationId ?? null } : null;
+    },
+
     async findMessagesForQuery(queryId) {
       const queryKey = documentKey(queryId);
       return all(aql`

@@ -17,6 +17,9 @@
 // @property {(queryId: string) => Promise<{found: boolean, ownerId: string|null}>} findQueryOwner
 //   Whether the query exists and, when it does, the userId that owns it
 //   (null on a partial document that carries no userId; undefined when absent).
+// @property {(messageId: string) => Promise<{conversationId: string|null}|null>} findMessageConversation
+//   The conversation a message belongs to, null when no message carries that
+//   key.
 // @property {(queryId: string) => Promise<Array<Object>>} findMessagesForQuery
 //   The messages a query produced, each with its conversation and the
 //   relationship (response type, confidence, created at) that links them.

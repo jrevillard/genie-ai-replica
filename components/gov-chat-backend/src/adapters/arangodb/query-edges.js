@@ -4,6 +4,7 @@
 // format; the consuming service keeps its policy (when to maintain an edge,
 // what to log, and whether a failure is fatal).
 const { aql } = require('arangojs');
+const { drain } = require('./cursor');
 
 /**
  * @param {{getDb: () => Object}} deps - resolves the live Arango handle on
@@ -14,7 +15,8 @@ function createQueryEdges({ getDb }) {
     async findStickyGraphs(sessionId) {
       // The most recent query that has PERSISTED a routed set -- an EMPTY set
       // counts, so routing that moves on resets the session's stickiness.
-      const cursor = await getDb().query(
+      const rows = await drain(
+        getDb(),
         `FOR q IN queries
            FILTER q.sessionId == @sessionId AND q.okfRoutedGraphs != null
            SORT q.timestamp DESC
@@ -22,7 +24,6 @@ function createQueryEdges({ getDb }) {
            RETURN q.okfRoutedGraphs`,
         { sessionId }
       );
-      const rows = await cursor.all();
       return Array.isArray(rows[0]) ? rows[0] : [];
     },
 
@@ -54,12 +55,14 @@ function createQueryEdges({ getDb }) {
     },
 
     async removeQueryEdges(queryId) {
-      await getDb().query(aql`
+      // One handle for both removals: a reconnect must not split them.
+      const db = getDb();
+      await db.query(aql`
         FOR edge IN sessionQueries
           FILTER edge._to == ${'queries/' + queryId}
           REMOVE edge IN sessionQueries
       `);
-      await getDb().query(aql`
+      await db.query(aql`
         FOR edge IN queryCategories
           FILTER edge._from == ${'queries/' + queryId}
           REMOVE edge IN queryCategories

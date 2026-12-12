@@ -1,8 +1,8 @@
 // The ArangoDB connector of the query-store port: the document CRUD over the
 // `queries` collection. It owns the collection name, the document-id format and
 // the write options; the consuming service keeps its policy, logging and error
-// handling. The `queryCategories`/`sessionQueries` edge maintenance is NOT here
-// yet -- it is a separate concern the service still performs directly.
+// handling. The `queryCategories`/`sessionQueries` edge maintenance lives in
+// the query-edges connector.
 const { QUERIES_COLLECTION } = require('./collections');
 const { documentKey } = require('./document-key');
 const { findQueryDocument } = require('./query-document');

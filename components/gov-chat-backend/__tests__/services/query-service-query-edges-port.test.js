@@ -73,9 +73,12 @@ describe('QueryService query-edges port', () => {
     );
   });
 
-  it('upserts the category edge through the connector and logs which happened', async () => {
+  it.each([
+    [{ created: true }, 'QueryService.creating_query_category_edge'],
+    [{ created: false }, 'QueryService.updating_query_category_edge']
+  ])('upserts the category edge through the connector and logs which happened (%p)', async (outcome, message) => {
     const service = freshService();
-    const edges = fakeEdges({ upsertCategoryEdge: jest.fn().mockResolvedValue({ created: false }) });
+    const edges = fakeEdges({ upsertCategoryEdge: jest.fn().mockResolvedValue(outcome) });
     service.queryEdges = edges;
     service.queryStore = { updateQuery: jest.fn().mockResolvedValue({ _key: 'q1' }) };
 
@@ -83,19 +86,7 @@ describe('QueryService query-edges port', () => {
 
     expect(edges.upsertCategoryEdge).toHaveBeenCalledWith('q1', 'cat-1');
     const { logger } = require('../../shared-lib');
-    expect(logger.debug).toHaveBeenCalledWith('QueryService.updating_query_category_edge', { queryId: 'q1' });
-  });
-
-  it('logs the creation when the connector created the edge', async () => {
-    const service = freshService();
-    const edges = fakeEdges({ upsertCategoryEdge: jest.fn().mockResolvedValue({ created: true }) });
-    service.queryEdges = edges;
-    service.queryStore = { updateQuery: jest.fn().mockResolvedValue({ _key: 'q1' }) };
-
-    await service.setQueryCategory('q1', 'cat-1');
-
-    const { logger } = require('../../shared-lib');
-    expect(logger.debug).toHaveBeenCalledWith('QueryService.creating_query_category_edge', { queryId: 'q1' });
+    expect(logger.debug).toHaveBeenCalledWith(message, { queryId: 'q1' });
   });
 
   it('continues when the category edge upsert fails', async () => {

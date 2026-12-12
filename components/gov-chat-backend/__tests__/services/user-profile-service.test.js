@@ -62,15 +62,6 @@ jest.mock('arangojs', () => ({
   aql: (strings, ...values) => ({ _aql: true, strings, values })
 }));
 
-jest.mock('../../middleware/errors', () => ({
-  NotFoundError: class NotFoundError extends Error {
-    constructor(msg) {
-      super(msg);
-      this.name = 'NotFoundError';
-    }
-  }
-}));
-
 jest.mock('../../src/domain/security/path-sanitizer', () => ({
   sanitizePath: jest.fn((base, name) => `${base}/${name}`)
 }));
@@ -430,6 +421,18 @@ describe('UserProfileService', () => {
 
       expect(logger.error).not.toHaveBeenCalled();
       expect(logger.warn).toHaveBeenCalled();
+    });
+
+    it('grades a real reset failure as an error with its stack', async () => {
+      const { logger } = require('../../shared-lib');
+      mockDb.query.mockRejectedValueOnce(new Error('connection lost'));
+
+      await expect(userProfileService.resetUserData('u1')).rejects.toThrow('connection lost');
+
+      expect(logger.error).toHaveBeenCalledWith(
+        'UserProfileService.reset_user_data_failed',
+        expect.objectContaining({ error: 'connection lost', stack: expect.any(String) })
+      );
     });
 
     it('should not delete user files and rethrow when the reset query fails', async () => {

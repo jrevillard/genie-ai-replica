@@ -53,13 +53,22 @@ import yaml
 
 TEMPLATE_SUFFIXES = (".yaml", ".yml", ".tpl")
 
-# `include "genieai-umbrella.boolEnvValue" (dict "value" $root.leaf ...)`
+# The helper's call sites: `include "genieai-umbrella.boolEnvValue" (dict
+# "value" $root.leaf "default" true)`.
+#
+# The MENTION is matched loosely — any `boolEnvValue"` — so a spelling
+# the scan cannot read is still SEEN. A call site the scan silently does
+# not recognise is a knob the gate does not check, and a knob the gate
+# does not check is a knob the gate does not protect. The mention is
+# then read for the knob: the "value" argument of the dict call that
+# follows it, whatever the dict's other arguments are and in whatever
+# order they come.
 #
 # The lowercase `boolEnvValue` is deliberate: `strictBoolEnvValue` — the
 # helper that REJECTS a non-boolean — must not match.
-BOOL_ENV_CALL = re.compile(
-    r'boolEnvValue"\s*\(dict\s+"value"\s+\$(\w+)((?:\.[A-Za-z][A-Za-z0-9_-]*)*)'
-)
+BOOL_ENV_MENTION = re.compile(r'boolEnvValue"')
+BOOL_ENV_CALL = re.compile(r"\s*\(\s*dict\b([^)]*)\)", re.S)
+VALUE_ARG = re.compile(r'"value"\s+(?P<expression>[^"]*)')
 
 # The three binding forms the chart's templates use to name a values path:
 # an absolute `.Values` chain, a chain of another variable, and an `index`
@@ -71,6 +80,17 @@ BIND_INDEX = re.compile(
 )
 BINDING = re.compile(r"\$(\w+)\s*:=\s*")
 
+# A root path in the "value" argument: `$var.leaf`.
+ROOT_PATH = re.compile(r"^\$(\w+)((?:\.[A-Za-z][A-Za-z0-9_-]*)*)$")
+
+# The blocks a template variable is scoped to. A variable declared inside
+# an `{{if}}` (or `{{range}}`, `{{with}}`, `{{define}}`) is out of scope
+# once that block ends — Go resolves the OUTER binding there, and a gate
+# that resolved the inner one would check a values path the template
+# does not read.
+BLOCK_OPEN = re.compile(r"\{\{-?\s*(?:if|range|with|define|block)\b")
+BLOCK_END = re.compile(r"\{\{-?\s*end\b")
+
 # Go template comments are documentation, not reads — the same rule
 # scripts/ci/values-surface-check.py applies.
 GO_COMMENT = re.compile(r"\{\{-?\s*/\*.*?\*/\s*-?\}\}", re.S)
@@ -80,8 +100,36 @@ def strip_go_comments(text):
     return GO_COMMENT.sub("", text)
 
 
-def _bindings(text):
-    """Every `{{- $x := <expr>` in a file: name -> [(position, expression)]."""
+def _block_ends(text):
+    """(start, end) of every block in a template: the actions that open
+    one and the `{{end}}` that closes it."""
+    stack = []
+    blocks = []
+    for match in re.finditer(r"\{\{-?.*?-?\}\}", text, re.S):
+        action = match.group(0)
+        if BLOCK_OPEN.match(action):
+            stack.append(match.start())
+        elif BLOCK_END.match(action) and stack:
+            blocks.append((stack.pop(), match.start()))
+    for start in stack:  # an unclosed block runs to the end of the file
+        blocks.append((start, len(text)))
+    return blocks
+
+
+def _scope_end(blocks, position):
+    """Where the block a binding sits in ends (None = the file's end)."""
+    ends = [end for start, end in blocks if start < position < end]
+    return max(ends) if ends else None
+
+
+def _bindings(text, blocks):
+    """Every `{{- $x := <expr>` in a file.
+
+    Each entry carries the position, the end of the scope it lives in,
+    and the expression. The scope matters: Go templates rebind, and the
+    binding in scope at a read is the last one before it that is still
+    in scope.
+    """
     found = {}
     for match in BINDING.finditer(text):
         stop = text.find("}}", match.end())
@@ -89,7 +137,9 @@ def _bindings(text):
         if stop == -1 or (newline != -1 and newline < stop):
             stop = newline
         expression = text[match.end() : stop if stop != -1 else len(text)].strip()
-        found.setdefault(match.group(1), []).append((match.start(), expression))
+        found.setdefault(match.group(1), []).append(
+            (match.start(), _scope_end(blocks, match.start()), expression)
+        )
     return found
 
 
@@ -98,19 +148,20 @@ def _values_path(expression, resolve):
 
     `resolve` maps a variable name to its own values path; it returns
     None when that path cannot be resolved, and this call then cannot be
-    resolved either.
+    resolved either. An EMPTY path is the whole values tree — a root
+    bound to `.Values` itself — and the leaf chain carries the rest.
     """
     index = BIND_INDEX.match(expression)
     if index:
         base = resolve(index.group(1))
-        return f"{base}.{index.group(2)}" if base else None
+        return None if base is None else f"{base}.{index.group(2)}"
     absolute = BIND_VALUES.match(expression)
     if absolute:
         return absolute.group(1).lstrip(".")
     chain = BIND_VAR.match(expression)
     if chain:
         base = resolve(chain.group(1))
-        return f"{base}{chain.group(2)}" if base else None
+        return None if base is None else f"{base}{chain.group(2)}"
     return None
 
 
@@ -118,18 +169,21 @@ def _resolve(name, before, bindings, memo):
     """The values path a variable names at a point in the file.
 
     Go templates rebind: the binding in scope at a read is the last one
-    before it, so the resolution is order-sensitive — a variable bound
-    twice (a loop, a conditional) resolves to the binding that precedes
-    the read.
+    before it that is still in scope — a rebinding inside a closed block
+    does not count, and the outer binding is the one Go would use.
     """
     key = (name, before)
     if key in memo:
         return memo[key]
     memo[key] = None
-    entries = [entry for entry in bindings.get(name, []) if entry[0] < before]
+    entries = [
+        entry
+        for entry in bindings.get(name, [])
+        if entry[0] < before and (entry[1] is None or before < entry[1])
+    ]
     if not entries:
         return None
-    position, expression = entries[-1]
+    position, _, expression = entries[-1]
     path = _values_path(
         expression, lambda other: _resolve(other, position, bindings, memo)
     )
@@ -137,28 +191,68 @@ def _resolve(name, before, bindings, memo):
     return path
 
 
+def _root_expression(expression):
+    """(root, chain) for the knob a "value" argument names, or (None, None).
+
+    The argument is a root path (`$var.leaf`), optionally wrapped in a
+    pipeline (`($var.leaf | default true)`). Anything else — an `index`
+    call, a computed value — is a knob the gate cannot name, and the
+    caller fails on it rather than passing over it.
+    """
+    text = expression.strip()
+    if text.startswith("("):
+        text = text[1:].split("|", 1)[0].strip()
+    if text.endswith(")"):
+        text = text[:-1].strip()
+    match = ROOT_PATH.match(text)
+    if not match:
+        return None, None
+    return match.group(1), match.group(2)
+
+
+def _is_definition(text, position):
+    """True when the mention is the helper's own `define` name."""
+    line = text[text.rfind("\n", 0, position) + 1 : position]
+    return "define" in line
+
+
 def served_bool_knobs(templates_dir):
     """(paths, unresolved) — the values paths the boolEnvValue helper serves.
 
-    `unresolved` carries the call sites whose root could not be resolved
-    to a values path. The caller fails on them rather than skipping them:
-    a knob the gate cannot name is a knob the gate cannot check.
+    `unresolved` carries the call sites the scan could not read: a
+    spelling it does not know, or a root it cannot resolve to a values
+    path. The caller fails on them rather than skipping them: a knob the
+    gate cannot name is a knob the gate cannot check.
     """
     paths = set()
     unresolved = []
     for path in sorted(templates_dir.rglob("*")):
         if path.suffix not in TEMPLATE_SUFFIXES or not path.is_file():
             continue
+        relative = path.relative_to(templates_dir)
         text = strip_go_comments(path.read_text(encoding="utf-8", errors="replace"))
-        bindings = _bindings(text)
+        blocks = _block_ends(text)
+        bindings = _bindings(text, blocks)
         memo = {}
-        for match in BOOL_ENV_CALL.finditer(text):
-            root, chain = match.group(1), match.group(2)
-            base = _resolve(root, match.start(), bindings, memo)
-            if base is None:
-                unresolved.append(f"{path.relative_to(templates_dir)}: ${root}{chain}")
+        for mention in BOOL_ENV_MENTION.finditer(text):
+            if _is_definition(text, mention.start()):
                 continue
-            paths.add(f"{base}{chain}")
+            call = BOOL_ENV_CALL.match(text, mention.end())
+            argument = VALUE_ARG.search(call.group(1)) if call else None
+            if argument is None:
+                unresolved.append(f"{relative}: a boolEnvValue call the scan cannot read")
+                continue
+            root, chain = _root_expression(argument.group("expression"))
+            if root is None:
+                unresolved.append(
+                    f"{relative}: a boolEnvValue call whose value is not a root path"
+                )
+                continue
+            base = _resolve(root, mention.start(), bindings, memo)
+            if base is None:
+                unresolved.append(f"{relative}: ${root}{chain}")
+                continue
+            paths.add(f"{base}{chain}".lstrip("."))
     return paths, unresolved
 
 
@@ -184,8 +278,10 @@ def admits_string(node):
     """Whether a schema node accepts the string half ("true" / "false").
 
     An untyped node accepts it (nothing refuses it). A typed node accepts
-    it only when "string" is one of its types — and, when it carries an
-    enum, only when the enum holds a string member.
+    it only when "string" is one of its types. An enum is the tighter
+    constraint of the two: a node typed "string" whose enum holds other
+    strings still refuses the quoted "true" / "false" the helper
+    produces, so the enum has to hold that spelling.
     """
     if not isinstance(node, dict):
         return True
@@ -195,8 +291,12 @@ def admits_string(node):
         if "string" not in types:
             return False
     enum = node.get("enum")
-    if isinstance(enum, list) and not any(isinstance(item, str) for item in enum):
-        return False
+    if isinstance(enum, list):
+        if not any(
+            isinstance(item, str) and item.lower() in ("true", "false")
+            for item in enum
+        ):
+            return False
     return True
 
 

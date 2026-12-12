@@ -52,9 +52,9 @@ VALUES = {
 }
 
 
-def _schema(types):
+def _schema(types, enums=None):
     """A schema with the two served knobs, typed as asked."""
-    return {
+    schema = {
         "type": "object",
         "properties": {
             "data": {
@@ -81,15 +81,22 @@ def _schema(types):
             },
         },
     }
+    for path, allowed in (enums or {}).items():
+        node = schema
+        parts = path.split(".")
+        for part in parts[:-1]:
+            node = node["properties"][part]
+        node["properties"][parts[-1]]["enum"] = allowed
+    return schema
 
 
-def _chart(tmp_path, types, template=TEMPLATE):
+def _chart(tmp_path, types, template=TEMPLATE, enums=None):
     """A chart whose two served knobs carry the given schema types."""
     chart = tmp_path / "chart"
     (chart / "templates").mkdir(parents=True)
     (chart / "values.yaml").write_text(yaml.safe_dump(VALUES), encoding="utf-8")
     (chart / "values.schema.json").write_text(
-        json.dumps(_schema(types)), encoding="utf-8"
+        json.dumps(_schema(types, enums)), encoding="utf-8"
     )
     (chart / "templates" / "service.yaml").write_text(template, encoding="utf-8")
     return chart
@@ -204,4 +211,92 @@ def test_a_narrowed_knob_fails_wherever_it_sits(tmp_path, types):
     """Both served knobs are checked: narrowing either one fails."""
     code, output = _run(_chart(tmp_path, types))
     assert code == 1
+    assert "refuses the string half" in output
+
+
+def test_a_call_site_whose_value_is_not_a_root_path_fails_loudly(tmp_path):
+    """A knob the scan cannot name is a knob the gate cannot check. The
+    call site computes its value instead of naming a root path, and the
+    gate says so instead of passing over the knob."""
+    template = (
+        "{{- $data := .Values.data | default dict -}}\n"
+        "{{- $keycloak := $data.keycloak | default dict -}}\n"
+        'env: {{ include "genieai-umbrella.boolEnvValue" (dict "value" '
+        '(index $keycloak "verifyEmail") "default" true) | quote }}\n'
+    )
+    code, output = _run(
+        _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), template)
+    )
+    assert code == 1
+    assert "not a root path" in output
+
+
+def test_a_call_site_without_a_dict_fails_loudly(tmp_path):
+    """A spelling the scan does not know is still SEEN: the mention
+    alone is enough to fail the gate. A call site the scan silently
+    skipped would be a knob the gate does not protect."""
+    template = (
+        "{{- $data := .Values.data | default dict -}}\n"
+        "{{- $keycloak := $data.keycloak | default dict -}}\n"
+        'env: {{ include "genieai-umbrella.boolEnvValue" $keycloak.verifyEmail }}\n'
+    )
+    code, output = _run(
+        _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), template)
+    )
+    assert code == 1
+    assert "cannot read" in output
+
+
+def test_a_root_bound_to_the_whole_tree_resolves_to_the_leaf(tmp_path):
+    """A root bound to `.Values` itself names the whole tree, and the
+    leaf after it is the values path. The gate must not read the
+    leading dot as part of the path: such a path matches no schema
+    node, and a node that matches nothing looks like an untyped one —
+    which would EXEMPT the knob from the rule instead of applying it."""
+    template = (
+        "{{- $all := .Values -}}\n"
+        'env: {{ include "genieai-umbrella.boolEnvValue" (dict "value" '
+        '$all.data.keycloak.verifyEmail "default" true) | quote }}\n'
+    )
+    code, output = _run(_chart(tmp_path, ("boolean", ["boolean", "string"]), template))
+    assert code == 1
+    assert "data.keycloak.verifyEmail" in output
+    assert "refuses the string half" in output
+
+
+def test_a_rebinding_inside_a_closed_block_does_not_shadow_the_outer_one(tmp_path):
+    """A variable declared inside a block is out of scope once that
+    block ends — Go resolves the outer binding there. The gate must
+    resolve the same one, or it checks a values path the template
+    never reads (and exempts the knob that path does not name)."""
+    template = (
+        "{{- $data := .Values.data | default dict -}}\n"
+        "{{- $keycloak := $data.keycloak | default dict -}}\n"
+        "{{- if .Values.enabled -}}\n"
+        "{{- $keycloak := .Values.other | default dict -}}\n"
+        "{{- end -}}\n"
+        'env: {{ include "genieai-umbrella.boolEnvValue" (dict "value" '
+        '$keycloak.verifyEmail "default" true) | quote }}\n'
+    )
+    code, output = _run(
+        _chart(tmp_path, ("boolean", ["boolean", "string"]), template)
+    )
+    assert code == 1
+    assert "data.keycloak.verifyEmail" in output
+    assert "refuses the string half" in output
+
+
+def test_a_served_knob_whose_enum_refuses_the_spelling_is_refused(tmp_path):
+    """An enum is the tighter constraint of the two: a node typed
+    "string" whose enum holds other strings still refuses the quoted
+    "true" / "false" the helper produces, so the gate refuses it too."""
+    code, output = _run(
+        _chart(
+            tmp_path,
+            (["boolean", "string"], ["boolean", "string"]),
+            enums={"data.keycloak.verifyEmail": ["enabled", "disabled"]},
+        )
+    )
+    assert code == 1
+    assert "data.keycloak.verifyEmail" in output
     assert "refuses the string half" in output

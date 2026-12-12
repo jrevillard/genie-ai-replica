@@ -22,6 +22,22 @@ function opeaChatQnaUrl() {
   return `http://${process.env.OPEA_HOST || DEFAULT_OPEA_HOST}:${process.env.OPEA_PORT || DEFAULT_OPEA_PORT}/v1/chatqna`;
 }
 
+// The one wiring check: a connector must implement every member its port names.
+const assertPort = (connector, portName, methods) => {
+  for (const method of methods) {
+    if (typeof connector?.[method] !== 'function') {
+      throw new TypeError(`${portName} connector does not implement the ${portName} port (${method})`);
+    }
+  }
+};
+const QUERY_DISCOVERY_METHODS = [
+  'findSavedQueries',
+  'findSimilarQueries',
+  'findPopularQueries',
+  'findRecentQueries',
+  'findRecommendedTexts'
+];
+
 class QueryService {
   constructor() {
     this.dbService = dbService; // Store the service reference instead of the promise
@@ -31,6 +47,7 @@ class QueryService {
     }
     this.db = null;
     this.scopeCatalog = null;
+    this.queryDiscovery = null;
     this.queries = null;
     this.analyticsService = null; // Will be set via dependency injection
     this.chatHistoryService = null; // Will be set via dependency injection
@@ -161,11 +178,12 @@ class QueryService {
       this.scopeCatalog = require('../src/adapters/arangodb/scope-catalog').createScopeCatalog({
         getDb: () => this.db
       });
-      for (const method of ['resolveCategoryId', 'resolveServiceIds']) {
-        if (typeof this.scopeCatalog?.[method] !== 'function') {
-          throw new TypeError(`scopeCatalog connector does not implement the scope-catalog port (${method})`);
-        }
-      }
+      assertPort(this.scopeCatalog, 'scope-catalog', ['resolveCategoryId', 'resolveServiceIds']);
+      // The query-discovery port's connector, wired once the handle exists.
+      this.queryDiscovery = require('../src/adapters/arangodb/query-discovery').createQueryDiscovery({
+        getDb: () => this.db
+      });
+      assertPort(this.queryDiscovery, 'query-discovery', QUERY_DISCOVERY_METHODS);
       this.queries = this.db.collection('queries');
       this.initialized = true;
       logger.info('QueryService initialized successfully');
@@ -192,11 +210,11 @@ class QueryService {
     // The injected connector must satisfy the chat-history port. Synchronous
     // on purpose: the caller in index.js does not await, so a throw here is a
     // startup error, not an unhandled rejection.
-    for (const method of ['createConversationFromQuery', 'linkQueryToConversation', 'findMessagesForQuery']) {
-      if (typeof chatHistoryService?.[method] !== 'function') {
-        throw new TypeError(`chatHistoryService does not implement the chat-history port (${method})`);
-      }
-    }
+    assertPort(chatHistoryService, 'chat-history', [
+      'createConversationFromQuery',
+      'linkQueryToConversation',
+      'findMessagesForQuery'
+    ]);
     this.chatHistoryService = chatHistoryService;
     logger.info('QueryService.chat_history_service_set');
   }
@@ -1462,21 +1480,7 @@ class QueryService {
         return [];
       }
 
-      const similarQueriesQuery = aql`
-        FOR q IN queries
-          LET score = (
-            FOR word IN ${words}
-              FILTER LOWER(q.text) LIKE CONCAT("%", word, "%")
-              RETURN 1
-          )
-          FILTER LENGTH(score) > 0
-          SORT LENGTH(score) DESC, q.timestamp DESC
-          LIMIT ${limit}
-          RETURN q
-      `;
-
-      const cursor = await this.db.query(similarQueriesQuery);
-      const similarQueries = await cursor.all();
+      const similarQueries = await this.queryDiscovery.findSimilarQueries(words, limit);
       logger.info('QueryService.similar_queries_found', {
         count: similarQueries.length,
         durationMs: Date.now() - startTime
@@ -1555,27 +1559,7 @@ class QueryService {
     try {
       logger.info('QueryService.get_saved_queries_start', { userId });
 
-      const query = aql`
-        FOR q IN queries
-          FILTER q.userId == ${userId}
-          FILTER q.metadata.isSaved == true
-          SORT q.timestamp DESC
-          LIMIT ${offset}, ${limit}
-          RETURN q
-      `;
-
-      const cursor = await this.db.query(query);
-      const queries = await cursor.all();
-
-      const countQuery = aql`
-        FOR q IN queries
-          FILTER q.userId == ${userId}
-          FILTER q.metadata.isSaved == true
-          COLLECT WITH COUNT INTO total
-          RETURN total
-      `;
-      const countCursor = await this.db.query(countQuery);
-      const totalCount = (await countCursor.next()) || 0;
+      const { queries, totalCount } = await this.queryDiscovery.findSavedQueries(userId, { limit, offset });
 
       logger.info('QueryService.saved_queries_retrieved', {
         userId,
@@ -1615,16 +1599,7 @@ class QueryService {
     try {
       logger.info('QueryService.get_query_recommendations_start', { userId });
 
-      const recentQueriesQuery = aql`
-        FOR q IN queries
-          FILTER q.userId == ${userId}
-          SORT q.timestamp DESC
-          LIMIT 10
-          RETURN q
-      `;
-
-      const recentQueriesCursor = await this.db.query(recentQueriesQuery);
-      const recentQueries = await recentQueriesCursor.all();
+      const recentQueries = await this.queryDiscovery.findRecentQueries(userId, 10);
 
       if (recentQueries.length === 0) {
         logger.info('QueryService.no_recent_queries', { userId });
@@ -1642,35 +1617,12 @@ class QueryService {
         return popularQueries.map((q) => q.text);
       }
 
-      const recommendationsQuery = aql`
-        LET categorySimilar = (
-          FOR q IN queries
-            FILTER q.userId != ${userId}
-            FILTER q.categoryId IN ${categories}
-            SORT q.timestamp DESC
-            LIMIT ${limit * 2}
-            RETURN DISTINCT q.text
-        )
-        
-        LET serviceSimilar = (
-          FOR q IN queries
-            FILTER q.userId != ${userId}
-            FILTER q.serviceId IN ${services}
-            SORT q.timestamp DESC
-            LIMIT ${limit * 2}
-            RETURN DISTINCT q.text
-        )
-        
-        LET combined = UNION(categorySimilar, serviceSimilar)
-        
-        FOR text IN combined
-          SORT RAND()
-          LIMIT ${limit}
-          RETURN text
-      `;
-
-      const recommendationsCursor = await this.db.query(recommendationsQuery);
-      const recommendations = await recommendationsCursor.all();
+      const recommendations = await this.queryDiscovery.findRecommendedTexts({
+        userId,
+        categories,
+        services,
+        limit
+      });
 
       if (recommendations.length < limit) {
         logger.info('QueryService.insufficient_recommendations', {
@@ -1707,16 +1659,7 @@ class QueryService {
     const startTime = Date.now();
     try {
       logger.info('QueryService.get_popular_queries_start');
-      const query = aql`
-        FOR q IN queries
-          COLLECT text = q.text WITH COUNT INTO count
-          SORT count DESC
-          LIMIT ${limit}
-          RETURN { text, count }
-      `;
-
-      const cursor = await this.db.query(query);
-      const popularQueries = await cursor.all();
+      const popularQueries = await this.queryDiscovery.findPopularQueries(limit);
       logger.info('QueryService.popular_queries_found', {
         count: popularQueries.length,
         durationMs: Date.now() - startTime

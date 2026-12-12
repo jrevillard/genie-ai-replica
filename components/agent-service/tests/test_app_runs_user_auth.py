@@ -130,9 +130,9 @@ def test_a_body_carrying_context_user_id_is_refused_422_without_a_bearer(service
         response = client.post("/v1/runs", json=body)
     assert response.status_code == 422
     detail = response.json()["detail"]
-    assert any(
-        list(entry["loc"][-2:]) == ["context", "user_id"] for entry in detail
-    ), f"the refusal must name the claimed field, got {detail}"
+    assert any(list(entry["loc"][-2:]) == ["context", "user_id"] for entry in detail), (
+        f"the refusal must name the claimed field, got {detail}"
+    )
 
 
 @pytest.mark.parametrize("shape", ["unreachable", "unusable_document"])

@@ -263,3 +263,44 @@ operator override for the same name failed the install). */ -}}
 {{- if kindIs "invalid" $v -}}{{- $v = .default -}}{{- end -}}
 {{- $v | toString -}}
 {{- end -}}
+
+{{- /* One credential's resolved identity, as JSON {"user","secret","key"} - the
+ONE derivation the workloads, the provisioning Job and the test hook consume
+(they used to derive it three times, in three code paths).
+Args: root, credential (a key of data.arangodb.arangoCredentials). */ -}}
+{{- define "genieai-umbrella.arangoCredentialIdentity" -}}
+{{- $data := .root.Values.data | default dict -}}
+{{- $arangodb := $data.arangodb | default dict -}}
+{{- $credentials := $arangodb.arangoCredentials | default dict -}}
+{{- $cred := index $credentials .credential | default dict -}}
+{{- $user := $cred.user | default .credential -}}
+{{- dict
+    "user" $user
+    "secret" ($cred.secretName | default (printf "arango-%s-secret" $user))
+    "key" ($cred.passwordKey | default (printf "%s_ARANGO_PASSWORD" (upper (replace "-" "_" $user))))
+  | toJson -}}
+{{- end -}}
+
+{{/*
+One service's ArangoDB credential rows (#2457): the user (as a literal - the
+user the migrate tier provisions) under `userVar`, plus ARANGO_PASSWORD from
+the service's own Secret. The identity comes from arangoCredentialIdentity, so
+the workloads, the provisioning Job and the test hook cannot drift on it.
+Args: root, credential (a key of data.arangodb.arangoCredentials), userVar (the env name the service reads its user from; default ARANGO_USER - the spelling the shared db-connection-service reads in every Node service).
+*/}}
+{{- define "genieai-umbrella.arangoCredentialEnv" -}}
+{{- /* The defaults derive from the USER name - the same rule the provisioner
+  manifest follows (<USER with '-' as '_', upper>_ARANGO_PASSWORD,
+  arango-<user>-secret): a cleared value must never make the workload read a
+  Secret the provisioner does not write. One derivation for every consumer:
+  arangoCredentialIdentity. */ -}}
+{{- $identity := include "genieai-umbrella.arangoCredentialIdentity" (dict "root" .root "credential" .credential) | fromJson -}}
+{{- $user := $identity.user -}}
+{{- $secret := $identity.secret -}}
+{{- $key := $identity.key -}}
+{{- $userVar := .userVar | default "ARANGO_USER" -}}
+{{- list
+    (dict "name" $userVar "value" $user)
+    (dict "name" "ARANGO_PASSWORD" "valueFrom" (dict "secretKeyRef" (dict "name" $secret "key" $key)))
+  | toJson -}}
+{{- end -}}

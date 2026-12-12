@@ -733,6 +733,13 @@ services:
     environment:
       - ARANGO_URL=http://arango-vector-db:8529
       - ARANGO_DB=${ARANGO_DB:-genie-ai}
+      # The migrations credential (ARANGO_USER, root by default), never a
+      # served user: this one-shot CREATES the collections and the indexes
+      # the per-service users are later granted on, and it runs BEFORE
+      # provision-service-users (which depends on it) - those users do not
+      # exist yet, and DDL needs database-level rw anyway (measured on
+      # ArangoDB 3.12). The least-privilege identities are the services'
+      # runtime ones
       - ARANGO_USER=${ARANGO_USER:-root}
       - ARANGO_PASSWORD=${ARANGO_PASSWORD}
     deploy:
@@ -791,6 +798,55 @@ services:
         delay: 5s
         max_attempts: 3
 
+  provision-service-users:
+    # Per-service ArangoDB users (#2457, ADR agentic-018 T15): the same
+    # migrations image, a third one-shot entry (scripts/provision) - one
+    # user per served service, its grants, and the schema its owner used to
+    # create at runtime. Runs as the migrations credential; the
+    # least-privilege identities are the services' own. Every served
+    # service waits for it (depends_on ... service_completed_successfully;
+    # Compose-only - Swarm strips depends_on and runs the one-shot as a
+    # separate stack service first).
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging: *fluent-logging
+    restart: "no"
+    depends_on:
+      arango-vector-db:
+        condition: service_healthy
+      db-migrations:
+        condition: service_completed_successfully
+    build:
+      context: .
+      dockerfile: components/gov-chat-backend/Dockerfile.migrations
+    # Same non-root pin as db-migrations (#1227): the image's USER is node.
+    user: node
+    entrypoint: ["node", "scripts/provision/2026-12-12-service-users.js"]
+    image: ${GENIE_AI_DB_MIGRATIONS_IMAGE:-${GENIE_AI_REGISTRY:-registry.gitlab.com/international-telecommunications-union/genie-ai}/genie-ai-db-migrations}:${GENIE_AI_DB_MIGRATIONS_IMAGE_TAG:-${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-latest}}}
+    networks:
+      - genieai_network
+    environment:
+      - ARANGO_URL=http://arango-vector-db:8529
+      - ARANGO_DB=${ARANGO_DB:-genie-ai}
+      - ARANGO_USER=${ARANGO_USER:-root}
+      - ARANGO_PASSWORD=${ARANGO_PASSWORD}
+      - BACKEND_ARANGO_PASSWORD=${BACKEND_ARANGO_PASSWORD}
+      - DOCUMENT_REPOSITORY_ARANGO_PASSWORD=${DOCUMENT_REPOSITORY_ARANGO_PASSWORD}
+      - DATAPREP_ARANGO_PASSWORD=${DATAPREP_ARANGO_PASSWORD}
+      - RETRIEVAL_SERVICE_ARANGO_PASSWORD=${RETRIEVAL_SERVICE_ARANGO_PASSWORD}
+      - OKF_SERVER_ARANGO_PASSWORD=${OKF_SERVER_ARANGO_PASSWORD}
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.genieai == true
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+
   backend:
     # least-privilege hardening (SAST wave-4): no capabilities beyond those listed
     cap_drop:
@@ -808,6 +864,8 @@ services:
       db-migrations:
         condition: service_completed_successfully
       backend-init:
+        condition: service_completed_successfully
+      provision-service-users:
         condition: service_completed_successfully
     restart: unless-stopped
     build:
@@ -852,10 +910,10 @@ services:
       start_period: 90s
     environment:
       # Secrets (required, no defaults in code)
-      - ARANGO_PASSWORD=${ARANGO_PASSWORD}
+      - ARANGO_PASSWORD=${BACKEND_ARANGO_PASSWORD}
       - ARANGO_DB=${ARANGO_DB:-genie-ai}
       - ARANGO_URL=http://arango-vector-db:8529
-      - ARANGO_USER=${ARANGO_USER:-root}
+      - ARANGO_USER=${BACKEND_ARANGO_USERNAME:-backend}
       # Keycloak OIDC discovery — must use the public URL (via NGINX proxy),
       # not the internal Docker URL, so the issuer matches the JWT's iss claim.
       - KEYCLOAK_URL=https://${NGINX_PUBLIC_DOMAIN:-localhost}${NGINX_HTTPS_PORT:+:${NGINX_HTTPS_PORT}}/auth
@@ -1044,6 +1102,8 @@ services:
     depends_on:
       keycloak-config:
         condition: service_healthy
+      provision-service-users:
+        condition: service_completed_successfully
     restart: unless-stopped
     build:
       context: components/
@@ -1124,8 +1184,8 @@ services:
       # ArangoDB — same database as the graphs; direct arangojs, no ORM.
       - ARANGO_URL=${ARANGO_URL:-http://arango-vector-db:8529}
       - ARANGO_DB=${ARANGO_DB:-genie-ai}
-      - ARANGO_USER=${ARANGO_USER:-root}
-      - ARANGO_PASSWORD=${ARANGO_PASSWORD}
+      - ARANGO_USER=${OKF_SERVER_ARANGO_USERNAME:-okf-server}
+      - ARANGO_PASSWORD=${OKF_SERVER_ARANGO_PASSWORD}
       # Repository soft-delete grace window (hours) before hard delete.
       - OKF_DELETE_GRACE_HOURS=${OKF_DELETE_GRACE_HOURS:-168}
       # Bundle-store POST timeout during publish (large bundles + ClamAV scan)
@@ -1915,6 +1975,9 @@ services:
         max_attempts: 10
 
   retrieval-service:
+    depends_on:
+      provision-service-users:
+        condition: service_completed_successfully
     # The in-house retrieval service (ADR agentic-018 T5, issue #2411): the
     # ported retrieval stages — dense + BM25 + RRF fusion + enrichment —
     # behind a versioned contract (POST /v1/retrieve, POST /v1/read) on
@@ -1941,14 +2004,14 @@ services:
       - OTEL_SERVICE_NAME=retrieval-service
       # The corpus credential: a DEPLOYMENT SERVICE credential of its own,
       # scoped to the whole serving set — never a caller token, never
-      # user-issuable (ADR agentic-017 D12). The overrides let a deployment
-      # name a dedicated user today; the least-privilege per-service user
-      # and its provisioning land with slice #2457. Until then the default
-      # is the deployment's corpus credential (the same default every
-      # corpus reader carries).
+      # user-issuable (ADR agentic-017 D12). The default is the
+      # least-privilege retrieval-service user the provisioning one-shot
+      # creates (#2457); the overrides let a deployment name another.
       - ARANGO_URL=${ARANGO_URL:-http://arango-vector-db:8529}
-      - ARANGO_USERNAME=${RETRIEVAL_SERVICE_ARANGO_USERNAME:-${ARANGO_USERNAME:-root}}
-      - ARANGO_PASSWORD=${RETRIEVAL_SERVICE_ARANGO_PASSWORD:-${ARANGO_PASSWORD}}
+      # The service reads ARANGO_USERNAME (retrieval_service/config.py), not
+      # the ARANGO_USER spelling the Node services share.
+      - ARANGO_USERNAME=${RETRIEVAL_SERVICE_ARANGO_USERNAME:-retrieval-service}
+      - ARANGO_PASSWORD=${RETRIEVAL_SERVICE_ARANGO_PASSWORD}
       - ARANGO_DB=${ARANGO_DB:-genie-ai}
       # The model-service endpoints, the SAME spellings the agent lane and
       # the legacy retriever carry, so one .env line moves all three.
@@ -2228,6 +2291,8 @@ services:
         condition: service_healthy
       document-repository-init:
         condition: service_completed_successfully
+      provision-service-users:
+        condition: service_completed_successfully
     restart: unless-stopped
     build:
       context: components/
@@ -2239,7 +2304,8 @@ services:
     image: ${GENIE_AI_DOCUMENT_REPOSITORY_IMAGE:-${GENIE_AI_REGISTRY:-registry.gitlab.com/international-telecommunications-union/genie-ai}/genie-ai-document-repository}:${GENIE_AI_DOCUMENT_REPOSITORY_IMAGE_TAG:-${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-latest}}}
     environment:
       # Secrets (required, no defaults in code)
-      - ARANGO_PASSWORD=${ARANGO_PASSWORD}
+      - ARANGO_USER=${DOCUMENT_REPOSITORY_ARANGO_USERNAME:-document-repository}
+      - ARANGO_PASSWORD=${DOCUMENT_REPOSITORY_ARANGO_PASSWORD}
       - ARANGO_DB=${ARANGO_DB:-genie-ai}
       - ARANGO_URL=http://arango-vector-db:8529
       - KEYCLOAK_URL=https://${NGINX_PUBLIC_DOMAIN:-localhost}${NGINX_HTTPS_PORT:+:${NGINX_HTTPS_PORT}}/auth
@@ -3100,6 +3166,8 @@ services:
         condition: service_healthy
       keycloak:
         condition: service_healthy
+      provision-service-users:
+        condition: service_completed_successfully
     restart: unless-stopped
     build:
       context: .
@@ -3188,8 +3256,8 @@ services:
       ARANGO_URL: http://arango-vector-db:8529
       ARANGO_DB: ${ARANGO_DB:-genie-ai}
       ARANGO_GRAPH_NAME: ${ARANGO_GRAPH_NAME:-GRAPH}
-      ARANGO_USERNAME: ${ARANGO_USERNAME:-root}
-      ARANGO_PASSWORD: ${ARANGO_PASSWORD}
+      ARANGO_USER: ${DATAPREP_ARANGO_USERNAME:-dataprep}
+      ARANGO_PASSWORD: ${DATAPREP_ARANGO_PASSWORD}
       # IVF lists probed per vector query — sets `defaultNProbe` on the
       # `vector_index` this service maintains (recreated on drift at the next
       # ingest). Default 1 = the legacy langchain-arangodb behavior. Only
@@ -3367,6 +3435,8 @@ services:
     depends_on:
       arango-vector-db:
         condition: service_healthy
+      provision-service-users:
+        condition: service_completed_successfully
     restart: unless-stopped
     build:
       context: .
@@ -3379,8 +3449,11 @@ services:
       # ArangoDB connection
       ARANGO_URL: http://arango-vector-db:8529
       ARANGO_DB: ${ARANGO_DB:-genie-ai}
-      ARANGO_USERNAME: ${ARANGO_USERNAME:-root}
-      ARANGO_PASSWORD: ${ARANGO_PASSWORD}
+      # The retriever reads ARANGO_USERNAME (genie-ai-overlay/retriever/config.py).
+      # Same user as retrieval-service, so the SAME user and password
+      # variables - one identity, never two variables that must be kept equal.
+      ARANGO_USERNAME: ${RETRIEVAL_SERVICE_ARANGO_USERNAME:-retrieval-service}
+      ARANGO_PASSWORD: ${RETRIEVAL_SERVICE_ARANGO_PASSWORD}
       ARANGO_GRAPH_NAME: ${ARANGO_GRAPH_NAME:-GRAPH}
       # Vector search tuning
       RETRIEVER_COMPONENT_NAME: GENIE_RETRIEVER_ARANGODB

@@ -309,16 +309,9 @@ function scopeFilters({ domain, authz } = {}) {
  */
 async function catalogueMarker(db, { domain, authz } = {}) {
   const { domainFilter, authzFilter } = scopeFilters({ domain, authz });
-  // The counts leg reads the concept meta rows BY repository — the same
-  // index-served read every sibling reader of that collection takes first
-  // (concept-meta-service's ensureTreeIndex: the index is created when the
-  // collection predates it, and the verdict is cached per process). The
-  // marker reads the WHOLE authorised set on every poll, so an un-indexed
-  // read here is the one read in this service that scales with the corpus.
-  // Lazy require — concept-meta-service lazily requires ingest-service,
-  // which loads repository-service (the same cycle the studio-draft
-  // cascade dodges); no load-order surprise is worth a top-level require.
-  await require('./concept-meta-service').ensureTreeIndex(db, META_COLLECTION, ['repo_id']);
+  // The counts leg reads the concept meta rows BY repository, index-served
+  // on repo_id by the migrate tier's schema (#2457: the service creates no
+  // index at runtime).
   const query = aql`
     LET scope = (
       FOR d IN ${db.collection(COLLECTION)}

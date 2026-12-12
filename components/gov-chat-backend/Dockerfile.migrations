@@ -6,6 +6,9 @@ COPY components/gov-chat-backend/scripts/migrations/run-migrations.js .
 # own (scripts/run-store/000-provision-agent-store.js + manifest.json),
 # run by the same image from a second container/Job.
 COPY components/gov-chat-backend/scripts/run-store ./scripts/run-store
+# The per-service Arango users (#2457): one provisioner + its manifest + the
+# DDL modules, run by this image from a third one-shot (scripts/provision).
+COPY components/gov-chat-backend/scripts/provision ./scripts/provision
 # Pinned, not floating: a bare `npm install arangojs dotenv` resolves whatever
 # the registry serves at build time, so the migration runner could change under
 # a rebuild with no diff anywhere (and the layer caches until the line itself

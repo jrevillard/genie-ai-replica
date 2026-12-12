@@ -221,48 +221,16 @@ describe('QueryService', () => {
       queryService.initialized = false;
       await expect(queryService.init()).rejects.toThrow('DB down');
     });
-    // #2434 — the sticky lookup (FOR q IN queries FILTER sessionId+userId ...
-    // SORT timestamp DESC LIMIT 1) full-scans the collection without this
-    // index: the EXPLAIN on the local build's 412-row queries collection
-    // estimated cost 4097 unindexed vs 14 indexed, with NO SortNode on the
-    // indexed plan — the compound index serves the equality filter AND the
-    // timestamp DESC sort. Ensured at boot (the erased_key precedent:
-    // operators never re-run migrations), NOT sparse — the AQL binds
-    // `userId || null`, and a sparse index may be skipped where the
-    // optimizer cannot prove the bound non-null.
-    it('ensures the sticky-lookup compound index at boot', async () => {
-      expect(mockQueriesCollection.ensureIndex).toHaveBeenCalledWith(
-        expect.objectContaining({
-          type: 'persistent',
-          fields: ['sessionId', 'userId', 'timestamp'],
-          unique: false,
-          sparse: false,
-          name: 'idx_queries_sessionId_userId_timestamp'
-        })
-      );
+    // #2457: the sticky lookup's compound index (#2434) is created by the
+    // migrate tier (scripts/provision/ddl/backend.js), never at boot - a
+    // boot-time ensure needs DDL rights the least-privilege credential does
+    // not hold (ArangoDB refuses index creation with error 11).
+    it('creates no index at boot', async () => {
+      expect(mockQueriesCollection.ensureIndex).not.toHaveBeenCalled();
     });
 
-    it('a failed index ensure degrades to a warn — a boot never crashes for an index', async () => {
-      jest.isolateModules(() => {
-        queryService = require('../../services/query-service');
-      });
-      queryService.initialized = false;
-      mockQueriesCollection.ensureIndex.mockRejectedValueOnce(new Error('arango down'));
-      await expect(queryService.init()).resolves.toBeUndefined();
-      expect(queryService.initialized).toBe(true);
-      const { logger } = require('../../shared-lib');
-      expect(logger.warn).toHaveBeenCalledWith(
-        'QueryService.sticky_index_ensure_failed — sticky lookups full-scan until next boot (a server-side build may still be completing; the next boot confirms)',
-        expect.objectContaining({ error: 'arango down' })
-      );
-    });
-
-    it('the boot ensure and the 002 migration declare the SAME index — ensureIndex-by-name silently keeps a mismatch', async () => {
-      const bootCall = mockQueriesCollection.ensureIndex.mock.calls
-        .map((c) => c[0])
-        .find((d) => d && d.name === 'idx_queries_sessionId_userId_timestamp');
-      expect(bootCall).toBeTruthy();
-      const migration = require('../../scripts/migrations/002-create-indexes');
+    it('the migrate-tier DDL and the 002 migration declare the SAME index — ensureIndex-by-name silently keeps a mismatch', async () => {
+      const ddl = require('../../scripts/provision/ddl/backend');
       const captured = [];
       const fakeDb = {
         collection: (name) => ({
@@ -271,10 +239,14 @@ describe('QueryService', () => {
           }
         })
       };
+      await ddl.up(fakeDb);
+      const ddlCall = captured.find((c) => c.name === 'queries').def;
+      captured.length = 0;
+      const migration = require('../../scripts/migrations/002-create-indexes');
       await migration.up(fakeDb);
       const mig = captured.find((c) => c.name === 'queries');
       expect(mig).toBeTruthy();
-      expect(mig.def).toEqual(bootCall);
+      expect(mig.def).toEqual(ddlCall);
     });
   });
 

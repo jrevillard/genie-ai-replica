@@ -782,7 +782,7 @@ async function initializeServices() {
     translationService = await importService('TranslationService');
 
     // Initialize user provisioning schema (indexes, legacy cleanup)
-    const userProvisioningService = require('../../services/user-provisioning-service');
+    const userProvisioningService = require('./identity/user-provisioning-service');
     await userProvisioningService.initialize();
 
     logger.info('Constructing service map');

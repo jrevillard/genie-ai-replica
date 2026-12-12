@@ -13,7 +13,7 @@ jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: t
 jest.mock('../../shared-lib/validation-utils', () => require('../mocks/shared-lib'), { virtual: true });
 
 // Mock user-provisioning-service (used by middleware)
-jest.mock('../../services/user-provisioning-service', () => ({
+jest.mock('../../src/host/identity/user-provisioning-service', () => ({
   provisionUser: jest.fn(),
   initialize: jest.fn(),
   markUserAsDeleted: jest.fn()

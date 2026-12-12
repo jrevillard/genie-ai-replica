@@ -96,7 +96,7 @@ jest.mock('../services/session-service', () => ({
   endSession: jest.fn(),
   createSession: jest.fn()
 }));
-jest.mock('../services/user-provisioning-service', () => ({
+jest.mock('../src/host/identity/user-provisioning-service', () => ({
   provisionUser: jest.fn(),
   initialize: jest.fn(),
   markUserAsDeleted: jest.fn()

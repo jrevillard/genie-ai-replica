@@ -1,11 +1,11 @@
 'use strict';
 
 const { randomUUID } = require('crypto');
-const { logger, dbService, erasureTombstoneKey } = require('../shared-lib');
-const { createRedisCacheClient } = require('../src/adapters/redis/cache-client');
-const userDeletionStoreAdapter = require('../src/adapters/arangodb/user-deletion-store');
-const userProvisioningStoreAdapter = require('../src/adapters/arangodb/user-provisioning-store');
-const keycloakAuthService = require('./keycloak-auth-service');
+const { logger, dbService, erasureTombstoneKey } = require('../../../shared-lib');
+const { createRedisCacheClient } = require('../../adapters/redis/cache-client');
+const userDeletionStoreAdapter = require('../../adapters/arangodb/user-deletion-store');
+const userProvisioningStoreAdapter = require('../../adapters/arangodb/user-provisioning-store');
+const keycloakAuthService = require('../../../shared-lib/keycloak-auth-service');
 
 /**
  * User Provisioning Service — JIT user provisioning via ArangoDB UPSERT

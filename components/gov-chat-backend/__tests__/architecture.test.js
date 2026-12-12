@@ -34,7 +34,6 @@ const KNOWN_ADAPTER_IMPORTERS = [
 // C4 ratchet: host -> legacy edges that exist today, one per line, each
 // removed by the MR that migrates the target. Equality-pinned like C3.
 const KNOWN_HOST_LEGACY_IMPORTS = [
-  'src/host/http/middleware/keycloak-auth-middleware.js -> services/user-provisioning-service',
   'src/host/main.js -> services/admin-dashboard-service',
   'src/host/main.js -> services/analytics-service',
   'src/host/main.js -> services/chat-history-service',
@@ -44,7 +43,6 @@ const KNOWN_HOST_LEGACY_IMPORTS = [
   'src/host/main.js -> services/security-scan-service',
   'src/host/main.js -> services/service-category-service',
   'src/host/main.js -> services/translation-service',
-  'src/host/main.js -> services/user-provisioning-service',
   'src/host/main.js -> services/weather-service',
   'src/host/http/controllers/adminController.js -> services/admin-dashboard-service',
   'src/host/http/controllers/adminController.js -> services/database-operations-service',

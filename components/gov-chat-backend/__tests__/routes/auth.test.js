@@ -16,7 +16,7 @@ jest.mock('../../src/adapters/keycloak/token-verifier', () => {
 });
 
 // Mock user-provisioning-service (used by middleware)
-jest.mock('../../services/user-provisioning-service', () => ({
+jest.mock('../../src/host/identity/user-provisioning-service', () => ({
   provisionUser: jest.fn(),
   initialize: jest.fn(),
   markUserAsDeleted: jest.fn()
@@ -85,7 +85,7 @@ const { createMockUser } = require('../fixtures/users');
 
 // Get references to mocked modules
 const tokenVerifier = require('../../src/adapters/keycloak/token-verifier').createTokenVerifier();
-const userProvisioningService = require('../../services/user-provisioning-service');
+const userProvisioningService = require('../../src/host/identity/user-provisioning-service');
 const sessionService = require('../../services/session-service');
 const { logger } = require('../../shared-lib');
 

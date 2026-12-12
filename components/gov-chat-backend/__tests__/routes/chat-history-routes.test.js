@@ -15,7 +15,7 @@ jest.mock('../../src/adapters/keycloak/token-verifier', () => {
   return { createTokenVerifier: () => verifier };
 });
 
-jest.mock('../../services/user-provisioning-service', () => ({
+jest.mock('../../src/host/identity/user-provisioning-service', () => ({
   provisionUser: jest.fn(),
   initialize: jest.fn(),
   markUserAsDeleted: jest.fn()
@@ -114,7 +114,7 @@ const { createValidToken } = require('../fixtures/tokens');
 const { createMockUser } = require('../fixtures/users');
 
 const tokenVerifier = require('../../src/adapters/keycloak/token-verifier').createTokenVerifier();
-const userProvisioningService = require('../../services/user-provisioning-service');
+const userProvisioningService = require('../../src/host/identity/user-provisioning-service');
 const chatHistoryService = require('../../services/chat-history-service');
 
 const mockUser = createMockUser();

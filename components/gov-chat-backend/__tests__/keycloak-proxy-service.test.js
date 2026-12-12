@@ -124,7 +124,7 @@ describe('keycloak-proxy-service', () => {
   afterEach(() => {
     // The eviction/race tests seed the real provisioning cache — clear it
     // even when an assertion fails mid-test, so nothing leaks to the next test.
-    require('../services/user-provisioning-service')._reset();
+    require('../src/host/identity/user-provisioning-service')._reset();
   });
 
   afterAll(() => {
@@ -592,7 +592,7 @@ describe('keycloak-proxy-service', () => {
     });
 
     it('should evict the provisioning cache so the next provision re-reads the database', async () => {
-      const userProvisioningService = require('../services/user-provisioning-service');
+      const userProvisioningService = require('../src/host/identity/user-provisioning-service');
       userProvisioningService._reset();
       const issSub = 'https://kc.example#sub-1';
 
@@ -637,7 +637,7 @@ describe('keycloak-proxy-service', () => {
     });
 
     it('must not broadcast the pre-commit eviction — the only publish is the post-commit one (#1483)', async () => {
-      const userProvisioningService = require('../services/user-provisioning-service');
+      const userProvisioningService = require('../src/host/identity/user-provisioning-service');
       userProvisioningService._reset();
       const issSub = 'https://kc.example#sub-1';
       const claims = { iss_sub: issSub, iss: 'https://kc.example', sub: 'sub-1', email: 'test@test.com' };
@@ -679,7 +679,7 @@ describe('keycloak-proxy-service', () => {
     });
 
     it('serves the cached pre-erasure profile during the erase and drops it when the erasure commits', async () => {
-      const userProvisioningService = require('../services/user-provisioning-service');
+      const userProvisioningService = require('../src/host/identity/user-provisioning-service');
       userProvisioningService._reset();
       const issSub = 'https://kc.example#sub-1';
       const claims = { iss_sub: issSub, iss: 'https://kc.example', sub: 'sub-1', email: 'test@test.com' };
@@ -732,7 +732,7 @@ describe('keycloak-proxy-service', () => {
       // committed — the committed erasure must still be broadcast (#1483
       // review: without this, every replica serves the erased profile for the
       // full TTL, because the revalidation ignores erasures).
-      const userProvisioningService = require('../services/user-provisioning-service');
+      const userProvisioningService = require('../src/host/identity/user-provisioning-service');
       userProvisioningService._reset();
       const issSub = 'https://kc.example#sub-1';
 

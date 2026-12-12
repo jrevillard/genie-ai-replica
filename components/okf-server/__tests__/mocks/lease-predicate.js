@@ -63,7 +63,8 @@ function candidateFilter(text) {
   if (at < 0) return null;
   const next = flat.indexOf(' FILTER ', at + 1);
   const update = flat.indexOf(' UPDATE ', at);
-  const ends = [next, update].filter((end) => end >= 0);
+  const ret = flat.indexOf(' RETURN ', at);
+  const ends = [next, update, ret].filter((end) => end >= 0);
   const end = ends.length ? Math.min(...ends) : flat.length;
   return flat.slice(at, end).trim();
 }

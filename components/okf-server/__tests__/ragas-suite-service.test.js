@@ -50,6 +50,7 @@ const repositoryService = require('../services/repository-service');
 const headTestService = require('../services/head-test-service');
 const { __mockDb } = require('../shared-lib/db-connection-service');
 const runLease = require('../lib/run-lease');
+const { canonicalPredicate, candidateFilter } = require('./mocks/lease-predicate');
 
 function llmResponse(obj) {
   return { data: { choices: [{ message: { content: JSON.stringify(obj) } }] } };
@@ -1452,6 +1453,25 @@ describe('explain', () => {
     const doc = await svc.getExplainFailures('me', suite_key, run_key);
     expect(doc.status).toBe('failed');
     expect(doc.error && doc.error.code).toBe('EXPLAIN_INTERRUPTED');
+  });
+
+  it('#2482 — the boot sweep reads only the RUNNING docs (a terminal doc is never a candidate)', async () => {
+    // The sweep's READ decides which docs the lease judgement applies to:
+    // a read that also returned the terminal ones would let the sweep
+    // overwrite a finished run or explain.
+    __mockDb.query.mockResolvedValue({ all: async () => [] });
+    await svc.sweepInterruptedRuns();
+    const statements = __mockDb.query.mock.calls.map((call) => String(call[0]));
+    const runRead = statements.find((text) => text.includes('"ragas_run"'));
+    const explainRead = statements.find((text) => text.includes('"ragas_explain"'));
+    expect(runRead).toBeDefined();
+    expect(explainRead).toBeDefined();
+    expect(canonicalPredicate(candidateFilter(runRead))).toBe(
+      canonicalPredicate('FILTER d.kind == "ragas_run" AND d.status == "running"')
+    );
+    expect(canonicalPredicate(candidateFilter(explainRead))).toBe(
+      canonicalPredicate('FILTER d.kind == "ragas_explain" AND d.status == "running"')
+    );
   });
 
   it('the boot SWEEP repairs an orphaned running explain doc — storage heals once at restart', async () => {

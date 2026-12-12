@@ -67,6 +67,7 @@ const headTestService = require('../services/head-test-service');
 const { actorFrom } = require('../controllers/actor-from');
 const { __mockDb } = require('../shared-lib/db-connection-service');
 const runLease = require('../lib/run-lease');
+const { canonicalPredicate, candidateFilter } = require('./mocks/lease-predicate');
 
 const FM = {
   topic: ['cancer-screening', 'cardiovascular-disease'],
@@ -2905,6 +2906,30 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
       await svc.sweepInterruptedRuns();
       const stored = __mockDb._stores.okf_head_test_runs.rForeignLive;
       expect(stored.status).toBe('running');
+    } finally {
+      __mockDb.query.mockImplementation(prev || (() => Promise.resolve({ all: async () => [] })));
+    }
+  });
+
+  it('#2482 — the boot sweep reads only the RUNNING docs of its kind (a terminal doc is never a candidate)', async () => {
+    // The sweep's READ decides which docs the lease judgement applies to:
+    // a read that also returned the terminal ones would let the sweep
+    // overwrite a finished doc.
+    const prev = __mockDb.query.getMockImplementation();
+    __mockDb.query.mockImplementation(async () => ({ all: async () => [] }));
+    try {
+      await svc.sweepInterruptedRuns();
+      const statements = __mockDb.query.mock.calls.map((call) => String(call[0]));
+      const runRead = statements.find((text) => text.includes("d.kind == 'run'"));
+      const explainRead = statements.find((text) => text.includes("d.kind == 'explain'"));
+      expect(runRead).toBeDefined();
+      expect(explainRead).toBeDefined();
+      expect(canonicalPredicate(candidateFilter(runRead))).toBe(
+        canonicalPredicate("FILTER d.kind == 'run' && d.status == 'running'")
+      );
+      expect(canonicalPredicate(candidateFilter(explainRead))).toBe(
+        canonicalPredicate("FILTER d.kind == 'explain' && d.status == 'running'")
+      );
     } finally {
       __mockDb.query.mockImplementation(prev || (() => Promise.resolve({ all: async () => [] })));
     }

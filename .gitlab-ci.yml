@@ -6360,6 +6360,13 @@ chart:lint:
     # upper end). The deepening stops at CHART_HISTORY_MAX_DEPTH, and
     # the job then fails with the knob named — a loud failure beats a
     # verdict about a pair the change never made.
+    #
+    # The loop NEVER exits the shell on success: GitLab runs every
+    # script item in ONE shell, so an `exit` here would skip the
+    # checks that come after this one (the clearable-blocks sweep, the
+    # instance-count check, the cluster-scope check) and turn the job
+    # green without them. Only a FAILURE exits, and then the job is red
+    # anyway.
     - |
       set -u
       depth=0
@@ -6369,7 +6376,10 @@ chart:lint:
         status=0
         python3 scripts/ci/chart-version-check.py charts/genieai-umbrella || status=$?
         if [ "$status" -ne 3 ]; then
-          exit "$status"
+          if [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
+          break
         fi
         if [ $((depth + step)) -gt "$max" ]; then
           echo "the chart version gate could not read this change's commit range within ${max} commits of history — raise CHART_HISTORY_MAX_DEPTH" >&2

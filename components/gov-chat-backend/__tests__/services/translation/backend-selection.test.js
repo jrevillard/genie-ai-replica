@@ -7,7 +7,7 @@ describe('decideBackend', () => {
   describe('a configured GPU API is mandatory', () => {
     // Whatever the knob says — including a value that would otherwise be
     // refused — a deployment that NAMED a GPU API gets it.
-    it.each(['cpu', 'gpu', 'auto', undefined, '', 'invalid'])(
+    it.each(['cpu', 'gpu', 'auto', undefined, '', 'invalid', null])(
       'selects the GPU for requestedBackend=%p when a GPU API is configured',
       (requestedBackend) => {
         expect(decideBackend({ gpuApiConfigured: true, requestedBackend })).toBe(BACKEND_DECISION.GPU);

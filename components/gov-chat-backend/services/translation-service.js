@@ -11,11 +11,7 @@ const { translationCacheKey } = require('../src/domain/translation/translation-c
 const { UnsupportedLanguageError } = require('./translation/unsupported-language');
 const { languageForLog } = require('../src/domain/translation/language-log');
 const { normalizeRequestedLanguage } = require('../src/domain/translation/language-request');
-const {
-  BACKEND_DECISION,
-  DEFAULT_REQUESTED_BACKEND,
-  decideBackend
-} = require('../src/domain/translation/backend-selection');
+const { BACKEND_DECISION, decideBackend } = require('../src/domain/translation/backend-selection');
 
 // --- Read settings from environment variables ---
 const DEFAULT_THREADS = 4;
@@ -26,7 +22,7 @@ const intraOpNumThreads = parseInt(process.env.TRANSLATION_THREADS, 10) || DEFAU
 // the default, so it never reaches the batching.
 const numParallelBatches = parsePositiveInt(process.env.TRANSLATION_BATCHES, DEFAULT_BATCHES, { min: 1 });
 const cacheEnabled = process.env.TRANSLATION_CACHE === 'on';
-const translationBackend = process.env.TRANSLATION_BACKEND || DEFAULT_REQUESTED_BACKEND;
+const translationBackend = process.env.TRANSLATION_BACKEND || 'auto';
 
 // A GPU API is "configured" when the deployment named one. Two independent
 // signals say so, and either is enough: a remote GPU node host, or an explicit
@@ -141,10 +137,10 @@ class TranslationService {
       const decision = decideBackend({ gpuApiConfigured, requestedBackend: translationBackend });
 
       if (decision === BACKEND_DECISION.GPU) {
-        // A configured GPU API is mandatory, and a failure propagates: the
-        // backend is not optional in `index.js`, so the service refuses to
-        // start rather than translating with a model the deployment did not
-        // ask for.
+        // Either a configured GPU API (mandatory) or an explicit gpu
+        // request. A failure propagates: the backend is not optional in
+        // `index.js`, so the service refuses to start rather than
+        // translating with a model the deployment did not ask for.
         this.backend = await startBackend(gpuBackend);
         this.backendType = 'gpu';
         logger.info(
@@ -187,7 +183,10 @@ class TranslationService {
         }
       }
 
-      throw new Error(`Invalid TRANSLATION_BACKEND value: ${translationBackend}. Must be 'cpu', 'gpu', or 'auto'`);
+      if (decision === BACKEND_DECISION.INVALID) {
+        throw new Error(`Invalid TRANSLATION_BACKEND value: ${translationBackend}. Must be 'cpu', 'gpu', or 'auto'`);
+      }
+      throw new Error(`Unhandled backend decision: ${decision}`);
     } catch (error) {
       logger.error(`[TRANSLATION-SERVICE] Backend selection failed: ${error.message}`);
       throw error;

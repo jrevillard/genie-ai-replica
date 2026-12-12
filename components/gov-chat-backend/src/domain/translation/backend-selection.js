@@ -34,10 +34,6 @@ const BACKEND_DECISION = Object.freeze({
   INVALID: 'invalid'
 });
 
-// The value TRANSLATION_BACKEND takes when the deployment set none. Owned
-// here so the service's env read and this decision share one default.
-const DEFAULT_REQUESTED_BACKEND = 'auto';
-
 /**
  * Decides which translation backend the deployment's configuration asks for.
  *
@@ -59,8 +55,7 @@ function decideBackend({ gpuApiConfigured, requestedBackend }) {
   // Undefined and empty are `auto` (the service's own env default). Only
   // these two forms are normalized: any other value is matched exactly, so
   // `CPU`, `autoo` or null is a refusal rather than a silent guess.
-  const requested =
-    requestedBackend === undefined || requestedBackend === '' ? DEFAULT_REQUESTED_BACKEND : requestedBackend;
+  const requested = requestedBackend === undefined || requestedBackend === '' ? 'auto' : requestedBackend;
 
   switch (requested) {
     case 'cpu':
@@ -74,4 +69,4 @@ function decideBackend({ gpuApiConfigured, requestedBackend }) {
   }
 }
 
-module.exports = { BACKEND_DECISION, DEFAULT_REQUESTED_BACKEND, decideBackend };
+module.exports = { BACKEND_DECISION, decideBackend };

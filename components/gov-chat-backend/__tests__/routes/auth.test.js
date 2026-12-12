@@ -23,7 +23,7 @@ jest.mock('../../services/user-provisioning-service', () => ({
 }));
 
 // Mock session-service singleton (used by authController)
-jest.mock('../../services/session-service', () => ({
+jest.mock('../../src/host/identity/session-service', () => ({
   getUserSessions: jest.fn(),
   endSession: jest.fn(),
   createSession: jest.fn()
@@ -58,7 +58,7 @@ jest.mock('../../services/chat-history-service', () => ({}));
 jest.mock('../../services/service-category-service', () => ({}));
 jest.mock('../../services/logs-service', () => ({}));
 jest.mock('../../services/database-operations-service', () => ({}));
-jest.mock('../../services/weather-service', () => ({}));
+jest.mock('../../src/host/weather/weather-service', () => ({}));
 jest.mock('../../services/security-scan-service', () => ({}));
 jest.mock('../../services/translation-service', () => ({}));
 
@@ -86,7 +86,7 @@ const { createMockUser } = require('../fixtures/users');
 // Get references to mocked modules
 const tokenVerifier = require('../../src/adapters/keycloak/token-verifier').createTokenVerifier();
 const userProvisioningService = require('../../services/user-provisioning-service');
-const sessionService = require('../../services/session-service');
+const sessionService = require('../../src/host/identity/session-service');
 const { logger } = require('../../shared-lib');
 
 const mockUser = createMockUser();

@@ -13,7 +13,7 @@ jest.mock('../../services/user-provisioning-service', () => ({
 }));
 
 // Mock weather service with proper implementation
-jest.mock('../../services/weather-service', () => {
+jest.mock('../../src/host/weather/weather-service', () => {
   return jest.fn().mockImplementation(() => ({
     init: jest.fn().mockResolvedValue(undefined),
     getWeather: jest.fn().mockResolvedValue({
@@ -35,7 +35,7 @@ jest.mock('../../services/chat-history-service', () => ({}));
 jest.mock('../../services/service-category-service', () => ({}));
 jest.mock('../../services/database-operations-service', () => ({}));
 jest.mock('../../services/translation-service', () => ({}));
-jest.mock('../../services/session-service', () => ({
+jest.mock('../../src/host/identity/session-service', () => ({
   getUserSessions: jest.fn(),
   endSession: jest.fn(),
   createSession: jest.fn()
@@ -83,7 +83,7 @@ afterAll(() => {
 const { createApp } = require('../../index');
 const request = require('supertest');
 const { createValidToken } = require('../fixtures/tokens');
-const WeatherService = require('../../services/weather-service');
+const WeatherService = require('../../src/host/weather/weather-service');
 
 const { keycloakAuthMiddleware } = require('../../src/host/http/middleware/keycloak-auth-middleware');
 

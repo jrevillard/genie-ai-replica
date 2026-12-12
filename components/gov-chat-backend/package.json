@@ -61,7 +61,8 @@
       "^\\.\\./\\.\\./\\.\\./shared-lib/validation-utils$": "<rootDir>/../shared/lib/validation-utils.js",
       "^\\.\\./shared-lib/keycloak-auth-service$": "<rootDir>/../shared/lib/keycloak-auth-service.js",
       "^\\.\\./\\.\\./\\.\\./shared-lib/keycloak-auth-service$": "<rootDir>/../shared/lib/keycloak-auth-service.js",
-      "^\\.\\./\\.\\./\\.\\./shared-lib/arango-absence$": "<rootDir>/../shared/lib/arango-absence.js"
+      "^\\.\\./\\.\\./\\.\\./shared-lib/arango-absence$": "<rootDir>/../shared/lib/arango-absence.js",
+      "^\\.\\./\\.\\./\\.\\./shared-lib$": "<rootDir>/../shared/lib/index.js"
     },
     "collectCoverageFrom": [
       "routes/**/*.js",
@@ -92,7 +93,7 @@
           "outputName": "jest-backend.xml",
           "classNameTemplate": "{classname}",
           "titleTemplate": "{title}",
-          "ancestorSeparator": " \u203a ",
+          "ancestorSeparator": " › ",
           "usePathForSuiteName": true
         }
       ]

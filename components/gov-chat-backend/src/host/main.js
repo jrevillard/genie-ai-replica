@@ -756,7 +756,7 @@ async function initializeServices() {
     ServiceCategoryService: require('../../services/service-category-service'),
     LogsService: require('../../services/logs-service'),
     DatabaseOperationsService: require('../../services/database-operations-service'),
-    WeatherService: require('../../services/weather-service'),
+    WeatherService: require('./weather/weather-service'),
     SecurityScanService: require('../../services/security-scan-service'),
     TranslationService: require('../../services/translation-service')
   };

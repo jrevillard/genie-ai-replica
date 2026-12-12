@@ -126,7 +126,7 @@ beforeEach(() => {
 
   // Re-require to reset singleton
   jest.isolateModules(() => {
-    sessionService = require('../services/session-service');
+    sessionService = require('../src/host/identity/session-service');
   });
 
   // Reset initialized state so init() can be called in tests
@@ -302,7 +302,7 @@ describe('SessionService', () => {
     it('should use env var value when set', async () => {
       process.env.SESSION_EXPIRATION_TIME = '60000'; // 1 minute
       jest.isolateModules(() => {
-        sessionService = require('../services/session-service');
+        sessionService = require('../src/host/identity/session-service');
       });
       sessionService.initialized = false;
       await sessionService.init();
@@ -313,7 +313,7 @@ describe('SessionService', () => {
     it('should default to 30 minutes when env var is not set', async () => {
       delete process.env.SESSION_EXPIRATION_TIME;
       jest.isolateModules(() => {
-        sessionService = require('../services/session-service');
+        sessionService = require('../src/host/identity/session-service');
       });
       sessionService.initialized = false;
       await sessionService.init();
@@ -861,7 +861,7 @@ describe('the session-store port shape', () => {
       dbService.getConnection.mockResolvedValue(mockDb);
       const adapter = require('../src/adapters/arangodb/session-store');
       jest.spyOn(adapter, 'createSessionStore').mockReturnValue({ findActiveSession: jest.fn() });
-      const service = require('../services/session-service');
+      const service = require('../src/host/identity/session-service');
       service.initialized = false;
 
       await expect(service.init()).rejects.toThrow(/session-store port \(findUserSessions\)/);

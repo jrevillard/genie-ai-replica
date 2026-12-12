@@ -1338,7 +1338,7 @@ describe('autocorrectRepo — rule 4 mirrors the lifecycle, failures are reporte
 // re-instantiates concept-meta-service (fresh Set) and re-runs the
 // db-connection-service mock factory (fresh mockDb). This describe is the
 // LAST in the file, so no other test observes the reset.
-describe('#1647: countByIndexStatus ensures the repo_id read index', () => {
+describe('#1647/#2457: countByIndexStatus creates no index at runtime', () => {
   let coldDb;
   let coldMeta;
 
@@ -1349,14 +1349,13 @@ describe('#1647: countByIndexStatus ensures the repo_id read index', () => {
     coldDb._reset();
   });
 
-  test('the count read ensures the persistent index once, then the cache holds', async () => {
+  test('the count read works and attempts no DDL', async () => {
     const col = coldDb.collection('okf_concepts_meta');
     const n = await coldMeta.countByIndexStatus('r-1647', 'parsed');
     expect(n).toBe(0); // empty store → count 0, no crash
-    expect(col.ensureIndex).toHaveBeenCalledWith({ type: 'persistent', fields: ['repo_id'] });
-    // A second count is a cache hit — the ensure verdict is per process.
-    await coldMeta.countByIndexStatus('r-1647', 'published');
-    expect(col.ensureIndex).toHaveBeenCalledTimes(1);
+    // The repo_id index is the migrate tier's (#2457): the serving
+    // credential cannot create one.
+    expect(col.ensureIndex).not.toHaveBeenCalled();
   });
 });
 

@@ -26,6 +26,7 @@ class FakeSystemDb {
   collection(name) {
     return {
       ensureIndex: async (def) => this.calls.push(`ensureIndex:${name}:${def.name}`),
+      indexes: async () => [],
       exists: async () => true,
       create: async () => this.calls.push(`create:${name}`)
     };

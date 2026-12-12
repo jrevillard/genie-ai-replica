@@ -19,7 +19,6 @@
 // with none active, RAGAS_JUDGE_* behaves exactly as before.
 
 const dbService = require('../shared-lib/db-connection-service');
-const { logger } = require('../shared-lib/logger');
 const { isArangoNotFound } = require('./arango-errors');
 const { withSpan } = require('../shared-lib/tracing');
 const auditService = require('./audit-service');
@@ -41,26 +40,6 @@ const ENV_PICK = '__env__';
 const NAME_MAX = 120;
 const LIST_TIMEOUT_MS = 15000;
 const TEST_TIMEOUT_MS = 20000;
-
-let _collectionEnsured = false;
-async function ensureCollection(db) {
-  if (_collectionEnsured) return;
-  const existing = new Set((await db.listCollections()).map((c) => c.name));
-  if (!existing.has(COLLECTION)) {
-    try {
-      await db.createCollection(COLLECTION);
-      logger.info('model_config.collection_created', { name: COLLECTION });
-    } catch (e) {
-      if (!/conflict|duplicate|exists/i.test(String(e && e.message))) throw e;
-    }
-  }
-  const col = db.collection(COLLECTION);
-  const idx = (await col.indexes()).map((i) => i.fields.join(','));
-  // Unique name — the rename/copy collision checks are advisory; the index
-  // is the enforcement.
-  if (!idx.includes('name')) await col.ensureIndex({ type: 'persistent', fields: ['name'], unique: true });
-  _collectionEnsured = true;
-}
 
 function httpErr(code, status, message, details) {
   const err = new Error(message);
@@ -166,7 +145,6 @@ function audit(action, doc, opts, description) {
 async function listConfigs(opts = {}) {
   return withSpan('okf.model_config.list', async () => {
     const db = await dbService.getConnection();
-    await ensureCollection(db);
     const rows = await (await db.query(`FOR c IN ${COLLECTION} SORT c.active DESC, c.name ASC RETURN c`)).all();
     // The env judge rides along so the panel's "System default (environment)"
     // option can NAME the model it resolves to (David 2026-10-24: the default
@@ -197,7 +175,6 @@ async function createConfig(payload = {}, opts = {}) {
   return withSpan('okf.model_config.create', async (span) => {
     const clean = validate(payload);
     const db = await dbService.getConnection();
-    await ensureCollection(db);
     if (await nameTaken(db, clean.name))
       throw httpErr('NAME_TAKEN', 409, `a model configuration named "${clean.name}" already exists`);
     const now = new Date().toISOString();
@@ -242,7 +219,6 @@ async function loadDoc(db, key) {
 async function updateConfig(key, payload = {}, opts = {}) {
   return withSpan('okf.model_config.update', async (span) => {
     const db = await dbService.getConnection();
-    await ensureCollection(db);
     const doc = await loadDoc(db, key);
     // Validate against the MERGED shape so partial patches type-check; the
     // key is only in the merge when the caller actually sent one (absent →
@@ -277,7 +253,6 @@ async function updateConfig(key, payload = {}, opts = {}) {
 async function copyConfig(key, opts = {}) {
   return withSpan('okf.model_config.copy', async (span) => {
     const db = await dbService.getConnection();
-    await ensureCollection(db);
     const src = await loadDoc(db, key);
     let name = `Copy of ${src.name}`.slice(0, NAME_MAX);
     let n = 2;
@@ -312,7 +287,6 @@ async function copyConfig(key, opts = {}) {
 async function activateConfig(key, opts = {}) {
   return withSpan('okf.model_config.activate', async (span) => {
     const db = await dbService.getConnection();
-    await ensureCollection(db);
     const doc = await loadDoc(db, key);
     await db.query(`FOR c IN ${COLLECTION} FILTER c.active == true UPDATE c WITH { active: false } IN ${COLLECTION}`);
     await db.collection(COLLECTION).update(key, { active: true, updated_at: new Date().toISOString() });
@@ -325,7 +299,6 @@ async function activateConfig(key, opts = {}) {
 async function deactivateConfig(key, opts = {}) {
   return withSpan('okf.model_config.deactivate', async (span) => {
     const db = await dbService.getConnection();
-    await ensureCollection(db);
     const doc = await loadDoc(db, key);
     await db.collection(COLLECTION).update(key, { active: false, updated_at: new Date().toISOString() });
     span.setAttribute('okf.model_config.name', doc.name);
@@ -337,7 +310,6 @@ async function deactivateConfig(key, opts = {}) {
 async function deleteConfig(key, opts = {}) {
   return withSpan('okf.model_config.delete', async (span) => {
     const db = await dbService.getConnection();
-    await ensureCollection(db);
     const doc = await loadDoc(db, key);
     await db.collection(COLLECTION).remove(key);
     span.setAttribute('okf.model_config.name', doc.name);
@@ -496,7 +468,6 @@ async function pingModel({ provider, base_url, api_key, model }) {
 async function listModels(key) {
   return withSpan('okf.model_config.list_models', async (span) => {
     const db = await dbService.getConnection();
-    await ensureCollection(db);
     const doc = await loadDoc(db, key);
     const models = await fetchModelList(doc);
     span.setAttribute('okf.model_config.models_n', models.length);
@@ -561,7 +532,6 @@ async function testConnection(payload = {}) {
     let model = typeof payload.model === 'string' && payload.model.trim() ? payload.model.trim() : null;
     if (payload.key) {
       const db = await dbService.getConnection();
-      await ensureCollection(db);
       const doc = await loadDoc(db, payload.key);
       if (provider === undefined) provider = doc.provider;
       if (base_url === undefined) base_url = doc.base_url;
@@ -614,7 +584,6 @@ async function testConnection(payload = {}) {
  */
 async function resolveModelOverride(pick = {}) {
   const db = await dbService.getConnection();
-  await ensureCollection(db);
   let doc;
   // ENV_PICK (David 2026-10-24: "RAGAS generation/benchmark must allow the
   // user to choose the default LLM configuration for the system"): the UI's
@@ -691,5 +660,4 @@ module.exports = {
   testConnection,
   resolveModelOverride,
   judgeFidelity,
-  ensureCollection
 };

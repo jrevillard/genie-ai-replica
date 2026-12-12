@@ -33,7 +33,6 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { isArangoNotFound } = require('./arango-errors');
-const { ensureCollection } = require('../db/collections');
 const config = require('../config');
 const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
@@ -332,24 +331,6 @@ async function armInterruptedSweep(repoId, startedAt, patch, replace = false) {
   if (!persisted) armedStrands.set(key, arm);
 }
 
-/**
- * The arm collection may not exist yet: ensureCollections runs ONCE,
- * fire-and-forget, at boot, so an Arango outage at boot leaves it uncreated
- * and never retries. The arm paths create it on their first failure, so a
- * boot-time outage does not leave the cross-replica arm inert until the
- * next restart.
- */
-async function ensureArmCollection() {
-  try {
-    const db = await getDb();
-    await ensureCollection(db, ARM_COLLECTION);
-  } catch (err) {
-    // The collection exists already, or the database is still down: the
-    // caller's retry answers it either way.
-    logger.debug('Arm collection ensure skipped', { error: err.message });
-  }
-}
-
 /** Write the arm's database copy. Best-effort: the in-process map holds the
  * strand when the database is unreachable. */
 async function persistArm(key, arm) {
@@ -373,7 +354,6 @@ async function persistArm(key, arm) {
   } catch (err) {
     // The collection may simply not exist yet (a boot-time ensure that
     // failed): create it and try once more.
-    await ensureArmCollection();
     try {
       await save();
       return true;
@@ -399,7 +379,6 @@ async function readArms() {
     const rows = await read();
     return Array.isArray(rows) ? rows : [];
   } catch (err) {
-    await ensureArmCollection();
     try {
       const rows = await read();
       return Array.isArray(rows) ? rows : [];

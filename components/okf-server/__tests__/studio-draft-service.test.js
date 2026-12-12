@@ -50,29 +50,6 @@ afterEach(() => {
 });
 
 describe('studio-draft-service', () => {
-  describe('ensureCollection', () => {
-    test('creates the collection and ONE persistent index on updated_at, then no-ops', async () => {
-      const { db, service } = loadService();
-      await service.ensureCollection(db);
-      expect(db.createCollection).toHaveBeenCalledWith(COLLECTION);
-      const col = db.collection(COLLECTION);
-      expect(col.ensureIndex).toHaveBeenCalledWith({ type: 'persistent', fields: ['updated_at'] });
-      expect(col.ensureIndex).toHaveBeenCalledTimes(1); // exactly ONE index
-      // Second call is gated by the module-level sentinel — no repeat create.
-      await service.ensureCollection(db);
-      expect(db.createCollection).toHaveBeenCalledTimes(1);
-      expect(col.ensureIndex).toHaveBeenCalledTimes(1);
-    });
-
-    test('skips creation when the collection already exists', async () => {
-      const { db, service } = loadService();
-      await db.createCollection(COLLECTION);
-      db.createCollection.mockClear(); // only the ensure path's call is under test
-      await service.ensureCollection(db);
-      expect(db.createCollection).not.toHaveBeenCalled();
-    });
-  });
-
   describe('saveDraft → getDraft round-trip', () => {
     test('persists the flat wire draft and reads it back verbatim', async () => {
       const { service } = loadService();

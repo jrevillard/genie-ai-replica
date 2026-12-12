@@ -58,12 +58,17 @@ function createApp() {
 if (require.main === module) {
   const app = createApp();
   const PORT = process.env.PORT || 3002;
-  const { ensureCollections } = require('./db/collections');
-  // Ensure the four OKF control-plane collections exist BEFORE accepting requests
-  // (settles first; non-fatal — logged on failure so boot doesn't hang). The shared
-  // db-connection-service retries transient failures.
-  ensureCollections()
-    .catch((err) => logger.error('OKF collection ensure failed (non-fatal)', { error: err.message }))
+  const { assertSchema } = require('./db/collections');
+  // Demand the OKF schema BEFORE accepting requests: the migrate tier is its
+  // only creator (#2457 - a runtime ensure needs DDL rights the serving
+  // credential does not hold), so a missing collection is a misprovisioned
+  // deployment and the boot refuses with it named. Non-fatal in the sense
+  // that the process still listens (the refusal is in the log and /ready
+  // answers unready through the DB's own failure), matching the old boot's
+  // never-hang contract.
+  assertSchema()
+    .then((collections) => logger.info('OKF control-plane schema present', { collections }))
+    .catch((err) => logger.error('OKF schema not provisioned', { error: err.message }))
     .finally(() => {
       app.listen(PORT, () => logger.info(`OKF Server listening on port ${PORT}`));
       // Story 2.9.4: the ingestion worker drains Pending OKF files docs

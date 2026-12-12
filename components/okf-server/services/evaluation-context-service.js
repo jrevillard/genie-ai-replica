@@ -91,22 +91,6 @@ async function replaceChecked(col, id, doc) {
   }
 }
 
-async function ensureCollection(db) {
-  const col = db.collection(COLLECTION);
-  if (!(await col.exists())) {
-    try {
-      await col.create();
-    } catch (err) {
-      // 1207 = duplicate collection: another request created it first, which
-      // is fine — the collection is there either way. Any other failure is
-      // real and propagates.
-      const code = err && (err.errorNum || err.code);
-      if (Number(code) !== 1207) throw err;
-    }
-  }
-  return col;
-}
-
 /**
  * The STORED resolution projection — ONE field list for the create, the
  * refresh and the preview (the preview's whole job is showing exactly what
@@ -472,7 +456,7 @@ async function createContext(payload = {}, opts = {}) {
     logger.warn('eval_context.filters_not_applied', { name: input.name, filters: input.filters.length });
   }
   const db = await dbService.getConnection();
-  const col = await ensureCollection(db);
+  const col = db.collection(COLLECTION);
   const now = new Date().toISOString();
   const doc = {
     _key: `ec-${nodeCrypto.randomUUID()}`,
@@ -605,7 +589,7 @@ async function listGroups(term = '') {
 /** READ one context. */
 async function getContext(id) {
   const db = await dbService.getConnection();
-  const col = await ensureCollection(db);
+  const col = db.collection(COLLECTION);
   let doc;
   try {
     doc = await col.document(id);
@@ -652,8 +636,7 @@ function withCarrierIds(doc) {
 /** LIST the contexts (newest first). */
 async function listContexts() {
   const db = await dbService.getConnection();
-  await ensureCollection(db);
-  // `@@collection` is a COLLECTION-NAME bind parameter: the engine reads its
+    // `@@collection` is a COLLECTION-NAME bind parameter: the engine reads its
   // value under the key `@collection` — the sigil stays in the key. The key
   // `collection` leaves the placeholder empty and the engine refuses the
   // whole query ("no value specified for declared bind parameter
@@ -699,7 +682,7 @@ async function refreshContext(id, opts = {}) {
   // refreshes cannot silently clobber each other; the loser gets 409
   // CONTEXT_MODIFIED instead of an overwritten snapshot.
   const db = await dbService.getConnection();
-  const col = await ensureCollection(db);
+  const col = db.collection(COLLECTION);
   await replaceChecked(col, id, next);
   await writeAudit({
     action: 'eval_context.refresh',

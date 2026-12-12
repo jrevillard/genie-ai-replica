@@ -233,27 +233,7 @@ const META_TEMPLATES = [
 ];
 const META_QUERY_COUNT = 3;
 
-let _runsCollectionEnsured = false;
-
 // ---------- collection ----------
-
-async function ensureCollection(db) {
-  if (_runsCollectionEnsured) return;
-  const existing = new Set((await db.listCollections()).map((c) => c.name));
-  if (!existing.has(HEAD_TEST_RUNS_COLLECTION)) {
-    await db.createCollection(HEAD_TEST_RUNS_COLLECTION);
-    logger.info('head-suite.collection_created', { name: HEAD_TEST_RUNS_COLLECTION });
-  }
-  const col = db.collection(HEAD_TEST_RUNS_COLLECTION);
-  const idx = (await col.indexes()).map((i) => i.fields.join(','));
-  if (!idx.includes('repo_id')) {
-    await col.ensureIndex({ type: 'persistent', fields: ['repo_id'] });
-  }
-  if (!idx.includes('created_at')) {
-    await col.ensureIndex({ type: 'persistent', fields: ['created_at'] });
-  }
-  _runsCollectionEnsured = true;
-}
 
 // ---------- internals ----------
 
@@ -726,7 +706,6 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
     }
 
     const db = await dbService.getConnection();
-    await ensureCollection(db);
     const siblings = await loadSiblingContext(db, repoId, { repoIds: carrierIds });
     if (binding) {
       // The EXCLUDED set: what the evaluated scope does NOT include. The
@@ -1293,7 +1272,6 @@ async function bindSuite(repoId, suiteKey, contextId, opts = {}) {
     span.setAttribute('okf.suite_key', suiteKey);
     await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const db = await dbService.getConnection();
-    await ensureCollection(db);
     const suite = await loadSuiteDoc(db, repoId, suiteKey);
     if (suite.repo_id !== repoId) {
       const err = new Error(`suite ${suiteKey} not found for repo ${repoId}`);
@@ -1488,7 +1466,6 @@ async function addQueries(repoId, suiteKey, payload = {}, opts = {}) {
       throw err;
     }
     const db = await dbService.getConnection();
-    await ensureCollection(db);
     const suite = await loadSuiteDoc(db, repoId, suiteKey);
     if (suite.repo_id !== repoId) {
       const err = new Error(`suite ${suiteKey} not found for repo ${repoId}`);
@@ -1551,7 +1528,6 @@ async function getSuite(repoId, suiteKey, opts = {}) {
     span.setAttribute('okf.repo_id', repoId);
     await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const db = await dbService.getConnection();
-    await ensureCollection(db);
     if (suiteGenerationInFlight(repoId, suiteKey)) {
       // minted + worker running — the doc persists only when generation ends
       span.setAttribute('okf.suite_status', 'generating');
@@ -1601,7 +1577,6 @@ async function updateSuiteRows(repoId, suiteKey, payload = {}, opts = {}) {
       throw err;
     }
     const db = await dbService.getConnection();
-    await ensureCollection(db);
     const suite = await loadSuiteDoc(db, repoId, suiteKey);
     if (suite.repo_id !== repoId) {
       const err = new Error(`suite ${suiteKey} not found for repo ${repoId}`);
@@ -1799,7 +1774,6 @@ async function renameSuite(repoId, suiteKey, payload = {}, opts = {}) {
       throw err;
     }
     const db = await dbService.getConnection();
-    await ensureCollection(db);
     const suite = await loadSuiteDoc(db, repoId, suiteKey);
     if (suite.repo_id !== repoId) {
       const err = new Error(`suite ${suiteKey} not found for repo ${repoId}`);
@@ -1824,7 +1798,6 @@ async function deleteSuite(repoId, suiteKey, opts = {}) {
     span.setAttribute('okf.repo_id', repoId);
     await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const db = await dbService.getConnection();
-    await ensureCollection(db);
     if (suiteGenerationInFlight(repoId, suiteKey)) {
       const err = new Error('a generation is in flight for this suite — wait for it to land');
       err.code = 'GENERATION_IN_FLIGHT';
@@ -2070,7 +2043,6 @@ async function probeSuiteQuery(repoId, suiteKey, payload = {}, opts = {}) {
     }
     const repo = await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const db = await dbService.getConnection();
-    await ensureCollection(db);
     const suite = await loadSuiteDoc(db, repoId, suiteKey);
     if (suite.repo_id !== repoId) {
       const err = new Error(`suite ${suiteKey} not found for repo ${repoId}`);
@@ -2334,7 +2306,6 @@ async function runSuite(repoId, suiteKey, opts = {}) {
     span.setAttribute('okf.repo_id', repoId);
     const repo = await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const db = await dbService.getConnection();
-    await ensureCollection(db);
     const suite = await loadSuiteDoc(db, repoId, suiteKey);
     if (suite.repo_id !== repoId) {
       const err = new Error(`suite ${suiteKey} not found for repo ${repoId}`);
@@ -2702,7 +2673,6 @@ async function beginRunSuite(repoId, suiteKey, opts = {}) {
   // work for soft-deleted/out-of-authz repos the readers already 404'd.
   await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   const db = await dbService.getConnection();
-  await ensureCollection(db);
   // validate the suite BEFORE minting (sync 404/409 — no phantom keys)
   const suite = await loadSuiteDoc(db, repoId, suiteKey);
   if (suite.repo_id !== repoId) {
@@ -2830,7 +2800,6 @@ async function getRunSuite(repoId, suiteKey, runKey, opts = {}) {
   // repos. The controller already passed readOpts here; it was ignored.
   await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   const db = await dbService.getConnection();
-  await ensureCollection(db);
   if (suiteRunRunning(suiteKey, runKey)) {
     // 1-8g-x: the live envelope carries the persisted progress ({phase,
     // done, total}) so the UI's bar moves; the doc may briefly predate the
@@ -2926,7 +2895,6 @@ async function getRunSuite(repoId, suiteKey, runKey, opts = {}) {
 // failures instead of immortal ghosts in the runs history.
 async function sweepInterruptedRuns() {
   const db = await dbService.getConnection();
-  await ensureCollection(db);
   // #2373 — BOTH kinds sweep through the SAME lease-aware loop: query the
   // candidates, then per doc skip (this process holds it in flight | a
   // FRESH FOREIGN lease — another replica holds the generation), re-read
@@ -3383,7 +3351,6 @@ async function listRuns(repoId, payload = {}, opts = {}) {
   const limit = clampCount(payload.limit, 20, 100);
   const kind = ['run', 'suite', 'all'].includes(payload.kind) ? payload.kind : 'run';
   const db = await dbService.getConnection();
-  await ensureCollection(db);
   // Bind @kind ONLY when the filter clause is present — Arango rejects
   // unused bind parameters (caught live by the MR-B smoke: kind=all 500'd
   // with "bind parameter 'kind' was not declared in the query").
@@ -3443,7 +3410,6 @@ async function beginExplainFailures(repoId, suiteKey, opts = {}) {
   // #2332 review round — the family pre-flight (same as the readers).
   await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   const db = await dbService.getConnection();
-  await ensureCollection(db);
   const suite = await loadSuiteDoc(db, repoId, suiteKey);
   if (suite.repo_id !== repoId) {
     const err = new Error(`suite ${suiteKey} not found for repo ${repoId}`);
@@ -3648,7 +3614,6 @@ async function getExplainFailures(repoId, suiteKey, runKey, opts = {}) {
   // must 404 here like everywhere else).
   await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   const db = await dbService.getConnection();
-  await ensureCollection(db);
   if (explainInFlight.get(suiteKey) === runKey) {
     // The live envelope comes from the Map, not the doc, so the very first
     // poll after the 202 cannot read a placeholder that has not landed yet.
@@ -3781,7 +3746,6 @@ async function loadFamilyRun(db, repoId, runKey, tag) {
 
 async function forbiddenCollisionCards(repoId, opts = {}) {
   const db = await dbService.getConnection();
-  await ensureCollection(db);
   // #2334 — the family pre-flight: getById THROWS the canonical
   // REPO_NOT_FOUND 404 for missing/soft-deleted/out-of-authz repos (no
   // null path exists), and the caller's authz rides the read like every
@@ -3842,7 +3806,6 @@ async function forbiddenCollisionCards(repoId, opts = {}) {
  */
 async function stealMatrix(repoId, opts = {}) {
   const db = await dbService.getConnection();
-  await ensureCollection(db);
   // the family pre-flight: getById throws the canonical REPO_NOT_FOUND 404
   // (missing/soft-deleted/out-of-authz); the caller's authz rides the read.
   await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
@@ -3922,7 +3885,6 @@ async function explainSuiteFailures(repoId, suiteKey, opts = {}) {
   return withSpan('okf.headsuite.explain_failures', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
     const db = await dbService.getConnection();
-    await ensureCollection(db);
     const runs = await (
       await db.query(
         'FOR r IN okf_head_test_runs FILTER r.repo_id == @k && r.suite_key == @s && r.kind == "run" ' +
@@ -4597,7 +4559,6 @@ async function recommendTagSet(repoId, payload = {}, opts = {}) {
     const knobs = routeKnobs();
     const runLimit = Math.max(1, Math.min(parseInt(payload.run_limit, 10) || 5, 20));
     const db = await dbService.getConnection();
-    await ensureCollection(db);
     const repo = await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const fm = await frontmatterService.readFrontmatterFromRepoDoc(repoId);
     const head = repo.head;
@@ -5023,7 +4984,6 @@ const recommendInFlight = new Map(); // repo_id -> job key
 
 async function beginRecommendTagSet(repoId, payload = {}, opts = {}) {
   const db = await dbService.getConnection();
-  await ensureCollection(db);
   // Synchronous pre-flight so the instant mistakes (no head, no runs)
   // stay 404/409 instead of becoming a 202 that fails on the first poll.
   const repo = await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
@@ -5119,7 +5079,6 @@ async function getRecommendJob(repoId, jobKey, opts = {}) {
   // #2332 baseline round — the family pre-flight.
   await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   const db = await dbService.getConnection();
-  await ensureCollection(db);
   if (recommendInFlight.get(repoId) === jobKey) {
     // The live envelope comes from the Map, not the doc, so the very first
     // poll after the 202 cannot read a placeholder that has not landed yet.
@@ -5183,7 +5142,6 @@ async function exportSuiteXlsx(repoId, suiteKey, opts = {}) {
     span.setAttribute('okf.repo_id', repoId);
     await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const db = await dbService.getConnection();
-    await ensureCollection(db);
     const suite = await loadSuiteDoc(db, repoId, suiteKey);
     // OWNERSHIP + KIND (review round, #2322): loadSuiteDoc fetches by _key
     // alone — without these, a read-scoped caller on repo A could stream
@@ -5354,7 +5312,6 @@ async function importSuiteXlsx(repoId, bytes, opts = {}) {
       }
     }
     const db = await dbService.getConnection();
-    await ensureCollection(db);
     const suiteKey = `s${Date.now()}-${crypto.randomUUID().slice(0, 6)}`;
     const now = new Date().toISOString();
     const suiteDoc = {

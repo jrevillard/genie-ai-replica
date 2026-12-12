@@ -174,10 +174,8 @@ async function getRepoMetrics(repo_id) {
     span.setAttribute('okf.operation', 'metrics');
     const db = await getDb();
     const today = DateTime.now().toUTC().toISODate();
-    // #1647 ride-along: the FILTER d.repo_id read below is index-served on
-    // large repos (the W9 lazy index, reused; cached per process, non-fatal).
-    // Without it this endpoint measured 0.43-4.3 s on Bali (1112 concepts).
-    await conceptMetaService.ensureTreeIndex(db, 'okf_concepts_meta', ['repo_id']);
+    // #1647 ride-along: the FILTER d.repo_id read below is index-served by
+    // the migrate tier's schema (#2457: no runtime index creation).
 
     // pii_hit_count counts concepts that are SCANNED, CARRY findings, and have
     // NO resolution recorded — i.e. work a curator still has to action. It was
@@ -258,9 +256,8 @@ async function getDebtByRepos(repoIds) {
     span.setAttribute('okf.repo_count', repoIds.length);
     const db = await getDb();
     const today = DateTime.now().toUTC().toISODate();
-    // Index health first — same lazy ensure the tree/metrics reads use;
-    // non-fatal by design (the scan still serves without the index).
-    await conceptMetaService.ensureTreeIndex(db, COLLECTION, ['repo_id']);
+    // The repo_id filter below is index-served by the migrate tier's
+    // schema (#2457: no runtime index creation).
     const cursor = await db.query(aql`
       LET ids = ${repoIds}
       FOR d IN ${db.collection(COLLECTION)}

@@ -539,8 +539,7 @@ def test_a_tool_call_without_an_id_is_a_response_shape_defect():
 
 def _live_env(**overrides):
     values = {
-        "TEI_EMBEDDING_ENDPOINT": "http://tei.invalid/embed",
-        "TEI_RERANKING_ENDPOINT": "http://rerank.invalid",
+        "AGENT_RETRIEVAL_SERVICE_URL": "http://retrieval.invalid",
         "ARANGO_URL": "http://arango.invalid:8529",
         "AGENT_DOCREPO_URL": "http://docrepo.invalid",
         # The pillar is deployed in this env: the okf-server base URL is

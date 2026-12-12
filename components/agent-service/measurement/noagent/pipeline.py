@@ -288,8 +288,9 @@ class NoAgentPipeline:
         shares — one wiring change lands once), the admission lane, the
         answer translator when the gate is on, and the score calibrator
         from the capability's public ``score_calibrator`` surface (the
-        capability's reranking adapter is the single owner of the
-        calibration knob — no second reader that could drift). The
+        capability's injected ``capabilities.score_calibration.ScoreCalibrator``
+        is the single owner of the calibration knob — no second reader that
+        could drift). The
         translator owns its registry instance (the same file, its own
         read-once cache) — the preparer's is private to the preparer.
 

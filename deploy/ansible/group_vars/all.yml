@@ -164,6 +164,9 @@ agent_pause_secret: ""
 # the agent service authenticates with it. REQUIRED when the agent runs
 # (agent_enabled=1) - set a per-venue random value.
 agent_arango_password: ""
+# The retrieval-service the agent reads the corpus behind (ADR agentic-018
+# T5). The default is the in-stack service's address; override per venue.
+agent_retrieval_service_url: ""
 # The web-search knob pair: the agent declares the web source only when
 # BOTH are set (the query is redacted through the pii-service before the
 # meta-search call, failing closed). Empty = no web source (the shipped
@@ -185,14 +188,14 @@ grafana_alert_email: ""
 # =============================================================================
 # REPOSITORY
 # =============================================================================
-repo_url: https://opensource.unicc.org/un/itu/genie-ai.git
+repo_url: https://gitlab.com/international-telecommunications-union/genie-ai.git
 repo_branch: main
 # Repository CONTENT is fetched through the GitLab REST API, never through the
-# web paths (/-/raw, /-/archive): the Cloudflare WAF challenges those for every
-# non-browser client (403 + challenge page), and ansible.builtin.get_url is
-# such a client. /api/v4/ is not challenged.
+# web paths (/-/raw, /-/archive): the API is the stable contract for a
+# non-browser client, and ansible.builtin.get_url is such a client.
 # The project path is URL-encoded — a literal "/" would be read as a route
-# separator, so "un/itu/genie-ai" has to become "un%2Fitu%2Fgenie-ai".
+# separator, so "international-telecommunications-union/genie-ai" has to become
+# "international-telecommunications-union%2Fgenie-ai".
 gitlab_api_host: "{{ repo_url | regex_replace('^(https?://[^/]+).*$', '\\1') }}"
 gitlab_api_project: "{{ repo_url | regex_replace('^https?://[^/]+/', '') | regex_replace('\\.git$', '') | replace('/', '%2F') }}"
 gitlab_api_base: "{{ gitlab_api_host }}/api/v4/projects/{{ gitlab_api_project }}"
@@ -238,7 +241,7 @@ teardown_remove_registry: false
 # To disable the socket proxy (mount docker.sock directly):
 #   gitlab_runner_use_socket_proxy: false
 #   in group_vars/gitlab_runners/vars.yml
-gitlab_url: "https://opensource.unicc.org"
+gitlab_url: "https://gitlab.com"
 
 # =============================================================================
 # GPU NODE (defaults — override in group_vars/<env>/vars.yml)

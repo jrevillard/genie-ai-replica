@@ -33,6 +33,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_MANIFEST = REPO_ROOT / "tests/config-validator/parity-manifest.json"
 AGENT_COMPONENT_LABEL = "genieai.io/component"
 AGENT_COMPONENT = "agent-service"
+RETRIEVAL_COMPONENT = "retrieval-service"
 
 
 def default_matches(rendered: str, manifest_default: str) -> bool:
@@ -45,8 +46,8 @@ def default_matches(rendered: str, manifest_default: str) -> bool:
         return rendered == manifest_default
 
 
-def agent_workload(docs) -> tuple:
-    """(name, env) of THE rendered agent-service workload.
+def agent_workload(docs, component: str = AGENT_COMPONENT) -> tuple:
+    """(name, env) of THE rendered workload of one component.
 
     The agent tier is one Deployment with one container today; a second
     workload carrying the component label (a canary, a future Job) makes
@@ -60,7 +61,7 @@ def agent_workload(docs) -> tuple:
         ):
             continue
         labels = (doc.get("metadata") or {}).get("labels") or {}
-        if labels.get(AGENT_COMPONENT_LABEL) != AGENT_COMPONENT:
+        if labels.get(AGENT_COMPONENT_LABEL) != component:
             continue
         env = {}
         for container in doc["spec"]["template"]["spec"].get("containers", []):
@@ -71,13 +72,13 @@ def agent_workload(docs) -> tuple:
         matches.append(((doc.get("metadata") or {}).get("name") or "?", env))
     if not matches:
         raise SystemExit(
-            f"no rendered workload carries the {AGENT_COMPONENT_LABEL}={AGENT_COMPONENT} label — "
+            f"no rendered workload carries the {AGENT_COMPONENT_LABEL}={component} label — "
             "render with the agent tier enabled (agent.enabled=true), or the gate judged nothing"
         )
     if len(matches) > 1:
         names = ", ".join(name for name, _ in matches)
         raise SystemExit(
-            f"{len(matches)} rendered workloads carry the {AGENT_COMPONENT_LABEL}={AGENT_COMPONENT} "
+            f"{len(matches)} rendered workloads carry the {AGENT_COMPONENT_LABEL}={component} "
             f"label ({names}) — the knob contract names one workload; teach this gate which one "
             "before the render grows a second"
         )
@@ -92,7 +93,10 @@ def main() -> int:
     manifest = json.loads(Path(DEFAULT_MANIFEST).read_text(encoding="utf-8"))
     with open(args.rendered) as handle:
         docs = [d for d in yaml.safe_load_all(handle) if d]
-    workload_name, env = agent_workload(docs)
+    workloads = {
+        AGENT_COMPONENT: agent_workload(docs, AGENT_COMPONENT),
+        RETRIEVAL_COMPONENT: agent_workload(docs, RETRIEVAL_COMPONENT),
+    }
 
     drifts = []
     judged = 0
@@ -102,8 +106,12 @@ def main() -> int:
         if not name or row.get("class"):
             continue
         consumers = row.get("consumers") or []
+        # Only the rows READ by the deployed workloads are judged here:
+        # a waived row's service-side consumers are the legacy lane's
+        # shape, not a contract this gate carries.
+
         if row.get("waived"):
-            if name in env:
+            if name in workloads[AGENT_COMPONENT][1]:
                 drifts.append(
                     f"{name}: waived ({str(row.get('waiver', ''))[:70]}...) but the agent render "
                     "carries it — a waived knob must not ride the agent surface"
@@ -111,13 +119,21 @@ def main() -> int:
             else:
                 waived_absent += 1
             continue
-        if "agent" not in consumers:
+        # The workload the row belongs to: the agent for the rows it still
+        # reads (the calibration pair), retrieval-service for the family it
+        # owns now.
+        if "agent" in consumers:
+            component = AGENT_COMPONENT
+        elif "retriever" in consumers:
+            component = RETRIEVAL_COMPONENT
+        else:
             continue
+        env = workloads[component][1]
         judged += 1
         if name not in env:
             drifts.append(
-                f"{name}: the agent's env surface reads it (manifest consumers: "
-                f"{', '.join(consumers)}) but the rendered agent-service carries no such row"
+                f"{name}: the {component} env surface reads it (manifest consumers: "
+                f"{', '.join(consumers)}) but the rendered {component} carries no such row"
             )
         elif not default_matches(str(env[name]), str(row["default"])):
             drifts.append(
@@ -133,8 +149,8 @@ def main() -> int:
             print(f"  DRIFT {drift}")
         return 1
     print(
-        f"agent knob parity: {workload_name} judged, {judged} agent-read knobs rendered from "
-        f"the manifest's defaults, {waived_absent} waived rows absent, clean"
+        f"agent knob parity: {judged} read knobs rendered from the manifest's defaults "
+        f"(agent + retrieval-service workloads), {waived_absent} waived rows absent from the agent, clean"
     )
     return 0
 

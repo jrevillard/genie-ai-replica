@@ -26,86 +26,86 @@
     {
       "name": "CONTEXT_DECAY_FACTOR",
       "default": "0.0025",
-      "consumers": ["reranker", "agent"],
-      "source": "components/agent-service/capabilities/adapters/env_config.py"
+      "consumers": ["reranker"],
+      "source": "components/retrieval-service/retrieval_service/config.py"
     },
     {
       "name": "EMBEDDING_QUERY_INSTRUCTIONS",
       "default": "",
-      "consumers": ["retriever", "agent"],
-      "source": "components/agent-service/capabilities/adapters/query_instruction.py"
+      "consumers": ["retriever"],
+      "source": "components/retrieval-service/retrieval_service/adapters/query_instruction.py"
     },
     {
       "name": "MIN_VALUE_THRESHOLD",
       "default": "-1.0",
-      "consumers": ["reranker", "agent"],
-      "source": "components/agent-service/capabilities/adapters/env_config.py"
+      "consumers": ["reranker"],
+      "source": "components/retrieval-service/retrieval_service/config.py"
     },
     {
       "name": "MODEL_CONNECT_TIMEOUT_SECONDS",
       "default": "30",
-      "consumers": ["reranker", "chatqna", "dataprep", "agent"],
-      "source": "components/agent-service/capabilities/adapters/env_config.py"
+      "consumers": ["reranker", "chatqna", "dataprep"],
+      "source": "components/retrieval-service/retrieval_service/config.py"
     },
     {
       "name": "MODEL_HUB_EMBED_TIMEOUT_SECONDS",
       "default": "600",
-      "consumers": ["retriever", "dataprep", "agent"],
-      "source": "components/agent-service/capabilities/adapters/env_config.py"
+      "consumers": ["retriever", "dataprep"],
+      "source": "components/retrieval-service/retrieval_service/config.py"
     },
     {
       "name": "MODEL_RERANK_TIMEOUT_SECONDS",
       "default": "300",
-      "consumers": ["reranker", "agent"],
-      "source": "components/agent-service/capabilities/adapters/env_config.py"
+      "consumers": ["reranker"],
+      "source": "components/retrieval-service/retrieval_service/config.py"
     },
     {
       "name": "NOVELTY_SIGMOID_A",
       "default": "20.0",
-      "consumers": ["reranker", "agent"],
-      "source": "components/agent-service/capabilities/adapters/env_config.py"
+      "consumers": ["reranker"],
+      "source": "components/retrieval-service/retrieval_service/config.py"
     },
     {
       "name": "NOVELTY_SIGMOID_B",
       "default": "0.25",
-      "consumers": ["reranker", "agent"],
-      "source": "components/agent-service/capabilities/adapters/env_config.py"
+      "consumers": ["reranker"],
+      "source": "components/retrieval-service/retrieval_service/config.py"
     },
     {
       "name": "RERANKER_SCORE_CALIBRATION",
       "default": "none",
       "consumers": ["chatqna", "agent"],
-      "source": "components/agent-service/capabilities/adapters/env_config.py"
+      "source": "components/agent-service/capabilities/score_calibration.py"
     },
     {
       "name": "RERANKER_SCORE_TEMPERATURE",
       "default": "1.0",
       "consumers": ["chatqna", "agent"],
-      "source": "components/agent-service/capabilities/adapters/env_config.py"
+      "source": "components/agent-service/capabilities/score_calibration.py"
     },
     {
       "name": "RERANKER_TOP_N",
       "default": "3",
-      "consumers": ["chatqna", "okf-server", "agent"],
-      "source": "components/agent-service/capabilities/adapters/env_config.py"
+      "consumers": ["chatqna", "okf-server"],
+      "source": "components/retrieval-service/retrieval_service/config.py"
     },
     {
       "name": "RERANKING_STRATEGY",
       "default": "slice",
-      "consumers": ["retriever", "chatqna", "okf-server", "agent"],
-      "source": "components/agent-service/capabilities/adapters/env_config.py"
+      "consumers": ["retriever", "chatqna", "okf-server"],
+      "source": "components/retrieval-service/retrieval_service/config.py"
     },
     {
       "name": "RERANKING_THRESHOLD",
       "default": "0.75",
-      "consumers": ["chatqna", "okf-server", "agent"],
-      "source": "components/agent-service/capabilities/adapters/env_config.py"
+      "consumers": ["chatqna", "okf-server"],
+      "source": "components/retrieval-service/retrieval_service/config.py"
     },
     {
       "name": "RETRIEVER_ARANGO_DISTANCE_STRATEGY",
       "default": "COSINE",
-      "consumers": ["retriever", "dataprep", "agent"],
-      "source": "components/agent-service/capabilities/adapters/env_config.py"
+      "consumers": ["retriever", "dataprep"],
+      "source": "components/retrieval-service/retrieval_service/config.py"
     },
     {
       "name": "RETRIEVER_ARANGO_DISTANCE_THRESHOLD",
@@ -124,14 +124,14 @@
     {
       "name": "RETRIEVER_ARANGO_FILTER_STRATEGY",
       "default": "OR",
-      "consumers": ["retriever", "agent"],
-      "source": "components/agent-service/capabilities/adapters/env_config.py"
+      "consumers": ["retriever"],
+      "source": "components/retrieval-service/retrieval_service/config.py"
     },
     {
       "name": "RETRIEVER_ARANGO_K",
       "default": "20",
-      "consumers": ["retriever", "chatqna", "okf-server", "agent"],
-      "source": "components/agent-service/capabilities/adapters/env_config.py"
+      "consumers": ["retriever", "chatqna", "okf-server"],
+      "source": "components/retrieval-service/retrieval_service/config.py"
     },
     {
       "name": "RETRIEVER_ARANGO_LAMBDA_MULT",
@@ -150,28 +150,27 @@
     {
       "name": "RETRIEVER_ARANGO_NUM_CENTROIDS",
       "default": "1",
-      "consumers": ["dataprep", "retriever", "agent"],
-      "source": "components/agent-service/capabilities/adapters/env_config.py",
+      "consumers": ["dataprep", "retriever"],
       "waived": true,
       "waiver": "Dead field in the agent's adapter: with exact search the IVF index is never consulted. The live consumer is dataprep's vector-index maintenance, which is not the agent's query path."
     },
     {
       "name": "RETRIEVER_ARANGO_SCORE_THRESHOLD",
       "default": "0.2",
-      "consumers": ["retriever", "chatqna", "okf-server", "agent"],
-      "source": "components/agent-service/capabilities/adapters/env_config.py"
+      "consumers": ["retriever", "chatqna", "okf-server"],
+      "source": "components/retrieval-service/retrieval_service/config.py"
     },
     {
       "name": "RETRIEVER_ARANGO_SEARCH_MODE",
       "default": "vector",
-      "consumers": ["retriever", "agent"],
-      "source": "components/agent-service/capabilities/adapters/env_config.py"
+      "consumers": ["retriever"],
+      "source": "components/retrieval-service/retrieval_service/config.py"
     },
     {
       "name": "RETRIEVER_ARANGO_SEARCH_START",
       "default": "chunk",
-      "consumers": ["retriever", "chatqna", "agent"],
-      "source": "components/agent-service/capabilities/adapters/env_config.py"
+      "consumers": ["retriever", "chatqna"],
+      "source": "components/retrieval-service/retrieval_service/config.py"
     },
     {
       "name": "RETRIEVER_ARANGO_TRAVERSAL_CONCURRENT_BATCHES",
@@ -225,52 +224,52 @@
     {
       "name": "RETRIEVER_ARANGO_USE_APPROX_SEARCH",
       "default": "false",
-      "consumers": ["retriever", "agent"],
-      "source": "components/agent-service/capabilities/adapters/env_config.py",
+      "consumers": ["retriever"],
+      "source": "components/retrieval-service/retrieval_service/config.py",
       "waived": true,
       "waiver": "Dead field in the agent's adapter: the served search mode is vector with an exact scan, so the flag decides nothing on the query path. Forwarding it would green-wash the exact-scan scaling wall, which the ADR records as a measured dataprep/retriever follow-up, never a forwarding act."
     },
     {
       "name": "RETRIEVER_HYBRID_BM25_ANALYZER",
       "default": "text_en",
-      "consumers": ["retriever", "agent"],
-      "source": "components/agent-service/capabilities/adapters/env_config.py"
+      "consumers": ["retriever"],
+      "source": "components/retrieval-service/retrieval_service/config.py"
     },
     {
       "name": "RETRIEVER_HYBRID_BM25_CANDIDATES",
       "default": "50",
-      "consumers": ["retriever", "agent"],
-      "source": "components/agent-service/capabilities/adapters/env_config.py"
+      "consumers": ["retriever"],
+      "source": "components/retrieval-service/retrieval_service/config.py"
     },
     {
       "name": "RETRIEVER_HYBRID_DENSE_WEIGHT",
       "default": "1.0",
-      "consumers": ["retriever", "agent"],
-      "source": "components/agent-service/capabilities/adapters/env_config.py"
+      "consumers": ["retriever"],
+      "source": "components/retrieval-service/retrieval_service/config.py"
     },
     {
       "name": "RETRIEVER_HYBRID_LEXICAL_WEIGHT",
       "default": "1.0",
-      "consumers": ["retriever", "agent"],
-      "source": "components/agent-service/capabilities/adapters/env_config.py"
+      "consumers": ["retriever"],
+      "source": "components/retrieval-service/retrieval_service/config.py"
     },
     {
       "name": "RETRIEVER_HYBRID_RETRIEVAL_ENABLED",
       "default": "true",
-      "consumers": ["retriever", "agent"],
-      "source": "components/agent-service/capabilities/adapters/env_config.py"
+      "consumers": ["retriever"],
+      "source": "components/retrieval-service/retrieval_service/config.py"
     },
     {
       "name": "RETRIEVER_HYBRID_RRF_K",
       "default": "60",
-      "consumers": ["retriever", "agent"],
-      "source": "components/agent-service/capabilities/adapters/env_config.py"
+      "consumers": ["retriever"],
+      "source": "components/retrieval-service/retrieval_service/config.py"
     },
     {
       "name": "TEI_EMBED_MODEL",
       "default": "BAAI/bge-large-en-v1.5",
-      "consumers": ["retriever", "agent"],
-      "source": "components/agent-service/capabilities/adapters/query_instruction.py"
+      "consumers": ["retriever"],
+      "source": "components/retrieval-service/retrieval_service/adapters/query_instruction.py"
     },
     {
       "name": "addressing/posture class",
@@ -287,11 +286,14 @@
         "OPENAI_API_KEY",
         "VLLM_API_KEY",
         "OPEA_SSL_SKIP_VERIFY",
-        "OKF_ENABLED"
+        "OKF_ENABLED",
+        "OKF_IDENTITY_JOIN_URL",
+        "OKF_IDENTITY_CLIENT_ID",
+        "OKF_KEYCLOAK_TOKEN_URL"
       ],
       "consumers": [],
       "waived": true,
-      "waiver": "Connection facts and posture flags, not tuning: where ArangoDB and the TEI tier are reached, which credential carries (the agent's own store credential per ADR-017 D2, with CORPUS_ARANGO_DB naming the shared corpus database it reads), whether TLS verification is skipped on a self-signed venue, whether the OKF pillar runs. They ride the deployment surfaces under their own names already and carry no shared tuning default; the class declares them so the inverted sweep judges every read in the agent's env surface."
+      "waiver": "Connection facts and posture flags, not tuning: where ArangoDB and the TEI tier are reached, which credential carries (the agent's own store credential per ADR-017 D2, with CORPUS_ARANGO_DB kept for the legacy lane's shape), whether TLS verification is skipped on a self-signed venue, whether the OKF pillar runs and where its identity join reaches it. They ride the deployment surfaces under their own names already and carry no shared tuning default; the class declares them so the inverted sweep judges every read in the agent's env surface."
     },
     {
       "name": "secrets class",

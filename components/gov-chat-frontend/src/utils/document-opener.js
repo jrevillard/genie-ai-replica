@@ -67,6 +67,67 @@ export function okfConceptTitle(meta, conceptId) {
   return (typeof t === 'string' && t.trim()) || String(conceptId).replace(/_/g, ' ').trim();
 }
 
+/** The repository that serves a concept was resolved. */
+export const OKF_REPO_RESOLVED = 'resolved';
+/** No visible repository holds the concept (404 is the anti-enumeration refusal). */
+export const OKF_REPO_UNAVAILABLE = 'unavailable';
+/** The resolution failed for any other reason — a transport failure, a rejected session. */
+export const OKF_REPO_FAILED = 'failed';
+
+/**
+ * Resolve the repository that serves a concept whose citation row carries
+ * none (#2184). A pre-CAP-1 row names its concept but not its repository;
+ * okf-server answers GET /api/okf/concepts/resolve-repo with the
+ * caller-visible holding repository — the same live resolution the mobile
+ * opener performs.
+ *
+ * The outcome carries WHY it failed, because the surfaces owe the user
+ * different answers: a refusal is an unavailability claim the server made;
+ * any other failure (a transport failure, a rejected session) proves
+ * nothing about availability and answers the generic open error. ONE table
+ * for every surface.
+ *
+ * @param {String} conceptId
+ * @returns {Promise<{repoId: String|null, status: String}>}
+ */
+export async function resolveOkfRepoId(conceptId) {
+  if (!conceptId) return { repoId: null, status: OKF_REPO_UNAVAILABLE };
+  try {
+    const resolved = await conceptService.resolveRepo(conceptId);
+    if (resolved && resolved.repo_id) return { repoId: resolved.repo_id, status: OKF_REPO_RESOLVED };
+    return { repoId: null, status: OKF_REPO_UNAVAILABLE };
+  } catch {
+    // A rejected session gets the generic error too: the login redirect is
+    // NOT guaranteed (httpService redirects only when the stored user is
+    // missing or expired), so silence here would be a dead click.
+    return { repoId: null, status: OKF_REPO_FAILED };
+  }
+}
+
+/**
+ * The answer a surface owes when the repository could not be resolved:
+ * the honest "not available" notice for a refusal, the generic open error
+ * for anything else (a failure proves nothing about availability — an
+ * unanswered click is never an answer).
+ *
+ * @param {String} status one of the OKF_REPO_* values
+ * @returns {{level: String, key: String, fallback: String}}
+ */
+export function okfRepoFailureNotice(status) {
+  if (status === OKF_REPO_UNAVAILABLE) {
+    return {
+      level: 'info',
+      key: 'chatbot.okfSourceUnavailable',
+      fallback: 'This source is not available to view.'
+    };
+  }
+  return {
+    level: 'error',
+    key: 'chatbot.documentOpenError',
+    fallback: 'Could not open the document'
+  };
+}
+
 /**
  * Open a concept as rendered markdown in a new tab (the viewbrowser
  * equivalent for OKF concepts).
@@ -89,8 +150,14 @@ export async function openOkfConcept(repoId, conceptId) {
     rendered +
     '</body></html>';
   const blobUrl = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
-  window.open(blobUrl, '_blank');
+  // A popup blocker answers null and swallows the tab: that is a FAILURE
+  // the caller owes the user a notice for, not a silent success — the
+  // transient-activation window only ever narrows as the awaits in front
+  // of this open pile up.
+  const opened = window.open(blobUrl, '_blank');
   setTimeout(() => URL.revokeObjectURL(blobUrl), 100);
+  if (!opened) throw new Error('The browser blocked the new tab');
+  return opened;
 }
 
 /**

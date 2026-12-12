@@ -37,27 +37,20 @@ gitlab_runner_version: "19.*"
 # Each entry: name (shown in the GitLab runner UI), url, token_key (lookup
 # key into the gitlab_runner_tokens dict in vault.yml).
 #
-# Transition (2026-11): both hosts serve UNICC AND gitlab.com. At cutover,
-# remove the opensource.unicc.org entry from each host's list and re-run the
-# playbook — the runners then serve gitlab.com only.
+# Cutover (2026-12-04): the runners serve gitlab.com only — the legacy
+# self-hosted instance is gone, and each host's list carries its single
+# gitlab.com entry.
 #
-# Until the vault carries gitlab-com-cpu / gitlab-com-gpu tokens, DELETE the
-# two gitlab.com entries below (or fill the vault first): the multi-shape
-# assert fails loudly on a missing token_key, it never renders a broken
-# config.toml.
+# The vault MUST carry the gitlab-com-cpu / gitlab-com-gpu tokens these
+# entries name: the multi-shape assert fails loudly on a missing token_key,
+# it never renders a broken config.toml.
 gitlab_runner_instances_by_host:
   genieai-runner:
     - name: "genie-ai-runner-cpu"
-      url: "https://opensource.unicc.org"
-      token_key: "genieai-runner"
-    - name: "genie-ai-runner-cpu-gitlab-com"
       url: "https://gitlab.com"
       token_key: "gitlab-com-cpu"
   genieai-runner-gpu:
     - name: "genie-ai-runner-gpu"
-      url: "https://opensource.unicc.org"
-      token_key: "genieai-runner-gpu"
-    - name: "genie-ai-runner-gpu-gitlab-com"
       url: "https://gitlab.com"
       token_key: "gitlab-com-gpu"
 

@@ -32,8 +32,12 @@ const { parseEnvTemplate } = require('./parse-env');
 const { parseComposeServiceBlock, composeAgentRow, stripQuotes } = require('./parse-compose');
 
 const REPO_ROOT = path.resolve(__dirname, '../../..');
-const AGENT_COMPOSE_SERVICE = 'agent-service';
-const ENV_CONFIG_FILE = 'components/agent-service/capabilities/adapters/env_config.py';
+// The rows the four refused knobs ride: the agent used to read them from
+// its own block; since the corpus split (ADR agentic-018 T5) they are
+// retrieval-service's deployment configuration, and that block is where
+// the compose surface resolves them.
+const AGENT_COMPOSE_SERVICE = 'retrieval-service';
+const ENV_CONFIG_FILE = 'components/retrieval-service/retrieval_service/config.py';
 
 /** The knobs this gate refuses, with WHERE the accepted set lives in the
  * adapter source: `acceptedFrom` names the module constant holding the

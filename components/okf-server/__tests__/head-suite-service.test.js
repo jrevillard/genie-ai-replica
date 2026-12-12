@@ -2963,6 +2963,41 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
     expect(out.liveness).toBeUndefined();
   });
 
+  it('#2482 — the terminal RUN poll answer carries no lease stamp either', async () => {
+    const suite = await seedSuite({ positive: 1 });
+    const handle = runHandle();
+    await handle.save({
+      _key: 'xRunStamped',
+      repo_id: 'me',
+      kind: 'run',
+      status: 'done',
+      suite_key: suite._key,
+      created_at: new Date().toISOString(),
+      liveness: { instance: 'pod-1:42', at: new Date().toISOString() },
+      payload: {}
+    });
+    const out = await svc.getRunSuite('me', suite._key, 'xRunStamped');
+    expect(out.status).toBe('done');
+    expect(out.liveness).toBeUndefined();
+  });
+
+  it('#2482 — the poll fallthrough carries no lease stamp either (a doc of another kind)', async () => {
+    const suite = await seedSuite({ positive: 1 });
+    const handle = runHandle();
+    await handle.save({
+      _key: 'xOtherKind',
+      repo_id: 'me',
+      kind: 'ragas_run',
+      status: 'done',
+      suite_key: suite._key,
+      created_at: new Date().toISOString(),
+      liveness: { instance: 'pod-1:42', at: new Date().toISOString() },
+      payload: {}
+    });
+    const out = await svc.getRunSuite('me', suite._key, 'xOtherKind');
+    expect(out.liveness).toBeUndefined();
+  });
+
   it('#2482 — the head-suite runs start the lease HEARTBEAT (a long run outlives its stamp)', async () => {
     const spy = jest.spyOn(runLease, 'startLeaseHeartbeat');
     const suite = await seedSuite({ positive: 1 });
@@ -2971,6 +3006,40 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
     expect(spy).toHaveBeenCalledWith(expect.anything(), 'okf_head_test_runs', run_key, expect.any(Number));
     spy.mockRestore();
     await done;
+  });
+
+  it('#2482 — the EXPLAIN path starts the lease HEARTBEAT too (a long explain outlives its stamp)', async () => {
+    const suite = await seedSuite({ positive: 1 });
+    const handle = runHandle();
+    await handle.save({
+      _key: 'rPriorForExplain',
+      repo_id: 'me',
+      kind: 'run',
+      status: 'done',
+      suite_key: suite._key,
+      created_at: '2026-10-11T00:00:00.000Z',
+      payload: { results: [] }
+    });
+    // The explain WORK is minutes of remote GPU time: pend its query so
+    // the job stays in flight while the assertion runs.
+    const prevImpl = __mockDb.query.getMockImplementation();
+    __mockDb.query.mockImplementation(async (aql, vars) => {
+      if (aql.includes('RETURN r._key')) {
+        return { all: async () => [{ _key: 'rPriorForExplain' }] };
+      }
+      if (aql.includes('LIMIT 1 RETURN r')) {
+        return new Promise(() => {});
+      }
+      return prevImpl ? prevImpl(aql, vars) : { all: async () => [] };
+    });
+    const spy = jest.spyOn(runLease, 'startLeaseHeartbeat');
+    try {
+      const begun = await svc.beginExplainFailures('me', suite._key, {});
+      expect(spy).toHaveBeenCalledWith(expect.anything(), 'okf_head_test_runs', begun.run_key, expect.any(Number));
+    } finally {
+      spy.mockRestore();
+      __mockDb.query.mockImplementation(prevImpl || (() => Promise.resolve({ all: async () => [] })));
+    }
   });
 
   it('#2373 — the run path takes the lease at begin and releases it at completion', async () => {

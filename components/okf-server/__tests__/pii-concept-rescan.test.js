@@ -407,8 +407,20 @@ describe('repo-wide CONCEPT PII rescan (the pii_state=error unblock)', () => {
       mockDb.query.mockImplementation(async (q, bind) => {
         const text = typeof q === 'string' ? q : q && q.query ? String(q.query) : '';
         if (!text.includes('PII_SCAN_INTERRUPTED')) return { all: async () => [] };
-        if (!text.includes('d.liveness') || !text.includes('@staleBefore')) {
-          throw new Error('mock: the boot sweep no longer states the lease predicate it models');
+        // The lease clause SET, not two loose needles: the sweep reaps a
+        // running scan only when NO replica holds it, and each clause
+        // carries part of that rule.
+        const clauses = [
+          'd.liveness == null',
+          'd.liveness.at == null',
+          'd.liveness.instance == null',
+          'd.liveness.at <= @staleBefore',
+          'liveness: null'
+        ];
+        for (const clause of clauses) {
+          if (!text.includes(clause)) {
+            throw new Error(`mock: the boot sweep no longer states the lease clause ${clause} it models`);
+          }
         }
         const staleBefore = Date.parse(bind.staleBefore);
         const scans = Object.values(mockDb._stores.okf_pii_scan_runs || {});

@@ -1604,6 +1604,44 @@ describe('explain', () => {
       expect(out.liveness).toBeUndefined();
     });
 
+    it('#2482 — the TERMINAL explain poll answer carries no lease stamp', async () => {
+      const { suite_key, run_key } = await makeSuiteWithRun();
+      await __mockDb.collection('okf_head_test_runs').save({
+        _key: 'rx-terminal-stamped',
+        repo_id: 'me',
+        suite_key,
+        kind: 'ragas_explain',
+        status: 'done',
+        created_at: new Date().toISOString(),
+        liveness: { instance: 'pod-1:42', at: new Date().toISOString() },
+        payload: { run_key }
+      });
+      const out = await svc.getExplainFailures('me', suite_key, run_key);
+      expect(out.status).toBe('done');
+      expect(out.liveness).toBeUndefined();
+    });
+
+    it('#2482 — the INTERRUPTED explain answer carries no lease stamp', async () => {
+      const { suite_key, run_key } = await makeSuiteWithRun();
+      // A running explain whose holder is GONE (a stale lease, past the
+      // horizon) reads as interrupted — and the interrupted answer must
+      // not carry the dead holder's instance id.
+      await __mockDb.collection('okf_head_test_runs').save({
+        _key: 'rx-interrupted-stamped',
+        repo_id: 'me',
+        suite_key,
+        kind: 'ragas_explain',
+        status: 'running',
+        created_at: new Date(Date.now() - 20 * 60 * 1000).toISOString(),
+        liveness: STALE_FOREIGN(),
+        payload: { run_key }
+      });
+      const out = await svc.getExplainFailures('me', suite_key, run_key);
+      expect(out.status).toBe('failed');
+      expect(out.error.code).toBe('EXPLAIN_INTERRUPTED');
+      expect(out.liveness).toBeUndefined();
+    });
+
     it('#2482 — the RAGAS surfaces start the lease HEARTBEAT (a long job outlives its stamp)', async () => {
       const spy = jest.spyOn(runLease, 'startLeaseHeartbeat');
       const { suite_key, run_key } = await makeSuiteWithRun();

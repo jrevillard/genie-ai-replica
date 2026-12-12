@@ -37,6 +37,48 @@ const ARM_COLLECTION = 'okf_conversion_arms';
 const REPOS = 'okf_repositories';
 
 /**
+ * The lease clause SET each lease-bearing statement must state. A
+ * statement that states a DIFFERENT set is a different statement: it
+ * protects something else (a peer's live run, or this process's own).
+ * The mock refuses to model one, so a dropped clause fails the suite
+ * instead of passing silently.
+ */
+const LEASE_CLAUSE_SETS = {
+  // the TAKE-OVER predicate (the stamp and the heartbeat): a lease this
+  // process may claim — absent, incomplete, its own, or stale.
+  takeOver: [
+    'conversion_liveness == null',
+    'conversion_liveness.at == null',
+    'conversion_liveness.instance == null',
+    'conversion_liveness.instance == @instance',
+    'conversion_liveness.at <= @staleBefore'
+  ],
+  // the REAP predicate (the sweep): a lease NOBODY holds — a fresh
+  // lease (this process's or a peer's) is left alone.
+  reap: [
+    'conversion_liveness == null',
+    'conversion_liveness.at == null',
+    'conversion_liveness.instance == null',
+    'conversion_liveness.at <= @staleBefore'
+  ],
+  // the RELEASE predicate: only THIS process's own lease.
+  release: ['conversion_liveness != null', 'conversion_liveness.instance == @instance']
+};
+
+/**
+ * Refuse to model a statement that does not state the clause set it
+ * models. A two-regex guard is satisfied by a clause that is present but
+ * inert; the clause SET is the contract.
+ */
+function requireClauseSet(text, clauses, what) {
+  for (const clause of clauses) {
+    if (!text.includes(clause)) {
+      throw new Error(`mock: the ${what} no longer states the lease clause ${clause} it models`);
+    }
+  }
+}
+
+/**
  * Program the mock's query dispatch — the statements are DISPATCHED ON and
  * their effects applied: the mock answers the question the statement asks,
  * so a production statement that dropped a predicate is a different statement
@@ -98,9 +140,7 @@ function programQuery(mockDb, faults) {
       // The lease predicate is part of the statement's contract: a
       // statement that dropped it would reap a live peer's record, so the
       // mock refuses to model one.
-      if (!/conversion_liveness/.test(text) || !/conversion_liveness\.at <= @staleBefore/.test(text)) {
-        throw new Error('mock: the boot sweep no longer states the lease predicate it models');
-      }
+      requireClauseSet(text, LEASE_CLAUSE_SETS.reap, 'boot sweep');
       if (/conversion_liveness\.instance != @instance/.test(text)) {
         throw new Error('mock: the boot sweep judges the lease by whose it looks, not by its age');
       }
@@ -123,17 +163,39 @@ function programQuery(mockDb, faults) {
       }
       return { all: async () => [] };
     }
+    // The lease HEARTBEAT (#2482): the same take-over predicate as the
+    // stamp, over the repositories this process holds. It runs every beat
+    // while a conversion runs, and its filter is what stops it from
+    // overwriting a live peer's lease.
+    if (/_key IN @repos/.test(text)) {
+      requireClauseSet(text, LEASE_CLAUSE_SETS.takeOver, 'lease heartbeat');
+      const repos = (mockDb._stores && mockDb._stores[REPOS]) || {};
+      for (const repoId of bind.repos || []) {
+        const repo = repos[repoId];
+        if (!repo) continue;
+        const lease = repo.conversion_liveness;
+        const freshForeign =
+          lease && lease.at && lease.instance && lease.instance !== bind.instance && !(lease.at <= bind.staleBefore);
+        if (!freshForeign) {
+          repo.conversion_liveness = { instance: bind.instance, at: bind.at };
+        }
+      }
+      return { all: async () => [] };
+    }
+
     // The conversion's own lease (#2482): the stamp and the release, both
     // scoped to the repo doc and to this process's instance.
     if (/conversion_liveness/.test(text)) {
       const repo = ((mockDb._stores && mockDb._stores[REPOS]) || {})[bind.repo_id];
       if (!repo) return { all: async () => [] };
       if (/conversion_liveness: null/.test(text)) {
+        requireClauseSet(text, LEASE_CLAUSE_SETS.release, 'lease release');
         if (repo.conversion_liveness && repo.conversion_liveness.instance === bind.instance) {
           repo.conversion_liveness = null;
         }
         return { all: async () => [1] };
       }
+      requireClauseSet(text, LEASE_CLAUSE_SETS.takeOver, 'lease stamp');
       // A FRESH foreign lease is never overwritten — it belongs to a live
       // peer. A stale one is taken over: its holder is gone.
       const lease = repo.conversion_liveness;
@@ -325,6 +387,58 @@ describe('the conversion strands', () => {
         await jest.advanceTimersByTimeAsync(61 * 1000);
         await jest.advanceTimersByTimeAsync(0);
         expect(readRepo(mockDb, 'r1').conversion.status).toBe('failed');
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    // #2482 — the HEARTBEAT is the lease's refresh, and its predicate is
+    // the one that keeps it from overwriting a live peer's lease. The
+    // statement's clause SET is pinned here (the mock models the effect,
+    // but a dropped clause would change WHICH records the statement
+    // claims — the mock cannot see that, so the text is pinned too).
+    it('#2482 — the lease HEARTBEAT states the take-over clause set, and never overwrites a live peer', async () => {
+      jest.useFakeTimers();
+      try {
+        const faults = { close: 0, wholesale: 0 };
+        const { fresh, mockDb } = await withServer(faults);
+        seedRepo(mockDb, 'r1', { status: 'running', started_at: 'T1' });
+        seedRepo(mockDb, 'r2', { status: 'running', started_at: 'T2' });
+        // A PEER holds r2 (a fresh foreign lease) — the heartbeat must
+        // leave it alone.
+        mockDb._stores[REPOS].r2.conversion_liveness = {
+          instance: 'other-replica-host',
+          at: new Date().toISOString()
+        };
+
+        fresh.reserveConversion('r1');
+        fresh.reserveConversion('r2');
+        // The stamp is fire-and-forget: flush its promise.
+        await jest.advanceTimersByTimeAsync(0);
+        const stampedAt = readRepo(mockDb, 'r1').conversion_liveness.at;
+        expect(stampedAt).toBeDefined();
+
+        // The heartbeat beat.
+        await jest.advanceTimersByTimeAsync(11 * 1000);
+        await jest.advanceTimersByTimeAsync(0);
+
+        const beat = mockDb.query.mock.calls
+          .map((call) => String(call[0]))
+          .find((text) => text.includes('_key IN @repos'));
+        expect(beat).toBeDefined();
+        // The take-over clause set: a lease this process may claim is
+        // absent, incomplete, its own, or stale. A statement that drops a
+        // clause claims a DIFFERENT set of records.
+        expect(beat).toContain('conversion_liveness == null');
+        expect(beat).toContain('conversion_liveness.at == null');
+        expect(beat).toContain('conversion_liveness.instance == null');
+        expect(beat).toContain('conversion_liveness.instance == @instance');
+        expect(beat).toContain('conversion_liveness.at <= @staleBefore');
+
+        // The effect: this process's own lease is REFRESHED (a new
+        // stamp), and the peer's fresh lease is left alone.
+        expect(readRepo(mockDb, 'r1').conversion_liveness.at).not.toBe(stampedAt);
+        expect(readRepo(mockDb, 'r2').conversion_liveness.instance).toBe('other-replica-host');
       } finally {
         jest.useRealTimers();
       }

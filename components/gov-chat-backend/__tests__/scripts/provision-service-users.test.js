@@ -161,4 +161,24 @@ describe('the per-service ArangoDB users (#2457)', () => {
     expect(backendRows).toContain('grant:backend:*:ro');
     expect(backendRows.indexOf('grant:backend:*:rw')).toBeLessThan(backendRows.indexOf('grant:backend:*:ro'));
   });
+
+  test('the DDL runs on the corpus connection the caller supplies, never on _system', async () => {
+    // The CLI opens a corpus-scoped connection for the DDL (run-migrations.js's
+    // shape): the indexes belong to CORPUS collections.
+    const db = new FakeSystemDb();
+    // The corpus connection answers the DDL's index ensures; the test only
+    // records WHICH connection each module received.
+    const corpusDb = { marker: 'corpus', collection: () => ({ ensureIndex: async () => ({}) }) };
+    const seen = [];
+    const okfDdl = require('../../scripts/provision/ddl/okf-server');
+    const original = okfDdl.up;
+    okfDdl.up = async (connection, database) => seen.push({ connection, database });
+    try {
+      await withEnv(ENV, () => entry.up(db, { corpusDb }));
+    } finally {
+      okfDdl.up = original;
+    }
+    expect(seen).toHaveLength(1);
+    expect(seen[0].connection).toBe(corpusDb);
+  });
 });

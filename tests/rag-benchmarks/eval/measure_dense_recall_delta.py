@@ -57,16 +57,28 @@ def recall_at_k(exact: list, approx: list, k: int) -> float:
     return len(set(top_exact) & set(top_approx)) / len(set(top_exact))
 
 
-@functools.lru_cache(maxsize=None)
+def _local_percentile(ordered: list, pct: float):
+    """The venue's copy: the SAME nearest-rank formula as the protocol
+    harness's, used only when protocol/ is not beside eval/ - the venue
+    deploys eval/ alone (tests/rag-benchmarks/CLAUDE.md rsyncs only that
+    directory). The two are pinned equal by the eval suite, which has both."""
+    if not ordered:
+        return None
+    rank = max(1, min(len(ordered), int(-(-pct * len(ordered) // 100))))
+    return ordered[rank - 1]
+
+
+@functools.cache
 def _protocol_percentile():
-    """The protocol harness's nearest-rank percentile, imported LAZILY: the
-    venue deploys eval/ alone (tests/rag-benchmarks/CLAUDE.md rsyncs only that
-    directory), so a module-level import of protocol would break every path
-    there. Called only by percentile_nearest_rank, which needs it."""
+    """The protocol harness's nearest-rank percentile when it is importable,
+    else the venue's local copy. Imported lazily: a module-level import of
+    protocol would break every path on the eval-only venue."""
     # tests/rag-benchmarks (the protocol package's root) is one level up.
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    from protocol.coexistence import _percentile
-
+    try:
+        from protocol.coexistence import _percentile
+    except ModuleNotFoundError:
+        return _local_percentile
     return _percentile
 
 

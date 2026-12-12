@@ -49,7 +49,7 @@ function wantedGrants(manifest, database) {
   return rows;
 }
 
-async function up(db, { manifestPath = MANIFEST_PATH } = {}) {
+async function up(db, { manifestPath = MANIFEST_PATH, corpusDb = null } = {}) {
   const manifest = readManifest(manifestPath);
   const database = corpusDatabase();
   const rows = wantedGrants(manifest, database);
@@ -79,7 +79,11 @@ async function up(db, { manifestPath = MANIFEST_PATH } = {}) {
       await db.setUserAccessLevel(user, { database, grant: 'rw' });
       const modulePath = path.join(__dirname, owner.ddlModule);
       try {
-        await require(modulePath).up(db, database);
+        // The DDL indexes CORPUS collections: it runs on a corpus-scoped
+        // connection when the caller supplies one (the CLI does - the same
+        // shape run-migrations.js uses). Handing it the _system connection
+        // would create every index in _system instead of the corpus.
+        await require(modulePath).up(corpusDb || db, database);
       } catch (err) {
         ddlFailure = err;
       }
@@ -110,7 +114,10 @@ if (require.main === module) {
     const systemDb = new Database({ url: dbUrl, auth: { username: user, password } });
     await systemDb.get();
     console.log(`[provision] Connected to ArangoDB at ${dbUrl}`);
-    await module.exports.up(systemDb);
+    // The corpus connection the DDL runs on (run-migrations.js's shape). The
+    // provisioning itself (users, grants) is a _system operation.
+    const corpusDb = new Database({ url: dbUrl, databaseName: corpusDatabase(), auth: { username: user, password } });
+    await module.exports.up(systemDb, { corpusDb });
     console.log('[provision] Done');
   }
 

@@ -111,7 +111,7 @@ beforeEach(() => {
   dbService.getConnection.mockResolvedValue(mockDb);
 
   jest.isolateModules(() => {
-    adminDashboardService = require('../../services/admin-dashboard-service');
+    adminDashboardService = require('../../src/host/admin/admin-dashboard-service');
   });
   adminDashboardService.initialized = false;
 });
@@ -146,7 +146,7 @@ describe('AdminDashboardService', () => {
       const { dbService } = require('../../shared-lib');
       dbService.getConnection.mockRejectedValueOnce(new Error('DB down'));
       jest.isolateModules(() => {
-        adminDashboardService = require('../../services/admin-dashboard-service');
+        adminDashboardService = require('../../src/host/admin/admin-dashboard-service');
       });
       adminDashboardService.initialized = false;
       await expect(adminDashboardService.init()).rejects.toThrow('DB down');

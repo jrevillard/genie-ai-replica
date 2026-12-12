@@ -1,4 +1,4 @@
-const AdminDashboardService = require('../../../../services/admin-dashboard-service');
+const AdminDashboardService = require('../../admin/admin-dashboard-service');
 const LogsService = require('../../admin/logs-service');
 const { logger } = require('../../../../shared-lib');
 
@@ -239,7 +239,7 @@ const adminController = {
 // Import database operations service for database-related functions
 let DatabaseOperationsService;
 try {
-  DatabaseOperationsService = require('../../../../services/database-operations-service');
+  DatabaseOperationsService = require('../../admin/database-operations-service');
 } catch {
   logger.warn('Database operations service not found. Database operations will not work.');
   DatabaseOperationsService = {

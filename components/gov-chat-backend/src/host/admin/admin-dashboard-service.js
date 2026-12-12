@@ -1,12 +1,12 @@
-const { logger, dbService, parsePositiveInt, formatSize } = require('../shared-lib');
+const { logger, dbService, parsePositiveInt, formatSize } = require('../../../shared-lib');
 const os = require('os');
 const fs = require('fs').promises;
 const path = require('path');
-const logReader = require('../src/adapters/victorialogs/log-reader');
-const { createCollectionUsage } = require('../src/adapters/arangodb/collection-usage');
-const { createActiveUsers } = require('../src/adapters/arangodb/active-users');
-const { createUserDirectory } = require('../src/adapters/arangodb/user-directory');
-const { createAnalyticsStore } = require('../src/adapters/arangodb/analytics-store');
+const logReader = require('../../adapters/victorialogs/log-reader');
+const { createCollectionUsage } = require('../../adapters/arangodb/collection-usage');
+const { createActiveUsers } = require('../../adapters/arangodb/active-users');
+const { createUserDirectory } = require('../../adapters/arangodb/user-directory');
+const { createAnalyticsStore } = require('../../adapters/arangodb/analytics-store');
 
 class AdminDashboardService {
   constructor() {
@@ -544,7 +544,7 @@ class AdminDashboardService {
       // unchanged so the route layer keeps its existing 400 / 500
       // semantics. The admin UI renders the degraded banner on the 503
       // envelope, not on a custom envelope field.
-      const { LogsService } = require('../src/host/admin/logs-service');
+      const { LogsService } = require('./logs-service');
       LogsService._vlOrThrow(vlErr);
     }
 
@@ -598,7 +598,7 @@ class AdminDashboardService {
    * @returns {{start: string, end: string}} ISO strings
    */
   _yesterdayRange() {
-    const { _defaultStartIso, _defaultEndIso } = require('../src/host/admin/logs-service');
+    const { _defaultStartIso, _defaultEndIso } = require('./logs-service');
     return {
       start: _defaultStartIso('yesterday'),
       end: _defaultEndIso('yesterday')

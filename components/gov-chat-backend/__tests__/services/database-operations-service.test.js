@@ -83,7 +83,7 @@ beforeEach(() => {
   dbService.getConnection.mockResolvedValue(mockDb);
 
   jest.isolateModules(() => {
-    service = require('../../services/database-operations-service');
+    service = require('../../src/host/admin/database-operations-service');
   });
   service.initialized = false;
 });

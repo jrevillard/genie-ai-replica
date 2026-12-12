@@ -13,7 +13,7 @@ jest.mock('../../src/host/identity/user-provisioning-service', () => ({
 }));
 
 // Mock database-operations-service with proper implementation
-jest.mock('../../services/database-operations-service', () => {
+jest.mock('../../src/host/admin/database-operations-service', () => {
   return jest.fn().mockImplementation(() => ({
     init: jest.fn().mockResolvedValue(undefined),
     backupDatabase: jest.fn().mockResolvedValue({
@@ -29,10 +29,11 @@ jest.mock('../../services/database-operations-service', () => {
 });
 
 // Mock ALL other services loaded by index.js (even unused ones)
-jest.mock('../../services/admin-dashboard-service', () => ({}));
 jest.mock('../../src/host/admin/analytics-service', () => ({
   init: jest.fn().mockResolvedValue(undefined)
 }));
+jest.mock('../../services/user-profile-service', () => ({}));
+jest.mock('../../src/host/admin/admin-dashboard-service', () => ({}));
 jest.mock('../../src/host/identity/user-profile-service', () => ({}));
 jest.mock('../../services/query-service', () => ({}));
 jest.mock('../../services/chat-history-service', () => ({}));
@@ -89,7 +90,7 @@ afterAll(() => {
 const { createApp } = require('../../index');
 const request = require('supertest');
 const { createValidToken } = require('../fixtures/tokens');
-const DatabaseOperationsService = require('../../services/database-operations-service');
+const DatabaseOperationsService = require('../../src/host/admin/database-operations-service');
 
 const { keycloakAuthMiddleware } = require('../../src/host/http/middleware/keycloak-auth-middleware');
 

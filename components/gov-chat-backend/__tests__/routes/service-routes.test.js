@@ -19,7 +19,7 @@ jest.mock('../../src/host/catalog/service-category-service', () =>
 );
 
 // Mock ALL other services loaded by index.js (even unused ones)
-jest.mock('../../services/admin-dashboard-service', () => ({
+jest.mock('../../src/host/admin/admin-dashboard-service', () => ({
   getSystemHealth: jest.fn(),
   getDatabaseStats: jest.fn(),
   getLogs: jest.fn(),
@@ -35,13 +35,14 @@ jest.mock('../../src/host/admin/analytics-service', () => ({}));
 jest.mock('../../src/host/identity/user-profile-service', () => ({}));
 jest.mock('../../services/query-service', () => ({}));
 jest.mock('../../services/chat-history-service', () => ({}));
-jest.mock('../../services/database-operations-service', () => ({}));
 jest.mock('../../src/host/weather/weather-service', () => ({}));
 jest.mock('../../src/host/identity/session-service', () => ({
   getUserSessions: jest.fn(),
   endSession: jest.fn(),
   createSession: jest.fn()
 }));
+jest.mock('../../services/translation-service', () => ({}));
+jest.mock('../../src/host/admin/database-operations-service', () => ({}));
 jest.mock('../../src/host/chat/translation-service', () => ({}));
 jest.mock('../../src/host/admin/logs-service', () => ({
   getLogsSummary: jest.fn()

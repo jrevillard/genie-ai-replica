@@ -20,7 +20,7 @@ jest.mock('../../src/host/identity/session-service', () => ({
 }));
 
 // Mock adminDashboardService with ALL methods validated by route constructor
-jest.mock('../../services/admin-dashboard-service', () => ({
+jest.mock('../../src/host/admin/admin-dashboard-service', () => ({
   getSystemHealth: jest.fn(),
   getDatabaseStats: jest.fn(),
   getLogs: jest.fn(),
@@ -75,9 +75,9 @@ jest.mock('../../src/host/identity/user-profile-service', () => ({}));
 jest.mock('../../services/query-service', () => ({}));
 jest.mock('../../services/chat-history-service', () => ({}));
 jest.mock('../../src/host/catalog/service-category-service', () => ({}));
-jest.mock('../../services/database-operations-service', () => ({}));
 jest.mock('../../src/host/weather/weather-service', () => ({}));
 jest.mock('../../src/host/chat/translation-service', () => ({}));
+jest.mock('../../src/host/admin/database-operations-service', () => ({}));
 
 // Mock keycloak-auth-middleware — allow pass-through, override for 401/403 tests
 jest.mock('../../src/host/http/middleware/keycloak-auth-middleware', () => ({
@@ -102,7 +102,7 @@ const { createValidToken } = require('../fixtures/tokens');
 
 // Get references to mocked modules
 const { keycloakAuthMiddleware } = require('../../src/host/http/middleware/keycloak-auth-middleware');
-const adminService = require('../../services/admin-dashboard-service');
+const adminService = require('../../src/host/admin/admin-dashboard-service');
 const logsService = require('../../src/host/admin/logs-service');
 const securityScanService = require('../../services/security-scan-service');
 

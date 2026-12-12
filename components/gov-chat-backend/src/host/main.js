@@ -749,14 +749,14 @@ async function initializeServices() {
   // so the import-boundary gate sees every edge (no non-literal require).
   const serviceModules = {
     UserProfileService: require('./identity/user-profile-service'),
-    AdminDashboardService: require('../../services/admin-dashboard-service'),
     AnalyticsService: require('./admin/analytics-service'),
+    AdminDashboardService: require('./admin/admin-dashboard-service'),
     QueryService: require('../../services/query-service'),
     ChatHistoryService: require('../../services/chat-history-service'),
     ServiceCategoryService: require('./catalog/service-category-service'),
     LogsService: require('./admin/logs-service'),
-    DatabaseOperationsService: require('../../services/database-operations-service'),
     WeatherService: require('./weather/weather-service'),
+    DatabaseOperationsService: require('./admin/database-operations-service'),
     SecurityScanService: require('../../services/security-scan-service'),
     TranslationService: require('./chat/translation-service')
   };

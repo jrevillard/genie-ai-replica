@@ -512,6 +512,10 @@ def test_cm3_splits_the_governed_refusal_terminals():
     assert states["c2"]["terminal_state"] == "invalid_request"
     assert states["c2"]["hit_kind"] is None
     assert states["c3"]["hit_kind"] == "failure"
+    # The listing names it like the counts do: the non-governed 422 is a
+    # FAILED run (one row, one name), the marker keeps the recorded outcome.
+    assert states["c3"]["terminal_state"] == "failure"
+    assert states["c3"]["marker"] == "outcome=invalid_request"
 
 
 def test_cm3_reads_a_recorded_abstention_as_its_own_terminal_state():

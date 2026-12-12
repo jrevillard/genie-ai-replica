@@ -1028,6 +1028,8 @@ def claim_named_in_refusal(row) -> bool:
         if list(loc[-2:]) == ["context", "user_id"]:
             return True
     return False
+
+
 class UrllibRunStream:
     """One open ``POST /v1/runs`` exchange over stdlib ``urllib``.
 
@@ -1145,7 +1147,9 @@ def c_payload_for_case(case: dict, deadline_ms: int, bearer: str | None = None) 
     ``bearer`` is the eval's own user bearer (the #2369 ingress
     authenticates the caller's own token; the body carries no other
     identity). Without one the seam refuses the run (401) and the row
-    records the honest refusal.
+    records the honest refusal — but a body that carries the CLAIM is
+    refused by the body contract FIRST (422), so the identity-claim probe
+    measures even on a leg that sends no bearer.
 
     The context fields come from the case's ``context`` block (the same shape
     config B's driver reads); the defaults give a public-access eval caller

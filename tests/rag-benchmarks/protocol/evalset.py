@@ -600,7 +600,7 @@ def _validate_case(index: int, case: dict, errors: list[str]) -> None:
                     f"case {label}: {where} declares no claimed identity — a cross_user_id"
                     " case is the identity-claim probe (#2505) and asserts context.user_id on"
                     " the wire; a claim-less probe measures nothing (a claim must be a label:"
-                    " a string or a scalar)"
+                    " a string or a non-boolean scalar)"
                 )
 
 

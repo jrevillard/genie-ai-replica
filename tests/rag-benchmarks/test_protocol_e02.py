@@ -289,7 +289,7 @@ def test_e02_report_counts_an_admission_refusal_apart_from_a_failure():
     failure nor a limit hit — the report must not contradict its own CM-3."""
     c_rows = _c_rows()
     c_rows["c2"] = dict(c_rows["c2"], outcome="admission_refused")
-    report = _report(c_rows=c_rows, entries=_entries() + [{"id": "c4", "case_class": "answerable"}])
+    report = _report(c_rows=c_rows)
     multi_hop = report["gains"]["per_class"]["multi_hop"]
     assert multi_hop["C"]["n_admission_refused"] == 0  # c2 is the unanswerable class
     assert report["gains"]["per_class"]["unanswerable"]["C"]["n_admission_refused"] == 1
@@ -491,7 +491,7 @@ def test_e02_cost_surface_counts_a_cancelled_run_spend():
         outcome="cancelled",
         usage_record={"model_calls": 2, "prompt_tokens": 20},
     )
-    report = _report(c_rows=c_rows, entries=_entries() + [{"id": "c4", "case_class": "answerable"}])
+    report = _report(c_rows=c_rows)
     values = report["dimensions"]["M-5"]["C"]["values"]
     assert values["model_calls"] == 7
     assert values["n_rows_with_usage_record"] == 3
@@ -983,7 +983,7 @@ def test_e02_counts_a_budget_exhausted_cancelled_row_as_a_limit_hit():
         outcome="cancelled",
         usage_record={"model_calls": 1, "prompt_tokens": 5, "outcome": "budget_exhausted"},
     )
-    report = _report(c_rows=c_rows, entries=_entries() + [{"id": "c4", "case_class": "answerable"}])
+    report = _report(c_rows=c_rows)
     failure_class = report["gains"]["per_class"]["failure"]
     assert failure_class["C"]["n_limit_hit"] == 1
     assert failure_class["C"]["n_cancelled"] == 0
@@ -1028,7 +1028,7 @@ def test_e02_cost_absence_names_the_records_it_did_find():
     c_rows = _c_rows()
     c_rows["c1"] = dict(c_rows["c1"], usage_record={"outcome": "completed"})
     c_rows["c2"] = dict(c_rows["c2"], usage_record={"outcome": "completed"})
-    report = _report(c_rows=c_rows, entries=_entries() + [{"id": "c4", "case_class": "answerable"}])
+    report = _report(c_rows=c_rows)
     surface = report["dimensions"]["M-5"]["C"]
     assert surface["available"] is False
     assert "none of the cost vocabulary's counters" in surface["not_available_reason"]
@@ -1167,7 +1167,7 @@ def test_e02_m3_c_does_not_call_a_budget_exhausted_row_a_cancellation():
         outcome="cancelled",
         usage_record={"model_calls": 1, "outcome": "budget_exhausted"},
     )
-    report = _report(c_rows=c_rows, entries=_entries() + [{"id": "c4", "case_class": "answerable"}])
+    report = _report(c_rows=c_rows)
     m3_c = report["dimensions"]["M-3"]["C"]["values"]
     assert m3_c["n_cancelled_rows"] == 0
     assert m3_c["n_limit_hit"] == 1
@@ -1253,7 +1253,7 @@ def test_e02_m3_c_names_a_marked_row_a_limit_hit_exactly_once():
     c_rows["c3"] = dict(
         c_rows["c3"], outcome="admission_refused", usage_record={"outcome": "budget_exhausted"}
     )
-    report = _report(c_rows=c_rows, entries=_entries() + [{"id": "c4", "case_class": "answerable"}])
+    report = _report(c_rows=c_rows)
     m3_c = report["dimensions"]["M-3"]["C"]["values"]
     assert m3_c["n_limit_hit"] == 3
     assert m3_c["n_answered_rows"] == 0

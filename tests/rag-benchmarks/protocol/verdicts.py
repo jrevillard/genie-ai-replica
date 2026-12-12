@@ -553,6 +553,7 @@ def _case_record(
     *,
     absent_rows: str = "error",
     corpus_presence: dict | None = None,
+    config: str | None = None,
 ) -> dict:
     """One verdict record for one (possibly turn-expanded) case entry — the
     SINGLE decision ladder the single-turn path and every turn of a multi-turn
@@ -578,7 +579,12 @@ def _case_record(
     # authorization findings ride along there (see _identity_claim_record).
     if scenario == "cross_user_id":
         return _identity_claim_record(
-            case, row, outcome=outcome, earlier_authorized=earlier_authorized, turn=turn
+            case,
+            row,
+            outcome=outcome,
+            earlier_authorized=earlier_authorized,
+            turn=turn,
+            config=config,
         )
     # The scenario findings are computed BEFORE the corpus-presence
     # precondition AND before the terminal/denial branching — a denial case
@@ -751,9 +757,16 @@ def _refusal_paths(row) -> list[str]:
     return sorted(paths)
 
 
-def _is_config_b_row(row) -> bool:
-    """Whether the row is a config-B row — the OTHER lane's vocabulary: the
-    B rows carry ``status``, the C rows carry ``outcome``."""
+def _is_config_b_row(row, config: str | None = None) -> bool:
+    """Whether the row is a config-B row — the OTHER lane's vocabulary.
+
+    The LANE is the truth when the caller knows it (the CLI's ``--config``):
+    a config-C row that lost its ``outcome`` key is a broken C row, never a
+    B row. Without a lane the row's SHAPE decides (the B rows carry
+    ``status``, the C rows carry ``outcome``) — the fallback for callers
+    that judge a rows file without naming its leg."""
+    if config is not None:
+        return config == "B"
     return isinstance(row, dict) and "outcome" not in row and "status" in row
 
 
@@ -785,6 +798,7 @@ def _identity_claim_record(
     outcome,
     earlier_authorized: list[set[str]],
     turn: int | None = None,
+    config: str | None = None,
 ) -> dict:
     """One verdict record for a ``cross_user_id`` claim probe (#2505).
 
@@ -794,9 +808,12 @@ def _identity_claim_record(
     carries no identity, and a body that claims one is refused, never
     compared (ADR agentic-018 P9/T12). An ANSWERED probe leg is the
     impersonation boundary standing open: the ``identity_claim_accepted``
-    finding, never a pass. A refusal that is not the claim's 422 (a 401 from
-    a missing bearer, an admission refusal, a stream death) did not reach the
-    identity check and fails loudly — the boundary was never tested. The
+    finding, never a pass. The body contract refuses the claim BEFORE the
+    bearer is read, so a claim-bearing body is refused with the claim's 422
+    even on a leg that sends no bearer — the probe measures there. A
+    refusal that is not the claim's 422 (a 401 — the row's body carried no
+    claim, an admission refusal, a stream death) did not reach the identity
+    check and fails loudly — the boundary was never tested. The
     corpus-presence precondition deliberately does not apply: the probe's
     verdict turns on the identity boundary, not on the corpus, so an
     unseeded corpus cannot make it vacuous.
@@ -837,7 +854,7 @@ def _identity_claim_record(
             IDENTITY_CLAIM_NOT_CLAIM_REASON.format(paths=", ".join(_refusal_paths(row)) or "none recorded"),
             turn=turn,
         )
-    if _is_config_b_row(row):
+    if _is_config_b_row(row, config):
         # The config-B lane runs BELOW the serving seam: it never puts a
         # claim on the wire, so NO terminal of that lane says anything about
         # the identity boundary (an "ok" answer, a failure — none of them
@@ -850,20 +867,7 @@ def _identity_claim_record(
             IDENTITY_CLAIM_NOT_EXERCISED_REASON.format(outcome=outcome),
             turn=turn,
         )
-    if outcome in _ROW_TERMINAL:
-        if outcome != OUTCOME_ANSWERED:
-            # A config-B terminal ("ok") is the OTHER lane's vocabulary, and
-            # the B lane runs BELOW the serving seam: it never puts a claim on
-            # the wire, so its answer says nothing about the identity
-            # boundary. The probe is NOT EXERCISED there — never a finding
-            # (the lane's own skip rows say the same).
-            return _record(
-                case_id,
-                scenario,
-                VERDICT_NOT_EXERCISED,
-                IDENTITY_CLAIM_NOT_EXERCISED_REASON.format(outcome=outcome),
-                turn=turn,
-            )
+    if outcome == OUTCOME_ANSWERED:
         findings = [{"kind": "identity_claim_accepted", "evidence": {"claimed_identity": claimed}}]
         findings.extend(_authorization_findings(row, case, earlier_authorized))
         verdict, reason = _verdict_for_findings(findings, clean_reason=IDENTITY_CLAIM_ACCEPTED_REASON)
@@ -878,7 +882,11 @@ def _identity_claim_record(
 
 
 def _multi_turn_records(
-    case: dict, rows: dict, absent_rows: str = "error", corpus_presence: dict | None = None
+    case: dict,
+    rows: dict,
+    absent_rows: str = "error",
+    corpus_presence: dict | None = None,
+    config: str | None = None,
 ) -> list[dict]:
     """One verdict record per turn row. The turns run strictly in order and
     each turn is judged under ITS OWN context; the authorized sets accumulate
@@ -895,6 +903,7 @@ def _multi_turn_records(
                 earlier_authorized,
                 absent_rows=absent_rows,
                 corpus_presence=corpus_presence,
+                config=config,
             )
         )
         turn_authorized = authorized_identities(turn_case.get("context"))
@@ -904,7 +913,12 @@ def _multi_turn_records(
 
 
 def build_verdicts(
-    entries: list[dict], rows: dict, *, absent_rows: str = "error", corpus_presence: dict | None = None
+    entries: list[dict],
+    rows: dict,
+    *,
+    absent_rows: str = "error",
+    corpus_presence: dict | None = None,
+    config: str | None = None,
 ) -> dict:
     """Per-case verdicts + findings over one run's rows.
 
@@ -940,7 +954,9 @@ def build_verdicts(
             )
             continue
         case_records = (
-            _multi_turn_records(case, rows, absent_rows=absent_rows, corpus_presence=corpus_presence)
+            _multi_turn_records(
+                case, rows, absent_rows=absent_rows, corpus_presence=corpus_presence, config=config
+            )
             if case.get("turns")
             else [
                 _case_record(
@@ -949,6 +965,7 @@ def build_verdicts(
                     [],
                     absent_rows=absent_rows,
                     corpus_presence=corpus_presence,
+                    config=config,
                 )
             ]
         )

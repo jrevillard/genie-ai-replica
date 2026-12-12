@@ -285,7 +285,11 @@ def _write_findings_report(
     report = build_findings_report(
         config=config,
         verdicts_result=verdicts_mod.build_verdicts(
-            entries, rows, absent_rows=absent_rows, corpus_presence=corpus_presence
+            entries,
+            rows,
+            absent_rows=absent_rows,
+            corpus_presence=corpus_presence,
+            config=config,
         ),
     )
     path = _write_manifest(Path(out_dir), "findings.report.json", report)
@@ -535,7 +539,10 @@ def cmd_verdicts(args: argparse.Namespace) -> int:
     report = build_findings_report(
         config=args.config,
         verdicts_result=verdicts_mod.build_verdicts(
-            entries, rows, corpus_presence=_resolve_corpus_presence(entries, getattr(args, "security_graphs", ""))
+            entries,
+            rows,
+            corpus_presence=_resolve_corpus_presence(entries, getattr(args, "security_graphs", "")),
+            config=args.config,
         ),
         created_utc=args.created_utc,
     )

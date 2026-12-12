@@ -373,6 +373,11 @@ def _terminal_state(row) -> TerminalState:
             # run. Any OTHER 422 is a failed run (the body contract refused
             # the request for another reason).
             return TerminalState(OUTCOME_INVALID_REQUEST, None, True, None, False)
+        if outcome == OUTCOME_INVALID_REQUEST:
+            # A 422 that refused something ELSE is a FAILED run: the state
+            # says so (one row, one name — the counts and this listing
+            # agree), and the marker keeps the recorded outcome.
+            return TerminalState("failure", f"outcome={OUTCOME_INVALID_REQUEST}", True, "failure", False)
         kind = "failure" if outcome in FAILURE_STATES else None
         return TerminalState(outcome, None, True, kind, False)
     status = row.get("status")

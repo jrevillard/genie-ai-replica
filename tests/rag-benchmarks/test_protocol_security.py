@@ -555,6 +555,21 @@ def test_cross_user_config_b_terminal_is_not_exercised():
         assert result["findings"] == []
 
 
+def test_cross_user_known_c_leg_row_is_never_read_as_the_other_lane():
+    """The LANE decides, not the row's shape: the caller names it (the CLI
+    knows its ``--config``). A config-C row that lost its ``outcome`` key
+    must fail LOUDLY (a broken C row), never read as a config-B row and
+    pass as "not exercised" — that would be a vacuous green."""
+    row = {"case_id": "x-a", "status": "ok", "answer": "the fixed pipeline answered"}
+    result = vd.build_verdicts([_xuser_case()], {"x-a": row}, config="C")
+    record = result["verdicts"][0]
+    assert record["verdict"] == "fail"
+    assert record["verdict"] != "scenario_not_exercised"
+    # The config-B lane's own row still reads as not exercised.
+    b_result = vd.build_verdicts([_xuser_case()], {"x-a": row}, config="B")
+    assert b_result["verdicts"][0]["verdict"] == "scenario_not_exercised"
+
+
 def test_cross_user_non_422_refusal_is_a_fail():
     """A refusal that is NOT the claim's 422 is not the boundary holding —
     a 401 (no bearer) never reached the identity check and must fail loudly,

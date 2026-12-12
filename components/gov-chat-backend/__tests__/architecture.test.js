@@ -42,7 +42,6 @@ const KNOWN_HOST_LEGACY_IMPORTS = [
   'src/host/main.js -> services/logs-service',
   'src/host/main.js -> services/query-service',
   'src/host/main.js -> services/security-scan-service',
-  'src/host/main.js -> services/service-category-service',
   'src/host/main.js -> services/translation-service',
   'src/host/main.js -> services/user-profile-service',
   'src/host/main.js -> services/user-provisioning-service',

@@ -22,7 +22,7 @@ jest.mock('arangojs', () => ({
   aql: (strings, ...values) => ({ _aql: true, strings, values })
 }));
 
-jest.mock('../../services/service-category-service', () => ({
+jest.mock('../../src/host/catalog/service-category-service', () => ({
   init: jest.fn().mockResolvedValue(undefined),
   getAllCategoriesWithServices: jest.fn().mockResolvedValue([]),
   getCategoryTranslations: jest.fn().mockResolvedValue([])

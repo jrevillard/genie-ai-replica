@@ -1,7 +1,7 @@
 require('dotenv').config();
-const { logger, dbService, isExpectedAbsence } = require('../shared-lib');
-const { NotFoundError, ValidationError, isClientError } = require('../middleware/errors');
-const { localeKey } = require('../src/domain/catalog/locale');
+const { logger, dbService, isExpectedAbsence } = require('../../../shared-lib');
+const { NotFoundError, ValidationError, isClientError } = require('../../domain/errors');
+const { localeKey } = require('../../domain/catalog/locale');
 
 class ServiceCategoryService {
   constructor() {
@@ -19,7 +19,7 @@ class ServiceCategoryService {
       this.db = await dbService.getConnection('default');
 
       // The catalog-store port's connector.
-      this.catalogStore = require('../src/adapters/arangodb/catalog-store').createCatalogStore({
+      this.catalogStore = require('../../adapters/arangodb/catalog-store').createCatalogStore({
         getDb: () => this.db
       });
       for (const method of [

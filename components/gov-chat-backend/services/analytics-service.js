@@ -10,7 +10,7 @@ const ANALYTICS_STORE_METHODS = [
   'probe',
   'summarizeDashboard'
 ];
-const ServiceCategoryService = require('../services/service-category-service');
+const ServiceCategoryService = require('../src/host/catalog/service-category-service');
 const {
   SATISFACTION_PERIOD_KEYS,
   CURRENT_PERIOD_KEY,

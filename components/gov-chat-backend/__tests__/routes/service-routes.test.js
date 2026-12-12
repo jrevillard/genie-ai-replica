@@ -14,8 +14,8 @@ jest.mock('../../services/user-provisioning-service', () => ({
 
 // Mock the TARGET service — automocked from the real one, so the mock can only
 // expose what the service implements.
-jest.mock('../../services/service-category-service', () =>
-  jest.createMockFromModule('../../services/service-category-service')
+jest.mock('../../src/host/catalog/service-category-service', () =>
+  jest.createMockFromModule('../../src/host/catalog/service-category-service')
 );
 
 // Mock ALL other services loaded by index.js (even unused ones)
@@ -92,7 +92,7 @@ const { createApp } = require('../../index');
 const request = require('supertest');
 const { createValidToken } = require('../fixtures/tokens');
 
-const serviceCategoryService = require('../../services/service-category-service');
+const serviceCategoryService = require('../../src/host/catalog/service-category-service');
 const { keycloakAuthMiddleware } = require('../../src/host/http/middleware/keycloak-auth-middleware');
 
 const validToken = createValidToken();

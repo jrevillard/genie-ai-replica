@@ -50,12 +50,16 @@ const conceptService = {
     // A carried bundleVersion (#2113) pins the read: the route flags a
     // mismatch additively, and a null/empty version is NOT a pin (the
     // citation never carried one).
-    const config = { silent: true };
-    if (bundleVersion) config.params = { bundle_version: bundleVersion };
+    // `silent` rides the OPTIONS slot: httpService reads it from there, and
+    // a `silent` key in the PARAMS bag is a query parameter the interceptor
+    // never sees — the global error toast would fire on every expected
+    // refusal, answering the user twice.
+    const params = bundleVersion ? { bundle_version: bundleVersion } : {};
     try {
       const res = await httpService.get(
         `/okf/repos/${encodeURIComponent(repoId)}/concepts/${encodeURIComponent(conceptId)}`,
-        config
+        { params },
+        { silent: true }
       );
       return res && res.data ? res.data : null;
     } catch (err) {
@@ -82,9 +86,13 @@ const conceptService = {
       // silent: true (review r0) — the 404 anti-enumeration refusal is an
       // expected, handled outcome (the browser renders an honest "cannot be
       // browsed"), never a global error toast.
-      const res = await httpService.get(`/okf/repos/${encodeURIComponent(repoId)}/concept-tree${qs}`, {
-        silent: true
-      });
+      const res = await httpService.get(
+        `/okf/repos/${encodeURIComponent(repoId)}/concept-tree${qs}`,
+        {},
+        {
+          silent: true
+        }
+      );
       return res && res.data ? res.data : { total: 0, offset: 0, limit: 200, concepts: [] };
     } catch (err) {
       if (err && (err.status === 404 || err.status === 501)) return null;
@@ -123,10 +131,11 @@ const conceptService = {
     try {
       // silent: true — the 404 refusal is an expected, handled outcome (the
       // restored row renders "unavailable"), never a global error toast.
-      const res = await httpService.get('/okf/concepts/resolve-repo', {
-        params: { concept_id: conceptId },
-        silent: true
-      });
+      const res = await httpService.get(
+        '/okf/concepts/resolve-repo',
+        { params: { concept_id: conceptId } },
+        { silent: true }
+      );
       return res && res.data ? res.data : null;
     } catch (err) {
       if (err && (err.status === 404 || err.status === 501)) return null;

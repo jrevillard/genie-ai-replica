@@ -5143,6 +5143,54 @@ test:backend:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
       when: on_success
 
+# The ArcadeDB AQL translator's regression suites are STANDALONE node
+# scripts (components/shared/lib/tests/test-aql-*.js): no jest testMatch
+# covers them and no CI job ran them, so a refactor that reintroduced a
+# translator defect shipped green (#2531). They are the gate for the
+# translator's shapes — the only automated layer these shapes have, since
+# ArcadeDB is not a documented deployment mode.
+#
+# A case that declares knownIssue is a KNOWN DEFECT (the expectation is
+# the shape the translator SHOULD emit, the defect is filed and linked):
+# it is reported and counted, but it does not fail the run. A NEW shape
+# that breaks fails the job.
+test:aql-translator:
+  extends: .test_node
+  script:
+    # shared/lib carries the translator AND the modules the suites load
+    # (logger -> winston, db-connection-service -> arangojs/axios/jose).
+    # The install is in the script, not in a before_script override: the
+    # base's before_script (the workspace reset) is inherited that way.
+    - cd components/shared/lib && npm ci
+    # Every suite runs, even when an earlier one fails: a JUnit report
+    # that only exists on a green run is missing exactly when it is
+    # read. The job still fails on the first failure.
+    - |
+      status=0
+      node tests/test-aql-sql-translator-full.js || status=$?
+      node tests/test-aql-sql-translator.js || status=$?
+      node tests/test-aql-regex-hardening.js || status=$?
+      exit $status
+  artifacts:
+    when: always
+    expire_in: *retention_short
+    reports:
+      junit:
+        - components/shared/lib/reports/aql-translator-full.xml
+        - components/shared/lib/reports/aql-translator.xml
+        - components/shared/lib/reports/aql-regex-hardening.xml
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        # The whole of shared/lib: the translator, the suites, the
+        # lockfile the job installs from, and the modules the suites
+        # load at module level.
+        - "components/shared/lib/**/*"
+        - ".gitlab-ci.yml"
+      when: on_success
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
+      when: on_success
+
 # The husk report script (scripts/report-husk-user-docs.js) decides which
 # user documents the deletion wave removes. The unit suite pins the AQL
 # TEMPLATE's substrings and the JS predicate — but a template edit that
@@ -5674,6 +5722,16 @@ chart:lint:
   image: dtzar/helm-kubectl:4.3.0
   stage: test
   interruptible: true
+  variables:
+    # The depth the chart version gate's history fetch reaches. The gate
+    # must read the change's OWN commit range (the diff-base range), and a
+    # range that outgrows this bound is a LOUD gate failure naming it — so
+    # this number is the operator's sizing knob. Measured cost of the
+    # target-branch fetch in isolation: ~54 MB of git objects at depth
+    # 200. The 2.1 GB that motivated the depth-1 checkout is the FULL
+    # CLONE (its largest single blob is 33.5 MB), and it stays out of
+    # reach because a fetch by NAME never walks to the repository root.
+    CHART_HISTORY_DEPTH: "200"
   before_script:
     - apk add --no-cache curl bash tar python3 py3-yaml py3-pytest
     # python3 + py3-yaml run scripts/ci/strict-yaml.py, the strict-parse
@@ -5785,6 +5843,13 @@ chart:lint:
     # a copied file the template does not list is never rendered, and a
     # listed file that is missing inlines as an empty dashboard.
     - ./scripts/sync-chart-dashboards.sh --check || { echo "grafana dashboard drift - run 'make chart-dashboards' and commit the result"; exit 1; }
+    # helm lint has no --api-versions flag, so it renders NONE of the
+    # operator-guarded CR templates (the OpenTelemetryCollector, the
+    # VictoriaMetrics/VictoriaLogs and the Grafana CRs — all skip on an
+    # empty Capabilities.APIVersions). Their coverage lives in the helm
+    # template renders below, which declare the operators' API versions
+    # through charts/ci/render-base-flags; a refactor that removed those
+    # renders would silently drop this coverage with it.
     - helm lint charts/genieai-umbrella --strict --kube-version $(cat charts/ci/kube-version)
     # The render-time guards, EXERCISED. `helm lint --strict` downgrades
     # every `fail()` to an INFO line and still exits 0 (helm 3.16.3
@@ -6202,19 +6267,74 @@ chart:lint:
     # push, not per batch"); this gate makes it enforceable.
     # The gate reads git history, and the runner checkout is depth-1
     # (global GIT_DEPTH — a full clone is a 2.1 GB download, see the
-    # variables block). Without this fetch every cross-commit path of
-    # the gate degrades to a silent exit 0, so an unbumped chart change
-    # would pass CI green. One SHALLOW fetch, two jobs: the refspec
-    # brings every branch tip at depth 50 (the fork-point scan's
-    # candidates) and --deepen extends THIS checkout's own shallow chain
-    # (a --depth-only refspec fetch leaves the checked-out branch "up to
-    # date" at depth 1, its parent chain missing). Depth 50 covers a
-    # branch's own commit range; a branch or an MR source that outgrows
-    # it falls through the gate's weaker paths (the branch path or the
-    # last resort), which still compare commits of THIS history. The
-    # 2.1 GB blob sits deep in history and never enters a depth-50
-    # fetch.
-    - git fetch --quiet --deepen=50 origin "+refs/heads/*:refs/remotes/origin/*"
+    # variables block). A depth-1 checkout GRAFTS its commit: git treats
+    # it as parentless, so the merge result's second parent (HEAD^2)
+    # cannot be resolved and the commit cannot be diffed against its
+    # parent. The fetches below are what un-graft it, and they are
+    # SHALLOW and BOUNDED — the three of them cover different windows:
+    #   * the TARGET BRANCH, deepened from its tip (this step): the
+    #     diff base is an ancestor of that tip (it is the merge-base
+    #     with this change), so deepening the branch brings the base
+    #     AND the ancestry the diff-base range EXCLUDES. The branch is
+    #     fetched BY NAME because a fetch of a SHA walks that SHA's
+    #     ancestry to the REPOSITORY ROOT and brings the root's blobs
+    #     with it — the 2.1 GB full clone the variables block exists to
+    #     avoid (the largest single blob is 33.5 MB; the bulk is
+    #     history);
+    #   * every branch tip at depth 50 (the wildcard step): the
+    #     fork-point scan's candidates — the branch path only needs each
+    #     candidate's fork point to resolve against the branch's own
+    #     (deepened) chain, and 50 covers that window;
+    #   * THIS checkout's own chain (the CI_COMMIT_SHA step): the merge
+    #     result is not one of refs/heads/*, so the two fetches above
+    #     do NOT un-graft it. This fetch may legitimately fail (a merge
+    #     request from a fork: origin is the fork and CI_COMMIT_SHA is
+    #     the merge result minted in the target project — "not our
+    #     ref"); it is therefore allowed to fail, and the gate itself
+    #     FAILS with the remedy when the history it needs is missing.
+    #
+    # The base's presence comes from the UNION of these fetches, not from
+    # any one of them: each covers a different window, and the gate's
+    # range needs the base AND the ancestry it excludes. A range that
+    # outgrows CHART_HISTORY_DEPTH (the job's variable) is a LOUD gate
+    # failure naming the bound, not a silent pass.
+    - |
+      target="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}"
+      if [ -n "$target" ]; then
+        refspec="+refs/heads/$target:refs/remotes/origin/chart-target"
+        depth="--deepen=$CHART_HISTORY_DEPTH"
+        # origin first. Then the MR's TARGET project, which is a DIFFERENT
+        # project exactly when the pipeline RUNS in the fork (a detached MR
+        # pipeline) — the one case where origin does not hold the diff
+        # base: the INVARIANT is that CI_MERGE_REQUEST_PROJECT_PATH is the
+        # MR's TARGET project and CI_PROJECT_PATH the project the pipeline
+        # RUNS in. When they are equal (a same-project MR, or a fork MR
+        # whose pipelines run in the target) origin already holds the base
+        # and the target project is not consulted. The target is fetched
+        # anonymously first (a public target needs no credential), then
+        # with the job token: that token's reach is the target's inbound
+        # job-token allowlist, and it is the FORK's token when the
+        # pipeline runs in the fork, so it only works when the target
+        # allowlists the fork's project. A private target that refuses
+        # both fetches leaves the base absent, and the gate says so.
+        if git fetch --quiet $depth origin "$refspec"; then
+          :
+        elif [ -n "${CI_MERGE_REQUEST_PROJECT_PATH:-}" ] && [ "${CI_MERGE_REQUEST_PROJECT_PATH}" != "${CI_PROJECT_PATH:-}" ]; then
+          git fetch --quiet $depth "${CI_SERVER_URL}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
+            || git fetch --quiet $depth "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
+            || echo "warning: could not fetch the target branch $target from the target project"
+        else
+          echo "warning: could not fetch the target branch $target from origin"
+        fi
+      fi
+    # Every branch tip at depth 50 — the fork-point scan's candidates.
+    # The BRANCH path (a push: no merge-request base) is the only one
+    # that reads them; the merge-request path works from the diff base
+    # and HEAD^2. This fetch is the job's biggest download (every branch
+    # of the repository, fifty commits deep), so the merge-request path
+    # skips it.
+    - 'if [ -z "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ]; then git fetch --quiet --deepen=50 origin "+refs/heads/*:refs/remotes/origin/*"; fi'
+    - git fetch --quiet --deepen="$CHART_HISTORY_DEPTH" origin "$CI_COMMIT_SHA" || true
     - python3 scripts/ci/chart-version-check.py charts/genieai-umbrella
     # Clearing a block must never crash the render. Helm's `null`
     # DELETES a key, so a cleared block turns the tier it controls OFF

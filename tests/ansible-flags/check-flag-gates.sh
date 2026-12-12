@@ -48,8 +48,8 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 # counts for both). PINNED: adding, dropping or retargeting a gate changes
 # these numbers, and the script fails until they are updated — a silent
 # narrowing of the coverage is the defect this gate exists to close.
-EXPECTED_EXPRESSIONS=21
-EXPECTED_PER_FLAG='{"agent_enabled": 6, "agent_web_search_enabled": 2, "certbot_replicas": 3, "deploy_legacy_query": 2, "deploy_opea": 4, "enable_observability": 3, "okf_enabled": 2}'
+EXPECTED_EXPRESSIONS=22
+EXPECTED_PER_FLAG='{"agent_enabled": 6, "agent_web_search_enabled": 2, "certbot_replicas": 3, "certbot_staging": 1, "deploy_legacy_query": 2, "deploy_opea": 4, "enable_observability": 3, "okf_enabled": 2}'
 
 # ---------------------------------------------------------------------------
 # 1. Extract the gate expressions from the playbook and the .env template.
@@ -578,7 +578,111 @@ ansible-playbook -i localhost, "$TMP/validate.yml" \
   > "$TMP/unset.log" 2>&1 ||
   { tail -20 "$TMP/unset.log" >&2; fail "the validation play refused an UNSET flag"; }
 
+# ---------------------------------------------------------------------------
+# 5. The canonical .env row (#2480): a value the operator wrote UNQUOTED
+#    (certbot_staging: true) is a BOOLEAN, and Jinja renders it as "True".
+#    The certbot entrypoint compares the variable against the lowercase
+#    "true", so a rendered "True" means PRODUCTION certificates — silently,
+#    on a deployment that asked for staging. The row must render the
+#    CANONICAL value whatever the spelling of the flag.
+#    The row is EXTRACTED from env.j2 (never copied — a copy would drift
+#    exactly the way the original bug did) and rendered through a real
+#    ansible run under every accepted spelling, the boolean ones included.
+# ---------------------------------------------------------------------------
+python3 - "$ENVJ2" "$TMP" <<'PYEOF'
+import os, sys
+envj2, tmp = sys.argv[1], sys.argv[2]
+lines = open(envj2).read().split("\n")
+start = None
+for i, line in enumerate(lines):
+    if "{% if" in line and "certbot_staging" in line and not line.strip().startswith("#"):
+        start = i
+        break
+if start is None:
+    sys.exit("could not find the certbot_staging row in %s" % envj2)
+block = []
+for line in lines[start:]:
+    block.append(line)
+    if "{% endif %}" in line:
+        break
+else:
+    sys.exit("the certbot_staging row in %s has no closing endif" % envj2)
+with open(os.path.join(tmp, "certbot_row.j2"), "w") as fh:
+    fh.write("\n".join(block) + "\n")
+PYEOF
+
+cat > "$TMP/certbot-row.yml" <<YAML
+- name: GENIE.AI certbot_staging row render
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Render the extracted row
+      ansible.builtin.template:
+        src: $TMP/certbot_row.j2
+        dest: "{{ row_out }}"
+      vars:
+        row_out: "{{ row_out }}"
+YAML
+
+render_row() { # $1 = extra vars JSON (may be empty), $2 = output file
+  ansible-playbook -i localhost, "$TMP/certbot-row.yml" \
+    -e "row_out=$2" ${1:+-e "$1"} > "$TMP/certbot-row.log" 2>&1 ||
+    { tail -20 "$TMP/certbot-row.log" >&2; fail "the certbot_staging row render failed"; }
+}
+
+# The accepted spellings, the boolean ones FIRST: they are the ones the
+# old row rendered as "True" and handed the entrypoint as PRODUCTION.
+check_row() { # $1 = label, $2 = extra vars JSON, $3 = expected rendered value
+  render_row "$2" "$TMP/certbot-row.out"
+  got=$(grep -c '^CERTBOT_STAGING=' "$TMP/certbot-row.out" || true)
+  [ "$got" = "1" ] ||
+    fail "the certbot_staging row rendered $got CERTBOT_STAGING lines (expected 1) for $1"
+  value=$(sed -n 's/^CERTBOT_STAGING=//p' "$TMP/certbot-row.out")
+  [ "$value" = "$3" ] ||
+    fail "the certbot_staging row rendered CERTBOT_STAGING=$value for $1 (expected $3) — the consumer compares against the lowercase spelling, so anything else changes what the deployment does"
+}
+
+check_row "an unquoted boolean true" '{"certbot_staging": true}' "true"
+check_row "a quoted true" '{"certbot_staging": "true"}' "true"
+check_row "an unquoted integer 1" '{"certbot_staging": 1}' "true"
+check_row "a quoted 1" '{"certbot_staging": "1"}' "true"
+check_row "an unquoted boolean false" '{"certbot_staging": false}' "false"
+check_row "a quoted false" '{"certbot_staging": "false"}' "false"
+check_row "an unquoted integer 0" '{"certbot_staging": 0}' "false"
+check_row "a quoted 0" '{"certbot_staging": "0"}' "false"
+
+render_row "" "$TMP/certbot-row.out"
+grep -q '^CERTBOT_STAGING=' "$TMP/certbot-row.out" &&
+  fail "the certbot_staging row rendered a value for an UNSET flag"
+
+# The row and the validation table must agree on the accepted spellings:
+# the table refuses what the row cannot interpret, and accepts what the row
+# renders canonically. The two lists are written in two places (the row's
+# comparison and the table's pattern), so this pins them together — a future
+# edit to one of them alone is caught here instead of at a deployment.
+accepted_flag() { # $1 = extra vars JSON
+  RC=0
+  ansible-playbook -i localhost, "$TMP/validate.yml" -e "$1" \
+    > "$TMP/validate-row.log" 2>&1 || RC=$?
+  [ "$RC" -eq 0 ]
+}
+
+for value in '{"certbot_staging": true}' '{"certbot_staging": "true"}' \
+             '{"certbot_staging": 1}' '{"certbot_staging": "1"}' \
+             '{"certbot_staging": false}' '{"certbot_staging": "false"}' \
+             '{"certbot_staging": 0}' '{"certbot_staging": "0"}'; do
+  accepted_flag "$value" ||
+    fail "the validation play refused an accepted certbot_staging spelling ($value) — the table and the row disagree"
+done
+for value in '{"certbot_staging": "yes"}' '{"certbot_staging": ""}'; do
+  accepted_flag "$value" &&
+    fail "the validation play accepted a certbot_staging spelling it cannot interpret ($value) — the table and the row disagree"
+done
+
 echo "OK: $EXPR_COUNT gate expressions gate identically in the quoted and the unquoted spelling (every flag alone and in bulk);"
 echo "OK: the compose-profile list renders the agent profile iff agent_enabled=1 (both spellings);"
 echo "OK: the compose-profile list renders the okf profile iff okf_enabled=1 (both spellings);"
-echo "OK: the validation play refuses an uninterpretable or empty value, naming the flag, and accepts the unquoted integer and the unset flag."
+echo "OK: the validation play refuses an uninterpretable or empty value, naming the flag, and accepts the unquoted integer and the unset flag;"
+echo "OK: the certbot_staging row renders the canonical value under every accepted spelling (booleans included);"
+echo "OK: the validation table and the certbot_staging row accept and refuse the same spellings."

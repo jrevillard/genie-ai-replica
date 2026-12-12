@@ -18,8 +18,10 @@ class AdminDashboardService {
       throw new TypeError('collectionUsage does not implement the collection-usage port (summarizeCollectionUsage)');
     }
     this.activeUsers = createActiveUsers({ getDb: () => this.db });
-    if (typeof this.activeUsers.countUniqueActiveUsers !== 'function') {
-      throw new TypeError('activeUsers does not implement the active-users port (countUniqueActiveUsers)');
+    for (const method of ['countUniqueActiveUsers', 'countActiveUsersInLastDay']) {
+      if (typeof this.activeUsers[method] !== 'function') {
+        throw new TypeError(`activeUsers does not implement the active-users port (${method})`);
+      }
     }
     this.userDirectory = createUserDirectory({ getDb: () => this.db });
     for (const method of ['countUsers', 'countNewUsersInLastMonth', 'listRecentlyUpdatedUsers', 'searchUsers']) {
@@ -445,16 +447,7 @@ class AdminDashboardService {
       logger.debug(`Total users: ${userCount}`);
 
       logger.debug('Fetching active users in the last day');
-      const activeUsersCursor = await this.db.query(`
-        LET oneDayAgo = DATE_SUBTRACT(DATE_NOW(), 1, "day")
-        RETURN LENGTH(
-          FOR s IN sessions
-            FILTER s.startTime >= oneDayAgo OR s.active == true
-            COLLECT userId = s.userId
-            RETURN 1
-        )
-      `);
-      const activeUsers = await activeUsersCursor.next();
+      const activeUsers = await this.activeUsers.countActiveUsersInLastDay();
       logger.debug(`Active users: ${activeUsers}`);
 
       logger.debug('Fetching new users in the last month');

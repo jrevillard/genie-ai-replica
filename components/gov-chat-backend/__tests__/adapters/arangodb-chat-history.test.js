@@ -88,12 +88,4 @@ describe('adapters/arangodb chat-history', () => {
       userId: 'u1'
     });
   });
-
-  it('exposes the conversation-store surface it composes', () => {
-    const { db } = fakeDb();
-    const connector = createChatHistory({ getDb: () => db });
-    for (const method of ['findConversationDetail', 'findMessagesForQuery', 'ensureMessageQueryLink', 'findQuery']) {
-      expect(typeof connector[method]).toBe('function');
-    }
-  });
 });

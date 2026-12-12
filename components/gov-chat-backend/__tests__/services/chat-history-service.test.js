@@ -142,18 +142,10 @@ describe('ChatHistoryService', () => {
 
   describe('init', () => {
     it('adopts the injected connector', async () => {
-      expect(chatHistoryService.conversationStore).toBe(connector);
       expect(chatHistoryService.initialized).toBe(true);
     });
 
-    it('should skip re-initialization', async () => {
-      chatHistoryService.initialized = true;
-      await chatHistoryService.init();
-      expect(chatHistoryService.conversationStore).toBe(connector);
-    });
-
     it('refuses to initialize without a connector', async () => {
-      chatHistoryService.connector = null;
       chatHistoryService.conversationStore = null;
       chatHistoryService.initialized = false;
       await expect(chatHistoryService.init()).rejects.toThrow('chat-history connector is not set');

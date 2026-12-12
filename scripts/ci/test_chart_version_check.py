@@ -655,7 +655,11 @@ def test_a_diff_base_with_a_cut_ancestry_fails_loudly(tmp_path):
     )
     _git(shallow, "checkout", "-q", "--detach", "FETCH_HEAD")
     # The base, fetched at depth 1: its ancestry is cut (it is a
-    # shallow root), while the range itself would still read.
+    # shallow root), while the range itself would still read. NET ONLY:
+    # the installed fetch deepens the base's chain and leaves it out of
+    # .git/shallow, so this state is the one a depth-1 fetch would
+    # produce — the guard is a net for that fetch, not the answer to a
+    # reachable case.
     _git(
         shallow,
         "fetch",
@@ -681,3 +685,60 @@ def test_a_diff_base_with_a_cut_ancestry_fails_loudly(tmp_path):
     assert output.startswith(
         "FAIL: the chart history this change lives in could not be read"
     )
+
+
+def test_a_corrupt_shallow_file_fails_loudly_instead_of_dying(tmp_path):
+    """A .git/shallow holding a byte git cannot parse: git echoes the raw
+    byte on stderr, and a strict decode raised out of the helper — the
+    gate died with a traceback instead of a verdict. The decode is
+    lenient now, and an unknown shallow boundary is the LOUD answer: the
+    exclusion set cannot be certified, so the range is not judged."""
+    source = tmp_path / "corrupt-source"
+    source.mkdir()
+    diff_base = _history(source, [CHART_NOBUMP], main_count=0)
+    shallow = tmp_path / "corrupt-checkout"
+    shallow.mkdir()
+    _git(shallow, "init", "-q", "-b", "main")
+    _git(shallow, "remote", "add", "origin", f"file://{source}")
+    _git(
+        shallow,
+        "fetch",
+        "-q",
+        "--depth",
+        "1",
+        "origin",
+        "+refs/heads/feature:refs/remotes/origin/feature",
+    )
+    _git(shallow, "checkout", "-q", "--detach", "FETCH_HEAD")
+    # A byte that is not UTF-8, in the shallow file itself.
+    (shallow / ".git" / "shallow").write_bytes(b"\xff\n" + diff_base.encode() + b"\n")
+    env = dict(os.environ)
+    env.pop("CI_MERGE_REQUEST_DIFF_BASE_SHA", None)
+    env["CI_MERGE_REQUEST_DIFF_BASE_SHA"] = diff_base
+    proc = subprocess.run(
+        [sys.executable, str(SCRIPT), CHART],
+        cwd=shallow,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+    assert "Traceback" not in proc.stderr
+    assert proc.returncode == 1
+    assert proc.stdout.startswith("FAIL:")
+    # The branch path (no diff base): here it is GIT that reads the
+    # corrupt shallow file and echoes the raw byte on stderr — a strict
+    # decode raised out of the helper and killed the gate.
+    branch_env = dict(os.environ)
+    branch_env.pop("CI_MERGE_REQUEST_DIFF_BASE_SHA", None)
+    branch = subprocess.run(
+        [sys.executable, str(SCRIPT), CHART],
+        cwd=shallow,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=branch_env,
+    )
+    assert "Traceback" not in branch.stderr
+    assert branch.returncode == 1
+    assert branch.stdout.startswith("FAIL:")

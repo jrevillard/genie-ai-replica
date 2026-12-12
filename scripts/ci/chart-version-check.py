@@ -70,9 +70,15 @@ UNREADABLE = object()
 
 
 def git(*args):
-    """(returncode, stdout) for one git invocation."""
-    proc = subprocess.run(["git"] + list(args), capture_output=True, text=True)
-    return proc.returncode, proc.stdout.strip()
+    """(returncode, stdout) for one git invocation.
+
+    The output is decoded leniently: git echoes a malformed byte on
+    stderr (a corrupt .git/shallow: "fatal: bad shallow line"), and a
+    strict decode would raise out of this helper — killing the gate
+    with a traceback instead of a verdict.
+    """
+    proc = subprocess.run(["git"] + list(args), capture_output=True)
+    return proc.returncode, proc.stdout.decode("utf-8", "replace").strip()
 
 
 def history_bound():
@@ -174,12 +180,18 @@ def ancestry_cut(sha):
     """True when the commit's own ancestry is cut short (a shallow root).
 
     The diff-base range EXCLUDES the base's ancestors. When that set is
-    cut, the range also carries the shared history between the base and
-    the fork point — the cross-branch laundering the diff-base path
-    exists to prevent — and the read still SUCCEEDS, so the gate cannot
-    tell a complete range from a truncated one. A base that is still a
-    shallow root is exactly that case: the checkout does not carry the
-    history the range needs, and the gate cannot certify what it read.
+    cut, the exclusion the range assumes is not the one the checkout can
+    prove: git treats a shallow root as parentless, so what the range
+    really contains depends on the fetch window rather than on the
+    history. The gate cannot certify such a range and refuses it.
+
+    This is a NET, not a verdict on a measured leak: in the fetch
+    shapes measured on this repository (the base grafted at depth 1,
+    with the checkout's chain deepened to the fork point and past it),
+    git drops the base from .git/shallow as soon as a fetch brings its
+    parents, and the range stayed exactly the change's own commits. The
+    reachable failure of a truncated base is its ABSENCE — the range
+    read fails and the gate is loud.
     """
     rc, path = git("rev-parse", "--git-path", "shallow")
     if rc != 0 or not path:
@@ -189,9 +201,20 @@ def ancestry_cut(sha):
         # UTF-8 must not make this function raise — a gate that dies on
         # a malformed file has no verdict to give.
         with open(path, encoding="utf-8", errors="replace") as handle:
-            roots = {line.strip().lower() for line in handle}
-    except OSError:
+            lines = [line.strip().lower() for line in handle]
+    except FileNotFoundError:
+        # No shallow boundary at all: nothing is cut.
         return False
+    except OSError:
+        # Unreadable: the boundary is unknown, so the range cannot be
+        # certified — the conservative answer is LOUD.
+        return True
+    if any("�" in line for line in lines):
+        # A line git could not parse: the shallow boundary is unknown,
+        # so the exclusion set cannot be certified — loud, not a verdict
+        # on a range the gate cannot vouch for.
+        return True
+    roots = set(lines)
     # The base arrives as a full SHA from the pipeline, but the
     # comparison is done on the RESOLVED commit (and case-folded): a
     # non-canonical SHA would otherwise slip past the guard silently.
@@ -217,10 +240,9 @@ def chart_commits():
     base = os.environ.get("CI_MERGE_REQUEST_DIFF_BASE_SHA")
     if base:
         if ancestry_cut(base):
-            # The base's own ancestry is cut: the range would carry the
-            # shared history with the target branch (the cross-branch
-            # laundering this path exists to prevent), and the read
-            # would still SUCCEED — so the gate cannot certify it.
+            # The base's own ancestry is cut: the exclusion the range
+            # assumes is not one the checkout can prove, so the gate
+            # cannot certify what the range would contain.
             return UNREADABLE
         # A merged-result checkout's HEAD is the merge commit: first
         # parent the target branch, second parent THIS change. Walking

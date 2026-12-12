@@ -100,6 +100,34 @@ describe('userProvisioningService', () => {
       expect(result).toEqual(newUser);
     });
 
+    it('grades a duplicate-removal failure: 1202 is a race, anything else a fault, neither rethrows', () => {
+      const { logger } = require('../shared-lib');
+
+      expect(() =>
+        userProvisioningService._gradeDuplicateRemoval({ errorNum: 1202, message: 'conflict' })
+      ).not.toThrow();
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('raced another provision'), expect.anything());
+
+      expect(() => userProvisioningService._gradeDuplicateRemoval({ message: 'connection lost' })).not.toThrow();
+      expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('Duplicate removal failed'), expect.anything());
+    });
+
+    it('looks the erasure tombstone up through the deletion store, by the bound digest', async () => {
+      mockCursor.next.mockResolvedValue({ new: { _key: 'users/1' }, old: null });
+
+      await userProvisioningService.provisionUser({ ...mockJwtPayload, iss_sub: ISS_SUB });
+
+      // Located by content: the tombstone lookup is not necessarily the first
+      // query the flow issues.
+      const tombstoneQuery = mockQuery.mock.calls
+        .map(([template]) => template)
+        .find((template) => template.strings.join('').includes('u.erased_key == '));
+      expect(tombstoneQuery).toBeDefined();
+      expect(tombstoneQuery.values).toContain(
+        require('../../shared/lib/erasure-tombstone').erasureTombstoneKey(ISS_SUB)
+      );
+    });
+
     it('should update mutable fields and preserve createdAt for existing user', async () => {
       const existingUser = {
         _key: 'users/456',

@@ -4,7 +4,7 @@ import 'package:openapi/api.dart';
 import 'concept_browser_repository.dart';
 import 'okf_browser_log.dart';
 import '../services/i18n_service.dart';
-import 'okf_translation_service.dart';
+import '../services/okf_translation_service.dart';
 
 /// The concept browser's state (#1939 — the mobile mirror of the web's W9
 /// browser semantics): stale-guarded progressive pages, the honest arms
@@ -141,13 +141,24 @@ class ConceptBrowserController extends Notifier<ConceptBrowserState> {
   /// end and back/forward keep working inside the window.
   static const int _historyCap = 10;
 
+  /// Guard against a stacked listener: riverpod reuses the SAME notifier
+  /// across provider rebuilds and addListener never dedupes — one flag
+  /// keeps the registration 1:1 with the disposal.
+  bool _localeListenerAttached = false;
+
   @override
   ConceptBrowserState build() {
     // #2595 — a locale switch while a repository is open re-opens it fresh
     // in the new locale: the memos are locale-scoped, so already-translated
     // content returns free, and no row ever renders in a stale language.
-    I18nService().addListener(_onLocaleChanged);
-    ref.onDispose(() => I18nService().removeListener(_onLocaleChanged));
+    if (!_localeListenerAttached) {
+      _localeListenerAttached = true;
+      I18nService().addListener(_onLocaleChanged);
+      ref.onDispose(() {
+        I18nService().removeListener(_onLocaleChanged);
+        _localeListenerAttached = false;
+      });
+    }
     return const ConceptBrowserState();
   }
 
@@ -161,12 +172,11 @@ class ConceptBrowserController extends Notifier<ConceptBrowserState> {
     // of the expiry from the next guarded user action instead.
     try {
       await open(repoId);
-    } on ApiException catch (e) {
-      if (e.code == 401) {
-        _log.warning('okf.browser.session_expired repo_id=$repoId');
-        return;
-      }
-      _log.warning('okf.browser.locale_reopen_failed repo_id=$repoId error=$e');
+    } on ApiException {
+      // open() rethrows ONLY the expired session — the one arm this
+      // listener swallows (the app's re-auth flow learns from the next
+      // guarded user action).
+      _log.warning('okf.browser.session_expired repo_id=$repoId');
     } catch (e) {
       _log.warning('okf.browser.locale_reopen_failed repo_id=$repoId error=$e');
     }
@@ -277,30 +287,27 @@ class ConceptBrowserController extends Notifier<ConceptBrowserState> {
       if (!svc.needsTranslation(locale)) return false;
       final title = card.title.trim();
       final body = card.body;
-      final results = await Future.wait<Object?>([
-        if (title.isNotEmpty)
-          svc.translateTitles([title], locale)
-        else
-          Future<Object?>.value(),
-        if (body != null && body.isNotEmpty)
-          svc.translateConceptBody(repoId, conceptId, body, locale)
-        else
-          Future<Object?>.value(),
-      ]);
+      // Both futures are CREATED before the first await — the sequential
+      // awaits below still overlap them (one latency round, not two), with
+      // the compiler's own types instead of index casts.
+      final titleFuture = title.isNotEmpty
+          ? svc.translateTitles([title], locale)
+          : null;
+      final bodyFuture = (body != null && body.isNotEmpty)
+          ? svc.translateConceptBody(repoId, conceptId, body, locale)
+          : null;
       var failed = false;
-      final titleResults = results[0] as List<OkfTranslationResult>?;
-      if (title.isNotEmpty) {
-        if (titleResults != null &&
-            titleResults.isNotEmpty &&
-            titleResults.first.ok) {
-          card.title = titleResults.first.text;
+      if (titleFuture != null) {
+        final titleResult = await titleFuture;
+        if (titleResult.isNotEmpty && titleResult.first.ok) {
+          card.title = titleResult.first.text;
         } else {
           failed = true;
         }
       }
-      final bodyResult = results[1] as OkfTranslationResult?;
-      if (body != null && body.isNotEmpty) {
-        if (bodyResult != null && bodyResult.ok) {
+      if (bodyFuture != null) {
+        final bodyResult = await bodyFuture;
+        if (bodyResult.ok) {
           card.body = bodyResult.text;
         } else {
           failed = true;
@@ -339,11 +346,10 @@ class ConceptBrowserController extends Notifier<ConceptBrowserState> {
         loading: false,
         treeComplete:
             rows.length < conceptBrowserPageSize || rows.length >= total,
+        // The arm-only rule, folded into the ONE committing write: the OR
+        // carries an earlier page's arm; a fresh open's reset stays reset.
+        translationFailed: state.translationFailed || titleFailed,
       );
-      // The arm-only rule: nothing mid-session un-arms the flag.
-      if (titleFailed && !state.translationFailed) {
-        state = state.copyWith(translationFailed: true);
-      }
       _logTransition('tree_loaded', {
         'repo_id': repoId,
         'rows': rows.length,
@@ -394,10 +400,8 @@ class ConceptBrowserController extends Notifier<ConceptBrowserState> {
         extending: false,
         treeComplete:
             rows.length >= total || loaded.length < conceptBrowserPageSize,
+        translationFailed: state.translationFailed || titleFailed,
       );
-      if (titleFailed && !state.translationFailed) {
-        state = state.copyWith(translationFailed: true);
-      }
       _logTransition('tree_extended', {
         'repo_id': s.repoId,
         'rows': rows.length,
@@ -469,10 +473,8 @@ class ConceptBrowserController extends Notifier<ConceptBrowserState> {
         // A success clears a prior select's error — the pane shows the
         // card, never a stale failure over a working one.
         error: null,
+        translationFailed: cur.translationFailed || transFailed,
       );
-      if (transFailed && !state.translationFailed) {
-        state = state.copyWith(translationFailed: true);
-      }
     } catch (e) {
       if (gen != _selectGeneration || repoGen != _generation) return;
       if (_applyFailure(

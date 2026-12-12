@@ -6,18 +6,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:genie_ai_mobile/okf/concept_browser_controller.dart';
 import 'package:genie_ai_mobile/okf/concept_browser_repository.dart';
 import 'package:genie_ai_mobile/okf/concept_browser_screen.dart';
-import 'package:genie_ai_mobile/utils/theme_manager.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 
 import 'helpers/browser_fakes.dart';
-
-class _FakePathProviderPlatform extends PathProviderPlatform {
-  final String documentsPath;
-  _FakePathProviderPlatform(this.documentsPath);
-
-  @override
-  Future<String?> getApplicationDocumentsPath() async => documentsPath;
-}
+import '../helpers/theme_helper.dart';
 
 /// #2595 — the translation fallback notice renders off the controller's
 /// sticky flag (the flag's logic is the controller suite's; this pins the
@@ -29,7 +21,7 @@ void main() {
 
   setUpAll(() async {
     docsDir = await Directory.systemTemp.createTemp('okf-browser-tr-test');
-    PathProviderPlatform.instance = _FakePathProviderPlatform(docsDir.path);
+    PathProviderPlatform.instance = FakePathProviderPlatform(docsDir.path);
   });
 
   tearDownAll(() async {
@@ -44,10 +36,7 @@ void main() {
       overrides: [conceptBrowserRepositoryProvider.overrideWithValue(fake)],
     );
     addTearDown(container.dispose);
-    final tm = ThemeManager();
-    tm.setTheme('light');
-    tm.setFontSize(50.0);
-    tm.setConfiguration({});
+    resetThemeManager();
   });
 
   Future<void> pumpBrowser(WidgetTester tester) async {

@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:genie_ai_mobile/okf/okf_translation_service.dart';
+import 'package:genie_ai_mobile/services/okf_translation_service.dart';
 import 'package:http/http.dart' as http;
 import 'package:openapi/api.dart';
 

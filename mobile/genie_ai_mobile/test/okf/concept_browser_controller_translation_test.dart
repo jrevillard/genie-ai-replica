@@ -2,7 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:genie_ai_mobile/okf/concept_browser_controller.dart';
 import 'package:genie_ai_mobile/okf/concept_browser_repository.dart';
-import 'package:genie_ai_mobile/okf/okf_translation_service.dart';
+import 'package:genie_ai_mobile/services/okf_translation_service.dart';
 import 'package:openapi/api.dart';
 import 'package:genie_ai_mobile/services/i18n_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';

@@ -19,8 +19,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:openapi/api.dart';
 
 import '../providers/api_providers.dart';
-import '../services/i18n_service.dart';
-import 'okf_browser_log.dart';
+import 'i18n_service.dart';
+import 'package:talker/talker.dart';
 
 /// The outcome of one translation attempt: [ok] false carries the ORIGINAL
 /// text — the caller renders it unchanged.
@@ -47,10 +47,15 @@ void _memoPut(
 }
 
 class OkfTranslationService {
-  OkfTranslationService(this._translationApi);
+  OkfTranslationService(this._translationApi, {Talker? log})
+    : _log = log ?? Talker(settings: TalkerSettings(useHistory: false));
 
   final TranslationApi _translationApi;
-  final _log = okfBrowserLog;
+
+  /// Injected so this services-layer file never reaches into a feature
+  /// folder for its logger; the OKF provider passes the browser's ONE
+  /// shared Talker so the traces stay consolidated.
+  final Talker _log;
 
   /// The FAQ constant — see the module doc.
   static const String sourceLang = 'en';
@@ -85,18 +90,17 @@ class OkfTranslationService {
     if (!needsTranslation(locale) || markdown == null || markdown.isEmpty) {
       return OkfTranslationResult(false, markdown ?? '');
     }
-    // The key carries the body's LENGTH — a content proxy that lets a
+    // The key carries the body's HASH — a content proxy that lets a
     // republished concept (different body) re-translate within the session
     // instead of serving the old republish's translation off the fresh
-    // English fetch. (Length, not a hash: the memo hit must stay O(1) and
-    // allocation-free.)
-    final key = '$locale:$repoId:$conceptId:${markdown.length}';
+    // English fetch. (hashCode, not a cryptic hash: this is a session-scope
+    // in-memory memo, not a durable identity.)
+    final key = '$locale:$repoId:$conceptId:${markdown.hashCode}';
     // A hit refreshes recency (Map removal + reinsert); the result is
     // immutable, so the memo can hand the same instance back.
     final hit = _bodyMemo[key];
     if (hit != null) {
-      _bodyMemo.remove(key);
-      _bodyMemo[key] = hit;
+      _memoPut(_bodyMemo, key, hit, _bodyMemoCap);
       return hit;
     }
     try {
@@ -126,6 +130,15 @@ class OkfTranslationService {
           return result;
         }
       }
+      return OkfTranslationResult(false, markdown);
+    } on FormatException {
+      // jsonDecode's FormatException stringifies the WHOLE response body —
+      // a 200 carrying garbage would put user-derived content into the log.
+      // The type alone is the honest trace here.
+      _log.warning(
+        'okf.browser.translate_body_failed repo_id=$repoId '
+        'concept_id=$conceptId error=malformed JSON body',
+      );
       return OkfTranslationResult(false, markdown);
     } catch (e) {
       _log.warning(
@@ -183,6 +196,11 @@ class OkfTranslationService {
             }
           }
         }
+      } on FormatException {
+        // See the body arm: the FormatException string carries the body.
+        _log.warning(
+          'okf.browser.translate_titles_failed error=malformed JSON body',
+        );
       } catch (e) {
         _log.warning('okf.browser.translate_titles_failed error=$e');
       }

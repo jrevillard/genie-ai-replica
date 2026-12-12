@@ -98,11 +98,21 @@ class _ConceptBrowserScreenState extends ConsumerState<ConceptBrowserScreen> {
   /// concept-unavailable arm answers a manual retry instead.
   Future<void> _openAndDeepSelect() async {
     final controller = ref.read(conceptBrowserControllerProvider.notifier);
-    await controller.open(widget.repoId);
+    // The card select only needs state.repoId — which open() sets
+    // synchronously before its first await — so the card round trip runs
+    // CONCURRENTLY with the tree page + its title translation instead of
+    // serialized behind them (the /simplify round's deep-open finding).
+    // select's repoGen/gen guards make the interleave safe; both futures'
+    // 401s reach the same _guarded swallow.
+    final openFuture = controller.open(widget.repoId);
     final initial = widget.initialConceptId;
-    if (initial == null || _deepOpened) return;
+    if (initial == null || _deepOpened) {
+      await openFuture;
+      return;
+    }
     _deepOpened = true;
     await controller.select(initial);
+    await openFuture;
   }
 
   /// The controller rethrows 401 (session dead app-wide) for the app's

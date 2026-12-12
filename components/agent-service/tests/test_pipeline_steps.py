@@ -337,7 +337,6 @@ def test_fanout_branch_failure_is_skipped_and_survivors_return():
 
 def test_fanout_required_with_every_branch_failed_raises():
     async def _scenario():
-
         class AlwaysFailingModel(ScriptedModel):
             async def complete(self, messages, tools, *, max_output_tokens=None, response_format=None, on_delta=None):
                 raise RuntimeError("all dead")
@@ -361,7 +360,6 @@ def test_fanout_required_with_every_branch_failed_raises():
 
 def test_fanout_shares_the_monitor_no_forks():
     async def _scenario():
-
         class CountingModel(ScriptedModel):
             async def complete(self, messages, tools, *, max_output_tokens=None, response_format=None, on_delta=None):
                 return ModelTurn(content="t", tool_calls=(), prompt_tokens=1, completion_tokens=1)

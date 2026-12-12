@@ -2065,8 +2065,9 @@ def test_the_config_b_driver_assembles_the_pipeline_it_ships(monkeypatch):
     # The model id is pinned: the assembly resolves it without a discovery
     # call, so the test never reaches the network.
     monkeypatch.setenv("VLLM_LLM_MODEL_ID", "served-model")
-    monkeypatch.setenv("TEI_EMBEDDING_ENDPOINT", "https://tei.invalid/embed")
-    monkeypatch.setenv("TEI_RERANKING_ENDPOINT", "https://tei.invalid")
+    # The corpus door: the assembly refuses without it (ADR agentic-018 T5) -
+    # the TEI endpoints are retrieval-service's configuration, not the agent's.
+    monkeypatch.setenv("AGENT_RETRIEVAL_SERVICE_URL", "http://retrieval.invalid")
     # The documents' names: the driver resolves them through the document
     # repository's port, the way the governed path does.
     monkeypatch.setenv("AGENT_DOCREPO_URL", "http://docrepo.invalid")

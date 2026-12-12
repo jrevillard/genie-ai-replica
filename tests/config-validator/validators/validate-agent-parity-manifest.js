@@ -46,11 +46,14 @@ const { parseComposeServiceBlock, stripQuotes } = require('./parse-compose');
 const { escapeRegExp } = require('./js-files');
 
 const MANIFEST_FILE = 'tests/config-validator/parity-manifest.json';
-const ENV_CONFIG_FILE = 'components/agent-service/capabilities/adapters/env_config.py';
-const QUERY_INSTRUCTION_FILE = 'components/agent-service/capabilities/adapters/query_instruction.py';
+const ENV_CONFIG_FILE = 'components/retrieval-service/retrieval_service/config.py';
+const QUERY_INSTRUCTION_FILE = 'components/retrieval-service/retrieval_service/adapters/query_instruction.py';
+// The agent's own env surface: the two calibration rows it still reads.
+const AGENT_ENV_CONFIG_FILE = 'components/agent-service/capabilities/score_calibration.py';
 const COMPOSE_FILE = 'docker-compose.yaml';
 const AGENT_COMPOSE_SERVICE = 'agent-service';
 const RETRIEVER_COMPOSE_SERVICE = 'retriever-arango-service';
+const RETRIEVAL_COMPOSE_SERVICE = 'retrieval-service';
 
 /** The env-read receiver grammar, ONE vocabulary every read regex is
  * built from: `source.get`, `os.getenv`, `os.environ.get`. The receiver
@@ -316,7 +319,7 @@ function validateAgentParityManifest(root = REPO_ROOT) {
   const codeReads = {};
   const bareReads = {};
   const refusalReads = {};
-  for (const rel of [ENV_CONFIG_FILE, QUERY_INSTRUCTION_FILE]) {
+  for (const rel of [ENV_CONFIG_FILE, QUERY_INSTRUCTION_FILE, AGENT_ENV_CONFIG_FILE]) {
     const source = read(rel);
     const parsed = parseReads(source, parseConstants(source));
     codeReads[rel] = parsed.reads;
@@ -388,6 +391,7 @@ function validateAgentParityManifest(root = REPO_ROOT) {
   } else {
     for (const row of variables) {
       if (!row || row.class || typeof row.name !== 'string') continue;
+      if (!Array.isArray(row.consumers) || !row.consumers.includes('agent')) continue;
       const match = agentBlock.match(composeForwardRow(row.name, false));
       if (row.waived) {
         if (match) {
@@ -417,36 +421,42 @@ function validateAgentParityManifest(root = REPO_ROOT) {
     }
   }
 
-  // Gate (a), retriever half — a non-waived row whose consumers include
-  // "retriever" must reach the compose retriever block too (#2429's
-  // forwarding is ratcheted: deleting the row from BOTH surfaces would
-  // otherwise stay green everywhere, the config-parity-check floor only
-  // noticing single-surface loss). One-directional by design: the
-  // waived retriever-consumer rows (FETCH_K, the traversal family…) are
-  // the legacy lane's OWN knobs and legitimately ride its block — the
+  // Gate (a), retriever-consumer halves. A non-waived row whose consumers
+  // include "retriever" must reach BOTH compose blocks that read it: the
+  // legacy retriever lane (#2429's forwarding is ratcheted: deleting the
+  // row from both surfaces would otherwise stay green everywhere, the
+  // config-parity-check floor only noticing single-surface loss) and the
+  // retrieval service the corpus split moved the family to. Waived
+  // retriever-consumer rows (FETCH_K, the traversal family…) are the
+  // legacy lane's OWN knobs and legitimately ride its block: the
   // no-green-wash prohibition is about the AGENT surface a waiver
-  // protects, not this one.
-  const retrieverBlock = parseComposeServiceBlock(composeText, RETRIEVER_COMPOSE_SERVICE);
-  if (retrieverBlock === null) {
-    errors.push(`gate(a): the compose file has no ${RETRIEVER_COMPOSE_SERVICE} service block`);
-  } else {
+  // protects, not these.
+  const forwardHalf = (service, mapForm) => {
+    const block = parseComposeServiceBlock(composeText, service);
+    if (block === null) {
+      errors.push(`gate(a): the compose file has no ${service} service block`);
+      return;
+    }
     for (const row of variables) {
       if (!row || typeof row.name !== 'string' || row.waived) continue;
       // Class rows carry `consumers: []` and land in the skip above.
       if (!Array.isArray(row.consumers) || !row.consumers.includes('retriever')) continue;
-      const match = retrieverBlock.match(composeForwardRow(row.name, true));
+      const match = block.match(composeForwardRow(row.name, mapForm));
       if (!match) {
+        const shape = `${mapForm ? '' : '- '}${row.name}=\${${row.name}:-<default>}`;
         errors.push(
-          `gate(a): ${row.name} (the retriever reads it) but the compose ${RETRIEVER_COMPOSE_SERVICE} ` +
-            `block does not forward it as ${row.name}: \${${row.name}:-<default>}`
+          `gate(a): ${row.name} (the retriever reads it) but the compose ${service} ` +
+            `block does not forward it as ${shape}`
         );
       } else if (!sameDefault(String(row.default), stripQuotes(match[1]))) {
         errors.push(
-          `gate(a): ${row.name} — the compose retriever default ${match[1]} != the manifest default ${row.default}`
+          `gate(a): ${row.name} — the compose ${service} default ${match[1]} != the manifest default ${row.default}`
         );
       }
     }
-  }
+  };
+  forwardHalf(RETRIEVER_COMPOSE_SERVICE, true);
+  forwardHalf(RETRIEVAL_COMPOSE_SERVICE, false);
 
   return { errors };
 }
@@ -456,6 +466,7 @@ module.exports = {
   MANIFEST_FILE,
   ENV_CONFIG_FILE,
   QUERY_INSTRUCTION_FILE,
+  AGENT_ENV_CONFIG_FILE,
   COMPOSE_FILE,
   REPO_ROOT
 };

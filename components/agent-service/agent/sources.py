@@ -319,7 +319,6 @@ class WebSearchToolSource:
 
 
 def _make_web_search_executor(port: WebSearchPort, budget: OperationBudget):
-
     async def execute(arguments: dict) -> dict:
         # The SAME argument validation the document search runs (the
         # structured ``ValidationError`` the loop feeds back as tool data —
@@ -645,7 +644,6 @@ def _make_search_executor(
 
 
 def _make_read_executor(port: DocumentCapabilityPort, context: CallerContext, budget: OperationBudget):
-
     async def execute(arguments: dict) -> dict:
         target = _SOURCE_REF.validate_python(arguments.get("target"))
         result = await port.read_source(context, ReadSourceInput(target=target), budget)

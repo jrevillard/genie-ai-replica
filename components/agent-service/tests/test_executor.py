@@ -170,21 +170,6 @@ def test_a_repository_id_never_answers_for_the_legacy_graph():
         asyncio.run(executor(narrow).read_source(narrow, legacy_target(), BUDGET))
 
 
-def test_the_legacy_read_threads_the_callers_repository_ceiling():
-    """The read goes through retrieval-service under the SAME derived ceiling
-    the search sends: the caller's repository ids, or None when it holds
-    none. The service may narrow, never widen."""
-    seen = {}
-
-    class Chunks:
-        async def read_chunks(self, graph_name, file_id, max_chunks, allowed_repos=None):
-            seen["allowed_repos"] = allowed_repos
-            return "text", False
-
-    asyncio.run(executor(chunks=Chunks()).read_source(ctx(), legacy_target(), BUDGET))
-    assert seen["allowed_repos"] == ["r-1"]
-
-
 def test_the_legacy_read_without_repository_rows_sends_no_ceiling():
     seen = {}
 

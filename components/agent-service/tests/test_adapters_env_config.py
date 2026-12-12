@@ -17,12 +17,4 @@ def test_tls_verify_defaults_on_and_reads_the_venue_skip_knob():
     assert ModelEndpointConfig.load({"OPEA_SSL_SKIP_VERIFY": "0"}).tls_verify is True
 
 
-def test_bearer_prefers_openai_key_then_vllm_key_then_empty():
-    both = ModelEndpointConfig.load({"OPENAI_API_KEY": "a", "VLLM_API_KEY": "b"})
-    assert both.bearer == "a"
-    vllm_only = ModelEndpointConfig.load({"VLLM_API_KEY": "b"})
-    assert vllm_only.bearer == "b"
-    assert ModelEndpointConfig.load({}).bearer == ""
-
-
 

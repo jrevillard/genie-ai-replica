@@ -62,15 +62,13 @@ def row(text="alpha", score=0.9, file_ids=("f1",), repo_id=None, bundle_version=
 class FakeRetrievalService:
     """The retrieval-service port double: records the calls, answers a script.
 
-    A ``rows``/``degraded`` script is the default answer; ``answer`` overrides
-    it whole; ``error`` raises instead; ``delay`` holds the call (budget and
-    cancellation tests).
+    A ``rows``/``degraded`` script is the answer; ``error`` raises instead;
+    ``delay`` holds the call (budget and cancellation tests).
     """
 
-    def __init__(self, rows=None, degraded=(), answer=None, error=None, delay=0.0):
+    def __init__(self, rows=None, degraded=(), error=None, delay=0.0):
         self.rows = rows or []
         self.degraded = tuple(degraded)
-        self.answer = answer
         self.error = error
         self.delay = delay
         self.calls = []
@@ -90,8 +88,6 @@ class FakeRetrievalService:
             await asyncio.sleep(self.delay)
         if self.error is not None:
             raise self.error
-        if self.answer is not None:
-            return self.answer
         return RetrieveAnswer(rows=tuple(self.rows), degraded=self.degraded)
 
     async def read(self, *, graph_name, file_id, max_chunks, allowed_repos=None):

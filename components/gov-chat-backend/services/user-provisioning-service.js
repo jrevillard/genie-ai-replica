@@ -551,7 +551,7 @@ const userProvisioningService = {
   async _doProvision(decodedToken, authContext) {
     const issSub = decodedToken.iss_sub;
     const epochAtStart = _cacheEpoch;
-    const db = await getDb();
+    const db = await dbService.getConnection('default');
 
     const now = new Date().toISOString();
 
@@ -711,7 +711,7 @@ const userProvisioningService = {
    * @returns {Promise<void>}
    */
   async markUserAsDeleted(issSub) {
-    const db = await getDb();
+    const db = await dbService.getConnection('default');
     const now = new Date().toISOString();
 
     const result = await deletionStoreFor(db).markDeleted(issSub, now);

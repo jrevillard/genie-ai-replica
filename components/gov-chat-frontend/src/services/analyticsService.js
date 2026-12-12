@@ -190,6 +190,26 @@ class AnalyticsService {
   }
 
   /**
+   * Read the query time series the usage trend chart draws. Rides native
+   * fetch: the endpoint answers a bare array and the chart owns the failure
+   * display, so the api client's envelope and toast would change what the
+   * caller sees.
+   * @param {{interval: string, startDate: string, endDate: string}} params
+   * @returns {Promise<Array>} The raw series
+   */
+  async getQueryTimeseries({ interval, startDate, endDate }) {
+    const response = await fetch(
+      `/api/analytics/timeseries/queries?interval=${interval}&startDate=${startDate}&endDate=${endDate}`
+    );
+
+    if (!response.ok) {
+      throw new Error(`API request failed with status ${response.status}`);
+    }
+
+    return response.json();
+  }
+
+  /**
    * Format date label based on interval
    * @param {string|Date} timestamp - Date to format
    * @param {string} interval - Time interval

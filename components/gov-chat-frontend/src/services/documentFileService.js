@@ -126,6 +126,26 @@ const documentFileService = {
   },
 
   /**
+   * Fetch a file's view body as a blob for the in-dialog viewer. Rides
+   * native fetch: the viewer needs the raw blob and its caller owns the
+   * error display, so the api client's error envelope would change the
+   * outcome.
+   * @param {string} fileUrl - The view URL.
+   * @param {string} accessToken - OIDC access token.
+   * @returns {Promise<Blob>} The file body.
+   */
+  async fetchViewBlob(fileUrl, accessToken) {
+    const response = await fetch(fileUrl, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      cache: 'no-store'
+    });
+
+    if (!response.ok) throw new Error(`Failed to fetch file: ${response.status}`);
+
+    return response.blob();
+  },
+
+  /**
    * Deletes a single file.
    * @param {string} fileId - The ID of the file to delete.
    * @returns {Promise<Object>} The confirmation response.

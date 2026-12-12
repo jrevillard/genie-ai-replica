@@ -1225,25 +1225,46 @@ _LICENCE_HEADER = (
 _HEADER_EXCEPTIONS = {"pipelines/__init__.py"}
 
 
+def _opens_on_docstring(path: Path) -> bool:
+    """True when the module's first statement is its docstring."""
+
+    try:
+        body = ast.parse(path.read_text(encoding="utf-8")).body
+    except SyntaxError:
+        return False
+    return bool(body) and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant)
+
+
 def _header_offenders(root: Path, exceptions: set[str]) -> tuple[list[str], list[str]]:
     """The modules that do not open on the licence header, and the
-    exemptions that became unnecessary (their file opens on the header)."""
+    exemptions whose premise no longer holds.
+
+    An exemption names a file that opens on its docstring INSTEAD of the
+    header. It is valid only while that is still true: a file that gained
+    the header no longer needs it, a file that stopped opening on its
+    docstring no longer matches it, and a path that no longer exists
+    pins nothing. Each of those is reported, so the exemption cannot
+    silently hide the next regression on its path.
+    """
 
     offenders: list[str] = []
     stale: list[str] = []
+    found: set[str] = set()
     for path in sorted(root.rglob("*.py")):
         relative = path.relative_to(root).as_posix()
         parts = relative.split("/")
         if "__pycache__" in parts or parts[0].startswith("."):
             continue
+        found.add(relative)
         opens_on_header = path.read_text(encoding="utf-8").startswith(_LICENCE_HEADER)
         if relative in exceptions:
-            if opens_on_header:
+            if opens_on_header or not _opens_on_docstring(path):
                 stale.append(relative)
             continue
         if not opens_on_header:
             offenders.append(relative)
-    return offenders, stale
+    stale.extend(sorted(exceptions - found))
+    return offenders, sorted(stale)
 
 
 def test_every_module_opens_on_the_licence_header() -> None:
@@ -1277,6 +1298,21 @@ def test_the_header_rule_catches_the_shapes_it_catches(tmp_path: Path) -> None:
     # The exempt file gains the header: the exemption is now hiding a file
     # that DOES follow the rule, and the rule reports it as stale.
     (tmp_path / "pkg" / "exempt.py").write_text(_LICENCE_HEADER + '"""docstring first."""\n', encoding="utf-8")
+    offenders, stale = _header_offenders(tmp_path, {"pkg/exempt.py"})
+    assert offenders == ["pkg/offender.py"]
+    assert stale == ["pkg/exempt.py"]
+
+    # The exempt file stops opening on its docstring: the exemption's
+    # premise is gone (the file now carries neither the header nor the
+    # docstring the exception is for), and the rule reports it.
+    (tmp_path / "pkg" / "exempt.py").write_text("import os\n", encoding="utf-8")
+    offenders, stale = _header_offenders(tmp_path, {"pkg/exempt.py"})
+    assert offenders == ["pkg/offender.py"]
+    assert stale == ["pkg/exempt.py"]
+
+    # The exempt path no longer exists: the pin holds nothing and would
+    # hide whatever lands on that path later.
+    (tmp_path / "pkg" / "exempt.py").unlink()
     offenders, stale = _header_offenders(tmp_path, {"pkg/exempt.py"})
     assert offenders == ["pkg/offender.py"]
     assert stale == ["pkg/exempt.py"]

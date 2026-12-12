@@ -11,7 +11,11 @@ const { translationCacheKey } = require('../src/domain/translation/translation-c
 const { UnsupportedLanguageError } = require('./translation/unsupported-language');
 const { languageForLog } = require('../src/domain/translation/language-log');
 const { normalizeRequestedLanguage } = require('../src/domain/translation/language-request');
-const { BACKEND_DECISION, decideBackend } = require('../src/domain/translation/backend-selection');
+const {
+  BACKEND_DECISION,
+  DEFAULT_REQUESTED_BACKEND,
+  decideBackend
+} = require('../src/domain/translation/backend-selection');
 
 // --- Read settings from environment variables ---
 const DEFAULT_THREADS = 4;
@@ -22,7 +26,7 @@ const intraOpNumThreads = parseInt(process.env.TRANSLATION_THREADS, 10) || DEFAU
 // the default, so it never reaches the batching.
 const numParallelBatches = parsePositiveInt(process.env.TRANSLATION_BATCHES, DEFAULT_BATCHES, { min: 1 });
 const cacheEnabled = process.env.TRANSLATION_CACHE === 'on';
-const translationBackend = process.env.TRANSLATION_BACKEND || 'auto';
+const translationBackend = process.env.TRANSLATION_BACKEND || DEFAULT_REQUESTED_BACKEND;
 
 // A GPU API is "configured" when the deployment named one. Two independent
 // signals say so, and either is enough: a remote GPU node host, or an explicit
@@ -143,13 +147,9 @@ class TranslationService {
         // ask for.
         this.backend = await startBackend(gpuBackend);
         this.backendType = 'gpu';
-        if (gpuApiConfigured) {
-          logger.info(
-            `[TRANSLATION-SERVICE] GPU API configured — GPU backend selected and initialized (TRANSLATION_BACKEND=${translationBackend})`
-          );
-        } else {
-          logger.info('[TRANSLATION-SERVICE] GPU backend selected and initialized');
-        }
+        logger.info(
+          `[TRANSLATION-SERVICE] GPU backend selected and initialized (TRANSLATION_BACKEND=${translationBackend}, gpuApiConfigured=${gpuApiConfigured})`
+        );
         return this.backend;
       }
 

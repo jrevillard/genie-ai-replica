@@ -429,9 +429,10 @@ async function loadRows(repo_id) {
  * can — every eligible id the walk did not read is a row the report does
  * not cover.
  *
- * The scan is the one the count did, plus the ids it returns: one projected
- * document per eligible row (the #2203 corpus, measured 2026-11-26, held
- * 9,893 concepts — so ~10k documents of an id and nothing else), against
+ * The scan is the one the deleted count query did (the same filter, one
+ * column less), plus the ids it returns: one projected document per
+ * eligible row (the #2203 corpus — the log-storm evidence of 2026-11-26 —
+ * held 9,893 concepts, so ~10k documents of an id and nothing else), against
  * the ~240 MB of bodies the walk itself already moves.
  */
 async function listEligibleIds(repo_id) {
@@ -472,16 +473,21 @@ async function getValidationReport(repo_id) {
     // comparison, so it is never in readIds).
     const missed = eligibleIds.filter((id) => !readIds.has(id));
     // The count conjunct catches what the ids alone cannot: TWO eligible
-    // rows sharing one concept_id. A duplicate pair that straddles a page
-    // boundary is read ONCE (the keyset is strict — `concept_id > @last`),
-    // and the shared id is in readIds either way, so the id comparison
-    // sees nothing. The unique index on (repo_id, concept_id) is the
-    // guard; this is the belt to its braces.
+    // rows sharing one concept_id, where the pair STRADDLES a page
+    // boundary. The keyset is strict (`concept_id > @last`), so the copy
+    // on the next page is dropped — the row is missed, while the shared
+    // id is in readIds either way, so the id comparison sees nothing.
+    // (Both copies landing in ONE page are both read: the report then
+    // covers every row, and 'complete' is the honest verdict — the
+    // duplicate itself is what the unique index on
+    // (repo_id, concept_id) guards, and this is the belt to its braces.)
     const loadComplete = missed.length === 0 && rows.length >= eligibleIds.length;
     // WHY the report is partial, when it is: an id the walk did not read
     // (a row it cannot read, or one that appeared mid-report), or the
     // duplicate case above, where every id was read but fewer rows than
-    // the repository holds.
+    // the repository holds. When BOTH apply, the unread id wins — the
+    // reason names one cause, and the id gap is the one a consumer can
+    // act on first.
     const loadPartialReason = loadComplete ? null : missed.length > 0 ? 'rows_missing' : 'duplicate_ids';
     if (!loadComplete) {
       // A WARN, like the near-dup partial: under an active import the
@@ -516,19 +522,20 @@ async function getValidationReport(repo_id) {
       // cannot read, or one that appeared mid-report);
       // 'duplicate_ids' — every eligible id was read, yet the repository
       // holds MORE eligible rows than the walk read (two rows sharing one
-      // concept_id: the strict keyset reads the first and skips the
-      // second). Here rows_missed is 0 — the gap is in rows, not in ids.
+      // concept_id whose pair straddles a page boundary: the strict keyset
+      // drops the copy on the next page). Here rows_missed is 0 — the gap
+      // is in rows, not in ids.
       load_partial_reason: loadPartialReason,
       rows_loaded: rows.length,
       // How many eligible rows the repository holds NOW. It can be SMALLER
       // than rows_loaded: a row deleted after the walk read it leaves the
       // report a superset (stale, not partial).
       rows_eligible: eligibleIds.length,
-      // How many ELIGIBLE IDS the walk did not read — the count the
-      // identity half of the verdict rests on (rows_loaded and
-      // rows_eligible alone cannot tell a covered row from a superseded
-      // one). Zero in the 'duplicate_ids' case: the gap is in rows, not in
-      // ids.
+      // How many ELIGIBLE ID ENTRIES the walk did not read (a duplicated id
+      // counts once per entry) — the count the identity half of the
+      // verdict rests on (rows_loaded and rows_eligible alone cannot tell
+      // a covered row from a superseded one). Zero in the 'duplicate_ids'
+      // case: the gap is in rows, not in ids.
       rows_missed: missed.length
     };
   });

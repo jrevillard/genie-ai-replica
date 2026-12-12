@@ -472,12 +472,14 @@ describe('#2203 — the near-dup scan at scale', () => {
     }
   });
 
-  test('two eligible rows sharing ONE concept id leave the report partial', async () => {
+  test('two eligible rows sharing ONE concept id, split across a page boundary, leave the report partial', async () => {
     // The unique index on (repo_id, concept_id) is the guard, but a write
     // outside the guarded path can break it. The walk's keyset is STRICT
-    // (`concept_id > @last`), so it reads the first of the two and skips
-    // the second — and the id is in readIds either way, so the identity
-    // comparison sees nothing. The count conjunct is what catches it.
+    // (`concept_id > @last`), so when the pair STRADDLES a page boundary
+    // the copy on the next page is dropped — the row is missed, while the
+    // shared id is in readIds either way, so the identity comparison sees
+    // nothing. The count conjunct is what catches it. (Both copies inside
+    // ONE page are both read — the companion test below.)
     const prev = db.query.getMockImplementation();
     db.query.mockImplementation(async (text) => {
       if (String(text).includes('eligible_id')) {
@@ -509,6 +511,42 @@ describe('#2203 — the near-dup scan at scale', () => {
       // the walk skipped, and there is none.
       expect(report.rows_missed).toBe(0);
       expect(report.load_partial_reason).toBe('duplicate_ids');
+    } finally {
+      db.query.mockImplementation(prev);
+    }
+  });
+
+  test('two eligible rows sharing one concept id IN THE SAME PAGE are both read', async () => {
+    // The other half of the mechanism: the strict keyset only drops the
+    // second copy when the pair straddles a page boundary. Both copies
+    // inside one page are both read, so the report covers every row and
+    // 'complete' is the honest verdict — a false 'partial' here would
+    // make every report on such a repository read as broken.
+    const prev = db.query.getMockImplementation();
+    db.query.mockImplementation(async (text) => {
+      if (String(text).includes('eligible_id')) {
+        return { all: async () => [{ eligible_id: 'c1' }, { eligible_id: 'c1' }] };
+      }
+      const row = {
+        concept_id: 'c1',
+        title: 'T',
+        is_index: false,
+        links: [],
+        issues: [],
+        sources: null,
+        body_head: 'x',
+        body_len: 10
+      };
+      return { all: async () => [row, { ...row }] };
+    });
+    try {
+      const report = await validationService.getValidationReport('repo-1');
+
+      expect(report.rows_loaded).toBe(2);
+      expect(report.rows_eligible).toBe(2);
+      expect(report.rows_missed).toBe(0);
+      expect(report.load_complete).toBe(true);
+      expect(report.load_partial_reason).toBeNull();
     } finally {
       db.query.mockImplementation(prev);
     }

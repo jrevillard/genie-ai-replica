@@ -3,7 +3,6 @@
 // dump); the service keeps the backup envelope, the file handling and its
 // logging.
 const { aql } = require('arangojs');
-const { literal } = require('arangojs/aql');
 
 /**
  * @param {{getDb: () => Object}} deps - resolves the live Arango handle
@@ -15,8 +14,12 @@ function createDatabaseMaintenance({ getDb }) {
     },
 
     async streamCollectionDocuments(collectionName) {
-      // `literal`: the collection name is an identifier, never a value to bind.
-      return getDb().query(aql`FOR doc IN ${literal(collectionName)} RETURN doc`);
+      // The collection OBJECT, not its name: arangojs emits a @@collection
+      // bind parameter, which the server quotes. A plain string (or a
+      // literal()) would put the name in the AQL text, where a legal name
+      // like `service-categories` parses as an expression.
+      const db = getDb();
+      return db.query(aql`FOR doc IN ${db.collection(collectionName)} RETURN doc`);
     }
   };
 }

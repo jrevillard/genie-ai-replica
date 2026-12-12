@@ -5,7 +5,8 @@ const { createDatabaseMaintenance } = require('../../src/adapters/arangodb/datab
 
 function fakeDb() {
   const query = jest.fn().mockResolvedValue({});
-  return { query };
+  const collection = jest.fn().mockImplementation((name) => ({ isArangoCollection: true, name }));
+  return { query, collection };
 }
 
 describe('adapters/arangodb database-maintenance', () => {
@@ -19,17 +20,18 @@ describe('adapters/arangodb database-maintenance', () => {
     expect(db.query.mock.calls[0][0].query).toContain('RETURN 1');
   });
 
-  it('streams a collection by its literal name, never a bind value', async () => {
+  it('streams a collection through a collection bind parameter, so any legal name works', async () => {
     const db = fakeDb();
     const cursor = { [Symbol.asyncIterator]: jest.fn() };
     db.query.mockResolvedValueOnce(cursor);
     const maintenance = createDatabaseMaintenance({ getDb: () => db });
 
-    await expect(maintenance.streamCollectionDocuments('users')).resolves.toBe(cursor);
+    await expect(maintenance.streamCollectionDocuments('service-categories')).resolves.toBe(cursor);
 
+    expect(db.collection).toHaveBeenCalledWith('service-categories');
     const [rendered] = db.query.mock.calls[0];
-    expect(rendered.query).toContain('FOR doc IN users RETURN doc');
-    expect(rendered.bindVars).toEqual({});
+    expect(rendered.query).toContain('FOR doc IN @@value0 RETURN doc');
+    expect(rendered.bindVars).toEqual({ '@value0': 'service-categories' });
   });
 
   it('resolves the db handle at call time, not at construction', async () => {

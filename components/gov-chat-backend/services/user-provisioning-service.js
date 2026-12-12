@@ -77,6 +77,16 @@ function getDb() {
   return _dbPromise;
 }
 
+// The port-shape check the stores share: a connector missing a member is a
+// code defect, and it must surface at wiring, not at the first request.
+function assertPort(connector, portName, methods) {
+  for (const method of methods) {
+    if (typeof connector[method] !== 'function') {
+      throw new TypeError(`${portName} does not implement the port (${method})`);
+    }
+  }
+}
+
 /**
  * The user-deletion-store port's connector, one per resolved Arango handle
  * (a WeakMap, so a fresh handle in a test or a reconnect gets its own) and
@@ -95,11 +105,7 @@ function deletionStoreFor(db) {
   let store = _deletionStores.get(db);
   if (!store) {
     store = userDeletionStoreAdapter.createUserDeletionStore({ getDb: () => db });
-    for (const method of USER_DELETION_STORE_METHODS) {
-      if (typeof store[method] !== 'function') {
-        throw new TypeError(`user-deletion-store does not implement the port (${method})`);
-      }
-    }
+    assertPort(store, 'user-deletion-store', USER_DELETION_STORE_METHODS);
     _deletionStores.set(db, store);
   }
   return store;
@@ -116,11 +122,7 @@ function provisioningStoreFor(db) {
   let store = _provisioningStores.get(db);
   if (!store) {
     store = userProvisioningStoreAdapter.createUserProvisioningStore({ getDb: () => db });
-    for (const method of USER_PROVISIONING_STORE_METHODS) {
-      if (typeof store[method] !== 'function') {
-        throw new TypeError(`user-provisioning-store does not implement the port (${method})`);
-      }
-    }
+    assertPort(store, 'user-provisioning-store', USER_PROVISIONING_STORE_METHODS);
     _provisioningStores.set(db, store);
   }
   return store;
@@ -341,10 +343,9 @@ const userProvisioningService = {
     // excludes them — which is why the explicit choice matters here.) Ensured
     // here (idempotent, boot-time) rather than only in the migration script so
     // existing deployments pick it up without an ops step.
-    let bootDb = {};
     try {
-      bootDb = await dbService.getConnection('default');
-      await bootDb.collection('users').ensureIndex({
+      const db = await dbService.getConnection('default');
+      await db.collection('users').ensureIndex({
         type: 'persistent',
         fields: ['erased_key'],
         unique: false,
@@ -360,10 +361,19 @@ const userProvisioningService = {
         error: indexError.message
       });
     }
-    // A connector missing a port member fails the boot here, not the first
-    // request: the stores are shape-checked when they are wired.
-    deletionStoreFor(bootDb);
-    provisioningStoreFor(bootDb);
+    // The shape check is static (it touches no handle), so it runs every
+    // boot whatever the database's state: a connector missing a port member
+    // fails here, not at the first request.
+    assertPort(
+      userDeletionStoreAdapter.createUserDeletionStore({ getDb: () => null }),
+      'user-deletion-store',
+      USER_DELETION_STORE_METHODS
+    );
+    assertPort(
+      userProvisioningStoreAdapter.createUserProvisioningStore({ getDb: () => null }),
+      'user-provisioning-store',
+      USER_PROVISIONING_STORE_METHODS
+    );
     // Set only after initialization completed — a failed initialize must be
     // retryable, not permanently skipped by the flag.
     _initialized = true;
@@ -541,7 +551,7 @@ const userProvisioningService = {
   async _doProvision(decodedToken, authContext) {
     const issSub = decodedToken.iss_sub;
     const epochAtStart = _cacheEpoch;
-    const db = await dbService.getConnection('default');
+    const db = await getDb();
 
     const now = new Date().toISOString();
 
@@ -591,9 +601,8 @@ const userProvisioningService = {
           issSub,
           issuer: decodedToken.iss,
           subject: decodedToken.sub,
+          ...profile,
           name: profile.name || legacyUser.name || null,
-          emailVerified: profile.emailVerified,
-          roles: profile.roles,
           at: now
         });
         // Evict this iss_sub's cache line so the UPSERT's own cache write
@@ -702,7 +711,7 @@ const userProvisioningService = {
    * @returns {Promise<void>}
    */
   async markUserAsDeleted(issSub) {
-    const db = await dbService.getConnection('default');
+    const db = await getDb();
     const now = new Date().toISOString();
 
     const result = await deletionStoreFor(db).markDeleted(issSub, now);

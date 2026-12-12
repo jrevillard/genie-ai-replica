@@ -580,8 +580,14 @@ class _ConceptBrowserScreenState extends ConsumerState<ConceptBrowserScreen> {
     // /simplify review: _cardView runs on every rebuild — a 250k re-walk
     // per filter keystroke was the exact UI-thread work the chunking
     // exists to protect).
-    if (_chunksFor != card.conceptId) {
-      _chunksFor = card.conceptId;
+    // The memo key carries the locale: a locale switch mid-session
+    // re-opens the repository fresh (#2595) and the SAME conceptId now
+    // carries a different body — keying on the id alone would render the
+    // old locale's cached chunks under the new locale's title.
+    final chunkKey =
+        '${card.conceptId}:${I18nService().currentLocale.languageCode}';
+    if (_chunksFor != chunkKey) {
+      _chunksFor = chunkKey;
       _chunks = chunkMarkdownBody(card.body ?? '');
     }
     final chunks = _chunks;

@@ -151,10 +151,24 @@ class ConceptBrowserController extends Notifier<ConceptBrowserState> {
     return const ConceptBrowserState();
   }
 
-  void _onLocaleChanged() {
+  Future<void> _onLocaleChanged() async {
     final repoId = state.repoId;
-    if (repoId != null) {
-      open(repoId);
+    if (repoId == null) return;
+    // Fire-and-forget — and open() rethrows exactly one code: 401, the
+    // session dead app-wide. This listener must never turn that into an
+    // unhandled zone error (the screen's _guarded swallows the same arm
+    // for its own fire-and-forget calls); the app's re-auth flow learns
+    // of the expiry from the next guarded user action instead.
+    try {
+      await open(repoId);
+    } on ApiException catch (e) {
+      if (e.code == 401) {
+        _log.warning('okf.browser.session_expired repo_id=$repoId');
+        return;
+      }
+      _log.warning('okf.browser.locale_reopen_failed repo_id=$repoId error=$e');
+    } catch (e) {
+      _log.warning('okf.browser.locale_reopen_failed repo_id=$repoId error=$e');
     }
   }
 
@@ -426,23 +440,27 @@ class ConceptBrowserController extends Notifier<ConceptBrowserState> {
       // before it lands; a failure keeps the English original. The helper
       // swallows its own throws into the flag.
       final transFailed = await _translateCard(s.repoId!, conceptId, card);
-      // The translation await opened a new stale window — re-run the guards
-      // so a superseded selection never commits over a newer one.
       if (gen != _selectGeneration || repoGen != _generation) return;
+      // The fetch + translation awaits opened a UI window: rebuild the
+      // history from the CURRENT state, never the pre-await snapshot (the
+      // window may have grown or shrunk it). A superseded window — a
+      // back-to-list, which cancels this flight by bumping the select
+      // generation, or a newer selection — already returned above.
+      final cur = state;
       final atCurrent =
-          s.historyIndex >= 0 &&
-          s.historyIndex < s.history.length &&
-          s.history[s.historyIndex].conceptId == conceptId;
+          cur.historyIndex >= 0 &&
+          cur.historyIndex < cur.history.length &&
+          cur.history[cur.historyIndex].conceptId == conceptId;
       var history = atCurrent
-          ? s.history
-          : [...s.history.take(s.historyIndex + 1), card];
-      var index = atCurrent ? s.historyIndex : history.length - 1;
+          ? cur.history
+          : [...cur.history.take(cur.historyIndex + 1), card];
+      var index = atCurrent ? cur.historyIndex : history.length - 1;
       if (history.length > _historyCap) {
         final drop = history.length - _historyCap;
         history = history.sublist(drop);
         index -= drop;
       }
-      state = state.copyWith(
+      state = cur.copyWith(
         selected: card,
         selectedLoading: false,
         selectedUnavailable: false,
@@ -494,8 +512,16 @@ class ConceptBrowserController extends Notifier<ConceptBrowserState> {
 
   /// Leave the detail pane for the tree list. The selection clears; the
   /// history and the position stay, so forward re-opens from the list.
+  /// An in-flight select CANCELS (the generation bump is the web loader's
+  /// post-await guard): a landing card must not pop the dismissed pane
+  /// back (!1440 review — the translation await had widened that race).
   void backToList() {
-    state = state.copyWith(selected: null, selectedUnavailable: false);
+    _selectGeneration++;
+    state = state.copyWith(
+      selected: null,
+      selectedUnavailable: false,
+      selectedLoading: false,
+    );
   }
 
   /// Close the browser: reset everything; in-flight responses from this

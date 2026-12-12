@@ -31,6 +31,21 @@ class OkfTranslationResult {
   final String text;
 }
 
+/// One LRU put (Map insertion-order): refresh, insert, evict the oldest
+/// past the cap. Shared by both memos.
+void _memoPut(
+  Map<String, OkfTranslationResult> memo,
+  String key,
+  OkfTranslationResult value,
+  int cap,
+) {
+  memo.remove(key);
+  memo[key] = value;
+  if (memo.length > cap) {
+    memo.remove(memo.keys.first);
+  }
+}
+
 class OkfTranslationService {
   OkfTranslationService(this._translationApi);
 
@@ -48,6 +63,7 @@ class OkfTranslationService {
   /// ~a browsing session's working set; titleMemo holds short strings and
   /// stays unbounded. Both cache successes only — a failure is retryable.
   static const int _bodyMemoCap = 100;
+  static const int _titleMemoCap = 1000;
   final Map<String, OkfTranslationResult> _bodyMemo = {};
   final Map<String, OkfTranslationResult> _titleMemo = {};
 
@@ -69,7 +85,12 @@ class OkfTranslationService {
     if (!needsTranslation(locale) || markdown == null || markdown.isEmpty) {
       return OkfTranslationResult(false, markdown ?? '');
     }
-    final key = '$locale:$repoId:$conceptId';
+    // The key carries the body's LENGTH — a content proxy that lets a
+    // republished concept (different body) re-translate within the session
+    // instead of serving the old republish's translation off the fresh
+    // English fetch. (Length, not a hash: the memo hit must stay O(1) and
+    // allocation-free.)
+    final key = '$locale:$repoId:$conceptId:${markdown.length}';
     // A hit refreshes recency (Map removal + reinsert); the result is
     // immutable, so the memo can hand the same instance back.
     final hit = _bodyMemo[key];
@@ -79,6 +100,12 @@ class OkfTranslationService {
       return hit;
     }
     try {
+      // Future.timeout abandons the await but does NOT cancel the
+      // underlying HTTP request — the generated client exposes no cancel
+      // seam. A hung translator therefore leaks one idle connection per
+      // abandoned call until the server closes it: an accepted cost (the
+      // alternative — a client-owned call layer — is the generated
+      // client's own refactor, out of this feature's scope).
       final response = await _translationApi
           .apiTranslateMarkdownPostWithHttpInfo(
             ApiTranslateMarkdownPostRequest(
@@ -95,11 +122,7 @@ class OkfTranslationService {
             : null;
         if (translated is String && translated.isNotEmpty) {
           final result = OkfTranslationResult(true, translated);
-          _bodyMemo.remove(key);
-          _bodyMemo[key] = result;
-          if (_bodyMemo.length > _bodyMemoCap) {
-            _bodyMemo.remove(_bodyMemo.keys.first);
-          }
+          _memoPut(_bodyMemo, key, result, _bodyMemoCap);
           return result;
         }
       }
@@ -150,9 +173,11 @@ class OkfTranslationService {
             for (var i = 0; i < pending.length; i++) {
               final value = i < rows.length ? rows[i] : null;
               if (value is String && value.isNotEmpty) {
-                _titleMemo['$locale:${pending[i]}'] = OkfTranslationResult(
-                  true,
-                  value,
+                _memoPut(
+                  _titleMemo,
+                  '$locale:${pending[i]}',
+                  OkfTranslationResult(true, value),
+                  _titleMemoCap,
                 );
               }
             }

@@ -281,4 +281,42 @@ void main() {
       },
     );
   });
+
+  // ── the review round (!1440): the body memo must be content-aware and the
+  // title memo bounded. ──────────────────────────────────────────────────────
+  group('OkfTranslationService — review round pins (!1440)', () {
+    test('a republished body (different length) re-translates', () async {
+      final api = FakeTranslationApi({1: 'Court', 2: 'Long version'}, {});
+      final svc = OkfTranslationService(api);
+      await svc.translateConceptBody('r1', 'c1', 'md', 'fr');
+      final res = await svc.translateConceptBody(
+        'r1',
+        'c1',
+        'a longer body',
+        'fr',
+      );
+      expect(api.markdownCalls, 2);
+      expect(res.text, 'Long version');
+    });
+
+    test('the title memo is an LRU bounded at 1000', () async {
+      final payloads = <int, Object>{};
+      for (var i = 1; i <= 1001; i++) {
+        payloads[i] = ['T$i'];
+      }
+      final api = FakeTranslationApi({}, payloads);
+      final svc = OkfTranslationService(api);
+      for (var i = 1; i <= 1000; i++) {
+        await svc.translateTitles(['t$i'], 'fr');
+      }
+      expect(api.titleCalls, 1000);
+      await svc.translateTitles(['t1001'], 'fr');
+      expect(api.titleCalls, 1001);
+      // t1 was evicted: the read re-fires. t1000 is recent: still cached.
+      await svc.translateTitles(['t1'], 'fr');
+      expect(api.titleCalls, 1002);
+      await svc.translateTitles(['t1000'], 'fr');
+      expect(api.titleCalls, 1002);
+    });
+  });
 }

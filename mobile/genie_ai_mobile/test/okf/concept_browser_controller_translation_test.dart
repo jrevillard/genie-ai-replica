@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:genie_ai_mobile/okf/concept_browser_controller.dart';
 import 'package:genie_ai_mobile/okf/concept_browser_repository.dart';
 import 'package:genie_ai_mobile/okf/okf_translation_service.dart';
+import 'package:openapi/api.dart';
 import 'package:genie_ai_mobile/services/i18n_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -70,8 +71,11 @@ void main() {
   late FakeOkfTranslationService translation;
   late ProviderContainer container;
 
-  setUp(() {
+  setUp(() async {
     SharedPreferences.setMockInitialValues({});
+    // The i18n singleton outlives a single test — reset the locale so the
+    // locale-change test's changeLanguage actually changes something.
+    await I18nService().changeLanguage('en');
     fake = FakeConceptBrowserRepository();
     translation = FakeOkfTranslationService();
     container = ProviderContainer(
@@ -224,6 +228,76 @@ void main() {
         expect(state().repoId, 'repo-a');
         // The fresh session lost the old one's flag (a reset, not a patch).
         expect(state().translationFailed, isFalse);
+      },
+    );
+  });
+
+  // ── the review round (!1440): the translation await widened the select
+  // race and the locale re-open can carry a 401 — both pinned here. ──────────
+  group('controller translation — review round pins (!1440)', () {
+    test(
+      'a back-to-list during a slow select stands — the landing card does not pop the pane back',
+      () async {
+        translation.locale = 'fr';
+        translation.needs = true;
+        translation.titleByLocale['fr:Title c1'] = 'FR:Titre c1';
+        translation.bodyByLocale['fr:c1'] = 'FR:Corps de c1';
+        fake.pagesByRepo['repo-a'] = page(1, [row('c1')]);
+        fake.cardsByRepo['repo-a'] = {'c1': card('repo-a', 'c1')};
+        await controller().open('repo-a');
+        // Hold the card fetch open so the select is mid-flight.
+        final held = fake.holdCard('c1');
+        final selecting = controller().select('c1');
+        await Future<void>.delayed(Duration.zero);
+        controller().backToList();
+        expect(state().selected, isNull);
+        // The card lands AFTER the dismissal: the dismissal stands.
+        held.complete(card('repo-a', 'c1'));
+        await selecting;
+        expect(state().selected, isNull);
+        expect(state().selectedLoading, isFalse);
+      },
+    );
+
+    test(
+      'a step to another concept during a slow select stands — the stale card is dropped',
+      () async {
+        translation.locale = 'fr';
+        translation.needs = true;
+        translation.bodyByLocale['fr:c2'] = 'FR:Corps de c2';
+        fake.pagesByRepo['repo-a'] = page(2, [row('c1'), row('c2')]);
+        fake.cardsByRepo['repo-a'] = {
+          'c1': card('repo-a', 'c1'),
+          'c2': card('repo-a', 'c2'),
+        };
+        await controller().open('repo-a');
+        final held = fake.holdCard('c1');
+        final selecting = controller().select('c1');
+        await Future<void>.delayed(Duration.zero);
+        // A COMPLETE selection of another concept supersedes the flight.
+        await controller().select('c2');
+        held.complete(card('repo-a', 'c1'));
+        await selecting;
+        expect(state().selected!.conceptId, 'c2');
+        expect(state().selected!.body, 'FR:Corps de c2');
+      },
+    );
+
+    test(
+      'a locale switch re-open carrying a 401 never becomes an unhandled zone error',
+      () async {
+        translation.locale = 'en';
+        translation.needs = false;
+        fake.pagesByRepo['repo-a'] = page(1, [row('c1')]);
+        await controller().open('repo-a');
+        final calls = fake.treeCalls;
+        fake.treeThrows['repo-a'] = ApiException(401, 'session expired');
+        await I18nService().changeLanguage('fr');
+        await Future<void>.delayed(Duration.zero);
+        await Future<void>.delayed(Duration.zero);
+        // The re-open ran, hit the expired session, and swallowed it.
+        expect(fake.treeCalls, greaterThan(calls));
+        expect(state().repoId, 'repo-a');
       },
     );
   });

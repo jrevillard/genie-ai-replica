@@ -339,7 +339,8 @@
       "chart": "migrate-db",
       "mayDiffer": {
         "ARANGO_DB": "the chart's ArangoDB instance serves _system, ArangoDB's own database, which always exists; Compose uses a dedicated genie-ai database. Intentional divergence: moving an existing deployment means migrating every collection, not switching a value. The knob is data.arangodb.database (default _system)",
-        "ARANGO_URL": "in-cluster Service DNS instead of the Compose service name"
+        "ARANGO_URL": "in-cluster Service DNS instead of the Compose service name",
+        "ARANGO_USER": "the chart's db-migrations Job renders ARANGO_USER=root (the deploy-time migrations credential it always ran as); Compose's db-migrations service inherits ARANGO_USER from the root env row, which this change re-points at the served backend user for the backend block - the compose one-shot should carry root too, but the row is shared, so the difference is the Compose file's inheritance, not a Kubernetes adaptation"
       }
     },
     "agent-run-store-migrations": {
@@ -353,6 +354,41 @@
         "AGENT_ARANGO_PASSWORD": {
           "why": "carried by the operator-provided agent-arango-secret Secret (agent.store.secretName); the operator provides the key, so there is no literal to compare",
           "secret": "agent-arango-secret",
+          "via": "secretKeyRef"
+        }
+      }
+    },
+    "provision-service-users": {
+      "compose": "provision-service-users",
+      "chart": "migrate-service-users",
+      "mayDiffer": {
+        "ARANGO_DB": "the chart's ArangoDB instance serves _system, ArangoDB's own database, which always exists; Compose uses a dedicated genie-ai database. Intentional divergence: moving an existing deployment means migrating every collection, not switching a value. The knob is data.arangodb.database (default _system)",
+        "ARANGO_URL": "in-cluster Service DNS instead of the Compose service name"
+      },
+      "secretProvided": {
+        "BACKEND_ARANGO_PASSWORD": {
+          "why": "carried by the operator-provided arango-backend-secret Secret (data.arangodb.arangoCredentials.backend); the operator provides the key, so there is no literal to compare",
+          "secret": "arango-backend-secret",
+          "via": "secretKeyRef"
+        },
+        "DOCUMENT_REPOSITORY_ARANGO_PASSWORD": {
+          "why": "carried by the operator-provided arango-document-repository-secret Secret (data.arangodb.arangoCredentials.documentRepository)",
+          "secret": "arango-document-repository-secret",
+          "via": "secretKeyRef"
+        },
+        "DATAPREP_ARANGO_PASSWORD": {
+          "why": "carried by the operator-provided arango-dataprep-secret Secret (data.arangodb.arangoCredentials.dataprep)",
+          "secret": "arango-dataprep-secret",
+          "via": "secretKeyRef"
+        },
+        "RETRIEVAL_SERVICE_ARANGO_PASSWORD": {
+          "why": "carried by the operator-provided arango-retrieval-service-secret Secret (data.arangodb.arangoCredentials.retrievalService)",
+          "secret": "arango-retrieval-service-secret",
+          "via": "secretKeyRef"
+        },
+        "OKF_SERVER_ARANGO_PASSWORD": {
+          "why": "carried by the operator-provided arango-okf-server-secret Secret (data.arangodb.arangoCredentials.okfServer)",
+          "secret": "arango-okf-server-secret",
           "via": "secretKeyRef"
         }
       }
@@ -493,7 +529,6 @@
       "chart": "retrieval-service",
       "mayDiffer": {
         "ARANGO_URL": "in-cluster Service DNS instead of the Compose service name",
-        "ARANGO_USERNAME": "the deployment service credential's user (ADR agentic-017 D12): Compose carries the RETRIEVAL_SERVICE_ARANGO_USERNAME override over the corpus credential's default (root); the chart renders the corpus credential the legacy retriever's template renders too — the least-privilege per-service user is slice #2457's",
         "ARANGO_PASSWORD": "Compose resolves the credential from the deployment env (the RETRIEVAL_SERVICE_ARANGO_PASSWORD override over the shared corpus credential); the chart reads the arango-root-secret Secret the same row the legacy retriever's template reads — same credential class, different delivery. The dedicated user and its Secret land with slice #2457",
         "ARANGO_DB": "the chart's ArangoDB instance serves _system, Compose uses a dedicated genie-ai database - the same adaptation the other services' ARANGO_DB row carries (data.arangodb.database)",
         "TEI_EMBEDDING_ENDPOINT": "the chart reaches the embedding model through the OPEA tier's GPU block (the in-cluster Service, or the external node's path); Compose names the compose service",

@@ -64,6 +64,9 @@ describe('compose non-root contract (#1227)', () => {
         'otel-collector-init',
         'postgres',
         'postgres-init',
+        // #2457: the per-service ArangoDB users' one-shot - always on, non-root
+        // (the migrations image's node user, like db-migrations).
+        'provision-service-users',
         'redis-cache',
         'secrets-ssl-init',
         'victorialogs',

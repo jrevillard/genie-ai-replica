@@ -791,6 +791,53 @@ services:
         delay: 5s
         max_attempts: 3
 
+  provision-service-users:
+    # Per-service ArangoDB users (#2457, ADR agentic-018 T15): the same
+    # migrations image, a third one-shot entry (scripts/provision) - one
+    # user per served service, its grants, and the schema its owner used to
+    # create at runtime. Runs as the migrations credential; the
+    # least-privilege identities are the services' own. Every served
+    # service waits for it (depends_on ... service_completed_successfully).
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging: *fluent-logging
+    restart: "no"
+    depends_on:
+      arango-vector-db:
+        condition: service_healthy
+      db-migrations:
+        condition: service_completed_successfully
+    build:
+      context: .
+      dockerfile: components/gov-chat-backend/Dockerfile.migrations
+    # Same non-root pin as db-migrations (#1227): the image's USER is node.
+    user: node
+    entrypoint: ["node", "scripts/provision/2026-12-12-service-users.js"]
+    image: ${GENIE_AI_DB_MIGRATIONS_IMAGE:-${GENIE_AI_REGISTRY:-registry.gitlab.com/international-telecommunications-union/genie-ai}/genie-ai-db-migrations}:${GENIE_AI_DB_MIGRATIONS_IMAGE_TAG:-${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-latest}}}
+    networks:
+      - genieai_network
+    environment:
+      - ARANGO_URL=http://arango-vector-db:8529
+      - ARANGO_DB=${ARANGO_DB:-genie-ai}
+      - ARANGO_USER=${ARANGO_USER:-root}
+      - ARANGO_PASSWORD=${ARANGO_PASSWORD}
+      - BACKEND_ARANGO_PASSWORD=${BACKEND_ARANGO_PASSWORD}
+      - DOCUMENT_REPOSITORY_ARANGO_PASSWORD=${DOCUMENT_REPOSITORY_ARANGO_PASSWORD}
+      - DATAPREP_ARANGO_PASSWORD=${DATAPREP_ARANGO_PASSWORD}
+      - RETRIEVAL_SERVICE_ARANGO_PASSWORD=${RETRIEVAL_SERVICE_ARANGO_PASSWORD}
+      - OKF_SERVER_ARANGO_PASSWORD=${OKF_SERVER_ARANGO_PASSWORD}
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.genieai == true
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+
   backend:
     # least-privilege hardening (SAST wave-4): no capabilities beyond those listed
     cap_drop:
@@ -1947,7 +1994,7 @@ services:
       # is the deployment's corpus credential (the same default every
       # corpus reader carries).
       - ARANGO_URL=${ARANGO_URL:-http://arango-vector-db:8529}
-      - ARANGO_USERNAME=${RETRIEVAL_SERVICE_ARANGO_USERNAME:-retrieval-service}
+      - ARANGO_USER=${RETRIEVAL_SERVICE_ARANGO_USERNAME:-retrieval-service}
       - ARANGO_PASSWORD=${RETRIEVAL_SERVICE_ARANGO_PASSWORD}
       - ARANGO_DB=${ARANGO_DB:-genie-ai}
       # The model-service endpoints, the SAME spellings the agent lane and
@@ -3188,7 +3235,7 @@ services:
       ARANGO_URL: http://arango-vector-db:8529
       ARANGO_DB: ${ARANGO_DB:-genie-ai}
       ARANGO_GRAPH_NAME: ${ARANGO_GRAPH_NAME:-GRAPH}
-      ARANGO_USERNAME: ${DATAPREP_ARANGO_USERNAME:-dataprep}
+      ARANGO_USER: ${DATAPREP_ARANGO_USERNAME:-dataprep}
       ARANGO_PASSWORD: ${DATAPREP_ARANGO_PASSWORD}
       # IVF lists probed per vector query — sets `defaultNProbe` on the
       # `vector_index` this service maintains (recreated on drift at the next
@@ -3379,7 +3426,7 @@ services:
       # ArangoDB connection
       ARANGO_URL: http://arango-vector-db:8529
       ARANGO_DB: ${ARANGO_DB:-genie-ai}
-      ARANGO_USERNAME: ${RETRIEVER_ARANGO_USERNAME:-retrieval-service}
+      ARANGO_USER: ${RETRIEVER_ARANGO_USERNAME:-retrieval-service}
       ARANGO_PASSWORD: ${RETRIEVER_ARANGO_PASSWORD}
       ARANGO_GRAPH_NAME: ${ARANGO_GRAPH_NAME:-GRAPH}
       # Vector search tuning

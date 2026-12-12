@@ -5680,6 +5680,14 @@ chart:lint:
     # 200, ~86 MB at 500; the 2.1 GB blob that motivated the depth-1
     # checkout sits deeper than any of these fetches reach.
     CHART_HISTORY_DEPTH: "200"
+    # The depth the chart version gate stops deepening at. The gate reads
+    # the change's OWN commit range, and that range starts at a commit the
+    # fetch may not have reached: the branch's fork point, or the merge
+    # request's diff base. The bound is ADAPTIVE — the gate says "out of
+    # reach" (exit 3) and the job deepens and asks again — so this number
+    # is where the deepening stops, not where it starts. Measured cost:
+    # ~65 MB at 200, ~86 MB at 500.
+    CHART_HISTORY_MAX_DEPTH: "500"
   before_script:
     - apk add --no-cache curl bash tar python3 py3-yaml
     # python3 + py3-yaml run scripts/ci/strict-yaml.py, the strict-parse
@@ -6251,7 +6259,43 @@ chart:lint:
     - 'if [ -n "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}" ] && [ -n "${CI_MERGE_REQUEST_PROJECT_PATH:-}" ] && [ "${CI_MERGE_REQUEST_PROJECT_PATH}" != "${CI_PROJECT_PATH:-}" ]; then git fetch --quiet --deepen="$CHART_HISTORY_DEPTH" "${CI_SERVER_URL}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "+refs/heads/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME:refs/remotes/origin/target" || git fetch --quiet --deepen="$CHART_HISTORY_DEPTH" "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "+refs/heads/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME:refs/remotes/origin/target" || echo "warning: could not fetch the target branch $CI_MERGE_REQUEST_TARGET_BRANCH_NAME from the target project"; fi'
     - git fetch --quiet --deepen=50 origin "+refs/heads/*:refs/remotes/origin/*"
     - git fetch --quiet --deepen="$CHART_HISTORY_DEPTH" origin "$CI_COMMIT_SHA" || true
-    - python3 scripts/ci/chart-version-check.py charts/genieai-umbrella
+    # The gate reads THIS change's commit range, and that range starts at
+    # a commit the fetch may not have reached: the branch's fork point (a
+    # branch pipeline) or the merge request's diff base (a merge-request
+    # pipeline). The bound was fixed at depth 50, and a branch that
+    # forked more than that back LOST its fork point: the gate fell
+    # through to comparing the last two chart commits of HEAD — a pair
+    # this change never made, and a pair that can be bumped on the other
+    # side of the history, which launders an unbumped change here into a
+    # green pipeline (#2555).
+    #
+    # The bound is ADAPTIVE now: the gate answers "out of reach" (exit 3)
+    # when the history it needs is not there yet, and the job deepens and
+    # asks again. Both fetches grow: the branch tips (the fork-point
+    # scan's candidates) and the checkout's own chain (the range's
+    # upper end). The deepening stops at CHART_HISTORY_MAX_DEPTH, and
+    # the job then fails with the knob named — a loud failure beats a
+    # verdict about a pair the change never made.
+    - |
+      set -u
+      depth=0
+      step=50
+      max="${CHART_HISTORY_MAX_DEPTH:-500}"
+      while :; do
+        status=0
+        python3 scripts/ci/chart-version-check.py charts/genieai-umbrella || status=$?
+        if [ "$status" -ne 3 ]; then
+          exit "$status"
+        fi
+        if [ $((depth + step)) -gt "$max" ]; then
+          echo "the chart version gate could not read this change's commit range within ${max} commits of history — raise CHART_HISTORY_MAX_DEPTH" >&2
+          exit 1
+        fi
+        depth=$((depth + step))
+        step=$((step * 2))
+        git fetch --quiet --deepen="$step" origin "+refs/heads/*:refs/remotes/origin/*" || true
+        git fetch --quiet --deepen="$step" origin "$CI_COMMIT_SHA" || true
+      done
     # Clearing a block must never crash the render. Helm's `null`
     # DELETES a key, so a cleared block turns the tier it controls OFF
     # (the same meaning as `enabled: false`) — and the chart degrades to
@@ -7347,6 +7391,49 @@ verify:chart-version-check:
     - if: $CI_COMMIT_BRANCH
       changes:
         paths: *chart_version_check_changes
+
+
+# The values/schema booleans gate's own paths: the gate AND the test
+# file that drives its branches — an MR that loosens the gate must run
+# the gate's tests, the property the lock checker's lane carries (#2182).
+.values_schema_bools_check_changes: &values_schema_bools_check_changes
+  [
+    "scripts/ci/values-schema-bools-check.py",
+    "scripts/ci/test_values_schema_bools_check.py",
+    ".gitlab-ci.yml"
+  ]
+
+
+# The values/schema booleans gate: values.schema.json must type every
+# boolean leaf of values.yaml (Helm's `not`/`and`/`ternary` are strict,
+# and the failure they raise names a template instead of the operator's
+# value), AND every knob the boolEnvValue helper serves must still admit
+# the string half — the quoted "true" / "false" the compose parity uses.
+# The served knobs are discovered from the templates, so the gate's
+# branches are TESTED: a resolver that stops resolving a root would
+# silently stop protecting the knobs behind it.
+verify:values-schema-bools-check:
+  stage: config
+  image: python:3.11-slim
+  interruptible: true
+  dependencies: []
+  before_script:
+    # pyyaml parses the values.yaml the gate reads.
+    - pip install --no-cache-dir "pytest==${PYTEST_VERSION}" "pyyaml==6.0.2"
+  script:
+    - python3 -m pytest "${CI_PROJECT_DIR}/scripts/ci/test_values_schema_bools_check.py" -q
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *values_schema_bools_check_changes
+    - if: $CI_COMMIT_BRANCH
+      changes:
+        paths: *values_schema_bools_check_changes
 
 
 # The SLIM locks (issue #2000) are verified for all three modules in ONE job:

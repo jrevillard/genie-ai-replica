@@ -1,12 +1,13 @@
 // Unit test of the arangodb session-store adapter with a fake db: it pins the
-// collections each query addresses (as AQL literals, never bind values), the
-// bind values, and the shapes the session service consumes.
+// collections each query addresses (inlined as AQL text, never bind values),
+// the bind values, and the shapes the session service consumes.
 const { createSessionStore } = require('../../src/adapters/arangodb/session-store');
 
 function fakeDb() {
   const cursor = { next: jest.fn(), all: jest.fn() };
-  const db = { collection: jest.fn(), query: jest.fn().mockResolvedValue(cursor) };
-  return { db, cursor };
+  const collection = { document: jest.fn(), update: jest.fn() };
+  const db = { collection: jest.fn().mockReturnValue(collection), query: jest.fn().mockResolvedValue(cursor) };
+  return { db, cursor, collection };
 }
 
 function lastQuery(db) {
@@ -27,7 +28,7 @@ describe('adapters/arangodb session-store', () => {
     expect(query.query).toContain('FOR session IN sessions');
     expect(Object.values(query.bindVars)).toContain('u1');
     expect(query.query).toMatch(/FILTER session\.endTime == null/);
-    expect(query.query).toMatch(/LIMIT 1/);
+    expect(query.query).toMatch(/LIMIT 1\b/);
   });
 
   it('answers null when no active session exists', async () => {
@@ -46,6 +47,53 @@ describe('adapters/arangodb session-store', () => {
     const query = lastQuery(db);
     expect(Object.values(query.bindVars)).toContain('u1');
     expect(Object.values(query.bindVars)).toContain('legacy-1');
+  });
+
+  it('lists the user sessions, optionally keeping only the active ones', async () => {
+    const { db, cursor } = fakeDb();
+    cursor.all.mockResolvedValue([{ _key: 's1' }]);
+
+    await expect(createSessionStore({ getDb: () => db }).findUserSessions('u1', { activeOnly: true })).resolves.toEqual(
+      [{ _key: 's1' }]
+    );
+
+    const query = lastQuery(db);
+    expect(query.query).toContain('FOR session IN sessions');
+    expect(query.query).toMatch(/FILTER session\.active == true/);
+    expect(query.query).toMatch(/SORT session\.startTime DESC/);
+  });
+
+  it('reads one session document by id', async () => {
+    const { db, collection } = fakeDb();
+    collection.document.mockResolvedValue({ _key: 's1' });
+
+    await expect(createSessionStore({ getDb: () => db }).findSession('sessions/s1')).resolves.toEqual({ _key: 's1' });
+    expect(collection.document).toHaveBeenCalledWith('sessions/s1');
+  });
+
+  it('ends an active session and reports the change', async () => {
+    const { db, collection } = fakeDb();
+    collection.document.mockResolvedValue({ _key: 's1', active: true });
+    collection.update.mockResolvedValue({ new: { _key: 's1', active: false } });
+
+    await expect(createSessionStore({ getDb: () => db }).endSession('sessions/s1')).resolves.toEqual({
+      session: { _key: 's1', active: false },
+      changed: true
+    });
+    expect(collection.update).toHaveBeenCalledWith('sessions/s1', expect.objectContaining({ active: false }), {
+      returnNew: true
+    });
+  });
+
+  it('leaves an already-inactive session untouched', async () => {
+    const { db, collection } = fakeDb();
+    collection.document.mockResolvedValue({ _key: 's1', active: false });
+
+    await expect(createSessionStore({ getDb: () => db }).endSession('sessions/s1')).resolves.toEqual({
+      session: { _key: 's1', active: false },
+      changed: false
+    });
+    expect(collection.update).not.toHaveBeenCalled();
   });
 
   it('lists at most `limit` expired sessions with the limit as a bind value', async () => {
@@ -98,6 +146,8 @@ describe('adapters/arangodb session-store', () => {
     ).resolves.toEqual(stats);
 
     const query = lastQuery(db);
+    expect(query.query).toContain('FOR session IN sessions');
+    expect(query.query).toMatch(/COLLECT WITH COUNT INTO/);
     expect(Object.values(query.bindVars)).toEqual(expect.arrayContaining(['2026-01-01', '2026-02-01']));
   });
 });

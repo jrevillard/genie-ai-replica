@@ -1,7 +1,11 @@
 // The ArangoDB connector of the session-store port. It owns the AQL; the
 // session service keeps its policy (expiration, throttled cleanup, logging).
 const { aql } = require('arangojs');
+const { literal } = require('arangojs/aql');
 const { SESSIONS_COLLECTION } = require('./collections');
+
+// Inlined as trusted AQL text: a plain interpolation would be bound as a string.
+const SESSIONS = literal(SESSIONS_COLLECTION);
 
 /**
  * @param {{getDb: () => Object, logger?: Object}} deps - resolves the live
@@ -16,8 +20,8 @@ function createSessionStore({ getDb, logger = null }) {
         ? aql`FILTER session.userId == ${userId} || session.userId == ${legacyKey}`
         : aql`FILTER session.userId == ${userId}`;
       const cursor = await getDb().query(aql`
-        // The literal, not an interpolation: arangojs would bind a string.
-        FOR session IN sessions
+        // The collection name is inlined through literal().
+        FOR session IN ${SESSIONS}
           ${userFilter}
           FILTER session.active == true
           FILTER session.endTime == null
@@ -31,8 +35,8 @@ function createSessionStore({ getDb, logger = null }) {
 
     async findExpiredSessions(expirationTime, limit) {
       const cursor = await getDb().query(aql`
-        // The literal, not an interpolation: arangojs would bind a string.
-        FOR session IN sessions
+        // The collection name is inlined through literal().
+        FOR session IN ${SESSIONS}
           FILTER session.active == true
           FILTER session.startTime < ${expirationTime}
           FILTER session.lastActiveTime == null OR session.lastActiveTime < ${expirationTime}
@@ -48,9 +52,8 @@ function createSessionStore({ getDb, logger = null }) {
         : aql`FILTER session.userId == ${userId}`;
       const activeFilter = activeOnly ? aql`FILTER session.active == true` : aql``;
       const cursor = await getDb().query(aql`
-        // The literal, not an interpolation: arangojs would bind a string.
-        // collections.js holds the shared name.
-        FOR session IN sessions
+        // The collection name is inlined through literal().
+        FOR session IN ${SESSIONS}
           ${userFilter}
           ${activeFilter}
           SORT session.startTime DESC
@@ -93,7 +96,7 @@ function createSessionStore({ getDb, logger = null }) {
 
     async removeUserSessionLinks(sessionId) {
       const cursor = await getDb().query(aql`
-        // The literal, not an interpolation: arangojs would bind a string.
+        // The collection name is inlined through literal().
         FOR edge IN userSessions
           FILTER edge._to == ${sessionId}
           REMOVE edge IN userSessions
@@ -104,7 +107,7 @@ function createSessionStore({ getDb, logger = null }) {
 
     async removeSessionQueryLinks(sessionId) {
       const cursor = await getDb().query(aql`
-        // The literal, not an interpolation: arangojs would bind a string.
+        // The collection name is inlined through literal().
         FOR edge IN sessionQueries
           FILTER edge._from == ${sessionId}
           REMOVE edge IN sessionQueries
@@ -116,28 +119,28 @@ function createSessionStore({ getDb, logger = null }) {
     async sessionStatistics(startDate, endDate) {
       const cursor = await getDb().query(aql`
         LET totalSessions = (
-          FOR session IN sessions
+          FOR session IN ${SESSIONS}
             FILTER session.startTime >= ${startDate} && session.startTime <= ${endDate}
             COLLECT WITH COUNT INTO count
             RETURN count
         )[0]
 
         LET activeSessions = (
-          FOR session IN sessions
+          FOR session IN ${SESSIONS}
             FILTER session.active == true
             COLLECT WITH COUNT INTO count
             RETURN count
         )[0]
 
         LET uniqueUsers = (
-          FOR session IN sessions
+          FOR session IN ${SESSIONS}
             FILTER session.startTime >= ${startDate} && session.startTime <= ${endDate}
             COLLECT userId = session.userId WITH COUNT INTO count
             RETURN count
         )[0]
 
         LET avgSessionDuration = (
-          FOR session IN sessions
+          FOR session IN ${SESSIONS}
             FILTER session.startTime >= ${startDate} && session.startTime <= ${endDate}
             FILTER session.endTime != null
             LET duration = DATE_DIFF(session.startTime, session.endTime, "ms")
@@ -146,7 +149,7 @@ function createSessionStore({ getDb, logger = null }) {
         )[0]
 
         LET sessionsByDevice = (
-          FOR session IN sessions
+          FOR session IN ${SESSIONS}
             FILTER session.startTime >= ${startDate} && session.startTime <= ${endDate}
             FILTER session.deviceInfo != null
             COLLECT deviceType = session.deviceInfo.type WITH COUNT INTO count

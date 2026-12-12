@@ -79,7 +79,7 @@ afterAll(() => {
   process.exit = originalExit;
 });
 
-const { createApp } = require('../index');
+const { createApp } = require('../src/host/main');
 const request = require('supertest');
 
 describe('createApp', () => {
@@ -169,7 +169,7 @@ describe('createApp', () => {
 
   describe('AC5f: import does not start server', () => {
     it('should not call app.listen() when index.js is imported', () => {
-      // If require('../index') had started the server, Jest would hang or crash.
+      // If require('../src/host/main') had started the server, Jest would hang or crash.
       // The fact that this test suite runs at all proves no server was started
       // during import (require.main === module guard prevents auto-start).
       expect(typeof createApp).toBe('function');

@@ -206,7 +206,7 @@ beforeAll(async () => {
   };
   queryService.initialized = true;
 
-  const { createApp } = require('../index');
+  const { createApp } = require('../src/host/main');
   app = createApp({ services: { queryService } });
 });
 

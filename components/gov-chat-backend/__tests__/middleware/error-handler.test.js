@@ -61,7 +61,7 @@ afterAll(() => {
   process.exit = originalExit;
 });
 
-const { AppError, NotFoundError, ForbiddenError, ValidationError } = require('../../middleware/errors');
+const { AppError, NotFoundError, ForbiddenError, ValidationError } = require('../../src/domain/errors');
 const request = require('supertest');
 const express = require('express');
 

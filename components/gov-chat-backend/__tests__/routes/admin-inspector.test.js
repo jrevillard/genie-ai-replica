@@ -247,7 +247,7 @@ describe('Query Inspector Routes', () => {
     });
 
     it('should return 404 for the typed NotFoundError the service throws', async () => {
-      const { NotFoundError } = require('../../middleware/errors');
+      const { NotFoundError } = require('../../src/domain/errors');
       queryService.getQueryInspectorDetails.mockRejectedValue(new NotFoundError('Query bad-id not found'));
 
       const response = await authGet('/api/admin/queries/inspect/bad');

@@ -104,7 +104,7 @@ afterAll(() => {
 });
 
 // Access the exported config objects directly — no capture mocking needed
-const { swaggerOptions, swaggerUiSetupOptions } = require('../index');
+const { swaggerOptions, swaggerUiSetupOptions } = require('../src/host/main');
 // File-scope binding: survives jest.resetModules() re-evaluations, so the
 // identity assert below holds regardless of test order.
 const sharedDefinition = require('../src/host/http/swagger/definition');
@@ -359,7 +359,7 @@ describe('Swagger Configuration', () => {
       setApiUrl(apiUrl);
       try {
         jest.resetModules();
-        return fn(require('../index'));
+        return fn(require('../src/host/main'));
       } finally {
         jest.resetModules();
         // Every index.js evaluation registers another module-level

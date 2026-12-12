@@ -84,9 +84,9 @@ afterAll(() => {
   process.exit = originalExit;
 });
 
-const { createApp } = require('../../index');
+const { createApp } = require('../../src/host/main');
 const request = require('supertest');
-const { AppError, NotFoundError } = require('../../middleware/errors');
+const { AppError, NotFoundError } = require('../../src/domain/errors');
 const { createValidToken } = require('../fixtures/tokens');
 const { createMockUser } = require('../fixtures/users');
 
@@ -415,7 +415,7 @@ describe('write handlers map ValidationError to 400', () => {
     it(`${verb.toUpperCase()} ${path} returns 400 on ValidationError`, async () => {
       // The service layer throws a real ValidationError; the route checks
       // the class identity with instanceof.
-      const { ValidationError } = require('../../middleware/errors');
+      const { ValidationError } = require('../../src/domain/errors');
       serviceCategoryService[serviceKey].mockRejectedValue(new ValidationError('nameEN is required'));
 
       const response = await request(app)[verb](path).set('Authorization', `Bearer ${validToken}`).send(body);
@@ -592,7 +592,7 @@ describe('expected 404 logging contract', () => {
 
   it('a typed 400 is one warn line too', async () => {
     serviceCategoryService.updateServiceWithTranslations.mockRejectedValue(
-      new (require('../../middleware/errors').ValidationError)('nameEN is required and must be a non-empty string')
+      new (require('../../src/domain/errors').ValidationError)('nameEN is required and must be a non-empty string')
     );
 
     const response = await authPut('/api/service-categories/services/svc-1', { nameEN: '' });

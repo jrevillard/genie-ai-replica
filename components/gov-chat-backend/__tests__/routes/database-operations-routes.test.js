@@ -84,7 +84,7 @@ afterAll(() => {
   process.exit = originalExit;
 });
 
-const { createApp } = require('../../index');
+const { createApp } = require('../../src/host/main');
 const request = require('supertest');
 const { createValidToken } = require('../fixtures/tokens');
 const DatabaseOperationsService = require('../../src/host/admin/database-operations-service');

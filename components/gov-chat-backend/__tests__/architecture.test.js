@@ -9,16 +9,8 @@ const path = require('path');
 const ROOT = path.resolve(__dirname, '..');
 
 // Legacy areas not yet migrated into src/. One line per area; each line is
-// removed by the MR that migrates it (final state: empty).
-const LEGACY_ALLOWLIST = [
-  'config.js',
-  'index.js',
-  'metrics.js',
-  'middleware',
-  'services',
-  'tracing.js',
-  'tracing-db.js'
-];
+// removed by the MR that migrates it. Empty is the final state.
+const LEGACY_ALLOWLIST = [];
 
 // C3 ratchet: adapter -> legacy helper edges that exist today, one per line,
 // each removed by the MR that migrates the helper. The test asserts SET
@@ -68,12 +60,12 @@ function stripComments(code) {
   return code.replace(/^\s*\/\*[\s\S]*?\*\//gm, '').replace(/^\s*\/\/.*$/gm, '');
 }
 
-function makeGate(root) {
+function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
   const src = path.join(root, 'src');
   const relRoot = (p) => path.relative(root, p).split(path.sep).join('/');
   const relSrc = (p) => path.relative(src, p).split(path.sep).join('/');
   const inZone = (r, z) => r === z || r.startsWith(z + '/');
-  const legacy = LEGACY_ALLOWLIST.map((a) => a.replace(/\.js$/, ''));
+  const legacy = allowlist.map((a) => a.replace(/\.js$/, ''));
 
   function isLegacy(p) {
     const r = relRoot(p).replace(/\.js$/, '');
@@ -303,7 +295,11 @@ describe('architecture: import boundaries', () => {
       'src/host/h.js': "require('../../services/query-service');\nrequire('../../index');\nrequire('../ports/p');\n"
     });
     try {
-      const g = makeGate(dir);
+      // The real allowlist is empty (the migration is complete), so this
+      // fixture states its own to keep the legacy-classification branch
+      // exercised: a legacy target is a root area (config.js, index.js,
+      // services/) reached from the tree.
+      const g = makeGate(dir, ['config.js', 'index.js', 'services']);
       expect(g.c1().length).toBeGreaterThan(0);
       expect(g.r1().length).toBeGreaterThan(0);
       expect(g.c2().length).toBeGreaterThan(0);

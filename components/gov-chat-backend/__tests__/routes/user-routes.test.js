@@ -93,7 +93,7 @@ afterAll(() => {
   process.exit = originalExit;
 });
 
-const { createApp } = require('../../index');
+const { createApp } = require('../../src/host/main');
 const request = require('supertest');
 const { createValidToken } = require('../fixtures/tokens');
 
@@ -317,7 +317,7 @@ describe('POST /api/me/reset-data', () => {
     // mid-session) — a NotFoundError from the service must surface as 404,
     // not as the generic 500, and must not log error-grade (alerting noise
     // for an ordinary 404 condition).
-    const { NotFoundError } = require('../../middleware/errors');
+    const { NotFoundError } = require('../../src/domain/errors');
     const { logger } = require('../../shared-lib');
     userProfileService.resetUserData.mockRejectedValue(new NotFoundError('User with ID user-123 not found'));
 
@@ -386,7 +386,7 @@ describe('POST /api/me/delete', () => {
     // mid-session) — a typed NotFoundError from the service must surface as
     // 404, not as the generic 500, and must not log error-grade (alerting
     // noise for an ordinary 404 condition).
-    const { NotFoundError } = require('../../middleware/errors');
+    const { NotFoundError } = require('../../src/domain/errors');
     const { logger } = require('../../shared-lib');
     keycloakProxyService.deleteUser.mockRejectedValue(new NotFoundError('User user-123 not found'));
 

@@ -139,7 +139,7 @@ describe('keycloak-proxy-service', () => {
 
       // #1459: the missing record must be a typed 404 (the route maps it),
       // not a generic Error that lands in the 500 catch-all.
-      const { NotFoundError } = require('../middleware/errors');
+      const { NotFoundError } = require('../src/domain/errors');
       const rejection = keycloakProxyService._resolveKeycloakUserId('missing-key');
       await expect(rejection).rejects.toBeInstanceOf(NotFoundError);
       await expect(rejection).rejects.toMatchObject({ statusCode: 404, message: expect.stringContaining('not found') });

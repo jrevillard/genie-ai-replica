@@ -110,7 +110,7 @@ beforeEach(() => {
     // The service is loaded in an isolated registry, so the error classes it
     // sees are NOT the ones the outer registry holds: `instanceof` across
     // the two boundaries is false. Capture them from inside the isolation.
-    mockErrors = require('../../middleware/errors');
+    mockErrors = require('../../src/domain/errors');
   });
   service.initialized = false;
 });

@@ -78,7 +78,7 @@ afterAll(() => {
   process.exit = originalExit;
 });
 
-const { createApp } = require('../../index');
+const { createApp } = require('../../src/host/main');
 const request = require('supertest');
 const { createValidToken, createExpiredToken } = require('../fixtures/tokens');
 const { createMockUser } = require('../fixtures/users');

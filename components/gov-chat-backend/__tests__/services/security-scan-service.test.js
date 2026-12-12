@@ -60,7 +60,7 @@ const mockAxios = jest.fn();
 mockAxios.get = jest.fn();
 jest.mock('axios', () => mockAxios);
 
-jest.mock('../../config', () => ({
+jest.mock('../../src/host/config', () => ({
   api: {
     baseUrl: 'http://localhost:3000/api',
     healthEndpoint: '/health',

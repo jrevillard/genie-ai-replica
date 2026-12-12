@@ -33,7 +33,7 @@ jest.mock('arangojs', () => ({
 
 jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });
 
-jest.mock('../../middleware/errors', () => ({
+jest.mock('../../src/domain/errors', () => ({
   NotFoundError: class NotFoundError extends Error {
     constructor(msg) {
       super(msg);

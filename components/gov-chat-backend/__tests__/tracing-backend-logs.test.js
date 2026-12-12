@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 
 test('backend tracing does not push OTLP /v1/logs (LoggerProvider gone)', () => {
-  const src = fs.readFileSync(path.resolve(__dirname, '../tracing.js'), 'utf8');
+  const src = fs.readFileSync(path.resolve(__dirname, '../src/host/tracing.js'), 'utf8');
   expect(src).not.toMatch(/OTLPLogExporter/);
   expect(src).not.toMatch(/new LoggerProvider\(/);
   expect(src).not.toMatch(/logs\.setGlobalLoggerProvider/);

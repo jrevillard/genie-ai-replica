@@ -132,7 +132,7 @@ describe('tracing.js boots and installs a baggage-carrying propagator', () => {
   it('loads with observability enabled and sends genie.query_id as baggage', () => {
     const result = runTracingBootProbe({
       componentDir: path.join(__dirname, '..'),
-      tracingFile: 'tracing.js'
+      tracingFile: path.join('src', 'host', 'tracing.js')
     });
 
     expect(result.error).toBeUndefined();

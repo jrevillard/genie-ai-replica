@@ -62,7 +62,7 @@ afterAll(() => {
   process.exit = originalExit;
 });
 
-const { createApp } = require('../../index');
+const { createApp } = require('../../src/host/main');
 const request = require('supertest');
 
 describe('security middleware', () => {
@@ -139,7 +139,7 @@ describe('security middleware', () => {
       process.env.CORS_ALLOWED_ORIGINS = 'http://localhost:5173,/\\.example\\.com$/';
       let freshApp;
       jest.isolateModules(() => {
-        freshApp = require('../../index').createApp({ services: {} });
+        freshApp = require('../../src/host/main').createApp({ services: {} });
       });
       const res = await request(freshApp).get('/').set('Origin', 'http://test.example.com');
       expect(res.status).toBe(200);

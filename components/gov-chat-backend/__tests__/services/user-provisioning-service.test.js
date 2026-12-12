@@ -74,16 +74,13 @@ afterEach(() => {
 
 describe('UserProvisioningService', () => {
   describe('initialize', () => {
-    it('should not crash when the index cannot be ensured (fresh, unmigrated database)', async () => {
-      mockDb.collection = jest.fn().mockReturnValue({
-        ensureIndex: jest.fn().mockRejectedValue(new Error('collection users not found'))
-      });
+    it('creates no schema at boot (the erased_key index is the migrate tier\'s)', async () => {
+      // #2457: with a least-privilege credential, a boot-time ensureIndex is
+      // refused at runtime (error 11). initialize() must not attempt DDL.
+      const ensureIndex = jest.fn();
+      mockDb.collection = jest.fn().mockReturnValue({ ensureIndex });
       await expect(userProvisioningService.initialize()).resolves.not.toThrow();
-      const { logger } = require('../../shared-lib');
-      expect(logger.warn).toHaveBeenCalledWith(
-        expect.stringContaining('Failed to ensure erased_key index'),
-        expect.any(Object)
-      );
+      expect(ensureIndex).not.toHaveBeenCalled();
     });
 
     it('should set initialized flag and log completion', async () => {

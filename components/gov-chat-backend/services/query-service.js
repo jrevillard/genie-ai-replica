@@ -409,43 +409,9 @@ class QueryService {
     try {
       this.db = await this.dbService.getConnection('default');
       this.queries = this.db.collection('queries');
-      // #2434 — the sticky lookup full-scans this collection without the
-      // compound index (EXPLAIN on a 412-row local collection: estimated
-      // cost 4097 unindexed vs 14 indexed, NO SortNode on the indexed plan —
-      // the index serves the equality filter AND the timestamp DESC sort).
-      // Ensured at boot, the erased_key precedent (userProvisioningService):
-      // operators never re-run migrations, so the migration + schema entries
-      // alone would leave running deployments on the unbounded scan. NOT
-      // sparse: the AQL binds `userId || null`, and a sparse index may be
-      // skipped where the optimizer cannot prove the bound non-null.
-      // THE SAME five keys as the 002 migration entry and the schema
-      // snapshot — ensureIndex-by-name silently keeps a mismatched
-      // definition if the surfaces drift (002's own warning).
-      try {
-        await this.queries.ensureIndex({
-          type: 'persistent',
-          fields: ['sessionId', 'userId', 'timestamp'],
-          unique: false,
-          sparse: false,
-          deduplicate: false,
-          name: 'idx_queries_sessionId_userId_timestamp'
-        });
-      } catch (indexError) {
-        // A missing queries collection (fresh, not-yet-migrated database) or
-        // an unreachable ArangoDB must not crash the boot — initialize()
-        // never rejected for an index before. Only the lookup speed
-        // degrades until the next successful boot.
-        // On a grown collection the foreground build can outlive (or time
-        // out) this request while the SERVER-SIDE build keeps running — the
-        // next boot then confirms the index. Name both halves of that truth:
-        // the degraded reads now, AND the build that may still be completing.
-        logger.warn(
-          'QueryService.sticky_index_ensure_failed — sticky lookups full-scan until next boot (a server-side build may still be completing; the next boot confirms)',
-          {
-            error: indexError.message
-          }
-        );
-      }
+      // The sticky lookup's compound index (#2434) is the migrate tier's
+      // (scripts/provision/ddl/backend.js): a boot-time ensure needs DDL
+      // rights the serving ArangoDB credential does not hold (#2457).
       this.serviceCategories = this.db.collection('serviceCategories');
       this.serviceCategoryTranslations = this.db.collection('serviceCategoryTranslations');
       this.serviceTranslations = this.db.collection('serviceTranslations');

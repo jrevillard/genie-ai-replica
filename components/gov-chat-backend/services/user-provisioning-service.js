@@ -300,36 +300,14 @@ const userProvisioningService = {
   },
 
   /**
-   * One-time schema initialization — ensures indexes and drops legacy indexes.
-   * Called once at application startup from initializeServices().
+   * One-time initialization. Called once at application startup from
+   * initializeServices(). Creates no schema: the erased_key index is the
+   * migrate tier's (scripts/provision/ddl/backend.js), because a boot-time
+   * ensure needs DDL rights the serving ArangoDB credential does not hold
+   * (#2457).
    */
   async initialize() {
     if (_initialized) return;
-    // Erasure tombstone lookup index. NOT sparse: the optimizer cannot prove
-    // a bound equality value is non-null, so a sparse index may be skipped and
-    // the lookup degrade to a full scan. (A non-sparse persistent index does
-    // index documents lacking the field as null — sparse is the variant that
-    // excludes them — which is why the explicit choice matters here.) Ensured
-    // here (idempotent, boot-time) rather than only in the migration script so
-    // existing deployments pick it up without an ops step.
-    try {
-      const db = await dbService.getConnection('default');
-      await db.collection('users').ensureIndex({
-        type: 'persistent',
-        fields: ['erased_key'],
-        unique: false,
-        name: 'idx_users_erased_key'
-      });
-    } catch (indexError) {
-      // A missing users collection (fresh, not-yet-migrated database), an
-      // unreachable ArangoDB or any other boot-time hiccup must not crash the
-      // boot — initialize() never rejected before this index existed. The
-      // tombstone protection is unaffected; only the lookup speed degrades
-      // until the next successful boot.
-      logger.warn('[UserProvisioning] Failed to ensure erased_key index — tombstone lookups scan until next boot', {
-        error: indexError.message
-      });
-    }
     // Set only after initialization completed — a failed initialize must be
     // retryable, not permanently skipped by the flag.
     _initialized = true;

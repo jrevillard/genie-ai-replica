@@ -1,0 +1,97 @@
+{
+  "_comment": "Per-service ArangoDB users (ADR agentic-018 T15, #2457). Read by 2026-12-12-service-users.js and by the deployment templates (compose env rows, chart arangoCredentials values). database 'corpus' resolves at run time from ARANGO_DB. ddl true: the owner's schema is created by this tier's ddl/<owner>.js. databaseGrant: the database-level access level (default ro); an owner keeps rw only while its DDL or its ingest-time schema creation needs it - measured on ArangoDB 3.12, collection-level rw never allows create/rename/index. collections: the serving grants, collection -> 'rw' | 'ro'.",
+  "users": {
+    "backend": {
+      "passwordEnv": "BACKEND_ARANGO_PASSWORD",
+      "ddl": true,
+      "ddlModule": "ddl/backend.js",
+      "collections": {
+        "users": "rw",
+        "sessions": "rw",
+        "sessionQueries": "rw",
+        "userSessions": "rw",
+        "conversations": "rw",
+        "messages": "rw",
+        "userConversations": "rw",
+        "conversationCategories": "rw",
+        "conversationFiles": "rw",
+        "queryMessages": "rw",
+        "queries": "rw",
+        "serviceCategories": "rw",
+        "services": "rw",
+        "queryCategories": "rw",
+        "categoryServices": "rw",
+        "serviceCategoryTranslations": "rw",
+        "serviceTranslations": "rw",
+        "serviceCategoryTranslationsEdge": "rw",
+        "serviceTranslationsEdge": "rw",
+        "folders": "rw",
+        "userFolders": "rw",
+        "folderConversations": "rw",
+        "analytics": "rw",
+        "events": "rw",
+        "weatherRequests": "rw",
+        "files": "ro",
+        "labels": "ro",
+        "ingestion_log": "ro",
+        "crawl_job": "ro",
+        "crawl_log": "ro",
+        "crawl_metrics": "ro"
+      }
+    },
+    "document-repository": {
+      "passwordEnv": "DOCUMENT_REPOSITORY_ARANGO_PASSWORD",
+      "ddl": true,
+      "ddlModule": "ddl/document-repository.js",
+      "collections": {
+        "files": "rw",
+        "crawl_job": "rw",
+        "crawl_log": "rw",
+        "crawl_metrics": "rw",
+        "ingestion_log": "rw",
+        "labels": "rw"
+      }
+    },
+    "dataprep": {
+      "passwordEnv": "DATAPREP_ARANGO_PASSWORD",
+      "ddl": false,
+      "databaseGrant": "rw",
+      "collections": {
+        "files": "ro",
+        "ingestion_log": "ro"
+      }
+    },
+    "retrieval-service": {
+      "passwordEnv": "RETRIEVAL_SERVICE_ARANGO_PASSWORD",
+      "ddl": false,
+      "databaseGrant": "ro",
+      "collections": {}
+    },
+    "okf-server": {
+      "passwordEnv": "OKF_SERVER_ARANGO_PASSWORD",
+      "ddl": true,
+      "ddlModule": "ddl/okf-server.js",
+      "databaseGrant": "rw",
+      "collections": {
+        "files": "ro",
+        "okf_repositories": "rw",
+        "okf_concepts_meta": "rw",
+        "okf_audit_logs": "rw",
+        "okf_sources": "rw",
+        "okf_versions": "rw",
+        "okf_bundle_manifest": "rw",
+        "okf_system_config": "rw",
+        "okf_pii_scan_runs": "rw",
+        "okf_evaluation_contexts": "rw",
+        "okf_head_tuning_ledger": "rw",
+        "okf_async_jobs": "rw",
+        "okf_conversion_arms": "rw",
+        "okf_repo_frontmatter": "rw",
+        "okf_repo_frontmatter_summary": "rw",
+        "okf_model_configs": "rw",
+        "okf_studio_drafts": "rw",
+        "okf_head_test_runs": "rw"
+      }
+    }
+  }
+}

@@ -3,8 +3,8 @@
 const { randomUUID } = require('crypto');
 const { logger, dbService, erasureTombstoneKey } = require('../shared-lib');
 const { createRedisCacheClient } = require('../src/adapters/redis/cache-client');
-const { createUserDeletionStore } = require('../src/adapters/arangodb/user-deletion-store');
-const { createUserProvisioningStore } = require('../src/adapters/arangodb/user-provisioning-store');
+const userDeletionStoreAdapter = require('../src/adapters/arangodb/user-deletion-store');
+const userProvisioningStoreAdapter = require('../src/adapters/arangodb/user-provisioning-store');
 const keycloakAuthService = require('./keycloak-auth-service');
 
 /**
@@ -94,7 +94,7 @@ let _deletionStores = new WeakMap();
 function deletionStoreFor(db) {
   let store = _deletionStores.get(db);
   if (!store) {
-    store = createUserDeletionStore({ getDb: () => db });
+    store = userDeletionStoreAdapter.createUserDeletionStore({ getDb: () => db });
     for (const method of USER_DELETION_STORE_METHODS) {
       if (typeof store[method] !== 'function') {
         throw new TypeError(`user-deletion-store does not implement the port (${method})`);
@@ -115,7 +115,7 @@ let _provisioningStores = new WeakMap();
 function provisioningStoreFor(db) {
   let store = _provisioningStores.get(db);
   if (!store) {
-    store = createUserProvisioningStore({ getDb: () => db });
+    store = userProvisioningStoreAdapter.createUserProvisioningStore({ getDb: () => db });
     for (const method of USER_PROVISIONING_STORE_METHODS) {
       if (typeof store[method] !== 'function') {
         throw new TypeError(`user-provisioning-store does not implement the port (${method})`);
@@ -341,7 +341,7 @@ const userProvisioningService = {
     // excludes them — which is why the explicit choice matters here.) Ensured
     // here (idempotent, boot-time) rather than only in the migration script so
     // existing deployments pick it up without an ops step.
-    let bootDb = null;
+    let bootDb = {};
     try {
       bootDb = await dbService.getConnection('default');
       await bootDb.collection('users').ensureIndex({
@@ -362,10 +362,8 @@ const userProvisioningService = {
     }
     // A connector missing a port member fails the boot here, not the first
     // request: the stores are shape-checked when they are wired.
-    if (bootDb) {
-      deletionStoreFor(bootDb);
-      provisioningStoreFor(bootDb);
-    }
+    deletionStoreFor(bootDb);
+    provisioningStoreFor(bootDb);
     // Set only after initialization completed — a failed initialize must be
     // retryable, not permanently skipped by the flag.
     _initialized = true;

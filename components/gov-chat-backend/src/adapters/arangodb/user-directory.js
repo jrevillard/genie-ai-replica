@@ -2,6 +2,7 @@
 // `users` collection name and the admin user projection; the admin service
 // keeps its pagination policy, logging and response assembly.
 
+const { aql } = require('arangojs');
 const { drain } = require('./cursor');
 const { BUILTIN_ROLES, BUILTIN_ROLE_PREFIX } = require('../../domain/user/keycloak-roles');
 
@@ -96,6 +97,17 @@ function createUserDirectory({ getDb }) {
 
     countNewUsersInLastMonth() {
       return count(COUNT_NEW_USERS_AQL);
+    },
+
+    async findIdentity(userKey) {
+      const cursor = await getDb().query(aql`
+        FOR u IN users
+          FILTER u._key == ${userKey}
+          RETURN { sub: u.sub, issSub: u.iss_sub }
+      `);
+      const user = await cursor.next();
+      if (!user) return null;
+      return { sub: user.sub || null, issSub: user.issSub || null };
     },
 
     async listRecentlyUpdatedUsers(limit) {

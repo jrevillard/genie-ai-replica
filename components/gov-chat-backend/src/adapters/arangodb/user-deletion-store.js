@@ -28,6 +28,40 @@ function createUserDeletionStore({ getDb }) {
       await getDb().query(aql`REMOVE { _key: ${userKey} } IN users`);
     },
 
+    async eraseUser(userKey, erasedKey, sectionNulls) {
+      // Tombstone digest contract: shared/lib/erasure-tombstone.js.
+      // The tombstone digest is written BEFORE iss_sub is nulled, so
+      // provisioning can recognize and refuse the erased subject instead of
+      // re-INSERTing it from the still-valid token. On an already-erased
+      // document (erasedKey null) the existing tombstone is kept -- nulling
+      // it would destroy the protection on an idempotent re-delete.
+      await getDb().query(aql`
+        FOR u IN users
+          FILTER u._key == ${userKey}
+          UPDATE u WITH MERGE({
+            deleted: true,
+            erased_key: ${erasedKey} == null ? u.erased_key : ${erasedKey},
+            erasedAt: DATE_ISO8601(DATE_NOW()),
+            updatedAt: DATE_ISO8601(DATE_NOW()),
+            email: null,
+            name: null,
+            sub: null,
+            iss: null,
+            iss_sub: null,
+            roles: [],
+            active: false
+          }, ${sectionNulls}) IN users
+      `);
+    },
+
+    async removeDuplicatesByIssSub(issSub, userKey) {
+      await getDb().query(aql`
+        FOR u IN users
+          FILTER u.iss_sub == ${issSub} AND u._key != ${userKey}
+          REMOVE u IN users
+      `);
+    },
+
     async markDeleted(issSub, at) {
       const cursor = await getDb().query(aql`
         FOR u IN users

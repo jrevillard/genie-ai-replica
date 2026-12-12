@@ -42,8 +42,8 @@ const BACKEND_DECISION = Object.freeze({
  *   GPU API (a GPU node host, or an explicit translation endpoint).
  * @param {string} [config.requestedBackend] - TRANSLATION_BACKEND as the
  *   deployment set it. Undefined or empty means `auto`, the same default the
- *   service applies when it reads the environment; any other non-string
- *   (null included) is refused rather than guessed.
+ *   service applies when it reads the environment; any other value
+ *   (null included) is matched exactly and refused if unknown.
  * @returns {string} One of the BACKEND_DECISION values. Called with no
  *   argument at all, the defaults (no GPU API named, `auto`) yield
  *   BACKEND_DECISION.PROBE_GPU_THEN_CPU. BACKEND_DECISION.INVALID is the

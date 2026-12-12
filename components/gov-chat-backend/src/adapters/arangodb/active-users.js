@@ -19,6 +19,24 @@ const COUNT_UNIQUE_ACTIVE_USERS_AQL = `
  */
 function createActiveUsers({ getDb }) {
   return {
+    async countActiveUsersInLastDay() {
+      // The literal collection: an interpolated name would become a bind
+      // value (and the ArcadeDB translator needs the literal).
+      const [total] = await drain(
+        getDb(),
+        `
+        LET oneDayAgo = DATE_SUBTRACT(DATE_NOW(), 1, "day")
+        RETURN LENGTH(
+          FOR s IN sessions
+            FILTER s.startTime >= oneDayAgo OR s.active == true
+            COLLECT userId = s.userId
+            RETURN 1
+        )
+      `
+      );
+      return total ?? 0;
+    },
+
     async countUniqueActiveUsers(startDate, endDate = null) {
       // One aggregate row: the shared drainer is enough.
       const [total] = await drain(getDb(), COUNT_UNIQUE_ACTIVE_USERS_AQL, { startDate, endDate });

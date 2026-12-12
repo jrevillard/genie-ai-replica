@@ -14,4 +14,7 @@
 //   bound open. An empty result yields 0.
 //
 // Implemented by the arangodb connector; injected by the host.
+// @property {() => Promise<number>} countActiveUsersInLastDay
+//   The admin dashboard's other definition: a distinct user with a session
+//   started in the last day OR a session still marked active.
 module.exports = {};

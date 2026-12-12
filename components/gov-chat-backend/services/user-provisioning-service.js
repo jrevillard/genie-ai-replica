@@ -1,10 +1,10 @@
 'use strict';
 
-const { aql } = require('arangojs');
 const { randomUUID } = require('crypto');
 const { logger, dbService, erasureTombstoneKey } = require('../shared-lib');
 const { createRedisCacheClient } = require('../src/adapters/redis/cache-client');
 const { createUserDeletionStore } = require('../src/adapters/arangodb/user-deletion-store');
+const { createUserProvisioningStore } = require('../src/adapters/arangodb/user-provisioning-store');
 const keycloakAuthService = require('./keycloak-auth-service');
 
 /**
@@ -82,7 +82,13 @@ function getDb() {
  * (a WeakMap, so a fresh handle in a test or a reconnect gets its own) and
  * shape-checked when it is wired (the sibling services' lifecycle).
  */
-const USER_DELETION_STORE_METHODS = ['findErasedTombstone', 'removeUser', 'markDeleted'];
+const USER_DELETION_STORE_METHODS = [
+  'findErasedTombstone',
+  'isSoftDeleted',
+  'findSoftDeletedUser',
+  'removeUser',
+  'markDeleted'
+];
 let _deletionStores = new WeakMap();
 
 function deletionStoreFor(db) {
@@ -95,6 +101,27 @@ function deletionStoreFor(db) {
       }
     }
     _deletionStores.set(db, store);
+  }
+  return store;
+}
+
+/**
+ * The user-provisioning-store port's connector, one per resolved Arango handle
+ * (a WeakMap, like the deletion store's) and shape-checked when it is wired.
+ */
+const USER_PROVISIONING_STORE_METHODS = ['findLegacyUserByEmail', 'adoptLegacyUser', 'saveProvisionedUser'];
+let _provisioningStores = new WeakMap();
+
+function provisioningStoreFor(db) {
+  let store = _provisioningStores.get(db);
+  if (!store) {
+    store = createUserProvisioningStore({ getDb: () => db });
+    for (const method of USER_PROVISIONING_STORE_METHODS) {
+      if (typeof store[method] !== 'function') {
+        throw new TypeError(`user-provisioning-store does not implement the port (${method})`);
+      }
+    }
+    _provisioningStores.set(db, store);
   }
   return store;
 }
@@ -166,15 +193,7 @@ async function isSoftDeleted(cachedUser) {
   try {
     const work = (async () => {
       const db = await getDb();
-      const cursor = await db.query(aql`
-        FOR u IN users
-          FILTER u._key == ${cachedUser._key} AND u.deleted == true AND u.iss_sub != null
-          LIMIT 1
-          RETURN u._key
-      `);
-      // arangojs resolves an exhausted cursor's next() with undefined, not
-      // null — a truthy check is what the driver contract wants
-      return !!(await cursor.next());
+      return deletionStoreFor(db).isSoftDeleted(cachedUser._key);
     })();
     const outcome = await Promise.race([work, deadline]);
     if (outcome === 'deadline') {
@@ -294,6 +313,7 @@ const userProvisioningService = {
     _locks.clear();
     _dbPromise = null;
     _deletionStores = new WeakMap();
+    _provisioningStores = new WeakMap();
     _lastRevalWarnAt = 0;
     _initialized = false;
     _cacheEpoch = 0;
@@ -550,14 +570,7 @@ const userProvisioningService = {
     // update it with iss_sub so the UPSERT below finds and updates it
     // instead of inserting a duplicate.
     if (profile.email) {
-      const legacyCursor = await db.query(
-        aql`
-          FOR u IN users
-            FILTER u.email == ${profile.email} AND u.iss_sub == null
-            RETURN u
-        `
-      );
-      const legacyUser = await legacyCursor.next();
+      const legacyUser = await provisioningStoreFor(db).findLegacyUserByEmail(profile.email);
       if (legacyUser) {
         if (legacyUser.deleted === true) {
           // Migrating a soft-deleted legacy document IS a reactivation — the
@@ -569,24 +582,15 @@ const userProvisioningService = {
           }
         }
         logger.info(`[UserProvisioning] Migrating legacy user ${legacyUser._key} → iss_sub: ${issSub}`);
-        await db.query(
-          aql`
-            FOR u IN users
-              FILTER u._key == ${legacyUser._key}
-              UPDATE u WITH {
-                iss_sub: ${issSub},
-                iss: ${decodedToken.iss},
-                sub: ${decodedToken.sub},
-                name: ${profile.name || legacyUser.name || null},
-                emailVerified: ${profile.emailVerified},
-                roles: ${profile.roles},
-                active: true,
-                deleted: false,
-                deletedAt: null,
-                updatedAt: ${now}
-              } IN users
-          `
-        );
+        await provisioningStoreFor(db).adoptLegacyUser(legacyUser._key, {
+          issSub,
+          issuer: decodedToken.iss,
+          subject: decodedToken.sub,
+          name: profile.name || legacyUser.name || null,
+          emailVerified: profile.emailVerified,
+          roles: profile.roles,
+          at: now
+        });
         // Evict this iss_sub's cache line so the UPSERT's own cache write
         // reflects the migrated profile. Plain delete: this is the provision's
         // own eviction — no epoch bump, or the wrapper would treat its own
@@ -596,14 +600,7 @@ const userProvisioningService = {
     }
 
     // Check if user exists and is soft-deleted before upserting
-    const checkCursor = await db.query(
-      aql`
-        FOR u IN users
-          FILTER u.iss_sub == ${issSub} AND u.deleted == true
-          RETURN u
-      `
-    );
-    const deletedUser = await checkCursor.next();
+    const deletedUser = await deletionStoreFor(db).findSoftDeletedUser(issSub);
     const isReactivation = !!deletedUser;
     if (isReactivation) {
       const refused = await gateReactivation(authContext, issSub, deletedUser, epochAtStart, 'Reactivation');
@@ -631,22 +628,13 @@ const userProvisioningService = {
       ...(isReactivation ? { deleted: false, deletedAt: null, active: true } : {})
     };
 
-    const cursor = await db.query(
-      aql`
-        UPSERT { iss_sub: ${issSub} }
-        INSERT ${newDoc}
-        UPDATE ${updateDoc} IN users
-        RETURN { new: NEW, old: OLD }
-      `
-    );
+    const result = await provisioningStoreFor(db).saveProvisionedUser(issSub, newDoc, updateDoc);
 
-    const result = await cursor.next();
-
-    if (!result || !result.new) {
+    if (!result || !result.user) {
       throw new Error('User provisioning returned no result');
     }
 
-    const user = result.new;
+    const user = result.user;
 
     // Re-run the tombstone lookup on EVERY provision result: the erasure may
     // have committed between the entry check and this UPSERT (the #1440 race
@@ -679,7 +667,7 @@ const userProvisioningService = {
     }
 
     // Log differentiated events
-    if (!isReactivation && !result.old) {
+    if (!isReactivation && result.created) {
       logger.info(`[UserProvisioning] User provisioned: ${issSub}`);
     } else if (!isReactivation) {
       logger.info(`[UserProvisioning] User profile updated: ${issSub}`);

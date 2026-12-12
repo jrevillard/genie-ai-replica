@@ -26,6 +26,41 @@ describe('adapters/arangodb user-deletion-store', () => {
     await expect(createUserDeletionStore({ getDb: () => db }).findErasedTombstone('d')).resolves.toBeNull();
   });
 
+  it('detects an in-place soft-delete by key and excludes an erased identity', async () => {
+    const { db, query } = fakeDb('u1');
+
+    await expect(createUserDeletionStore({ getDb: () => db }).isSoftDeleted('u1')).resolves.toBe(true);
+
+    const [template] = query.mock.calls[0];
+    expect(template.query).toContain('u._key == ');
+    expect(template.query).toContain('u.deleted == true AND u.iss_sub != null');
+    expect(template.query).toContain('LIMIT 1');
+    expect(template.query).toContain('RETURN u._key');
+    expect(Object.values(template.bindVars)).toContain('u1');
+  });
+
+  it('answers false when the document is not soft-deleted', async () => {
+    const { db } = fakeDb(undefined);
+    await expect(createUserDeletionStore({ getDb: () => db }).isSoftDeleted('u1')).resolves.toBe(false);
+  });
+
+  it('finds the soft-deleted document of an identity', async () => {
+    const doc = { _key: 'u1', iss_sub: 'iss#sub', deleted: true };
+    const { db, query } = fakeDb(doc);
+
+    await expect(createUserDeletionStore({ getDb: () => db }).findSoftDeletedUser('iss#sub')).resolves.toBe(doc);
+
+    const [template] = query.mock.calls[0];
+    expect(template.query).toContain('u.iss_sub == ');
+    expect(template.query).toContain('u.deleted == true');
+    expect(Object.values(template.bindVars)).toContain('iss#sub');
+  });
+
+  it('answers null when no soft-deleted document matches', async () => {
+    const { db } = fakeDb(undefined);
+    await expect(createUserDeletionStore({ getDb: () => db }).findSoftDeletedUser('iss#sub')).resolves.toBeNull();
+  });
+
   it('removes the document by key', async () => {
     const { db, query } = fakeDb(undefined);
 

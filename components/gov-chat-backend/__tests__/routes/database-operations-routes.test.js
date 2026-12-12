@@ -46,7 +46,7 @@ jest.mock('../../src/host/identity/session-service', () => ({
   createSession: jest.fn()
 }));
 jest.mock('../../src/host/chat/translation-service', () => ({}));
-jest.mock('../../services/logs-service', () => ({}));
+jest.mock('../../src/host/admin/logs-service', () => ({}));
 jest.mock('../../services/security-scan-service', () => ({}));
 
 // Mock swagger dependencies

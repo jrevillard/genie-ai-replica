@@ -26,9 +26,9 @@ jest.mock('../../services/admin-dashboard-service', () => {
   }));
 });
 
-jest.mock('../../services/logs-service', () => {
+jest.mock('../../src/host/admin/logs-service', () => {
   // The module's exports ARE the singleton instance (the production
-  // code at services/logs-service.js:989 uses `module.exports =
+  // code at src/host/admin/logs-service.js uses `module.exports =
   // logsService`). adminController no longer constructs a fresh
   // instance — it consumes the singleton directly. Mock the same
   // shape: a plain object exposing the singleton's public methods.
@@ -221,7 +221,7 @@ describe('adminController', () => {
       });
 
       it('should return 500 on error', async () => {
-        const LogsService = require('../../services/logs-service');
+        const LogsService = require('../../src/host/admin/logs-service');
         jest.spyOn(LogsService, 'init').mockRejectedValueOnce(new Error('Summary failed'));
 
         await adminController.getLogsSummary(req, res);
@@ -244,7 +244,7 @@ describe('adminController', () => {
       });
 
       it('should return 500 on error', async () => {
-        const LogsService = require('../../services/logs-service');
+        const LogsService = require('../../src/host/admin/logs-service');
         jest.spyOn(LogsService, 'init').mockRejectedValueOnce(new Error('Search failed'));
 
         await adminController.searchLogs(req, res);
@@ -268,7 +268,7 @@ describe('adminController', () => {
       });
 
       it('should return 500 on error', async () => {
-        const LogsService = require('../../services/logs-service');
+        const LogsService = require('../../src/host/admin/logs-service');
         jest.spyOn(LogsService, 'init').mockRejectedValueOnce(new Error('Debug failed'));
 
         await adminController.debugYesterdayLogs(req, res);

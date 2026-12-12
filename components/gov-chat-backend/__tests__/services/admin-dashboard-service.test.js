@@ -1334,7 +1334,7 @@ describe('AdminDashboardService', () => {
 // This is host-timezone sensitive — production containers run UTC and hide
 // the split, so the assertion here is the only guard for a UTC+2 dev box.
 describe('_yesterdayRange agrees with the LogsService window', () => {
-  const logsService = require('../../services/logs-service');
+  const logsService = require('../../src/host/admin/logs-service');
 
   it('resolves yesterday to the local calendar day, like the log list', () => {
     const { start, end } = adminDashboardService._yesterdayRange();

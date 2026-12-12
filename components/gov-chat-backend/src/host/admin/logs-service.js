@@ -1,4 +1,4 @@
-// components/gov-chat-backend/services/logs-service.js
+// components/gov-chat-backend/src/host/admin/logs-service.js
 //
 // VictoriaLogs single-channel rewrite (T0-T8): every public log API
 // (`getLogsInRange`, `getLogsSummary`, `searchLogs`, `getDebugYesterday`,
@@ -9,11 +9,11 @@
 // escape hatch.
 'use strict';
 
-const { runInBackgroundSpan } = require('../shared-lib/tracing-background');
+const { runInBackgroundSpan } = require('../../../shared-lib/tracing-background');
 
-const { logger } = require('../shared-lib');
-const { isValidDateStr } = require('../src/domain/security/path-sanitizer');
-const logReader = require('../src/adapters/victorialogs/log-reader');
+const { logger } = require('../../../shared-lib');
+const { isValidDateStr } = require('../../domain/security/path-sanitizer');
+const logReader = require('../../adapters/victorialogs/log-reader');
 
 // Canonical log-type patterns used by `_getLogsSummaryFromVL()` to
 // project a summary rollup. Hoisted to module scope so the constant
@@ -1315,9 +1315,8 @@ const logsService = runInBackgroundSpan('service.init.logs', () => LogsService.g
 // inlined on the singleton instance, then never mutated. The previous
 // `module.exports.LogsService = LogsService` post-assignment was a
 // jest.doMock race: jest captures the export snapshot at the moment
-// the test calls `jest.doMock('./services/logs-service', ...)`, and
-// the post-assignment was sometimes applied AFTER the snapshot — so
-// `require('./services/logs-service').LogsService` resolved to
+// the test calls `jest.doMock` on this module, and
+// the mocked `LogsService` export resolved to
 // `undefined` in some test files. Setting every named export in the
 // initial object literal eliminates the race (the snapshot always
 // sees the complete shape).

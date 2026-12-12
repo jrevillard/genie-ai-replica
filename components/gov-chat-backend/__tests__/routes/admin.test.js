@@ -35,8 +35,8 @@ jest.mock('../../services/admin-dashboard-service', () => ({
 
 // Mock logsService — VlUnavailableError must be a real class so the route
 // test can `new VlUnavailableError(...)` and assert the 503 envelope shape.
-jest.mock('../../services/logs-service', () => {
-  const { VlUnavailableError } = jest.requireActual('../../services/logs-service');
+jest.mock('../../src/host/admin/logs-service', () => {
+  const { VlUnavailableError } = jest.requireActual('../../src/host/admin/logs-service');
   return {
     getLogsSummary: jest.fn(),
     VlUnavailableError
@@ -103,7 +103,7 @@ const { createValidToken } = require('../fixtures/tokens');
 // Get references to mocked modules
 const { keycloakAuthMiddleware } = require('../../src/host/http/middleware/keycloak-auth-middleware');
 const adminService = require('../../services/admin-dashboard-service');
-const logsService = require('../../services/logs-service');
+const logsService = require('../../src/host/admin/logs-service');
 const securityScanService = require('../../services/security-scan-service');
 
 const validToken = createValidToken();
@@ -321,7 +321,7 @@ describe('AC3: Log management endpoints', () => {
       // `{error: 'vl_unreachable', message}` envelope. The global error
       // middleware at `index.js` reads `err.statusCode` + `err.body` and
       // renders the response verbatim.
-      const { VlUnavailableError } = require('../../services/logs-service');
+      const { VlUnavailableError } = require('../../src/host/admin/logs-service');
       const err = new VlUnavailableError('VictoriaLogs is currently unreachable');
       logsService.getLogsSummary.mockRejectedValue(err);
 
@@ -461,7 +461,7 @@ describe('AC4: Security endpoints', () => {
       // catch at `admin-routes.js` reads `err.statusCode` + `err.body`
       // and renders the response verbatim (parallel to the global error
       // middleware at `index.js`).
-      const { VlUnavailableError } = require('../../services/logs-service');
+      const { VlUnavailableError } = require('../../src/host/admin/logs-service');
       const err = new VlUnavailableError('VictoriaLogs is currently unreachable');
       securityScanService.runSecurityScan.mockRejectedValue(err);
 

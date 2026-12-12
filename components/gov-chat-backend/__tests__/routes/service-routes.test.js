@@ -43,7 +43,7 @@ jest.mock('../../src/host/identity/session-service', () => ({
   createSession: jest.fn()
 }));
 jest.mock('../../src/host/chat/translation-service', () => ({}));
-jest.mock('../../services/logs-service', () => ({
+jest.mock('../../src/host/admin/logs-service', () => ({
   getLogsSummary: jest.fn()
 }));
 jest.mock('../../services/security-scan-service', () => ({

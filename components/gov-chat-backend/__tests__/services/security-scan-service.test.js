@@ -643,7 +643,7 @@ describe('SecurityScanService', () => {
       // the health probe. Swallowing this produced an empty finding set
       // and `skipped: false`, which the caller renders as
       // `status: 'completed'` — a clean scan that queried nothing.
-      const { VlUnavailableError } = require('../../services/logs-service');
+      const { VlUnavailableError } = require('../../src/host/admin/logs-service');
       const outage = Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
       const mockLogsService = {
         _getVlClient: jest.fn().mockResolvedValue({ query: jest.fn().mockRejectedValue(outage) })
@@ -657,7 +657,7 @@ describe('SecurityScanService', () => {
     });
 
     it('aborts on a 5xx from VL mid-scan', async () => {
-      const { VlUnavailableError } = require('../../services/logs-service');
+      const { VlUnavailableError } = require('../../src/host/admin/logs-service');
       const upstream = Object.assign(new Error('upstream failure'), { response: { status: 502 } });
       const mockLogsService = {
         _getVlClient: jest.fn().mockResolvedValue({ query: jest.fn().mockRejectedValue(upstream) })
@@ -686,7 +686,7 @@ describe('SecurityScanService', () => {
       // (the inline catch at admin-routes.js:272 reads err.statusCode +
       // err.body verbatim). Without this conversion, VL outage would
       // surface as 500 generic — defeating the F4 typed-error contract.
-      const { VlUnavailableError } = require('../../services/logs-service');
+      const { VlUnavailableError } = require('../../src/host/admin/logs-service');
       const err = Object.assign(new Error('connect ECONNREFUSED'), {
         code: 'ECONNREFUSED'
       });

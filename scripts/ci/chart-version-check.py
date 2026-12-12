@@ -170,6 +170,27 @@ def branch_fork_point():
     return maximal[0]
 
 
+def ancestry_cut(sha):
+    """True when the commit's own ancestry is cut short (a shallow root).
+
+    The diff-base range EXCLUDES the base's ancestors. When that set is
+    cut, the range also carries the shared history between the base and
+    the fork point — the cross-branch laundering the diff-base path
+    exists to prevent — and the read still SUCCEEDS, so the gate cannot
+    tell a complete range from a truncated one. A base that is still a
+    shallow root is exactly that case: the checkout does not carry the
+    history the range needs, and the gate cannot certify what it read.
+    """
+    rc, path = git("rev-parse", "--git-path", "shallow")
+    if rc != 0 or not path:
+        return False
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return sha in {line.strip() for line in handle}
+    except OSError:
+        return False
+
+
 def chart_commits():
     """The chart-touching commits of THIS change, newest first.
 
@@ -186,6 +207,12 @@ def chart_commits():
     """
     base = os.environ.get("CI_MERGE_REQUEST_DIFF_BASE_SHA")
     if base:
+        if ancestry_cut(base):
+            # The base's own ancestry is cut: the range would carry the
+            # shared history with the target branch (the cross-branch
+            # laundering this path exists to prevent), and the read
+            # would still SUCCEED — so the gate cannot certify it.
+            return UNREADABLE
         # A merged-result checkout's HEAD is the merge commit: first
         # parent the target branch, second parent THIS change. Walking
         # from HEAD^2 keeps the comparison inside this change's own

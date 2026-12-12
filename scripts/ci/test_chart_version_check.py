@@ -628,3 +628,56 @@ def test_the_failure_message_names_the_fetch_knob_and_its_value(tmp_path):
     assert proc.returncode == 1
     assert output.startswith("FAIL:")
     assert "CHART_HISTORY_DEPTH=777" in output
+
+
+def test_a_diff_base_with_a_cut_ancestry_fails_loudly(tmp_path):
+    """The diff-base range EXCLUDES the base's ancestors. A base whose
+    own ancestry is cut (a shallow root — the checkout does not carry
+    the history) makes the range carry the shared history with the
+    target branch, and the read still SUCCEEDS: the gate cannot tell a
+    complete range from a truncated one, so it says it checked nothing
+    and fails, instead of judging a pair the change never made."""
+    source = tmp_path / "cut-source"
+    source.mkdir()
+    diff_base = _history(source, [CHART_NOBUMP], main_count=0)
+    shallow = tmp_path / "cut-checkout"
+    shallow.mkdir()
+    _git(shallow, "init", "-q", "-b", "main")
+    _git(shallow, "remote", "add", "origin", f"file://{source}")
+    _git(
+        shallow,
+        "fetch",
+        "-q",
+        "--depth",
+        "1",
+        "origin",
+        "+refs/heads/feature:refs/remotes/origin/feature",
+    )
+    _git(shallow, "checkout", "-q", "--detach", "FETCH_HEAD")
+    # The base, fetched at depth 1: its ancestry is cut (it is a
+    # shallow root), while the range itself would still read.
+    _git(
+        shallow,
+        "fetch",
+        "-q",
+        "--depth",
+        "1",
+        "origin",
+        f"+{diff_base}:refs/remotes/origin/base",
+    )
+    env = dict(os.environ)
+    env.pop("CI_MERGE_REQUEST_DIFF_BASE_SHA", None)
+    env["CI_MERGE_REQUEST_DIFF_BASE_SHA"] = diff_base
+    proc = subprocess.run(
+        [sys.executable, str(SCRIPT), CHART],
+        cwd=shallow,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+    output = proc.stdout.strip()
+    assert proc.returncode == 1
+    assert output.startswith(
+        "FAIL: the chart history this change lives in could not be read"
+    )

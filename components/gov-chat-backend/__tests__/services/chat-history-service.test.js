@@ -69,6 +69,7 @@ function createMockCursor(results) {
 }
 
 let chatHistoryService;
+let connector;
 let mockDb;
 let mockConversations;
 let mockMessages;
@@ -124,6 +125,11 @@ beforeEach(() => {
 
   jest.isolateModules(() => {
     chatHistoryService = require('../../services/chat-history-service');
+    // The port connector the host injects in production: the real adapter over
+    // the fake handle, so the service's persistence runs the shipped code.
+    const { createChatHistory } = require('../../src/adapters/arangodb/chat-history');
+    connector = createChatHistory({ getDb: () => mockDb });
+    chatHistoryService.setConnector(connector);
   });
   chatHistoryService.initialized = false;
 });
@@ -135,19 +141,22 @@ describe('ChatHistoryService', () => {
   });
 
   describe('init', () => {
-    it('should initialize the collections it uses', async () => {
-      expect(mockDb.collection).toHaveBeenCalledWith('conversations');
-      expect(mockDb.collection).toHaveBeenCalledWith('messages');
-      expect(mockDb.collection).toHaveBeenCalledWith('userConversations');
-      expect(mockDb.collection).toHaveBeenCalledWith('queryMessages');
+    it('adopts the injected connector', async () => {
+      expect(chatHistoryService.conversationStore).toBe(connector);
       expect(chatHistoryService.initialized).toBe(true);
     });
 
     it('should skip re-initialization', async () => {
       chatHistoryService.initialized = true;
       await chatHistoryService.init();
-      const { dbService: ds } = require('../../shared-lib');
-      expect(ds.getConnection).toHaveBeenCalledTimes(1);
+      expect(chatHistoryService.conversationStore).toBe(connector);
+    });
+
+    it('refuses to initialize without a connector', async () => {
+      chatHistoryService.connector = null;
+      chatHistoryService.conversationStore = null;
+      chatHistoryService.initialized = false;
+      await expect(chatHistoryService.init()).rejects.toThrow('chat-history connector is not set');
     });
   });
 
@@ -185,70 +194,18 @@ describe('ChatHistoryService', () => {
     });
   });
 
-  describe('conversation-store wiring', () => {
-    afterEach(() => {
-      jest.dontMock('../../src/adapters/arangodb/conversation-store');
-    });
-
-    const PORT_METHODS = [
-      'findConversationDetail',
-      'findConversationMessages',
-      'findQueryOwner',
-      'findMessagesForQuery',
-      'findUserConversations',
-      'findFolderDetail',
-      'findUserFolders',
-      'findConversationFolder',
-      'findFolderPath',
-      'findOriginatingQuery',
-      'getConversationStats',
-      'searchConversations',
-      'searchFolders',
-      'findRecentConversations',
-      'ensureMessageQueryLink',
+  describe('connector wiring', () => {
+    it.each([
       'appendMessage',
-      'linkReferenceDocuments',
-      'markMessagesAsRead',
-      'touchUserConversation',
-      'createFolder',
-      'updateFolder',
-      'hasFolderAccess',
-      'hasConversationAccess',
-      'findMembershipEdgeByConversation',
-      'findMembershipEdgeInFolder',
-      'saveFolderConversation',
-      'removeFolderConversation',
-      'moveConversationMembership',
-      'applyFolderOrder',
-      'touchConversationStats',
-      'findFolderConversationLinks',
-      'findChildFolderKeys',
-      'deleteFolderGraph',
-      'findCategoryName',
-      'saveConversation',
-      'saveUserConversation',
-      'saveConversationCategory',
-      'ensureConversationCategory',
-      'deleteConversationGraph',
+      'findMessagesForQuery',
       'findQuery',
-      'updateConversationFields',
-      'replaceConversationCategory'
-    ];
-
-    it.each(PORT_METHODS)('refuses a connector without %s', async (missing) => {
-      const connector = Object.fromEntries(PORT_METHODS.map((method) => [method, () => {}]));
-      delete connector[missing];
-      jest.doMock('../../src/adapters/arangodb/conversation-store', () => ({
-        createConversationStore: () => connector
-      }));
-      let svc;
-      jest.isolateModules(() => {
-        // The fresh registry is the reset: this require yields a new instance.
-        svc = require('../../services/chat-history-service');
-      });
-      svc.initialized = false;
-      await expect(svc.init()).rejects.toThrow(
-        new RegExp(`does not implement the conversation-store port \\(${missing}\\)`)
+      'findConversation',
+      'findMessage',
+      'appendQueryToConversation'
+    ])('refuses a connector without %s', (missing) => {
+      const broken = { ...connector, [missing]: undefined };
+      expect(() => chatHistoryService.setConnector(broken)).toThrow(
+        new RegExp(`chat-history does not implement the port \\(${missing}\\)`)
       );
     });
   });
@@ -862,13 +819,17 @@ describe('ChatHistoryService', () => {
     describe('category sync', () => {
       async function linkWithCategory(outcome) {
         mockMessages.document.mockResolvedValueOnce({ _key: 'msg-1', conversationId: 'conv-1' });
-        mockDb.collection.mockImplementation((n) =>
-          n === 'queries'
-            ? Object.assign(createMockCollection(), {
-                document: jest.fn().mockResolvedValue({ _key: 'q1', categoryId: 'cat1' })
-              })
-            : createMockCollection()
-        );
+        mockDb.collection.mockImplementation((n) => {
+          if (n === 'queries') {
+            return Object.assign(createMockCollection(), {
+              document: jest.fn().mockResolvedValue({ _key: 'q1', categoryId: 'cat1' })
+            });
+          }
+          // The connector resolves its collections per call: hand back the
+          // shared mocks the assertions configure.
+          const map = { messages: mockMessages, conversations: mockConversations };
+          return map[n] || createMockCollection();
+        });
         const store = chatHistoryService.conversationStore;
         jest.spyOn(store, 'ensureMessageQueryLink').mockResolvedValue({ created: true, link: { _key: 'e1' } });
         const ensure = jest.spyOn(store, 'ensureConversationCategory').mockResolvedValue(outcome);

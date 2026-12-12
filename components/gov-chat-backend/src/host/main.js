@@ -829,6 +829,13 @@ async function initializeServices() {
       logger.warn('AdminDashboardService missing getSystemHealth method');
     }
 
+    // The chat-history service owns no Arango handle: its port connector (the
+    // adapter) is injected here, before init adopts it. Required lazily, like
+    // the services above, so importing the host does not load the driver.
+    const chatHistoryDb = await dbService.getConnection('default');
+    const { createChatHistory } = require('../adapters/arangodb/chat-history');
+    services.chatHistoryService.setConnector(createChatHistory({ getDb: () => chatHistoryDb }));
+
     // Initialize services with detailed error logging and optional service handling
     logger.info('Initializing services');
     const initPromises = [

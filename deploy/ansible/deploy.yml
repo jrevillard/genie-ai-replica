@@ -990,6 +990,22 @@
         owner: "{{ ansible_user }}"
         group: "{{ ansible_user }}"
 
+    - name: Refuse an empty per-service ArangoDB password (#2457)
+      # The provisioning one-shot requires every password and the served
+      # services authenticate with them: an empty one (a vault.yml that was
+      # not updated) must fail HERE, by name, not as a crash-loop absorbed by
+      # the stabilization timeout.
+      ansible.builtin.assert:
+        that: "{{ item.value | default('') | length > 0 }}"
+        fail_msg: "{{ item.name }} is empty: set it in the deployment's vault (the per-service ArangoDB users' passwords)."
+        quiet: true
+      loop:
+        - { name: backend_arango_password, value: "{{ backend_arango_password | default('') }}" }
+        - { name: document_repository_arango_password, value: "{{ document_repository_arango_password | default('') }}" }
+        - { name: dataprep_arango_password, value: "{{ dataprep_arango_password | default('') }}" }
+        - { name: retrieval_service_arango_password, value: "{{ retrieval_service_arango_password | default('') }}" }
+        - { name: okf_server_arango_password, value: "{{ okf_server_arango_password | default('') }}" }
+
     - name: Deploy Docker stack
       ansible.builtin.shell: |
         docker stack deploy --resolve-image always -c {{ deploy_dir }}/docker-compose.resolved.yaml {{ stack_name }}
@@ -1060,6 +1076,7 @@
         | reject('search', 'backend-init')
         | reject('search', 'secrets-ssl-init')
         | reject('search', 'agent-run-store-migrations')
+        | reject('search', 'provision-service-users')
         | reject('search', '0/0')
         | select('search', '(^|\s)0/\d')
         | length == 0
@@ -1091,6 +1108,22 @@
       retries: "{{ (deploy_stabilization_timeout | int) // 30 }}"
       delay: 30
       when: (agent_enabled | default('0') | string | trim) == '1'
+
+    - name: Verify the per-service-users one-shot completed successfully (#2457)
+      # Same shape as the agent run-store check above: the replica gate
+      # exempts the one-shot BY NAME (it completes and sits at 0/1 forever),
+      # which cannot tell a COMPLETED one-shot from a FAILED one - and a
+      # failed provisioning leaves every served service without its Arango
+      # user. The NEWEST task only, and the state string Docker actually
+      # prints ("Complete ...").
+      ansible.builtin.shell: >
+        docker service ps {{ stack_name }}_provision-service-users
+        --format '{{ "{{" }}.CurrentState{{ "}}" }}' | head -n 1
+      register: provision_service_users_tasks
+      changed_when: false
+      until: provision_service_users_tasks.stdout | default('') is search('Complete')
+      retries: "{{ (deploy_stabilization_timeout | int) // 30 }}"
+      delay: 30
 
     - name: Smoke test - backend health
       ansible.builtin.uri:

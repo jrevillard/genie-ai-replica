@@ -643,36 +643,6 @@ function normalizeTag(s) {
 
 // ---------- DB helpers ----------
 
-// Cached "both frontmatter collections + indexes are present" sentinel.
-// Resets to false on any create/index operation so a single cold start
-// re-runs listCollections, then all subsequent GETs are no-ops. Necessary
-// because the publish path also calls ensureCollections (cheap when cached)
-// and we need a single source of truth for "are we ready to query?".
-let _frontmatterEnsured = false;
-
-async function ensureCollections(db) {
-  if (_frontmatterEnsured) return;
-  const collections = await db.listCollections();
-  const existing = new Set(collections.map((c) => c.name));
-  if (!existing.has(FRONTMATTER_COLLECTION)) {
-    await db.createCollection(FRONTMATTER_COLLECTION);
-    logger.info('frontmatter.collection_created', { name: FRONTMATTER_COLLECTION });
-  }
-  if (!existing.has(FRONTMATTER_SUMMARY_COLLECTION)) {
-    await db.createCollection(FRONTMATTER_SUMMARY_COLLECTION);
-    logger.info('frontmatter.summary_collection_created', { name: FRONTMATTER_SUMMARY_COLLECTION });
-  }
-  // Indexes
-  const fmIdx = (await db.collection(FRONTMATTER_COLLECTION).indexes()).map((i) => i.name);
-  if (!fmIdx.includes('idx_repo_id')) {
-    await db.collection(FRONTMATTER_COLLECTION).ensureIndex({ type: 'persistent', fields: ['repo_id'] });
-  }
-  if (!fmIdx.includes('idx_repo_field')) {
-    await db.collection(FRONTMATTER_COLLECTION).ensureIndex({ type: 'persistent', fields: ['repo_id', 'field'] });
-  }
-  _frontmatterEnsured = true;
-}
-
 async function sampleConceptsFromRepo(db, repoId) {
   // Per David 2026-10-08: per-repo frontmatter tags originate ONLY from
   // concept-meta rows. Chunks are NOT a permitted source — at the moment
@@ -1517,7 +1487,6 @@ async function getFrontmatter(repoId) {
   // into the new field; once the migration is complete, this branch
   // is unreachable.
   if (IS_FRONTMATTER_COLLECTION_RETIRED) {
-    await ensureCollections(db);
     const q = await db.query(`FOR d IN ${FRONTMATTER_COLLECTION} FILTER d.repo_id == @rid RETURN d`, { rid: repoId });
     const rows = await q.all();
     if (rows.length) {

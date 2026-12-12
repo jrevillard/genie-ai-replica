@@ -1,13 +1,10 @@
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
-// Ensures the four OKF control-plane collections exist in the same ArangoDB
-// database as the graphs (ADR-okf-018), with app-layer indexes — via the SHARED
-// db-connection-service. Called once on boot (fire-and-forget — must NOT crash
-// boot if Arango is momentarily down; the shared service handles reconnection).
+// The OKF control-plane schema's definitions, in the same ArangoDB database as
+// the graphs (ADR-okf-018) — created by the migrate tier, DEMANDED at boot by
+// assertSchema (#2457: the serving credential holds no DDL rights).
 
 const dbService = require('../shared-lib/db-connection-service');
-const { logger } = require('../shared-lib/logger');
-const { withSpan } = require('../shared-lib/tracing');
 
 // repo_id IS the document _key (natural uniqueness) — no separate repo_id index.
 // okf_bundle_manifest (Story B+C): the settled bundle's self-description —
@@ -105,6 +102,16 @@ const INDEXES = {
 // bootstrap must NEVER create them. `files` is queried by okf-server on hot
 // paths (the mint Pending-zip gate and the ingest worker filter by repo_id
 // on every poll); without the index those full-scan the files collection.
+// Collections the OKF services touch besides the control plane (the
+// migrate tier creates them too - scripts/provision/ddl/okf-server.js).
+const EXTRA_COLLECTIONS = [
+  'okf_repo_frontmatter',
+  'okf_repositories_frontmatter_summary',
+  'okf_model_configs',
+  'okf_studio_drafts',
+  'okf_head_test_runs'
+];
+
 const EXTERNAL_INDEXES = {
   // okf_repo_id: the stamp producer-service writes on SOURCE documents. PII
   // discovery unions it with repo_id (services/pii-service.js discoverRepoFiles)
@@ -126,46 +133,61 @@ async function getDb() {
 }
 
 /**
- * Ensure a single collection + its indexes exist. Idempotent.
- * @param {object} db
- * @param {string} name
+ * Demand the control-plane schema this service needs, and fail with it
+ * NAMED when it is not there (the memory store's require_provisioned
+ * pattern). The migrate tier creates the collections and their indexes
+ * (scripts/provision/ddl/okf-server.js) - a runtime ensure would need DDL
+ * rights the serving ArangoDB credential does not hold (#2457).
+ *
+ * Checked at boot, never per request: the schema is static for the
+ * process life. A missing collection is a MISPROVISIONED deployment, and
+ * the boot must say so by name instead of half-working.
+ * @returns {Promise<string[]>} the demanded collection names
  */
-async function ensureCollection(db, name) {
-  const col = db.collection(name);
-  if (!(await col.exists())) {
-    await col.create();
-    logger.info('OKF collection created', { collection: name });
+async function assertSchema() {
+  const db = await getDb();
+  const existing = new Set((await db.listCollections()).map((c) => c.name));
+  const missing = [...COLLECTIONS, ...EXTRA_COLLECTIONS].filter((name) => !existing.has(name));
+  if (missing.length) {
+    throw new Error(
+      `the OKF schema is not provisioned (missing: ${missing.join(', ')}): ` +
+        "the deployment's migrate tier provisions it (ADR-018 T15) - run the migrations for this deployment before starting okf-server"
+    );
   }
-  for (const idx of INDEXES[name] || []) {
-    await col.ensureIndex(idx);
-  }
-}
-
-/**
- * Ensure all four OKF control-plane collections + indexes exist. Traced + logged.
- * Fire-and-forget on boot; safe to await from tests.
- * @returns {Promise<string[]>} the ensured collection names
- */
-async function ensureCollections() {
-  return withSpan('okf.db.ensureCollections', async (span) => {
-    span.setAttribute('okf.collection_count', COLLECTIONS.length);
-    const db = await getDb();
-    for (const name of COLLECTIONS) {
-      await ensureCollection(db, name);
-    }
-    // EXTERNAL collections: index them only when they exist (another service
-    // owns the schema and creates the collection itself).
-    for (const [name, idxs] of Object.entries(EXTERNAL_INDEXES)) {
-      const col = db.collection(name);
-      if (await col.exists()) {
-        for (const idx of idxs) {
-          await col.ensureIndex(idx);
-        }
+  // The control-plane indexes are demanded too: a collection that exists
+  // without its index boots green and degrades to full scans - exactly the
+  // silent class the removed lazy ensures existed for.
+  // The DEFINITION, not the fields (the DDL's own comparison): a non-unique
+  // index where the service relies on uniqueness boots green and silently
+  // loses the guarantee.
+  const shape = (i) => JSON.stringify({ type: i.type, fields: i.fields || [], unique: !!i.unique, sparse: !!i.sparse });
+  for (const [name, idxs] of Object.entries(INDEXES)) {
+    const have = new Set(((await db.collection(name).indexes()) || []).map(shape));
+    for (const idx of idxs) {
+      if (!have.has(shape(idx))) {
+        throw new Error(
+          `the OKF schema is not provisioned: index ${name}(${idx.fields.join(',')}) is missing - ` +
+            "the deployment's migrate tier creates it (ADR-018 T15)"
+        );
       }
     }
-    logger.info('OKF control-plane collections ensured', { collections: COLLECTIONS });
-    return COLLECTIONS;
-  });
+  }
+  // EXTERNAL collections are indexed, not owned: index them only when the
+  // owning service has created them.
+  for (const [name, idxs] of Object.entries(EXTERNAL_INDEXES)) {
+    const col = db.collection(name);
+    if (!(await col.exists())) continue;
+    const have = new Set((await col.indexes()).map((i) => (i.fields || []).join(',')));
+    for (const idx of idxs) {
+      if (!have.has(idx.fields.join(','))) {
+        throw new Error(
+          `the OKF schema is not provisioned: index ${name}(${idx.fields.join(',')}) is missing - ` +
+            "the deployment's migrate tier creates it (ADR-018 T15)"
+        );
+      }
+    }
+  }
+  return [...COLLECTIONS, ...EXTRA_COLLECTIONS];
 }
 
-module.exports = { ensureCollections, ensureCollection, COLLECTIONS, INDEXES };
+module.exports = { assertSchema, COLLECTIONS, EXTRA_COLLECTIONS, INDEXES, EXTERNAL_INDEXES };

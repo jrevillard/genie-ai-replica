@@ -33,9 +33,36 @@
 # Uncomment and set for per-deployment database isolation (e.g. el-salvador)
 # ARANGO_DB=el-salvador
 
-# ArangoDB root password (vector + graph database)
-# Used by: backend, document-repository, dataprep, retriever
+# ArangoDB root password (vector + graph database) - the migrate tier and
+# the database itself. Served services authenticate with their OWN users
+# below (ADR agentic-018 T15, #2457): root is never handed to a service.
+# Used by: arango-vector-db, db-migrations, agent-run-store-migrations,
+# provision-service-users
 ARANGO_PASSWORD=
+
+# Per-service ArangoDB users' passwords (#2457) - created and granted by the
+# provision-service-users one-shot (scripts/provision/manifest.json), one
+# user per service, never root. Generate each with
+# python3 -c "import secrets; print(secrets.token_urlsafe(32))".
+# The user rows are optional overrides: each service defaults to the user the
+# provisioning one-shot creates (the manifest), so setting a USERNAME without
+# matching it to a provisioned user locks the service out.
+# Used by: backend
+# BACKEND_ARANGO_USERNAME=backend
+BACKEND_ARANGO_PASSWORD=
+# Used by: document-repository
+DOCUMENT_REPOSITORY_ARANGO_PASSWORD=
+# Used by: dataprep-arango-service (keeps database-level rw: it creates each
+# graph, its BM25 view and its vector index at ingest)
+DATAPREP_ARANGO_PASSWORD=
+# Used by: retrieval-service and the legacy retriever lane (one user; read-only
+# on the corpus database)
+# RETRIEVAL_SERVICE_ARANGO_USERNAME=retrieval-service
+RETRIEVAL_SERVICE_ARANGO_PASSWORD=
+# Used by: okf-server
+OKF_SERVER_ARANGO_PASSWORD=
+# (The legacy retriever lane shares RETRIEVAL_SERVICE_ARANGO_PASSWORD: one
+# user, one password.)
 
 # The agent run store's user password (ADR-017 D2) - a LEAST-PRIVILEGE
 # credential, NOT the root one above: the migrate tier creates the
@@ -1722,10 +1749,12 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 #   in-process run with nothing set falls to the code default
 #   (localhost), which inside a container is the container itself.
 # ARANGO_USERNAME:
-#   the database user the agent service authenticates with (never root: the
-#   migrate tier's run-store one-shot creates the least-privilege user).
-#   NOT the same spelling as the migrations tier, which reads ARANGO_USER
-#   (its own runner's historical spelling, kept for consistency with
+#   the spelling the Python services read for their database user - the
+#   agent service AND (via its own override) retrieval-service and the
+#   legacy retriever lane. Each defaults to its own least-privilege user
+#   (agent-service; retrieval-service), never root. NOT the same spelling
+#   as the Node services and the migrations tier, which read ARANGO_USER
+#   (the runner's historical spelling, kept for consistency with
 #   run-migrations.js): setting one does not move the other.
 # AGENT_ARANGO_DB / AGENT_ARANGO_USERNAME:
 #   the database and the least-privilege user the AGENT SERVICE authenticates

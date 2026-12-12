@@ -1548,27 +1548,6 @@ async function fetchFileBytes(fileId) {
 // fanning out would trade a timeout for a fresh wave of 'error' rows.
 
 const PII_SCAN_RUNS_COLLECTION = 'okf_pii_scan_runs';
-let _scanRunsEnsured = false;
-
-/** Lazily create the run collection + its indexes (mirrors head-suite's
- * ensureCollection; the boot path in db/collections.js creates it too). */
-async function ensureScanRunsCollection(db) {
-  if (_scanRunsEnsured) return;
-  const existing = new Set((await db.listCollections()).map((c) => c.name));
-  if (!existing.has(PII_SCAN_RUNS_COLLECTION)) {
-    await db.createCollection(PII_SCAN_RUNS_COLLECTION);
-    logger.info('pii.scan_runs_collection_created', { name: PII_SCAN_RUNS_COLLECTION });
-  }
-  const col = db.collection(PII_SCAN_RUNS_COLLECTION);
-  const idx = (await col.indexes()).map((i) => i.fields.join(','));
-  if (!idx.includes('repo_id')) {
-    await col.ensureIndex({ type: 'persistent', fields: ['repo_id'] });
-  }
-  if (!idx.includes('created_at')) {
-    await col.ensureIndex({ type: 'persistent', fields: ['created_at'] });
-  }
-  _scanRunsEnsured = true;
-}
 
 /**
  * Every concept_id belonging to a repo (the exact subject set the publish
@@ -1817,7 +1796,6 @@ const conceptScanInFlight = new Map();
  */
 async function beginRepoConceptScan(repo_id, opts = {}) {
   const db = await getDb();
-  await ensureScanRunsCollection(db);
   const inflight = conceptScanInFlight.get(repo_id);
   if (inflight) {
     const err = new Error('a concept PII rescan is already running for this repository');
@@ -1913,7 +1891,6 @@ async function beginRepoConceptScan(repo_id, opts = {}) {
  */
 async function getRepoConceptScan(repo_id, scan_key) {
   const db = await getDb();
-  await ensureScanRunsCollection(db);
   if (conceptScanInFlight.get(repo_id) === scan_key) {
     // The live envelope carries the persisted progress so the UI's bar moves;
     // the doc may briefly predate the first report.
@@ -1968,7 +1945,6 @@ async function getRepoConceptScan(repo_id, scan_key) {
  */
 async function sweepInterruptedScans() {
   const db = await getDb();
-  await ensureScanRunsCollection(db);
   const swept = await (
     await db.query(
       `FOR d IN ${PII_SCAN_RUNS_COLLECTION} FILTER d.status == 'running' UPDATE d WITH ` +

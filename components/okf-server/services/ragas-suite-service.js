@@ -304,34 +304,6 @@ function matchAbstention(answer, selfReported) {
   return text.toLowerCase().startsWith(ABSTENT_SENTINEL);
 }
 
-let _collectionEnsured = false;
-
-async function ensureCollection(db) {
-  if (_collectionEnsured) return;
-  const existing = new Set((await db.listCollections()).map((c) => c.name));
-  if (!existing.has(COLLECTION)) {
-    try {
-      await db.createCollection(COLLECTION);
-      logger.info('ragas-suite.collection_created', { name: COLLECTION });
-    } catch (e) {
-      // head-suite-service creates the same shared collection — a cold boot
-      // can race it through the same await window. Losing that race is fine.
-      if (!/conflict|duplicate|exists/i.test(String(e && e.message))) throw e;
-    }
-  }
-  const col = db.collection(COLLECTION);
-  const idx = (await col.indexes()).map((i) => i.fields.join(','));
-  if (!idx.includes('repo_id')) await col.ensureIndex({ type: 'persistent', fields: ['repo_id'] });
-  if (!idx.includes('created_at')) await col.ensureIndex({ type: 'persistent', fields: ['created_at'] });
-  // Compound indexes for the ragas query shapes: listing filters repo_id +
-  // kind (listRuns and the per-kind latest-run/latest-explain lookups); the
-  // boot sweep and orphan reap filter kind + status with NO repo_id, which
-  // would otherwise full-scan the shared okf_head_test_runs collection.
-  if (!idx.includes('repo_id,kind')) await col.ensureIndex({ type: 'persistent', fields: ['repo_id', 'kind'] });
-  if (!idx.includes('kind,status')) await col.ensureIndex({ type: 'persistent', fields: ['kind', 'status'] });
-  _collectionEnsured = true;
-}
-
 // ---------- sidecar client (shared — services/ragas-sidecar-client.js) ------
 
 /**
@@ -1283,7 +1255,6 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
   return withSpan('okf.ragas.generate', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
     const db = await dbService.getConnection();
-    await ensureCollection(db);
     // #2061 phase 3 (E-7): a suite minted FOR a context draws its corpus
     // from the carrier — the caller's list never widens it.
     const binding = opts.binding || null;
@@ -1592,7 +1563,6 @@ function defaultSuiteName(repo, now) {
 
 async function getSuite(repoId, suiteKey) {
   const db = await dbService.getConnection();
-  await ensureCollection(db);
   const inflight = genInFlight.get(repoId);
   if (inflight === suiteKey) {
     const envelope = { suite_key: suiteKey, status: 'generating' };
@@ -1621,7 +1591,6 @@ async function updateSuiteRows(repoId, suiteKey, payload = {}, opts = {}) {
   return withSpan('okf.ragas.update_rows', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
     const db = await dbService.getConnection();
-    await ensureCollection(db);
     const suite = await loadSuite(db, repoId, suiteKey);
     const entries = suite.payload.entries;
     const modifications = Array.isArray(payload.modifications) ? payload.modifications : [];
@@ -1686,7 +1655,6 @@ async function addQueries(repoId, suiteKey, payload = {}, _opts = {}) {
   return withSpan('okf.ragas.add_queries', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
     const db = await dbService.getConnection();
-    await ensureCollection(db);
     const suite = await loadSuite(db, repoId, suiteKey);
     const queries = Array.isArray(payload.queries) ? payload.queries : [];
     const clean = queries
@@ -1755,7 +1723,6 @@ async function addQueries(repoId, suiteKey, payload = {}, _opts = {}) {
 
 async function renameSuite(repoId, suiteKey, payload = {}, opts = {}) {
   const db = await dbService.getConnection();
-  await ensureCollection(db);
   const suite = await loadSuite(db, repoId, suiteKey);
   const name = typeof payload.name === 'string' ? payload.name.trim().slice(0, 120) : '';
   if (!name) {
@@ -1781,7 +1748,6 @@ async function deleteSuite(repoId, suiteKey) {
     return { deleted: suiteKey, cancelled_generation: true };
   }
   const db = await dbService.getConnection();
-  await ensureCollection(db);
   await loadSuite(db, repoId, suiteKey); // 404 now if the suite does not exist
   if (runInFlight.get(suiteKey)) {
     const err = new Error('a run is executing for this suite — wait for it to finish');
@@ -1829,7 +1795,6 @@ async function deleteRun(repoId, suiteKey, runKey) {
     throw err;
   }
   const db = await dbService.getConnection();
-  await ensureCollection(db);
   const doc = await loadDoc(db, runKey, 'RUN_NOT_FOUND', `run ${runKey}`);
   if (doc.repo_id !== repoId || doc.suite_key !== suiteKey || doc.kind !== 'ragas_run') {
     const err = new Error(`run ${runKey} not found for suite ${suiteKey}`);
@@ -1984,7 +1949,6 @@ async function runJudgePhase({
 
 async function rescoreRun(repoId, suiteKey, runKey, opts = {}, ctx = {}) {
   const db = await dbService.getConnection();
-  await ensureCollection(db);
   const source = await loadDoc(db, runKey, 'RUN_NOT_FOUND', `run ${runKey}`);
   if (source.repo_id !== repoId || source.suite_key !== suiteKey || source.kind !== 'ragas_run') {
     const err = new Error(`run ${runKey} not found for suite ${suiteKey}`);
@@ -2284,7 +2248,6 @@ const runInFlight = new Map(); // suite_key -> run_key
 
 async function beginRunSuite(repoId, suiteKey, payload = {}, opts = {}) {
   const db = await dbService.getConnection();
-  await ensureCollection(db);
   const suite = await loadSuite(db, repoId, suiteKey);
   const metrics = normalizeMetrics(payload.metrics);
   // #2061 phase 3 (E-7): the PAIRING gate answers the CALLER. A run that
@@ -2461,7 +2424,6 @@ async function runSuite(repoId, suiteKey, opts = {}) {
   return withSpan('okf.ragas.run', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
     const db = await dbService.getConnection();
-    await ensureCollection(db);
     const suite = await loadSuite(db, repoId, suiteKey);
     const repoIds = suite.repo_ids && suite.repo_ids.length ? suite.repo_ids : [repoId];
     // #2061 phase 2 (E-4): the CARRIER the served run is measured over. With
@@ -3341,7 +3303,6 @@ function summarizeRun(suite, results, metrics) {
 
 async function getRunSuite(repoId, suiteKey, runKey) {
   const db = await dbService.getConnection();
-  await ensureCollection(db);
   // A re-score is live in its own map — without this the poll fell through
   // to the doc branch, found a 'running' doc and declared it INTERRUPTED
   // (the "the worker died" verdict), which is exactly wrong.
@@ -3402,7 +3363,6 @@ async function listRuns(repoId, payload = {}) {
   const limit = clampCount(payload.limit, 20, 100);
   const kind = ['ragas_run', 'ragas_suite', 'all'].includes(payload.kind) ? payload.kind : 'ragas_run';
   const db = await dbService.getConnection();
-  await ensureCollection(db);
   const kinds = kind === 'all' ? ['ragas_run', 'ragas_suite'] : [kind];
   const cursor = await db.query(
     `FOR d IN ${COLLECTION} FILTER d.repo_id == @rid AND d.kind IN @kinds ` +
@@ -3472,7 +3432,6 @@ const EXPLAIN_STALE_MS = 15 * 60 * 1000;
 
 async function beginExplainFailures(repoId, suiteKey, payload = {}, opts = {}) {
   const db = await dbService.getConnection();
-  await ensureCollection(db);
   await loadSuite(db, repoId, suiteKey);
   const runKey =
     typeof payload.run_key === 'string' && payload.run_key ? payload.run_key : await latestRunKey(db, repoId, suiteKey);
@@ -3564,7 +3523,6 @@ async function latestRunKey(db, repoId, suiteKey) {
 
 async function getExplainFailures(repoId, suiteKey, runKey) {
   const db = await dbService.getConnection();
-  await ensureCollection(db);
   const inflight = explainInFlight.get(suiteKey);
   if (inflight && inflight.run_key === runKey) {
     const prog = explainProgress.get(suiteKey) || null;
@@ -4821,7 +4779,6 @@ async function explainFailures(repoId, suiteKey, runKey, opts = {}) {
   return withSpan('okf.ragas.explain', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
     const db = await dbService.getConnection();
-    await ensureCollection(db);
     const suite = await loadSuite(db, repoId, suiteKey);
     // opts.runDoc: the begin already loaded AND validated this run — reuse
     // it; a standalone caller pays the one read through the same rule.
@@ -5324,7 +5281,6 @@ async function importSuiteXlsx(repoId, bytes, opts = {}) {
       }
     };
     const db = await dbService.getConnection();
-    await ensureCollection(db);
     await db.collection(COLLECTION).save(suiteDoc);
     span.setAttribute('okf.ragas.imported', entries.length);
     logger.info('ragas-suite.imported', { repo_id: repoId, suite_key: suiteKey, entries: entries.length });
@@ -5334,7 +5290,6 @@ async function importSuiteXlsx(repoId, bytes, opts = {}) {
 
 async function exportResultsXlsx(repoId, payload = {}) {
   const db = await dbService.getConnection();
-  await ensureCollection(db);
   const runKeys = (Array.isArray(payload.run_keys) ? payload.run_keys : []).filter((k) => typeof k === 'string');
   if (!runKeys.length) {
     const err = new Error('run_keys[] is required');
@@ -5387,7 +5342,6 @@ async function exportResultsXlsx(repoId, payload = {}) {
 async function sweepInterruptedRuns() {
   try {
     const db = await dbService.getConnection();
-    await ensureCollection(db);
     const liveKeys = new Set([...runInFlight.values()]);
     // A RE-SCORE lives in its own map (rescoreInFlight), so a sweep that
     // only knew about runInFlight declared every live re-score interrupted
@@ -5457,7 +5411,6 @@ async function probeEntry(repoId, suiteKey, payload = {}, opts = {}) {
   return withSpan('okf.ragas.probe', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
     const db = await dbService.getConnection();
-    await ensureCollection(db);
     const suite = await loadSuite(db, repoId, suiteKey);
     const id = typeof payload.id === 'string' ? payload.id : '';
     const entry = suite.payload.entries.find((e) => e.id === id);

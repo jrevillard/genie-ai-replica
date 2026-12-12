@@ -10,8 +10,9 @@ resolves.
 
 The corpus credential is a deployment service credential of its own
 (ADR agentic-017 D12): the env surface is the fleet's standard
-``ARANGO_URL`` / ``ARANGO_USERNAME`` / ``ARANGO_PASSWORD``; the
-least-privilege per-service user is slice #2457's.
+``ARANGO_URL`` / ``ARANGO_USERNAME`` / ``ARANGO_PASSWORD``; the user is
+the least-privilege read-only one the migrate tier provisions (#2457), and
+the startup assertion refuses a credential that can write schema.
 """
 
 import logging
@@ -87,11 +88,26 @@ def build_assembly(
         try:
             client = ArangoClient(hosts=arango.url)
             db = client.db(name=arango.database, username=arango.username, password=arango.password, verify=True)
+            # The corpus credential must be read-only (ADR agentic-018 T15,
+            # #2457): a DDL-capable one is a readiness refusal, named - never
+            # a silently-privileged serving path.
+            ArangoCorpusAdapter.assert_read_only(db)
         except Exception as e:
             # The connection failure is a readiness fact, not a boot crash:
             # the pod stays up and /ready names the corpus leg.
             logger.error(f"ArangoDB connection failed: {e}")
             db = None
+            if isinstance(e, ValueError):
+                # The read-only assertion's own refusal, already named.
+                missing.append(str(e))
+            elif getattr(e, "http_code", None) in (401, 403):
+                # A refused CREDENTIAL, not an unreachable database: an
+                # operator sent to the network would debug the wrong thing.
+                missing.append(
+                    f"ARANGO credential refused (HTTP {e.http_code}: check ARANGO_USERNAME/ARANGO_PASSWORD) ({e})"
+                )
+            else:
+                missing.append(f"ARANGO connection ({e})")
     if not arango.password:
         missing.append("ARANGO_PASSWORD")
 

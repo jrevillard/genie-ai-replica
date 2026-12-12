@@ -1388,6 +1388,7 @@ export default {
     okfOriginalSource: 'Sumber asli',
     okfBrowseRepo: 'Jelajahi repositori',
     okfBrowser: {
+      translationFallback: 'Sebagian konten tidak dapat diterjemahkan — menampilkan teks asli.',
       title: 'Jelajahi repositori',
       currentNotice: 'Menampilkan yang terindeks saat ini — belum tentu versi yang dikutip.',
       filter: 'Saring konsep…',

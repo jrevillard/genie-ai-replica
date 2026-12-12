@@ -1372,6 +1372,7 @@ export default {
     okfOriginalSource: 'Bun chibsagh',
     okfBrowseRepo: 'Browse y repository',
     okfBrowser: {
+      translationFallback: 'Jipañ bar kein rej jañin kajjeḷọk — ren kōṃṃane kōn kōṇake anan.',
       title: 'Browse y repository',
       currentNotice: 'Ta shoh fockley magh cre ta goll er oltchiaragley nish — cha nee yn wershoon va cit shickyr.',
       filter: 'Filley ny concepts…',

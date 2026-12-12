@@ -13,6 +13,7 @@
  */
 
 const { mount } = require('@vue/test-utils');
+const { reactive } = require('vue');
 
 jest.mock('dompurify', () => ({ sanitize: jest.fn((c) => `<sanitized>${c}</sanitized>`) }));
 jest.mock('@/services/notificationService', () => ({
@@ -58,16 +59,19 @@ function fakeStore(browserState) {
   return store;
 }
 
-function mountDialog(browserState) {
+function mountDialog(browserState, i18n, props) {
   return mount(ConceptBrowserDialog, {
     global: {
-      mocks: { $store: fakeStore(browserState) },
+      mocks: {
+        $store: fakeStore(browserState),
+        ...(i18n ? { $i18n: i18n } : {})
+      },
       stubs: {
         DsDialog: { template: '<div class="ds-dialog-stub"><slot /></div>' },
         DsSpinner: true
       }
     },
-    props: { visible: true }
+    props: { visible: true, ...props }
   });
 }
 
@@ -354,3 +358,43 @@ describe('ConceptBrowserDialog — download verb', () => {
     expect(notificationService.error).toHaveBeenCalled();
   });
 });
+
+describe('ConceptBrowserDialog — translation fallback notice (#2594)', () => {
+  it('says so when some content could not be translated — the store flag renders the notice', () => {
+    const w = mountDialog(BROWSER({ translationFailed: true }));
+    const notice = w.find('[data-testid="okf-browser-translation-fallback"]');
+    expect(notice.exists()).toBe(true);
+    expect(notice.text()).toContain('original');
+  });
+
+  it('stays silent when everything translated (or the locale is en)', () => {
+    const w = mountDialog(BROWSER({ translationFailed: false }));
+    expect(w.find('[data-testid="okf-browser-translation-fallback"]').exists()).toBe(false);
+  });
+});
+
+describe('ConceptBrowserDialog — a locale switch mid-session (#2594)', () => {
+  it('re-opens the same browser fresh in the new locale (the memos are locale-scoped)', async () => {
+    // REACTIVE: the real vue-i18n locale is; a plain object never triggers
+    // the watcher's effect.
+    const i18n = reactive({ locale: 'fr' });
+    const w = mountDialog(BROWSER({ repoId: 'repo-1', startConceptId: 'c1' }), i18n);
+    await w.vm.$nextTick();
+    i18n.locale = 'de';
+    await w.vm.$nextTick();
+    expect(w.vm.$store.dispatch).toHaveBeenCalledWith('okf/openConceptBrowser', {
+      repoId: 'repo-1',
+      conceptId: 'c1'
+    });
+  });
+
+  it('does nothing when the dialog is closed', async () => {
+    const i18n = reactive({ locale: 'fr' });
+    const w = mountDialog(BROWSER({ visible: false }), i18n, { visible: false });
+    await w.vm.$nextTick();
+    i18n.locale = 'de';
+    await w.vm.$nextTick();
+    expect(w.vm.$store.dispatch).not.toHaveBeenCalled();
+  });
+});
+// locale-switch-fallback-marker

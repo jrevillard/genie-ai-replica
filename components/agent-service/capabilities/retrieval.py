@@ -89,7 +89,7 @@ class RetrievalServiceSource(Protocol):
         query: str,
         graph_names: list[str],
         allowed_repos: list[str] | None,
-        k: int,
+        k: int | None,
         labels: list[str],
         filter_strategy: str | None = None,
     ) -> RetrieveAnswer: ...

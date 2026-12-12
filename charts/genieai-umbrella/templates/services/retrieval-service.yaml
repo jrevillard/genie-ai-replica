@@ -11,10 +11,9 @@
   enabled flag: a second switch would let the tier render half-activated,
   and #2464 makes the service required exactly when the agent serves.
 
-  NOTHING IS SWITCHED by this template: the NetworkPolicy's ingress admits
-  no caller — default-deny holds until #2464 adds the agent's egress row
-  and this policy's ingress half. The legacy retriever keeps serving the
-  legacy line; the agent keeps its own adapters.
+  The agent-service is the caller (#2464): the NetworkPolicy's ingress
+  admits it and the agent's egress row names this service. The legacy
+  retriever keeps serving the legacy line.
 
   Environment: transcribed from the Compose service block, with the same
   effective defaults — the parity gate pairs this service and compares

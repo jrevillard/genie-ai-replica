@@ -29,7 +29,7 @@ def test_defaults_match_the_legacy_retriever():
     assert cfg.use_approx_search is False
     assert cfg.filter_strategy == "OR"
     # The request's own defaults, when the caller omits them (the agent
-    # sends k from its operation budget and no score threshold).
+    # omits both: the pool size and the threshold are this deployment's).
     assert cfg.k == 20
     assert cfg.score_threshold == 0.2
 

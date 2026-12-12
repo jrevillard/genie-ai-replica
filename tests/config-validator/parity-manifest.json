@@ -293,7 +293,7 @@
       ],
       "consumers": [],
       "waived": true,
-      "waiver": "Connection facts and posture flags, not tuning: where ArangoDB and the TEI tier are reached, which credential carries (the agent's own store credential per ADR-017 D2, with CORPUS_ARANGO_DB naming the shared corpus database it reads), whether TLS verification is skipped on a self-signed venue, whether the OKF pillar runs and where its identity join reaches it. They ride the deployment surfaces under their own names already and carry no shared tuning default; the class declares them so the inverted sweep judges every read in the agent's env surface."
+      "waiver": "Connection facts and posture flags, not tuning: where ArangoDB and the TEI tier are reached, which credential carries (the agent's own store credential per ADR-017 D2, with CORPUS_ARANGO_DB kept for the legacy lane's shape), whether TLS verification is skipped on a self-signed venue, whether the OKF pillar runs and where its identity join reaches it. They ride the deployment surfaces under their own names already and carry no shared tuning default; the class declares them so the inverted sweep judges every read in the agent's env surface."
     },
     {
       "name": "secrets class",

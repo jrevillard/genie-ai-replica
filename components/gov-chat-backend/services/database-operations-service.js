@@ -1,9 +1,9 @@
 require('dotenv').config();
 const fs = require('fs').promises;
 const path = require('path');
-const { aql } = require('arangojs');
 const { logger, dbService, formatSize } = require('../shared-lib');
 const { createCollectionUsage } = require('../src/adapters/arangodb/collection-usage');
+const { createDatabaseMaintenance } = require('../src/adapters/arangodb/database-maintenance');
 
 class DatabaseOperationsService {
   constructor() {
@@ -18,6 +18,15 @@ class DatabaseOperationsService {
     this.collectionUsage = createCollectionUsage({ getDb: () => this.db });
     if (typeof this.collectionUsage.summarizeCollectionUsage !== 'function') {
       throw new TypeError('collectionUsage does not implement the collection-usage port (summarizeCollectionUsage)');
+    }
+    this.maintenance = createDatabaseMaintenance({ getDb: () => this.db });
+    if (
+      typeof this.maintenance.probeConnection !== 'function' ||
+      typeof this.maintenance.streamCollectionDocuments !== 'function'
+    ) {
+      throw new TypeError(
+        'maintenance does not implement the database-maintenance port (probeConnection, streamCollectionDocuments)'
+      );
     }
     logger.info('DatabaseOperationsService constructor called');
   }
@@ -54,7 +63,7 @@ class DatabaseOperationsService {
 
   async _testConnection() {
     try {
-      await this.db.query(aql`RETURN 1`);
+      await this.maintenance.probeConnection();
       logger.info('Database connection tested successfully');
     } catch (error) {
       logger.error(`Failed to initialize database connection: ${error.message}`, { stack: error.stack });
@@ -132,14 +141,7 @@ class DatabaseOperationsService {
 
         logger.info(`Attempting to backup collection: ${collectionName}`);
 
-        // Get proxied collection instance
-        const collection = this.db.collection(collectionName);
-
-        // Use interpolation for safe collection binding
-        const cursor = await this.db.query(aql`
-          FOR doc IN ${collection}
-          RETURN doc
-        `);
+        const cursor = await this.maintenance.streamCollectionDocuments(collectionName);
 
         if (this.backupFormat === 'json') {
           // Every collection block is comma-prefixed (the metadata carries

@@ -51,6 +51,187 @@ const AVERAGE_RESPONSE_TIME_AQL = `
     RETURN { avgTime, count }
 `;
 
+const PROBE_AQL = `
+  RETURN {
+    test: "Connection is working"
+  }
+`;
+
+// The whole dashboard aggregate in one round-trip: query totals, category
+// distribution, feedback split, active users and the top queries of the window.
+const DASHBOARD_AQL = `
+  LET totalQueriesCount = (
+    FOR a IN ${ANALYTICS_COLLECTION}
+      FILTER a.type == 'query'
+      FILTER a.timestamp >= @startDate AND a.timestamp <= @endDate
+      COLLECT WITH COUNT INTO count
+      RETURN count
+  )[0]
+
+  LET unansweredQueriesCount = (
+    FOR a IN ${ANALYTICS_COLLECTION}
+      FILTER a.type == 'query'
+      FILTER a.timestamp >= @startDate AND a.timestamp <= @endDate
+      FILTER a.data.isAnswered == false
+      COLLECT WITH COUNT INTO count
+      RETURN count
+  )[0]
+
+  LET averageResponseTimeValue = (
+    FOR a IN ${ANALYTICS_COLLECTION}
+      FILTER a.type == 'query'
+      FILTER a.timestamp >= @startDate AND a.timestamp <= @endDate
+      FILTER a.data.responseTime > 0
+      COLLECT AGGREGATE avgTime = AVG(a.data.responseTime)
+      RETURN avgTime
+  )[0]
+
+  LET categoryDistributionData = (
+    FOR a IN ${ANALYTICS_COLLECTION}
+      FILTER a.type == 'query'
+      FILTER a.timestamp >= @startDate AND a.timestamp <= @endDate
+      FILTER a.data.categoryId != null
+      COLLECT categoryId = a.data.categoryId WITH COUNT INTO catCount
+
+      RETURN {
+        categoryId: categoryId,
+        count: catCount,
+        value: catCount
+      }
+  )
+
+  LET feedbackStatsData = (
+    LET feedbacksData = (
+      FOR a IN ${ANALYTICS_COLLECTION}
+        FILTER a.type == 'feedback'
+        FILTER a.timestamp >= @startDate AND a.timestamp <= @endDate
+        RETURN a
+    )
+
+    LET totalFeedbackCount = LENGTH(feedbacksData)
+    LET positiveFeedbackCount = (
+      FOR f IN feedbacksData
+        FILTER f.data.rating >= 4
+        COLLECT WITH COUNT INTO count
+        RETURN count
+    )[0] || 0
+
+    LET negativeFeedbackCount = (
+      FOR f IN feedbacksData
+        FILTER f.data.rating <= 2
+        COLLECT WITH COUNT INTO count
+        RETURN count
+    )[0] || 0
+
+    LET neutralFeedbackCount = totalFeedbackCount - positiveFeedbackCount - negativeFeedbackCount
+
+    RETURN {
+      total: totalFeedbackCount,
+      positive: positiveFeedbackCount,
+      neutral: neutralFeedbackCount,
+      negative: negativeFeedbackCount,
+      positivePercentage: totalFeedbackCount > 0 ? (positiveFeedbackCount / totalFeedbackCount) * 100 : 0,
+      negativePercentage: totalFeedbackCount > 0 ? (negativeFeedbackCount / totalFeedbackCount) * 100 : 0
+    }
+  )
+
+  LET userStatsData = (
+    LET activeUsersData = (
+      FOR a IN ${ANALYTICS_COLLECTION}
+        FILTER a.type == 'query'
+        FILTER a.timestamp >= @startDate AND a.timestamp <= @endDate
+        FILTER a.userId != null
+
+        COLLECT userId = a.userId
+
+        RETURN userId
+    )
+
+    RETURN {
+      activeCount: LENGTH(activeUsersData)
+    }
+  )
+
+  LET topQueriesData = (
+    FOR a IN ${ANALYTICS_COLLECTION}
+      FILTER a.type == 'query'
+      FILTER a.timestamp >= @startDate AND a.timestamp <= @endDate
+
+      COLLECT queryText = a.data.text WITH COUNT INTO queryTextCount
+      LET responseTimeData = (
+        FOR q IN ${ANALYTICS_COLLECTION}
+          FILTER q.type == 'query'
+          FILTER q.data.text == queryText
+          FILTER q.data.responseTime > 0
+          RETURN q.data.responseTime
+      )
+
+      LET avgResponseTimeForQuery = LENGTH(responseTimeData) > 0 ?
+        AVERAGE(responseTimeData) : 0
+
+        SORT queryTextCount DESC
+        LIMIT 5
+
+        RETURN {
+          text: queryText,
+          count: queryTextCount,
+          avgTime: ROUND(avgResponseTimeForQuery * 10) / 10
+        }
+  )
+
+  RETURN {
+    queries: {
+      total: totalQueriesCount || 0,
+      unanswered: unansweredQueriesCount || 0,
+      answeredPercentage: totalQueriesCount > 0 ? ((totalQueriesCount - unansweredQueriesCount) / totalQueriesCount) * 100 : 0,
+      avgResponseTime: averageResponseTimeValue || 0
+    },
+    categories: categoryDistributionData,
+    feedback: feedbackStatsData,
+    users: userStatsData,
+    topQueries: topQueriesData
+  }
+`;
+
+// The bucket label is AQL's DATE_FORMAT token, so the interval-to-format
+// mapping belongs here, beside the query that consumes it.
+const DATE_FORMAT_BY_INTERVAL = {
+  hourly: '%Y-%m-%dT%H:00:00Z',
+  daily: '%Y-%m-%d',
+  weekly: '%Y-W%W',
+  monthly: '%Y-%m'
+};
+
+const QUERY_ACTIVITY_BY_BUCKET_AQL = `
+  FOR q IN ${QUERIES_COLLECTION}
+    FILTER q.timestamp >= @startDate AND q.timestamp <= @endDate
+    COLLECT dateGroup = DATE_FORMAT(q.timestamp, @dateFormat) INTO groups
+    LET uniqueUsers = LENGTH(UNIQUE(groups[*].q.userId))
+    LET totalQueries = LENGTH(groups)
+    RETURN {
+      date: dateGroup,
+      totalQueries: totalQueries,
+      uniqueUsers: uniqueUsers
+    }
+`;
+
+// One row per category with rated feedback in the window. A COLLECT group
+// always holds at least one row, so the rating count is never zero.
+const CATEGORY_SATISFACTION_AQL = `
+  FOR q IN ${QUERIES_COLLECTION}
+    FILTER q.userFeedback != null
+    FILTER q.userFeedback.rating != null
+    FILTER DATE_TIMESTAMP(q.timestamp) >= @from AND DATE_TIMESTAMP(q.timestamp) <= @to
+    COLLECT categoryId = q.categoryId AGGREGATE
+      totalRatings = COUNT(),
+      sumRatings = SUM(TO_NUMBER(q.userFeedback.rating))
+    FILTER totalRatings > 0
+    RETURN {
+      categoryId,
+      average: (sumRatings / totalRatings)
+    }
+`;
+
 /**
  * @param {{getDb: () => Object}} deps - resolves the live Arango handle
  */
@@ -70,6 +251,25 @@ function createAnalyticsStore({ getDb }) {
     async findMonthlyRecord(from, to) {
       const [record] = await drain(getDb(), LATEST_MONTHLY_RECORD_AQL, { from, to });
       return record ?? null;
+    },
+
+    async probe() {
+      const cursor = await getDb().query(PROBE_AQL);
+      return (await cursor.next()) ?? null;
+    },
+
+    async summarizeDashboard(startDate, endDate) {
+      const [summary] = await drain(getDb(), DASHBOARD_AQL, { startDate, endDate });
+      return summary ?? null;
+    },
+
+    async listQueryActivityByBucket(startDate, endDate, interval) {
+      const dateFormat = DATE_FORMAT_BY_INTERVAL[interval] ?? DATE_FORMAT_BY_INTERVAL.daily;
+      return drain(getDb(), QUERY_ACTIVITY_BY_BUCKET_AQL, { startDate, endDate, dateFormat });
+    },
+
+    async listCategorySatisfaction(from, to) {
+      return drain(getDb(), CATEGORY_SATISFACTION_AQL, { from, to });
     },
 
     async saveRecord(record) {

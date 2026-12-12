@@ -1861,14 +1861,13 @@ class QueryService {
       });
 
       // The route documents {_key, isAnswered, responseTime}: answer exactly
-      // that, not the whole query document.
-      return updatedQuery
-        ? {
-            _key: updatedQuery._key,
-            isAnswered: updatedQuery.isAnswered,
-            responseTime: updatedQuery.responseTime
-          }
-        : updatedQuery;
+      // that, not the whole query document (and never an empty 200).
+      if (!updatedQuery) throw new NotFoundError('Query not found');
+      return {
+        _key: updatedQuery._key,
+        isAnswered: updatedQuery.isAnswered,
+        responseTime: updatedQuery.responseTime
+      };
     } catch (error) {
       logger.error('QueryService.mark_query_as_answered_failed', {
         queryId,

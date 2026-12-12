@@ -8,8 +8,8 @@
 //   The write result: it carries the document's _key/_id (not its full body),
 //   so the caller can address it afterwards.
 // @property {(queryId: string, patch: Object) => Promise<Object>} updateQuery
-//   Applies the patch and resolves to the UPDATED document (the HTTP surface
-//   echoes it). Rejects when the query does not exist.
+//   Applies the patch and resolves to the UPDATED document (a route that echoes
+//   it decides what to project). Rejects when the query does not exist.
 // @property {(queryId: string) => Promise<Object>} findQuery
 //   The query document AS STORED. Rejects when it does not exist.
 // @property {(queryId: string) => Promise<Object>} removeQuery

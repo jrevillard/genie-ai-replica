@@ -4,11 +4,6 @@ require('../setup-env');
 
 jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });
 
-jest.mock('../../services/keycloak-auth-service', () => ({
-  verifyToken: jest.fn(),
-  checkUserStatusInKeycloak: jest.fn()
-}));
-
 jest.mock('../../services/user-provisioning-service', () => ({
   provisionUser: jest.fn(),
   initialize: jest.fn(),

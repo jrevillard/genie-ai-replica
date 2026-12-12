@@ -9,10 +9,7 @@ const { logger, spanAttrs, tracingBaggage } = require('../../../../shared-lib');
 const translationService = require('../../chat/translation-service');
 const { extractCommittableUnit } = require('../../../domain/translation/stream-boundary');
 const { languageForLog } = require('../../../domain/translation/language-log');
-const {
-  isUnsupportedLanguage,
-  unsupportedLanguageBody
-} = require('../../../../services/translation/unsupported-language');
+const { isUnsupportedLanguage, unsupportedLanguageBody } = require('../../../domain/translation/unsupported-language');
 const { normalizeRequestedLanguage } = require('../../../domain/translation/language-request');
 const { parsePositiveInt } = require('../../../../shared-lib');
 

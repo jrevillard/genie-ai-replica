@@ -94,7 +94,7 @@ const { createValidToken } = require('../fixtures/tokens');
 
 const translationService = require('../../src/host/chat/translation-service');
 const { keycloakAuthMiddleware } = require('../../src/host/http/middleware/keycloak-auth-middleware');
-const { UnsupportedLanguageError } = require('../../services/translation/unsupported-language');
+const { UnsupportedLanguageError } = require('../../src/domain/translation/unsupported-language');
 
 const validToken = createValidToken();
 

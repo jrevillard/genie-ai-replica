@@ -1014,7 +1014,7 @@ describe('POST /stream', () => {
 // The language boundary on the chat path
 // ============================================================
 describe('the language the client asked for', () => {
-  const { UnsupportedLanguageError } = require('../../services/translation/unsupported-language');
+  const { UnsupportedLanguageError } = require('../../src/domain/translation/unsupported-language');
 
   // The two paths refuse differently: the streamed one resolves the pair by
   // building a translator, the non-streamed one resolves it without building

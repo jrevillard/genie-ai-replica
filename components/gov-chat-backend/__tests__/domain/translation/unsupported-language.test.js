@@ -3,7 +3,7 @@
 const {
   UnsupportedLanguageError,
   isUnsupportedLanguage
-} = require('../../../services/translation/unsupported-language');
+} = require('../../../src/domain/translation/unsupported-language');
 
 describe('the refusal of a language', () => {
   it('names the refused side, never the value the caller sent', () => {

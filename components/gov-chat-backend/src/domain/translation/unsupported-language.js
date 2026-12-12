@@ -1,6 +1,6 @@
 'use strict';
 
-const { ValidationError } = require('../../middleware/errors');
+const { ValidationError } = require('../errors');
 
 /**
  * A language the loaded backend does not know.

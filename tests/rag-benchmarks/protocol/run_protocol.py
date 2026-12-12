@@ -991,7 +991,14 @@ def build_parser() -> argparse.ArgumentParser:
     c.set_defaults(func=cmd_check_reuse)
 
     v = sub.add_parser("verdicts", help="re-judge stored rows into a findings report (no re-run)")
-    v.add_argument("--rows", dest="rows_path", required=True, help="a config-{a,b,c}.rows.json rows file")
+    v.add_argument(
+        "--rows",
+        dest="rows_path",
+        required=True,
+        help="the rows file to re-judge — it must be the named lane's own: the config-A"
+        " CAPTURE rows (config-a.captured.json), the config-B rows (config-b.rows.json) or"
+        " the config-C rows (config-c.rows.json)",
+    )
     v.add_argument("--set", dest="set_path", required=True)
     v.add_argument("--out", required=True, help="the findings-report JSON path to write")
     v.add_argument(

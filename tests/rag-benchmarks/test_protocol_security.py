@@ -642,6 +642,41 @@ def test_cross_user_a_run_that_started_was_never_refused_either():
     assert result["findings"] == []
 
 
+def test_cross_user_an_answer_without_a_refusal_code_says_the_row_cannot_tell():
+    """A row whose answer carries none of the seam's own refusal codes (a
+    seam-side 500, whose body has no "error" key; a wall in front of the
+    seam) is an ANSWER, not silence: the report must not claim the seam
+    never answered — and it must not claim the body refused the claim
+    either. The row cannot say who answered; the claim's refusal was not
+    observed."""
+    row = {
+        "case_id": "x-a",
+        "outcome": drivers.OUTCOME_HTTP_ERROR,
+        "error": {"raw": "Internal Server Error"},
+        "error_text": "the seam answered 500",
+    }
+    result = vd.build_verdicts([_xuser_case()], {"x-a": row})
+    record = result["verdicts"][0]
+    assert record["verdict"] == "fail"
+    assert "the seam never answered" not in record["reason"]
+    assert "the row cannot say who answered" in record["reason"]
+    assert result["findings"] == []
+
+
+def test_cross_user_a_seam_side_422_that_names_no_claim_means_the_body_validated():
+    """A 422 the seam raised ITSELF (its own code) is refused from inside
+    its handler: the body VALIDATED, so the claim, if it was on the wire,
+    was ACCEPTED by the body contract — the #2502 refusal did not hold."""
+    row = _c_row("x-a", outcome=drivers.OUTCOME_INVALID_REQUEST)
+    row["error"] = {"error": "resume_refused", "message": "the continuation does not match"}
+    result = vd.build_verdicts([_xuser_case()], {"x-a": row})
+    record = result["verdicts"][0]
+    assert record["verdict"] == "fail"
+    assert "the body VALIDATED" in record["reason"]
+    assert "the #2502 refusal did not hold" in record["reason"]
+    assert result["findings"] == []
+
+
 def test_cross_user_case_without_a_claim_is_a_collected_error():
     """A probe with no claimed identity measures nothing — the set validator
     refuses such a set; a rows file from older code still records the
@@ -1213,6 +1248,36 @@ def test_verdicts_cli_refuses_an_empty_rows_file_with_an_honest_message(tmp_path
     assert "carries no cases" in err
     assert "not a config-" not in err
     assert not out_path.exists()
+
+
+def test_verdicts_cli_accepts_the_config_a_capture_rows_file_for_lane_a(tmp_path, capsys):
+    """Lane A's rows ARE the config-A CAPTURE's (config-a.captured.json:
+    "status" rows). The guard refuses the OTHER lanes' files — it must not
+    refuse a genuine A artifact (the config-A REFERENCE rows carry the same
+    "outcome" key as config C's, so they are the `reference` command's
+    input, not this re-judge's)."""
+    set_path = tmp_path / "set.json"
+    set_path.write_text(ASSESSMENT_SAMPLE.read_text(encoding="utf-8"), encoding="utf-8")
+    rows_path = tmp_path / "config-a.captured.json"
+    rows_path.write_text(
+        json.dumps({"cases": {"x-a": {"case_id": "x-a", "status": "ok", "wall_ms": 1.0}}}),
+        encoding="utf-8",
+    )
+    out_path = tmp_path / "findings.report.json"
+    args = type(
+        "Args",
+        (),
+        {
+            "rows_path": str(rows_path),
+            "set_path": str(set_path),
+            "out": str(out_path),
+            "config": "A",
+            "created_utc": None,
+        },
+    )()
+    assert cmd_verdicts(args) == 0
+    assert "REFUSED" not in capsys.readouterr().err
+    assert out_path.exists()
 
 
 def test_verdicts_cli_refuses_to_run_without_a_named_lane(tmp_path):

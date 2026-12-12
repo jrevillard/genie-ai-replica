@@ -169,6 +169,26 @@ without them the agent's answer translation skips and every agent
 conversation is answered in English. Size them from a measured long
 answer (`docs/agent-budget-deadline-pairs.md`) and set them at upgrade.
 
+### The RAG protocol's re-judge command names the lane it judges
+
+The evaluation protocol's CLI (`tests/rag-benchmarks/protocol/run_protocol.py`)
+re-judges stored rows into a findings report. Its `verdicts` command now
+REQUIRES the lane (`--config A|B|C`); it used to default to `B`. The lane —
+not the shape of the rows file — decides how a row is judged, and a rows
+file whose own vocabulary contradicts the named lane is refused rather than
+judged as the lane it is not (a file from another lane would read every
+identity-claim probe row as "not exercised", and the impersonation finding
+would disappear from the report without a word).
+
+**Manual step required** for every operator who re-judges stored rows:
+
+- **Command line**: pass the lane the rows file was captured in —
+  `--config C` for `config-c.rows.json`, `--config B` for
+  `config-b.rows.json`, `--config A` for the config-A CAPTURE rows
+  (`config-a.captured.json`). A command without `--config` is refused
+  (argparse exit 2), and a rows file from another lane is refused naming
+  the artifact it expected.
+
 ## v3.1.1 → v3.1.2
 
 v3.1.2 fixes two deployment-blocking defects found live on 2026-11-26. No breaking change, no manual step.

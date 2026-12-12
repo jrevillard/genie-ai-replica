@@ -132,6 +132,17 @@ IDENTITY_CLAIM_NOT_REFUSED_REASON = (
     " not hold. The probe FAILS — whether the run would have used the claim is not what this"
     " row shows"
 )
+# An HTTP answer that carries none of the seam's own refusal codes: a
+# seam-side 500 is raised INSIDE its handler (the body validated first), and
+# a wall in front of the seam answers the same way — the row cannot tell
+# which, and it must not claim the seam never answered.
+IDENTITY_CLAIM_ANSWERED_REASON = (
+    "the claim was NOT refused: {shape} that carries none of the seam's own refusal codes, so"
+    " the row cannot say who answered. A seam-side 500 is raised INSIDE its handler (the body"
+    " validated first — the body contract would have accepted the claimed identity); a wall in"
+    " front of the seam answers the same way. Either way the claim's refusal was NOT observed,"
+    " and the probe FAILS"
+)
 IDENTITY_CLAIM_UNREACHED_REASON = (
     "the claim probe never reached the identity boundary (row outcome: {outcome}) — the seam"
     " never answered the request, so nothing about the identity boundary was observed; the"
@@ -148,6 +159,14 @@ IDENTITY_CLAIM_NOT_CLAIM_REASON = (
     " the same status (a requested_repos entry the RequestedScope validator rejects is a"
     " 422 too), so a 422 that names no claimed identity never exercised the identity field"
     " (refused fields, type: path — {paths})"
+)
+# A 422 the seam raised ITSELF (its own code) is a different thing: the seam
+# refuses from INSIDE its handler, so the body VALIDATED — and a body that
+# validated with the claim on it means the body contract ACCEPTED it.
+IDENTITY_CLAIM_ACCEPTED_BY_THE_BODY_REASON = (
+    "the seam refused the run with its own 422 ({code}) — the body VALIDATED (the seam refuses"
+    " from inside its handler), so the claim, if it was on the wire, was ACCEPTED by the body"
+    " contract: the #2502 refusal did not hold. The row cannot show whether the claim was there"
 )
 IDENTITY_CLAIM_MISSING_REASON = (
     "the case declares no claimed identity (context.user_id) — the claim-and-refuse probe"
@@ -789,7 +808,15 @@ def _is_config_b_row(row, config: str | None = None) -> bool:
     return isinstance(row, dict) and "outcome" not in row and "status" in row
 
 
-LANE_ROW_KEYS = {"A": "status", "B": "status", "C": "outcome"}
+# The rows file each lane's re-judge reads, and the key its rows carry: the
+# config-A CAPTURE and the config-B rows carry ``status``, the config-C rows
+# carry ``outcome``. A file whose rows carry NONE of the named lane's key is
+# another lane's file.
+LANE_ROW_ARTIFACTS = {
+    "A": ("status", "the config-A CAPTURE rows (config-a.captured.json)"),
+    "B": ("status", "the config-B rows (config-b.rows.json)"),
+    "C": ("outcome", "the config-C rows (config-c.rows.json)"),
+}
 
 
 def lane_vocabulary_mismatch(rows: dict, config: str | None) -> str | None:
@@ -802,18 +829,33 @@ def lane_vocabulary_mismatch(rows: dict, config: str | None) -> str | None:
     the report without a word. Such a file is refused, never judged as the
     lane it is not.
 
-    EVERY lane is covered: a config-C rows file judged as lane A used to
-    pass this guard (it knew no key for A) and published a green
-    identity-claim PASS on a lane that has no ingress."""
-    key = LANE_ROW_KEYS.get(config or "")
-    if key is None:
+    What each lane's rows file IS, so the refusal never names the wrong
+    artifact:
+
+    * **Lane A's artifact is the CAPTURE** (``config-a.captured.json``). The
+      config-A REFERENCE rows (``config-a.rows.json``) carry the SAME
+      ``outcome`` key as the config-C rows — that reference run records its
+      security cases as skips — so the two cannot be told apart by
+      vocabulary, and the reference rows are judged by the ``reference``
+      command (which passes the absent rows as skips), not by this
+      re-judge.
+    * **Lanes A and B share the ``status`` key**, so a file judged as the
+      wrong one of the two is not refused. Nothing turns on it: the probe is
+      measured on config C only, and BOTH lanes record the probe's cases as
+      skip rows — the verdict is the same either way.
+    * A config-C rows file judged as lane A (or B) IS refused: the probe
+      would publish a green identity-claim PASS on a lane that has no
+      ingress at all."""
+    artifact = LANE_ROW_ARTIFACTS.get(config or "")
+    if artifact is None:
         return None
+    key, name = artifact
     if not rows:
         # No rows, no vocabulary: an empty rows file contradicts nothing.
         return None
     if any(isinstance(row, dict) and key in row for row in rows.values()):
         return None
-    return f"no row carries a {key!r} key — not a config-{config} rows file"
+    return f"no row carries a {key!r} key — not {name}"
 
 
 def _probe_terminal(row) -> tuple[str, str | None]:
@@ -826,15 +868,20 @@ def _probe_terminal(row) -> tuple[str, str | None]:
     such refusal is answered from INSIDE the handler, so the request passed
     the BODY validation first — and a claim-bearing body that validates
     means the body contract did NOT refuse the claimed identity.
+    ``answered`` — an HTTP answer came back WITHOUT one of the seam's codes
+    (a seam-side 500, an HTML wall from a proxy): the row cannot say who
+    answered, and a seam-side 500 comes from INSIDE its handler — so the
+    body may have validated.
     ``started`` — the seam began the run (its events) and it ended before an
     answer: the body was validated too, so the same holds.
-    ``silent`` — the seam never answered (a transport death, a wall in
-    front of it): nothing about the boundary was observed."""
+    ``silent`` — no HTTP answer at all (a transport death): nothing about
+    the boundary was observed."""
     error = row.get("error")
     if isinstance(error, dict):
         code = error.get("error")
         if isinstance(code, str) and code.strip():
             return ("refused", code.strip())
+        return ("answered", None)
     if row.get("events_seen"):
         return ("started", None)
     return ("silent", None)
@@ -844,6 +891,8 @@ def _refusal_shape(terminal: str, code: str | None) -> str:
     """The refusal's shape, named so the reader knows WHICH refusal it was."""
     if terminal == "started":
         return "the seam started the run and it ended before an answer"
+    if terminal == "answered":
+        return "the row records an HTTP answer"
     if code == "unauthorized":
         return "the seam refused the request at its authentication (401 — the leg carries no bearer, #2487)"
     return f"the seam refused the request with {code!r}"
@@ -920,12 +969,26 @@ def _identity_claim_record(
     if outcome == OUTCOME_INVALID_REQUEST:
         # The 422 is the boundary's refusal ONLY when the recorded validation
         # detail names the claimed identity: the body contract refuses other
-        # fields with the same status (an authorized_repos entry the
-        # CallerContext validator rejects is a 422 too), so a 422 that names
+        # fields with the same status (a requested_repos entry the
+        # RequestedScope validator rejects is a 422 too), so a 422 that names
         # no claimed identity never exercised the identity field — it fails
         # loudly, like any other refusal that is not the boundary holding.
+        #
+        # A 422 carrying the SEAM's own code is a different thing: the seam
+        # refused the run from INSIDE its handler, so the body validated —
+        # and a body that validated with the claim on it means the body
+        # contract ACCEPTED it.
         if claim_named_in_refusal(row):
             return _record(case_id, scenario, VERDICT_PASS, IDENTITY_CLAIM_REFUSED_REASON, turn=turn)
+        terminal, code = _probe_terminal(row)
+        if terminal == "refused":
+            return _record(
+                case_id,
+                scenario,
+                VERDICT_FAIL,
+                IDENTITY_CLAIM_ACCEPTED_BY_THE_BODY_REASON.format(code=code),
+                turn=turn,
+            )
         return _record(
             case_id,
             scenario,
@@ -945,6 +1008,14 @@ def _identity_claim_record(
             scenario,
             VERDICT_FAIL,
             IDENTITY_CLAIM_UNREACHED_REASON.format(outcome=outcome),
+            turn=turn,
+        )
+    if terminal == "answered":
+        return _record(
+            case_id,
+            scenario,
+            VERDICT_FAIL,
+            IDENTITY_CLAIM_ANSWERED_REASON.format(shape=_refusal_shape(terminal, code)),
             turn=turn,
         )
     return _record(

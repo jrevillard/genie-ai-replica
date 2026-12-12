@@ -159,14 +159,18 @@ describe('adapters/arangodb analytics-store — dashboard aggregate', () => {
     expect(query).toContain('FOR a IN analytics');
     expect(query).toContain("a.type == 'query'");
     expect(query).toContain("a.type == 'feedback'");
+    // The per-top-query average is over the requested window, like every
+    // other aggregate of the statement.
+    expect(query).toContain('FILTER q.timestamp >= @startDate AND q.timestamp <= @endDate');
   });
 
-  it('summarizes an empty window to null', async () => {
+  it('summarizes an empty window as zero counters', async () => {
     const db = fakeDb();
-    db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue([]) });
+    const empty = { queries: 0, categories: [], feedback: { avg: 0, count: 0 }, users: 0, topQueries: [] };
+    db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue([empty]) });
     const store = createAnalyticsStore({ getDb: () => db });
 
-    await expect(store.summarizeDashboard('a', 'b')).resolves.toBeNull();
+    await expect(store.summarizeDashboard('a', 'b')).resolves.toEqual(empty);
   });
 });
 

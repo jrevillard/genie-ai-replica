@@ -163,6 +163,7 @@ const DASHBOARD_AQL = `
           FILTER q.type == 'query'
           FILTER q.data.text == queryText
           FILTER q.data.responseTime > 0
+          FILTER q.timestamp >= @startDate AND q.timestamp <= @endDate
           RETURN q.data.responseTime
       )
 
@@ -264,7 +265,9 @@ function createAnalyticsStore({ getDb }) {
     },
 
     async listQueryActivityByBucket(startDate, endDate, interval) {
-      const dateFormat = DATE_FORMAT_BY_INTERVAL[interval] ?? DATE_FORMAT_BY_INTERVAL.daily;
+      const dateFormat = Object.hasOwn(DATE_FORMAT_BY_INTERVAL, interval)
+        ? DATE_FORMAT_BY_INTERVAL[interval]
+        : DATE_FORMAT_BY_INTERVAL.daily;
       return drain(getDb(), QUERY_ACTIVITY_BY_BUCKET_AQL, { startDate, endDate, dateFormat });
     },
 

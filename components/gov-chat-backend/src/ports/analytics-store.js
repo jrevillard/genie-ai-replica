@@ -20,9 +20,9 @@
 //   null when it answered nothing. Rejects when the read fails.
 // @property {(startDate: string, endDate: string) => Promise<Object|null>} summarizeDashboard
 //   The query, category, feedback, user and top-query aggregate of
-//   [startDate, endDate] as one object, or null when the window holds no
-//   analytics row. The shape is the aggregate's own; the service localizes and
-//   defaults it.
+//   [startDate, endDate] as one object (zero counters when the window holds
+//   none); null only when the store answers no row at all. The shape is the
+//   aggregate's own; the service localizes and defaults it.
 // @property {(startDate: string, endDate: string, interval: string) => Promise<Array<{date: string, totalQueries: number, uniqueUsers: number}>>} listQueryActivityByBucket
 //   Query activity of [startDate, endDate] grouped by time bucket: one row per
 //   non-empty bucket with its label, query count and distinct users. `interval`

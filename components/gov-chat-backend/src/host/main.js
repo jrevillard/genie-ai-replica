@@ -410,7 +410,7 @@ function createApp({ services = {} } = {}) {
   // Secure static serving for frontend files
   try {
     app.use(
-      express.static('dist', {
+      express.static(path.join(__dirname, '..', '..', 'dist'), {
         setHeaders: (res, staticPath) => {
           if (staticPath.endsWith('.html')) {
             res.setHeader('Cache-Control', 'no-cache');

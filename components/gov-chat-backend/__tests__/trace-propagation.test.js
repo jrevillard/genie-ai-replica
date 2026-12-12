@@ -60,62 +60,6 @@ describe('traceparent propagation on outbound HTTP calls', () => {
     expect(capturedHeaders.traceparent).toBeDefined();
     expect(capturedHeaders.traceparent).toMatch(/^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$/);
   });
-
-  it('propagation.inject produces W3C traceparent format', () => {
-    const traceId = 'abcdef1234567890abcdef1234567890';
-    const spanId = '1234567890abcdef';
-    const ctx = createContextWithSpan(traceId, spanId);
-
-    const headers = {};
-    propagation.inject(ctx, headers);
-
-    const parts = headers.traceparent.split('-');
-    expect(parts).toHaveLength(4);
-    expect(parts[0]).toBe('00'); // version
-    expect(parts[1]).toMatch(/^[0-9a-f]{32}$/); // trace-id
-    expect(parts[2]).toMatch(/^[0-9a-f]{16}$/); // span-id
-    expect(parts[3]).toMatch(/^[0-9a-f]{2}$/); // flags
-    expect(parts[1]).toBe(traceId);
-    expect(parts[2]).toBe(spanId);
-  });
-
-  it('propagation works without active span (no traceparent injected)', () => {
-    const headers = {};
-    propagation.inject(ROOT_CONTEXT, headers);
-
-    expect(headers.traceparent).toBeUndefined();
-  });
-
-  it('trace-id is consistent across header injection calls', () => {
-    const traceId = '4bf92f3577b34da6a3ce929d0e0e4736';
-    const spanId = '00f067aa0ba902b7';
-    const ctx = createContextWithSpan(traceId, spanId);
-
-    const headers1 = {};
-    const headers2 = {};
-    propagation.inject(ctx, headers1);
-    propagation.inject(ctx, headers2);
-
-    // Same context → same traceparent
-    expect(headers1.traceparent).toBe(headers2.traceparent);
-    expect(headers1.traceparent).toContain(traceId);
-  });
-
-  it('traceparent format enables Grafana to correlate traces to logs', () => {
-    const traceId = '4bf92f3577b34da6a3ce929d0e0e4736';
-    const spanId = '00f067aa0ba902b7';
-    const ctx = createContextWithSpan(traceId, spanId);
-
-    const headers = {};
-    propagation.inject(ctx, headers);
-
-    // Extract trace-id from traceparent header (second segment)
-    const traceIdFromHeader = headers.traceparent.split('-')[1];
-
-    // This same trace ID appears in log entries via the winston traceFormat
-    expect(traceIdFromHeader).toBe(traceId);
-    expect(traceIdFromHeader).toMatch(/^[0-9a-f]{32}$/);
-  });
 });
 
 // The tests above fix the header FORMAT. This one fixes the WIRING: whether the

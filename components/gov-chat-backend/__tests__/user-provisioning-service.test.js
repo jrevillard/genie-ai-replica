@@ -100,6 +100,18 @@ describe('userProvisioningService', () => {
       expect(result).toEqual(newUser);
     });
 
+    it('grades a duplicate-removal failure: 1202 is a race, anything else a fault, neither rethrows', () => {
+      const { logger } = require('../shared-lib');
+
+      expect(() =>
+        userProvisioningService._gradeDuplicateRemoval({ errorNum: 1202, message: 'conflict' })
+      ).not.toThrow();
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('raced another provision'), expect.anything());
+
+      expect(() => userProvisioningService._gradeDuplicateRemoval({ message: 'connection lost' })).not.toThrow();
+      expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('Duplicate removal failed'), expect.anything());
+    });
+
     it('looks the erasure tombstone up through the deletion store, by the bound digest', async () => {
       mockCursor.next.mockResolvedValue({ new: { _key: 'users/1' }, old: null });
 

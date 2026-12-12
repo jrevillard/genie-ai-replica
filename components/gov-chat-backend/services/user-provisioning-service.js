@@ -432,6 +432,19 @@ const userProvisioningService = {
    * @returns {Promise<Object>} User document from ArangoDB (re-activates soft-deleted users only when Keycloak confirms the account enabled)
    * @throws {Error} On ArangoDB connection or query failure
    */
+  /**
+   * Grades a failure of the race-window duplicate removal: a 1202 is the
+   * other provision having won, anything else is a real fault. Never throws.
+   * @param {Error} error
+   */
+  _gradeDuplicateRemoval(error) {
+    if (error.errorNum === 1202) {
+      logger.warn('[UserProvisioning] Duplicate removal raced another provision', { error: error.message });
+    } else {
+      logger.error('[UserProvisioning] Duplicate removal failed', { error: error.message, stack: error.stack });
+    }
+  },
+
   async provisionUser(decodedToken, authContext) {
     const issSub = decodedToken.iss_sub;
     if (!issSub) {
@@ -649,19 +662,9 @@ const userProvisioningService = {
       try {
         await deletionStoreFor(db).removeUser(user._key);
       } catch (removeError) {
-        // A concurrent waiter may have removed it first (error 1202) - the
-        // erasure wins either way; never 500 an erased caller for losing it.
-        // Anything else is a real fault and must not read as a benign race.
-        if (removeError.errorNum === 1202) {
-          logger.warn('[UserProvisioning] Duplicate removal raced another provision', {
-            error: removeError.message
-          });
-        } else {
-          logger.error('[UserProvisioning] Duplicate removal failed', {
-            error: removeError.message,
-            stack: removeError.stack
-          });
-        }
+        // Never 500 an erased caller for losing the race - and never hide a
+        // real fault behind the race's wording.
+        this._gradeDuplicateRemoval(removeError);
       }
       if (_cacheEpoch === epochAtStart) {
         _cache.set(issSub, { user: erasedInWindow, expiresAt: Date.now() + CACHE_TTL_MS });

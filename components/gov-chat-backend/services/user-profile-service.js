@@ -1,8 +1,7 @@
 const path = require('path');
 const fs = require('fs');
-const { aql } = require('arangojs');
 const { logger, dbService } = require('../shared-lib');
-const { NotFoundError } = require('../middleware/errors');
+const { NotFoundError, isNotFound } = require('../middleware/errors');
 const { JIT_PROTECTED_FIELDS, RESET_PRESERVED_FIELDS, GOV_PROFILE_SECTIONS } = require('../src/domain/user/jit-fields');
 
 class UserProfileService {
@@ -10,6 +9,7 @@ class UserProfileService {
     this.dbService = dbService;
     this.db = null;
     this.users = null;
+    this.profileStore = null;
     this.uploadDir = process.env.UPLOAD_DIR || path.join(process.cwd(), 'Uploads');
     this.initialized = false;
     if (!fs.existsSync(this.uploadDir)) {
@@ -21,6 +21,14 @@ class UserProfileService {
       uploadDir: this.uploadDir,
       logger
     });
+    // The profile-store port's connector: wired once, shape-checked here
+    // (the sibling's lifecycle).
+    this.profileStore = require('../src/adapters/arangodb/user-profile-store').createUserProfileStore({
+      getDb: () => this.db
+    });
+    if (typeof this.profileStore.resetProfileKeeping !== 'function') {
+      throw new TypeError('profileStore does not implement the user-profile-store port (resetProfileKeeping)');
+    }
     logger.info('UserProfileService.initialized');
   }
 
@@ -32,6 +40,7 @@ class UserProfileService {
     try {
       this.db = await this.dbService.getConnection('default');
       this.users = this.db.collection('users');
+
       this.initialized = true;
       logger.info('UserProfileService database initialized');
     } catch (error) {
@@ -388,18 +397,8 @@ class UserProfileService {
       // and a promoted user-supplied value must never be preserved as a
       // system-managed identity field.
       const preserveFields = RESET_PRESERVED_FIELDS.filter((field) => field !== 'updatedAt');
-      const cursor = await this.db.query(aql`
-        FOR u IN users
-          FILTER u._key == ${userKey}
-          REPLACE u WITH MERGE(KEEP(u, ${preserveFields}), { updatedAt: DATE_ISO8601(DATE_NOW()) }) IN users
-          RETURN LENGTH(ATTRIBUTES(KEEP(u, ${preserveFields})))
-      `);
-      const rows = await cursor.all();
-      if (rows.length === 0) {
-        // One warn per miss — the catch below logs it; no pre-throw duplicate.
-        throw new NotFoundError(`User with ID ${userKey} not found`);
-      }
-      const fieldsPreserved = rows[0];
+      // The atomic KEEP+REPLACE is the connector's.
+      const fieldsPreserved = await this.profileStore.resetProfileKeeping(userKey, preserveFields);
       // The preserve SET is static; which of its fields the document actually
       // carried is decided server-side by KEEP — so this log reports the set
       // definition, not per-document carried fields.
@@ -438,7 +437,8 @@ class UserProfileService {
         success: true
       };
     } catch (error) {
-      if (error instanceof NotFoundError) {
+      // Only a 404 is an ordinary miss here.
+      if (isNotFound(error)) {
         // A missing user is an ordinary 404 — warn, not error-grade with stack
         logger.warn('UserProfileService.reset_user_data_not_found', { userKey, error: error.message });
       } else {

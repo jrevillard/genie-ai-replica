@@ -48,6 +48,15 @@ class ValidationError extends AppError {
  * @param {Error|Object} error - The caught error.
  * @returns {Boolean} True when the error is an expected client outcome.
  */
+/**
+ * An ordinary miss: a 404 the callers answer without an error-grade log.
+ * @param {Error|Object} error
+ * @returns {Boolean}
+ */
+function isNotFound(error) {
+  return isClientError(error) && error.statusCode === 404;
+}
+
 function isClientError(error) {
   return (
     error?.isAppError === true &&
@@ -57,4 +66,4 @@ function isClientError(error) {
   );
 }
 
-module.exports = { AppError, NotFoundError, ForbiddenError, ValidationError, isClientError };
+module.exports = { AppError, NotFoundError, ForbiddenError, ValidationError, isClientError, isNotFound };

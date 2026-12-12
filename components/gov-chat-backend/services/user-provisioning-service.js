@@ -341,9 +341,10 @@ const userProvisioningService = {
     // excludes them — which is why the explicit choice matters here.) Ensured
     // here (idempotent, boot-time) rather than only in the migration script so
     // existing deployments pick it up without an ops step.
+    let bootDb = null;
     try {
-      const db = await dbService.getConnection('default');
-      await db.collection('users').ensureIndex({
+      bootDb = await dbService.getConnection('default');
+      await bootDb.collection('users').ensureIndex({
         type: 'persistent',
         fields: ['erased_key'],
         unique: false,
@@ -358,6 +359,12 @@ const userProvisioningService = {
       logger.warn('[UserProvisioning] Failed to ensure erased_key index — tombstone lookups scan until next boot', {
         error: indexError.message
       });
+    }
+    // A connector missing a port member fails the boot here, not the first
+    // request: the stores are shape-checked when they are wired.
+    if (bootDb) {
+      deletionStoreFor(bootDb);
+      provisioningStoreFor(bootDb);
     }
     // Set only after initialization completed — a failed initialize must be
     // retryable, not permanently skipped by the flag.

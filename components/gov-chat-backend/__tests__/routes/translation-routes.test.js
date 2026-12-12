@@ -37,12 +37,12 @@ jest.mock('../../services/chat-history-service', () => ({}));
 jest.mock('../../src/host/catalog/service-category-service', () => ({}));
 jest.mock('../../src/host/weather/weather-service', () => ({}));
 jest.mock('../../src/host/admin/database-operations-service', () => ({}));
-jest.mock('../../services/query-service', () => ({}));
 jest.mock('../../src/host/identity/session-service', () => ({
   getUserSessions: jest.fn(),
   endSession: jest.fn(),
   createSession: jest.fn()
 }));
+jest.mock('../../src/host/chat/query-service', () => ({}));
 jest.mock('../../src/host/admin/logs-service', () => ({
   getLogsSummary: jest.fn()
 }));

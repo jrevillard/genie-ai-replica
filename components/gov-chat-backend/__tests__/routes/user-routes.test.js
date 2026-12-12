@@ -37,7 +37,7 @@ jest.mock('../../src/host/admin/admin-dashboard-service', () => ({
   runDiagnostics: jest.fn()
 }));
 jest.mock('../../src/host/admin/analytics-service', () => ({}));
-jest.mock('../../services/query-service', () => ({}));
+jest.mock('../../src/host/chat/query-service', () => ({}));
 jest.mock('../../services/chat-history-service', () => ({}));
 jest.mock('../../src/host/catalog/service-category-service', () => ({}));
 jest.mock('../../src/host/weather/weather-service', () => ({}));

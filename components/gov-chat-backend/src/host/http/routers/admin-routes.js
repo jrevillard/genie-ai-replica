@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { keycloakAuthMiddleware } = require('../middleware/keycloak-auth-middleware');
 const securityScanService = require('../../admin/security-scan-service');
-const queryService = require('../../../../services/query-service');
+const queryService = require('../../chat/query-service');
 const { logger } = require('../../../../shared-lib');
 
 /**

@@ -59,7 +59,7 @@ jest.mock(
 // Mock all other services loaded by index.js
 jest.mock('../../src/host/identity/user-profile-service', () => ({}));
 jest.mock('../../src/host/admin/analytics-service', () => ({}));
-jest.mock('../../services/query-service', () => ({}));
+jest.mock('../../src/host/chat/query-service', () => ({}));
 jest.mock('../../services/chat-history-service', () => ({}));
 jest.mock('../../src/host/admin/logs-service', () => ({}));
 jest.mock('../../src/host/weather/weather-service', () => ({}));

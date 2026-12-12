@@ -6,7 +6,7 @@ jest.mock('dotenv', () => ({ config: jest.fn() }));
 jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });
 
 function freshService() {
-  return require('../../services/query-service');
+  return require('../../src/host/chat/query-service');
 }
 
 function fakeEdges(overrides = {}) {
@@ -30,7 +30,7 @@ describe('QueryService query-edges port', () => {
     jest.doMock('../../src/adapters/arangodb/query-edges', () => ({
       createQueryEdges: () => ({ findStickyGraphs: jest.fn() })
     }));
-    const service = require('../../services/query-service');
+    const service = require('../../src/host/chat/query-service');
     const { dbService } = require('../../shared-lib');
     dbService.getConnection.mockResolvedValue({});
     await expect(service.init()).rejects.toThrow(/does not implement the query-edges port \(upsertCategoryEdge\)/);

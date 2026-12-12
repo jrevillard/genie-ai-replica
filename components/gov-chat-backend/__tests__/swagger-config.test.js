@@ -40,7 +40,7 @@ const createServiceMock = () => ({
 jest.mock('../src/host/identity/user-profile-service', () => createServiceMock());
 jest.mock('../src/host/admin/analytics-service', () => createServiceMock());
 jest.mock('../src/host/admin/admin-dashboard-service', () => createServiceMock());
-jest.mock('../services/query-service', () => createServiceMock());
+jest.mock('../src/host/chat/query-service', () => createServiceMock());
 jest.mock('../services/chat-history-service', () => createServiceMock());
 jest.mock('../src/host/catalog/service-category-service', () => createServiceMock());
 jest.mock('../src/host/identity/session-service', () => createServiceMock());

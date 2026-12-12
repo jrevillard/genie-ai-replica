@@ -28,6 +28,13 @@ describe('adapters/arangodb query-edges', () => {
       'OKF_health_v2'
     ]);
 
+    // The MOST RECENT persisted set: dropping the sort glues a session to an old set.
+    const [stickyQuery, stickyBinds] = query.mock.calls[0];
+    expect(stickyQuery).toContain('FOR q IN queries');
+    expect(stickyQuery).toContain('SORT q.timestamp DESC');
+    expect(stickyQuery).toContain('LIMIT 1');
+    expect(stickyBinds).toEqual({ sessionId: 'session-1' });
+
     const [text, bindVars] = query.mock.calls[0];
     // A literal collection name, not a bind value.
     expect(text).toContain('FOR q IN queries');
@@ -85,6 +92,9 @@ describe('adapters/arangodb query-edges', () => {
     const [sessionRemove, categoryRemove] = query.mock.calls.map(([template]) => template);
     expect(sessionRemove.query).toContain('REMOVE edge IN sessionQueries');
     expect(categoryRemove.query).toContain('REMOVE edge IN queryCategories');
+    // The direction that makes each removal correct: a swap deletes nothing.
+    expect(sessionRemove.query).toContain('FILTER edge._to');
+    expect(categoryRemove.query).toContain('FILTER edge._from');
     expect(Object.values(sessionRemove.bindVars)).toEqual(['queries/q1']);
     expect(Object.values(categoryRemove.bindVars)).toEqual(['queries/q1']);
   });

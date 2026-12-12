@@ -53,9 +53,7 @@ def test_retrieve_posts_the_contract_and_reads_the_rows():
         }
     )
     answer = asyncio.run(
-        adapter(transport).retrieve(
-            query="q", graph_names=["GRAPH"], allowed_repos=["r1"], k=20, labels=[]
-        )
+        adapter(transport).retrieve(query="q", graph_names=["GRAPH"], allowed_repos=["r1"], k=20, labels=[])
     )
     url, headers, payload, timeout_s = transport.calls[0]
     assert url == "http://retrieval.invalid/v1/retrieve"
@@ -74,11 +72,7 @@ def test_retrieve_posts_the_contract_and_reads_the_rows():
 
 def test_allowed_repos_none_is_omitted_not_sent_empty():
     transport = FakeTransport(body={"results": [], "degraded": {}})
-    asyncio.run(
-        adapter(transport).retrieve(
-            query="q", graph_names=["GRAPH"], allowed_repos=None, k=20, labels=[]
-        )
-    )
+    asyncio.run(adapter(transport).retrieve(query="q", graph_names=["GRAPH"], allowed_repos=None, k=20, labels=[]))
     assert "allowed_repos" not in transport.calls[0][2]
 
 
@@ -88,11 +82,7 @@ def test_k_none_is_omitted_so_the_service_pool_stays_its_deployment_value():
     input to the hit cap, silently changing which documents the reranker can
     promote."""
     transport = FakeTransport(body={"results": [], "degraded": {}})
-    asyncio.run(
-        adapter(transport).retrieve(
-            query="q", graph_names=["GRAPH"], allowed_repos=None, k=None, labels=[]
-        )
-    )
+    asyncio.run(adapter(transport).retrieve(query="q", graph_names=["GRAPH"], allowed_repos=None, k=None, labels=[]))
     assert "k" not in transport.calls[0][2]
 
 
@@ -100,37 +90,23 @@ def test_filter_strategy_rides_only_when_given():
     transport = FakeTransport(body={"results": [], "degraded": {}})
     client = adapter(transport)
     asyncio.run(
-        client.retrieve(
-            query="q", graph_names=["GRAPH"], allowed_repos=None, k=5, labels=[], filter_strategy="AND"
-        )
+        client.retrieve(query="q", graph_names=["GRAPH"], allowed_repos=None, k=5, labels=[], filter_strategy="AND")
     )
     assert transport.calls[0][2]["filter_strategy"] == "AND"
-    asyncio.run(
-        client.retrieve(query="q", graph_names=["GRAPH"], allowed_repos=None, k=5, labels=[])
-    )
+    asyncio.run(client.retrieve(query="q", graph_names=["GRAPH"], allowed_repos=None, k=5, labels=[]))
     assert "filter_strategy" not in transport.calls[1][2]
 
 
 def test_reranker_input_too_long_422_is_the_recorded_abstention_type():
     transport = FakeTransport(status=422, body={"error": "reranker_input_too_long", "message": "x"})
     with pytest.raises(RerankerInputTooLongError):
-        asyncio.run(
-            adapter(transport).retrieve(
-                query="q", graph_names=["GRAPH"], allowed_repos=None, k=20, labels=[]
-            )
-        )
+        asyncio.run(adapter(transport).retrieve(query="q", graph_names=["GRAPH"], allowed_repos=None, k=20, labels=[]))
 
 
 def test_unconfigured_503_is_transient_naming_the_error():
-    transport = FakeTransport(
-        status=503, body={"error": "service_unconfigured", "missing": ["TEI_EMBEDDING_ENDPOINT"]}
-    )
+    transport = FakeTransport(status=503, body={"error": "service_unconfigured", "missing": ["TEI_EMBEDDING_ENDPOINT"]})
     with pytest.raises(TransientError, match="service_unconfigured"):
-        asyncio.run(
-            adapter(transport).retrieve(
-                query="q", graph_names=["GRAPH"], allowed_repos=None, k=20, labels=[]
-            )
-        )
+        asyncio.run(adapter(transport).retrieve(query="q", graph_names=["GRAPH"], allowed_repos=None, k=20, labels=[]))
 
 
 def test_a_wider_graph_scope_is_batched_at_the_contract_cap():
@@ -154,11 +130,7 @@ def test_a_wider_graph_scope_is_batched_at_the_contract_cap():
             return 200, bodies[len(self.calls) - 1]
 
     transport = BatchedTransport()
-    answer = asyncio.run(
-        adapter(transport).retrieve(
-            query="q", graph_names=graphs, allowed_repos=None, k=5, labels=[]
-        )
-    )
+    answer = asyncio.run(adapter(transport).retrieve(query="q", graph_names=graphs, allowed_repos=None, k=5, labels=[]))
     assert len(transport.calls) == 2
     assert len(transport.calls[0]["graph_names"]) == 64
     assert transport.calls[1]["graph_names"] == ["G064"]
@@ -170,9 +142,7 @@ def test_read_posts_the_read_contract_and_returns_content_and_truncation():
     transport = FakeTransport(
         body={"graph_name": "GRAPH", "file_id": "f1", "content": "a\n\nb", "truncated": True, "chunk_count": 3}
     )
-    result = asyncio.run(
-        adapter(transport).read(graph_name="GRAPH", file_id="f1", max_chunks=2)
-    )
+    result = asyncio.run(adapter(transport).read(graph_name="GRAPH", file_id="f1", max_chunks=2))
     assert result == ("a\n\nb", True)
     url, _headers, payload, _timeout = transport.calls[0]
     assert url == "http://retrieval.invalid/v1/read"
@@ -181,17 +151,13 @@ def test_read_posts_the_read_contract_and_returns_content_and_truncation():
 
 def test_read_threads_the_ceiling_when_given():
     transport = FakeTransport(body={"content": "x", "truncated": False})
-    asyncio.run(
-        adapter(transport).read(graph_name="GRAPH", file_id="f1", max_chunks=2, allowed_repos=["r1"])
-    )
+    asyncio.run(adapter(transport).read(graph_name="GRAPH", file_id="f1", max_chunks=2, allowed_repos=["r1"]))
     assert transport.calls[0][2]["allowed_repos"] == ["r1"]
 
 
 def test_read_refusal_404_maps_to_the_reader_contract():
     transport = FakeTransport(status=404, body={"error": "read_refused"})
-    assert asyncio.run(
-        adapter(transport).read(graph_name="GRAPH", file_id="f1", max_chunks=5)
-    ) == ("", False)
+    assert asyncio.run(adapter(transport).read(graph_name="GRAPH", file_id="f1", max_chunks=5)) == ("", False)
 
 
 def test_read_non_200_is_transient():

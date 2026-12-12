@@ -1198,9 +1198,9 @@ def test_a_planted_import_of_a_deleted_corpus_adapter_is_reported(tmp_path: Path
         "from fakepkg.adapters.arango_retrieval import ArangoRetrievalAdapter\n",
     )
     forbidden = tuple(f"adapters.{name}" for name in _CORPUS_ADAPTERS)
-    assert _internal_violations(
-        package.name, ["adapters.sneak"], forbidden, _graph(package, with_libraries=False)
-    ) == {("adapters.sneak", "adapters.arango_retrieval")}
+    assert _internal_violations(package.name, ["adapters.sneak"], forbidden, _graph(package, with_libraries=False)) == {
+        ("adapters.sneak", "adapters.arango_retrieval")
+    }
     # The repair proves the report came from the import: a clean module is clean.
     _plant(package, "adapters/sneak.py", "from fakepkg.adapters import x\n")
     _plant(package, "adapters/x.py", "")

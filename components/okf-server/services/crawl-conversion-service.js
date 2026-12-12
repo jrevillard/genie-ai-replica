@@ -211,9 +211,16 @@ function releaseConversion(repoId, settle) {
 // record (`repo.conversion_liveness`), which every writer of the record
 // leaves alone.
 //
+// THE SCOPE: the lease is the CONVERSION SLOT's, not a run's — one field
+// on the repo doc, so it carries ONE holder. The slot is single-tenant by
+// design (the crawl and the documents path take the reservation), so one
+// holder is one run. The zip path takes NO reservation and shares the
+// slot (#2533): there the lease protects the SLOT, so a run that ends
+// must not clear the protection a sibling run still needs.
+//
 // THE RULE: the boot sweep reaps a non-terminal record only when it
 // carries no lease or a STALE foreign one. A record whose lease is fresh
-// belongs to a live peer replica and is left alone.
+// belongs to a live holder and is left alone.
 const LEASE_HEARTBEAT_MS = runLease.leaseHeartbeatMs();
 const LEASE_FRESH_MS = runLease.leaseFreshMs();
 
@@ -258,9 +265,20 @@ function stampConversionLease(repoId) {
     .catch((err) => logger.warn('Conversion lease stamp failed (non-fatal)', { repo_id: repoId, error: err.message }));
 }
 
-/** Clear the lease of a repository this process just finished converting. */
+/**
+ * Clear the lease of a repository this process just finished converting.
+ *
+ * The lease is the SLOT's (see the carrier note above), so it may protect
+ * a run this process still holds: the zip path takes no reservation and
+ * shares the slot with the crawl and the documents path (#2533). Clearing
+ * it while a sibling run lives would strip that run's protection, and a
+ * peer's sweep could then reap live work — so the lease stays (the
+ * heartbeat keeps it fresh) until this process holds no run on that
+ * repository any more.
+ */
 function releaseConversionLease(repoId) {
   if (!repoId) return;
+  if (leasedRepoIds().includes(repoId)) return; // a sibling run still holds the slot
   getDb()
     .then((db) =>
       db.query(
@@ -652,10 +670,10 @@ async function sweepInterruptedOnce() {
   // A whole-collection re-run is unsafe while a conversion runs HERE — the
   // reservation registry sees the crawl and documents paths, zipRuns sees
   // the zip path (it takes no reservation). ANOTHER replica's live run is
-  // safe too: #2482's per-run lease rides the repo doc beside the record,
-  // and the statement below skips every record whose lease is FRESH (a
-  // live holder) — the ISO stamps compare lexicographically, so no date
-  // function is needed.
+  // safe too: #2482's lease on the conversion slot rides the repo doc
+  // beside the record, and the statement below skips every record whose
+  // lease is FRESH (a live holder) — the ISO stamps compare
+  // lexicographically, so no date function is needed.
   if (live.size > 0 || zipRuns.size > 0) return;
   swept = true;
   try {

@@ -37,6 +37,7 @@ jest.mock('axios', () => ({
 
 const piiService = require('../services/pii-service');
 const runLease = require('../lib/run-lease');
+const { statementUpdate, requireLeasePredicate } = require('./mocks/lease-predicate');
 const conceptMetaService = require('../services/concept-meta-service');
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 
@@ -407,20 +408,19 @@ describe('repo-wide CONCEPT PII rescan (the pii_state=error unblock)', () => {
       mockDb.query.mockImplementation(async (q, bind) => {
         const text = typeof q === 'string' ? q : q && q.query ? String(q.query) : '';
         if (!text.includes('PII_SCAN_INTERRUPTED')) return { all: async () => [] };
-        // The lease clause SET, not two loose needles: the sweep reaps a
-        // running scan only when NO replica holds it, and each clause
-        // carries part of that rule.
-        const clauses = [
-          'd.liveness == null',
-          'd.liveness.at == null',
-          'd.liveness.instance == null',
-          'd.liveness.at <= @staleBefore',
-          'liveness: null'
-        ];
-        for (const clause of clauses) {
-          if (!text.includes(clause)) {
-            throw new Error(`mock: the boot sweep no longer states the lease clause ${clause} it models`);
-          }
+        // The lease predicate, EXACTLY — not a set of needles: a clause
+        // that is present but inert (negated), reconnected (|| -> &&) or
+        // added changes what the sweep reaps, and a needle check is
+        // satisfied by all of them.
+        requireLeasePredicate(
+          text,
+          'd.liveness',
+          'FILTER d.liveness == null || d.liveness.at == null || ' +
+            'd.liveness.instance == null || d.liveness.at <= @staleBefore',
+          'boot sweep'
+        );
+        if (!statementUpdate(text).includes('liveness: null')) {
+          throw new Error('mock: the boot sweep no longer clears the lease it models');
         }
         const staleBefore = Date.parse(bind.staleBefore);
         const scans = Object.values(mockDb._stores.okf_pii_scan_runs || {});

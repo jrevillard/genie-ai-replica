@@ -36,47 +36,37 @@ jest.mock('../shared-lib/tracing', () => ({
 const ARM_COLLECTION = 'okf_conversion_arms';
 const REPOS = 'okf_repositories';
 
-/**
- * The lease clause SET each lease-bearing statement must state. A
- * statement that states a DIFFERENT set is a different statement: it
- * protects something else (a peer's live run, or this process's own).
- * The mock refuses to model one, so a dropped clause fails the suite
- * instead of passing silently.
- */
-const LEASE_CLAUSE_SETS = {
-  // the TAKE-OVER predicate (the stamp and the heartbeat): a lease this
-  // process may claim — absent, incomplete, its own, or stale.
-  takeOver: [
-    'conversion_liveness == null',
-    'conversion_liveness.at == null',
-    'conversion_liveness.instance == null',
-    'conversion_liveness.instance == @instance',
-    'conversion_liveness.at <= @staleBefore'
-  ],
-  // the REAP predicate (the sweep): a lease NOBODY holds — a fresh
-  // lease (this process's or a peer's) is left alone.
-  reap: [
-    'conversion_liveness == null',
-    'conversion_liveness.at == null',
-    'conversion_liveness.instance == null',
-    'conversion_liveness.at <= @staleBefore'
-  ],
-  // the RELEASE predicate: only THIS process's own lease.
-  release: ['conversion_liveness != null', 'conversion_liveness.instance == @instance']
-};
+const { leasePredicate, statementUpdate, requireLeasePredicate } = require('./mocks/lease-predicate');
 
 /**
- * Refuse to model a statement that does not state the clause set it
- * models. A two-regex guard is satisfied by a clause that is present but
- * inert; the clause SET is the contract.
+ * The lease predicate each lease-bearing statement must state, EXACTLY.
+ *
+ * A predicate is not a set of needles: a clause that is present but
+ * inert (negated), reconnected (|| -> &&) or added changes what the
+ * statement protects — and a needle check is satisfied by all of them.
+ * The mock models the statement's EFFECT, so it refuses to model a
+ * statement whose predicate is not the one it models.
  */
-function requireClauseSet(text, clauses, what) {
-  for (const clause of clauses) {
-    if (!text.includes(clause)) {
-      throw new Error(`mock: the ${what} no longer states the lease clause ${clause} it models`);
-    }
-  }
-}
+const LEASE_PREDICATES = {
+  // the TAKE-OVER predicate (the stamp): a lease this process may claim —
+  // absent, incomplete, its own, or stale.
+  stamp:
+    'FILTER doc.conversion_liveness == null || doc.conversion_liveness.at == null || ' +
+    'doc.conversion_liveness.instance == null || doc.conversion_liveness.instance == @instance || ' +
+    'doc.conversion_liveness.at <= @staleBefore',
+  // the same predicate over the repositories this process holds.
+  heartbeat:
+    'FILTER r.conversion_liveness == null || r.conversion_liveness.at == null || ' +
+    'r.conversion_liveness.instance == null || r.conversion_liveness.instance == @instance || ' +
+    'r.conversion_liveness.at <= @staleBefore',
+  // the REAP predicate (the sweep): a lease NOBODY holds — a fresh lease
+  // (this process's or a peer's) is left alone.
+  reap:
+    'FILTER r.conversion_liveness == null || r.conversion_liveness.at == null || ' +
+    'r.conversion_liveness.instance == null || r.conversion_liveness.at <= @staleBefore',
+  // the RELEASE predicate: only THIS process's own lease.
+  release: 'FILTER doc.conversion_liveness != null && doc.conversion_liveness.instance == @instance'
+};
 
 /**
  * Program the mock's query dispatch — the statements are DISPATCHED ON and
@@ -137,13 +127,10 @@ function programQuery(mockDb, faults) {
         faults.wholesale -= 1;
         throw new Error('db down');
       }
-      // The lease predicate is part of the statement's contract: a
-      // statement that dropped it would reap a live peer's record, so the
-      // mock refuses to model one.
-      requireClauseSet(text, LEASE_CLAUSE_SETS.reap, 'boot sweep');
-      if (/conversion_liveness\.instance != @instance/.test(text)) {
-        throw new Error('mock: the boot sweep judges the lease by whose it looks, not by its age');
-      }
+      // The lease predicate is the statement's contract: a statement
+      // that states a different one would reap a live holder's record,
+      // so the mock refuses to model it.
+      requireLeasePredicate(text, 'conversion_liveness', LEASE_PREDICATES.reap, 'boot sweep');
       for (const repo of Object.values((mockDb._stores && mockDb._stores[REPOS]) || {})) {
         const conv = repo && repo.conversion;
         if (!conv || !conv.status || (bind.terminal || []).includes(conv.status)) continue;
@@ -168,7 +155,7 @@ function programQuery(mockDb, faults) {
     // while a conversion runs, and its filter is what stops it from
     // overwriting a live peer's lease.
     if (/_key IN @repos/.test(text)) {
-      requireClauseSet(text, LEASE_CLAUSE_SETS.takeOver, 'lease heartbeat');
+      requireLeasePredicate(text, 'conversion_liveness', LEASE_PREDICATES.heartbeat, 'lease heartbeat');
       const repos = (mockDb._stores && mockDb._stores[REPOS]) || {};
       for (const repoId of bind.repos || []) {
         const repo = repos[repoId];
@@ -189,13 +176,16 @@ function programQuery(mockDb, faults) {
       const repo = ((mockDb._stores && mockDb._stores[REPOS]) || {})[bind.repo_id];
       if (!repo) return { all: async () => [] };
       if (/conversion_liveness: null/.test(text)) {
-        requireClauseSet(text, LEASE_CLAUSE_SETS.release, 'lease release');
+        requireLeasePredicate(text, 'conversion_liveness', LEASE_PREDICATES.release, 'lease release');
+        if (!statementUpdate(text).includes('conversion_liveness: null')) {
+          throw new Error('mock: the lease release no longer clears the lease it models');
+        }
         if (repo.conversion_liveness && repo.conversion_liveness.instance === bind.instance) {
           repo.conversion_liveness = null;
         }
         return { all: async () => [1] };
       }
-      requireClauseSet(text, LEASE_CLAUSE_SETS.takeOver, 'lease stamp');
+      requireLeasePredicate(text, 'conversion_liveness', LEASE_PREDICATES.stamp, 'lease stamp');
       // A FRESH foreign lease is never overwritten — it belongs to a live
       // peer. A stale one is taken over: its holder is gone.
       const lease = repo.conversion_liveness;
@@ -426,14 +416,11 @@ describe('the conversion strands', () => {
           .map((call) => String(call[0]))
           .find((text) => text.includes('_key IN @repos'));
         expect(beat).toBeDefined();
-        // The take-over clause set: a lease this process may claim is
-        // absent, incomplete, its own, or stale. A statement that drops a
-        // clause claims a DIFFERENT set of records.
-        expect(beat).toContain('conversion_liveness == null');
-        expect(beat).toContain('conversion_liveness.at == null');
-        expect(beat).toContain('conversion_liveness.instance == null');
-        expect(beat).toContain('conversion_liveness.instance == @instance');
-        expect(beat).toContain('conversion_liveness.at <= @staleBefore');
+        // The take-over predicate, exactly: a lease this process may claim
+        // is absent, incomplete, its own, or stale. A statement that drops
+        // a clause (or negates, reconnects or adds one) claims a
+        // DIFFERENT set of records.
+        expect(leasePredicate(beat, 'conversion_liveness')).toBe(LEASE_PREDICATES.heartbeat);
 
         // The effect: this process's own lease is REFRESHED (a new
         // stamp), and the peer's fresh lease is left alone.
@@ -506,6 +493,31 @@ describe('the conversion strands', () => {
 
       expect(readRepo(mockDb, 'r1').conversion_liveness).toBeDefined();
       expect(readRepo(mockDb, 'r1').conversion_liveness.instance).toContain(require('os').hostname());
+    });
+
+    it('#2482 — a run that ends does NOT clear the lease a SIBLING run in this process still needs', async () => {
+      // The lease is the CONVERSION SLOT's, not a run's: the zip path takes
+      // no reservation and shares the slot with the crawl path (#2533).
+      // The crawl run's release must not strip the zip run's protection —
+      // a peer's sweep would then reap live work.
+      const faults = { close: 0, wholesale: 0 };
+      const { fresh, mockDb } = await withServer(faults);
+      seedRepo(mockDb, 'r1', { status: 'running', started_at: 'T1' });
+
+      const settle = fresh.reserveConversion('r1');
+      const zip = fresh.beginZipRun('r1');
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(readRepo(mockDb, 'r1').conversion_liveness).toBeDefined();
+
+      fresh.releaseConversion('r1', settle);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(readRepo(mockDb, 'r1').conversion_liveness).toBeDefined();
+      expect(readRepo(mockDb, 'r1').conversion_liveness.instance).toContain(require('os').hostname());
+
+      // The zip run ends too: the slot is idle, so the lease goes.
+      fresh.endZipRun(zip);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(readRepo(mockDb, 'r1').conversion_liveness).toBeFalsy();
     });
 
     it('#2482 — the claim’s end releases the lease (a finished conversion protects nothing)', async () => {

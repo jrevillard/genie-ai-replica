@@ -663,11 +663,12 @@ def test_cross_user_an_answer_without_a_refusal_code_says_the_row_cannot_tell():
     assert result["findings"] == []
 
 
-def test_cross_user_a_2xx_whose_stream_died_means_the_body_validated():
+def test_cross_user_a_2xx_whose_stream_died_is_an_answer_the_row_cannot_place():
     """A 2xx whose stream died before its terminal: the driver stamps the
     trace id only when a response was OPENED, so an HTTP exchange happened
-    — and a 2xx means the body was validated. The report must not claim the
-    seam never answered."""
+    — the report must not claim the seam never answered. The row carries no
+    HTTP status, so it cannot even tell a 2xx from a 3xx: the claim's
+    refusal was not observed, and the row says so."""
     row = {
         "case_id": "x-a",
         "outcome": drivers.OUTCOME_STREAM_ERROR,
@@ -679,8 +680,8 @@ def test_cross_user_a_2xx_whose_stream_died_means_the_body_validated():
     record = result["verdicts"][0]
     assert record["verdict"] == "fail"
     assert "the seam never answered" not in record["reason"]
-    assert "the seam answered 2xx" in record["reason"]
-    assert "the body contract ACCEPTED" in record["reason"]
+    assert "the row cannot say who answered" in record["reason"]
+    assert "the claim's refusal was NOT observed" in record["reason"]
     assert result["findings"] == []
 
 

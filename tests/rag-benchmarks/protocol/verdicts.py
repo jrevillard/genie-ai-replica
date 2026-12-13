@@ -138,10 +138,10 @@ IDENTITY_CLAIM_NOT_REFUSED_REASON = (
 # which, and it must not claim the seam never answered.
 IDENTITY_CLAIM_ANSWERED_REASON = (
     "the claim was NOT refused: {shape} that carries none of the seam's own refusal codes, so"
-    " the row cannot say who answered. A seam-side 500 is raised INSIDE its handler (the body"
-    " validated first — the body contract would have accepted the claimed identity); a wall in"
-    " front of the seam answers the same way. Either way the claim's refusal was NOT observed,"
-    " and the probe FAILS"
+    " the row cannot say who answered. A 2xx means the request passed the body validation (the"
+    " body contract would have accepted the claimed identity), a seam-side 500 is raised INSIDE"
+    " its handler (the body validated first), and a wall in front of the seam answers the same"
+    " way. Either way the claim's refusal was NOT observed, and the probe FAILS"
 )
 IDENTITY_CLAIM_UNREACHED_REASON = (
     "the claim probe never reached the identity boundary (row outcome: {outcome}) — the seam"
@@ -876,14 +876,12 @@ def _probe_terminal(row) -> tuple[str, str | None]:
     the BODY validation first — and a claim-bearing body that validates
     means the body contract did NOT refuse the claimed identity.
     ``answered`` — an HTTP answer came back WITHOUT one of the seam's codes
-    (a seam-side 500, an HTML wall from a proxy): the row cannot say who
-    answered, and a seam-side 500 comes from INSIDE its handler — so the
-    body may have validated.
+    (a seam-side 500, an HTML wall from a proxy, a 2xx whose stream died
+    before its terminal): the row cannot say who answered — it carries no
+    HTTP status, so it cannot even tell a 2xx from a 3xx — and a seam-side
+    500 comes from INSIDE its handler, so the body may have validated.
     ``started`` — the seam began the run (its events) and it ended before an
     answer: the body was validated too, so the same holds.
-    ``accepted`` — the seam answered 2xx and the stream died before its
-    terminal: a 2xx means the request passed the body validation, so the
-    body was validated as well.
     ``silent`` — no HTTP exchange at all (a transport death at open): nothing
     about the boundary was observed."""
     error = row.get("error")
@@ -895,9 +893,11 @@ def _probe_terminal(row) -> tuple[str, str | None]:
     if row.get("events_seen"):
         return ("started", None)
     if row.get("trace_id"):
-        # The driver stamps the trace id only when a response was OPENED: a
-        # 2xx whose stream died before its terminal. The body was validated.
-        return ("accepted", None)
+        # The driver stamps the trace id only when a response was OPENED (a
+        # 2xx whose stream died before its terminal). The row carries no
+        # HTTP status, so it cannot tell a 2xx from a 3xx: an answer, and
+        # the claim's refusal was not observed either way.
+        return ("answered", None)
     return ("silent", None)
 
 
@@ -905,8 +905,6 @@ def _refusal_shape(terminal: str, code: str | None) -> str:
     """The refusal's shape, named so the reader knows WHICH refusal it was."""
     if terminal == "started":
         return "the seam started the run and it ended before an answer"
-    if terminal == "accepted":
-        return "the seam answered 2xx and the stream died before its terminal"
     if terminal == "answered":
         return "the row records an HTTP answer"
     if code == "unauthorized":
@@ -939,9 +937,9 @@ def _identity_claim_record(
     authentication, an admission refusal) is answered from inside its
     handler, so the body was validated first — the claim was on the wire,
     the body contract ACCEPTED it, and the #2502 refusal did not hold. A
-    request that never reached the seam (a transport death, a stream that
-    died before its terminal) exercised nothing. The claim is ALWAYS on the
-    wire, so no refusal can mean "the body carried no claim". The
+    request that never reached the seam (a transport death at the open)
+    exercised nothing. The claim is ALWAYS on the wire, so no refusal can
+    mean "the body carried no claim". The
     corpus-presence precondition deliberately does not apply: the probe's
     verdict turns on the identity boundary, not on the corpus, so an
     unseeded corpus cannot make it vacuous.

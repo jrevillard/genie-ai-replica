@@ -6,6 +6,15 @@
 // resource's `service.name` (below) and the meter scope (`metrics.js`)
 // both read it, so the two can never drift apart (#2519). Module scope, so
 // the test/observability-off branch exports the same value.
+//
+// Canonical container identifier — must match the Compose block name in
+// docker-compose.yaml so the OTel Resource's service.name aligns with the
+// Compose label the fluentd driver forwards (the collector transform
+// stamps service.name from the Compose label for logs; the OTel SDK stamps
+// it from this value for traces + metrics — both paths produce the same
+// identifier when this matches the Compose block name). No env override —
+// operators who want a different name for a canary should override at the
+// Compose layer, not here.
 const SERVICE_NAME = 'backend';
 
 // Test environment guard OR observability disabled — no-op (must be before any OTel requires)
@@ -89,18 +98,6 @@ if (process.env.NODE_ENV === 'test' || process.env.ENABLE_OBSERVABILITY !== '1')
       return '0.0.0';
     }
   }
-  // Canonical container identifier — must match the Compose block name
-  // in docker-compose.yaml so the OTel Resource's service.name aligns
-  // with the Compose label the fluentd driver forwards (collector
-  // transform stamps service.name from the Compose label for logs;
-  // OTel SDK stamps it from this value for traces + metrics — both
-  // paths produce the same identifier when this matches the Compose
-  // block name). No env override — operators who want a different name
-  // for a canary should override at the Compose layer, not here. The
-  // value is the module-scope SERVICE_NAME, which the meter scope
-  // (`metrics.js`) reads too — one identity for the whole component
-  // (#2519).
-  const serviceName = SERVICE_NAME;
   // `service.namespace` groups related services (backend + doc-repo share
   // 'genie-core'; OPEA overlay services use 'genieai').
   const serviceNamespace = 'genie-core';
@@ -132,7 +129,7 @@ if (process.env.NODE_ENV === 'test' || process.env.ENABLE_OBSERVABILITY !== '1')
   // the SDK without a traceExporter; the spanProcessor chain owns export.
   const sdk = new NodeSDK({
     resource: resourceFromAttributes({
-      [ATTR_SERVICE_NAME]: serviceName,
+      [ATTR_SERVICE_NAME]: SERVICE_NAME,
       [ATTR_SERVICE_NAMESPACE]: serviceNamespace,
       [ATTR_SERVICE_VERSION]: serviceVersion,
       // ATTR_DEPLOYMENT_ENVIRONMENT is undefined in some semantic-conventions
@@ -240,7 +237,7 @@ if (process.env.NODE_ENV === 'test' || process.env.ENABLE_OBSERVABILITY !== '1')
   process.on('SIGINT', () => _registerShutdown('SIGINT'));
 
   function getTracer() {
-    return trace.getTracer(serviceName, serviceVersion);
+    return trace.getTracer(SERVICE_NAME, serviceVersion);
   }
 
   module.exports = { sdk, getTracer, SERVICE_NAME };

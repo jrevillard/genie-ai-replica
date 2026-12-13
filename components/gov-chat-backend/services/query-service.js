@@ -1034,11 +1034,9 @@ class QueryService {
    *     at all while the fan-out is not engaged (that mode excludes the
    *     legacy corpus by definition).
    *
-   * A posture that could NOT be read names no graph either — the resolver's
-   * own outage synthesis carries a LOCAL default, not the deployment's
-   * posture (#2544). The one exception is the client's last-known-good
-   * copy: it carries the mode the deployment published at its last
-   * successful upstream read, trusted until the client's horizon passes.
+   * A posture that could NOT be read names no graph either, and a posture
+   * the caller could not be resolved for names none — both stated at the
+   * guard below, where the rule is applied.
    *
    * @param {Object|null} posture - A resolveFanoutPosture result, or null.
    * @returns {string[]}

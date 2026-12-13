@@ -252,6 +252,11 @@ describe('retrieval-config-client (Story 1.1)', () => {
 
     expect(degraded.config.mode).toBe('hybrid');
     expect(degraded.source).toBe('bff-last-known-good');
+    // The copy carries the deployment's OWN mode: the one unreadable
+    // posture that still names the deployment's corpus (#2544). The plain
+    // legacy default — the client's own mode — is not one.
+    expect(client.isPostureUnknown(degraded)).toBe(true);
+    expect(client.isLastKnownGood(degraded)).toBe(true);
   });
 
   it('a last-known-good BEYOND the trust horizon degrades to the legacy default', async () => {
@@ -269,6 +274,10 @@ describe('retrieval-config-client (Story 1.1)', () => {
     expect(degraded.config.mode).toBe('legacy');
     expect(degraded.source).toBe('bff-fail-closed-default');
     expect(degraded.engaged).toBe(false);
+    // The plain legacy default carries the CLIENT's own mode: unreadable,
+    // and NOT the deployment's — the shape that names no corpus (#2544).
+    expect(client.isPostureUnknown(degraded)).toBe(true);
+    expect(client.isLastKnownGood(degraded)).toBe(false);
   });
 
   it('a mode outside the vocabulary the response declares degrades to the legacy default', async () => {
@@ -420,33 +429,6 @@ describe('retrieval-config-client (Story 1.1)', () => {
     // silently widen the unverified-posture window whenever an operator
     // raises the TTL to cut upstream load.
     expect(client._internals.LKG_MAX_AGE_MS).toBe(300000);
-  });
-
-  it('the last-known-good copy is readable, the plain legacy default is not', async () => {
-    // Both degraded compositions carry a synthesis_reason (the CURRENT
-    // posture could not be read), but only one of them carries the
-    // deployment's own mode: the last-known-good copy, taken at the last
-    // successful upstream read and trusted until the horizon passes. The
-    // plain legacy default — the client's own mode, no copy to fall back
-    // on — names no corpus (ADR agentic-017 D15, #2544). A consumer that
-    // refuses a posture it could not read has to tell the two apart.
-    axios.get.mockReturnValueOnce(okfGetResponse(HYBRID_CONFIG)).mockImplementation(() => okfGetError(503));
-    const bearer = makeBearer(['okf:t:a:read']);
-
-    await client.getRetrievalConfig(bearer); // the posture is confirmed
-    nowMs += REAL_TTL_MS + 1;
-    const lkg = await client.getRetrievalConfig(bearer); // the outage, inside the horizon
-
-    expect(lkg.source).toBe('bff-last-known-good');
-    expect(client.isPostureUnknown(lkg)).toBe(true);
-    expect(client.isLastKnownGood(lkg)).toBe(true);
-
-    nowMs += client._internals.LKG_MAX_AGE_MS + REAL_TTL_MS + 2; // the copy is dropped, the window expires
-    const plain = await client.getRetrievalConfig(bearer);
-
-    expect(plain.source).toBe('bff-fail-closed-default');
-    expect(client.isPostureUnknown(plain)).toBe(true);
-    expect(client.isLastKnownGood(plain)).toBe(false);
   });
 
   describe('with a cache TTL longer than the trust horizon', () => {

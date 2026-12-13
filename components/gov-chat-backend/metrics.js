@@ -4,11 +4,9 @@
 
 const { metrics } = require('@opentelemetry/api');
 // The meter scope carries the SAME identity as the OTel resource's
-// `service.name`: one constant, read by both (the Python overlay's meter
+// `service.name` — one constant, read by both (the Python overlay's meter
 // scope reads the very name its resource carries, so the two tiers behave
-// alike). A scope naming a DIFFERENT service splits the backend's
-// instruments from its traces, and the two can then never be correlated
-// (#2519).
+// alike).
 const { SERVICE_NAME } = require('./tracing');
 const SERVICE_VERSION = process.env.npm_package_version || '1.0.0';
 

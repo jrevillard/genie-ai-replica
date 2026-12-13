@@ -45,6 +45,7 @@ jest.mock('worker_threads', () => {
 });
 
 const CpuTranslateBackend = require('../../services/translation/cpu-translate-backend');
+const { TRANSLATION_TIMEOUT_MS } = CpuTranslateBackend._internals;
 
 describe('CpuTranslateBackend', () => {
   let backend;
@@ -352,49 +353,69 @@ describe('CpuTranslateBackend', () => {
       expect(backend.messageId).toBe(2);
     });
 
-    it('rejects the pending translation when its timeout fires', async () => {
-      // The timeout must REJECT the pending translation: dropping the queue
-      // entry alone left the promise pending forever, so the caller waited
-      // on a translation that could never arrive (#2610).
-      jest.useFakeTimers();
-      try {
-        const translatePromise = backend.translate(['Hello'], 'en', 'fr');
-        const rejection = expect(translatePromise).rejects.toThrow('[CPU-BACKEND] Failed to perform translation.');
-        jest.advanceTimersByTime(3600000);
-        await rejection;
-      } finally {
-        jest.useRealTimers();
-      }
-    });
+    describe('the translation timeout', () => {
+      // The fake clock is installed for the WHOLE block, and restored by
+      // afterEach: a test that fails on a timeout must not leave the fake
+      // timers behind for the rest of the file.
+      beforeEach(() => {
+        jest.useFakeTimers();
+      });
 
-    it("one translation's timeout never removes another translation's entry", async () => {
-      // The timer used to read `this.messageId` at fire time, so a stale
-      // timer removed the entry of a LATER translation — that translation
-      // could then never be answered (#2610).
-      jest.useFakeTimers();
-      try {
+      afterEach(() => {
+        jest.useRealTimers();
+      });
+
+      it('rejects the pending translation when its timeout fires', async () => {
+        // The timeout must REJECT the pending translation: dropping the queue
+        // entry alone left the promise pending forever, so the caller waited
+        // on a translation that could never arrive (#2610).
+        const translatePromise = backend.translate(['Hello'], 'en', 'fr');
+        const settled = translatePromise.catch((error) => error);
+
+        jest.advanceTimersByTime(TRANSLATION_TIMEOUT_MS);
+
+        const error = await settled;
+        expect(error.message).toBe('[CPU-BACKEND] Failed to perform translation.');
+        // The diagnosis the caller never sees (the wrapper carries the
+        // generic string): the timeout, not a worker failure.
+        expect(error.cause.message).toMatch(/Translation timed out after \d+ms/);
+      });
+
+      it("one translation's timeout never removes another translation's entry", async () => {
+        // The timer used to read `this.messageId` at fire time, so a stale
+        // timer removed the entry of a LATER translation — that translation
+        // could then never be answered (#2610).
         const first = backend.translate(['first'], 'en', 'fr');
-        jest.advanceTimersByTime(1800000);
+        jest.advanceTimersByTime(TRANSLATION_TIMEOUT_MS / 2);
         const second = backend.translate(['second'], 'en', 'fr');
 
-        const firstRejection = expect(first).rejects.toThrow('[CPU-BACKEND] Failed to perform translation.');
-        jest.advanceTimersByTime(1800000);
-        await firstRejection;
+        const firstSettled = first.catch((error) => error);
+        jest.advanceTimersByTime(TRANSLATION_TIMEOUT_MS / 2);
+        expect((await firstSettled).message).toBe('[CPU-BACKEND] Failed to perform translation.');
 
-        // The first translation is the only one the timeout touches: the
-        // second is still pending and still answerable.
-        expect(backend.messageQueue.has(1)).toBe(false);
-        expect(backend.messageQueue.has(2)).toBe(true);
-
+        // The second translation is untouched by the first's timer: it is
+        // still pending, and the worker still answers it.
         messageHandler({
           type: 'translate',
           success: true,
           data: { messageId: 2, translations: ['deux'] }
         });
         await expect(second).resolves.toEqual(['deux']);
-      } finally {
-        jest.useRealTimers();
-      }
+      });
+
+      it('a translation answered before the timeout is not refused by the late timer', async () => {
+        const translatePromise = backend.translate(['Hello'], 'en', 'fr');
+        messageHandler({
+          type: 'translate',
+          success: true,
+          data: { messageId: 1, translations: ['Bonjour'] }
+        });
+        await expect(translatePromise).resolves.toEqual(['Bonjour']);
+
+        // The timer is cleared when the promise settles — advancing the clock
+        // past the bound must not refuse the delivered translation.
+        expect(() => jest.advanceTimersByTime(TRANSLATION_TIMEOUT_MS)).not.toThrow();
+      });
     });
   });
 

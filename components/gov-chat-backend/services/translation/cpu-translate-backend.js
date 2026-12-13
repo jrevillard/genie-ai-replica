@@ -290,13 +290,12 @@ class CpuTranslateBackend {
       // a translation that could never arrive — and a LATER translation's
       // entry was the one the stale timer removed (#2610).
       const timeout = setTimeout(() => {
+        // The entry may be gone — the worker answered before the timer fired
+        // (the promise settled, and its `finally` cleared the timer): there
+        // is nothing to refuse then.
         const pending = this.messageQueue.get(messageId);
-        if (!pending) {
-          // Already answered (the worker replied before the timeout).
-          return;
-        }
         this.messageQueue.delete(messageId);
-        pending.reject(new Error(`[CPU-BACKEND] Translation timed out after ${TRANSLATION_TIMEOUT_MS}ms`));
+        pending?.reject(new Error(`[CPU-BACKEND] Translation timed out after ${TRANSLATION_TIMEOUT_MS}ms`));
       }, TRANSLATION_TIMEOUT_MS);
 
       // Create a promise for this translation request
@@ -382,3 +381,5 @@ class CpuTranslateBackend {
 }
 
 module.exports = CpuTranslateBackend;
+// Exposed for the tests that pin them — production code reads nothing here.
+module.exports._internals = { TRANSLATION_TIMEOUT_MS };

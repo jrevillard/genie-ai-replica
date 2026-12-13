@@ -373,6 +373,15 @@ def chart_commits():
             # shared history with the target branch (the cross-branch
             # laundering this path exists to prevent), and the read
             # would still SUCCEED — so the gate cannot certify it.
+            # Whether the cut is recoverable depends on the checkout: a
+            # history that is merely too shallow is carried deeper by
+            # the job's own deepening, and a grafted checkout is the
+            # other failure (the whole history is missing).
+            if (
+                git("rev-parse", "--is-shallow-repository")[1] == "true"
+                and not head_is_grafted()
+            ):
+                return OUT_OF_REACH
             return UNREADABLE
         # A merged-result checkout's HEAD is the merge commit: first
         # parent the target branch, second parent THIS change. Walking
@@ -382,6 +391,17 @@ def chart_commits():
         # unbumped change here.
         rc, tip = git("rev-parse", "--verify", "HEAD^2")
         head = tip if rc == 0 and tip else "HEAD"
+        target = "refs/remotes/origin/target"
+        if (
+            git("rev-parse", "--verify", "--quiet", target)[0] == 0
+            and not is_ancestor(base, target)
+            and not is_ancestor(base, head)
+        ):
+            # The base is in neither the target's line nor this
+            # change's: it is not this change's base at all, and no
+            # depth of history changes that. Say so instead of
+            # deepening until the budget runs out.
+            return UNREADABLE
         if not range_is_certified(base, head):
             # The base's chain is cut above a cut the head's chain
             # reached: the range would carry the shared history between

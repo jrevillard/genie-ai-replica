@@ -326,3 +326,39 @@ def test_a_rebinding_inside_a_nested_block_does_not_shadow_the_outer_one(tmp_pat
     assert code == 1
     assert "data.keycloak.verifyEmail" in output
     assert "refuses the string half" in output
+
+
+def test_a_served_knob_whose_enum_is_capitalised_is_refused(tmp_path):
+    """Helm's enum matching is case-sensitive: an enum of
+    ["True","False"] refuses the quoted "true" the helper produces,
+    while the gate's case-insensitive match let it through."""
+    code, output = _run(
+        _chart(
+            tmp_path,
+            (["boolean", "string"], ["boolean", "string"]),
+            enums={"data.keycloak.verifyEmail": ["True", "False"]},
+        )
+    )
+    assert code == 1
+    assert "data.keycloak.verifyEmail" in output
+    assert "refuses the string half" in output
+
+
+def test_a_helper_defined_across_lines_is_not_a_call_site(tmp_path):
+    """A `define` whose name sits on the next line is still a
+    definition — reading it as a call site would fail the gate on a
+    legal spelling."""
+    template = (
+        "{{- define\n"
+        '  "genieai-umbrella.boolEnvValue" -}}\n'
+        "{{- end -}}\n"
+        "{{- $data := .Values.data | default dict -}}\n"
+        "{{- $keycloak := $data.keycloak | default dict -}}\n"
+        'env: {{ include "genieai-umbrella.boolEnvValue" (dict "value" '
+        '$keycloak.verifyEmail "default" true) | quote }}\n'
+    )
+    code, output = _run(
+        _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), template)
+    )
+    assert code == 0
+    assert "admits the string half (1 knobs)" in output

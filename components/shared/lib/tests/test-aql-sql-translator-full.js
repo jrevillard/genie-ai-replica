@@ -1186,7 +1186,7 @@ const testSuite = [
   {
     description: '[#2577-10] an OPTIONS after a post-RETURN WHERE is refused too (#2577)',
     aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users RETURN AFTER WHERE u.a == 1 OPTIONS { ignoreErrors: true }`,
-    expectedError: 'OPTIONS clause follows a WHERE',
+    expectedError: 'OPTIONS after an UPDATE RETURN',
     expectedErrorStatus: 400,
     expectedErrorCode: 'aql_unsupported_shape'
   },

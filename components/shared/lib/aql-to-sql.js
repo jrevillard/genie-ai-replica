@@ -1087,12 +1087,13 @@ class AqlToSqlTranslator {
     } else {
       // An UPDATE clause that could not be assembled (no `IN <coll>`, no
       // `WITH` payload) leaves the statement the SELECT it was: the
-      // filters it collected are put back, in order, so none is lost
-      // (#2577 review).
+      // filters it collected are put back as ONE WHERE (each parenthesized
+      // when joined, as in the UPDATE assembly) so none is lost and the
+      // SQL stays valid (#2577 review).
       if (updateParts) {
-        for (const filter of updateParts.filters) {
-          finalSql += ` WHERE ${filter}`;
-        }
+        const filters = updateParts.filters;
+        const joined = filters.length > 1 ? filters.map((part) => `(${part})`).join(' AND ') : filters.join('');
+        if (joined) finalSql += ` WHERE ${joined}`;
         finalSql += updateParts.tail;
       }
       if (groupByClause) {
@@ -1190,26 +1191,29 @@ class AqlToSqlTranslator {
       if (clause.type !== 'RETURN') continue;
       const content = clause.content.trim();
       if (content === '') continue;
-      // A WHERE written after the RETURN token is still a filter of the
-      // statement: the RETURN is not the end of the clause list.
-      const lead = content.match(/^(OLD|NEW|BEFORE|AFTER)(?:\s+WHERE\s+(.+))?$/i);
+      // The RETURN content is split with the file's clause scanner, so a
+      // WHERE inside a literal or a `doc.where` attribute is content, and
+      // only a real WHERE clause starts a filter (#2577 review).
+      const segments = this._splitClauses(content, ['WHERE', 'OPTIONS']);
+      const expression = segments[0].content.trim();
+      const lead = expression.match(/^(OLD|NEW|BEFORE|AFTER)$/i);
       if (lead) {
         returnSql = /^(OLD|BEFORE)$/i.test(lead[1]) ? ' RETURN BEFORE' : ' RETURN AFTER';
-        if (lead[2]) extraFilters.push(this._translateExpression(this._whereExpression(lead[2])));
-      } else {
-        // An UPDATE statement does not project, so a RETURN expression
-        // has no SQL reading: the projection is dropped (a pre-existing
-        // defect of the whole family, filed) but the filter written
-        // after it still applies, and the update itself must still run.
-        const where = content.match(/\bWHERE\s+(.+)$/i);
-        if (where) extraFilters.push(this._translateExpression(this._whereExpression(where[1])));
       }
-      if (/\bOPTIONS\b/i.test(content)) {
-        // An OPTIONS changes how the write behaves (ignoreErrors, keepNull):
-        // silently dropping it would change the write's meaning.
-        throw new AqlUnsupportedShapeError(
-          `An OPTIONS after an UPDATE RETURN cannot be expressed: '${content}' has no SQL reading.`
-        );
+      // An UPDATE statement does not project, so a RETURN expression has
+      // no SQL reading: the projection is dropped (a pre-existing defect
+      // of the whole family, filed) but the update itself must still run.
+      for (const segment of segments.slice(1)) {
+        if (segment.keyword === 'WHERE') {
+          extraFilters.push(this._translateExpression(this._whereExpression(segment.content)));
+        } else {
+          // An OPTIONS changes how the write behaves (ignoreErrors,
+          // keepNull): silently dropping it would change the write's
+          // meaning.
+          throw new AqlUnsupportedShapeError(
+            `An OPTIONS after an UPDATE RETURN cannot be expressed: '${content}' has no SQL reading.`
+          );
+        }
       }
     }
     return { returnSql, extraFilters };

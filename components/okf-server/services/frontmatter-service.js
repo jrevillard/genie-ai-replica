@@ -27,7 +27,8 @@
 // The hot-path read is served by the repository document's `frontmatter`
 // field. The legacy denormalized collection
 // (okf_repositories_frontmatter_summary) is not part of this service:
-// nothing here reads or writes it — the migration script owns it.
+// nothing here reads or writes it — the migrate tier creates it, and the
+// frontmatter migration script drops it.
 
 const axios = require('axios');
 const dbService = require('../shared-lib/db-connection-service');
@@ -114,10 +115,11 @@ const OKF_FRONTMATTER_INCONSISTENCY_THRESHOLD = parseFloat(
 // the per-repo tag set lives in `okf_repositories.frontmatter` (a new
 // doc field, additive). The collection constant below is KEPT for the
 // duration of the migration window — the service still READS it on the
-// fall-through path — but is NOT written to by this service. The service
-// surfaces a deprecation note in the audit log on every read. The
-// migration script owns the collection's lifecycle: it drops the
-// collection itself (under --force).
+// fall-through path, and logs the legacy rows it finds — but is NOT
+// written to by this service. The collection itself has three owners:
+// the migrate tier creates it (scripts/provision/ddl/okf-server.js),
+// okf-server's boot gate refuses to start without it, and the frontmatter
+// migration script drops it under --force (the DDL tier must run again).
 const FRONTMATTER_COLLECTION = 'okf_repo_frontmatter';
 const IS_FRONTMATTER_COLLECTION_RETIRED = true;
 

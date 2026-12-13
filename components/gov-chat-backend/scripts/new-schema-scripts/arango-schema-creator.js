@@ -23,10 +23,13 @@ function loadIsArangoDuplicateName() {
       // eslint-disable-next-line local/no-runtime-unresolvable-shared-path -- the CHECKOUT spelling, deliberately the fallback; the image carries `shared-lib`, never `shared/lib`.
       const { isArangoDuplicateName } = require('../../../shared/lib/arango-duplicate-name');
       return isArangoDuplicateName;
-    } catch {
-      // Both spellings failed. The ORIGINAL error is the real cause (in the
-      // image: the missing `shared-lib` path) — the fallback's own failure
-      // would name a checkout path that never existed in the container.
+    } catch (fallbackErr) {
+      // The checkout spelling failed too. A fallback failure that is NOT
+      // "module not found" (a broken module) is the real cause and wins;
+      // otherwise the ORIGINAL error is — it names the path that failed
+      // FIRST (the image's `shared-lib`), which is what a broken image has
+      // to hear, instead of a checkout path the container never had.
+      if (!fallbackErr || fallbackErr.code !== 'MODULE_NOT_FOUND') throw fallbackErr;
       throw err;
     }
   }

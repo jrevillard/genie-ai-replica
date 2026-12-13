@@ -1,9 +1,9 @@
 'use strict';
 
 // #2615: the duplicate-name answer has ONE home (components/shared/lib), and
-// the schema creator's "already exists" branches read it.
+// the schema creator's collection and view branches read it.
 //
-// Two things are proved here, and neither was provable before:
+// Three things are proved here, and none was provable before:
 //
 //   1. The VIEW branch used to test `error.code === 1207` — the HTTP-status
 //      field, which never carries an ArangoDB error number. A view name
@@ -16,6 +16,15 @@
 //      mapper row in package.json. Requiring the script under Jest proves
 //      that row resolves; without it the require would fall back to the
 //      checkout spelling and the image path would stay unproven here.
+//
+//   3. The loader's two failure paths: the checkout spelling is the
+//      fallback when the image spelling is missing, and when BOTH are
+//      missing the error that surfaces names the spelling that failed
+//      FIRST — the image's `shared-lib`, which is what a broken image has
+//      to hear (the checkout path never existed in the container).
+//
+// The graph, analyzer and AQL-function branches still classify inline: they
+// are other ArangoDB numbers on other objects, tracked in #2652.
 
 const ArangoSchemaCreator = require('../../scripts/new-schema-scripts/arango-schema-creator');
 
@@ -45,6 +54,25 @@ function creatorWith(db) {
   return creator;
 }
 
+// The loader's two spellings resolve to the SAME module file, so one mock
+// serves both: the first call is the image spelling, the second the checkout
+// spelling (the loader tries the image first, then falls back).
+function moduleNotFound(message) {
+  const error = new Error(message);
+  error.code = 'MODULE_NOT_FOUND';
+  return error;
+}
+
+function mockSharedRule(firstError, secondError) {
+  let calls = 0;
+  jest.doMock('../../shared-lib/arango-duplicate-name', () => {
+    calls += 1;
+    if (calls === 1) throw firstError;
+    if (secondError) throw secondError;
+    return { isArangoDuplicateName: () => true };
+  });
+}
+
 describe('arango-schema-creator — the duplicate-name branches', () => {
   let log;
   let errorLog;
@@ -61,6 +89,39 @@ describe('arango-schema-creator — the duplicate-name branches', () => {
 
   it('resolves the shared rule through the Jest mapping of the deep import', () => {
     expect(require.resolve('../../shared-lib/arango-duplicate-name')).toContain('shared/lib/arango-duplicate-name.js');
+  });
+
+  it('falls back to the checkout spelling when the image spelling is missing', () => {
+    jest.isolateModules(() => {
+      mockSharedRule(moduleNotFound("Cannot find module '../../shared-lib/arango-duplicate-name'"));
+
+      const Creator = require('../../scripts/new-schema-scripts/arango-schema-creator');
+      expect(typeof Creator).toBe('function');
+    });
+  });
+
+  it('reports the FIRST spelling when both are missing', () => {
+    jest.isolateModules(() => {
+      mockSharedRule(
+        moduleNotFound("Cannot find module '../../shared-lib/arango-duplicate-name'"),
+        moduleNotFound("Cannot find module '../../../shared/lib/arango-duplicate-name'")
+      );
+
+      expect(() => require('../../scripts/new-schema-scripts/arango-schema-creator')).toThrow(
+        "Cannot find module '../../shared-lib/arango-duplicate-name'"
+      );
+    });
+  });
+
+  it("reports the fallback's own failure when the module itself is broken", () => {
+    jest.isolateModules(() => {
+      mockSharedRule(
+        moduleNotFound("Cannot find module '../../shared-lib/arango-duplicate-name'"),
+        new SyntaxError('Unexpected identifier')
+      );
+
+      expect(() => require('../../scripts/new-schema-scripts/arango-schema-creator')).toThrow(SyntaxError);
+    });
   });
 
   it('reads a collection name already taken as "already exists"', async () => {

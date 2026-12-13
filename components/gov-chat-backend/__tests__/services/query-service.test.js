@@ -2796,6 +2796,9 @@ describe('the posture resolution → the agent scope (the producer seam)', () =>
 
     expect(posture.postureUnknown).toBe(true);
     expect(posture.postureFromLastKnownGood).toBe(true);
+    // The DEPLOYMENT's mode travelled through the resolution — not the
+    // client's local default (`legacy`), which names the same graph.
+    expect(posture.mode).toBe('hybrid');
     expect(queryService.buildAgentCallerContext({ context: {} }, posture).requested_graph_names).toEqual(['GRAPH']);
   });
 

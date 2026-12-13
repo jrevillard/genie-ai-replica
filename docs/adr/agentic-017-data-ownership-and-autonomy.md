@@ -246,8 +246,9 @@ both surfaces — got an empty intersection and every run was refused, while a `
 posture silently lost the deployment's corpus. The request's ceiling still decides
 what the run may search, so the per-user half stays exactly what the authority
 answered. A request that names NO corpus — the shape an unreadable deployment posture
-produces — is refused (D9's empty intersection, D15's fail-closed), never answered
-from a corpus nobody named. **The single-flight key is the scope-equivalence derivation — (parsed
+produces, unless the client's last-known-good copy still carries the deployment's own
+mode (D15's revision) — is refused (D9's empty intersection, D15's fail-closed),
+never answered from a corpus nobody named. **The single-flight key is the scope-equivalence derivation — (parsed
 scope set, superadmin posture) taken from the VALIDATED bearer's claims — never `sub`
 alone (a role revocation would ride a stale entry) and never the raw bearer
 (unbounded memory); TTL ≤ the resolver's `SERVING_TTL_MS` — the

@@ -1,7 +1,8 @@
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
 /**
- * lib/concept-meta-loader.js — the ONE PAGED reader of okf_concepts_meta.
+ * lib/concept-meta-loader.js — the ONE PAGED reader of okf_concepts_meta
+ * WITH THIS FILTER (repo_id, index_status != "rejected").
  *
  * Two consumers read the same collection with the same filter: the
  * validation report (#2203) and the bulk-dedup analysis (#2232). They walked
@@ -20,8 +21,12 @@
  *   - listEligibleIds (validation) — ONE pass, one column per eligible row
  *     (the completeness conjunct: it must SEE the rows the walk cannot read).
  *   - repoVersion (dedup) — an AGGREGATE (count + max(updated_at)), one row.
- *   - wireCitationHub (validation) — ONE unpaged pass over the whole
- *     corpus: it wires the hub, so it needs every row (filed as #2695).
+ *   - wireCitationHub (validation), topic-link-authoring's loadConcepts and
+ *     llm-curation's curateRepoConcepts — ONE unpaged pass over the whole
+ *     corpus each (filed as #2695).
+ *
+ * (concept-meta-service pages the collection too, but with a DIFFERENT
+ * filter — the browse surface, where OFFSET paging is the contract.)
  *
  * THE KEYSET'S INVARIANT (the validation loader's, unchanged): a meta row's
  * concept_id is a non-empty string, unique per repository — enforced by the
@@ -70,7 +75,8 @@ const PAGE = 400; // rows per load pass — the page size both consumers used
 async function* conceptMetaPages(repo_id, { columns, pageSize = PAGE } = {}) {
   if (!Array.isArray(columns) || columns.length === 0) {
     throw new Error(
-      'conceptMetaPages requires `columns`: a non-empty list of RETURN members, each one `alias: expression`'
+      'conceptMetaPages requires `columns`: a non-empty list of RETURN members, each one `alias: expression` ' +
+        '(the `projection` form of the first version is gone — the loader builds the RETURN clause itself)'
     );
   }
   const db = await dbService.getConnection('default');

@@ -75,7 +75,10 @@ describe('conceptMetaPages — the ONE pager over okf_concepts_meta', () => {
 
   test("the projection is the caller's columns plus concept_id", async () => {
     const { calls } = await walk('r1', { columns: ['title: m.title', 'body: m.body'] }, [[]]);
-    expect(calls[0].text).toContain('RETURN { concept_id: m.concept_id, title: m.title, body: m.body }');
+    // the MEMBER SET, not the string: the row is the same whatever order the
+    // RETURN clause lists its members in.
+    const members = [.../RETURN \{([^}]*)\}/.exec(calls[0].text)[1].matchAll(/(\w+):/g)].map((m) => m[1]);
+    expect(members.sort()).toEqual(['body', 'concept_id', 'title']);
   });
 
   test('a caller with no columns is refused before any query', async () => {

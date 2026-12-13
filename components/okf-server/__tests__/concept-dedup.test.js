@@ -270,7 +270,12 @@ describe('the dedup load walks the concept_id keyset, not an offset (#2579)', ()
     expect(pages[1].text).toContain('m.concept_id > @last');
     expect(pages[1].text).not.toContain('@offset');
     expect(pages[1].binds.last).toBe('c0399'); // the last id of page 1
-    expect(pages[1].binds.offset).toBeUndefined();
+    expect(Object.keys(pages[1].binds)).toEqual(['r', 'last', 'page']);
+    // the columns the dedup scan needs: the FULL body (the validation report
+    // reads a 24k head), the links and the stamp.
+    expect(pages[0].text).toContain('body: m.body');
+    expect(pages[0].text).toContain('updated_at: m.updated_at');
+    expect(pages[0].text).toContain('links: m.links');
     expect(snap.result.concept_count).toBe(401);
   });
 });

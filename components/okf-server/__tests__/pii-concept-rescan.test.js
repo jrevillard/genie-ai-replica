@@ -470,8 +470,13 @@ describe('repo-wide CONCEPT PII rescan (the pii_state=error unblock)', () => {
     });
 
     it('#2482 — the sweep binds a cutoff that is already in the PAST', async () => {
+      // The lease-aware mock: the statement's contract is checked
+      // CANONICALLY here (the clause set it states), not by needles.
+      programLeaseAwareSweep();
       await piiService.sweepInterruptedScans();
-      const [, params] = mockDb.query.mock.calls.find((call) => String(call[0]).includes('PII_SCAN_INTERRUPTED'));
+      const call = mockDb.query.mock.calls.find((c) => String(c[0]).includes('PII_SCAN_INTERRUPTED'));
+      expect(call).toBeDefined();
+      const [, params] = call;
       // The cutoff is a real instant, in the past: a cutoff in the future
       // would spare every stale scan.
       //

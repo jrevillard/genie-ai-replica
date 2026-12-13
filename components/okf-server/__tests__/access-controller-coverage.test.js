@@ -260,6 +260,7 @@ describe('access-controller.grantAccess — the three shapes', () => {
     expect(res.statusCode).toBe(200);
     const after = (await mockDb.collection('okf_repositories').document(REPO)).access_version;
     expect(before).toEqual(expect.any(String));
+    expect(after).toEqual(expect.any(String));
     expect(after).not.toBe(before);
   });
 
@@ -302,6 +303,7 @@ describe('access-controller.grantAccess — the three shapes', () => {
     expect(res.statusCode).toBe(200);
     const after = (await mockDb.collection('okf_repositories').document(REPO)).access_version;
     expect(before).toEqual(expect.any(String));
+    expect(after).toEqual(expect.any(String));
     expect(after).not.toBe(before);
   });
 

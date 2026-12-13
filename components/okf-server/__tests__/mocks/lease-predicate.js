@@ -184,7 +184,7 @@ function canonicalClauseSet(clauses) {
 function candidateClauses(text, leaseField) {
   const clauses = filterClauses(text);
   if (!leaseField) return clauses;
-  return clauses.filter((clause) => !clause.includes(leaseField));
+  return clauses.filter((clause) => !namesField(clause, leaseField));
 }
 
 /**
@@ -198,7 +198,30 @@ function candidateClauses(text, leaseField) {
  * @returns {string[]} the lease clauses
  */
 function leaseClauses(text, field) {
-  return filterClauses(text).filter((clause) => clause.includes(field));
+  return filterClauses(text).filter((clause) => namesField(clause, field));
+}
+
+/**
+ * Does a clause NAME a field? The field must be a WHOLE identifier: 'liveness'
+ * does not name 'lease_liveness', and 'd.liveness' does not name
+ * 'd.liveness_owner'. A raw substring would route a clause that merely
+ * STARTS with the field's name into the wrong bucket — and a clause routed
+ * into the lease bucket is not verified as the candidate the statement
+ * states.
+ *
+ * @param {string} clause the clause text
+ * @param {string} field the field name
+ * @returns {boolean} true when the clause names the field
+ */
+function namesField(clause, field) {
+  let at = clause.indexOf(field);
+  while (at >= 0) {
+    const before = at === 0 ? '' : clause[at - 1];
+    const after = clause[at + field.length] || '';
+    if (!/[A-Za-z0-9_]/.test(before) && !/[A-Za-z0-9_]/.test(after)) return true;
+    at = clause.indexOf(field, at + field.length);
+  }
+  return false;
 }
 
 /**
@@ -260,9 +283,9 @@ function statementUpdate(text) {
  */
 function scannedCollection(text) {
   const flat = String(text).replace(/\s+/g, ' ');
-  const at = flat.indexOf('FOR d IN ');
-  if (at < 0) return null;
-  const rest = flat.slice(at + 'FOR d IN '.length);
+  const at = /FOR\s+\S+\s+IN\s+/.exec(flat);
+  if (!at) return null;
+  const rest = flat.slice(at.index + at[0].length);
   const end = rest.search(/ (FILTER|UPDATE|RETURN|LET|INSERT|REMOVE) /);
   return (end < 0 ? rest : rest.slice(0, end)).trim();
 }

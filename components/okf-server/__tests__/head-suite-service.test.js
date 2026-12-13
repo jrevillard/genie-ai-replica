@@ -67,7 +67,7 @@ const headTestService = require('../services/head-test-service');
 const { actorFrom } = require('../controllers/actor-from');
 const { __mockDb } = require('../shared-lib/db-connection-service');
 const runLease = require('../lib/run-lease');
-const { canonicalPredicate, candidateFilter } = require('./mocks/lease-predicate');
+const { canonicalClauseSet, candidateFilter } = require('./mocks/lease-predicate');
 
 const FM = {
   topic: ['cancer-screening', 'cardiovascular-disease'],
@@ -2924,11 +2924,12 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
       const explainRead = statements.find((text) => text.includes("d.kind == 'explain'"));
       expect(runRead).toBeDefined();
       expect(explainRead).toBeDefined();
-      expect(canonicalPredicate(candidateFilter(runRead))).toBe(
-        canonicalPredicate("FILTER d.kind == 'run' && d.status == 'running'")
-      );
-      expect(canonicalPredicate(candidateFilter(explainRead))).toBe(
-        canonicalPredicate("FILTER d.kind == 'explain' && d.status == 'running'")
+      // The pin states the WHOLE filter the read states: a filter added to
+      // the read is a contract change, and the expectation moves with it
+      // (the same rule every candidate pin in this suite follows).
+      expect(candidateFilter(runRead)).toBe(canonicalClauseSet("FILTER d.kind == 'run' && d.status == 'running'"));
+      expect(candidateFilter(explainRead)).toBe(
+        canonicalClauseSet("FILTER d.kind == 'explain' && d.status == 'running'")
       );
     } finally {
       __mockDb.query.mockImplementation(prev || (() => Promise.resolve({ all: async () => [] })));

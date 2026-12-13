@@ -882,6 +882,13 @@ async function initializeServices() {
     // The auth middleware is mounted onto the app after this runs, so the
     // verifier is in place before the first request.
     setTokenVerifier(require('../adapters/keycloak/token-verifier').createTokenVerifier());
+    const retrievalConfigClient = require('./chat/retrieval-config-client');
+    retrievalConfigClient.setConnector(
+      require('../adapters/okf/retrieval-config').createRetrievalConfigConnector({
+        baseUrl: retrievalConfigClient.OKF_SERVER_URL,
+        timeoutMs: retrievalConfigClient.REQUEST_TIMEOUT_MS
+      })
+    );
     require('./identity/keycloak-proxy-service').setStoreFactories({
       createUserDirectory: require('../adapters/arangodb/user-directory').createUserDirectory,
       createUserDeletionStore: require('../adapters/arangodb/user-deletion-store').createUserDeletionStore

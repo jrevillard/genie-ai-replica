@@ -41,7 +41,7 @@
 // legacy default takes over — a deployment-mode change during a long
 // upstream outage must not shadow the real posture for the whole outage.
 
-const { createRetrievalConfigConnector } = require('../../adapters/okf/retrieval-config');
+const { assertPort } = require('../../domain/port-check');
 const nodeCrypto = require('crypto');
 const { logger, parsePositiveInt, parseOkfScopes } = require('../../../shared-lib');
 
@@ -95,10 +95,18 @@ const REQUEST_TIMEOUT_MS = envPositiveInt(
 // not silently widen the window in which an unverified posture is trusted.
 const LKG_MAX_AGE_MS = 5 * 60 * 1000; // 5 minutes
 
-const retrievalConfigConnector = createRetrievalConfigConnector({
-  baseUrl: OKF_SERVER_URL,
-  timeoutMs: REQUEST_TIMEOUT_MS
-});
+// The retrieval-config port's connector (src/adapters/okf) is injected by
+// the composition root (main.js) via setConnector.
+let retrievalConfigConnector = null;
+
+/**
+ * Inject the retrieval-config connector (the composition root does this).
+ * @param {Object} connector - the okf retrieval-config adapter
+ */
+function setConnector(connector) {
+  assertPort(connector, 'retrieval-config', ['fetchJson']);
+  retrievalConfigConnector = connector;
+}
 
 /**
  * OKF feature flag (2026-10-21, merge prep): OKF_ENABLED=0 parks the OKF
@@ -289,6 +297,7 @@ async function fetchUpstream(path, bearerHeader, correlationId) {
   }
   const started = Date.now();
   // The HTTP leg is the retrieval-config port's connector (src/adapters/okf).
+  if (!retrievalConfigConnector) throw new Error('retrieval-config-client: connector was not injected');
   const data = await retrievalConfigConnector.fetchJson(path, bearerHeader);
   logger.debug('RetrievalConfigClient.upstream_ok', {
     path,
@@ -564,5 +573,8 @@ module.exports = {
   getRetrievalConfig,
   getAuthorizedGraphs,
   OkfAuthzUnauthorizedError,
-  isPostureUnknown
+  isPostureUnknown,
+  setConnector,
+  OKF_SERVER_URL,
+  REQUEST_TIMEOUT_MS
 };

@@ -722,9 +722,13 @@ export default {
       // #2203 — after a PARTIAL load, the rows the report never read are
       // NOT clean: they are unexamined. The count is therefore taken over
       // the rows the report actually read — the draft's concept count
-      // would count every unread row as clean.
-      const read = this.loadPartial ? this.report?.rows_loaded : null;
-      const concepts = Number.isInteger(read) ? read : (this.draft && this.draft.concept_count) || 0;
+      // would count every unread row as clean. A server that does not say
+      // how many rows it read yields 0 clean: an unknown number of rows
+      // is not a number of CLEAN rows.
+      let concepts = (this.draft && this.draft.concept_count) || 0;
+      if (this.loadPartial) {
+        concepts = Number.isInteger(this.report?.rows_loaded) ? this.report.rows_loaded : 0;
+      }
       const blockers = this.validationIssues.filter((i) => i.severity === 'blocker').length;
       const warnings = this.validationIssues.length - blockers;
       const clean = Math.max(0, concepts - blockers - warnings);

@@ -214,6 +214,22 @@ describe('OkfStepValidate — the partial load (#2203)', () => {
     expect(w.text()).toContain('4 clean');
     expect(w.text()).not.toContain('10 clean');
   });
+
+  it('claims no clean row when the server does not say how many it read', async () => {
+    // A partial load without rows_loaded: the number of rows read is
+    // UNKNOWN, and an unknown number of rows is not a number of clean
+    // rows. Falling back to the draft's concept count would claim every
+    // unread row is clean — the lie this step stopped telling.
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), load_complete: false }
+      })
+    });
+    await settle(w);
+    expect(w.text()).toContain('0 clean');
+    expect(w.text()).not.toContain('10 clean');
+  });
 });
 
 describe('OkfStepValidate — orphan link suggestions (#1036 Class A)', () => {

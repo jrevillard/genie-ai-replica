@@ -31,6 +31,14 @@ function escapeRegExp(s) {
 }
 
 /**
+ * The clause types the SQL form cannot keep after a LIMIT (AQL applies the
+ * clauses in the order they are written; SQL applies every FILTER before the
+ * LIMIT). LET is absent on purpose: it is row-wise, so hoisting it into the
+ * WITH clause returns the same rows.
+ */
+const AFTER_LIMIT_REFUSED = new Set(['FILTER', 'SORT', 'COLLECT', 'UPDATE', 'REMOVE', 'LIMIT']);
+
+/**
  * AqlToSqlTranslator Class
  *
  * Translates ArangoDB AQL to ArcadeDB-compatible SQL with improved handling for:
@@ -259,24 +267,24 @@ class AqlToSqlTranslator {
         const remainder = this._splitClauses(filter2, ['FILTER', 'SORT', 'LIMIT']);
         let sortClause = '';
         let limitClause = '';
+        let limitSeen = false;
         const filterParts = [];
         for (const segment of remainder) {
           if (segment.keyword === 'SORT') {
+            if (limitSeen) this._refuseClauseAfterLimit('SORT');
             sortClause = ` ORDER BY ${this._translateExpression(segment.content)}`;
           } else if (segment.keyword === 'LIMIT') {
-            // Only a numeric or bind-var operand is a LIMIT clause: a
-            // filter value whose string literal happens to end in
-            // "LIMIT 1" must stay string content, never become the LIMIT
-            // operand (review #2445).
-            const operand = segment.content.match(/^(\d+|:\w+)(\s*,\s*(\d+|:\w+))?$/);
-            if (operand) {
-              limitClause = this._limitClause(operand[0]);
-            } else if (filterParts.length) {
-              filterParts[filterParts.length - 1] += ` LIMIT ${segment.content}`;
-            } else {
-              filterParts.push(`LIMIT ${segment.content}`);
-            }
+            // The operand must be a number or a bind variable: anything else
+            // cannot be rendered as SQL and is refused (#2581). A second
+            // LIMIT is refused too - keeping only the last one would select
+            // different rows (#2577 review).
+            if (limitSeen) this._refuseClauseAfterLimit('LIMIT');
+            limitClause = this._limitClause(segment.content);
+            limitSeen = true;
           } else if (segment.content) {
+            // A FILTER written after a LIMIT selects different rows once
+            // the clauses are flattened into SQL (#2581).
+            if (limitSeen) this._refuseClauseAfterLimit('FILTER');
             filterParts.push(segment.content);
           }
         }
@@ -446,13 +454,44 @@ class AqlToSqlTranslator {
    * `LIMIT offset, count` becomes SQL's `LIMIT count OFFSET offset`; a
    * single operand becomes `LIMIT n`.
    *
+   * An operand that is neither a number nor a bind variable cannot be
+   * rendered - it would be carried into the SQL as raw AQL text
+   * (`LIMIT 0, null` rendered as `LIMIT null OFFSET 0`) - so the query is
+   * REFUSED with the typed error instead (#2581).
+   *
    * @param {string} operand - the AQL LIMIT operand(s)
    * @returns {string} the SQL LIMIT clause
    */
   _limitClause(operand) {
     const trimmed = operand.trim();
-    const pair = trimmed.match(/(\S+)\s*,\s*(\S+)/);
-    return pair ? ` LIMIT ${pair[2]} OFFSET ${pair[1]}` : ` LIMIT ${trimmed}`;
+    // One grammar, anchored: `count` or `offset, count`. Anchoring also
+    // keeps a trailing token (`LIMIT x, 5 garbage`) a refusal, never a
+    // silently dropped operand. AQL accepts every numeric literal form
+    // (an exponent included) and a bind variable.
+    const operandPattern = '(\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?|:\\w+)';
+    const match = trimmed.match(new RegExp(`^${operandPattern}(?:\\s*,\\s*${operandPattern})?$`));
+    if (!match) {
+      throw new AqlUnsupportedShapeError(
+        `A LIMIT operand could not be read: '${trimmed}' is neither a number nor a bind variable.`
+      );
+    }
+    return match[2] ? ` LIMIT ${match[2]} OFFSET ${match[1]}` : ` LIMIT ${match[1]}`;
+  }
+
+  /**
+   * Refuse a clause the SQL form cannot apply after a LIMIT. AQL applies
+   * the clauses in the order they are written; SQL applies every FILTER
+   * before the LIMIT, so a clause written after one selects different
+   * rows (#2581).
+   *
+   * @param {string} keyword - the offending clause keyword
+   */
+  _refuseClauseAfterLimit(keyword) {
+    const article = /^[AEIOU]/i.test(keyword) ? 'An' : 'A';
+    throw new AqlUnsupportedShapeError(
+      `${article} ${keyword} clause follows a LIMIT: AQL applies the clauses in the order they are written, ` +
+        'and the SQL form applies every FILTER before the LIMIT.'
+    );
   }
 
   /**
@@ -848,13 +887,26 @@ class AqlToSqlTranslator {
     let afterCollect = false;
     let havingClause = '';
     let returnContent = '';
+    let limitSeen = false;
+    // Whether a WHERE carried by a RETURN segment was written AFTER a
+    // LIMIT: AQL limits then filters there, and the SQL form would filter
+    // then limit. The LIMIT's word in the tail says nothing (it can be an
+    // identifier or a literal).
+    let returnWhereAfterLimit = false;
+    // An UPDATE statement is assembled in SQL clause order (#2577): the
+    // filters accumulate (a FILTER before, after, or written after the
+    // RETURN token), SORT/LIMIT keep the order they were written in, and
+    // the RETURN is emitted once at the end. Both are null when the
+    // statement is not an UPDATE.
+    const updateReturnPlan = clauseList.some((c) => c.type === 'UPDATE') ? this._updateReturnPlan(clauseList) : null;
+    const updateParts = updateReturnPlan ? { filters: [], tail: '', setSql: '', collection: null } : null;
     if (clauseList.find((c) => c.type === 'RETURN')) {
       returnContent = clauseList.find((c) => c.type === 'RETURN').content;
       selectClause = this._translateReturnProjection(returnContent);
-      if (returnContent === 'NEW') {
-        finalSql += ' RETURN AFTER';
-      } else if (returnContent === 'OLD') {
-        finalSql += ' RETURN BEFORE';
+      // An UPDATE statement's RETURN is emitted once, at the end of the
+      // assembly below (#2577).
+      if (!updateReturnPlan && /^(OLD|NEW)$/.test(returnContent)) {
+        finalSql += this._returnSuffix(returnContent);
       }
     }
 
@@ -865,10 +917,38 @@ class AqlToSqlTranslator {
     // so the clauses of the inner loop become the global ORDER BY and
     // LIMIT of the joined stream, which is what AQL means here.
     for (const clause of clauseList) {
-      if (clause.type === 'FOR' || clause.type === 'RETURN') continue;
+      if (clause.type === 'RETURN') {
+        // A WHERE carried by THIS RETURN, written after a LIMIT: scan the
+        // content only when a LIMIT was already seen (the common case pays
+        // nothing), and only this clause's own text - a WHERE of an
+        // earlier RETURN says nothing about this one.
+        if (limitSeen && this._splitClauses(clause.content, ['WHERE']).length > 1) {
+          returnWhereAfterLimit = true;
+        }
+        continue;
+      }
+      if (clause.type === 'FOR') continue;
+      // AQL applies the clauses in the order they are written; the SQL form
+      // applies every FILTER before the LIMIT, so a clause written after a
+      // LIMIT would select different rows (#2581).
+      // LET is not in the set: it is row-wise, so hoisting it into the WITH
+      // clause returns the same rows.
+      if (limitSeen && AFTER_LIMIT_REFUSED.has(clause.type)) {
+        this._refuseClauseAfterLimit(clause.type);
+      }
       if (clause.type === 'FILTER') {
-        const translatedContent = this._translateExpression(clause.content);
-        if (!afterCollect) {
+        // An OPTIONS written inside the FILTER is a clause, not part of the
+        // filter expression: the UPDATE assembly would carry it into the
+        // WHERE as raw text (#2577 review).
+        const translatedContent = this._translateExpression(
+          updateParts ? this._whereExpression(clause.content) : clause.content
+        );
+        if (updateParts) {
+          // The UPDATE assembly collects the filters and joins them last.
+          // A COLLECT in an UPDATE is refused above, so afterCollect can
+          // never be true here.
+          updateParts.filters.push(translatedContent);
+        } else if (!afterCollect) {
           finalSql += ` WHERE ${translatedContent}`;
         } else {
           havingClause += ` HAVING ${translatedContent}`;
@@ -892,12 +972,26 @@ class AqlToSqlTranslator {
         if (isArrayIndex) {
           translatedExpr = `(${translatedExpr})[0]`;
         }
-        if (afterCollect) {
+        if (updateParts) {
+          // A LET in an UPDATE statement cannot be carried into the
+          // UPDATE assembly (a WITH clause is not part of it), and
+          // dropping it silently would lose it (#2577 review) - wherever
+          // it was written, COLLECT or not.
+          throw new AqlUnsupportedShapeError(
+            'A LET clause in an UPDATE statement cannot be expressed in the SQL form.'
+          );
+        } else if (afterCollect) {
           postCollectLets.push({ letVar, translatedExpr });
         } else {
           postWithClauses.push(`${letVar} = ${translatedExpr}`);
         }
       } else if (clause.type === 'COLLECT') {
+        if (updateParts) {
+          // The UPDATE assembly renders no GROUP BY: the grouping that
+          // was meant to scope the write would be dropped, and the
+          // update would hit every row (#2577 review).
+          throw new AqlUnsupportedShapeError('A COLLECT in an UPDATE statement cannot be expressed in the SQL form.');
+        }
         afterCollect = true;
         hasAgg = true;
         const collect = clause.content;
@@ -953,9 +1047,14 @@ class AqlToSqlTranslator {
           }
         }
       } else if (clause.type === 'SORT') {
-        finalSql += ` ORDER BY ${this._translateExpression(clause.content)}`;
+        const sortSql = ` ORDER BY ${this._translateExpression(clause.content)}`;
+        if (updateParts) updateParts.tail += sortSql;
+        else finalSql += sortSql;
       } else if (clause.type === 'LIMIT') {
-        finalSql += this._limitClause(clause.content);
+        const limitSql = this._limitClause(clause.content);
+        if (updateParts) updateParts.tail += limitSql;
+        else finalSql += limitSql;
+        limitSeen = true;
       } else if (clause.type === 'UPDATE') {
         // The payload is read outside the string literals: a `}` inside a
         // literal is content, not the end of the payload, and a nested
@@ -968,17 +1067,16 @@ class AqlToSqlTranslator {
         if (payload) {
           const collection = clause.content.slice(payload.closeIndex + 1).match(/^\s*IN\s+(\w+)/i);
           if (collection) {
-            const setPairs = this._translateUpdatePayload(payload.content);
-            finalSql =
-              `UPDATE ${collection[1]} SET ${setPairs}` + finalSql.replace(` FROM ${coll} LET ${varName} = @this`, '');
-            // The loop variable's prefix is stripped from the emitted
-            // statement - but NOT from inside a string literal: a value
-            // that holds the prefix (`note: 'a, u.b'`) must survive whole.
-            finalSql = this._replaceOutsideLiterals(
-              finalSql,
-              new RegExp(`${escapeRegExp(varName)}\\.`, 'g'), // nosemgrep: eslint.detect-non-literal-regexp
-              () => ''
-            );
+            // The statement is assembled after the loop, in SQL clause
+            // order (#2577): the SET pairs, the target collection, and a
+            // WHERE written after it are recorded here.
+            updateParts.setSql = this._translateUpdatePayload(payload.content);
+            updateParts.collection = collection[1];
+            for (const trailingWhere of this._trailingWheres(
+              clause.content.slice(payload.closeIndex + 1 + collection[0].length)
+            )) {
+              updateParts.filters.push(this._translateExpression(trailingWhere));
+            }
             type = 'update';
           }
         } else if (withMatch) {
@@ -1007,44 +1105,202 @@ class AqlToSqlTranslator {
       }
     }
 
-    if (groupByClause) {
-      finalSql += groupByClause;
+    if (type === 'update') {
+      // SQL clause order, once: UPDATE <coll> SET <pairs> WHERE <filters>
+      // <ORDER BY / LIMIT> <RETURN>. The filters are the FILTER clauses
+      // (wherever they were written) and the WHERE after the target
+      // collection. The loop variable's prefix is stripped from the whole
+      // statement (SET values included), but never from inside a string
+      // literal.
+      // A WHERE written after a LIMIT cannot be hoisted before it: AQL
+      // limits then filters, the SQL form would filter then limit (#2577
+      // review).
+      if (returnWhereAfterLimit) this._refuseClauseAfterLimit('FILTER');
+      const allFilters = updateParts.filters.concat(updateReturnPlan.extraFilters);
+      finalSql = this._replaceOutsideLiterals(
+        `UPDATE ${updateParts.collection} SET ${updateParts.setSql}${this._whereSql(allFilters)}${updateParts.tail}${updateReturnPlan.returnSql}`,
+        new RegExp(`(?<![\\w.])${escapeRegExp(varName)}\\.`, 'g'), // nosemgrep: eslint.detect-non-literal-regexp
+        () => ''
+      );
+      logger.debug(`[AQL_TRANSLATE_CORE_FOR_LOOP] Translated to: ${finalSql}`);
+      return { sql: finalSql, params, type };
     }
-
-    if (hasAgg && !isGlobalAgg && groupVar) {
-      if (returnContent === groupVar) {
-        selectClause = groupExpr;
-      } else {
-        selectClause = selectClause.replace(new RegExp(`\\b${escapeRegExp(groupVar)}\\b`), groupExpr); // nosemgrep: eslint.detect-non-literal-regexp
+    {
+      // An UPDATE clause that could not be assembled (no `IN <coll>`, no
+      // `WITH` payload) leaves the statement the SELECT it was: the
+      // filters it collected are put back as ONE WHERE so none is lost
+      // and the SQL stays valid (#2577 review).
+      if (updateParts) {
+        // The RETURN-level filters are NOT re-added here: the SELECT
+        // projection already carries the RETURN text, WHERE included
+        // (re-adding them would duplicate the filter).
+        finalSql += this._whereSql(updateParts.filters);
+        finalSql += updateParts.tail;
       }
-    }
+      if (groupByClause) {
+        finalSql += groupByClause;
+      }
 
-    postCollectLets.forEach(({ letVar, translatedExpr }) => {
-      selectClause = selectClause.replace(new RegExp(`\\b${escapeRegExp(letVar)}\\b`), translatedExpr); // nosemgrep: eslint.detect-non-literal-regexp
-    });
+      if (hasAgg && !isGlobalAgg && groupVar) {
+        if (returnContent === groupVar) {
+          selectClause = groupExpr;
+        } else {
+          selectClause = selectClause.replace(new RegExp(`\\b${escapeRegExp(groupVar)}\\b`), groupExpr); // nosemgrep: eslint.detect-non-literal-regexp
+        }
+      }
 
-    if (postWithClauses.length) {
-      finalSql = ` WITH ${postWithClauses.join(', ')}` + finalSql;
-    }
+      postCollectLets.forEach(({ letVar, translatedExpr }) => {
+        selectClause = selectClause.replace(new RegExp(`\\b${escapeRegExp(letVar)}\\b`), translatedExpr); // nosemgrep: eslint.detect-non-literal-regexp
+      });
 
-    if (type === 'select') {
-      finalSql = `SELECT ${selectClause}` + finalSql;
-    }
+      if (postWithClauses.length) {
+        finalSql = ` WITH ${postWithClauses.join(', ')}` + finalSql;
+      }
 
-    if (havingClause) {
-      finalSql += havingClause;
-    }
+      if (type === 'select') {
+        finalSql = `SELECT ${selectClause}` + finalSql;
+      }
 
-    if (type === 'update' || type === 'delete') {
-      if (returnContent === 'NEW') {
-        finalSql += ' RETURN AFTER';
-      } else if (returnContent === 'OLD') {
-        finalSql += ' RETURN BEFORE';
+      if (havingClause) {
+        finalSql += havingClause;
       }
     }
 
     logger.debug(`[AQL_TRANSLATE_CORE_FOR_LOOP] Translated to: ${finalSql}`);
     return { sql: finalSql, params, type };
+  }
+
+  /**
+   * The expressions of the `WHERE` clauses written after the target
+   * collection of an UPDATE ('IN users WHERE … WHERE …'), in order. A
+   * `WHERE` inside a literal or glued to an attribute is content: the
+   * file's one clause scanner decides. An OPTIONS inside any of them is
+   * refused (it cannot be expressed).
+   *
+   * @param {string} text - the text after the collection
+   * @returns {string[]} the WHERE expressions, possibly empty
+   */
+  _trailingWheres(text) {
+    return this._splitClauses(text, ['WHERE'])
+      .filter((segment) => segment.keyword === 'WHERE')
+      .map((segment) => this._whereExpression(segment.content))
+      .filter((expr) => expr !== '');
+  }
+
+  /**
+   * Render a filter list as the SQL WHERE clause. Each filter is
+   * parenthesized when several are AND-joined: AQL's separate clauses are
+   * ANDed, and a bare join would let an OR inside one change meaning
+   * (`a == 1 OR b == 2` ANDed with `c == 3` is not `a == 1 OR (b == 2 AND
+   * c == 3)`). A single filter keeps its own shape.
+   *
+   * @param {string[]} filters - the translated filters
+   * @returns {string} ` WHERE …`, or ''
+   */
+  _whereSql(filters) {
+    const joined = filters.length > 1 ? filters.map((part) => `(${part})`).join(' AND ') : filters.join('');
+    return joined ? ` WHERE ${joined}` : '';
+  }
+
+  /**
+   * Read a WHERE body, refusing an OPTIONS clause written inside it: OPTIONS
+   * is a clause of its own, not part of the filter expression, so carrying
+   * it into the WHERE would emit invalid SQL. Only a real OPTIONS clause
+   * counts - `options == 1` (an attribute) and `u.options` stay content.
+   *
+   * @param {string} body - the text after the WHERE keyword
+   * @returns {string} the filter expression
+   */
+  _whereExpression(body) {
+    // The OPTIONS clause is `OPTIONS { … }`, `OPTIONS :bind` or a bare
+    // `OPTIONS`: an attribute named `options` (`options == 1`, `a ==
+    // options`, `a == 1 AND options`) is not one. Every segment after the
+    // first is checked - a mid-expression `options` splits the body too -
+    // and an EMPTY segment counts only when the text before it expects a
+    // complete expression next (it does not end with an operator or a
+    // conjunction: `a == options` and `AND options` are operands,
+    // `a == 1 OPTIONS` is the clause).
+    const options = this._splitClauses(body, ['OPTIONS']);
+    const isOptionsClause = (segment, index) =>
+      /^\s*\{/.test(segment.content) ||
+      /^\s*:\w+\s*$/.test(segment.content) ||
+      // An EMPTY segment is a clause only after a COMPLETE expression: a
+      // body that starts with `options`, or one whose previous text ends
+      // with an operator or a conjunction (`a == options`, `AND options`),
+      // names the attribute.
+      (/^\s*$/.test(segment.content) &&
+        options[index - 1].content.trim() !== '' &&
+        !/(==|!=|<=|>=|<|>|=|,|\(|\+|-|\*|\/|&&|\|\||!|\?|:|\bAND|\bOR|\bNOT|\bIN|\bXOR|\bLIKE|\bMOD)\s*$/i.test(
+          options[index - 1].content
+        ));
+    if (options.some((segment, i) => i > 0 && isOptionsClause(segment, i))) {
+      throw new AqlUnsupportedShapeError(
+        'An OPTIONS clause follows a WHERE after the UPDATE target: it cannot be expressed in the SQL form.'
+      );
+    }
+    return body.trim();
+  }
+
+  /**
+   * Read an UPDATE statement's RETURN plan. AQL's `RETURN OLD`/`BEFORE`
+   * maps to ArcadeDB's `RETURN BEFORE`, `RETURN NEW`/`AFTER` to
+   * `RETURN AFTER`; any other RETURN expression has no UPDATE reading
+   * (the statement modifies, it does not project), so it emits nothing.
+   * Everything after the RETURN token is still clauses the loop applies
+   * in order - a WHERE written there is a filter, not a projection.
+   *
+   * @param {{type: string, content: string}[]} clauseList - the parsed clauses
+   * @returns {{returnSql: string, extraFilters: string[]}} the RETURN
+   *   suffix and the WHERE expressions written after the RETURN token
+   */
+  _updateReturnPlan(clauseList) {
+    let returnSql = '';
+    const extraFilters = [];
+    for (const clause of clauseList) {
+      if (clause.type !== 'RETURN') continue;
+      const content = clause.content.trim();
+      if (content === '') continue;
+      // The RETURN content is split with the file's clause scanner, so a
+      // WHERE inside a literal or a `doc.where` attribute is content, and
+      // only a real WHERE clause starts a filter (#2577 review).
+      const segments = this._splitClauses(content, ['WHERE', 'OPTIONS']);
+      const expression = segments[0].content.trim();
+      const lead = expression.match(/^(OLD|NEW|BEFORE|AFTER)$/i);
+      if (lead) {
+        returnSql = this._returnSuffix(lead[1]);
+      }
+      // An UPDATE statement does not project, so a RETURN expression has
+      // no SQL reading: the projection is dropped (a pre-existing defect
+      // of the whole family, filed) but the update itself must still run.
+      for (const segment of segments.slice(1)) {
+        if (segment.keyword === 'WHERE') {
+          // A bare WHERE carries no filter: pushing an empty one would
+          // render as `AND ()` (#2577 review).
+          const filter = this._whereExpression(segment.content);
+          if (filter !== '') extraFilters.push(this._translateExpression(filter));
+        } else {
+          // An OPTIONS changes how the write behaves (ignoreErrors,
+          // keepNull): silently dropping it would change the write's
+          // meaning.
+          throw new AqlUnsupportedShapeError(
+            `An OPTIONS after an UPDATE RETURN cannot be expressed: '${content}' has no SQL reading.`
+          );
+        }
+      }
+    }
+    return { returnSql, extraFilters };
+  }
+
+  /**
+   * The SQL RETURN suffix of an AQL RETURN word: `OLD`/`BEFORE` map to
+   * `RETURN BEFORE`, `NEW`/`AFTER` to `RETURN AFTER` - one mapping for
+   * every site that needs it.
+   *
+   * @param {string} word - the AQL RETURN word
+   * @returns {string} the SQL suffix
+   */
+  _returnSuffix(word) {
+    return /^(OLD|BEFORE)$/i.test(word) ? ' RETURN BEFORE' : ' RETURN AFTER';
   }
 
   /**

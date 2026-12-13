@@ -1084,6 +1084,224 @@ const testSuite = [
     description: '[#2532-3] an UPDATE payload literal is escaped like the others (#2532)',
     aql: `UPDATE { _key: 'x', note: 'it\\'s' } IN coll`,
     expectedSql: `UPDATE coll SET note = 'it''s' WHERE _key = 'x'`
+  },
+  {
+    description: '[#2577-1] a WHERE after the UPDATE target is carried into the statement (#2577)',
+    // Without it the statement updates EVERY row of the collection -
+    // valid SQL, wrong data.
+    aql: `FOR u IN users UPDATE u WITH { _key: "k" } IN users WHERE k == 1`,
+    expectedSql: `UPDATE users SET _key = "k" WHERE k == 1`
+  },
+  {
+    description: '[#2577-2] RETURN OLD is emitted exactly once (#2577)',
+    aql: `FOR u IN users UPDATE u WITH { _key: "k" } IN users RETURN OLD`,
+    expectedSql: `UPDATE users SET _key = "k" RETURN BEFORE`
+  },
+  {
+    description: '[#2577-3] RETURN NEW is emitted exactly once (#2577)',
+    aql: `FOR u IN users UPDATE u WITH { _key: "k" } IN users RETURN NEW`,
+    expectedSql: `UPDATE users SET _key = "k" RETURN AFTER`
+  },
+  {
+    description: '[#2577-4] a WHERE written after RETURN still filters, and RETURN survives once (#2577)',
+    aql: `FOR u IN users UPDATE u WITH { _key: "k" } IN users RETURN BEFORE WHERE k == 1 RETURN BEFORE`,
+    expectedSql: `UPDATE users SET _key = "k" WHERE k == 1 RETURN BEFORE`
+  },
+  {
+    description: '[#2577-5] FILTER and RETURN NEW together: one WHERE, one RETURN AFTER (#2577)',
+    aql: `FOR u IN users FILTER u.k == 1 UPDATE u WITH { used: true } IN users RETURN NEW`,
+    expectedSql: `UPDATE users SET used = true WHERE k == 1 RETURN AFTER`
+  },
+  {
+    description: '[#2581-1] a LIMIT operand that is not a number or a bind var is refused (#2581)',
+    // `LIMIT 0, null` used to land inside the WHERE clause as raw text.
+    aql: `FOR e IN links FILTER e._to == x FOR q IN docs FILTER q._id == e._to LIMIT 0, null RETURN q`,
+    expectedError: 'LIMIT operand could not be read',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2581-2] a FILTER written after a LIMIT is refused in the nested path (#2581)',
+    // SQL applies every FILTER before the LIMIT; AQL applies them in the
+    // order written - the translation would select different rows.
+    aql: `FOR e IN links FILTER e._to == x FOR q IN docs FILTER q._id == e._to LIMIT 5 FILTER q.y == 1 RETURN q`,
+    expectedError: 'FILTER clause follows a LIMIT',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2581-3] a FILTER written after a LIMIT is refused in the core-FOR path (#2581)',
+    aql: `FOR u IN users FILTER u.a == 1 LIMIT 5 FILTER u.b == 2 RETURN u`,
+    expectedError: 'FILTER clause follows a LIMIT',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2581-4] a SORT written after a LIMIT is refused too (#2581)',
+    aql: `FOR u IN users FILTER u.a == 1 LIMIT 5 SORT u.b RETURN u`,
+    expectedError: 'SORT clause follows a LIMIT',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2585-1] a nested object in a FOR-loop UPDATE payload is carried whole (#2585)',
+    // The `\\{([^}]+)\\}` match stopped at the first `}`: the payload was
+    // cut short and the statement degraded to a SELECT.
+    aql: `FOR u IN users FILTER u.k == 1 UPDATE u WITH { meta: { a: 1 } } IN users`,
+    expectedSql: `UPDATE users SET meta = { a: 1 } WHERE k == 1`
+  },
+  {
+    description: '[#2577-6] joined filters are parenthesized, so an OR keeps its meaning (#2577)',
+    // Two filters joined by a bare AND would let the OR of the first one
+    // leak into the second: `a OR b AND c` is not `(a OR b) AND c`.
+    aql: `FOR u IN users FILTER u.a == 1 OR u.b == 2 FILTER u.c == 3 UPDATE u WITH { x: 1 } IN users`,
+    expectedSql: `UPDATE users SET x = 1 WHERE (a == 1 OR b == 2) AND (c == 3)`
+  },
+  {
+    description: '[#2577-7] a WHERE inside an UPDATE payload subquery is not a WHERE boundary (#2577)',
+    aql: `FOR u IN users FILTER u.a == 1 UPDATE u WITH { x: (SELECT * FROM other WHERE a == 1) } IN users`,
+    expectedSql: `UPDATE users SET x = (SELECT * FROM other WHERE a == 1) WHERE a == 1`
+  },
+  {
+    description: '[#2581-5] an UPDATE after a LIMIT is refused (#2581)',
+    aql: `FOR u IN users LIMIT 5 UPDATE u WITH { x: 1 } IN users WHERE u.a == 1`,
+    expectedError: 'An UPDATE clause follows a LIMIT',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2577-9] an attribute named options is not an OPTIONS clause (#2577)',
+    aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users WHERE options == 1`,
+    expectedSql: `UPDATE users SET x = 1 WHERE options == 1`
+  },
+  {
+    description: '[#2577-11] a real OPTIONS after an options attribute is still refused (#2577)',
+    // The attribute splits the body too: the guard must check every
+    // segment, not only the first one after the split.
+    aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users WHERE options == 1 OPTIONS { ignoreErrors: true }`,
+    expectedError: 'OPTIONS clause follows a WHERE',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2577-10] an OPTIONS after a post-RETURN WHERE is refused too (#2577)',
+    aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users RETURN AFTER WHERE u.a == 1 OPTIONS { ignoreErrors: true }`,
+    expectedError: 'OPTIONS after an UPDATE RETURN',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2581-6] an unanchored LIMIT pair no longer drops a trailing token (#2581)',
+    aql: `FOR u IN users FILTER u.a == 1 LIMIT 0, 5 extra RETURN u`,
+    expectedError: 'LIMIT operand could not be read',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2577-8] an OPTIONS after a WHERE is refused, not carried into the WHERE (#2577)',
+    aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users WHERE u.a == 1 OPTIONS { ignoreErrors: true }`,
+    expectedError: 'OPTIONS clause follows a WHERE',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2577-12] a SORT between filters keeps its SQL position (#2577)',
+    // The assembly no longer re-splits the statement: the ORDER BY is a
+    // clause of its own, never inside the WHERE.
+    aql: `FOR u IN users FILTER u.a == 1 SORT u.b FILTER u.c == 2 UPDATE u WITH { x: 1 } IN users`,
+    expectedSql: `UPDATE users SET x = 1 WHERE (a == 1) AND (c == 2) ORDER BY b`
+  },
+  {
+    description: '[#2577-13] a WHERE written before a LIMIT is applied before it, like AQL (#2577)',
+    // The WHERE comes after the RETURN token but BEFORE the LIMIT: AQL
+    // filters then limits, exactly like the SQL form.
+    aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users WHERE u.a == 1 RETURN OLD WHERE u.b == 2 LIMIT 5`,
+    expectedSql: `UPDATE users SET x = 1 WHERE (a == 1) AND (b == 2) LIMIT 5 RETURN BEFORE`
+  },
+  {
+    description: '[#2577-14] a payload key named where no longer splits the statement (#2577)',
+    aql: `FOR u IN users UPDATE u WITH { where: 1 } IN users FILTER k == 3`,
+    expectedSql: `UPDATE users SET where = 1 WHERE k == 3`
+  },
+  {
+    description: '[#2577-15] a nested UPDATE in a payload keeps its own RETURN (#2577)',
+    aql: `FOR u IN users UPDATE u WITH { x: (FOR o IN others UPDATE o WITH { y: 1 } IN others RETURN AFTER) } IN users RETURN OLD`,
+    expectedSql: `UPDATE users SET x = (FOR o IN others UPDATE o WITH { y: 1 } IN others RETURN AFTER) RETURN BEFORE`
+  },
+  {
+    description: '[#2577-16] a post-RETURN WHERE still filters when the RETURN expression is dropped (#2577)',
+    aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users RETURN { a: u.a } WHERE k == 1`,
+    expectedSql: `UPDATE users SET x = 1 WHERE k == 1`
+  },
+  {
+    description: '[#2577-17] an OPTIONS after an UPDATE RETURN is refused, not dropped (#2577)',
+    aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users RETURN OLD OPTIONS { ignoreErrors: true }`,
+    expectedError: 'OPTIONS after an UPDATE RETURN',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2581-7] a second LIMIT is refused (#2581)',
+    aql: `FOR u IN users FILTER u.a == 1 LIMIT 5 LIMIT 10 RETURN u`,
+    expectedError: 'LIMIT clause follows a LIMIT',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2577-18] a COLLECT in an UPDATE is refused, so its filter can never be dropped (#2577)',
+    aql: `FOR u IN users COLLECT c = u.a INTO g KEEP u UPDATE u WITH { x: 1 } IN users FILTER c > 1`,
+    expectedError: 'COLLECT in an UPDATE statement',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2577-19] a bare options after AND is an operand, not an OPTIONS clause (#2577)',
+    aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users WHERE u.a == 1 AND options`,
+    expectedSql: `UPDATE users SET x = 1 WHERE a == 1 AND options`
+  },
+  {
+    description: '[#2577-20] an empty post-RETURN WHERE adds no empty filter (#2577)',
+    aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users RETURN OLD WHERE`,
+    expectedSql: `UPDATE users SET x = 1 RETURN BEFORE`
+  },
+  {
+    description: '[#2577-21] a WHERE written BEFORE a LIMIT stays valid (#2577)',
+    // AQL filters then limits here, exactly like the SQL form.
+    aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users RETURN OLD WHERE b == 2 LIMIT 5`,
+    expectedSql: `UPDATE users SET x = 1 WHERE b == 2 LIMIT 5 RETURN BEFORE`
+  },
+  {
+    description: '[#2577-22] options after && || ! is an operand, not an OPTIONS clause (#2577)',
+    // AQL spells AND/OR/NOT as &&/||/! too: the operand-operator set must
+    // hold the alternative spellings.
+    aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users FILTER u.a == 1 && options || !options`,
+    expectedSql: `UPDATE users SET x = 1 WHERE a == 1 && options || !options`
+  },
+  {
+    description: '[#2577-23] two WHEREs after the UPDATE target are both kept (#2577)',
+    aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users WHERE u.a == 1 WHERE u.b == 2`,
+    expectedSql: `UPDATE users SET x = 1 WHERE (a == 1) AND (b == 2)`
+  },
+  {
+    description: '[#2581-10] a LET after a LIMIT is hoisted, not refused (#2581)',
+    // LET is row-wise: the WITH alias filters nothing, the LIMIT still
+    // bounds the FROM stream.
+    aql: `FOR u IN users LIMIT 10 LET x = u.a RETURN x`,
+    expectedSql: `SELECT x WITH x = u.a FROM users LET u = @this LIMIT 10`
+  },
+  {
+    description: '[#2581-9] a second LIMIT in the nested-FOR path is refused (#2581)',
+    aql: `FOR e IN links FILTER e._to == x FOR q IN docs FILTER q._id == e._to LIMIT 5 LIMIT 10 RETURN q`,
+    expectedError: 'LIMIT clause follows a LIMIT',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2581-8] an OPTIONS after a FILTER operand is refused in the UPDATE path (#2581)',
+    aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users FILTER u.a == 1 OPTIONS @o`,
+    expectedError: 'OPTIONS clause follows a WHERE',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
   }
 ];
 

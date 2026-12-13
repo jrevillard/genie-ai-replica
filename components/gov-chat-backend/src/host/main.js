@@ -837,6 +837,13 @@ async function initializeServices() {
     const { createChatHistory } = require('../adapters/arangodb/chat-history');
     services.chatHistoryService.setConnector(createChatHistory({ getDb: () => chatHistoryDb }));
 
+    // ServiceCategoryService's connector must be in place before its init()
+    // runs in the loop below: the composition root builds it from the handle
+    // the pre-initialization test already resolved.
+    services.serviceCategoryService.setCatalogStore(
+      require('../adapters/arangodb/catalog-store').createCatalogStore({ getDb: () => defaultDbConnection })
+    );
+
     // Initialize services with detailed error logging and optional service handling
     logger.info('Initializing services');
     const initPromises = [

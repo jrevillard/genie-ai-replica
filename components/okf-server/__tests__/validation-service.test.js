@@ -370,7 +370,7 @@ describe('#2203 — the near-dup scan at scale', () => {
       await validationService.getValidationReport('repo-1');
 
       const load = calls.find((c) => c.text.includes('okf_concepts_meta') && !c.text.includes('eligible_id'));
-      const members = [.../RETURN \{([^}]*)\}/.exec(load.text)[1].matchAll(/(\w+):/g)].map((m) => m[1]);
+      const members = [.../RETURN \{([\s\S]*)\}/.exec(load.text)[1].matchAll(/(\w+):/g)].map((m) => m[1]);
       expect(members.sort()).toEqual([
         'body_head',
         'body_len',

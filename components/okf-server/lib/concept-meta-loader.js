@@ -28,7 +28,9 @@
  *     corpus each (filed as #2695).
  *
  * (concept-meta-service pages the collection too, but with a DIFFERENT
- * filter — the browse surface, where OFFSET paging is the contract.)
+ * filter — the browse surface, where OFFSET paging is the contract. Readers
+ * with a BROADER filter exist too — llm-curation's repo-wide frontmatter
+ * proposal reads every row of the repository in one pass.)
  *
  * THE KEYSET'S INVARIANT (the validation loader's, unchanged): a meta row's
  * concept_id is a non-empty string, unique per repository — enforced by the
@@ -51,9 +53,34 @@
  * JavaScript stops on a HEALTHY corpus — it truncates the scan and still
  * calls it whole.
  */
+'use strict';
+
 const dbService = require('../shared-lib/db-connection-service');
 
 const PAGE = 400; // rows per load pass — the page size both consumers used
+
+/**
+ * The RETURN members a column string declares — a comma OUTSIDE any
+ * parenthesis separates them (a comma inside one is an expression's own
+ * argument list: `SUBSTRING(m.body, 0, 24000)` is ONE member).
+ */
+function returnMembers(column) {
+  const parts = [];
+  let depth = 0;
+  let current = '';
+  for (const ch of String(column)) {
+    if (ch === '(' || ch === '[' || ch === '{') depth += 1;
+    else if (ch === ')' || ch === ']' || ch === '}') depth -= 1;
+    if (ch === ',' && depth === 0) {
+      parts.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  parts.push(current.trim());
+  return parts.filter(Boolean);
+}
 
 /**
  * Walk the repository's ELIGIBLE meta rows, one page at a time, in the
@@ -80,13 +107,16 @@ async function* conceptMetaPages(repo_id, { columns, pageSize = PAGE } = {}) {
   if (!Array.isArray(columns) || columns.length === 0) {
     throw new Error(
       'conceptMetaPages requires `columns`: a non-empty list of RETURN members, each one `alias: expression` ' +
-        '(the `projection` form is gone — the loader builds the RETURN clause itself)'
+        '(the loader builds the RETURN clause itself)'
     );
   }
-  if (columns.some((c) => /^\s*concept_id\s*:/.test(String(c)))) {
+  const declared = columns.flatMap(returnMembers);
+  if (declared.length !== columns.length || declared.some((m) => /^concept_id\s*:/.test(m))) {
     // The loader owns concept_id: it is the walk's cursor. A second member
     // of that name would shadow it in the RETURN clause, and the walk would
-    // carry a cursor the caller chose.
+    // carry a cursor the caller chose. One column string is ONE member: a
+    // string that declares two (a comma outside any parenthesis) would smuggle
+    // a second one in.
     throw new Error("conceptMetaPages owns the `concept_id` column — it is the walk's cursor; do not project it again");
   }
   const db = await dbService.getConnection('default');

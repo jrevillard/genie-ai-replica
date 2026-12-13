@@ -85,7 +85,7 @@ describe('conceptMetaPages — the ONE paged reader of okf_concepts_meta with th
     const { calls } = await walk('r1', { columns: ['title: m.title', 'body: m.body'] }, [[]]);
     // the MEMBER SET, not the string: the row is the same whatever order the
     // RETURN clause lists its members in.
-    const members = [.../RETURN \{([^}]*)\}/.exec(calls[0].text)[1].matchAll(/(\w+):/g)].map((m) => m[1]);
+    const members = [.../RETURN \{([\s\S]*)\}/.exec(calls[0].text)[1].matchAll(/(\w+):/g)].map((m) => m[1]);
     expect(members.sort()).toEqual(['body', 'concept_id', 'title']);
   });
 
@@ -100,6 +100,21 @@ describe('conceptMetaPages — the ONE paged reader of okf_concepts_meta with th
     // caller chose.
     await expect(walk('r1', { columns: ['concept_id: m.other'] }, [[]])).rejects.toThrow(/concept_id/);
     expect(dbService.getConnection).not.toHaveBeenCalled();
+  });
+
+  test('a column that declares TWO members is refused before any query', async () => {
+    // One column string is one RETURN member: a comma outside any
+    // parenthesis would smuggle a second one in.
+    await expect(walk('r1', { columns: ['title: m.title, body: m.body'] }, [[]])).rejects.toThrow(/concept_id/);
+    expect(dbService.getConnection).not.toHaveBeenCalled();
+  });
+
+  test('a column whose expression carries a comma is ONE member', async () => {
+    // SUBSTRING(m.body, 0, 24000) is one member — the comma is inside the
+    // expression's own argument list.
+    const { calls } = await walk('r1', { columns: ['body_head: SUBSTRING(m.body, 0, 24000)'] }, [[]]);
+    expect(calls.length).toBe(1);
+    expect(calls[0].text).toContain('body_head: SUBSTRING(m.body, 0, 24000)');
   });
 
   test('a row whose concept_id is not a string fails LOUDLY, not silently', async () => {

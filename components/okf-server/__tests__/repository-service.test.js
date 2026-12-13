@@ -900,6 +900,10 @@ describe('cloneRepository (Story 4.8 — D-V5)', () => {
         index_status: 'indexed'
       }
     ];
+    // The collection must EXIST before a document lands in it — the
+    // server's model: a collection exists from its creation, empty or not
+    // (#2616). Asking for a handle is a lookup, not a create.
+    db.createCollection('okf_concepts_meta');
     rows.forEach((r, i) => {
       db._stores.okf_concepts_meta[`src-meta-${i}`] = {
         _key: `src-meta-${i}`,
@@ -1277,6 +1281,10 @@ describe('cloneRepository response concept_count (David 2026-09-30)', () => {
 
   async function seedSource() {
     const src = await repoService.create(validCreateInput({ name: 'Source KB', domain: 'smoke' }), ACTOR);
+    // The collection must EXIST before a document lands in it — the
+    // server's model: a collection exists from its creation, empty or not
+    // (#2616). Asking for a handle is a lookup, not a create.
+    db.createCollection('okf_concepts_meta');
     for (let i = 0; i < 2; i++) {
       db._stores.okf_concepts_meta[`src-meta-${i}`] = {
         _key: `src-meta-${i}`,

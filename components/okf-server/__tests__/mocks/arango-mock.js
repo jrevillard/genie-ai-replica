@@ -8,33 +8,49 @@
 //     const mockDb = require('../mocks/arango-mock').createMockDb();
 //     return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 //   });
+//
+// THE EXISTENCE MODEL (the server's, not a mock's own): a collection EXISTS
+// from the moment it is created — empty or not. So the store entry IS the
+// collection's existence, and the two probes of it AGREE: `exists()` and
+// `listCollections()` answer the same question (#2616 — the mock used to
+// answer `exists()` on document presence, so an empty collection read as
+// missing while the inventory listed it). Asking for a handle is a LOOKUP,
+// not a create: `db.collection('x')` alone does not bring the collection into
+// existence. The first WRITE creates it — the server would refuse that write
+// on an absent collection (errorNum 1202); the mock stays lenient so a test
+// does not have to provision every collection it writes into.
 
 function createMockDb() {
-  const stores = {}; // collectionName -> { key: doc }
+  const stores = {}; // collectionName -> { key: doc } — the collection EXISTS iff it has an entry here
   const handles = {}; // collectionName -> cached handle (stable across calls)
   const graphNames = new Set(); // the named graphs the database knows
 
   function handleFor(name) {
-    stores[name] = stores[name] || {};
     if (handles[name]) return handles[name];
-    const store = () => (stores[name] = stores[name] || {});
+    // The handle's OWN name is mutable: the driver rebinds it on a rename
+    // (arangojs collection.js:184-187 — `this._name = newName`), so a
+    // write through a renamed handle lands in the RENAMED collection.
+    let currentName = name;
+    const store = () => (stores[currentName] = stores[currentName] || {});
     const handle = {
-      exists: jest.fn(async () => !!stores[name] && Object.keys(stores[name]).length > 0),
-      create: jest.fn(async () => {}),
+      exists: jest.fn(async () => !!stores[currentName]),
+      create: jest.fn(async () => {
+        store();
+      }),
       ensureIndex: jest.fn(async () => {}),
       save: jest.fn(async (doc) => {
         const s = store();
         const k = doc._key || doc.repo_id || `k${++counter}`;
-        s[k] = { ...doc, _key: k, _id: `${name}/${k}`, _rev: '1' };
+        s[k] = { ...doc, _key: k, _id: `${currentName}/${k}`, _rev: '1' };
         return { ...s[k] };
       }),
       firstExample: jest.fn(async (ex) => {
-        const s = stores[name];
+        const s = stores[currentName];
         const found = s && Object.values(s).find((d) => Object.keys(ex).every((k) => d[k] === ex[k]));
         return found ? { ...found } : null;
       }),
       document: jest.fn(async (k) => {
-        const s = stores[name];
+        const s = stores[currentName];
         if (!s || !s[k]) {
           const e = new Error('not found');
           e.code = 404;
@@ -44,7 +60,7 @@ function createMockDb() {
         return { ...s[k] };
       }),
       update: jest.fn(async (k, patch) => {
-        const s = stores[name];
+        const s = stores[currentName];
         if (!s || !s[k]) {
           const e = new Error('not found');
           e.code = 404;
@@ -55,7 +71,7 @@ function createMockDb() {
         return { ...s[k] };
       }),
       replace: jest.fn(async (k, doc, opts) => {
-        const s = stores[name];
+        const s = stores[currentName];
         if (!s || !s[k]) {
           const e = new Error('not found');
           e.code = 404;
@@ -74,40 +90,47 @@ function createMockDb() {
           throw e;
         }
         const nextRev = String((Number(s[k]._rev) || 1) + 1);
-        s[k] = { ...doc, _key: k, _id: `${name}/${k}`, _rev: nextRev };
+        s[k] = { ...doc, _key: k, _id: `${currentName}/${k}`, _rev: nextRev };
         return { ...s[k] };
       }),
       indexes: jest.fn(async () => []),
       rename: jest.fn(async (newName) => {
-        const exists = (n) => !!(stores[n] && Object.keys(stores[n]).length > 0);
-        if (!exists(name)) {
+        // The server renames a collection: the source must EXIST (empty or
+        // not) and the target must NOT (the server refuses a duplicate
+        // name).
+        const from = currentName;
+        if (!stores[from]) {
           const e = new Error('not found');
           e.code = 404;
           e.errorNum = 1204;
           throw e;
         }
-        if (exists(newName)) {
+        if (stores[newName]) {
           const e = new Error('duplicate name');
           e.code = 409;
           throw e;
         }
-        stores[newName] = stores[name];
-        delete stores[name];
-        delete handles[name];
+        stores[newName] = stores[from];
+        delete stores[from];
+        // The handle FOLLOWS the rename (the driver's own rule): it now
+        // addresses the renamed collection, so a write through it lands in
+        // the new one — and the old name answers "no such collection".
+        currentName = newName;
+        delete handles[from];
         handles[newName] = handle;
       }),
       drop: jest.fn(async () => {
-        if (!stores[name]) {
+        if (!stores[currentName]) {
           const e = new Error('not found');
           e.code = 404;
           e.errorNum = 1204;
           throw e;
         }
-        delete stores[name];
-        delete handles[name];
+        delete stores[currentName];
+        delete handles[currentName];
       }),
       remove: jest.fn(async (key) => {
-        const s = stores[name];
+        const s = stores[currentName];
         if (!s || !s[key]) {
           const e = new Error('not found');
           e.code = 404;

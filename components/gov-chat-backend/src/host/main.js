@@ -869,6 +869,7 @@ async function initializeServices() {
       }),
       logReader: require('../adapters/victorialogs/log-reader')
     });
+    services.logsService.setLogReader(require('../adapters/victorialogs/log-reader'));
 
     // Initialize services with detailed error logging and optional service handling
     logger.info('Initializing services');

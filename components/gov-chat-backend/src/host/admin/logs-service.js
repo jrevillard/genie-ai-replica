@@ -13,7 +13,7 @@ const { runInBackgroundSpan } = require('../../../shared-lib/tracing-background'
 
 const { logger } = require('../../../shared-lib');
 const { isValidDateStr } = require('../../domain/security/path-sanitizer');
-const logReader = require('../../adapters/victorialogs/log-reader');
+const { assertPort } = require('../../domain/port-check');
 
 // Canonical log-type patterns used by `_getLogsSummaryFromVL()` to
 // project a summary rollup. Hoisted to module scope so the constant
@@ -122,8 +122,10 @@ class LogsService {
       return LogsService.instance;
     }
     this.initialized = false;
-    // The VL client lives in the log-reader adapter (src/adapters/victorialogs);
-    // tests may inject a stub via `setVictoriaLogsClient()`.
+    // The VL client lives in the log-reader adapter (src/adapters/victorialogs),
+    // injected by the composition root (main.js) via setLogReader; tests may
+    // inject a stub client via `setVictoriaLogsClient()`.
+    this.logReader = null;
     logger.info('LogsService constructor called');
     LogsService.instance = this;
     return this;
@@ -157,6 +159,15 @@ class LogsService {
   // ------------------------------------------------------------------
 
   /**
+   * Inject the log-reader connector (the composition root does this).
+   * @param {Object} connector - the victorialogs log-reader adapter
+   */
+  setLogReader(connector) {
+    assertPort(connector, 'log-reader', ['getClient', 'setClient']);
+    this.logReader = connector;
+  }
+
+  /**
    * Test/dependency-injection seam for the MELT client. Lazily built on
    * first use; production callers go through `_getVlClient()`.
    *
@@ -165,7 +176,7 @@ class LogsService {
   setVictoriaLogsClient(client) {
     // The adapter owns the client and its single-flight promise; setting
     // null clears both so the next call rebuilds after an outage.
-    logReader.setClient(client);
+    this.logReader.setClient(client);
   }
 
   /**
@@ -173,7 +184,7 @@ class LogsService {
    * single-flight construction (src/adapters/victorialogs/log-reader.js).
    */
   _getVlClient() {
-    return logReader.getClient();
+    return this.logReader.getClient();
   }
 
   /**

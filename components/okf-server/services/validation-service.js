@@ -395,10 +395,15 @@ async function computeReport(rows) {
 async function loadRows(repo_id) {
   const out = [];
   for await (const page of conceptMetaPages(repo_id, {
-    projection:
-      '{ concept_id: m.concept_id, title: m.title, is_index: m.is_index == true, links: m.links, ' +
-      'issues: m.conformance_issues, sources: m.frontmatter.sources, body_head: SUBSTRING(m.body, 0, 24000), ' +
-      'body_len: LENGTH(m.body) }'
+    columns: [
+      'title: m.title',
+      'is_index: m.is_index == true',
+      'links: m.links',
+      'issues: m.conformance_issues',
+      'sources: m.frontmatter.sources',
+      'body_head: SUBSTRING(m.body, 0, 24000)',
+      'body_len: LENGTH(m.body)'
+    ]
   })) {
     out.push(...page);
     await yieldNow();

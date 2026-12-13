@@ -1,7 +1,7 @@
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
 /**
- * lib/concept-meta-loader.js — the ONE pager over okf_concepts_meta.
+ * lib/concept-meta-loader.js — the ONE PAGED reader of okf_concepts_meta.
  *
  * Two consumers read the same collection with the same filter: the
  * validation report (#2203) and the bulk-dedup analysis (#2232). They walked
@@ -12,6 +12,12 @@
  * panel could propose or prune a group built from a duplicated (or missing)
  * concept while a repository was written. ONE pager, ONE guarantee: both
  * consumers walk the keyset now.
+ *
+ * THE PAGED READERS: this one, and the citation-hub wire
+ * (validation-service.js — wireCitationHub), which reads the eligible rows
+ * in ONE unpaged pass: it needs the whole corpus to wire the hub, and it
+ * predates this pager (#2579 left it alone — it is not a scan, so it has no
+ * page boundary to shift).
  *
  * THE KEYSET'S INVARIANT (the validation loader's, unchanged): a meta row's
  * concept_id is a non-empty string, unique per repository — enforced by the
@@ -48,29 +54,46 @@ const PAGE = 400; // rows per load pass — the page size both consumers used
  *
  * @param {string} repo_id
  * @param {object} opts
- * @param {string} opts.projection the RETURN clause — each consumer
- *        projects its own columns over the same filtered rows
+ * @param {string[]} opts.columns the RETURN members the caller needs, as
+ *        `alias: expression` pairs — AQL written by the service, NEVER
+ *        request data (the RETURN clause accepts arbitrary expressions, so
+ *        a projection built from a request would be a query surface). The
+ *        loader always projects `concept_id` itself: it is the walk's
+ *        cursor, so a caller that left it out would break the next page.
  * @param {number} [opts.pageSize] rows per pass (default 400)
  * @yields {Promise<object[]>} one page of rows, in the database's order
  */
-async function* conceptMetaPages(repo_id, { projection, pageSize = PAGE } = {}) {
-  if (!projection) {
-    throw new Error('conceptMetaPages requires a projection');
+async function* conceptMetaPages(repo_id, { columns, pageSize = PAGE } = {}) {
+  if (!Array.isArray(columns) || columns.length === 0) {
+    throw new Error('conceptMetaPages requires the columns to project');
   }
   const db = await dbService.getConnection('default');
+  const projection = ['concept_id: m.concept_id', ...columns].join(', ');
   let lastId = '';
   for (;;) {
     const page = await (
       await db.query(
         'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" ' +
-          'AND m.concept_id > @last SORT m.concept_id LIMIT @page RETURN ' +
-          projection,
+          'AND m.concept_id > @last SORT m.concept_id LIMIT @page RETURN { ' +
+          projection +
+          ' }',
         { r: repo_id, last: lastId, page: pageSize }
       )
     ).all();
     yield page;
     if (page.length < pageSize) return;
-    lastId = page[page.length - 1].concept_id;
+    const cursor = page[page.length - 1].concept_id;
+    if (typeof cursor !== 'string' || cursor === '') {
+      // The keyset needs a comparable cursor. A row whose concept_id is
+      // missing sorts FIRST (null before every string), so it can never be
+      // the page's last row — but a cursor that is not an id would end the
+      // walk silently, and a silent truncation is the defect this pager
+      // exists to remove (#2579). Say so instead.
+      throw new Error(
+        'the meta walk cursor is not a concept_id string — the corpus holds a row the keyset cannot order'
+      );
+    }
+    lastId = cursor;
   }
 }
 

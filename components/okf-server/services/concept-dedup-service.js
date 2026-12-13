@@ -190,7 +190,7 @@ async function loadDedupRows(repo_id, onProgress) {
   // propose or prune a group built from a duplicated (or missing) concept.
   // The validation loader walked the keyset already; this one now shares it.
   for await (const page of conceptMetaPages(repo_id, {
-    projection: '{ concept_id: m.concept_id, title: m.title, links: m.links, body: m.body, updated_at: m.updated_at }'
+    columns: ['title: m.title', 'links: m.links', 'body: m.body', 'updated_at: m.updated_at']
   })) {
     out.push(...page);
     if (onProgress) onProgress(out.length);

@@ -264,9 +264,13 @@ describe('the dedup load walks the concept_id keyset, not an offset (#2579)', ()
 
     const pages = calls.filter((c) => c.text.includes('okf_concepts_meta') && !c.text.startsWith('LET n'));
     expect(pages.length).toBe(2);
+    // the guarantee: the next page starts AFTER the last id of the previous
+    // one — the predicate, the cursor it carries, and the ABSENCE of an
+    // offset bind (the shape an OFFSET pager would carry).
     expect(pages[1].text).toContain('m.concept_id > @last');
     expect(pages[1].text).not.toContain('@offset');
     expect(pages[1].binds.last).toBe('c0399'); // the last id of page 1
+    expect(pages[1].binds.offset).toBeUndefined();
     expect(snap.result.concept_count).toBe(401);
   });
 });

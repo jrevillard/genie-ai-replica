@@ -314,7 +314,16 @@ def _breaking_store(db, *, failures: int | None = 0):
 
 class _FatalRelease(BaseException):
     """A release failure the belt's ``except Exception`` does not catch —
-    the one shape that reaches the belt's own warning."""
+    the class of failures that reaches the belt's own warning (a
+    ``CancelledError``, a ``KeyboardInterrupt``).
+
+    Its ``str()`` is EMPTY, like a ``CancelledError``'s: that is the case
+    the belt's warning rendering has to survive — under ``%s`` it would
+    print a bare colon and no reason at all.
+    """
+
+    def __str__(self) -> str:
+        return ""
 
 
 class _FakeClock:
@@ -397,13 +406,21 @@ def test_the_belt_names_the_slot_it_lost(caplog):
 
         def execute(query, count=None, batch_size=None, ttl=None, bind_vars=None):
             if "REMOVE" in query:
-                raise _FatalRelease("the release died")
+                raise _FatalRelease()
             return original(query, count, batch_size, ttl, bind_vars)
 
         db.execute = execute
         with caplog.at_level(logging.WARNING, logger="capabilities.adapters.lane"):
             await lane.release_all()
-        assert "slot 0" in caplog.text, "the belt did not name the slot it lost"
+        # The belt's OWN warning, not any other line that happens to name
+        # the slot (the failed release and the give-up name it too).
+        messages = [record.getMessage() for record in caplog.records]
+        assert any(
+            "the shutdown release raised for slot 0" in message for message in messages
+        ), "the belt did not name the slot it lost"
+        # The reason is rendered from the exception itself: its ``str()`` is
+        # empty, so only the type shows.
+        assert any("_FatalRelease()" in message for message in messages), "the belt did not render the reason"
         db.execute = original
         for ctx in contexts:
             await ctx.__aexit__(None, None, None)

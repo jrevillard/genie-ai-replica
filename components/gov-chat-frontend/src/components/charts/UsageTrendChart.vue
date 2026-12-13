@@ -201,9 +201,12 @@ export default {
       this.error = null;
 
       try {
-        const params = analyticsService.calculateTimeSeriesParams(this.period, this.selectedDate);
+        const { interval, startDate, endDate } = analyticsService.calculateTimeSeriesParams(
+          this.period,
+          this.selectedDate
+        );
 
-        const data = await analyticsService.getQueryTimeseries(params);
+        const data = await analyticsService.getTimeSeriesData('queries', interval, startDate, endDate);
 
         if (Array.isArray(data) && data.length > 0) {
           this.chartData = data.map((item) => ({

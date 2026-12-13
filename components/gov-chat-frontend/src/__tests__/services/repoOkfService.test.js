@@ -4,7 +4,7 @@
  * Regression tests for repoOkfService URL paths.
  *
  * Bug fix: the OKF service originally called `apiClient.read('/api/okf/...')`.
- * `apiClient.baseUrl` already ends with `/api` (injected at container start
+ * the api base URL already ends with `/api` (injected at container start
  * via `window.APP_CONFIG.apiUrl` or `process.env.VUE_APP_API_URL`), so the
  * final URL became `…/api/api/okf/repos?lifecycle=all` → backend logged 404.
  *
@@ -20,14 +20,15 @@ const mockPut = jest.fn();
 const mockDelete = jest.fn();
 const mockPatch = jest.fn();
 
-jest.mock('@/adapters/http', () => ({
-  read: (...args) => mockGet(...args),
-  create: (...args) => mockPost(...args),
-  replace: (...args) => mockPut(...args),
-  remove: (...args) => mockDelete(...args),
-  amend: (...args) => mockPatch(...args),
-  urlFor: (path) => '/api' + path
-}));
+jest.mock('@/adapters/http', () =>
+  require('@/__tests__/helpers/httpAdapterMock').createHttpAdapterMock({
+    read: (...args) => mockGet(...args),
+    create: (...args) => mockPost(...args),
+    replace: (...args) => mockPut(...args),
+    remove: (...args) => mockDelete(...args),
+    amend: (...args) => mockPatch(...args)
+  })
+);
 
 const repoOkfService = require('@/services/repoOkfService').default;
 

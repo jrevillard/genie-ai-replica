@@ -10,17 +10,11 @@
 import ragasService from '@/services/ragasService';
 import apiClient from '@/adapters/http';
 
-jest.mock('@/adapters/http', () => ({
-  __esModule: true,
-  default: {
-    read: jest.fn(async () => ({ data: null })),
-    create: jest.fn(),
-    replace: jest.fn(),
-    amend: jest.fn(),
-    remove: jest.fn(),
-    urlFor: (path) => '/api' + path
-  }
-}));
+jest.mock('@/adapters/http', () =>
+  require('@/__tests__/helpers/httpAdapterMock').createHttpAdapterMock({
+    read: jest.fn(async () => ({ data: null }))
+  })
+);
 
 describe('ragasService.getExplain silent wiring', () => {
   beforeEach(() => jest.clearAllMocks());

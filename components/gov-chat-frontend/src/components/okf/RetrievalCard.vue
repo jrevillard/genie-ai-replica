@@ -364,10 +364,11 @@ const LIMIT_TIP_FALLBACKS = {
 };
 
 /**
- * The server's reason for a refusal, read from the envelope httpService
+ * The server's reason for a refusal, read from the envelope the http adapter
  * actually rejects with: `{ status, statusText, data, message }` — there is
- * NO `.response` on it (httpService.handleResponseError). The axios shape is
- * accepted as a fallback so a raw axios rejection still reads.
+ * NO `.response` on it (handleResponseError in adapters/http/axios-instance).
+ * The axios shape is accepted as a fallback so a raw axios rejection still
+ * reads.
  * @returns {{body: object|null, message: string, details: string[]|null}}
  */
 function refusalReason(err) {

@@ -28,7 +28,7 @@ const DEFAULT_MESSAGES = {
  * @param {Object} errorResponse
  * @returns {{code: string, message: string}}
  */
-export function parseAuthError(errorResponse) {
+function parseAuthError(errorResponse) {
   if (!errorResponse || typeof errorResponse !== 'object') {
     return {
       code: 'UNKNOWN_ERROR',
@@ -87,7 +87,7 @@ function logRequestError(error) {
  * @param {Function} retry - The axios instance, called with the original config.
  * @returns {Promise}
  */
-export async function handleResponseError(error, retry) {
+async function handleResponseError(error, retry) {
   if (error.response) {
     const status = error.response.status;
     const { statusText } = error.response;

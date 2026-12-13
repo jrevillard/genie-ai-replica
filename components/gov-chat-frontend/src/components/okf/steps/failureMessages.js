@@ -20,7 +20,7 @@ import { friendlyLifecycleError, translateLifecycleError } from '../../../servic
 
 /**
  * Message for a REJECTED bulkPiiAction (#80480 / #80773 / #80930):
- * httpService rejects on HTTP errors (409 drain freeze, 5xx, network) — the
+ * the api client rejects on HTTP errors (409 drain freeze, 5xx, network) — the
  * gate code rides err.code or the response envelope (err.data.error), and a
  * recognized lifecycle code renders its catalogue sentence through
  * translateLifecycleError; anything else falls back to the generic

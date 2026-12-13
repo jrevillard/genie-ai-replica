@@ -25,7 +25,7 @@
  * The new design drops the dedicated okf_repo_frontmatter + summary
  * collections; this service is the migration-window shim.
  *
- * Path convention: httpService.baseURL is '/api', so calls here use
+ * Path convention: the api base URL ends with '/api', so calls here use
  * '/okf/...' without the leading '/api' (the convention used by
  * okfRepoOps.js / repoOkfService / conceptService).
  */

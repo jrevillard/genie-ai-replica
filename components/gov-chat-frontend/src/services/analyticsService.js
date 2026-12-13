@@ -186,23 +186,28 @@ class AnalyticsService {
   }
 
   /**
-   * Read the query time series the usage trend chart draws. Rides native
-   * fetch: the endpoint answers a bare array and the chart owns the failure
-   * display, so the api client's envelope and toast would change what the
-   * caller sees.
-   * @param {{interval: string, startDate: string, endDate: string}} params
-   * @returns {Promise<Array>} The raw series
+   * Map a UI period and its anchor date onto the time-series interval and
+   * date range. The single owner of that mapping for every time-series
+   * caller (the analytics dashboard and the usage trend chart).
+   * @param {string} period - daily, weekly, monthly or all-time
+   * @param {string} selectedDate - Anchor date (YYYY-MM-DD)
+   * @returns {{interval: string, startDate: string, endDate: string}}
    */
-  async getQueryTimeseries({ interval, startDate, endDate }) {
-    const response = await fetch(
-      `/api/analytics/timeseries/queries?interval=${interval}&startDate=${startDate}&endDate=${endDate}`
-    );
+  calculateTimeSeriesParams(period, selectedDate) {
+    const endDate = selectedDate || new Date().toISOString().split('T')[0];
+    const daysBefore = (days) =>
+      new Date(new Date(endDate).setDate(new Date(endDate).getDate() - days)).toISOString().split('T')[0];
 
-    if (!response.ok) {
-      throw new Error(`API request failed with status ${response.status}`);
+    switch (period) {
+      case 'daily':
+        return { interval: 'hourly', startDate: endDate, endDate };
+      case 'weekly':
+        return { interval: 'daily', startDate: daysBefore(6), endDate };
+      case 'monthly':
+        return { interval: 'daily', startDate: daysBefore(29), endDate };
+      case 'all-time':
+        return { interval: 'monthly', startDate: '2020-01-01', endDate };
     }
-
-    return response.json();
   }
 
   /**

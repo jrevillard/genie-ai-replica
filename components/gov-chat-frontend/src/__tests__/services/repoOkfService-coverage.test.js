@@ -5,17 +5,7 @@
  * payload, the actor-header rule (no `x-actor-sub: undefined`) and every
  * response-mapping branch (array unwraps, null-guards, NOT_READY mapping).
  */
-jest.mock('../../adapters/http', () => ({
-  __esModule: true,
-  default: {
-    read: jest.fn(),
-    create: jest.fn(),
-    replace: jest.fn(),
-    amend: jest.fn(),
-    remove: jest.fn()
-  },
-  urlFor: (path) => '/api' + path
-}));
+jest.mock('../../adapters/http', () => require('@/__tests__/helpers/httpAdapterMock').createHttpAdapterMock());
 
 import apiClient from '../../adapters/http';
 import repoOkfService, {

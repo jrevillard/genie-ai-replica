@@ -1131,7 +1131,7 @@ export default {
 
         // Fetch crawl-job status only for link/crawl-origin files (source_url set).
         // Regular uploads never have a crawl_job; querying would 404 noisily and
-        // surface a misleading error toast via the global httpService interceptor.
+        // surface a misleading error toast via the shared HTTP error interceptor.
         if (fileResponse.source_url) {
           try {
             const crawlResponse = await documentFileService.getCrawlJob(id);

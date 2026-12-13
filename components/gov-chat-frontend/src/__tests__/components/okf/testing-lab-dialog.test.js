@@ -3156,4 +3156,105 @@ describe('#2345 — the runs list carries the explicit terminal badge', () => {
     const cells = row.findAll('td').map((c) => c.text());
     expect(cells[statusCol]).toBe('done'); // the pill text, under the Status header
   });
+
+  // ===========================================================================
+  // #2628 — the read-only Lab (wizard step 10) is DENOTED, never silently
+  // diminished: a read-only badge, the Editor-view handoff in the suites pane,
+  // and a hint line wherever readOnly suppresses a fix affordance (the
+  // suiteForbiddenStale pattern — say it, don't hide it). The editable mounts
+  // are pinned unchanged.
+  describe('#2628 — the read-only Lab is denoted, never silently diminished', () => {
+    it('the wizard mount carries a read-only badge; the editable mount does not', async () => {
+      const ro = mountDialog({ readOnly: true });
+      await ro.vm.$nextTick();
+      expect(ro.find('.okf-headtest__ro-badge').exists()).toBe(true);
+      const ed = mountDialog({});
+      await ed.vm.$nextTick();
+      expect(ed.find('.okf-headtest__ro-badge').exists()).toBe(false);
+    });
+
+    it('the suites pane names the handoff: further head adjustments live in the Editor-view Lab', async () => {
+      const ro = mountDialog({ readOnly: true, initialTab: 'suites' });
+      await ro.vm.$nextTick();
+      const handoff = ro.find('.okf-headtest__ro-handoff');
+      expect(handoff.exists()).toBe(true);
+      expect(handoff.text()).toContain('Editor view');
+      const ed = mountDialog({ initialTab: 'suites' });
+      await ed.vm.$nextTick();
+      expect(ed.find('.okf-headtest__ro-handoff').exists()).toBe(false);
+    });
+
+    it('the suppressed fix affordances say they are suppressed (never silently absent)', async () => {
+      const ro = mountDialog({ readOnly: true, initialTab: 'suites' });
+      await ro.vm.$nextTick();
+      // the Explain/Advisor hints live in the suite region (their controls
+      // only make sense with a suite) — load one, the file's own idiom
+      ro.vm.suite = { suite_key: 's1', payload: { positive: [], negative: [] } };
+      // the Explain hint shares the Editor gate — give the run explainable
+      // failures so all three suppressed controls have their hint up
+      ro.vm.lastRunSummary = {
+        pass_rate: 0.5,
+        positive_passed: 2,
+        positive_total: 8,
+        negative_passed: 6,
+        negative_total: 6,
+        negative_evaluatable: 6
+      };
+      await ro.vm.$nextTick();
+      // one hint per suppressed control: head Rebuild, Explain failures,
+      // Advisor (suite generation is NOT suppressed — it works in the
+      // wizard, and the shipped copy says so)
+      const hints = ro.findAll('.okf-headtest__ro-hint');
+      expect(hints.length).toBe(3);
+      expect(hints.at(0).text()).toContain('Editor view');
+      const ed = mountDialog({ initialTab: 'suites' });
+      await ed.vm.$nextTick();
+      ed.vm.suite = { suite_key: 's1', payload: { positive: [], negative: [] } };
+      await ed.vm.$nextTick();
+      expect(ed.findAll('.okf-headtest__ro-hint').length).toBe(0);
+    });
+
+    it('the headless readOnly pane says where Rebuild lives — never "rebuild it now"', async () => {
+      // #2628 review: the pre-existing missing-note instructs an action the
+      // wizard mount hides. In readOnly the pane must say the action lives in
+      // the Editor-view Lab instead.
+      const repo = JSON.parse(JSON.stringify(REPO));
+      delete repo.head;
+      const ro = mountDialog({ readOnly: true, repo });
+      await ro.vm.$nextTick();
+      const t = ro.text();
+      expect(t).not.toContain('rebuild it now');
+      expect(t).toContain('Editor view');
+      // and no dangling control hint: missingNoteReadOnly alone carries the
+      // handoff — the generic hint names a Rebuild button that is not
+      // rendered without a head
+      expect(ro.findAll('.okf-headtest__ro-hint').length).toBe(0);
+      // editable mount keeps the honest full instruction
+      const ed = mountDialog({ repo });
+      await ed.vm.$nextTick();
+      expect(ed.text()).toContain('rebuild it now');
+    });
+
+    it('the Explain hint shares the Editor gate — no hint for an all-green run', async () => {
+      const ro = mountDialog({ readOnly: true, initialTab: 'suites' });
+      await ro.vm.$nextTick();
+      ro.vm.suite = { suite_key: 's1', payload: { positive: [], negative: [] } };
+      ro.vm.lastRunSummary = { pass_rate: 1 }; // legacy summary: nothing explainable
+      await ro.vm.$nextTick();
+      expect(ro.vm.hasExplainableFailures).toBe(false);
+      // generator hint (head pane) + Advisor hint only — the Explain hint
+      // must not advertise a control the Editor itself would not render
+      expect(ro.findAll('.okf-headtest__ro-hint').length).toBe(2);
+      ro.vm.lastRunSummary = {
+        pass_rate: 0.5,
+        positive_passed: 2,
+        positive_total: 8,
+        negative_passed: 6,
+        negative_total: 6,
+        negative_evaluatable: 6
+      };
+      await ro.vm.$nextTick();
+      expect(ro.findAll('.okf-headtest__ro-hint').length).toBe(3);
+    });
+  });
 });

@@ -3010,6 +3010,8 @@ export default {
         versionSummary: '{n} versão(ões) · última v{latest}'
       },
       publish: {
+        labReadOnlyHint:
+          'O Laboratório de Testes deste assistente é somente leitura — execute suítes livremente; as ferramentas de correção (reconstrução do head, explicar falhas, explicar e sugerir, recomendações do Consultor, edição de tags proibidas) ficam no Laboratório de Testes aberto da vista do Editor.',
         frontmatterPending: 'Tags de frontmatter não redigidas',
         frontmatterPartial: 'Tags de frontmatter — precisa de revisão',
         frontmatterOk: 'Tags de frontmatter aprovadas',
@@ -3517,6 +3519,9 @@ export default {
       }
     },
     testingLab: {
+      readOnlyBadge: 'somente leitura',
+      readOnlyHint:
+        'Somente leitura — este controle é uma função de edição; abra o Laboratório de Testes da vista do Editor para usá-lo.',
       guide: {
         open: 'Como funciona o Laboratório de testes'
       },
@@ -3722,6 +3727,8 @@ export default {
         version: 'Head version',
         computedAt: 'Computed',
         staleNote: 'As tags mudaram depois que esta cabeça foi construída — reconstrua-a antes de confiar nos testes.',
+        missingNoteReadOnly:
+          'Ainda não há cabeça vetorial — ela é construída na publicação. A ação de reconstrução fica no Laboratório de Testes aberto da vista do Editor.',
         missingNote:
           'Ainda não há cabeça vetorial. Ela é construída na publicação; se o serviço de embedding estava indisponível naquele momento, reconstrua-a agora a partir das tags armazenadas.',
         rebuild: 'Rebuild head',
@@ -3926,6 +3933,8 @@ export default {
         generationShortfallStalled:
           'Foram geradas {got} de {want} positivas — o gerador parou no meio da geração. Gere novamente se a cobertura importar.',
         generationFailed: 'Geração FALHOU — a chamada ao modelo não foi concluída ({error}).',
+        readOnlyHandoff:
+          'Laboratório somente leitura — você pode executar suítes aqui; os ajustes adicionais do head (reconstrução do head, explicar falhas, explicar e sugerir, recomendações do Consultor, edição de tags proibidas) acontecem no Laboratório de Testes aberto da vista do Editor.',
         staleSnapshot:
           'As tags mudaram desde que esta suíte foi gerada — gere novamente para obter linhas proibidas atualizadas.',
         ledger: {

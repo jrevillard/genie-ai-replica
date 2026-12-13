@@ -76,6 +76,20 @@
       <DsButton variant="secondary" small @click="headTestOpen = true">
         {{ translate('okf.testingLab.cta', 'Testing Lab') }}
       </DsButton>
+      <!-- #2628 — the launch point says the Lab is a viewer: badge at the
+           CTA, the handoff sentence naming where the fix affordances
+           live. The wizard mount is read-only by contract (D4). -->
+      <DsPill variant="info" class="okf-step__lab-ro-badge">
+        {{ translate('okf.testingLab.readOnlyBadge', 'read-only') }}
+      </DsPill>
+      <span class="okf-step__lab-ro-hint">
+        {{
+          translate(
+            'okf.steps.publish.labReadOnlyHint',
+            'The Testing Lab in this wizard is read-only — run suites freely; fix affordances (head rebuild, Explain failures, Explain & suggest, Advisor recommendations, forbidden-tag edits) live in the Testing Lab launched from the Editor view.'
+          )
+        }}
+      </span>
       <OkfTestingLabDialog
         :visible="headTestOpen"
         :repo="repo"
@@ -109,6 +123,7 @@
 <script>
 import DsButton from '../../ds/Button.vue';
 import DsInfoTip from '../../ds/InfoTip.vue';
+import DsPill from '../../ds/Pill.vue';
 import DsStatusTag from '../../ds/StatusTag.vue';
 import OkfTestingLabDialog from '../editor/TestingLabDialog.vue';
 import OkfAccessPanel from '../editor/AccessPanel.vue';
@@ -118,7 +133,7 @@ import { getFrontmatter, isFrontmatterPublishReady } from '../../../services/fro
 
 export default {
   name: 'OkfStepPublish',
-  components: { DsButton, DsInfoTip, DsStatusTag, OkfTestingLabDialog, OkfAccessPanel },
+  components: { DsButton, DsInfoTip, DsPill, DsStatusTag, OkfTestingLabDialog, OkfAccessPanel },
   mixins: [translateMixin],
   props: { draft: { type: Object, default: null }, expert: { type: Boolean, default: false } },
   emits: ['gate', 'dashboard'],
@@ -367,6 +382,14 @@ export default {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   font-size: var(--text-sm);
+}
+/* #2628 — the handoff sentence beside the Lab CTA: takes the slack of the
+   non-wrapping flex row without squeezing the CTA. */
+.okf-step__lab-ro-hint {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
 }
 .okf-step__head-dot {
   width: 8px;

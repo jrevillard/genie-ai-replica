@@ -152,3 +152,27 @@ it('#1068: the inline fallbacks and the shipped copy say the same thing', () => 
   expect(withoutI18n.vm.handoffTip).toBe(withI18n.vm.handoffTip);
   expect(withoutI18n.find('.okf-step__hint').text()).toBe(withI18n.find('.okf-step__hint').text());
 });
+
+it('#2628: the Lab CTA in step 10 is denoted read-only and names the Editor handoff', () => {
+  // step 10 mounts the Testing Lab with :read-only="true" — the launch
+  // point must SAY so (badge) and say where the fix affordances live
+  // (Editor view), or the curator runs suites and hunts for buttons that
+  // are silently absent.
+  const w = mountPublish({ repo_id: 'r1', name: 'R', ingested_at: 't' });
+  expect(w.find('.okf-step__lab-ro-badge').exists()).toBe(true);
+  const hint = w.find('.okf-step__lab-ro-hint');
+  expect(hint.exists()).toBe(true);
+  expect(hint.text()).toContain('Editor view');
+});
+
+it('#2628: the shipped copy is NESTED at okf.steps.publish and matches the inline fallback', () => {
+  // the key is okf.steps.publish.labReadOnlyHint — a key parked directly
+  // under steps: is dead (translate() misses, every locale renders the
+  // inline English fallback). The shipped sentence and the inline fallback
+  // must also say the same thing (the #1068 drift class).
+  expect(typeof en.okf.steps.publish.labReadOnlyHint).toBe('string');
+  expect(en.okf.steps.publish.labReadOnlyHint).toContain('Editor view');
+  const withI18n = mountPublish({ repo_id: 'r1', name: 'R', ingested_at: 't' });
+  const withoutI18n = mountPublish({ repo_id: 'r1', name: 'R', ingested_at: 't' }, { i18n: false });
+  expect(withoutI18n.find('.okf-step__lab-ro-hint').text()).toBe(withI18n.find('.okf-step__lab-ro-hint').text());
+});

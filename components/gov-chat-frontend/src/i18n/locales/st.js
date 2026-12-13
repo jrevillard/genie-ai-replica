@@ -3011,6 +3011,8 @@ export default {
         versionSummary: 'Mefuta {n} · ea morao-rao v{latest}'
       },
       publish: {
+        labReadOnlyHint:
+          'Testing Lab ya wizard ena ke ya ho bala feela — matha li-suite lokang; lisebelisoa tsa lokiso (ho aha hlooho hape, hlalosa mathata, hlalosa le fana ka thuto, litolelo tsa Advisor, litokiso tsa li-tags tse thibetsoeng) lula Testing Lab e buloeng ho tsoa pono ya Mohariri.',
         frontmatterPending: 'Malafrontmatter ha e a ngoloa',
         frontmatterPartial: 'Malafrontmatter — hloka tlhahlobo',
         frontmatterOk: 'Malafrontmatter a amohelehile',
@@ -3521,6 +3523,9 @@ export default {
       }
     },
     testingLab: {
+      readOnlyBadge: 'bala feela',
+      readOnlyHint:
+        'Ke ho bala feela — tšebeletso ena ke ea ho lokisa; bula Testing Lab ho tsoa pono ya Mohariri ho e sebelisa.',
       guide: {
         open: 'Mokgwa oo Lab ya Lihlooho o sebetsang ka ona'
       },
@@ -3723,6 +3728,8 @@ export default {
         version: 'Head version',
         computedAt: 'Computed',
         staleNote: 'Ditag li fetotsoe kamora hore head ena e ahoe — e aha hape pele u lumela ditekong.',
+        missingNoteReadOnly:
+          'Ha ho head ea vektoro ho fihlela jwale — e ahwa nakong ya publish. Ketsetso ea ho aha hape e lula Testing Lab e buloeng ho tsoa pono ya Mohariri.',
         missingNote:
           'Ha ho head ea vektoro ho fihlela jwale. E ahwa nakong ya publish; ha tshebeletso ea embed e ne e se teng ka nako eo, e ahe hape jwale ho tloha ho ditag tse bolokiloeng.',
         rebuild: 'Rebuild head',
@@ -3926,6 +3933,8 @@ export default {
         generationShortfallStalled:
           'Hlahilwe {got} ea {want} tse ntle — mohlahisi o emetse hara pepelo. Hlahisa hape haeba phehello ea bohlokoa.',
         generationFailed: 'Papelofetso E FETOSETSE — ketsetso ea mohlala ha e ea phethahala ({error}).',
+        readOnlyHandoff:
+          'Lab ya ho bala feela — o ka matha li-suite mona; litokiso tse ling tsa hlooho (ho aha hlooho hape, hlalosa mathata, hlalosa le fana ka thuto, litolelo tsa Advisor, litokiso tsa li-tags tse thibetsoeng) etsahala Testing Lab e buloeng ho tsoa pono ya Mohariri.',
         staleSnapshot:
           'Ditag li fetotsoe ho tloha ha suite ena e hlahisitsoe — hlahisa hape bakeng sa mela e ncha ea thibelo.',
         ledger: {

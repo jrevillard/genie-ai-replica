@@ -3,7 +3,7 @@
  *
  * Translates repository content to the selected UI locale through the
  * EXISTING translation endpoints (`translate`, `translate/markdown`), in the
- * same call shape the FAQ surface ships (RightSideBarComponent):
+ * same call shape the FAQ surface consumes (translateFaq — the sidebar migrated):
  * `source_lang: 'en'` as a constant. The deployment's content-language knob
  * (DOCUMENT_INGESTION_LANGUAGE) lives server-side — it governs ingestion and
  * is not this client's to know; the FAQ precedent is the contract.
@@ -52,7 +52,7 @@ const BODY_MEMO_CAP = 100;
 const bodyMemo = new Map();
 // #2597 — the FAQ memo: one FAQ document per deployment, so the key is
 // just the locale.
-const faqMemo = new Map(); // `${locale}:${repoId}:${conceptId}` -> { ok, text }
+const faqMemo = new Map(); // `faq:${locale}` -> { ok, text }
 const titleMemo = new Map(); // `${locale}:${title}` -> { ok, text }
 function memoBody(key, value) {
   bodyMemo.delete(key);
@@ -126,11 +126,9 @@ export async function translateFaq(markdown, locale) {
   if (!needsTranslation(locale) || !markdown) return { ok: false, text: markdown || '' };
   const key = `faq:${locale}`;
   const hit = faqMemo.get(key);
-  if (hit) {
-    faqMemo.delete(key);
-    faqMemo.set(key, hit);
-    return { ...hit };
-  }
+  // uncapped and never iterated — no recency refresh to mimic (titleMemo's
+  // read shape, not bodyMemo's bounded-LRU one)
+  if (hit) return { ...hit };
   let result;
   try {
     const res = await httpService.post(

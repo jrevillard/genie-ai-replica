@@ -5,7 +5,7 @@
  *
  * The contract under test: the browser translates repository content to the
  * selected UI locale through the EXISTING translation endpoints, in the same
- * call shape the FAQ surface ships — `source_lang: 'en'` as a constant (the
+ * call shape the FAQ surface consumes — `source_lang: 'en'` as a constant (the
  * deployment's ingestion-language knob lives server-side; this client never
  * claims to know it). Fallback-first: a failed, empty or malformed response
  * keeps the English original and reports ok:false — reading a concept is
@@ -229,11 +229,6 @@ describe('okfTranslationService — translateTitles (tree rows, batch)', () => {
 // deployment, so the memo key is just the locale.
 // ===========================================================================
 describe('okfTranslationService — translateFaq (#2597)', () => {
-  test('the arm exists on the owner — the component migrates onto it', () => {
-    const svc = loadFresh();
-    expect(typeof svc.translateFaq).toBe('function');
-  });
-
   test('posts the markdown endpoint with the FAQ call shape and returns the translation', async () => {
     const svc = loadFresh();
     mockPost.mockReturnValue(okResponse({ translated_markdown: '## Bonjour' }));
@@ -278,6 +273,12 @@ describe('okfTranslationService — translateFaq (#2597)', () => {
     mockPost.mockReturnValue(okResponse({ translated_markdown: '' }));
     const res = await svc.translateFaq('## Hello', 'fr');
     expect(res).toEqual({ ok: false, text: '## Hello' });
+    // failures-only memo policy: a second read RETRIES the backend — one
+    // outage must not stick English for the whole session
+    mockPost.mockReturnValue(okResponse({ translated_markdown: '## Bonjour' }));
+    const retried = await svc.translateFaq('## Hello', 'fr');
+    expect(mockPost).toHaveBeenCalledTimes(2);
+    expect(retried).toEqual({ ok: true, text: '## Bonjour' });
     warn.mockRestore();
   });
 

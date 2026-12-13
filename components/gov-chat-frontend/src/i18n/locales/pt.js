@@ -3203,6 +3203,8 @@ export default {
       piiTitle: 'Dados pessoais — revise cada conceito sinalizado',
       loading: 'Checking the repository…',
       loadFailed: 'Não foi possível carregar o relatório de validação.',
+      loadPartial:
+        'O relatório de validação não cobriu todas as linhas do repositório — algumas linhas nunca foram verificadas.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

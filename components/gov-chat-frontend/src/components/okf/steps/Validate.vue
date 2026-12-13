@@ -146,7 +146,31 @@
           "
         />
       </p>
-      <p v-if="validationIssues.length === 0" class="okf-step-validate__all-clear">
+      <!-- The headline carries ONE sentence; a notice it carries is not
+        repeated here, and a notice it does not carry is stated here. With
+        BOTH partialities and nothing to report, the headline carries the
+        load notice and this paragraph carries the near-dup one: both are
+        visible, neither twice. -->
+      <p
+        v-if="nearDupPartial && !headlineShowsNearDupNotice"
+        class="okf-step-validate__dedup-partial"
+        data-test-id="okf-validate-near-dup-partial"
+      >
+        {{ partialNotice }}
+      </p>
+      <!-- #2203 — a PARTIAL LOAD never earns the all-clear either: the rows
+        the walk never read (a row whose concept id is missing, a row that
+        appeared while the report was loading) can hide an issue, so the
+        list is stated as partial instead of passing it off as the whole
+        repository. -->
+      <p
+        v-if="loadPartial && !headlineShowsLoadNotice"
+        class="okf-step-validate__load-partial"
+        data-test-id="okf-validate-load-partial"
+      >
+        {{ loadPartialNotice }}
+      </p>
+      <p v-if="validationIssues.length === 0 && !nearDupPartial && !loadPartial" class="okf-step-validate__all-clear">
         {{ translate('okf.validation.headline.ok', 'Looks good. Nothing to fix.') }}
       </p>
       <ul class="okf-step-validate__issue-list">
@@ -596,6 +620,40 @@ export default {
     repoId() {
       return (this.draft && this.draft.repo_id) || '';
     },
+    // #2203 — the report says whether the near-dup scan was COMPLETE. A
+    // capped scan is a PARTIAL result: the groups it lists are partial, and
+    // a partial result must say so (the dedup panel already does).
+    nearDupPartial() {
+      return this.report?.near_dup_complete === false;
+    },
+    // #2203 — the report also says whether it covered the WHOLE repository.
+    // A partial load is a partial LIST: the rows the walk never read can
+    // hide an issue, so the step must not claim the repository is clean.
+    loadPartial() {
+      return this.report?.load_complete === false;
+    },
+    // The headline carries ONE sentence. When it carries a partial notice,
+    // the notice paragraph must not repeat it; when it does not (there are
+    // issues to report, or the other partiality took the headline), the
+    // paragraph states it.
+    headlineShowsLoadNotice() {
+      return this.loadPartial && this.validationIssues.length === 0;
+    },
+    headlineShowsNearDupNotice() {
+      return this.nearDupPartial && !this.loadPartial && this.validationIssues.length === 0;
+    },
+    loadPartialNotice() {
+      return this.translate(
+        'okf.validation.loadPartial',
+        'The validation report did not cover every row of the repository — some rows were never checked.'
+      );
+    },
+    partialNotice() {
+      return this.translate(
+        'okf.editor.dedup.partial',
+        'The near-duplicate scan hit its comparison cap — these groups may be partial.'
+      );
+    },
     // THE ISSUE LIST: the server report's issues + INDEX_FAILED rows from the
     // concept list (index failures are per-page operational state, not part
     // of the server report's conformance families). #1039: conformance rows
@@ -669,10 +727,27 @@ export default {
           '{n}',
           String(warnings)
         );
+      // #2203 — a PARTIAL load never earns the all-clear either: the rows
+      // the walk never read can hide an issue. The panel says the report
+      // was partial instead of claiming there is nothing to fix.
+      if (this.loadPartial) return this.loadPartialNotice;
+      // #2203 — a PARTIAL scan never earns the all-clear: the near-duplicate
+      // check that found nothing may simply not have run. The panel says
+      // the scan was partial instead of claiming there is nothing to fix.
+      if (this.nearDupPartial) return this.partialNotice;
       return this.translate('okf.validation.headline.ok', 'Looks good. Nothing to fix.');
     },
     summaryLine() {
-      const concepts = (this.draft && this.draft.concept_count) || 0;
+      // #2203 — after a PARTIAL load, the rows the report never read are
+      // NOT clean: they are unexamined. The count is therefore taken over
+      // the rows the report actually read — the draft's concept count
+      // would count every unread row as clean. A server that does not say
+      // how many rows it read yields 0 clean: an unknown number of rows
+      // is not a number of CLEAN rows.
+      let concepts = (this.draft && this.draft.concept_count) || 0;
+      if (this.loadPartial) {
+        concepts = Number.isInteger(this.report?.rows_loaded) ? this.report.rows_loaded : 0;
+      }
       const blockers = this.validationIssues.filter((i) => i.severity === 'blocker').length;
       const warnings = this.validationIssues.length - blockers;
       const clean = Math.max(0, concepts - blockers - warnings);
@@ -1699,7 +1774,10 @@ export default {
   color: var(--danger);
   font-size: var(--text-sm);
 }
-.okf-step-validate__dedup-partial {
+/* #2203 — the validation report's partial notices (the capped scan and the
+  partial load) share the dedup panel's rule (the same warning box). */
+.okf-step-validate__dedup-partial,
+.okf-step-validate__load-partial {
   margin: var(--space-sm) 0 0;
   padding: var(--space-sm) var(--space-md);
   background: var(--warning-bg);

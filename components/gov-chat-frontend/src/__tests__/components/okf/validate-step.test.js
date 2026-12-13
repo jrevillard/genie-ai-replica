@@ -93,6 +93,165 @@ describe('OkfStepValidate — issue list (#1030)', () => {
   });
 });
 
+describe('OkfStepValidate — the partial near-dup scan (#2203)', () => {
+  it('never reads a partial scan as a clean one', async () => {
+    // A capped scan that found no similar pair returns an EMPTY issue list:
+    // the all-clear must not say "nothing to fix" when the check that would
+    // have found them never finished.
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), near_dup_complete: false }
+      })
+    });
+    await settle(w);
+    expect(w.text()).not.toContain('Looks good. Nothing to fix.');
+    expect(w.text()).toContain('The near-duplicate scan hit its comparison cap');
+  });
+
+  it('shows the partial notice beside the issues when there are some', async () => {
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: {
+          ...reportWith([
+            {
+              type: 'orphan',
+              severity: 'warning',
+              concept_id: 'c1',
+              title: 'Page One',
+              message: 'no links',
+              remedy: 'Link it.'
+            }
+          ]),
+          near_dup_complete: false
+        }
+      })
+    });
+    await settle(w);
+    expect(w.find('[data-test-id="okf-validate-near-dup-partial"]').exists()).toBe(true);
+    expect(w.text()).toContain('The near-duplicate scan hit its comparison cap');
+  });
+
+  it('keeps the all-clear when the scan was complete', async () => {
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), near_dup_complete: true }
+      })
+    });
+    await settle(w);
+    expect(w.text()).toContain('Looks good. Nothing to fix.');
+    expect(w.find('[data-test-id="okf-validate-near-dup-partial"]').exists()).toBe(false);
+  });
+});
+
+describe('OkfStepValidate — the partial load (#2203)', () => {
+  it('never reads a partial load as a clean one', async () => {
+    // A load that could not read every row of the repository returns an
+    // EMPTY issue list: the rows it never read can hide an issue, so the
+    // all-clear must not say "nothing to fix". With nothing else to
+    // report, the HEADLINE carries the notice — once, not twice.
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), load_complete: false, load_partial_reason: 'rows_missing' }
+      })
+    });
+    await settle(w);
+    expect(w.text()).not.toContain('Looks good. Nothing to fix.');
+    expect(w.text()).toContain('did not cover every row of the repository');
+    expect(w.text().split('did not cover every row of the repository')).toHaveLength(2);
+    expect(w.find('[data-test-id="okf-validate-load-partial"]').exists()).toBe(false);
+  });
+
+  it('shows BOTH partial notices when the scan and the load are both partial', async () => {
+    // The headline carries one sentence; the other partiality must not be
+    // lost because of it. The near-dup notice sits in the paragraph, the
+    // load notice in the headline — each exactly once.
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), near_dup_complete: false, load_complete: false }
+      })
+    });
+    await settle(w);
+    expect(w.text()).not.toContain('Looks good. Nothing to fix.');
+    expect(w.text()).toContain('The near-duplicate scan hit its comparison cap');
+    expect(w.text()).toContain('did not cover every row of the repository');
+    expect(w.find('[data-test-id="okf-validate-near-dup-partial"]').exists()).toBe(true);
+    expect(w.find('[data-test-id="okf-validate-load-partial"]').exists()).toBe(false);
+  });
+
+  it('shows the partial notice beside the issues when there are some', async () => {
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: {
+          ...reportWith([
+            {
+              type: 'orphan',
+              severity: 'warning',
+              concept_id: 'c1',
+              title: 'Page One',
+              message: 'no links',
+              remedy: 'Link it.'
+            }
+          ]),
+          load_complete: false,
+          load_partial_reason: 'duplicate_ids'
+        }
+      })
+    });
+    await settle(w);
+    expect(w.text()).toContain('Page One');
+    expect(w.find('[data-test-id="okf-validate-load-partial"]').exists()).toBe(true);
+  });
+
+  it('keeps the all-clear when the load covered the whole repository', async () => {
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), load_complete: true }
+      })
+    });
+    await settle(w);
+    expect(w.text()).toContain('Looks good. Nothing to fix.');
+    expect(w.find('[data-test-id="okf-validate-load-partial"]').exists()).toBe(false);
+  });
+
+  it('does not count the rows it never read as clean', async () => {
+    // The draft says the repository holds 10 concepts; the report read 4
+    // of them. The other 6 are UNEXAMINED — calling them clean is the same
+    // lie the all-clear was.
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), load_complete: false, rows_loaded: 4, rows_eligible: 10 }
+      })
+    });
+    await settle(w);
+    expect(w.text()).toContain('4 clean');
+    expect(w.text()).not.toContain('10 clean');
+  });
+
+  it('claims no clean row when the server does not say how many it read', async () => {
+    // A partial load without rows_loaded: the number of rows read is
+    // UNKNOWN, and an unknown number of rows is not a number of clean
+    // rows. Falling back to the draft's concept count would claim every
+    // unread row is clean — the lie this step stopped telling.
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), load_complete: false }
+      })
+    });
+    await settle(w);
+    expect(w.text()).toContain('0 clean');
+    expect(w.text()).not.toContain('10 clean');
+  });
+});
+
 describe('OkfStepValidate — orphan link suggestions (#1036 Class A)', () => {
   const orphanReport = () => ({
     ok: true,

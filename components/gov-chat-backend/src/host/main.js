@@ -734,6 +734,15 @@ async function initializeServices() {
     throw error;
   }
 
+  // UserProvisioningService is initialized below (schema/index work) and is
+  // also required by the auth middleware, so its connector factories are
+  // injected before anything uses it.
+  require('./identity/user-provisioning-service').setAdapterFactories({
+    createRedisCacheClient: require('../adapters/redis/cache-client').createRedisCacheClient,
+    createUserDeletionStore: require('../adapters/arangodb/user-deletion-store').createUserDeletionStore,
+    createUserProvisioningStore: require('../adapters/arangodb/user-provisioning-store').createUserProvisioningStore
+  });
+
   const services = {};
 
   // Import services individually with error handling

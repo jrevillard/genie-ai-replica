@@ -67,6 +67,14 @@ keycloakProxyService.setStoreFactories({
 });
 const { dbService } = require('../shared-lib');
 
+// The composition root injects the connector factories in production; the
+// suite injects the real adapters here (the provisioning cache is exercised).
+require('../src/host/identity/user-provisioning-service').setAdapterFactories({
+  createRedisCacheClient: require('../src/adapters/redis/cache-client').createRedisCacheClient,
+  createUserDeletionStore: require('../src/adapters/arangodb/user-deletion-store').createUserDeletionStore,
+  createUserProvisioningStore: require('../src/adapters/arangodb/user-provisioning-store').createUserProvisioningStore
+});
+
 function mockCursor(result) {
   return { next: jest.fn().mockResolvedValue(result) };
 }

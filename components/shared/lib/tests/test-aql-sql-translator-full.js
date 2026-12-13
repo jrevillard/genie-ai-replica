@@ -1248,7 +1248,7 @@ const testSuite = [
     expectedErrorCode: 'aql_unsupported_shape'
   },
   {
-    description: '[#2577-18] a post-COLLECT filter in an UPDATE is refused, not dropped (#2577)',
+    description: '[#2577-18] a COLLECT in an UPDATE is refused, so its filter can never be dropped (#2577)',
     aql: `FOR u IN users COLLECT c = u.a INTO g KEEP u UPDATE u WITH { x: 1 } IN users FILTER c > 1`,
     expectedError: 'COLLECT in an UPDATE statement',
     expectedErrorStatus: 400,

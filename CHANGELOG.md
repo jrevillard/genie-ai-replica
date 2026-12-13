@@ -178,6 +178,16 @@ max_cosine, proposal}` — where `max_cosine` is always MEASURED (the run's reco
 
 ### Fixed
 
+- **The Testing Lab's sibling LLM parses salvage a truncated call instead of losing it**
+  (#2620, follow-up to #2619). The suite generation loop had the repair parse (a
+  `finish_reason: "length"` cut is salvaged back to the last complete string literal and
+  closed — nothing is invented), but six sibling legs still parsed with the raw greedy
+  regex and never inspected `finish_reason`: the explain scope suggestion, the rival
+  forbidden suggestion, the removal proposals, the scope-tightening proposal, the claim
+  terms, and the advisor's add leg. A truncated call there lost the entire response
+  silently. All six now share one helper over the same two-step (normal parse first;
+  repair only when the parse failed AND the call was cut), the salvage logs loudly, and
+  the dead raw helper is gone.
 - **The wizard's Testing Lab says it is read-only** (#2628, seen live 2026-12-13: a curator
   ran suites from wizard step 10, both legs failed, and the fix affordances — Explain
   failures, Advisor — were silently absent with no hint why). Step 10's launch point now

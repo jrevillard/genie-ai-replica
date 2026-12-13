@@ -291,14 +291,26 @@ async function ensureCollection(db) {
 
 // ---------- internals ----------
 
-function parseJsonObject(text) {
-  const m = text && text.match(/\{[\s\S]*\}/);
-  if (!m) return null;
-  try {
-    return JSON.parse(m[0]);
-  } catch {
-    return null;
+// #2620 — the sibling parse (explain/refine/removal/scope/claim legs):
+// the generation loop's #2619 two-step (parse normally; repair only when
+// the parse failed AND the call was cut), shared so a finish_reason
+// "length" cut is salvaged instead of losing the whole response. The
+// salvage is loud — the operator sees what the budget cut. Returns
+// { parsed, repaired, finishReason }.
+function parseChoiceLlm(resp, tag) {
+  const choice = resp && resp.data && resp.data.choices && resp.data.choices[0];
+  const finishReason = (choice && choice.finish_reason) || null;
+  const message = choice && choice.message;
+  const contentText = message && typeof message.content === 'string' ? message.content : '';
+  const { parsed, repaired } = frontmatterService.parseLlmJson(contentText, finishReason);
+  if (repaired) {
+    logger.info('head-suite.sibling.truncation_repaired', {
+      tag,
+      finish_reason: finishReason,
+      content_length: contentText.length
+    });
   }
+  return { parsed, repaired, finishReason };
 }
 
 /**
@@ -4369,8 +4381,7 @@ subject tags over query-specific ones. Respond with ONLY a JSON object:
           maxTokens: 800,
           temperature: 0.2
         });
-        const content = resp.data && resp.data.choices && resp.data.choices[0] && resp.data.choices[0].message;
-        const parsed = parseJsonObject(content && content.content);
+        const { parsed } = parseChoiceLlm(resp, 'explain.scope_suggest');
         suggestionTags = ((parsed && parsed.tags) || [])
           .filter((t) => typeof t === 'string' && t.trim())
           .map((t) => t.trim().toLowerCase().replace(/\s+/g, '-'))
@@ -4484,9 +4495,7 @@ Propose UP TO 5 NEW forbidden tags for THE WINNING REPOSITORY (lowercase kebab-c
             maxTokens: 800,
             temperature: 0.2
           });
-          const content =
-            resp && resp.data && resp.data.choices && resp.data.choices[0] && resp.data.choices[0].message;
-          const parsed = parseJsonObject(content && content.content);
+          const { parsed } = parseChoiceLlm(resp, 'rival.forbidden_suggest');
           const tags = ((parsed && parsed.tags) || [])
             .filter((t) => typeof t === 'string' && t.trim())
             .map((t) => t.trim().toLowerCase().replace(/\s+/g, '-'))
@@ -4564,9 +4573,7 @@ Propose UP TO 5 NEW forbidden tags for THE WINNING REPOSITORY (lowercase kebab-c
             maxTokens: 800,
             temperature: 0.2
           });
-          const rContent =
-            rResp && rResp.data && rResp.data.choices && rResp.data.choices[0] && rResp.data.choices[0].message;
-          const rParsed = parseJsonObject(rContent && rContent.content);
+          const { parsed: rParsed } = parseChoiceLlm(rResp, 'rival.removals');
           rNote = rParsed && typeof rParsed.notes === 'string' ? rParsed.notes : '';
           const rawRemovals = ((rParsed && rParsed.removals) || [])
             .filter((r) => r && typeof r.field === 'string' && typeof r.value === 'string' && r.value.trim())
@@ -4633,9 +4640,7 @@ Propose UP TO 5 NEW forbidden tags for THE WINNING REPOSITORY (lowercase kebab-c
             maxTokens: 400,
             temperature: 0.2
           });
-          const sContent =
-            sResp && sResp.data && sResp.data.choices && sResp.data.choices[0] && sResp.data.choices[0].message;
-          const sParsed = parseJsonObject(sContent && sContent.content);
+          const { parsed: sParsed } = parseChoiceLlm(sResp, 'rival.scope');
           const sScope = sParsed && typeof sParsed.scope === 'string' ? sParsed.scope.trim() : '';
           const sNotes = sParsed && typeof sParsed.notes === 'string' ? sParsed.notes.trim() : '';
           let scopeReason = null;
@@ -4702,9 +4707,7 @@ Propose UP TO 4 claim-row tags (topic/entity/keyword VALUES that name this repos
             maxTokens: 800,
             temperature: 0.2
           });
-          const content =
-            resp && resp.data && resp.data.choices && resp.data.choices[0] && resp.data.choices[0].message;
-          const parsed = parseJsonObject(content && content.content);
+          const { parsed } = parseChoiceLlm(resp, 'rival.claim_terms');
           const kebab = (t) => String(t).trim().toLowerCase().replace(/\s+/g, '-');
           const claimTags = ((parsed && parsed.claim_tags) || [])
             .filter((t) => typeof t === 'string' && t.trim())
@@ -5043,8 +5046,7 @@ Respond with ONLY: {"add": ["...", "..."]}`;
         maxTokens: 800,
         temperature: 0.2
       });
-      const content = resp.data && resp.data.choices && resp.data.choices[0] && resp.data.choices[0].message;
-      const parsed = parseJsonObject(content && content.content);
+      const { parsed } = parseChoiceLlm(resp, 'advisor.adds');
       llmAdds = ((parsed && parsed.add) || [])
         .filter((t) => typeof t === 'string' && t.trim())
         .map((t) => t.trim().toLowerCase().replace(/\s+/g, '-'))

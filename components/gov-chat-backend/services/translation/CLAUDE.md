@@ -103,6 +103,7 @@ one-off operator script must not race the connection handshake.
 | `text-edges.js` | `splitEdges` (lead/core/trail) + `startsWithWordSpacedScript` (CJK/Thai script gate). |
 | `markdown-normalize.js` | `normalizeInlineSpacing` — inject space for run-in `**bold**Text`. |
 | `translation-cache-key.js` | `translationCacheKey` + `TRANSLATION_LOGIC_VERSION`. |
+| `preserve-instruction.js` | The canonical preserve sentence the prompt shapes compose (#2593 — non-source text passes through verbatim). |
 | `stream-boundary.js` | Streaming unit boundary detection (used by `routes/query-routes.js`). |
 | `gpu-translate-backend.js` / `cpu-translate-backend.js` | Translation backends (vLLM / NLLB). |
 | `language-maps/` | Per-model language code maps, derived from `language-registry.json` — the single source of the supported languages (canonical code, name, script, per-model codes), shared with the chatqna service. |

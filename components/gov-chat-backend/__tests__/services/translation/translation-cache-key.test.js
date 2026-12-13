@@ -8,7 +8,7 @@ describe('translationCacheKey', () => {
   // bump of the constant has to be acknowledged here, in the file that says
   // what the cache key means. The cache has no TTL, so a version that moved
   // silently would strand every entry a released deployment wrote.
-  const V = '3';
+  const V = '4';
 
   test('includes doc hash, source lang, target lang, model id, and logic version', () => {
     expect(translationCacheKey('abc123', 'en', 'es', 'google/gemma-3-4b-it')).toBe(
@@ -54,7 +54,7 @@ describe('translationCacheKey', () => {
     // newest of them — so a bump that forgets to extend the list, or a
     // version taken twice, fails here instead of stranding the entries a
     // released deployment wrote.
-    const versions = ['1', '2', '3'];
+    const versions = ['1', '2', '3', '4'];
     expect(new Set(versions).size).toBe(versions.length);
     expect(TRANSLATION_LOGIC_VERSION).toBe(versions[versions.length - 1]);
   });

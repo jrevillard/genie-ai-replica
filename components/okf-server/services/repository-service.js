@@ -27,6 +27,9 @@ const { workingGraphName } = require('./graph-lifecycle-service');
 // #2202 — the availability verdict the repository card carries, so the
 // panel renders the server's own answer instead of re-deriving one.
 const availabilityService = require('./ragas-availability-service');
+// #2625 — the shared lease vocabulary: the CONVERSION lease is stripped
+// with the same rule every other lease-bearing surface uses.
+const runLease = require('../lib/run-lease');
 // The naming SSOT (issue #1774): intentName is THE rule for "is this a
 // name?" — a string of only spaces is no name. The convert endpoints already
 // apply it; the write boundary applies it to every repository name.
@@ -145,7 +148,11 @@ class RepoError extends Error {
 /** Strip Arango internals; repo_id already carries identity (it IS _key). */
 function toResponse(doc) {
   if (!doc) return null;
-  const out = { ...doc };
+  // #2625 — the CONVERSION lease is stripped by the SHARED vocabulary (the
+  // same rule every other lease-bearing surface uses): the lease is
+  // internal — it names the instance that holds the conversion, and the
+  // instance id has no business leaving the host.
+  const out = runLease.stripLease({ ...doc }, runLease.LEASE_FIELD.CONVERSION);
   delete out._id;
   delete out._rev;
   delete out._key;
@@ -161,11 +168,8 @@ function toResponse(doc) {
   // run (the container id). It is the service's own liveness signal, not the
   // caller's business, and the instance id has no business leaving the host.
   delete out.topic_links_heartbeat;
-  // #2482 — the CONVERSION lease is internal too (the same rule: the
-  // instance id has no business leaving the host), and so is the ACCESS
-  // VERSION — the server-side cache stamp that tells the replicas the
-  // access state moved. Neither is the caller's business.
-  delete out.conversion_liveness;
+  // #2482 — so is the ACCESS VERSION — the server-side cache stamp that
+  // tells the replicas the access state moved. Not the caller's business.
   delete out.access_version;
   return out;
 }

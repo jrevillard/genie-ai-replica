@@ -225,6 +225,9 @@ function releaseConversion(repoId, settle) {
 // belongs to a live holder and is left alone.
 const LEASE_HEARTBEAT_MS = runLease.leaseHeartbeatMs();
 const LEASE_FRESH_MS = runLease.leaseFreshMs();
+/** The carrier the conversion slot's lease rides on (the vocabulary's
+ * name for it — the writer and the reader of the lease cannot drift). */
+const CONVERSION_LEASE_FIELD = runLease.LEASE_FIELD.CONVERSION;
 
 /** The repositories this process is converting: the reservation registry
  * (the crawl and documents paths) plus the zip imports (which take no
@@ -271,20 +274,12 @@ function stampConversionLease(repoId) {
   queueLeaseWrite(() =>
     getDb()
       .then((db) =>
-        db.query(
-          `LET doc = DOCUMENT(${COLLECTION}, @repo_id)
-         FILTER doc != null
-         FILTER doc.conversion_liveness == null || doc.conversion_liveness.at == null
-          || doc.conversion_liveness.instance == null || doc.conversion_liveness.instance == @instance
-          || doc.conversion_liveness.at <= @staleBefore
-         UPDATE doc WITH { conversion_liveness: { instance: @instance, at: @at } } IN ${COLLECTION}`,
-          {
-            repo_id: repoId,
-            instance: runLease.LEASE_INSTANCE,
-            at: new Date().toISOString(),
-            staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS)
-          }
-        )
+        db.query(runLease.leaseClaimAql(COLLECTION, CONVERSION_LEASE_FIELD), {
+          repo_id: repoId,
+          instance: runLease.LEASE_INSTANCE,
+          at: new Date().toISOString(),
+          staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS)
+        })
       )
       .catch((err) => logger.warn('Conversion lease stamp failed (non-fatal)', { repo_id: repoId, error: err.message }))
   );
@@ -309,13 +304,10 @@ function releaseConversionLease(repoId) {
   queueLeaseWrite(() =>
     getDb()
       .then((db) =>
-        db.query(
-          `LET doc = DOCUMENT(${COLLECTION}, @repo_id)
-         FILTER doc != null
-         FILTER doc.conversion_liveness != null && doc.conversion_liveness.instance == @instance
-         UPDATE doc WITH { conversion_liveness: null } IN ${COLLECTION}`,
-          { repo_id: repoId, instance: runLease.LEASE_INSTANCE }
-        )
+        db.query(runLease.leaseDocReleaseAql(COLLECTION, CONVERSION_LEASE_FIELD), {
+          repo_id: repoId,
+          instance: runLease.LEASE_INSTANCE
+        })
       )
       .catch((err) =>
         logger.warn('Conversion lease release failed (non-fatal)', { repo_id: repoId, error: err.message })
@@ -336,20 +328,12 @@ function ensureLeaseHeartbeat() {
       if (!repos.length) return null;
       return getDb()
         .then((db) =>
-          db.query(
-            `FOR r IN ${COLLECTION}
-             FILTER r._key IN @repos
-             FILTER r.conversion_liveness == null || r.conversion_liveness.at == null
-               || r.conversion_liveness.instance == null || r.conversion_liveness.instance == @instance
-               || r.conversion_liveness.at <= @staleBefore
-           UPDATE r WITH { conversion_liveness: { instance: @instance, at: @at } } IN ${COLLECTION}`,
-            {
-              repos,
-              instance: runLease.LEASE_INSTANCE,
-              at: new Date().toISOString(),
-              staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS)
-            }
-          )
+          db.query(runLease.leaseRenewAql(COLLECTION, CONVERSION_LEASE_FIELD), {
+            repos,
+            instance: runLease.LEASE_INSTANCE,
+            at: new Date().toISOString(),
+            staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS)
+          })
         )
         .catch(() => {});
     });
@@ -721,8 +705,7 @@ async function sweepStrands() {
         FILTER r.conversion != null
           && r.conversion.status != null
           && r.conversion.status NOT IN @terminal
-        FILTER r.conversion_liveness == null || r.conversion_liveness.at == null
-          || r.conversion_liveness.instance == null || r.conversion_liveness.at <= @staleBefore
+        FILTER ${runLease.leaseReapPredicate('r', CONVERSION_LEASE_FIELD)}
         UPDATE r WITH { conversion: MERGE(r.conversion, {
         status: 'failed',
         stage: 'failed',

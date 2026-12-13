@@ -23,6 +23,14 @@
 // no-op. The window is compared in JS (Date.parse on the ISO stamp) and,
 // for the bulk AQL sweeps, as an ISO-string comparison against a cutoff
 // computed here — the same rule, expressed the way the statement needs it.
+//
+// THE CARRIERS: a lease rides a FIELD of a doc. Two carriers are in this
+// service — the run-borne one (a run document's `liveness`) and the
+// slot-borne one (the conversion slot's `conversion_liveness`, a SIBLING of
+// the repository doc's conversion record). The vocabulary is generic —
+// every statement and every predicate below is PARAMETERISED by the field
+// and by the doc variable the statement binds — so the second carrier is
+// no longer a second family of hand-written statements (issue #2625).
 'use strict';
 
 const os = require('os');
@@ -36,6 +44,23 @@ const LEASE_INSTANCE = os.hostname() + ':' + process.pid;
 
 const DEFAULT_HEARTBEAT_MS = 10000;
 const DEFAULT_FRESH_MS = 60000;
+
+/**
+ * The lease CARRIERS — the fields a lease rides on, per surface.
+ *
+ * The vocabulary is generic (a lease may ride any field), but the carriers
+ * this service knows are NAMED here: the writer of a lease and the reader
+ * that strips it cannot drift on the field's name (issue #2625).
+ */
+const LEASE_FIELD = {
+  // the RUN-borne lease — the head-suite runs, the PII rescans, the RAGAS
+  // runs/explains: a lease ON the run document.
+  RUN: 'liveness',
+  // the SLOT-borne lease — the conversion slot: a lease on the REPOSITORY
+  // document, as a SIBLING of the conversion record (the record's writers
+  // REPLACE it wholesale, so a lease inside it would be dropped).
+  CONVERSION: 'conversion_liveness'
+};
 
 /**
  * The heartbeat period — how often the owner refreshes its lease.
@@ -96,6 +121,27 @@ function isLeaseFresh(liveness, freshMs) {
 }
 
 /**
+ * Does this lease protect NOTHING — is its holder gone?
+ *
+ * The REAPER's rule, and it is NOT the reader's rule (`isLeaseFresh`): a
+ * lease that is ABSENT, INCOMPLETE (no holder or no instant) or older than
+ * the freshness window protects nobody. The holder's identity is
+ * irrelevant here — a lease this process took is spared while it is FRESH,
+ * because the age is what says whether its holder is still alive (a
+ * container restarted in place keeps its hostname:pid).
+ *
+ * @param {{instance?: string, at?: string}} [liveness] - the lease stamp
+ * @param {number} freshMs - the freshness window
+ * @returns {boolean} true when no live holder is behind the lease
+ */
+function isLeaseExpired(liveness, freshMs) {
+  if (!liveness || !liveness.instance || !liveness.at) return true;
+  const at = Date.parse(liveness.at);
+  if (Number.isNaN(at)) return true; // an unreadable stamp ages nobody
+  return Date.now() - at >= freshMs;
+}
+
+/**
  * The ISO cutoff a bulk AQL sweep compares against: a lease older than
  * this protects nobody. ISO-8601 stamps of the same shape compare
  * lexicographically in chronological order, so the statement can filter on
@@ -113,13 +159,17 @@ function leaseStaleBefore(freshMs) {
  * took over from it, and a stalled run must not stamp a foreign holder.
  *
  * @param {string} collection - the collection the leased doc lives in
+ * @param {string} [field] - the field the lease rides on
  */
-function leaseRefreshAql(collection) {
+function leaseRefreshAql(collection, field = LEASE_FIELD.RUN) {
   return (
     'FOR d IN ' +
     collection +
-    ' FILTER d._key == @key && d.liveness != null && d.liveness.instance == @instance ' +
-    'UPDATE d WITH { liveness: { instance: @instance, at: @at } } IN ' +
+    ' FILTER d._key == @key && ' +
+    leaseOwnPredicate('d', field) +
+    ' UPDATE d WITH { ' +
+    field +
+    ': { instance: @instance, at: @at } } IN ' +
     collection
   );
 }
@@ -129,13 +179,137 @@ function leaseRefreshAql(collection) {
  * predicate).
  *
  * @param {string} collection - the collection the leased doc lives in
+ * @param {string} [field] - the field the lease rides on
  */
-function leaseReleaseAql(collection) {
+function leaseReleaseAql(collection, field = LEASE_FIELD.RUN) {
   return (
     'FOR d IN ' +
     collection +
-    ' FILTER d._key == @key && d.liveness != null && d.liveness.instance == @instance ' +
-    'UPDATE d WITH { liveness: null } IN ' +
+    ' FILTER d._key == @key && ' +
+    leaseOwnPredicate('d', field) +
+    ' UPDATE d WITH { ' +
+    field +
+    ': null } IN ' +
+    collection
+  );
+}
+
+/**
+ * The TAKE-OVER predicate: a lease this process may CLAIM — absent,
+ * incomplete (no holder or no instant), its own, or stale. The claim is
+ * what a SLOT-shaped lease needs (a slot is taken, not merely refreshed);
+ * the run-borne lease never takes over, it only refreshes its own.
+ *
+ * @param {string} docVar - the AQL variable the document is bound to
+ * @param {string} field - the field the lease rides on
+ * @returns {string} the predicate, WITHOUT the FILTER keyword
+ */
+function leaseTakeoverPredicate(docVar, field) {
+  return (
+    `${docVar}.${field} == null || ${docVar}.${field}.at == null || ` +
+    `${docVar}.${field}.instance == null || ${docVar}.${field}.instance == @instance || ` +
+    `${docVar}.${field}.at <= @staleBefore`
+  );
+}
+
+/**
+ * The REAP predicate: a lease NOBODY holds — absent, incomplete, or stale.
+ * A fresh lease is left alone, whoever holds it: the AGE decides, not the
+ * holder's identity.
+ *
+ * @param {string} docVar - the AQL variable the document is bound to
+ * @param {string} field - the field the lease rides on
+ * @returns {string} the predicate, WITHOUT the FILTER keyword
+ */
+function leaseReapPredicate(docVar, field) {
+  return (
+    `${docVar}.${field} == null || ${docVar}.${field}.at == null || ` +
+    `${docVar}.${field}.instance == null || ${docVar}.${field}.at <= @staleBefore`
+  );
+}
+
+/**
+ * The OWN predicate: only THIS process's lease. A finishing run must not
+ * erase the lease of the replica that took over from it.
+ *
+ * @param {string} docVar - the AQL variable the document is bound to
+ * @param {string} field - the field the lease rides on
+ * @returns {string} the predicate, WITHOUT the FILTER keyword
+ */
+function leaseOwnPredicate(docVar, field) {
+  return `${docVar}.${field} != null && ${docVar}.${field}.instance == @instance`;
+}
+
+/**
+ * The AQL that CLAIMS a doc-borne lease — the slot-shaped statement: it
+ * takes the lease over when the previous holder's lease is gone (absent,
+ * incomplete or stale) and refreshes it when it is already ours.
+ *
+ * The doc is addressed by its repository id (`@repo_id` — the repository
+ * document's key IS its repo_id).
+ *
+ * @param {string} collection - the collection the leased doc lives in
+ * @param {string} field - the field the lease rides on
+ */
+function leaseClaimAql(collection, field) {
+  return (
+    'LET doc = DOCUMENT(' +
+    collection +
+    ', @repo_id)\n' +
+    'FILTER doc != null\n' +
+    'FILTER ' +
+    leaseTakeoverPredicate('doc', field) +
+    '\n' +
+    'UPDATE doc WITH { ' +
+    field +
+    ': { instance: @instance, at: @at } } IN ' +
+    collection
+  );
+}
+
+/**
+ * The AQL that RENEWES the leases of the documents this process holds —
+ * the same take-over predicate as the claim, over a set of documents.
+ *
+ * @param {string} collection - the collection the leased docs live in
+ * @param {string} field - the field the lease rides on
+ */
+function leaseRenewAql(collection, field) {
+  return (
+    'FOR r IN ' +
+    collection +
+    '\n' +
+    'FILTER r._key IN @repos\n' +
+    'FILTER ' +
+    leaseTakeoverPredicate('r', field) +
+    '\n' +
+    'UPDATE r WITH { ' +
+    field +
+    ': { instance: @instance, at: @at } } IN ' +
+    collection
+  );
+}
+
+/**
+ * The AQL that RELEASES a doc-borne lease addressed by its id — the
+ * doc-addressed sibling of `leaseReleaseAql` (which addresses the doc by
+ * its key).
+ *
+ * @param {string} collection - the collection the leased doc lives in
+ * @param {string} field - the field the lease rides on
+ */
+function leaseDocReleaseAql(collection, field) {
+  return (
+    'LET doc = DOCUMENT(' +
+    collection +
+    ', @repo_id)\n' +
+    'FILTER doc != null\n' +
+    'FILTER ' +
+    leaseOwnPredicate('doc', field) +
+    '\n' +
+    'UPDATE doc WITH { ' +
+    field +
+    ': null } IN ' +
     collection
   );
 }
@@ -174,24 +348,33 @@ function startLeaseHeartbeat(db, collection, key, heartbeatMs) {
  * that carries the raw document passes through here.
  *
  * @param {object} [doc] - the document
+ * @param {string} [field] - the field the lease rides on
  * @returns {object} the document without its lease
  */
-function stripLease(doc) {
-  if (!doc || typeof doc !== 'object' || !('liveness' in doc)) return doc;
+function stripLease(doc, field = LEASE_FIELD.RUN) {
+  if (!doc || typeof doc !== 'object' || !(field in doc)) return doc;
   const copy = { ...doc };
-  delete copy.liveness;
+  delete copy[field];
   return copy;
 }
 
 module.exports = {
   LEASE_INSTANCE,
+  LEASE_FIELD,
   leaseHeartbeatMs,
   leaseFreshMs,
   leaseStamp,
   isLeaseFresh,
+  isLeaseExpired,
   leaseStaleBefore,
+  leaseTakeoverPredicate,
+  leaseReapPredicate,
+  leaseOwnPredicate,
   leaseRefreshAql,
   leaseReleaseAql,
+  leaseClaimAql,
+  leaseRenewAql,
+  leaseDocReleaseAql,
   startLeaseHeartbeat,
   stripLease
 };

@@ -1149,6 +1149,39 @@ const testSuite = [
     // cut short and the statement degraded to a SELECT.
     aql: `FOR u IN users FILTER u.k == 1 UPDATE u WITH { meta: { a: 1 } } IN users`,
     expectedSql: `UPDATE users SET meta = { a: 1 } WHERE k == 1`
+  },
+  {
+    description: '[#2577-6] joined filters are parenthesized, so an OR keeps its meaning (#2577)',
+    // Two filters joined by a bare AND would let the OR of the first one
+    // leak into the second: `a OR b AND c` is not `(a OR b) AND c`.
+    aql: `FOR u IN users FILTER u.a == 1 OR u.b == 2 FILTER u.c == 3 UPDATE u WITH { x: 1 } IN users`,
+    expectedSql: `UPDATE users SET x = 1 WHERE (a == 1 OR b == 2) AND (c == 3)`
+  },
+  {
+    description: '[#2577-7] a WHERE inside an UPDATE payload subquery is not a WHERE boundary (#2577)',
+    aql: `FOR u IN users FILTER u.a == 1 UPDATE u WITH { x: (SELECT * FROM other WHERE a == 1) } IN users`,
+    expectedSql: `UPDATE users SET x = (SELECT * FROM other WHERE a == 1) WHERE a == 1`
+  },
+  {
+    description: '[#2581-5] an UPDATE after a LIMIT is refused (#2581)',
+    aql: `FOR u IN users LIMIT 5 UPDATE u WITH { x: 1 } IN users WHERE u.a == 1`,
+    expectedError: 'UPDATE clause follows a LIMIT',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2581-6] an unanchored LIMIT pair no longer drops a trailing token (#2581)',
+    aql: `FOR u IN users FILTER u.a == 1 LIMIT 0, 5 extra RETURN u`,
+    expectedError: 'LIMIT operand could not be read',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2577-8] an OPTIONS after a WHERE is refused, not carried into the WHERE (#2577)',
+    aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users WHERE u.a == 1 OPTIONS { ignoreErrors: true }`,
+    expectedError: 'OPTIONS clause follows a WHERE',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
   }
 ];
 

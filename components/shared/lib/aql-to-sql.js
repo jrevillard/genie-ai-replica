@@ -453,7 +453,9 @@ class AqlToSqlTranslator {
    */
   _limitClause(operand) {
     const trimmed = operand.trim();
-    const pair = trimmed.match(/(\S+)\s*,\s*(\S+)/);
+    // Anchored: an unanchored pair match would drop a trailing token
+    // (`LIMIT x, 5 garbage` -> `LIMIT 5 OFFSET x`) instead of refusing it.
+    const pair = trimmed.match(/^(\S+)\s*,\s*(\S+)$/);
     for (const value of pair ? [pair[1], pair[2]] : [trimmed]) {
       if (!/^(\d+|:\w+)$/.test(value)) {
         throw new AqlUnsupportedShapeError(
@@ -899,7 +901,7 @@ class AqlToSqlTranslator {
       // AQL applies the clauses in the order they are written; the SQL form
       // applies every FILTER before the LIMIT, so a clause written after a
       // LIMIT would select different rows (#2581).
-      if (limitSeen && ['FILTER', 'SORT', 'LET', 'COLLECT'].includes(clause.type)) {
+      if (limitSeen && ['FILTER', 'SORT', 'LET', 'COLLECT', 'UPDATE', 'REMOVE'].includes(clause.type)) {
         this._refuseClauseAfterLimit(clause.type);
       }
       if (clause.type === 'FILTER') {
@@ -1102,7 +1104,16 @@ class AqlToSqlTranslator {
    */
   _trailingWhere(text) {
     const match = text.match(/^\s*WHERE\s+(.+)$/is);
-    return match ? match[1].trim() : '';
+    if (!match) return '';
+    // OPTIONS is a clause of its own, not part of the filter expression:
+    // carrying it into the WHERE would emit invalid SQL.
+    const options = this._splitClauses(match[1], ['OPTIONS']);
+    if (options.length > 1) {
+      throw new AqlUnsupportedShapeError(
+        'An OPTIONS clause follows a WHERE after the UPDATE target: it cannot be expressed in the SQL form.'
+      );
+    }
+    return options[0].content.trim();
   }
 
   /**
@@ -1153,24 +1164,44 @@ class AqlToSqlTranslator {
     finalSql = this._replaceOutsideLiterals(finalSql, / RETURN (?:BEFORE|AFTER)/g, () => '');
     const spans = this._literalSpans(finalSql);
     const insideLiteral = (index) => spans.some(([from, to]) => from <= index && index < to);
-    // The WHERE boundaries are the ones outside the literals: a SET value
-    // that holds the word (`note: 'a WHERE b'`) is content.
+    // A WHERE is a boundary only at paren depth 0 and outside the
+    // literals: one inside a subquery (`SET x = (SELECT … WHERE …)`) or a
+    // string (`note: 'a WHERE b'`) belongs to its own expression.
     const boundaries = [];
-    for (const match of finalSql.matchAll(/\bWHERE\b/g)) {
-      if (!insideLiteral(match.index)) boundaries.push(match.index);
+    let depth = 0;
+    for (let i = 0; i < finalSql.length; i++) {
+      if (insideLiteral(i)) continue;
+      const char = finalSql[i];
+      if (char === '(' || char === '[' || char === '{') depth++;
+      else if (char === ')' || char === ']' || char === '}') depth--;
+      else if (
+        depth === 0 &&
+        finalSql.startsWith('WHERE', i) &&
+        !/[a-zA-Z0-9_]/.test(finalSql[i - 1] || '') &&
+        !/[a-zA-Z0-9_]/.test(finalSql[i + 5] || '')
+      ) {
+        boundaries.push(i);
+        i += 4;
+      }
     }
     const head = boundaries.length ? finalSql.slice(0, boundaries[0]).trimEnd() : finalSql;
     const filters = boundaries
       .map((index, i) => finalSql.slice(index + 'WHERE'.length, boundaries[i + 1] ?? finalSql.length).trim())
       .filter((part) => part !== '');
     filters.push(...plan.extraFilters);
+    // Each filter is parenthesized before the AND join: AQL's separate
+    // clauses are ANDed, and a bare join would let an OR inside one
+    // clause change meaning (`a == 1 OR b == 2` ANDed with `c == 3` is
+    // not `a == 1 OR (b == 2 AND c == 3)`). A single filter keeps its
+    // own shape - nothing is joined to it.
+    const joined = filters.length > 1 ? filters.map((part) => `(${part})`).join(' AND ') : filters.join('');
     // The filters written after the UPDATE clause were never inside its
     // prefix strip: the whole statement's filters get the same rule here
     // (a string literal keeps the prefix it holds).
     const whereClause = filters.length
       ? ` WHERE ${this._replaceOutsideLiterals(
-          filters.join(' AND '),
-          new RegExp(`${escapeRegExp(varName)}\\.`, 'g'), // nosemgrep: eslint.detect-non-literal-regexp
+          joined,
+          new RegExp(`(?<![\\w.])${escapeRegExp(varName)}\\.`, 'g'), // nosemgrep: eslint.detect-non-literal-regexp
           () => ''
         )}`
       : '';

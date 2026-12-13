@@ -134,12 +134,12 @@ function createSessionStore({ getDb, logger = null }) {
             RETURN count
         )[0]
 
-        LET uniqueUsers = (
+        LET distinctUsers = (
           FOR session IN ${SESSIONS}
             FILTER session.startTime >= ${startDate} && session.startTime <= ${endDate}
-            COLLECT userId = session.userId WITH COUNT INTO count
-            RETURN count
-        )[0]
+            COLLECT userId = session.userId
+            RETURN 1
+        )
 
         LET avgSessionDuration = (
           FOR session IN ${SESSIONS}
@@ -161,7 +161,7 @@ function createSessionStore({ getDb, logger = null }) {
         RETURN {
           totalSessions,
           activeSessions,
-          uniqueUsers,
+          uniqueUsers: LENGTH(distinctUsers),
           avgSessionDuration,
           sessionsByDevice
         }

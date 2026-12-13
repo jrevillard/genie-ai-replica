@@ -588,7 +588,9 @@ describe('GpuTranslateBackend endpoint addressing', () => {
       // refactor that drops it from that line fails here.
       const fallback = new GpuTranslateBackend();
       fallback.initialized = true;
-      delete fallback.languageMap.promptTemplate;
+      // shallow copy: loadLanguageMap stores the map module by reference, so
+      // a delete here would strip the template for every backend in this file
+      fallback.languageMap = { ...fallback.languageMap, promptTemplate: undefined };
       const req = fallback.formatRequest(
         'google/gemma-3-4b-it',
         fallback.getLanguageCode('en'),

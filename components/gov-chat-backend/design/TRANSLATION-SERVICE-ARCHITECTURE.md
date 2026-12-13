@@ -304,7 +304,10 @@ formatRequest(modelId, sourceCode, targetCode, text) {
       model: modelId,
       messages: [{
         role: 'user',
-        content: `Translate the following text from ${this.getLanguageName(sourceCode)} to ${this.getLanguageName(targetCode)}. Only return the translation, no explanation.\n\nText: ${text}`
+        // #2593 — the real prompt composes the canonical preserve instruction
+        // (translation/preserve-instruction.js): text not in the source language
+        // passes through verbatim.
+        content: `Translate the following text from ${this.getLanguageName(sourceCode)} to ${this.getLanguageName(targetCode)}. Only return the translation, no explanation.\n{preserve instruction}\n\nText: ${text}`
       }],
       temperature: 0.3,
       max_tokens: 4096

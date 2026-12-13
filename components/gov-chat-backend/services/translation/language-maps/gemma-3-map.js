@@ -20,7 +20,7 @@
  *   model: "google/gemma-3-4b-it",
  *   messages: [{
  *     role: "user",
- *     content: "Translate the following text from English to French. Only return the translation, no explanation.\n<Any passage that is not in English is in the text on purpose (quoted statutes, foreign-language names, terms of art). Translate ONLY the English text; copy every passage in another language through verbatim, unchanged, in its original script.>\n\nText: Hello"
+ *     content: "Translate the following text from English to French. Only return the translation, no explanation.\n{preserve instruction — see ../preserve-instruction.js, composed verbatim here}\n\nText: Hello"
  *   }],
  *   temperature: 0.3,
  *   max_tokens: 4096
@@ -28,6 +28,7 @@
  */
 
 const { modelCodes, languageNames } = require('./language-registry');
+const { preserveInstruction } = require('../preserve-instruction');
 
 module.exports = {
   modelName: 'gemma-3-4b-it',
@@ -43,7 +44,6 @@ module.exports = {
   // non-source text in a document is there on purpose and passes through
   // verbatim; only the source language is translated.
   promptTemplate: (sourceCode, targetCode, sourceLangName, targetLangName, text) => {
-    const { preserveInstruction } = require('../preserve-instruction');
     return (
       `Translate the following text from ${sourceLangName} to ${targetLangName}. Only return the translation, no explanation.\n` +
       `${preserveInstruction(sourceLangName)}\n\nText: ${text}`

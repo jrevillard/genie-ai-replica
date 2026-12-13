@@ -40,7 +40,15 @@ beforeEach(() => {
   jest.clearAllMocks();
 });
 
-describe('conceptMetaPages — the ONE pager over okf_concepts_meta', () => {
+describe('conceptMetaPages — the ONE paged reader of okf_concepts_meta with this filter', () => {
+  test('the walk is a KEYSET, not an offset', async () => {
+    // The pager's central rule, pinned in the pager's own suite: the next
+    // page starts AFTER the last id of the previous one.
+    const { calls } = await walk('r1', { columns: COLUMNS }, [[]]);
+    expect(calls[0].text).toContain('m.concept_id > @last');
+    expect(calls[0].text).not.toContain('@offset');
+  });
+
   test('an empty corpus is one empty page and one query', async () => {
     const { out, calls } = await walk('r1', { columns: COLUMNS }, [[]]);
     expect(out).toEqual([]);
@@ -83,6 +91,14 @@ describe('conceptMetaPages — the ONE pager over okf_concepts_meta', () => {
 
   test('a caller with no columns is refused before any query', async () => {
     await expect(walk('r1', { columns: [] }, [[]])).rejects.toThrow(/columns/);
+    expect(dbService.getConnection).not.toHaveBeenCalled();
+  });
+
+  test('a caller that projects concept_id again is refused before any query', async () => {
+    // The loader owns the cursor column: a second member of that name would
+    // shadow it in the RETURN clause, and the walk would carry a cursor the
+    // caller chose.
+    await expect(walk('r1', { columns: ['concept_id: m.other'] }, [[]])).rejects.toThrow(/concept_id/);
     expect(dbService.getConnection).not.toHaveBeenCalled();
   });
 

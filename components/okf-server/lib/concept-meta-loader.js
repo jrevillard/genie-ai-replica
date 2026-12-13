@@ -4,7 +4,7 @@
  * lib/concept-meta-loader.js — the ONE PAGED reader of okf_concepts_meta
  * WITH THIS FILTER (repo_id, index_status != "rejected").
  *
- * Two consumers read the same collection with the same filter: the
+ * Two PAGED consumers read the same collection with the same filter: the
  * validation report (#2203) and the bulk-dedup analysis (#2232). They walked
  * those rows with TWO pagination guarantees (#2579) — the validation loader
  * paged the concept_id KEYSET, the dedup loader paged OFFSET. An OFFSET
@@ -15,12 +15,14 @@
  * consumers walk the keyset now.
  *
  * THE READERS of okf_concepts_meta with this filter — the map, so the next
- * reader knows where it stands:
+ * reader knows where it stands (it is exhaustive: grep the filter):
  *   - loadRows (validation) and loadDedupRows (dedup) — PAGED, through
  *     this pager.
  *   - listEligibleIds (validation) — ONE pass, one column per eligible row
  *     (the completeness conjunct: it must SEE the rows the walk cannot read).
  *   - repoVersion (dedup) — an AGGREGATE (count + max(updated_at)), one row.
+ *   - countLabelledConcepts (llm-curation) — an AGGREGATE (the count of the
+ *     labelled curatable rows), one row.
  *   - wireCitationHub (validation), topic-link-authoring's loadConcepts and
  *     llm-curation's curateRepoConcepts — ONE unpaged pass over the whole
  *     corpus each (filed as #2695).
@@ -68,7 +70,9 @@ const PAGE = 400; // rows per load pass — the page size both consumers used
  *        request data (the RETURN clause accepts arbitrary expressions, so
  *        a projection built from a request would be a query surface). The
  *        loader always projects `concept_id` itself: it is the walk's
- *        cursor, so a caller that left it out would break the next page.
+ *        cursor, so a caller that left it out would break the next page —
+ *        and a caller that names it again would shadow the cursor, so the
+ *        loader refuses that.
  * @param {number} [opts.pageSize] rows per pass (default 400)
  * @yields {Promise<object[]>} one page of rows, in the database's order
  */
@@ -76,8 +80,14 @@ async function* conceptMetaPages(repo_id, { columns, pageSize = PAGE } = {}) {
   if (!Array.isArray(columns) || columns.length === 0) {
     throw new Error(
       'conceptMetaPages requires `columns`: a non-empty list of RETURN members, each one `alias: expression` ' +
-        '(the `projection` form of the first version is gone — the loader builds the RETURN clause itself)'
+        '(the `projection` form is gone — the loader builds the RETURN clause itself)'
     );
+  }
+  if (columns.some((c) => /^\s*concept_id\s*:/.test(String(c)))) {
+    // The loader owns concept_id: it is the walk's cursor. A second member
+    // of that name would shadow it in the RETURN clause, and the walk would
+    // carry a cursor the caller chose.
+    throw new Error("conceptMetaPages owns the `concept_id` column — it is the walk's cursor; do not project it again");
   }
   const db = await dbService.getConnection('default');
   const projection = ['concept_id: m.concept_id', ...columns].join(', ');

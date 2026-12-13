@@ -781,7 +781,11 @@ def test_a_fork_point_beyond_the_fetched_depth_is_not_answered_with_the_last_res
 def test_the_out_of_reach_answer_names_the_depth_knob(tmp_path):
     """The out-of-reach answer names the knob the job stops deepening
     at, so the reader of a red pipeline knows which one to raise
-    without opening the job config."""
+    without opening the job config.
+
+    It names the OTHER cause too: a bound that does not lie on this
+    change's line is not a depth problem, and a reader who is told
+    only to raise the knob will raise it for nothing."""
     checkout, _ = _branch_with_a_cut_parent(tmp_path)
     env = dict(os.environ)
     env.pop("CI_MERGE_REQUEST_DIFF_BASE_SHA", None)
@@ -797,6 +801,7 @@ def test_the_out_of_reach_answer_names_the_depth_knob(tmp_path):
     output = proc.stdout.strip()
     assert proc.returncode == 3
     assert "CHART_HISTORY_MAX_DEPTH=777" in output
+    assert "no depth of history reaches it" in output
 
 
 def _run_gate(checkout, diff_base=None):
@@ -1210,11 +1215,11 @@ def test_a_diff_base_whose_ancestry_is_cut_answers_out_of_reach(tmp_path):
     assert first.startswith("OUT OF REACH:")
 
 
-def test_a_diff_base_off_both_lines_fails_loudly(tmp_path):
-    """A diff base that is in neither the target's line nor this
-    change's is not this change's base at all, and no depth of history
-    changes that. The gate says so instead of deepening until the
-    budget runs out on a knob that cannot help."""
+def test_a_diff_base_off_this_change_s_line_fails_loudly(tmp_path):
+    """A diff base that is not in this change's line is not this
+    change's base at all, and no depth of history changes that. The
+    gate says so instead of deepening until the budget runs out on a
+    knob that cannot help."""
     source = tmp_path / "off-both-lines-source"
     source.mkdir()
     _init_repo(source)
@@ -1253,6 +1258,7 @@ def test_a_diff_base_off_both_lines_fails_loudly(tmp_path):
     assert output.startswith(
         "FAIL: the chart history this change lives in could not be read"
     )
+    assert "a diff base that is not in this change's history" in output
 
 
 def test_a_diff_base_whose_ancestry_proof_is_cut_answers_out_of_reach(tmp_path):

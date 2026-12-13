@@ -412,24 +412,6 @@ def chart_commits():
             # is recoverable — the deepening resolves it — while a base
             # that is not on this change's line never will be.)
             return UNREADABLE
-        target = "refs/remotes/origin/target"
-        if (
-            git("rev-parse", "--verify", "--quiet", target)[0] == 0
-            and not is_ancestor(base, target)
-            and not is_ancestor(base, head)
-        ):
-            # The base is in neither the target's line nor this
-            # change's: it is not this change's base at all, and no
-            # depth of history changes that. Say so instead of
-            # deepening until the budget runs out.
-            #
-            # The question is asked AFTER the cut comparison on
-            # purpose: in a shallow checkout "not an ancestor" can
-            # also mean "the ancestry proof is cut", and the cut is
-            # recoverable — the job's deepening carries it. Asked
-            # first, it would call a base that IS this change's base
-            # "not this change's base" and fail the pipeline for good.
-            return UNREADABLE
         rc, out = git(
             "log", "--no-merges", "--format=%H", f"{base}..{head}", "--", *WATCHED
         )
@@ -517,7 +499,9 @@ def main():
             "pipeline.\n"
             "  The chart:lint job deepens and retries on this answer "
             f"(up to CHART_HISTORY_MAX_DEPTH={max_history_depth()} "
-            "commits); raise that knob when it is not enough."
+            "commits); raise that knob when it is not enough. When the "
+            "bound does not lie on this change's line at all, no depth "
+            "of history reaches it."
         )
         return 3
     if commits is UNREADABLE:

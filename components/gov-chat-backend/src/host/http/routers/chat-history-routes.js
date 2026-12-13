@@ -132,7 +132,7 @@ module.exports = (chatHistoryService) => {
       const { conversationId } = req.params;
       logger.info(`Getting conversation ${conversationId}`);
 
-      const conversation = await chatHistoryService.getConversation(conversationId);
+      const conversation = await chatHistoryService.getConversation(conversationId, req.user._key);
 
       if (!conversation) {
         logger.warn(`Conversation ${conversationId} not found`);
@@ -225,6 +225,10 @@ module.exports = (chatHistoryService) => {
           sender: 'user',
           userId: userId
         });
+        // The response is the client's first render: it must show the stored
+        // message, not an empty conversation. The count comes from the write
+        // above, not from a re-read the background stats touch would race.
+        conversation.messageCount = (conversation.messageCount ?? 0) + 1;
       }
 
       res.status(201).json(conversation);
@@ -418,7 +422,7 @@ module.exports = (chatHistoryService) => {
       );
 
       const options = { limit, offset, newestFirst };
-      const result = await chatHistoryService.getConversationMessages(conversationId, options);
+      const result = await chatHistoryService.getConversationMessages(conversationId, options, req.user._key);
 
       res.json(result);
     } catch (error) {
@@ -517,6 +521,10 @@ module.exports = (chatHistoryService) => {
         queryId,
         metadata: metadata || {}
       };
+
+      // The append is a write on someone else's conversation without this
+      // gate: the caller must hold an edge on it.
+      await chatHistoryService.assertConversationAccess(conversationId, req.user._key);
 
       const message = await chatHistoryService.addMessage(messageData);
 
@@ -1065,7 +1073,7 @@ module.exports = (chatHistoryService) => {
 
       if (parentFolderId) {
         try {
-          const parentFolder = await chatHistoryService.getFolder(parentFolderId);
+          const parentFolder = await chatHistoryService.getFolder(parentFolderId, userKey);
 
           const ownerCheck = parentFolder.owners.some((owner) => owner.iss_sub === userId);
           if (!ownerCheck) {
@@ -1273,7 +1281,7 @@ module.exports = (chatHistoryService) => {
       const { folderId } = req.params;
       logger.info(`Getting folder ${folderId}`);
 
-      const folder = await chatHistoryService.getFolder(folderId);
+      const folder = await chatHistoryService.getFolder(folderId, req.user._key);
 
       if (!folder) {
         logger.warn(`Folder ${folderId} not found`);

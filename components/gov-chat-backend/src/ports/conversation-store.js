@@ -126,10 +126,10 @@
 //   the document itself. Returns the number of messages removed.
 // @property {(queryId: string) => Promise<Object>} findQuery
 //   The stored query document. Rejects when it does not exist.
-// @property {(graph: {folderId: string, linkKeys?: Array<string>, reparentChildren?: boolean}) => Promise<void>} deleteFolderGraph
-//   In one transaction: removes the given membership edges, the folder's user
-//   edges, optionally reparents its children to the root, and removes the
-//   folder document.
+// @property {(graph: {folderId: string, reparentChildren?: boolean}) => Promise<void>} deleteFolderGraph
+//   In one transaction: removes every membership edge from the folder, its
+//   user edges, optionally reparents its children to the root, and removes
+//   the folder document.
 // @property {(conversationId: string, snippet: string) => Promise<void>} touchConversationStats
 //   Increments the message count, stores the last-message snippet and the
 //   update time on the conversation. NOT idempotent: repeating the call

@@ -1280,6 +1280,11 @@ class QueryService {
     try {
       logger.info('QueryService.delete_query_start', { queryId });
 
+      // The document removal runs first: it is the authority on existence
+      // (a missing or foreign id is the typed 404), so a bad id aborts before
+      // any edge is touched.
+      const result = await this.queryStore.removeQuery(queryId);
+
       // Delete edges connected to the query
       try {
         await this.queryEdges.removeQueryEdges(queryId);
@@ -1292,7 +1297,6 @@ class QueryService {
         // Continue even if edge deletion fails
       }
 
-      const result = await this.queryStore.removeQuery(queryId);
       logger.info('QueryService.query_deleted', {
         queryId,
         durationMs: Date.now() - startTime
@@ -1671,10 +1675,8 @@ class QueryService {
         durationMs: Date.now() - startTime
       });
 
-      if (error.name === 'ArangoError' && error.errorNum === 1202) {
-        throw new NotFoundError('Query not found');
-      }
-
+      // A missing query arrives already graded as the domain 404 by the
+      // query-store connector; every other error keeps its own shape.
       throw error;
     }
   }

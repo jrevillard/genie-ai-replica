@@ -66,6 +66,17 @@ describe('adapters/arangodb query-store', () => {
     expect(collection.remove).not.toHaveBeenCalled();
   });
 
+  it('grades a missing document on remove as the domain 404', async () => {
+    const { db, collection } = fakeDb();
+    const error = Object.assign(new Error('document not found'), { name: 'ArangoError', errorNum: 1202 });
+    collection.remove.mockRejectedValue(error);
+
+    await expect(createQueryStore({ getDb: () => db }).removeQuery('missing')).rejects.toMatchObject({
+      statusCode: 404,
+      cause: error
+    });
+  });
+
   it('pages and counts the queries matching every criterion', async () => {
     const { db } = fakeDb();
     const rows = [{ _key: 'q1' }];
@@ -142,5 +153,23 @@ describe('adapters/arangodb query-store', () => {
       statusCode: 404,
       cause: error
     });
+  });
+
+  it('grades a missing document on update as the domain 404 too', async () => {
+    const { db, collection } = fakeDb();
+    const error = Object.assign(new Error('document not found'), { name: 'ArangoError', errorNum: 1202 });
+    collection.update.mockRejectedValue(error);
+
+    await expect(
+      createQueryStore({ getDb: () => db }).updateQuery('missing', { isAnswered: true })
+    ).rejects.toMatchObject({ statusCode: 404, cause: error });
+  });
+
+  it('rethrows a real fault from update unchanged', async () => {
+    const { db, collection } = fakeDb();
+    const refused = Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
+    collection.update.mockRejectedValue(refused);
+
+    await expect(createQueryStore({ getDb: () => db }).updateQuery('q1', {})).rejects.toBe(refused);
   });
 });

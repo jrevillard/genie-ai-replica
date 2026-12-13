@@ -1508,7 +1508,8 @@ describe('QueryService', () => {
       error.name = 'ArangoError';
       error.errorNum = 1202;
       mockQueriesCollection.update.mockRejectedValueOnce(error);
-      await expect(queryService.markQueryAsAnswered('invalid', 100)).rejects.toThrow('Query not found');
+      // The connector grades the driver's absence as the domain 404.
+      await expect(queryService.markQueryAsAnswered('invalid', 100)).rejects.toMatchObject({ statusCode: 404 });
     });
 
     it('should propagate other errors', async () => {

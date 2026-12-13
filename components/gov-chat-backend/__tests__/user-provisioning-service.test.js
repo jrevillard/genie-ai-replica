@@ -642,7 +642,13 @@ describe('userProvisioningService', () => {
     };
 
     it.each([
-      ['soft-deleted', (text) => /\w+\.deleted == true/.test(text) && !/\w+\.iss_sub == null/.test(text)],
+      [
+        'soft-deleted',
+        // The tombstone lookup also filters on the deleted flag; it is
+        // told apart by the tombstone's own filter, not by the spelling
+        // of the null comparison.
+        (text) => /\w+\.deleted == true/.test(text) && !/\w+\.erased_key/.test(text)
+      ],
       ['legacy', (text) => /\w+\.email ==/.test(text) && /\w+\.iss_sub == null/.test(text)]
     ])('reads one %s document, in _key order', async (_label, matches) => {
       const texts = await provisionQueries();

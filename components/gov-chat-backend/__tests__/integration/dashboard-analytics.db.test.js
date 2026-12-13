@@ -78,11 +78,19 @@ const ANALYTICS_DOCS = [
     data: { text: QUERY_TEXT, responseTime: 200, isAnswered: true }
   },
   // Outside the window: it enters neither the counts, nor the active-user
-  // count, nor the average response time.
+  // count, nor the average response time. TWO such rows, one before the
+  // window and one after it: the upper bound is only observable with a
+  // row that falls on the far side of it.
   {
     type: 'query',
     userId: 'u3',
     timestamp: '2026-01-05T12:00:00.000Z',
+    data: { text: QUERY_TEXT, responseTime: 5000, isAnswered: true }
+  },
+  {
+    type: 'query',
+    userId: 'u4',
+    timestamp: '2026-07-05T12:00:00.000Z',
     data: { text: QUERY_TEXT, responseTime: 5000, isAnswered: true }
   },
   { type: 'feedback', timestamp: '2026-06-12T12:00:00.000Z', data: { rating: 5 } },
@@ -156,7 +164,7 @@ describeWithDatabase('the dashboard aggregate (against a real ArangoDB)', () => 
 
   it('returns the user stats as an object, not a one-element array', () => {
     expect(Array.isArray(dashboard.users)).toBe(false);
-    // Two of the three query rows are inside the window, and they carry
+    // Two of the four query rows are inside the window, and they carry
     // two distinct users.
     expect(dashboard.users.activeCount).toBe(2);
   });

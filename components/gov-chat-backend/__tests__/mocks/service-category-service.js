@@ -7,8 +7,10 @@
 // would otherwise fail on a missing method the other has.
 //
 // Only the three methods these suites touch are stubbed (the module
-// itself exposes more). A caller that reaches for another one fails
-// loudly — "not a function" — instead of reading an empty answer.
+// itself exposes more). The suites call `init` and
+// `getAllCategoriesWithServices`; `getCategoryTranslations` is stubbed
+// as well, but neither suite reaches it — it answers an empty list
+// rather than failing loudly.
 module.exports = {
   init: jest.fn().mockResolvedValue(undefined),
   getAllCategoriesWithServices: jest.fn().mockResolvedValue([]),

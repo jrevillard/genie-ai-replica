@@ -84,8 +84,6 @@ const RESERVED_KEYS = new Set([
 
 let _lastSweepAt = 0;
 
-// ---------- collection bootstrap (head-suite-service pattern) ----------
-
 function maxBytes() {
   const n = parseInt(process.env.OKF_STUDIO_DRAFT_MAX_BYTES || String(DEFAULT_MAX_BYTES), 10);
   return Number.isFinite(n) && n > 0 ? n : DEFAULT_MAX_BYTES;

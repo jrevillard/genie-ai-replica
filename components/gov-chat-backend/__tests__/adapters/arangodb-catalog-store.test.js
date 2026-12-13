@@ -188,6 +188,37 @@ describe('adapters/arangodb catalog-store', () => {
     expect(Object.values(db.query.mock.calls[1][0].bindVars).at(-1)).toEqual(['svc1_EN']);
   });
 
+  it('lists the admin tree with its service join and the normalized locale', async () => {
+    const db = fakeDb();
+    db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue([{ catKey: 'c1', children: [] }]) });
+
+    const tree = await createCatalogStore({ getDb: () => db }).listAdminCategoriesWithServices('FR');
+
+    expect(tree).toEqual([{ catKey: 'c1', children: [] }]);
+    const [template] = db.query.mock.calls[0];
+    // The admin tree joins the category/service edge graph and both
+    // translation collections in the one query.
+    for (const fragment of [
+      'FOR category IN serviceCategories',
+      'FOR edge IN categoryServices',
+      'FOR service IN services',
+      'IN serviceTranslations',
+      'IN serviceCategoryTranslations'
+    ]) {
+      expect(template.query).toContain(fragment);
+    }
+    // The locale reaches the category AND the service lookup, lower-cased.
+    expect(template.query.match(/t\.code == @/g)).toHaveLength(2);
+    expect(Object.values(template.bindVars)).toEqual(expect.arrayContaining(['fr']));
+    // EN is a literal in the AQL (the corpus speaks it), not a bind.
+    expect(template.query).toContain("'en'");
+    // The admin display name is the localized translation only (the service
+    // tree's suite pins the no-EN-fallback policy; this pins that THIS query
+    // is the admin one).
+    expect(template.query).not.toMatch(/LET categoryName =/);
+    expect(template.query).not.toMatch(/LET serviceName =/);
+  });
+
   describe('catalog structure writes', () => {
     function fakeWriteDb() {
       const query = jest.fn();

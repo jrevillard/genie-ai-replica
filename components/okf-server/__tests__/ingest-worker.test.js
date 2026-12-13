@@ -194,6 +194,26 @@ async function flushBundleLog() {
   await new Promise((resolve) => setImmediate(resolve));
 }
 
+/** The drain's POSTs are three different endpoints: the dataprep retract,
+ * the dataprep kick and the operator mirror (the bundle ingestion log).
+ * The mirror must LAND — an assertion that reads the operator surface must
+ * see what the surface received, not an attempt that was rejected — while
+ * the dataprep calls fail as the test programs them. */
+function programPosts({ retract = 'ok', kick = 'fail' } = {}) {
+  authedAxios.post.mockImplementation(async (url) => {
+    const target = String(url);
+    if (target.includes('/ingestion-log')) return { status: 200 }; // the operator mirror lands
+    if (target.includes('/task_status')) return { status: 200 }; // the liveness probe
+    if (target.includes('/retract_file')) {
+      if (retract === 'fail') throw new Error('dataprep retract down');
+      return { status: 200 };
+    }
+    if (kick === 'fail') throw new Error('dataprep down');
+    if (kick === '500') return { status: 500 };
+    return { status: 200 };
+  });
+}
+
 /** The patches the drain RELEASED. A release is an ATOMIC AQL CAS — the
  * lease token sits in the FILTER (ADR agentic-017 D7) and the patch travels
  * as a JSON literal in the UPDATE — so the test reads the patch back out of
@@ -213,8 +233,11 @@ beforeEach(() => {
   authedAxios.post.mockResolvedValue({ status: 200 });
   // The GET (the bundle id the ingestion-log mirror resolves) is reset too:
   // a rejected GET programmed by another test would otherwise leak into the
-  // mirror and swallow the bundle-log write this suite asserts on.
+  // mirror and swallow the bundle-log write this suite asserts on. It is
+  // re-pinned with a resolved bundle, so a test outside the describes that
+  // program it still reaches the operator surface.
   authedAxios.get.mockReset();
+  authedAxios.get.mockResolvedValue({ data: { data: [{ file_id: 'bundle-1' }] } });
   worker._resetLaneCooldown(); // 429 lane cool-down must not leak across tests
   mockDb._reset();
   process.env.OKF_INGEST_WORKER_JOB_POLL_MS = '1';
@@ -2125,8 +2148,7 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     // lost — like the three other refusal sites do. Counting the cycle as a
     // plain error hides the loss from the lease dashboards.
     programQueries([JOB]);
-    authedAxios.post.mockResolvedValueOnce({ status: 200 }); // the retract succeeds
-    authedAxios.post.mockRejectedValue(new Error('dataprep down')); // the KICK fails
+    programPosts({ kick: 'fail' }); // the retract succeeds, the KICK fails, the mirror lands
     refuseReleases();
     const res = await worker._processOneJob();
     expect(res.outcome).toBe('error'); // the drain still reports its outcome
@@ -2141,13 +2163,37 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     expect(bundleLogMessages().some((m) => m.includes('the release was refused (the lease was lost)'))).toBe(true);
   });
 
+  test('the dataprep failure reaches the operator surfaces BEFORE the release is attempted', async () => {
+    // The release attempt can stall on an ArangoDB outage (the query timeout
+    // is a minute) and the drain's directive is that EVERY failure reaches
+    // the log — the operator must not wait behind the release.
+    programQueries([JOB]);
+    programPosts({ kick: 'fail' }); // the retract succeeds, the KICK fails
+    // Only the calls THIS cycle makes are compared — the mocks' call history
+    // is the file's, not the cycle's.
+    const logsBefore = logger.error.mock.invocationCallOrder.length;
+    const getsBefore = authedAxios.get.mock.invocationCallOrder.length;
+    const queriesBefore = mockDb.query.mock.invocationCallOrder.length;
+    await worker._processOneJob();
+    const newQueries = mockDb.query.mock.invocationCallOrder.slice(queriesBefore);
+    const newQueryCalls = mockDb.query.mock.calls.slice(queriesBefore);
+    const releaseIdx = newQueryCalls.findIndex((c) =>
+      String((c[0] && c[0].query) || '').includes('worker_claimed_by.nonce ==')
+    );
+    expect(releaseIdx).toBeGreaterThanOrEqual(0);
+    const releaseOrder = newQueries[releaseIdx];
+    // The logger line, and the mirror write that follows it, are issued
+    // before the release is even attempted.
+    expect(logger.error.mock.invocationCallOrder[logsBefore]).toBeLessThan(releaseOrder);
+    expect(authedAxios.get.mock.invocationCallOrder[getsBefore]).toBeLessThan(releaseOrder);
+  });
+
   test('a release that LANDS keeps the cycle in its own bucket — no phantom lease loss', async () => {
     // The other half of the counter: a release that landed did what the
     // cycle was about to record, so the counter says the cycle's own
     // outcome — never a lease loss.
     programQueries([JOB]);
-    authedAxios.post.mockResolvedValueOnce({ status: 200 }); // the retract succeeds
-    authedAxios.post.mockRejectedValue(new Error('dataprep down')); // the KICK fails
+    programPosts({ kick: 'fail' }); // the retract succeeds, the KICK fails
     const res = await worker._processOneJob();
     expect(res.outcome).toBe('error');
     const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
@@ -2159,7 +2205,7 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     // The dataprep RETRACT failed (the cycle aborts before the kick) — the
     // same refusal, on the same class of dataprep failure.
     programQueries([JOB]);
-    authedAxios.post.mockRejectedValue(new Error('dataprep retract down'));
+    programPosts({ retract: 'fail' }); // the RETRACT fails, the mirror lands
     refuseReleases();
     const res = await worker._processOneJob();
     expect(res.outcome).toBe('retract_failed');
@@ -2177,7 +2223,7 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     // The retract failed AND the release could not be executed: the operator
     // surface states the unknown write state too (the shared clause).
     programQueries([JOB]);
-    authedAxios.post.mockRejectedValue(new Error('dataprep retract down'));
+    programPosts({ retract: 'fail' }); // the RETRACT fails, the mirror lands
     failReleases();
     const res = await worker._processOneJob();
     expect(res.outcome).toBe('retract_failed');
@@ -2193,8 +2239,7 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     // write is not a lost lease — counting it as one would mask the outage
     // as a lease loss.
     programQueries([JOB]);
-    authedAxios.post.mockResolvedValueOnce({ status: 200 }); // the retract succeeds
-    authedAxios.post.mockRejectedValue(new Error('dataprep down')); // the KICK fails
+    programPosts({ kick: 'fail' }); // the retract succeeds, the KICK fails, the mirror lands
     failReleases();
     const res = await worker._processOneJob();
     expect(res.outcome).toBe('error');
@@ -2215,8 +2260,7 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     // (a 5xx here), so the lane released the claim — and the release was
     // refused. The loss must be counted as a lost lease.
     programQueries([JOB]);
-    authedAxios.post.mockResolvedValueOnce({ status: 200 }); // the retract succeeds
-    authedAxios.post.mockResolvedValueOnce({ status: 500 }); // the KICK is refused
+    programPosts({ kick: '500' }); // the retract succeeds, the KICK answers a 500, the mirror lands
     refuseReleases();
     const res = await worker._processOneJob();
     expect(res.outcome).toBe('error');
@@ -2234,8 +2278,7 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     // The other half on the non-200 arm: the release landed, so the cycle is
     // counted as its own outcome — never as a lease loss.
     programQueries([JOB]);
-    authedAxios.post.mockResolvedValueOnce({ status: 200 }); // the retract succeeds
-    authedAxios.post.mockResolvedValueOnce({ status: 500 }); // the KICK is refused
+    programPosts({ kick: '500' }); // the retract succeeds, the KICK answers a 500
     const res = await worker._processOneJob();
     expect(res.outcome).toBe('error');
     const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);

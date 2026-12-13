@@ -626,12 +626,18 @@ async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}
  * What the release did, in the operator-facing words. The logger line and
  * the bundle ingestion log state it next to the counter, so the three
  * surfaces agree on what the cycle did.
+ *
+ * It is a statement of its OWN, not a decoration on the failure that
+ * precedes it: the failure reaches the operator surfaces BEFORE the release
+ * is attempted (the attempt can stall on an ArangoDB outage — the query
+ * timeout is a minute), and the release's outcome is stated once it is
+ * known.
  * @param {'landed'|'refused'|'unknown'} release
- * @returns {string} the clause to append (empty when the release landed)
+ * @returns {string} the outcome (empty when the release landed)
  */
-function releaseClause(release) {
-  if (release === 'refused') return ' — the release was refused (the lease was lost)';
-  if (release === 'unknown') return ' — the claim release could not be executed (the write state is unknown)';
+function releaseOutcome(release) {
+  if (release === 'refused') return 'the release was refused (the lease was lost)';
+  if (release === 'unknown') return 'the claim release could not be executed (the write state is unknown)';
   return '';
 }
 
@@ -1354,26 +1360,29 @@ async function _processOneJob() {
       }
     } catch (err) {
       const intent = job.last_good_index_at ? 're-index retract' : 'pre-POST retract';
-      const release = await _releaseAndCount(db, job.repo_id, conceptId, job.worker_claimed_by, 'error', {
-        last_worker_error: `${intent} failed: ${err.message}`.slice(0, 500),
-        next_attempt_after: nextAttemptAfter(job.ingest_attempts)
+      // The failure reaches the operator surfaces FIRST: the release attempt
+      // can stall on an ArangoDB outage, and the drain's directive is that
+      // EVERY failure reaches the log — it must not wait behind the release.
+      logger.warn(`Ingest worker: ${intent} failed (aborting cycle, will retry): [${conceptId}] ${err.message}`, {
+        concept_id: conceptId
       });
-      // The operator log states what the release did, like the two kick
-      // paths — one vocabulary, one surface per audience.
-      logger.warn(
-        `Ingest worker: ${intent} failed (aborting cycle, will retry): [${conceptId}] ${err.message}` +
-          releaseClause(release),
-        { concept_id: conceptId }
-      );
-      // The ingestion log states it too — the operator-facing surface says
-      // what the counter says.
       writeBundleIngestionLog(
         job.repo_id,
         conceptId,
         'WARN',
         'System',
-        `${intent} failed (aborting cycle, will retry): ` + err.message + releaseClause(release)
+        `${intent} failed (aborting cycle, will retry): ` + err.message
       );
+      const release = await _releaseAndCount(db, job.repo_id, conceptId, job.worker_claimed_by, 'error', {
+        last_worker_error: `${intent} failed: ${err.message}`.slice(0, 500),
+        next_attempt_after: nextAttemptAfter(job.ingest_attempts)
+      });
+      // The release's outcome is a SECOND fact, stated on its own line — one
+      // vocabulary, one surface per audience, next to the counter.
+      if (release !== 'landed') {
+        logger.warn(`Ingest worker: ${releaseOutcome(release)} [${conceptId}]`, { concept_id: conceptId });
+        writeBundleIngestionLog(job.repo_id, conceptId, 'WARN', 'System', releaseOutcome(release));
+      }
       return { outcome: 'retract_failed', concept_id: conceptId };
     }
 
@@ -1450,6 +1459,15 @@ async function _processOneJob() {
       // non-200 branch below is for non-throwing 2xx-shaped bodies only).
       const errStatus = err && err.response && err.response.status;
       const parked = errStatus == null || errStatus >= 500 ? nextAttemptAfter(job.ingest_attempts) : null;
+      // DIRECTIVE (David, 2026-09-04): EVERY drain failure reaches the
+      // ingestion log — silent catch-and-continue is banned in the drain
+      // path. It reaches it BEFORE the release: the release attempt can
+      // stall on an ArangoDB outage, and the operator must not wait for it.
+      logger.error('Ingest worker: dataprep POST failed', {
+        concept_id: conceptId,
+        error: err.message
+      });
+      writeBundleIngestionLog(job.repo_id, conceptId, 'ERROR', 'System', 'dataprep kick failed: ' + err.message);
       const release = await _releaseAndCount(db, job.repo_id, conceptId, job.worker_claimed_by, 'error', {
         last_worker_error: `dataprep POST failed: ${err.message}`.slice(0, 500),
         // CLEAR the claim (live-fixed 2026-09-03): the touch above moves
@@ -1461,19 +1479,11 @@ async function _processOneJob() {
         // was briefly not-ready at worker start.)
         ...(parked ? { next_attempt_after: parked } : {})
       });
-      logger.error('Ingest worker: dataprep POST failed' + releaseClause(release), {
-        concept_id: conceptId,
-        error: err.message
-      });
-      // DIRECTIVE (David, 2026-09-04): EVERY drain failure reaches the
-      // ingestion log — silent catch-and-continue is banned in the drain path.
-      writeBundleIngestionLog(
-        job.repo_id,
-        conceptId,
-        'ERROR',
-        'System',
-        'dataprep kick failed: ' + err.message + releaseClause(release)
-      );
+      // The release's outcome is a SECOND fact, stated on its own line.
+      if (release !== 'landed') {
+        logger.error(`Ingest worker: ${releaseOutcome(release)}`, { concept_id: conceptId, error: err.message });
+        writeBundleIngestionLog(job.repo_id, conceptId, 'ERROR', 'System', releaseOutcome(release));
+      }
       return { outcome: 'error', concept_id: conceptId, error: err.message };
     }
     if (kick.status !== 200 && kick.status !== 202) {
@@ -1481,21 +1491,23 @@ async function _processOneJob() {
       // is failing) — a 4xx is a deterministic rejection, prompt retry
       // preserves the reaper's attempt accounting for it.
       const parked = kick.status >= 500 ? nextAttemptAfter(job.ingest_attempts) : null;
-      const release = await _releaseAndCount(db, job.repo_id, conceptId, job.worker_claimed_by, 'error', {
-        last_worker_error: `dataprep status ${kick.status}`.slice(0, 500),
-        ...(parked ? { next_attempt_after: parked } : {})
-      });
-      logger.error('Ingest worker: dataprep rejected' + releaseClause(release), {
-        concept_id: conceptId,
-        status: kick.status
-      });
+      logger.error('Ingest worker: dataprep rejected', { concept_id: conceptId, status: kick.status });
       writeBundleIngestionLog(
         job.repo_id,
         conceptId,
         'ERROR',
         'System',
-        'dataprep rejected the concept (status ' + kick.status + ')' + releaseClause(release)
+        'dataprep rejected the concept (status ' + kick.status + ')'
       );
+      const release = await _releaseAndCount(db, job.repo_id, conceptId, job.worker_claimed_by, 'error', {
+        last_worker_error: `dataprep status ${kick.status}`.slice(0, 500),
+        ...(parked ? { next_attempt_after: parked } : {})
+      });
+      // The release's outcome is a SECOND fact, stated on its own line.
+      if (release !== 'landed') {
+        logger.error(`Ingest worker: ${releaseOutcome(release)}`, { concept_id: conceptId, status: kick.status });
+        writeBundleIngestionLog(job.repo_id, conceptId, 'ERROR', 'System', releaseOutcome(release));
+      }
       return { outcome: 'error', concept_id: conceptId, error: `dataprep status ${kick.status}` };
     }
 

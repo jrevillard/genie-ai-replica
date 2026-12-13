@@ -14,7 +14,10 @@
  *   DELETE /okf/model-configs/:key             — delete
  *   GET    /okf/model-configs/:key/models      — LIVE model dropdown
  */
-import httpService from './httpService';
+import { assertApiClient } from '../ports/api-client';
+import httpApiClient from '../adapters/http';
+
+const apiClient = assertApiClient(httpApiClient, ['amend', 'create', 'read', 'remove']);
 
 export default {
   /**
@@ -39,7 +42,7 @@ export default {
    * judge (base_url + model — never the key) travel together.
    */
   async list() {
-    const res = await httpService.get('/okf/model-configs');
+    const res = await apiClient.read('/okf/model-configs');
     const body = (res && res.data) || {};
     return {
       configs: Array.isArray(body.configs) ? body.configs : [],
@@ -52,32 +55,32 @@ export default {
     };
   },
   async create(payload) {
-    const res = await httpService.post('/okf/model-configs', payload);
+    const res = await apiClient.create('/okf/model-configs', payload);
     return res && res.data ? res.data : null;
   },
   async update(key, payload) {
-    const res = await httpService.patch(`/okf/model-configs/${encodeURIComponent(key)}`, payload);
+    const res = await apiClient.amend(`/okf/model-configs/${encodeURIComponent(key)}`, payload);
     return res && res.data ? res.data : null;
   },
   async copy(key) {
-    const res = await httpService.post(`/okf/model-configs/${encodeURIComponent(key)}/copy`);
+    const res = await apiClient.create(`/okf/model-configs/${encodeURIComponent(key)}/copy`);
     return res && res.data ? res.data : null;
   },
   async activate(key) {
-    const res = await httpService.post(`/okf/model-configs/${encodeURIComponent(key)}/activate`);
+    const res = await apiClient.create(`/okf/model-configs/${encodeURIComponent(key)}/activate`);
     return res && res.data ? res.data : null;
   },
   async deactivate(key) {
-    const res = await httpService.post(`/okf/model-configs/${encodeURIComponent(key)}/deactivate`);
+    const res = await apiClient.create(`/okf/model-configs/${encodeURIComponent(key)}/deactivate`);
     return res && res.data ? res.data : null;
   },
   async remove(key) {
-    const res = await httpService.delete(`/okf/model-configs/${encodeURIComponent(key)}`);
+    const res = await apiClient.remove(`/okf/model-configs/${encodeURIComponent(key)}`);
     return res && res.data ? res.data : null;
   },
   /** The config-form dropdown's live model list (server-side, key-safe). */
   async models(key) {
-    const res = await httpService.get(`/okf/model-configs/${encodeURIComponent(key)}/models`, {}, { silent: true });
+    const res = await apiClient.read(`/okf/model-configs/${encodeURIComponent(key)}/models`, {}, { silent: true });
     const body = res && res.data;
     return body && Array.isArray(body.models) ? body.models : [];
   },
@@ -86,7 +89,7 @@ export default {
    * typed key makes one server-side round trip — never stored, never echoed.
    */
   async modelsPreview(payload) {
-    const res = await httpService.post('/okf/model-configs/models-preview', payload, { silent: true });
+    const res = await apiClient.create('/okf/model-configs/models-preview', payload, { silent: true });
     const body = res && res.data;
     return body && Array.isArray(body.models) ? body.models : [];
   },
@@ -95,7 +98,7 @@ export default {
    * DIAGNOSTIC ({ok:false, error, layer flags}); only shape errors reject.
    */
   async test(payload) {
-    const res = await httpService.post('/okf/model-configs/test', payload, { silent: true });
+    const res = await apiClient.create('/okf/model-configs/test', payload, { silent: true });
     return res && res.data ? res.data : null;
   }
 };

@@ -1417,14 +1417,7 @@ export default {
           );
         } else {
           // --- FETCH VIEW (Tab Navigation) ---
-          const response = await fetch(this.fileViewUrl, {
-            headers: { Authorization: `Bearer ${token}` },
-            cache: 'no-store'
-          });
-
-          if (!response.ok) throw new Error(`Failed to fetch file: ${response.status}`);
-
-          const rawBlob = await response.blob();
+          const rawBlob = await documentFileService.fetchViewBlob(this.fileViewUrl, token);
           const fileType = this.file.file_type || rawBlob.type || 'application/octet-stream';
           const blob = new Blob([rawBlob], { type: fileType });
 

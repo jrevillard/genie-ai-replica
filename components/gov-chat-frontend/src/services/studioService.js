@@ -26,7 +26,10 @@
  *                       open) — never a 404.
  */
 
-import httpService from './httpService';
+import { assertApiClient } from '../ports/api-client';
+import httpApiClient from '../adapters/http';
+
+const apiClient = assertApiClient(httpApiClient, ['read', 'remove', 'replace']);
 
 const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
 
@@ -78,7 +81,7 @@ const studioService = {
       // silent: an absent draft is an EXPECTED empty state (no draft yet) —
       // the interceptor must not toast/console-noise it; the caller owns the
       // NOT_READY outcome.
-      const res = await httpService.get(`/okf/repos/${encodeURIComponent(repoId)}/draft`, {}, { silent: true });
+      const res = await apiClient.read(`/okf/repos/${encodeURIComponent(repoId)}/draft`, {}, { silent: true });
       const body = res && res.data ? res.data : null;
       if (!body || typeof body !== 'object') return null;
       // The envelope is `{ repo_id, draft }`. Tolerate a bare flat draft so a
@@ -99,7 +102,7 @@ const studioService = {
       // silent: the wizard saves on every step change AND every step
       // @update, so a per-write toast would be a flood. The store owns the
       // outcome and returns it to the caller.
-      const res = await httpService.put(`/okf/repos/${encodeURIComponent(repoId)}/draft`, body, { silent: true });
+      const res = await apiClient.replace(`/okf/repos/${encodeURIComponent(repoId)}/draft`, body, { silent: true });
       return res && res.data ? res.data : { ok: true };
     } catch (err) {
       // A gone repo is a DEFINITIVE answer, not a missing endpoint. It must
@@ -116,7 +119,7 @@ const studioService = {
 
   async clearDraft(repoId) {
     try {
-      await httpService.delete(`/okf/repos/${encodeURIComponent(repoId)}/draft`, { silent: true });
+      await apiClient.remove(`/okf/repos/${encodeURIComponent(repoId)}/draft`, { silent: true });
       return { ok: true };
     } catch (err) {
       // A missing draft is NOT an error (the server answers 200 deleted:false);

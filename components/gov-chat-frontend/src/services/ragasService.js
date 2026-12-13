@@ -24,7 +24,10 @@
  * err.data ({error, message}) — the store maps to {ok, code, message}.
  */
 
-import httpService from './httpService';
+import { assertApiClient } from '../ports/api-client';
+import httpApiClient from '../adapters/http';
+
+const apiClient = assertApiClient(httpApiClient, ['create', 'read', 'remove']);
 
 function rid(repoId) {
   return encodeURIComponent(repoId);
@@ -38,27 +41,27 @@ const ragasService = {
   /** Generate a benchmark suite from 1..N repos. body: {repo_ids[],
    * testset_size, query_distribution, num_personas, name}. 202+poll. */
   async generateSuite(repoId, opts = {}) {
-    const res = await httpService.post(`/okf/repos/${rid(repoId)}/ragas-testsuite`, opts);
+    const res = await apiClient.create(`/okf/repos/${rid(repoId)}/ragas-testsuite`, opts);
     return res && res.data ? res.data : null;
   },
 
   /** Load one suite (or its generating/failed envelope). */
   async getSuite(repoId, suiteKey) {
-    const res = await httpService.get(`/okf/repos/${rid(repoId)}/ragas-testsuite/${sk(suiteKey)}`);
+    const res = await apiClient.read(`/okf/repos/${rid(repoId)}/ragas-testsuite/${sk(suiteKey)}`);
     return res && res.data ? res.data : null;
   },
 
   /** Cancel an in-flight generation for this repo (user stop — the poll
    * then reports RAGAS_JOB_CANCELLED). */
   async cancelSuiteGeneration(repoId, suiteKey) {
-    const res = await httpService.post(`/okf/repos/${rid(repoId)}/ragas-testsuite/${sk(suiteKey)}/cancel`);
+    const res = await apiClient.create(`/okf/repos/${rid(repoId)}/ragas-testsuite/${sk(suiteKey)}/cancel`);
     return res && res.data ? res.data : null;
   },
 
   /** Cancel an in-flight benchmark run (user stop — cancels the evaluate
    * sidecar job; the run record lands status:'cancelled'). */
   async cancelRun(repoId, suiteKey, runKey) {
-    const res = await httpService.post(
+    const res = await apiClient.create(
       `/okf/repos/${rid(repoId)}/ragas-testsuite/${sk(suiteKey)}/runs/${encodeURIComponent(runKey)}/cancel`
     );
     return res && res.data ? res.data : null;
@@ -67,37 +70,37 @@ const ragasService = {
   /** Edit rows in place: modifications[{id, query?, reference_answer?,
    * reference_passages?, flip_oos?}] + remove_ids[]. */
   async updateSuiteRows(repoId, suiteKey, payload) {
-    const res = await httpService.post(`/okf/repos/${rid(repoId)}/ragas-testsuite/${sk(suiteKey)}/rows`, payload);
+    const res = await apiClient.create(`/okf/repos/${rid(repoId)}/ragas-testsuite/${sk(suiteKey)}/rows`, payload);
     return res && res.data ? res.data : null;
   },
 
   /** Manual additions: {queries: [{query, reference_answer?, reference_passages?, oos?}]}. */
   async addQueries(repoId, suiteKey, queries) {
-    const res = await httpService.post(`/okf/repos/${rid(repoId)}/ragas-testsuite/${sk(suiteKey)}/queries`, {
+    const res = await apiClient.create(`/okf/repos/${rid(repoId)}/ragas-testsuite/${sk(suiteKey)}/queries`, {
       queries
     });
     return res && res.data ? res.data : null;
   },
 
   async renameSuite(repoId, suiteKey, name) {
-    const res = await httpService.post(`/okf/repos/${rid(repoId)}/ragas-testsuite/${sk(suiteKey)}/rename`, { name });
+    const res = await apiClient.create(`/okf/repos/${rid(repoId)}/ragas-testsuite/${sk(suiteKey)}/rename`, { name });
     return res && res.data ? res.data : null;
   },
 
   async deleteSuite(repoId, suiteKey) {
-    const res = await httpService.delete(`/okf/repos/${rid(repoId)}/ragas-testsuite/${sk(suiteKey)}`);
+    const res = await apiClient.remove(`/okf/repos/${rid(repoId)}/ragas-testsuite/${sk(suiteKey)}`);
     return res && res.data ? res.data : null;
   },
 
   /** Run the suite. body: {metrics?: [...]}. 202 {run_key, status:'running'}. */
   async runSuite(repoId, suiteKey, opts = {}) {
-    const res = await httpService.post(`/okf/repos/${rid(repoId)}/ragas-testsuite/${sk(suiteKey)}/run`, opts);
+    const res = await apiClient.create(`/okf/repos/${rid(repoId)}/ragas-testsuite/${sk(suiteKey)}/run`, opts);
     return res && res.data ? res.data : null;
   },
 
   /** Poll/load one run: keep-waiting envelope, terminal failure, or the doc. */
   async getRun(repoId, suiteKey, runKey) {
-    const res = await httpService.get(
+    const res = await apiClient.read(
       `/okf/repos/${rid(repoId)}/ragas-testsuite/${sk(suiteKey)}/runs/${encodeURIComponent(runKey)}`
     );
     return res && res.data ? res.data : null;
@@ -107,7 +110,7 @@ const ragasService = {
    * run is refused server-side (409 RUN_IN_FLIGHT — cancel it first); an
    * in-flight explain for the run is refused too (409 EXPLAIN_IN_FLIGHT). */
   async deleteRun(repoId, suiteKey, runKey) {
-    const res = await httpService.delete(
+    const res = await apiClient.remove(
       `/okf/repos/${rid(repoId)}/ragas-testsuite/${sk(suiteKey)}/runs/${encodeURIComponent(runKey)}`
     );
     return res && res.data ? res.data : null;
@@ -118,7 +121,7 @@ const ragasService = {
    * a NEW run that names its judge. body: {judge_config_key?, judge_model?,
    * metrics?}. 202 + poll. */
   async rescoreRun(repoId, suiteKey, runKey, payload = {}) {
-    const res = await httpService.post(
+    const res = await apiClient.create(
       `/okf/repos/${rid(repoId)}/ragas-testsuite/${sk(suiteKey)}/runs/${encodeURIComponent(runKey)}/rescore`,
       payload
     );
@@ -131,20 +134,20 @@ const ragasService = {
     if (opts.limit) params.set('limit', String(opts.limit));
     if (opts.kind) params.set('kind', opts.kind);
     const qs = params.toString();
-    const res = await httpService.get(`/okf/repos/${rid(repoId)}/ragas-testsuite/runs${qs ? '?' + qs : ''}`);
+    const res = await apiClient.read(`/okf/repos/${rid(repoId)}/ragas-testsuite/runs${qs ? '?' + qs : ''}`);
     const body = res && res.data;
     return body && Array.isArray(body.runs) ? body.runs : [];
   },
 
   /** The click-test for one entry (retrieval leg only). body: {id}. */
   async probeEntry(repoId, suiteKey, id) {
-    const res = await httpService.post(`/okf/repos/${rid(repoId)}/ragas-testsuite/${sk(suiteKey)}/probe`, { id });
+    const res = await apiClient.create(`/okf/repos/${rid(repoId)}/ragas-testsuite/${sk(suiteKey)}/probe`, { id });
     return res && res.data ? res.data : null;
   },
 
   /** Explain failures (202+poll). body: {run_key?}. */
   async explainFailures(repoId, suiteKey, opts = {}) {
-    const res = await httpService.post(`/okf/repos/${rid(repoId)}/ragas-testsuite/${sk(suiteKey)}/explain`, opts);
+    const res = await apiClient.create(`/okf/repos/${rid(repoId)}/ragas-testsuite/${sk(suiteKey)}/explain`, opts);
     return res && res.data ? res.data : null;
   },
 
@@ -154,7 +157,7 @@ const ragasService = {
    *  axios OPTION (third arg) — in the params slot it leaks onto the wire as
    *  ?silent=true and never reaches error.config (field report 2026-10-19). */
   async getExplain(repoId, suiteKey, runKey, opts = {}) {
-    const res = await httpService.get(
+    const res = await apiClient.read(
       `/okf/repos/${rid(repoId)}/ragas-testsuite/${sk(suiteKey)}/explain/${encodeURIComponent(runKey)}`,
       {},
       opts.silent ? { silent: true } : undefined
@@ -164,7 +167,7 @@ const ragasService = {
 
   /** Suite xlsx download (his Test Dataset format) → Blob. */
   async exportSuite(repoId, suiteKey) {
-    const res = await httpService.get(
+    const res = await apiClient.read(
       `/okf/repos/${rid(repoId)}/ragas-testsuite/${sk(suiteKey)}/export`,
       {},
       {
@@ -176,7 +179,7 @@ const ragasService = {
 
   /** Suite xlsx upload (his format) → the created suite doc. */
   async importSuite(repoId, arrayBuffer) {
-    const res = await httpService.post(`/okf/repos/${rid(repoId)}/ragas-testsuite/import`, arrayBuffer, {
+    const res = await apiClient.create(`/okf/repos/${rid(repoId)}/ragas-testsuite/import`, arrayBuffer, {
       headers: { 'Content-Type': 'application/octet-stream' }
     });
     return res && res.data ? res.data : null;
@@ -184,7 +187,7 @@ const ragasService = {
 
   /** The fill-in template download (the shared suite layout, #2322) → Blob. */
   async downloadTemplate(repoId) {
-    const res = await httpService.get(
+    const res = await apiClient.read(
       `/okf/repos/${rid(repoId)}/ragas-testsuite/template`,
       {},
       {
@@ -196,7 +199,7 @@ const ragasService = {
 
   /** Results xlsx download (his v2 vocabulary). body: {suite_key, run_keys[]}. */
   async exportResults(repoId, payload) {
-    const res = await httpService.post(
+    const res = await apiClient.create(
       `/okf/repos/${rid(repoId)}/ragas-testsuite/${sk(payload.suite_key)}/results-export`,
       payload,
       { responseType: 'arraybuffer' }

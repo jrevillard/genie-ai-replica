@@ -23,4 +23,6 @@
 //   the Query Inspector, plus the total match count. The projection is the
 //   Inspector's read model: it carries the text, the response, the context and
 //   the metadata.
+//
+// Implemented by adapters/arangodb/query-store; injected by the host.
 module.exports = {};

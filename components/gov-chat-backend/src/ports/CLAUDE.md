@@ -34,7 +34,7 @@ view. JSDoc typedefs only; the module exports nothing (`module.exports = {}`).
 | `user-profile-store`      | the profile reset that preserves a field set                                                                           | `adapters/arangodb/user-profile-store`      |
 | `user-deletion-store`     | the deleted-state transitions of a user document (tombstone lookup, soft-delete reads, duplicate removal, soft delete) | `adapters/arangodb/user-deletion-store`     |
 | `user-provisioning-store` | the JIT provisioning write path on a user document (legacy adoption, create-or-update from claims)                     | `adapters/arangodb/user-provisioning-store` |
-| `query-store`             | the queries document CRUD                                                                                              | `adapters/arangodb/query-store`             |
+| `query-store`             | the queries document CRUD and the admin query reads (search page, Inspector page)                                      | `adapters/arangodb/query-store`             |
 | `query-discovery`         | saved, similar, popular and recommended query reads                                                                    | `adapters/arangodb/query-discovery`         |
 | `query-edges`             | sticky routed-graph read, category edge upsert/removal around a query                                                  | `adapters/arangodb/query-edges`             |
 | `database-maintenance`    | probe the database; stream a collection's documents for backup                                                         | `adapters/arangodb/database-maintenance`    |

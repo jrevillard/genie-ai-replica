@@ -1358,9 +1358,11 @@ def run_one_case_c(
     if stream is not None:
         row["trace_id"] = stream.trace_id
         # The claim was on the wire: the transport opened a response, so the
-        # body that carried the claim reached the seam (whatever the seam
-        # answered). A row whose transport died at the open carries no such
-        # evidence — the probe observed nothing (#2634).
+        # body that carried the claim LEFT THE CLIENT (an opened response
+        # proves the request was sent — not that it reached the seam's
+        # ingress; a wall in front of the seam answers the same way). A row
+        # whose transport died at the open carries no such evidence — the
+        # probe observed nothing (#2634).
         if wire_claim is not None:
             row["identity_claim_on_wire"] = wire_claim
     row["events_seen"] = events_seen

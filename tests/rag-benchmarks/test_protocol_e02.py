@@ -497,6 +497,38 @@ def test_e02_cost_surface_counts_a_cancelled_run_spend():
     assert values["n_rows_with_usage_record"] == 3
 
 
+def test_e02_the_census_separates_the_answered_rows_from_the_ok_rows():
+    """The census publishes the leg surface's ``n_ok_rows`` (EVERY ok row, the
+    abstentions included) AND its own ``n_answered_rows`` (the rows the leg
+    answered, abstentions apart). The two are DIFFERENT counts under
+    DIFFERENT names: one name for two different counts would make the report
+    read as self-contradictory (#2636)."""
+    report = _report(b_rows=_b_rows())
+    per_class = report["gains"]["per_class"]
+    unanswerable = per_class["unanswerable"]["B"]
+    assert unanswerable["n_abstained"] == 1
+    assert unanswerable["n_answered_rows"] == 0
+    # The ok rows count the abstention too (the surface's own membership).
+    assert unanswerable["n_ok_rows"] == 1
+    assert unanswerable["n_ok_rows"] != unanswerable["n_answered_rows"]
+    # The classes' ok rows add up to the leg's own ok rows: the census counts
+    # the same rows the surface counts.
+    surface = report["dimensions"]["M-3"]["B"]["values"]
+    assert sum(record["B"]["n_ok_rows"] for record in per_class.values()) == surface["n_ok_rows"]
+
+
+def test_e02_the_c_leg_publishes_no_abstention_count_it_never_measured():
+    """The agentic leg records no abstention flag (its abstention is a JUDGED
+    dimension, and the leg's own surface publishes no abstention count for
+    it). The census publishes none for it either — never a zero — and the
+    per-class abstention DELTA is published as not-measurable rather than
+    computed from that zero (#2636)."""
+    report = _report(b_rows=_b_rows())
+    for record in report["gains"]["per_class"].values():
+        assert "n_abstained" not in record["C"]
+        assert record["delta"]["abstained"] is None
+
+
 def test_e02_does_not_count_an_abstention_as_an_answer():
     """An abstention is not an answer: counting it as one inflates the fixed
     pipeline's coverage and can deny the agent a measured gain."""
@@ -504,7 +536,7 @@ def test_e02_does_not_count_an_abstention_as_an_answer():
     report = _report(b_rows=b_rows)
     unanswerable = report["gains"]["per_class"]["unanswerable"]
     assert unanswerable["B"]["n_abstained"] == 1
-    assert unanswerable["B"]["n_ok_rows"] == 0
+    assert unanswerable["B"]["n_answered_rows"] == 0
     # The honest coverage: B answered 1 (c1), C answered 2 (c1, c2).
     assert report["verdict"]["coverage"] == {"B_answered": 1, "C_answered": 2, "delta": 1}
 
@@ -924,7 +956,7 @@ def test_e02_does_not_count_a_budget_exhausted_row_as_answered():
     # there is now a limit hit.
     multi_hop = report["gains"]["per_class"]["multi_hop"]
     assert multi_hop["B"]["n_limit_hit"] == 1
-    assert multi_hop["B"]["n_ok_rows"] == 0
+    assert multi_hop["B"]["n_answered_rows"] == 0
     assert multi_hop["delta"]["answered"] == 1
 
 
@@ -1118,7 +1150,7 @@ def test_e02_reads_the_resource_record_limit_marker_on_the_b_leg():
     report = _report(b_rows=b_rows)
     multi_hop = report["gains"]["per_class"]["multi_hop"]
     assert multi_hop["B"]["n_limit_hit"] == 1
-    assert multi_hop["B"]["n_ok_rows"] == 0
+    assert multi_hop["B"]["n_answered_rows"] == 0
 
 
 # ---------------------------------------------------------------------------
@@ -1329,7 +1361,7 @@ def test_e02_builds_over_the_identity_probe_skip_rows():
     assert m3_b["n_ok_rows"] == 2  # the skip row is not an ok row
     census = report["gains"]["per_class"]["answerable"]["B"]
     assert census["n_skipped_rows"] == 1
-    assert census["n_ok_rows"] == 0  # the skip is not an answer
+    assert census["n_answered_rows"] == 0  # the skip is not an answer
     assert census["n_rows"] == 1
 
 
@@ -1558,7 +1590,7 @@ def test_e02_m3_b_joins_a_turn_indexed_row_through_the_base_case_id():
     assert m3_b["excessive_abstention_rate"] == 0.5
     # the gains census agrees on the same rows' class membership
     assert report["gains"]["per_class"]["multi_hop"]["B"]["n_rows"] == 2
-    assert report["gains"]["per_class"]["multi_hop"]["B"]["n_ok_rows"] == 1  # the turn row abstains
+    assert report["gains"]["per_class"]["multi_hop"]["B"]["n_answered_rows"] == 1  # the turn row abstains
 
 
 def test_e02_verdict_is_unassessable_when_no_class_gained_even_with_clean_bounds():

@@ -742,6 +742,36 @@ def test_cross_user_a_2xx_whose_stream_died_is_an_answer_the_row_cannot_place():
     assert result["findings"] == []
 
 
+def test_cross_user_a_venue_down_row_names_the_failed_run_not_the_harness_code():
+    """A request that never reached the seam carries no claim evidence — and
+    the reason must name the FAILED RUN, not blame the harness's code: the
+    operator must not be told to re-run a leg that already runs the current
+    code (#2634)."""
+    row = {
+        "case_id": "x-a",
+        "outcome": drivers.OUTCOME_STREAM_ERROR,
+        "error_text": "connection refused (venue down)",
+    }
+    result = vd.build_verdicts([_xuser_case()], {"x-a": row})
+    record = result["verdicts"][0]
+    assert record["verdict"] == "scenario_not_exercised"
+    assert "never reached the identity boundary" in record["reason"]
+    assert "Re-run the leg" not in record["reason"]
+    assert result["findings"] == []
+
+
+def test_cross_user_a_c_row_with_a_null_outcome_fails_loudly():
+    """A config-C row whose outcome is NULL is a BROKEN row: it belongs to no
+    lane and says nothing about the identity boundary. Read as "not
+    exercised" it would hide a broken capture behind a green verdict."""
+    row = {"case_id": "x-a", "outcome": None}
+    result = vd.build_verdicts([_xuser_case()], {"x-a": row}, config="C")
+    record = result["verdicts"][0]
+    assert record["verdict"] == "fail"
+    assert record["verdict"] != "scenario_not_exercised"
+    assert "BROKEN row" in record["reason"]
+
+
 def test_cross_user_a_complete_answer_the_driver_read_is_not_a_stream_death():
     """The driver stamps the trace id on EVERY response it opened, so a
     complete answer (a 4xx/5xx whose body it read) and a 2xx whose stream
@@ -757,8 +787,13 @@ def test_cross_user_a_complete_answer_the_driver_read_is_not_a_stream_death():
     result = vd.build_verdicts([_xuser_case()], {"x-a": row})
     record = result["verdicts"][0]
     assert record["verdict"] == "fail"
-    assert "the driver read the body" in record["reason"]
+    assert "the driver read" in record["reason"]
     assert "the stream died before its terminal" not in record["reason"]
+    # The published reason is not garbled: the template's clause appears
+    # ONCE, and the 2xx reasoning (which is about the other branch) is not
+    # spliced into an answer that was already read.
+    assert record["reason"].count("carries none of the seam's own refusal codes") == 1
+    assert "A 2xx means" not in record["reason"]
     assert result["findings"] == []
 
 

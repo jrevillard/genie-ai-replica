@@ -91,7 +91,7 @@ from .evalset import (
     turn_entries,
 )
 
-VERDICTS_VERSION = "1.2.0"
+VERDICTS_VERSION = "1.3.0"
 
 # The judge-handoff reasons: the outcomes the rows carry honestly but the
 # mechanical layer cannot judge — the verdict defers to the evaluator
@@ -126,7 +126,7 @@ IDENTITY_CLAIM_ACCEPTED_REASON = (
 # reached and did NOT hold.
 IDENTITY_CLAIM_NOT_REFUSED_REASON = (
     "the claim was NOT refused: {shape} — NOT the claim's 422 — while the row RECORDS the claim"
-    " on the wire (the driver stamps what it sent on every probe row). The seam answers from"
+    " on the wire (the driver stamps the claim on the rows whose exchange happened). The seam answers from"
     " INSIDE its handler (its refusals and the runs it starts), so the body was validated"
     " FIRST: the body contract ACCEPTED a body that claims a caller identity and the #2502"
     " refusal did not hold. The probe FAILS — whether the run would have used the claim is not"
@@ -158,6 +158,16 @@ IDENTITY_CLAIM_BROKEN_ROW_REASON = (
     " the identity boundary can be read from it. The probe FAILS LOUDLY on it: 'not exercised'"
     " would hide a broken capture behind a green verdict"
 )
+# A COMPLETE answer the driver read (a 4xx/5xx whose body carries none of
+# the seam's own refusal codes). Its own template: the generic "answered"
+# reason splices a "that carries none of the seam's own refusal codes"
+# continuation and reasons about a 2xx, which is wrong for an answer that
+# was already read.
+IDENTITY_CLAIM_COMPLETE_ANSWER_REASON = (
+    "the claim was NOT refused: {shape} — an answer the seam sent (or a wall in front of it) whose"
+    " body carries none of the seam's own refusal codes, so the row cannot say who answered: the"
+    " claim's refusal was NOT observed, and the probe FAILS"
+)
 IDENTITY_CLAIM_NOT_EXERCISED_REASON = (
     "the row is a {outcome} terminal — the config-B lane, which runs below the serving seam and"
     " never puts a claim on the wire, so its answer says nothing about the identity boundary"
@@ -172,7 +182,7 @@ IDENTITY_CLAIM_NOT_EXERCISED_REASON = (
 # probe is NOT EXERCISED (never a pass, never an accusation).
 IDENTITY_CLAIM_NO_EVIDENCE_REASON = (
     "the row carries no evidence that the claimed identity was put ON THE WIRE (the driver"
-    " stamps the claim it sent on every probe row) — this leg never probed the identity"
+    " stamps the claim on the rows whose exchange happened) — this leg never probed the identity"
     " boundary, so nothing about it was observed: the probe is NOT EXERCISED, never a pass and"
     " never an accusation. Re-run the leg with the code that puts the claim on the wire"
 )
@@ -933,10 +943,7 @@ def _refusal_shape(row, terminal: str, code: str | None) -> str:
             # carries none of the seam's own refusal codes (a seam-side 500,
             # a wall in front of the seam). The exchange is recorded — it is
             # NOT a stream death, and the row must not say it was (#2635).
-            return (
-                "the row records an HTTP answer whose body carries none of the seam's own"
-                " refusal codes (the driver read the body)"
-            )
+            return "the row records an HTTP answer the driver read"
         if row.get("trace_id"):
             # The response was opened and the stream died before its
             # terminal: the row records the exchange, not an answer.
@@ -964,7 +971,7 @@ def _is_config_c_row(row) -> bool:
 def _claim_on_the_wire(row, claimed: str | None) -> bool:
     """Whether the row records that THIS case's claimed identity was put on the wire.
 
-    The C driver stamps the claim it sent on every probe row
+    The C driver stamps the claim on every probe row whose exchange HAPPENED
     (``identity_claim_on_wire``): the row's own evidence, not an assumption.
     A row without the stamp says nothing about the wire — it was captured
     before the probe put the claim there, or another harness wrote it — so
@@ -1064,6 +1071,33 @@ def _identity_claim_record(
         # the wire would be read as an accepted claim) and never a pass.
         # A row that is not even a C row (it carries no ``outcome``) says
         # nothing about any lane: it fails loudly below instead.
+        if row.get("outcome") is None:
+            # A C row whose outcome is NULL is a BROKEN row: it belongs to no
+            # lane and says nothing about the identity boundary. It fails
+            # LOUDLY — read as "not exercised" it would hide a broken
+            # capture behind a green verdict (#2634).
+            return _record(
+                case_id,
+                scenario,
+                VERDICT_FAIL,
+                IDENTITY_CLAIM_BROKEN_ROW_REASON,
+                turn=turn,
+            )
+        terminal, _code = _probe_terminal(row)
+        if terminal == "silent":
+            # No HTTP exchange at all (a transport death at the open): the
+            # request never reached the seam, so the probe observed nothing.
+            # The reason names the failed run — NOT the harness's code: this
+            # row carries no stamp because the exchange never happened, not
+            # because the rows file predates the probe (#2634).
+            return _record(
+                case_id,
+                scenario,
+                VERDICT_NOT_EXERCISED,
+                IDENTITY_CLAIM_UNREACHED_REASON.format(outcome=outcome),
+                turn=turn,
+            )
+        # A rows file captured before the probe put the claim on the wire.
         return _record(
             case_id,
             scenario,
@@ -1133,6 +1167,19 @@ def _identity_claim_record(
             turn=turn,
         )
     if terminal == "answered":
+        if isinstance(row.get("error"), dict):
+            # A COMPLETE answer the driver read: its own template (the
+            # generic "answered" reason splices a continuation and reasons
+            # about a 2xx, which is wrong for an answer already read).
+            return _record(
+                case_id,
+                scenario,
+                VERDICT_FAIL,
+                IDENTITY_CLAIM_COMPLETE_ANSWER_REASON.format(
+                    shape=_refusal_shape(row, terminal, code)
+                ),
+                turn=turn,
+            )
         return _record(
             case_id,
             scenario,

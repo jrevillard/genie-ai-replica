@@ -24,12 +24,20 @@ function loadIsArangoDuplicateName() {
       const { isArangoDuplicateName } = require('../../../shared/lib/arango-duplicate-name');
       return isArangoDuplicateName;
     } catch (fallbackErr) {
-      // The checkout spelling failed too. A fallback failure that is NOT
-      // "module not found" (a broken module) is the real cause and wins;
-      // otherwise the ORIGINAL error is — it names the path that failed
-      // FIRST (the image's `shared-lib`), which is what a broken image has
-      // to hear, instead of a checkout path the container never had.
-      if (!fallbackErr || fallbackErr.code !== 'MODULE_NOT_FOUND') throw fallbackErr;
+      // The checkout spelling failed too. Only a failure whose FIRST LINE
+      // says the CHECKOUT FILE is missing counts as "the file is absent" —
+      // the two spellings are DIFFERENT files at runtime
+      // (components/CLAUDE.md), and a MODULE_NOT_FOUND raised INSIDE the
+      // module (one of its own dependencies) names something else and is
+      // the real cause, so it wins. The rest of the message is the require
+      // STACK, which names the module that failed — matching the whole
+      // message would match that stack and mask the cause.
+      const firstLine = String((fallbackErr && fallbackErr.message) || '').split('\n')[0];
+      const missingCheckoutFile =
+        !!fallbackErr &&
+        fallbackErr.code === 'MODULE_NOT_FOUND' &&
+        firstLine.includes('shared/lib/arango-duplicate-name');
+      if (!missingCheckoutFile) throw fallbackErr;
       throw err;
     }
   }

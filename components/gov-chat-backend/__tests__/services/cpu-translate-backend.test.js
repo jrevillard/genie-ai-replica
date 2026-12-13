@@ -351,6 +351,51 @@ describe('CpuTranslateBackend', () => {
       await promise2;
       expect(backend.messageId).toBe(2);
     });
+
+    it('rejects the pending translation when its timeout fires', async () => {
+      // The timeout must REJECT the pending translation: dropping the queue
+      // entry alone left the promise pending forever, so the caller waited
+      // on a translation that could never arrive (#2610).
+      jest.useFakeTimers();
+      try {
+        const translatePromise = backend.translate(['Hello'], 'en', 'fr');
+        const rejection = expect(translatePromise).rejects.toThrow('[CPU-BACKEND] Failed to perform translation.');
+        jest.advanceTimersByTime(3600000);
+        await rejection;
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it("one translation's timeout never removes another translation's entry", async () => {
+      // The timer used to read `this.messageId` at fire time, so a stale
+      // timer removed the entry of a LATER translation — that translation
+      // could then never be answered (#2610).
+      jest.useFakeTimers();
+      try {
+        const first = backend.translate(['first'], 'en', 'fr');
+        jest.advanceTimersByTime(1800000);
+        const second = backend.translate(['second'], 'en', 'fr');
+
+        const firstRejection = expect(first).rejects.toThrow('[CPU-BACKEND] Failed to perform translation.');
+        jest.advanceTimersByTime(1800000);
+        await firstRejection;
+
+        // The first translation is the only one the timeout touches: the
+        // second is still pending and still answerable.
+        expect(backend.messageQueue.has(1)).toBe(false);
+        expect(backend.messageQueue.has(2)).toBe(true);
+
+        messageHandler({
+          type: 'translate',
+          success: true,
+          data: { messageId: 2, translations: ['deux'] }
+        });
+        await expect(second).resolves.toEqual(['deux']);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
   });
 
   describe('init', () => {

@@ -201,7 +201,7 @@ def test_an_unknown_subject_is_refused_by_name():
     """The refusal type is the contract: an unknown subject raises the
     same ``ValueError`` as a refused name, never a ``KeyError``."""
 
-    with pytest.raises(ValueError, match="unknown run-filesystem subject"):
+    with pytest.raises(ValueError, match=r"unknown run-filesystem subject 'bogus'"):
         normalize_name("notes.md", subject="bogus")
 
 

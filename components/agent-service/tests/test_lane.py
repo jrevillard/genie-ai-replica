@@ -12,6 +12,7 @@ fixture's own contract (see ``fixtures/store_fake.py``).
 """
 
 import asyncio
+import logging
 import threading
 import time
 from pathlib import Path
@@ -311,6 +312,11 @@ def _breaking_store(db, *, failures: int | None = 0):
     return calls
 
 
+class _FatalRelease(BaseException):
+    """A release failure the belt's ``except Exception`` does not catch —
+    the one shape that reaches the belt's own warning."""
+
+
 class _FakeClock:
     """The lane module's own clock, scripted.
 
@@ -376,6 +382,31 @@ def test_the_run_end_release_keeps_a_failed_claim_tracked():
         await lane.release_all()  # the belt's second chance
         assert lane._held == {}, "the successful retry drops the entry"
         assert db.docs == {}, "the successful retry removed the claim doc"
+
+    asyncio.run(scenario())
+
+
+def test_the_belt_names_the_slot_it_lost(caplog):
+    """A claim whose release raised (not a store error — a failure the
+    belt cannot retry) is logged with its SLOT: the operator debugging
+    the drain must know which claim died."""
+
+    async def scenario():
+        db, lane, contexts = await _claimed_lane()
+        original = db.execute
+
+        def execute(query, count=None, batch_size=None, ttl=None, bind_vars=None):
+            if "REMOVE" in query:
+                raise _FatalRelease("the release died")
+            return original(query, count, batch_size, ttl, bind_vars)
+
+        db.execute = execute
+        with caplog.at_level(logging.WARNING, logger="capabilities.adapters.lane"):
+            await lane.release_all()
+        assert "slot 0" in caplog.text, "the belt did not name the slot it lost"
+        db.execute = original
+        for ctx in contexts:
+            await ctx.__aexit__(None, None, None)
 
     asyncio.run(scenario())
 

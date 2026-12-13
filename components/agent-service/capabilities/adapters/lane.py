@@ -414,7 +414,7 @@ class ArangoAdmissionLane:
         )
         for (key, _), result in zip(claims, results, strict=True):
             if isinstance(result, BaseException):
-                logger.warning("the shutdown release raised for slot %s: %s", key, result)
+                logger.warning("the shutdown release raised for slot %s: %r", key, result)
 
     async def _release_claim(self, key: str, owner: str, deadline: float) -> None:
         """Release one claim, retrying a failed write within the belt's

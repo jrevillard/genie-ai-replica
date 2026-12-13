@@ -56,6 +56,16 @@ describe('adapters/arangodb query-store', () => {
     expect(collection.remove).toHaveBeenCalledWith('q1');
   });
 
+  it('treats an id naming another collection as a miss on the write paths', async () => {
+    const { db, collection } = fakeDb();
+    const store = createQueryStore({ getDb: () => db });
+
+    await expect(store.updateQuery('messages/q1', { isAnswered: true })).rejects.toMatchObject({ statusCode: 404 });
+    await expect(store.removeQuery('sessions/q1')).rejects.toMatchObject({ statusCode: 404 });
+    expect(collection.update).not.toHaveBeenCalled();
+    expect(collection.remove).not.toHaveBeenCalled();
+  });
+
   it('pages and counts the queries matching every criterion', async () => {
     const { db } = fakeDb();
     const rows = [{ _key: 'q1' }];

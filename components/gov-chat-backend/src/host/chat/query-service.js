@@ -1021,7 +1021,7 @@ class QueryService {
         };
         // Story 1.3 — sticky persistence (empty persists too: RESETS stickiness).
         this._persistRoutedGraphs(updateData, opeaMetadata, queryId);
-        await this.queryStore.updateQuery(queryId, updateData);
+        persistedQuery = await this.queryStore.updateQuery(queryId, updateData);
       }
 
       // Record the query in analytics: the persisted document, not a re-read

@@ -1090,7 +1090,7 @@ module.exports = (adminService, logsService) => {
       res.json(result);
     } catch (error) {
       // The service answers the typed 404 (its cause carries the driver error).
-      if (error.statusCode === 404 || error.errorNum === 1202) {
+      if (error.statusCode === 404) {
         return res.status(404).json({ success: false, message: 'Query not found' });
       }
       logger.error(`[ADMIN-ROUTES] Error in Query Inspector details: ${error.message}`, { stack: error.stack });

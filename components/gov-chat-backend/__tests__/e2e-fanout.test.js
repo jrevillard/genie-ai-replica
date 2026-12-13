@@ -90,13 +90,13 @@ jest.mock('../src/host/admin/database-operations-service', () => ({}));
 jest.mock('../src/host/admin/admin-dashboard-service', () => ({ getSystemHealth: jest.fn() }));
 jest.mock('../src/host/admin/logs-service', () => ({ getLogsSummary: jest.fn() }));
 jest.mock('../src/host/identity/session-service', () => ({
-  getLastScanDetails: jest.fn(),
-  runSecurityScan: jest.fn()
-}));
-jest.mock('../src/host/admin/security-scan-service', () => ({
   getUserSessions: jest.fn(),
   endSession: jest.fn(),
   createSession: jest.fn()
+}));
+jest.mock('../src/host/admin/security-scan-service', () => ({
+  getLastScanDetails: jest.fn(),
+  runSecurityScan: jest.fn()
 }));
 jest.mock('../src/host/chat/history/chat-history-service', () => ({}));
 jest.mock('../src/host/identity/user-provisioning-service', () => ({

@@ -234,18 +234,6 @@ describe('Query Inspector Routes', () => {
       expect(queryService.getQueryInspectorDetails).toHaveBeenCalledWith('q1');
     });
 
-    it('should return 404 when query not found', async () => {
-      const error = new Error('document not found');
-      error.errorNum = 1202;
-      queryService.getQueryInspectorDetails.mockRejectedValue(error);
-
-      const response = await authGet('/api/admin/queries/inspect/nonexistent');
-
-      expect(response.status).toBe(404);
-      expect(response.body.success).toBe(false);
-      expect(response.body.message).toBe('Query not found');
-    });
-
     it('should return 404 for the typed NotFoundError the service throws', async () => {
       const { NotFoundError } = require('../../src/domain/errors');
       queryService.getQueryInspectorDetails.mockRejectedValue(new NotFoundError('Query bad-id not found'));

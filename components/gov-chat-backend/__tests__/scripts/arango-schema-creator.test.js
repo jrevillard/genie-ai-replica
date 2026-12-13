@@ -33,19 +33,15 @@ const SCRIPT = path.resolve(__dirname, '../../scripts/new-schema-scripts/arango-
 
 // The measured ArangoDB shape: the body carries the HTTP status in `code`
 // and the ArangoDB error number in `errorNum`.
-function duplicateNameError() {
-  const error = new Error('duplicate name');
-  error.errorNum = 1207;
-  error.code = 409;
+function arangoError(errorNum, code, message) {
+  const error = new Error(message);
+  error.errorNum = errorNum;
+  error.code = code;
   return error;
 }
 
-function collectionAbsentError() {
-  const error = new Error('collection or view not found');
-  error.errorNum = 1203;
-  error.code = 404;
-  return error;
-}
+const duplicateNameError = () => arangoError(1207, 409, 'duplicate name');
+const collectionAbsentError = () => arangoError(1203, 404, 'collection or view not found');
 
 function creatorWith(db) {
   const creator = new ArangoSchemaCreator({
@@ -150,17 +146,19 @@ describe('the loader — in a real node process', () => {
     }
   });
 
+  // The four module shapes the loader has to tell apart: the rule, a module
+  // broken by its own missing dependency, a module that does not export the
+  // rule, and no module at all.
+  const MODULE_KINDS = {
+    ok: 'module.exports = { isArangoDuplicateName: () => true };\n',
+    broken: "require('./missing-dep');\nmodule.exports = { isArangoDuplicateName: () => true };\n",
+    wrong: 'module.exports = { duplicateName: () => true };\n'
+  };
+
   function writeModule(file, kind) {
     if (kind === 'absent') return;
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(
-      file,
-      kind === 'broken'
-        ? "require('./missing-dep');\nmodule.exports = { isArangoDuplicateName: () => true };\n"
-        : kind === 'wrong'
-          ? 'module.exports = { duplicateName: () => true };\n'
-          : 'module.exports = { isArangoDuplicateName: () => true };\n'
-    );
+    fs.writeFileSync(file, MODULE_KINDS[kind]);
   }
 
   function runLoader({ image, checkout }) {
@@ -209,36 +207,46 @@ describe('the loader — in a real node process', () => {
     expect(out.stderr).not.toContain("'../../../shared/lib/");
   });
 
-  it("names the checkout module's own missing dependency, not the missing file", () => {
-    const out = runLoader({ image: 'absent', checkout: 'broken' });
-    expect(out.loaded).toBe(false);
-    expect(out.stderr).toContain("Cannot find module './missing-dep'");
-  });
+  // The remaining failure shapes: the loader must name the REAL cause — the
+  // module's own missing dependency, or the missing export — not the file
+  // that was absent. The image-broken rows also cover the case where the
+  // checkout copy WOULD load: falling back would hide the image's cause.
+  const FAILURES = [
+    {
+      name: "names the checkout module's own missing dependency, not the missing file",
+      image: 'absent',
+      checkout: 'broken',
+      stderr: "Cannot find module './missing-dep'"
+    },
+    {
+      name: "names the image module's own missing dependency, not the missing file",
+      image: 'broken',
+      checkout: 'absent',
+      stderr: "Cannot find module './missing-dep'"
+    },
+    {
+      name: "names the image module's own missing dependency even when the checkout copy would load",
+      image: 'broken',
+      checkout: 'ok',
+      stderr: "Cannot find module './missing-dep'"
+    },
+    {
+      name: 'names the missing export when the module loads but does not export the rule',
+      image: 'wrong',
+      checkout: 'ok',
+      stderr: 'the shared duplicate-name rule does not export isArangoDuplicateName'
+    },
+    {
+      name: 'names the missing export on the CHECKOUT spelling too',
+      image: 'absent',
+      checkout: 'wrong',
+      stderr: 'the shared duplicate-name rule does not export isArangoDuplicateName'
+    }
+  ];
 
-  it("names the image module's own missing dependency, not the missing file", () => {
-    const out = runLoader({ image: 'broken', checkout: 'absent' });
+  it.each(FAILURES)('$name', ({ image, checkout, stderr }) => {
+    const out = runLoader({ image, checkout });
     expect(out.loaded).toBe(false);
-    expect(out.stderr).toContain("Cannot find module './missing-dep'");
-  });
-
-  it("names the image module's own missing dependency even when the checkout copy would load", () => {
-    // The image module is broken by its own missing dependency, and the
-    // checkout copy is fine: falling back would load the checkout copy and
-    // hide the image's cause entirely.
-    const out = runLoader({ image: 'broken', checkout: 'ok' });
-    expect(out.loaded).toBe(false);
-    expect(out.stderr).toContain("Cannot find module './missing-dep'");
-  });
-
-  it('names the missing export when the module loads but does not export the rule', () => {
-    const out = runLoader({ image: 'wrong', checkout: 'ok' });
-    expect(out.loaded).toBe(false);
-    expect(out.stderr).toContain('the shared duplicate-name rule does not export isArangoDuplicateName');
-  });
-
-  it('names the missing export on the CHECKOUT spelling too', () => {
-    const out = runLoader({ image: 'absent', checkout: 'wrong' });
-    expect(out.loaded).toBe(false);
-    expect(out.stderr).toContain('the shared duplicate-name rule does not export isArangoDuplicateName');
+    expect(out.stderr).toContain(stderr);
   });
 });

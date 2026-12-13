@@ -15,6 +15,19 @@ function assertSharedRule(rule) {
   return rule;
 }
 
+// "The file itself is absent", as opposed to "the module loaded and its own
+// dependency is missing". Node's MODULE_NOT_FOUND message answers both, so
+// only the FIRST LINE decides: it names the module that could not be
+// resolved. The rest of the message is the require STACK, which names the
+// module that FAILED to load — matching the whole message would read every
+// broken module as a missing file and hide the real cause.
+function isMissingModule(err, specifier) {
+  if (!err || err.code !== 'MODULE_NOT_FOUND') return false;
+  return String(err.message || '')
+    .split('\n')[0]
+    .includes(`'${specifier}'`);
+}
+
 // The duplicate-name rule has ONE home: components/shared/lib
 // (arango-duplicate-name.js), beside the absence class. This script is a
 // STANDALONE CLI — it sits in a checkout
@@ -29,36 +42,22 @@ function loadIsArangoDuplicateName() {
     const { isArangoDuplicateName } = require('../../shared-lib/arango-duplicate-name');
     return assertSharedRule(isArangoDuplicateName);
   } catch (err) {
-    // The image spelling failed. Only a failure whose FIRST LINE names the
-    // IMAGE FILE counts as "the file is absent" — a MODULE_NOT_FOUND raised
-    // INSIDE the module (one of its own dependencies) names something else
-    // and is the real cause, so it is reported instead of falling back to
-    // the checkout copy and hiding it. The rest of the message is the
-    // require STACK, which names the module that failed — matching the
-    // whole message would match that stack and mask the cause.
-    const imageFirstLine = String((err && err.message) || '').split('\n')[0];
-    const missingImageFile =
-      !!err && err.code === 'MODULE_NOT_FOUND' && imageFirstLine.includes("'../../shared-lib/arango-duplicate-name'");
-    if (!missingImageFile) throw err;
+    // The image spelling failed. Only a MISSING FILE counts as "try the
+    // other spelling" — a MODULE_NOT_FOUND raised INSIDE the module (one
+    // of its own dependencies) is the real cause, so it is reported
+    // instead of falling back to the checkout copy and hiding it.
+    if (!isMissingModule(err, '../../shared-lib/arango-duplicate-name')) throw err;
     try {
       // eslint-disable-next-line local/no-runtime-unresolvable-shared-path -- the CHECKOUT spelling, deliberately the fallback; the image carries `shared-lib`, never `shared/lib`.
       const { isArangoDuplicateName } = require('../../../shared/lib/arango-duplicate-name');
       return assertSharedRule(isArangoDuplicateName);
     } catch (fallbackErr) {
-      // The checkout spelling failed too. Only a failure whose FIRST LINE
-      // says the CHECKOUT FILE is missing counts as "the file is absent" —
-      // the two spellings are DIFFERENT files at runtime
-      // (components/CLAUDE.md), and a MODULE_NOT_FOUND raised INSIDE the
-      // module (one of its own dependencies) names something else and is
-      // the real cause, so it wins. Otherwise the ORIGINAL error is: it
-      // names the path that failed FIRST (the image's `shared-lib`), which
-      // is what a broken image has to hear.
-      const fallbackFirstLine = String((fallbackErr && fallbackErr.message) || '').split('\n')[0];
-      const missingCheckoutFile =
-        !!fallbackErr &&
-        fallbackErr.code === 'MODULE_NOT_FOUND' &&
-        fallbackFirstLine.includes("'../../../shared/lib/arango-duplicate-name'");
-      if (!missingCheckoutFile) throw fallbackErr;
+      // The checkout spelling failed too. The two spellings are DIFFERENT
+      // files at runtime (components/CLAUDE.md), so a missing dependency
+      // INSIDE the module is its own failure and wins. Otherwise the
+      // ORIGINAL error is: it names the path that failed FIRST (the image's
+      // `shared-lib`), which is what a broken image has to hear.
+      if (!isMissingModule(fallbackErr, '../../../shared/lib/arango-duplicate-name')) throw fallbackErr;
       throw err;
     }
   }

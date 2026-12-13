@@ -139,7 +139,8 @@ describe('graph-lifecycle-service (versioned serving graph)', () => {
     // EXIST, so it answers "the repo has content" — and the definition is
     // recreated for a graph with zero documents. That is the bare shell the
     // "born at ingest" comment forbids; tracked as #2664. This pins the
-    // behaviour AS IT STANDS, so the fix has a pin to turn green.
+    // behaviour AS IT STANDS: when #2664 is fixed this assertion turns RED
+    // (createGraph no longer called) and must be INVERTED, not deleted.
     const DRAFT = 'OKF_kenya-government-services_v3';
     for (const s of SUFFIXES) mockDb.createCollection(DRAFT + s);
     const out = await promoteGraph(repoDoc({ lifecycle_state: 'retracted' }));

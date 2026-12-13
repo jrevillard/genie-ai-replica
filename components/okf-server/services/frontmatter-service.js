@@ -24,9 +24,18 @@
 // 502/503/504, 3 retries, base 1s, max 8s; storm cool-down on consecutive
 // failures; honest failure after exhaustion). TEI uses single-retry 30s.
 //
-// Hot-path read is served by a separate denormalized collection
-// (okf_repositories_frontmatter_summary) computed HERE at publish; this service
-// never reads at query time.
+// The hot-path read is served by the repository document's `frontmatter`
+// field. TWO collections carry that name in this codebase, and they are not
+// the same collection: this service keeps the constant for
+// `okf_repo_frontmatter` and reads it on the fall-through path (below),
+// while the legacy denormalized summary collection
+// (okf_repositories_frontmatter_summary) is not part of THIS service:
+// nothing here reads or writes it — but the collection is not free: the
+// migrate tier creates it, okf-server's boot gate refuses to start without
+// it, the frontmatter migration script drops it (under --force), and the
+// republish operator script still queries it. After that drop the boot gate
+// fails until the migrate tier re-creates the collection, and the
+// republish query answers 1203.
 
 const axios = require('axios');
 const dbService = require('../shared-lib/db-connection-service');
@@ -111,16 +120,14 @@ const OKF_FRONTMATTER_INCONSISTENCY_THRESHOLD = parseFloat(
 
 // Story 1.7 (2026-10-08, supersedes the Story 1.6 dedicated collection):
 // the per-repo tag set lives in `okf_repositories.frontmatter` (a new
-// doc field, additive). The two collection constants below are KEPT for
-// the duration of the migration window (so the migration script can
-// read from them) but are NOT written to by this service. The service
-// surfaces a deprecation note in the audit log on every read. After
-// the migration script runs (one-shot, idempotent) and the new doc
-// field is verified live, both collections can be DROPPED in a
-// follow-up commit. Until then, the constants remain so the migration
-// and any remaining readers don't break.
+// doc field, additive). The collection constant below is KEPT for the
+// duration of the migration window — the service still READS it on the
+// fall-through path, and logs the legacy rows it finds — but is NOT
+// written to by this service. The collection itself has three owners:
+// the migrate tier creates it (scripts/provision/ddl/okf-server.js),
+// okf-server's boot gate refuses to start without it, and the frontmatter
+// migration script drops it under --force (the DDL tier must run again).
 const FRONTMATTER_COLLECTION = 'okf_repo_frontmatter';
-const FRONTMATTER_SUMMARY_COLLECTION = 'okf_repositories_frontmatter_summary';
 const IS_FRONTMATTER_COLLECTION_RETIRED = true;
 
 const VALID_FIELDS = ['topic', 'entity', 'scope', 'forbidden', 'summary', 'keyword'];
@@ -1575,7 +1582,6 @@ module.exports = {
   readFrontmatterFromRepoDoc,
   // constants (for tests)
   FRONTMATTER_COLLECTION,
-  FRONTMATTER_SUMMARY_COLLECTION,
   FIELD_RANGES,
   // vector primitives shared with head-test-service's removal simulation
   averageVectors,

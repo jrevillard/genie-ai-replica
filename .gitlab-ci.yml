@@ -5235,11 +5235,12 @@ test:backend-arango:
     # script section explicitly instead of depending on that.
     - cd "$CI_PROJECT_DIR/components/gov-chat-backend"
     - mkdir -p reports
-    # The whole integration directory: the husk gate AND the sibling tree
-    # suite, which shares the lifecycle scaffolding (helpers/arango.js) and
-    # therefore the same wait-for-server safety — at zero extra services.
+    # The whole integration directory: the husk gate, the sibling tree suite
+    # and the dashboard aggregate suite — they share the lifecycle
+    # scaffolding (helpers/arango.js) and therefore the same wait-for-server
+    # safety — at zero extra services.
     # Capped like every other jest invocation (the worker-memory contract):
-    # two files never exceed the two workers the cap allows anyway.
+    # three files run in the two workers the cap allows anyway.
     - npx jest __tests__/integration --maxWorkers=2 --workerIdleMemoryLimit=500MB --json --outputFile=reports/jest-integration-arango.json
     # The suites SKIP themselves when ARANGO_TEST_URL is unset: a job that
     # lost the variable would go green having run nothing. LOAD-BEARING
@@ -5253,13 +5254,17 @@ test:backend-arango:
     reports:
       junit: components/gov-chat-backend/reports/jest-integration-arango.xml
   rules:
-    # MR pipelines: the gate matters when the script, its suite, the driver
-    # version, the engine pin or the job itself changes — nothing else can
-    # move the AQL's semantics, so other backend MRs skip it.
+    # MR pipelines: the gate matters when the script, its suites, the driver
+    # version, the engine pin or the job itself changes — and when the
+    # service whose queries a suite proves changes: the dashboard suite
+    # reads analytics-service.js's AQL, so an edit to that file must run
+    # the gate. Nothing else can move the AQL's semantics, so other
+    # backend MRs skip it.
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
         - "components/gov-chat-backend/scripts/report-husk-user-docs.js"
         - "components/gov-chat-backend/__tests__/integration/**/*"
+        - "components/gov-chat-backend/services/analytics-service.js"
         - "components/gov-chat-backend/package.json"
         - "components/gov-chat-backend/package-lock.json"
         - "docker-compose.yaml"

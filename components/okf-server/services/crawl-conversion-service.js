@@ -241,24 +241,42 @@ function leasedRepoIds() {
 }
 
 /**
- * Every lease write this process issues goes through ONE chain, so the
- * writes land in the order they were issued. A release that landed BEFORE
- * the stamp would find no lease (its own-instance predicate matches
- * nothing), write nothing, and leave the stamp to write a FRESH lease on a
- * record nobody converts any more: for a whole window a peer's claim on
- * that repository is refused, and the peer's run runs UNLEASED.
+ * The lease write chains, ONE PER REPOSITORY (#2633).
+ *
+ * WHY PER REPOSITORY: the chain was PROCESS-GLOBAL, so one slow or hung
+ * write (an Arango write-write conflict, a query running to the client's
+ * 60 s request timeout) suspended the renewal of EVERY lease in the pod —
+ * not just that repository's. With the shipped defaults (a 10 s beat, a
+ * 60 s window) a stall that begins just after a refresh lets the leases
+ * expire, and a peer replica reaps live work — the failure the lease
+ * exists to prevent.
+ *
+ * THE ORDERING IS KEPT, PER REPOSITORY: a repository's stamp, release and
+ * renewal keep their order (a release that landed BEFORE the stamp would
+ * leave a FRESH lease behind on a record nobody converts any more, and a
+ * renewal that landed after the release would renew the lease the release
+ * had just cleared). Another repository's stuck write no longer holds
+ * them.
  */
-let leaseWriteChain = Promise.resolve();
+const leaseWriteChains = new Map();
 
 /**
- * Queue a lease write behind the ones already issued.
+ * Queue a lease write behind the ones already issued FOR THAT REPOSITORY.
+ * @param {string} repoId - the repository the write belongs to
  * @param {Function} write - the write to run (it may reject: the chain
  *   carries on either way)
  * @returns {Promise} resolved when the write settled
  */
-function queueLeaseWrite(write) {
-  leaseWriteChain = leaseWriteChain.then(write).catch(() => {});
-  return leaseWriteChain;
+function queueLeaseWrite(repoId, write) {
+  const previous = leaseWriteChains.get(repoId) || Promise.resolve();
+  const next = previous.then(write).catch(() => {});
+  leaseWriteChains.set(repoId, next);
+  // The entry leaves when the chain settles and nothing queued behind it:
+  // a repository nobody converts leaves no chain behind.
+  next.then(() => {
+    if (leaseWriteChains.get(repoId) === next) leaseWriteChains.delete(repoId);
+  });
+  return next;
 }
 
 /**
@@ -271,7 +289,7 @@ function queueLeaseWrite(write) {
  */
 function stampConversionLease(repoId) {
   if (!repoId) return;
-  queueLeaseWrite(() =>
+  queueLeaseWrite(repoId, () =>
     getDb()
       .then((db) =>
         db.query(runLease.leaseClaimAql(COLLECTION, CONVERSION_LEASE_FIELD), {
@@ -301,7 +319,7 @@ function releaseConversionLease(repoId) {
   if (leasedRepoIds().includes(repoId)) return; // a sibling run still holds the slot
   // Queued behind the stamp: the release must not land before it (see the
   // chain's note above).
-  queueLeaseWrite(() =>
+  queueLeaseWrite(repoId, () =>
     getDb()
       .then((db) =>
         db.query(runLease.leaseDocReleaseAql(COLLECTION, CONVERSION_LEASE_FIELD), {
@@ -321,22 +339,22 @@ let leaseTimer = null;
 function ensureLeaseHeartbeat() {
   if (leaseTimer) return;
   leaseTimer = setInterval(() => {
-    // Queued behind the writes already issued, so the renewal never lands
-    // after a release that cleared the lease it was meant to renew.
-    queueLeaseWrite(() => {
-      const repos = leasedRepoIds();
-      if (!repos.length) return null;
-      return getDb()
-        .then((db) =>
-          db.query(runLease.leaseRenewAql(COLLECTION, CONVERSION_LEASE_FIELD), {
-            repos,
-            instance: runLease.LEASE_INSTANCE,
-            at: new Date().toISOString(),
-            staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS)
-          })
-        )
-        .catch(() => {});
-    });
+    // ONE renewal per repository, on THAT repository's chain: the renewal
+    // is ordered behind its own writes and behind nothing else (#2633).
+    for (const repoId of leasedRepoIds()) {
+      queueLeaseWrite(repoId, () =>
+        getDb()
+          .then((db) =>
+            db.query(runLease.leaseRenewAql(COLLECTION, CONVERSION_LEASE_FIELD), {
+              repos: [repoId],
+              instance: runLease.LEASE_INSTANCE,
+              at: new Date().toISOString(),
+              staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS)
+            })
+          )
+          .catch(() => {})
+      );
+    }
   }, LEASE_HEARTBEAT_MS);
   leaseTimer.unref();
 }

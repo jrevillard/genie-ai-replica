@@ -1023,6 +1023,10 @@ class QueryService {
    *     at all while the fan-out is not engaged (that mode excludes the
    *     legacy corpus by definition).
    *
+   * A posture that could NOT be read names no graph either — the resolver's
+   * own outage synthesis carries a LOCAL default, not the deployment's
+   * posture (#2544).
+   *
    * @param {Object|null} posture - A resolveFanoutPosture result, or null.
    * @returns {string[]}
    */
@@ -1033,6 +1037,18 @@ class QueryService {
     // agentic-017 D9), so a scope that could not be read is never the
     // legacy corpus, and never any corpus at all.
     if (!posture) {
+      return [];
+    }
+    // A posture that could NOT be READ names no graph either. The resolver
+    // synthesizes a LOCAL default when the deployment's posture is
+    // unreadable (the upstream unreachable, a garbled body) and hands it
+    // back with `postureUnknown` set: the mode it carries is that local
+    // default, not the deployment's. Reading it as a posture answers a run
+    // from a corpus the deployment may not even serve — the same fail-open
+    // the null branch above refuses (ADR agentic-017 D15, #2544). A
+    // posture with no bearer (`available: false`) is unreadable for the
+    // same reason: the authz endpoints are unreachable for such a caller.
+    if (posture.postureUnknown === true || posture.available === false) {
       return [];
     }
     const legacyGraph = posture.legacyGraph || process.env.ARANGO_GRAPH_NAME || 'GRAPH';

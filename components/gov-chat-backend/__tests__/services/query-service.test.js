@@ -2711,4 +2711,44 @@ describe('buildAgentCallerContext (story 2.4)', () => {
     };
     expect(queryService.buildAgentCallerContext(queryData, posture).requested_graph_names).toEqual([]);
   });
+
+  it('a posture that could NOT be read requests NOTHING', () => {
+    // The resolver's own outage synthesis: the deployment's posture was
+    // unreadable (the upstream unreachable, a garbled body), so the
+    // composition carries a LOCAL default — `mode: 'legacy'` — and says so
+    // with `postureUnknown`. Reading it as a posture answers the run from
+    // the legacy corpus: the fail-open ADR agentic-017 D15 deletes
+    // (#2544). A posture that could not be read names NO graph.
+    const posture = {
+      available: true,
+      mode: 'legacy',
+      engaged: false,
+      postureUnknown: true,
+      authorizedGraphs: [],
+      legacyGraph: 'GRAPH',
+      authz: null
+    };
+    const context = queryService.buildAgentCallerContext(queryData, posture);
+    expect(context.requested_graph_names).toEqual([]);
+    expect(context.requested_repos).toEqual([]);
+  });
+
+  it('a posture without a bearer requests NOTHING', () => {
+    // No bearer: the authz endpoints are unreachable for such a caller, so
+    // the posture carries the legacy default instead of a read scope. It
+    // names no corpus — the request is refused, never answered from the
+    // legacy corpus.
+    const posture = {
+      available: false,
+      mode: 'legacy',
+      engaged: false,
+      postureUnknown: false,
+      authorizedGraphs: [],
+      legacyGraph: 'GRAPH',
+      authz: null
+    };
+    const context = queryService.buildAgentCallerContext(queryData, posture);
+    expect(context.requested_graph_names).toEqual([]);
+    expect(context.requested_repos).toEqual([]);
+  });
 });

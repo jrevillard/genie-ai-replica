@@ -1057,13 +1057,13 @@ services:
       # OpenTelemetry — SDK is no-op when ENABLE_OBSERVABILITY != 1
       - ENABLE_OBSERVABILITY=${ENABLE_OBSERVABILITY:-0}
       - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4318}
-      # OTel Resource `service.name` is HARDCODED in tracing.js + logger.js
-      # to match the Compose block name (`backend`). The OTel-standard
-      # `OTEL_SERVICE_NAME` env var also picks up `backend` here so the
-      # shared `logger.js` service label and the OTel meter scope
-      # (`metrics.js` getMeter) both resolve to the right service, instead
-      # of the hardcoded `'genie-backend'` that mis-attributed doc-repo's
-      # HTTP metrics to the backend.
+      # OTel Resource `service.name` is HARDCODED in tracing.js to match
+      # the Compose block name (`backend`). The OTel-standard
+      # `OTEL_SERVICE_NAME` env var picks up `backend` here so the shared
+      # `logger.js` service label reads the same identity. The OTel meter
+      # scope (`metrics.js` getMeter) reads NO env var: it carries that
+      # same hardcoded `backend`, so the backend's instruments and its
+      # traces are one service (#2519).
       - OTEL_SERVICE_NAME=backend
       # Operators who want a different name for a canary should rename
       # the Compose block AND the source-code constants together.

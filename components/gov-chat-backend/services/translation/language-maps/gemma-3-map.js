@@ -38,9 +38,16 @@ module.exports = {
   // Gemma-3 supports multilingual tasks via prompting
   languageMap: { ...modelCodes('gemma-3') },
 
-  // Gemma-3 requires prompt-based translation
+  // Gemma-3 requires prompt-based translation. #2593 — the preserve
+  // instruction rides EVERY prompt (see ../preserve-instruction.js):
+  // non-source text in a document is there on purpose and passes through
+  // verbatim; only the source language is translated.
   promptTemplate: (sourceCode, targetCode, sourceLangName, targetLangName, text) => {
-    return `Translate the following text from ${sourceLangName} to ${targetLangName}. Only return the translation, no explanation.\n\nText: ${text}`;
+    const { preserveInstruction } = require('../preserve-instruction');
+    return (
+      `Translate the following text from ${sourceLangName} to ${targetLangName}. Only return the translation, no explanation.\n` +
+      `${preserveInstruction(sourceLangName)}\n\nText: ${text}`
+    );
   },
 
   // Language names for prompt generation, from the registry's single source

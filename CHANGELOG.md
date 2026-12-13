@@ -103,6 +103,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Translation preserves non-source text: quoted statutes, foreign-language names and
+  terms of art in a document pass through verbatim instead of being translated** (#2593,
+  requirement: text that is not in the predominant document language is there on purpose).
+  The GPU translation prompt now instructs the model to translate ONLY the source language
+  and copy every other passage through unchanged, in its original script; the CPU NLLB
+  fallback (a seq2seq model with no instruction surface) is documented best-effort.
+  `TRANSLATION_LOGIC_VERSION` bumps 3 → 4 — cached translations from the old whole-text
+  prompt are never served again (the permanent cache keys on it; version-3 entries are
+  orphaned, not deleted, per the cache policy).
+
 - **The CAP-1 identity join reads through okf-server** (#2412, ADR-017 D12). The
   retriever's raw `okf_concepts_meta` AQL join — which ran on the database ROOT
   credential by default — is replaced by the new batched cross-repo identity

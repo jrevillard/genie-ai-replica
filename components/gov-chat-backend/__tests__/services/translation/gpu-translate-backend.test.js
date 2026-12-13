@@ -533,4 +533,64 @@ describe('GpuTranslateBackend endpoint addressing', () => {
       expect(sink.opts.method).toBe('POST');
     });
   });
+
+  // =========================================================================
+  // #2593 — the preserve requirement (David, 2026-12-12): text in a document
+  // that is NOT in the predominant language is there ON PURPOSE (quoted
+  // statutes, foreign-language names, terms of art) and must pass through
+  // VERBATIM. The mechanism is the prompt: translate only the source
+  // language, copy every other language through unchanged. Pinned at the
+  // seam the model actually receives — formatRequest (both prompt shapes)
+  // and the translate() batch entry that markdown cores ride.
+  describe('#2593 — the preserve instruction: non-source text passes through verbatim', () => {
+    let backend;
+    beforeAll(() => {
+      backend = new GpuTranslateBackend();
+      backend.initialized = true;
+    });
+
+    it('the gemma-3 prompt instructs: translate only the source language, copy other languages verbatim', () => {
+      const req = backend.formatRequest(
+        'google/gemma-3-4b-it',
+        backend.getLanguageCode('en'),
+        backend.getLanguageCode('es'),
+        'The Ministry reported. "Ley 87 de 2014" remains in force.'
+      );
+      const prompt = JSON.stringify(req.messages);
+      expect(prompt).toContain('English');
+      expect(prompt).toContain('on purpose');
+      expect(prompt).toContain('verbatim');
+    });
+
+    it('the fallback prompt carries the same instruction (unmapped model ids)', () => {
+      const req = backend.formatRequest('some/unknown-model', 'en', 'fr', 'Hello world');
+      const prompt = JSON.stringify(req.messages);
+      expect(prompt).toContain('on purpose');
+      expect(prompt).toContain('verbatim');
+      expect(prompt).toContain('Hello world');
+    });
+
+    it('the translate() batch entry sends the instruction to the model (what markdown cores ride)', () => {
+      // markdown cores and batch texts funnel through the same translate()
+      // -> formatRequest seam; this pins what the MODEL receives there.
+      const spy = jest.spyOn(backend, 'callVllmService').mockResolvedValue('translated');
+      return backend.translate(['The law "Ley 87 de 2014" applies.'], 'en', 'fr').then(() => {
+        const body = spy.mock.calls[0][0];
+        const prompt = JSON.stringify(body.messages);
+        expect(prompt).toContain('on purpose');
+        expect(prompt).toContain('verbatim');
+      });
+    });
+
+    it('the TranslateGemma structured format has no instruction slot (model-format limitation, pinned)', () => {
+      // TranslateGemma is a base translation model addressed through
+      // structured fields: there is no free-text instruction surface. The
+      // preserve requirement rides the OTHER shapes; this pin documents the
+      // limitation so a reader does not look for an instruction that cannot
+      // exist there.
+      const req = backend.formatRequest('google/translategemma-4b-it', 'en', 'fr', 'Hello world');
+      expect(JSON.stringify(req.messages)).not.toContain('verbatim');
+      expect(JSON.stringify(req.messages)).toContain('Hello world');
+    });
+  });
 });

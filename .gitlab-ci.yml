@@ -5260,8 +5260,8 @@ test:backend-arango:
     # version, the engine pin or the job itself changes — and when the
     # service whose queries a suite proves changes: the dashboard suite
     # reads analytics-service.js's AQL and the tree suite reads
-    # service-category-service.js's, so an edit to either file must run the
-    # gate. The other backend MRs skip it.
+    # service-category-service.js's AQL, so an edit to either file must run
+    # the gate. MRs touching none of these skip it.
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
         - "components/gov-chat-backend/scripts/report-husk-user-docs.js"

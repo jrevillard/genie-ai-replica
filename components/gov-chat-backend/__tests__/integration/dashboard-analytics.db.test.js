@@ -14,20 +14,13 @@
  * text over ALL history, so the number never answered the question the
  * requested window asks.
  *
- * It is SKIPPED unless ARANGO_TEST_URL points at a database:
+ * It is SKIPPED unless ARANGO_TEST_URL points at a database
+ * (ARANGO_TEST_USER / ARANGO_TEST_PASSWORD for an authenticated one):
  *
  *   ARANGO_TEST_URL=http://127.0.0.1:8529 npx jest __tests__/integration
  *
- * An authenticated database takes ARANGO_TEST_USER and ARANGO_TEST_PASSWORD
- * (the deployment's own credentials):
- *
- *   ARANGO_TEST_URL=https://arango:8529 ARANGO_TEST_USER=root \
- *   ARANGO_TEST_PASSWORD=… npx jest __tests__/integration
- *
- * The suite has no database of its own: the CI job points ARANGO_TEST_URL
- * at the job's own ArangoDB service container, and this test creates its
- * OWN throwaway database and drops it afterwards — it never touches the
- * one the application uses.
+ * The lifecycle — wait for the server, own throwaway database, drop it —
+ * lives in ./helpers/arango.js.
  */
 
 jest.mock('dotenv', () => ({ config: jest.fn() }));
@@ -39,12 +32,9 @@ jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: t
 
 // The dashboard localizes the category names through this service; the
 // aggregate under test carries no category, so the surface is stubbed to
-// an empty tree.
-jest.mock('../../services/service-category-service', () => ({
-  init: jest.fn().mockResolvedValue(undefined),
-  getAllCategoriesWithServices: jest.fn().mockResolvedValue([]),
-  getCategoryTranslations: jest.fn().mockResolvedValue([])
-}));
+// an empty tree (the shared stub, so the two analytics suites cannot
+// drift).
+jest.mock('../../services/service-category-service', () => require('../mocks/service-category-service'));
 
 const {
   WAIT_BUDGET_MS,
@@ -107,6 +97,7 @@ async function seed(db) {
 describeWithDatabase('the dashboard aggregate (against a real ArangoDB)', () => {
   let db;
   let analyticsService;
+  let dashboard;
 
   beforeAll(async () => {
     // The CI service container is RUNNING long before ArangoDB serves:
@@ -128,6 +119,10 @@ describeWithDatabase('the dashboard aggregate (against a real ArangoDB)', () => 
     // ArangoDB; the test hands it THIS database instead.
     analyticsService.db = db;
     analyticsService.initialized = true;
+    // ONE evaluation, three assertions: the aggregate reads a fixed
+    // corpus, and each evaluation costs a probe query plus the
+    // aggregate's own scans of the collection.
+    dashboard = await analyticsService.getDashboardAnalytics(WINDOW_START, WINDOW_END);
   }, HOOK_TIMEOUT_MS);
 
   afterAll(async () => {
@@ -144,33 +139,28 @@ describeWithDatabase('the dashboard aggregate (against a real ArangoDB)', () => 
     }
   }, HOOK_TIMEOUT_MS);
 
-  const dashboard = () => analyticsService.getDashboardAnalytics(WINDOW_START, WINDOW_END);
-
-  it('returns the feedback stats as an object, not a one-element array', async () => {
-    const result = await dashboard();
-    expect(Array.isArray(result.feedback)).toBe(false);
-    expect(result.feedback.total).toBe(2);
-    expect(result.feedback.positive).toBe(1);
-    expect(result.feedback.negative).toBe(1);
-    expect(result.feedback.neutral).toBe(0);
-    expect(result.feedback.positivePercentage).toBe(50);
+  it('returns the feedback stats as an object, not a one-element array', () => {
+    expect(Array.isArray(dashboard.feedback)).toBe(false);
+    expect(dashboard.feedback.total).toBe(2);
+    expect(dashboard.feedback.positive).toBe(1);
+    expect(dashboard.feedback.negative).toBe(1);
+    expect(dashboard.feedback.neutral).toBe(0);
+    expect(dashboard.feedback.positivePercentage).toBe(50);
   });
 
-  it('returns the user stats as an object, not a one-element array', async () => {
-    const result = await dashboard();
-    expect(Array.isArray(result.users)).toBe(false);
+  it('returns the user stats as an object, not a one-element array', () => {
+    expect(Array.isArray(dashboard.users)).toBe(false);
     // Two of the three query rows are inside the window, and they carry
     // two distinct users.
-    expect(result.users.activeCount).toBe(2);
+    expect(dashboard.users.activeCount).toBe(2);
   });
 
-  it('averages the response times of the window, not of all history', async () => {
-    const result = await dashboard();
-    expect(result.queries.total).toBe(2);
-    expect(result.topQueries).toHaveLength(1);
-    expect(result.topQueries[0].count).toBe(2);
+  it('averages the response times of the window, not of all history', () => {
+    expect(dashboard.queries.total).toBe(2);
+    expect(dashboard.topQueries).toHaveLength(1);
+    expect(dashboard.topQueries[0].count).toBe(2);
     // (100 + 200) / 2 — the out-of-window 5000 ms row of the same text
     // must not enter the average.
-    expect(result.topQueries[0].avgTime).toBe(150);
+    expect(dashboard.topQueries[0].avgTime).toBe(150);
   });
 });

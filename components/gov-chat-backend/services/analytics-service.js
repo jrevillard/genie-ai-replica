@@ -240,12 +240,13 @@ class AnalyticsService {
       }
 
       // The dashboard aggregate. Two shape rules hold it together:
-      // - a LET whose subquery yields ONE row is unwrapped with `[0]`: the
-      //   counters, the feedback stats and the user stats are then OBJECTS
-      //   — the shape getEmptyDashboardData() returns and the shape the
-      //   clients read (a subquery yields an ARRAY; without the unwrap the
-      //   live response and the empty response disagree, #2601). The two
-      //   lists — the categories and the top queries — stay arrays.
+      // - a LET whose subquery yields ONE row is unwrapped with `[0]`. The
+      //   feedback stats and the user stats are then OBJECTS — the shape
+      //   getEmptyDashboardData() returns and the shape the clients read
+      //   (a subquery yields an ARRAY; without the unwrap the live response
+      //   and the empty response disagree, #2601). The counters stay
+      //   scalars, unwrapped the same way; the two lists — the categories
+      //   and the top queries — stay arrays.
       // - every loop that reads the analytics collection carries the same
       //   window, including the inner top-query loop: a query's average
       //   response time computed over ALL history does not answer the

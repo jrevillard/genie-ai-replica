@@ -626,30 +626,24 @@ describe('userProvisioningService', () => {
     // and takes "the first" picks an arbitrary one, and the reactivation
     // gate then decides on a document that is not the one the UPSERT
     // updates. Both lookups must name ONE document, in a stable order.
-    const queryText = (matches) =>
-      mockQuery.mock.calls.map((call) => (call[0] && call[0].strings ? call[0].strings.join(' ') : '')).find(matches) ||
-      '';
+    let queries;
 
-    beforeEach(() => {
+    const provisionQueries = async () => {
+      if (queries !== undefined) return queries;
       mockCursor.next.mockResolvedValue({ new: { _key: 'users/1', iss_sub: ISS_SUB, deleted: false }, old: null });
-    });
-
-    it('reads one soft-deleted document, in _key order', async () => {
       await userProvisioningService.provisionUser({ ...mockJwtPayload, iss_sub: ISS_SUB });
+      queries = mockQuery.mock.calls.map((call) => (call[0] && call[0].strings ? call[0].strings.join(' ') : ''));
+      return queries;
+    };
 
-      const softDeleted = queryText(
-        (text) => text.includes('u.deleted == true') && !text.includes('u.iss_sub == null')
-      );
-      expect(softDeleted).toContain('SORT u._key');
-      expect(softDeleted).toContain('LIMIT 1');
-    });
-
-    it('reads one legacy document, in _key order', async () => {
-      await userProvisioningService.provisionUser({ ...mockJwtPayload, iss_sub: ISS_SUB });
-
-      const legacy = queryText((text) => text.includes('u.email ==') && text.includes('u.iss_sub == null'));
-      expect(legacy).toContain('SORT u._key');
-      expect(legacy).toContain('LIMIT 1');
+    it.each([
+      ['soft-deleted', (text) => text.includes('u.deleted == true') && !text.includes('u.iss_sub == null')],
+      ['legacy', (text) => text.includes('u.email ==') && text.includes('u.iss_sub == null')]
+    ])('reads one %s document, in _key order', async (_label, matches) => {
+      const texts = await provisionQueries();
+      const query = texts.find(matches) || '';
+      expect(query).toContain('SORT u._key');
+      expect(query).toContain('LIMIT 1');
     });
   });
 

@@ -569,7 +569,7 @@ const userProvisioningService = {
     // What makes the two agree: users.iss_sub carries a UNIQUE and SPARSE
     // index (idx_users_iss_sub_unique, created by migration 002), so at
     // most one document carries a given NON-NULL iss_sub — the guarantee
-    // the documentation asks for ("make sure by other means ... that at
+    // the documentation recommends ("make sure by other means ... that at
     // most one document matches"). Without that index the read stays
     // deterministic, but the write's target does not.
     const checkCursor = await db.query(

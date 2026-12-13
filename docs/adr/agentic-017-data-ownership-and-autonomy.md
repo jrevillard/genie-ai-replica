@@ -247,8 +247,10 @@ posture silently lost the deployment's corpus. The request's ceiling still decid
 what the run may search, so the per-user half stays exactly what the authority
 answered. A request that names NO corpus — the shape an unreadable deployment posture
 produces, unless the client's last-known-good copy still carries the deployment's own
-mode (D15's revision) — is refused (D9's empty intersection, D15's fail-closed),
-never answered from a corpus nobody named. **The single-flight key is the scope-equivalence derivation — (parsed
+mode (D15's revision: the mode's own scope applies again — a `legacy` or `hybrid`
+deployment names its legacy corpus, an `okf_only` one names nothing) — is refused
+(D9's empty intersection, D15's fail-closed), never answered from a corpus nobody
+named. **The single-flight key is the scope-equivalence derivation — (parsed
 scope set, superadmin posture) taken from the VALIDATED bearer's claims — never `sub`
 alone (a role revocation would ride a stale entry) and never the raw bearer
 (unbounded memory); TTL ≤ the resolver's `SERVING_TTL_MS` — the
@@ -344,9 +346,10 @@ synthesis — the LOCAL default the client falls back to when the deployment's p
 cannot be read and no last-known-good copy survives. That posture's mode is the
 CLIENT's, not the deployment's, so it names no corpus. The last-known-good copy is
 the one exception: it carries the mode the deployment published at its last
-successful upstream read (trusted for the client's bounded horizon), so it names the
-corpus the deployment itself declared — never a wider one. The bound is unchanged:
-the exception re-permits only what the deployment declared, and the agent's own
+successful upstream read (trusted for the client's bounded horizon), so the mode's own
+scope applies again — a `legacy` or `hybrid` deployment names its legacy corpus, an
+`okf_only` one names nothing — never a wider one. The bound is unchanged: the
+exception re-permits only what the deployment declared, and the agent's own
 intersection keeps the run inside it.
 
 **D16 — The resumed segment links to its origin.** The resumed run's fresh `queries`

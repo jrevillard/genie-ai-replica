@@ -3,8 +3,11 @@
 // Import @opentelemetry/api (stable API), not the SDK.
 
 const { metrics } = require('@opentelemetry/api');
-
-const SERVICE_NAME = 'genie-backend';
+// The meter scope carries the SAME identity as the OTel resource's
+// `service.name` — one constant, read by both (the Python overlay's meter
+// scope reads the very name its resource carries, so the two tiers behave
+// alike).
+const { SERVICE_NAME } = require('./tracing');
 const SERVICE_VERSION = process.env.npm_package_version || '1.0.0';
 
 /**

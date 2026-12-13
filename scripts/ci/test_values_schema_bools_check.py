@@ -123,7 +123,7 @@ def test_the_widened_knobs_are_accepted(tmp_path):
     "string"], so both spellings render."""
     code, output = _run(_chart(tmp_path, (["boolean", "string"], ["boolean", "string"])))
     assert code == 0
-    assert "admits the string half (2 knobs)" in output
+    assert "admits the string half (2 knobs: 2 typed by the schema" in output
 
 
 def test_a_served_knob_typed_boolean_only_is_refused(tmp_path):
@@ -196,7 +196,7 @@ def test_a_call_site_in_a_go_comment_is_not_a_served_knob(tmp_path):
         _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), template)
     )
     assert code == 0
-    assert "admits the string half (1 knobs)" in output
+    assert "admits the string half (1 knobs: 1 typed by the schema" in output
 
 
 @pytest.mark.parametrize(
@@ -214,10 +214,12 @@ def test_a_narrowed_knob_fails_wherever_it_sits(tmp_path, types):
     assert "refuses the string half" in output
 
 
-def test_a_call_site_whose_value_is_not_a_root_path_fails_loudly(tmp_path):
-    """A knob the scan cannot name is a knob the gate cannot check. The
-    call site computes its value instead of naming a root path, and the
-    gate says so instead of passing over the knob."""
+def test_a_call_site_whose_value_is_an_index_call_is_resolved(tmp_path):
+    """`(index $x "y")` is a legal Helm spelling of `$x.y`, and Helm
+    renders it. The gate resolves it like the resolver resolves it for
+    a binding: a scan that refused the spelling would turn a chart Helm
+    renders fine into a red pipeline, with no remedy but editing the
+    gate."""
     template = (
         "{{- $data := .Values.data | default dict -}}\n"
         "{{- $keycloak := $data.keycloak | default dict -}}\n"
@@ -227,8 +229,25 @@ def test_a_call_site_whose_value_is_not_a_root_path_fails_loudly(tmp_path):
     code, output = _run(
         _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), template)
     )
+    assert code == 0
+    assert "admits the string half (1 knobs" in output
+
+
+def test_a_call_site_whose_value_is_computed_fails_loudly(tmp_path):
+    """A knob the scan cannot name is a knob the scan cannot check. The
+    call site computes its value instead of naming a values path, and
+    the gate says so instead of passing over the knob behind it."""
+    template = (
+        "{{- $data := .Values.data | default dict -}}\n"
+        "{{- $keycloak := $data.keycloak | default dict -}}\n"
+        'env: {{ include "genieai-umbrella.boolEnvValue" (dict "value" '
+        '(printf "%s" $keycloak.verifyEmail) "default" true) | quote }}\n'
+    )
+    code, output = _run(
+        _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), template)
+    )
     assert code == 1
-    assert "not a root path" in output
+    assert "cannot name" in output
 
 
 def test_a_call_site_without_a_dict_fails_loudly(tmp_path):
@@ -284,6 +303,46 @@ def test_a_rebinding_inside_a_closed_block_does_not_shadow_the_outer_one(tmp_pat
     assert code == 1
     assert "data.keycloak.verifyEmail" in output
     assert "refuses the string half" in output
+
+
+def test_a_served_knob_the_schema_refuses_outright_is_refused(tmp_path):
+    """A path the schema does not type and an ancestor that forbids
+    additional properties are DIFFERENT things: Helm accepts any
+    spelling where the schema says nothing, and refuses every spelling
+    where the schema forbids extra properties. A knob Helm refuses
+    admits neither half, so the gate must not certify it."""
+    chart = _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]))
+    schema = json.loads((chart / "values.schema.json").read_text(encoding="utf-8"))
+    keycloak = schema["properties"]["data"]["properties"]["keycloak"]
+    del keycloak["properties"]["verifyEmail"]
+    keycloak["additionalProperties"] = False
+    (chart / "values.schema.json").write_text(json.dumps(schema), encoding="utf-8")
+    code, output = _run(chart)
+    assert code == 1
+    assert "refuses outright" in output
+    assert "data.keycloak.verifyEmail" in output
+
+
+def test_a_served_knob_the_schema_does_not_type_is_not_counted_as_typed(tmp_path):
+    """The success line must not count a knob the schema says nothing
+    about as VERIFIED: Helm admits any spelling there, but the schema
+    did not check it. The knob here is served by a template and is not
+    a boolean leaf of values.yaml at all, so the schema never had to
+    type it."""
+    template = (
+        "{{- $data := .Values.data | default dict -}}\n"
+        "{{- $keycloak := $data.keycloak | default dict -}}\n"
+        "env:\n"
+        '  verifyEmail: {{ include "genieai-umbrella.boolEnvValue" (dict "value" '
+        '$keycloak.verifyEmail "default" true) | quote }}\n'
+        '  smtpEnabled: {{ include "genieai-umbrella.boolEnvValue" (dict "value" '
+        '$keycloak.smtpEnabled "default" true) | quote }}\n'
+    )
+    code, output = _run(
+        _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), template)
+    )
+    assert code == 0
+    assert "admits the string half (2 knobs: 1 typed by the schema" in output
 
 
 def test_a_served_knob_whose_enum_refuses_the_spelling_is_refused(tmp_path):
@@ -361,4 +420,4 @@ def test_a_helper_defined_across_lines_is_not_a_call_site(tmp_path):
         _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), template)
     )
     assert code == 0
-    assert "admits the string half (1 knobs)" in output
+    assert "admits the string half (1 knobs: 1 typed by the schema" in output

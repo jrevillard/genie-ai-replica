@@ -67,8 +67,16 @@ TEMPLATE_SUFFIXES = (".yaml", ".yml", ".tpl")
 # The lowercase `boolEnvValue` is deliberate: `strictBoolEnvValue` — the
 # helper that REJECTS a non-boolean — must not match.
 BOOL_ENV_MENTION = re.compile(r'boolEnvValue"')
-BOOL_ENV_CALL = re.compile(r"\s*\(\s*dict\b([^)]*)\)", re.S)
-VALUE_ARG = re.compile(r'"value"\s+(?P<expression>[^"]*)')
+# The dict call's arguments: the scan is parenthesis-aware, so an
+# argument that is ITSELF a call — `(index $x "y")` — is read whole. A
+# scan that stopped at the first closing parenthesis read a truncated
+# expression and refused a spelling Helm renders fine.
+BOOL_ENV_CALL = re.compile(r"\s*\(\s*dict\b(?P<args>(?:[^()]|\([^()]*\))*)\)", re.S)
+# The "value" argument: a parenthesised expression (which may carry a
+# quoted string of its own) or a bare one.
+VALUE_ARG = re.compile(
+    r'"value"\s+(?P<expression>\((?:[^()"]|"[^"]*")*\)|[^"]*)'
+)
 
 # The three binding forms the chart's templates use to name a values path:
 # an absolute `.Values` chain, a chain of another variable, and an `index`
@@ -159,14 +167,20 @@ def _values_path(expression, resolve):
     resolved either. An EMPTY path is the whole values tree — a root
     bound to `.Values` itself — and the leaf chain carries the rest.
     """
-    index = BIND_INDEX.match(expression)
+    text = expression.strip()
+    if text.startswith("(") and text.endswith(")"):
+        # A parenthesised expression: how a value argument spells a call
+        # (`(index $x "y")`) or a pipeline (`($x | default true)`). The
+        # parentheses are the expression's, not a different expression.
+        text = text[1:-1].strip()
+    index = BIND_INDEX.match(text)
     if index:
         base = resolve(index.group(1))
         return None if base is None else f"{base}.{index.group(2)}"
-    absolute = BIND_VALUES.match(expression)
+    absolute = BIND_VALUES.match(text)
     if absolute:
         return absolute.group(1).lstrip(".")
-    chain = BIND_VAR.match(expression)
+    chain = BIND_VAR.match(text)
     if chain:
         base = resolve(chain.group(1))
         return None if base is None else f"{base}{chain.group(2)}"
@@ -197,25 +211,6 @@ def _resolve(name, before, bindings, memo):
     )
     memo[key] = path
     return path
-
-
-def _root_expression(expression):
-    """(root, chain) for the knob a "value" argument names, or (None, None).
-
-    The argument is a root path (`$var.leaf`), optionally wrapped in a
-    pipeline (`($var.leaf | default true)`). Anything else — an `index`
-    call, a computed value — is a knob the gate cannot name, and the
-    caller fails on it rather than passing over it.
-    """
-    text = expression.strip()
-    if text.startswith("("):
-        text = text[1:].split("|", 1)[0].strip()
-    if text.endswith(")"):
-        text = text[:-1].strip()
-    match = ROOT_PATH.match(text)
-    if not match:
-        return None, None
-    return match.group(1), match.group(2)
 
 
 def _is_definition(text, position):
@@ -252,30 +247,38 @@ def served_bool_knobs(templates_dir):
             if _is_definition(text, mention.start()):
                 continue
             call = BOOL_ENV_CALL.match(text, mention.end())
-            argument = VALUE_ARG.search(call.group(1)) if call else None
+            argument = VALUE_ARG.search(call.group("args")) if call else None
             if argument is None:
                 unresolved.append(f"{relative}: a boolEnvValue call the scan cannot read")
                 continue
-            root, chain = _root_expression(argument.group("expression"))
-            if root is None:
+            path = _values_path(
+                argument.group("expression"),
+                lambda other: _resolve(other, mention.start(), bindings, memo),
+            )
+            if path is None:
                 unresolved.append(
-                    f"{relative}: a boolEnvValue call whose value is not a root path"
+                    f"{relative}: a boolEnvValue call whose value the scan cannot name"
                 )
                 continue
-            base = _resolve(root, mention.start(), bindings, memo)
-            if base is None:
-                unresolved.append(f"{relative}: ${root}{chain}")
-                continue
-            paths.add(f"{base}{chain}".lstrip("."))
+            paths.add(path.lstrip("."))
     return paths, unresolved
 
 
 def schema_node(schema, path):
-    """The schema node a dotted values path names, or None when untyped."""
+    """(node, refused) for a dotted values path.
+
+    `node` is the schema node the path names, or None when the schema
+    says nothing about it. `refused` is True when the schema REFUSES
+    the value outright: the path is absent and an ancestor forbids
+    additional properties. The two are different things — Helm accepts
+    any spelling where the schema says nothing, and refuses every
+    spelling where the schema forbids extra properties — so a gate that
+    called both "untyped" certified a knob Helm would not even render.
+    """
     node = schema
     for part in path.split("."):
         if not isinstance(node, dict):
-            return None
+            return None, False
         properties = node.get("properties") or {}
         if part in properties:
             node = properties[part]
@@ -284,8 +287,10 @@ def schema_node(schema, path):
         if isinstance(extra, dict):
             node = extra
             continue
-        return None
-    return node
+        if extra is False:
+            return None, True
+        return None, False
+    return node, False
 
 
 def admits_string(node):
@@ -432,10 +437,25 @@ def main(argv):
         return 1
     served, unresolved = served_bool_knobs(templates_dir)
     narrowed = []
+    refused = []
+    untyped = []
     for knob in sorted(served):
-        node = schema_node(schema, knob)
+        node, forbidden = schema_node(schema, knob)
+        if forbidden:
+            # The schema forbids additional properties somewhere above
+            # this knob: Helm refuses the value outright, so the knob
+            # admits NEITHER spelling — the contract is broken, and no
+            # string half would help.
+            refused.append(knob)
+            continue
         if not admits_string(node):
             narrowed.append((knob, node.get("type") if isinstance(node, dict) else None))
+            continue
+        if node is None:
+            # The schema says nothing about this knob: Helm accepts any
+            # spelling there, so the string half is admitted — but the
+            # schema did not VERIFY it, and the count says so.
+            untyped.append(knob)
 
     if unresolved:
         print("boolEnvValue call sites whose values path could not be resolved:")
@@ -445,11 +465,15 @@ def main(argv):
         print("boolEnvValue-served knobs whose schema type refuses the string half:")
         for knob, declared in narrowed:
             print(f"  - {knob} (type: {declared})")
+    if refused:
+        print("boolEnvValue-served knobs the schema refuses outright:")
+        for knob in refused:
+            print(f"  - {knob} (an ancestor forbids additional properties)")
 
-    if missing or extra or unresolved or narrowed:
+    if missing or extra or unresolved or narrowed or refused:
         print(
             f"\n{len(missing)} missing, {len(extra)} stale, {len(unresolved)} unresolved, "
-            f"{len(narrowed)} narrowed — Helm aborts the render\non a wrongly-typed "
+            f"{len(narrowed)} narrowed, {len(refused)} refused — Helm aborts the render\non a wrongly-typed "
             "boolean with a message naming a template instead of\nthe value. Add the "
             "constraint (or drop it) so the error points at the\noperator's actual "
             "mistake."
@@ -461,7 +485,9 @@ def main(argv):
     )
     print(
         f"every boolEnvValue-served knob admits the string half "
-        f"({len(served)} knobs)"
+        f"({len(served)} knobs: {len(served) - len(untyped)} typed by the schema, "
+        f"{len(untyped)} not typed — a schema that says nothing admits any "
+        f"spelling there)"
     )
     return 0
 

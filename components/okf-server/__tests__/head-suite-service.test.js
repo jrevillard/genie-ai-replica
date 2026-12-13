@@ -5039,9 +5039,10 @@ describe('#2333 WI-2 — the rival removal + scope legs', () => {
       rivalRuns: { rival: { _key: 'rr1', repo_id: 'rival', kind: 'run', payload: { results: [] } } }
     });
     const runKey = 'x-redact-2333';
-    // the store exists only after a handle was handed out (the mock creates
-    // it lazily and _reset() wipes it) — touch the handle before writing
-    __mockDb.collection('okf_head_test_runs');
+    // The collection must EXIST before a document lands in it — the
+    // server's model: a collection exists from its creation, empty or not
+    // (#2616). Asking for a handle is a lookup, not a create.
+    __mockDb.createCollection('okf_head_test_runs');
     __mockDb._stores.okf_head_test_runs[runKey] = {
       _key: runKey,
       repo_id: 'me',

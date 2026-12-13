@@ -46,7 +46,8 @@ function repoDoc(overrides) {
   );
 }
 
-/** Seed a non-empty store (the mock treats non-empty as "exists"). */
+/** Seed the member collections (the mock models the server: a collection
+ * EXISTS from its creation — empty or not, #2616). */
 function seedGraph(graph) {
   for (const s of SUFFIXES) {
     mockDb.collection(graph + s).save({ _key: 'x1' });
@@ -121,9 +122,11 @@ describe('graph-lifecycle-service (versioned serving graph)', () => {
   });
 
   test('promoteGraph with NO graph content creates NO definition (born at ingest — David 2026-09-09)', async () => {
-    // No seeding: sources never materialized with data — the mock treats
-    // empty/absent as not-exists. Nothing moves, nothing is created: the
-    // graph is born at drain time (dataprep ensure-graph), never before.
+    // No seeding: the member collections were never CREATED — the mock
+    // models the server, where a collection exists from its creation (empty
+    // or not, #2616), so an absent collection is absent. Nothing moves,
+    // nothing is created: the graph is born at drain time (dataprep
+    // ensure-graph), never before.
     const out = await promoteGraph(repoDoc({ lifecycle_state: 'retracted' }));
     expect(out).toBe('OKF_kenya-government-services_v2');
     expect(mockDb.createGraph).not.toHaveBeenCalled();

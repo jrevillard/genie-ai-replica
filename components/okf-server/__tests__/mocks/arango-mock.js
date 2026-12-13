@@ -8,19 +8,31 @@
 //     const mockDb = require('../mocks/arango-mock').createMockDb();
 //     return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 //   });
+//
+// THE EXISTENCE MODEL (the server's, not a mock's own): a collection EXISTS
+// from the moment it is created — empty or not. So the store entry IS the
+// collection's existence, and the two probes of it AGREE: `exists()` and
+// `listCollections()` answer the same question (#2616 — the mock used to
+// answer `exists()` on document presence, so an empty collection read as
+// missing while the inventory listed it). Asking for a handle is a LOOKUP,
+// not a create: `db.collection('x')` alone does not bring the collection into
+// existence. The first WRITE creates it — the server would refuse that write
+// on an absent collection (errorNum 1202); the mock stays lenient so a test
+// does not have to provision every collection it writes into.
 
 function createMockDb() {
-  const stores = {}; // collectionName -> { key: doc }
+  const stores = {}; // collectionName -> { key: doc } — the collection EXISTS iff it has an entry here
   const handles = {}; // collectionName -> cached handle (stable across calls)
   const graphNames = new Set(); // the named graphs the database knows
 
   function handleFor(name) {
-    stores[name] = stores[name] || {};
     if (handles[name]) return handles[name];
     const store = () => (stores[name] = stores[name] || {});
     const handle = {
-      exists: jest.fn(async () => !!stores[name] && Object.keys(stores[name]).length > 0),
-      create: jest.fn(async () => {}),
+      exists: jest.fn(async () => !!stores[name]),
+      create: jest.fn(async () => {
+        stores[name] = stores[name] || {};
+      }),
       ensureIndex: jest.fn(async () => {}),
       save: jest.fn(async (doc) => {
         const s = store();
@@ -79,22 +91,30 @@ function createMockDb() {
       }),
       indexes: jest.fn(async () => []),
       rename: jest.fn(async (newName) => {
-        const exists = (n) => !!(stores[n] && Object.keys(stores[n]).length > 0);
-        if (!exists(name)) {
+        // The server renames a collection: the source must EXIST (empty or
+        // not) and the target must NOT (the server refuses a duplicate
+        // name).
+        if (!stores[name]) {
           const e = new Error('not found');
           e.code = 404;
           e.errorNum = 1204;
           throw e;
         }
-        if (exists(newName)) {
+        if (stores[newName]) {
           const e = new Error('duplicate name');
           e.code = 409;
           throw e;
         }
         stores[newName] = stores[name];
         delete stores[name];
+        // Both names' cached handles are STALE: the source handle still
+        // closes over the old name, and the target's handle (if any) closes
+        // over the target. Dropping them makes the next lookup build a
+        // handle bound to the name it was asked for — so the collection
+        // exists under its NEW name and not under the old one (#2616: the
+        // existence answer must be about the name asked).
         delete handles[name];
-        handles[newName] = handle;
+        delete handles[newName];
       }),
       drop: jest.fn(async () => {
         if (!stores[name]) {

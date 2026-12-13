@@ -185,6 +185,10 @@ describe('concept-meta-service.upsertConceptMeta (G9)', () => {
       // Pre-insert the doc so the retry-update path finds it. Mutate the EXISTING
       // store object (the handle captured `stores[name]` by reference at first
       // collection — replacing `mockDb._stores.okf_concepts_meta` would orphan it).
+      // The collection must EXIST before a document lands in it — the
+      // server's model: a collection exists from its creation, empty or not
+      // (#2616). Asking for a handle is a lookup, not a create.
+      mockDb.createCollection('okf_concepts_meta');
       mockDb._stores.okf_concepts_meta['c1'] = { repo_id: 'r1', concept_id: 'concepts/health-policy', _key: 'c1' };
       const result = await conceptMeta.upsertConceptMeta('r1', parsedInput());
       expect(result.action).toBe('updated');

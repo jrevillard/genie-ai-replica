@@ -150,6 +150,7 @@ it('#1068: the inline fallbacks and the shipped copy say the same thing', () => 
   const withoutI18n = mountPublish({ repo_id: 'r1', name: 'R', ingested_at: 't' }, { i18n: false });
   expect(withoutI18n.vm.lifecycleRitual).toBe(withI18n.vm.lifecycleRitual);
   expect(withoutI18n.vm.handoffTip).toBe(withI18n.vm.handoffTip);
+  expect(withoutI18n.vm.labRoTip).toBe(withI18n.vm.labRoTip);
   expect(withoutI18n.find('.okf-step__hint').text()).toBe(withI18n.find('.okf-step__hint').text());
 });
 

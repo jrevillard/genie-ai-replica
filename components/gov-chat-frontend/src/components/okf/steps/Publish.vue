@@ -403,7 +403,6 @@ export default {
    kebab tags without ever overflowing the panel. */
 .okf-step__lab-ro-notice {
   display: block;
-  margin-bottom: var(--space-sm);
   font-size: var(--text-sm);
   font-weight: 600;
   color: var(--danger);

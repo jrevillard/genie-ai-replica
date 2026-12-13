@@ -410,7 +410,15 @@ def chart_commits():
             # job's own deepening step. The check comes AFTER the cut
             # comparison on purpose: a chain that is merely cut short
             # is recoverable — the deepening resolves it — while a base
-            # that is not on this change's line never will be.)
+            # that is not on this change's line never will be.
+            #
+            # The TARGET's line needs no separate check: the diff base
+            # is the merge base of the source and the target branches,
+            # and a merge base is an ANCESTOR of the source branch —
+            # never a descendant of it. A base that is not on this
+            # change's line is a stale diff base (the source branch was
+            # rewritten after the merge request was opened), and this
+            # check is the one that says so.)
             return UNREADABLE
         rc, out = git(
             "log", "--no-merges", "--format=%H", f"{base}..{head}", "--", *WATCHED
@@ -501,7 +509,7 @@ def main():
             f"(up to CHART_HISTORY_MAX_DEPTH={max_history_depth()} "
             "commits); raise that knob when it is not enough. When the "
             "bound does not lie on this change's line at all, no depth "
-            "of history reaches it."
+            "of history puts it there."
         )
         return 3
     if commits is UNREADABLE:

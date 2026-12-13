@@ -6409,7 +6409,7 @@ chart:lint:
         # the history grew past it.
         if [ $((depth + 2 * step)) -gt "$max" ]; then
           echo "the chart version gate could not read this change's commit range within ${max} commits of history." >&2
-          echo "  Either the range's bound (the merge request's diff base, or the branch's fork point) sits deeper than this bound — raise CHART_HISTORY_MAX_DEPTH — or it does not lie on this change's line at all, and no depth of history reaches it." >&2
+          echo "  Either the range's bound (the merge request's diff base, or the branch's fork point) sits deeper than this bound — raise CHART_HISTORY_MAX_DEPTH — or it does not lie on this change's line at all, and no depth of history puts it there: raising the knob cannot help for that cause." >&2
           exit 1
         fi
         depth=$((depth + 2 * step))

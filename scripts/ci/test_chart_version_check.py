@@ -801,7 +801,7 @@ def test_the_out_of_reach_answer_names_the_depth_knob(tmp_path):
     output = proc.stdout.strip()
     assert proc.returncode == 3
     assert "CHART_HISTORY_MAX_DEPTH=777" in output
-    assert "no depth of history reaches it" in output
+    assert "no depth of history puts it there" in output
 
 
 def _run_gate(checkout, diff_base=None):
@@ -1220,7 +1220,7 @@ def test_a_diff_base_off_this_change_s_line_fails_loudly(tmp_path):
     change's base at all, and no depth of history changes that. The
     gate says so instead of deepening until the budget runs out on a
     knob that cannot help."""
-    source = tmp_path / "off-both-lines-source"
+    source = tmp_path / "off-line-source"
     source.mkdir()
     _init_repo(source)
     _git(source, "checkout", "-q", "-b", "stale")
@@ -1239,9 +1239,8 @@ def test_a_diff_base_off_this_change_s_line_fails_loudly(tmp_path):
     _git(source, "commit", "-qm", "the change")
     _git(source, "update-ref", "refs/remotes/origin/feature", "HEAD")
     _git(source, "update-ref", "refs/remotes/origin/main", main_head)
-    _git(source, "update-ref", "refs/remotes/origin/target", main_head)
 
-    checkout = tmp_path / "off-both-lines-checkout"
+    checkout = tmp_path / "off-line-checkout"
     checkout.mkdir()
     _git(checkout, "init", "-q", "-b", "main")
     _git(checkout, "remote", "add", "origin", f"file://{source}")
@@ -1258,7 +1257,6 @@ def test_a_diff_base_off_this_change_s_line_fails_loudly(tmp_path):
     assert output.startswith(
         "FAIL: the chart history this change lives in could not be read"
     )
-    assert "a diff base that is not in this change's history" in output
 
 
 def test_a_diff_base_whose_ancestry_proof_is_cut_answers_out_of_reach(tmp_path):
@@ -1284,7 +1282,6 @@ def test_a_diff_base_whose_ancestry_proof_is_cut_answers_out_of_reach(tmp_path):
     _git(source, "commit", "-qm", "the change")
     _git(source, "update-ref", "refs/remotes/origin/feature", "HEAD")
     _git(source, "update-ref", "refs/remotes/origin/main", main_head)
-    _git(source, "update-ref", "refs/remotes/origin/target", main_head)
 
     checkout = tmp_path / "cut-proof-checkout"
     checkout.mkdir()

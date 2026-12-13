@@ -1165,7 +1165,19 @@ const testSuite = [
   {
     description: '[#2581-5] an UPDATE after a LIMIT is refused (#2581)',
     aql: `FOR u IN users LIMIT 5 UPDATE u WITH { x: 1 } IN users WHERE u.a == 1`,
-    expectedError: 'UPDATE clause follows a LIMIT',
+    expectedError: 'An UPDATE clause follows a LIMIT',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2577-9] an attribute named options is not an OPTIONS clause (#2577)',
+    aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users WHERE options == 1`,
+    expectedSql: `UPDATE users SET x = 1 WHERE options == 1`
+  },
+  {
+    description: '[#2577-10] an OPTIONS after a post-RETURN WHERE is refused too (#2577)',
+    aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users RETURN AFTER WHERE u.a == 1 OPTIONS { ignoreErrors: true }`,
+    expectedError: 'OPTIONS clause follows a WHERE',
     expectedErrorStatus: 400,
     expectedErrorCode: 'aql_unsupported_shape'
   },

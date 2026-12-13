@@ -475,8 +475,9 @@ class AqlToSqlTranslator {
    * @param {string} keyword - the offending clause keyword
    */
   _refuseClauseAfterLimit(keyword) {
+    const article = /^[AEIOU]/i.test(keyword) ? 'An' : 'A';
     throw new AqlUnsupportedShapeError(
-      `A ${keyword} clause follows a LIMIT: AQL applies the clauses in the order they are written, ` +
+      `${article} ${keyword} clause follows a LIMIT: AQL applies the clauses in the order they are written, ` +
         'and the SQL form applies every FILTER before the LIMIT.'
     );
   }
@@ -1104,16 +1105,28 @@ class AqlToSqlTranslator {
    */
   _trailingWhere(text) {
     const match = text.match(/^\s*WHERE\s+(.+)$/is);
-    if (!match) return '';
-    // OPTIONS is a clause of its own, not part of the filter expression:
-    // carrying it into the WHERE would emit invalid SQL.
-    const options = this._splitClauses(match[1], ['OPTIONS']);
-    if (options.length > 1) {
+    return match ? this._whereExpression(match[1]) : '';
+  }
+
+  /**
+   * Read a WHERE body, refusing an OPTIONS clause written inside it: OPTIONS
+   * is a clause of its own, not part of the filter expression, so carrying
+   * it into the WHERE would emit invalid SQL. Only a real OPTIONS clause
+   * counts - `options == 1` (an attribute) and `u.options` stay content.
+   *
+   * @param {string} body - the text after the WHERE keyword
+   * @returns {string} the filter expression
+   */
+  _whereExpression(body) {
+    // The OPTIONS clause's AQL syntax is `OPTIONS { … }`: an attribute named
+    // `options` (`options == 1`) is not one.
+    const options = this._splitClauses(body, ['OPTIONS']);
+    if (options.length > 1 && /^\s*\{/.test(options[1].content)) {
       throw new AqlUnsupportedShapeError(
         'An OPTIONS clause follows a WHERE after the UPDATE target: it cannot be expressed in the SQL form.'
       );
     }
-    return options[0].content.trim();
+    return body.trim();
   }
 
   /**
@@ -1138,7 +1151,7 @@ class AqlToSqlTranslator {
       const lead = clause.content.match(/^(OLD|NEW|BEFORE|AFTER)(?:\s+WHERE\s+(.+))?$/i);
       if (!lead) continue;
       returnSql = /^(OLD|BEFORE)$/i.test(lead[1]) ? ' RETURN BEFORE' : ' RETURN AFTER';
-      if (lead[2]) extraFilters.push(this._translateExpression(lead[2]));
+      if (lead[2]) extraFilters.push(this._translateExpression(this._whereExpression(lead[2])));
     }
     return { returnSql, extraFilters };
   }

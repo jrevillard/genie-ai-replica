@@ -5210,13 +5210,15 @@ export default {
   font-size: var(--text-xs);
   color: var(--warning);
 }
-/* #2628 — the readOnly hint lines + the suites-pane handoff: the
-   suiteForbiddenStale pattern styled the same way, muted not warning. */
+/* #2628/#2663 — the readOnly hint lines + the suites-pane handoff: the
+   suiteForbiddenStale pattern — block, warning-red, wrapping inside the
+   pane (never a sliver, never muted gray). */
 .okf-headtest__ro-hint,
 .okf-headtest__ro-handoff {
   display: block;
   font-size: var(--text-xs);
-  color: var(--muted);
+  color: var(--danger);
+  overflow-wrap: anywhere;
 }
 /* 1-8d: the Revert-tags panel — same neutral surface as the advice
    panels; the highlight ring marks the tripwire's jump target. */

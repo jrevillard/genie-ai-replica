@@ -2949,6 +2949,7 @@ export default {
         versionSummary: 'Versionu {n} · labang v{latest}'
       },
       publish: {
+        labReadOnlyLead: 'Wizard mu mu no read-only — head nsesa wɔ Testing Lab a wɔbue fii Editor view mu.',
         labReadOnlyHint:
           'Testing Lab a wizard mu mu no read-only — run suites freely; fix affordances (head rebuild, Explain failures, Explain & suggest, Advisor nkyerɛkyerɛ, forbidden tag nsesa) wɔ Testing Lab a wɔbue fii Editor view mu.',
         frontmatterPending: 'Frontmatter tagu draft te nyanga',

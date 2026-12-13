@@ -3025,6 +3025,8 @@ export default {
         versionSummary: '{n} version(s) · dernière v{latest}'
       },
       publish: {
+        labReadOnlyLead:
+          'Lecture seule dans l’assistant — les ajustements de la tête vivent dans le Laboratoire de test ouvert depuis la vue Éditeur.',
         labReadOnlyHint:
           'Le Laboratoire de test de cet assistant est en lecture seule — exécutez les suites librement ; les outils de correction (reconstruction de la tête, expliquer les échecs, expliquer et suggérer, recommandations du Conseiller, modifications des tags interdits) vivent dans le Laboratoire de test ouvert depuis la vue Éditeur.',
         frontmatterPending: 'Balises frontmatter non rédigées',

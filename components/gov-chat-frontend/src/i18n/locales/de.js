@@ -3030,6 +3030,7 @@ export default {
         versionSummary: '{n} Version(en) · neueste v{latest}'
       },
       publish: {
+        labReadOnlyLead: 'Im Assistenten schreibgeschützt — Head-Anpassungen leben im Testing Lab der Editor-Ansicht.',
         labReadOnlyHint:
           'Das Testing Lab in diesem Assistenten ist schreibgeschützt — führen Sie Suiten frei aus; Korrektur-Werkzeuge (Head neu aufbauen, Fehler erklären, Erklären & Vorschlagen, Advisor-Empfehlungen, verbotene Tags bearbeiten) leben im Testing Lab der Editor-Ansicht.',
         frontmatterPending: 'Frontmatter-Tags nicht entworfen',

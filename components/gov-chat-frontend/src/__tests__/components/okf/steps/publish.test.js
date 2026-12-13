@@ -150,29 +150,43 @@ it('#1068: the inline fallbacks and the shipped copy say the same thing', () => 
   const withoutI18n = mountPublish({ repo_id: 'r1', name: 'R', ingested_at: 't' }, { i18n: false });
   expect(withoutI18n.vm.lifecycleRitual).toBe(withI18n.vm.lifecycleRitual);
   expect(withoutI18n.vm.handoffTip).toBe(withI18n.vm.handoffTip);
+  expect(withoutI18n.vm.labRoTip).toBe(withI18n.vm.labRoTip);
   expect(withoutI18n.find('.okf-step__hint').text()).toBe(withI18n.find('.okf-step__hint').text());
 });
 
-it('#2628: the Lab CTA in step 10 is denoted read-only and names the Editor handoff', () => {
-  // step 10 mounts the Testing Lab with :read-only="true" — the launch
-  // point must SAY so (badge) and say where the fix affordances live
-  // (Editor view), or the curator runs suites and hunts for buttons that
-  // are silently absent.
+it('#2663: the read-only notice is a full-width block ABOVE the Lab CTA — never a row sliver', () => {
+  // #2628 shipped the handoff INLINE in the head-badge flex row with
+  // flex:1/min-width:0 — in the wizard's narrow step panel that renders
+  // one word per line, clipped behind the panel edge, forcing a horizontal
+  // scrollbar. The notice must be its OWN block row above the CTA row.
   const w = mountPublish({ repo_id: 'r1', name: 'R', ingested_at: 't' });
   expect(w.find('.okf-step__lab-ro-badge').exists()).toBe(true);
-  const hint = w.find('.okf-step__lab-ro-hint');
-  expect(hint.exists()).toBe(true);
-  expect(hint.text()).toContain('Editor view');
+  const notice = w.find('.okf-step__lab-ro-notice');
+  expect(notice.exists()).toBe(true);
+  // NOT inside the flex row
+  expect(notice.element.closest('.okf-step__head-card')).toBeNull();
+  // and ABOVE it in DOM order
+  const card = w.find('.okf-step__head-card').element;
+  expect(notice.element.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  // two-tier: the visible lead names the Editor view; the enumeration
+  // does NOT sit in the visible sentence
+  expect(notice.text()).toContain('Editor view');
+  expect(notice.text()).not.toContain('forbidden-tag edits');
 });
 
-it('#2628: the shipped copy is NESTED at okf.steps.publish and matches the inline fallback', () => {
-  // the key is okf.steps.publish.labReadOnlyHint — a key parked directly
-  // under steps: is dead (translate() misses, every locale renders the
-  // inline English fallback). The shipped sentence and the inline fallback
-  // must also say the same thing (the #1068 drift class).
+it('#2663: the enumeration lives in the CTA info tip — the lead is short everywhere it ships', () => {
+  // the shipped lead is the SHORT sentence; the long enumeration rides the
+  // tip. The inline fallback and the shipped copy must agree (the #1068
+  // drift class — they drifted once already).
+  expect(typeof en.okf.steps.publish.labReadOnlyLead).toBe('string');
+  expect(en.okf.steps.publish.labReadOnlyLead).toContain('Editor view');
+  expect(en.okf.steps.publish.labReadOnlyLead).not.toContain('forbidden-tag edits');
   expect(typeof en.okf.steps.publish.labReadOnlyHint).toBe('string');
-  expect(en.okf.steps.publish.labReadOnlyHint).toContain('Editor view');
-  const withI18n = mountPublish({ repo_id: 'r1', name: 'R', ingested_at: 't' });
+  expect(en.okf.steps.publish.labReadOnlyHint).toContain('forbidden-tag edits');
+  const w = mountPublish({ repo_id: 'r1', name: 'R', ingested_at: 't' });
+  const tips = w.findAllComponents({ name: 'DsInfoTip' });
+  const tipTexts = tips.map((t) => t.props('text') || '');
+  expect(tipTexts.some((t) => t.includes('forbidden-tag edits'))).toBe(true);
   const withoutI18n = mountPublish({ repo_id: 'r1', name: 'R', ingested_at: 't' }, { i18n: false });
-  expect(withoutI18n.find('.okf-step__lab-ro-hint').text()).toBe(withI18n.find('.okf-step__lab-ro-hint').text());
+  expect(withoutI18n.find('.okf-step__lab-ro-notice').text()).toBe(w.find('.okf-step__lab-ro-notice').text());
 });

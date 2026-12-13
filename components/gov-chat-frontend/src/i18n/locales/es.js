@@ -3015,6 +3015,8 @@ export default {
         versionSummary: '{n} versión(es) · última v{latest}'
       },
       publish: {
+        labReadOnlyLead:
+          'Solo lectura en el asistente — los ajustes del head viven en el Laboratorio de Pruebas abierto desde la vista del Editor.',
         labReadOnlyHint:
           'El Laboratorio de Pruebas de este asistente es de solo lectura — ejecute suites libremente; las herramientas de corrección (reconstrucción del head, explicar fallos, explicar y sugerir, recomendaciones del Asesor, edición de etiquetas prohibidas) viven en el Laboratorio de Pruebas abierto desde la vista del Editor.',
         frontmatterPending: 'Etiquetas frontmatter no redactadas',

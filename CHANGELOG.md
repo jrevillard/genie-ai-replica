@@ -178,6 +178,8 @@ max_cosine, proposal}` — where `max_cosine` is always MEASURED (the run's reco
 
 ### Fixed
 
+- **The admin Users tab shows a true Monthly Active Users count** (#146). The tile was labelled MAU but the number behind it counted a 1-DAY window with an `OR s.active == true` arm — and sessions only flip inactive on an explicit logout, so every session abandoned in a closed tab counted forever and the number grew with no relation to any month. The Users tab now carries the same 30-day distinct-user contract the dashboard MAU card uses (`monthlyActiveUsers`), and the currently-active count keeps its day window WITHOUT the stale-session arm — a session abandoned in a closed tab is not a currently-active user.
+
 - **The wizard step-10 read-only notice renders as a readable red warning, not a clipped
   sliver** (#2663, follow-up to #2628). The handoff sentence shipped INLINE in the
   head-badge flex row with `flex: 1; min-width: 0` — in the wizard's narrow step panel

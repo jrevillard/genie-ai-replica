@@ -246,6 +246,7 @@ describe('AdminDashboardService', () => {
       mockDb.query
         .mockResolvedValueOnce(createMockCursor([50]))
         .mockResolvedValueOnce(createMockCursor([10]))
+        .mockResolvedValueOnce(createMockCursor([8]))
         .mockResolvedValueOnce(createMockCursor([5]))
         .mockResolvedValueOnce(
           createMockCursor([
@@ -256,8 +257,37 @@ describe('AdminDashboardService', () => {
       const result = await adminDashboardService.getUserStats();
       expect(result.totalUsers).toBe(50);
       expect(result.activeUsers).toBe(10);
+      expect(result.monthlyActiveUsers).toBe(8);
       expect(result.newUsers).toBe(5);
       expect(result.users).toHaveLength(1);
+    });
+
+    it('#146: the MAU tile is the true 30-day count — never the stale-session arm', async () => {
+      // The Users-Tab tile is labelled "Monthly Active Users (MAU)" but the
+      // old query counted a 1-DAY window with an `OR s.active == true` arm
+      // that swept in every session abandoned without logout — sessions
+      // only flip inactive on an explicit endSession, so the count grew
+      // without bound and the tile showed a number no month ever had.
+      // The MAU contract is the getSystemHealth one: distinct users with a
+      // session in the last 30 days. Nothing else.
+      mockDb.query
+        .mockResolvedValueOnce(createMockCursor([50]))
+        .mockResolvedValueOnce(createMockCursor([10]))
+        .mockResolvedValueOnce(createMockCursor([8]))
+        .mockResolvedValueOnce(createMockCursor([5]))
+        .mockResolvedValueOnce(createMockCursor([[]]));
+      await adminDashboardService.getUserStats();
+
+      const mauQuery = mockDb.query.mock.calls[2][0];
+      expect(mauQuery).not.toContain('active == true');
+      expect(mauQuery).toContain('30, "day"');
+      expect(mauQuery).toContain('s.startTime >= oneMonthAgo');
+
+      // the CAU keeps its 1-day window but ALSO loses the stale arm — a
+      // session abandoned in a closed tab is not a currently-active user
+      const cauQuery = mockDb.query.mock.calls[1][0];
+      expect(cauQuery).not.toContain('active == true');
+      expect(cauQuery).toContain('1, "day"');
     });
 
     it('should throw when not initialized', async () => {

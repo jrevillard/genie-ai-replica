@@ -463,18 +463,39 @@ class AdminDashboardService {
       const userCount = await userCountCursor.next();
       logger.debug(`Total users: ${userCount}`);
 
-      logger.debug('Fetching active users in the last day');
+      // #146 — "currently active" means a session STARTED today. The old
+      // `OR s.active == true` arm counted every session abandoned without
+      // an explicit logout (sessions only flip inactive on endSession), so
+      // the count grew without bound and the tile showed a number no day
+      // ever had.
+      logger.debug('Fetching currently active users (sessions started in the last day)');
       const activeUsersCursor = await this.db.query(`
         LET oneDayAgo = DATE_SUBTRACT(DATE_NOW(), 1, "day")
         RETURN LENGTH(
           FOR s IN sessions
-            FILTER s.startTime >= oneDayAgo OR s.active == true
+            FILTER s.startTime >= oneDayAgo
             COLLECT userId = s.userId
             RETURN 1
         )
       `);
       const activeUsers = await activeUsersCursor.next();
-      logger.debug(`Active users: ${activeUsers}`);
+      logger.debug(`Currently active users: ${activeUsers}`);
+
+      // #146 — the Users-Tab tile is labelled MAU: give it the SAME
+      // 30-day distinct-user contract getSystemHealth's MAU tile uses,
+      // instead of letting a daily number wear a monthly label.
+      logger.debug('Fetching unique monthly active users (last 30 days)');
+      const mauCursor = await this.db.query(`
+        LET oneMonthAgo = DATE_SUBTRACT(DATE_NOW(), 30, "day")
+        RETURN LENGTH(
+          FOR s IN sessions
+            FILTER s.startTime >= oneMonthAgo
+            COLLECT userId = s.userId
+            RETURN 1
+        )
+      `);
+      const monthlyActiveUsers = await mauCursor.next();
+      logger.debug(`Unique Monthly Active Users (MAUs): ${monthlyActiveUsers}`);
 
       logger.debug('Fetching new users in the last month');
       const newUsersCursor = await this.db.query(`
@@ -508,6 +529,7 @@ class AdminDashboardService {
       const response = {
         totalUsers: userCount,
         activeUsers,
+        monthlyActiveUsers,
         newUsers,
         users
       };

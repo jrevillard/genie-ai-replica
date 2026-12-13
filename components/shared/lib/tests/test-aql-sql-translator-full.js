@@ -1271,6 +1271,13 @@ const testSuite = [
     expectedSql: `UPDATE users SET x = 1 WHERE b == 2 LIMIT 5 RETURN BEFORE`
   },
   {
+    description: '[#2577-22] options after && || ! is an operand, not an OPTIONS clause (#2577)',
+    // AQL spells AND/OR/NOT as &&/||/! too: the operand-operator set must
+    // hold the alternative spellings.
+    aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users FILTER u.a == 1 && options || !options`,
+    expectedSql: `UPDATE users SET x = 1 WHERE a == 1 && options || !options`
+  },
+  {
     description: '[#2581-10] a LET after a LIMIT is hoisted, not refused (#2581)',
     // LET is row-wise: the WITH alias filters nothing, the LIMIT still
     // bounds the FROM stream.

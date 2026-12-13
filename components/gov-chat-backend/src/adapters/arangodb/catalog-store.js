@@ -4,11 +4,12 @@
 // keeps its validation, merge-vs-replace policy and logging.
 const { aql } = require('arangojs');
 const { drain } = require('./cursor');
+const { COLLECTIONS } = require('./collections');
 const { documentKey, strictDocumentKey } = require('./document-key');
 const { inTransaction } = require('./transaction');
 const { localeKey, localeFilter } = require('../../domain/catalog/locale');
 const { escapeLikePattern } = require('./like-pattern');
-const { isExpectedAbsence } = require('../../../shared-lib/arango-absence');
+const { notFoundOr } = require('./absence');
 const { NotFoundError, ValidationError } = require('../../domain/errors');
 
 /**
@@ -82,13 +83,9 @@ function createCatalogStore({ getDb }) {
     try {
       return await db.collection(collectionName).remove(key);
     } catch (error) {
-      if (!isExpectedAbsence(error)) throw error;
-      const absence = new NotFoundError(`${label} ${key} not found`);
-      absence.cause = error;
-      // The retry wrapper grades by errorNum: a routine miss must not log
-      // at ERROR.
-      absence.errorNum = error.errorNum;
-      throw absence;
+      // The driver error rides as `cause`: a remove-side miss is a race worth
+      // naming, and the retry wrapper must not log it at ERROR.
+      throw notFoundOr(error, `${label} ${key} not found`, { cause: true });
     }
   };
 
@@ -97,8 +94,8 @@ function createCatalogStore({ getDb }) {
     try {
       document = await getDb().collection(collectionName).document(documentKey(key));
     } catch (error) {
-      if (isExpectedAbsence(error)) throw new NotFoundError(`${label} ${key} not found`);
-      throw error;
+      // A probe: no cause, there is no race to name.
+      throw notFoundOr(error, `${label} ${key} not found`);
     }
     // The ArcadeDB adapter resolves a missing row as undefined.
     if (!document) throw new NotFoundError(`${label} ${key} not found`);
@@ -122,7 +119,7 @@ function createCatalogStore({ getDb }) {
     async findCategoryWithServices(categoryId, locale) {
       // Only the collection's own prefix is accepted: a copied multi-segment id
       // must be a miss, not another category.
-      const categoryKey = strictDocumentKey(categoryId, 'serviceCategories');
+      const categoryKey = strictDocumentKey(categoryId, COLLECTIONS.SERVICE_CATEGORIES);
       if (categoryKey === null) return null;
       const cursor = await getDb().query(aql`
         LET category = DOCUMENT(${'serviceCategories/' + categoryKey})
@@ -386,11 +383,15 @@ function createCatalogStore({ getDb }) {
     },
 
     async findCategory(categoryKey) {
-      return documentOr404('serviceCategories', strictKey(categoryKey, 'serviceCategories', 'Category'), 'Category');
+      return documentOr404(
+        COLLECTIONS.SERVICE_CATEGORIES,
+        strictKey(categoryKey, COLLECTIONS.SERVICE_CATEGORIES, 'Category'),
+        'Category'
+      );
     },
 
     async findService(serviceKey) {
-      return documentOr404('services', strictKey(serviceKey, 'services', 'Service'), 'Service');
+      return documentOr404(COLLECTIONS.SERVICES, strictKey(serviceKey, COLLECTIONS.SERVICES, 'Service'), 'Service');
     },
 
     // The collection and the field are literal on purpose: the ArcadeDB
@@ -399,7 +400,7 @@ function createCatalogStore({ getDb }) {
     async findCategoryTranslations(categoryKey) {
       return all(aql`
         FOR trans IN serviceCategoryTranslations
-          FILTER trans.serviceCategoryId == ${strictKey(categoryKey, 'serviceCategories', 'Category')}
+          FILTER trans.serviceCategoryId == ${strictKey(categoryKey, COLLECTIONS.SERVICE_CATEGORIES, 'Category')}
           RETURN { lang: LOWER(trans.languageCode), text: trans.translation }
       `);
     },
@@ -407,13 +408,13 @@ function createCatalogStore({ getDb }) {
     async findServiceTranslations(serviceKey) {
       return all(aql`
         FOR trans IN serviceTranslations
-          FILTER trans.serviceId == ${strictKey(serviceKey, 'services', 'Service')}
+          FILTER trans.serviceId == ${strictKey(serviceKey, COLLECTIONS.SERVICES, 'Service')}
           RETURN { lang: LOWER(trans.languageCode), text: trans.translation }
       `);
     },
 
     async saveCategoryTranslations(categoryId, translations, englishName, options) {
-      const categoryKey = strictKey(categoryId, 'serviceCategories', 'Category');
+      const categoryKey = strictKey(categoryId, COLLECTIONS.SERVICE_CATEGORIES, 'Category');
       const { replace = false } = options || {};
       return upsertTranslations(
         'serviceCategoryTranslations',
@@ -426,9 +427,16 @@ function createCatalogStore({ getDb }) {
     },
 
     async saveServiceTranslations(serviceId, translations, englishName, options) {
-      const serviceKey = strictKey(serviceId, 'services', 'Service');
+      const serviceKey = strictKey(serviceId, COLLECTIONS.SERVICES, 'Service');
       const { replace = false } = options || {};
-      return upsertTranslations('serviceTranslations', 'serviceId', serviceKey, translations, englishName, replace);
+      return upsertTranslations(
+        COLLECTIONS.SERVICE_TRANSLATIONS,
+        'serviceId',
+        serviceKey,
+        translations,
+        englishName,
+        replace
+      );
     },
 
     // --- catalog structure writes: order, documents and edges ---------------
@@ -442,7 +450,7 @@ function createCatalogStore({ getDb }) {
       const db = getDb();
       // One unit (not isolated: two concurrent appends can still read the
       // same MAX(order); the tree has no tie-break - pre-existing).
-      return inTransaction(db, ['serviceCategories'], async (trx) => {
+      return inTransaction(db, [COLLECTIONS.SERVICE_CATEGORIES], async (trx) => {
         const order = await trx.step(async () => {
           const cursor = await db.query(aql`
             FOR c IN serviceCategories
@@ -451,14 +459,14 @@ function createCatalogStore({ getDb }) {
           `);
           return ((await cursor.next()) || 0) + 1;
         });
-        return trx.step(() => db.collection('serviceCategories').save({ order, nameEN }));
+        return trx.step(() => db.collection(COLLECTIONS.SERVICE_CATEGORIES).save({ order, nameEN }));
       });
     },
 
     async appendService(categoryId, nameEN) {
       const db = getDb();
-      const key = strictKey(categoryId, 'serviceCategories', 'Category');
-      return inTransaction(db, ['services', 'categoryServices'], async (trx) => {
+      const key = strictKey(categoryId, COLLECTIONS.SERVICE_CATEGORIES, 'Category');
+      return inTransaction(db, [COLLECTIONS.SERVICES, COLLECTIONS.CATEGORY_SERVICES], async (trx) => {
         const order = await trx.step(async () => {
           const cursor = await db.query(aql`
             FOR edge IN categoryServices
@@ -468,9 +476,9 @@ function createCatalogStore({ getDb }) {
           `);
           return ((await cursor.next()) || 0) + 1;
         });
-        const saved = await trx.step(() => db.collection('services').save({ categoryId: key, nameEN }));
+        const saved = await trx.step(() => db.collection(COLLECTIONS.SERVICES).save({ categoryId: key, nameEN }));
         await trx.step(() =>
-          db.collection('categoryServices').save({
+          db.collection(COLLECTIONS.CATEGORY_SERVICES).save({
             _from: `serviceCategories/${key}`,
             _to: `services/${saved._key}`,
             order
@@ -482,14 +490,14 @@ function createCatalogStore({ getDb }) {
 
     async renameCategory(categoryKey, nameEN) {
       return getDb()
-        .collection('serviceCategories')
-        .update(strictKey(categoryKey, 'serviceCategories', 'Category'), { nameEN });
+        .collection(COLLECTIONS.SERVICE_CATEGORIES)
+        .update(strictKey(categoryKey, COLLECTIONS.SERVICE_CATEGORIES, 'Category'), { nameEN });
     },
 
     async renameService(serviceKey, nameEN) {
       return getDb()
-        .collection('services')
-        .update(strictKey(serviceKey, 'services', 'Service'), { nameEN });
+        .collection(COLLECTIONS.SERVICES)
+        .update(strictKey(serviceKey, COLLECTIONS.SERVICES, 'Service'), { nameEN });
     },
 
     // The cascade delete of a category: every row that hangs off it goes
@@ -500,20 +508,20 @@ function createCatalogStore({ getDb }) {
     // edges, then the document.
     async deleteCategoryGraph(categoryKey) {
       const db = getDb();
-      const key = strictKey(categoryKey, 'serviceCategories', 'Category');
+      const key = strictKey(categoryKey, COLLECTIONS.SERVICE_CATEGORIES, 'Category');
       const categoryId = `serviceCategories/${key}`;
 
       // One unit: the whole cascade commits or nothing does.
       return inTransaction(
         db,
         [
-          'serviceTranslations',
-          'serviceTranslationsEdge',
-          'categoryServices',
-          'services',
+          COLLECTIONS.SERVICE_TRANSLATIONS,
+          COLLECTIONS.SERVICE_TRANSLATIONS_EDGE,
+          COLLECTIONS.CATEGORY_SERVICES,
+          COLLECTIONS.SERVICES,
           'serviceCategoryTranslations',
           'serviceCategoryTranslationsEdge',
-          'serviceCategories'
+          COLLECTIONS.SERVICE_CATEGORIES
         ],
         async (trx) => {
           await trx.step(() =>
@@ -575,7 +583,7 @@ function createCatalogStore({ getDb }) {
       `)
           );
 
-          return trx.step(() => removeOr404(db, 'serviceCategories', key, 'Category'));
+          return trx.step(() => removeOr404(db, COLLECTIONS.SERVICE_CATEGORIES, key, 'Category'));
         }
       );
     },
@@ -584,13 +592,18 @@ function createCatalogStore({ getDb }) {
     // edges, the category edge, then the document.
     async deleteServiceGraph(serviceKey) {
       const db = getDb();
-      const key = strictKey(serviceKey, 'services', 'Service');
+      const key = strictKey(serviceKey, COLLECTIONS.SERVICES, 'Service');
       const serviceId = `services/${key}`;
 
       // One unit: the whole cascade commits or nothing does.
       return inTransaction(
         db,
-        ['serviceTranslations', 'serviceTranslationsEdge', 'categoryServices', 'services'],
+        [
+          COLLECTIONS.SERVICE_TRANSLATIONS,
+          COLLECTIONS.SERVICE_TRANSLATIONS_EDGE,
+          COLLECTIONS.CATEGORY_SERVICES,
+          COLLECTIONS.SERVICES
+        ],
         async (trx) => {
           await trx.step(() =>
             db.query(aql`
@@ -613,7 +626,7 @@ function createCatalogStore({ getDb }) {
                 REMOVE edge IN categoryServices
             `)
           );
-          return trx.step(() => removeOr404(db, 'services', key, 'Service'));
+          return trx.step(() => removeOr404(db, COLLECTIONS.SERVICES, key, 'Service'));
         }
       );
     }

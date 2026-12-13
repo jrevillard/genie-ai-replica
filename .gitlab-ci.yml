@@ -5738,12 +5738,15 @@ chart:lint:
     # have reached: the branch's fork point, or the merge request's diff
     # base. The bound is ADAPTIVE — the gate says "out of reach" (exit
     # 3) and the job deepens and asks again — so this number is the
-    # budget that deepening spends, not where it starts. The loop issues
-    # two deepens per round (the branch tips, whose chains the
-    # fork-point scan reads, and the checkout's own chain, the range's
-    # upper end) and BOTH count against it: it is the volume the job
-    # fetches, not one chain's depth. Measured cost of the fetch
-    # volume: ~65 MB at 200, ~86 MB at 500.
+    # budget that deepening spends, not where it starts.
+    #
+    # The bound is a DEPTH, not a download volume: `--deepen=N` cannot
+    # limit a ref that has no shallow boundary yet (a freshly fetched
+    # branch arrives with its whole history), so a fetch the block did
+    # NOT make by name is not what this number describes. The counter
+    # follows the DEEPEST chain the loop deepens — the merge request's
+    # two chains each gain one step per round, the branch pipeline's
+    # two deepens land on the checkout's own chain and it gains two.
     CHART_HISTORY_MAX_DEPTH: "500"
   before_script:
     - apk add --no-cache curl bash tar python3 py3-yaml py3-pytest
@@ -6373,13 +6376,20 @@ chart:lint:
     # green without them. Only a FAILURE exits, and then the job is red
     # anyway.
     - |
+      # A subshell: `set -u` is scoped to it, so a later script item of
+      # this job (GitLab runs them all in ONE shell) is not left with an
+      # unset-variable trap it did not ask for.
+      (
       set -u
       # The depth the fetched history has reached: the job's own first
       # fetch (CHART_HISTORY_DEPTH) plus what the loop adds. The loop
-      # issues two deepens per round — the branch tips, whose chains the
-      # fork-point scan reads, and the checkout's own chain, the range's
-      # upper end — and in a branch pipeline BOTH land on the same
-      # chain, so the counter follows the deepest one and counts both.
+      # deepens the chains the job's fetch block fetched — the target
+      # branch's chain (the merge request's diff base sits in it) and
+      # this checkout's own chain (the range's upper end) — and each
+      # deepen applies to ONE chain, so the counter follows the
+      # DEEPEST one: +step per round in a merge-request pipeline, and
+      # +2*step in a branch pipeline, where both deepens land on the
+      # checkout's own chain (it is one of the branch tips).
       depth="${CHART_HISTORY_DEPTH:-200}"
       step=50
       max="${CHART_HISTORY_MAX_DEPTH:-500}"
@@ -6406,17 +6416,41 @@ chart:lint:
         fi
         # The counter follows what the fetches apply: a counter that
         # read less than the job fetched would let the bound pass while
-        # the history grew past it.
-        if [ $((depth + 2 * step)) -gt "$max" ]; then
+        # the history grew past it. Each deepen applies to ONE chain,
+        # so the bound follows the deepest chain: the merge request's
+        # two chains each gain one step, the branch pipeline's two
+        # deepens land on the checkout's own chain (it is one of the
+        # branch tips) and it gains two.
+        per_round=1
+        if [ -z "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ]; then
+          per_round=2
+        fi
+        if [ $((depth + per_round * step)) -gt "$max" ]; then
           echo "the chart version gate could not read this change's commit range within ${max} commits of history." >&2
           echo "  Either the range's bound (the merge request's diff base, or the branch's fork point) sits deeper than this bound — raise CHART_HISTORY_MAX_DEPTH — or it does not lie on this change's line at all, and no depth of history puts it there: raising the knob cannot help for that cause." >&2
           exit 1
         fi
-        depth=$((depth + 2 * step))
-        git fetch --quiet --deepen="$step" origin "+refs/heads/*:refs/remotes/origin/*" || true
+        depth=$((depth + per_round * step))
+        # Deepen the chains the job's OWN fetch block fetched — the
+        # target branch's chain (the diff base sits in it, and for a
+        # merge request from a fork that chain lives in the TARGET
+        # project, not in origin) and this checkout's own chain (the
+        # merge result's second parent). Deepening a chain the block
+        # never fetched would move no history the gate reads.
+        target="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}"
+        if [ -n "$target" ]; then
+          refspec="+refs/heads/$target:refs/remotes/origin/chart-target"
+          git fetch --quiet --deepen="$step" origin "$refspec" \
+            || git fetch --quiet --deepen="$step" "${CI_SERVER_URL}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
+            || git fetch --quiet --deepen="$step" "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
+            || true
+        else
+          git fetch --quiet --deepen="$step" origin "+refs/heads/*:refs/remotes/origin/*" || true
+        fi
         git fetch --quiet --deepen="$step" origin "$CI_COMMIT_SHA" || true
         step=$((step * 2))
       done
+      )
     # Clearing a block must never crash the render. Helm's `null`
     # DELETES a key, so a cleared block turns the tier it controls OFF
     # (the same meaning as `enabled: false`) — and the chart degrades to

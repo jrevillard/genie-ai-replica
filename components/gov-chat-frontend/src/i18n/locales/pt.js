@@ -2841,6 +2841,8 @@ export default {
       secureFinish: 'Proteger e concluir'
     },
     steps: {
+      labReadOnlyHint:
+        'O Laboratório de Testes deste assistente é somente leitura — execute suítes livremente; as funções de correção (explicar falhas, Consultor, geração de suítes) ficam no Laboratório de Testes aberto da vista do Editor.',
       entry: {
         createdHint: 'Repositório criado — renomeie-o depois no editor.',
         title: 'Nome do repositório e área temática',
@@ -3517,6 +3519,9 @@ export default {
       }
     },
     testingLab: {
+      readOnlyBadge: 'somente leitura',
+      readOnlyHint:
+        'Somente leitura — este controle é uma função de edição; abra o Laboratório de Testes da vista do Editor para usá-lo.',
       guide: {
         open: 'Como funciona o Laboratório de testes'
       },
@@ -3926,6 +3931,8 @@ export default {
         generationShortfallStalled:
           'Foram geradas {got} de {want} positivas — o gerador parou no meio da geração. Gere novamente se a cobertura importar.',
         generationFailed: 'Geração FALHOU — a chamada ao modelo não foi concluída ({error}).',
+        readOnlyHandoff:
+          'Laboratório somente leitura — você pode executar suítes aqui; os ajustes adicionais do head (explicar falhas, recomendações do Consultor, edição de tags proibidas, regeneração de suítes) acontecem no Laboratório de Testes aberto da vista do Editor.',
         staleSnapshot:
           'As tags mudaram desde que esta suíte foi gerada — gere novamente para obter linhas proibidas atualizadas.',
         ledger: {

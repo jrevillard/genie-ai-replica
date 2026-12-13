@@ -178,6 +178,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The wizard's Testing Lab says it is read-only** (#2628, seen live 2026-12-13: a curator
+  ran suites from wizard step 10, both legs failed, and the fix affordances — Explain
+  failures, Advisor — were silently absent with no hint why). Step 10's launch point now
+  carries a read-only badge and a handoff sentence (fix affordances live in the Testing Lab
+  launched from the Editor view), the dialog wears the badge and repeats the handoff in its
+  Suites & analytics pane, and every control `readOnly` suppresses (Explain failures,
+  Advisor, suite generation) renders a muted hint line instead of vanishing — the
+  `suiteForbiddenStale` "say it, don't hide it" pattern. Editable-surface Labs unchanged.
+  Copy ships in all 14 locales.
+
 - **The Testing Lab suite generation recovers truncated rows instead of discarding them**
   (#2619, follow-up to #2589). The token-budget formula undercounted (~34 tokens/row measured
   ~44-50 on the served model), so every large generation call came back cut mid-JSON and the

@@ -2825,6 +2825,8 @@ export default {
       secureFinish: 'Dhamini na maliza'
     },
     steps: {
+      labReadOnlyHint:
+        'Testing Lab ya mchawi huyu ni ya kusoma tu — endesha suite kwa uhuru; vipengele vya urekebishaji (kufafanua makosa, Advisor, utengenezaji wa suite) viko kwenye Testing Lab iliyofunguliwa kutoka kwa mwonekano wa Mhariri.',
       entry: {
         createdHint: 'Hazina imeundwa — badilisha jina lake baadaye kutoka kwenye mhariri.',
         title: 'Jina la ghala & eneo la mada',
@@ -3499,6 +3501,9 @@ export default {
       }
     },
     testingLab: {
+      readOnlyBadge: 'kusoma tu',
+      readOnlyHint:
+        'Kusoma tu — kidhibiti hiki ni kipengele cha kuhariri; fungua Testing Lab kutoka kwa mwonekano wa Mhariri ili kikitumia.',
       guide: {
         open: 'Jinsi Lab ya Majaribio inavyofanya kazi'
       },
@@ -3900,6 +3905,8 @@ export default {
         generationShortfallStalled:
           'Zimetengenezwa {got} kati ya {want} chanya — kizazi kimesimama katikati. Tengeneza tena ikiwa utambulisho ni muhimu.',
         generationFailed: 'Utengenezaji UMEFELI — mwito wa modeli haukukamilika ({error}).',
+        readOnlyHandoff:
+          'Lab ya kusoma tu — unaweza kuendesha suite hapa; marekebisho mengine ya kichwa (kufafanua makosa, mapendekezo ya Advisor, kuhariri lebo zilizozuiwa, kutengeneza suite tena) hufanyika kwenye Testing Lab iliyofunguliwa kutoka kwa mwonekano wa Mhariri.',
         staleSnapshot: 'Lebo zimebadilika tangu suite hii itengenezwe — tengeneza upya kwa safu mpya za zuio.',
         ledger: {
           title: 'Rekodi ya marekebisho',

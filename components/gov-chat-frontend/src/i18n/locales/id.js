@@ -2829,6 +2829,8 @@ export default {
       secureFinish: 'Amankan dan selesaikan'
     },
     steps: {
+      labReadOnlyHint:
+        'Testing Lab di wizard ini hanya baca — jalankan suite dengan bebas; fitur perbaikan (jelaskan kegagalan, Advisor, pembuatan suite) ada di Testing Lab yang dibuka dari tampilan Editor.',
       entry: {
         createdHint: 'Repositori dibuat — ganti namanya nanti dari editor.',
         title: 'Nama repositori & bidang subjek',
@@ -3500,6 +3502,9 @@ export default {
       }
     },
     testingLab: {
+      readOnlyBadge: 'hanya baca',
+      readOnlyHint:
+        'Hanya baca — kontrol ini adalah fitur penyuntingan; buka Testing Lab dari tampilan Editor untuk menggunakannya.',
       guide: {
         open: 'Cara kerja Testing Lab'
       },
@@ -3903,6 +3908,8 @@ export default {
         generationShortfallStalled:
           'Menghasilkan {got} dari {want} positif — generator berhenti di tengah proses. Buat ulang jika cakupan penting.',
         generationFailed: 'Generasi GAGAL — panggilan model tidak selesai ({error}).',
+        readOnlyHandoff:
+          'Lab hanya baca — Anda dapat menjalankan suite di sini; penyesuaian head lebih lanjut (jelaskan kegagalan, rekomendasi Advisor, pengeditan tag terlarang, regenerasi suite) dilakukan di Testing Lab yang dibuka dari tampilan Editor.',
         staleSnapshot: 'Tag berubah sejak suite ini dibuat — buat ulang untuk baris terlarang yang terbaru.',
         ledger: {
           title: 'Buku besar suntingan',

@@ -1971,6 +1971,9 @@ export default {
       }
     },
     testingLab: {
+      readOnlyBadge: 'read-only',
+      readOnlyHint:
+        'Read-only — this control is an edit affordance; launch the Testing Lab from the Editor view to use it.',
       guide: {
         open: 'How the Testing Lab works'
       },
@@ -2373,6 +2376,8 @@ export default {
         generationShortfallStalled:
           'Generated {got} of {want} positives — the generator stalled mid-generation. Regenerate if the coverage matters.',
         generationFailed: 'Generation FAILED — the model call did not complete ({error}).',
+        readOnlyHandoff:
+          'Read-only Lab — you can run suites here; further head adjustments (Explain failures, Advisor recommendations, forbidden-tag edits, suite regeneration) happen in the Testing Lab launched from the Editor view.',
         staleSnapshot: 'Tags changed since this suite was generated — regenerate for fresh forbidden rows.',
         ledger: {
           title: 'Applied-edit ledger',
@@ -4112,6 +4117,8 @@ export default {
       secureFinish: 'Secure and Finish'
     },
     steps: {
+      labReadOnlyHint:
+        'The Testing Lab in this wizard is read-only — run suites freely; fix affordances (Explain failures, Advisor, suite generation) live in the Testing Lab launched from the Editor view.',
       entry: {
         createdHint: 'Repository created — rename it later from the editor.',
         title: 'Repository name & subject area',

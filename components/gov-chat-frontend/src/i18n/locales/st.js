@@ -2843,6 +2843,8 @@ export default {
       secureFinish: 'Sireletsa ebe o qetela'
     },
     steps: {
+      labReadOnlyHint:
+        'Testing Lab ea wizard ena ke ea ho bala feela — matha li-suite ka lokhozo; litsireletso (hlalosa mathata, Advisor, tlhahiso ea li-suite) li Testing Lab e buloeng ho tsoa pono ya Mohariri.',
       entry: {
         createdHint: 'Repo e thehiloe — o ka e reha lebitso le lecha hamorao ho tloha ho editor.',
         title: 'Lebitso la polokelo & sebaka sa taba',
@@ -3521,6 +3523,9 @@ export default {
       }
     },
     testingLab: {
+      readOnlyBadge: 'bala feela',
+      readOnlyHint:
+        'Ke ho bala feela — tšebeletso ena ke ea ho lokisa; bula Testing Lab ho tsoa pono ya Mohariri ho e sebelisa.',
       guide: {
         open: 'Mokgwa oo Lab ya Lihlooho o sebetsang ka ona'
       },
@@ -3926,6 +3931,8 @@ export default {
         generationShortfallStalled:
           'Hlahilwe {got} ea {want} tse ntle — mohlahisi o emetse hara pepelo. Hlahisa hape haeba phehello ea bohlokoa.',
         generationFailed: 'Papelofetso E FETOSETSE — ketsetso ea mohlala ha e ea phethahala ({error}).',
+        readOnlyHandoff:
+          'Lab ya ho bala feela — o ka matha li-suite mona; litokiso tse ling tsa hlooho (hlalosa mathata, litolelo tsa Advisor, litokiso tsa li-tags tse thibetsoeng, ho hirolla li-suite) etsahala Testing Lab e buloeng ho tsoa pono ya Mohariri.',
         staleSnapshot:
           'Ditag li fetotsoe ho tloha ha suite ena e hlahisitsoe — hlahisa hape bakeng sa mela e ncha ea thibelo.',
         ledger: {

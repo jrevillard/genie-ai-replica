@@ -76,6 +76,12 @@
         <DsPill v-if="labelsStale" variant="warning">
           {{ translate('okf.testingLab.badge.labelsStale', 'Labels stale — re-ingest to apply') }}
         </DsPill>
+        <!-- #2628 — the wizard mount is read-only: SAY so. A curator who
+             opens this Lab from step 10 must know before running that it
+             is a viewer, not that fix affordances are silently missing. -->
+        <DsPill v-if="readOnly" variant="info" class="okf-headtest__ro-badge">
+          {{ translate('okf.testingLab.readOnlyBadge', 'read-only') }}
+        </DsPill>
       </span>
     </p>
 
@@ -147,6 +153,17 @@
             )
           }}
         </p>
+        <!-- #2628 — say it, don't hide it: the readOnly suppression of a
+             fix affordance leaves a hint line (the suiteForbiddenStale
+             pattern), never an empty comment node. -->
+        <span v-if="readOnly" class="okf-headtest__ro-hint">
+          {{
+            translate(
+              'okf.testingLab.readOnlyHint',
+              'Read-only — this control is an edit affordance; launch the Testing Lab from the Editor view to use it.'
+            )
+          }}
+        </span>
         <div v-if="!readOnly" class="okf-headtest__pane-actions">
           <DsButton variant="secondary" small :disabled="busy" @click="onRebuild">
             {{ translate('okf.testingLab.head.rebuild', 'Rebuild head') }}
@@ -518,6 +535,18 @@
 
       <!-- ─────────────────────── TAB 3: SUITES ─────────────────────── -->
       <div v-show="tab === 'suites'" class="okf-headtest__pane" data-test-id="okf-lab-pane-suites">
+        <!-- #2628 — the handoff reads BEFORE any suite exists: the run
+             button below is deliberately ungated, so a curator can run in
+             the wizard and only then learn the fix affordances live in
+             the Editor-view Lab. -->
+        <span v-if="readOnly" class="okf-headtest__ro-handoff">
+          {{
+            translate(
+              'okf.testingLab.suites.readOnlyHandoff',
+              'Read-only Lab — you can run suites here; further head adjustments (Explain failures, Advisor recommendations, forbidden-tag edits, suite regeneration) happen in the Testing Lab launched from the Editor view.'
+            )
+          }}
+        </span>
         <!-- 1-8f: optional suite name — lands on the suite doc and renders
              in the Saved-suites table (the key stays the identity). -->
         <div class="okf-headtest__pane-actions">
@@ -1093,6 +1122,14 @@
                the Explain button must not vanish exactly when the added
                tags suppress the repo's own subject). Hidden in the wizard
                (readOnly — the fix writes tags). -->
+          <span v-if="readOnly" class="okf-headtest__ro-hint">
+            {{
+              translate(
+                'okf.testingLab.readOnlyHint',
+                'Read-only — this control is an edit affordance; launch the Testing Lab from the Editor view to use it.'
+              )
+            }}
+          </span>
           <div v-if="!readOnly && hasExplainableFailures" class="okf-headtest__pane-actions">
             <DsButton
               variant="secondary"
@@ -1122,6 +1159,14 @@
           <!-- 1-8d: the COMPREHENSIVE advisor — every query class across
                recent runs, simulated against the gate before anything is
                recommended. Independent of the per-run batch advice. -->
+          <span v-if="readOnly" class="okf-headtest__ro-hint">
+            {{
+              translate(
+                'okf.testingLab.readOnlyHint',
+                'Read-only — this control is an edit affordance; launch the Testing Lab from the Editor view to use it.'
+              )
+            }}
+          </span>
           <div v-if="!readOnly" class="okf-headtest__pane-actions">
             <DsButton variant="secondary" small :disabled="busy !== null || advisorLoading" @click="onRecommend">
               {{ translate('okf.testingLab.advisor.run', 'Advisor: recommend tag changes') }}

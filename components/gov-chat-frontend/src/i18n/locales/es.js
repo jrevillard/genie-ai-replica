@@ -2846,6 +2846,8 @@ export default {
       secureFinish: 'Asegurar y finalizar'
     },
     steps: {
+      labReadOnlyHint:
+        'El Laboratorio de Pruebas de este asistente es de solo lectura — ejecute suites con libertad; las funciones de corrección (explicar fallos, Asesor, generación de suites) viven en el Laboratorio de Pruebas abierto desde la vista del Editor.',
       entry: {
         createdHint: 'Repositorio creado — renómbrelo más tarde desde el editor.',
         title: 'Nombre del repositorio y área temática',
@@ -3528,6 +3530,9 @@ export default {
       }
     },
     testingLab: {
+      readOnlyBadge: 'solo lectura',
+      readOnlyHint:
+        'Solo lectura — este control es una función de edición; abra el Laboratorio de Pruebas desde la vista del Editor para usarlo.',
       guide: {
         open: 'Cómo funciona el Laboratorio de pruebas'
       },
@@ -3939,6 +3944,8 @@ export default {
         generationShortfallStalled:
           'Se generaron {got} de {want} positivas — el generador se detuvo a mitad de generación. Regenere si la cobertura importa.',
         generationFailed: 'Generación FALLIDA — la llamada al modelo no se completó ({error}).',
+        readOnlyHandoff:
+          'Laboratorio de solo lectura — aquí puede ejecutar suites; los ajustes adicionales del head (explicar fallos, recomendaciones del Asesor, edición de etiquetas prohibidas, regeneración de suites) se hacen en el Laboratorio de Pruebas abierto desde la vista del Editor.',
         staleSnapshot:
           'Las etiquetas cambiaron desde que se generó esta suite — regenere para obtener filas prohibidas actualizadas.',
         ledger: {

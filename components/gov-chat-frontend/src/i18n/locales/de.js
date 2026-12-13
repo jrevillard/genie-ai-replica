@@ -2857,6 +2857,8 @@ export default {
       secureFinish: 'Sichern und Abschließen'
     },
     steps: {
+      labReadOnlyHint:
+        'Das Testing Lab in diesem Assistenten ist schreibgeschützt — Suiten laufen frei; Korrekturfunktionen (Fehler erklären, Advisor, Suitenerzeugung) liegen im Testing Lab der Editor-Ansicht.',
       entry: {
         createdHint: 'Repository erstellt — benennen Sie es später im Editor um.',
         title: 'Repository-Name & Themenbereich',
@@ -3543,6 +3545,9 @@ export default {
       }
     },
     testingLab: {
+      readOnlyBadge: 'schreibgeschützt',
+      readOnlyHint:
+        'Schreibgeschützt — dieses Element ist eine Bearbeitungsfunktion; öffnen Sie das Testing Lab aus der Editor-Ansicht, um es zu nutzen.',
       guide: {
         open: 'So funktioniert das Testlabor'
       },
@@ -3956,6 +3961,8 @@ export default {
         generationShortfallStalled:
           '{got} von {want} Positiven erzeugt — der Generator ist mittendrin stecken geblieben. Neu erzeugen, wenn die Abdeckung zählt.',
         generationFailed: 'Generierung FEHLGESCHLAGEN — der Modellaufruf wurde nicht abgeschlossen ({error}).',
+        readOnlyHandoff:
+          'Schreibgeschütztes Lab — Suiten können Sie hier ausführen; weitere Head-Anpassungen (Fehler erklären, Advisor-Empfehlungen, verbotene Tags bearbeiten, Suiten neu erzeugen) geschehen im Testing Lab der Editor-Ansicht.',
         staleSnapshot:
           'Die Tags wurden seit der Erzeugung dieser Suite geändert — für aktuelle verbotene Zeilen neu erzeugen.',
         ledger: {

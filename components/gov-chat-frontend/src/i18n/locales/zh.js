@@ -2729,6 +2729,8 @@ export default {
       secureFinish: '保护并完成'
     },
     steps: {
+      labReadOnlyHint:
+        '此向导中的测试实验室为只读 — 可自由运行测试套件；修复功能（解释失败、顾问、套件生成）位于从编辑器视图打开的测试实验室中。',
       entry: {
         createdHint: '仓库已创建——稍后可在编辑器中重命名。',
         title: '知识库名称与主题领域',
@@ -3372,6 +3374,8 @@ export default {
       }
     },
     testingLab: {
+      readOnlyBadge: '只读',
+      readOnlyHint: '只读 — 此控件是编辑功能；请从编辑器视图打开测试实验室来使用它。',
       guide: {
         open: '测试实验室工作原理'
       },
@@ -3733,6 +3737,8 @@ export default {
         tripwireRevert: '查看回滚选项',
         generationShortfall: '已生成 {got}/{want} 条正向用例——生成器未达目标。若覆盖重要请重新生成。',
         generationShortfallStalled: '已生成 {got}/{want} 条正向用例——生成器中途停滞。若覆盖重要请重新生成。',
+        readOnlyHandoff:
+          '只读实验室 — 您可以在此运行测试套件；进一步的无头调整（解释失败、顾问建议、禁用标签编辑、套件重新生成）在从编辑器视图打开的测试实验室中进行。',
         staleSnapshot: '自该测试集生成以来标签已发生变更——请重新生成以获得最新的禁用行。',
         generationFailed: '生成失败 — 模型调用未完成({error})。',
         ledger: {

@@ -2853,6 +2853,8 @@ export default {
       secureFinish: 'Sécuriser et terminer'
     },
     steps: {
+      labReadOnlyHint:
+        'Le Laboratoire de test de cet assistant est en lecture seule — exécutez les suites librement ; les fonctions de correction (expliquer les échecs, Conseiller, génération de suites) se trouvent dans le Laboratoire de test ouvert depuis la vue Éditeur.',
       entry: {
         createdHint: "Dépôt créé — renommez-le plus tard depuis l'éditeur.",
         title: 'Nom du référentiel et domaine',
@@ -3535,6 +3537,9 @@ export default {
       }
     },
     testingLab: {
+      readOnlyBadge: 'lecture seule',
+      readOnlyHint:
+        "Lecture seule — cette commande est une fonction d'édition ; ouvrez le Laboratoire de test depuis la vue Éditeur pour l'utiliser.",
       guide: {
         open: 'Fonctionnement du Laboratoire de test'
       },
@@ -3943,6 +3948,8 @@ export default {
         generationShortfallStalled:
           '{got} positifs générés sur {want} — le générateur s’est arrêté en cours de génération. Régénérez si la couverture compte.',
         generationFailed: 'Génération ÉCHOUÉE — l’appel au modèle ne s’est pas terminé ({error}).',
+        readOnlyHandoff:
+          'Laboratoire en lecture seule — vous pouvez exécuter les suites ici ; les autres ajustements de la tête (expliquer les échecs, recommandations du Conseiller, modifications des tags interdits, régénération des suites) se font dans le Laboratoire de test ouvert depuis la vue Éditeur.',
         staleSnapshot:
           'Les tags ont changé depuis la génération de cette suite — régénérez pour des lignes interdites à jour.',
         ledger: {

@@ -3156,4 +3156,50 @@ describe('#2345 — the runs list carries the explicit terminal badge', () => {
     const cells = row.findAll('td').map((c) => c.text());
     expect(cells[statusCol]).toBe('done'); // the pill text, under the Status header
   });
+
+  // ===========================================================================
+  // #2628 — the read-only Lab (wizard step 10) is DENOTED, never silently
+  // diminished: a read-only badge, the Editor-view handoff in the suites pane,
+  // and a hint line wherever readOnly suppresses a fix affordance (the
+  // suiteForbiddenStale pattern — say it, don't hide it). The editable mounts
+  // are pinned unchanged.
+  describe('#2628 — the read-only Lab is denoted, never silently diminished', () => {
+    it('the wizard mount carries a read-only badge; the editable mount does not', async () => {
+      const ro = mountDialog({ readOnly: true });
+      await ro.vm.$nextTick();
+      expect(ro.find('.okf-headtest__ro-badge').exists()).toBe(true);
+      const ed = mountDialog({});
+      await ed.vm.$nextTick();
+      expect(ed.find('.okf-headtest__ro-badge').exists()).toBe(false);
+    });
+
+    it('the suites pane names the handoff: further head adjustments live in the Editor-view Lab', async () => {
+      const ro = mountDialog({ readOnly: true, initialTab: 'suites' });
+      await ro.vm.$nextTick();
+      const handoff = ro.find('.okf-headtest__ro-handoff');
+      expect(handoff.exists()).toBe(true);
+      expect(handoff.text()).toContain('Editor view');
+      const ed = mountDialog({ initialTab: 'suites' });
+      await ed.vm.$nextTick();
+      expect(ed.find('.okf-headtest__ro-handoff').exists()).toBe(false);
+    });
+
+    it('the suppressed fix affordances say they are suppressed (never silently absent)', async () => {
+      const ro = mountDialog({ readOnly: true, initialTab: 'suites' });
+      await ro.vm.$nextTick();
+      // the Explain/Advisor hints live in the suite region (their controls
+      // only make sense with a suite) — load one, the file's own idiom
+      ro.vm.suite = { suite_key: 's1', payload: { positive: [], negative: [] } };
+      await ro.vm.$nextTick();
+      // one hint per suppressed control: generator, Explain failures, Advisor
+      const hints = ro.findAll('.okf-headtest__ro-hint');
+      expect(hints.length).toBe(3);
+      expect(hints.at(0).text()).toContain('Editor view');
+      const ed = mountDialog({ initialTab: 'suites' });
+      await ed.vm.$nextTick();
+      ed.vm.suite = { suite_key: 's1', payload: { positive: [], negative: [] } };
+      await ed.vm.$nextTick();
+      expect(ed.findAll('.okf-headtest__ro-hint').length).toBe(0);
+    });
+  });
 });

@@ -535,6 +535,20 @@ function closeAndParse(src, cut) {
   }
 }
 
+// #2619 — the caller-shaped parse for the LLM JSON legs: normal parse
+// first; the salvage engages ONLY on a genuine length cut that failed
+// to parse, and the caller learns whether a repair actually happened
+// (the truncation_repaired line must name a repair that engaged, never
+// one the greedy regex handled on its own). Taking finishReason as a
+// parameter makes the length-cut gate structural instead of documented.
+function parseLlmJson(content, finishReason) {
+  const parsed = extractJson(content);
+  if (parsed) return { parsed, repaired: false };
+  if (finishReason !== 'length') return { parsed: null, repaired: false };
+  const salvaged = extractJson(content, { repair: true });
+  return { parsed: salvaged, repaired: Boolean(salvaged) };
+}
+
 function extractJson(content, opts = {}) {
   const m = content && content.match(/\{[\s\S]*\}/);
   if (m) {
@@ -1597,6 +1611,10 @@ module.exports = {
   // closing) shared by the finish_reason "length" callers: suggest,
   // validate, and now the suite generation loop.
   extractJson,
+  // #2619 — the caller-shaped LLM JSON parse: {parsed, repaired} with the
+  // length-cut gate built in (the suite generation loop's seam; #2620
+  // migrates the five sibling sites onto it).
+  parseLlmJson,
   // reader
   getFrontmatter,
   readFrontmatterFromRepoDoc,

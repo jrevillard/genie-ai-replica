@@ -878,6 +878,9 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
     let genTruncatedCalls = 0;
     let genParseFailures = 0;
     let genRowsDiscarded = 0;
+    // #2619 — the repair arm of the same story: how many cut calls the
+    // salvage actually recovered (a TALLY, not just a log line).
+    let genRepairedCalls = 0;
     // #2589 — ONE builder for the stall story, shared by the grace path and
     // the cap-exit path (#2589 review): a truncation whose JSON still parsed
     // must not claim rows were "written and discarded" — the arms split on
@@ -894,7 +897,7 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
           ' call(s)';
         return genParseFailures
           ? prefix + '; up to ' + genRowsDiscarded + ' rows were written and discarded'
-          : prefix + ' — the truncated responses still parsed, nothing was discarded';
+          : prefix + ' — the truncated responses parsed or were repaired, nothing was discarded';
       }
       if (genParseFailures) {
         return genParseFailures + ' of ' + genCalls + ' call(s) returned unparseable JSON and were discarded whole';
@@ -1071,24 +1074,22 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
         });
         if (resp.model) genModels.add(resp.model);
         // #2589 — inspect the CHOICE, not just the message: finish_reason
-        // "length" means the token budget cut the JSON mid-row and the parse
-        // below discards the whole response. Every rejection logs the reason,
-        // the content size and the batch it took with it.
+        // "length" means the token budget cut the JSON mid-row (which, before
+        // #2619, the parse below discarded whole). Every rejection logs the
+        // reason, the content size and the batch it took with it.
         const choice = resp.data && resp.data.choices && resp.data.choices[0];
         const content = choice && choice.message;
         const finishReason = (choice && choice.finish_reason) || null;
         const contentText = content && typeof content.content === 'string' ? content.content : '';
         const truncated = finishReason === 'length';
         if (truncated) genTruncatedCalls += 1;
-        // #2619 — a truncation is no longer a whole-call loss: when the
-        // normal parse fails on a cut response, the repair path (the
-        // suggest/validate callers already pass it) cuts the partial
-        // JSON back to the last complete string literal and closes the
-        // brackets. rows_discarded counts only what repair could NOT
-        // recover — a salvaged call is a used response, not a failure.
-        let parsed = parseJsonObject(contentText);
-        const salvaged = !parsed && truncated;
-        if (salvaged) parsed = frontmatterService.extractJson(contentText, { repair: true });
+        // #2619 — a truncation is no longer a whole-call loss: parseLlmJson
+        // salvages a cut response (the salvage cuts back to the last
+        // complete string literal and closes the brackets; nothing is
+        // invented). rows_discarded counts only what repair could NOT
+        // recover — a salvaged call is a used response, not a failure —
+        // and `repaired` says when the salvage actually engaged.
+        const { parsed, repaired } = frontmatterService.parseLlmJson(contentText, finishReason);
         if (!parsed) {
           genParseFailures += 1;
           genRowsDiscarded += rowsInCall;
@@ -1102,7 +1103,8 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
               ? 'truncated at the token budget — repair could not salvage the partial JSON'
               : 'unparseable — the whole response was discarded'
           });
-        } else if (salvaged) {
+        } else if (repaired) {
+          genRepairedCalls += 1;
           // #2619 — the salvage is loud too: the operator sees what the
           // budget cut and what repair handed back (rows_expected is the
           // ASK, not the recovered count — the dedupe decides that).
@@ -1431,6 +1433,9 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
       truncated_calls: genTruncatedCalls,
       parse_failures: genParseFailures,
       rows_discarded: genRowsDiscarded,
+      // #2619 — the repair arm of the same story: how many cut calls the
+      // salvage actually recovered.
+      repaired_calls: genRepairedCalls,
       stalled: genStalled,
       // #2476/#2590 — abort != stall: stalled says the model stopped making
       // progress; aborted says the CALL THREW. The error (class + message)

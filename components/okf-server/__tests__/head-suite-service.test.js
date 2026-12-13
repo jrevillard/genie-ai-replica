@@ -81,6 +81,13 @@ function llmResponse(obj) {
   return { data: { choices: [{ message: { content: JSON.stringify(obj) } }] } };
 }
 
+// Shared truncation fixtures (the #2589/#2590 and #2619 blocks): the
+// choice-aware envelope and the minimal ask shape.
+const choiceResponse = (finishReason, content) => ({
+  data: { choices: [{ finish_reason: finishReason, message: { content, model: 'test-model' } }] }
+});
+const minimalAsk = { n_positive: 3, n_negative: 0, n_negative_random: 0, n_meta: 0, n_near_miss: 0 };
+
 beforeEach(() => {
   jest.clearAllMocks();
   __mockDb._reset();
@@ -5033,11 +5040,7 @@ describe('#2173 — the generation tally', () => {
 describe('#2589/#2590 — the truncation was silent and the hollow stall read as success', () => {
   const { logger } = require('../shared-lib/logger');
   // a REAL truncation shape: finish_reason "length", JSON cut mid-row
-  const choiceResponse = (finishReason, content) => ({
-    data: { choices: [{ finish_reason: finishReason, message: { content, model: 'test-model' } }] }
-  });
   const truncatedResponse = () => choiceResponse('length', '{"positive": [{"query": "breast cancer scree');
-  const minimalAsk = { n_positive: 3, n_negative: 0, n_negative_random: 0, n_meta: 0, n_near_miss: 0 };
 
   beforeEach(() => {
     __mockDb.query.mockResolvedValue({ all: async () => [] });
@@ -5189,10 +5192,6 @@ describe('#2589/#2590 — the truncation was silent and the hollow stall read as
 // rows_discarded counts only what repair could NOT recover.
 describe('#2619 — the truncation is repaired, the budget closes its JSON', () => {
   const { logger } = require('../shared-lib/logger');
-  const choiceResponse = (finishReason, content) => ({
-    data: { choices: [{ finish_reason: finishReason, message: { content, model: 'test-model' } }] }
-  });
-  const minimalAsk = { n_positive: 3, n_negative: 0, n_negative_random: 0, n_meta: 0, n_near_miss: 0 };
 
   beforeEach(() => {
     __mockDb.query.mockResolvedValue({ all: async () => [] });
@@ -5220,6 +5219,11 @@ describe('#2619 — the truncation is repaired, the budget closes its JSON', () 
       .map((c) => c[1]);
     expect(rep.length).toBeGreaterThan(0);
     expect(rep[0]).toMatchObject({ finish_reason: 'length', rows_expected: 3 });
+    // the repair arm is a TALLY, not just a log line: the suite record
+    // answers "how often did repair engage" without a log grep
+    expect(g.repaired_calls).toBeGreaterThan(0);
+    const stall = logger.warn.mock.calls.filter((c) => c[0] === 'head-suite.generate.no_progress').map((c) => c[1]);
+    expect(stall[0].why).toContain('repaired');
   });
 
   it('a repair-null truncation (cut mid-string) still loses the rows honestly — repair invents nothing', async () => {
@@ -5248,6 +5252,7 @@ describe('#2619 — the truncation is repaired, the budget closes its JSON', () 
     expect(g.parse_failures).toBe(0);
     expect(g.rows_discarded).toBe(0);
     expect(logger.info.mock.calls.filter((c) => c[0] === 'head-suite.generate.truncation_repaired')).toHaveLength(0);
+    expect(g.repaired_calls).toBe(0);
   });
 
   it('the per-row budget estimate leaves room for the JSON to close: 50 tokens/row', async () => {

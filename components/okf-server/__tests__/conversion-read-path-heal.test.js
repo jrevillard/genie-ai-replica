@@ -36,6 +36,16 @@ jest.mock('../shared-lib/tracing', () => ({
 
 const REPOS = 'okf_repositories';
 
+const { requireLeasePredicate } = require('./mocks/lease-predicate');
+
+/** The read-path close's lease predicate, WHOLE: the lease names a holder
+ * and an instant, and that instant is older than the cutoff. An ABSENT
+ * lease is not stale — it says nothing about a holder's fate (#2605) — so
+ * the close statement must not state the sweep's broader reap rule. */
+const STALE_CLAUSES =
+  'FILTER doc.conversion_liveness != null && doc.conversion_liveness.instance != null && ' +
+  'doc.conversion_liveness.at != null && doc.conversion_liveness.at <= @staleBefore';
+
 /**
  * Program the mock's query dispatch — the statements are DISPATCHED ON and
  * their effects applied: the mock answers the question the statement asks.
@@ -62,6 +72,11 @@ function programQuery(mockDb) {
       const conv = repo.conversion;
       if (!conv || conv.started_at !== bind.startedAt) return { all: async () => [] };
       if ((bind.terminal || []).includes(conv.status)) return { all: async () => [] };
+      // The statement's CONTRACT: the lease predicate it states. The mock
+      // refuses to model a statement whose contract is not the one it
+      // models — so a close that fell back to the sweep's broader reap
+      // rule (an absent lease) is refused here, not modelled.
+      requireLeasePredicate(text, 'conversion_liveness', STALE_CLAUSES, 'read-path close');
       const lease = repo.conversion_liveness;
       // The STALE predicate: the lease names a holder and an instant, and
       // that instant is aged. An ABSENT or FRESH lease protects the
@@ -72,8 +87,19 @@ function programQuery(mockDb) {
       return { all: async () => [1] };
     }
 
-    // The lease statements (the slot's stamp, its release, the renewal) —
-    // modelled, so a test that reserves a conversion sees a lease.
+    // The RENEWAL first: its statement carries the same payload shape as
+    // the stamp's (`conversion_liveness: { … }`), so a dispatch that looks
+    // for the stamp's shape first would swallow it and never renew a
+    // lease.
+    if (/_key IN @repos/.test(text)) {
+      for (const repoId of bind.repos || []) {
+        const repo = repos[repoId];
+        if (repo) repo.conversion_liveness = { instance: bind.instance, at: bind.at };
+      }
+      return { all: async () => [] };
+    }
+    // The lease statements (the slot's stamp, its release) — modelled, so a
+    // test that reserves a conversion sees a lease.
     if (/conversion_liveness: null/.test(text)) {
       const repo = repos[bind.repo_id];
       if (repo && repo.conversion_liveness && repo.conversion_liveness.instance === bind.instance) {
@@ -86,14 +112,6 @@ function programQuery(mockDb) {
       if (repo) repo.conversion_liveness = { instance: bind.instance, at: bind.at };
       return { all: async () => [1] };
     }
-    if (/_key IN @repos/.test(text)) {
-      for (const repoId of bind.repos || []) {
-        const repo = repos[repoId];
-        if (repo) repo.conversion_liveness = { instance: bind.instance, at: bind.at };
-      }
-      return { all: async () => [] };
-    }
-
     return { all: async () => [] };
   });
 }

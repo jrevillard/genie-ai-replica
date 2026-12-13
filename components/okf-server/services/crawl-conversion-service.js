@@ -810,7 +810,8 @@ async function closeStrandedConversion(repoId, startedAt, failure) {
  * can sit on a conversion that no worker owns for a whole freshness window,
  * and on a busy pod for as long as that conversion runs.
  *
- * THE RULE (the sweep's rule, applied per record):
+ * THE RULE (the read path's own rule — it differs from the sweep's by the
+ * absent-lease case):
  *   - the record is NOT terminal (a terminal record is a finished run);
  *   - this process does NOT hold the repository — the sweep's own gate,
  *     per record: a live run here is never reaped;

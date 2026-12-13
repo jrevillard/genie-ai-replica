@@ -84,6 +84,22 @@ describe('the conversion lease in the shared vocabulary (#2625)', () => {
       requireLeasePayload(aql, FIELD, 'null', 'lease release');
     });
 
+    it('the STALE predicate names a holder and an instant (an absent lease is NOT stale)', () => {
+      // The read path's rule, in the statement's shape. It is NOT the reap
+      // predicate: an absent lease says nothing about a holder's fate
+      // (#2605 — a replica's run can be unleased while it runs), and the
+      // read path must not kill live work.
+      const stale = runLease.leaseStalePredicate('r', FIELD);
+      expect(stale).not.toEqual(runLease.leaseReapPredicate('r', FIELD));
+      requireLeasePredicate(
+        `FILTER ${stale}`,
+        FIELD,
+        'FILTER r.conversion_liveness != null && r.conversion_liveness.instance != null && ' +
+          'r.conversion_liveness.at != null && r.conversion_liveness.at <= @staleBefore',
+        'lease stale'
+      );
+    });
+
     it("the REAP predicate is the sweep's — the AGE decides, not the holder", () => {
       // The sweep leaves a FRESH lease alone, whoever holds it: a container
       // restarted in place keeps its hostname:pid, so the holder's identity
@@ -146,6 +162,26 @@ describe('the conversion lease in the shared vocabulary (#2625)', () => {
       // called it expired would issue, on EVERY read, a write the statement
       // refuses.
       expect(runLease.isLeaseStale({ instance: 'x', at: 'not-a-date' }, FRESH_MS)).toBe(false);
+    });
+
+    it('the reader and the statement agree on every stamp shape (ONE rule)', () => {
+      // The reader decides in JS and the statement re-checks in AQL: they
+      // must give the same answer for the same stamp, or the reader issues
+      // a write the statement refuses (on every read).
+      const FRESH_MS = 60000;
+      const cutoff = runLease.leaseStaleBefore(FRESH_MS);
+      const stamps = [
+        new Date().toISOString(), // fresh
+        new Date(Date.now() - 10 * 60 * 1000).toISOString(), // aged
+        'June 1, 2025', // Date.parse accepts it; the ISO order does not
+        'not-a-date',
+        '' // an empty instant: the statement says stale, so the reader must too
+      ];
+      for (const at of stamps) {
+        const lease = { instance: 'other-replica-host', at };
+        const statementSays = lease.at != null && lease.at <= cutoff;
+        expect(runLease.isLeaseStale(lease, FRESH_MS)).toBe(statementSays);
+      }
     });
 
     it('a lease older than the window is stale (its holder stopped renewing it)', () => {

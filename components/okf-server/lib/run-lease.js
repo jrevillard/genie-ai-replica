@@ -11,8 +11,7 @@
 //   liveness = { instance, at } — `instance` names the holder
 //   (`hostname:pid`), `at` is the ISO-8601 stamp of the last refresh.
 //   A lease is FRESH when it is younger than the freshness window and it
-//   was NOT taken by this process. A lease that is ABSENT, OWN-but-not-
-//   in-flight, or STALE means the work has no live holder.
+//   was NOT taken by this process.
 //
 // The shape and the primitives live HERE so every surface answers the same
 // question the same way — the head-suite runs (#2373), the PII rescans and
@@ -135,28 +134,35 @@ function isLeaseFresh(liveness, freshMs) {
 /**
  * Is this lease STALE — its holder named it and then stopped renewing it?
  *
- * The READ PATH's rule, and the one the sweep's AQL predicate agrees with
- * for a lease that EXISTS: the lease names a holder and an instant, the
- * instant is readable, and it is older than the freshness window. The
- * holder's identity is irrelevant — a container restarted in place keeps
- * its hostname:pid, so the AGE is what says whether the holder is alive.
+ * The READ PATH's rule, and the one its statement re-checks
+ * (`leaseStalePredicate`): the lease names a holder and an instant, and
+ * that instant is older than the freshness window. The holder's identity
+ * is irrelevant — a container restarted in place keeps its hostname:pid,
+ * so the AGE is what says whether the holder is alive.
  *
  * An ABSENT lease is NOT stale: a missing lease does not say the holder
  * died. A peer replica's run can be unleased — the lease of the run that
  * held the slot is released while the peer's run continues (#2605) — and a
- * lease that cannot be aged (no holder, no instant, an unreadable stamp)
- * says nothing about a holder's fate either. Those records are the
- * SWEEP's, not the read path's.
+ * lease that cannot be aged (no holder, no instant) says nothing about a
+ * holder's fate either. Those records are the SWEEP's, not the read
+ * path's.
+ *
+ * THE COMPARISON IS THE STATEMENT'S: the stamp is compared with the ISO
+ * cutoff as a STRING, exactly as `leaseStalePredicate` compares it in the
+ * statement. The two are ONE rule: a reader that aged a stamp the
+ * statement would not (an exotic shape, a timezone offset) would issue a
+ * write the statement refuses, on every read.
  *
  * @param {{instance?: string, at?: string}} [liveness] - the lease stamp
  * @param {number} freshMs - the freshness window
  * @returns {boolean} true when the lease names a holder that stopped renewing
  */
 function isLeaseStale(liveness, freshMs) {
-  if (!liveness || !liveness.instance || !liveness.at) return false;
-  const at = Date.parse(liveness.at);
-  if (Number.isNaN(at)) return false; // an unreadable stamp cannot be aged
-  return Date.now() - at >= freshMs;
+  // The `== null` shape, not a falsy test: the statement states
+  // `field.instance != null && field.at != null`, and the reader must
+  // refuse exactly what the statement refuses.
+  if (!liveness || liveness.instance == null || liveness.at == null) return false;
+  return liveness.at <= leaseStaleBefore(freshMs);
 }
 
 /**

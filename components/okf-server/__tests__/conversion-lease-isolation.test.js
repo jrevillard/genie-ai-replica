@@ -60,6 +60,18 @@ function programQuery(mockDb, { hangRepoId = null } = {}) {
       return { all: async () => [1] };
     }
 
+    // The RENEWAL first: its statement carries the same payload shape as
+    // the stamp's (`conversion_liveness: { … }`), so a dispatch that looks
+    // for the stamp's shape first would swallow it and never renew a
+    // lease.
+    if (/_key IN @repos/.test(text)) {
+      for (const repoId of bind.repos || []) {
+        const repo = repos[repoId];
+        if (repo) repo.conversion_liveness = { instance: bind.instance, at: bind.at };
+      }
+      return { all: async () => [] };
+    }
+
     // The STAMP (the claim): a lease this process may take over.
     if (/conversion_liveness: \{/.test(text)) {
       if (hangRepoId && bind.repo_id === hangRepoId) {
@@ -77,15 +89,6 @@ function programQuery(mockDb, { hangRepoId = null } = {}) {
         if (!freshForeign) repo.conversion_liveness = { instance: bind.instance, at: bind.at };
       }
       return { all: async () => [1] };
-    }
-
-    // The RENEWAL: the documents this process holds.
-    if (/_key IN @repos/.test(text)) {
-      for (const repoId of bind.repos || []) {
-        const repo = repos[repoId];
-        if (repo) repo.conversion_liveness = { instance: bind.instance, at: bind.at };
-      }
-      return { all: async () => [] };
     }
 
     return { all: async () => [] };
@@ -110,6 +113,12 @@ function seedRepo(mockDb, repoId, conversion) {
   const repos = mockDb._stores[REPOS] || (mockDb._stores[REPOS] = {});
   repos[repoId] = { _key: repoId, repo_id: repoId, conversion };
   return repos[repoId];
+}
+
+/** The lease the store carries for a repository. */
+function readLease(mockDb, repoId) {
+  const repo = (mockDb._stores && mockDb._stores[REPOS]) || {};
+  return (repo[repoId] || {}).conversion_liveness || {};
 }
 
 /** The renewal statements the process issued, by the repositories they cover. */
@@ -215,6 +224,29 @@ describe('the lease write chains, per repository (#2633)', () => {
       // The stamp is the moment the renewal LANDED, not the moment the
       // beat queued it (the first beat, ~10 s earlier).
       expect(Date.parse(binds[0].at)).toBeGreaterThanOrEqual(queuedAt + 61000);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('the renewal REFRESHES the lease it covers', async () => {
+    // The renewal is the lease's refresh: the stamp's `at` moves. A mock
+    // that dispatched the renewal onto the stamp's branch would leave the
+    // lease where it was — and the test would not notice.
+    jest.useFakeTimers();
+    try {
+      const { fresh, mockDb } = await withServer({});
+      seedRepo(mockDb, 'r1', { status: 'running', started_at: 'T1' });
+
+      fresh.reserveConversion('r1');
+      await jest.advanceTimersByTimeAsync(0);
+      const stampedAt = readLease(mockDb, 'r1').at;
+
+      await jest.advanceTimersByTimeAsync(11 * 1000);
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(readLease(mockDb, 'r1').at).not.toBe(stampedAt);
+      expect(readLease(mockDb, 'r1').instance).toContain(require('os').hostname());
     } finally {
       jest.useRealTimers();
     }

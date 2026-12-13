@@ -1260,7 +1260,7 @@ def test_e02_m3_b_names_a_marked_failure_row_a_limit_hit():
 def test_e02_names_a_driver_refusal_apart_from_a_failure_on_both_surfaces():
     """The driver's own typed refusal is its own state everywhere the report
     speaks: the M-3 B surface counts it beside the failures (never inside
-    them) and the census names it n_driver_refused — the same row CM-3 calls
+    them) and the census names it n_driver_refusal_rows — the same row CM-3 calls
     driver_refusal is never called a failure here, so one dataset cannot
     produce two answers."""
     b_rows = _b_rows()

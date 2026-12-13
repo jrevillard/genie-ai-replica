@@ -846,6 +846,14 @@ async function initializeServices() {
     services.analyticsService.setAnalyticsStore(
       require('../adapters/arangodb/analytics-store').createAnalyticsStore({ getDb: () => defaultDbConnection })
     );
+    services.databaseOperationsService.setConnectors({
+      collectionUsage: require('../adapters/arangodb/collection-usage').createCollectionUsage({
+        getDb: () => defaultDbConnection
+      }),
+      maintenance: require('../adapters/arangodb/database-maintenance').createDatabaseMaintenance({
+        getDb: () => defaultDbConnection
+      })
+    });
 
     // Initialize services with detailed error logging and optional service handling
     logger.info('Initializing services');

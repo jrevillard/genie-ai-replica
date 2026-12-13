@@ -66,6 +66,8 @@ const repositoryService = require('../services/repository-service');
 const headTestService = require('../services/head-test-service');
 const { actorFrom } = require('../controllers/actor-from');
 const { __mockDb } = require('../shared-lib/db-connection-service');
+const runLease = require('../lib/run-lease');
+const { canonicalPredicate, candidateFilter } = require('./mocks/lease-predicate');
 
 const FM = {
   topic: ['cancer-screening', 'cardiovascular-disease'],
@@ -2909,6 +2911,30 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
     }
   });
 
+  it('#2482 — the boot sweep reads only the RUNNING docs of its kind (a terminal doc is never a candidate)', async () => {
+    // The sweep's READ decides which docs the lease judgement applies to:
+    // a read that also returned the terminal ones would let the sweep
+    // overwrite a finished doc.
+    const prev = __mockDb.query.getMockImplementation();
+    __mockDb.query.mockImplementation(async () => ({ all: async () => [] }));
+    try {
+      await svc.sweepInterruptedRuns();
+      const statements = __mockDb.query.mock.calls.map((call) => String(call[0]));
+      const runRead = statements.find((text) => text.includes("d.kind == 'run'"));
+      const explainRead = statements.find((text) => text.includes("d.kind == 'explain'"));
+      expect(runRead).toBeDefined();
+      expect(explainRead).toBeDefined();
+      expect(canonicalPredicate(candidateFilter(runRead))).toBe(
+        canonicalPredicate("FILTER d.kind == 'run' && d.status == 'running'")
+      );
+      expect(canonicalPredicate(candidateFilter(explainRead))).toBe(
+        canonicalPredicate("FILTER d.kind == 'explain' && d.status == 'running'")
+      );
+    } finally {
+      __mockDb.query.mockImplementation(prev || (() => Promise.resolve({ all: async () => [] })));
+    }
+  });
+
   it('#2373 — the boot sweep repairs an orphaned running EXPLAIN (no lease: the holder is gone)', async () => {
     await seed2373Doc('xOrphan', null);
     sweep2373Query(['xOrphan']);
@@ -2951,6 +2977,94 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
     __mockDb._stores.okf_head_test_runs.xStalePoll.suite_key = suite._key;
     const out = await svc.getRunSuite('me', suite._key, 'xStalePoll');
     expect(out.status).toBe('failed');
+  });
+
+  it('#2482 — the run poll answer carries no lease stamp (the instance id never leaves the host)', async () => {
+    const suite = await seedSuite({ positive: 1 });
+    await seed2373Doc('xStamped', { instance: 'pod-1:42', at: LEASE_AT_NOW() });
+    __mockDb._stores.okf_head_test_runs.xStamped.suite_key = suite._key;
+    __mockDb._stores.okf_head_test_runs.xStamped.status = 'done';
+    const out = await svc.getRunSuite('me', suite._key, 'xStamped');
+    expect(out.liveness).toBeUndefined();
+  });
+
+  it('#2482 — the terminal RUN poll answer carries no lease stamp either', async () => {
+    const suite = await seedSuite({ positive: 1 });
+    const handle = runHandle();
+    await handle.save({
+      _key: 'xRunStamped',
+      repo_id: 'me',
+      kind: 'run',
+      status: 'done',
+      suite_key: suite._key,
+      created_at: new Date().toISOString(),
+      liveness: { instance: 'pod-1:42', at: new Date().toISOString() },
+      payload: {}
+    });
+    const out = await svc.getRunSuite('me', suite._key, 'xRunStamped');
+    expect(out.status).toBe('done');
+    expect(out.liveness).toBeUndefined();
+  });
+
+  it('#2482 — the poll fallthrough carries no lease stamp either (a doc of another kind)', async () => {
+    const suite = await seedSuite({ positive: 1 });
+    const handle = runHandle();
+    await handle.save({
+      _key: 'xOtherKind',
+      repo_id: 'me',
+      kind: 'ragas_run',
+      status: 'done',
+      suite_key: suite._key,
+      created_at: new Date().toISOString(),
+      liveness: { instance: 'pod-1:42', at: new Date().toISOString() },
+      payload: {}
+    });
+    const out = await svc.getRunSuite('me', suite._key, 'xOtherKind');
+    expect(out.liveness).toBeUndefined();
+  });
+
+  it('#2482 — the head-suite runs start the lease HEARTBEAT (a long run outlives its stamp)', async () => {
+    const spy = jest.spyOn(runLease, 'startLeaseHeartbeat');
+    const suite = await seedSuite({ positive: 1 });
+    headTestService.routingTest.mockResolvedValue(fakeResult(true, 0.5, 0));
+    const { run_key, done } = await svc.beginRunSuite('me', suite._key, {});
+    expect(spy).toHaveBeenCalledWith(expect.anything(), 'okf_head_test_runs', run_key, expect.any(Number));
+    spy.mockRestore();
+    await done;
+  });
+
+  it('#2482 — the EXPLAIN path starts the lease HEARTBEAT too (a long explain outlives its stamp)', async () => {
+    const suite = await seedSuite({ positive: 1 });
+    const handle = runHandle();
+    await handle.save({
+      _key: 'rPriorForExplain',
+      repo_id: 'me',
+      kind: 'run',
+      status: 'done',
+      suite_key: suite._key,
+      created_at: '2026-10-11T00:00:00.000Z',
+      payload: { results: [] }
+    });
+    // The explain WORK is minutes of remote GPU time: pend its query so
+    // the job stays in flight while the assertion runs.
+    const prevImpl = __mockDb.query.getMockImplementation();
+    __mockDb.query.mockImplementation(async (aql, vars) => {
+      if (aql.includes('RETURN r._key')) {
+        return { all: async () => [{ _key: 'rPriorForExplain' }] };
+      }
+      if (aql.includes('LIMIT 1 RETURN r')) {
+        return new Promise(() => {});
+      }
+      return prevImpl ? prevImpl(aql, vars) : { all: async () => [] };
+    });
+    const spy = jest.spyOn(runLease, 'startLeaseHeartbeat');
+    try {
+      const begun = await svc.beginExplainFailures('me', suite._key, {});
+      expect(spy).toHaveBeenCalledWith(expect.anything(), 'okf_head_test_runs', begun.run_key, expect.any(Number));
+    } finally {
+      spy.mockRestore();
+      __mockDb.query.mockImplementation(prevImpl || (() => Promise.resolve({ all: async () => [] })));
+    }
   });
 
   it('#2373 — the run path takes the lease at begin and releases it at completion', async () => {

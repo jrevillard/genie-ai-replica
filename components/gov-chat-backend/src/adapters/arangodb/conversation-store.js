@@ -321,10 +321,14 @@ function createConversationStore({ getDb }) {
     async findUserFolders(userKey, { includeArchived = false, parentFolderId = null } = {}) {
       const userIdWithPrefix = userDocId(userKey);
       return all(aql`
-        // One grouped pass over the folders collection, joined on the outer
-        // rows: the previous shape re-ran this scan for every listed folder.
+        // One grouped pass over the caller's own folder edges, joined on the
+        // outer rows: the previous shape re-ran this scan for every listed
+        // folder, and counted children the caller cannot see.
         LET childFolderCounts = (
-          FOR childFolder IN folders
+          FOR childEdge IN userFolders
+            FILTER childEdge._from == ${userIdWithPrefix}
+            LET childFolder = DOCUMENT(childEdge._to)
+            FILTER childFolder != null
             FILTER ${includeArchived} ? true : (childFolder.isArchived == false || childFolder.isArchived == null)
             COLLECT parentFolderId = childFolder.parentFolderId WITH COUNT INTO count
             RETURN { parentFolderId, count }
@@ -344,7 +348,11 @@ function createConversationStore({ getDb }) {
           LET conversationCount = LENGTH(
             FOR convEdge IN folderConversations
               FILTER convEdge._from == folder._id
-              RETURN 1
+              // A dangling edge (conversation removed without it) must not
+              // inflate the badge forever.
+              FOR conv IN conversations
+                FILTER conv._id == convEdge._to
+                RETURN 1
           )
 
           LET childFolderCount = FIRST(

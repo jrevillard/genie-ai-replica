@@ -344,8 +344,9 @@ describe('adapters/arangodb conversation-store', () => {
       parentFolderId: 'p1'
     });
 
-    // One query; its first collection read is the grouped child count.
-    expect(folders).toEqual(['folders']);
+    // One query; its first collection read is the grouped child count over
+    // the caller's edges.
+    expect(folders).toEqual(['userFolders']);
     expect(db.query).toHaveBeenCalledTimes(1);
     const [template] = db.query.mock.calls[0];
     expect(template.query).toMatch(/IN userFolders\b/);
@@ -357,10 +358,35 @@ describe('adapters/arangodb conversation-store', () => {
     expect(template.query).toContain('conversationCount: conversationCount');
     expect(template.query).toContain('childFolderCount: childFolderCount');
     // By bind position, not by array length: arangojs dedupes the repeated
-    // includeArchived interpolation, and a swap of two values still shows.
-    // The grouped child count runs first and binds includeArchived before
-    // the outer loop binds the user id.
-    expect(template.bindVars).toMatchObject({ value0: true, value1: 'users/u1', value2: 'p1' });
+    // interpolations, and a swap of two values still shows.
+    expect(template.bindVars).toMatchObject({ value0: 'users/u1', value1: true, value2: 'p1' });
+  });
+
+  it('counts only conversations that still exist', async () => {
+    const db = fakeDb();
+
+    await createConversationStore({ getDb: () => db }).findUserFolders('u1');
+
+    const [template] = db.query.mock.calls[0];
+    // A dangling folderConversations edge must not inflate the badge.
+    expect(template.query).toContain('FILTER conv._id == convEdge._to');
+  });
+
+  it('counts only child folders the caller can see', async () => {
+    const db = fakeDb();
+
+    await createConversationStore({ getDb: () => db }).findUserFolders('u1');
+
+    const [template] = db.query.mock.calls[0];
+    // The child count walks the caller's own edges, not the whole collection:
+    // a shared folder must not count children its viewer cannot list.
+    const childCount = template.query.slice(
+      template.query.indexOf('LET childFolderCounts'),
+      template.query.indexOf('FOR edge IN userFolders')
+    );
+    expect(childCount).toMatch(/FOR childEdge IN userFolders\b/);
+    expect(childCount).toContain('FILTER childEdge._from == @');
+    expect(childCount).not.toMatch(/FOR childFolder IN folders\b/);
   });
 
   it('counts child folders in one pass instead of scanning per listed folder', async () => {
@@ -409,7 +435,7 @@ describe('adapters/arangodb conversation-store', () => {
 
     await createConversationStore({ getDb: () => db }).findUserFolders('u1');
 
-    expect(db.query.mock.calls[0][0].bindVars).toMatchObject({ value0: false, value1: 'users/u1', value2: null });
+    expect(db.query.mock.calls[0][0].bindVars).toMatchObject({ value0: 'users/u1', value1: false, value2: null });
   });
 
   it('guards the conversation list against dangling user edges', async () => {

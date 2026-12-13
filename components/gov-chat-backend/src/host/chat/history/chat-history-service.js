@@ -1,4 +1,3 @@
-require('dotenv').config();
 const { logger } = require('../../../../shared-lib');
 const { NotFoundError, ForbiddenError, ValidationError } = require('../../../domain/errors');
 const { traceQuery } = require('../../../adapters/arangodb/tracing');

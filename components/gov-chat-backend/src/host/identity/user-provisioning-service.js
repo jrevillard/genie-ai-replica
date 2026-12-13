@@ -3,6 +3,9 @@
 const { randomUUID } = require('crypto');
 const { assertPort } = require('../../domain/port-check');
 const { logger, dbService, erasureTombstoneKey } = require('../../../shared-lib');
+// The canonical ArangoDB absence rule, kept as its own import: it is a pure
+// predicate with no dependency on the barrel's heavy members.
+const { isExpectedAbsence } = require('../../../shared-lib/arango-absence');
 const { createRedisCacheClient } = require('../../adapters/redis/cache-client');
 const userDeletionStoreAdapter = require('../../adapters/arangodb/user-deletion-store');
 const userProvisioningStoreAdapter = require('../../adapters/arangodb/user-provisioning-store');
@@ -460,12 +463,13 @@ const userProvisioningService = {
    * @throws {Error} On ArangoDB connection or query failure
    */
   /**
-   * Grades a failure of the race-window duplicate removal: a 1202 is the
-   * other provision having won, anything else is a real fault. Never throws.
+   * Grades a failure of the race-window duplicate removal: an expected
+   * absence is the other provision having won, anything else is a real
+   * fault. Never throws.
    * @param {Error} error
    */
   _gradeDuplicateRemoval(error) {
-    if (error.errorNum === 1202) {
+    if (isExpectedAbsence(error)) {
       logger.warn('[UserProvisioning] Duplicate removal raced another provision', { error: error.message });
     } else {
       logger.error('[UserProvisioning] Duplicate removal failed', { error: error.message, stack: error.stack });

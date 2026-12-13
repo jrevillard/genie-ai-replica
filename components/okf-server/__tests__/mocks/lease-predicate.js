@@ -138,6 +138,40 @@ function filterClauses(text) {
 }
 
 /**
+ * The canonical form of a clause SET — the clauses AQL conjoins.
+ *
+ * A clause that is a CONJUNCTION contributes its conjuncts: a conjunction
+ * re-split across two FILTER clauses states the SAME predicate and must
+ * not read as a different contract. A clause that is a DISJUNCTION
+ * contributes one parenthesized group: a disjunction split across two
+ * FILTER clauses would CONJOIN, which is a different predicate.
+ *
+ * A dropped, negated, reconnected or added clause changes this form; the
+ * order of the clauses does not.
+ *
+ * @param {string|string[]} clauses the clause texts
+ * @returns {string} the canonical form of the clause set
+ */
+function canonicalClauseSet(clauses) {
+  const list = Array.isArray(clauses) ? clauses : [clauses];
+  const atoms = [];
+  for (const clause of list) {
+    const disjuncts = splitClauses(normaliseAnd(String(clause)), '||')
+      .map((part) => part.trim().replace(/^FILTER\s+/, ''))
+      .filter((part) => part.length);
+    if (disjuncts.length > 1) {
+      atoms.push(`(${canonicalPredicate(clause)})`);
+      continue;
+    }
+    for (const conjunct of splitClauses(disjuncts[0] || '', '&&')) {
+      const atom = conjunct.trim();
+      if (atom) atoms.push(atom);
+    }
+  }
+  return atoms.sort().join(' && ');
+}
+
+/**
  * The CANDIDATE clauses a statement states: the top-level FILTER clauses
  * that do NOT name the lease field. The lease clause is identified by the
  * field it names — never by its position — so the candidate is what the
@@ -154,6 +188,20 @@ function candidateClauses(text, leaseField) {
 }
 
 /**
+ * The LEASE clauses a statement states: the top-level FILTER clauses that
+ * name the lease field. Every clause naming it belongs to the lease
+ * predicate — an ADDED one is a different predicate, and the contract
+ * check must refuse it.
+ *
+ * @param {string} text the AQL statement
+ * @param {string} field the lease field the predicate names (e.g. 'd.liveness')
+ * @returns {string[]} the lease clauses
+ */
+function leaseClauses(text, field) {
+  return filterClauses(text).filter((clause) => clause.includes(field));
+}
+
+/**
  * The CANDIDATE filter a statement states: the canonical form of the
  * clauses it may touch.
  *
@@ -165,26 +213,24 @@ function candidateClauses(text, leaseField) {
 function candidateFilter(text, leaseField) {
   const clauses = candidateClauses(text, leaseField);
   if (!clauses.length) return null;
-  return clauses
-    .map((clause) => canonicalPredicate(clause))
-    .sort()
-    .join(' && ');
+  return canonicalClauseSet(clauses);
 }
 
 /**
- * The lease predicate a statement states: the FILTER clause that names
- * the lease field, whitespace normalized. The clause is identified by the
- * field it names — never by where it sits — so a statement that states
+ * The lease predicate a statement states: the canonical form of the
+ * clauses that name the lease field. The clauses are identified by the
+ * field they name — never by where they sit — so a statement that states
  * its clauses in another order states the same predicate.
  *
  * @param {string} text the AQL statement
  * @param {string} field the lease field the predicate names (e.g. 'd.liveness')
- * @returns {string|null} the normalized predicate, or null when the
+ * @returns {string|null} the canonical predicate, or null when the
  *   statement names no lease field at all
  */
 function leasePredicate(text, field) {
-  const clause = filterClauses(text).find((candidate) => candidate.includes(field));
-  return clause === undefined ? null : clause;
+  const clauses = leaseClauses(text, field);
+  if (!clauses.length) return null;
+  return canonicalClauseSet(clauses);
 }
 
 /**
@@ -281,16 +327,14 @@ function payloadValue(text, key) {
  * @param {string} leaseField the lease field the lease predicate names
  */
 function requireCandidateFilter(text, expected, what, leaseField) {
-  const actual = candidateClauses(text, leaseField)
-    .map((clause) => canonicalPredicate(clause))
-    .sort();
+  const actual = candidateFilter(text, leaseField);
   const stated = filterClauses(expected);
-  const wanted = (stated.length ? stated : [String(expected)]).map((clause) => canonicalPredicate(clause)).sort();
-  if (actual.length !== wanted.length || actual.some((clause, i) => clause !== wanted[i])) {
+  const wanted = canonicalClauseSet(stated.length ? stated : [String(expected)]);
+  if (actual !== wanted) {
     throw new Error(
       `mock: the ${what} no longer states the candidate filter it models\n` +
-        `  modelled: ${wanted.join(' && ')}\n` +
-        `  stated:   ${actual.length ? actual.join(' && ') : 'no candidate filter at all'}`
+        `  modelled: ${wanted}\n` +
+        `  stated:   ${actual === null ? 'no candidate filter at all' : actual}`
     );
   }
 }
@@ -306,11 +350,12 @@ function requireCandidateFilter(text, expected, what, leaseField) {
  */
 function requireLeasePredicate(text, field, expected, what) {
   const actual = leasePredicate(text, field);
-  if (actual === null || canonicalPredicate(actual) !== canonicalPredicate(expected)) {
+  const wanted = canonicalClauseSet(expected);
+  if (actual === null || actual !== wanted) {
     throw new Error(
       `mock: the ${what} no longer states the lease predicate it models\n` +
-        `  modelled: ${canonicalPredicate(expected)}\n` +
-        `  stated:   ${actual === null ? 'no lease predicate at all' : canonicalPredicate(actual)}`
+        `  modelled: ${wanted}\n` +
+        `  stated:   ${actual === null ? 'no lease predicate at all' : actual}`
     );
   }
 }
@@ -371,11 +416,13 @@ function requireProjection(text, expected, what) {
 }
 
 module.exports = {
+  canonicalClauseSet,
   canonicalPredicate,
   canonicalValue,
   candidateClauses,
   candidateFilter,
   filterClauses,
+  leaseClauses,
   leasePredicate,
   payloadValue,
   statementUpdate,

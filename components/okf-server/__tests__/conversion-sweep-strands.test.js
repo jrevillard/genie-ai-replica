@@ -36,8 +36,9 @@ jest.mock('../shared-lib/tracing', () => ({
 const ARM_COLLECTION = 'okf_conversion_arms';
 const REPOS = 'okf_repositories';
 
+const runLease = require('../lib/run-lease');
 const {
-  canonicalPredicate,
+  canonicalClauseSet,
   leasePredicate,
   requireCandidateFilter,
   requireLeasePayload,
@@ -374,7 +375,7 @@ describe('the conversion strands', () => {
       // same pod has the same identity, so the sweep must judge the lease
       // by its AGE, not by whose it looks.
       mockDb._stores[REPOS].r1.conversion_liveness = {
-        instance: require('os').hostname() + ':1',
+        instance: runLease.LEASE_INSTANCE,
         at: new Date(Date.now() - 10 * 60 * 1000).toISOString()
       };
 
@@ -484,9 +485,7 @@ describe('the conversion strands', () => {
         // is absent, incomplete, its own, or stale. A statement that drops
         // a clause (or negates, reconnects or adds one) claims a
         // DIFFERENT set of records.
-        expect(canonicalPredicate(leasePredicate(beat, 'conversion_liveness'))).toBe(
-          canonicalPredicate(LEASE_PREDICATES.heartbeat)
-        );
+        expect(leasePredicate(beat, 'conversion_liveness')).toBe(canonicalClauseSet(LEASE_PREDICATES.heartbeat));
 
         // The effect: this process's own lease is REFRESHED (a new
         // stamp), and the peer's fresh lease is left alone.
@@ -547,7 +546,7 @@ describe('the conversion strands', () => {
       // fixtures land on DIFFERENT branches: the lease's AGE decides, not
       // its holder.
       mockDb._stores[REPOS].r1.conversion_liveness = {
-        instance: require('os').hostname() + ':1',
+        instance: runLease.LEASE_INSTANCE,
         at: new Date().toISOString()
       };
 

@@ -375,6 +375,19 @@ max_cosine, proposal}` — where `max_cosine` is always MEASURED (the run's reco
   `callerMayTraverseRepo` verdict as the serving reads, so every fence
   answers identically.
 
+### Changed
+
+- **The FAQ translation rides the one translation owner** (#2597, follow-up to the
+  !1437 altitude review). `RightSideBarComponent` carried its own raw `fetch` to
+  `/api/translate/markdown` — a manual auth header, no timeout, its own empty-response
+  check, and no memoization: a parallel implementation of the exact contract
+  `okfTranslationService` already owns, one that would drift from it on the next
+  auth/envelope fix. The sidebar now delegates to the new `translateFaq` arm (same
+  endpoint, same `source_lang: 'en'` call shape, the service bearer interceptor + 60s
+  budget + in-session per-locale memo), and the component-local fetch is deleted — its
+  language contract (English kept + announced when no translation is produced) is
+  pinned by a delegation test; the transport arms live in the service suite.
+
 ## [3.1.2] - 2026-11-26
 
 **In one line: two deployment-blocking defects found live on 2026-11-26 are fixed — the okf-scopes migration no longer wipes the profile of the accounts it grants, and the chat no longer 503s on a deployment that does not set `KEYCLOAK_INTERNAL_URL`.**

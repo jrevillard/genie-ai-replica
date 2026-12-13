@@ -29,6 +29,16 @@ jest.mock('@lucide/vue', () => ({
 
 const RightSideBarComponent = require('../../components/RightSideBarComponent.vue').default;
 
+// #2597 — the component no longer owns the translation transport: it
+// delegates to okfTranslationService.translateFaq. The tests mock the
+// SERVICE (the delegation contract); the service's own suite owns the
+// transport, auth, timeout, memo and empty/failure arms.
+jest.mock('../../services/okfTranslationService', () => ({
+  __esModule: true,
+  default: { translateFaq: jest.fn() }
+}));
+const okfTranslationService = require('../../services/okfTranslationService').default;
+
 const FAQ_MARKDOWN = '## What is GENIE.AI?\n\nA sovereign RAG platform.\n\n## Who uses it?\n\nPublic sector staff.\n';
 
 function createSidebarStore() {
@@ -53,10 +63,8 @@ function mountSidebar(props = {}) {
 /**
  * @param {object} options
  * @param {boolean} options.faqAvailable - whether /FAQ.md can be fetched
- * @param {object|null} options.translation - the body the translation call answers with;
- *   null makes the call fail
  */
-function mockFetch({ faqAvailable, translation }) {
+function mockFetch({ faqAvailable }) {
   return jest.fn((url) => {
     if (url === '/FAQ.md') {
       if (!faqAvailable) {
@@ -64,17 +72,9 @@ function mockFetch({ faqAvailable, translation }) {
       }
       return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(FAQ_MARKDOWN) });
     }
-    if (url === '/api/translate/markdown') {
-      if (translation === null) {
-        return Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({}) });
-      }
-      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(translation) });
-    }
     return Promise.reject(new Error(`unexpected fetch: ${url}`));
   });
 }
-
-const TRANSLATED_FAQ = { translated_markdown: '## Qu est-ce que GENIE.AI ?' };
 
 // The sidebar lists the SAME citations as the answer card, so its badge must
 // say the same thing: an OKF concept has no file extension, and the
@@ -130,6 +130,7 @@ describe('RightSideBarComponent FAQ language contract', () => {
 
   beforeEach(() => {
     originalFetch = global.fetch;
+    okfTranslationService.translateFaq.mockReset();
   });
 
   afterEach(() => {
@@ -137,7 +138,10 @@ describe('RightSideBarComponent FAQ language contract', () => {
   });
 
   it('shows the English FAQ and announces it when the translation fails', async () => {
-    global.fetch = mockFetch({ faqAvailable: true, translation: null });
+    // the service owns WHY (refusal, empty, outage — all its ok:false arms);
+    // the component owns the MAPPING: ok:false renders the original + notice
+    global.fetch = mockFetch({ faqAvailable: true });
+    okfTranslationService.translateFaq.mockResolvedValue({ ok: false, text: FAQ_MARKDOWN });
 
     const wrapper = mountSidebar();
     await flushPromises();
@@ -150,28 +154,27 @@ describe('RightSideBarComponent FAQ language contract', () => {
     expect(wrapper.find('[data-testid="faq-question"]').text()).toContain('What is GENIE.AI?');
   });
 
-  it('shows the English FAQ when the answer carries no translation', async () => {
-    global.fetch = mockFetch({ faqAvailable: true, translation: {} });
+  it('delegates the translation to okfTranslationService — no component-owned transport', async () => {
+    // #2597: ONE owner for the translation transport (auth, timeout, memo).
+    // The fetch mock rejects any /api/translate call, so a component that
+    // still fetched the endpoint directly would fail this test loudly.
+    const fetchMock = mockFetch({ faqAvailable: true });
+    global.fetch = fetchMock;
+    okfTranslationService.translateFaq.mockResolvedValue({ ok: true, text: '## Qu est-ce que GENIE.AI ?' });
 
-    const wrapper = mountSidebar();
+    mountSidebar({ currentLocale: 'fr' });
     await flushPromises();
 
-    expect(wrapper.find('[data-testid="faq-translation-notice"]').exists()).toBe(true);
-    expect(wrapper.find('[data-testid="faq-question"]').text()).toContain('What is GENIE.AI?');
-  });
-
-  it('shows the English FAQ when the translation is empty', async () => {
-    global.fetch = mockFetch({ faqAvailable: true, translation: { translated_markdown: '' } });
-
-    const wrapper = mountSidebar();
-    await flushPromises();
-
-    expect(wrapper.find('[data-testid="faq-translation-notice"]').exists()).toBe(true);
-    expect(wrapper.find('[data-testid="faq-question"]').text()).toContain('What is GENIE.AI?');
+    expect(okfTranslationService.translateFaq).toHaveBeenCalledTimes(1);
+    const [markdown, locale] = okfTranslationService.translateFaq.mock.calls[0];
+    expect(markdown).toContain('What is GENIE.AI?');
+    expect(locale).toBe('fr');
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/api/translate'))).toBe(false);
   });
 
   it('shows no notice when the translation succeeds', async () => {
-    global.fetch = mockFetch({ faqAvailable: true, translation: TRANSLATED_FAQ });
+    global.fetch = mockFetch({ faqAvailable: true });
+    okfTranslationService.translateFaq.mockResolvedValue({ ok: true, text: '## Qu est-ce que GENIE.AI ?' });
 
     const wrapper = mountSidebar();
     await flushPromises();
@@ -181,7 +184,7 @@ describe('RightSideBarComponent FAQ language contract', () => {
   });
 
   it('shows a localized error state when the FAQ cannot be loaded', async () => {
-    global.fetch = mockFetch({ faqAvailable: false, translation: TRANSLATED_FAQ });
+    global.fetch = mockFetch({ faqAvailable: false });
 
     const wrapper = mountSidebar();
     await flushPromises();
@@ -192,29 +195,6 @@ describe('RightSideBarComponent FAQ language contract', () => {
 
     // No FAQ entry pretends to be content.
     expect(wrapper.find('[data-testid="faq-question"]').exists()).toBe(false);
-  });
-
-  it('asks for the FAQ in the interface language, from English', async () => {
-    const fetchMock = mockFetch({ faqAvailable: true, translation: TRANSLATED_FAQ });
-    global.fetch = fetchMock;
-
-    mountSidebar({ currentLocale: 'fr' });
-    await flushPromises();
-
-    const call = fetchMock.mock.calls.find(([url]) => url === '/api/translate/markdown');
-    expect(call).toBeDefined();
-
-    // The languages are named by the contract the backend resolves: the
-    // interface language is the target, English is the source the FAQ is
-    // written in. A request that names them differently would be refused.
-    const body = JSON.parse(call[1].body);
-    expect(body.target_lang).toBe('fr');
-    expect(body.source_lang).toBe('en');
-    expect(body.markdown).toContain('What is GENIE.AI?');
-
-    // The endpoint is authenticated: an anonymous request comes back
-    // unauthorized and the user is left with the English original.
-    expect(call[1].headers.Authorization).toBe('Bearer mock-access-token');
   });
 });
 

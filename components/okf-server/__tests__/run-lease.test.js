@@ -12,12 +12,13 @@
 const os = require('os');
 const runLease = require('../lib/run-lease');
 const {
+  canonicalClauseSet,
   canonicalPredicate,
   canonicalValue,
+  filterClauses,
   payloadValue,
   statementUpdate,
-  requireLeasePayload,
-  requireLeasePredicate
+  requireLeasePayload
 } = require('./mocks/lease-predicate');
 
 /**
@@ -146,7 +147,12 @@ describe('the run lease (#2482)', () => {
     it('the refresh carries the own-instance predicate (a finishing run cannot stamp a foreign holder)', () => {
       const aql = runLease.leaseRefreshAql('okf_head_test_runs');
       expect(aql).toContain('okf_head_test_runs');
-      requireLeasePredicate(aql, 'd.liveness', DOC_BORNE_PREDICATE, 'lease refresh');
+      // The statement's WHOLE filter: the key guard and the lease guards
+      // live in ONE clause, so the contract is the filter itself. A guard
+      // moved to its own clause states the SAME predicate — the canonical
+      // form of a clause set does not care where a conjunct sits — while
+      // a guard DROPPED changes it.
+      expect(canonicalClauseSet(filterClauses(aql))).toBe(canonicalClauseSet(DOC_BORNE_PREDICATE));
       // The stamp it writes is the lease: a refresh that dropped the
       // instant would leave a lease nobody can age, and a static holder
       // would make every replica read it as its own.
@@ -155,7 +161,7 @@ describe('the run lease (#2482)', () => {
 
     it('the release carries the own-instance predicate (a finishing run cannot erase the lease of the replica that took over)', () => {
       const aql = runLease.leaseReleaseAql('okf_head_test_runs');
-      requireLeasePredicate(aql, 'd.liveness', DOC_BORNE_PREDICATE, 'lease release');
+      expect(canonicalClauseSet(filterClauses(aql))).toBe(canonicalClauseSet(DOC_BORNE_PREDICATE));
       requireLeasePayload(aql, 'liveness', 'null', 'lease release');
     });
 

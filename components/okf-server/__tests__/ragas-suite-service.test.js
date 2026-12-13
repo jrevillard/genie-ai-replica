@@ -1477,8 +1477,9 @@ describe('explain', () => {
     __mockDb.query.mockResolvedValue({ all: async () => [] });
     await svc.sweepInterruptedRuns();
     const statements = __mockDb.query.mock.calls.map((call) => String(call[0]));
-    const runRead = statements.find((text) => text.includes('"ragas_run"'));
-    const explainRead = statements.find((text) => text.includes('"ragas_explain"'));
+    // Quote-agnostic: the statement's semantics do not depend on ' vs ".
+    const runRead = statements.find((text) => /d\.kind\s*==\s*['"]ragas_run['"]/.test(text));
+    const explainRead = statements.find((text) => /d\.kind\s*==\s*['"]ragas_explain['"]/.test(text));
     expect(runRead).toBeDefined();
     expect(explainRead).toBeDefined();
     expect(candidateFilter(runRead)).toBe(canonicalClauseSet('FILTER d.kind == "ragas_run" AND d.status == "running"'));
@@ -1516,10 +1517,10 @@ describe('explain', () => {
     });
     __mockDb.query.mockImplementation(async (aql) => {
       const text = String(aql);
-      if (text.includes('"ragas_run"')) {
+      if (/d\.kind\s*==\s*['"]ragas_run['"]/.test(text)) {
         return { all: async () => [{ _key: 'rr-leg', suite_key: 's1', sidecar_job_id: 'j-live' }] };
       }
-      if (text.includes('"ragas_explain"')) {
+      if (/d\.kind\s*==\s*['"]ragas_explain['"]/.test(text)) {
         return { all: async () => [{ _key: 'rx-leg', suite_key: 's1' }] };
       }
       return { all: async () => [] };
@@ -1717,8 +1718,10 @@ describe('explain', () => {
       }
       // Each sweep read is located by the KIND it selects — the read
       // order is not part of the contract.
-      const runSweep = calls.find((c) => c.includes('d.kind == "ragas_run"'));
-      const explainSweep = calls.find((c) => c.includes('d.kind == "ragas_explain"'));
+      const runSweep = calls.find((c) => /d\.kind\s*==\s*['"]ragas_run['"]/.test(c));
+      const explainSweep = calls.find((c) => /d\.kind\s*==\s*['"]ragas_explain['"]/.test(c));
+      expect(runSweep).toBeDefined();
+      expect(explainSweep).toBeDefined();
       // The projection is the sweep's ONLY way to see the lease (it has no
       // re-read guard, unlike the head-suite's): a projected field that is
       // RENAMED is a field the sweep does not see, and every peer-held run

@@ -582,6 +582,25 @@ describe('GpuTranslateBackend endpoint addressing', () => {
       });
     });
 
+    it('the gemma-3 INLINE fallback (a map without promptTemplate) carries the instruction too', () => {
+      // the ternary else inside formatRequest — a language map that ships
+      // without a promptTemplate still gets the preserve sentence, and a
+      // refactor that drops it from that line fails here.
+      const fallback = new GpuTranslateBackend();
+      fallback.initialized = true;
+      delete fallback.languageMap.promptTemplate;
+      const req = fallback.formatRequest(
+        'google/gemma-3-4b-it',
+        fallback.getLanguageCode('en'),
+        fallback.getLanguageCode('fr'),
+        'Hello world'
+      );
+      const prompt = JSON.stringify(req.messages);
+      expect(prompt).toContain('on purpose');
+      expect(prompt).toContain('verbatim');
+      expect(prompt).toContain('Hello world');
+    });
+
     it('the TranslateGemma structured format has no instruction slot (model-format limitation, pinned)', () => {
       // TranslateGemma is a base translation model addressed through
       // structured fields: there is no free-text instruction surface. The

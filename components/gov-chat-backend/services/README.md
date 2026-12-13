@@ -377,7 +377,9 @@ module.exports = {
     // ...
   },
 
-  // Optional prompt template for LLM-based models
+  // Optional prompt template for LLM-based models (the real templates compose
+  // the canonical preserve instruction — see translation/preserve-instruction.js: text
+  // not in the source language passes through verbatim, #2593)
   promptTemplate: (sourceCode, targetCode, sourceLangName, targetLangName, text) => {
     return `Translate from ${sourceLangName} to ${targetLangName}: ${text}`;
   },

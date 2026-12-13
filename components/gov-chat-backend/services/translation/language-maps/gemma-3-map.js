@@ -20,7 +20,7 @@
  *   model: "google/gemma-3-4b-it",
  *   messages: [{
  *     role: "user",
- *     content: "Translate the following text from English to French. Only return the translation, no explanation.\n\nText: Hello"
+ *     content: "Translate the following text from English to French. Only return the translation, no explanation.\n<Any passage that is not in English is in the text on purpose (quoted statutes, foreign-language names, terms of art). Translate ONLY the English text; copy every passage in another language through verbatim, unchanged, in its original script.>\n\nText: Hello"
  *   }],
  *   temperature: 0.3,
  *   max_tokens: 4096

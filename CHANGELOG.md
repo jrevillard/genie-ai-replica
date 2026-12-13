@@ -108,7 +108,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   requirement: text that is not in the predominant document language is there on purpose).
   The GPU translation prompt now instructs the model to translate ONLY the source language
   and copy every other passage through unchanged, in its original script; the CPU NLLB
-  fallback (a seq2seq model with no instruction surface) is documented best-effort.
+  fallback (a seq2seq model with no instruction surface) is documented best-effort; the
+  TranslateGemma model format has no instruction slot either (a base translation model — it
+  keeps translating whole-text).
   `TRANSLATION_LOGIC_VERSION` bumps 3 → 4 — cached translations from the old whole-text
   prompt are never served again (the permanent cache keys on it; version-3 entries are
   orphaned, not deleted, per the cache policy).

@@ -302,6 +302,7 @@ This dedicated vLLM instance handles two tasks:
 The ChatQnA orchestrator sends translation requests in a structured format:
 ```
 Translate the following text from {source_lang} to {target_lang}:
+{preserve instruction — text not in {source_lang} passes through verbatim (#2593)}
 {text}
 ```
 

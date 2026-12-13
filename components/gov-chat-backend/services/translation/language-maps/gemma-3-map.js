@@ -20,7 +20,7 @@
  *   model: "google/gemma-3-4b-it",
  *   messages: [{
  *     role: "user",
- *     content: "Translate the following text from English to French. Only return the translation, no explanation.\n\nText: Hello"
+ *     content: "Translate the following text from English to French. Only return the translation, no explanation.\n{preserve instruction — see ../preserve-instruction.js, composed verbatim here}\n\nText: Hello"
  *   }],
  *   temperature: 0.3,
  *   max_tokens: 4096
@@ -28,6 +28,7 @@
  */
 
 const { modelCodes, languageNames } = require('./language-registry');
+const { preserveInstruction } = require('../preserve-instruction');
 
 module.exports = {
   modelName: 'gemma-3-4b-it',
@@ -38,9 +39,15 @@ module.exports = {
   // Gemma-3 supports multilingual tasks via prompting
   languageMap: { ...modelCodes('gemma-3') },
 
-  // Gemma-3 requires prompt-based translation
+  // Gemma-3 requires prompt-based translation. #2593 — the preserve
+  // instruction rides EVERY prompt (see ../preserve-instruction.js):
+  // non-source text in a document is there on purpose and passes through
+  // verbatim; only the source language is translated.
   promptTemplate: (sourceCode, targetCode, sourceLangName, targetLangName, text) => {
-    return `Translate the following text from ${sourceLangName} to ${targetLangName}. Only return the translation, no explanation.\n\nText: ${text}`;
+    return (
+      `Translate the following text from ${sourceLangName} to ${targetLangName}. Only return the translation, no explanation.\n` +
+      `${preserveInstruction(sourceLangName)}\n\nText: ${text}`
+    );
   },
 
   // Language names for prompt generation, from the registry's single source

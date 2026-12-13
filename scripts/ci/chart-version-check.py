@@ -47,8 +47,17 @@ moved too. Two derivations matter:
 
 Usage: scripts/ci/chart-version-check.py [chart-path]
        CHART=charts/genieai-umbrella scripts/ci/chart-version-check.py
+
+Exit codes:
+  0  the verdict (a bump is there, or the change carries no chart commit)
+  1  the verdict is a FAILURE (a missing bump, or a history the gate
+     cannot read at all)
+  3  the change's commit RANGE starts beyond the fetched history: the
+     gate read nothing and wants a deeper fetch. The chart:lint job
+     deepens and retries on this code; it is not a verdict.
 """
 
+import functools
 import os
 import subprocess
 import sys
@@ -67,6 +76,16 @@ WATCHED = (DEFAULT_CHART, "charts/genieai-common", "charts/genieai-assets")
 # owns the contract would launder a missing version bump into a green
 # pipeline.
 UNREADABLE = object()
+
+# The gate's other "I could not judge" answer: the change's commit range
+# starts BEYOND the fetched history. It is not UNREADABLE because a
+# deeper fetch FIXES it: the job that owns the gate deepens and retries
+# on this answer, and only a bounded maximum stops it. What the gate
+# must never do here is answer anyway — the fallback it used to take
+# (compare the last two chart commits of HEAD) judges a pair the change
+# never made, and the pair can be bumped on the other side of the
+# history, which launders an unbumped change here into a green pipeline.
+OUT_OF_REACH = object()
 
 
 def git(*args):
@@ -91,6 +110,16 @@ def history_bound():
     """
     depth = os.environ.get("CHART_HISTORY_DEPTH")
     return f"CHART_HISTORY_DEPTH={depth}" if depth else "the job's fetch bound"
+
+
+def max_history_depth():
+    """The depth the job stops deepening at, named with its knob.
+
+    The adaptive deepening in the job gives up at this bound; the reader
+    of a red pipeline needs to know which knob to raise.
+    """
+    depth = os.environ.get("CHART_HISTORY_MAX_DEPTH")
+    return depth if depth else "500"
 
 
 def chart_version(ref, chart):
@@ -128,10 +157,20 @@ def branch_fork_point():
     it IS the parent.
 
     Returns None when even the fallback has no usable base (the caller's
-    last-resort path).
+    last-resort path). Returns OUT_OF_REACH when the fork point lies
+    beyond the fetched history — a depth bound, not a fact about the
+    branch, and a deeper fetch resolves it.
     """
     _, head = git("rev-parse", "HEAD")
     candidates = set()
+    # A candidate whose merge-base cannot be READ is a candidate whose
+    # fork point lies outside the fetched history — the depth bound of
+    # the job's fetch, not a fact about the branch. The gate used to
+    # drop such a candidate silently and, when none was left, fall
+    # through to the last resort: the last two chart commits of HEAD, a
+    # pair this change never made. It now says the range is out of
+    # reach, and the job deepens and asks again.
+    unreadable = []
     rc, refs = git(
         "for-each-ref", "--format=%(objectname) %(refname)", "refs/remotes/origin/"
     )
@@ -143,11 +182,22 @@ def branch_fork_point():
             rc, base = git("merge-base", "HEAD", ref)
             if rc == 0 and base and base != head:
                 candidates.add(base)
+            elif rc != 0 and not is_disjoint_root(tip):
+                unreadable.append(tip)
     if not candidates:
         rc, base = git("merge-base", "HEAD", "origin/main")
         if rc == 0 and base and base != head:
             candidates.add(base)
+        elif rc != 0:
+            unreadable.append(None)
     if not candidates:
+        if unreadable and is_shallow():
+            # The checkout carries this change's own history — HEAD is
+            # not grafted — but the fork point is deeper than the fetch
+            # reached. A grafted checkout is the OTHER failure (the
+            # whole history is missing) and keeps its own loud failure.
+            if not head_is_grafted():
+                return OUT_OF_REACH
         return None
     maximal = [
         sha
@@ -173,36 +223,133 @@ def branch_fork_point():
             key=lambda sha: git("show", "-s", "--format=%ct", sha)[1] or "0",
             reverse=True,
         )
-    return maximal[0]
+    selected = maximal[0]
+    # A candidate whose fork point could NOT be read may be the CLOSER
+    # parent: the fork point of another ref then stands in for it, and
+    # the range the gate judges carries that parent's stack — commits
+    # this change never made (#2396). A candidate that cannot be the
+    # closer parent is harmless: its tip is already in HEAD's history,
+    # or below the fork point that was read.
+    for tip in unreadable:
+        if tip is not None and (
+            is_ancestor(tip, head) or is_ancestor(tip, selected)
+        ):
+            continue
+        if is_shallow():
+            # The checkout carries this change's own history — HEAD is
+            # not grafted — so the missing fork point is a depth bound,
+            # not a fact about the branch: a deeper fetch resolves it.
+            if not head_is_grafted():
+                return OUT_OF_REACH
+        break
+    return selected
 
 
-def ancestry_cut(sha):
+# The checkout's shallowness is a fact for the life of this process:
+# nothing here fetches. One git call per fact, not one per question.
+@functools.lru_cache(maxsize=1)
+def shallow_roots():
+    """The commits whose parents the checkout does not carry.
+
+    The shallow file holds one commit per cut: the oldest commit of
+    every chain the fetch stopped in. A chain that is cut there cannot
+    be walked further, so a range that starts above the cut excludes
+    less than it should.
+    """
+    rc, path = git("rev-parse", "--git-path", "shallow")
+    if rc != 0 or not path:
+        return set()
+    try:
+        # errors="replace": the file holds hex, but a byte that is not
+        # UTF-8 must not make this function raise — a gate that dies on
+        # a malformed file has no verdict to give.
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            return {line.strip().lower() for line in handle if line.strip()}
+    except OSError:
+        return set()
+
+
+@functools.lru_cache(maxsize=None)
+def resolved(sha):
+    """The commit's full SHA, or the input when it does not resolve."""
+    rc, full = git("rev-parse", "--verify", f"{sha}^{{commit}}")
+    return (full if rc == 0 and full else sha).strip().lower()
+
+
+def is_disjoint_root(tip):
+    """True when a ref's tip is a root commit whose history is complete.
+
+    A root commit has no parents: its history is one commit long and
+    complete, so no depth of fetch can ever produce a merge base with
+    it — unless this change descends from it, and then the merge base
+    WOULD be that root. Such a ref cannot be the branch's parent, and
+    treating it as an unreadable fork point blocks the scan for good:
+    the job deepens to its budget and then fails naming a knob that
+    cannot help.
+    """
+    rc, parents = git("rev-list", "--no-walk", "--parents", tip)
+    if rc != 0 or not parents:
+        return False
+    if len(parents.split()) > 1:
+        return False
+    return not is_shallow_root(tip)
+
+
+def is_ancestor(candidate, sha):
+    """Whether `candidate` is an ancestor of `sha` (a commit is its own)."""
+    return git("merge-base", "--is-ancestor", candidate, sha)[0] == 0
+
+
+@functools.lru_cache(maxsize=1)
+def head_is_grafted():
+    """True when the checkout carries no history for HEAD itself.
+
+    A depth-1 checkout GRAFTS its commit: git treats it as parentless.
+    That is a different failure from a range that starts too far back —
+    the whole history is missing, not the last few commits of it — and
+    it keeps the loud failure the grafted checkout already earns.
+    """
+    return is_shallow_root("HEAD")
+
+
+def range_is_certified(bound, head):
+    """Whether the range bound..head excludes what the head can see.
+
+    The range EXCLUDES the bound's ancestors. When the head's chain is
+    cut where the bound's is not, the change's own commits fall out of
+    the range — a truncated range, whose read SUCCEEDS and whose
+    contents are short, so the gate cannot tell it from a complete one
+    by reading it.
+
+    The comparison is made on the CUTS, not on the range's contents:
+    every commit the checkout cut the head's chain at must be an
+    ancestor of the bound as well, or the bound's exclusion set is
+    short of what the range needs.
+    """
+    for root in shallow_roots():
+        if is_ancestor(root, head) and not is_ancestor(root, bound):
+            return False
+    return True
+
+
+@functools.lru_cache(maxsize=1)
+def is_shallow():
+    """Whether the checkout is shallow (a fact for this process's life)."""
+    return git("rev-parse", "--is-shallow-repository")[1] == "true"
+
+
+def is_shallow_root(sha):
     """True when the commit's own ancestry is cut short (a shallow root).
 
     The diff-base range EXCLUDES the base's ancestors. When that set is
-    cut, the exclusion the range assumes is not the one the checkout can
-    prove: git treats a shallow root as parentless, so what the range
-    contains depends on the fetch window rather than on the history. The
-    gate cannot certify such a range and refuses it.
-
-    Git answers the question natively: a shallow root's parent is not in
-    the object store, so resolving the parent fails.
-
-    A full checkout has no shallow boundary at all, and there a commit
-    without a parent is the repository's FIRST commit — which excludes
-    nothing, so nothing is cut. The two cases are told apart by git
-    itself (`--is-shallow-repository`).
-
-    A base the checkout does not carry AT ALL is the other shape of the
-    same hole: the range read fails, and the gate reports that it
-    checked nothing.
+    cut, the range also carries the shared history between the base and
+    the fork point — the cross-branch laundering the diff-base path
+    exists to prevent — and the read still SUCCEEDS, so the gate cannot
+    tell a complete range from a truncated one. A base that is still a
+    shallow root is exactly that case: the checkout does not carry the
+    history the range needs, and the gate cannot certify what it read.
     """
-    rc, shallow = git("rev-parse", "--is-shallow-repository")
-    if rc == 0 and shallow.strip() == "false":
-        return False
-    rc, _ = git("rev-parse", "--verify", f"{sha}^")
-    return rc != 0
-
+    return resolved(sha) in shallow_roots()
 
 
 def chart_commits():
@@ -217,14 +364,38 @@ def chart_commits():
     or the merge-base range) was consulted and holds zero chart commits —
     a definitive answer the caller must report as such, not a reason to
     look at older history. Returns UNREADABLE when not even the last
-    resort could be read: the gate knows it checked nothing.
+    resort could be read: the gate knows it checked nothing. Returns
+    OUT_OF_REACH when the range's bound lies beyond the fetched history:
+    a deeper fetch resolves it, and the gate must not answer on a pair
+    the change never made while it waits.
     """
     base = os.environ.get("CI_MERGE_REQUEST_DIFF_BASE_SHA")
     if base:
-        if ancestry_cut(base):
-            # The base's own ancestry is cut: the exclusion the range
-            # assumes is not one the checkout can prove, so the gate
-            # cannot certify what the range would contain.
+        rc, resolved_base = git("rev-parse", "--verify", f"{base}^{{commit}}")
+        if rc != 0 or not resolved_base:
+            # The base is not in this checkout AT ALL. A SHALLOW checkout
+            # may simply not have reached it: the commit may sit
+            # deeper than the fetch went, and the job's deepening would
+            # bring it in — so the gate says "out of reach" and the job
+            # deepens. A checkout that is not shallow holds the whole
+            # history, so a base it does not hold is a commit this
+            # repository does not carry (a merge request from a fork,
+            # whose base lives in the target project).
+            if is_shallow():
+                return OUT_OF_REACH
+            return UNREADABLE
+        base = resolved_base
+        if is_shallow_root(base):
+            # The base's own ancestry is cut: the range would carry the
+            # shared history with the target branch (the cross-branch
+            # laundering this path exists to prevent), and the read
+            # would still SUCCEED — so the gate cannot certify it.
+            # Whether the cut is recoverable depends on the checkout: a
+            # history that is merely too shallow is carried deeper by
+            # the job's own deepening, and a checkout that holds the
+            # whole history has no cut to recover from.
+            if is_shallow():
+                return OUT_OF_REACH
             return UNREADABLE
         # A merged-result checkout's HEAD is the merge commit: first
         # parent the target branch, second parent THIS change. Walking
@@ -234,6 +405,35 @@ def chart_commits():
         # unbumped change here.
         rc, tip = git("rev-parse", "--verify", "HEAD^2")
         head = tip if rc == 0 and tip else "HEAD"
+        if not range_is_certified(base, head):
+            # The base's chain is cut above a cut the head's chain
+            # reached: the range would carry the shared history between
+            # the two cuts — the commits the base cannot exclude but
+            # the head can see. The read SUCCEEDS, so the range's own
+            # contents do not tell; the cut does. A deeper fetch carries
+            # the missing history into the base's chain too.
+            return OUT_OF_REACH
+        if not head_is_grafted() and not is_ancestor(base, head):
+            # The diff base is not in this change's history: the range
+            # would carry the commits between the two histories — the
+            # shared trunk — which this change never made. No depth of
+            # history brings the base into the change's line, so this
+            # is not a fetch that is too shallow. (A grafted checkout
+            # cannot answer the question at all: its history stops at
+            # the graft, and the fetch that undoes the graft is the
+            # job's own deepening step. The check comes AFTER the cut
+            # comparison on purpose: a chain that is merely cut short
+            # is recoverable — the deepening resolves it — while a base
+            # that is not on this change's line never will be.
+            #
+            # The TARGET's line needs no separate check: the diff base
+            # is the merge base of the source and the target branches,
+            # and a merge base is an ANCESTOR of the source branch —
+            # never a descendant of it. A base that is not on this
+            # change's line is a stale diff base (the source branch was
+            # rewritten after the merge request was opened), and this
+            # check is the one that says so.)
+            return UNREADABLE
         rc, out = git(
             "log", "--no-merges", "--format=%H", f"{base}..{head}", "--", *WATCHED
         )
@@ -263,7 +463,15 @@ def chart_commits():
     # parent is that boundary — the DEFAULT branch's fork point would
     # swallow a non-default parent's whole stack (#2396).
     base = branch_fork_point()
+    if base is OUT_OF_REACH:
+        return OUT_OF_REACH
     if base:
+        if not range_is_certified(base, "HEAD"):
+            # The fork point's chain is cut above a cut HEAD's chain
+            # reached: the range would carry the shared history between
+            # the two cuts. A deeper fetch carries the missing history
+            # into the fork point's chain too.
+            return OUT_OF_REACH
         rc, log = git(
             "log", "--no-merges", "--format=%H", f"{base}..HEAD", "--", *WATCHED
         )
@@ -290,27 +498,6 @@ def chart_commits():
     return out.split("\n") if out else []
 
 
-def fail_unreadable(headline, detail=""):
-    """The gate's loud failure when it could not check what it must check.
-
-    The remedy is the same whatever could not be read — the history is
-    missing, and the history is what the bound controls — so it is
-    written once here and the call sites pass only what differs.
-    """
-    print(
-        f"FAIL: {headline}\n"
-        + (f"  {detail}\n" if detail else "")
-        + "  A checkout without that history (a shallow clone, a grafted "
-        f"commit, a range longer than {history_bound()}) turns this check "
-        "into a no-op, and a green pipeline would launder a missing "
-        "version bump.\n"
-        "  The chart:lint job fetches a bounded history before this step; "
-        "a range that outgrows that bound needs the bound raised — run "
-        "the gate on a full checkout to see the real verdict."
-    )
-    return 1
-
-
 def main():
     chart = (
         sys.argv[1]
@@ -318,11 +505,41 @@ def main():
         else os.environ.get("CHART", DEFAULT_CHART)
     )
     commits = chart_commits()
-    if commits is UNREADABLE:
-        return fail_unreadable(
-            "the chart history this change lives in could not be read — "
-            "the gate checked nothing."
+    if commits is OUT_OF_REACH:
+        print(
+            "OUT OF REACH: this change's commit range starts beyond the "
+            "fetched history — the gate checked nothing.\n"
+            "  The range starts at the branch's fork point (a branch "
+            "pipeline) or the merge request's diff base (a merge-request "
+            "pipeline), and the fetched history stops before it: the "
+            "checkout is shallow and the fork point / diff base sits "
+            "deeper than the fetch reached.\n"
+            "  A gate that answers anyway judges a pair this change never "
+            "made — the last two chart commits of HEAD, or a range "
+            "carrying the shared history with the other side — and a "
+            "bump there launders an unbumped change here into a green "
+            "pipeline.\n"
+            "  The chart:lint job deepens and retries on this answer "
+            f"(up to CHART_HISTORY_MAX_DEPTH={max_history_depth()} "
+            "commits); raise that knob when it is not enough. When the "
+            "bound does not lie on this change's line at all, no depth "
+            "of history puts it there."
         )
+        return 3
+    if commits is UNREADABLE:
+        print(
+            "FAIL: the chart history this change lives in could not be read — "
+            "the gate checked nothing.\n"
+            "  A checkout without that history (a shallow clone, a grafted "
+            f"commit, a diff base in another project, a diff base that is "
+            f"not in this change's history, a range longer than "
+            f"{history_bound()}) turns this check into a no-op, and a green "
+            "pipeline would launder a missing version bump.\n"
+            "  The chart:lint job fetches a bounded history before this step; "
+            "a range that outgrows that bound needs the bound raised — run "
+            "the gate on a full checkout to see the real verdict."
+        )
+        return 1
     if commits is None:
         print("no chart commits in this change — nothing to check")
         return 0
@@ -339,11 +556,18 @@ def main():
 
     rc, changed = git("diff", "--name-only", f"{previous}..{newest}", "--", *WATCHED)
     if rc != 0:
-        return fail_unreadable(
-            "the chart history could not be diffed — the gate checked "
-            "nothing.",
-            f"{previous_label} -> {newest[:8]} is not a readable range.",
+        print(
+            "FAIL: the chart history could not be diffed — the gate checked "
+            "nothing.\n"
+            f"  {previous_label} -> {newest[:8]} is not a readable range.\n"
+            "  A checkout without the history (a shallow clone, a grafted "
+            f"commit, a range longer than {history_bound()}) turns this "
+            "check into a no-op, and a green pipeline would launder a "
+            "missing version bump. The chart:lint job fetches a bounded "
+            "history before this step; run the gate on a full checkout to "
+            "see the real verdict."
         )
+        return 1
     content = [
         name
         for name in changed.split("\n")

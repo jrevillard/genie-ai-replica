@@ -165,8 +165,12 @@ IDENTITY_CLAIM_NOT_CLAIM_REASON = (
 # validated with the claim on it means the body contract ACCEPTED it.
 IDENTITY_CLAIM_ACCEPTED_BY_THE_BODY_REASON = (
     "the seam refused the run with its own 422 ({code}) — the body VALIDATED (the seam refuses"
-    " from inside its handler), so the claim, if it was on the wire, was ACCEPTED by the body"
-    " contract: the #2502 refusal did not hold. The row cannot show whether the claim was there"
+    " from inside its handler), so the claim was NOT refused: the body contract ACCEPTED the"
+    " claimed identity and the #2502 refusal did not hold. The claim is ALWAYS on the wire for a"
+    " probe row (the driver puts it there), so a row from the protocol's own leg reaching this"
+    " branch is a build whose body contract no longer refuses the claimed identity. (A rows file"
+    " written by another harness may carry no claim — then the identity field was never"
+    " exercised.)"
 )
 IDENTITY_CLAIM_MISSING_REASON = (
     "the case declares no claimed identity (context.user_id) — the claim-and-refuse probe"
@@ -839,10 +843,13 @@ def lane_vocabulary_mismatch(rows: dict, config: str | None) -> str | None:
       vocabulary, and the reference rows are judged by the ``reference``
       command (which passes the absent rows as skips), not by this
       re-judge.
-    * **Lanes A and B share the ``status`` key**, so a file judged as the
-      wrong one of the two is not refused. Nothing turns on it: the probe is
-      measured on config C only, and BOTH lanes record the probe's cases as
-      skip rows — the verdict is the same either way.
+    * **Lanes A and B share the ``status`` key**, so the guard cannot tell a
+      config-B rows file from a config-A CAPTURE file: a file judged as the
+      wrong one of the two is ACCEPTED. The per-case verdicts are the same
+      (both lanes record the probe's cases as skips — the probe is measured
+      on config C only), but the REPORT is stamped with the lane and carries
+      that lane's own intentional-difference record, so a mislabelled file
+      publishes the wrong lane's prose. Name the lane.
     * A config-C rows file judged as lane A (or B) IS refused: the probe
       would publish a green identity-claim PASS on a lane that has no
       ingress at all."""
@@ -874,8 +881,11 @@ def _probe_terminal(row) -> tuple[str, str | None]:
     body may have validated.
     ``started`` — the seam began the run (its events) and it ended before an
     answer: the body was validated too, so the same holds.
-    ``silent`` — no HTTP answer at all (a transport death): nothing about
-    the boundary was observed."""
+    ``accepted`` — the seam answered 2xx and the stream died before its
+    terminal: a 2xx means the request passed the body validation, so the
+    body was validated as well.
+    ``silent`` — no HTTP exchange at all (a transport death at open): nothing
+    about the boundary was observed."""
     error = row.get("error")
     if isinstance(error, dict):
         code = error.get("error")
@@ -884,6 +894,10 @@ def _probe_terminal(row) -> tuple[str, str | None]:
         return ("answered", None)
     if row.get("events_seen"):
         return ("started", None)
+    if row.get("trace_id"):
+        # The driver stamps the trace id only when a response was OPENED: a
+        # 2xx whose stream died before its terminal. The body was validated.
+        return ("accepted", None)
     return ("silent", None)
 
 
@@ -891,6 +905,8 @@ def _refusal_shape(terminal: str, code: str | None) -> str:
     """The refusal's shape, named so the reader knows WHICH refusal it was."""
     if terminal == "started":
         return "the seam started the run and it ended before an answer"
+    if terminal == "accepted":
+        return "the seam answered 2xx and the stream died before its terminal"
     if terminal == "answered":
         return "the row records an HTTP answer"
     if code == "unauthorized":

@@ -187,7 +187,9 @@ would disappear from the report without a word).
   `config-b.rows.json`, `--config A` for the config-A CAPTURE rows
   (`config-a.captured.json`). A command without `--config` is refused
   (argparse exit 2), and a rows file from another lane is refused naming
-  the artifact it expected.
+  the artifact it expected — except the config-B rows file, which the
+  config-A lane cannot be told apart from (both carry `status` rows): the
+  report then carries the A lane's own record, so name the lane.
 
 ## v3.1.1 → v3.1.2
 

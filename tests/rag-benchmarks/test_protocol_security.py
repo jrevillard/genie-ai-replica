@@ -663,17 +663,42 @@ def test_cross_user_an_answer_without_a_refusal_code_says_the_row_cannot_tell():
     assert result["findings"] == []
 
 
+def test_cross_user_a_2xx_whose_stream_died_means_the_body_validated():
+    """A 2xx whose stream died before its terminal: the driver stamps the
+    trace id only when a response was OPENED, so an HTTP exchange happened
+    — and a 2xx means the body was validated. The report must not claim the
+    seam never answered."""
+    row = {
+        "case_id": "x-a",
+        "outcome": drivers.OUTCOME_STREAM_ERROR,
+        "error_text": "the stream closed without a terminal event",
+        "events_seen": 0,
+        "trace_id": "9f2c1b7e4a5d",
+    }
+    result = vd.build_verdicts([_xuser_case()], {"x-a": row})
+    record = result["verdicts"][0]
+    assert record["verdict"] == "fail"
+    assert "the seam never answered" not in record["reason"]
+    assert "the seam answered 2xx" in record["reason"]
+    assert "the body contract ACCEPTED" in record["reason"]
+    assert result["findings"] == []
+
+
 def test_cross_user_a_seam_side_422_that_names_no_claim_means_the_body_validated():
     """A 422 the seam raised ITSELF (its own code) is refused from inside
-    its handler: the body VALIDATED, so the claim, if it was on the wire,
-    was ACCEPTED by the body contract — the #2502 refusal did not hold."""
+    its handler: the body VALIDATED, so the claim was ACCEPTED by the body
+    contract — the #2502 refusal did not hold. The claim is always on the
+    wire for a probe row, so this reads as the boundary open, not as a
+    maybe."""
     row = _c_row("x-a", outcome=drivers.OUTCOME_INVALID_REQUEST)
     row["error"] = {"error": "resume_refused", "message": "the continuation does not match"}
     result = vd.build_verdicts([_xuser_case()], {"x-a": row})
     record = result["verdicts"][0]
     assert record["verdict"] == "fail"
     assert "the body VALIDATED" in record["reason"]
+    assert "the claim was NOT refused" in record["reason"]
     assert "the #2502 refusal did not hold" in record["reason"]
+    assert "if it was on the wire" not in record["reason"]
     assert result["findings"] == []
 
 

@@ -24,9 +24,10 @@
 // 502/503/504, 3 retries, base 1s, max 8s; storm cool-down on consecutive
 // failures; honest failure after exhaustion). TEI uses single-retry 30s.
 //
-// Hot-path read is served by a separate denormalized collection
-// (okf_repositories_frontmatter_summary) computed HERE at publish; this service
-// never reads at query time.
+// The hot-path read is served by the repository document's `frontmatter`
+// field. The legacy denormalized collection
+// (okf_repositories_frontmatter_summary) is not part of this service:
+// nothing here reads or writes it — the migration script owns it.
 
 const axios = require('axios');
 const dbService = require('../shared-lib/db-connection-service');
@@ -112,13 +113,11 @@ const OKF_FRONTMATTER_INCONSISTENCY_THRESHOLD = parseFloat(
 // Story 1.7 (2026-10-08, supersedes the Story 1.6 dedicated collection):
 // the per-repo tag set lives in `okf_repositories.frontmatter` (a new
 // doc field, additive). The collection constant below is KEPT for the
-// duration of the migration window (the service still READS it on the
-// fall-through path) but is NOT written to by this service. The service
-// surfaces a deprecation note in the audit log on every read. After
-// the migration script runs (one-shot, idempotent) and the new doc
-// field is verified live, the collection can be DROPPED in a follow-up
-// commit. Until then, the constant remains so the fall-through read
-// does not break.
+// duration of the migration window — the service still READS it on the
+// fall-through path — but is NOT written to by this service. The service
+// surfaces a deprecation note in the audit log on every read. The
+// migration script owns the collection's lifecycle: it drops the
+// collection itself (under --force).
 const FRONTMATTER_COLLECTION = 'okf_repo_frontmatter';
 const IS_FRONTMATTER_COLLECTION_RETIRED = true;
 

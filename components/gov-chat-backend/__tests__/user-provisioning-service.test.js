@@ -626,6 +626,11 @@ describe('userProvisioningService', () => {
     // and takes "the first" picks an arbitrary one, and the reactivation
     // gate then decides on a document that is not the one the UPSERT
     // updates. Both lookups must name ONE document, in a stable order.
+    //
+    // These queries live inside the service method, behind Redis and
+    // Keycloak, so no database-level owner can prove them: this pin is
+    // the guard. It reads the contract attributes (iss_sub, email,
+    // deleted) and the document key, not an internal name.
     let queries;
 
     const provisionQueries = async () => {

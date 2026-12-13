@@ -413,7 +413,9 @@ describe('AnalyticsService', () => {
     //
     // The mocked row is never read: the query TEXT is the subject here.
     // The real shape is proved against a real database by
-    // __tests__/integration/dashboard-analytics.db.test.js.
+    // __tests__/integration/dashboard-analytics.db.test.js — this is the
+    // cheap local guard for a checkout with no ArangoDB, the way the husks
+    // gate keeps its template pins.
     let dashboardQuery;
 
     const captureDashboardQuery = async () => {
@@ -427,13 +429,25 @@ describe('AnalyticsService', () => {
       return dashboardQuery;
     };
 
-    it.each([
-      ['feedback stats', 'LET feedbackStatsData', 'LET userStatsData'],
-      ['user stats', 'LET userStatsData', 'LET topQueriesData']
-    ])('unwraps the %s into an object', async (_label, from, to) => {
+    // The pin follows the RESPONSE FIELD, not an internal name: the
+    // contract is the field's shape, so renaming the variable the field
+    // is bound to does not break it.
+    const blockBoundTo = (query, field) => {
+      const projection = query.slice(query.lastIndexOf('RETURN {'));
+      const bound = projection.match(new RegExp(`${field}:\\s*(\\w+)`));
+      expect(bound).not.toBeNull();
+      const start = query.indexOf(`LET ${bound[1]} = (`);
+      expect(start).toBeGreaterThan(-1);
+      const block = query.slice(start);
+      // The next TOP-LEVEL let (the ones at the template's own indent)
+      // closes the block; the lets nested inside it are indented deeper.
+      const next = block.search(/\n {8}LET /);
+      return (next === -1 ? block : block.slice(0, next)).trimEnd();
+    };
+
+    it.each(['feedback', 'users'])('unwraps the %s field into an object', async (field) => {
       const query = await captureDashboardQuery();
-      const block = query.slice(query.indexOf(from), query.indexOf(to));
-      expect(block.trimEnd().endsWith(')[0]')).toBe(true);
+      expect(blockBoundTo(query, field).endsWith(')[0]')).toBe(true);
     });
 
     it('windows the top-query average response time like every other loop', async () => {

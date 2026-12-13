@@ -10,11 +10,14 @@
 // strand for a whole freshness window (and on a busy pod for as long as
 // that conversion runs).
 //
-// The read path closes it on the read that FINDS it, under the sweep's own
-// rule: the record is not terminal, this process does not hold the
-// repository, and the lease does not protect it (absent, incomplete, or
-// aged past the freshness window). A fresh lease — this process's or a
-// peer's — belongs to a live holder and the record is left alone.
+// The read path closes it on the read that FINDS it, under its own rule:
+// the record is not terminal, this process does not hold the repository,
+// and the record's lease names a holder that STOPPED RENEWING it (the
+// lease is present and older than the freshness window). A fresh lease —
+// this process's or a peer's — belongs to a live holder, and so does an
+// ABSENT one (a replica's run can be unleased while it runs — #2605): the
+// record is left alone in both cases, and the sweep closes the absent
+// ones, as it did before.
 
 jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
@@ -47,16 +50,24 @@ function programQuery(mockDb) {
     // The read-path close: ONE repository, the record the read found (its
     // own token), and the lease that does not protect it.
     if (/MERGE\(doc\.conversion, @failure\)/.test(text)) {
+      // The close moves the CONVERSION record, not the repository: the
+      // sweep's write does not stamp `updated_at` either, and a read that
+      // moved the repository's timestamp would make the card's "updated"
+      // line jump to the moment someone looked at it.
+      if (/updated_at/.test(text)) {
+        throw new Error('mock: the read-path close must not move the repository timestamp');
+      }
       const repo = repos[bind.repo_id];
       if (!repo) return { all: async () => [] };
       const conv = repo.conversion;
       if (!conv || conv.started_at !== bind.startedAt) return { all: async () => [] };
       if ((bind.terminal || []).includes(conv.status)) return { all: async () => [] };
       const lease = repo.conversion_liveness;
-      // A FRESH lease protects the record — whoever holds it.
-      if (lease && lease.at && lease.instance && !(lease.at <= bind.staleBefore)) {
-        return { all: async () => [] };
-      }
+      // The STALE predicate: the lease names a holder and an instant, and
+      // that instant is aged. An ABSENT or FRESH lease protects the
+      // record — whoever holds it.
+      if (!lease || !lease.instance || !lease.at) return { all: async () => [] };
+      if (!(lease.at <= bind.staleBefore)) return { all: async () => [] };
       repo.conversion = { ...conv, ...bind.failure };
       return { all: async () => [1] };
     }
@@ -211,6 +222,48 @@ describe('the read-path self-heal (#2554)', () => {
 
     expect(doc.conversion.status).toBe('done');
     expect(mockDb._stores[REPOS].r1.conversion.status).toBe('done');
+  });
+
+  it('the close does not move the repository timestamp (the sweep does not either)', async () => {
+    // A read that moved the repository's timestamp would make the card's
+    // "updated" line jump to the moment someone looked at it.
+    const { fresh, mockDb } = await withServer();
+    const doc = seedRepo(mockDb, 'r1', { status: 'queued', started_at: 'T1' }, staleLease());
+    mockDb._stores[REPOS].r1.updated_at = '2026-01-01T00:00:00.000Z';
+
+    await fresh.healStrandedConversions([doc]);
+
+    expect(mockDb._stores[REPOS].r1.conversion.status).toBe('failed');
+    expect(mockDb._stores[REPOS].r1.updated_at).toBe('2026-01-01T00:00:00.000Z');
+  });
+
+  it('the self-heal cannot fail the read (the GET answers the repository it fetched)', async () => {
+    // The heal is a side effect of the read: an error inside it must not
+    // turn a GET into a 500 — the repository is already fetched, and the
+    // strand is closed by the next read or by the sweep either way.
+    jest.resetModules();
+    jest.doMock('../services/crawl-conversion-service', () => ({
+      healStrandedConversions: jest.fn(async () => {
+        throw new Error('the heal blew up');
+      })
+    }));
+    try {
+      const dbService = require('../shared-lib/db-connection-service');
+      const mockDb = dbService.__mockDb;
+      mockDb._reset();
+      programQuery(mockDb);
+      dbService.getConnection.mockResolvedValue(mockDb);
+      dbService.getDb.mockResolvedValue(mockDb);
+      const repoService = require('../services/repository-service');
+      seedRepo(mockDb, 'r1', { status: 'queued', started_at: 'T1' }, staleLease());
+
+      const repo = await repoService.getById('r1', { lean: true });
+
+      expect(repo.repo_id).toBe('r1');
+      expect(repo.conversion.status).toBe('queued'); // untouched
+    } finally {
+      jest.dontMock('../services/crawl-conversion-service');
+    }
   });
 
   it('the repository READ closes the strand it finds (the card flips on the read)', async () => {

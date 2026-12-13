@@ -7,16 +7,28 @@
 // `liveness: {instance, at}` on the doc that owns the work, refreshes it
 // with a heartbeat, and every reader SKIPS a FRESH FOREIGN lease.
 //
-// THE VOCABULARY (one shape, one rule, every surface):
+// THE VOCABULARY (one SHAPE, every surface):
 //   liveness = { instance, at } — `instance` names the holder
 //   (`hostname:pid`), `at` is the ISO-8601 stamp of the last refresh.
 //   A lease is FRESH when it is younger than the freshness window and it
 //   was NOT taken by this process. A lease that is ABSENT, OWN-but-not-
 //   in-flight, or STALE means the work has no live holder.
 //
-// The rule and the primitives live HERE so every surface answers the same
+// The shape and the primitives live HERE so every surface answers the same
 // question the same way — the head-suite runs (#2373), the PII rescans and
 // the RAGAS runs/explains all read this module.
+//
+// THE RULES ARE NAMED, because they are NOT interchangeable:
+//   - the READER's rule (`isLeaseFresh`): a FRESH FOREIGN lease means
+//     "wait" — another replica still holds the work;
+//   - the REAPER's rule (`leaseReapPredicate`): a lease NOBODY holds —
+//     absent, incomplete, or stale — may be reaped. The sweep reaps on
+//     this one, and it runs rarely and only while the process is idle;
+//   - the READ PATH's rule (`isLeaseStale`): only a lease that names a
+//     holder and an instant, and that instant is AGED, says the holder
+//     stopped renewing it. An ABSENT lease says nothing about a holder's
+//     fate (a replica's run can be unleased while it runs — #2605), so a
+//     read never reaps on an absent lease: it would kill live work.
 //
 // THE FRESHNESS WINDOW floors at two heartbeats: a lease that expires
 // BETWEEN two refreshes makes the cross-process protection silently a
@@ -247,6 +259,24 @@ function leaseOwnPredicate(docVar, field) {
 }
 
 /**
+ * The STALE predicate — the READ PATH's rule, in the statement's shape: the
+ * lease names a holder and an instant, and that instant is older than the
+ * cutoff. An ABSENT lease is NOT stale: it says nothing about a holder's
+ * fate (a replica's run can be unleased while it runs — #2605), so a read
+ * never reaps on an absent lease — it would kill live work.
+ *
+ * @param {string} docVar - the AQL variable the document is bound to
+ * @param {string} field - the field the lease rides on
+ * @returns {string} the predicate, WITHOUT the FILTER keyword
+ */
+function leaseStalePredicate(docVar, field) {
+  return (
+    `${docVar}.${field} != null && ${docVar}.${field}.instance != null && ` +
+    `${docVar}.${field}.at != null && ${docVar}.${field}.at <= @staleBefore`
+  );
+}
+
+/**
  * The AQL that CLAIMS a doc-borne lease — the slot-shaped statement: it
  * takes the lease over when the previous holder's lease is gone (absent,
  * incomplete or stale) and refreshes it when it is already ours.
@@ -376,6 +406,7 @@ module.exports = {
   leaseTakeoverPredicate,
   leaseReapPredicate,
   leaseOwnPredicate,
+  leaseStalePredicate,
   leaseRefreshAql,
   leaseReleaseAql,
   leaseClaimAql,

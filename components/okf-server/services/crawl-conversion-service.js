@@ -767,10 +767,11 @@ async function sweepStrands() {
 
 /**
  * Close ONE stranded conversion record — the write the read-path self-heal
- * issues. The statement re-checks everything the reader decided: the
- * record's own token (a run that started after the read keeps its record),
- * the terminal states (a finished run is not reaped) and the lease (a
- * fresh lease belongs to a live holder).
+ * issues. The statement re-checks what the reader decided, in the reader's
+ * OWN rule: the record's token (a run that started after the read keeps its
+ * record), the terminal states (a finished run is not reaped) and the lease
+ * (the STALE predicate — the lease names a holder that stopped renewing it;
+ * an absent or fresh lease is left alone, whoever holds it).
  *
  * @param {string} repoId
  * @param {string|null} startedAt - the token of the record the read found
@@ -784,7 +785,7 @@ async function closeStrandedConversion(repoId, startedAt, failure) {
      FILTER doc != null
      FILTER doc.conversion != null && doc.conversion.started_at == @startedAt
      FILTER doc.conversion.status NOT IN @terminal
-     FILTER ${runLease.leaseReapPredicate('doc', CONVERSION_LEASE_FIELD)}
+     FILTER ${runLease.leaseStalePredicate('doc', CONVERSION_LEASE_FIELD)}
      UPDATE doc WITH { conversion: MERGE(doc.conversion, @failure) } IN ${COLLECTION}
      RETURN 1`,
     {

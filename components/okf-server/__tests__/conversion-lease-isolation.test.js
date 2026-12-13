@@ -119,6 +119,11 @@ function renewals(mockDb) {
     .map((call) => call[1].repos);
 }
 
+/** The binds the renewal statements carried. */
+function renewalBinds(mockDb) {
+  return mockDb.query.mock.calls.filter((call) => String(call[0]).includes('_key IN @repos')).map((call) => call[1]);
+}
+
 describe('the lease write chains, per repository (#2633)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -179,6 +184,37 @@ describe('the lease write chains, per repository (#2633)', () => {
       // ONE renewal ran — the beats that passed while the write was stuck
       // found it pending.
       expect(renewals(mockDb)).toEqual([['r1']]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('the pending renewal stamps the CURRENT instant when it lands', async () => {
+    // The instant is read when the write RUNS, not when it was queued: a
+    // renewal that waited behind a stuck write must stamp the time it
+    // landed, or the lease it renews carries a stale instant and reads as
+    // expired.
+    jest.useFakeTimers();
+    try {
+      releaseHungWrite = null;
+      const { fresh, mockDb } = await withServer({ hangRepoId: 'r1' });
+      seedRepo(mockDb, 'r1', { status: 'running', started_at: 'T1' });
+
+      const queuedAt = Date.now();
+      fresh.reserveConversion('r1'); // its stamp hangs
+      await jest.advanceTimersByTimeAsync(0);
+
+      // Six beats pass while the write is stuck.
+      await jest.advanceTimersByTimeAsync(61 * 1000);
+      releaseHungWrite();
+      await jest.advanceTimersByTimeAsync(0);
+      await jest.advanceTimersByTimeAsync(0);
+
+      const binds = renewalBinds(mockDb);
+      expect(binds).toHaveLength(1);
+      // The stamp is the moment the renewal LANDED, not the moment the
+      // beat queued it (the first beat, ~10 s earlier).
+      expect(Date.parse(binds[0].at)).toBeGreaterThanOrEqual(queuedAt + 61000);
     } finally {
       jest.useRealTimers();
     }

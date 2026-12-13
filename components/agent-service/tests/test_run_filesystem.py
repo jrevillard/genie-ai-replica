@@ -189,7 +189,7 @@ def test_normalize_refuses_a_relative_parent_walk():
     """
     fs = RunFilesystem()
     for raw in ("../x", "..\\x", "../../x", "a/../../x"):
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="must name a file"):
             fs.write(raw, "x")
     assert fs.ls() == []
     # An ABSOLUTE parent walk still clamps to the root (the docstring's

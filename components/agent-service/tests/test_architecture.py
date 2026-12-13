@@ -1278,8 +1278,10 @@ def _opens_on_docstring(path: Path) -> bool:
     """True when the module's first statement is its docstring."""
 
     try:
-        tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
-    except SyntaxError:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (SyntaxError, UnicodeDecodeError):
+        # A source the gate cannot read fails the premise CLOSED: the
+        # exemption is reported, never kept on a file nobody can read.
         return False
     return ast.get_docstring(tree) is not None
 
@@ -1359,6 +1361,18 @@ def test_the_header_rule_reports_an_exemption_whose_premise_lapsed(
     offenders, stale = _header_offenders(tmp_path, {"pkg/exempt.py"})
     assert offenders == ["pkg/offender.py"]
     assert stale == (["pkg/exempt.py"] if expected_stale else [])
+
+
+def test_the_header_rule_reports_an_exemption_it_cannot_read(tmp_path: Path) -> None:
+    """A source the gate cannot read fails the premise CLOSED: the
+    exemption is reported, never kept on a file nobody can read."""
+
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "exempt.py").write_bytes(b'"""docstring."""\nx = "\xff"\n')
+
+    offenders, stale = _header_offenders(tmp_path, {"pkg/exempt.py"})
+    assert offenders == []
+    assert stale == ["pkg/exempt.py"]
 
 
 def test_the_header_rule_reports_an_exemption_whose_path_vanished(tmp_path: Path) -> None:

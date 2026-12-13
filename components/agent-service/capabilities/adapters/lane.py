@@ -76,8 +76,9 @@ _SETTLE_WAIT_S = 10
 # The shutdown belt's retry budget: the drain is the LAST chance to
 # release a claim (the process exits right after it), so a transient store
 # error is retried HERE rather than left to the freshness window. The
-# attempts and the backoff are the belt's; the budget bounds the WHOLE
-# belt's retries, so the drain stays inside the pod's stop grace.
+# attempts and the backoff are the belt's; the budget bounds the RETRIES
+# (a store that does not answer is bounded by the pod's stop grace, and
+# the claim it kept falls to the lazy reclaim).
 _RELEASE_ATTEMPTS = 3
 _RELEASE_BACKOFF_S = 0.2
 _RELEASE_BUDGET_S = 45

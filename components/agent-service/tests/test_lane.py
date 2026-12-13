@@ -288,14 +288,13 @@ async def _claimed_lane(slots: int = 1):
     return db, lane, contexts
 
 
-def _breaking_store(db, *, failures: int | None = 0, on_remove=None):
+def _breaking_store(db, *, failures: int | None = 0):
     """A store whose REMOVE (the release write) fails.
 
     The file's own seam: the store, not the adapter's private method —
     the belt's release is proven against the write the store actually
     sees. ``failures`` is the number of REMOVE calls that fail (0 = none,
-    None = all of them); ``on_remove`` is called with the slot key before
-    each REMOVE.
+    None = all of them).
     """
 
     original = db.execute
@@ -304,8 +303,6 @@ def _breaking_store(db, *, failures: int | None = 0, on_remove=None):
     def execute(query, count=None, batch_size=None, ttl=None, bind_vars=None):
         if "REMOVE" in query:
             calls["count"] += 1
-            if on_remove is not None:
-                on_remove(bind_vars["key"])
             if failures is None or calls["count"] <= failures:
                 raise ConnectionError("the store is down")
         return original(query, count, batch_size, ttl, bind_vars)
@@ -325,8 +322,10 @@ class _FakeClock:
     def __init__(self, monotonic_values: list[float]):
         self._values = list(monotonic_values)
         self._last = 0.0
+        self.reads = 0
 
     def monotonic(self) -> float:
+        self.reads += 1
         if self._values:
             self._last = self._values.pop(0)
         return self._last
@@ -425,6 +424,31 @@ def test_the_belt_stops_retrying_when_its_budget_is_spent(monkeypatch):
         await lane.release_all()
         assert calls["count"] == 1, "the belt did not retry past its budget"
         assert "0" in lane._held, "the claim stays tracked for the lazy reclaim"
+        for ctx in contexts:
+            await ctx.__aexit__(None, None, None)
+
+    asyncio.run(scenario())
+
+
+def test_the_belt_budget_is_one_deadline_for_the_whole_belt(monkeypatch):
+    """The budget is computed ONCE for the whole belt: the deadline is
+    shared by every claim, not recomputed per claim (a per-claim budget
+    would hand a late claim a fresh one, and the belt's guarantee would
+    depend on how many claims it holds).
+
+    The shared deadline is observable in the clock reads: one for the
+    deadline, one per claim for the retry check.
+    """
+
+    async def scenario():
+        db, lane, contexts = await _claimed_lane(slots=2)
+        monkeypatch.setattr(lane_module, "_RELEASE_BACKOFF_S", 0)
+        clock = _FakeClock([0.0, 100.0, 100.0])  # the deadline, then the two checks
+        monkeypatch.setattr(lane_module, "time", clock)
+        calls = _breaking_store(db, failures=None)
+        await lane.release_all()
+        assert calls["count"] == 2, "each claim got its first attempt and no retry"
+        assert clock.reads == 3, "the budget was recomputed per claim: the clock was read once per claim"
         for ctx in contexts:
             await ctx.__aexit__(None, None, None)
 

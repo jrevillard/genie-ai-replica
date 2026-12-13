@@ -2825,8 +2825,6 @@ export default {
       secureFinish: 'Dhamini na maliza'
     },
     steps: {
-      labReadOnlyHint:
-        'Testing Lab ya mchawi huyu ni ya kusoma tu — endesha suite kwa uhuru; vipengele vya urekebishaji (kufafanua makosa, Advisor, utengenezaji wa suite) viko kwenye Testing Lab iliyofunguliwa kutoka kwa mwonekano wa Mhariri.',
       entry: {
         createdHint: 'Hazina imeundwa — badilisha jina lake baadaye kutoka kwenye mhariri.',
         title: 'Jina la ghala & eneo la mada',
@@ -2995,6 +2993,8 @@ export default {
         versionSummary: 'Matoleo {n} · jipya zaidi v{latest}'
       },
       publish: {
+        labReadOnlyHint:
+          'Testing Lab ya wizard hii ni ya kusoma tu — endesha suite kwa uhuru; zana za marekebisho (kujenga kichwa upya, kufafanua makosa, kufafanua na kupendekeza, mapendekezo ya Advisor, kuhariri lebo zilizozuiwa) ziko kwenye Testing Lab iliyofunguliwa kutoka kwa mwonekano wa Mhariri.',
         frontmatterPending: 'Lebo za frontmatter hazijaandaliwa',
         frontmatterPartial: 'Lebo za frontmatter — inahitaji kupitiwa',
         frontmatterOk: 'Lebo za frontmatter zimeidhinishwa',
@@ -3706,6 +3706,8 @@ export default {
         version: 'Head version',
         computedAt: 'Computed',
         staleNote: 'Lebo zimebadilika baada ya kichwa hiki kujengwa — jenga kichwa upya kabla ya kuziamini vipimo.',
+        missingNoteReadOnly:
+          'Bado hakuna kichwa cha vektari — kinaundwa wakati wa kuchapisha. Kitendo cha kujenga upya kiko kwenye Testing Lab iliyofunguliwa kutoka kwa mwonekano wa Mhariri.',
         missingNote:
           'Bado hakuna kichwa cha vektari. Kinaundwa wakati wa kuchapisha; kama huduma ya embedding haikuwepo wakati huo, jenga kichwa upya sasa kutoka kwenye lebo zilizohifadhiwa.',
         rebuild: 'Rebuild head',
@@ -3906,7 +3908,7 @@ export default {
           'Zimetengenezwa {got} kati ya {want} chanya — kizazi kimesimama katikati. Tengeneza tena ikiwa utambulisho ni muhimu.',
         generationFailed: 'Utengenezaji UMEFELI — mwito wa modeli haukukamilika ({error}).',
         readOnlyHandoff:
-          'Lab ya kusoma tu — unaweza kuendesha suite hapa; marekebisho mengine ya kichwa (kufafanua makosa, mapendekezo ya Advisor, kuhariri lebo zilizozuiwa, kutengeneza suite tena) hufanyika kwenye Testing Lab iliyofunguliwa kutoka kwa mwonekano wa Mhariri.',
+          'Lab ya kusoma tu — unaweza kuendesha suite hapa; marekebisho mengine ya kichwa (kujenga kichwa upya, kufafanua makosa, kufafanua na kupendekeza, mapendekezo ya Advisor, kuhariri lebo zilizozuiwa) hufanyika kwenye Testing Lab iliyofunguliwa kutoka kwa mwonekano wa Mhariri.',
         staleSnapshot: 'Lebo zimebadilika tangu suite hii itengenezwe — tengeneza upya kwa safu mpya za zuio.',
         ledger: {
           title: 'Rekodi ya marekebisho',

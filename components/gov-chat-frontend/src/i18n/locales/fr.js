@@ -2853,8 +2853,6 @@ export default {
       secureFinish: 'Sécuriser et terminer'
     },
     steps: {
-      labReadOnlyHint:
-        'Le Laboratoire de test de cet assistant est en lecture seule — exécutez les suites librement ; les fonctions de correction (expliquer les échecs, Conseiller, génération de suites) se trouvent dans le Laboratoire de test ouvert depuis la vue Éditeur.',
       entry: {
         createdHint: "Dépôt créé — renommez-le plus tard depuis l'éditeur.",
         title: 'Nom du référentiel et domaine',
@@ -3027,6 +3025,8 @@ export default {
         versionSummary: '{n} version(s) · dernière v{latest}'
       },
       publish: {
+        labReadOnlyHint:
+          'Le Laboratoire de test de cet assistant est en lecture seule — exécutez les suites librement ; les outils de correction (reconstruction de la tête, expliquer les échecs, expliquer et suggérer, recommandations du Conseiller, modifications des tags interdits) vivent dans le Laboratoire de test ouvert depuis la vue Éditeur.',
         frontmatterPending: 'Balises frontmatter non rédigées',
         frontmatterPartial: 'Balises frontmatter — à réviser',
         frontmatterOk: 'Balises frontmatter approuvées',
@@ -3746,6 +3746,8 @@ export default {
         computedAt: 'Computed',
         staleNote:
           'Les tags ont changé après la construction de cette tête — reconstruisez-la avant de faire confiance aux tests.',
+        missingNoteReadOnly:
+          "Pas encore de tête vectorisée — elle est construite à la publication. L'action de reconstruction vit dans le Laboratoire de test ouvert depuis la vue Éditeur.",
         missingNote:
           "Pas encore de tête vectorisée. Elle est construite à la publication ; si le service d'embedding était alors indisponible, reconstruisez-la maintenant depuis les tags enregistrés.",
         rebuild: 'Rebuild head',
@@ -3949,7 +3951,7 @@ export default {
           '{got} positifs générés sur {want} — le générateur s’est arrêté en cours de génération. Régénérez si la couverture compte.',
         generationFailed: 'Génération ÉCHOUÉE — l’appel au modèle ne s’est pas terminé ({error}).',
         readOnlyHandoff:
-          'Laboratoire en lecture seule — vous pouvez exécuter les suites ici ; les autres ajustements de la tête (expliquer les échecs, recommandations du Conseiller, modifications des tags interdits, régénération des suites) se font dans le Laboratoire de test ouvert depuis la vue Éditeur.',
+          'Laboratoire en lecture seule — vous pouvez exécuter les suites ici ; les autres ajustements de la tête (reconstruction de la tête, expliquer les échecs, expliquer et suggérer, recommandations du Conseiller, modifications des tags interdits) se font dans le Laboratoire de test ouvert depuis la vue Éditeur.',
         staleSnapshot:
           'Les tags ont changé depuis la génération de cette suite — régénérez pour des lignes interdites à jour.',
         ledger: {

@@ -164,3 +164,15 @@ it('#2628: the Lab CTA in step 10 is denoted read-only and names the Editor hand
   expect(hint.exists()).toBe(true);
   expect(hint.text()).toContain('Editor view');
 });
+
+it('#2628: the shipped copy is NESTED at okf.steps.publish and matches the inline fallback', () => {
+  // the key is okf.steps.publish.labReadOnlyHint — a key parked directly
+  // under steps: is dead (translate() misses, every locale renders the
+  // inline English fallback). The shipped sentence and the inline fallback
+  // must also say the same thing (the #1068 drift class).
+  expect(typeof en.okf.steps.publish.labReadOnlyHint).toBe('string');
+  expect(en.okf.steps.publish.labReadOnlyHint).toContain('Editor view');
+  const withI18n = mountPublish({ repo_id: 'r1', name: 'R', ingested_at: 't' });
+  const withoutI18n = mountPublish({ repo_id: 'r1', name: 'R', ingested_at: 't' }, { i18n: false });
+  expect(withoutI18n.find('.okf-step__lab-ro-hint').text()).toBe(withI18n.find('.okf-step__lab-ro-hint').text());
+});

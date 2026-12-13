@@ -2829,8 +2829,6 @@ export default {
       secureFinish: 'Amankan dan selesaikan'
     },
     steps: {
-      labReadOnlyHint:
-        'Testing Lab di wizard ini hanya baca — jalankan suite dengan bebas; fitur perbaikan (jelaskan kegagalan, Advisor, pembuatan suite) ada di Testing Lab yang dibuka dari tampilan Editor.',
       entry: {
         createdHint: 'Repositori dibuat — ganti namanya nanti dari editor.',
         title: 'Nama repositori & bidang subjek',
@@ -2998,6 +2996,8 @@ export default {
         versionSummary: '{n} versi · terbaru v{latest}'
       },
       publish: {
+        labReadOnlyHint:
+          'Testing Lab pada wizard ini hanya baca — jalankan suite bebas; alat perbaikan (bangun ulang head, jelaskan kegagalan, jelaskan & sarankan, rekomendasi Advisor, pengeditan tag terlarang) ada di Testing Lab yang dibuka dari tampilan Editor.',
         frontmatterPending: 'Tag frontmatter belum dibuat',
         frontmatterPartial: 'Tag frontmatter — perlu ditinjau',
         frontmatterOk: 'Tag frontmatter disetujui',
@@ -3707,6 +3707,8 @@ export default {
         version: 'Head version',
         computedAt: 'Computed',
         staleNote: 'Tag berubah setelah head ini dibangun — bangun ulang sebelum mempercayai pengujiannya.',
+        missingNoteReadOnly:
+          'Belum ada head tervektorisasi — dibangun saat publish. Aksi Rebuild ada di Testing Lab yang dibuka dari tampilan Editor.',
         missingNote:
           'Belum ada head tervektorisasi. Head dibangun saat publish; jika layanan embedding tidak tersedia saat itu, bangun ulang sekarang dari tag yang tersimpan.',
         rebuild: 'Rebuild head',
@@ -3909,7 +3911,7 @@ export default {
           'Menghasilkan {got} dari {want} positif — generator berhenti di tengah proses. Buat ulang jika cakupan penting.',
         generationFailed: 'Generasi GAGAL — panggilan model tidak selesai ({error}).',
         readOnlyHandoff:
-          'Lab hanya baca — Anda dapat menjalankan suite di sini; penyesuaian head lebih lanjut (jelaskan kegagalan, rekomendasi Advisor, pengeditan tag terlarang, regenerasi suite) dilakukan di Testing Lab yang dibuka dari tampilan Editor.',
+          'Lab hanya baca — Anda dapat menjalankan suite di sini; penyesuaian head lebih lanjut (bangun ulang head, jelaskan kegagalan, jelaskan & sarankan, rekomendasi Advisor, pengeditan tag terlarang) dilakukan di Testing Lab yang dibuka dari tampilan Editor.',
         staleSnapshot: 'Tag berubah sejak suite ini dibuat — buat ulang untuk baris terlarang yang terbaru.',
         ledger: {
           title: 'Buku besar suntingan',

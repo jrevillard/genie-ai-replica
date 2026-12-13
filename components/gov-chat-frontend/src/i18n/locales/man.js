@@ -2783,8 +2783,6 @@ export default {
       secureFinish: 'Secure and Finish'
     },
     steps: {
-      labReadOnlyHint:
-        'Wizard yi mu Testing Lab yɛ read-only — ma suites mmuana nkwaasi; nsiesie nneema (Explain failures, Advisor, suite generation) wɔ Testing Lab a wɔbue fii Editor view mu.',
       entry: {
         createdHint: 'Repository dadata — a toh editor kono koto yailama.',
         title: 'Āt an jikin kakwōn & un ko',
@@ -2951,6 +2949,8 @@ export default {
         versionSummary: 'Versionu {n} · labang v{latest}'
       },
       publish: {
+        labReadOnlyHint:
+          'Testing Lab a wizard mu mu no read-only — run suites freely; fix affordances (head rebuild, Explain failures, Explain & suggest, Advisor nkyerɛkyerɛ, forbidden tag nsesa) wɔ Testing Lab a wɔbue fii Editor view mu.',
         frontmatterPending: 'Frontmatter tagu draft te nyanga',
         frontmatterPartial: 'Frontmatter tagu — review ka kutu de',
         frontmatterOk: 'Frontmatter tagu approved waa',
@@ -3642,6 +3642,8 @@ export default {
         version: 'Head version',
         computedAt: 'Computed',
         staleNote: 'Tagolu yailamata headoo daminɛ koto — testolu lafiya kaben, a rebuild saaying.',
+        missingNoteReadOnly:
+          'Vectorized head ti je saaying — a daminɛ publish waatoo la. Rebuild koo wɔ Testing Lab a wɔbue fii Editor view mu.',
         missingNote:
           'Vectorized head ti je saaying. A daminɛ publish waatoo la; ni embed serviceoo o kono ti soto, tagolu marata kono ka a rebuild saaying.',
         rebuild: 'Rebuild head',
@@ -3840,7 +3842,7 @@ export default {
           'An samu {got} daga {want} masu tabbatarwa — mai tsarawa ya tsaya tsakanin aiki. Sake tsarawa idan yaduwa ta da muhimmanci.',
         generationFailed: 'An kasa tsarawa — kiran tsarin ya gaza kammalawa ({error}).',
         readOnlyHandoff:
-          'Read-only Lab — wotumi ma suites wɔ ha; head nsesa a ɛkeka ho (Explain failures, Advisor nkyerɛkyerɛ, forbidden tag nsesa, suite regeneration) kɔ so wɔ Testing Lab a wɔbue fii Editor view mu.',
+          'Read-only Lab — wotumi ma suites wɔ ha; head nsesa a ɛkeka ho (head rebuild, Explain failures, Explain & suggest, Advisor nkyerɛkyerɛ, forbidden tag nsesa) kɔ so wɔ Testing Lab a wɔbue fii Editor view mu.',
         staleSnapshot: 'Tagolu yailamata suite generate koto — forbidden row kura lafiya a regenerate.',
         ledger: {
           title: 'Deftere baydi',

@@ -2857,8 +2857,6 @@ export default {
       secureFinish: 'Sichern und Abschließen'
     },
     steps: {
-      labReadOnlyHint:
-        'Das Testing Lab in diesem Assistenten ist schreibgeschützt — Suiten laufen frei; Korrekturfunktionen (Fehler erklären, Advisor, Suitenerzeugung) liegen im Testing Lab der Editor-Ansicht.',
       entry: {
         createdHint: 'Repository erstellt — benennen Sie es später im Editor um.',
         title: 'Repository-Name & Themenbereich',
@@ -3032,6 +3030,8 @@ export default {
         versionSummary: '{n} Version(en) · neueste v{latest}'
       },
       publish: {
+        labReadOnlyHint:
+          'Das Testing Lab in diesem Assistenten ist schreibgeschützt — führen Sie Suiten frei aus; Korrektur-Werkzeuge (Head neu aufbauen, Fehler erklären, Erklären & Vorschlagen, Advisor-Empfehlungen, verbotene Tags bearbeiten) leben im Testing Lab der Editor-Ansicht.',
         frontmatterPending: 'Frontmatter-Tags nicht entworfen',
         frontmatterPartial: 'Frontmatter-Tags — Überprüfung nötig',
         frontmatterOk: 'Frontmatter-Tags genehmigt',
@@ -3755,6 +3755,8 @@ export default {
         computedAt: 'Computed',
         staleNote:
           'Die Tags wurden geändert, nachdem dieser Head gebaut wurde — bauen Sie ihn neu, bevor Sie den Tests vertrauen.',
+        missingNoteReadOnly:
+          'Noch kein vektorisierter Head — er wird beim Publish gebaut. Die Aktion „Head neu aufbauen“ lebt im Testing Lab der Editor-Ansicht.',
         missingNote:
           'Noch kein vektorisierter Head. Er wird beim Publish gebaut; war der Embed-Dienst damals nicht verfügbar, bauen Sie ihn jetzt aus den gespeicherten Tags neu.',
         rebuild: 'Rebuild head',
@@ -3962,7 +3964,7 @@ export default {
           '{got} von {want} Positiven erzeugt — der Generator ist mittendrin stecken geblieben. Neu erzeugen, wenn die Abdeckung zählt.',
         generationFailed: 'Generierung FEHLGESCHLAGEN — der Modellaufruf wurde nicht abgeschlossen ({error}).',
         readOnlyHandoff:
-          'Schreibgeschütztes Lab — Suiten können Sie hier ausführen; weitere Head-Anpassungen (Fehler erklären, Advisor-Empfehlungen, verbotene Tags bearbeiten, Suiten neu erzeugen) geschehen im Testing Lab der Editor-Ansicht.',
+          'Schreibgeschütztes Lab — Suiten können Sie hier ausführen; weitere Head-Anpassungen (Head neu aufbauen, Fehler erklären, Erklären & Vorschlagen, Advisor-Empfehlungen, verbotene Tags bearbeiten) geschehen im Testing Lab der Editor-Ansicht.',
         staleSnapshot:
           'Die Tags wurden seit der Erzeugung dieser Suite geändert — für aktuelle verbotene Zeilen neu erzeugen.',
         ledger: {

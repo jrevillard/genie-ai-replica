@@ -86,7 +86,7 @@
         {{
           translate(
             'okf.steps.publish.labReadOnlyHint',
-            'The Testing Lab in this wizard is read-only — run suites freely; fix affordances (Explain failures, Advisor, suite generation) live in the Testing Lab launched from the Editor view.'
+            'The Testing Lab in this wizard is read-only — run suites freely; fix affordances (head rebuild, Explain failures, Explain & suggest, Advisor recommendations, forbidden-tag edits) live in the Testing Lab launched from the Editor view.'
           )
         }}
       </span>
@@ -382,6 +382,14 @@ export default {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   font-size: var(--text-sm);
+}
+/* #2628 — the handoff sentence beside the Lab CTA: takes the slack of the
+   non-wrapping flex row without squeezing the CTA. */
+.okf-step__lab-ro-hint {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
 }
 .okf-step__head-dot {
   width: 8px;

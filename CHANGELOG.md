@@ -65,7 +65,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   vocabulary the repo should win (shape: forbidden cosine ~0.58 on queries that should pass),
   and until now the advisor only saw the veto AFTER the kill. A deterministic, no-LLM detector
   now mints one card per colliding forbidden tag — `{forbidden_tag, colliding_queries[],
-  max_cosine, proposal}` — where `max_cosine` is always MEASURED (the run's recorded
+max_cosine, proposal}` — where `max_cosine` is always MEASURED (the run's recorded
   `forbidden_cosine`) and `proposal` is a fixed-dictionary reword (noun-variant swap) or an
   explicit flag-for-human. The cards ride every Explain Failures payload (computed before the
   empty-run early return, so a clean run with a latent collision still warns) and are served
@@ -127,14 +127,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   restricted fence, the publication gate). A pair the caller cannot read
   contributes no row and no distinguishable signal. The retriever lane
   authenticates with a dedicated Keycloak service client (`OKF_IDENTITY_JOIN_URL`
-  + `OKF_IDENTITY_CLIENT_ID`/`OKF_IDENTITY_CLIENT_SECRET`/`OKF_KEYCLOAK_TOKEN_URL`;
-  all four unset = the enrichment skips with one warn, retrieval itself
-  unaffected) whose service account carries the okf read scope — never issuable
-  to a user. okf-server is now the only reader of its control plane in the
-  system; the unitary #1817 resolver and the batch endpoint share one
-  candidate-loop implementation. Chunk-citation behavior is unchanged once the
-  credential is wired. Kubernetes chart wiring follows in a separate change;
-  compose and ansible ship the knobs.
+  - `OKF_IDENTITY_CLIENT_ID`/`OKF_IDENTITY_CLIENT_SECRET`/`OKF_KEYCLOAK_TOKEN_URL`;
+    all four unset = the enrichment skips with one warn, retrieval itself
+    unaffected) whose service account carries the okf read scope — never issuable
+    to a user. okf-server is now the only reader of its control plane in the
+    system; the unitary #1817 resolver and the batch endpoint share one
+    candidate-loop implementation. Chunk-citation behavior is unchanged once the
+    credential is wired. Kubernetes chart wiring follows in a separate change;
+    compose and ansible ship the knobs.
 - **The PII concept rescan refuses a pathological tally instead of attesting compliance** (#2430): a completed repo-wide rescan that flags more than half the scanned concepts (`PII_SCAN_HIT_RATIO_CLAMP`, default 0.5, applied past a 20-concept floor `PII_SCAN_CLAMP_MIN_SCANNED` — wired into compose, the env template and the Ansible env template, both unset = the code defaults) fails the pass with `PII_SCAN_FAILED` — the run doc lands `failed` carrying the tally (the poll surface shows the code and counts), the repository is NOT stamped `pii_scan_status: complete`, and the publish gate stays on its prior marker. The per-concept verdicts stay on the rows; the guard questions the pass, not the scanner. A normal mixed-verdict pass and a small repository (below the floor) are never refused.
 - **The OKF fan-out carrier is hardened at three layers** (#2081). The sticky
   conversation-continuity set is scoped to the session AND the user (a session id is
@@ -183,9 +183,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failures, Advisor — were silently absent with no hint why). Step 10's launch point now
   carries a read-only badge and a handoff sentence (fix affordances live in the Testing Lab
   launched from the Editor view), the dialog wears the badge and repeats the handoff in its
-  Suites & analytics pane, and every control `readOnly` suppresses (Explain failures,
-  Advisor, suite generation) renders a muted hint line instead of vanishing — the
-  `suiteForbiddenStale` "say it, don't hide it" pattern. Editable-surface Labs unchanged.
+  Suites & analytics pane, and every control `readOnly` suppresses (head rebuild, Explain
+  failures, Advisor recommendations, forbidden-tag edits) renders a muted hint line instead
+  of vanishing — the `suiteForbiddenStale` "say it, don't hide it" pattern. Suite
+  generation is NOT suppressed — the wizard generates and runs suites freely. Editable-surface Labs unchanged.
   Copy ships in all 14 locales.
 
 - **The Testing Lab suite generation recovers truncated rows instead of discarding them**
@@ -220,8 +221,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read): the loser WAITS, re-reads the registry, and answers through the existing gates — a completed first publish
   refuses the second with the existing 409 `PUBLISH_NO_CHANGES` fingerprint guard (no second mint, no 500), and a
   first publish that failed mid-flow leaves the interrupted-publish retry path intact. Defense in depth: the
-  ArangoDB document-lock-timeout class now answers 409 `TRANSITION_CONFLICT` with a retry hint instead of the raw
-  500. Single-process by design (one container per deployment); a multi-replica topology would additionally need
+  ArangoDB document-lock-timeout class now answers 409 `TRANSITION_CONFLICT` with a retry hint instead of the raw 500. Single-process by design (one container per deployment); a multi-replica topology would additionally need
   a DB-level claim, deliberately not built. The direct version-mint endpoint (trigger `manual`/`crawl`) is not
   under this gate — a mint racing a publish can still double-version through the self-heal (bounded: the second
   collision answers 409 `MINT_RACE`); pre-existing.

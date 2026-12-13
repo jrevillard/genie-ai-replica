@@ -145,6 +145,14 @@
             </span>
           </div>
         </template>
+        <p v-else-if="readOnly" class="okf-headtest__empty-pane">
+          {{
+            translate(
+              'okf.testingLab.head.missingNoteReadOnly',
+              'No vectorized head yet — it is built at publish. The Rebuild action lives in the Testing Lab launched from the Editor view.'
+            )
+          }}
+        </p>
         <p v-else class="okf-headtest__empty-pane">
           {{
             translate(
@@ -543,7 +551,7 @@
           {{
             translate(
               'okf.testingLab.suites.readOnlyHandoff',
-              'Read-only Lab — you can run suites here; further head adjustments (Explain failures, Advisor recommendations, forbidden-tag edits, suite regeneration) happen in the Testing Lab launched from the Editor view.'
+              'Read-only Lab — you can run suites here; further head adjustments (head rebuild, Explain failures, Explain & suggest, Advisor recommendations, forbidden-tag edits) happen in the Testing Lab launched from the Editor view.'
             )
           }}
         </span>
@@ -1122,7 +1130,7 @@
                the Explain button must not vanish exactly when the added
                tags suppress the repo's own subject). Hidden in the wizard
                (readOnly — the fix writes tags). -->
-          <span v-if="readOnly" class="okf-headtest__ro-hint">
+          <span v-if="readOnly && hasExplainableFailures" class="okf-headtest__ro-hint">
             {{
               translate(
                 'okf.testingLab.readOnlyHint',
@@ -5199,6 +5207,14 @@ export default {
 .okf-headtest__stale-suite {
   font-size: var(--text-xs);
   color: var(--warning);
+}
+/* #2628 — the readOnly hint lines + the suites-pane handoff: the
+   suiteForbiddenStale pattern styled the same way, muted not warning. */
+.okf-headtest__ro-hint,
+.okf-headtest__ro-handoff {
+  display: block;
+  font-size: var(--text-xs);
+  color: var(--muted);
 }
 /* 1-8d: the Revert-tags panel — same neutral surface as the advice
    panels; the highlight ring marks the tripwire's jump target. */

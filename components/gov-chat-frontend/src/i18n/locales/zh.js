@@ -2729,8 +2729,6 @@ export default {
       secureFinish: '保护并完成'
     },
     steps: {
-      labReadOnlyHint:
-        '此向导中的测试实验室为只读 — 可自由运行测试套件；修复功能（解释失败、顾问、套件生成）位于从编辑器视图打开的测试实验室中。',
       entry: {
         createdHint: '仓库已创建——稍后可在编辑器中重命名。',
         title: '知识库名称与主题领域',
@@ -2895,6 +2893,8 @@ export default {
         versionSummary: '{n} 个版本 · 最新 v{latest}'
       },
       publish: {
+        labReadOnlyHint:
+          '此向导中的测试实验室为只读 — 可自由运行测试套件；修复工具（重建头向量、解释失败、解释与建议、顾问建议、禁用标签编辑）位于从编辑器视图打开的测试实验室中。',
         frontmatterPending: '尚未起草 frontmatter 标签',
         frontmatterPartial: 'frontmatter 标签 — 需要审核',
         frontmatterOk: 'frontmatter 标签已批准',
@@ -3557,6 +3557,7 @@ export default {
         version: '头向量版本',
         computedAt: '计算时间',
         staleNote: '标签在头向量构建后发生了变更——请先重建再信任这些测试。',
+        missingNoteReadOnly: '尚无头向量 — 它在发布时构建。重建操作位于从编辑器视图打开的测试实验室中。',
         missingNote: '尚无头向量。它在发布时构建；若当时嵌入服务不可用，现在可从已存储的标签重建。',
         rebuild: '重建头向量',
         rebuildTip: '将已存储的标签重新嵌入为新的头向量。每个标签字段一次嵌入调用。',
@@ -3738,7 +3739,7 @@ export default {
         generationShortfall: '已生成 {got}/{want} 条正向用例——生成器未达目标。若覆盖重要请重新生成。',
         generationShortfallStalled: '已生成 {got}/{want} 条正向用例——生成器中途停滞。若覆盖重要请重新生成。',
         readOnlyHandoff:
-          '只读实验室 — 您可以在此运行测试套件；进一步的无头调整（解释失败、顾问建议、禁用标签编辑、套件重新生成）在从编辑器视图打开的测试实验室中进行。',
+          '只读实验室 — 您可以在此运行测试套件；进一步的无头调整（重建头向量、解释失败、解释与建议、顾问建议、禁用标签编辑）在从编辑器视图打开的测试实验室中进行。',
         staleSnapshot: '自该测试集生成以来标签已发生变更——请重新生成以获得最新的禁用行。',
         generationFailed: '生成失败 — 模型调用未完成({error})。',
         ledger: {

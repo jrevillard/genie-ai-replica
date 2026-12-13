@@ -712,6 +712,17 @@ describe('ServiceCategoryService', () => {
       expect(text).toMatch(/_key:\s*service\._key,\s*name:\s*serviceTranslation,\s*nameEN:\s*serviceNameEN/);
     });
 
+    it('forwards the normalized locale to the catalog store', async () => {
+      mockDb.query.mockRejectedValueOnce(new Error('done'));
+      await service.getAdminAllCategoriesWithServices('FR').catch(() => {});
+
+      // The adapter filters on the LOWER-CASE locale (stored keys are
+      // upper-case): the service's job is to normalize and forward, so the
+      // bind is the observable proof it did.
+      const values = mockDb.query.mock.calls[0][0].values;
+      expect(values).toEqual(expect.arrayContaining(['fr']));
+    });
+
     it('keeps the LOCALIZED name as its display name — no English fallback', async () => {
       mockDb.query.mockRejectedValueOnce(new Error('done'));
       await service.getAdminAllCategoriesWithServices('fr').catch(() => {});

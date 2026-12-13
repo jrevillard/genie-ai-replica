@@ -1212,12 +1212,11 @@ const testSuite = [
     expectedSql: `UPDATE users SET x = 1 WHERE (a == 1) AND (c == 2) ORDER BY b`
   },
   {
-    description: '[#2577-13] a WHERE after a RETURN that follows a LIMIT is refused (#2577)',
-    // AQL limits then filters; the SQL form would filter then limit.
+    description: '[#2577-13] a WHERE written before a LIMIT is applied before it, like AQL (#2577)',
+    // The WHERE comes after the RETURN token but BEFORE the LIMIT: AQL
+    // filters then limits, exactly like the SQL form.
     aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users WHERE u.a == 1 RETURN OLD WHERE u.b == 2 LIMIT 5`,
-    expectedError: 'FILTER clause follows a LIMIT',
-    expectedErrorStatus: 400,
-    expectedErrorCode: 'aql_unsupported_shape'
+    expectedSql: `UPDATE users SET x = 1 WHERE (a == 1) AND (b == 2) LIMIT 5 RETURN BEFORE`
   },
   {
     description: '[#2577-14] a payload key named where no longer splits the statement (#2577)',
@@ -1264,6 +1263,19 @@ const testSuite = [
     description: '[#2577-20] an empty post-RETURN WHERE adds no empty filter (#2577)',
     aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users RETURN OLD WHERE`,
     expectedSql: `UPDATE users SET x = 1 RETURN BEFORE`
+  },
+  {
+    description: '[#2577-21] a WHERE written BEFORE a LIMIT stays valid (#2577)',
+    // AQL filters then limits here, exactly like the SQL form.
+    aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users RETURN OLD WHERE b == 2 LIMIT 5`,
+    expectedSql: `UPDATE users SET x = 1 WHERE b == 2 LIMIT 5 RETURN BEFORE`
+  },
+  {
+    description: '[#2581-10] a LET after a LIMIT is hoisted, not refused (#2581)',
+    // LET is row-wise: the WITH alias filters nothing, the LIMIT still
+    // bounds the FROM stream.
+    aql: `FOR u IN users LIMIT 10 LET x = u.a RETURN x`,
+    expectedSql: `SELECT x WITH x = u.a FROM users LET u = @this LIMIT 10`
   },
   {
     description: '[#2581-9] a second LIMIT in the nested-FOR path is refused (#2581)',

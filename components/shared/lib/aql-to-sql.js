@@ -879,6 +879,11 @@ class AqlToSqlTranslator {
     let havingClause = '';
     let returnContent = '';
     let limitSeen = false;
+    // Whether a WHERE carried by a RETURN segment was written AFTER a
+    // LIMIT: AQL limits then filters there, and the SQL form would filter
+    // then limit. The LIMIT's word in the tail says nothing (it can be an
+    // identifier or a literal).
+    let returnWhereAfterLimit = false;
     // An UPDATE statement is assembled in SQL clause order (#2577): the
     // filters accumulate (a FILTER before, after, or written after the
     // RETURN token), SORT/LIMIT keep the order they were written in, and
@@ -907,7 +912,14 @@ class AqlToSqlTranslator {
     // so the clauses of the inner loop become the global ORDER BY and
     // LIMIT of the joined stream, which is what AQL means here.
     for (const clause of clauseList) {
-      if (clause.type === 'FOR' || clause.type === 'RETURN') continue;
+      if (clause.type === 'RETURN') {
+        // The RETURN content is scanned like the plan does: only a real
+        // WHERE clause counts.
+        const segments = this._splitClauses(clause.content, ['WHERE']);
+        if (limitSeen && segments.length > 1) returnWhereAfterLimit = true;
+        continue;
+      }
+      if (clause.type === 'FOR') continue;
       // AQL applies the clauses in the order they are written; the SQL form
       // applies every FILTER before the LIMIT, so a clause written after a
       // LIMIT would select different rows (#2581).
@@ -921,17 +933,12 @@ class AqlToSqlTranslator {
         // filter expression: the UPDATE assembly would carry it into the
         // WHERE as raw text (#2577 review).
         const translatedContent = this._translateExpression(
-          updateParts && !afterCollect ? this._whereExpression(clause.content) : clause.content
+          updateParts ? this._whereExpression(clause.content) : clause.content
         );
-        if (updateParts && afterCollect) {
-          // A post-COLLECT filter is a HAVING, and the UPDATE assembly
-          // cannot express one: dropping it would apply the write to
-          // every row (#2577 review).
-          throw new AqlUnsupportedShapeError(
-            'A FILTER after a COLLECT in an UPDATE cannot be expressed in the SQL form.'
-          );
-        } else if (updateParts) {
+        if (updateParts) {
           // The UPDATE assembly collects the filters and joins them last.
+          // A COLLECT in an UPDATE is refused above, so afterCollect can
+          // never be true here.
           updateParts.filters.push(translatedContent);
         } else if (!afterCollect) {
           finalSql += ` WHERE ${translatedContent}`;
@@ -1100,9 +1107,7 @@ class AqlToSqlTranslator {
       // A WHERE written after a LIMIT cannot be hoisted before it: AQL
       // limits then filters, the SQL form would filter then limit (#2577
       // review).
-      if (updateReturnPlan.extraFilters.length && updateParts.tail.match(/\bLIMIT\b/i)) {
-        this._refuseClauseAfterLimit('FILTER');
-      }
+      if (returnWhereAfterLimit) this._refuseClauseAfterLimit('FILTER');
       const allFilters = updateParts.filters.concat(updateReturnPlan.extraFilters);
       const joined = allFilters.length > 1 ? allFilters.map((part) => `(${part})`).join(' AND ') : allFilters.join('');
       const whereClause = joined ? ` WHERE ${joined}` : '';
@@ -1195,11 +1200,13 @@ class AqlToSqlTranslator {
     const isOptionsClause = (segment, index) =>
       /^\s*\{/.test(segment.content) ||
       /^\s*:\w+\s*$/.test(segment.content) ||
+      // An EMPTY segment is a clause only after a COMPLETE expression: a
+      // body that starts with `options`, or one whose previous text ends
+      // with an operator or a conjunction (`a == options`, `AND options`),
+      // names the attribute.
       (/^\s*$/.test(segment.content) &&
-        !/(==|!=|<=|>=|<|>|=|,|\(|\+|-|\*|\/|\bAND|\bOR|\bNOT|\bIN)\s*$/i.test(options[index - 1].content) &&
-        // At the END of the body, `options` is an operand (`FILTER
-        // options`) - only a payload or a bind var after it is a clause.
-        index < options.length - 1);
+        options[index - 1].content.trim() !== '' &&
+        !/(==|!=|<=|>=|<|>|=|,|\(|\+|-|\*|\/|\bAND|\bOR|\bNOT|\bIN)\s*$/i.test(options[index - 1].content));
     if (options.slice(1).some((segment, i) => isOptionsClause(segment, i + 1))) {
       throw new AqlUnsupportedShapeError(
         'An OPTIONS clause follows a WHERE after the UPDATE target: it cannot be expressed in the SQL form.'

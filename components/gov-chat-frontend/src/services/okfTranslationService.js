@@ -49,7 +49,10 @@ export function needsTranslation(locale) {
 // LRU bounded at ~a browsing session's working set; titleMemo holds short
 // strings and stays unbounded.
 const BODY_MEMO_CAP = 100;
-const bodyMemo = new Map(); // `${locale}:${repoId}:${conceptId}` -> { ok, text }
+const bodyMemo = new Map();
+// #2597 — the FAQ memo: one FAQ document per deployment, so the key is
+// just the locale.
+const faqMemo = new Map(); // `${locale}:${repoId}:${conceptId}` -> { ok, text }
 const titleMemo = new Map(); // `${locale}:${title}` -> { ok, text }
 function memoBody(key, value) {
   bodyMemo.delete(key);
@@ -110,6 +113,49 @@ export async function translateConceptBody(repoId, conceptId, markdown, locale) 
 }
 
 /**
+ * Translate the FAQ document (#2597 — the sidebar migrated onto this arm;
+ * its own raw fetch was a parallel implementation of this exact contract).
+ * One FAQ document per deployment: the memo key is the locale alone.
+ *
+ * @param {string} markdown - The English FAQ as fetched.
+ * @param {string} locale - The selected UI locale.
+ * @returns {Promise<{ok: boolean, text: string}>} ok:false carries the
+ *   original text — the caller renders it unchanged and says so.
+ */
+export async function translateFaq(markdown, locale) {
+  if (!needsTranslation(locale) || !markdown) return { ok: false, text: markdown || '' };
+  const key = `faq:${locale}`;
+  const hit = faqMemo.get(key);
+  if (hit) {
+    faqMemo.delete(key);
+    faqMemo.set(key, hit);
+    return { ...hit };
+  }
+  let result;
+  try {
+    const res = await httpService.post(
+      'translate/markdown',
+      { markdown, source_lang: SOURCE_LANG, target_lang: locale },
+      CALL_OPTIONS
+    );
+    const translated = res && res.data && res.data.translated_markdown;
+    result =
+      typeof translated === 'string' && translated.length > 0
+        ? { ok: true, text: translated }
+        : { ok: false, text: markdown };
+  } catch (err) {
+    console.warn(
+      `[okfTranslationService] translate/markdown failed for faq/${locale}:`,
+      (err && err.status) || 'no status',
+      (err && err.message) || err
+    );
+    result = { ok: false, text: markdown };
+  }
+  if (result.ok) faqMemo.set(key, result);
+  return result;
+}
+
+/**
  * Translate a batch of display titles (tree rows) in ONE endpoint call.
  *
  * @param {string[]} titles - The English titles, index-aligned.
@@ -160,4 +206,4 @@ export async function translateTitles(titles, locale) {
   });
 }
 
-export default { SOURCE_LANG, needsTranslation, translateConceptBody, translateTitles };
+export default { SOURCE_LANG, needsTranslation, translateConceptBody, translateFaq, translateTitles };

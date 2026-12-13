@@ -221,3 +221,75 @@ describe('okfTranslationService — translateTitles (tree rows, batch)', () => {
     expect(res).toEqual([{ ok: true, text: 'Salut' }]);
   });
 });
+
+// ===========================================================================
+// #2597 — the FAQ arm. The sidebar used to carry its own raw fetch to the
+// SAME endpoint (manual auth header, no timeout, no memo) — a parallel
+// implementation that drifts from the owner. The FAQ is one document per
+// deployment, so the memo key is just the locale.
+// ===========================================================================
+describe('okfTranslationService — translateFaq (#2597)', () => {
+  test('the arm exists on the owner — the component migrates onto it', () => {
+    const svc = loadFresh();
+    expect(typeof svc.translateFaq).toBe('function');
+  });
+
+  test('posts the markdown endpoint with the FAQ call shape and returns the translation', async () => {
+    const svc = loadFresh();
+    mockPost.mockReturnValue(okResponse({ translated_markdown: '## Bonjour' }));
+    const res = await svc.translateFaq('## Hello', 'fr');
+    expect(mockPost).toHaveBeenCalledWith(
+      'translate/markdown',
+      { markdown: '## Hello', source_lang: 'en', target_lang: 'fr' },
+      { silent: true, timeout: 60000 }
+    );
+    expect(res).toEqual({ ok: true, text: '## Bonjour' });
+  });
+
+  test('an en locale never reaches the endpoint', async () => {
+    const svc = loadFresh();
+    const res = await svc.translateFaq('## Hello', 'en');
+    expect(mockPost).not.toHaveBeenCalled();
+    expect(res).toEqual({ ok: false, text: '## Hello' });
+  });
+
+  test('the FAQ memo is per locale: a repeat read costs nothing extra', async () => {
+    const svc = loadFresh();
+    mockPost.mockReturnValue(okResponse({ translated_markdown: '## Bonjour' }));
+    await svc.translateFaq('## Hello', 'fr');
+    const res = await svc.translateFaq('## Hello', 'fr');
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    expect(res).toEqual({ ok: true, text: '## Bonjour' });
+  });
+
+  test('a DIFFERENT locale is a different memo entry', async () => {
+    const svc = loadFresh();
+    mockPost.mockReturnValue(okResponse({ translated_markdown: '## Bonjour' }));
+    await svc.translateFaq('## Hello', 'fr');
+    mockPost.mockReturnValue(okResponse({ translated_markdown: '## Hallo' }));
+    const res = await svc.translateFaq('## Hello', 'de');
+    expect(mockPost).toHaveBeenCalledTimes(2);
+    expect(res).toEqual({ ok: true, text: '## Hallo' });
+  });
+
+  test('an empty translation keeps the original (ok:false), no memo write', async () => {
+    const svc = loadFresh();
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockPost.mockReturnValue(okResponse({ translated_markdown: '' }));
+    const res = await svc.translateFaq('## Hello', 'fr');
+    expect(res).toEqual({ ok: false, text: '## Hello' });
+    warn.mockRestore();
+  });
+
+  test('a transport failure keeps the original and leaves a trace', async () => {
+    const svc = loadFresh();
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const rejected = Promise.reject(new Error('network down'));
+    rejected.catch(() => {}); // RED-safe: consume the rejection so a missing arm cannot crash the runner
+    mockPost.mockReturnValue(rejected);
+    const res = await svc.translateFaq('## Hello', 'fr');
+    expect(res).toEqual({ ok: false, text: '## Hello' });
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+});

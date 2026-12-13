@@ -642,13 +642,14 @@ describe('userProvisioningService', () => {
     };
 
     it.each([
-      ['soft-deleted', (text) => text.includes('u.deleted == true') && !text.includes('u.iss_sub == null')],
-      ['legacy', (text) => text.includes('u.email ==') && text.includes('u.iss_sub == null')]
+      ['soft-deleted', (text) => /\w+\.deleted == true/.test(text) && !/\w+\.iss_sub == null/.test(text)],
+      ['legacy', (text) => /\w+\.email ==/.test(text) && /\w+\.iss_sub == null/.test(text)]
     ])('reads one %s document, in _key order', async (_label, matches) => {
       const texts = await provisionQueries();
-      const query = texts.find(matches) || '';
-      expect(query).toContain('SORT u._key');
-      expect(query).toContain('LIMIT 1');
+      const query = texts.find(matches);
+      if (!query) throw new Error('the provisioning did not issue the expected lookup');
+      expect(query).toMatch(/SORT \w+\._key/);
+      expect(query).toMatch(/\bLIMIT 1\b/);
     });
   });
 

@@ -424,14 +424,15 @@ describe('AnalyticsService', () => {
         .mockResolvedValueOnce(createMockCursor([{ test: 'Connection is working' }]))
         .mockResolvedValueOnce(createMockCursor([{}]));
       await analyticsService.getDashboardAnalytics('2026-01-01', '2026-01-31');
-      // The aggregate is the LAST query the dashboard issues, and the one
-      // that reads the analytics collection: located structurally, so a
-      // rename inside the query does not break the pin.
-      const queries = mockDb.query.mock.calls.map((call) => call[0]).filter((text) => typeof text === 'string');
-      dashboardQuery = queries[queries.length - 1] || '';
-      if (!dashboardQuery.includes('IN analytics')) {
+      // The aggregate is the query the dashboard issues WITH the window —
+      // located by its bind parameters, not by its order or by a name
+      // inside it. Cached only once the guard has passed, so a failed
+      // capture reports one cause to every case.
+      const aggregate = mockDb.query.mock.calls.find((call) => call[1] && call[1].startDate && call[1].endDate);
+      if (!aggregate || typeof aggregate[0] !== 'string') {
         throw new Error('the dashboard did not issue the aggregate query');
       }
+      dashboardQuery = aggregate[0];
       return dashboardQuery;
     };
 
@@ -459,13 +460,17 @@ describe('AnalyticsService', () => {
     it('windows every loop that reads the analytics collection', async () => {
       const query = await captureDashboardQuery();
       // The aggregate's rule: EVERY loop over the analytics collection
-      // carries the window — the inner top-query loop included, or the
-      // average answers all history while the count answers the window
-      // (#2602). Counted, so the assertion holds whatever the loops are
-      // named.
-      const loops = (query.match(/IN analytics/g) || []).length;
-      const windows = (query.match(/@startDate/g) || []).length;
-      expect(windows).toBe(loops);
+      // carries BOTH bounds of the window — the inner top-query loop
+      // included, or the average answers all history while the count
+      // answers the window (#2602). Checked per loop, so the assertion
+      // holds whatever the loops are named, and a loop that loses one
+      // bound cannot hide behind another loop's.
+      const loops = query.split('IN analytics').slice(1);
+      expect(loops.length).toBeGreaterThan(0);
+      for (const loop of loops) {
+        expect(loop).toContain('@startDate');
+        expect(loop).toContain('@endDate');
+      }
     });
   });
 

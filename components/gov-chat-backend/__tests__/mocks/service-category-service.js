@@ -6,9 +6,9 @@
 // they are about. Shared so the two copies cannot drift: one suite
 // would otherwise fail on a missing method the other has.
 //
-// The surface mirrors the real module's (getCategoryTranslations is not
-// called by either suite today): a partial stand-in fails later, with a
-// confusing "not a function" instead of a clear missing stub.
+// Only the three methods these suites touch are stubbed (the module
+// itself exposes more). A caller that reaches for another one fails
+// loudly — "not a function" — instead of reading an empty answer.
 module.exports = {
   init: jest.fn().mockResolvedValue(undefined),
   getAllCategoriesWithServices: jest.fn().mockResolvedValue([]),

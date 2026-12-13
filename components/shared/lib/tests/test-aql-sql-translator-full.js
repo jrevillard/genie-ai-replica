@@ -1246,6 +1246,30 @@ const testSuite = [
     expectedErrorCode: 'aql_unsupported_shape'
   },
   {
+    description: '[#2577-18] a post-COLLECT filter in an UPDATE is refused, not dropped (#2577)',
+    aql: `FOR u IN users COLLECT c = u.a INTO g KEEP u UPDATE u WITH { x: 1 } IN users FILTER c > 1`,
+    expectedError: 'FILTER after a COLLECT in an UPDATE',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2577-19] a bare options after AND is an operand, not an OPTIONS clause (#2577)',
+    aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users WHERE u.a == 1 AND options`,
+    expectedSql: `UPDATE users SET x = 1 WHERE a == 1 AND options`
+  },
+  {
+    description: '[#2577-20] an empty post-RETURN WHERE adds no empty filter (#2577)',
+    aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users RETURN OLD WHERE`,
+    expectedSql: `UPDATE users SET x = 1 RETURN BEFORE`
+  },
+  {
+    description: '[#2581-9] a second LIMIT in the nested-FOR path is refused (#2581)',
+    aql: `FOR e IN links FILTER e._to == x FOR q IN docs FILTER q._id == e._to LIMIT 5 LIMIT 10 RETURN q`,
+    expectedError: 'LIMIT clause follows a LIMIT',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
     description: '[#2581-8] an OPTIONS after a FILTER operand is refused in the UPDATE path (#2581)',
     aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users FILTER u.a == 1 OPTIONS @o`,
     expectedError: 'OPTIONS clause follows a WHERE',

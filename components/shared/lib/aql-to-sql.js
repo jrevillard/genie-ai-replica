@@ -267,7 +267,10 @@ class AqlToSqlTranslator {
             sortClause = ` ORDER BY ${this._translateExpression(segment.content)}`;
           } else if (segment.keyword === 'LIMIT') {
             // The operand must be a number or a bind variable: anything else
-            // cannot be rendered as SQL and is refused (#2581).
+            // cannot be rendered as SQL and is refused (#2581). A second
+            // LIMIT is refused too - keeping only the last one would select
+            // different rows (#2577 review).
+            if (limitSeen) this._refuseClauseAfterLimit('LIMIT');
             limitClause = this._limitClause(segment.content);
             limitSeen = true;
           } else if (segment.content) {
@@ -918,7 +921,14 @@ class AqlToSqlTranslator {
         const translatedContent = this._translateExpression(
           updateParts && !afterCollect ? this._whereExpression(clause.content) : clause.content
         );
-        if (updateParts && !afterCollect) {
+        if (updateParts && afterCollect) {
+          // A post-COLLECT filter is a HAVING, and the UPDATE assembly
+          // cannot express one: dropping it would apply the write to
+          // every row (#2577 review).
+          throw new AqlUnsupportedShapeError(
+            'A FILTER after a COLLECT in an UPDATE cannot be expressed in the SQL form.'
+          );
+        } else if (updateParts) {
           // The UPDATE assembly collects the filters and joins them last.
           updateParts.filters.push(translatedContent);
         } else if (!afterCollect) {
@@ -948,10 +958,13 @@ class AqlToSqlTranslator {
         if (afterCollect) {
           postCollectLets.push({ letVar, translatedExpr });
         } else if (updateParts) {
-          // A LET after an UPDATE cannot be carried into the UPDATE
-          // statement, and dropping it silently would lose it (#2577
-          // review).
-          throw new AqlUnsupportedShapeError('A LET clause after an UPDATE cannot be expressed in the SQL form.');
+          // A LET in an UPDATE statement cannot be carried into the
+          // UPDATE assembly (a WITH clause is not part of it), and
+          // dropping it silently would lose it (#2577 review) - wherever
+          // it was written.
+          throw new AqlUnsupportedShapeError(
+            'A LET clause in an UPDATE statement cannot be expressed in the SQL form.'
+          );
         } else {
           postWithClauses.push(`${letVar} = ${translatedExpr}`);
         }
@@ -1091,6 +1104,9 @@ class AqlToSqlTranslator {
       // when joined, as in the UPDATE assembly) so none is lost and the
       // SQL stays valid (#2577 review).
       if (updateParts) {
+        // The RETURN-level filters are NOT re-added here: the SELECT
+        // projection already carries the RETURN text, WHERE included
+        // (re-adding them would duplicate the filter).
         const filters = updateParts.filters;
         const joined = filters.length > 1 ? filters.map((part) => `(${part})`).join(' AND ') : filters.join('');
         if (joined) finalSql += ` WHERE ${joined}`;
@@ -1155,15 +1171,18 @@ class AqlToSqlTranslator {
   _whereExpression(body) {
     // The OPTIONS clause is `OPTIONS { … }`, `OPTIONS :bind` or a bare
     // `OPTIONS`: an attribute named `options` (`options == 1`, `a ==
-    // options`) is not one. Every segment after the first is checked - a
-    // mid-expression `options` splits the body too - and an EMPTY segment
-    // counts only when the text before it does not end with an operator
-    // (`a == options` is an operand, `a == 1 OPTIONS` is the clause).
+    // options`, `a == 1 AND options`) is not one. Every segment after the
+    // first is checked - a mid-expression `options` splits the body too -
+    // and an EMPTY segment counts only when the text before it expects a
+    // complete expression next (it does not end with an operator or a
+    // conjunction: `a == options` and `AND options` are operands,
+    // `a == 1 OPTIONS` is the clause).
     const options = this._splitClauses(body, ['OPTIONS']);
     const isOptionsClause = (segment, index) =>
       /^\s*\{/.test(segment.content) ||
       /^\s*:\w+\s*$/.test(segment.content) ||
-      (/^\s*$/.test(segment.content) && !/(==|!=|<=|>=|<|>|=|,|\(|\+|-|\*|\/)\s*$/.test(options[index - 1].content));
+      (/^\s*$/.test(segment.content) &&
+        !/(==|!=|<=|>=|<|>|=|,|\(|\+|-|\*|\/|\bAND|\bOR|\bNOT|\bIN)\s*$/i.test(options[index - 1].content));
     if (options.slice(1).some((segment, i) => isOptionsClause(segment, i + 1))) {
       throw new AqlUnsupportedShapeError(
         'An OPTIONS clause follows a WHERE after the UPDATE target: it cannot be expressed in the SQL form.'
@@ -1205,7 +1224,10 @@ class AqlToSqlTranslator {
       // of the whole family, filed) but the update itself must still run.
       for (const segment of segments.slice(1)) {
         if (segment.keyword === 'WHERE') {
-          extraFilters.push(this._translateExpression(this._whereExpression(segment.content)));
+          // A bare WHERE carries no filter: pushing an empty one would
+          // render as `AND ()` (#2577 review).
+          const filter = this._whereExpression(segment.content);
+          if (filter !== '') extraFilters.push(this._translateExpression(filter));
         } else {
           // An OPTIONS changes how the write behaves (ignoreErrors,
           // keepNull): silently dropping it would change the write's

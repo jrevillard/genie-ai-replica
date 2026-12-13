@@ -95,7 +95,10 @@ const ANALYTICS_DOCS = [
     data: { text: QUERY_TEXT, responseTime: 5000, isAnswered: true }
   },
   { type: 'feedback', timestamp: '2026-06-12T12:00:00.000Z', data: { rating: 5 } },
-  { type: 'feedback', timestamp: '2026-06-13T12:00:00.000Z', data: { rating: 1 } }
+  { type: 'feedback', timestamp: '2026-06-13T12:00:00.000Z', data: { rating: 1 } },
+  // A feedback row OUTSIDE the window: it must not enter the counts, so
+  // the feedback loop's own window is observable here.
+  { type: 'feedback', timestamp: '2026-07-06T12:00:00.000Z', data: { rating: 5 } }
 ];
 
 async function seed(db) {

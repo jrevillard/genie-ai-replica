@@ -26,9 +26,11 @@
 //
 // The hot-path read is served by the repository document's `frontmatter`
 // field. The legacy denormalized collection
-// (okf_repositories_frontmatter_summary) is not part of this service:
-// nothing here reads or writes it — the migrate tier creates it, and the
-// frontmatter migration script drops it (under --force).
+// (okf_repositories_frontmatter_summary) is not part of THIS service:
+// nothing here reads or writes it — but the collection is not free: the
+// migrate tier creates it, okf-server's boot gate refuses to start without
+// it, the frontmatter migration script drops it (under --force), and the
+// republish operator script still queries it.
 
 const axios = require('axios');
 const dbService = require('../shared-lib/db-connection-service');

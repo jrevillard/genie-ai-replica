@@ -235,4 +235,10 @@ describe('the loader — in a real node process', () => {
     expect(out.loaded).toBe(false);
     expect(out.stderr).toContain('the shared duplicate-name rule does not export isArangoDuplicateName');
   });
+
+  it('names the missing export on the CHECKOUT spelling too', () => {
+    const out = runLoader({ image: 'absent', checkout: 'wrong' });
+    expect(out.loaded).toBe(false);
+    expect(out.stderr).toContain('the shared duplicate-name rule does not export isArangoDuplicateName');
+  });
 });

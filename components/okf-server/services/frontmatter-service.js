@@ -30,7 +30,9 @@
 // nothing here reads or writes it — but the collection is not free: the
 // migrate tier creates it, okf-server's boot gate refuses to start without
 // it, the frontmatter migration script drops it (under --force), and the
-// republish operator script still queries it.
+// republish operator script still queries it. After that drop the boot gate
+// fails until the migrate tier re-creates the collection, and the
+// republish query answers 1203.
 
 const axios = require('axios');
 const dbService = require('../shared-lib/db-connection-service');

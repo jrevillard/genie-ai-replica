@@ -4,16 +4,6 @@ const { Database } = require('arangojs');
 const fs = require('fs').promises;
 const readline = require('readline');
 
-// The duplicate-name rule has ONE home: components/shared/lib
-// (arango-duplicate-name.js), beside the absence class. This script is a
-// STANDALONE CLI — it runs from a checkout
-// (`cd components/gov-chat-backend/scripts/new-schema-scripts`) and from the
-// backend image, so the shared tree sits at two different depths; the image
-// spelling comes first, the checkout spelling is the fallback (the
-// okf-server script precedent). A DEEP import, not the barrel: the barrel
-// opens the shared logger's file transports and the shared DB driver, and a
-// one-shot schema creator must not drag either in.
-//
 // The rule is fetched, not assumed: a module that no longer exports the
 // predicate (a rename, a partial copy) would otherwise fail much later,
 // inside the first collection creation, with a message that points
@@ -25,6 +15,15 @@ function assertSharedRule(rule) {
   return rule;
 }
 
+// The duplicate-name rule has ONE home: components/shared/lib
+// (arango-duplicate-name.js), beside the absence class. This script is a
+// STANDALONE CLI — it runs from a checkout
+// (`cd components/gov-chat-backend/scripts/new-schema-scripts`) and from the
+// backend image, so the shared tree sits at two different depths; the image
+// spelling comes first, the checkout spelling is the fallback (the
+// okf-server script precedent). A DEEP import, not the barrel: the barrel
+// opens the shared logger's file transports and the shared DB driver, and a
+// one-shot schema creator must not drag either in.
 function loadIsArangoDuplicateName() {
   try {
     const { isArangoDuplicateName } = require('../../shared-lib/arango-duplicate-name');

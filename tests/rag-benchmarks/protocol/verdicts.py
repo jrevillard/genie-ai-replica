@@ -140,8 +140,9 @@ IDENTITY_CLAIM_ANSWERED_REASON = (
     "the claim was NOT refused: {shape} that carries none of the seam's own refusal codes, so"
     " the row cannot say who answered. A 2xx means the request passed the body validation (the"
     " body contract would have accepted the claimed identity), a seam-side 500 is raised INSIDE"
-    " its handler (the body validated first), and a wall in front of the seam answers the same"
-    " way. Either way the claim's refusal was NOT observed, and the probe FAILS"
+    " its handler (the body validated first), and a wall in front of the seam answers with no"
+    " refusal code either (the body never reached it). Either way the claim's refusal was NOT"
+    " observed, and the probe FAILS"
 )
 IDENTITY_CLAIM_UNREACHED_REASON = (
     "the claim probe never reached the identity boundary (row outcome: {outcome}) — the seam"
@@ -901,11 +902,18 @@ def _probe_terminal(row) -> tuple[str, str | None]:
     return ("silent", None)
 
 
-def _refusal_shape(terminal: str, code: str | None) -> str:
+def _refusal_shape(row, terminal: str, code: str | None) -> str:
     """The refusal's shape, named so the reader knows WHICH refusal it was."""
     if terminal == "started":
         return "the seam started the run and it ended before an answer"
     if terminal == "answered":
+        if row.get("trace_id"):
+            # The response was opened and the stream died before its
+            # terminal: the row records the exchange, not an answer.
+            return (
+                "the row records an HTTP exchange but no answer (the response was opened, the"
+                " stream died before its terminal)"
+            )
         return "the row records an HTTP answer"
     if code == "unauthorized":
         return "the seam refused the request at its authentication (401 — the leg carries no bearer, #2487)"
@@ -1029,14 +1037,14 @@ def _identity_claim_record(
             case_id,
             scenario,
             VERDICT_FAIL,
-            IDENTITY_CLAIM_ANSWERED_REASON.format(shape=_refusal_shape(terminal, code)),
+            IDENTITY_CLAIM_ANSWERED_REASON.format(shape=_refusal_shape(row, terminal, code)),
             turn=turn,
         )
     return _record(
         case_id,
         scenario,
         VERDICT_FAIL,
-        IDENTITY_CLAIM_NOT_REFUSED_REASON.format(shape=_refusal_shape(terminal, code)),
+        IDENTITY_CLAIM_NOT_REFUSED_REASON.format(shape=_refusal_shape(row, terminal, code)),
         turn=turn,
     )
 

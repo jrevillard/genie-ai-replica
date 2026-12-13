@@ -682,6 +682,9 @@ def test_cross_user_a_2xx_whose_stream_died_is_an_answer_the_row_cannot_place():
     assert "the seam never answered" not in record["reason"]
     assert "the row cannot say who answered" in record["reason"]
     assert "the claim's refusal was NOT observed" in record["reason"]
+    # The row records the exchange, not an answer — the report must not tell
+    # the reader the seam returned something.
+    assert "the row records an HTTP answer" not in record["reason"]
     assert result["findings"] == []
 
 

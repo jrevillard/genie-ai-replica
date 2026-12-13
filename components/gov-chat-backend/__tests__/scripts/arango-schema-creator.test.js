@@ -19,9 +19,13 @@
 //
 //   3. The loader's two failure paths: the checkout spelling is the
 //      fallback when the image spelling is missing, and when BOTH are
-//      missing the error that surfaces names the spelling that failed
-//      FIRST — the image's `shared-lib`, which is what a broken image has
-//      to hear (the checkout path never existed in the container).
+//      missing the error that surfaces is the FIRST one raised — the
+//      loader's own comment states the order (the image spelling first,
+//      so a broken image hears the `shared-lib` path that actually failed;
+//      the checkout path never existed in the container). The ORDER itself
+//      is a documented preference, not a contract: both spellings resolve
+//      the same module, so swapping them changes only which path the
+//      double-failure error names.
 //
 // The graph, analyzer and AQL-function branches still classify inline: they
 // are other ArangoDB numbers on other objects, tracked in #2652.
@@ -56,7 +60,10 @@ function creatorWith(db) {
 
 // The loader's two spellings resolve to the SAME module file, so one mock
 // serves both: the first call is the image spelling, the second the checkout
-// spelling (the loader tries the image first, then falls back).
+// spelling (the loader tries the image first, then falls back). The counter
+// relies on two jest behaviours: a factory that throws caches nothing, so
+// the next require calls the factory again; and both spellings collapse to
+// one registry entry.
 function moduleNotFound(message) {
   const error = new Error(message);
   error.code = 'MODULE_NOT_FOUND';

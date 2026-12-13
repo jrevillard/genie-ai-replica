@@ -28,7 +28,7 @@
 // field. The legacy denormalized collection
 // (okf_repositories_frontmatter_summary) is not part of this service:
 // nothing here reads or writes it — the migrate tier creates it, and the
-// frontmatter migration script drops it.
+// frontmatter migration script drops it (under --force).
 
 const axios = require('axios');
 const dbService = require('../shared-lib/db-connection-service');

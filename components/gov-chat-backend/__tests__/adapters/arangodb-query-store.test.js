@@ -143,4 +143,22 @@ describe('adapters/arangodb query-store', () => {
       cause: error
     });
   });
+
+  it('grades a missing document on update as the domain 404 too', async () => {
+    const { db, collection } = fakeDb();
+    const error = Object.assign(new Error('document not found'), { name: 'ArangoError', errorNum: 1202 });
+    collection.update.mockRejectedValue(error);
+
+    await expect(
+      createQueryStore({ getDb: () => db }).updateQuery('missing', { isAnswered: true })
+    ).rejects.toMatchObject({ statusCode: 404, cause: error });
+  });
+
+  it('rethrows a real fault from update unchanged', async () => {
+    const { db, collection } = fakeDb();
+    const refused = Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
+    collection.update.mockRejectedValue(refused);
+
+    await expect(createQueryStore({ getDb: () => db }).updateQuery('q1', {})).rejects.toBe(refused);
+  });
 });

@@ -6,7 +6,7 @@
 const { aql } = require('arangojs');
 const { QUERIES_COLLECTION } = require('./collections');
 const { strictDocumentKey } = require('./document-key');
-const { findQueryDocument } = require('./query-document');
+const { findQueryDocument, gradeQueryDocumentError } = require('./query-document');
 const { drain } = require('./cursor');
 const { NotFoundError } = require('../../domain/errors');
 
@@ -112,8 +112,13 @@ function createQueryStore({ getDb }) {
       // response time, category) serve the UPDATED document, never the write
       // metadata.
       const key = writableKey(queryId);
-      const result = await queries().update(key, patch, { returnNew: true });
-      return result.new;
+      try {
+        const result = await queries().update(key, patch, { returnNew: true });
+        return result.new;
+      } catch (error) {
+        // Same grading as the read: a missing document is the domain 404.
+        throw gradeQueryDocumentError(error, key);
+      }
     },
 
     findQuery(queryId) {

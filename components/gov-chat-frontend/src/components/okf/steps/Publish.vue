@@ -84,7 +84,7 @@
     </div>
     <div v-if="repo" class="okf-step__head-card">
       <span :class="['okf-step__head-dot', 'okf-step__head-dot--' + headStatus]" />
-      <span>{{ headCardText }}</span>
+      <span class="okf-step__head-text">{{ headCardText }}</span>
       <DsButton variant="secondary" small @click="headTestOpen = true">
         {{ translate('okf.testingLab.cta', 'Testing Lab') }}
       </DsButton>
@@ -391,11 +391,20 @@ export default {
   display: flex;
   gap: var(--space-sm);
   align-items: center;
+  min-width: 0;
   padding: var(--space-sm) var(--space-md);
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   font-size: var(--text-sm);
+}
+/* #2663 — the row's real overflow floor: the head text span's
+   min-content (a long status sentence). min-width:0 + overflow-wrap lets
+   it shrink and wrap inside the narrow wizard center column instead of
+   pushing the row wider than the panel (the horizontal scrollbar class). */
+.okf-step__head-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 /* #2663 — the notice is its own full-width row ABOVE the CTA (the #2628
    inline flex span rendered one word per line in the narrow panel). Red:

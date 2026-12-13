@@ -87,6 +87,24 @@ function sidecarDown() {
   return Promise.reject(err);
 }
 
+/**
+ * Program the boot sweep's two reads BY THE KIND they select. The order
+ * in which the two reads are issued is not part of the contract (the legs
+ * are independent), so a mock keyed on the call order would refuse a
+ * legitimate reorder.
+ *
+ * @param {object[]} runRows the rows the RUN read returns
+ * @param {object[]} explainRows the rows the EXPLAIN read returns
+ */
+function programSweepReads(runRows, explainRows) {
+  __mockDb.query.mockImplementation(async (aql) => {
+    const text = String(aql);
+    if (/d\.kind\s*==\s*['"]ragas_run['"]/.test(text)) return { all: async () => runRows };
+    if (/d\.kind\s*==\s*['"]ragas_explain['"]/.test(text)) return { all: async () => explainRows };
+    return { all: async () => [] };
+  });
+}
+
 beforeEach(() => {
   jest.clearAllMocks();
   __mockDb._reset();
@@ -1516,16 +1534,10 @@ describe('explain', () => {
       created_at: new Date().toISOString(),
       payload: { run_key: 'rr-leg' }
     });
-    __mockDb.query.mockImplementation(async (aql) => {
-      const text = String(aql);
-      if (/d\.kind\s*==\s*['"]ragas_run['"]/.test(text)) {
-        return { all: async () => [{ _key: 'rr-leg', suite_key: 's1', sidecar_job_id: 'j-live' }] };
-      }
-      if (/d\.kind\s*==\s*['"]ragas_explain['"]/.test(text)) {
-        return { all: async () => [{ _key: 'rx-leg', suite_key: 's1' }] };
-      }
-      return { all: async () => [] };
-    });
+    programSweepReads(
+      [{ _key: 'rr-leg', suite_key: 's1', sidecar_job_id: 'j-live' }],
+      [{ _key: 'rx-leg', suite_key: 's1' }]
+    );
     await svc.sweepInterruptedRuns();
     // The RUN leg consumed the run row and spared it: the sidecar job is
     // still running.
@@ -1551,8 +1563,7 @@ describe('explain', () => {
     // The sweep asks two queries (ragas_run orphans, then ragas_explain
     // orphans); the mock answers filtered queries with [] by default, so
     // both are programmed: no run orphans, one explain orphan.
-    __mockDb.query.mockResolvedValueOnce({ all: async () => [] });
-    __mockDb.query.mockResolvedValueOnce({ all: async () => [{ _key: 'rx-orphan-1', suite_key }] });
+    programSweepReads([], [{ _key: 'rx-orphan-1', suite_key }]);
     await svc.sweepInterruptedRuns();
     const healed = await __mockDb.collection('okf_head_test_runs').document('rx-orphan-1');
     expect(healed.status).toBe('failed');
@@ -1585,10 +1596,7 @@ describe('explain', () => {
         liveness: FRESH_FOREIGN(),
         payload: {}
       });
-      __mockDb.query.mockResolvedValueOnce({
-        all: async () => [{ _key: 'rr-peer-live', suite_key: 's1', liveness: FRESH_FOREIGN() }]
-      });
-      __mockDb.query.mockResolvedValueOnce({ all: async () => [] });
+      programSweepReads([{ _key: 'rr-peer-live', suite_key: 's1', liveness: FRESH_FOREIGN() }], []);
       await svc.sweepInterruptedRuns();
       // The doc was never rewritten — the sweep left the peer's run alone.
       expect(__mockDb._stores['okf_head_test_runs']['rr-peer-live'].status).toBe('running');
@@ -1605,10 +1613,7 @@ describe('explain', () => {
         liveness: FRESH_FOREIGN(),
         payload: { run_key: 'rr-peer-live' }
       });
-      __mockDb.query.mockResolvedValueOnce({ all: async () => [] });
-      __mockDb.query.mockResolvedValueOnce({
-        all: async () => [{ _key: 'rx-peer-live', suite_key: 's1', liveness: FRESH_FOREIGN() }]
-      });
+      programSweepReads([], [{ _key: 'rx-peer-live', suite_key: 's1', liveness: FRESH_FOREIGN() }]);
       await svc.sweepInterruptedRuns();
       expect(__mockDb._stores['okf_head_test_runs']['rx-peer-live'].status).toBe('running');
     });
@@ -1624,10 +1629,7 @@ describe('explain', () => {
         liveness: STALE_FOREIGN(),
         payload: {}
       });
-      __mockDb.query.mockResolvedValueOnce({
-        all: async () => [{ _key: 'rr-peer-dead', suite_key: 's1', liveness: STALE_FOREIGN() }]
-      });
-      __mockDb.query.mockResolvedValueOnce({ all: async () => [] });
+      programSweepReads([{ _key: 'rr-peer-dead', suite_key: 's1', liveness: STALE_FOREIGN() }], []);
       await svc.sweepInterruptedRuns();
       expect(__mockDb._stores['okf_head_test_runs']['rr-peer-dead'].status).toBe('failed');
       // A terminal doc carries NO lease (#2482).
@@ -1664,20 +1666,13 @@ describe('explain', () => {
         sidecar_job_id: 'j-gone',
         payload: {}
       });
-      // Keyed on the statement's KIND, not on the order the two reads are
-      // issued in: the read order is not part of the contract.
-      __mockDb.query.mockImplementation(async (aql) => {
-        const text = String(aql);
-        if (/d\.kind\s*==\s*['"]ragas_run['"]/.test(text)) {
-          return {
-            all: async () => [
-              { _key: 'rr-sidecar-live', suite_key: 's1', sidecar_job_id: 'j-live' },
-              { _key: 'rr-sidecar-gone', suite_key: 's1', sidecar_job_id: 'j-gone' }
-            ]
-          };
-        }
-        return { all: async () => [] };
-      });
+      programSweepReads(
+        [
+          { _key: 'rr-sidecar-live', suite_key: 's1', sidecar_job_id: 'j-live' },
+          { _key: 'rr-sidecar-gone', suite_key: 's1', sidecar_job_id: 'j-gone' }
+        ],
+        []
+      );
       await svc.sweepInterruptedRuns();
       expect(__mockDb._stores['okf_head_test_runs']['rr-sidecar-live'].status).toBe('running');
       // The sweep RAN and reached the rows.

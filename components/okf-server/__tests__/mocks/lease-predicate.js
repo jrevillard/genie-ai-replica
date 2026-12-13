@@ -246,6 +246,46 @@ function statementUpdate(text) {
 }
 
 /**
+ * The collection a statement SCANS (its FOR clause) and the one it
+ * UPDATES (its UPDATE ... IN clause), whitespace normalized.
+ *
+ * A statement that scans one collection and updates another touches
+ * records nobody holds the lease on — and a pin that read the collection
+ * out of the raw text would refuse a whitespace-only reformat, the false
+ * red the clause comparison exists to remove.
+ *
+ * @param {string} text the AQL statement
+ * @returns {string|null} the collection name, or null when the statement
+ *   states none
+ */
+function scannedCollection(text) {
+  const flat = String(text).replace(/\s+/g, ' ');
+  const at = flat.indexOf('FOR d IN ');
+  if (at < 0) return null;
+  const rest = flat.slice(at + 'FOR d IN '.length);
+  const end = rest.search(/ (FILTER|UPDATE|RETURN|LET|INSERT|REMOVE) /);
+  return (end < 0 ? rest : rest.slice(0, end)).trim();
+}
+
+/**
+ * The collection a statement UPDATES (its UPDATE ... IN clause),
+ * whitespace normalized.
+ *
+ * @param {string} text the AQL statement
+ * @returns {string|null} the collection name, or null when the statement
+ *   states none
+ */
+function updatedCollection(text) {
+  const update = statementUpdate(text);
+  if (!update) return null;
+  const at = update.lastIndexOf(' IN ');
+  if (at < 0) return null;
+  const rest = update.slice(at + ' IN '.length);
+  const end = rest.search(/ (RETURN|LET|FILTER|WITH) /);
+  return (end < 0 ? rest : rest.slice(0, end)).trim();
+}
+
+/**
  * The AND keyword as the operator the canonical form splits on — outside
  * a quoted literal, where the word is text and not an operator.
  *
@@ -425,7 +465,9 @@ module.exports = {
   leaseClauses,
   leasePredicate,
   payloadValue,
+  scannedCollection,
   statementUpdate,
+  updatedCollection,
   requireCandidateFilter,
   requireLeasePredicate,
   requireLeasePayload,

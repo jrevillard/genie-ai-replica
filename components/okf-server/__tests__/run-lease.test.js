@@ -17,7 +17,9 @@ const {
   canonicalValue,
   filterClauses,
   payloadValue,
+  scannedCollection,
   statementUpdate,
+  updatedCollection,
   requireLeasePayload
 } = require('./mocks/lease-predicate');
 
@@ -145,12 +147,13 @@ describe('the run lease (#2482)', () => {
 
   describe('the doc-borne statements', () => {
     it('the refresh carries the own-instance predicate (a finishing run cannot stamp a foreign holder)', () => {
-      const aql = runLease.leaseRefreshAql('okf_head_test_runs');
-      // The statement scans and updates the SAME collection: a refresh
-      // that scanned one collection and updated another would stamp the
-      // lease of a doc nobody holds.
-      expect(/^FOR d IN (\S+)/.exec(aql)[1]).toBe('okf_head_test_runs');
-      expect(/UPDATE d WITH .* IN (\S+)$/.exec(aql)[1]).toBe('okf_head_test_runs');
+      // The SENTINEL collection: the builder must honour the collection it
+      // is given (the PII scans and the RAGAS runs call it with their own),
+      // and it must scan and update THE SAME one — a refresh that updated
+      // another collection would stamp the lease of a doc nobody holds.
+      const aql = runLease.leaseRefreshAql('okf_sentinel');
+      expect(scannedCollection(aql)).toBe('okf_sentinel');
+      expect(updatedCollection(aql)).toBe('okf_sentinel');
       // The statement's WHOLE filter: the key guard and the lease guards
       // live in ONE clause, so the contract is the filter itself. A guard
       // moved to its own clause states the SAME predicate — the canonical
@@ -164,9 +167,9 @@ describe('the run lease (#2482)', () => {
     });
 
     it('the release carries the own-instance predicate (a finishing run cannot erase the lease of the replica that took over)', () => {
-      const aql = runLease.leaseReleaseAql('okf_head_test_runs');
-      expect(/^FOR d IN (\S+)/.exec(aql)[1]).toBe('okf_head_test_runs');
-      expect(/UPDATE d WITH .* IN (\S+)$/.exec(aql)[1]).toBe('okf_head_test_runs');
+      const aql = runLease.leaseReleaseAql('okf_sentinel');
+      expect(scannedCollection(aql)).toBe('okf_sentinel');
+      expect(updatedCollection(aql)).toBe('okf_sentinel');
       expect(canonicalClauseSet(filterClauses(aql))).toBe(canonicalClauseSet(DOC_BORNE_PREDICATE));
       requireLeasePayload(aql, 'liveness', 'null', 'lease release');
     });

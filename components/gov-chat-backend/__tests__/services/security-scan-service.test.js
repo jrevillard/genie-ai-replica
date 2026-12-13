@@ -87,6 +87,9 @@ jest.mock('os', () => ({
 }));
 
 const securityScanService = require('../../src/host/admin/security-scan-service');
+// The composition root injects the connector in production; the suite
+// injects the real adapter here (its axios dependency is mocked above).
+securityScanService.setHttpProbe(require('../../src/adapters/self-probe/http-client'));
 
 describe('SecurityScanService', () => {
   beforeEach(() => {

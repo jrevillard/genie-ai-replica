@@ -112,6 +112,17 @@ beforeEach(() => {
 
   jest.isolateModules(() => {
     userProfileService = require('../../src/host/identity/user-profile-service');
+    // The composition root injects the connectors in production; the suite
+    // injects the real adapters here, over the mock db.
+    userProfileService.setConnectors({
+      fileStore: require('../../src/adapters/local-fs/file-store').createFileStore({
+        uploadDir: userProfileService.uploadDir,
+        logger: require('../../shared-lib').logger
+      }),
+      profileStore: require('../../src/adapters/arangodb/user-profile-store').createUserProfileStore({
+        getDb: () => mockDb
+      })
+    });
   });
   userProfileService.initialized = false;
 });

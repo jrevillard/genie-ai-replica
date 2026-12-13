@@ -1220,10 +1220,16 @@ function createConversationStore({ getDb }) {
   };
 }
 
-// The connector's member names, derived from the factory itself so a port
-// check follows the surface without a second hand-kept list. What it cannot
-// see is a RENAME: the list shrinks with the factory and the check passes,
-// while the renamed call fails on its first request.
-const CONVERSATION_STORE_METHODS = Object.freeze(Object.keys(createConversationStore({ getDb: () => null })));
+// The port owns the member list (src/ports/conversation-store.js); this
+// connector re-exports it and guards against drift. A RENAME on either side
+// alone fails the guard below instead of passing with a shrunken list.
+const { CONVERSATION_STORE_METHODS } = require('../../ports/conversation-store');
+const _implementedMethods = Object.keys(createConversationStore({ getDb: () => null }));
+if (
+  _implementedMethods.length !== CONVERSATION_STORE_METHODS.length ||
+  !CONVERSATION_STORE_METHODS.every((m) => _implementedMethods.includes(m))
+) {
+  throw new Error('conversation-store: the port method list drifted from the connector');
+}
 
 module.exports = { createConversationStore, CONVERSATION_STORE_METHODS };

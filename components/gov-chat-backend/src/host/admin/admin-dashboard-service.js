@@ -2,34 +2,55 @@ const { logger, dbService, parsePositiveInt, formatSize } = require('../../../sh
 const os = require('os');
 const fs = require('fs').promises;
 const path = require('path');
-const logReader = require('../../adapters/victorialogs/log-reader');
-const { createCollectionUsage } = require('../../adapters/arangodb/collection-usage');
-const { createActiveUsers } = require('../../adapters/arangodb/active-users');
-const { createUserDirectory } = require('../../adapters/arangodb/user-directory');
-const { createAnalyticsStore } = require('../../adapters/arangodb/analytics-store');
 const { assertPort } = require('../../domain/port-check');
 
+const USER_DIRECTORY_METHODS = ['countUsers', 'countNewUsersInLastMonth', 'listRecentlyUpdatedUsers', 'searchUsers'];
+
 class AdminDashboardService {
-  constructor() {
+  constructor({
+    collectionUsage = null,
+    activeUsers = null,
+    userDirectory = null,
+    analyticsStore = null,
+    logReader = null
+  } = {}) {
     this.db = null;
     this.initialized = false;
-    // The port's connector: wired once, never null, shape-checked here.
-    this.collectionUsage = createCollectionUsage({ getDb: () => this.db });
-    assertPort(this.collectionUsage, 'collection-usage', ['summarizeCollectionUsage']);
-    this.activeUsers = createActiveUsers({ getDb: () => this.db });
-    assertPort(this.activeUsers, 'active-users', ['countUniqueActiveUsers', 'countActiveUsersInLastDay']);
-    this.userDirectory = createUserDirectory({ getDb: () => this.db });
-    assertPort(this.userDirectory, 'user-directory', [
-      'countUsers',
-      'countNewUsersInLastMonth',
-      'listRecentlyUpdatedUsers',
-      'searchUsers'
-    ]);
-    this.analyticsStore = createAnalyticsStore({ getDb: () => this.db });
-    assertPort(this.analyticsStore, 'analytics-store', ['findMonthlyRecord', 'saveRecord', 'averageResponseTime']);
+    // The connectors are injected by the composition root (main.js):
+    // setConnectors at boot, or the constructor's deps. Shape-checked at
+    // the injection point.
+    this.collectionUsage = collectionUsage;
+    this.activeUsers = activeUsers;
+    this.userDirectory = userDirectory;
+    this.analyticsStore = analyticsStore;
+    this.logReader = logReader;
+    if (this.collectionUsage) assertPort(this.collectionUsage, 'collection-usage', ['summarizeCollectionUsage']);
+    if (this.activeUsers)
+      assertPort(this.activeUsers, 'active-users', ['countUniqueActiveUsers', 'countActiveUsersInLastDay']);
+    if (this.userDirectory) assertPort(this.userDirectory, 'user-directory', USER_DIRECTORY_METHODS);
+    if (this.analyticsStore)
+      assertPort(this.analyticsStore, 'analytics-store', ['findMonthlyRecord', 'saveRecord', 'averageResponseTime']);
+    if (this.logReader) assertPort(this.logReader, 'log-reader', ['getClient']);
     this.resourceUsageMonitor = new ResourceUsageMonitor();
     this.logsService = null;
     this.securityScanService = null;
+  }
+
+  /**
+   * Inject the arangodb/victorialogs connectors (the composition root does this).
+   * @param {Object} deps
+   */
+  setConnectors({ collectionUsage, activeUsers, userDirectory, analyticsStore, logReader }) {
+    assertPort(collectionUsage, 'collection-usage', ['summarizeCollectionUsage']);
+    assertPort(activeUsers, 'active-users', ['countUniqueActiveUsers', 'countActiveUsersInLastDay']);
+    assertPort(userDirectory, 'user-directory', USER_DIRECTORY_METHODS);
+    assertPort(analyticsStore, 'analytics-store', ['findMonthlyRecord', 'saveRecord', 'averageResponseTime']);
+    assertPort(logReader, 'log-reader', ['getClient']);
+    this.collectionUsage = collectionUsage;
+    this.activeUsers = activeUsers;
+    this.userDirectory = userDirectory;
+    this.analyticsStore = analyticsStore;
+    this.logReader = logReader;
   }
 
   setLogsService(logsService) {
@@ -583,7 +604,7 @@ class AdminDashboardService {
    * single-flight construction (src/adapters/victorialogs/log-reader.js).
    */
   _getVlClient() {
-    return logReader.getClient();
+    return this.logReader.getClient();
   }
 
   /**

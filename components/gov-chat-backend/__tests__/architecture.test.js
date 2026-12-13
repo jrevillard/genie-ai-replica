@@ -347,4 +347,29 @@ describe('architecture: import boundaries', () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test('H1: only the composition root (main.js) requires src/adapters', () => {
+    // The composition root is the ONE place that builds connectors. A host
+    // module that requires an adapter directly bypasses it (and, before this
+    // rule, nothing over the use-case services said so).
+    const host = path.join(ROOT, 'src', 'host');
+    const adapters = path.join(ROOT, 'src', 'adapters');
+    const compositionRoot = path.join(host, 'main.js');
+    const offenders = [];
+    for (const file of walk(host)) {
+      if (file === compositionRoot) continue;
+      const code = stripComments(fs.readFileSync(file, 'utf8'));
+      const re = /require\(\s*['"]([^'"]+)['"]\s*\)/g;
+      let m;
+      while ((m = re.exec(code))) {
+        const spec = m[1];
+        if (!spec.startsWith('.')) continue;
+        const target = path.resolve(path.dirname(file), spec);
+        if (target === adapters || target.startsWith(adapters + path.sep)) {
+          offenders.push(`${path.relative(ROOT, file)} -> ${spec}`);
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
 });

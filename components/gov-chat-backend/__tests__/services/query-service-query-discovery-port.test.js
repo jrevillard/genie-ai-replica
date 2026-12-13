@@ -27,18 +27,13 @@ describe('QueryService query-discovery port', () => {
     jest.unmock('../../src/adapters/arangodb/query-discovery');
   });
 
-  it('init rejects a connector missing a port method', async () => {
+  it('setQueryDiscovery rejects a connector missing a port method', () => {
+    const service = require('../../src/host/chat/query-service');
     const partial = fakeConnector();
     delete partial.findPopularQueries;
-    jest.doMock('../../src/adapters/arangodb/query-discovery', () => ({
-      createQueryDiscovery: () => partial
-    }));
-    const service = require('../../src/host/chat/query-service');
-    const { dbService } = require('../../shared-lib');
-    // A db that can answer the collection open, so the port check is what fails.
-    dbService.getConnection.mockResolvedValue({ collection: jest.fn(() => ({})) });
-    await expect(service.init()).rejects.toThrow(TypeError);
-    await expect(service.init()).rejects.toThrow(/query-discovery does not implement the port \(findPopularQueries\)/);
+    expect(() => service.setQueryDiscovery(partial)).toThrow(
+      /query-discovery does not implement the port \(findPopularQueries\)/
+    );
   });
 
   it('shapes the saved-query page from the connector answer', async () => {

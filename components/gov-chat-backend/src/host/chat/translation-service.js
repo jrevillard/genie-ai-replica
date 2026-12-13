@@ -1,11 +1,7 @@
 const { assertPort } = require('../../domain/port-check');
 const { logger, parsePositiveInt } = require('../../../shared-lib');
 const nodeCrypto = require('crypto'); // For generating cache key
-const { createRedisCacheClient } = require('../../adapters/redis/cache-client');
 
-// Import backend modules
-const CpuTranslateBackend = require('../../adapters/cpu-translation/translation');
-const GpuTranslateBackend = require('../../adapters/vllm/translation');
 const { normalizeInlineSpacing } = require('../../domain/translation/markdown-normalize');
 const { planTranslationUnits, applyTranslations } = require('../../domain/translation/markdown-units');
 const { translationCacheKey } = require('../../domain/translation/translation-cache-key');
@@ -13,6 +9,16 @@ const { UnsupportedLanguageError } = require('../../domain/translation/unsupport
 const { languageForLog } = require('../../domain/translation/language-log');
 const { normalizeRequestedLanguage } = require('../../domain/translation/language-request');
 const { BACKEND_DECISION, decideBackend } = require('../../domain/translation/backend-selection');
+
+// The connector/backend classes are injected by the composition root
+// (main.js) via setAdapterDeps. A class is injected rather than an instance
+// because selectBackend chooses and constructs the backend at startup.
+let _adapterDeps = null;
+
+function adapterDeps() {
+  if (!_adapterDeps) throw new Error('TranslationService: adapter dependencies were not injected');
+  return _adapterDeps;
+}
 
 // --- Read settings from environment variables ---
 const DEFAULT_THREADS = 4;
@@ -77,27 +83,46 @@ class TranslationService {
     logger.info(`[TRANSLATION-CONFIG] Backend: ${translationBackend}`);
     logger.info(`[TRANSLATION-CONFIG] Threads: ${intraOpNumThreads}, Batches: ${numParallelBatches}`);
     logger.info(`[TRANSLATION-CONFIG] Cache enabled: ${cacheEnabled}`);
+  }
 
-    if (cacheEnabled) {
-      // Initialize Redis Client — shared contract with the provisioning
-      // invalidation clients (same Redis instance, same resilience options).
-      // The factory resolves the endpoint, so the logged endpoint below is
-      // read back from the client that actually dialled it.
-      this.cacheClient = createRedisCacheClient();
-      // The port's surface; `on`/`options` are the concrete adapter's extras
-      // this transitional wiring still reads.
-      assertPort(this.cacheClient, 'cache-client', CACHE_PORT_MEMBERS);
-      logger.info(
-        `[TRANSLATION-CONFIG] Cache connecting to Redis at ${this.cacheClient.options?.host}:${this.cacheClient.options?.port}`
-      );
-
-      this.cacheClient.on('error', (err) => {
-        logger.error(`[TRANSLATION-CACHE] Redis client error: ${err.message}`);
-      });
-      this.cacheClient.on('connect', () => {
-        logger.info('[TRANSLATION-CACHE] Connected to Redis successfully.');
-      });
+  /**
+   * Inject the adapter dependencies (the composition root does this).
+   * Returns `this` so a caller can chain it onto the require.
+   * @param {Object} deps
+   * @param {Function} deps.createRedisCacheClient - the redis cache-client factory
+   * @param {Function} deps.CpuTranslateBackend - the CPU translation backend class
+   * @param {Function} deps.GpuTranslateBackend - the GPU translation backend class
+   * @returns {TranslationService}
+   */
+  setAdapterDeps({ createRedisCacheClient, CpuTranslateBackend, GpuTranslateBackend }) {
+    for (const [name, fn] of Object.entries({ createRedisCacheClient, CpuTranslateBackend, GpuTranslateBackend })) {
+      if (typeof fn !== 'function') throw new TypeError(`TranslationService: ${name} must be a function`);
     }
+    _adapterDeps = { createRedisCacheClient, CpuTranslateBackend, GpuTranslateBackend };
+    return this;
+  }
+
+  /**
+   * Build the Redis cache client on first use (init), when caching is on.
+   */
+  _initCache() {
+    if (!cacheEnabled || this.cacheClient) return;
+    // Shared contract with the provisioning invalidation clients (same Redis
+    // instance, same resilience options). The factory resolves the endpoint,
+    // so the logged endpoint is read back from the client that dialled it.
+    this.cacheClient = adapterDeps().createRedisCacheClient();
+    // The port's surface; `on`/`options` are the concrete adapter's extras
+    // this transitional wiring still reads.
+    assertPort(this.cacheClient, 'cache-client', CACHE_PORT_MEMBERS);
+    logger.info(
+      `[TRANSLATION-CONFIG] Cache connecting to Redis at ${this.cacheClient.options?.host}:${this.cacheClient.options?.port}`
+    );
+    this.cacheClient.on('error', (err) => {
+      logger.error(`[TRANSLATION-CACHE] Redis client error: ${err.message}`);
+    });
+    this.cacheClient.on('connect', () => {
+      logger.info('[TRANSLATION-CACHE] Connected to Redis successfully.');
+    });
   }
 
   /**
@@ -118,7 +143,7 @@ class TranslationService {
       // constructor loads the GPU model's language map, which a CPU-only
       // deployment must never pay (nor be refused by). The instance is built
       // only on the branches that resolve to GPU.
-      const gpuApiConfigured = Boolean(gpuNodeHost) || GpuTranslateBackend.isEndpointExplicit();
+      const gpuApiConfigured = Boolean(gpuNodeHost) || adapterDeps().GpuTranslateBackend.isEndpointExplicit();
 
       // The policy itself is pure and lives in the domain
       // (src/domain/translation/backend-selection.js); this method only
@@ -130,7 +155,7 @@ class TranslationService {
         // request. A failure propagates: the backend is not optional in
         // `index.js`, so the service refuses to start rather than
         // translating with a model the deployment did not ask for.
-        this.backend = await startBackend(new GpuTranslateBackend());
+        this.backend = await startBackend(new (adapterDeps().GpuTranslateBackend)());
         this.backendType = 'gpu';
         logger.info(
           `[TRANSLATION-SERVICE] GPU backend selected and initialized (TRANSLATION_BACKEND=${translationBackend}, gpuApiConfigured=${gpuApiConfigured})`
@@ -139,7 +164,7 @@ class TranslationService {
       }
 
       if (decision === BACKEND_DECISION.CPU) {
-        this.backend = await startBackend(new CpuTranslateBackend());
+        this.backend = await startBackend(new (adapterDeps().CpuTranslateBackend)());
         this.backendType = 'cpu';
         logger.info('[TRANSLATION-SERVICE] CPU backend selected and initialized');
         return this.backend;
@@ -158,7 +183,7 @@ class TranslationService {
         // process, with the service reporting itself ready.
         try {
           logger.info('[TRANSLATION-SERVICE] Auto mode: Probing GPU backend');
-          this.backend = await startBackend(new GpuTranslateBackend());
+          this.backend = await startBackend(new (adapterDeps().GpuTranslateBackend)());
           this.backendType = 'gpu';
           logger.info('[TRANSLATION-SERVICE] Auto mode: GPU backend selected');
           return this.backend;
@@ -169,7 +194,7 @@ class TranslationService {
           // a working-looking CPU translation.
           if (gpuError instanceof TypeError) throw gpuError;
           logger.warn(`[TRANSLATION-SERVICE] Auto mode: GPU unavailable (${gpuError.message}), selecting CPU`);
-          this.backend = await startBackend(new CpuTranslateBackend());
+          this.backend = await startBackend(new (adapterDeps().CpuTranslateBackend)());
           this.backendType = 'cpu';
           logger.info('[TRANSLATION-SERVICE] Auto mode: CPU backend selected');
           return this.backend;
@@ -199,6 +224,9 @@ class TranslationService {
 
     try {
       logger.info('[TRANSLATION-SERVICE] Starting initialization: Selecting backend...');
+
+      // Build the Redis cache client now (a connector from the composition root).
+      this._initCache();
 
       // Select and initialize backend (each instance is port-checked before
       // its own init runs).

@@ -41,6 +41,14 @@ const {
   PUBLIC_PATHS
 } = require('../src/host/http/middleware/keycloak-auth-middleware');
 
+// The composition root injects the connector in production; the suite
+// injects its mock here.
+setTokenVerifier({
+  verify: (...args) => mockVerifyToken(...args),
+  checkAccountStatus: (...args) => mockCheckUserStatusInKeycloak(...args),
+  acceptedIssuers: (...args) => mockConfiguredIssuers(...args)
+});
+
 describe('isPublicRoute', () => {
   it('should identify /health as public', () => {
     expect(isPublicRoute('/health')).toBe(true);

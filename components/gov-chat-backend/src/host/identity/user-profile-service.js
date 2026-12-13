@@ -5,30 +5,41 @@ const { NotFoundError, isNotFound } = require('../../domain/errors');
 const { assertPort } = require('../../domain/port-check');
 const { JIT_PROTECTED_FIELDS, RESET_PRESERVED_FIELDS, GOV_PROFILE_SECTIONS } = require('../../domain/user/jit-fields');
 
+const FILE_STORE_METHODS = ['read', 'write', 'removeUserFiles'];
+
 class UserProfileService {
-  constructor() {
+  constructor({ fileStore = null, profileStore = null } = {}) {
     this.dbService = dbService;
     this.db = null;
     this.users = null;
-    this.profileStore = null;
+    // The connectors are injected by the composition root (main.js):
+    // setConnectors at boot, or the constructor's deps. Shape-checked at
+    // the injection point.
+    this.fileStore = fileStore;
+    this.profileStore = profileStore;
     this.uploadDir = process.env.UPLOAD_DIR || path.join(process.cwd(), 'Uploads');
     this.initialized = false;
     if (!fs.existsSync(this.uploadDir)) {
       fs.mkdirSync(this.uploadDir, { recursive: true });
       logger.info('UserProfileService.created_upload_dir', { path: this.uploadDir });
     }
-    // The file-store port's connector (src/adapters/local-fs).
-    this.fileStore = require('../../adapters/local-fs/file-store').createFileStore({
-      uploadDir: this.uploadDir,
-      logger
-    });
-    // The profile-store port's connector: wired once, shape-checked here
-    // (the sibling's lifecycle).
-    this.profileStore = require('../../adapters/arangodb/user-profile-store').createUserProfileStore({
-      getDb: () => this.db
-    });
-    assertPort(this.profileStore, 'profileStore', ['resetProfileKeeping']);
+    if (this.fileStore) assertPort(this.fileStore, 'fileStore', FILE_STORE_METHODS);
+    if (this.profileStore) assertPort(this.profileStore, 'profileStore', ['resetProfileKeeping']);
     logger.info('UserProfileService.initialized');
+  }
+
+  /**
+   * Inject the file-store and profile-store connectors (the composition
+   * root does this).
+   * @param {Object} deps
+   * @param {Object} deps.fileStore - the local-fs file-store adapter
+   * @param {Object} deps.profileStore - the arangodb user-profile-store adapter
+   */
+  setConnectors({ fileStore, profileStore }) {
+    assertPort(fileStore, 'fileStore', FILE_STORE_METHODS);
+    assertPort(profileStore, 'profileStore', ['resetProfileKeeping']);
+    this.fileStore = fileStore;
+    this.profileStore = profileStore;
   }
 
   async init() {

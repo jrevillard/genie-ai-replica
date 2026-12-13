@@ -50,6 +50,13 @@ jest.mock('../../shared/lib/keycloak-auth-service', () => ({
 
 const { mockJwtPayload } = require('../test-fixtures/mockJwtPayload');
 const userProvisioningService = require('../src/host/identity/user-provisioning-service');
+// The composition root injects the connector factories in production; the
+// suite injects the real adapters here.
+userProvisioningService.setAdapterFactories({
+  createRedisCacheClient: require('../src/adapters/redis/cache-client').createRedisCacheClient,
+  createUserDeletionStore: require('../src/adapters/arangodb/user-deletion-store').createUserDeletionStore,
+  createUserProvisioningStore: require('../src/adapters/arangodb/user-provisioning-store').createUserProvisioningStore
+});
 
 describe('userProvisioningService', () => {
   let mockCursor;
@@ -754,16 +761,21 @@ describe('userProvisioningService', () => {
   });
 
   describe('port shape at boot', () => {
-    const spies = [];
-    afterEach(() => {
-      for (const spy of spies.splice(0)) spy.mockRestore();
-    });
+    const wireRealFactories = () =>
+      userProvisioningService.setAdapterFactories({
+        createRedisCacheClient: require('../src/adapters/redis/cache-client').createRedisCacheClient,
+        createUserDeletionStore: require('../src/adapters/arangodb/user-deletion-store').createUserDeletionStore,
+        createUserProvisioningStore: require('../src/adapters/arangodb/user-provisioning-store')
+          .createUserProvisioningStore
+      });
+    afterEach(wireRealFactories);
 
     it('rejects the boot when the provisioning-store connector misses a port member', async () => {
-      const adapter = require('../src/adapters/arangodb/user-provisioning-store');
-      spies.push(
-        jest.spyOn(adapter, 'createUserProvisioningStore').mockReturnValue({ findLegacyUserByEmail: jest.fn() })
-      );
+      userProvisioningService.setAdapterFactories({
+        createRedisCacheClient: require('../src/adapters/redis/cache-client').createRedisCacheClient,
+        createUserDeletionStore: require('../src/adapters/arangodb/user-deletion-store').createUserDeletionStore,
+        createUserProvisioningStore: () => ({ findLegacyUserByEmail: jest.fn() })
+      });
 
       await expect(userProvisioningService.initialize()).rejects.toThrow(
         /user-provisioning-store does not implement the port \(adoptLegacyUser\)/
@@ -771,8 +783,12 @@ describe('userProvisioningService', () => {
     });
 
     it('rejects the boot when the deletion-store connector misses a port member', async () => {
-      const adapter = require('../src/adapters/arangodb/user-deletion-store');
-      spies.push(jest.spyOn(adapter, 'createUserDeletionStore').mockReturnValue({ findErasedTombstone: jest.fn() }));
+      userProvisioningService.setAdapterFactories({
+        createRedisCacheClient: require('../src/adapters/redis/cache-client').createRedisCacheClient,
+        createUserDeletionStore: () => ({ findErasedTombstone: jest.fn() }),
+        createUserProvisioningStore: require('../src/adapters/arangodb/user-provisioning-store')
+          .createUserProvisioningStore
+      });
 
       await expect(userProvisioningService.initialize()).rejects.toThrow(
         /user-deletion-store does not implement the port \(isSoftDeleted\)/

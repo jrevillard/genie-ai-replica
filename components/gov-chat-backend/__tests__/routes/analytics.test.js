@@ -95,6 +95,7 @@ const { createMockUser } = require('../fixtures/users');
 
 // Get references to mocked modules
 const tokenVerifier = require('../../src/adapters/keycloak/token-verifier').createTokenVerifier();
+require('../../src/host/http/middleware/keycloak-auth-middleware').setTokenVerifier(tokenVerifier);
 const analyticsService = require('../../src/host/admin/analytics-service');
 const userProvisioningService = require('../../src/host/identity/user-provisioning-service');
 

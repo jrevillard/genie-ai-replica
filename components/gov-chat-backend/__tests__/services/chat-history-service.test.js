@@ -137,6 +137,9 @@ beforeEach(() => {
     const { createChatHistory } = require('../../src/adapters/arangodb/chat-history');
     connector = createChatHistory({ getDb: () => mockDb });
     chatHistoryService.setConnector(connector);
+    chatHistoryService.setHelpers({
+      documentKey: require('../../src/adapters/arangodb/document-key').documentKey
+    });
   });
   chatHistoryService.initialized = false;
 });

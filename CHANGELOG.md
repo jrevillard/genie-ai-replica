@@ -163,6 +163,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The Testing Lab suite generation recovers truncated rows instead of discarding them**
+  (#2619, follow-up to #2589). The token-budget formula undercounted (~34 tokens/row measured
+  ~44-50 on the served model), so every large generation call came back cut mid-JSON and the
+  whole response was thrown away — suites kept returning zero positives. The generation loop
+  now parses through the shared salvage path (`extractJson` with `repair` on
+  `finish_reason: length` — the same one the tag-suggest and validate callers already use,
+  which cuts back to the last complete string literal and closes the brackets; nothing is
+  invented), the per-row estimate rises to 50 tokens, and `rows_discarded` counts only rows
+  the salvage could NOT recover. Recovered truncations log `truncation_repaired` per call.
+
 - **The Testing Lab says why a suite came back empty (#2589, #2590, live 2026-12-12 — suite
   s1797076871213-ffaa8d minted 0 positives, silently)**: a generation whose every LLM call was
   cut at the token budget (`finish_reason: "length"`) discarded each response whole — no log,

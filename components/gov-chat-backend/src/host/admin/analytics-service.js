@@ -43,6 +43,16 @@ class AnalyticsService {
     logger.info('AnalyticsService constructor called');
   }
 
+  /**
+   * Inject the analytics-store connector (the composition root does this
+   * before init). The port shape is checked here, at the injection point.
+   * @param {Object} connector - the arangodb analytics-store adapter
+   */
+  setAnalyticsStore(connector) {
+    assertPort(connector, 'analyticsStore connector', ANALYTICS_STORE_METHODS);
+    this.analyticsStore = connector;
+  }
+
   async init() {
     if (this.initialized) {
       logger.debug('AnalyticsService already initialized, skipping');
@@ -52,11 +62,9 @@ class AnalyticsService {
       this.db = await this.dbService.getConnection('default');
 
       this.analytics = this.db.collection('analytics');
-      // The analytics-store port's connector.
-      this.analyticsStore = require('../../adapters/arangodb/analytics-store').createAnalyticsStore({
-        getDb: () => this.db
-      });
-      assertPort(this.analyticsStore, 'analyticsStore connector', ANALYTICS_STORE_METHODS);
+      if (!this.analyticsStore) {
+        throw new Error('AnalyticsService: analytics-store connector was not injected');
+      }
       this.events = this.db.collection('events');
 
       logger.info('Initializing AnalyticsService...');

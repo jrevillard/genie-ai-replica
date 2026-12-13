@@ -843,6 +843,9 @@ async function initializeServices() {
     services.serviceCategoryService.setCatalogStore(
       require('../adapters/arangodb/catalog-store').createCatalogStore({ getDb: () => defaultDbConnection })
     );
+    services.analyticsService.setAnalyticsStore(
+      require('../adapters/arangodb/analytics-store').createAnalyticsStore({ getDb: () => defaultDbConnection })
+    );
 
     // Initialize services with detailed error logging and optional service handling
     logger.info('Initializing services');

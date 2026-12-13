@@ -3204,7 +3204,7 @@ export default {
       loading: 'Checking the repository…',
       loadFailed: 'Ha e kgone ho jarolla tlaleho ea netefatso.',
       loadPartial:
-        'TLaleho ea netefatso e se ha nthoeng lintlha tsa polokoto tsohle — litlhokomelo tse ka hodima li bile li sa le phetheho.',
+        'TLaleho ea netefatso e se ha nthoeng lintlha tsa polokelo tsohle — lintlha tse ling tsa polokelo ha li a hlahloa ka sebokeng.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

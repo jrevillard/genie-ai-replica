@@ -626,7 +626,7 @@ export default {
     loadPartialNotice() {
       return this.translate(
         'okf.validation.loadPartial',
-        'The validation report did not cover every row of the repository — the findings below are partial.'
+        'The validation report did not cover every row of the repository — some rows were never checked.'
       );
     },
     partialNotice() {
@@ -719,7 +719,12 @@ export default {
       return this.translate('okf.validation.headline.ok', 'Looks good. Nothing to fix.');
     },
     summaryLine() {
-      const concepts = (this.draft && this.draft.concept_count) || 0;
+      // #2203 — after a PARTIAL load, the rows the report never read are
+      // NOT clean: they are unexamined. The count is therefore taken over
+      // the rows the report actually read — the draft's concept count
+      // would count every unread row as clean.
+      const read = this.loadPartial ? this.report?.rows_loaded : null;
+      const concepts = Number.isInteger(read) ? read : (this.draft && this.draft.concept_count) || 0;
       const blockers = this.validationIssues.filter((i) => i.severity === 'blocker').length;
       const warnings = this.validationIssues.length - blockers;
       const clean = Math.max(0, concepts - blockers - warnings);

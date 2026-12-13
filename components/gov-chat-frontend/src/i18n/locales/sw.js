@@ -3185,7 +3185,7 @@ export default {
       loading: 'Checking the repository…',
       loadFailed: 'Haikuweza kupakia ripoti ya uthibitishaji.',
       loadPartial:
-        'Ripoti ya uthibitishaji haikufikilia kila mstari wa kumbukumbu — matokeo yaliyo hapa chini ni ya sehemu.',
+        'Ripoti ya uthibitishaji haikufikilia kila mstari wa kumbukumbu — baadhi ya mistari hawakughaguliwa kamwe.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

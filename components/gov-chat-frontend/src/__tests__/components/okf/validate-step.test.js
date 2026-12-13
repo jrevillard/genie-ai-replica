@@ -199,6 +199,21 @@ describe('OkfStepValidate — the partial load (#2203)', () => {
     expect(w.text()).toContain('Looks good. Nothing to fix.');
     expect(w.find('[data-test-id="okf-validate-load-partial"]').exists()).toBe(false);
   });
+
+  it('does not count the rows it never read as clean', async () => {
+    // The draft says the repository holds 10 concepts; the report read 4
+    // of them. The other 6 are UNEXAMINED — calling them clean is the same
+    // lie the all-clear was.
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), load_complete: false, rows_loaded: 4, rows_eligible: 10 }
+      })
+    });
+    await settle(w);
+    expect(w.text()).toContain('4 clean');
+    expect(w.text()).not.toContain('10 clean');
+  });
 });
 
 describe('OkfStepValidate — orphan link suggestions (#1036 Class A)', () => {

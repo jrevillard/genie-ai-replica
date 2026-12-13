@@ -3076,7 +3076,7 @@ export default {
       piiTitle: '个人数据——请逐一复核每个被标记的概念',
       loading: '正在检查知识库…',
       loadFailed: '无法加载校验报告。',
-      loadPartial: '校验报告未覆盖仓库中的全部条目——以下结果并不完整。',
+      loadPartial: '校验报告未覆盖仓库中的全部条目——部分条目从未被检查。',
       retry: '重试',
       issuesTitle: '待复核问题',
       howToFix: '如何修复',

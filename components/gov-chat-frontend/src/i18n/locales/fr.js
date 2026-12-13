@@ -3220,7 +3220,7 @@ export default {
       loading: 'Checking the repository…',
       loadFailed: 'Impossible de charger le rapport de validation.',
       loadPartial:
-        "Le rapport de validation n'a pas couvert chaque ligne du dépôt — les constats ci-dessous sont partiels.",
+        "Le rapport de validation n'a pas couvert chaque ligne du dépôt — certaines lignes n'ont jamais été vérifiées.",
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

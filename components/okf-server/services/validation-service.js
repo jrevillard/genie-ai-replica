@@ -133,7 +133,7 @@ function countWindowPairs(cand) {
  *
  * #2203 — the scan yields to the event loop while it works, so a
  * 10k-concept validation never holds the request path: the cap warn fires
- * ONCE per scan (naming the corpus, the concepts it covered and the pairs
+ * ONCE per scan (naming the corpus, the candidates it considered and the pairs
  * the cap left uncompared), the construction and comparison phases breathe
  * on a time budget, and a capped scan is reported as PARTIAL
  * (`complete: false`). Returns a Promise of { groups, complete,

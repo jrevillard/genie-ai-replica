@@ -854,6 +854,21 @@ async function initializeServices() {
         getDb: () => defaultDbConnection
       })
     });
+    services.adminDashboardService.setConnectors({
+      collectionUsage: require('../adapters/arangodb/collection-usage').createCollectionUsage({
+        getDb: () => defaultDbConnection
+      }),
+      activeUsers: require('../adapters/arangodb/active-users').createActiveUsers({
+        getDb: () => defaultDbConnection
+      }),
+      userDirectory: require('../adapters/arangodb/user-directory').createUserDirectory({
+        getDb: () => defaultDbConnection
+      }),
+      analyticsStore: require('../adapters/arangodb/analytics-store').createAnalyticsStore({
+        getDb: () => defaultDbConnection
+      }),
+      logReader: require('../adapters/victorialogs/log-reader')
+    });
 
     // Initialize services with detailed error logging and optional service handling
     logger.info('Initializing services');

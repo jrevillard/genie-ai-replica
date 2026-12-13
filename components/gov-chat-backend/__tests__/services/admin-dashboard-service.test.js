@@ -112,6 +112,19 @@ beforeEach(() => {
 
   jest.isolateModules(() => {
     adminDashboardService = require('../../src/host/admin/admin-dashboard-service');
+    // The composition root injects the connectors in production; the suite
+    // injects the real adapters here, over the mock db.
+    adminDashboardService.setConnectors({
+      collectionUsage: require('../../src/adapters/arangodb/collection-usage').createCollectionUsage({
+        getDb: () => mockDb
+      }),
+      activeUsers: require('../../src/adapters/arangodb/active-users').createActiveUsers({ getDb: () => mockDb }),
+      userDirectory: require('../../src/adapters/arangodb/user-directory').createUserDirectory({ getDb: () => mockDb }),
+      analyticsStore: require('../../src/adapters/arangodb/analytics-store').createAnalyticsStore({
+        getDb: () => mockDb
+      }),
+      logReader: require('../../src/adapters/victorialogs/log-reader')
+    });
   });
   adminDashboardService.initialized = false;
 });

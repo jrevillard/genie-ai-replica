@@ -587,19 +587,24 @@ async function _stampClaim(db, repoId, conceptId, priorClaimedAt, owner) {
  * @param {string} [opts.requireIndexStatus]  release only when the row still
  *   carries this index_status (the re-index retry demotes a 'failed' row back
  *   to 'parsed' — a row re-ingested meanwhile must not be demoted)
- * @returns {Promise<boolean>} true when the release landed (the lease was
- *   still ours), false when the lease was lost and the write was refused
+ * @returns {Promise<'landed'|'refused'|'no_token'>} 'landed' when the write
+ *   landed (the lease was still ours), 'refused' when the CAS matched no row
+ *   (the lease was LOST — another replica owns the row now), 'no_token' when
+ *   the release was never attempted at all (no lease token: nothing was
+ *   written and nothing was lost)
  */
 async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}) {
   const nonce = owner && owner.nonce;
   if (!nonce) {
     // Fail CLOSED: without the token the write cannot be expressed, and an
-    // unguarded write could clear a foreign claim.
+    // unguarded write could clear a foreign claim. This is NOT a lost lease:
+    // the write was never attempted, so nothing was written and nothing was
+    // lost — the caller says so instead of claiming a lease loss (#2632).
     logger.error('Ingest worker: claim release refused — no lease token', {
       repo_id: repoId,
       concept_id: conceptId
     });
-    return false;
+    return 'no_token';
   }
   const requiredStatus = opts.requireIndexStatus == null ? null : opts.requireIndexStatus;
   const rows = await (
@@ -617,9 +622,9 @@ async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}
       repo_id: repoId,
       concept_id: conceptId
     });
-    return false;
+    return 'refused';
   }
-  return true;
+  return 'landed';
 }
 
 /**
@@ -634,13 +639,34 @@ async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}
  *
  * Asked for only when the release was not clean: a landed release has
  * nothing to state.
- * @param {'landed'|'refused'|'unknown'} release
+ * @param {'landed'|'refused'|'unknown'|'no_token'} release
  * @returns {string} the outcome (empty when the release landed)
  */
 function releaseOutcome(release) {
   if (release === 'refused') return 'the release was refused (the lease was lost)';
   if (release === 'unknown') return 'the claim release could not be executed (the write state is unknown)';
+  if (release === 'no_token')
+    return 'the claim release could not be attempted (no lease token — the write was never attempted)';
   return '';
+}
+
+/**
+ * WHY a release did not land — the parenthetical the container log states.
+ *
+ * A LOST lease is evidence: the CAS matched no row, so another replica owns
+ * the row now. A release with NO TOKEN was never attempted: nothing was
+ * written and nothing was lost — saying the lease was lost there is a claim
+ * the release cannot support (#2632).
+ *
+ * An UNEXECUTABLE release (the query threw) keeps the wording it always had
+ * at the deferral sites: that site's outcome shape is #2598's, still open.
+ *
+ * @param {'landed'|'refused'|'unknown'|'no_token'} release
+ * @returns {string} the reason (empty when the release landed)
+ */
+function releaseLossReason(release) {
+  if (release === 'no_token') return 'no lease token — the release was never attempted';
+  return 'the lease was lost';
 }
 
 /**
@@ -651,8 +677,10 @@ function releaseOutcome(release) {
  * was about to record, and counting it as that would hide the loss. A
  * release that could not be EXECUTED (an ArangoDB outage — the query threw)
  * leaves the write's state UNKNOWN: that is not a lost lease, and counting
- * it as one would mask the outage as a lease loss. The cycle then keeps its
- * own outcome.
+ * it as one would mask the outage as a lease loss. A release with NO lease
+ * token was never attempted at all: no lease was lost and no write
+ * happened, so counting it as a loss would claim a lease loss that never
+ * occurred (#2632). The cycle keeps its own outcome in both of those cases.
  *
  * @param {object} db
  * @param {string} repoId
@@ -660,13 +688,13 @@ function releaseOutcome(release) {
  * @param {{instance: string, nonce: string}} owner the lease token
  * @param {string} outcome the cycle's own outcome bucket
  * @param {object} [patch] the release's patch
- * @returns {Promise<'landed'|'refused'|'unknown'>} what the release did
+ * @returns {Promise<'landed'|'refused'|'unknown'|'no_token'>} what the release did
  */
 async function _releaseAndCount(db, repoId, conceptId, owner, outcome, patch = {}) {
   try {
-    const released = await _releaseClaim(db, repoId, conceptId, owner, patch);
-    recordJob(released ? outcome : 'lease_lost', repoId);
-    return released ? 'landed' : 'refused';
+    const release = await _releaseClaim(db, repoId, conceptId, owner, patch);
+    recordJob(release === 'refused' ? 'lease_lost' : outcome, repoId);
+    return release;
   } catch (err) {
     // The write's state is unknown (an outage) — the cycle keeps its outcome.
     // The failure is NOT swallowed: every drain failure reaches the log.
@@ -1258,9 +1286,9 @@ async function _processOneJob() {
   if (job.next_attempt_after && !graphMissing) {
     if (await dataprepTaskAlive(job.concept_id)) {
       const extendMs = jobWindowMs(job);
-      let extended = false;
+      let release = 'unknown'; // a throwing release leaves the write's state unknown
       try {
-        extended = await _releaseClaim(db, job.repo_id, job.concept_id, job.worker_claimed_by, {
+        release = await _releaseClaim(db, job.repo_id, job.concept_id, job.worker_claimed_by, {
           next_attempt_after: new Date(Date.now() + extendMs).toISOString()
         });
       } catch {
@@ -1268,12 +1296,18 @@ async function _processOneJob() {
       }
       // The log and the counter state what HAPPENED: a refused release (the
       // lease was lost — another replica owns the row) did not extend the
-      // park, and recording it as a defer would hide the loss.
-      recordJob(extended ? 'deferred' : 'lease_lost', job.repo_id);
+      // park, and recording it as a defer would hide the loss. A release
+      // with NO lease token was never attempted (nothing written, nothing
+      // lost): that is not a lease loss, so the cycle keeps its own bucket
+      // (#2632). An unexecutable release still counts as a loss here — that
+      // shape is #2598's, still open.
+      const extended = release === 'landed';
+      const lost = release === 'refused' || release === 'unknown';
+      recordJob(lost ? 'lease_lost' : 'deferred', job.repo_id);
       logger.info(
         extended
           ? 'Ingest worker: expired park re-probed ALIVE — extending defer (no retract/re-kick)'
-          : 'Ingest worker: expired park re-probed ALIVE — the defer did NOT land (the lease was lost)',
+          : `Ingest worker: expired park re-probed ALIVE — the defer did NOT land (${releaseLossReason(release)})`,
         {
           repo_id: job.repo_id,
           concept_id: job.concept_id,
@@ -1312,25 +1346,31 @@ async function _processOneJob() {
     if (job.was_stale_reclaim) {
       const alive = await dataprepTaskAlive(fileId);
       if (alive) {
-        let parked = false;
+        let release = 'unknown'; // a throwing release leaves the write's state unknown
         try {
-          parked = await _releaseClaim(db, job.repo_id, conceptId, job.worker_claimed_by, {
+          release = await _releaseClaim(db, job.repo_id, conceptId, job.worker_claimed_by, {
             last_worker_error: 'stale-reclaim probe: dataprep task still alive — deferred',
             next_attempt_after: new Date(Date.now() + 60000).toISOString()
           });
         } catch {
           /* best-effort */
         }
+        const parked = release === 'landed';
         logger.info(
           parked
             ? 'Ingest worker: stale-reclaim probe found a LIVE dataprep task — deferring'
-            : 'Ingest worker: stale-reclaim probe found a LIVE dataprep task — the defer did NOT land (the lease was lost)',
+            : `Ingest worker: stale-reclaim probe found a LIVE dataprep task — the defer did NOT land (${releaseLossReason(release)})`,
           { concept_id: conceptId, parked }
         );
         // The counter states what HAPPENED, like the log: a refused release
         // (the lease was lost) did not defer this row — another replica owns
-        // it — and counting it as a defer would hide the loss.
-        recordJob(parked ? 'deferred_live' : 'lease_lost', job.repo_id);
+        // it — and counting it as a defer would hide the loss. A release
+        // with NO lease token was never attempted (nothing written, nothing
+        // lost): that is not a lease loss, so the cycle keeps its own bucket
+        // (#2632). An unexecutable release still counts as a loss here — that
+        // shape is #2598's, still open.
+        const lost = release === 'refused' || release === 'unknown';
+        recordJob(lost ? 'lease_lost' : 'deferred_live', job.repo_id);
         return { outcome: 'deferred_live', concept_id: conceptId };
       }
     }
@@ -1579,22 +1619,27 @@ async function _processOneJob() {
           // while the park holds, so no live work is destroyed. If the task
           // dies anyway, the park expires after one window and the drain
           // resumes — the reaper's attempt ceiling still bounds total churn.
-          let parked = false;
+          let release = 'unknown'; // a throwing release leaves the write's state unknown
           try {
-            parked = await _releaseClaim(db, job.repo_id, conceptId, job.worker_claimed_by, {
+            release = await _releaseClaim(db, job.repo_id, conceptId, job.worker_claimed_by, {
               next_attempt_after: new Date(Date.now() + window).toISOString()
             });
           } catch {
             /* best-effort */
           }
+          const parked = release === 'landed';
           // The log and the counter state what HAPPENED: a refused release
           // (the lease was lost — another replica owns the row) did not park
-          // the row.
-          recordJob(parked ? 'deferred' : 'lease_lost', job.repo_id);
+          // the row. A release with NO lease token was never attempted
+          // (nothing written, nothing lost): that is not a lease loss, so
+          // the cycle keeps its own bucket (#2632). An unexecutable release
+          // still counts as a loss here — that shape is #2598's, still open.
+          const lost = release === 'refused' || release === 'unknown';
+          recordJob(lost ? 'lease_lost' : 'deferred', job.repo_id);
           logger.info(
             parked
               ? 'Ingest worker: window expired but dataprep task ALIVE — deferred, no retract/re-kick'
-              : 'Ingest worker: window expired but dataprep task ALIVE — the defer did NOT land (the lease was lost)',
+              : `Ingest worker: window expired but dataprep task ALIVE — the defer did NOT land (${releaseLossReason(release)})`,
             {
               repo_id: job.repo_id,
               concept_id: conceptId,
@@ -1636,17 +1681,22 @@ async function _processOneJob() {
         // The log states what HAPPENED: a refused release (the lease was
         // lost, or the row was re-ingested meanwhile) did NOT reset the
         // concept — and saying it did would hide a self-heal that never
-        // ran behind a concept that still carries no chunks.
-        if (reset) {
+        // ran behind a concept that still carries no chunks. A release with
+        // NO lease token was never attempted: nothing was written and
+        // nothing was lost (#2632).
+        if (reset === 'landed') {
           logger.warn('Ingest worker: re-index failed after retract — reset to parsed for ONE retry', {
             concept_id: conceptId,
             repo_id: job.repo_id
           });
         } else {
-          logger.warn('Ingest worker: re-index failed after retract — the reset did NOT land (the lease was lost)', {
-            concept_id: conceptId,
-            repo_id: job.repo_id
-          });
+          logger.warn(
+            `Ingest worker: re-index failed after retract — the reset did NOT land (${releaseLossReason(reset)})`,
+            {
+              concept_id: conceptId,
+              repo_id: job.repo_id
+            }
+          );
         }
       } catch (err) {
         logger.error('Ingest worker: re-index retry reset failed', { concept_id: conceptId, error: err.message });

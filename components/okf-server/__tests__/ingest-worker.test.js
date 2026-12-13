@@ -2367,6 +2367,52 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     expectMirrorLanded();
   });
 
+  test('a release with NO lease token is NOT counted as a lost lease', async () => {
+    // The claim's projection did not carry the owner (a row stamped by a
+    // build whose projection dropped it): the release cannot even be
+    // expressed, so NOTHING was written and NO lease was lost. Counting it
+    // as a lease loss would claim a loss that never happened (#2632).
+    process.env.OKF_CLAIM_STRATEGY = 'fair';
+    try {
+      programQueries(
+        {
+          job: {
+            repo_id: REPO,
+            concept_id: 'no-token',
+            graph_name: `OKF_${REPO}`,
+            frontmatter: {},
+            body: '# nt',
+            // The owner WITHOUT its nonce — the projection that dropped it.
+            worker_claimed_by: { instance: 'host:1' }
+          },
+          repo_in_flight: 0,
+          repo_queue_depth: 1,
+          claim_wait_ms: 1
+        },
+        [{ index_status: 'indexed', chunk_count: 1 }]
+      );
+      programPosts({ kick: 'fail' }); // the retract succeeds, the KICK fails → the release
+      const res = await worker._processOneJob();
+      expect(res.outcome).toBe('error'); // the drain still reports its outcome
+      // The cycle keeps its OWN bucket: the release did not land, but no
+      // lease was lost.
+      const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
+      expect(buckets).toContain('error');
+      expect(buckets).not.toContain('lease_lost');
+      // The release states ITSELF what happened — the missing token, never a
+      // lost lease.
+      const errors = logger.error.mock.calls.map((c) => String(c[0]));
+      expect(errors.some((m) => m.includes('no lease token'))).toBe(true);
+      expect(errors.some((m) => m.includes('the lease was lost'))).toBe(false);
+      // And the operator-facing bundle ingestion log says the same.
+      await flushBundleLog();
+      expect(bundleLogMessages().some((m) => m.includes('no lease token'))).toBe(true);
+      expectMirrorLanded();
+    } finally {
+      delete process.env.OKF_CLAIM_STRATEGY;
+    }
+  });
+
   test('a refused non-200 kick release is counted as a LOST lease, not as a plain error', async () => {
     // The same refusal on the other kick arm: dataprep answered a non-200
     // (a 5xx here), so the lane released the claim — and the release was

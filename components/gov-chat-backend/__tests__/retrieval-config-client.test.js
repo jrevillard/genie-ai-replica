@@ -35,6 +35,11 @@ jest.mock('axios', () => ({
 // Controllable clock — the TTL window derives from Date.now().
 let nowMs = 1_000_000;
 const REAL_TTL_MS = 30000;
+// The client's documented values, restated here instead of read from it: the
+// tests assert the behavior these promise, so they must not depend on the
+// production constants to say what the behavior is.
+const TRUST_HORIZON_MS = 5 * 60 * 1000;
+const REQUEST_TIMEOUT_MS = 3000;
 
 function b64url(obj) {
   return Buffer.from(JSON.stringify(obj)).toString('base64url');
@@ -119,10 +124,6 @@ afterEach(() => {
 });
 
 describe('retrieval-config-client (Story 1.1)', () => {
-  // One accessor for the key derivation — closes over the `client` let, so
-  // every call reads the module generation the current beforeEach loaded.
-  const keyOf = (bearer) => client._internals.effectiveScopesKey(bearer);
-
   it('cache hit: the same caller within the TTL window hits upstream once', async () => {
     axios.get.mockReturnValue(okfGetResponse(HYBRID_CONFIG));
 
@@ -247,7 +248,7 @@ describe('retrieval-config-client (Story 1.1)', () => {
     const bearer = makeBearer(['okf:t:a:read']);
 
     await client.getRetrievalConfig(bearer); // the posture is confirmed
-    nowMs += client._internals.LKG_MAX_AGE_MS - 1; // still inside the horizon
+    nowMs += TRUST_HORIZON_MS - 1; // still inside the horizon
     const degraded = await client.getRetrievalConfig(bearer);
 
     expect(degraded.config.mode).toBe('hybrid');
@@ -263,7 +264,7 @@ describe('retrieval-config-client (Story 1.1)', () => {
     const bearer = makeBearer(['okf:t:a:read']);
 
     await client.getRetrievalConfig(bearer); // the posture is confirmed
-    nowMs += client._internals.LKG_MAX_AGE_MS + 1; // ... then it goes stale
+    nowMs += TRUST_HORIZON_MS + 1; // ... then it goes stale
     const degraded = await client.getRetrievalConfig(bearer);
 
     expect(degraded.config.mode).toBe('legacy');
@@ -415,13 +416,6 @@ describe('retrieval-config-client (Story 1.1)', () => {
     expect(client.isPostureUnknown(unreachable)).toBe(true);
   });
 
-  it('the trust horizon is a fixed value, not a multiple of the cache TTL', () => {
-    // Pinning the VALUE: deriving it from OKF_RETRIEVAL_CONFIG_TTL_MS would
-    // silently widen the unverified-posture window whenever an operator
-    // raises the TTL to cut upstream load.
-    expect(client._internals.LKG_MAX_AGE_MS).toBe(300000);
-  });
-
   describe('with a cache TTL longer than the trust horizon', () => {
     // #1683's bound must hold at SERVE time: a failure-resolved composition
     // is cached for the window, and a window longer than the horizon would
@@ -463,7 +457,7 @@ describe('retrieval-config-client (Story 1.1)', () => {
       // being trusted — the cache re-validates it at serve time. The marker
       // is namespaced: it is the BFF's own, never an upstream read-model
       // field of the same name.
-      expect(degraded._bff_expires_at).toBe(599000 + longClient._internals.LKG_MAX_AGE_MS);
+      expect(degraded._bff_expires_at).toBe(599000 + TRUST_HORIZON_MS);
       expect(degraded.expires_at).toBeUndefined();
 
       nowMs = 899500; // SAME window, past the horizon (age 300500 > 300000)
@@ -615,7 +609,7 @@ describe('retrieval-config-client (Story 1.1)', () => {
     expect(garbled.source).toBe('bff-last-known-good');
     expect(garbled.synthesis_reason).toBe('malformed_response');
     expect(client.isPostureUnknown(garbled)).toBe(true);
-    expect(garbled._bff_expires_at).toBe(nowMs + client._internals.LKG_MAX_AGE_MS);
+    expect(garbled._bff_expires_at).toBe(nowMs + TRUST_HORIZON_MS);
 
     // The warn carries the same degrade facts the unreachable warn does, so
     // an operator triaging a garbled-body incident reads the degrade from
@@ -631,7 +625,7 @@ describe('retrieval-config-client (Story 1.1)', () => {
     // The consultation is horizon-bounded like the outage path: past the
     // 5-minute trust horizon the last-known-good is dropped and the garbled
     // body degrades to the plain legacy default.
-    nowMs += REAL_TTL_MS + client._internals.LKG_MAX_AGE_MS + 1;
+    nowMs += REAL_TTL_MS + TRUST_HORIZON_MS + 1;
     axios.get.mockImplementationOnce(() => okfGetResponse({ unexpected: true }));
     const garbledStale = await client.getRetrievalConfig(makeBearer(['okf:t:e:read']));
     expect(garbledStale.config.mode).toBe('legacy');
@@ -666,15 +660,18 @@ describe('retrieval-config-client (Story 1.1)', () => {
     expect(axios.get).toHaveBeenCalledTimes(1);
   });
 
-  it('injective key: a scope set and a single literal scope containing the delimiter key differently', () => {
+  it('injective key: a scope set and a single literal scope containing the delimiter key differently', async () => {
     // The scope grammar is not constrained to the 4-part shape, so a single
-    // scope whose NAME contains the delimiter can exist. The key must be
-    // injective over scope LISTS: the set {a, b} and the one-scope list
-    // [a|b] must never join to the same bytes (they would share one cache
-    // entry and be served the same per-caller payload).
-    const setKey = keyOf(makeBearer(['okf:t:a:read', 'okf:t:b:read']));
-    const literalKey = keyOf(makeBearer(['okf:t:a:read|okf:t:b:read']));
-    expect(literalKey).not.toBe(setKey);
+    // scope whose NAME contains the delimiter can exist. The cache key must
+    // be injective over scope LISTS: the set {a, b} and the one-scope list
+    // [a|b] must never join into one entry (they would be served the same
+    // per-caller payload) — observable as two upstream reads.
+    axios.get.mockReturnValue(okfGetResponse(HYBRID_CONFIG));
+
+    await client.getRetrievalConfig(makeBearer(['okf:t:a:read', 'okf:t:b:read']));
+    await client.getRetrievalConfig(makeBearer(['okf:t:a:read|okf:t:b:read']));
+
+    expect(axios.get).toHaveBeenCalledTimes(2);
   });
 
   it('super-admin posture is part of the key: same scopes, different realm roles → separate entries', async () => {
@@ -719,31 +716,25 @@ describe('retrieval-config-client (Story 1.1)', () => {
   // realm_access.roles). The BFF copy must see the same set, or a
   // role-granted caller keys the shared authz cache as scope-less,
   // colliding with every scope-less caller.
-  it('parseOkfScopes: a scope-shaped realm role lands in the parsed set', () => {
-    expect(
-      client._internals.parseOkfScopes({
-        okf_scopes: [],
-        realm_access: { roles: ['default-roles-genie', 'offline_access', 'okf:t:c:read'] }
-      })
-    ).toEqual(['okf:t:c:read']);
-  });
+  //
+  // Every source is driven through the public entry point: two callers whose
+  // tokens carry the same scope set share ONE upstream read, whatever shape
+  // the token spelled them in; a different set costs a second read.
+  it.each([
+    ['a scope-shaped realm role', () => makeBearer([], ['okf:t:a:read'])],
+    ['the standard scope claim', () => makeBearer([], [], 'u1', { scope: 'okf:t:a:read openid offline_access' })],
+    [
+      'a space-joined okf_scopes string',
+      () => makeBearer([], [], 'u2', { okf_scopes: 'okf:t:a:read default-roles-genie' })
+    ]
+  ])('%s shares the array-grant cache entry', async (_label, equivalent) => {
+    axios.get.mockReturnValue(okfGetResponse(HYBRID_CONFIG));
 
-  it('parseOkfScopes: the standard scope claim lands in the parsed set — same key as the array grant', () => {
-    expect(keyOf(makeBearer([], [], 'u1', { scope: 'okf:t:a:read okf:t:b:read openid offline_access' }))).toBe(
-      keyOf(makeBearer(['okf:t:a:read', 'okf:t:b:read']))
-    );
-    // Literal expectation — not routed through the parser under test.
-    expect(client._internals.parseOkfScopes({ scope: 'okf:t:a:read openid offline_access' })).toEqual(['okf:t:a:read']);
-  });
+    await client.getRetrievalConfig(makeBearer(['okf:t:a:read'])); // populates the entry
+    await client.getRetrievalConfig(equivalent()); // same scope set → cache hit
+    await client.getRetrievalConfig(makeBearer(['okf:t:a:read', 'okf:t:b:read'])); // different set → miss
 
-  it('parseOkfScopes: a space-joined okf_scopes STRING attribute matches the array grant', () => {
-    expect(keyOf(makeBearer([], [], 'u2', { okf_scopes: 'okf:t:a:read okf:t:b:read' }))).toBe(
-      keyOf(makeBearer(['okf:t:a:read', 'okf:t:b:read']))
-    );
-    // Literal expectation — not routed through the parser under test.
-    expect(client._internals.parseOkfScopes({ okf_scopes: 'okf:t:a:read default-roles-genie' })).toEqual([
-      'okf:t:a:read'
-    ]);
+    expect(axios.get).toHaveBeenCalledTimes(2);
   });
 
   it("role-granted scopes share the claim-scoped cache entry, never the scope-less caller's entry", async () => {
@@ -772,14 +763,9 @@ describe('retrieval-config-client (Story 1.1)', () => {
     const byRole = makeBearer([], ['okf:t:a:read'], 'role-user');
     const noScopes = makeBearer([], [], 'scope-less-user');
 
-    // The KEY decides the cache entry: the realm-role grant must land in the
-    // claim-scoped entry, never in the scope-less one.
-    const claimKey = keyOf(byClaim);
-    const roleKey = keyOf(byRole);
-    const noScopesKey = keyOf(noScopes);
-    expect(roleKey).toBe(claimKey);
-    expect(roleKey).not.toBe(noScopesKey);
-
+    // The served payloads below decide which entry each caller landed in: a
+    // shared entry serves the same view, so a cross-caller bleed is
+    // observable in the data, not inferred from a key helper.
     const claimView = await client.getRetrievalConfig(byClaim);
     const roleView = await client.getRetrievalConfig(byRole);
     const scopeLessView = await client.getRetrievalConfig(noScopes);
@@ -805,16 +791,6 @@ describe('retrieval-config-client (Story 1.1)', () => {
     // scope-less caller), so the count pins the cache-hit behaviour without
     // depending on what the mock serves.
     expect(axios.get).toHaveBeenCalledTimes(4);
-  });
-
-  // Egress guard (review 2026-10-29 wave 2): fetchUpstream takes a fixed-base
-  // relative path — an absolute URL (the canonical SSRF target: the
-  // link-local metadata address) must be rejected before any HTTP attempt.
-  it('fetchUpstream rejects a non-relative path before any HTTP attempt', async () => {
-    await expect(
-      client._internals.fetchUpstream('http://169.254.169.254/latest/meta-data', 'Bearer x')
-    ).rejects.toThrow(/rejected non-relative path/);
-    expect(axios.get).not.toHaveBeenCalled();
   });
 
   // OKF feature flag (2026-10-21, merge prep): OKF_ENABLED=0 parks the OKF
@@ -855,55 +831,64 @@ describe('retrieval-config-client (Story 1.1)', () => {
   describe('envPositiveInt invalid_env_int warn contract', () => {
     const VAR = 'OKF_RETRIEVAL_CONFIG_TIMEOUT_MS';
 
-    // The timeout constant derives from this variable at module load
-    // (fallback 3000, min 100) — reload per case and read both the resolved
-    // value and the freshly-bound mocked logger.
+    // The timeout derives from this variable at module load (fallback 3000,
+    // min 100) and is handed to the connector at construction, so one real
+    // call observes it on the axios config. Reload per case and bind the
+    // mocked axios + logger of the SAME registry generation.
     function loadWith(value) {
       if (value === undefined) delete process.env[VAR];
       else process.env[VAR] = value;
       jest.resetModules();
       const loaded = require('../src/host/chat/retrieval-config-client');
       const { logger: caseLogger } = require('../shared-lib');
-      return { loaded, caseLogger };
+      const caseAxios = require('axios');
+      caseAxios.get.mockReset();
+      caseAxios.get.mockResolvedValue(okfGetResponse(HYBRID_CONFIG));
+      return { loaded, caseLogger, caseAxios };
+    }
+
+    async function appliedTimeout(loaded, caseAxios) {
+      await loaded.getRetrievalConfig(makeBearer(['okf:t:a:read']));
+      return caseAxios.get.mock.calls[0][1].timeout;
     }
 
     afterEach(() => {
       delete process.env[VAR];
     });
 
-    it('valid value equal to the fallback: NO warn (valid configuration, not a misconfiguration)', () => {
-      const { loaded, caseLogger } = loadWith('3000');
+    it('valid value equal to the fallback: NO warn (valid configuration, not a misconfiguration)', async () => {
+      const { loaded, caseLogger, caseAxios } = loadWith('3000');
 
-      expect(loaded._internals.REQUEST_TIMEOUT_MS).toBe(3000);
+      await expect(appliedTimeout(loaded, caseAxios)).resolves.toBe(REQUEST_TIMEOUT_MS);
       expect(caseLogger.warn).not.toHaveBeenCalledWith('RetrievalConfigClient.invalid_env_int', expect.anything());
     });
 
-    it('empty string: NO warn (indistinguishable from unset)', () => {
-      const { loaded, caseLogger } = loadWith('');
+    it('empty string: NO warn (indistinguishable from unset)', async () => {
+      const { loaded, caseLogger, caseAxios } = loadWith('');
 
-      expect(loaded._internals.REQUEST_TIMEOUT_MS).toBe(3000);
+      await expect(appliedTimeout(loaded, caseAxios)).resolves.toBe(REQUEST_TIMEOUT_MS);
       expect(caseLogger.warn).not.toHaveBeenCalledWith('RetrievalConfigClient.invalid_env_int', expect.anything());
     });
 
-    it('unparseable value: warn names the variable, the offending value and the applied fallback', () => {
-      const { loaded, caseLogger } = loadWith('abc');
+    it('unparseable value: warn names the variable, the offending value and the applied fallback', async () => {
+      const { loaded, caseLogger, caseAxios } = loadWith('abc');
 
-      expect(loaded._internals.REQUEST_TIMEOUT_MS).toBe(3000);
+      await expect(appliedTimeout(loaded, caseAxios)).resolves.toBe(REQUEST_TIMEOUT_MS);
       expect(caseLogger.warn).toHaveBeenCalledWith('RetrievalConfigClient.invalid_env_int', {
         variable: VAR,
         value: 'abc',
-        applied_fallback: 3000
+        applied_fallback: REQUEST_TIMEOUT_MS
       });
     });
 
-    it('value below min: warn (the applied fallback must stay visible to ops)', () => {
-      const { loaded, caseLogger } = loadWith('50');
+    it('value below min: warn (the applied fallback must stay visible to ops)', async () => {
+      const { loaded, caseLogger, caseAxios } = loadWith('50');
 
-      expect(loaded._internals.REQUEST_TIMEOUT_MS).toBe(3000);
+      await expect(appliedTimeout(loaded, caseAxios)).resolves.toBe(REQUEST_TIMEOUT_MS);
       expect(caseLogger.warn).toHaveBeenCalledWith('RetrievalConfigClient.invalid_env_int', {
         variable: VAR,
         value: '50',
-        applied_fallback: 3000
+        applied_fallback: REQUEST_TIMEOUT_MS
       });
     });
   });

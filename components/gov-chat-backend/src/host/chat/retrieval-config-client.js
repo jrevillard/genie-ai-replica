@@ -604,13 +604,5 @@ module.exports = {
   getRetrievalConfig,
   getAuthorizedGraphs,
   OkfAuthzUnauthorizedError,
-  isPostureUnknown,
-  // Exposed for the tests that pin them — production code reads nothing here.
-  _internals: {
-    effectiveScopesKey,
-    parseOkfScopes,
-    fetchUpstream, // exposed so the egress guard (wave 2) can be pinned by a test
-    REQUEST_TIMEOUT_MS,
-    LKG_MAX_AGE_MS
-  }
+  isPostureUnknown
 };

@@ -61,9 +61,14 @@ The backend refuses, per run, before the state grows:
 | Files in the workspace | 128 |
 
 Names are normalized to a canonical virtual POSIX form (backslashes, dot
-segments and leading slashes all resolve to one canonical key). Glob
+segments and leading slashes all resolve to one canonical key). A name
+whose normalized form still carries a leading parent segment (`../notes`)
+is refused: it would name a file outside the workspace. The absolute form
+of the same walk still clamps to the root (`/../notes` is `notes`). Glob
 patterns follow POSIX semantics: `*.md` matches the workspace root's
-files only — it does not walk the tree.
+files only — it does not walk the tree. A pattern that cannot name
+something inside the workspace is refused too, and the refusal says it was
+a pattern — the model is never told it named a file when it named a glob.
 
 ## What it is not
 

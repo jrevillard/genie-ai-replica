@@ -157,10 +157,11 @@ describe('the loader — in a real node process', () => {
 
   function writeModule(file, kind) {
     if (kind === 'absent') return;
-    const content = MODULE_KINDS[kind];
-    if (content === undefined) throw new Error(`unknown module kind: ${kind}`);
+    if (!Object.prototype.hasOwnProperty.call(MODULE_KINDS, kind)) {
+      throw new Error(`unknown module kind: ${kind}`);
+    }
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, content);
+    fs.writeFileSync(file, MODULE_KINDS[kind]);
   }
 
   function runLoader({ image, checkout }) {

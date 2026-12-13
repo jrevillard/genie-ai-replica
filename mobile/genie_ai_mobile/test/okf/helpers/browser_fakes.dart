@@ -2,6 +2,18 @@ import 'dart:async';
 
 import 'package:genie_ai_mobile/okf/concept_browser_repository.dart';
 import 'package:openapi/api.dart';
+import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+
+/// The path_provider fake the browser widget suites share (hoisted from
+/// the screen suite — one copy to extend when a test needs another path).
+class FakePathProviderPlatform extends PathProviderPlatform {
+  FakePathProviderPlatform(this.documentsPath);
+
+  final String documentsPath;
+
+  @override
+  Future<String?> getApplicationDocumentsPath() async => documentsPath;
+}
 
 /// Manual fake over the repository seam (house pattern — no mocking
 /// package): canned pages/cards, throwables per repo/concept, and a

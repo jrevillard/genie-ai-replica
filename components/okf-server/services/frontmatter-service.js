@@ -1613,7 +1613,7 @@ module.exports = {
   extractJson,
   // #2619 — the caller-shaped LLM JSON parse: {parsed, repaired} with the
   // length-cut gate built in (the suite generation loop's seam; #2620
-  // migrates the five sibling sites onto it).
+  // migrates the six sibling sites onto it).
   parseLlmJson,
   // reader
   getFrontmatter,

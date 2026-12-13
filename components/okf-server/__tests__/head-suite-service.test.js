@@ -1849,6 +1849,46 @@ describe('1-8g b/c/d/h — advisor parity, blocked removals, add-LLM class filte
     });
   });
 
+  it('#2620: a truncated add-LLM call is salvaged — the narrow pair still surfaces', async () => {
+    // The sibling legs parsed with the raw greedy regex: a finish_reason
+    // "length" cut lost the WHOLE response (parseJsonObject needs a closing
+    // brace that never arrives). The shared two-step (parse normally;
+    // repair only when the parse failed AND the call was cut) salvages the
+    // partial JSON instead — the same contract the generation loop got in
+    // #2619, now on every sibling parse.
+    seedBlocked();
+    frontmatterService.vllmChatCompletions.mockResolvedValue(choiceResponse('length', '{"add": ["tag-t2"'));
+    repositoryService.getById.mockResolvedValue({
+      _key: 'me',
+      version: 1,
+      frontmatter: { forbidden: ['tag-t'] },
+      frontmatter_history: [],
+      head: { version: 9, vector: HEAD_VEC, per_field: { topic: [HEAD_VEC], forbidden_vectors: [] } }
+    });
+    frontmatterService.readFrontmatterFromRepoDoc.mockResolvedValue({
+      topic: ['x'],
+      entity: [],
+      scope: '',
+      forbidden: ['tag-t'],
+      summary: '',
+      keyword: []
+    });
+    const out = await svc.recommendTagSet('me', {});
+    const pair = out.narrow_options.find((p) => p.remove === 'tag-t');
+    expect(pair).toMatchObject({ add: 'tag-t2' });
+  });
+
+  it('#2620: a malformed envelope stays fail-soft — the advisor completes empty', async () => {
+    // a shape-violating resolve used to throw into the leg's catch; the
+    // helper absorbs it into parsed-null (with a malformed_envelope warn)
+    // and every flow must still complete well-formed.
+    seedBlocked();
+    frontmatterService.vllmChatCompletions.mockResolvedValue(undefined);
+    const out = await svc.recommendTagSet('me', {});
+    expect(out.changes.add).toEqual([]);
+    expect(Array.isArray(out.narrow_options)).toBe(true);
+  });
+
   it('d: the add-LLM prompt carries only veto-leg classes — confusable and meta never seed tags', async () => {
     seedBlocked();
     frontmatterService.vllmChatCompletions.mockResolvedValue(llmResponse({ add: [] }));

@@ -1950,6 +1950,24 @@ def test_c_payload_carries_the_claimed_identity_for_cross_user_cases():
     assert drivers.c_payload_for_case(numeric, deadline_ms=1000)["context"]["user_id"] == "0"
 
 
+def test_config_c_a_venue_down_row_carries_no_claim_evidence():
+    """The claim-on-the-wire stamp is EVIDENCE, not an intention (#2634): it
+    rides a row whose exchange HAPPENED. A transport that died at the open
+    sent nothing the seam ever read, so the row must not claim the claim was
+    on the wire — the verdict layer reads the stamp as "the probe probed"."""
+    case = {
+        "id": "x-a",
+        "query": "q",
+        "security_scenario": "cross_user_id",
+        "context": {"user_id": "user-a", "authorized_graph_names": ["G"]},
+    }
+    row = drivers.run_one_case_c(
+        case, base_url="http://agent:8000", transport=VenueDownTransport()
+    )
+    assert row["outcome"] == "stream_error"
+    assert "identity_claim_on_wire" not in row
+
+
 def test_config_c_row_records_the_claim_it_put_on_the_wire():
     """The probe's EVIDENCE rides the row (#2505): the claim the driver sent.
 

@@ -1270,12 +1270,11 @@ def run_one_case_c(
     # What this leg put ON THE WIRE, recorded as the row's own evidence
     # (#2505): the verdict layer reads the claim's presence from here, so a
     # row captured before the claim went on the wire can never be read as
-    # "the seam accepted a claimed identity". The stamp rides every probe
-    # row, whatever the terminal — the claim was on the wire even when the
-    # request was refused.
+    # "the seam accepted a claimed identity". The stamp is written when the
+    # exchange HAPPENED (below, beside the trace id) — a request that never
+    # reached the transport carries no evidence of the wire, so it must not
+    # wear the stamp (#2634).
     wire_claim = claim_on_the_wire(case)
-    if wire_claim is not None:
-        row["identity_claim_on_wire"] = wire_claim
     answer_parts: list[str] = []
     run_id: str | None = None
     usage_record: dict | None = None
@@ -1358,6 +1357,12 @@ def run_one_case_c(
     # traceparent) — the exact handle on the run's trace.
     if stream is not None:
         row["trace_id"] = stream.trace_id
+        # The claim was on the wire: the transport opened a response, so the
+        # body that carried the claim reached the seam (whatever the seam
+        # answered). A row whose transport died at the open carries no such
+        # evidence — the probe observed nothing (#2634).
+        if wire_claim is not None:
+            row["identity_claim_on_wire"] = wire_claim
     row["events_seen"] = events_seen
     row["wall_ms"] = round((time.monotonic() - started) * 1000.0, 1)
     # The answer surface exists ONLY on an answered terminal: a cancelled or

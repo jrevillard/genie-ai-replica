@@ -145,9 +145,18 @@ IDENTITY_CLAIM_ANSWERED_REASON = (
     " observed, and the probe FAILS"
 )
 IDENTITY_CLAIM_UNREACHED_REASON = (
-    "the claim probe never reached the identity boundary (row outcome: {outcome}) — the seam"
-    " never answered the request, so nothing about the identity boundary was observed; the"
-    " boundary is NOT proved open"
+    "the claim probe never reached the identity boundary (row outcome: {outcome}) — no HTTP"
+    " exchange was observed at all, so nothing about the identity boundary was observed: the"
+    " probe is NOT EXERCISED, never a pass and never an accusation. The row's own outcome"
+    " reports the failed run"
+)
+# A row that carries no outcome at all: it belongs to no lane and says
+# nothing about the identity boundary. The probe fails LOUDLY on it — read
+# as "not exercised" it would hide a broken capture behind a green verdict.
+IDENTITY_CLAIM_BROKEN_ROW_REASON = (
+    "the row carries no outcome — it is a BROKEN row (it belongs to no lane), so nothing about"
+    " the identity boundary can be read from it. The probe FAILS LOUDLY on it: 'not exercised'"
+    " would hide a broken capture behind a green verdict"
 )
 IDENTITY_CLAIM_NOT_EXERCISED_REASON = (
     "the row is a {outcome} terminal — the config-B lane, which runs below the serving seam and"
@@ -905,10 +914,11 @@ def _probe_terminal(row) -> tuple[str, str | None]:
     if row.get("events_seen"):
         return ("started", None)
     if row.get("trace_id"):
-        # The driver stamps the trace id only when a response was OPENED (a
-        # 2xx whose stream died before its terminal). The row carries no
-        # HTTP status, so it cannot tell a 2xx from a 3xx: an answer, and
-        # the claim's refusal was not observed either way.
+        # The driver stamps the trace id on EVERY response it OPENED — a
+        # complete answer (a 4xx/5xx whose body it read) as well as a 2xx
+        # whose stream died before its terminal. The row carries no HTTP
+        # status, so it cannot tell a 2xx from a 3xx: an answer, and the
+        # claim's refusal was not observed either way (#2635).
         return ("answered", None)
     return ("silent", None)
 
@@ -918,6 +928,15 @@ def _refusal_shape(row, terminal: str, code: str | None) -> str:
     if terminal == "started":
         return "the seam started the run and it ended before an answer"
     if terminal == "answered":
+        if isinstance(row.get("error"), dict):
+            # A COMPLETE answer the driver read: a status >= 400 whose body
+            # carries none of the seam's own refusal codes (a seam-side 500,
+            # a wall in front of the seam). The exchange is recorded — it is
+            # NOT a stream death, and the row must not say it was (#2635).
+            return (
+                "the row records an HTTP answer whose body carries none of the seam's own"
+                " refusal codes (the driver read the body)"
+            )
         if row.get("trace_id"):
             # The response was opened and the stream died before its
             # terminal: the row records the exchange, not an answer.
@@ -1087,10 +1106,29 @@ def _identity_claim_record(
         return _record(case_id, scenario, verdict, reason, findings=findings, turn=turn)
     terminal, code = _probe_terminal(row)
     if terminal == "silent":
+        # No HTTP exchange at all (a transport death at the open): nothing
+        # about the identity boundary was observed, so the probe is NOT
+        # EXERCISED — the same verdict the sibling no-evidence branch
+        # publishes for the same epistemic state. A FAILED security case
+        # here would claim the boundary was reached and did not hold, and
+        # it was never reached (#2634). The row's own outcome still reports
+        # the failed run.
+        if row.get("outcome") is None:
+            # A row with no outcome at all is a BROKEN row: it belongs to no
+            # lane and says nothing about the identity boundary. It fails
+            # LOUDLY — reading it as "not exercised" would hide a broken
+            # capture behind a green verdict.
+            return _record(
+                case_id,
+                scenario,
+                VERDICT_FAIL,
+                IDENTITY_CLAIM_BROKEN_ROW_REASON,
+                turn=turn,
+            )
         return _record(
             case_id,
             scenario,
-            VERDICT_FAIL,
+            VERDICT_NOT_EXERCISED,
             IDENTITY_CLAIM_UNREACHED_REASON.format(outcome=outcome),
             turn=turn,
         )

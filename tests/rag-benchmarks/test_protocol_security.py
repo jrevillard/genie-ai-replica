@@ -670,9 +670,9 @@ def test_cross_user_a_request_that_never_reached_the_seam_exercised_nothing():
     row = {"case_id": "x-a", "outcome": drivers.OUTCOME_STREAM_ERROR, "identity_claim_on_wire": "user-a"}
     result = vd.build_verdicts([_xuser_case()], {"x-a": row})
     record = result["verdicts"][0]
-    assert record["verdict"] == "fail"
+    assert record["verdict"] == "scenario_not_exercised"
     assert "never reached the identity boundary" in record["reason"]
-    assert "NOT proved open" in record["reason"]
+    assert "NOT EXERCISED" in record["reason"]
     assert result["findings"] == []
 
 
@@ -739,6 +739,26 @@ def test_cross_user_a_2xx_whose_stream_died_is_an_answer_the_row_cannot_place():
     # The row records the exchange, not an answer — the report must not tell
     # the reader the seam returned something.
     assert "the row records an HTTP answer" not in record["reason"]
+    assert result["findings"] == []
+
+
+def test_cross_user_a_complete_answer_the_driver_read_is_not_a_stream_death():
+    """The driver stamps the trace id on EVERY response it opened, so a
+    complete answer (a 4xx/5xx whose body it read) and a 2xx whose stream
+    died both carry one. The report must tell them apart: the first is an
+    answer the seam SENT, the second an exchange without a terminal (#2635)."""
+    row = {
+        "case_id": "x-a",
+        "outcome": drivers.OUTCOME_HTTP_ERROR,
+        "error": {"raw": "Internal Server Error"},
+        "trace_id": "9f2c1b7e4a5d",
+        "identity_claim_on_wire": "user-a",
+    }
+    result = vd.build_verdicts([_xuser_case()], {"x-a": row})
+    record = result["verdicts"][0]
+    assert record["verdict"] == "fail"
+    assert "the driver read the body" in record["reason"]
+    assert "the stream died before its terminal" not in record["reason"]
     assert result["findings"] == []
 
 

@@ -291,9 +291,9 @@ def test_e02_report_counts_an_admission_refusal_apart_from_a_failure():
     c_rows["c2"] = dict(c_rows["c2"], outcome="admission_refused")
     report = _report(c_rows=c_rows)
     multi_hop = report["gains"]["per_class"]["multi_hop"]
-    assert multi_hop["C"]["n_admission_refused"] == 0  # c2 is the unanswerable class
-    assert report["gains"]["per_class"]["unanswerable"]["C"]["n_admission_refused"] == 1
-    assert report["gains"]["per_class"]["unanswerable"]["C"]["n_failed"] == 0
+    assert multi_hop["C"]["n_admission_refused_rows"] == 0  # c2 is the unanswerable class
+    assert report["gains"]["per_class"]["unanswerable"]["C"]["n_admission_refused_rows"] == 1
+    assert report["gains"]["per_class"]["unanswerable"]["C"]["n_error_rows"] == 0
 
 
 def test_e02_report_records_an_absent_threshold_with_its_blocking_reason():
@@ -504,7 +504,7 @@ def test_e02_does_not_count_an_abstention_as_an_answer():
     report = _report(b_rows=b_rows)
     unanswerable = report["gains"]["per_class"]["unanswerable"]
     assert unanswerable["B"]["n_abstained"] == 1
-    assert unanswerable["B"]["n_answered"] == 0
+    assert unanswerable["B"]["n_ok_rows"] == 0
     # The honest coverage: B answered 1 (c1), C answered 2 (c1, c2).
     assert report["verdict"]["coverage"] == {"B_answered": 1, "C_answered": 2, "delta": 1}
 
@@ -924,7 +924,7 @@ def test_e02_does_not_count_a_budget_exhausted_row_as_answered():
     # there is now a limit hit.
     multi_hop = report["gains"]["per_class"]["multi_hop"]
     assert multi_hop["B"]["n_limit_hit"] == 1
-    assert multi_hop["B"]["n_answered"] == 0
+    assert multi_hop["B"]["n_ok_rows"] == 0
     assert multi_hop["delta"]["answered"] == 1
 
 
@@ -986,7 +986,7 @@ def test_e02_counts_a_budget_exhausted_cancelled_row_as_a_limit_hit():
     report = _report(c_rows=c_rows)
     failure_class = report["gains"]["per_class"]["failure"]
     assert failure_class["C"]["n_limit_hit"] == 1
-    assert failure_class["C"]["n_cancelled"] == 0
+    assert failure_class["C"]["n_cancelled_rows"] == 0
 
 
 def test_e02_fails_closed_on_a_leg_referential_scope_spelling():
@@ -1118,7 +1118,7 @@ def test_e02_reads_the_resource_record_limit_marker_on_the_b_leg():
     report = _report(b_rows=b_rows)
     multi_hop = report["gains"]["per_class"]["multi_hop"]
     assert multi_hop["B"]["n_limit_hit"] == 1
-    assert multi_hop["B"]["n_answered"] == 0
+    assert multi_hop["B"]["n_ok_rows"] == 0
 
 
 # ---------------------------------------------------------------------------
@@ -1222,7 +1222,7 @@ def test_e02_m3_b_names_a_marked_failure_row_a_limit_hit():
     assert m3_b["n_failure_rows"] == 0
     # the census agrees: one name for the row
     assert sum(stats["B"]["n_limit_hit"] for stats in report["gains"]["per_class"].values()) == 1
-    assert sum(stats["B"]["n_failed"] for stats in report["gains"]["per_class"].values()) == 0
+    assert sum(stats["B"]["n_failure_rows"] for stats in report["gains"]["per_class"].values()) == 0
 
 
 def test_e02_names_a_driver_refusal_apart_from_a_failure_on_both_surfaces():
@@ -1237,8 +1237,8 @@ def test_e02_names_a_driver_refusal_apart_from_a_failure_on_both_surfaces():
     m3_b = report["dimensions"]["M-3"]["B"]["values"]
     assert m3_b["n_driver_refusal_rows"] == 1
     assert m3_b["n_failure_rows"] == 0
-    assert sum(stats["B"]["n_driver_refused"] for stats in report["gains"]["per_class"].values()) == 1
-    assert sum(stats["B"]["n_failed"] for stats in report["gains"]["per_class"].values()) == 0
+    assert sum(stats["B"]["n_driver_refusal_rows"] for stats in report["gains"]["per_class"].values()) == 1
+    assert sum(stats["B"]["n_failure_rows"] for stats in report["gains"]["per_class"].values()) == 0
 
 
 def test_e02_m3_c_names_a_marked_row_a_limit_hit_exactly_once():
@@ -1262,7 +1262,7 @@ def test_e02_m3_c_names_a_marked_row_a_limit_hit_exactly_once():
     assert m3_c["n_error_rows"] == 0
     # the census agrees: one name per row
     assert sum(stats["C"]["n_limit_hit"] for stats in report["gains"]["per_class"].values()) == 3
-    assert sum(stats["C"]["n_answered"] for stats in report["gains"]["per_class"].values()) == 0
+    assert sum(stats["C"]["n_answered_rows"] for stats in report["gains"]["per_class"].values()) == 0
 
 
 def test_e02_m3_c_names_the_identity_claim_refusal_its_own_bucket():
@@ -1300,13 +1300,13 @@ def test_e02_m3_c_names_the_identity_claim_refusal_its_own_bucket():
     # named state C - B (config B has none).
     census = report["gains"]["per_class"]["multi_hop"]["C"]
     assert census["n_invalid_request_rows"] == 1
-    assert census["n_failed"] == 0
+    assert census["n_error_rows"] == 0
     assert report["gains"]["per_class"]["multi_hop"]["delta"]["invalid_request"] == 1
     # The census reads the same rows the same way: the 422 that refused
     # another field is a FAILED run there too, never the probe's terminal.
     other = report["gains"]["per_class"]["answerable"]["C"]
     assert other["n_invalid_request_rows"] == 0
-    assert other["n_failed"] == 1
+    assert other["n_error_rows"] == 1
 
 
 def test_e02_builds_over_the_identity_probe_skip_rows():
@@ -1329,7 +1329,7 @@ def test_e02_builds_over_the_identity_probe_skip_rows():
     assert m3_b["n_ok_rows"] == 2  # the skip row is not an ok row
     census = report["gains"]["per_class"]["answerable"]["B"]
     assert census["n_skipped_rows"] == 1
-    assert census["n_answered"] == 0  # the skip is not an answer
+    assert census["n_ok_rows"] == 0  # the skip is not an answer
     assert census["n_rows"] == 1
 
 
@@ -1558,7 +1558,7 @@ def test_e02_m3_b_joins_a_turn_indexed_row_through_the_base_case_id():
     assert m3_b["excessive_abstention_rate"] == 0.5
     # the gains census agrees on the same rows' class membership
     assert report["gains"]["per_class"]["multi_hop"]["B"]["n_rows"] == 2
-    assert report["gains"]["per_class"]["multi_hop"]["B"]["n_answered"] == 1  # the turn row abstains
+    assert report["gains"]["per_class"]["multi_hop"]["B"]["n_ok_rows"] == 1  # the turn row abstains
 
 
 def test_e02_verdict_is_unassessable_when_no_class_gained_even_with_clean_bounds():

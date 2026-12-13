@@ -256,6 +256,18 @@ describe('ChatHistoryService', () => {
       expect(result.pagination).toBeDefined();
     });
 
+    it('rejects a missing userKey instead of silently listing nothing', async () => {
+      const store = jest
+        .spyOn(chatHistoryService.conversationStore, 'findUserConversations')
+        .mockResolvedValue({ conversations: [], totalCount: 0 });
+
+      await expect(chatHistoryService.getUserConversations('user-1')).rejects.toMatchObject({
+        name: 'ValidationError'
+      });
+      expect(store).not.toHaveBeenCalled();
+      store.mockRestore();
+    });
+
     it('forwards every option to the store', async () => {
       const store = jest
         .spyOn(chatHistoryService.conversationStore, 'findUserConversations')

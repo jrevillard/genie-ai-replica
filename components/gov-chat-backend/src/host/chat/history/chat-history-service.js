@@ -295,7 +295,13 @@ class ChatHistoryService {
       logger.info(`Getting conversations for user ${userId}`);
 
       // The document-id format is the connector's; the service logs the key.
+      // userId is the identity (iss_sub), not the document key: a fallback
+      // would silently match nothing whenever the two differ, so a missing key
+      // is refused instead.
       const userKey = options.userKey;
+      if (!userKey) {
+        throw new ValidationError("userKey is required to list a user's conversations");
+      }
       logger.info(`Using user key: ${userKey}`);
 
       const limit = options.limit || 20;

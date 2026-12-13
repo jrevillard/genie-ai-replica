@@ -48,19 +48,31 @@ job and missing from the other.
 
 ## The API versions the renders declare
 
-`--api-versions opentelemetry.io/v1beta1/OpenTelemetryCollector` — one
-line, in `render-base-flags`, so every render (the pipeline's jobs and
-the gate scripts' own) declares it.
+`--api-versions <group>/<version>/<Kind>` — one line per operator-owned
+CR, in `render-base-flags`, so every render (the pipeline's jobs and
+the gate scripts' own) declares them:
 
-The chart renders the `OpenTelemetryCollector` CR only where the
-operator's CRD is served: the OpenTelemetry Operator is a cluster
-bootstrap prerequisite, and a cluster without it cannot map the kind —
-which aborts the WHOLE atomic Helm upgrade. The guard reads Helm's
-`Capabilities.APIVersions`, which an OFFLINE render (`helm template`)
-fills with nothing, so the CR would silently vanish from every CI
-render — and with it the coverage `chart:contract` (the collector's
-config) and `chart:crd-validate` (the CR against the installed CRD)
-exist to provide. Declaring the API version explicitly restores it.
+| operator | kinds |
+|---|---|
+| OpenTelemetry Operator | `opentelemetry.io/v1beta1/OpenTelemetryCollector` |
+| Victoria Metrics Operator | `operator.victoriametrics.com/v1/VLSingle`, `.../v1/VTSingle`, `.../v1beta1/VMSingle`, `.../v1beta1/VMServiceScrape` |
+| Grafana Operator | `grafana.integreatly.org/v1beta1/Grafana`, `.../GrafanaDatasource`, `.../GrafanaFolder`, `.../GrafanaDashboard`, `.../GrafanaAlertRuleGroup` |
+
+The chart renders these CRs only where the operator's CRD is served:
+the operators are cluster bootstrap prerequisites (the Grafana one
+conditional — `--with-grafana`), and a cluster without one cannot map
+the kind — which aborts the WHOLE atomic Helm upgrade. The guard reads
+Helm's `Capabilities.APIVersions`, which an OFFLINE render (`helm
+template`) fills with nothing, so the CRs would silently vanish from
+every CI render — and with them the coverage `chart:contract` (the
+collector's config) and `chart:crd-validate` (the CR against the
+installed CRD) exist to provide. Declaring the API versions explicitly
+restores them.
+
+The guard names the VERSION per kind, not the group alone: the
+vmoperator serves its group at two versions (`VLSingle`/`VTSingle` at
+`v1`, `VMSingle`/`VMServiceScrape` at `v1beta1`), so a guard naming
+only the group would match neither.
 
 A flag file carries no comments: the readers split each line on
 whitespace and pass it straight to `helm`, so a `#` line would reach

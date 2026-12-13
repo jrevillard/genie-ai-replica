@@ -44,6 +44,7 @@ which supports neither slicing nor ``len``).
 """
 
 import asyncio
+import contextlib
 import logging
 import time
 
@@ -122,6 +123,63 @@ class ArangoCorpusAdapter:
         # re-fires, an unchanged state never spams per request.
         self._bm25_views_warned: dict[str, str] = {}
         self._identity_skip_warned = False
+
+    @staticmethod
+    def assert_read_only(db) -> None:
+        """Demand a credential that cannot create schema, and fail by name.
+
+        The corpus credential is read-only by construction (ADR agentic-018
+        T15, #2457: database-level ro, no collection rights beyond reads).
+        ArangoDB exposes a user's access level only by refusing an operation,
+        so the probe IS a creation attempt on a sentinel collection: a 403
+        (forbidden, errorNum 11) is the pass - a 401 is a wrong credential,
+        never a read-only one, and ArangoDB labels it errorNum 11 too. A
+        granted creation is dropped immediately and then reported as a
+        failure; a sentinel a crashed earlier probe left behind is removed
+        and the clean answer demanded. The service must never hold DDL
+        rights: a schema write from the serving path is exactly what the
+        least-privilege posture removes.
+        """
+        # NO leading underscore: ArangoDB refuses system-style collection
+        # names for non-superadmin users with errorNum 1208 BEFORE any
+        # authorization check (measured on 3.12), so an underscore name would
+        # never reach the 403 this probe reads - and would fail every boot.
+        sentinel = "genie_readonly_probe"
+        for attempt in (1, 2):
+            created = False
+            try:
+                db.create_collection(sentinel)
+                created = True
+            except Exception as failure:  # noqa: BLE001 - a refusal is the pass, judged below
+                # python-arango exposes error_code (ArangoDB's own number) and
+                # http_code. The HTTP code decides: a read-only user is refused
+                # with 403 (errorNum 11 - forbidden), while a WRONG credential
+                # is 401, which ArangoDB also labels errorNum 11. Reading the
+                # error number alone would pass a typo'd password and leave
+                # every later request 401ing behind a green boot.
+                code = getattr(failure, "error_code", None)
+                http_code = getattr(failure, "http_code", None)
+                if http_code == 403:
+                    return
+                if attempt == 1 and code == 1207:
+                    # A crashed earlier probe left the sentinel behind: it is
+                    # ours to remove, then the clean answer is demanded. The
+                    # delete needs the credential that created it - a
+                    # read-only one is refused, which IS the pass.
+                    with contextlib.suppress(Exception):
+                        db.delete_collection(sentinel)
+                    continue
+                raise
+            if created:
+                break
+        # The credential could create a collection: clean up, then refuse.
+        with contextlib.suppress(Exception):  # the refusal below is the outcome
+            db.delete_collection(sentinel)
+        raise ValueError(
+            "the corpus ArangoDB credential is not read-only: it can create collections. "
+            "The retrieval service must authenticate with its own read-only user "
+            "(database-level ro, ADR agentic-018 T15) - never root or a read-write one."
+        )
 
     # ------------------------------------------------------------------
     # The dense leg

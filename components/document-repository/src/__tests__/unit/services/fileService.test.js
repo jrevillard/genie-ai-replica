@@ -1035,9 +1035,12 @@ describe('fileService', () => {
       };
       const { dbService } = require('../../__mocks__/shared-lib');
       dbService.getConnection.mockResolvedValue(mockDb);
-      fileService._bundleIndexEnsured = false;
 
       const found = await fileService.findBundleByRepoVersion('repo-1', 18);
+      // #2457: the lookup index is the migrate tier's - the service
+      // creates no schema at runtime (a least-privilege credential could
+      // not create an index anyway).
+      expect(mockDb.collection).not.toHaveBeenCalled();
 
       const aql = mockDb.query.mock.calls[0][0];
       expect(aql).toContain('f.is_bundle == true');
@@ -1052,14 +1055,7 @@ describe('fileService', () => {
       expect(mockDb.query.mock.calls[0][1]).toEqual({ repoId: 'repo-1', v: 18 });
       expect(found.file_id).toBe('fb-18');
       expect(found.stored_at).toBe('2026-11-01T00:00:00Z');
-      // The lookup index (review 81260): ensured once, then cached.
-      expect(mockDb.collection).toHaveBeenCalledWith('files');
-      expect(mockDb.collection().ensureIndex).toHaveBeenCalledWith(
-        expect.objectContaining({ type: 'persistent', fields: ['repo_id', 'bundle_version'] })
-      );
-      await fileService.findBundleByRepoVersion('repo-1', 18);
-      expect(mockDb.collection().ensureIndex).toHaveBeenCalledTimes(1);
-      fileService._bundleIndexEnsured = false;
+      // The lookup index (review 81260) is no longer ensured here (#2457).
     });
 
     it('returns null when no bundle doc matches', async () => {
@@ -1070,7 +1066,6 @@ describe('fileService', () => {
       };
       const { dbService } = require('../../__mocks__/shared-lib');
       dbService.getConnection.mockResolvedValue(mockDb);
-      fileService._bundleIndexEnsured = true; // already ensured this process
 
       expect(await fileService.findBundleByRepoVersion('repo-1', 99)).toBeNull();
     });

@@ -508,3 +508,85 @@ def test_fetch_chunk_embeddings_skips_rows_already_carrying_vectors():
     asyncio.run(adapter.fetch_chunk_embeddings("GRAPH", chunks))
     assert db.calls == []  # nothing to fetch, no query issued
     assert chunks[0].embedding == [0.5]
+
+
+class _DdlDb:
+    """A db whose collection creation either succeeds or is refused."""
+
+    def __init__(self, refuse_with=None):
+        self.refuse_with = refuse_with
+        self.created: list[str] = []
+        self.deleted: list[str] = []
+
+    def create_collection(self, name):
+        if self.refuse_with is not None:
+            raise self.refuse_with
+        self.created.append(name)
+        return {"name": name}
+
+    def delete_collection(self, name):
+        self.deleted.append(name)
+
+
+class _Forbidden(Exception):
+    error_code = 11
+    http_code = 403
+
+
+def test_read_only_probe_passes_a_credential_refused_for_ddl():
+    db = _DdlDb(refuse_with=_Forbidden("not allowed"))
+    ArangoCorpusAdapter.assert_read_only(db)
+    assert db.created == []
+
+
+def test_read_only_probe_refuses_a_wrong_credential():
+    # A 401 carries errorNum 11 too (ArangoDB labels it forbidden), so the
+    # error number alone cannot tell it from a read-only refusal: the HTTP
+    # code must. Passing it would turn every later request into a 401 while
+    # the boot looked green.
+    class _Unauthorized(Exception):
+        error_code = 11
+        http_code = 401
+
+    db = _DdlDb(refuse_with=_Unauthorized("unauthorized"))
+    with pytest.raises(_Unauthorized):
+        ArangoCorpusAdapter.assert_read_only(db)
+
+
+def test_read_only_probe_clears_a_leftover_sentinel_even_when_its_delete_is_refused():
+    # A crashed earlier probe left the sentinel; the credential is read-only,
+    # so its DELETE is refused too - the refusal must not escape.
+    class _Duplicate(Exception):
+        error_code = 1207
+        http_code = 409
+
+    class _LeftoverDb(_DdlDb):
+        def __init__(self):
+            super().__init__()
+            self.calls = 0
+
+        def create_collection(self, name):
+            self.calls += 1
+            if self.calls == 1:
+                raise _Duplicate("duplicate name")
+            raise _Forbidden("not allowed")
+
+        def delete_collection(self, name):
+            raise _Forbidden("not allowed")
+
+    db = _LeftoverDb()
+    ArangoCorpusAdapter.assert_read_only(db)
+
+
+def test_read_only_probe_refuses_a_ddl_capable_credential_and_cleans_up():
+    db = _DdlDb()
+    with pytest.raises(ValueError, match="read-only"):
+        ArangoCorpusAdapter.assert_read_only(db)
+    assert db.created == ["genie_readonly_probe"]
+    assert db.deleted == ["genie_readonly_probe"]
+
+
+def test_read_only_probe_re_raises_an_unexpected_failure():
+    db = _DdlDb(refuse_with=RuntimeError("connection reset"))
+    with pytest.raises(RuntimeError, match="connection reset"):
+        ArangoCorpusAdapter.assert_read_only(db)

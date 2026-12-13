@@ -75,11 +75,10 @@
   fail-soft-skipped until an overlay materializes it. The same Secret the
   legacy retriever's template reads. */ -}}
 {{- $okfIdentitySecretEnv := list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "OKF_IDENTITY_CLIENT_SECRET" "secret" "okf-identity-secret" "key" "OKF_IDENTITY_CLIENT_SECRET" "optional" true) | fromJson) -}}
-{{- /* The corpus credential: the deployment service credential the whole
-  serving set is scoped to. The least-privilege per-service user lands with
-  slice #2457; until then the corpus credential the other corpus readers
-  use (the same Secret row the legacy retriever's template carries). */ -}}
-{{- $arangoSecretEnv := list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "ARANGO_PASSWORD" "secret" "arango-root-secret" "key" "password" "optional" true) | fromJson) -}}
+{{- /* The corpus credential: the least-privilege retrieval-service user
+  (#2457) - read-only at database level, so the read-only assertion at
+  startup passes. The legacy retriever carries the same user and Secret. */ -}}
+{{- $secretEnv := include "genieai-umbrella.arangoCredentialEnv" (dict "root" . "credential" "retrievalService" "userVar" "ARANGO_USERNAME") | fromJsonArray -}}
 {{- $gpuSecretEnv := include "genieai-umbrella.gpuApiKeyEnv" (dict "keys" (list "OPENAI_API_KEY" "VLLM_API_KEY")) | fromJsonArray -}}
 {{- /* The operator's own env rows (retrieval.server.env): the surface every
   override is set through, merged LAST (the operator's row wins). */ -}}
@@ -88,9 +87,9 @@
   Only the stages the service carries are forwarded: the traversal,
   fan-out, routing and summarizer knobs stay the legacy lane's own.
 
-  ARANGO_USERNAME renders the corpus credential the other corpus readers
-  render (the least-privilege per-service user lands with slice #2457); a
-  deployment that names a dedicated user today overrides the row through
+  ARANGO_USERNAME renders the corpus credential (the least-privilege
+  per-service user, #2457) under the spelling this service's config reads;
+  a deployment that names a dedicated user overrides the row through
   retrieval.server.env — the only override surface, the same rule the
   agent tier's agent.server.env rows carry. */ -}}
 {{- $derivedEnv := list
@@ -99,7 +98,6 @@
     (dict "name" "OTEL_EXPORTER_OTLP_ENDPOINT" "value" (include "genieai-umbrella.otlpEndpoint" .))
     (dict "name" "OTEL_SERVICE_NAME" "value" "retrieval-service")
     (dict "name" "ARANGO_URL" "value" (include "genieai-umbrella.arangoURL" .))
-    (dict "name" "ARANGO_USERNAME" "value" "root")
     (dict "name" "ARANGO_DB" "value" ($dataArangodb.database | default "_system" | toString))
     (dict "name" "TEI_EMBEDDING_ENDPOINT" "value" $embeddingEndpoint)
     (dict "name" "TEI_RERANKING_ENDPOINT" "value" $rerankerEndpoint)
@@ -138,7 +136,7 @@
   server-side apply, which merges `env` as a list of dicts keyed by
   `name`; a duplicate name is a hard install error there, not the
   last-wins merge plain kubectl performs, issue #1362). */ -}}
-{{- $finalEnv := include "genieai-umbrella.envRowsDedupe" (concat $derivedEnv $arangoSecretEnv $okfIdentitySecretEnv $gpuSecretEnv $existingRows | toJson) | fromJsonArray -}}
+{{- $finalEnv := include "genieai-umbrella.envRowsDedupe" (concat $derivedEnv $secretEnv $okfIdentitySecretEnv $gpuSecretEnv $existingRows | toJson) | fromJsonArray -}}
 {{- /* The knobs the service's config refuses at load, judged on the FINAL
   merged env: the ported surface accepts ONE value for two of the shared
   keys (search mode vector, search start chunk), a closed set for the

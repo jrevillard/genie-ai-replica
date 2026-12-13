@@ -82,7 +82,6 @@ const RESERVED_KEYS = new Set([
   'expected_rev'
 ]);
 
-let _draftsCollectionEnsured = false;
 let _lastSweepAt = 0;
 
 // ---------- collection bootstrap (head-suite-service pattern) ----------
@@ -104,33 +103,6 @@ function sweepIntervalMs() {
 
 function nowIso() {
   return new Date().toISOString();
-}
-
-/**
- * Create `okf_studio_drafts` on first use with ONE persistent index on
- * `updated_at` (the sweep's only age signal). Mirrors head-suite-service.js
- * ensureCollection — including the module-level sentinel, so the list/create
- * round-trip happens once per process rather than once per draft save.
- *
- * Deliberately NOT registered in db/collections.js: that list is the
- * repos/concepts control-plane bootstrap, and okf_head_test_runs is likewise
- * bootstrapped here rather than there.
- */
-async function ensureCollection(db) {
-  if (_draftsCollectionEnsured) return;
-  logger.info('okf.studio_draft.ensure_collection', { name: DRAFTS_COLLECTION });
-  const existing = new Set((await db.listCollections()).map((c) => c.name));
-  if (!existing.has(DRAFTS_COLLECTION)) {
-    await db.createCollection(DRAFTS_COLLECTION);
-    logger.info('okf.studio_draft.collection_created', { name: DRAFTS_COLLECTION });
-  }
-  const col = db.collection(DRAFTS_COLLECTION);
-  const idx = (await col.indexes()).map((i) => i.fields.join(','));
-  if (!idx.includes('updated_at')) {
-    await col.ensureIndex({ type: 'persistent', fields: ['updated_at'] });
-    logger.info('okf.studio_draft.index_ensured', { name: DRAFTS_COLLECTION, fields: ['updated_at'] });
-  }
-  _draftsCollectionEnsured = true;
 }
 
 // ---------- wire <-> storage ----------
@@ -251,7 +223,6 @@ async function getDraft(repo_id, { authz } = {}) {
     span.setAttribute('okf.repo_id', repo_id);
     await assertRepoExists(repo_id, authz);
     const db = await dbService.getConnection();
-    await ensureCollection(db);
     const doc = await loadDoc(db.collection(DRAFTS_COLLECTION), repo_id);
     if (!doc) {
       logger.info('okf.studio_draft.get.miss', { repo_id });
@@ -297,7 +268,6 @@ async function saveDraft(repo_id, body, { authz, actor } = {}) {
     const expectedRev = typeof src.expected_rev === 'string' ? src.expected_rev : null;
 
     const db = await dbService.getConnection();
-    await ensureCollection(db);
     const col = db.collection(DRAFTS_COLLECTION);
     const existing = await loadDoc(col, repo_id);
     const created = !existing;
@@ -379,7 +349,6 @@ async function clearDraft(repo_id, { authz, actor } = {}) {
     span.setAttribute('okf.repo_id', repo_id);
     await assertRepoExists(repo_id, authz);
     const db = await dbService.getConnection();
-    await ensureCollection(db);
     try {
       await db.collection(DRAFTS_COLLECTION).remove(repo_id);
       logger.info('okf.studio_draft.cleared', {
@@ -427,7 +396,6 @@ async function sweepStaleDrafts() {
   let orphans = 0;
   try {
     const db = await dbService.getConnection();
-    await ensureCollection(db);
     const col = db.collection(DRAFTS_COLLECTION);
 
     // Pass 1 — age.
@@ -490,7 +458,6 @@ function maybeSweepStaleDrafts() {
 module.exports = {
   DRAFTS_COLLECTION,
   SCHEMA_VERSION,
-  ensureCollection,
   getDraft,
   saveDraft,
   clearDraft,

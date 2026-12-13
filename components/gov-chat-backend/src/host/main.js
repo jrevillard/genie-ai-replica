@@ -873,6 +873,15 @@ async function initializeServices() {
     // The auth middleware is mounted onto the app after this runs, so the
     // verifier is in place before the first request.
     setTokenVerifier(require('../adapters/keycloak/token-verifier').createTokenVerifier());
+    services.userProfileService.setConnectors({
+      fileStore: require('../adapters/local-fs/file-store').createFileStore({
+        uploadDir: services.userProfileService.uploadDir,
+        logger
+      }),
+      profileStore: require('../adapters/arangodb/user-profile-store').createUserProfileStore({
+        getDb: () => defaultDbConnection
+      })
+    });
     require('./identity/session-service').setSessionStore(
       require('../adapters/arangodb/session-store').createSessionStore({
         getDb: () => defaultDbConnection,

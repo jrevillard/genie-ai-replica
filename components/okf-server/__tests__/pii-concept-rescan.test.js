@@ -407,7 +407,10 @@ describe('repo-wide CONCEPT PII rescan (the pii_state=error unblock)', () => {
     function programLeaseAwareSweep() {
       mockDb.query.mockImplementation(async (q, bind) => {
         const text = typeof q === 'string' ? q : q && q.query ? String(q.query) : '';
-        if (!text.includes('PII_SCAN_INTERRUPTED')) return { all: async () => [] };
+        // The sweep is keyed on the COLLECTION it sweeps, not on its error
+        // vocabulary: a renamed failure code is outside the pinned
+        // contract, and keying on it would silently stop the contract check.
+        if (!text.includes('okf_pii_scan_runs')) return { all: async () => [] };
         // The statement's contract: the records it may touch, the lease
         // predicate that exempts the ones a live holder still owns, and
         // the payload it writes. A clause that is present but inert

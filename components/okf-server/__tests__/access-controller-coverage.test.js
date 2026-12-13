@@ -254,7 +254,8 @@ describe('access-controller.grantAccess — the three shapes', () => {
     // never moves leaves every replica answering with the state before
     // the write. Movement needs TWO versions to compare: the first grant
     // is the baseline, the second the write under test.
-    await drive(controller.grantAccess, { body: { usernames: ['alice'], level: 'admin' } });
+    const baseline = await drive(controller.grantAccess, { body: { usernames: ['alice'], level: 'admin' } });
+    expect(baseline.res.statusCode).toBe(200);
     const before = (await mockDb.collection('okf_repositories').document(REPO)).access_version;
     const { res } = await drive(controller.grantAccess, { body: { usernames: ['alice'], level: 'admin' } });
     expect(res.statusCode).toBe(200);
@@ -299,7 +300,8 @@ describe('access-controller.grantAccess — the three shapes', () => {
     // The baseline is the version the GRANT left behind: comparing
     // against a repository that carries no version yet (undefined) would
     // be satisfied by a stamp that never moves.
-    await drive(controller.grantAccess, { body: { usernames: ['alice'], level: 'admin' } });
+    const baseline = await drive(controller.grantAccess, { body: { usernames: ['alice'], level: 'admin' } });
+    expect(baseline.res.statusCode).toBe(200);
     const before = (await mockDb.collection('okf_repositories').document(REPO)).access_version;
     const { res } = await drive(controller.revokeAccess, { body: { usernames: ['alice'] } });
     expect(res.statusCode).toBe(200);

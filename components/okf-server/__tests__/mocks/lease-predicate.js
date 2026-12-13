@@ -127,7 +127,12 @@ function filterClauses(text) {
       i += 'FILTER '.length - 1;
       continue;
     }
-    if (flat.startsWith('UPDATE ', i) || flat.startsWith('RETURN ', i)) {
+    if (
+      flat.startsWith('UPDATE ', i) ||
+      flat.startsWith('RETURN ', i) ||
+      flat.startsWith('REMOVE ', i) ||
+      flat.startsWith('INSERT ', i)
+    ) {
       if (start >= 0) clauses.push(flat.slice(start, i).trim());
       start = -1;
       break;
@@ -280,9 +285,9 @@ function statementUpdate(text) {
 
 /**
  * The collection a statement SCANS (its FOR clause) and the one it
- * UPDATES (its UPDATE ... IN clause), whitespace normalized. They read a
- * FOR-shaped statement: a LET ... DOCUMENT(...) statement scans a single
- * document and states no collection to scan.
+ * UPDATES (its UPDATE ... IN clause), whitespace normalized. A FOR-shaped
+ * statement names the collection it scans; a LET ... DOCUMENT(collection,
+ * key) statement names the collection of the single document it reads.
  *
  * A statement that scans one collection and updates another touches
  * records nobody holds the lease on — and a pin that read the collection
@@ -316,15 +321,36 @@ function scannedCollection(text) {
 function updatedCollection(text) {
   const update = statementUpdate(text);
   if (!update) return null;
-  const at = update.lastIndexOf(' IN ');
-  if (at < 0) return null;
-  const rest = update.slice(at + ' IN '.length);
-  const end = rest.search(/ (RETURN|LET|FILTER|WITH) /);
-  const name = (end < 0 ? rest : rest.slice(0, end)).trim();
-  // A literal may carry an ' IN ' of its own; the collection is a bare
-  // identifier, so a name that is quoted is TEXT and not a collection.
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) return null;
-  return name;
+  // The collection is the one that follows the UPDATE payload: a quoted
+  // literal may carry an ' IN ' of its own, and a clause after the
+  // statement may carry another.
+  let quote = null;
+  let depth = 0;
+  for (let i = 0; i < update.length; i += 1) {
+    const ch = update[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '{' || ch === '[') {
+      depth += 1;
+      continue;
+    }
+    if (ch === '}' || ch === ']') {
+      depth -= 1;
+      continue;
+    }
+    if (depth !== 0 || !update.startsWith(' IN ', i)) continue;
+    const rest = update.slice(i + ' IN '.length);
+    const end = rest.search(/ (RETURN|LET|FILTER|WITH) /);
+    const name = (end < 0 ? rest : rest.slice(0, end)).trim();
+    return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : null;
+  }
+  return null;
 }
 
 /**
@@ -506,10 +532,8 @@ module.exports = {
   canonicalClauseSet,
   canonicalPredicate,
   canonicalValue,
-  candidateClauses,
   candidateFilter,
   filterClauses,
-  leaseClauses,
   leasePredicate,
   payloadValue,
   scannedCollection,

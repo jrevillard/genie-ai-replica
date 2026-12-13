@@ -97,11 +97,14 @@ function sidecarDown() {
  * @param {object[]} explainRows the rows the EXPLAIN read returns
  */
 function programSweepReads(runRows, explainRows) {
-  __mockDb.query.mockImplementation(async (aql) => {
+  const previous = __mockDb.query.getMockImplementation();
+  __mockDb.query.mockImplementation(async (aql, bind) => {
     const text = String(aql);
     if (/d\.kind\s*==\s*['"]ragas_run['"]/.test(text)) return { all: async () => runRows };
     if (/d\.kind\s*==\s*['"]ragas_explain['"]/.test(text)) return { all: async () => explainRows };
-    return { all: async () => [] };
+    // A statement this mock does not model is the DEFAULT dispatcher's
+    // business: answering [] would model a sweep that reads nothing else.
+    return previous ? previous(aql, bind) : { all: async () => [] };
   });
 }
 
@@ -167,8 +170,14 @@ beforeEach(() => {
           }
         })
       );
-    if (u.includes('/jobs/j-live'))
-      return Promise.resolve(okJson({ job_id: 'j-live', kind: 'evaluate', status: 'running' }));
+    if (u.includes('/jobs/j-sweep-live'))
+      return Promise.resolve(okJson({ job_id: 'j-sweep-live', kind: 'evaluate', status: 'running' }));
+    if (u.includes('/jobs/j-sweep-gone')) {
+      // The sidecar ANSWERS: it does not have this job. A sidecar that does
+      // not ANSWER at all is a different answer (the sidecar is
+      // unreachable) and is tracked separately (#2689).
+      return Promise.resolve({ ok: false, status: 404, json: async () => ({ detail: 'job not found' }) });
+    }
     if (u.includes('/xlsx/')) return Promise.resolve(okJson({}));
     return Promise.reject(new Error(`unexpected fetch ${u}`));
   });
@@ -1496,7 +1505,8 @@ describe('explain', () => {
     await svc.sweepInterruptedRuns();
     const statements = __mockDb.query.mock.calls.map((call) => String(call[0]));
     // The LOCATOR is quote-agnostic (the statement's semantics do not depend on
-    // ' vs "); the pinned predicate below is still compared literally.
+    // ' vs "); the pinned predicate below is compared CANONICALLY, so its
+    // clause order, its quote style and AND vs && carry no meaning either.
     const runRead = statements.find((text) => /d\.kind\s*==\s*['"]ragas_run['"]/.test(text));
     const explainRead = statements.find((text) => /d\.kind\s*==\s*['"]ragas_explain['"]/.test(text));
     expect(runRead).toBeDefined();
@@ -1522,7 +1532,7 @@ describe('explain', () => {
       kind: 'ragas_run',
       status: 'running',
       created_at: new Date().toISOString(),
-      sidecar_job_id: 'j-live',
+      sidecar_job_id: 'j-sweep-live',
       payload: {}
     });
     await __mockDb.collection('okf_head_test_runs').save({
@@ -1535,7 +1545,7 @@ describe('explain', () => {
       payload: { run_key: 'rr-leg' }
     });
     programSweepReads(
-      [{ _key: 'rr-leg', suite_key: 's1', sidecar_job_id: 'j-live' }],
+      [{ _key: 'rr-leg', suite_key: 's1', sidecar_job_id: 'j-sweep-live' }],
       [{ _key: 'rx-leg', suite_key: 's1' }]
     );
     await svc.sweepInterruptedRuns();
@@ -1649,7 +1659,7 @@ describe('explain', () => {
         kind: 'ragas_run',
         status: 'running',
         created_at: new Date().toISOString(),
-        sidecar_job_id: 'j-live',
+        sidecar_job_id: 'j-sweep-live',
         payload: {}
       });
       // The positive control: a run whose sidecar job is GONE (the
@@ -1663,13 +1673,13 @@ describe('explain', () => {
         kind: 'ragas_run',
         status: 'running',
         created_at: new Date().toISOString(),
-        sidecar_job_id: 'j-gone',
+        sidecar_job_id: 'j-sweep-gone',
         payload: {}
       });
       programSweepReads(
         [
-          { _key: 'rr-sidecar-live', suite_key: 's1', sidecar_job_id: 'j-live' },
-          { _key: 'rr-sidecar-gone', suite_key: 's1', sidecar_job_id: 'j-gone' }
+          { _key: 'rr-sidecar-live', suite_key: 's1', sidecar_job_id: 'j-sweep-live' },
+          { _key: 'rr-sidecar-gone', suite_key: 's1', sidecar_job_id: 'j-sweep-gone' }
         ],
         []
       );

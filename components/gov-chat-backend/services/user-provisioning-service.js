@@ -560,16 +560,18 @@ const userProvisioningService = {
 
     // Check if user exists and is soft-deleted before upserting
     // The gate below decides on the soft-deleted document, and the UPSERT
-    // after it updates the document the iss_sub index yields — so the read
-    // must name the SAME document on every run, not whichever one the
-    // store happens to return first (#2603).
+    // after it updates the document the iss_sub lookup finds — the ArangoDB
+    // documentation is explicit that with more than one match it is
+    // UNDEFINED which document is updated. The read must therefore name the
+    // same document on every run, not whichever one the store happens to
+    // return first (#2603).
     //
-    // What stands behind that: users.iss_sub carries a UNIQUE and SPARSE
-    // index (idx_users_iss_sub_unique, created by migration 002 — a
-    // deployment that never ran it has no index, and the UPSERT below is
-    // then refused outright rather than writing to another document). A
-    // unique index refuses a second document with the same value, so at
-    // most one document carries a given iss_sub.
+    // What makes the two agree: users.iss_sub carries a UNIQUE and SPARSE
+    // index (idx_users_iss_sub_unique, created by migration 002), so at
+    // most one document carries a given NON-NULL iss_sub — the guarantee
+    // the documentation asks for ("make sure by other means ... that at
+    // most one document matches"). Without that index the read stays
+    // deterministic, but the write's target does not.
     const checkCursor = await db.query(
       aql`
         FOR u IN users

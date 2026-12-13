@@ -163,8 +163,10 @@
         </p>
         <!-- #2628 — say it, don't hide it: the readOnly suppression of a
              fix affordance leaves a hint line (the suiteForbiddenStale
-             pattern), never an empty comment node. -->
-        <span v-if="readOnly" class="okf-headtest__ro-hint">
+             pattern), never an empty comment node. Only WITH a head — the
+             headless mount gets the dedicated variant paragraph instead,
+             which already names the Editor handoff. -->
+        <span v-if="readOnly && head" class="okf-headtest__ro-hint">
           {{
             translate(
               'okf.testingLab.readOnlyHint',

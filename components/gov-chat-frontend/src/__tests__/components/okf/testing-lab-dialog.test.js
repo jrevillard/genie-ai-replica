@@ -3225,6 +3225,10 @@ describe('#2345 — the runs list carries the explicit terminal badge', () => {
       const t = ro.text();
       expect(t).not.toContain('rebuild it now');
       expect(t).toContain('Editor view');
+      // and no dangling control hint: missingNoteReadOnly alone carries the
+      // handoff — the generic hint names a Rebuild button that is not
+      // rendered without a head
+      expect(ro.findAll('.okf-headtest__ro-hint').length).toBe(0);
       // editable mount keeps the honest full instruction
       const ed = mountDialog({ repo });
       await ed.vm.$nextTick();

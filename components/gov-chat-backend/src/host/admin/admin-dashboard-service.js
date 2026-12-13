@@ -7,6 +7,7 @@ const { createCollectionUsage } = require('../../adapters/arangodb/collection-us
 const { createActiveUsers } = require('../../adapters/arangodb/active-users');
 const { createUserDirectory } = require('../../adapters/arangodb/user-directory');
 const { createAnalyticsStore } = require('../../adapters/arangodb/analytics-store');
+const { assertPort } = require('../../domain/port-check');
 
 class AdminDashboardService {
   constructor() {
@@ -14,27 +15,18 @@ class AdminDashboardService {
     this.initialized = false;
     // The port's connector: wired once, never null, shape-checked here.
     this.collectionUsage = createCollectionUsage({ getDb: () => this.db });
-    if (typeof this.collectionUsage.summarizeCollectionUsage !== 'function') {
-      throw new TypeError('collectionUsage does not implement the collection-usage port (summarizeCollectionUsage)');
-    }
+    assertPort(this.collectionUsage, 'collection-usage', ['summarizeCollectionUsage']);
     this.activeUsers = createActiveUsers({ getDb: () => this.db });
-    for (const method of ['countUniqueActiveUsers', 'countActiveUsersInLastDay']) {
-      if (typeof this.activeUsers[method] !== 'function') {
-        throw new TypeError(`activeUsers does not implement the active-users port (${method})`);
-      }
-    }
+    assertPort(this.activeUsers, 'active-users', ['countUniqueActiveUsers', 'countActiveUsersInLastDay']);
     this.userDirectory = createUserDirectory({ getDb: () => this.db });
-    for (const method of ['countUsers', 'countNewUsersInLastMonth', 'listRecentlyUpdatedUsers', 'searchUsers']) {
-      if (typeof this.userDirectory[method] !== 'function') {
-        throw new TypeError(`userDirectory does not implement the user-directory port (${method})`);
-      }
-    }
+    assertPort(this.userDirectory, 'user-directory', [
+      'countUsers',
+      'countNewUsersInLastMonth',
+      'listRecentlyUpdatedUsers',
+      'searchUsers'
+    ]);
     this.analyticsStore = createAnalyticsStore({ getDb: () => this.db });
-    for (const method of ['findMonthlyRecord', 'saveRecord', 'averageResponseTime']) {
-      if (typeof this.analyticsStore[method] !== 'function') {
-        throw new TypeError(`analyticsStore does not implement the analytics-store port (${method})`);
-      }
-    }
+    assertPort(this.analyticsStore, 'analytics-store', ['findMonthlyRecord', 'saveRecord', 'averageResponseTime']);
     this.resourceUsageMonitor = new ResourceUsageMonitor();
     this.logsService = null;
     this.securityScanService = null;
@@ -143,58 +135,53 @@ class AdminDashboardService {
       // UTC+2 host, and six hours in El Salvador.
       const { start: yesterdayStartIso, end: yesterdayEndIso } = this._yesterdayRange();
       logger.debug(`Error Rate window: start=${yesterdayStartIso}, end=${yesterdayEndIso}`);
-      // Real OTel `service.name` stamps (see components/*/tracing.js + setup_tracing() calls):
-      // backend, document-repository, genieai-chatqna, genieai-dataprep,
-      // genieai-retriever, reranker. The `genie-*` prefix this used to match
-      // zeroed out the error-rate tile because no production service starts
-      // with `genie-`.
-      try {
-        const counts = await (
-          await this._getVlClient()
-        ).hits({
-          // Real OTel `service.name` stamps (see components/*/tracing.js +
-          // setup_tracing() calls): backend, document-repository, genieai-*
-          // (chatqna/dataprep/retriever/reranker when OTel SDK init runs),
-          // reranker. Under ENABLE_OBSERVABILITY=0 the OTel SDK short-
-          // circuits and the Compose block name lands on `service.name`
-          // (e.g. chatqna-xeon-backend-server, dataprep-arango-service,
-          // retriever-arango-service) — that mode would have zeroed out
-          // this tile entirely. OR-join both naming conventions so the
-          // operator sees one unified count regardless of mode.
-          q: 'service.name:(backend OR document-repository OR genieai-* OR reranker OR chatqna-* OR dataprep-* OR retriever-* OR embedding-* OR textgen-* OR nginx OR kong OR postgres OR keycloak OR redis OR otel-collector OR victoriametrics OR victoriatraces OR tempo-proxy)',
-          field: 'severity_text',
-          start: yesterdayStartIso,
-          end: yesterdayEndIso
-        });
-        const totalLogs = Object.values(counts).reduce((a, b) => a + b, 0);
-        const errorLogs = (counts.ERROR || counts.error || counts.FATAL || counts.fatal || 0) >>> 0;
-        errorRate = totalLogs > 0 ? Number(((errorLogs / totalLogs) * 100).toFixed(2)) : 0;
-        logger.debug(
-          `Error Rate Calculation (VL): totalLogs=${totalLogs}, errorLogs=${errorLogs}, errorRate=${errorRate}%`
-        );
-      } catch (vlErr) {
-        // errorRate stays null. The caller still gets a well-formed
-        // response — this tile is one derived metric and must not 503 the
-        // whole /api/admin/system-health payload — but the value is
-        // reported as unavailable rather than as a clean 0.00%. The warn
-        // line is the operator's signal; the null is what the operator's
-        // screen shows.
-        logger.warn(`Error-rate metric unavailable from VictoriaLogs: ${vlErr.message}`);
-      }
+      // The error-rate read is its own async unit so it can join the parallel
+      // batch below while keeping its fail-soft contract: a VictoriaLogs
+      // outage leaves errorRate null (the admin panel shows a dash) and never
+      // 503s the whole /api/admin/system-health payload.
+      const readErrorRate = async () => {
+        // Real OTel `service.name` stamps (see components/*/tracing.js + setup_tracing() calls):
+        // backend, document-repository, genieai-chatqna, genieai-dataprep,
+        // genieai-retriever, reranker. The `genie-*` prefix this used to match
+        // zeroed out the error-rate tile because no production service starts
+        // with `genie-`.
+        try {
+          const counts = await (
+            await this._getVlClient()
+          ).hits({
+            // Real OTel `service.name` stamps (see components/*/tracing.js +
+            // setup_tracing() calls): backend, document-repository, genieai-*
+            // (chatqna/dataprep/retriever/reranker when OTel SDK init runs),
+            // reranker. Under ENABLE_OBSERVABILITY=0 the OTel SDK short-
+            // circuits and the Compose block name lands on `service.name`
+            // (e.g. chatqna-xeon-backend-server, dataprep-arango-service,
+            // retriever-arango-service) — that mode would have zeroed out
+            // this tile entirely. OR-join both naming conventions so the
+            // operator sees one unified count regardless of mode.
+            q: 'service.name:(backend OR document-repository OR genieai-* OR reranker OR chatqna-* OR dataprep-* OR retriever-* OR embedding-* OR textgen-* OR nginx OR kong OR postgres OR keycloak OR redis OR otel-collector OR victoriametrics OR victoriatraces OR tempo-proxy)',
+            field: 'severity_text',
+            start: yesterdayStartIso,
+            end: yesterdayEndIso
+          });
+          const totalLogs = Object.values(counts).reduce((a, b) => a + b, 0);
+          const errorLogs = (counts.ERROR || counts.error || counts.FATAL || counts.fatal || 0) >>> 0;
+          const rate = totalLogs > 0 ? Number(((errorLogs / totalLogs) * 100).toFixed(2)) : 0;
+          logger.debug(
+            `Error Rate Calculation (VL): totalLogs=${totalLogs}, errorLogs=${errorLogs}, errorRate=${rate}%`
+          );
+          return rate;
+        } catch (vlErr) {
+          // errorRate stays null. The caller still gets a well-formed
+          // response — this tile is one derived metric and must not 503 the
+          // whole /api/admin/system-health payload — but the value is
+          // reported as unavailable rather than as a clean 0.00%. The warn
+          // line is the operator's signal; the null is what the operator's
+          // screen shows.
+          logger.warn(`Error-rate metric unavailable from VictoriaLogs: ${vlErr.message}`);
+          return null;
+        }
+      };
 
-      // Numeric projection of the tile value, ONCE, after the VL block
-      // has had its say. Everything downstream (analytics writes, the
-      // month-over-month trend, the response payload) reads this rather
-      // than re-running parseFloat on a value that may be null —
-      // `parseFloat(null)` is NaN, and a NaN persisted into the
-      // analytics collection poisons every later read of it.
-      const errorRateNumber = errorRate === null ? null : Number(errorRate);
-
-      logger.debug('Fetching unique monthly active users (last 30 days)');
-      activeUsersValue = await this.activeUsers.countUniqueActiveUsers(oneMonthAgoDate);
-      logger.debug(`Unique Monthly Active Users (MAUs): ${activeUsersValue}`);
-
-      logger.debug("Fetching last month's analytics for trend calculation");
       // The AQL and the collection name belong to the analytics-store
       // connector; the window and the trend policy stay here.
       // The previous CALENDAR month: the record's identity is its month's
@@ -202,11 +189,45 @@ class AdminDashboardService {
       const thisMonthStartIso = this._periodStart(now, 'monthly');
       const prevMonthStart = new Date(thisMonthStartIso);
       prevMonthStart.setUTCMonth(prevMonthStart.getUTCMonth() - 1);
-      const lastMonthAnalytics = await this.analyticsStore.findMonthlyRecord(
-        prevMonthStart.toISOString(),
-        thisMonthStartIso
-      );
+
+      // Independent reads, one round-trip: the VL error rate, current and
+      // previous MAU, the previous-month snapshot, both response-time windows
+      // and the resource usage. The two analytics writes stay AFTER, in the
+      // block that consumes these results.
+      logger.debug('Fetching system health reads in parallel');
+      const [
+        errorRateValue,
+        mauValue,
+        lastMonthAnalytics,
+        previousMau,
+        queriesStats,
+        lastMonthQueriesStats,
+        resourceUsage
+      ] = await Promise.all([
+        readErrorRate(),
+        this.activeUsers.countUniqueActiveUsers(oneMonthAgoDate),
+        this.analyticsStore.findMonthlyRecord(prevMonthStart.toISOString(), thisMonthStartIso),
+        this.activeUsers.countUniqueActiveUsers(twoMonthsAgoDate, oneMonthAgoDate),
+        this.analyticsStore.averageResponseTime(startDate),
+        this.analyticsStore.averageResponseTime(twoMonthsAgoDate, oneMonthAgoDate),
+        this.resourceUsageMonitor.getResourceUsage()
+      ]);
+
+      errorRate = errorRateValue;
+      activeUsersValue = mauValue;
+      logger.debug(`Unique Monthly Active Users (MAUs): ${activeUsersValue}`);
       logger.debug(`Last month's analytics data: ${JSON.stringify(lastMonthAnalytics)}`);
+      logger.debug(`Previous MAUs (from ${twoMonthsAgoDate} to ${oneMonthAgoDate}): ${previousMau}`);
+      logger.debug(`Queries stats (in milliseconds): avgTime=${queriesStats.avgTime}, count=${queriesStats.count}`);
+      logger.debug(`Resource Usage: ${JSON.stringify(resourceUsage)}`);
+
+      // Numeric projection of the tile value, ONCE, after the VL read
+      // has had its say. Everything downstream (analytics writes, the
+      // month-over-month trend, the response payload) reads this rather
+      // than re-running parseFloat on a value that may be null —
+      // `parseFloat(null)` is NaN, and a NaN persisted into the
+      // analytics collection poisons every later read of it.
+      const errorRateNumber = errorRate === null ? null : Number(errorRate);
 
       uptimeTrend = lastMonthAnalytics ? (parseFloat(systemUptime) - lastMonthAnalytics.uptime).toFixed(2) : null;
       logger.debug(
@@ -224,10 +245,6 @@ class AdminDashboardService {
         errorRate: errorRateNumber
       });
 
-      logger.debug('Fetching MAUs for the previous 30-day period (two months ago to one month ago)');
-      const previousMau = await this.activeUsers.countUniqueActiveUsers(twoMonthsAgoDate, oneMonthAgoDate);
-      logger.debug(`Previous MAUs (from ${twoMonthsAgoDate} to ${oneMonthAgoDate}): ${previousMau}`);
-
       // A zero baseline is a measurement: the percent change is undefined
       // there, so it is reported as no trend. (The connector collapses an
       // absent measurement to 0, so the two zeros stay indistinguishable
@@ -240,18 +257,8 @@ class AdminDashboardService {
         `MAUs Trend Calculation: currentMAUs=${activeUsersValue}, previousMAUs=${previousMau}, activeUsersTrend=${activeUsersTrend}%`
       );
 
-      logger.debug('Fetching average response time from queries collection');
-      // The AQL and the queries collection belong to the analytics-store
-      // connector; the window and the trend arithmetic stay here. Both
-      // windows are read in the SAME stored unit (milliseconds).
-      const queriesStats = await this.analyticsStore.averageResponseTime(startDate);
-      logger.debug(`Queries stats (in milliseconds): avgTime=${queriesStats.avgTime}, count=${queriesStats.count}`);
-
-      logger.debug("Fetching last month's average response time for trend calculation");
-      const lastMonthQueriesStats = await this.analyticsStore.averageResponseTime(twoMonthsAgoDate, oneMonthAgoDate);
+      // Both windows are read in the SAME stored unit (milliseconds).
       const lastMonthAvgTime = lastMonthQueriesStats.avgTime;
-      logger.debug(`Last month's average response time (in milliseconds): ${lastMonthAvgTime}`);
-
       responseTimeTrend =
         lastMonthAvgTime != null && lastMonthAvgTime !== 0
           ? (((queriesStats.avgTime - lastMonthAvgTime) / lastMonthAvgTime) * 100).toFixed(2)
@@ -284,9 +291,6 @@ class AdminDashboardService {
         // otherwise the next read cannot tell it from a clean day.
         errorRate: errorRateNumber
       });
-
-      const resourceUsage = await this.resourceUsageMonitor.getResourceUsage();
-      logger.debug(`Resource Usage: ${JSON.stringify(resourceUsage)}`);
 
       logger.debug('Determining health status of services');
       const healthServices = [

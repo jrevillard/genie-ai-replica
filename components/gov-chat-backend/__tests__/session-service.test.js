@@ -864,7 +864,7 @@ describe('the session-store port shape', () => {
       const service = require('../src/host/identity/session-service');
       service.initialized = false;
 
-      await expect(service.init()).rejects.toThrow(/session-store port \(findUserSessions\)/);
+      await expect(service.init()).rejects.toThrow(/session-store does not implement the port \(findUserSessions\)/);
     });
   });
 });

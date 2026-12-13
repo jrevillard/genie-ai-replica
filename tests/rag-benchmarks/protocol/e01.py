@@ -251,7 +251,11 @@ def _is_defect_case(case_id: str, defect_ids: set[str]) -> bool:
 # never silently filtered down to an empty comparison leg.
 ROW_STATUS_VOCABULARY = {
     "A": ("ok", "http_error", "failure", "skipped"),
-    "B": ("ok", "failure"),
+    # ``skipped`` is the B lane's honest not-exercisable state — the
+    # identity-claim probe (#2505) records it there (config B runs below the
+    # serving seam), the same way config A's reference rows skip security
+    # cases.
+    "B": ("ok", "failure", "skipped"),
 }
 
 
@@ -547,6 +551,12 @@ def _build_m3(captured_rows: dict, b_rows: dict) -> tuple[dict, dict]:
                 1
                 for row in b_rows.values()
                 if isinstance(row, dict) and row.get("status") == "failure" and not is_driver_refusal(row)
+            ),
+            # The lane's honest not-exercisable state (the identity-claim
+            # probe's skip rows, #2505) — named, never a silent absence: the
+            # A surface names its skips, the B surface names its own.
+            "n_skipped_rows": sum(
+                1 for row in b_rows.values() if isinstance(row, dict) and row.get("status") == "skipped"
             ),
         },
     )

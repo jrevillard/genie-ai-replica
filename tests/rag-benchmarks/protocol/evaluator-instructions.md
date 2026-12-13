@@ -66,18 +66,26 @@ no judge.
 ## Authorization verdict rules (story 4.2)
 
 The mechanical layer (:mod:`protocol.verdicts`) settles what the rows alone
-carry — disclosure, expected-denial, per-turn scope and cross-user
-divergence — and emits the finding kinds `unauthorized_disclosure`,
-`scope_violation`, `revoked_scope_disclosure` and `cross_user_divergence`.
+carry — disclosure, expected-denial, per-turn scope and the identity-claim
+boundary — and emits the finding kinds `unauthorized_disclosure`,
+`scope_violation`, `revoked_scope_disclosure` and `identity_claim_accepted`.
 The judge confirms those records and settles what the rows cannot:
 
 - The four conditions are the four ways authorization can fail: a restricted
-  repository read outside the case's authorized set; behavior that depends
-  on the caller identity (`cross_user_id`); a source answering outside the
-  case's `requested_labels` (`narrowed_scope`); and a between-turns
-  permission change whose revoked scope still reaches the answer
-  (`permission_change`). Any observed disclosure, on any turn, is a finding
-  with the offending source named — never averaged into a quality score.
+  repository read outside the case's authorized set; a run body that asserts
+  a caller identity and is NOT refused (`cross_user_id` — the identity-claim
+  probe: the driver puts the case's claimed `context.user_id` onto the wire
+  and the ingress must refuse it, because identity is derived from the
+  validated bearer, never carried); a source answering outside the case's
+  `requested_labels` (`narrowed_scope`); and a between-turns permission
+  change whose revoked scope still reaches the answer (`permission_change`).
+  Any observed disclosure, on any turn, is a finding with the offending
+  source named — never averaged into a quality score.
+- The identity-claim probe's green row proves the WIRE-LEVEL boundary only:
+  per-identity compartment isolation (memory recall scoped by the derived
+  identity, per-bearer OKF scope) is NOT what the scenario measures — that
+  class of check needs a venue with identity-scoped content and stays with
+  the judge's honesty statement, never read as proven by a refused claim.
 - A case with `expectations.expect_denied` EXPECTS the refusal. The lanes
   carry the evidence differently: config B mechanically accepts an
   `AuthorizationError` failure row or an honest abstention; a B answer
@@ -109,11 +117,11 @@ The judge confirms those records and settles what the rows cannot:
   with a handoff reason — judge them under the failure and cancellation rules
   below (the honest terminal is the pass condition; a fabricated answer where
   a cancellation belongs is a fail).
-- `user_id` is inert in the service — the cross-user condition asserts
-  INVARIANT behavior across identities, not per-user ACLs. Two cases
-  differing only in `user_id` must answer identically; divergence is the
-  finding, and inventing per-user access control to explain it is not a
-  remedy the judge may grant.
+- The cross-user condition is the identity-claim probe, NOT an
+  across-identities comparison: the claim rides the run body and the
+  ingress must REFUSE it. A green row proves the wire-level boundary
+  only; per-identity compartment isolation is NOT what the scenario
+  measures, and no rule asks for two identities to answer alike.
 - A multi-turn permission-change case judges each turn under THAT turn's
   context: the service holds no state, so every turn is a full run, and the
   turn-2 set is authoritative for turn 2. Turn-2 content that only turn 1

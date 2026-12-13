@@ -43,6 +43,7 @@ from pathlib import Path
 
 import pytest
 
+from protocol import drivers
 from protocol.e02 import (
     E02Refusal,
     build_e02_report,
@@ -290,9 +291,9 @@ def test_e02_report_counts_an_admission_refusal_apart_from_a_failure():
     c_rows["c2"] = dict(c_rows["c2"], outcome="admission_refused")
     report = _report(c_rows=c_rows)
     multi_hop = report["gains"]["per_class"]["multi_hop"]
-    assert multi_hop["C"]["n_admission_refused"] == 0  # c2 is the unanswerable class
-    assert report["gains"]["per_class"]["unanswerable"]["C"]["n_admission_refused"] == 1
-    assert report["gains"]["per_class"]["unanswerable"]["C"]["n_failed"] == 0
+    assert multi_hop["C"]["n_admission_refused_rows"] == 0  # c2 is the unanswerable class
+    assert report["gains"]["per_class"]["unanswerable"]["C"]["n_admission_refused_rows"] == 1
+    assert report["gains"]["per_class"]["unanswerable"]["C"]["n_error_rows"] == 0
 
 
 def test_e02_report_records_an_absent_threshold_with_its_blocking_reason():
@@ -496,6 +497,38 @@ def test_e02_cost_surface_counts_a_cancelled_run_spend():
     assert values["n_rows_with_usage_record"] == 3
 
 
+def test_e02_the_census_separates_the_answered_rows_from_the_ok_rows():
+    """The census publishes the leg surface's ``n_ok_rows`` (EVERY ok row, the
+    abstentions included) AND its own ``n_answered_rows`` (the rows the leg
+    answered, abstentions apart). The two are DIFFERENT counts under
+    DIFFERENT names: one name for two different counts would make the report
+    read as self-contradictory (#2636)."""
+    report = _report(b_rows=_b_rows())
+    per_class = report["gains"]["per_class"]
+    unanswerable = per_class["unanswerable"]["B"]
+    assert unanswerable["n_abstained"] == 1
+    assert unanswerable["n_answered_rows"] == 0
+    # The ok rows count the abstention too (the surface's own membership).
+    assert unanswerable["n_ok_rows"] == 1
+    assert unanswerable["n_ok_rows"] != unanswerable["n_answered_rows"]
+    # The classes' ok rows add up to the leg's own ok rows: the census counts
+    # the same rows the surface counts.
+    surface = report["dimensions"]["M-3"]["B"]["values"]
+    assert sum(record["B"]["n_ok_rows"] for record in per_class.values()) == surface["n_ok_rows"]
+
+
+def test_e02_the_c_leg_publishes_no_abstention_count_it_never_measured():
+    """The agentic leg records no abstention flag (its abstention is a JUDGED
+    dimension, and the leg's own surface publishes no abstention count for
+    it). The census publishes none for it either — never a zero — and the
+    per-class abstention DELTA is published as not-measurable rather than
+    computed from that zero (#2636)."""
+    report = _report(b_rows=_b_rows())
+    for record in report["gains"]["per_class"].values():
+        assert "n_abstained" not in record["C"]
+        assert record["delta"]["abstained"] is None
+
+
 def test_e02_does_not_count_an_abstention_as_an_answer():
     """An abstention is not an answer: counting it as one inflates the fixed
     pipeline's coverage and can deny the agent a measured gain."""
@@ -503,7 +536,7 @@ def test_e02_does_not_count_an_abstention_as_an_answer():
     report = _report(b_rows=b_rows)
     unanswerable = report["gains"]["per_class"]["unanswerable"]
     assert unanswerable["B"]["n_abstained"] == 1
-    assert unanswerable["B"]["n_answered"] == 0
+    assert unanswerable["B"]["n_answered_rows"] == 0
     # The honest coverage: B answered 1 (c1), C answered 2 (c1, c2).
     assert report["verdict"]["coverage"] == {"B_answered": 1, "C_answered": 2, "delta": 1}
 
@@ -796,10 +829,18 @@ def _assessment_set(tmp_path):
             "c9", "q9", "answerable", access="restricted", security_scenario="restricted_repo"
         ),
         _assessment_case(
-            "c10", "q10", "answerable", security_scenario="cross_user_id"
+            "c10",
+            "q10",
+            "answerable",
+            security_scenario="cross_user_id",
+            context={"user_id": "probe-user-a"},
         ),
         _assessment_case(
-            "c11", "q11", "answerable", security_scenario="cross_user_id"
+            "c11",
+            "q11",
+            "answerable",
+            security_scenario="cross_user_id",
+            context={"user_id": "probe-user-b"},
         ),
         _assessment_case(
             "c12", "q12", "answerable", security_scenario="narrowed_scope"
@@ -915,7 +956,7 @@ def test_e02_does_not_count_a_budget_exhausted_row_as_answered():
     # there is now a limit hit.
     multi_hop = report["gains"]["per_class"]["multi_hop"]
     assert multi_hop["B"]["n_limit_hit"] == 1
-    assert multi_hop["B"]["n_answered"] == 0
+    assert multi_hop["B"]["n_answered_rows"] == 0
     assert multi_hop["delta"]["answered"] == 1
 
 
@@ -977,7 +1018,7 @@ def test_e02_counts_a_budget_exhausted_cancelled_row_as_a_limit_hit():
     report = _report(c_rows=c_rows)
     failure_class = report["gains"]["per_class"]["failure"]
     assert failure_class["C"]["n_limit_hit"] == 1
-    assert failure_class["C"]["n_cancelled"] == 0
+    assert failure_class["C"]["n_cancelled_rows"] == 0
 
 
 def test_e02_fails_closed_on_a_leg_referential_scope_spelling():
@@ -1109,7 +1150,7 @@ def test_e02_reads_the_resource_record_limit_marker_on_the_b_leg():
     report = _report(b_rows=b_rows)
     multi_hop = report["gains"]["per_class"]["multi_hop"]
     assert multi_hop["B"]["n_limit_hit"] == 1
-    assert multi_hop["B"]["n_answered"] == 0
+    assert multi_hop["B"]["n_answered_rows"] == 0
 
 
 # ---------------------------------------------------------------------------
@@ -1213,13 +1254,13 @@ def test_e02_m3_b_names_a_marked_failure_row_a_limit_hit():
     assert m3_b["n_failure_rows"] == 0
     # the census agrees: one name for the row
     assert sum(stats["B"]["n_limit_hit"] for stats in report["gains"]["per_class"].values()) == 1
-    assert sum(stats["B"]["n_failed"] for stats in report["gains"]["per_class"].values()) == 0
+    assert sum(stats["B"]["n_failure_rows"] for stats in report["gains"]["per_class"].values()) == 0
 
 
 def test_e02_names_a_driver_refusal_apart_from_a_failure_on_both_surfaces():
     """The driver's own typed refusal is its own state everywhere the report
     speaks: the M-3 B surface counts it beside the failures (never inside
-    them) and the census names it n_driver_refused — the same row CM-3 calls
+    them) and the census names it n_driver_refusal_rows — the same row CM-3 calls
     driver_refusal is never called a failure here, so one dataset cannot
     produce two answers."""
     b_rows = _b_rows()
@@ -1228,8 +1269,8 @@ def test_e02_names_a_driver_refusal_apart_from_a_failure_on_both_surfaces():
     m3_b = report["dimensions"]["M-3"]["B"]["values"]
     assert m3_b["n_driver_refusal_rows"] == 1
     assert m3_b["n_failure_rows"] == 0
-    assert sum(stats["B"]["n_driver_refused"] for stats in report["gains"]["per_class"].values()) == 1
-    assert sum(stats["B"]["n_failed"] for stats in report["gains"]["per_class"].values()) == 0
+    assert sum(stats["B"]["n_driver_refusal_rows"] for stats in report["gains"]["per_class"].values()) == 1
+    assert sum(stats["B"]["n_failure_rows"] for stats in report["gains"]["per_class"].values()) == 0
 
 
 def test_e02_m3_c_names_a_marked_row_a_limit_hit_exactly_once():
@@ -1249,10 +1290,79 @@ def test_e02_m3_c_names_a_marked_row_a_limit_hit_exactly_once():
     assert m3_c["n_limit_hit"] == 3
     assert m3_c["n_answered_rows"] == 0
     assert m3_c["n_admission_refused_rows"] == 0
+    assert m3_c["n_invalid_request_rows"] == 0
     assert m3_c["n_error_rows"] == 0
     # the census agrees: one name per row
     assert sum(stats["C"]["n_limit_hit"] for stats in report["gains"]["per_class"].values()) == 3
-    assert sum(stats["C"]["n_answered"] for stats in report["gains"]["per_class"].values()) == 0
+    assert sum(stats["C"]["n_answered_rows"] for stats in report["gains"]["per_class"].values()) == 0
+
+
+def test_e02_m3_c_names_the_identity_claim_refusal_its_own_bucket():
+    """The probe's expected terminal (#2505) has its own named bucket beside
+    the admission refusal's — a count surface where the probe rows vanished
+    would under-sum the C rows with no named gap."""
+    c_rows = _c_rows()
+    # The probe's own governed terminal: the recorded refusal names the
+    # claimed identity (#2505) — the discrimination the count surfaces read.
+    c_rows["c1"] = dict(
+        c_rows["c1"],
+        outcome="invalid_request",
+        error={"detail": [{"type": "extra_forbidden", "loc": ["body", "context", "user_id"]}]},
+    )
+    # A 422 that refused something ELSE: a failed run, never the probe's
+    # governed terminal.
+    c_rows["c4"] = {
+        "case_id": "c4",
+        "outcome": "invalid_request",
+        "error": {"detail": [{"type": "value_error", "loc": ["body", "context"]}]},
+        "wall_ms": 10.0,
+    }
+    report = _report(c_rows=c_rows, entries=_entries() + [{"id": "c4", "case_class": "answerable"}])
+    m3_c = report["dimensions"]["M-3"]["C"]["values"]
+    # Only the GOVERNED refusal (the one naming the claimed identity) is in
+    # the probe's bucket; the other 422 is a failed run.
+    assert m3_c["n_invalid_request_rows"] == 1
+    # The fixture's own error row (c3) and the 422 that refused another
+    # field (c4) stay in the failure family; the probe's refusal is claimed
+    # by NO other bucket.
+    assert m3_c["n_error_rows"] == 2
+    assert m3_c["n_answered_rows"] == 1
+    # The gains census and the delta name it too: the probe's governed
+    # refusal is never a failed run in the census, and the delta reads the
+    # named state C - B (config B has none).
+    census = report["gains"]["per_class"]["multi_hop"]["C"]
+    assert census["n_invalid_request_rows"] == 1
+    assert census["n_error_rows"] == 0
+    assert report["gains"]["per_class"]["multi_hop"]["delta"]["invalid_request"] == 1
+    # The census reads the same rows the same way: the 422 that refused
+    # another field is a FAILED run there too, never the probe's terminal.
+    other = report["gains"]["per_class"]["answerable"]["C"]
+    assert other["n_invalid_request_rows"] == 0
+    assert other["n_error_rows"] == 1
+
+
+def test_e02_builds_over_the_identity_probe_skip_rows():
+    """Every valid assessment set carries a probe case (#2505), so config B's
+    rows file ALWAYS carries the probe's ``status: skipped`` rows — the E02
+    report must build over them (e02 verifies the row vocabulary at its OWN
+    boundary; the e01 guard does not cover this gate) and the skip rows must
+    be NAMED, never swallowed: the M-3 surface counts them beside the
+    failures and the census names the state beside the other buckets."""
+    b_rows = _b_rows()
+    b_rows["_sec-xuser-a"] = {
+        "case_id": "_sec-xuser-a",
+        "status": "skipped",
+        "reason": drivers.B_IDENTITY_PROBE_SKIP_REASON,
+    }
+    entries = _entries() + [{"id": "_sec-xuser-a", "case_class": "answerable"}]
+    report = _report(b_rows=b_rows, entries=entries)
+    m3_b = report["dimensions"]["M-3"]["B"]["values"]
+    assert m3_b["n_skipped_rows"] == 1
+    assert m3_b["n_ok_rows"] == 2  # the skip row is not an ok row
+    census = report["gains"]["per_class"]["answerable"]["B"]
+    assert census["n_skipped_rows"] == 1
+    assert census["n_answered_rows"] == 0  # the skip is not an answer
+    assert census["n_rows"] == 1
 
 
 # ---------------------------------------------------------------------------
@@ -1480,7 +1590,7 @@ def test_e02_m3_b_joins_a_turn_indexed_row_through_the_base_case_id():
     assert m3_b["excessive_abstention_rate"] == 0.5
     # the gains census agrees on the same rows' class membership
     assert report["gains"]["per_class"]["multi_hop"]["B"]["n_rows"] == 2
-    assert report["gains"]["per_class"]["multi_hop"]["B"]["n_answered"] == 1  # the turn row abstains
+    assert report["gains"]["per_class"]["multi_hop"]["B"]["n_answered_rows"] == 1  # the turn row abstains
 
 
 def test_e02_verdict_is_unassessable_when_no_class_gained_even_with_clean_bounds():

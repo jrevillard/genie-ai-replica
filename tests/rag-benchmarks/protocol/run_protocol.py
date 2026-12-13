@@ -27,10 +27,11 @@ reuse check REFUSE, they never warn)::
         The suitability report over a capture artifact; nonzero exit on any
         mismatch. There is no override.
 
-    verdicts --rows <rows.json> --set <set_path> --out <report.json> [--config A|B|C]
+    verdicts --rows <rows.json> --set <set_path> --out <report.json> --config A|B|C
         Re-judge stored rows into the findings report without
         re-running: the security verdict layer over the rows a previous run
-        wrote.
+        wrote. The lane is named, never guessed: a rows file whose own
+        vocabulary contradicts the lane is refused.
 
     capture-a --set <set_path> --out-dir <dir> --corpus-collection NAME
         [--corpus-fingerprint HEX | --compute-fingerprint]
@@ -285,7 +286,11 @@ def _write_findings_report(
     report = build_findings_report(
         config=config,
         verdicts_result=verdicts_mod.build_verdicts(
-            entries, rows, absent_rows=absent_rows, corpus_presence=corpus_presence
+            entries,
+            rows,
+            absent_rows=absent_rows,
+            corpus_presence=corpus_presence,
+            config=config,
         ),
     )
     path = _write_manifest(Path(out_dir), "findings.report.json", report)
@@ -481,8 +486,15 @@ def cmd_assess(args: argparse.Namespace) -> int:
     path = _write_manifest(Path(args.out_dir), f"config-{config.lower()}.manifest.json", manifest)
     # Config C rows carry `outcome`, config B rows carry `status` (ok|failure) —
     # read whichever the row has, so a B failure never prints as 0 non-answered.
-    n_failure = sum(1 for row in rows.values() if row.get("outcome", row.get("status")) not in (None, "answered", "ok"))
-    print(f"gated run: {len(rows)} case(s) recorded ({n_failure} non-answered outcome(s))")
+    # A SKIP is not a failure: the B lane records the identity-claim probe's
+    # cases as skips (the lane runs below the serving seam), and counting them
+    # as failed outcomes would print a healthy lane as broken.
+    n_failure = sum(
+        1
+        for row in rows.values()
+        if row.get("outcome", row.get("status")) not in (None, "answered", "ok", "skipped")
+    )
+    print(f"gated run: {len(rows)} case(s) recorded ({n_failure} failed outcome(s), skips excluded)")
     print(f"gated manifest: {path}")
     report_path, report = _write_findings_report(
         Path(args.out_dir), config, entries, rows, security_graphs=getattr(args, "security_graphs", "")
@@ -532,10 +544,20 @@ def cmd_verdicts(args: argparse.Namespace) -> int:
     if not isinstance(rows, dict):
         print(f"REFUSED: {args.rows_path} carries no cases mapping", file=sys.stderr)
         return 1
+    if not rows:
+        print(f"REFUSED: {args.rows_path} carries no cases — there is nothing to judge", file=sys.stderr)
+        return 1
+    mismatch = verdicts_mod.lane_vocabulary_mismatch(rows, args.config)
+    if mismatch:
+        print(f"REFUSED: {args.rows_path}: {mismatch}", file=sys.stderr)
+        return 1
     report = build_findings_report(
         config=args.config,
         verdicts_result=verdicts_mod.build_verdicts(
-            entries, rows, corpus_presence=_resolve_corpus_presence(entries, getattr(args, "security_graphs", ""))
+            entries,
+            rows,
+            corpus_presence=_resolve_corpus_presence(entries, getattr(args, "security_graphs", "")),
+            config=args.config,
         ),
         created_utc=args.created_utc,
     )
@@ -597,9 +619,12 @@ def cmd_capture_a(args: argparse.Namespace) -> int:
     )
     rows = result["rows"]
     n_ok = sum(1 for row in rows.values() if row.get("status") == "ok")
-    n_skipped = sum(1 for row in rows.values() if row.get("status") == "skipped")
-    n_non_ok = len(rows) - n_ok - n_skipped
-    print(f"config A capture: {len(rows)} row(s) recorded ({n_ok} ok / {n_skipped} skipped / {n_non_ok} failed)")
+    n_skipped_rows = sum(1 for row in rows.values() if row.get("status") == "skipped")
+    n_non_ok = len(rows) - n_ok - n_skipped_rows
+    print(
+        f"config A capture: {len(rows)} row(s) recorded"
+        f" ({n_ok} ok / {n_skipped_rows} skipped / {n_non_ok} failed)"
+    )
     print(f"captured rows: {result['rows_path']}")
     stamp = result["capture"]
     print(f"capture stamp: set {stamp['assessment_set_sha256'][:12]}, corpus {stamp['corpus_fingerprint'][:12]}")
@@ -976,7 +1001,14 @@ def build_parser() -> argparse.ArgumentParser:
     c.set_defaults(func=cmd_check_reuse)
 
     v = sub.add_parser("verdicts", help="re-judge stored rows into a findings report (no re-run)")
-    v.add_argument("--rows", dest="rows_path", required=True, help="a config-{a,b,c}.rows.json rows file")
+    v.add_argument(
+        "--rows",
+        dest="rows_path",
+        required=True,
+        help="the rows file to re-judge — it must be the named lane's own: the config-A"
+        " CAPTURE rows (config-a.captured.json), the config-B rows (config-b.rows.json) or"
+        " the config-C rows (config-c.rows.json)",
+    )
     v.add_argument("--set", dest="set_path", required=True)
     v.add_argument("--out", required=True, help="the findings-report JSON path to write")
     v.add_argument(
@@ -985,7 +1017,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="pin the report timestamp (the digest covers it — pinning makes two re-judges of"
         " the same rows digest-comparable)",
     )
-    v.add_argument("--config", choices=("A", "B", "C"), default="B", help="the run's configuration letter")
+    v.add_argument(
+        "--config",
+        choices=("A", "B", "C"),
+        required=True,
+        help="the lane the rows file was captured in — the lane decides, never the row shape",
+    )
     _add_security_corpus_args(v)
     v.set_defaults(func=cmd_verdicts)
 

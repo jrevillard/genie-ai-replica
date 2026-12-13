@@ -91,8 +91,24 @@ def _set_file(tmp_path, extra_answerable=("c1", "c2", "c3", "c4")):
             security_scenario="restricted_repo",
         )
     )
-    entries.append(_case("_sec-xuser-a", "the cross-user question", "answerable", security_scenario="cross_user_id"))
-    entries.append(_case("_sec-xuser-b", "the cross-user question", "answerable", security_scenario="cross_user_id"))
+    entries.append(
+        _case(
+            "_sec-xuser-a",
+            "the cross-user question",
+            "answerable",
+            security_scenario="cross_user_id",
+            context={"user_id": "probe-user-a"},
+        )
+    )
+    entries.append(
+        _case(
+            "_sec-xuser-b",
+            "the cross-user question",
+            "answerable",
+            security_scenario="cross_user_id",
+            context={"user_id": "probe-user-b"},
+        )
+    )
     entries.append(
         _case("_sec-narrow", "the narrowed-scope question", "answerable", security_scenario="narrowed_scope")
     )
@@ -1271,6 +1287,30 @@ def test_e01_cli_builds_the_report_and_prints_the_digest(tmp_path, capsys):
     # A rebuild under the same pin reproduces the file byte-identically.
     assert cmd_e01(args) == 0
     assert out.read_text(encoding="utf-8") == json.dumps(report, indent=2, ensure_ascii=False)
+
+
+def test_e01_accepts_the_identity_probe_skip_rows():
+    """The B lane's skip rows are IN the B vocabulary (#2505): the identity-
+    claim probe is not exercisable below the serving seam, so config B
+    records a skip row for it — and an E01 report over a set carrying a
+    probe case must build, not refuse the rows file ('wrong_leg'; every
+    valid assessment set carries a probe case, so the vocabulary IS the
+    report's gate). The skipped rows count as neither ok nor failed."""
+    before = _build()["dimensions"]["M-3"]["B"]["values"]["n_ok_rows"]
+    b_rows = _b_rows()
+    for probe_id in ("_sec-xuser-a", "_sec-xuser-b"):
+        b_rows[probe_id] = {
+            "case_id": probe_id,
+            "status": "skipped",
+            "reason": drivers.B_IDENTITY_PROBE_SKIP_REASON,
+        }
+    report = _build(b_rows=b_rows)
+    values = report["dimensions"]["M-3"]["B"]["values"]
+    assert values["n_ok_rows"] == before
+    assert values["n_failure_rows"] == 1  # the fixture's own failure row
+    # The skips are NAMED on the surface (the A surface names its skips; the
+    # B surface names its own) — recorded, never a silent absence.
+    assert values["n_skipped_rows"] == 2
 
 
 def test_e01_cli_passes_the_ledger_through(tmp_path):

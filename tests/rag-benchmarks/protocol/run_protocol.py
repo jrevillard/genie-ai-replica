@@ -486,8 +486,15 @@ def cmd_assess(args: argparse.Namespace) -> int:
     path = _write_manifest(Path(args.out_dir), f"config-{config.lower()}.manifest.json", manifest)
     # Config C rows carry `outcome`, config B rows carry `status` (ok|failure) —
     # read whichever the row has, so a B failure never prints as 0 non-answered.
-    n_failure = sum(1 for row in rows.values() if row.get("outcome", row.get("status")) not in (None, "answered", "ok"))
-    print(f"gated run: {len(rows)} case(s) recorded ({n_failure} non-answered outcome(s))")
+    # A SKIP is not a failure: the B lane records the identity-claim probe's
+    # cases as skips (the lane runs below the serving seam), and counting them
+    # as failed outcomes would print a healthy lane as broken.
+    n_failure = sum(
+        1
+        for row in rows.values()
+        if row.get("outcome", row.get("status")) not in (None, "answered", "ok", "skipped")
+    )
+    print(f"gated run: {len(rows)} case(s) recorded ({n_failure} failed outcome(s), skips excluded)")
     print(f"gated manifest: {path}")
     report_path, report = _write_findings_report(
         Path(args.out_dir), config, entries, rows, security_graphs=getattr(args, "security_graphs", "")
@@ -612,9 +619,12 @@ def cmd_capture_a(args: argparse.Namespace) -> int:
     )
     rows = result["rows"]
     n_ok = sum(1 for row in rows.values() if row.get("status") == "ok")
-    n_skipped = sum(1 for row in rows.values() if row.get("status") == "skipped")
-    n_non_ok = len(rows) - n_ok - n_skipped
-    print(f"config A capture: {len(rows)} row(s) recorded ({n_ok} ok / {n_skipped} skipped / {n_non_ok} failed)")
+    n_skipped_rows = sum(1 for row in rows.values() if row.get("status") == "skipped")
+    n_non_ok = len(rows) - n_ok - n_skipped_rows
+    print(
+        f"config A capture: {len(rows)} row(s) recorded"
+        f" ({n_ok} ok / {n_skipped_rows} skipped / {n_non_ok} failed)"
+    )
     print(f"captured rows: {result['rows_path']}")
     stamp = result["capture"]
     print(f"capture stamp: set {stamp['assessment_set_sha256'][:12]}, corpus {stamp['corpus_fingerprint'][:12]}")

@@ -192,6 +192,18 @@ would disappear from the report without a word).
   combinations are ACCEPTED and the report carries the named lane's own
   record — name the lane.
 
+**The identity-claim probe reads the claim's presence from the row** (same
+section): the config-C driver stamps the claim it put on the wire on every
+probe row (`identity_claim_on_wire`), and the verdict layer reads that stamp
+instead of assuming the claim was there. A rows file captured BEFORE the
+probe put the claim on the wire carries no stamp, so its probe rows are
+judged `scenario_not_exercised` ("the row carries no evidence that the
+claimed identity was put ON THE WIRE") — never the false accusation "the
+impersonation boundary is open" that a build which never received a claim
+would earn. **Manual step**: re-run the config-C leg with this code before
+judging it; a stored rows file from the earlier code measures nothing about
+the identity boundary.
+
 ## v3.1.1 → v3.1.2
 
 v3.1.2 fixes two deployment-blocking defects found live on 2026-11-26. No breaking change, no manual step.

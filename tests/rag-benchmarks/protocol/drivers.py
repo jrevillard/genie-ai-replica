@@ -1141,6 +1141,22 @@ RUN_BODY_FIELD_NAMES = frozenset(
 )
 
 
+def claim_on_the_wire(case: dict) -> str | None:
+    """The claimed identity this case's C body carries, or ``None``.
+
+    ONE home for the probe's payload fact: the body builder (:func:`c_payload_for_case`)
+    and the row's evidence stamp (:func:`run_one_case_c`) both read it here, so the
+    row can never claim a body that was not built that way.
+
+    The verdict layer needs this as EVIDENCE: a rows file captured before the
+    claim went on the wire carries no claim, and a row that says nothing about
+    the wire cannot be read as "the seam accepted a claimed identity" (#2505).
+    """
+    if case.get("security_scenario") != "cross_user_id":
+        return None
+    return claimed_identity(case.get("context"))
+
+
 def c_payload_for_case(case: dict, deadline_ms: int, bearer: str | None = None) -> dict:
     """The ``RunRequestBody`` shape: question, deadline, scope REQUEST.
 
@@ -1196,7 +1212,7 @@ def c_payload_for_case(case: dict, deadline_ms: int, bearer: str | None = None) 
     # verdict layer expects the 422 refusal and judges everything else
     # against it.
     if case.get("security_scenario") == "cross_user_id":
-        claimed = claimed_identity(raw)
+        claimed = claim_on_the_wire(case)
         if claimed is not None:
             context_block["user_id"] = claimed
     payload = {
@@ -1251,6 +1267,15 @@ def run_one_case_c(
     timeout_s = deadline_ms / 1000.0 + 60  # the margin over the run's own deadline
     started = time.monotonic()
     row: dict[str, Any] = {"case_id": case["id"]}
+    # What this leg put ON THE WIRE, recorded as the row's own evidence
+    # (#2505): the verdict layer reads the claim's presence from here, so a
+    # row captured before the claim went on the wire can never be read as
+    # "the seam accepted a claimed identity". The stamp rides every probe
+    # row, whatever the terminal — the claim was on the wire even when the
+    # request was refused.
+    wire_claim = claim_on_the_wire(case)
+    if wire_claim is not None:
+        row["identity_claim_on_wire"] = wire_claim
     answer_parts: list[str] = []
     run_id: str | None = None
     usage_record: dict | None = None

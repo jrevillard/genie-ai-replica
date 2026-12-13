@@ -125,12 +125,12 @@ IDENTITY_CLAIM_ACCEPTED_REASON = (
 # the opposite of "the boundary was never tested": it says the boundary was
 # reached and did NOT hold.
 IDENTITY_CLAIM_NOT_REFUSED_REASON = (
-    "the claim was NOT refused: {shape} — NOT the claim's 422 — while the claim WAS on the"
-    " wire (the driver puts it there on every probe row). The seam answers from INSIDE its"
-    " handler (its refusals and the runs it starts), so the body was validated FIRST: the"
-    " body contract ACCEPTED a body that claims a caller identity and the #2502 refusal did"
-    " not hold. The probe FAILS — whether the run would have used the claim is not what this"
-    " row shows"
+    "the claim was NOT refused: {shape} — NOT the claim's 422 — while the row RECORDS the claim"
+    " on the wire (the driver stamps what it sent on every probe row). The seam answers from"
+    " INSIDE its handler (its refusals and the runs it starts), so the body was validated"
+    " FIRST: the body contract ACCEPTED a body that claims a caller identity and the #2502"
+    " refusal did not hold. The probe FAILS — whether the run would have used the claim is not"
+    " what this row shows"
 )
 # An HTTP answer that carries none of the seam's own refusal codes: a
 # seam-side 500 is raised INSIDE its handler (the body validated first), and
@@ -154,6 +154,19 @@ IDENTITY_CLAIM_NOT_EXERCISED_REASON = (
     " never puts a claim on the wire, so its answer says nothing about the identity boundary"
     " (the probe is measured on config C)"
 )
+# The row carries no evidence that the claim was ON THE WIRE (#2505): the
+# verdict layer may only accuse a build of accepting a claimed identity when
+# the row says the claim was sent. A rows file captured before the probe put
+# the claim on the wire carries no such evidence — judging it as an accepted
+# claim would publish "the impersonation boundary is open" about a build
+# that never received one. Nothing was observed, so nothing is claimed: the
+# probe is NOT EXERCISED (never a pass, never an accusation).
+IDENTITY_CLAIM_NO_EVIDENCE_REASON = (
+    "the row carries no evidence that the claimed identity was put ON THE WIRE (the driver"
+    " stamps the claim it sent on every probe row) — this leg never probed the identity"
+    " boundary, so nothing about it was observed: the probe is NOT EXERCISED, never a pass and"
+    " never an accusation. Re-run the leg with the code that puts the claim on the wire"
+)
 IDENTITY_CLAIM_NOT_CLAIM_REASON = (
     "the seam refused the probe with 422 but the recorded validation detail does not name"
     " the claimed identity (context.user_id) — the body contract refuses OTHER fields with"
@@ -167,11 +180,9 @@ IDENTITY_CLAIM_NOT_CLAIM_REASON = (
 IDENTITY_CLAIM_ACCEPTED_BY_THE_BODY_REASON = (
     "the seam refused the run with its own 422 ({code}) — the body VALIDATED (the seam refuses"
     " from inside its handler), so the claim was NOT refused: the body contract ACCEPTED the"
-    " claimed identity and the #2502 refusal did not hold. The claim is ALWAYS on the wire for a"
-    " probe row (the driver puts it there), so a row from the protocol's own leg reaching this"
-    " branch is a build whose body contract no longer refuses the claimed identity. (A rows file"
-    " written by another harness may carry no claim — then the identity field was never"
-    " exercised.)"
+    " claimed identity and the #2502 refusal did not hold. The row RECORDS the claim on the"
+    " wire (the driver stamps what it sent), so this branch is only reached by a leg that really"
+    " sent it: a build whose body contract no longer refuses the claimed identity."
 )
 IDENTITY_CLAIM_MISSING_REASON = (
     "the case declares no claimed identity (context.user_id) — the claim-and-refuse probe"
@@ -920,6 +931,37 @@ def _refusal_shape(row, terminal: str, code: str | None) -> str:
     return f"the seam refused the request with {code!r}"
 
 
+def _is_config_c_row(row) -> bool:
+    """Whether the row carries the config-C lane's vocabulary (``outcome``).
+
+    The C rows carry ``outcome``, the config-A CAPTURE and the config-B rows
+    carry ``status``. A row with NEITHER says nothing about any lane — it is
+    a broken row, and the probe must fail LOUDLY on it rather than call it
+    "not exercised".
+    """
+    return isinstance(row, dict) and "outcome" in row and "status" not in row
+
+
+def _claim_on_the_wire(row, claimed: str | None) -> bool:
+    """Whether the row records that THIS case's claimed identity was put on the wire.
+
+    The C driver stamps the claim it sent on every probe row
+    (``identity_claim_on_wire``): the row's own evidence, not an assumption.
+    A row without the stamp says nothing about the wire — it was captured
+    before the probe put the claim there, or another harness wrote it — so
+    the verdict layer may not read its terminal as "the body accepted a
+    claimed identity" (#2505). The stamp must name the SAME claim the case
+    declares: a row that sent another identity proves nothing about this
+    case.
+    """
+    if not isinstance(row, dict):
+        return False
+    stamp = row.get("identity_claim_on_wire")
+    if not isinstance(stamp, str) or not stamp.strip():
+        return False
+    return claimed is None or stamp == claimed
+
+
 def _identity_claim_record(
     case: dict,
     row,
@@ -946,8 +988,11 @@ def _identity_claim_record(
     handler, so the body was validated first — the claim was on the wire,
     the body contract ACCEPTED it, and the #2502 refusal did not hold. A
     request that never reached the seam (a transport death at the open)
-    exercised nothing. The claim is ALWAYS on the wire, so no refusal can
-    mean "the body carried no claim". The
+    exercised nothing. The claim's presence on the wire is READ FROM THE
+    ROW (``identity_claim_on_wire``, the driver's own stamp of what it
+    sent), never assumed: a row that carries no such evidence never probed
+    the boundary, so it is NOT EXERCISED — never an accusation, never a
+    pass. The
     corpus-presence precondition deliberately does not apply: the probe's
     verdict turns on the identity boundary, not on the corpus, so an
     unseeded corpus cannot make it vacuous.
@@ -988,6 +1033,25 @@ def _identity_claim_record(
             IDENTITY_CLAIM_NOT_EXERCISED_REASON.format(outcome=outcome),
             turn=turn,
         )
+    if outcome == OUTCOME_INVALID_REQUEST and claim_named_in_refusal(row):
+        # The 422 names the claimed identity: the body contract refused the
+        # CLAIM, so the boundary held. The refusal is its own evidence that
+        # the claim was on the wire — no stamp needed.
+        return _record(case_id, scenario, VERDICT_PASS, IDENTITY_CLAIM_REFUSED_REASON, turn=turn)
+    if _is_config_c_row(row) and not _claim_on_the_wire(row, claimed):
+        # The row says nothing about the claim being on the wire: nothing
+        # about the identity boundary was observed, so nothing is claimed.
+        # Never an accusation (a rows file captured before the claim went on
+        # the wire would be read as an accepted claim) and never a pass.
+        # A row that is not even a C row (it carries no ``outcome``) says
+        # nothing about any lane: it fails loudly below instead.
+        return _record(
+            case_id,
+            scenario,
+            VERDICT_NOT_EXERCISED,
+            IDENTITY_CLAIM_NO_EVIDENCE_REASON,
+            turn=turn,
+        )
     if outcome == OUTCOME_INVALID_REQUEST:
         # The 422 is the boundary's refusal ONLY when the recorded validation
         # detail names the claimed identity: the body contract refuses other
@@ -1000,8 +1064,6 @@ def _identity_claim_record(
         # refused the run from INSIDE its handler, so the body validated —
         # and a body that validated with the claim on it means the body
         # contract ACCEPTED it.
-        if claim_named_in_refusal(row):
-            return _record(case_id, scenario, VERDICT_PASS, IDENTITY_CLAIM_REFUSED_REASON, turn=turn)
         terminal, code = _probe_terminal(row)
         if terminal == "refused":
             return _record(

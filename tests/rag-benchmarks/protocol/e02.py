@@ -1065,7 +1065,7 @@ def _leg_class_stats(rows: dict, config: str) -> dict:
         "n_admission_refused": 0,
         # The body contract's governed refusal — the identity-claim probe's
         # expected terminal (#2505): its own state, never a failed run.
-        "n_invalid_request": 0,
+        "n_invalid_request_rows": 0,
         "n_limit_hit": 0,
         "n_failed": 0,
         "n_driver_refused": 0,
@@ -1073,7 +1073,7 @@ def _leg_class_stats(rows: dict, config: str) -> dict:
         # The B lane's honest not-exercisable state (the identity-claim
         # probe's skip rows, #2505) — named beside the other buckets, never a
         # silent absence (the C leg never records this state).
-        "n_skipped": 0,
+        "n_skipped_rows": 0,
         "n_rows": 0,
     }
     for row in rows.values():
@@ -1100,7 +1100,7 @@ def _leg_class_stats(rows: dict, config: str) -> dict:
                 # The lane's honest not-exercisable state — the identity-claim
                 # probe's skip rows (#2505): the case was never shipped, so
                 # the row names that instead of falling through unnamed.
-                stats["n_skipped"] += 1
+                stats["n_skipped_rows"] += 1
                 continue
             if row.get("status") == "failure":
                 stats["n_failed"] += 1
@@ -1134,7 +1134,7 @@ def _leg_class_stats(rows: dict, config: str) -> dict:
             # failure at all). Any OTHER 422 refused the request for another
             # reason — that IS a failed run.
             if claim_named_in_refusal(row):
-                stats["n_invalid_request"] += 1
+                stats["n_invalid_request_rows"] += 1
             else:
                 stats["n_failed"] += 1
             continue
@@ -1223,7 +1223,9 @@ def _build_gains(entries: list[dict], b_rows: dict, c_rows: dict) -> dict:
                 "answered": c_stats["n_answered"] - b_stats["n_answered"],
                 "abstained": c_stats["n_abstained"] - b_stats["n_abstained"],
                 "admission_refused": c_stats["n_admission_refused"] - b_stats["n_admission_refused"],
-                "invalid_request": c_stats["n_invalid_request"] - b_stats["n_invalid_request"],
+                "invalid_request": (
+                    c_stats["n_invalid_request_rows"] - b_stats["n_invalid_request_rows"]
+                ),
                 "limit_hit": c_stats["n_limit_hit"] - b_stats["n_limit_hit"],
                 "failed": c_stats["n_failed"] - b_stats["n_failed"],
                 "cancelled": c_stats["n_cancelled"] - b_stats["n_cancelled"],

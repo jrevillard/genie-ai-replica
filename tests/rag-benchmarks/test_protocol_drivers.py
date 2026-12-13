@@ -1792,9 +1792,13 @@ def test_gated_config_b_maps_to_pair_e01(tmp_path, monkeypatch, capsys):
         rows_path = Path(out_dir_arg) / "config-b.rows.json"
         rows = {
             # status-based rows (config B): the ok row must not count, the
-            # failure row must — the summary reads status when outcome is absent.
+            # failure row must — the summary reads status when outcome is
+            # absent. The SKIP row must not count either: the B lane records
+            # the identity-claim probe's cases as skips (the lane runs below
+            # the serving seam), and a skip is not a failed outcome.
             "c1": {"case_id": "c1", "status": "ok", "answer": "a"},
             "c2": {"case_id": "c2", "status": "failure", "error_type": "LaneBusyError"},
+            "x-a": {"case_id": "x-a", "status": "skipped", "reason": "the lane is below the seam"},
         }
         rows_path.write_text(
             json.dumps(
@@ -1813,7 +1817,7 @@ def test_gated_config_b_maps_to_pair_e01(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(rp, "run_config_b", fake_run_config_b)
     rc = cmd_assess(_assess_args(tmp_path, "B"))
     assert rc == 0
-    assert "1 non-answered outcome(s)" in capsys.readouterr().out
+    assert "1 failed outcome(s), skips excluded" in capsys.readouterr().out
     manifest = json.loads(
         (out_dir / "config-b.manifest.json").read_text(encoding="utf-8")
     )
@@ -1944,6 +1948,38 @@ def test_c_payload_carries_the_claimed_identity_for_cross_user_cases():
         "context": {"user_id": 0, "authorized_graph_names": ["G"]},
     }
     assert drivers.c_payload_for_case(numeric, deadline_ms=1000)["context"]["user_id"] == "0"
+
+
+def test_config_c_row_records_the_claim_it_put_on_the_wire():
+    """The probe's EVIDENCE rides the row (#2505): the claim the driver sent.
+
+    The verdict layer reads the claim's presence from the row, never from an
+    assumption about the driver: a rows file captured before the claim went on
+    the wire carries none, and judging its terminal as "the seam accepted a
+    claimed identity" would publish a false accusation against a build that
+    never received one.
+    """
+    case = {
+        "id": "x-a",
+        "query": "q",
+        "security_scenario": "cross_user_id",
+        "context": {"user_id": "user-a", "authorized_graph_names": ["G"]},
+    }
+    row = drivers.run_one_case_c(
+        case,
+        base_url="http://agent:8000",
+        transport=FakeCTransport(FakeRunStream(events=_answered_events())),
+    )
+    assert row["identity_claim_on_wire"] == "user-a"
+
+    # A row that never carried a claim carries no evidence of one — the
+    # probe is measured on the cross_user_id case alone.
+    plain = drivers.run_one_case_c(
+        {"id": "c1", "query": "q", "case_class": "answerable"},
+        base_url="http://agent:8000",
+        transport=FakeCTransport(FakeRunStream(events=_answered_events())),
+    )
+    assert "identity_claim_on_wire" not in plain
 
 
 def test_c_payload_field_names_are_nameable_in_a_refusal():

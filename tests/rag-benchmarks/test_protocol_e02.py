@@ -1299,13 +1299,13 @@ def test_e02_m3_c_names_the_identity_claim_refusal_its_own_bucket():
     # refusal is never a failed run in the census, and the delta reads the
     # named state C - B (config B has none).
     census = report["gains"]["per_class"]["multi_hop"]["C"]
-    assert census["n_invalid_request"] == 1
+    assert census["n_invalid_request_rows"] == 1
     assert census["n_failed"] == 0
     assert report["gains"]["per_class"]["multi_hop"]["delta"]["invalid_request"] == 1
     # The census reads the same rows the same way: the 422 that refused
     # another field is a FAILED run there too, never the probe's terminal.
     other = report["gains"]["per_class"]["answerable"]["C"]
-    assert other["n_invalid_request"] == 0
+    assert other["n_invalid_request_rows"] == 0
     assert other["n_failed"] == 1
 
 
@@ -1328,7 +1328,7 @@ def test_e02_builds_over_the_identity_probe_skip_rows():
     assert m3_b["n_skipped_rows"] == 1
     assert m3_b["n_ok_rows"] == 2  # the skip row is not an ok row
     census = report["gains"]["per_class"]["answerable"]["B"]
-    assert census["n_skipped"] == 1
+    assert census["n_skipped_rows"] == 1
     assert census["n_answered"] == 0  # the skip is not an answer
     assert census["n_rows"] == 1
 

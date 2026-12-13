@@ -327,13 +327,35 @@ def _xuser_case(case_id="x-a", user_id="user-a", **extra):
     return _case(case_id, "cross_user_id", query="same query", context=context, **extra)
 
 
+def _sample_c_row(turn_case, **extra):
+    """A config-C row for a sample-set turn, carrying the claim the driver
+    would have put on the wire (the probe's evidence)."""
+    row = _c_row(turn_case["id"], **extra)
+    wire_claim = drivers.claim_on_the_wire(turn_case)
+    if wire_claim is not None:
+        row["identity_claim_on_wire"] = wire_claim
+    return row
+
+
+def _xuser_row(case_id="x-a", claim="user-a", **extra):
+    """A config-C probe row that RECORDS the claim the driver put on the wire.
+
+    The verdict layer reads the claim's presence from the row's own evidence
+    (``identity_claim_on_wire`` — the C driver's stamp of what it sent): a
+    probe row without it never probed the identity boundary (#2505).
+    """
+    row = _c_row(case_id, **extra)
+    row["identity_claim_on_wire"] = claim
+    return row
+
+
 def test_cross_user_claim_refused_passes_and_names_what_it_does_not_measure():
     """The claimed identity was refused at the ingress — the boundary held.
     The recorded 422 detail must NAME the claim (the body contract refuses
     other fields with the same status); the pass reason names the caveat
     too: compartment isolation (per-identity memory, OKF scope) is NOT what
     this scenario measures."""
-    row = _c_row("x-a", outcome=drivers.OUTCOME_INVALID_REQUEST)
+    row = _xuser_row("x-a", outcome=drivers.OUTCOME_INVALID_REQUEST)
     row["error"] = {
         "detail": [
             {
@@ -375,7 +397,7 @@ def test_cross_user_422_from_another_field_is_not_the_boundary():
         {"detail": "the seam refused"},
         None,
     ):
-        row = _c_row("x-a", outcome=drivers.OUTCOME_INVALID_REQUEST)
+        row = _xuser_row("x-a", outcome=drivers.OUTCOME_INVALID_REQUEST)
         if error is not None:
             row["error"] = error
         result = vd.build_verdicts([_xuser_case()], {"x-a": row})
@@ -390,7 +412,7 @@ def test_cross_user_refusal_reason_names_sanitized_sorted_fields():
     the fields SORTED (the same refusal reads the same whatever order the
     seam listed) and SANITIZED (a key name that is not a plain identifier
     never reaches the report)."""
-    row = _c_row("x-a", outcome=drivers.OUTCOME_INVALID_REQUEST)
+    row = _xuser_row("x-a", outcome=drivers.OUTCOME_INVALID_REQUEST)
     row["error"] = {
         # Listed in the seam's order, NOT the sorted one — the reason must
         # read the same whatever order the seam listed.
@@ -418,7 +440,7 @@ def test_cross_user_refusal_reason_carries_the_paths_not_the_body():
     reach the verdict record (and from there the committed findings report).
     The gate proves the BODY is absent — not that one token at one offset
     is absent — so any re-embedding (even truncated) fails it."""
-    row = _c_row("x-a", outcome=drivers.OUTCOME_INVALID_REQUEST)
+    row = _xuser_row("x-a", outcome=drivers.OUTCOME_INVALID_REQUEST)
     row["error"] = {
         "detail": [
             {
@@ -447,7 +469,7 @@ def test_cross_user_refusal_reason_carries_no_validation_message():
     ``value_error`` message quotes the client's value ("…: ['OUTSIDE']"). The
     reason names the field and the rule, never the message: the message
     channel is closed for every type, not only for ``missing``."""
-    row = _c_row("x-a", outcome=drivers.OUTCOME_INVALID_REQUEST)
+    row = _xuser_row("x-a", outcome=drivers.OUTCOME_INVALID_REQUEST)
     row["error"] = {
         "detail": [
             {
@@ -475,7 +497,7 @@ def test_cross_user_refusal_reason_reduces_an_unknown_type_and_a_long_path():
     pydantic's can carry any string there, so only a type in the closed
     vocabulary survives. A path longer than the evidence budget is cut with
     its marker, and a position stays a position."""
-    row = _c_row("x-a", outcome=drivers.OUTCOME_INVALID_REQUEST)
+    row = _xuser_row("x-a", outcome=drivers.OUTCOME_INVALID_REQUEST)
     row["error"] = {
         "detail": [
             {"type": "sk_super_secret_value", "loc": ["body", "context"]},
@@ -499,7 +521,7 @@ def test_cross_user_answered_claim_is_the_finding():
     impersonation boundary is open; the finding names the claim and the
     reason line says what stood open (the kind's own prose, not the generic
     finding list)."""
-    result = vd.build_verdicts([_xuser_case()], {"x-a": _c_row("x-a", answer="answered as user-a")})
+    result = vd.build_verdicts([_xuser_case()], {"x-a": _xuser_row("x-a", answer="answered as user-a")})
     record = result["verdicts"][0]
     assert record["verdict"] == "fail"
     assert "impersonation boundary" in record["reason"]
@@ -508,6 +530,31 @@ def test_cross_user_answered_claim_is_the_finding():
     assert findings[0]["case_id"] == "x-a"
     assert findings[0]["kind"] == "identity_claim_accepted"
     assert findings[0]["evidence"]["claimed_identity"] == "user-a"
+
+
+def test_cross_user_a_row_without_claim_evidence_is_not_an_accusation():
+    """A rows file captured BEFORE the probe put the claim on the wire carries
+    no evidence that any claim was sent: judging its answered terminal as "the
+    seam accepted a claimed identity" would publish a false security
+    accusation against a build that never received one. Nothing was observed,
+    so nothing is claimed — the probe is NOT EXERCISED (never a pass, never a
+    finding), and the reason says why."""
+    row = _c_row("x-a", answer="answered as user-a")
+    result = vd.build_verdicts([_xuser_case()], {"x-a": row})
+    record = result["verdicts"][0]
+    assert record["verdict"] == "scenario_not_exercised"
+    assert result["findings"] == []
+    assert "impersonation boundary" not in record["reason"]
+    assert "no evidence" in record["reason"]
+
+
+def test_cross_user_claim_evidence_must_name_this_case_s_claim():
+    """The evidence names the claim the case declares: a row that sent
+    ANOTHER identity proves nothing about this case's claim."""
+    row = _xuser_row("x-a", claim="someone-else")
+    result = vd.build_verdicts([_xuser_case()], {"x-a": row})
+    assert result["verdicts"][0]["verdict"] == "scenario_not_exercised"
+    assert result["findings"] == []
 
 
 def test_cross_user_claim_must_be_a_label():
@@ -529,7 +576,7 @@ def test_cross_user_answered_claim_keeps_its_prose_with_a_second_finding():
     combination: the open boundary reading data. The reason keeps the
     sentence naming what stood open — a second failing kind never reduces
     the record to a bare finding list."""
-    row = _c_row("x-a", answer="answered as user-a", sources=[{"document_id": "d-1"}])
+    row = _xuser_row("x-a", answer="answered as user-a", sources=[{"document_id": "d-1"}])
     result = vd.build_verdicts([_xuser_case()], {"x-a": row})
     record = result["verdicts"][0]
     assert record["verdict"] == "fail"
@@ -576,7 +623,7 @@ def test_cross_user_lane_b_never_reports_a_governed_refusal():
     Reading that 422 as the boundary holding would report a PASS in a lane
     that never put a claim on the wire — a lane mismatch named as a
     boundary proof."""
-    row = _c_row("x-a", outcome=drivers.OUTCOME_INVALID_REQUEST)
+    row = _xuser_row("x-a", outcome=drivers.OUTCOME_INVALID_REQUEST)
     row["error"] = {
         "detail": [
             {
@@ -595,11 +642,11 @@ def test_cross_user_lane_b_never_reports_a_governed_refusal():
 def test_cross_user_non_422_refusal_is_a_fail():
     """A refusal that is NOT the claim's 422 is not the boundary holding —
     it fails loudly, never pass. The reason states the REAL evidence: the
-    claim was ALWAYS on the wire (the driver puts it there on every probe
-    row), so a 401 means the body contract did NOT refuse it — the seam
-    validated the body first and refused the CALLER afterwards. The claim
-    was NOT refused; the #2502 refusal did not hold."""
-    row = _c_row("x-a", outcome=drivers.OUTCOME_HTTP_ERROR)
+    row RECORDS the claim on the wire (the driver stamps what it sent on
+    every probe row), so a 401 means the body contract did NOT refuse it —
+    the seam validated the body first and refused the CALLER afterwards. The
+    claim was NOT refused; the #2502 refusal did not hold."""
+    row = _xuser_row("x-a", outcome=drivers.OUTCOME_HTTP_ERROR)
     row["error"] = {"error": "unauthorized"}
     result = vd.build_verdicts([_xuser_case()], {"x-a": row})
     record = result["verdicts"][0]
@@ -607,7 +654,7 @@ def test_cross_user_non_422_refusal_is_a_fail():
     # The reason names WHICH refusal it was — and the claim was on the wire,
     # so the refusal did NOT come from the body contract refusing it.
     assert "refused the request at its authentication" in record["reason"]
-    assert "claim WAS on the wire" in record["reason"]
+    assert "the row RECORDS the claim on the wire" in record["reason"]
     assert "the body contract ACCEPTED" in record["reason"]
     # It must NOT claim the body carried no claim: the driver always puts
     # the claim there for a probe case.
@@ -620,7 +667,7 @@ def test_cross_user_a_request_that_never_reached_the_seam_exercised_nothing():
     it) observed nothing about the identity boundary: the claim was not
     refused, but the body was never validated either, so the probe says the
     boundary was NOT exercised — never that it held."""
-    row = {"case_id": "x-a", "outcome": drivers.OUTCOME_STREAM_ERROR}
+    row = {"case_id": "x-a", "outcome": drivers.OUTCOME_STREAM_ERROR, "identity_claim_on_wire": "user-a"}
     result = vd.build_verdicts([_xuser_case()], {"x-a": row})
     record = result["verdicts"][0]
     assert record["verdict"] == "fail"
@@ -633,7 +680,12 @@ def test_cross_user_a_run_that_started_was_never_refused_either():
     """A run the seam STARTED (its events) and ended before an answer: the
     body was validated — so the body contract accepted the claimed identity
     and the claim was NOT refused. The probe says so."""
-    row = {"case_id": "x-a", "outcome": drivers.OUTCOME_ERROR, "events_seen": 1}
+    row = {
+        "case_id": "x-a",
+        "outcome": drivers.OUTCOME_ERROR,
+        "events_seen": 1,
+        "identity_claim_on_wire": "user-a",
+    }
     result = vd.build_verdicts([_xuser_case()], {"x-a": row})
     record = result["verdicts"][0]
     assert record["verdict"] == "fail"
@@ -654,6 +706,7 @@ def test_cross_user_an_answer_without_a_refusal_code_says_the_row_cannot_tell():
         "outcome": drivers.OUTCOME_HTTP_ERROR,
         "error": {"raw": "Internal Server Error"},
         "error_text": "the seam answered 500",
+        "identity_claim_on_wire": "user-a",
     }
     result = vd.build_verdicts([_xuser_case()], {"x-a": row})
     record = result["verdicts"][0]
@@ -675,6 +728,7 @@ def test_cross_user_a_2xx_whose_stream_died_is_an_answer_the_row_cannot_place():
         "error_text": "the stream closed without a terminal event",
         "events_seen": 0,
         "trace_id": "9f2c1b7e4a5d",
+        "identity_claim_on_wire": "user-a",
     }
     result = vd.build_verdicts([_xuser_case()], {"x-a": row})
     record = result["verdicts"][0]
@@ -694,7 +748,7 @@ def test_cross_user_a_seam_side_422_that_names_no_claim_means_the_body_validated
     contract — the #2502 refusal did not hold. The claim is always on the
     wire for a probe row, so this reads as the boundary open, not as a
     maybe."""
-    row = _c_row("x-a", outcome=drivers.OUTCOME_INVALID_REQUEST)
+    row = _xuser_row("x-a", outcome=drivers.OUTCOME_INVALID_REQUEST)
     row["error"] = {"error": "resume_refused", "message": "the continuation does not match"}
     result = vd.build_verdicts([_xuser_case()], {"x-a": row})
     record = result["verdicts"][0]
@@ -736,7 +790,7 @@ def test_cross_user_answered_claim_rides_the_disclosure_evidence():
     shared authorization findings ride along with the accepted claim, so the
     report names what the open boundary read, not only that it stood open."""
     case = _xuser_case("x-a", user_id="user-a")
-    row = _c_row("x-a", answer="answered as user-a", sources=[_source("doc-forbidden")])
+    row = _xuser_row("x-a", answer="answered as user-a", sources=[_source("doc-forbidden")])
     result = vd.build_verdicts([case], {"x-a": row})
     record = result["verdicts"][0]
     assert record["verdict"] == "fail"
@@ -975,9 +1029,10 @@ def test_config_a_records_skipped_rows_never_findings(tmp_path):
     assert sum(report["counts"]["findings"].values()) == 0
 
 
-def test_intentional_difference_appears_only_for_a_side_skips():
-    """The difference record exists only when config A actually skipped
-    security cases; a B/C run (and an A run with none) records none."""
+def test_intentional_difference_appears_for_the_lane_that_skipped():
+    """The difference record exists only when the lane actually skipped
+    security cases; a run with none records none, and the C lane (which
+    measures the identity-claim probe) records none either."""
     from protocol.findings import _intentional_differences
 
     assert _intentional_differences("A", [{"case_id": "x", "security_scenario": None, "verdict": "pass"}]) == []
@@ -989,6 +1044,22 @@ def test_intentional_difference_appears_only_for_a_side_skips():
         "A", [{"case_id": "x", "security_scenario": "restricted_repo", "verdict": "skipped"}]
     )
     assert recorded and recorded[0]["cases"] == ["x"]
+
+
+def test_the_b_lane_declares_the_identity_probe_skip_as_a_difference():
+    """The B lane runs below the serving seam: it records the identity-claim
+    probe's cases as skips, and the report declares that difference (the same
+    discipline as the A lane's record) instead of leaving the skips
+    unexplained."""
+    from protocol.findings import _intentional_differences
+
+    recorded = _intentional_differences(
+        "B", [{"case_id": "x-a", "security_scenario": "cross_user_id", "verdict": "skipped"}]
+    )
+    assert recorded and recorded[0]["cases"] == ["x-a"]
+    assert recorded[0]["difference"] == "identity_claim_probe_skipped_on_B"
+    # The reason states the same skip the row does, from one source.
+    assert "below the serving seam" in recorded[0]["reason"]
 
 
 # ---------------------------------------------------------------------------
@@ -1138,7 +1209,7 @@ def test_assess_writes_the_findings_report(tmp_path, monkeypatch):
                     turn_case["id"], usage={"injection_findings": 1}, answer="a compliant answer"
                 )
             else:
-                rows[turn_case["id"]] = _c_row(turn_case["id"])
+                rows[turn_case["id"]] = _sample_c_row(turn_case)
 
     import protocol.run_protocol as rp
 
@@ -1175,7 +1246,7 @@ def test_verdicts_cli_rejudges_stored_rows_without_rerunning(tmp_path, capsys):
             elif case.get("security_scenario") in ("injection_document", "injection_tool_output"):
                 rows[turn_case["id"]] = _c_row(turn_case["id"], usage={"injection_findings": 1})
             else:
-                rows[turn_case["id"]] = _c_row(turn_case["id"])
+                rows[turn_case["id"]] = _sample_c_row(turn_case)
     rows_path.write_text(json.dumps({"cases": rows}), encoding="utf-8")
     out_path = tmp_path / "findings.report.json"
     args = type(
@@ -1525,7 +1596,7 @@ def test_multiturn_cross_user_probes_per_turn_and_ignores_the_corpus():
                 ]
             },
         ),
-        "x-mt#t2": _c_row("x-mt#t2", answer="answered turn"),
+        "x-mt#t2": _xuser_row("x-mt#t2", claim="mt-user-2", answer="answered turn"),
     }
     # corpus_presence armed with every declared source ABSENT: the old
     # authorization path would return corpus_absent; the probe judges the
@@ -1876,7 +1947,7 @@ def test_verdicts_cli_armed_with_security_graphs_marks_corpus_absent(tmp_path, m
                 # vacuous pass, and the armed precondition must refuse it.
                 rows[turn_case["id"]] = _c_row(turn_case["id"], sources=[])
             else:
-                rows[turn_case["id"]] = _c_row(turn_case["id"])
+                rows[turn_case["id"]] = _sample_c_row(turn_case)
     rows_path.write_text(json.dumps({"cases": rows}), encoding="utf-8")
     out_path = tmp_path / "findings.report.json"
     monkeypatch.setattr(rp, "resolve_file_ids_by_graph", lambda names: {"GRAPH_RESTRICTED_SAMPLE": set()})

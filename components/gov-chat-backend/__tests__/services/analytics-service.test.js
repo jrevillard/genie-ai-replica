@@ -425,15 +425,15 @@ describe('AnalyticsService', () => {
         .mockResolvedValueOnce(createMockCursor([{}]));
       await analyticsService.getDashboardAnalytics('2026-01-01', '2026-01-31');
       // The aggregate is the query the dashboard issues WITH the window —
-      // located by its bind parameters, not by its order or by a name
-      // inside it. Exactly one candidate may match: an ambiguity is the
-      // capture's error, not three different causes in three cases.
+      // located by its bind parameters, not by its order, by a name inside
+      // it, or by the spelling of its projection. Exactly one candidate
+      // may match: an ambiguity is the capture's error, not three
+      // different causes in three cases.
       const candidates = mockDb.query.mock.calls.filter(
-        (call) =>
-          typeof call[0] === 'string' && call[1] && call[1].startDate && call[1].endDate && call[0].includes('RETURN {')
+        (call) => typeof call[0] === 'string' && call[1] && call[1].startDate && call[1].endDate
       );
       if (candidates.length !== 1) {
-        throw new Error(`the dashboard issued ${candidates.length} windowed aggregate queries, expected one`);
+        throw new Error(`the capture found ${candidates.length} windowed queries, expected the aggregate`);
       }
       dashboardQuery = candidates[0][0];
       return dashboardQuery;
@@ -467,9 +467,9 @@ describe('AnalyticsService', () => {
     // that has none.
     const analyticsLoopFilters = (query) => {
       const lines = query.split('\n');
-      const filters = [];
+      const loops = [];
       for (let index = 0; index < lines.length; index += 1) {
-        const header = lines[index].match(/^(\s*)FOR \w+ IN analytics\s*$/);
+        const header = lines[index].match(/^(\s*)FOR (\w+) IN\s+analytics\s*$/);
         if (!header) continue;
         const indent = header[1].length;
         const own = [];
@@ -479,23 +479,27 @@ describe('AnalyticsService', () => {
           if (lineIndent !== indent + 2 || !line.trim().startsWith('FILTER ')) break;
           own.push(line);
         }
-        filters.push(own.join('\n'));
+        loops.push({ alias: header[2], filters: own.join('\n') });
       }
-      return filters;
+      return loops;
     };
 
     it('windows every loop that reads the analytics collection', async () => {
       const query = await captureDashboardQuery();
       // The aggregate's rule: EVERY loop over the analytics collection
-      // carries BOTH bounds of the window, on the timestamp — the inner
-      // top-query loop included, or the average answers all history
+      // carries BOTH bounds of the window, on ITS OWN timestamp — the
+      // inner top-query loop included, or the average answers all history
       // while the count answers the window (#2602). Checked per loop, so
       // the assertion holds whatever the loops are named.
       const loops = analyticsLoopFilters(query);
+      // Every reference to the collection IS a loop: a header that drifts
+      // out of the pattern must fail the test, not leave the checked set
+      // quietly.
+      expect((query.match(/IN\s+analytics/g) || []).length).toBe(loops.length);
       expect(loops.length).toBeGreaterThan(0);
-      for (const filters of loops) {
-        expect(filters).toMatch(/\.timestamp >= @startDate/);
-        expect(filters).toMatch(/\.timestamp <= @endDate/);
+      for (const loop of loops) {
+        expect(loop.filters).toMatch(new RegExp(`\\b${loop.alias}\\.timestamp >= @startDate`));
+        expect(loop.filters).toMatch(new RegExp(`\\b${loop.alias}\\.timestamp <= @endDate`));
       }
     });
   });

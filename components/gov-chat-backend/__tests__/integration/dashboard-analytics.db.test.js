@@ -59,7 +59,8 @@ const describeWithDatabase = TEST_URL ? describe : describe.skip;
 
 // The window the dashboard is asked about, and the documents that answer
 // it: two queries of the SAME text inside the window, one query of the
-// same text OUTSIDE it, and two feedback rows inside the window.
+// same text OUTSIDE it — one before the window and one after it — and
+// two feedback rows inside the window.
 const WINDOW_START = '2026-06-01T00:00:00.000Z';
 const WINDOW_END = '2026-06-30T23:59:59.999Z';
 const QUERY_TEXT = 'How do I register?';
@@ -172,8 +173,8 @@ describeWithDatabase('the dashboard aggregate (against a real ArangoDB)', () => 
   it('averages the response times of the window, not of all history', () => {
     expect(dashboard.topQueries).toHaveLength(1);
     expect(dashboard.topQueries[0].count).toBe(2);
-    // (100 + 200) / 2 — the out-of-window 5000 ms row of the same text
-    // must not enter the average.
+    // (100 + 200) / 2 — the two out-of-window 5000 ms rows of the same
+    // text must not enter the average.
     expect(dashboard.topQueries[0].avgTime).toBe(150);
   });
 });

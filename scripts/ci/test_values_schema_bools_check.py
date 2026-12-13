@@ -1,0 +1,519 @@
+#!/usr/bin/env python3
+# Copyright (C) 2026 International Telecommunication Union (ITU)
+# SPDX-License-Identifier: Apache-2.0
+"""Unit tests for the values/schema booleans gate (main()).
+
+The gate answers TWO questions about the same chart:
+
+  1. does values.schema.json type every boolean leaf of values.yaml (the
+     protection against Helm's strict `not`/`and`/`ternary`)? and
+  2. does the schema still admit the STRING half on every knob the
+     `boolEnvValue` helper serves?
+
+The second question is the class contract the widened `["boolean",
+"string"]` types exist for (#2433): the helper maps a values entry onto
+the string a service reads, so a knob it serves must accept the quoted
+"true" / "false" spelling the compose parity uses. A schema typed
+`"boolean"` alone refuses that spelling at render time, and the operator
+gets a message naming a template instead of their value.
+
+The served knobs are DISCOVERED from the templates, not listed by hand:
+a hand-written list drifts the moment a template binds a new root, and a
+knob the gate does not know about is a knob the gate does not protect.
+Every test below builds a small chart whose templates bind their roots
+in the shapes the real chart uses (a direct `.Values` chain, a chain of
+another variable, and an `index` call) and asserts the gate's own exit
+code and its own words.
+"""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+SCRIPT = Path(__file__).with_name("values-schema-bools-check.py")
+
+TEMPLATE = """\
+{{- $data := .Values.data | default dict -}}
+{{- $keycloak := $data.keycloak | default dict -}}
+{{- $opea := .Values.opea | default dict -}}
+{{- $opeaRetriever := index $opea "retriever" | default dict -}}
+env:
+  verifyEmail: {{ include "genieai-umbrella.boolEnvValue" (dict "value" $keycloak.verifyEmail "default" true) | quote }}
+  routeEnabled: {{ include "genieai-umbrella.boolEnvValue" (dict "value" $opeaRetriever.retrieverRouteEnabled "default" true) | quote }}
+"""
+
+VALUES = {
+    "data": {"keycloak": {"verifyEmail": True}},
+    "opea": {"retriever": {"retrieverRouteEnabled": True}},
+}
+
+
+def _schema(types, enums=None):
+    """A schema with the two served knobs, typed as asked."""
+    schema = {
+        "type": "object",
+        "properties": {
+            "data": {
+                "type": "object",
+                "properties": {
+                    "keycloak": {
+                        "type": "object",
+                        "properties": {
+                            "verifyEmail": {"type": types[0]},
+                        },
+                    }
+                },
+            },
+            "opea": {
+                "type": "object",
+                "properties": {
+                    "retriever": {
+                        "type": "object",
+                        "properties": {
+                            "retrieverRouteEnabled": {"type": types[1]},
+                        },
+                    }
+                },
+            },
+        },
+    }
+    for path, allowed in (enums or {}).items():
+        node = schema
+        parts = path.split(".")
+        for part in parts[:-1]:
+            node = node["properties"][part]
+        node["properties"][parts[-1]]["enum"] = allowed
+    return schema
+
+
+def _chart(tmp_path, types, template=TEMPLATE, enums=None):
+    """A chart whose two served knobs carry the given schema types."""
+    chart = tmp_path / "chart"
+    (chart / "templates").mkdir(parents=True)
+    (chart / "values.yaml").write_text(yaml.safe_dump(VALUES), encoding="utf-8")
+    (chart / "values.schema.json").write_text(
+        json.dumps(_schema(types, enums)), encoding="utf-8"
+    )
+    (chart / "templates" / "service.yaml").write_text(template, encoding="utf-8")
+    return chart
+
+
+def _run(chart):
+    """The gate's own verdict: (exit code, its output)."""
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT),
+            str(chart / "values.yaml"),
+            str(chart / "values.schema.json"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return proc.returncode, proc.stdout.strip()
+
+
+def test_the_widened_knobs_are_accepted(tmp_path):
+    """The shipped shape: the served knobs are typed ["boolean",
+    "string"], so both spellings render."""
+    code, output = _run(_chart(tmp_path, (["boolean", "string"], ["boolean", "string"])))
+    assert code == 0
+    assert "admits the string half (2 knobs: 2 typed by the schema" in output
+
+
+def test_a_served_knob_typed_boolean_only_is_refused(tmp_path):
+    """The defect the class contract exists to prevent: a knob the
+    helper serves, typed `"boolean"` alone, refuses the quoted "true" /
+    "false" at render time — the operator gets a message naming a
+    template instead of their value. The gate refuses the schema."""
+    code, output = _run(_chart(tmp_path, ("boolean", ["boolean", "string"])))
+    assert code == 1
+    assert "data.keycloak.verifyEmail" in output
+    assert "refuses the string half" in output
+
+
+def test_a_served_knob_typed_boolean_without_string_is_refused(tmp_path):
+    """A type LIST that holds boolean but not string refuses the string
+    half exactly as a bare `"boolean"` does — the list spelling is not a
+    loophole."""
+    code, output = _run(_chart(tmp_path, (["boolean"], ["boolean", "string"])))
+    assert code == 1
+    assert "data.keycloak.verifyEmail" in output
+
+
+def test_a_served_knob_the_schema_does_not_type_is_not_reported_as_narrowed(
+    tmp_path,
+):
+    """An untyped knob accepts every spelling, so there is nothing to
+    refuse: the gate leaves it alone."""
+    chart = _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]))
+    schema = json.loads((chart / "values.schema.json").read_text(encoding="utf-8"))
+    del schema["properties"]["data"]["properties"]["keycloak"]["properties"][
+        "verifyEmail"
+    ]
+    (chart / "values.schema.json").write_text(json.dumps(schema), encoding="utf-8")
+    # The knob is a boolean leaf of values.yaml, so the FIRST half of
+    # the gate now reports it as untyped — the string half has nothing
+    # to say about it.
+    code, output = _run(chart)
+    assert code == 1
+    assert "data.keycloak.verifyEmail" in output
+    assert "refuses the string half" not in output
+
+
+def test_a_call_site_whose_root_cannot_be_resolved_fails_loudly(tmp_path):
+    """A knob the gate cannot name is a knob the gate cannot check. The
+    call site binds its root in a shape the resolver does not know, so
+    the gate says so instead of passing over it."""
+    template = (
+        "{{- $weird := printf \"%s\" .Values.data -}}\n"
+        'env: {{ include "genieai-umbrella.boolEnvValue" (dict "value" $weird.verifyEmail "default" true) | quote }}\n'
+    )
+    code, output = _run(
+        _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), template)
+    )
+    assert code == 1
+    assert "could not be resolved" in output
+
+
+def test_a_call_site_in_a_go_comment_is_not_a_served_knob(tmp_path):
+    """A helper call named in a comment documents the mechanism; it
+    serves nothing. The gate must not read it as a knob it cannot
+    check."""
+    template = (
+        "{{/* include \"genieai-umbrella.boolEnvValue\" (dict \"value\" "
+        "$ghost.knob \"default\" true) */}}\n"
+        "{{- $data := .Values.data | default dict -}}\n"
+        "{{- $keycloak := $data.keycloak | default dict -}}\n"
+        'env: {{ include "genieai-umbrella.boolEnvValue" (dict "value" $keycloak.verifyEmail "default" true) | quote }}\n'
+    )
+    code, output = _run(
+        _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), template)
+    )
+    assert code == 0
+    assert "admits the string half (1 knobs: 1 typed by the schema" in output
+
+
+@pytest.mark.parametrize(
+    "types",
+    [
+        ("boolean", ["boolean", "string"]),
+        (["boolean"], ["boolean", "string"]),
+        (["boolean", "string"], "boolean"),
+    ],
+)
+def test_a_narrowed_knob_fails_wherever_it_sits(tmp_path, types):
+    """Both served knobs are checked: narrowing either one fails."""
+    code, output = _run(_chart(tmp_path, types))
+    assert code == 1
+    assert "refuses the string half" in output
+
+
+def test_a_call_site_whose_value_is_an_index_call_is_resolved(tmp_path):
+    """`(index $x "y")` is a legal Helm spelling of `$x.y`, and Helm
+    renders it. The gate resolves it like the resolver resolves it for
+    a binding: a scan that refused the spelling would turn a chart Helm
+    renders fine into a red pipeline, with no remedy but editing the
+    gate."""
+    template = (
+        "{{- $data := .Values.data | default dict -}}\n"
+        "{{- $keycloak := $data.keycloak | default dict -}}\n"
+        'env: {{ include "genieai-umbrella.boolEnvValue" (dict "value" '
+        '(index $keycloak "verifyEmail") "default" true) | quote }}\n'
+    )
+    code, output = _run(
+        _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), template)
+    )
+    assert code == 0
+    assert "admits the string half (1 knobs" in output
+
+
+def test_a_call_site_whose_value_is_computed_fails_loudly(tmp_path):
+    """A knob the scan cannot name is a knob the scan cannot check. The
+    call site computes its value instead of naming a values path, and
+    the gate says so instead of passing over the knob behind it."""
+    template = (
+        "{{- $data := .Values.data | default dict -}}\n"
+        "{{- $keycloak := $data.keycloak | default dict -}}\n"
+        'env: {{ include "genieai-umbrella.boolEnvValue" (dict "value" '
+        '(printf "%s" $keycloak.verifyEmail) "default" true) | quote }}\n'
+    )
+    code, output = _run(
+        _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), template)
+    )
+    assert code == 1
+    assert "cannot name" in output
+
+
+def test_a_call_site_without_a_dict_fails_loudly(tmp_path):
+    """A spelling the scan does not know is still SEEN: the mention
+    alone is enough to fail the gate. A call site the scan silently
+    skipped would be a knob the gate does not protect."""
+    template = (
+        "{{- $data := .Values.data | default dict -}}\n"
+        "{{- $keycloak := $data.keycloak | default dict -}}\n"
+        'env: {{ include "genieai-umbrella.boolEnvValue" $keycloak.verifyEmail }}\n'
+    )
+    code, output = _run(
+        _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), template)
+    )
+    assert code == 1
+    assert "cannot read" in output
+
+
+def test_a_root_bound_to_the_whole_tree_resolves_to_the_leaf(tmp_path):
+    """A root bound to `.Values` itself names the whole tree, and the
+    leaf after it is the values path. The gate must not read the
+    leading dot as part of the path: such a path matches no schema
+    node, and a node that matches nothing looks like an untyped one —
+    which would EXEMPT the knob from the rule instead of applying it."""
+    template = (
+        "{{- $all := .Values -}}\n"
+        'env: {{ include "genieai-umbrella.boolEnvValue" (dict "value" '
+        '$all.data.keycloak.verifyEmail "default" true) | quote }}\n'
+    )
+    code, output = _run(_chart(tmp_path, ("boolean", ["boolean", "string"]), template))
+    assert code == 1
+    assert "data.keycloak.verifyEmail" in output
+    assert "refuses the string half" in output
+
+
+def test_a_rebinding_inside_a_closed_block_does_not_shadow_the_outer_one(tmp_path):
+    """A variable declared inside a block is out of scope once that
+    block ends — Go resolves the outer binding there. The gate must
+    resolve the same one, or it checks a values path the template
+    never reads (and exempts the knob that path does not name)."""
+    template = (
+        "{{- $data := .Values.data | default dict -}}\n"
+        "{{- $keycloak := $data.keycloak | default dict -}}\n"
+        "{{- if .Values.enabled -}}\n"
+        "{{- $keycloak := .Values.other | default dict -}}\n"
+        "{{- end -}}\n"
+        'env: {{ include "genieai-umbrella.boolEnvValue" (dict "value" '
+        '$keycloak.verifyEmail "default" true) | quote }}\n'
+    )
+    code, output = _run(
+        _chart(tmp_path, ("boolean", ["boolean", "string"]), template)
+    )
+    assert code == 1
+    assert "data.keycloak.verifyEmail" in output
+    assert "refuses the string half" in output
+
+
+def test_a_served_knob_the_schema_refuses_outright_is_refused(tmp_path):
+    """A path the schema does not type and an ancestor that forbids
+    additional properties are DIFFERENT things: Helm accepts any
+    spelling where the schema says nothing, and refuses every spelling
+    where the schema forbids extra properties. A knob Helm refuses
+    admits neither half, so the gate must not certify it."""
+    chart = _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]))
+    schema = json.loads((chart / "values.schema.json").read_text(encoding="utf-8"))
+    keycloak = schema["properties"]["data"]["properties"]["keycloak"]
+    del keycloak["properties"]["verifyEmail"]
+    keycloak["additionalProperties"] = False
+    (chart / "values.schema.json").write_text(json.dumps(schema), encoding="utf-8")
+    code, output = _run(chart)
+    assert code == 1
+    assert "refuses outright" in output
+    assert "data.keycloak.verifyEmail" in output
+
+
+def test_a_served_knob_the_schema_does_not_type_is_not_counted_as_typed(tmp_path):
+    """The success line must not count a knob the schema says nothing
+    about as VERIFIED: Helm admits any spelling there, but the schema
+    did not check it. The knob here is served by a template and is not
+    a boolean leaf of values.yaml at all, so the schema never had to
+    type it."""
+    template = (
+        "{{- $data := .Values.data | default dict -}}\n"
+        "{{- $keycloak := $data.keycloak | default dict -}}\n"
+        "env:\n"
+        '  verifyEmail: {{ include "genieai-umbrella.boolEnvValue" (dict "value" '
+        '$keycloak.verifyEmail "default" true) | quote }}\n'
+        '  smtpEnabled: {{ include "genieai-umbrella.boolEnvValue" (dict "value" '
+        '$keycloak.smtpEnabled "default" true) | quote }}\n'
+    )
+    code, output = _run(
+        _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), template)
+    )
+    assert code == 0
+    assert "admits the string half (2 knobs: 1 typed by the schema" in output
+
+
+def test_a_call_site_whose_arguments_hold_a_closing_parenthesis_is_read(tmp_path):
+    """A quoted argument may hold a closing parenthesis: `dict "note"
+    "a) b" "value" $root.leaf` renders fine under Helm. A scan that
+    stopped at the first `)` read a truncated expression and refused a
+    spelling Helm renders fine."""
+    template = (
+        "{{- $data := .Values.data | default dict -}}\n"
+        "{{- $keycloak := $data.keycloak | default dict -}}\n"
+        'env: {{ include "genieai-umbrella.boolEnvValue" (dict "note" "a) b" '
+        '"value" $keycloak.verifyEmail "default" true) | quote }}\n'
+    )
+    code, output = _run(
+        _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), template)
+    )
+    assert code == 0
+    assert "admits the string half (1 knobs" in output
+
+
+def test_a_call_site_whose_argument_is_a_raw_string_is_read(tmp_path):
+    """Go has two string forms, and a backtick string is a legal Helm
+    spelling: `dict "value" $root.leaf "note" `x)`` renders fine. A scan
+    that only knew the quoted form would read the `)` inside it as the
+    call's end."""
+    template = (
+        "{{- $data := .Values.data | default dict -}}\n"
+        "{{- $keycloak := $data.keycloak | default dict -}}\n"
+        'env: {{ include "genieai-umbrella.boolEnvValue" (dict "value" '
+        '$keycloak.verifyEmail "note" `x)` "default" true) | quote }}\n'
+    )
+    code, output = _run(
+        _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), template)
+    )
+    assert code == 0
+    assert "admits the string half (1 knobs" in output
+
+
+def test_a_call_site_whose_value_indexes_a_dict_fails_loudly(tmp_path):
+    """`(index $x (dict "k" "v"))` indexes with a MAP, and Helm rejects it
+    ("value has type map[string]interface {}; should be string"). The
+    gate must not map it to a values path and pass: it cannot name it,
+    and it says so."""
+    template = (
+        "{{- $data := .Values.data | default dict -}}\n"
+        "{{- $keycloak := $data.keycloak | default dict -}}\n"
+        'env: {{ include "genieai-umbrella.boolEnvValue" (dict "value" '
+        '(index $keycloak (dict "k" "verifyEmail")) "default" true) | quote }}\n'
+    )
+    code, output = _run(
+        _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), template)
+    )
+    assert code == 1
+    assert "cannot name" in output
+
+
+def test_a_served_knob_typed_through_a_reference_to_a_boolean_is_refused(tmp_path):
+    """Helm resolves a `$ref` before it validates, so a knob typed
+    through a reference to a boolean-only definition refuses the quoted
+    spelling exactly as a directly typed one does."""
+    chart = _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]))
+    schema = json.loads((chart / "values.schema.json").read_text(encoding="utf-8"))
+    schema["definitions"] = {"flag": {"type": "boolean"}}
+    schema["properties"]["data"]["properties"]["keycloak"]["properties"][
+        "verifyEmail"
+    ] = {"$ref": "#/definitions/flag"}
+    (chart / "values.schema.json").write_text(json.dumps(schema), encoding="utf-8")
+    code, output = _run(chart)
+    assert code == 1
+    assert "data.keycloak.verifyEmail" in output
+    assert "refuses the string half" in output
+
+
+def test_a_served_knob_the_schema_only_describes_is_not_counted_as_typed(tmp_path):
+    """A node that carries only a description says nothing about the
+    value it holds: Helm accepts any spelling there, so the knob is
+    admitted — but the schema did not type it, and the count must not
+    claim it did."""
+    template = (
+        "{{- $data := .Values.data | default dict -}}\n"
+        "{{- $keycloak := $data.keycloak | default dict -}}\n"
+        "env:\n"
+        '  verifyEmail: {{ include "genieai-umbrella.boolEnvValue" (dict "value" '
+        '$keycloak.verifyEmail "default" true) | quote }}\n'
+        '  smtpEnabled: {{ include "genieai-umbrella.boolEnvValue" (dict "value" '
+        '$keycloak.smtpEnabled "default" true) | quote }}\n'
+    )
+    chart = _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), template)
+    schema = json.loads((chart / "values.schema.json").read_text(encoding="utf-8"))
+    schema["properties"]["data"]["properties"]["keycloak"]["properties"][
+        "smtpEnabled"
+    ] = {"description": "whether the smtp relay is on"}
+    (chart / "values.schema.json").write_text(json.dumps(schema), encoding="utf-8")
+    code, output = _run(chart)
+    assert code == 0
+    assert "admits the string half (2 knobs: 1 typed by the schema" in output
+
+
+def test_a_served_knob_whose_enum_refuses_the_spelling_is_refused(tmp_path):
+    """An enum is the tighter constraint of the two: a node typed
+    "string" whose enum holds other strings still refuses the quoted
+    "true" / "false" the helper produces, so the gate refuses it too."""
+    code, output = _run(
+        _chart(
+            tmp_path,
+            (["boolean", "string"], ["boolean", "string"]),
+            enums={"data.keycloak.verifyEmail": ["enabled", "disabled"]},
+        )
+    )
+    assert code == 1
+    assert "data.keycloak.verifyEmail" in output
+    assert "refuses the string half" in output
+
+
+def test_a_rebinding_inside_a_nested_block_does_not_shadow_the_outer_one(tmp_path):
+    """A declaration's scope is the block it was DECLARED in — the
+    innermost enclosing one. A rebinding inside a NESTED block goes out
+    of scope at that block's `{{end}}`, and Go resolves the outer
+    binding after it. The gate must resolve the same one: the shadowed
+    path names a different knob, and a knob the gate checks by mistake
+    is a knob it does not protect."""
+    template = (
+        "{{- $data := .Values.data | default dict -}}\n"
+        "{{- $keycloak := $data.keycloak | default dict -}}\n"
+        "{{- if .Values.enabled -}}\n"
+        "{{- if .Values.other -}}\n"
+        "{{- $keycloak := .Values.other | default dict -}}\n"
+        "{{- end -}}\n"
+        'env: {{ include "genieai-umbrella.boolEnvValue" (dict "value" '
+        '$keycloak.verifyEmail "default" true) | quote }}\n'
+        "{{- end -}}\n"
+    )
+    code, output = _run(
+        _chart(tmp_path, ("boolean", ["boolean", "string"]), template)
+    )
+    assert code == 1
+    assert "data.keycloak.verifyEmail" in output
+    assert "refuses the string half" in output
+
+
+def test_a_served_knob_whose_enum_is_capitalised_is_refused(tmp_path):
+    """Helm's enum matching is case-sensitive: an enum of
+    ["True","False"] refuses the quoted "true" the helper produces,
+    while the gate's case-insensitive match let it through."""
+    code, output = _run(
+        _chart(
+            tmp_path,
+            (["boolean", "string"], ["boolean", "string"]),
+            enums={"data.keycloak.verifyEmail": ["True", "False"]},
+        )
+    )
+    assert code == 1
+    assert "data.keycloak.verifyEmail" in output
+    assert "refuses the string half" in output
+
+
+def test_a_helper_defined_across_lines_is_not_a_call_site(tmp_path):
+    """A `define` whose name sits on the next line is still a
+    definition — reading it as a call site would fail the gate on a
+    legal spelling."""
+    template = (
+        "{{- define\n"
+        '  "genieai-umbrella.boolEnvValue" -}}\n'
+        "{{- end -}}\n"
+        "{{- $data := .Values.data | default dict -}}\n"
+        "{{- $keycloak := $data.keycloak | default dict -}}\n"
+        'env: {{ include "genieai-umbrella.boolEnvValue" (dict "value" '
+        '$keycloak.verifyEmail "default" true) | quote }}\n'
+    )
+    code, output = _run(
+        _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), template)
+    )
+    assert code == 0
+    assert "admits the string half (1 knobs: 1 typed by the schema" in output

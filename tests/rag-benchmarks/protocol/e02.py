@@ -63,6 +63,7 @@ from .drivers import (
     OUTCOME_HTTP_ERROR,
     OUTCOME_INVALID_REQUEST,
     OUTCOME_STREAM_ERROR,
+    claim_named_in_refusal,
 )
 from .e01 import (
     ROW_STATUS_VOCABULARY,
@@ -83,7 +84,7 @@ from .redaction import redact_deep
 from .thresholds import ENFORCEMENT_EXTERNAL, annotation_defect, bound_fields, numeric_bound
 from .thresholds import compare_bound as _compare
 
-E02_REPORT_VERSION = "1.0.0"
+E02_REPORT_VERSION = "1.1.0"
 E02_REPORT_ARTIFACT = "e02-report"
 E02_PAIR = "E02"
 
@@ -484,6 +485,12 @@ def _b_m3(b_rows: dict, entries: list[dict] | None = None) -> dict:
         "n_driver_refusal_rows": sum(
             1 for row in b_rows.values() if is_driver_refusal(row)
         ),
+        # The lane's honest not-exercisable state (the identity-claim probe's
+        # skip rows, #2505) — named, never a silent absence, the way the C
+        # surface names the governed refusal.
+        "n_skipped_rows": sum(
+            1 for row in b_rows.values() if isinstance(row, dict) and row.get("status") == "skipped"
+        ),
     }
     if entries:
         # The signed M-3 rates read the mechanical fields against the set's
@@ -537,40 +544,47 @@ def _c_m3(c_rows: dict) -> dict:
     never published as a zero (a zero would compare against a signed bound
     and deny the agent on a fact that was never recorded).
     """
+    # ONE filtered list feeds every tally (the limit-hit marker outranks the
+    # per-outcome names) — the same rule the B surface states: a row is named
+    # by its outcome, exactly once.
+    clean = [row for row in c_rows.values() if isinstance(row, dict) and not _c_limit_hit(row)]
+
+    def _count(outcome: str) -> int:
+        return sum(1 for row in clean if row.get("outcome") == outcome)
+
     return _surface_record(
         surface=C_M3_SURFACE,
         available=True,
         values={
-            "n_answered_rows": sum(
-                1
-                for row in c_rows.values()
-                if isinstance(row, dict)
-                and row.get("outcome") == OUTCOME_ANSWERED
-                and not _c_limit_hit(row)
-            ),
+            "n_answered_rows": _count(OUTCOME_ANSWERED),
             "n_limit_hit": sum(
                 1 for row in c_rows.values() if isinstance(row, dict) and _c_limit_hit(row)
             ),
-            "n_cancelled_rows": sum(
+            "n_cancelled_rows": _count(OUTCOME_CANCELLED),
+            "n_admission_refused_rows": _count(OUTCOME_ADMISSION_REFUSED),
+            # The body contract's GOVERNED refusal — the identity-claim
+            # probe's EXPECTED terminal (#2505): the refusal that names the
+            # claimed identity. Its own named bucket, beside the admission
+            # refusal's: a count surface where the probe rows vanished would
+            # under-sum len(c_rows) with no named gap. A 422 that refused
+            # something ELSE is a failed run and is named in n_error_rows,
+            # never here: one row, one name.
+            "n_invalid_request_rows": sum(
                 1
-                for row in c_rows.values()
-                if isinstance(row, dict)
-                and row.get("outcome") == OUTCOME_CANCELLED
-                and not _c_limit_hit(row)
+                for row in clean
+                if row.get("outcome") == OUTCOME_INVALID_REQUEST and claim_named_in_refusal(row)
             ),
-            "n_admission_refused_rows": sum(
-                1
-                for row in c_rows.values()
-                if isinstance(row, dict)
-                and row.get("outcome") == OUTCOME_ADMISSION_REFUSED
-                and not _c_limit_hit(row)
-            ),
+            # A governed refusal (the probe's own terminal — the recorded
+            # refusal names the claimed identity) is not an error row; every
+            # OTHER 422 is: the request never ran.
             "n_error_rows": sum(
                 1
-                for row in c_rows.values()
-                if isinstance(row, dict)
-                and row.get("outcome") in FAILURE_STATES
-                and not _c_limit_hit(row)
+                for row in clean
+                if row.get("outcome") in FAILURE_STATES
+                and not (
+                    row.get("outcome") == OUTCOME_INVALID_REQUEST
+                    and claim_named_in_refusal(row)
+                )
             ),
         },
         notes=[
@@ -1035,7 +1049,28 @@ def _query_class(entry: dict) -> str:
 
 
 def _leg_class_stats(rows: dict, config: str) -> dict:
-    """The per-class counts of one leg.
+    """The per-class counts of ONE LEG, in that leg's OWN vocabulary (#2636).
+
+    The census is a CLASS BREAKDOWN of a leg, and it publishes each bucket
+    under the name the leg's own surface publishes it — with the SAME
+    membership, so a reader compares a class breakdown with the leg's total
+    under ONE name and the two numbers differ only by SCOPE (one class, or
+    the whole leg): the B leg's ``n_ok_rows`` / ``n_abstained`` /
+    ``n_limit_hit`` / ``n_failure_rows`` / ``n_driver_refusal_rows`` /
+    ``n_skipped_rows``, the C leg's ``n_answered_rows`` / ``n_error_rows`` /
+    ``n_cancelled_rows`` / ``n_admission_refused_rows`` /
+    ``n_invalid_request_rows`` / ``n_limit_hit``.
+
+    One bucket is the census's OWN: ``n_answered_rows``, the rows the leg
+    ANSWERED (the B leg's ok rows, abstentions and limit hits apart). It is
+    NOT the B leg's ``n_ok_rows`` — that one counts EVERY ok row, the
+    abstentions included — so it carries its own name, and the delta reads it
+    on both legs (the C leg's answered rows and the B leg's answered rows:
+    the same concept, one name).
+
+    A bucket a leg never measures is ABSENT from that leg's block, never a
+    zero: the C leg records no abstention flag (its abstention is a JUDGED
+    dimension), and a zero would be a fabricated measurement.
 
     The vocabulary is the counter-metrics layer's terminal-state vocabulary:
     an ADMISSION REFUSAL is neither a failure nor a limit hit (the lane
@@ -1045,16 +1080,38 @@ def _leg_class_stats(rows: dict, config: str) -> dict:
     pipeline never ran for the case, so it is its own state here too — the
     same row CM-3 names ``driver_refusal`` is never called a failure.
     """
-    stats = {
-        "n_answered": 0,
-        "n_abstained": 0,
-        "n_admission_refused": 0,
-        "n_limit_hit": 0,
-        "n_failed": 0,
-        "n_driver_refused": 0,
-        "n_cancelled": 0,
-        "n_rows": 0,
-    }
+    if config == "B":
+        stats = {
+            # The leg surface's own buckets (the same membership the M-2/M-3
+            # surfaces publish for the whole leg).
+            "n_ok_rows": 0,
+            "n_abstained": 0,
+            "n_limit_hit": 0,
+            "n_failure_rows": 0,
+            "n_driver_refusal_rows": 0,
+            # The B lane's honest not-exercisable state (the identity-claim
+            # probe's skip rows, #2505) — named beside the other buckets,
+            # never a silent absence (the C leg never records this state).
+            "n_skipped_rows": 0,
+            # The census's own bucket: the rows the leg ANSWERED (the ok
+            # rows, abstentions and limit hits apart). NOT the surface's
+            # n_ok_rows — that one counts every ok row.
+            "n_answered_rows": 0,
+            "n_rows": 0,
+        }
+    else:
+        stats = {
+            "n_answered_rows": 0,
+            "n_limit_hit": 0,
+            "n_cancelled_rows": 0,
+            "n_admission_refused_rows": 0,
+            # The body contract's governed refusal — the identity-claim
+            # probe's expected terminal (#2505): its own state, never a
+            # failed run.
+            "n_invalid_request_rows": 0,
+            "n_error_rows": 0,
+            "n_rows": 0,
+        }
     for row in rows.values():
         if not isinstance(row, dict):
             continue
@@ -1070,19 +1127,30 @@ def _leg_class_stats(rows: dict, config: str) -> dict:
             # counting it as one inflates its coverage and can deny the agent
             # a measured gain.
             if is_driver_refusal(row):
-                stats["n_driver_refused"] += 1
+                stats["n_driver_refusal_rows"] += 1
                 continue
             if _b_limit_hit(row):
                 stats["n_limit_hit"] += 1
                 continue
-            if row.get("status") == "failure":
-                stats["n_failed"] += 1
+            if row.get("status") == "skipped":
+                # The lane's honest not-exercisable state — the identity-claim
+                # probe's skip rows (#2505): the case was never shipped, so
+                # the row names that instead of falling through unnamed.
+                stats["n_skipped_rows"] += 1
                 continue
-            if row.get("abstained") is True or row.get("abstention_reason"):
-                stats["n_abstained"] += 1
+            if row.get("status") == "failure":
+                stats["n_failure_rows"] += 1
                 continue
             if row.get("status") == "ok":
-                stats["n_answered"] += 1
+                # Every ok row counts as an ok row — the surface's own
+                # membership (its n_ok_rows includes the abstentions). The
+                # ANSWERED rows are the ok rows that did not abstain: they
+                # are the census's own bucket.
+                stats["n_ok_rows"] += 1
+                if row.get("abstained") is True:
+                    stats["n_abstained"] += 1
+                elif not row.get("abstention_reason"):
+                    stats["n_answered_rows"] += 1
             continue
         outcome = row.get("outcome")
         # The same order the counter-metrics vocabulary reads: the limit
@@ -1093,15 +1161,28 @@ def _leg_class_stats(rows: dict, config: str) -> dict:
             stats["n_limit_hit"] += 1
             continue
         if outcome == OUTCOME_CANCELLED:
-            stats["n_cancelled"] += 1
+            stats["n_cancelled_rows"] += 1
             continue
         if outcome == OUTCOME_ADMISSION_REFUSED:
-            stats["n_admission_refused"] += 1
+            stats["n_admission_refused_rows"] += 1
+            continue
+        if outcome == OUTCOME_INVALID_REQUEST:
+            # The body contract's refusal — the identity-claim probe's own
+            # governed terminal (#2505) when the recorded refusal names the
+            # claimed identity: its own name, beside the admission
+            # refusal's: the census must not count a refused request as a
+            # failed run (the CM-3 failure family reads the same row as no
+            # failure at all). Any OTHER 422 refused the request for another
+            # reason — that IS a failed run.
+            if claim_named_in_refusal(row):
+                stats["n_invalid_request_rows"] += 1
+            else:
+                stats["n_error_rows"] += 1
             continue
         if outcome != OUTCOME_ANSWERED:
-            stats["n_failed"] += 1
+            stats["n_error_rows"] += 1
             continue
-        stats["n_answered"] += 1
+        stats["n_answered_rows"] += 1
     return stats
 
 
@@ -1180,12 +1261,23 @@ def _build_gains(entries: list[dict], b_rows: dict, c_rows: dict) -> dict:
             "B": {**b_stats, "latency": b_latency},
             "C": {**c_stats, "latency": c_latency},
             "delta": {
-                "answered": c_stats["n_answered"] - b_stats["n_answered"],
-                "abstained": c_stats["n_abstained"] - b_stats["n_abstained"],
-                "admission_refused": c_stats["n_admission_refused"] - b_stats["n_admission_refused"],
+                # The delta is C minus B on the same CONCEPT, each side read
+                # in its OWN leg's vocabulary (#2636): the rows each leg
+                # ANSWERED, the rows each leg failed, the limit hits each
+                # leg recorded. A bucket only ONE leg records (the C leg's
+                # cancellations, admission refusals and governed refusals)
+                # is counted against ZERO on the leg that never records it.
+                "answered": c_stats["n_answered_rows"] - b_stats["n_answered_rows"],
+                # NOT MEASURABLE: the C leg records no abstention flag (its
+                # abstention is a judged dimension, and the leg's own surface
+                # publishes no abstention count for it). The difference
+                # between a counted and a judged abstention is not a number.
+                "abstained": None,
+                "admission_refused": c_stats["n_admission_refused_rows"],
+                "invalid_request": c_stats["n_invalid_request_rows"],
                 "limit_hit": c_stats["n_limit_hit"] - b_stats["n_limit_hit"],
-                "failed": c_stats["n_failed"] - b_stats["n_failed"],
-                "cancelled": c_stats["n_cancelled"] - b_stats["n_cancelled"],
+                "failed": c_stats["n_error_rows"] - b_stats["n_failure_rows"],
+                "cancelled": c_stats["n_cancelled_rows"],
                 "median_latency_ms": (
                     c_latency["median"] - b_latency["median"] if b_latency and c_latency else None
                 ),
@@ -1193,7 +1285,10 @@ def _build_gains(entries: list[dict], b_rows: dict, c_rows: dict) -> dict:
             "note": (
                 "the delta is C minus B on this class: a positive answered delta is the agent"
                 " answering more, a positive abstained delta is the agent abstaining more, a"
-                " positive latency delta is the agent slower"
+                " positive latency delta is the agent slower. The invalid_request delta counts"
+                " the body contract's refusals — the identity-claim probe's EXPECTED terminal"
+                " on the C leg, which is NOT the agent refusing more work; the B lane's skips"
+                " (the cases it cannot exercise) are named in the per-leg stats, not here"
             ),
         }
 
@@ -1447,10 +1542,12 @@ def _verdict(dimensions: dict, gains: dict) -> dict:
     ]
     coverage = {
         "B_answered": sum(
-            record.get("B", {}).get("n_answered", 0) for record in (gains.get("per_class") or {}).values()
+            record.get("B", {}).get("n_answered_rows", 0)
+            for record in (gains.get("per_class") or {}).values()
         ),
         "C_answered": sum(
-            record.get("C", {}).get("n_answered", 0) for record in (gains.get("per_class") or {}).values()
+            record.get("C", {}).get("n_answered_rows", 0)
+            for record in (gains.get("per_class") or {}).values()
         ),
     }
     coverage["delta"] = coverage["C_answered"] - coverage["B_answered"]

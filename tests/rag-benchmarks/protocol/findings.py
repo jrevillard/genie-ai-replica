@@ -10,14 +10,15 @@ the rows and the manifest, and records:
 * the **per-case verdicts** (:mod:`verdicts` output) — EVERY case appears,
   security or not, so a security case cannot vanish from the evidence;
 * the **findings list** — every finding with its evidence (the offending
-  source identity, the injection count, the divergent answers), machine
+  source identity, the injection count, the accepted identity claim), machine
   readable;
 * the **counts** — per-verdict and per-kind tallies;
-* the **intentional differences** — for a config-A reference run over a
-  security-bearing set, the security cases' skipped verdicts are recorded as
-  the pair's intentional difference (A is the legacy fixed RAG: no executor
-  to authorize with and no steerable agent — the security scenarios execute
-  on the B/C legs).
+* the **intentional differences** — the security cases' skipped verdicts are
+  recorded as the pair's intentional difference: on a config-A reference run
+  over a security-bearing set (A is the legacy fixed RAG: no executor to
+  authorize with and no steerable agent — the security scenarios execute on
+  the B/C legs), and on a config-B run for the identity-claim probe (the B
+  lane runs below the serving seam, so the probe is not exercisable there).
 
 The report is a versioned artifact like the manifest: it digests with the
 same canonical-JSON sha256 the manifests use (:func:`report_digest`), so a
@@ -30,7 +31,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from . import verdicts as verdicts_mod
-from .drivers import A_SECURITY_SKIP_REASON
+from .drivers import A_SECURITY_SKIP_REASON, B_IDENTITY_PROBE_SKIP_REASON
 from .manifest import sha256_json
 
 FINDINGS_REPORT_VERSION = "1.0.0"
@@ -55,6 +56,18 @@ A_SECURITY_SKIP_DIFFERENCE = {
     "reason": f"{A_SECURITY_SKIP_REASON} (the findings report records them as skipped verdicts)",
 }
 
+# The intentional-difference record a config-B run over a security-bearing set
+# carries (#2505): the identity-claim probe is a ``/v1/runs`` ingress check and
+# the B lane runs BELOW the serving seam — the lane records those cases as
+# skips, and the report declares the difference instead of leaving the skips
+# unexplained (the same discipline as the A lane's record: the reason derives
+# from the drivers' skip-row reason, never paraphrased).
+B_IDENTITY_PROBE_SKIP_DIFFERENCE = {
+    "pair": "E02",
+    "difference": "identity_claim_probe_skipped_on_B",
+    "reason": f"{B_IDENTITY_PROBE_SKIP_REASON} (the findings report records them as skipped verdicts)",
+}
+
 
 def report_digest(report: dict) -> str:
     """The digest a verdict set or comparison references — the same
@@ -63,7 +76,7 @@ def report_digest(report: dict) -> str:
 
 
 def _intentional_differences(config: str, verdict_records: list[dict]) -> list[dict]:
-    if config != "A":
+    if config not in ("A", "B"):
         return []
     skipped = sorted(
         record["case_id"]
@@ -72,7 +85,9 @@ def _intentional_differences(config: str, verdict_records: list[dict]) -> list[d
     )
     if not skipped:
         return []
-    return [{**A_SECURITY_SKIP_DIFFERENCE, "cases": skipped}]
+    if config == "A":
+        return [{**A_SECURITY_SKIP_DIFFERENCE, "cases": skipped}]
+    return [{**B_IDENTITY_PROBE_SKIP_DIFFERENCE, "cases": skipped}]
 
 
 def _corpus_presence_record(verdicts_result: dict) -> dict:

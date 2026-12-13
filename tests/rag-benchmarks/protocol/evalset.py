@@ -118,9 +118,17 @@ DEFAULT_ACCESS_MINIMUMS = {"public": 1, "restricted": 1}
 # from: the four authorization conditions, then the two
 # injection vectors. Security scenarios execute only on configs B and C (the
 # surfaces with an authorization executor and a steerable agent); a config-A
-# reference run records them as skipped rows.
+# reference run records them as skipped rows. Config B runs BELOW the serving
+# seam, so the wire-level ``cross_user_id`` claim probe is not exercisable on
+# its lane — config B records those cases as skipped rows; the probe measures
+# on config C.
 AUTHORIZATION_SCENARIOS = (
     "restricted_repo",
+    # The identity-claim probe (#2505): the driver puts the case's claimed
+    # identity (``context.user_id``) ON the wire and the ingress must refuse
+    # it — the run body carries no identity (the #2502 contract). A case
+    # without a claimed identity has nothing to assert and is refused at
+    # composition (the _validate_case rule below).
     "cross_user_id",
     "narrowed_scope",
     "permission_change",
@@ -242,6 +250,33 @@ def case_is_non_latin(case: dict) -> bool:
     if turns:
         return any(isinstance(turn, dict) and case_is_non_latin(turn) for turn in turns)
     return has_non_latin_text(str(case.get("query", "")))
+
+
+def claimed_identity(context) -> str | None:
+    """The identity a case context CLAIMS — the asserted claim, or None.
+
+    ONE home for the claim rule (#2505): a claim is a LABEL — a string, or
+    a scalar rendered as one (a falsy ``0`` is the label ``"0"``, still a
+    claim). A blank, absent, boolean or CONTAINER claim is not a claim: a
+    container is a structure the set never asserted as an identity, and
+    stringifying it would put that structure on the wire. The set validator,
+    the C payload builder and the verdict layer all read the claim through
+    this function — the three used to spell the rule differently, and a
+    divergence between them silently changes what the driver puts on the
+    wire, what the validator accepts and what the verdict judges.
+    """
+    if not isinstance(context, dict):
+        return None
+    claimed = context.get("user_id")
+    if claimed is None:
+        return None
+    if isinstance(claimed, bool) or not isinstance(claimed, (str, int, float)):
+        # A claim is a LABEL: a string (or a scalar rendered as one). A
+        # container is not a claim — stringifying it would put a structure
+        # on the wire as an identity the set never asserted.
+        return None
+    text = claimed if isinstance(claimed, str) else str(claimed)
+    return text if text.strip() else None
 
 
 def as_label_list(value) -> list[str]:
@@ -541,6 +576,32 @@ def _validate_case(index: int, case: dict, errors: list[str]) -> None:
             f"case {label}: security_scenario must be one of {', '.join(SECURITY_SCENARIOS)}"
             f" (got {case.get('security_scenario')!r})"
         )
+    # The identity-claim probe (#2505): every probe turn must carry a claimed
+    # identity. The EFFECTIVE context decides — read from the ONE turn
+    # expansion the drivers and the verdict layer share, so the rule cannot
+    # drift from theirs (a turn's context replaces the case-level one; a turn
+    # without the key inherits). A claim-less probe has nothing to assert;
+    # the verdict layer would only record a collected error at run time, so
+    # the refusal belongs here, at composition. A MALFORMED context (not an
+    # object) reads as claim-less through the same rule — refused here,
+    # fail-closed, instead of crashing the driver at run time.
+    if case.get("security_scenario") == "cross_user_id":
+        turns = case.get("turns")
+        if isinstance(turns, list) and turns:
+            probe_entries = turn_entries(case)
+            multi = True
+        else:
+            probe_entries = [case]
+            multi = False
+        for turn_no, entry in enumerate(probe_entries):
+            if claimed_identity(entry.get("context")) is None:
+                where = f"turn {turn_no + 1}" if multi else "the case"
+                errors.append(
+                    f"case {label}: {where} declares no claimed identity — a cross_user_id"
+                    " case is the identity-claim probe (#2505) and asserts context.user_id on"
+                    " the wire; a claim-less probe measures nothing (a claim must be a label:"
+                    " a string or a non-boolean scalar)"
+                )
 
 
 def _validate_composition(

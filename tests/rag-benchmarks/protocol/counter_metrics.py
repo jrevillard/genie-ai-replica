@@ -41,6 +41,7 @@ from .drivers import (
     OUTCOME_HTTP_ERROR,
     OUTCOME_INVALID_REQUEST,
     OUTCOME_STREAM_ERROR,
+    claim_named_in_refusal,
 )
 from .evalset import base_case_id
 from .manifest import digest_without_embedded, manifest_digest, manifest_lineage, sha256_json
@@ -300,9 +301,13 @@ def is_driver_refusal(row) -> bool:
 # The terminal states that are neither a limit hit nor a cancellation but
 # still did not answer — the failure family, named from the drivers' outcome
 # vocabulary (the same spelling the config-C rows carry) plus the config-B
-# status literal. A governed refusal (the admission lane refusing a request,
-# OUTCOME_ADMISSION_REFUSED) is deliberately EXCLUDED: it is neither a failure
-# nor a limit hit — it is recorded as its own terminal state.
+# status literal. The admission lane's refusal is deliberately EXCLUDED: it
+# is neither a failure nor a limit hit, it is its own terminal state. The
+# body contract's refusal (OUTCOME_INVALID_REQUEST) IS a failure — the
+# request never ran — EXCEPT when the refusal is the identity-claim probe's
+# own governed terminal (#2505: the claim the ingress refused is the probe
+# PASSING, never a failed run); that exemption is decided by the row's
+# recorded evidence, not by the outcome alone (``_terminal_state``).
 FAILURE_STATES = frozenset(
     {
         OUTCOME_ERROR,
@@ -362,6 +367,17 @@ def _terminal_state(row) -> TerminalState:
             return TerminalState(OUTCOME_ANSWERED, None, True, None, True)
         if outcome == "skipped":
             return TerminalState("skipped", None, False, None, False)
+        if outcome == OUTCOME_INVALID_REQUEST and claim_named_in_refusal(row):
+            # The body contract refusing the CLAIMED identity — the probe's
+            # EXPECTED terminal (#2505): a governed refusal, not a failed
+            # run. Any OTHER 422 is a failed run (the body contract refused
+            # the request for another reason).
+            return TerminalState(OUTCOME_INVALID_REQUEST, None, True, None, False)
+        if outcome == OUTCOME_INVALID_REQUEST:
+            # A 422 that refused something ELSE is a FAILED run: the state
+            # says so (one row, one name — the counts and this listing
+            # agree), and the marker keeps the recorded outcome.
+            return TerminalState("failure", f"outcome={OUTCOME_INVALID_REQUEST}", True, "failure", False)
         kind = "failure" if outcome in FAILURE_STATES else None
         return TerminalState(outcome, None, True, kind, False)
     status = row.get("status")
@@ -670,6 +686,19 @@ def _build_cm3(candidate_rows: dict) -> dict:
             "n_hits": n_hits,
             "n_failure_rows": n_failure,
             "n_driver_refusal_rows": n_refusal,
+            # The body contract's GOVERNED refusal — the identity-claim
+            # probe's expected terminal (#2505): the refusal that names the
+            # claimed identity, counted beside the driver's refusal. A 422
+            # that refused something ELSE is a FAILED run and is named there,
+            # never here: one row, one name. The admission refusal is named
+            # on the E02 M-3 surface, not here: in CM-3 it is an execution
+            # with no hit kind, visible in per_case_terminal_states.
+            "n_invalid_request_rows": sum(
+                1
+                for row in per_case
+                if row.get("terminal_state") == OUTCOME_INVALID_REQUEST
+                and row.get("hit_kind") is None
+            ),
             "rate": n_hits / n_executions,
             "failure_rate": n_failure / n_executions,
             "per_case_terminal_states": per_case,

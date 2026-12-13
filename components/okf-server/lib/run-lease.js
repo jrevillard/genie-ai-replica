@@ -31,9 +31,11 @@
 //
 // THE FRESHNESS WINDOW floors at two heartbeats: a lease that expires
 // BETWEEN two refreshes makes the cross-process protection silently a
-// no-op. The window is compared in JS (Date.parse on the ISO stamp) and,
-// for the bulk AQL sweeps, as an ISO-string comparison against a cutoff
-// computed here — the same rule, expressed the way the statement needs it.
+// no-op. The window is compared as an ISO-STRING comparison against a
+// cutoff computed here — the same rule in JS and in the statements, so a
+// reader never decides what a statement would refuse. (`isLeaseFresh` is
+// the one exception: it has no statement counterpart, so it reads the
+// stamp with Date.parse.)
 //
 // THE CARRIERS: a lease rides a FIELD of a doc. Two carriers are in this
 // service — the run-borne one (a run document's `liveness`) and the
@@ -153,6 +155,12 @@ function isLeaseFresh(liveness, freshMs) {
  * statement would not (an exotic shape, a timezone offset) would issue a
  * write the statement refuses, on every read.
  *
+ * THE STRING ORDER IS THE CHRONOLOGICAL ORDER because every writer emits
+ * `new Date().toISOString()` — UTC, a `Z` suffix, millisecond precision.
+ * A stamp in another shape (an offset, another precision) would sort
+ * wrongly; nothing in this service writes one, and a lease that carries
+ * one is left to the sweep rather than aged on a guess.
+ *
  * @param {{instance?: string, at?: string}} [liveness] - the lease stamp
  * @param {number} freshMs - the freshness window
  * @returns {boolean} true when the lease names a holder that stopped renewing
@@ -162,7 +170,10 @@ function isLeaseStale(liveness, freshMs) {
   // `field.instance != null && field.at != null`, and the reader must
   // refuse exactly what the statement refuses.
   if (!liveness || liveness.instance == null || liveness.at == null) return false;
-  return liveness.at <= leaseStaleBefore(freshMs);
+  // A window that cannot be read is not a window: `new Date(NaN)` would
+  // throw, and a throw inside a repository read would be a 500.
+  const window = Number.isFinite(freshMs) && freshMs > 0 ? freshMs : leaseFreshMs();
+  return liveness.at <= leaseStaleBefore(window);
 }
 
 /**

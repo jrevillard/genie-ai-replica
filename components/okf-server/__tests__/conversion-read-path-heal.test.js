@@ -47,6 +47,20 @@ const STALE_CLAUSES =
   'doc.conversion_liveness.at != null && doc.conversion_liveness.at <= @staleBefore';
 
 /**
+ * Record a refusal: the mock does not model a statement it does not
+ * recognise, and the production swallows the error the refusal would
+ * raise — so the refusal is recorded here and the test asserts the list is
+ * empty (a failing test then names the drift).
+ *
+ * @param {object} mockDb the shared Arango mock
+ * @param {string} message what the mock refuses to model
+ */
+function refuse(mockDb, message) {
+  if (!mockDb.__leaseRefusals) mockDb.__leaseRefusals = [];
+  mockDb.__leaseRefusals.push(message);
+}
+
+/**
  * Program the mock's query dispatch — the statements are DISPATCHED ON and
  * their effects applied: the mock answers the question the statement asks.
  *
@@ -65,23 +79,32 @@ function programQuery(mockDb) {
       // moved the repository's timestamp would make the card's "updated"
       // line jump to the moment someone looked at it.
       if (/updated_at/.test(text)) {
-        throw new Error('mock: the read-path close must not move the repository timestamp');
+        refuse(mockDb, 'the read-path close must not move the repository timestamp');
+        return { all: async () => [] };
+      }
+      // The statement's CONTRACT: the lease predicate it states. The mock
+      // refuses to model a statement whose contract is not the one it
+      // models — so a close that fell back to the sweep's broader reap
+      // rule (an absent lease) is refused here, not modelled. The refusal
+      // is RECORDED (the production swallows the error it raises), so a
+      // failing test names the drift.
+      try {
+        requireLeasePredicate(text, 'conversion_liveness', STALE_CLAUSES, 'read-path close');
+      } catch (err) {
+        refuse(mockDb, err.message);
+        return { all: async () => [] };
       }
       const repo = repos[bind.repo_id];
       if (!repo) return { all: async () => [] };
       const conv = repo.conversion;
       if (!conv || conv.started_at !== bind.startedAt) return { all: async () => [] };
       if ((bind.terminal || []).includes(conv.status)) return { all: async () => [] };
-      // The statement's CONTRACT: the lease predicate it states. The mock
-      // refuses to model a statement whose contract is not the one it
-      // models — so a close that fell back to the sweep's broader reap
-      // rule (an absent lease) is refused here, not modelled.
-      requireLeasePredicate(text, 'conversion_liveness', STALE_CLAUSES, 'read-path close');
       const lease = repo.conversion_liveness;
-      // The STALE predicate: the lease names a holder and an instant, and
-      // that instant is aged. An ABSENT or FRESH lease protects the
-      // record — whoever holds it.
-      if (!lease || !lease.instance || !lease.at) return { all: async () => [] };
+      // The STALE predicate, in the statement's shape (`!= null`, not a
+      // falsy test): the lease names a holder and an instant, and that
+      // instant is aged. An ABSENT or FRESH lease protects the record —
+      // whoever holds it.
+      if (!lease || lease.instance == null || lease.at == null) return { all: async () => [] };
       if (!(lease.at <= bind.staleBefore)) return { all: async () => [] };
       repo.conversion = { ...conv, ...bind.failure };
       return { all: async () => [1] };
@@ -94,7 +117,13 @@ function programQuery(mockDb) {
     if (/_key IN @repos/.test(text)) {
       for (const repoId of bind.repos || []) {
         const repo = repos[repoId];
-        if (repo) repo.conversion_liveness = { instance: bind.instance, at: bind.at };
+        if (!repo) continue;
+        // The take-over predicate: a FRESH FOREIGN lease is NOT renewed —
+        // it belongs to a live peer (the sweep's model, verbatim).
+        const lease = repo.conversion_liveness;
+        const freshForeign =
+          lease && lease.at && lease.instance && lease.instance !== bind.instance && !(lease.at <= bind.staleBefore);
+        if (!freshForeign) repo.conversion_liveness = { instance: bind.instance, at: bind.at };
       }
       return { all: async () => [] };
     }
@@ -253,6 +282,8 @@ describe('the read-path self-heal (#2554)', () => {
 
     expect(mockDb._stores[REPOS].r1.conversion.status).toBe('failed');
     expect(mockDb._stores[REPOS].r1.updated_at).toBe('2026-01-01T00:00:00.000Z');
+    // The mock modelled every statement it was given.
+    expect(mockDb.__leaseRefusals || []).toEqual([]);
   });
 
   it('the self-heal cannot fail the read (the GET answers the repository it fetched)', async () => {

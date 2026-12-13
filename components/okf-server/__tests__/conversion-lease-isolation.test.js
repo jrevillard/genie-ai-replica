@@ -67,7 +67,13 @@ function programQuery(mockDb, { hangRepoId = null } = {}) {
     if (/_key IN @repos/.test(text)) {
       for (const repoId of bind.repos || []) {
         const repo = repos[repoId];
-        if (repo) repo.conversion_liveness = { instance: bind.instance, at: bind.at };
+        if (!repo) continue;
+        // The take-over predicate: a FRESH FOREIGN lease is NOT renewed —
+        // it belongs to a live peer (the sweep's model, verbatim).
+        const lease = repo.conversion_liveness;
+        const freshForeign =
+          lease && lease.at && lease.instance && lease.instance !== bind.instance && !(lease.at <= bind.staleBefore);
+        if (!freshForeign) repo.conversion_liveness = { instance: bind.instance, at: bind.at };
       }
       return { all: async () => [] };
     }

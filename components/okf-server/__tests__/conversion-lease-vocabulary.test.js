@@ -157,10 +157,10 @@ describe('the conversion lease in the shared vocabulary (#2625)', () => {
     });
 
     it('an UNREADABLE stamp is not stale (it cannot be aged — and the statement agrees)', () => {
-      // The sweep's statement compares the stamp as an ISO string, so a
-      // value that does not parse never matches its cutoff: a reader that
-      // called it expired would issue, on EVERY read, a write the statement
-      // refuses.
+      // The read path's statement compares the stamp as an ISO string, so
+      // a value that does not parse never matches its cutoff: a reader
+      // that called it expired would issue, on EVERY read, a write the
+      // statement refuses.
       expect(runLease.isLeaseStale({ instance: 'x', at: 'not-a-date' }, FRESH_MS)).toBe(false);
     });
 

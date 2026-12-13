@@ -1916,6 +1916,106 @@ class TestTranslationHelpers:
         assert "Hello" in prompt
         assert "French" in prompt
 
+    # ------------------------------------------------------------------
+    # #2627 — the preserve requirement (David, 2026-12-12): text that is NOT
+    # in the predominant language of the document/answer is there ON PURPOSE
+    # (quoted statutes, foreign-language names, terms of art) and must pass
+    # through VERBATIM. The canonical wording lives in the Node translation
+    # service (components/gov-chat-backend/services/translation/
+    # preserve-instruction.js); the Python helpers mirror it. Pinned at every
+    # prompt shape the translation model can receive here.
+    # ------------------------------------------------------------------
+
+    def test_preserve_instruction_mirrors_the_canonical_wording(self):
+        text = chatqna_module._preserve_instruction("English")
+        assert "English" in text
+        assert "on purpose" in text
+        assert "verbatim" in text
+        assert "ONLY" in text
+
+    def test_preserve_instruction_falls_back_without_a_source_name(self):
+        text = chatqna_module._preserve_instruction(None)
+        assert "the source language" in text
+        assert "verbatim" in text
+
+    def test_build_translategemma_prompt_carries_the_preserve_instruction(self):
+        svc = create_chatqna_service()
+        prompt = svc._build_translategemma_prompt(
+            text="Hello",
+            source_lang_code="en",
+            target_lang_code="fr",
+        )
+        assert "on purpose" in prompt
+        assert "verbatim" in prompt
+        assert "English" in prompt
+
+    def test_build_translategemma_prompt_preserve_without_a_known_source(self):
+        # a source the map does not key is not named; the instruction still
+        # rides, with the fallback source wording
+        svc = create_chatqna_service()
+        prompt = svc._build_translategemma_prompt(
+            text="Hello",
+            source_lang_code="tl",
+            target_lang_code="fr",
+        )
+        assert "verbatim" in prompt
+        assert "the source language" in prompt
+
+    @pytest.mark.asyncio
+    async def test_chunk_prompt_carries_the_preserve_instruction(self):
+        # the answer-chunk translation prompt (the streamed chat-answer path)
+        svc = create_chatqna_service()
+        mock_response = MagicMock()
+        mock_response.json.return_value = {"choices": [{"message": {"content": "Traduit"}}]}
+        mock_response.raise_for_status = MagicMock()
+
+        mock_client = AsyncMock()
+        mock_client.post.return_value = mock_response
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+
+        with (
+            patch("chatqna.genieai_chatqna.httpx.AsyncClient", return_value=mock_client),
+            patch("chatqna.genieai_chatqna._is_translategemma", return_value=False),
+            patch("chatqna.genieai_chatqna.TRANSLATION_LLM_URL", "http://localhost/v1/chat/completions"),
+            patch("chatqna.genieai_chatqna.TRANSLATION_MODEL_ID", "test-model"),
+        ):
+            await svc._translate_chunk_in_language(
+                'The law "Ley 87 de 2014" applies.',
+                canonical_code="fr",
+                target_lang="French",
+                source_lang_code="en",
+            )
+        payload = mock_client.post.call_args
+        sent = str(payload)
+        assert "on purpose" in sent
+        assert "verbatim" in sent
+
+    @pytest.mark.asyncio
+    async def test_history_prompt_carries_the_preserve_instruction(self):
+        # the multi-turn chat-history translation prompt
+        svc = create_chatqna_service()
+        history = [{"role": "user", "content": "Hello"}, {"role": "assistant", "content": "Hi there"}]
+        mock_response = MagicMock()
+        mock_response.json.return_value = {"choices": [{"message": {"content": "Translated history"}}]}
+        mock_response.raise_for_status = MagicMock()
+
+        mock_client = AsyncMock()
+        mock_client.post.return_value = mock_response
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+
+        with (
+            patch("chatqna.genieai_chatqna.httpx.AsyncClient", return_value=mock_client),
+            patch("chatqna.genieai_chatqna._is_translategemma", return_value=False),
+            patch("chatqna.genieai_chatqna.TRANSLATION_LLM_URL", "http://localhost/v1/chat/completions"),
+            patch("chatqna.genieai_chatqna.TRANSLATION_MODEL_ID", "test-model"),
+        ):
+            await svc._get_translated_history_string(history)
+        sent = str(mock_client.post.call_args)
+        assert "on purpose" in sent
+        assert "verbatim" in sent
+
     def test_read_language_registry_file_error(self):
         # The well-formed/ malformed parse cases live with the language
         # boundary suite (TestLanguageMapShape); this pins the missing-file

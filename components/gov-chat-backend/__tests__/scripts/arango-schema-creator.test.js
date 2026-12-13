@@ -202,7 +202,9 @@ describe('the loader — in a real node process', () => {
   it('names the FIRST spelling when both are missing', () => {
     const out = runLoader({ image: 'absent', checkout: 'absent' });
     expect(out.loaded).toBe(false);
-    expect(out.stderr).toContain('shared-lib/arango-duplicate-name');
+    expect(out.stderr).toContain("Cannot find module '../../shared-lib/arango-duplicate-name'");
+    // and NOT the checkout one — the first spelling is the one reported
+    expect(out.stderr).not.toContain("'../../../shared/lib/");
   });
 
   it("names the checkout module's own missing dependency, not the missing file", () => {
@@ -213,6 +215,15 @@ describe('the loader — in a real node process', () => {
 
   it("names the image module's own missing dependency, not the missing file", () => {
     const out = runLoader({ image: 'broken', checkout: 'absent' });
+    expect(out.loaded).toBe(false);
+    expect(out.stderr).toContain("Cannot find module './missing-dep'");
+  });
+
+  it("names the image module's own missing dependency even when the checkout copy would load", () => {
+    // The image module is broken by its own missing dependency, and the
+    // checkout copy is fine: falling back would load the checkout copy and
+    // hide the image's cause entirely.
+    const out = runLoader({ image: 'broken', checkout: 'ok' });
     expect(out.loaded).toBe(false);
     expect(out.stderr).toContain("Cannot find module './missing-dep'");
   });

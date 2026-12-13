@@ -18,7 +18,17 @@ function loadIsArangoDuplicateName() {
     const { isArangoDuplicateName } = require('../../shared-lib/arango-duplicate-name');
     return isArangoDuplicateName;
   } catch (err) {
-    if (!err || err.code !== 'MODULE_NOT_FOUND') throw err;
+    // The image spelling failed. Only a failure whose FIRST LINE names the
+    // IMAGE FILE counts as "the file is absent" — a MODULE_NOT_FOUND raised
+    // INSIDE the module (one of its own dependencies) names something else
+    // and is the real cause, so it is reported instead of falling back to
+    // the checkout copy and hiding it. The rest of the message is the
+    // require STACK, which names the module that failed — matching the
+    // whole message would match that stack and mask the cause.
+    const imageFirstLine = String((err && err.message) || '').split('\n')[0];
+    const missingImageFile =
+      !!err && err.code === 'MODULE_NOT_FOUND' && imageFirstLine.includes("'../../shared-lib/arango-duplicate-name'");
+    if (!missingImageFile) throw err;
     try {
       // eslint-disable-next-line local/no-runtime-unresolvable-shared-path -- the CHECKOUT spelling, deliberately the fallback; the image carries `shared-lib`, never `shared/lib`.
       const { isArangoDuplicateName } = require('../../../shared/lib/arango-duplicate-name');
@@ -29,14 +39,14 @@ function loadIsArangoDuplicateName() {
       // the two spellings are DIFFERENT files at runtime
       // (components/CLAUDE.md), and a MODULE_NOT_FOUND raised INSIDE the
       // module (one of its own dependencies) names something else and is
-      // the real cause, so it wins. The rest of the message is the require
-      // STACK, which names the module that failed — matching the whole
-      // message would match that stack and mask the cause.
-      const firstLine = String((fallbackErr && fallbackErr.message) || '').split('\n')[0];
+      // the real cause, so it wins. Otherwise the ORIGINAL error is: it
+      // names the path that failed FIRST (the image's `shared-lib`), which
+      // is what a broken image has to hear.
+      const fallbackFirstLine = String((fallbackErr && fallbackErr.message) || '').split('\n')[0];
       const missingCheckoutFile =
         !!fallbackErr &&
         fallbackErr.code === 'MODULE_NOT_FOUND' &&
-        firstLine.includes('shared/lib/arango-duplicate-name');
+        fallbackFirstLine.includes("'../../../shared/lib/arango-duplicate-name'");
       if (!missingCheckoutFile) throw fallbackErr;
       throw err;
     }

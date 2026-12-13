@@ -4,6 +4,29 @@ const { Database } = require('arangojs');
 const fs = require('fs').promises;
 const readline = require('readline');
 
+// The duplicate-name rule has ONE home: components/shared/lib
+// (arango-duplicate-name.js), beside the absence class. This script is a
+// STANDALONE CLI — it runs from a checkout
+// (`cd components/gov-chat-backend/scripts/new-schema-scripts`) and from the
+// backend image, so the shared tree sits at two different depths; the image
+// spelling comes first, the checkout spelling is the fallback (the
+// okf-server script precedent). A DEEP import, not the barrel: the barrel
+// opens the shared logger's file transports and the shared DB driver, and a
+// one-shot schema creator must not drag either in.
+function loadIsArangoDuplicateName() {
+  try {
+    const { isArangoDuplicateName } = require('../../shared-lib/arango-duplicate-name');
+    return isArangoDuplicateName;
+  } catch (err) {
+    if (!err || err.code !== 'MODULE_NOT_FOUND') throw err;
+    // eslint-disable-next-line local/no-runtime-unresolvable-shared-path -- the CHECKOUT spelling; the image carries `shared-lib`, never `shared/lib`.
+    const { isArangoDuplicateName } = require('../../../shared/lib/arango-duplicate-name');
+    return isArangoDuplicateName;
+  }
+}
+
+const isArangoDuplicateName = loadIsArangoDuplicateName();
+
 // Redirect all console output to both console and log file
 const logBuffer = [];
 
@@ -176,7 +199,7 @@ class ArangoSchemaCreator {
         await collection.create(options);
         console.log(`Created collection: ${collectionSchema.name}`);
       } catch (error) {
-        if (error.code === 1207 || error.errorNum === 1207) {
+        if (isArangoDuplicateName(error)) {
           // Collection already exists
           console.log(`Collection already exists: ${collectionSchema.name}`);
         } else {
@@ -274,7 +297,7 @@ class ArangoSchemaCreator {
         await view.create(viewSchema.properties, viewSchema.type);
         console.log(`Created view: ${viewSchema.name}`);
       } catch (error) {
-        if (error.code === 1207) {
+        if (isArangoDuplicateName(error)) {
           // View already exists
           console.log(`View already exists: ${viewSchema.name}`);
         } else {

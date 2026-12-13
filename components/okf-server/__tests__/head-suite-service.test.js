@@ -1878,6 +1878,17 @@ describe('1-8g b/c/d/h — advisor parity, blocked removals, add-LLM class filte
     expect(pair).toMatchObject({ add: 'tag-t2' });
   });
 
+  it('#2620: a malformed envelope stays fail-soft — the advisor completes empty', async () => {
+    // a shape-violating resolve used to throw into the leg's catch; the
+    // helper absorbs it into parsed-null (with a malformed_envelope warn)
+    // and every flow must still complete well-formed.
+    seedBlocked();
+    frontmatterService.vllmChatCompletions.mockResolvedValue(undefined);
+    const out = await svc.recommendTagSet('me', {});
+    expect(out.changes.add).toEqual([]);
+    expect(Array.isArray(out.narrow_options)).toBe(true);
+  });
+
   it('d: the add-LLM prompt carries only veto-leg classes — confusable and meta never seed tags', async () => {
     seedBlocked();
     frontmatterService.vllmChatCompletions.mockResolvedValue(llmResponse({ add: [] }));

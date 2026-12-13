@@ -291,14 +291,22 @@ async function ensureCollection(db) {
 
 // ---------- internals ----------
 
-// #2620 — the sibling parse (explain/refine/removal/scope/claim legs):
-// the generation loop's #2619 two-step (parse normally; repair only when
-// the parse failed AND the call was cut), shared so a finish_reason
+// #2620 — the sibling parse: the generation loop's #2619 two-step (parse
+// normally; repair only when the parse failed AND the call was cut), shared
+// by the six sibling legs — the tag argument names the leg
+// (explain.scope_suggest, rival.forbidden_suggest, rival.removals,
+// rival.scope, rival.claim_terms, advisor.adds) — so a finish_reason
 // "length" cut is salvaged instead of losing the whole response. The
 // salvage is loud — the operator sees what the budget cut. Returns
 // { parsed, repaired, finishReason }.
-function parseChoiceLlm(resp, tag) {
+function parseChoiceLlm(resp, tag, fields = {}) {
   const choice = resp && resp.data && resp.data.choices && resp.data.choices[0];
+  // a malformed envelope used to throw into each leg's catch (warn +
+  // manual-review fallback); keep that diagnostic on the warn path —
+  // absorb the shape into parsed-null, but never silently.
+  if (!choice || !choice.message || typeof choice.message.content !== 'string') {
+    logger.warn('head-suite.sibling.malformed_envelope', { tag, ...fields });
+  }
   const finishReason = (choice && choice.finish_reason) || null;
   const message = choice && choice.message;
   const contentText = message && typeof message.content === 'string' ? message.content : '';
@@ -306,6 +314,7 @@ function parseChoiceLlm(resp, tag) {
   if (repaired) {
     logger.info('head-suite.sibling.truncation_repaired', {
       tag,
+      ...fields,
       finish_reason: finishReason,
       content_length: contentText.length
     });
@@ -4381,7 +4390,7 @@ subject tags over query-specific ones. Respond with ONLY a JSON object:
           maxTokens: 800,
           temperature: 0.2
         });
-        const { parsed } = parseChoiceLlm(resp, 'explain.scope_suggest');
+        const { parsed } = parseChoiceLlm(resp, 'explain.scope_suggest', { repo_id: repoId, suite_key: suiteKey });
         suggestionTags = ((parsed && parsed.tags) || [])
           .filter((t) => typeof t === 'string' && t.trim())
           .map((t) => t.trim().toLowerCase().replace(/\s+/g, '-'))
@@ -4495,7 +4504,7 @@ Propose UP TO 5 NEW forbidden tags for THE WINNING REPOSITORY (lowercase kebab-c
             maxTokens: 800,
             temperature: 0.2
           });
-          const { parsed } = parseChoiceLlm(resp, 'rival.forbidden_suggest');
+          const { parsed } = parseChoiceLlm(resp, 'rival.forbidden_suggest', { repo_id: repoId, suite_key: suiteKey });
           const tags = ((parsed && parsed.tags) || [])
             .filter((t) => typeof t === 'string' && t.trim())
             .map((t) => t.trim().toLowerCase().replace(/\s+/g, '-'))
@@ -4573,7 +4582,7 @@ Propose UP TO 5 NEW forbidden tags for THE WINNING REPOSITORY (lowercase kebab-c
             maxTokens: 800,
             temperature: 0.2
           });
-          const { parsed: rParsed } = parseChoiceLlm(rResp, 'rival.removals');
+          const { parsed: rParsed } = parseChoiceLlm(rResp, 'rival.removals', { repo_id: repoId, suite_key: suiteKey });
           rNote = rParsed && typeof rParsed.notes === 'string' ? rParsed.notes : '';
           const rawRemovals = ((rParsed && rParsed.removals) || [])
             .filter((r) => r && typeof r.field === 'string' && typeof r.value === 'string' && r.value.trim())
@@ -4640,7 +4649,7 @@ Propose UP TO 5 NEW forbidden tags for THE WINNING REPOSITORY (lowercase kebab-c
             maxTokens: 400,
             temperature: 0.2
           });
-          const { parsed: sParsed } = parseChoiceLlm(sResp, 'rival.scope');
+          const { parsed: sParsed } = parseChoiceLlm(sResp, 'rival.scope', { repo_id: repoId, suite_key: suiteKey });
           const sScope = sParsed && typeof sParsed.scope === 'string' ? sParsed.scope.trim() : '';
           const sNotes = sParsed && typeof sParsed.notes === 'string' ? sParsed.notes.trim() : '';
           let scopeReason = null;
@@ -4707,7 +4716,7 @@ Propose UP TO 4 claim-row tags (topic/entity/keyword VALUES that name this repos
             maxTokens: 800,
             temperature: 0.2
           });
-          const { parsed } = parseChoiceLlm(resp, 'rival.claim_terms');
+          const { parsed } = parseChoiceLlm(resp, 'rival.claim_terms', { repo_id: repoId, suite_key: suiteKey });
           const kebab = (t) => String(t).trim().toLowerCase().replace(/\s+/g, '-');
           const claimTags = ((parsed && parsed.claim_tags) || [])
             .filter((t) => typeof t === 'string' && t.trim())
@@ -5046,7 +5055,7 @@ Respond with ONLY: {"add": ["...", "..."]}`;
         maxTokens: 800,
         temperature: 0.2
       });
-      const { parsed } = parseChoiceLlm(resp, 'advisor.adds');
+      const { parsed } = parseChoiceLlm(resp, 'advisor.adds', { repo_id: repoId });
       llmAdds = ((parsed && parsed.add) || [])
         .filter((t) => typeof t === 'string' && t.trim())
         .map((t) => t.trim().toLowerCase().replace(/\s+/g, '-'))

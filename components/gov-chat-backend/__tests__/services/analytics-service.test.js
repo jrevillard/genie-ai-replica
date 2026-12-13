@@ -424,8 +424,14 @@ describe('AnalyticsService', () => {
         .mockResolvedValueOnce(createMockCursor([{ test: 'Connection is working' }]))
         .mockResolvedValueOnce(createMockCursor([{}]));
       await analyticsService.getDashboardAnalytics('2026-01-01', '2026-01-31');
-      const call = mockDb.query.mock.calls.find((c) => typeof c[0] === 'string' && c[0].includes('totalQueriesCount'));
-      dashboardQuery = call ? call[0] : '';
+      // The aggregate is the LAST query the dashboard issues, and the one
+      // that reads the analytics collection: located structurally, so a
+      // rename inside the query does not break the pin.
+      const queries = mockDb.query.mock.calls.map((call) => call[0]).filter((text) => typeof text === 'string');
+      dashboardQuery = queries[queries.length - 1] || '';
+      if (!dashboardQuery.includes('IN analytics')) {
+        throw new Error('the dashboard did not issue the aggregate query');
+      }
       return dashboardQuery;
     };
 
@@ -435,9 +441,9 @@ describe('AnalyticsService', () => {
     const blockBoundTo = (query, field) => {
       const projection = query.slice(query.lastIndexOf('RETURN {'));
       const bound = projection.match(new RegExp(`${field}:\\s*(\\w+)`));
-      expect(bound).not.toBeNull();
+      if (!bound) throw new Error(`the dashboard projection does not bind ${field}`);
       const start = query.indexOf(`LET ${bound[1]} = (`);
-      expect(start).toBeGreaterThan(-1);
+      if (start === -1) throw new Error(`no let binds ${bound[1]}`);
       const block = query.slice(start);
       // The next TOP-LEVEL let (the ones at the template's own indent)
       // closes the block; the lets nested inside it are indented deeper.
@@ -450,12 +456,16 @@ describe('AnalyticsService', () => {
       expect(blockBoundTo(query, field).endsWith(')[0]')).toBe(true);
     });
 
-    it('windows the top-query average response time like every other loop', async () => {
+    it('windows every loop that reads the analytics collection', async () => {
       const query = await captureDashboardQuery();
-      const inner = query.slice(query.indexOf('LET responseTimeData = ('), query.indexOf('RETURN q.data.responseTime'));
-      // The inner loop averages the response times of the SAME query text
-      // over ALL history unless it carries the window itself (#2602).
-      expect(inner).toContain('q.timestamp >= @startDate AND q.timestamp <= @endDate');
+      // The aggregate's rule: EVERY loop over the analytics collection
+      // carries the window — the inner top-query loop included, or the
+      // average answers all history while the count answers the window
+      // (#2602). Counted, so the assertion holds whatever the loops are
+      // named.
+      const loops = (query.match(/IN analytics/g) || []).length;
+      const windows = (query.match(/@startDate/g) || []).length;
+      expect(windows).toBe(loops);
     });
   });
 

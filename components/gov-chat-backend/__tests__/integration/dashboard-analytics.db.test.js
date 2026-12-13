@@ -123,6 +123,12 @@ describeWithDatabase('the dashboard aggregate (against a real ArangoDB)', () => 
     // corpus, and each evaluation costs a probe query plus the
     // aggregate's own scans of the collection.
     dashboard = await analyticsService.getDashboardAnalytics(WINDOW_START, WINDOW_END);
+    // The service swallows its own errors and answers the empty-data
+    // shape, where `feedback` is already an object — so a broken
+    // aggregate would pass the shape assertions vacuously. The corpus
+    // holds two in-window queries: an empty answer means the query
+    // failed.
+    expect(dashboard.queries.total).toBe(2);
   }, HOOK_TIMEOUT_MS);
 
   afterAll(async () => {
@@ -156,7 +162,6 @@ describeWithDatabase('the dashboard aggregate (against a real ArangoDB)', () => 
   });
 
   it('averages the response times of the window, not of all history', () => {
-    expect(dashboard.queries.total).toBe(2);
     expect(dashboard.topQueries).toHaveLength(1);
     expect(dashboard.topQueries[0].count).toBe(2);
     // (100 + 200) / 2 — the out-of-window 5000 ms row of the same text

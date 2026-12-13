@@ -918,9 +918,13 @@ class AqlToSqlTranslator {
     // LIMIT of the joined stream, which is what AQL means here.
     for (const clause of clauseList) {
       if (clause.type === 'RETURN') {
-        // The plan already scanned this RETURN content: consume its fact
-        // instead of scanning the text a second time.
-        if (limitSeen && updateReturnPlan && updateReturnPlan.sawWhere) returnWhereAfterLimit = true;
+        // A WHERE carried by THIS RETURN, written after a LIMIT: scan the
+        // content only when a LIMIT was already seen (the common case pays
+        // nothing), and only this clause's own text - a WHERE of an
+        // earlier RETURN says nothing about this one.
+        if (limitSeen && this._splitClauses(clause.content, ['WHERE']).length > 1) {
+          returnWhereAfterLimit = true;
+        }
         continue;
       }
       if (clause.type === 'FOR') continue;
@@ -1068,10 +1072,11 @@ class AqlToSqlTranslator {
             // WHERE written after it are recorded here.
             updateParts.setSql = this._translateUpdatePayload(payload.content);
             updateParts.collection = collection[1];
-            const trailingWhere = this._trailingWhere(
+            for (const trailingWhere of this._trailingWheres(
               clause.content.slice(payload.closeIndex + 1 + collection[0].length)
-            );
-            if (trailingWhere) updateParts.filters.push(this._translateExpression(trailingWhere));
+            )) {
+              updateParts.filters.push(this._translateExpression(trailingWhere));
+            }
             type = 'update';
           }
         } else if (withMatch) {
@@ -1166,20 +1171,20 @@ class AqlToSqlTranslator {
   }
 
   /**
-   * The expression of a `WHERE` written at the start of `text` (after the
-   * target collection of an UPDATE), or '' when there is none. A `WHERE`
-   * deeper in the text belongs to it only as the tail of the clause, so
-   * the match anchors at the start.
+   * The expressions of the `WHERE` clauses written after the target
+   * collection of an UPDATE ('IN users WHERE … WHERE …'), in order. A
+   * `WHERE` inside a literal or glued to an attribute is content: the
+   * file's one clause scanner decides. An OPTIONS inside any of them is
+   * refused (it cannot be expressed).
    *
    * @param {string} text - the text after the collection
-   * @returns {string} the WHERE expression, or ''
+   * @returns {string[]} the WHERE expressions, possibly empty
    */
-  _trailingWhere(text) {
-    // The file's one clause scanner decides what is a WHERE: a keyword in a
-    // literal or glued to an attribute is content. `text` starts with the
-    // target collection, so the WHERE is a later segment.
-    const where = this._splitClauses(text, ['WHERE']).find((segment) => segment.keyword === 'WHERE');
-    return where ? this._whereExpression(where.content) : '';
+  _trailingWheres(text) {
+    return this._splitClauses(text, ['WHERE'])
+      .filter((segment) => segment.keyword === 'WHERE')
+      .map((segment) => this._whereExpression(segment.content))
+      .filter((expr) => expr !== '');
   }
 
   /**
@@ -1245,14 +1250,12 @@ class AqlToSqlTranslator {
    * in order - a WHERE written there is a filter, not a projection.
    *
    * @param {{type: string, content: string}[]} clauseList - the parsed clauses
-   * @returns {{returnSql: string, extraFilters: string[], sawWhere: boolean}}
-   *   the RETURN suffix, the WHERE expressions written after the RETURN
-   *   token, and whether the RETURN content carried a real WHERE clause
+   * @returns {{returnSql: string, extraFilters: string[]}} the RETURN
+   *   suffix and the WHERE expressions written after the RETURN token
    */
   _updateReturnPlan(clauseList) {
     let returnSql = '';
     const extraFilters = [];
-    let sawWhere = false;
     for (const clause of clauseList) {
       if (clause.type !== 'RETURN') continue;
       const content = clause.content.trim();
@@ -1261,7 +1264,6 @@ class AqlToSqlTranslator {
       // WHERE inside a literal or a `doc.where` attribute is content, and
       // only a real WHERE clause starts a filter (#2577 review).
       const segments = this._splitClauses(content, ['WHERE', 'OPTIONS']);
-      if (segments.length > 1) sawWhere = true;
       const expression = segments[0].content.trim();
       const lead = expression.match(/^(OLD|NEW|BEFORE|AFTER)$/i);
       if (lead) {
@@ -1286,7 +1288,7 @@ class AqlToSqlTranslator {
         }
       }
     }
-    return { returnSql, extraFilters, sawWhere };
+    return { returnSql, extraFilters };
   }
 
   /**

@@ -4467,6 +4467,7 @@ export default {
       piiTitle: 'Personal data — review each flagged concept',
       loading: 'Checking the repository…',
       loadFailed: 'Could not load the validation report.',
+      loadPartial: 'The validation report did not cover every row of the repository — the findings below are partial.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

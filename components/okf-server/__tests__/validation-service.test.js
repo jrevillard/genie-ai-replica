@@ -161,7 +161,11 @@ describe('#2203 — the near-dup scan at scale', () => {
     expect(cappedWarnList).toHaveLength(1);
     const details = cappedWarn[1];
     expect(details.rows).toBe(210);
-    expect(details.candidates).toBe(210);
+    // The CANDIDATES are the rows that passed the length floor — not the
+    // concepts the scan covered: on a capped scan the tail of the list
+    // never entered a comparison at all (that is what skipped_pairs
+    // measures).
+    expect(details.candidates_eligible).toBe(210);
     expect(details.min_body).toBe(400);
     // 21,945 pairs in total, 20,000 compared — the rest were skipped.
     expect(details.skipped_pairs).toBe(1945);

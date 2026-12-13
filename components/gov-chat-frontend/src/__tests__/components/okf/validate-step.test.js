@@ -146,6 +146,61 @@ describe('OkfStepValidate — the partial near-dup scan (#2203)', () => {
   });
 });
 
+describe('OkfStepValidate — the partial load (#2203)', () => {
+  it('never reads a partial load as a clean one', async () => {
+    // A load that could not read every row of the repository returns an
+    // EMPTY issue list: the rows it never read can hide an issue, so the
+    // all-clear must not say "nothing to fix".
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), load_complete: false, load_partial_reason: 'rows_missing' }
+      })
+    });
+    await settle(w);
+    expect(w.text()).not.toContain('Looks good. Nothing to fix.');
+    expect(w.find('[data-test-id="okf-validate-load-partial"]').exists()).toBe(true);
+    expect(w.text()).toContain('did not cover every row of the repository');
+  });
+
+  it('shows the partial notice beside the issues when there are some', async () => {
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: {
+          ...reportWith([
+            {
+              type: 'orphan',
+              severity: 'warning',
+              concept_id: 'c1',
+              title: 'Page One',
+              message: 'no links',
+              remedy: 'Link it.'
+            }
+          ]),
+          load_complete: false,
+          load_partial_reason: 'duplicate_ids'
+        }
+      })
+    });
+    await settle(w);
+    expect(w.text()).toContain('Page One');
+    expect(w.find('[data-test-id="okf-validate-load-partial"]').exists()).toBe(true);
+  });
+
+  it('keeps the all-clear when the load covered the whole repository', async () => {
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), load_complete: true }
+      })
+    });
+    await settle(w);
+    expect(w.text()).toContain('Looks good. Nothing to fix.');
+    expect(w.find('[data-test-id="okf-validate-load-partial"]').exists()).toBe(false);
+  });
+});
+
 describe('OkfStepValidate — orphan link suggestions (#1036 Class A)', () => {
   const orphanReport = () => ({
     ok: true,

@@ -3219,6 +3219,8 @@ export default {
       piiTitle: 'Données personnelles — vérifiez chaque concept signalé',
       loading: 'Checking the repository…',
       loadFailed: 'Impossible de charger le rapport de validation.',
+      loadPartial:
+        "Le rapport de validation n'a pas couvert chaque ligne du dépôt — les constats ci-dessous sont partiels.",
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

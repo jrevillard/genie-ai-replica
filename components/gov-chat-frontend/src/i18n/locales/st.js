@@ -3203,6 +3203,8 @@ export default {
       piiTitle: 'Data ea motho — hlahloba kgopolo e nngwe le e nngwe e tšoailitsoeng',
       loading: 'Checking the repository…',
       loadFailed: 'Ha e kgone ho jarolla tlaleho ea netefatso.',
+      loadPartial:
+        'TLaleho ea netefatso e se ha nthoeng lintlha tsa polokoto tsohle — litlhokomelo tse ka hodima li bile li sa le phetheho.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

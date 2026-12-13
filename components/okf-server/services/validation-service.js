@@ -195,13 +195,16 @@ async function findNearDuplicateGroupsDetailed(rows, { cap = DUP_MAX_COMPARISONS
     }
   }
   if (capped) {
-    // The corpus, the concepts the scan COVERED (the rest fell under the
-    // length floor and were never near-duplicate checked) and the pairs
-    // the cap left uncompared.
+    // The corpus, the CANDIDATES the scan considered (the rows that
+    // passed the length floor — the rest were never near-duplicate
+    // checked) and the pairs the cap left uncompared. The candidates are
+    // not what the scan COVERED: on a capped scan the tail of the
+    // candidate list never entered a comparison at all — `skipped_pairs`
+    // is what measures that.
     const skipped = countWindowPairs(cand) - comparisons;
     logger.warn('validation near-dup scan hit the comparison cap — results may be partial', {
       rows: rows.length,
-      candidates: cand.length,
+      candidates_eligible: cand.length,
       min_body: DUP_MIN_BODY,
       comparisons,
       cap,
@@ -434,7 +437,7 @@ async function loadRows(repo_id) {
  * can — every eligible id the walk did not read is a row the report does
  * not cover.
  *
- * The scan is the one the deleted count query did (the same filter; one
+ * The scan is the one a count query would do (the same filter; one
  * column per row instead of a count), plus the ids it returns: one
  * projected document per eligible row (the #2203 corpus — the log-storm
  * evidence of 2026-11-26 — held 9,893 concepts, so ~10k documents of an id

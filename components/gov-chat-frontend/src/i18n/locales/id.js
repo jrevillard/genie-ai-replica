@@ -3187,6 +3187,7 @@ export default {
       piiTitle: 'Data pribadi — tinjau setiap konsep yang ditandai',
       loading: 'Checking the repository…',
       loadFailed: 'Tidak dapat memuat laporan validasi.',
+      loadPartial: 'Laporan validasi tidak mencakup setiap baris repositori — temuan di bawah ini hanya sebagian.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

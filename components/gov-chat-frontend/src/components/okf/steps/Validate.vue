@@ -153,7 +153,15 @@
       >
         {{ partialNotice }}
       </p>
-      <p v-if="validationIssues.length === 0 && !nearDupPartial" class="okf-step-validate__all-clear">
+      <!-- #2203 — a PARTIAL LOAD never earns the all-clear either: the rows
+        the walk never read (a row whose concept id is missing, a row that
+        appeared while the report was loading) can hide an issue, so the
+        list is stated as partial instead of passing it off as the whole
+        repository. -->
+      <p v-if="loadPartial" class="okf-step-validate__load-partial" data-test-id="okf-validate-load-partial">
+        {{ loadPartialNotice }}
+      </p>
+      <p v-if="validationIssues.length === 0 && !nearDupPartial && !loadPartial" class="okf-step-validate__all-clear">
         {{ translate('okf.validation.headline.ok', 'Looks good. Nothing to fix.') }}
       </p>
       <ul class="okf-step-validate__issue-list">
@@ -609,6 +617,18 @@ export default {
     nearDupPartial() {
       return this.report?.near_dup_complete === false;
     },
+    // #2203 — the report also says whether it covered the WHOLE repository.
+    // A partial load is a partial LIST: the rows the walk never read can
+    // hide an issue, so the step must not claim the repository is clean.
+    loadPartial() {
+      return this.report?.load_complete === false;
+    },
+    loadPartialNotice() {
+      return this.translate(
+        'okf.validation.loadPartial',
+        'The validation report did not cover every row of the repository — the findings below are partial.'
+      );
+    },
     partialNotice() {
       return this.translate(
         'okf.editor.dedup.partial',
@@ -688,6 +708,10 @@ export default {
           '{n}',
           String(warnings)
         );
+      // #2203 — a PARTIAL load never earns the all-clear either: the rows
+      // the walk never read can hide an issue. The panel says the report
+      // was partial instead of claiming there is nothing to fix.
+      if (this.loadPartial) return this.loadPartialNotice;
       // #2203 — a PARTIAL scan never earns the all-clear: the near-duplicate
       // check that found nothing may simply not have run. The panel says
       // the scan was partial instead of claiming there is nothing to fix.
@@ -1722,9 +1746,10 @@ export default {
   color: var(--danger);
   font-size: var(--text-sm);
 }
-/* #2203 — the validation report's partial-scan notice shares the dedup
-  panel's rule (the same warning box). */
-.okf-step-validate__dedup-partial {
+/* #2203 — the validation report's partial notices (the capped scan and the
+  partial load) share the dedup panel's rule (the same warning box). */
+.okf-step-validate__dedup-partial,
+.okf-step-validate__load-partial {
   margin: var(--space-sm) 0 0;
   padding: var(--space-sm) var(--space-md);
   background: var(--warning-bg);

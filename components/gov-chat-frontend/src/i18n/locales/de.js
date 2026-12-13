@@ -3223,6 +3223,8 @@ export default {
       piiTitle: 'Personenbezogene Daten — prüfen Sie jedes markierte Konzept',
       loading: 'Checking the repository…',
       loadFailed: 'Der Validierungsbericht konnte nicht geladen werden.',
+      loadPartial:
+        'Der Validierungsbericht hat nicht jede Zeile des Repositorys abgedeckt — die folgenden Funde sind unvollständig.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

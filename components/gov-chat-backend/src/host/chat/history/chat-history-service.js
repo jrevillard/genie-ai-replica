@@ -1,11 +1,10 @@
 const { logger } = require('../../../../shared-lib');
 const { NotFoundError, ForbiddenError, ValidationError } = require('../../../domain/errors');
-const { traceQuery } = require('../../../adapters/arangodb/tracing');
+const { traceQuery } = require('../../observability/db-tracing');
 const { pickAllowedFields } = require('../../../domain/chat/history/conversation-fields');
-const { documentKey } = require('../../../adapters/arangodb/document-key');
 const { paginationOf } = require('../../../domain/pagination');
 const { assertPort } = require('../../../domain/port-check');
-const { CONVERSATION_STORE_METHODS } = require('../../../adapters/arangodb/conversation-store');
+const { CONVERSATION_STORE_METHODS } = require('../../../ports/conversation-store');
 
 // What this service consumes from the chat-history port: the conversation-store
 // surface (its member names come from that connector, never a second list) plus
@@ -38,6 +37,7 @@ class ChatHistoryService {
       return ChatHistoryService.instance;
     }
     this.conversationStore = null; // the chat-history port's connector, injected by the host
+    this.documentKey = null; // the ArangoDB id helper, injected by the host
     this.initialized = false;
     logger.info('ChatHistoryService constructor called');
     ChatHistoryService.instance = this;
@@ -62,6 +62,18 @@ class ChatHistoryService {
     this.conversationStore = connector;
   }
 
+  /**
+   * Inject the document-key helper. The ArangoDB collection/key format is the
+   * adapter's vocabulary, so the host provides the function from there rather
+   * than this service importing the adapter.
+   * @param {Object} helpers
+   * @param {(id: string) => string} helpers.documentKey
+   */
+  setHelpers({ documentKey }) {
+    if (typeof documentKey !== 'function') throw new TypeError('documentKey must be a function');
+    this.documentKey = documentKey;
+  }
+
   async init() {
     if (this.initialized) {
       logger.debug('ChatHistoryService already initialized, skipping');
@@ -71,6 +83,9 @@ class ChatHistoryService {
     // flips the flag. Initializing without one is a wiring defect.
     if (!this.conversationStore) {
       throw new TypeError('chat-history connector is not set');
+    }
+    if (!this.documentKey) {
+      throw new TypeError('chat-history documentKey helper is not set');
     }
     this.initialized = true;
     logger.info('ChatHistoryService initialized successfully');
@@ -162,7 +177,7 @@ class ChatHistoryService {
       // Messages are stored under the bare key (the store normalizes it);
       // a full document id from a client must not create rows the reader can
       // never find.
-      const convKey = documentKey(messageData.conversationId);
+      const convKey = this.documentKey(messageData.conversationId);
 
       const message = await this.conversationStore.appendMessage(messageData);
       logger.info(`Message created with key: ${message._key}`);
@@ -566,9 +581,9 @@ class ChatHistoryService {
 
       // Normalize once: every handle below (reads, ownership comparison,
       // category edge) is the bare document key, whatever id form arrived.
-      const queryKey = documentKey(queryId);
-      const conversationKey = documentKey(conversationId);
-      const messageKey = documentKey(messageId);
+      const queryKey = this.documentKey(queryId);
+      const conversationKey = this.documentKey(conversationId);
+      const messageKey = this.documentKey(messageId);
 
       // Ensure all IDs exist
       const query = await this.conversationStore.findQuery(queryKey);
@@ -1028,7 +1043,7 @@ class ChatHistoryService {
       // another one already.
       const existingLink = await this.conversationStore.findMembershipEdgeByConversation(conversationId);
       if (existingLink) {
-        if (existingLink._from === `folders/${documentKey(folderId)}`) {
+        if (existingLink._from === `folders/${this.documentKey(folderId)}`) {
           logger.info(`Conversation ${conversationId} is already in folder ${folderId}`);
           return existingLink;
         }

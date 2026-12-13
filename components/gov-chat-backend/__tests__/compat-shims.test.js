@@ -24,7 +24,7 @@ const OWNERS = [
   'src/host/config.js',
   '../shared/lib/metrics.js',
   'src/host/tracing.js',
-  'src/adapters/arangodb/tracing.js',
+  'src/host/observability/db-tracing.js',
   'src/domain/errors.js',
   '../shared/lib/metrics-middleware.js'
 ];

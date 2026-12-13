@@ -845,6 +845,9 @@ async function initializeServices() {
     const chatHistoryDb = defaultDbConnection;
     const { createChatHistory } = require('../adapters/arangodb/chat-history');
     services.chatHistoryService.setConnector(createChatHistory({ getDb: () => chatHistoryDb }));
+    services.chatHistoryService.setHelpers({
+      documentKey: require('../adapters/arangodb/document-key').documentKey
+    });
 
     // ServiceCategoryService's connector must be in place before its init()
     // runs in the loop below: the composition root builds it from the handle

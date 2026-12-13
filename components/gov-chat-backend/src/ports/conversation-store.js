@@ -137,4 +137,54 @@
 // Implemented by adapters/arangodb/conversation-store. Wired by the legacy
 // chat-history service during the migration; the host injects it once that
 // service moves.
-module.exports = {};
+// The member names of this port, frozen data. The connector implements them
+// and every consumer imports this one list: the port is the reference for its
+// own contract, never the adapter.
+const CONVERSATION_STORE_METHODS = Object.freeze([
+  'findConversationDetail',
+  'findConversationMessages',
+  'findQueryOwner',
+  'findMessageConversation',
+  'findMessagesForQuery',
+  'findUserConversations',
+  'findFolderDetail',
+  'findUserFolders',
+  'countUserFolders',
+  'findConversationFolder',
+  'findFolderPath',
+  'findOriginatingQuery',
+  'getConversationStats',
+  'findRecentConversations',
+  'appendMessage',
+  'linkReferenceDocuments',
+  'markMessagesAsRead',
+  'touchUserConversation',
+  'findQuery',
+  'touchConversationStats',
+  'ensureMessageQueryLink',
+  'searchConversations',
+  'searchFolders',
+  'createFolder',
+  'updateFolder',
+  'hasFolderAccess',
+  'hasConversationAccess',
+  'findMembershipEdgeByConversation',
+  'findMembershipEdgeInFolder',
+  'saveFolderConversation',
+  'removeFolderConversation',
+  'moveConversationMembership',
+  'applyFolderOrder',
+  'findFolderConversationLinks',
+  'deleteFolderGraph',
+  'findChildFolderKeys',
+  'findCategoryName',
+  'saveConversation',
+  'saveUserConversation',
+  'ensureConversationCategory',
+  'saveConversationCategory',
+  'updateConversationFields',
+  'replaceConversationCategory',
+  'deleteConversationGraph'
+]);
+
+module.exports = { CONVERSATION_STORE_METHODS };

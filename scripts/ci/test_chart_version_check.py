@@ -1159,3 +1159,162 @@ def test_an_unrelated_remote_ref_does_not_block_the_fork_point_scan(tmp_path):
     code, first = _run(checkout)
     assert code == 0
     assert first == "no chart commits in this change — nothing to check"
+
+
+def test_a_diff_base_whose_ancestry_is_cut_answers_out_of_reach(tmp_path):
+    """A diff base whose own ancestry is cut short is recoverable: the
+    job's deepening carries the missing history into the base's chain
+    and the gate answers on the next round. Answering a permanent
+    failure instead would leave the pipeline red on a checkout one
+    `git fetch --deepen` away from a verdict."""
+    source = tmp_path / "cut-base-source"
+    source.mkdir()
+    _init_repo(source)
+    _write(source, f"{CHART}/values.yaml", "a: 1\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "main moves on")
+    base = _git(source, "rev-parse", "HEAD")
+    _git(source, "checkout", "-q", "-b", "feature")
+    _write(source, "README.md", "the change touches no chart\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "the change")
+    _git(source, "update-ref", "refs/remotes/origin/feature", "HEAD")
+
+    checkout = tmp_path / "cut-base-checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    # The change's own chain, deep enough that HEAD is not grafted.
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "--depth",
+        "2",
+        "origin",
+        "+refs/heads/feature:refs/remotes/origin/feature",
+    )
+    _git(checkout, "checkout", "-q", "--detach", "FETCH_HEAD")
+    # The diff base, fetched at depth 1: its ancestry is cut.
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "--depth",
+        "1",
+        "origin",
+        f"+{base}:refs/remotes/origin/base",
+    )
+    code, first = _run_gate(checkout, base)
+    assert code == 3
+    assert first.startswith("OUT OF REACH:")
+
+
+def test_a_diff_base_off_both_lines_fails_loudly(tmp_path):
+    """A diff base that is in neither the target's line nor this
+    change's is not this change's base at all, and no depth of history
+    changes that. The gate says so instead of deepening until the
+    budget runs out on a knob that cannot help."""
+    source = tmp_path / "off-both-lines-source"
+    source.mkdir()
+    _init_repo(source)
+    _git(source, "checkout", "-q", "-b", "stale")
+    _write(source, "README.md", "the stale line\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "the stale line moves on")
+    stale = _git(source, "rev-parse", "HEAD")
+    _git(source, "checkout", "-q", "main")
+    _write(source, "README.md", "main moves on\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "main moves on")
+    main_head = _git(source, "rev-parse", "HEAD")
+    _git(source, "checkout", "-q", "-b", "feature")
+    _write(source, "README.md", "the change\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "the change")
+    _git(source, "update-ref", "refs/remotes/origin/feature", "HEAD")
+    _git(source, "update-ref", "refs/remotes/origin/main", main_head)
+    _git(source, "update-ref", "refs/remotes/origin/target", main_head)
+
+    checkout = tmp_path / "off-both-lines-checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "origin",
+        "+refs/heads/*:refs/remotes/origin/*",
+    )
+    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/feature")
+    code, output = _run_gate(checkout, stale)
+    assert code == 1
+    assert output.startswith(
+        "FAIL: the chart history this change lives in could not be read"
+    )
+
+
+def test_a_diff_base_whose_ancestry_proof_is_cut_answers_out_of_reach(tmp_path):
+    """The check "is the base in this change's line?" cannot be answered
+    in a shallow checkout: "not an ancestor" there can also mean "the
+    ancestry proof is cut". Answering the cut case as a permanent
+    failure would turn a recoverable "ask again" into a red pipeline —
+    and the base here IS this change's base."""
+    source = tmp_path / "cut-proof-source"
+    source.mkdir()
+    _init_repo(source)
+    for index in range(9):
+        _write(source, "README.md", f"main moves on {index}\n")
+        _git(source, "add", "-A")
+        _git(source, "commit", "-qm", f"main moves on {index}")
+    # Not the repository's root commit: the base has to be present with
+    # its own ancestry cut, or the shallowness check answers first.
+    base = _git(source, "rev-parse", "HEAD~7")
+    main_head = _git(source, "rev-parse", "HEAD")
+    _git(source, "checkout", "-q", "-b", "feature")
+    _write(source, "README.md", "the change touches no chart\n")
+    _git(source, "add", "-A")
+    _git(source, "commit", "-qm", "the change")
+    _git(source, "update-ref", "refs/remotes/origin/feature", "HEAD")
+    _git(source, "update-ref", "refs/remotes/origin/main", main_head)
+    _git(source, "update-ref", "refs/remotes/origin/target", main_head)
+
+    checkout = tmp_path / "cut-proof-checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    # The change's chain, cut short; the target's chain, cut shorter.
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "--depth",
+        "3",
+        "origin",
+        "+refs/heads/feature:refs/remotes/origin/feature",
+    )
+    _git(checkout, "checkout", "-q", "--detach", "FETCH_HEAD")
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "--depth",
+        "1",
+        "origin",
+        "+refs/heads/main:refs/remotes/origin/target",
+    )
+    # The diff base, deeper than either chain reaches — and cut
+    # itself, one commit in.
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "--depth",
+        "2",
+        "origin",
+        f"+{base}:refs/remotes/origin/base",
+    )
+    code, first = _run_gate(checkout, base)
+    assert code == 3
+    assert first.startswith("OUT OF REACH:")

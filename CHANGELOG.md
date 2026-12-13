@@ -178,6 +178,19 @@ max_cosine, proposal}` — where `max_cosine` is always MEASURED (the run's reco
 
 ### Fixed
 
+- **The wizard step-10 read-only notice renders as a readable red warning, not a clipped
+  sliver** (#2663, follow-up to #2628). The handoff sentence shipped INLINE in the
+  head-badge flex row with `flex: 1; min-width: 0` — in the wizard's narrow step panel
+  that was one word per line, clipped behind the panel edge, with a horizontal scrollbar,
+  in muted gray. The notice is now its own full-width block row ABOVE the Testing Lab
+  CTA in `var(--danger)` with a short visible lead ("Read-only in the wizard — head
+  adjustments live in the Testing Lab launched from the Editor view.", new
+  `labReadOnlyLead` key ×14 locales), and the 250-character enumeration moved into the
+  CTA's `DsInfoTip`. The dialog's read-only hints (`okf-headtest__ro-hint`,
+  `okf-headtest__ro-handoff`) get the same treatment — warning red, block, wrapping
+  inside the pane with `overflow-wrap: anywhere`. The row can no longer overflow: the
+  sentence no longer lives in it. Editor-view Labs unchanged (the hints only render on
+  read-only mounts).
 - **The Testing Lab's sibling LLM parses salvage a truncated call instead of losing it**
   (#2620, follow-up to #2619). The suite generation loop had the repair parse (a
   `finish_reason: "length"` cut is salvaged back to the last complete string literal and

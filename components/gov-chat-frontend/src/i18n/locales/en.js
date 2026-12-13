@@ -4285,6 +4285,8 @@ export default {
         versionSummary: '{n} version(s) · latest v{latest}'
       },
       publish: {
+        labReadOnlyLead:
+          'Read-only in the wizard — head adjustments live in the Testing Lab launched from the Editor view.',
         labReadOnlyHint:
           'The Testing Lab in this wizard is read-only — run suites freely; fix affordances (head rebuild, Explain failures, Explain & suggest, Advisor recommendations, forbidden-tag edits) live in the Testing Lab launched from the Editor view.',
         frontmatterPending: 'Frontmatter tags not drafted',

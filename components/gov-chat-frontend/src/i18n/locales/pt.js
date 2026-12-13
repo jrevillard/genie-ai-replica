@@ -3010,6 +3010,8 @@ export default {
         versionSummary: '{n} versão(ões) · última v{latest}'
       },
       publish: {
+        labReadOnlyLead:
+          'Somente leitura no assistente — os ajustes do head ficam no Laboratório de Testes aberto da vista do Editor.',
         labReadOnlyHint:
           'O Laboratório de Testes deste assistente é somente leitura — execute suítes livremente; as ferramentas de correção (reconstrução do head, explicar falhas, explicar e sugerir, recomendações do Consultor, edição de tags proibidas) ficam no Laboratório de Testes aberto da vista do Editor.',
         frontmatterPending: 'Tags de frontmatter não redigidas',

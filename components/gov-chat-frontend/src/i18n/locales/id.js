@@ -2996,6 +2996,7 @@ export default {
         versionSummary: '{n} versi · terbaru v{latest}'
       },
       publish: {
+        labReadOnlyLead: 'Hanya baca di wizard — penyesuaian head ada di Testing Lab yang dibuka dari tampilan Editor.',
         labReadOnlyHint:
           'Testing Lab pada wizard ini hanya baca — jalankan suite bebas; alat perbaikan (bangun ulang head, jelaskan kegagalan, jelaskan & sarankan, rekomendasi Advisor, pengeditan tag terlarang) ada di Testing Lab yang dibuka dari tampilan Editor.',
         frontmatterPending: 'Tag frontmatter belum dibuat',

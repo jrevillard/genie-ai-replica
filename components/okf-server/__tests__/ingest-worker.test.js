@@ -204,6 +204,36 @@ function expectMirrorLanded() {
   expect(warns.some((m) => m.includes('Bundle ingestion-log mirror failed'))).toBe(false);
 }
 
+/** Every log line the drain emitted, at EVERY level, with its metadata. The
+ * lease pins read all of them: the release states its own refusal at warn,
+ * the deferral sites state a lost lease at info, and a SECOND copy of the
+ * outcome — the caller repeating what the release already said — would read
+ * as the failure happening twice. */
+function logLines() {
+  const { logger } = require('../shared-lib/logger');
+  return ['info', 'warn', 'error', 'debug'].flatMap((level) =>
+    logger[level].mock.calls.map((c) => ({ message: String(c[0] || ''), meta: c[1] || {} }))
+  );
+}
+
+/** The lines that state a LOST LEASE for a RELEASE: the release's own
+ * refusal ('claim release refused — the lease was lost') and the caller's
+ * copy of it ('the release was refused (the lease was lost)'). The deferral
+ * sites mention a lost lease too ('the defer did NOT land (the lease was
+ * lost)'), but they speak of a defer, not of a release — so they are not
+ * counted here, and a change that made one of them reachable would not
+ * turn this pin red for an unrelated reason. */
+function releaseLossLines() {
+  return logLines().filter((l) => l.message.includes('release') && l.message.includes('the lease was lost'));
+}
+
+/** The lines that state an UNEXECUTABLE release ('the claim release could
+ * not be executed') — the release's own line, at whatever level it is
+ * logged. */
+function releaseOutcomeLines() {
+  return logLines().filter((l) => l.message.includes('could not be executed'));
+}
+
 /** The drain's POSTs are three different endpoints: the dataprep retract,
  * the dataprep kick and the operator mirror (the bundle ingestion log).
  * The mirror must LAND — an assertion that reads the operator surface must
@@ -2149,6 +2179,10 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     expect(res.outcome).toBe('error'); // the drain still reports its outcome
     const warned = logger.warn.mock.calls.map((c) => String(c[0]));
     expect(warned.some((m) => m.includes('the lease was lost'))).toBe(true);
+    // And it is stated ONCE: the release's own line, at any level — a
+    // second copy (the caller repeating the outcome) would read as the
+    // failure happening twice.
+    expect(releaseLossLines()).toHaveLength(1);
   });
 
   test('a refused kick-failure release is counted as a LOST lease, not as a plain error', async () => {
@@ -2173,10 +2207,10 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     // ONE line says it, at ANY level: the release states the loss itself,
     // naming the row. A second copy — the caller repeating the outcome —
     // would read as the failure happening twice.
-    const lostLeaseLines = warns
-      .concat(logger.error.mock.calls.map((c) => String(c[0])))
-      .filter((m) => m.includes('the lease was lost'));
+    const lostLeaseLines = releaseLossLines();
     expect(lostLeaseLines).toHaveLength(1);
+    // And it names the row it is about.
+    expect(lostLeaseLines[0].meta).toMatchObject({ concept_id: expect.anything(), repo_id: expect.anything() });
     // And the operator-facing bundle ingestion log states it.
     await flushBundleLog();
     expect(bundleLogMessages().some((m) => m.includes('the release was refused (the lease was lost)'))).toBe(true);
@@ -2265,10 +2299,10 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     // ONE line says it, at ANY level: the release states the loss itself,
     // naming the row. A second copy — the caller repeating the outcome —
     // would read as the failure happening twice.
-    const lostLeaseLines = warns
-      .concat(logger.error.mock.calls.map((c) => String(c[0])))
-      .filter((m) => m.includes('the lease was lost'));
+    const lostLeaseLines = releaseLossLines();
     expect(lostLeaseLines).toHaveLength(1);
+    // And it names the row it is about.
+    expect(lostLeaseLines[0].meta).toMatchObject({ concept_id: expect.anything(), repo_id: expect.anything() });
     await flushBundleLog();
     expect(bundleLogMessages().some((m) => m.includes('the release was refused (the lease was lost)'))).toBe(true);
     expectMirrorLanded();
@@ -2289,9 +2323,9 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     expect(bundleLogMessages().some((m) => m.includes('the claim release could not be executed'))).toBe(true);
     expectMirrorLanded();
     // The container log states it too, once, with the real cause.
-    const outcomeCalls = logger.error.mock.calls.filter((c) => String(c[0]).includes('could not be executed'));
-    expect(outcomeCalls).toHaveLength(1);
-    expect(outcomeCalls[0][1]).toMatchObject({ error: expect.stringContaining('arangodb') });
+    const outcomeLines = releaseOutcomeLines();
+    expect(outcomeLines).toHaveLength(1);
+    expect(outcomeLines[0].meta).toMatchObject({ error: expect.stringContaining('arangodb') });
   });
 
   test('a release that could not be EXECUTED (the database is down) is NOT counted as a lost lease', async () => {
@@ -2314,9 +2348,9 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     // cause: the ArangoDB outage. The dataprep failure that triggered the
     // cycle is not the cause of a failed release and must not be blamed
     // for one.
-    const outcomeCalls = logger.error.mock.calls.filter((c) => String(c[0]).includes('could not be executed'));
-    expect(outcomeCalls).toHaveLength(1);
-    expect(outcomeCalls[0][1]).toMatchObject({ error: expect.stringContaining('arangodb') });
+    const outcomeLines = releaseOutcomeLines();
+    expect(outcomeLines).toHaveLength(1);
+    expect(outcomeLines[0].meta).toMatchObject({ error: expect.stringContaining('arangodb') });
     // And it reaches the operator-facing bundle ingestion log too.
     await flushBundleLog();
     expect(bundleLogMessages().some((m) => m.includes('the claim release could not be executed'))).toBe(true);
@@ -2341,10 +2375,10 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     // ONE line says it, at ANY level: the release states the loss itself,
     // naming the row. A second copy — the caller repeating the outcome —
     // would read as the failure happening twice.
-    const lostLeaseLines = warns
-      .concat(logger.error.mock.calls.map((c) => String(c[0])))
-      .filter((m) => m.includes('the lease was lost'));
+    const lostLeaseLines = releaseLossLines();
     expect(lostLeaseLines).toHaveLength(1);
+    // And it names the row it is about.
+    expect(lostLeaseLines[0].meta).toMatchObject({ concept_id: expect.anything(), repo_id: expect.anything() });
     await flushBundleLog();
     expect(bundleLogMessages().some((m) => m.includes('the release was refused (the lease was lost)'))).toBe(true);
     expectMirrorLanded();

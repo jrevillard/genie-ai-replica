@@ -1705,12 +1705,20 @@ describe('explain', () => {
       // started fresh forever — a strand no sweep and no poll could close.
       const source = await svc.getRunSuite('me', suite_key, run_key);
       for (const row of source.payload.results) row.answer = null;
+      const before = new Set(Object.keys(__mockDb._stores.okf_head_test_runs || {}));
       const spy = jest.spyOn(runLease, 'startLeaseHeartbeat');
       await expect(svc.rescoreRun('me', suite_key, run_key, {}, {})).rejects.toMatchObject({
         code: 'NO_SCORABLE_ROWS'
       });
       expect(spy).not.toHaveBeenCalled();
       spy.mockRestore();
+      // The placeholder was stamped with a lease BEFORE the refusal was
+      // known. A refused run is terminal, so it carries no lease: a fresh
+      // one would hold a peer off the doc for a whole window and the
+      // refused run would read 'running' until the lease aged.
+      const added = Object.keys(__mockDb._stores.okf_head_test_runs || {}).filter((k) => !before.has(k));
+      expect(added).toHaveLength(1);
+      expect(__mockDb._stores.okf_head_test_runs[added[0]].liveness).toBeNull();
     });
 
     it('the run poll does NOT reap a run a PEER replica holds (it waits)', async () => {

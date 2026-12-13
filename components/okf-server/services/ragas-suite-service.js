@@ -2084,6 +2084,20 @@ async function rescoreRun(repoId, suiteKey, runKey, opts = {}, ctx = {}) {
     err.status = 409;
     // The refusal is not a run: no in-flight entry, no lease to renew.
     rescoreInFlight.delete(newRunKey);
+    // The placeholder was stamped with a lease BEFORE this refusal was
+    // known, and a fresh lease holds a peer off the doc for a whole
+    // window: the refused run would read 'running' until the lease aged.
+    // A refused run is terminal, so it carries no lease — the rule the
+    // terminal releases follow.
+    await db
+      .collection(COLLECTION)
+      .update(newRunKey, { liveness: null })
+      .catch((e) =>
+        logger.warn('ragas-suite.rescore.refusal_lease_cleared_failed', {
+          run_key: newRunKey,
+          error: e.message
+        })
+      );
     throw err;
   }
   const samples = scorable.map(({ r }) => {

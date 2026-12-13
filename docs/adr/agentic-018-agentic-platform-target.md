@@ -457,7 +457,11 @@ path. The boot-time sweeps and the PII poll path now consult a cross-replica LEA
 declare a run interrupted (#2482): a sweep on a second replica no longer reaps the work a live
 peer still owns. The Studio's access caches carry the repository's ACCESS VERSION, so a grant
 served by one replica is visible on the other instead of hiding behind that replica's cache
-(#2498).
+(#2498). The lease's knobs are per surface: `OKF_LEASE_HEARTBEAT_MS` and `OKF_LEASE_FRESH_MS`
+govern the surfaces this slice adds (the PII rescans, the RAGAS runs and explains, the
+conversions), while the head-suite keeps the `OKF_HEAD_TEST_*` pair it shipped with. What the
+shared vocabulary owns is the FLOOR — a window is never shorter than two of its own refreshes,
+whatever the numbers say.
 
 **T18 — The scope default stays `open` (ruling R4).** `OKF_SCOPE_MODE` defaults to `open` — a
 recorded product decision (`components/okf-server/services/scope-authz-service.js:19`) — and

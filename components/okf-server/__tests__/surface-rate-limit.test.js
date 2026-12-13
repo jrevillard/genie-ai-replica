@@ -44,15 +44,31 @@ describe('the surface rate limit', () => {
     expect(exhausted.status).toBe(429);
   }, 60000);
 
-  it('a request that CARRIES A BODY is not exempt (the body is parsed before the auth)', async () => {
+  it('a request that is not a GET is not exempt (the derivation is a bodyless GET only)', async () => {
+    const app = createApp();
+    await exhaust(app);
+    const posted = await request(app)
+      .post(DERIVATION)
+      .set('Content-Type', 'application/json')
+      .send({ pad: 'x'.repeat(1024) });
+    expect(posted.status).toBe(429);
+  });
+
+  it('a GET that CARRIES A BODY is not exempt (the body is parsed before the auth)', async () => {
     const app = createApp();
     await exhaust(app);
     // The body is read and parsed BEFORE the authentication, so an
     // unbounded path that accepts a body is a free denial of service: the
     // exemption covers the derivation's own shape — a bodyless GET — and a
     // body-carrying request is bounded like every other one.
+    //
+    // The body rides a GET on purpose: on a POST the METHOD guard refuses
+    // the request first, so the body guard is never reached and deleting it
+    // would change nothing the suite could see. The body guard is the one
+    // that keeps the exemption from widening the pre-authentication parse
+    // surface, so it is the one that gets its own case.
     const withBody = await request(app)
-      .post(DERIVATION)
+      .get(DERIVATION)
       .set('Content-Type', 'application/json')
       .send({ pad: 'x'.repeat(1024) });
     expect(withBody.status).toBe(429);

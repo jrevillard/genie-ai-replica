@@ -12,6 +12,7 @@
 const os = require('os');
 const runLease = require('../lib/run-lease');
 const {
+  canonicalValue,
   payloadValue,
   statementUpdate,
   requireLeasePayload,
@@ -109,6 +110,17 @@ describe('the run lease (#2482)', () => {
     });
   });
 
+  describe('the knobs', () => {
+    it("the freshness window floors at two of the SURFACE's beats, not of another surface's", () => {
+      // A surface with a 30s heartbeat and a 40s window keeps a 60s
+      // window: two of its own beats. Floored against the ENV heartbeat
+      // (10s) the floor would be 20s, the window would be 40s, and the
+      // lease would expire BETWEEN two refreshes — the protection this
+      // floor exists for, silently a no-op.
+      expect(runLease.leaseFreshMs(40000, 30000)).toBe(60000);
+    });
+  });
+
   describe('the doc-borne statements', () => {
     it('the refresh carries the own-instance predicate (a finishing run cannot stamp a foreign holder)', () => {
       const aql = runLease.leaseRefreshAql('okf_head_test_runs');
@@ -132,13 +144,28 @@ describe('the run lease (#2482)', () => {
         const db = { query: jest.fn().mockResolvedValue({ all: async () => [] }) };
         const stop = runLease.startLeaseHeartbeat(db, 'okf_head_test_runs', 'run-1', 1000);
         jest.advanceTimersByTime(1000);
-        // Located by the PAYLOAD, not by literal text: the pin accepts the
-        // entries in any order, so the locator must accept them too.
+        // Located by the payload's canonical VALUE, not by literal text and
+        // not by "is the payload non-null": the release writes
+        // `liveness: null` — the STRING "null", which is not null — so a
+        // locator that only asks "is it null" is satisfied by the RELEASE
+        // too, and a heartbeat that issued the release statement instead of
+        // the refresh would pass this test while clearing the lease it was
+        // meant to renew. The refresh writes the lease itself.
         const refresh = db.query.mock.calls.find(
-          (call) => payloadValue(statementUpdate(String(call[0])), 'liveness') !== null
+          (call) =>
+            payloadValue(statementUpdate(String(call[0])), 'liveness') ===
+            canonicalValue('{ instance: @instance, at: @at }')
         );
         expect(refresh).toBeDefined();
-        expect(refresh[1]).toMatchObject({ key: 'run-1', instance: runLease.LEASE_INSTANCE });
+        // The bind carries the INSTANT the statement stamps: a refresh that
+        // dropped `at` leaves a lease nobody can age, the database refuses
+        // the query and the error is swallowed — the lease would silently
+        // never be renewed, and a peer would reap the live work.
+        expect(refresh[1]).toMatchObject({
+          key: 'run-1',
+          instance: runLease.LEASE_INSTANCE,
+          at: expect.any(String)
+        });
 
         stop();
         const release = db.query.mock.calls.find(

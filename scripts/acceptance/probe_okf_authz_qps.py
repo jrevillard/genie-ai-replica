@@ -199,8 +199,9 @@ def main():
         #     default, so the ceiling is NOT met whatever the throughput
         #     says;
         #   - ANY 4xx is a failed run: 401/403 is an expired token or a
-        #     missing scope, 429 is the server's global rate limit, and
-        #     every one of them means the run measured nothing;
+        #     missing scope, and every one of them means the run measured
+        #     nothing. A 429 is NOT the server's surface limit (the
+        #     derivation is exempt): it means something else answered;
         #   - the p99 must stay inside the SLO's budget.
         "objective": {
             "no_5xx": not any(s.startswith("5") for s in statuses),

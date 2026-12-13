@@ -352,9 +352,9 @@ function stopLeaseHeartbeatIfIdle() {
  */
 const zipRuns = new Set();
 function beginZipRun(repo_id) {
-  // The handle IS the release: an opaque token, unique per import. It
-  // carries the repository so the lease heartbeat knows which record this
-  // import owns (the zip path takes no reservation).
+  // The handle IS the release: a token, unique per import. It carries the
+  // repository so the lease heartbeat knows which record this import owns
+  // (the zip path takes no reservation).
   const handle = { repo_id: repo_id || null };
   zipRuns.add(handle);
   stampConversionLease(handle.repo_id);

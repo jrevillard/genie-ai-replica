@@ -47,9 +47,14 @@ function leaseHeartbeatMs(overrideMs) {
 /**
  * The freshness window — how long a lease still protects its holder.
  * @param {number} [overrideMs] - the surface's own window.
+ * @param {number} [heartbeatOverrideMs] - the surface's own heartbeat. The
+ *   window floors at two of ITS beats: a lease that expires BETWEEN two
+ *   refreshes makes the cross-process protection silently a no-op, so the
+ *   floor must be computed against the heartbeat that will renew it — not
+ *   against another surface's.
  */
-function leaseFreshMs(overrideMs) {
-  const heartbeat = leaseHeartbeatMs();
+function leaseFreshMs(overrideMs, heartbeatOverrideMs) {
+  const heartbeat = leaseHeartbeatMs(heartbeatOverrideMs);
   const configured =
     Number.isFinite(overrideMs) && overrideMs > 0
       ? Math.floor(overrideMs)

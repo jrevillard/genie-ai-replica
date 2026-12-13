@@ -269,6 +269,7 @@ function requireProjection(text, expected, what) {
 
 module.exports = {
   canonicalPredicate,
+  canonicalValue,
   candidateFilter,
   leasePredicate,
   payloadValue,

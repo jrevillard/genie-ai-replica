@@ -238,6 +238,27 @@ function leasedRepoIds() {
 }
 
 /**
+ * Every lease write this process issues goes through ONE chain, so the
+ * writes land in the order they were issued. A release that landed BEFORE
+ * the stamp would find no lease (its own-instance predicate matches
+ * nothing), write nothing, and leave the stamp to write a FRESH lease on a
+ * record nobody converts any more: for a whole window a peer's claim on
+ * that repository is refused, and the peer's run runs UNLEASED.
+ */
+let leaseWriteChain = Promise.resolve();
+
+/**
+ * Queue a lease write behind the ones already issued.
+ * @param {Function} write - the write to run (it may reject: the chain
+ *   carries on either way)
+ * @returns {Promise} resolved when the write settled
+ */
+function queueLeaseWrite(write) {
+  leaseWriteChain = leaseWriteChain.then(write).catch(() => {});
+  return leaseWriteChain;
+}
+
+/**
  * Stamp (or refresh) the lease of a repository this process is
  * converting. A FOREIGN lease is never overwritten: it belongs to a peer
  * that may hold the same repository (the zip path takes no reservation).
@@ -247,24 +268,26 @@ function leasedRepoIds() {
  */
 function stampConversionLease(repoId) {
   if (!repoId) return;
-  getDb()
-    .then((db) =>
-      db.query(
-        `LET doc = DOCUMENT(${COLLECTION}, @repo_id)
+  queueLeaseWrite(() =>
+    getDb()
+      .then((db) =>
+        db.query(
+          `LET doc = DOCUMENT(${COLLECTION}, @repo_id)
          FILTER doc != null
          FILTER doc.conversion_liveness == null || doc.conversion_liveness.at == null
           || doc.conversion_liveness.instance == null || doc.conversion_liveness.instance == @instance
           || doc.conversion_liveness.at <= @staleBefore
          UPDATE doc WITH { conversion_liveness: { instance: @instance, at: @at } } IN ${COLLECTION}`,
-        {
-          repo_id: repoId,
-          instance: runLease.LEASE_INSTANCE,
-          at: new Date().toISOString(),
-          staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS)
-        }
+          {
+            repo_id: repoId,
+            instance: runLease.LEASE_INSTANCE,
+            at: new Date().toISOString(),
+            staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS)
+          }
+        )
       )
-    )
-    .catch((err) => logger.warn('Conversion lease stamp failed (non-fatal)', { repo_id: repoId, error: err.message }));
+      .catch((err) => logger.warn('Conversion lease stamp failed (non-fatal)', { repo_id: repoId, error: err.message }))
+  );
 }
 
 /**
@@ -281,19 +304,23 @@ function stampConversionLease(repoId) {
 function releaseConversionLease(repoId) {
   if (!repoId) return;
   if (leasedRepoIds().includes(repoId)) return; // a sibling run still holds the slot
-  getDb()
-    .then((db) =>
-      db.query(
-        `LET doc = DOCUMENT(${COLLECTION}, @repo_id)
+  // Queued behind the stamp: the release must not land before it (see the
+  // chain's note above).
+  queueLeaseWrite(() =>
+    getDb()
+      .then((db) =>
+        db.query(
+          `LET doc = DOCUMENT(${COLLECTION}, @repo_id)
          FILTER doc != null
          FILTER doc.conversion_liveness != null && doc.conversion_liveness.instance == @instance
          UPDATE doc WITH { conversion_liveness: null } IN ${COLLECTION}`,
-        { repo_id: repoId, instance: runLease.LEASE_INSTANCE }
+          { repo_id: repoId, instance: runLease.LEASE_INSTANCE }
+        )
       )
-    )
-    .catch((err) =>
-      logger.warn('Conversion lease release failed (non-fatal)', { repo_id: repoId, error: err.message })
-    );
+      .catch((err) =>
+        logger.warn('Conversion lease release failed (non-fatal)', { repo_id: repoId, error: err.message })
+      )
+  );
 }
 
 let leaseTimer = null;
@@ -302,26 +329,30 @@ let leaseTimer = null;
 function ensureLeaseHeartbeat() {
   if (leaseTimer) return;
   leaseTimer = setInterval(() => {
-    const repos = leasedRepoIds();
-    if (!repos.length) return;
-    getDb()
-      .then((db) =>
-        db.query(
-          `FOR r IN ${COLLECTION}
+    // Queued behind the writes already issued, so the renewal never lands
+    // after a release that cleared the lease it was meant to renew.
+    queueLeaseWrite(() => {
+      const repos = leasedRepoIds();
+      if (!repos.length) return null;
+      return getDb()
+        .then((db) =>
+          db.query(
+            `FOR r IN ${COLLECTION}
              FILTER r._key IN @repos
              FILTER r.conversion_liveness == null || r.conversion_liveness.at == null
                || r.conversion_liveness.instance == null || r.conversion_liveness.instance == @instance
                || r.conversion_liveness.at <= @staleBefore
            UPDATE r WITH { conversion_liveness: { instance: @instance, at: @at } } IN ${COLLECTION}`,
-          {
-            repos,
-            instance: runLease.LEASE_INSTANCE,
-            at: new Date().toISOString(),
-            staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS)
-          }
+            {
+              repos,
+              instance: runLease.LEASE_INSTANCE,
+              at: new Date().toISOString(),
+              staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS)
+            }
+          )
         )
-      )
-      .catch(() => {});
+        .catch(() => {});
+    });
   }, LEASE_HEARTBEAT_MS);
   leaseTimer.unref();
 }
@@ -660,7 +691,6 @@ async function sweepInterruptedOnce() {
   swept = true;
   try {
     await sweepStrands();
-    scheduleStrandResweep();
   } catch (err) {
     // The latch must NOT be consumed by a sweep that did not run: the strands
     // are still there, and the NEXT start retries it (#2520). Before this, a
@@ -668,6 +698,13 @@ async function sweepInterruptedOnce() {
     // repositories stayed stranded until the next restart.
     swept = false;
     logger.warn('Conversion sweep failed (non-fatal) — the next start retries it', { error: err.message });
+  } finally {
+    // The RE-SWEEP is armed whatever the boot sweep did. It is the only
+    // mechanism that closes a strand whose holder died LATER, and a boot
+    // sweep that failed (the database was down when this pod started) must
+    // not leave the pod without it: a quiet pod starts no conversion, so
+    // the 'next start retries it' path would never come.
+    scheduleStrandResweep();
   }
 }
 
@@ -689,7 +726,7 @@ async function sweepStrands() {
         UPDATE r WITH { conversion: MERGE(r.conversion, {
         status: 'failed',
         stage: 'failed',
-        error: 'interrupted by server restart — start the conversion again',
+        error: 'interrupted — the holder stopped renewing its lease (a restart or a crash) — start the conversion again',
         code: 'CONVERSION_FAILED',
         summary: null,
         finished_at: DATE_ISO8601(DATE_NOW())

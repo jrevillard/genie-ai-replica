@@ -78,7 +78,7 @@ describe('the surface rate limit', () => {
     const app = createApp();
     await exhaust(app);
     const res = await request(app).get(`${DERIVATION}/`);
-    expect(res.status).not.toBe(429);
+    expect(res.status).toBe(401);
   });
 
   it('the authorization derivation is exempt — it neither answers 429 nor spends the surface budget', async () => {
@@ -87,7 +87,7 @@ describe('the surface rate limit', () => {
     // not touch it.
     for (let i = 0; i < 5; i++) {
       const res = await request(app).get(DERIVATION);
-      expect(res.status).not.toBe(429);
+      expect(res.status).toBe(401);
     }
     // Those five calls did NOT spend the surface budget: the budget is
     // still whole (the next 1000 fit, the one after that does not).

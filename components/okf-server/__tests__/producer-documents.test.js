@@ -1078,7 +1078,7 @@ describe('producer-service — startDocumentsConversion + run', () => {
       expect(arm.patch).toMatchObject({ status: 'failed', code: 'CONVERSION_FAILED' });
       // The strand must not outlive the failure: the sweep closes it — the
       // armed close, ownership-scoped, with the run's OWN failure (not the
-      // sweep's generic "interrupted by server restart").
+      // sweep's generic "interrupted — the holder stopped renewing its lease").
       await crawlConversion.sweepInterruptedOnce();
       const repoDoc = await mockDb.collection('okf_repositories').document(RID);
       expect(repoDoc.conversion.status).toBe('failed');

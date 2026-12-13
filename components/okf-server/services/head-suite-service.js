@@ -135,15 +135,15 @@ const ADVISOR_MAX_ADDS = Math.max(1, intEnv(process.env.OKF_ADVISOR_MAX_ADDS, 3)
 // the PII rescans and the RAGAS runs/explains answer "is a peer holding
 // this?" with the same rule this file already used. The knobs below stay
 // this surface's own.
-const LEASE_HEARTBEAT_MS = runLease.leaseHeartbeatMs(
-  Math.max(1, intEnv(process.env.OKF_HEAD_TEST_HEARTBEAT_MS, 10000))
-);
+const LEASE_HEARTBEAT_MS = runLease.leaseHeartbeatMs(intEnv(process.env.OKF_HEAD_TEST_HEARTBEAT_MS, 10000));
 // The fresh window floors at two beats: a lease that expires BETWEEN two
 // refreshes makes the cross-process protection silently a no-op (the
 // topic-links invariant, verbatim). The floor is the vocabulary's rule, so
-// this surface and the ones that share the env knobs state it once.
+// this surface and the ones that share the env knobs state it once — and a
+// knob that cannot be read as a period falls back to the default, never to
+// a millisecond.
 const LEASE_FRESH_MS = runLease.leaseFreshMs(
-  Math.max(1, intEnv(process.env.OKF_HEAD_TEST_LEASE_FRESH_MS, 6 * LEASE_HEARTBEAT_MS)),
+  intEnv(process.env.OKF_HEAD_TEST_LEASE_FRESH_MS, 6 * LEASE_HEARTBEAT_MS),
   LEASE_HEARTBEAT_MS
 );
 

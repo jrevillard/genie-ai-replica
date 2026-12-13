@@ -39,19 +39,54 @@
  * @returns {string} its canonical form
  */
 function canonicalPredicate(clauseList) {
-  return normaliseAnd(String(clauseList))
-    .split('||')
+  return splitClauses(normaliseAnd(String(clauseList)), '||')
     .map((disjunct) =>
-      disjunct
-        .trim()
-        .replace(/^FILTER\s+/, '')
-        .split('&&')
+      splitClauses(disjunct.trim().replace(/^FILTER\s+/, ''), '&&')
         .map((conjunct) => conjunct.trim())
         .sort()
         .join(' && ')
     )
     .sort()
     .join(' || ');
+}
+
+/**
+ * Split a clause list on an operator, OUTSIDE a quoted literal: inside one
+ * the word is text, not an operator (`d.note == 'a || b'` is ONE clause).
+ * A split that ignores the quotes canonicalises a clause set the production
+ * statement does not state — and the contract check would then pass a
+ * different statement than the one in the code.
+ *
+ * @param {string} text the clause list
+ * @param {string} operator the operator to split on ('||' or '&&')
+ * @returns {string[]} the parts
+ */
+function splitClauses(text, operator) {
+  const parts = [];
+  let current = '';
+  let quote = null;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote) {
+      current += ch;
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (text.startsWith(operator, i)) {
+      parts.push(current);
+      current = '';
+      i += operator.length - 1;
+      continue;
+    }
+    current += ch;
+  }
+  parts.push(current);
+  return parts;
 }
 
 /**

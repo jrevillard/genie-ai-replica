@@ -26,6 +26,9 @@
 'use strict';
 
 const os = require('os');
+// The DEEP import is required, not a shortcut: the barrel pulls the whole
+// shared library (validator, geoip-lite) at module load, and okf-server
+// does not install those.
 const { parsePositiveInt } = require('../shared-lib/validation-utils');
 
 /** This process's identity — the lease holder's name. */
@@ -41,7 +44,13 @@ const DEFAULT_FRESH_MS = 60000;
  */
 function leaseHeartbeatMs(overrideMs) {
   if (Number.isFinite(overrideMs) && overrideMs > 0) return Math.max(1, Math.floor(overrideMs));
-  return Math.max(1, parsePositiveInt(process.env.OKF_LEASE_HEARTBEAT_MS, DEFAULT_HEARTBEAT_MS));
+  const configured = parsePositiveInt(process.env.OKF_LEASE_HEARTBEAT_MS, DEFAULT_HEARTBEAT_MS);
+  // A period of ZERO is not a period: it would make the holder refresh on
+  // every tick of the event loop (a query per millisecond, on every
+  // surface) and collapse the freshness window with it — every peer would
+  // read every live lease as stale and reap the live work. A knob that
+  // cannot be read as a period falls back to the default.
+  return configured > 0 ? Math.max(1, configured) : DEFAULT_HEARTBEAT_MS;
 }
 
 /**
@@ -59,7 +68,9 @@ function leaseFreshMs(overrideMs, heartbeatOverrideMs) {
     Number.isFinite(overrideMs) && overrideMs > 0
       ? Math.floor(overrideMs)
       : parsePositiveInt(process.env.OKF_LEASE_FRESH_MS, DEFAULT_FRESH_MS);
-  return Math.max(2 * heartbeat, configured);
+  // A window of ZERO is not a window: it falls back to the default, and the
+  // floor below is the last word either way.
+  return Math.max(2 * heartbeat, configured > 0 ? configured : DEFAULT_FRESH_MS);
 }
 
 /** The stamp a holder writes on the doc it owns. */

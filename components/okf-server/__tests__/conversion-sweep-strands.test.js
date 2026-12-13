@@ -168,7 +168,8 @@ function programQuery(mockDb, faults) {
           ...conv,
           status: 'failed',
           stage: 'failed',
-          error: 'interrupted by server restart — start the conversion again',
+          error:
+            'interrupted — the holder stopped renewing its lease (a restart or a crash) — start the conversion again',
           code: 'CONVERSION_FAILED',
           summary: null
         };
@@ -292,6 +293,54 @@ describe('the conversion strands', () => {
       await fresh.sweepInterruptedOnce();
       // The retry ran: the stranded record is reaped.
       expect(readRepo(mockDb, 'r1').conversion.status).toBe('failed');
+    });
+
+    it('#2482 — the RE-SWEEP is armed even when the BOOT sweep failed (a quiet pod starts no conversion)', async () => {
+      // The boot sweep ran while the database was down: it failed, and the
+      // re-sweep — the only mechanism that closes a strand whose holder
+      // died LATER — must still be armed. Before this, the re-sweep was
+      // armed only on the SUCCESS path, so a pod whose boot sweep failed
+      // and that starts no conversion never closed a dead peer's strand at
+      // all: the 'next start retries it' path never came.
+      jest.useFakeTimers();
+      try {
+        const faults = { close: 0, wholesale: 1 };
+        const { fresh, mockDb } = await withServer(faults);
+        seedRepo(mockDb, 'r1', { status: 'queued', started_at: 'T1' });
+
+        await fresh.sweepInterruptedOnce();
+        expect(readRepo(mockDb, 'r1').conversion.status).toBe('queued'); // the boot sweep failed
+
+        // The re-sweep fires on its own: no second start, no restart.
+        await jest.advanceTimersByTimeAsync(61000);
+        expect(readRepo(mockDb, 'r1').conversion.status).toBe('failed');
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('#2482 — the lease RELEASE lands after the STAMP (a release that landed first would leave a fresh lease behind)', async () => {
+      // The stamp's write is slow. The release must WAIT for it: a release
+      // that lands first finds no lease (its own-instance predicate matches
+      // nothing), writes nothing, and the stamp then writes a FRESH lease on
+      // a record nobody converts any more — for a whole window a peer's
+      // claim on that repository is refused, and the peer's run runs
+      // UNLEASED and can be reaped.
+      const { fresh, mockDb } = await withServer({ close: 0, wholesale: 0 });
+      seedRepo(mockDb, 'r1', { status: 'queued', started_at: 'T1' });
+      const original = mockDb.query.getMockImplementation();
+      mockDb.query.mockImplementation(async (aql, bind) => {
+        if (/conversion_liveness: \{/.test(String(aql))) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        return original(aql, bind);
+      });
+
+      const settle = fresh.reserveConversion('r1');
+      fresh.releaseConversion('r1', settle);
+      await new Promise((resolve) => setTimeout(resolve, 80));
+
+      expect(readRepo(mockDb, 'r1').conversion_liveness).toBeNull();
     });
 
     // #2482 — the boot sweep reaps a non-terminal record only when NO

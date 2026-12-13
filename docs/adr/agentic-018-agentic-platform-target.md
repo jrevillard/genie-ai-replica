@@ -447,6 +447,13 @@ stated rather than ruled:
     derivation is not the limiter's business any more. The probe still treats a 429 (and every
     other 4xx) as a FAILED objective — a limiter-shaped or auth-shaped ceiling must never be
     recorded as the authorization authority's capacity.
+  - The exemption leaves the derivation unbounded BY THIS SERVICE: nothing in this repository
+    puts a rate limit in front of it (the chart's ingress carries none), so a caller holding a
+    valid token can drive the per-call verification and resolver work without a ceiling.
+    Bounding it belongs to the gateway that fronts okf-server, and that is filed as #2629. The
+    exemption itself is this slice's ruling — the surface's budget was the wrong instrument, it
+    was spent on the write surfaces' behalf and it turned into REFUSED RUNS — while the CEILING
+    stays the venue run's to take (T13 above).
 
 The CEILING itself is still NOT measured: the venue run
 (`scripts/acceptance/probe_okf_authz_qps.py`) is what takes the number, and this slice only
@@ -461,7 +468,8 @@ served by one replica is visible on the other instead of hiding behind that repl
 govern the surfaces this slice adds (the PII rescans, the RAGAS runs and explains, the
 conversions), while the head-suite keeps the `OKF_HEAD_TEST_*` pair it shipped with. What the
 shared vocabulary owns is the FLOOR — a window is never shorter than two of its own refreshes,
-whatever the numbers say.
+whatever the numbers say. The knobs are read from the environment, but no deployment surface
+exposes them yet (the same state as the head-suite's pair); the plumbing is filed as #2630.
 
 **T18 — The scope default stays `open` (ruling R4).** `OKF_SCOPE_MODE` defaults to `open` — a
 recorded product decision (`components/okf-server/services/scope-authz-service.js:19`) — and

@@ -134,7 +134,10 @@ if (require.main === module) {
       ingestWorker.start();
       // (David, 2026-09-04) stale conversions self-heal on EVERY restart —
       // the sweep was lazy (first startConversion) and dead jobs sat in the
-      // UI lanes until someone started a new conversion. Boot-time, one-shot.
+      // UI lanes until someone started a new conversion. The boot sweep is
+      // the one-shot; it arms a ROLLING re-sweep (the lease's consequence:
+      // a peer replica can die later, and only a later sweep closes its
+      // strand — the conversion path has no poll-side reap).
       require('./services/crawl-conversion-service')
         .sweepInterruptedOnce()
         .catch((err) => logger.error('Conversion boot sweep failed (non-fatal)', { error: err.message }));

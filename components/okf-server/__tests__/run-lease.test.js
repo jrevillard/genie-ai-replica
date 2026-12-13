@@ -12,6 +12,7 @@
 const os = require('os');
 const runLease = require('../lib/run-lease');
 const {
+  canonicalPredicate,
   canonicalValue,
   payloadValue,
   statementUpdate,
@@ -111,6 +112,26 @@ describe('the run lease (#2482)', () => {
   });
 
   describe('the knobs', () => {
+    it('a knob that reads as ZERO is not a period (it would collapse the protection)', () => {
+      // OKF_LEASE_HEARTBEAT_MS=0 is not "no heartbeat": it would make the
+      // holder refresh on every tick of the event loop and collapse the
+      // freshness window with it — every peer would read every live lease as
+      // stale and reap the live work. A knob that cannot be read as a
+      // period falls back to the default.
+      process.env.OKF_LEASE_HEARTBEAT_MS = '0';
+      process.env.OKF_LEASE_FRESH_MS = '0';
+      expect(runLease.leaseHeartbeatMs()).toBe(10000);
+      expect(runLease.leaseFreshMs()).toBe(60000);
+    });
+
+    it('a literal that HOLDS an operator is ONE clause (the comparison is canonical, not textual)', () => {
+      // `d.note == 'a || b'` is one clause: a split that ignores the quotes
+      // would canonicalise a clause set the production statement does not
+      // state, and the contract check would then pass a different
+      // statement than the one in the code.
+      expect(canonicalPredicate("FILTER d.note == 'a || b'")).toBe("d.note == 'a || b'");
+    });
+
     it("the freshness window floors at two of the SURFACE's beats, not of another surface's", () => {
       // A surface with a 30s heartbeat and a 40s window keeps a 60s
       // window: two of its own beats. Floored against the ENV heartbeat

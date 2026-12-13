@@ -3015,6 +3015,8 @@ export default {
         versionSummary: '{n} versión(es) · última v{latest}'
       },
       publish: {
+        labReadOnlyHint:
+          'El Laboratorio de Pruebas de este asistente es de solo lectura — ejecute suites libremente; las herramientas de corrección (reconstrucción del head, explicar fallos, explicar y sugerir, recomendaciones del Asesor, edición de etiquetas prohibidas) viven en el Laboratorio de Pruebas abierto desde la vista del Editor.',
         frontmatterPending: 'Etiquetas frontmatter no redactadas',
         frontmatterPartial: 'Etiquetas frontmatter — necesita revisión',
         frontmatterOk: 'Etiquetas frontmatter aprobadas',
@@ -3528,6 +3530,9 @@ export default {
       }
     },
     testingLab: {
+      readOnlyBadge: 'solo lectura',
+      readOnlyHint:
+        'Solo lectura — este control es una función de edición; abra el Laboratorio de Pruebas desde la vista del Editor para usarlo.',
       guide: {
         open: 'Cómo funciona el Laboratorio de pruebas'
       },
@@ -3733,6 +3738,8 @@ export default {
         computedAt: 'Computed',
         staleNote:
           'Las etiquetas cambiaron tras construir esta cabecera — reconstrúyala antes de confiar en las pruebas.',
+        missingNoteReadOnly:
+          'Aún no hay cabecera vectorizada — se construye al publicar. La acción de reconstrucción vive en el Laboratorio de Pruebas abierto desde la vista del Editor.',
         missingNote:
           'Aún no hay cabecera vectorizada. Se construye al publicar; si el servicio de embeddings no estaba disponible entonces, reconstrúyala ahora desde las etiquetas guardadas.',
         rebuild: 'Rebuild head',
@@ -3939,6 +3946,8 @@ export default {
         generationShortfallStalled:
           'Se generaron {got} de {want} positivas — el generador se detuvo a mitad de generación. Regenere si la cobertura importa.',
         generationFailed: 'Generación FALLIDA — la llamada al modelo no se completó ({error}).',
+        readOnlyHandoff:
+          'Laboratorio de solo lectura — aquí puede ejecutar suites; los ajustes adicionales del head (reconstrucción del head, explicar fallos, explicar y sugerir, recomendaciones del Asesor, edición de etiquetas prohibidas) se hacen en el Laboratorio de Pruebas abierto desde la vista del Editor.',
         staleSnapshot:
           'Las etiquetas cambiaron desde que se generó esta suite — regenere para obtener filas prohibidas actualizadas.',
         ledger: {

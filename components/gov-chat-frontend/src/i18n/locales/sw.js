@@ -2993,6 +2993,8 @@ export default {
         versionSummary: 'Matoleo {n} · jipya zaidi v{latest}'
       },
       publish: {
+        labReadOnlyHint:
+          'Testing Lab ya wizard hii ni ya kusoma tu — endesha suite kwa uhuru; zana za marekebisho (kujenga kichwa upya, kufafanua makosa, kufafanua na kupendekeza, mapendekezo ya Advisor, kuhariri lebo zilizozuiwa) ziko kwenye Testing Lab iliyofunguliwa kutoka kwa mwonekano wa Mhariri.',
         frontmatterPending: 'Lebo za frontmatter hazijaandaliwa',
         frontmatterPartial: 'Lebo za frontmatter — inahitaji kupitiwa',
         frontmatterOk: 'Lebo za frontmatter zimeidhinishwa',
@@ -3499,6 +3501,9 @@ export default {
       }
     },
     testingLab: {
+      readOnlyBadge: 'kusoma tu',
+      readOnlyHint:
+        'Kusoma tu — kidhibiti hiki ni kipengele cha kuhariri; fungua Testing Lab kutoka kwa mwonekano wa Mhariri ili kikitumia.',
       guide: {
         open: 'Jinsi Lab ya Majaribio inavyofanya kazi'
       },
@@ -3701,6 +3706,8 @@ export default {
         version: 'Head version',
         computedAt: 'Computed',
         staleNote: 'Lebo zimebadilika baada ya kichwa hiki kujengwa — jenga kichwa upya kabla ya kuziamini vipimo.',
+        missingNoteReadOnly:
+          'Bado hakuna kichwa cha vektari — kinaundwa wakati wa kuchapisha. Kitendo cha kujenga upya kiko kwenye Testing Lab iliyofunguliwa kutoka kwa mwonekano wa Mhariri.',
         missingNote:
           'Bado hakuna kichwa cha vektari. Kinaundwa wakati wa kuchapisha; kama huduma ya embedding haikuwepo wakati huo, jenga kichwa upya sasa kutoka kwenye lebo zilizohifadhiwa.',
         rebuild: 'Rebuild head',
@@ -3900,6 +3907,8 @@ export default {
         generationShortfallStalled:
           'Zimetengenezwa {got} kati ya {want} chanya — kizazi kimesimama katikati. Tengeneza tena ikiwa utambulisho ni muhimu.',
         generationFailed: 'Utengenezaji UMEFELI — mwito wa modeli haukukamilika ({error}).',
+        readOnlyHandoff:
+          'Lab ya kusoma tu — unaweza kuendesha suite hapa; marekebisho mengine ya kichwa (kujenga kichwa upya, kufafanua makosa, kufafanua na kupendekeza, mapendekezo ya Advisor, kuhariri lebo zilizozuiwa) hufanyika kwenye Testing Lab iliyofunguliwa kutoka kwa mwonekano wa Mhariri.',
         staleSnapshot: 'Lebo zimebadilika tangu suite hii itengenezwe — tengeneza upya kwa safu mpya za zuio.',
         ledger: {
           title: 'Rekodi ya marekebisho',

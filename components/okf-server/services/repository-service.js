@@ -197,6 +197,11 @@ const SUMMARY_FIELDS = [
   'ingested_graph_name',
   'studio_step',
   'conversion',
+  // #2554 — the CONVERSION lease rides along so the read path can tell a
+  // LIVE conversion from a STRANDED one (a record whose holder stopped
+  // renewing its lease). It is internal: the summary strips it before the
+  // response, exactly like toResponse does for the full document.
+  'conversion_liveness',
   'rag_ingestion',
   'rag_drain_active',
   // #2438: the publish banner's repository inputs. PiiReviewSummary reads
@@ -223,6 +228,11 @@ function toSummary(doc) {
   for (const k of SUMMARY_FIELDS) {
     if (doc[k] !== undefined) out[k] = doc[k];
   }
+  // #2554 — the CONVERSION lease is internal: it rides along so the read
+  // path can tell a live conversion from a stranded one, and it leaves the
+  // server with the row (the same rule toResponse applies to the full
+  // document).
+  delete out.conversion_liveness;
   if (out.head) {
     // #2191 (live-measured on the first deploy): `head` carried the whole
     // computed head — per_field alone is ~143 KB and the embedding vector
@@ -247,6 +257,24 @@ function toSummary(doc) {
 
 function encodeCursor(created_at, repo_id) {
   return Buffer.from(JSON.stringify({ ts: created_at, id: repo_id })).toString('base64url');
+}
+
+/**
+ * The READ-PATH self-heal (#2554) — close the conversion records whose
+ * holder is gone, on the read that finds them.
+ *
+ * The conversion service owns the lease and the close (it owns the record's
+ * vocabulary and the lease's rules), so the read path hands it the
+ * documents it read. The import is LAZY: the conversion service imports the
+ * ingestion service, which imports THIS one (the documents path writes the
+ * same conversion record), and a module-load cycle would leave one of the
+ * two holding an unfinished export.
+ *
+ * @param {object[]} docs - the repository documents the read returned
+ */
+async function healStrandedConversions(docs) {
+  const crawlConversion = require('./crawl-conversion-service');
+  await crawlConversion.healStrandedConversions(docs);
 }
 
 /**
@@ -734,6 +762,12 @@ async function list({ domain, authz, cursor, limit, projection } = {}) {
     `;
     const result = await db.query(query);
     const docs = await result.all();
+    // #2554 — the READ-PATH self-heal: a conversion record whose holder is
+    // gone is closed on the read that finds it, so the dashboard's card
+    // does not sit on a conversion that no worker owns until the next
+    // sweep. It runs on the DOCUMENTS (they carry the lease the heal
+    // judges by); the projection below then ships the closed record.
+    await healStrandedConversions(docs);
     // projection:'summary' — the list endpoint's card projection (#2191).
     // Absent ⇒ the full document (internal callers unchanged; additive-first).
     const items = docs.map(projection === 'summary' ? toSummary : toResponse);
@@ -875,6 +909,10 @@ async function getById(repo_id, { domain, authz, lean = false } = {}) {
       throw new RepoError('REPO_NOT_FOUND', `Repository ${repo_id} not found`, 404);
     }
     recordOp('get', 'success');
+    // #2554 — the READ-PATH self-heal: a conversion record whose holder is
+    // gone is closed on the read that finds it (the read that shows the
+    // card), so the strand does not wait for the next sweep.
+    await healStrandedConversions([doc]);
     const repo = toResponse(doc);
     // #2340 — the LEAN mode: callers whose contract is only the throw /
     // exists+authz verdict above (the head-suite/head-test pre-flights, the

@@ -693,6 +693,25 @@ async function sweepInterruptedOnce() {
 }
 
 /**
+ * The INTERRUPTED-record vocabulary — the record a stranded conversion is
+ * closed with. ONE vocabulary, TWO writers: the sweep (the whole
+ * collection) and the read-path self-heal (the record a read found). They
+ * say the same thing about the same event, so they say it in ONE place.
+ *
+ * @returns {object} the failure record
+ */
+function interruptedRecord() {
+  return {
+    status: 'failed',
+    stage: 'failed',
+    error: 'interrupted — the holder stopped renewing its lease (a restart or a crash) — start the conversion again',
+    code: 'CONVERSION_FAILED',
+    summary: null,
+    finished_at: new Date().toISOString()
+  };
+}
+
+/**
  * The strands sweep itself: every non-terminal record whose lease is NOT
  * fresh. It is safe at any time — a live peer's record carries a fresh
  * lease and is skipped, and so does this process's own run.
@@ -706,17 +725,99 @@ async function sweepStrands() {
           && r.conversion.status != null
           && r.conversion.status NOT IN @terminal
         FILTER ${runLease.leaseReapPredicate('r', CONVERSION_LEASE_FIELD)}
-        UPDATE r WITH { conversion: MERGE(r.conversion, {
-        status: 'failed',
-        stage: 'failed',
-        error: 'interrupted — the holder stopped renewing its lease (a restart or a crash) — start the conversion again',
-        code: 'CONVERSION_FAILED',
-        summary: null,
-        finished_at: DATE_ISO8601(DATE_NOW())
-      })} IN ${COLLECTION}
+        UPDATE r WITH { conversion: MERGE(r.conversion, @failure) } IN ${COLLECTION}
     `,
-    { terminal: TERMINAL_STATES, staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS) }
+    {
+      terminal: TERMINAL_STATES,
+      staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS),
+      failure: interruptedRecord()
+    }
   );
+}
+
+/**
+ * Close ONE stranded conversion record — the write the read-path self-heal
+ * issues. The statement re-checks everything the reader decided: the
+ * record's own token (a run that started after the read keeps its record),
+ * the terminal states (a finished run is not reaped) and the lease (a
+ * fresh lease belongs to a live holder).
+ *
+ * @param {string} repoId
+ * @param {string|null} startedAt - the token of the record the read found
+ * @param {object} failure - the interrupted-record vocabulary
+ * @returns {Promise<boolean>} true when the record was closed
+ */
+async function closeStrandedConversion(repoId, startedAt, failure) {
+  const db = await getDb();
+  const cursor = await db.query(
+    `LET doc = DOCUMENT(${COLLECTION}, @repo_id)
+     FILTER doc != null
+     FILTER doc.conversion != null && doc.conversion.started_at == @startedAt
+     FILTER doc.conversion.status NOT IN @terminal
+     FILTER ${runLease.leaseReapPredicate('doc', CONVERSION_LEASE_FIELD)}
+     UPDATE doc WITH { conversion: MERGE(doc.conversion, @failure), updated_at: @now } IN ${COLLECTION}
+     RETURN 1`,
+    {
+      repo_id: repoId,
+      startedAt,
+      terminal: TERMINAL_STATES,
+      staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS),
+      failure,
+      now: new Date().toISOString()
+    }
+  );
+  const rows = await cursor.all();
+  return !!(rows && rows.length);
+}
+
+/**
+ * The READ-PATH self-heal (#2554) — close the conversion records whose
+ * holder is gone, on the read that finds them.
+ *
+ * WHY IT EXISTS: a pod that dies mid-run leaves a conversion record
+ * non-terminal. The sweep closes it — but on its own tick, and only while
+ * this process holds no conversion at all — so the Studio's Building card
+ * can sit on a conversion that no worker owns for a whole freshness window,
+ * and on a busy pod for as long as that conversion runs.
+ *
+ * THE RULE (the sweep's rule, applied per record):
+ *   - the record is NOT terminal (a terminal record is a finished run);
+ *   - this process does NOT hold the repository — the sweep's own gate,
+ *     per record: a live run here is never reaped;
+ *   - the lease does not protect it: absent, incomplete, or aged past the
+ *     freshness window. A FRESH lease — this process's or a peer's —
+ *     belongs to a live holder, and the record is left alone.
+ *
+ * @param {object[]} docs - the repository documents a read returned
+ * @returns {Promise<object[]>} the same documents, healed in place
+ */
+async function healStrandedConversions(docs) {
+  if (!Array.isArray(docs) || docs.length === 0) return docs;
+  const held = new Set(leasedRepoIds());
+  const stranded = docs.filter((doc) => {
+    if (!doc || !doc.conversion || !doc.conversion.status) return false;
+    if (TERMINAL_STATES.includes(doc.conversion.status)) return false;
+    const repoId = doc.repo_id || doc._key;
+    if (!repoId || held.has(repoId)) return false;
+    return runLease.isLeaseExpired(doc[CONVERSION_LEASE_FIELD], LEASE_FRESH_MS);
+  });
+  if (!stranded.length) return docs;
+  for (const doc of stranded) {
+    const repoId = doc.repo_id || doc._key;
+    const failure = interruptedRecord();
+    // A write that fails leaves the strand where it is: the next read
+    // tries again, and the sweep closes it in the meantime.
+    const closed = await closeStrandedConversion(repoId, doc.conversion.started_at || null, failure).catch((err) => {
+      logger.warn('Stranded conversion close failed (non-fatal) — the next read retries it', {
+        repo_id: repoId,
+        error: err.message
+      });
+      return false;
+    });
+    if (!closed) continue;
+    doc.conversion = { ...doc.conversion, ...failure };
+  }
+  return docs;
 }
 
 let resweepTimer = null;
@@ -1640,5 +1741,8 @@ module.exports = {
   // reserve the conversion slot, so the sweep's idle gate needs this to see
   // a live import before it re-runs the whole-collection form.
   beginZipRun,
-  endZipRun
+  endZipRun,
+  // The READ-PATH self-heal (#2554): the repository read path closes the
+  // conversion records whose holder is gone, on the read that finds them.
+  healStrandedConversions
 };

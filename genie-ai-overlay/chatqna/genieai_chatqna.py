@@ -784,6 +784,42 @@ def _translation_payload(prompt: str, translategemma: bool, model_id: str | None
     return payload, TRANSLATION_LLM_URL, {"messages": payload["messages"]}
 
 
+def _preserve_instruction(source_lang_name: str | None) -> str:
+    """The preserve sentence for the translation prompts (#2627).
+
+    David, 2026-12-12: text in a document or answer that is NOT in the
+    predominant language is there ON PURPOSE — quoted statutes,
+    foreign-language names, terms of art — and must pass through
+    verbatim, unchanged, in its original script. The canonical wording
+    lives in the Node translation service
+    (components/gov-chat-backend/services/translation/
+    preserve-instruction.js); this helper mirrors it so both prompt
+    families tell the model the same thing. A source the language map
+    does not name falls back to the generic wording: the instruction
+    must ride every prompt, and "the source language" still bounds it.
+    """
+    if source_lang_name:
+        # the canonical shape (the JS module) — grammatical with a bare
+        # language name
+        return (
+            f"Any passage that is not in {source_lang_name} is in the text on purpose "
+            f"(quoted statutes, foreign-language names, terms of art). "
+            f"Translate ONLY the {source_lang_name} text; copy every passage in another language through "
+            f"verbatim, unchanged, in its original script."
+        )
+    # the fallback arm: the canonical template would read "the the source
+    # language" with a fallback name, so the unnamed-source case carries
+    # its own grammatical wording — the Python-side adaptation of the same
+    # requirement (the docstring's mirror claim covers the named arm,
+    # which is what every mapped language ships).
+    return (
+        "Any passage that is not in the predominant language of this text is in the text on purpose "
+        "(quoted statutes, foreign-language names, terms of art). "
+        "Translate ONLY the predominant-language text; copy every passage in another language through "
+        "verbatim, unchanged, in its original script."
+    )
+
+
 async def _translate_prompt(prompt: str, translategemma: bool, model_id: str | None) -> str:
     """Translate one prompt and return the translated text.
 
@@ -4172,7 +4208,10 @@ class ChatQnAService:
             f"sensitivities.\n"
             f"CRITICAL: You MUST output ONLY in {target_name} ({target_code}). "
             f"{not_output} "
-            f"{script_clause}\n"
+            f"{_preserve_instruction(source_name)} "
+            f"{script_clause}"
+            f"(That verbatim passthrough is the only exception to the "
+            f"output-language and script rules above.)\n"
             f"Produce only the {target_name} translation, without any additional "
             f"explanations or commentary. {request}:\n\n\n{text}"
             f"<end_of_turn>\n<start_of_turn>model\n"
@@ -4316,9 +4355,14 @@ class ChatQnAService:
                 target_lang_code=canonical_target,
             )
         else:
+            # #2627 — the preserve sentence rides the history prompt too: a
+            # quoted statute or foreign name inside a past turn is there on
+            # purpose and passes through verbatim.
+            history_source_name = language_codes.get(str(source_lang_code).strip().lower())
             prompt = (
                 f"Translate the following chat history to {target_name}. "
-                f"Preserve the role markers (e.g., 'USER:', 'ASSISTANT:')."
+                f"Preserve the role markers (e.g., 'USER:', 'ASSISTANT:'). "
+                f"{_preserve_instruction(history_source_name)}"
                 f"\n\nHISTORY:\n{flattened_history_string}"
             )
 
@@ -4524,10 +4568,17 @@ class ChatQnAService:
                 "Mandinka": "NOTE: Mandinka is spoken in West Africa (Gambia, Senegal, Mali).",
             }
             note = language_notes.get(target_lang, "")
+            # #2627 — the preserve sentence rides the chunk prompt: the
+            # streamed answer path is where a quoted statute would
+            # otherwise be whole-text translated.
+            chunk_source_name = language_codes_map().get(str(source_lang_code).strip().lower())
             prompt = (
                 f"Translate the following text to {target_lang} "
                 f"(ISO 639-1 code: {canonical_code}). {note} "
-                f"Only output the translated text, nothing else."
+                f"Only output the translated text, nothing else. "
+                f"{_preserve_instruction(chunk_source_name)} "
+                f"(That verbatim passthrough is the only exception to the "
+                f"output-only rule above.)"
                 f"\n\nText: {text}\n\nTranslation:"
             )
         translated = await _translate_prompt(prompt, translategemma, translation_model_id)

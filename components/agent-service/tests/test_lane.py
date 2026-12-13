@@ -315,11 +315,15 @@ def _breaking_store(db, *, failures: int | None = 0):
 class _FatalRelease(BaseException):
     """A release failure the belt's ``except Exception`` does not catch —
     the class of failures that reaches the belt's own warning (a
-    ``CancelledError``, a ``KeyboardInterrupt``).
+    ``CancelledError``; a ``KeyboardInterrupt`` aborts the drain before
+    the warning is ever written).
 
     Its ``str()`` is EMPTY, like a ``CancelledError``'s: that is the case
     the belt's warning rendering has to survive — under ``%s`` it would
-    print a bare colon and no reason at all.
+    print a bare colon and no reason at all. The override states the
+    invariant (a no-argument ``BaseException`` happens to stringify to
+    the empty string too); it keeps it true if the raise site ever gains
+    an argument.
     """
 
     def __str__(self) -> str:

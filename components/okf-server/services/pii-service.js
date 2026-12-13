@@ -1557,8 +1557,6 @@ const PII_SCAN_RUNS_COLLECTION = 'okf_pii_scan_runs';
 const LEASE_HEARTBEAT_MS = runLease.leaseHeartbeatMs();
 const LEASE_FRESH_MS = runLease.leaseFreshMs();
 
-
-
 /**
  * Every concept_id belonging to a repo (the exact subject set the publish
  * gate reads). Sorted so a run's tally is deterministic.

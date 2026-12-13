@@ -415,9 +415,9 @@ def test_the_belt_names_the_slot_it_lost(caplog):
         # The belt's OWN warning, not any other line that happens to name
         # the slot (the failed release and the give-up name it too).
         messages = [record.getMessage() for record in caplog.records]
-        assert any(
-            "the shutdown release raised for slot 0" in message for message in messages
-        ), "the belt did not name the slot it lost"
+        assert any("the shutdown release raised for slot 0" in message for message in messages), (
+            "the belt did not name the slot it lost"
+        )
         # The reason is rendered from the exception itself: its ``str()`` is
         # empty, so only the type shows.
         assert any("_FatalRelease()" in message for message in messages), "the belt did not render the reason"

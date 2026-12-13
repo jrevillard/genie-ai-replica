@@ -2751,4 +2751,24 @@ describe('buildAgentCallerContext (story 2.4)', () => {
     expect(context.requested_graph_names).toEqual([]);
     expect(context.requested_repos).toEqual([]);
   });
+
+  it("a last-known-good posture still names the deployment's corpus", () => {
+    // The client's own last-known-good copy carries the mode the
+    // deployment published at its last successful upstream read: the
+    // posture WAS read, and it stays trusted until the client's horizon
+    // passes. A hybrid deployment therefore still names its legacy corpus
+    // through an upstream hiccup — refusing it would deny the deployment
+    // a scope its own mode grants (#2544).
+    const posture = {
+      available: true,
+      mode: 'hybrid',
+      engaged: false,
+      postureUnknown: true,
+      postureFromLastKnownGood: true,
+      authorizedGraphs: [],
+      legacyGraph: 'GRAPH',
+      authz: null
+    };
+    expect(queryService.buildAgentCallerContext(queryData, posture).requested_graph_names).toEqual(['GRAPH']);
+  });
 });

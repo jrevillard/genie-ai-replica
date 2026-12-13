@@ -2,6 +2,12 @@
 // MUST be imported as the first line in index.js (before Express and all other modules)
 // to ensure auto-instrumentation hooks activate before module loading.
 
+// The backend's OTel identity — ONE home for the Node side: the OTel
+// resource's `service.name` (below) and the meter scope (`metrics.js`)
+// both read it, so the two can never drift apart (#2519). Module scope, so
+// the test/observability-off branch exports the same value.
+const SERVICE_NAME = 'backend';
+
 // Test environment guard OR observability disabled — no-op (must be before any OTel requires)
 // ENABLE_OBSERVABILITY is the single gate: when disabled the Collector is not deployed,
 // so SDK init would produce DNS errors. OTEL_EXPORTER_OTLP_ENDPOINT always has a compose
@@ -27,7 +33,8 @@ if (process.env.NODE_ENV === 'test' || process.env.ENABLE_OBSERVABILITY !== '1')
   };
   module.exports = {
     sdk: null,
-    getTracer: () => noOpTracer
+    getTracer: () => noOpTracer,
+    SERVICE_NAME
   };
 } else {
   const { NodeSDK } = require('@opentelemetry/sdk-node');
@@ -89,8 +96,11 @@ if (process.env.NODE_ENV === 'test' || process.env.ENABLE_OBSERVABILITY !== '1')
   // OTel SDK stamps it from this value for traces + metrics — both
   // paths produce the same identifier when this matches the Compose
   // block name). No env override — operators who want a different name
-  // for a canary should override at the Compose layer, not here.
-  const serviceName = 'backend';
+  // for a canary should override at the Compose layer, not here. The
+  // value is the module-scope SERVICE_NAME, which the meter scope
+  // (`metrics.js`) reads too — one identity for the whole component
+  // (#2519).
+  const serviceName = SERVICE_NAME;
   // `service.namespace` groups related services (backend + doc-repo share
   // 'genie-core'; OPEA overlay services use 'genieai').
   const serviceNamespace = 'genie-core';
@@ -233,5 +243,5 @@ if (process.env.NODE_ENV === 'test' || process.env.ENABLE_OBSERVABILITY !== '1')
     return trace.getTracer(serviceName, serviceVersion);
   }
 
-  module.exports = { sdk, getTracer };
+  module.exports = { sdk, getTracer, SERVICE_NAME };
 }

@@ -422,6 +422,33 @@ describe('retrieval-config-client (Story 1.1)', () => {
     expect(client._internals.LKG_MAX_AGE_MS).toBe(300000);
   });
 
+  it('the last-known-good copy is readable, the plain legacy default is not', async () => {
+    // Both degraded compositions carry a synthesis_reason (the CURRENT
+    // posture could not be read), but only one of them carries the
+    // deployment's own mode: the last-known-good copy, taken at the last
+    // successful upstream read and trusted until the horizon passes. The
+    // plain legacy default — the client's own mode, no copy to fall back
+    // on — names no corpus (ADR agentic-017 D15, #2544). A consumer that
+    // refuses a posture it could not read has to tell the two apart.
+    axios.get.mockReturnValueOnce(okfGetResponse(HYBRID_CONFIG)).mockImplementation(() => okfGetError(503));
+    const bearer = makeBearer(['okf:t:a:read']);
+
+    await client.getRetrievalConfig(bearer); // the posture is confirmed
+    nowMs += REAL_TTL_MS + 1;
+    const lkg = await client.getRetrievalConfig(bearer); // the outage, inside the horizon
+
+    expect(lkg.source).toBe('bff-last-known-good');
+    expect(client.isPostureUnknown(lkg)).toBe(true);
+    expect(client.isLastKnownGood(lkg)).toBe(true);
+
+    nowMs += client._internals.LKG_MAX_AGE_MS + REAL_TTL_MS + 2; // the copy is dropped, the window expires
+    const plain = await client.getRetrievalConfig(bearer);
+
+    expect(plain.source).toBe('bff-fail-closed-default');
+    expect(client.isPostureUnknown(plain)).toBe(true);
+    expect(client.isLastKnownGood(plain)).toBe(false);
+  });
+
   describe('with a cache TTL longer than the trust horizon', () => {
     // #1683's bound must hold at SERVE time: a failure-resolved composition
     // is cached for the window, and a window longer than the horizon would

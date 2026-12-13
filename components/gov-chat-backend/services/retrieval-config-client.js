@@ -153,6 +153,22 @@ function isPostureUnknown(config) {
 }
 
 /**
+ * Is this composition the BFF's own LAST-KNOWN-GOOD copy — the mode the
+ * deployment published at its last successful upstream read, kept trusted
+ * for `LKG_MAX_AGE_MS` after that read? The copy carries the deployment's
+ * REAL mode (stale but trusted), unlike the LOCAL default the client falls
+ * back to when no copy survives: that default's mode is the client's own.
+ * A consumer that must refuse a posture it could not read has to tell the
+ * two apart — the last-known-good posture WAS read, the local default was
+ * never read at all (#2544).
+ * @param {object|null} config — a retrieval-config composition
+ * @returns {boolean}
+ */
+function isLastKnownGood(config) {
+  return config?.source === 'bff-last-known-good';
+}
+
+/**
  * Is `mode` a member of the vocabulary the RESPONSE ITSELF declares? The
  * okf-server publishes its mode enum next to the read-model (`modes`), so the
  * BFF checks membership against THAT — no second copy of the vocabulary in
@@ -602,6 +618,7 @@ module.exports = {
   getAuthorizedGraphs,
   OkfAuthzUnauthorizedError,
   isPostureUnknown,
+  isLastKnownGood,
   // Exposed for the tests that pin them — production code reads nothing here.
   _internals: {
     effectiveScopesKey,

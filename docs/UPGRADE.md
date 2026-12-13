@@ -242,6 +242,27 @@ from that zero. The delta is now published as not-measurable (`null`), and
 the earlier zero carried no information a reader could act on. Re-run the E02
 report to read it under the new vocabulary.
 
+### The backend's custom metrics carry the backend's service name
+
+The backend emitted its custom instruments under the meter scope
+`genie-backend`, while every trace it emitted carried the resource's
+`service.name: backend` — two names for one service, so the instruments
+and the traces of the backend could never be correlated. The scope now
+carries `backend`, like the resource (both read one constant now, so they
+cannot drift apart again).
+
+**Manual step required** for a deployment that selects the backend's
+instruments by scope:
+
+- **VictoriaMetrics / Grafana**: a query or a panel filtered on
+  `otel_scope_name="genie-backend"` now matches nothing. Query
+  `otel_scope_name="backend"` instead. The resource's `service.name` was
+  already `backend`, so a panel filtering on THAT attribute is unaffected.
+
+No other surface changes: the traces, the logs (the fluentd driver's
+Compose label) and the dashboards shipped in this repository already named
+the backend `backend`.
+
 ## v3.1.1 → v3.1.2
 
 v3.1.2 fixes two deployment-blocking defects found live on 2026-11-26. No breaking change, no manual step.

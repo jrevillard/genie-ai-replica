@@ -628,45 +628,47 @@ async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}
 }
 
 /**
- * What the release did, in the operator-facing words — the bundle ingestion
- * log's own row, so the operator surface says what the counter says.
+ * The release states, in words, once: the operator-facing outcome (the
+ * bundle ingestion log's row) and the container log's short reason share
+ * this table, so the two surfaces cannot drift when the enum grows.
  *
- * The CONTAINER log states it too, and it does so from the release itself:
- * a refused release logs the lost lease (naming the row), and a release
- * that could not be executed logs the unknown write state with the real
- * cause — the dataprep failure that triggered the cycle is NOT the cause
- * of a failed release, and the log must not blame it for one.
- *
- * Asked for only when the release was not clean: a landed release has
- * nothing to state.
+ * A LOST lease is evidence: the CAS matched no row, so another replica owns
+ * the row now. A release with NO TOKEN was never attempted: nothing was
+ * written and nothing was lost (#2632). An UNEXECUTABLE release (the query
+ * threw) leaves the write state unknown; the dataprep failure that
+ * triggered the cycle is NOT the cause of a failed release, and the log
+ * must not blame it for one.
+ */
+const RELEASE_STATES = {
+  landed: { outcome: '', reason: '' },
+  refused: { outcome: 'the release was refused (the lease was lost)', reason: 'the lease was lost' },
+  unknown: {
+    outcome: 'the claim release could not be executed (the write state is unknown)',
+    // The deferral sites' wording for an unexecutable release is #2598's, still open.
+    reason: 'the lease was lost'
+  },
+  no_token: {
+    outcome: 'the claim release could not be attempted (no lease token — the write was never attempted)',
+    reason: 'no lease token — the release was never attempted'
+  }
+};
+
+/**
+ * What the release did, in the operator-facing words.
  * @param {'landed'|'refused'|'unknown'|'no_token'} release
  * @returns {string} the outcome (empty when the release landed)
  */
 function releaseOutcome(release) {
-  if (release === 'refused') return 'the release was refused (the lease was lost)';
-  if (release === 'unknown') return 'the claim release could not be executed (the write state is unknown)';
-  if (release === 'no_token')
-    return 'the claim release could not be attempted (no lease token — the write was never attempted)';
-  return '';
+  return RELEASE_STATES[release].outcome;
 }
 
 /**
  * WHY a release did not land — the parenthetical the container log states.
- *
- * A LOST lease is evidence: the CAS matched no row, so another replica owns
- * the row now. A release with NO TOKEN was never attempted: nothing was
- * written and nothing was lost — saying the lease was lost there is a claim
- * the release cannot support (#2632).
- *
- * An UNEXECUTABLE release (the query threw) keeps the wording it always had
- * at the deferral sites: that site's outcome shape is #2598's, still open.
- *
  * @param {'landed'|'refused'|'unknown'|'no_token'} release
  * @returns {string} the reason (empty when the release landed)
  */
 function releaseLossReason(release) {
-  if (release === 'no_token') return 'no lease token — the release was never attempted';
-  return 'the lease was lost';
+  return RELEASE_STATES[release].reason;
 }
 
 /**
@@ -690,6 +692,33 @@ function deferralBucket(release, ownBucket) {
   if (release === 'no_token') return 'release_not_attempted';
   if (release === 'landed') return ownBucket;
   return 'lease_lost';
+}
+
+/**
+ * Release a DEFERRAL site's claim, COUNT the cycle under what the release
+ * really did, and answer whether the defer landed.
+ *
+ * One shape for the three sites: a throwing release leaves the write's
+ * state unknown, and the counter states what HAPPENED (see deferralBucket) —
+ * a refused release did not defer the row, a token-less one was never
+ * attempted, and counting either as the site's own bucket would hide it.
+ *
+ * @param {object} db
+ * @param {object} job the claimed row (its lease token is the release's CAS)
+ * @param {string} conceptId
+ * @param {object} patch the defer's patch
+ * @param {string} ownBucket the site's bucket when the defer LANDED
+ * @returns {Promise<{release: 'landed'|'refused'|'unknown'|'no_token', landed: boolean}>}
+ */
+async function _releaseDeferralAndCount(db, job, conceptId, patch, ownBucket) {
+  let release = 'unknown'; // a throwing release leaves the write's state unknown
+  try {
+    release = await _releaseClaim(db, job.repo_id, conceptId, job.worker_claimed_by, patch);
+  } catch {
+    /* best-effort */
+  }
+  recordJob(deferralBucket(release, ownBucket), job.repo_id);
+  return { release, landed: release === 'landed' };
 }
 
 /**
@@ -1309,22 +1338,19 @@ async function _processOneJob() {
   if (job.next_attempt_after && !graphMissing) {
     if (await dataprepTaskAlive(job.concept_id)) {
       const extendMs = jobWindowMs(job);
-      let release = 'unknown'; // a throwing release leaves the write's state unknown
-      try {
-        release = await _releaseClaim(db, job.repo_id, job.concept_id, job.worker_claimed_by, {
-          next_attempt_after: new Date(Date.now() + extendMs).toISOString()
-        });
-      } catch {
-        /* best-effort */
-      }
       // The log and the counter state what HAPPENED: a refused release (the
       // lease was lost — another replica owns the row) did not extend the
       // park, and recording it as a defer would hide the loss. A release
       // with NO lease token was never attempted (nothing written, nothing
       // lost, and the park did not extend either): its own bucket, so
       // 'deferred' keeps meaning "the park landed" (#2632).
-      const extended = release === 'landed';
-      recordJob(deferralBucket(release, 'deferred'), job.repo_id);
+      const { release, landed: extended } = await _releaseDeferralAndCount(
+        db,
+        job,
+        job.concept_id,
+        { next_attempt_after: new Date(Date.now() + extendMs).toISOString() },
+        'deferred'
+      );
       logger.info(
         extended
           ? 'Ingest worker: expired park re-probed ALIVE — extending defer (no retract/re-kick)'
@@ -1367,28 +1393,27 @@ async function _processOneJob() {
     if (job.was_stale_reclaim) {
       const alive = await dataprepTaskAlive(fileId);
       if (alive) {
-        let release = 'unknown'; // a throwing release leaves the write's state unknown
-        try {
-          release = await _releaseClaim(db, job.repo_id, conceptId, job.worker_claimed_by, {
+        // The counter states what HAPPENED, like the log: a refused release
+        // (the lease was lost) did not defer this row — another replica owns
+        // it — and counting it as a defer would hide the loss. A release
+        // with NO lease token was never attempted (nothing written, nothing
+        // lost, and the row was not deferred): its own bucket (#2632).
+        const { release, landed: parked } = await _releaseDeferralAndCount(
+          db,
+          job,
+          conceptId,
+          {
             last_worker_error: 'stale-reclaim probe: dataprep task still alive — deferred',
             next_attempt_after: new Date(Date.now() + 60000).toISOString()
-          });
-        } catch {
-          /* best-effort */
-        }
-        const parked = release === 'landed';
+          },
+          'deferred_live'
+        );
         logger.info(
           parked
             ? 'Ingest worker: stale-reclaim probe found a LIVE dataprep task — deferring'
             : `Ingest worker: stale-reclaim probe found a LIVE dataprep task — the defer did NOT land (${releaseLossReason(release)})`,
           { concept_id: conceptId, parked }
         );
-        // The counter states what HAPPENED, like the log: a refused release
-        // (the lease was lost) did not defer this row — another replica owns
-        // it — and counting it as a defer would hide the loss. A release
-        // with NO lease token was never attempted (nothing written, nothing
-        // lost, and the row was not deferred): its own bucket (#2632).
-        recordJob(deferralBucket(release, 'deferred_live'), job.repo_id);
         return { outcome: 'deferred_live', concept_id: conceptId };
       }
     }
@@ -1637,21 +1662,18 @@ async function _processOneJob() {
           // while the park holds, so no live work is destroyed. If the task
           // dies anyway, the park expires after one window and the drain
           // resumes — the reaper's attempt ceiling still bounds total churn.
-          let release = 'unknown'; // a throwing release leaves the write's state unknown
-          try {
-            release = await _releaseClaim(db, job.repo_id, conceptId, job.worker_claimed_by, {
-              next_attempt_after: new Date(Date.now() + window).toISOString()
-            });
-          } catch {
-            /* best-effort */
-          }
-          const parked = release === 'landed';
           // The log and the counter state what HAPPENED: a refused release
           // (the lease was lost — another replica owns the row) did not park
           // the row. A release with NO lease token was never attempted
           // (nothing written, nothing lost, and the row was not parked
           // either): its own bucket (#2632).
-          recordJob(deferralBucket(release, 'deferred'), job.repo_id);
+          const { release, landed: parked } = await _releaseDeferralAndCount(
+            db,
+            job,
+            conceptId,
+            { next_attempt_after: new Date(Date.now() + window).toISOString() },
+            'deferred'
+          );
           logger.info(
             parked
               ? 'Ingest worker: window expired but dataprep task ALIVE — deferred, no retract/re-kick'

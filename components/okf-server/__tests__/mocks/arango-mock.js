@@ -30,27 +30,27 @@ function createMockDb() {
     // The handle's OWN name is mutable: the driver rebinds it on a rename
     // (arangojs collection.js:184-187 — `this._name = newName`), so a
     // write through a renamed handle lands in the RENAMED collection.
-    const state = { name };
-    const store = () => (stores[state.name] = stores[state.name] || {});
+    let currentName = name;
+    const store = () => (stores[currentName] = stores[currentName] || {});
     const handle = {
-      exists: jest.fn(async () => !!stores[state.name]),
+      exists: jest.fn(async () => !!stores[currentName]),
       create: jest.fn(async () => {
-        stores[state.name] = stores[state.name] || {};
+        store();
       }),
       ensureIndex: jest.fn(async () => {}),
       save: jest.fn(async (doc) => {
         const s = store();
         const k = doc._key || doc.repo_id || `k${++counter}`;
-        s[k] = { ...doc, _key: k, _id: `${state.name}/${k}`, _rev: '1' };
+        s[k] = { ...doc, _key: k, _id: `${currentName}/${k}`, _rev: '1' };
         return { ...s[k] };
       }),
       firstExample: jest.fn(async (ex) => {
-        const s = stores[state.name];
+        const s = stores[currentName];
         const found = s && Object.values(s).find((d) => Object.keys(ex).every((k) => d[k] === ex[k]));
         return found ? { ...found } : null;
       }),
       document: jest.fn(async (k) => {
-        const s = stores[state.name];
+        const s = stores[currentName];
         if (!s || !s[k]) {
           const e = new Error('not found');
           e.code = 404;
@@ -60,7 +60,7 @@ function createMockDb() {
         return { ...s[k] };
       }),
       update: jest.fn(async (k, patch) => {
-        const s = stores[state.name];
+        const s = stores[currentName];
         if (!s || !s[k]) {
           const e = new Error('not found');
           e.code = 404;
@@ -71,7 +71,7 @@ function createMockDb() {
         return { ...s[k] };
       }),
       replace: jest.fn(async (k, doc, opts) => {
-        const s = stores[state.name];
+        const s = stores[currentName];
         if (!s || !s[k]) {
           const e = new Error('not found');
           e.code = 404;
@@ -90,7 +90,7 @@ function createMockDb() {
           throw e;
         }
         const nextRev = String((Number(s[k]._rev) || 1) + 1);
-        s[k] = { ...doc, _key: k, _id: `${state.name}/${k}`, _rev: nextRev };
+        s[k] = { ...doc, _key: k, _id: `${currentName}/${k}`, _rev: nextRev };
         return { ...s[k] };
       }),
       indexes: jest.fn(async () => []),
@@ -98,7 +98,7 @@ function createMockDb() {
         // The server renames a collection: the source must EXIST (empty or
         // not) and the target must NOT (the server refuses a duplicate
         // name).
-        const from = state.name;
+        const from = currentName;
         if (!stores[from]) {
           const e = new Error('not found');
           e.code = 404;
@@ -115,22 +115,22 @@ function createMockDb() {
         // The handle FOLLOWS the rename (the driver's own rule): it now
         // addresses the renamed collection, so a write through it lands in
         // the new one — and the old name answers "no such collection".
-        state.name = newName;
+        currentName = newName;
         delete handles[from];
         handles[newName] = handle;
       }),
       drop: jest.fn(async () => {
-        if (!stores[state.name]) {
+        if (!stores[currentName]) {
           const e = new Error('not found');
           e.code = 404;
           e.errorNum = 1204;
           throw e;
         }
-        delete stores[state.name];
-        delete handles[state.name];
+        delete stores[currentName];
+        delete handles[currentName];
       }),
       remove: jest.fn(async (key) => {
-        const s = stores[state.name];
+        const s = stores[currentName];
         if (!s || !s[key]) {
           const e = new Error('not found');
           e.code = 404;

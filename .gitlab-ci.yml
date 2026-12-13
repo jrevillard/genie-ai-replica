@@ -5732,13 +5732,14 @@ chart:lint:
     # CLONE (its largest single blob is 33.5 MB), and it stays out of
     # reach because a fetch by NAME never walks to the repository root.
     CHART_HISTORY_DEPTH: "200"
-    # The number of commits the chart version gate's job may ADD to the
-    # history it fetched first. The gate reads the change's OWN commit
-    # range, and that range starts at a commit the first fetch may not
-    # have reached: the branch's fork point, or the merge request's diff
+    # The depth the chart version gate's job may reach: an ABSOLUTE
+    # ceiling on the commits of history the checkout holds, not a number
+    # of commits to ADD. The gate reads the change's OWN commit range,
+    # and that range starts at a commit the first fetch may not have
+    # reached: the branch's fork point, or the merge request's diff
     # base. The bound is ADAPTIVE — the gate says "out of reach" (exit
-    # 3) and the job deepens and asks again — so this number is the
-    # budget that deepening spends, not where it starts.
+    # 3) and the job deepens and asks again — so this number is where
+    # the deepening stops, not where it starts.
     #
     # The bound is a DEPTH, not a download volume: `--deepen=N` cannot
     # limit a ref that has no shallow boundary yet (a freshly fetched
@@ -6333,14 +6334,20 @@ chart:lint:
         # pipeline runs in the fork, so it only works when the target
         # allowlists the fork's project. A private target that refuses
         # both fetches leaves the base absent, and the gate says so.
-        if git fetch --quiet $depth origin "$refspec"; then
-          :
-        elif [ -n "${CI_MERGE_REQUEST_PROJECT_PATH:-}" ] && [ "${CI_MERGE_REQUEST_PROJECT_PATH}" != "${CI_PROJECT_PATH:-}" ]; then
+        # The TARGET project is the authority for the target branch, and
+        # it comes FIRST when the pipeline runs in a fork: origin is the
+        # fork there, and a branch of the same name in the fork is a
+        # DIFFERENT branch — fetching it from origin would put the
+        # fork's chain under the target's ref, and the chain that holds
+        # the diff base would never be the one deepened.
+        if [ -n "${CI_MERGE_REQUEST_PROJECT_PATH:-}" ] && [ "${CI_MERGE_REQUEST_PROJECT_PATH}" != "${CI_PROJECT_PATH:-}" ]; then
           git fetch --quiet $depth "${CI_SERVER_URL}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
             || git fetch --quiet $depth "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
+            || git fetch --quiet $depth origin "$refspec" \
             || echo "warning: could not fetch the target branch $target from the target project"
         else
-          echo "warning: could not fetch the target branch $target from origin"
+          git fetch --quiet $depth origin "$refspec" \
+            || echo "warning: could not fetch the target branch $target from origin"
         fi
       fi
     # Every branch tip at depth 50 — the fork-point scan's candidates.
@@ -6381,16 +6388,14 @@ chart:lint:
       # unset-variable trap it did not ask for.
       (
       set -u
-      # The depth the fetched history has reached: the job's own first
-      # fetch (CHART_HISTORY_DEPTH) plus what the loop adds. The loop
-      # deepens the chains the job's fetch block fetched — the target
-      # branch's chain (the merge request's diff base sits in it) and
-      # this checkout's own chain (the range's upper end) — and each
-      # deepen applies to ONE chain, so the counter follows the
-      # DEEPEST one: +step per round in a merge-request pipeline, and
-      # +2*step in a branch pipeline, where both deepens land on the
-      # checkout's own chain (it is one of the branch tips).
-      depth="${CHART_HISTORY_DEPTH:-200}"
+      # The depth the fetched history has reached, MEASURED rather than
+      # estimated: the checkout's chain holds what the job's fetch block
+      # fetched (the target branch's chain and this checkout's own
+      # chain overlap at the merge result, so the chain the gate reads
+      # is the deepest one). The loop's two deepens both advance it —
+      # the target branch's chain IS the checkout's chain above the
+      # merge result — so the counter grows by what the round applies.
+      fetched_depth="$(git rev-list --count HEAD 2>/dev/null || echo "${CHART_HISTORY_DEPTH:-200}")"
       step=50
       max="${CHART_HISTORY_MAX_DEPTH:-500}"
       case "$max" in
@@ -6399,9 +6404,9 @@ chart:lint:
           exit 1
           ;;
       esac
-      case "$depth" in
+      case "$fetched_depth" in
         '' | *[!0-9]*)
-          echo "CHART_HISTORY_DEPTH must be a number of commits (got '$depth')" >&2
+          echo "CHART_HISTORY_DEPTH must be a number of commits (got '$fetched_depth')" >&2
           exit 1
           ;;
       esac
@@ -6416,21 +6421,14 @@ chart:lint:
         fi
         # The counter follows what the fetches apply: a counter that
         # read less than the job fetched would let the bound pass while
-        # the history grew past it. Each deepen applies to ONE chain,
-        # so the bound follows the deepest chain: the merge request's
-        # two chains each gain one step, the branch pipeline's two
-        # deepens land on the checkout's own chain (it is one of the
-        # branch tips) and it gains two.
-        per_round=1
-        if [ -z "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ]; then
-          per_round=2
-        fi
-        if [ $((depth + per_round * step)) -gt "$max" ]; then
+        # the history grew past it. Both deepens of a round advance the
+        # chain the gate reads, so it gains two steps.
+        if [ $((fetched_depth + 2 * step)) -gt "$max" ]; then
           echo "the chart version gate could not read this change's commit range within ${max} commits of history." >&2
           echo "  Either the range's bound (the merge request's diff base, or the branch's fork point) sits deeper than this bound — raise CHART_HISTORY_MAX_DEPTH — or it does not lie on this change's line at all, and no depth of history puts it there: raising the knob cannot help for that cause." >&2
           exit 1
         fi
-        depth=$((depth + per_round * step))
+        fetched_depth=$((fetched_depth + 2 * step))
         # Deepen the chains the job's OWN fetch block fetched — the
         # target branch's chain (the diff base sits in it, and for a
         # merge request from a fork that chain lives in the TARGET
@@ -6440,10 +6438,18 @@ chart:lint:
         target="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}"
         if [ -n "$target" ]; then
           refspec="+refs/heads/$target:refs/remotes/origin/chart-target"
-          git fetch --quiet --deepen="$step" origin "$refspec" \
-            || git fetch --quiet --deepen="$step" "${CI_SERVER_URL}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
-            || git fetch --quiet --deepen="$step" "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
-            || true
+          # The same order the fetch block used: the target project
+          # first when the pipeline runs in a fork (origin is the fork
+          # there, and its branch of the same name is a different
+          # branch), origin otherwise.
+          if [ -n "${CI_MERGE_REQUEST_PROJECT_PATH:-}" ] && [ "${CI_MERGE_REQUEST_PROJECT_PATH}" != "${CI_PROJECT_PATH:-}" ]; then
+            git fetch --quiet --deepen="$step" "${CI_SERVER_URL}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
+              || git fetch --quiet --deepen="$step" "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_MERGE_REQUEST_PROJECT_PATH}.git" "$refspec" \
+              || git fetch --quiet --deepen="$step" origin "$refspec" \
+              || true
+          else
+            git fetch --quiet --deepen="$step" origin "$refspec" || true
+          fi
         else
           git fetch --quiet --deepen="$step" origin "+refs/heads/*:refs/remotes/origin/*" || true
         fi

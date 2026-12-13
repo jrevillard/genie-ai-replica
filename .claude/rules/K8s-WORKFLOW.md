@@ -115,11 +115,11 @@ Three answers, and the third one is not a failure:
 | 1 | the history the range needs could not be read | the job fails, naming the cause |
 | 3 | the range's bound lies beyond the fetched history | the job deepens and asks again |
 
-The job's own deepening is bounded by `CHART_HISTORY_MAX_DEPTH` (the
-depth it may ADD to the history it fetched first); when the bound is
-out of reach past it, the job fails naming the knob — and says plainly
-that a bound which does not lie on this change's line is not a depth
-problem at all.
+The job's own deepening is bounded by `CHART_HISTORY_MAX_DEPTH` — an
+absolute ceiling on the commits of history the checkout holds, not a
+number of commits to add. When the bound is out of reach past it, the
+job fails naming the knob — and says plainly that a bound which does
+not lie on this change's line is not a depth problem at all.
 
 A second gate covers the same chart from the schema side:
 `scripts/ci/values-schema-bools-check.py` requires every knob the

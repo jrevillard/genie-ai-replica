@@ -345,6 +345,82 @@ def test_a_served_knob_the_schema_does_not_type_is_not_counted_as_typed(tmp_path
     assert "admits the string half (2 knobs: 1 typed by the schema" in output
 
 
+def test_a_call_site_whose_arguments_hold_a_closing_parenthesis_is_read(tmp_path):
+    """A quoted argument may hold a closing parenthesis: `dict "note"
+    "a) b" "value" $root.leaf` renders fine under Helm. A scan that
+    stopped at the first `)` read a truncated expression and refused a
+    spelling Helm renders fine."""
+    template = (
+        "{{- $data := .Values.data | default dict -}}\n"
+        "{{- $keycloak := $data.keycloak | default dict -}}\n"
+        'env: {{ include "genieai-umbrella.boolEnvValue" (dict "note" "a) b" '
+        '"value" $keycloak.verifyEmail "default" true) | quote }}\n'
+    )
+    code, output = _run(
+        _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), template)
+    )
+    assert code == 0
+    assert "admits the string half (1 knobs" in output
+
+
+def test_a_call_site_whose_value_nests_calls_is_read(tmp_path):
+    """A value expression may nest calls: `(index $x (dict "k" "v"))`
+    renders fine under Helm, and the gate must read it whole."""
+    template = (
+        "{{- $data := .Values.data | default dict -}}\n"
+        "{{- $keycloak := $data.keycloak | default dict -}}\n"
+        'env: {{ include "genieai-umbrella.boolEnvValue" (dict "value" '
+        '(index $keycloak (dict "k" "verifyEmail")) "default" true) | quote }}\n'
+    )
+    code, output = _run(
+        _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), template)
+    )
+    assert code == 0
+    assert "admits the string half (1 knobs" in output
+
+
+def test_a_served_knob_typed_through_a_reference_to_a_boolean_is_refused(tmp_path):
+    """Helm resolves a `$ref` before it validates, so a knob typed
+    through a reference to a boolean-only definition refuses the quoted
+    spelling exactly as a directly typed one does."""
+    chart = _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]))
+    schema = json.loads((chart / "values.schema.json").read_text(encoding="utf-8"))
+    schema["definitions"] = {"flag": {"type": "boolean"}}
+    schema["properties"]["data"]["properties"]["keycloak"]["properties"][
+        "verifyEmail"
+    ] = {"$ref": "#/definitions/flag"}
+    (chart / "values.schema.json").write_text(json.dumps(schema), encoding="utf-8")
+    code, output = _run(chart)
+    assert code == 1
+    assert "data.keycloak.verifyEmail" in output
+    assert "refuses the string half" in output
+
+
+def test_a_served_knob_the_schema_only_describes_is_not_counted_as_typed(tmp_path):
+    """A node that carries only a description says nothing about the
+    value it holds: Helm accepts any spelling there, so the knob is
+    admitted — but the schema did not type it, and the count must not
+    claim it did."""
+    template = (
+        "{{- $data := .Values.data | default dict -}}\n"
+        "{{- $keycloak := $data.keycloak | default dict -}}\n"
+        "env:\n"
+        '  verifyEmail: {{ include "genieai-umbrella.boolEnvValue" (dict "value" '
+        '$keycloak.verifyEmail "default" true) | quote }}\n'
+        '  smtpEnabled: {{ include "genieai-umbrella.boolEnvValue" (dict "value" '
+        '$keycloak.smtpEnabled "default" true) | quote }}\n'
+    )
+    chart = _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), template)
+    schema = json.loads((chart / "values.schema.json").read_text(encoding="utf-8"))
+    schema["properties"]["data"]["properties"]["keycloak"]["properties"][
+        "smtpEnabled"
+    ] = {"description": "whether the smtp relay is on"}
+    (chart / "values.schema.json").write_text(json.dumps(schema), encoding="utf-8")
+    code, output = _run(chart)
+    assert code == 0
+    assert "admits the string half (2 knobs: 1 typed by the schema" in output
+
+
 def test_a_served_knob_whose_enum_refuses_the_spelling_is_refused(tmp_path):
     """An enum is the tighter constraint of the two: a node typed
     "string" whose enum holds other strings still refuses the quoted

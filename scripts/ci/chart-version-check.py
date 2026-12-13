@@ -361,11 +361,16 @@ def chart_commits():
     if base:
         rc, resolved_base = git("rev-parse", "--verify", f"{base}^{{commit}}")
         if rc != 0 or not resolved_base:
-            # The base is not in this checkout AT ALL: a merge request
-            # from a fork, whose diff base lives in the target project.
-            # No depth of history reaches a commit this repository does
-            # not carry — the answer is that the history is unreadable,
-            # not that the fetch was too shallow.
+            # The base is not in this checkout AT ALL. A SHALLOW checkout
+            # may simply not have reached it: the commit may sit
+            # deeper than the fetch went, and the job's deepening would
+            # bring it in — so the gate says "out of reach" and the job
+            # deepens. A checkout that is not shallow holds the whole
+            # history, so a base it does not hold is a commit this
+            # repository does not carry (a merge request from a fork,
+            # whose base lives in the target project).
+            if git("rev-parse", "--is-shallow-repository")[1] == "true":
+                return OUT_OF_REACH
             return UNREADABLE
         base = resolved_base
         if ancestry_cut(base):
@@ -375,12 +380,9 @@ def chart_commits():
             # would still SUCCEED — so the gate cannot certify it.
             # Whether the cut is recoverable depends on the checkout: a
             # history that is merely too shallow is carried deeper by
-            # the job's own deepening, and a grafted checkout is the
-            # other failure (the whole history is missing).
-            if (
-                git("rev-parse", "--is-shallow-repository")[1] == "true"
-                and not head_is_grafted()
-            ):
+            # the job's own deepening, and a checkout that holds the
+            # whole history has no cut to recover from.
+            if git("rev-parse", "--is-shallow-repository")[1] == "true":
                 return OUT_OF_REACH
             return UNREADABLE
         # A merged-result checkout's HEAD is the merge commit: first

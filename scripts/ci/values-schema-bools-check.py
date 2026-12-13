@@ -71,12 +71,12 @@ BOOL_ENV_MENTION = re.compile(r'boolEnvValue"')
 # argument that is ITSELF a call — `(index $x "y")` — is read whole. A
 # scan that stopped at the first closing parenthesis read a truncated
 # expression and refused a spelling Helm renders fine.
-BOOL_ENV_CALL = re.compile(r"\s*\(\s*dict\b(?P<args>(?:[^()]|\([^()]*\))*)\)", re.S)
-# The "value" argument: a parenthesised expression (which may carry a
-# quoted string of its own) or a bare one.
-VALUE_ARG = re.compile(
-    r'"value"\s+(?P<expression>\((?:[^()"]|"[^"]*")*\)|[^"]*)'
-)
+# The dict call the helper's arguments live in. Its ARGS are read by a
+# scanner, not by a pattern: an argument may itself be a call —
+# `(index $x "y")` — and a quoted string may hold a closing parenthesis
+# — `"a) b"`. A pattern that stopped at the first closing parenthesis
+# read a truncated expression and refused a spelling Helm renders fine.
+DICT_CALL = re.compile(r"\s*\(\s*dict\b")
 
 # The three binding forms the chart's templates use to name a values path:
 # an absolute `.Values` chain, a chain of another variable, and an `index`
@@ -86,10 +86,13 @@ BIND_VAR = re.compile(r"^\$(\w+)((?:\.[A-Za-z][A-Za-z0-9_-]*)*)")
 BIND_INDEX = re.compile(
     r'^index\s+\(?\s*\$(\w+)(?:\s*\|\s*default\s+dict\s*)?\)?\s*"([^"]+)"'
 )
+# The same call whose leaf comes from a constant dict — `(index $x (dict
+# "k" "v"))` is `$x.v`, and Helm renders it.
+BIND_INDEX_DICT = re.compile(
+    r'^index\s+\(?\s*\$(\w+)(?:\s*\|\s*default\s+dict\s*)?\)?\s*'
+    r'\(\s*dict\s+"[^"]*"\s*"([^"]*)"\s*\)'
+)
 BINDING = re.compile(r"\$(\w+)\s*:=\s*")
-
-# A root path in the "value" argument: `$var.leaf`.
-ROOT_PATH = re.compile(r"^\$(\w+)((?:\.[A-Za-z][A-Za-z0-9_-]*)*)$")
 
 # The blocks a template variable is scoped to. A variable declared inside
 # an `{{if}}` (or `{{range}}`, `{{with}}`, `{{define}}`) is out of scope
@@ -159,6 +162,106 @@ def _bindings(text, blocks):
     return found
 
 
+def _skip_quoted(text, start):
+    """The index just after the quoted string that starts at `start`."""
+    index = start + 1
+    while index < len(text):
+        if text[index] == "\\":
+            index += 2
+            continue
+        if text[index] == '"':
+            return index + 1
+        index += 1
+    return len(text)
+
+
+def _dict_call_args(text, start):
+    """The argument text of the `(dict ...)` call that follows `start`.
+
+    None when there is no such call. The scan is parenthesis- and
+    quote-aware: a quoted string may hold a closing parenthesis and an
+    argument may itself be a call, so the call's own closing
+    parenthesis is the first one at depth zero outside a string.
+    """
+    match = DICT_CALL.match(text, start)
+    if match is None:
+        return None
+    opening = text.rindex("(", start, match.end())
+    depth = 0
+    index = opening
+    while index < len(text):
+        char = text[index]
+        if char == '"':
+            index = _skip_quoted(text, index)
+            continue
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                # The arguments start after the `dict` keyword.
+                return text[match.end() : index]
+        index += 1
+    return None
+
+
+def _split_arguments(args):
+    """The elements of a call's argument text.
+
+    An element is a quoted string (without its quotes), a parenthesised
+    expression (with its parentheses) or a bare word.
+    """
+    elements = []
+    index = 0
+    length = len(args)
+    while index < length:
+        char = args[index]
+        if char.isspace() or char == ",":
+            index += 1
+            continue
+        if char == '"':
+            end = _skip_quoted(args, index)
+            elements.append(args[index + 1 : end - 1])
+            index = end
+            continue
+        if char == "(":
+            depth = 0
+            end = index
+            while end < length:
+                if args[end] == '"':
+                    end = _skip_quoted(args, end)
+                    continue
+                if args[end] == "(":
+                    depth += 1
+                elif args[end] == ")":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                end += 1
+            elements.append(args[index : end + 1])
+            index = end + 1
+            continue
+        end = index
+        while end < length and not args[end].isspace() and args[end] not in ",()":
+            end += 1
+        elements.append(args[index:end])
+        index = end
+    return elements
+
+
+def _dict_value(args):
+    """The text of a dict call's "value" argument, or None.
+
+    The arguments are `"key" value` pairs, and a value may be a quoted
+    string, a parenthesised expression or a bare word.
+    """
+    elements = _split_arguments(args)
+    for index in range(0, len(elements) - 1, 2):
+        if elements[index] == "value":
+            return elements[index + 1]
+    return None
+
+
 def _values_path(expression, resolve):
     """The values path a binding's right-hand side names, or None.
 
@@ -177,6 +280,10 @@ def _values_path(expression, resolve):
     if index:
         base = resolve(index.group(1))
         return None if base is None else f"{base}.{index.group(2)}"
+    constant = BIND_INDEX_DICT.match(text)
+    if constant:
+        base = resolve(constant.group(1))
+        return None if base is None else f"{base}.{constant.group(2)}"
     absolute = BIND_VALUES.match(text)
     if absolute:
         return absolute.group(1).lstrip(".")
@@ -246,13 +353,13 @@ def served_bool_knobs(templates_dir):
         for mention in BOOL_ENV_MENTION.finditer(text):
             if _is_definition(text, mention.start()):
                 continue
-            call = BOOL_ENV_CALL.match(text, mention.end())
-            argument = VALUE_ARG.search(call.group("args")) if call else None
-            if argument is None:
+            args = _dict_call_args(text, mention.end())
+            expression = _dict_value(args) if args is not None else None
+            if expression is None:
                 unresolved.append(f"{relative}: a boolEnvValue call the scan cannot read")
                 continue
             path = _values_path(
-                argument.group("expression"),
+                expression,
                 lambda other: _resolve(other, mention.start(), bindings, memo),
             )
             if path is None:
@@ -291,6 +398,42 @@ def schema_node(schema, path):
             return None, True
         return None, False
     return node, False
+
+
+def resolve_ref(schema, node, depth=0):
+    """The node a schema node really is, with its `$ref` resolved.
+
+    Helm resolves a reference before it validates, so a knob typed
+    through a `$ref` to a boolean-only definition refuses the quoted
+    spelling exactly as a directly typed one does. A reference the
+    schema does not resolve is returned unchanged: the gate then judges
+    the node it can see.
+    """
+    while isinstance(node, dict) and isinstance(node.get("$ref"), str) and depth < 10:
+        ref = node["$ref"]
+        depth += 1
+        if not ref.startswith("#/"):
+            return node
+        target = schema
+        for part in ref[2:].split("/"):
+            part = part.replace("~1", "/").replace("~0", "~")
+            if not isinstance(target, dict):
+                return node
+            if not isinstance(target.get(part), dict):
+                return node
+            target = target[part]
+        node = target
+    return node
+
+
+def declares_type(node):
+    """Whether a schema node declares a type.
+
+    A node that carries only a description says nothing about the value
+    it holds: Helm accepts any spelling there, and calling that "typed
+    by the schema" would claim a check the schema never did.
+    """
+    return isinstance(node, dict) and node.get("type") is not None
 
 
 def admits_string(node):
@@ -441,6 +584,8 @@ def main(argv):
     untyped = []
     for knob in sorted(served):
         node, forbidden = schema_node(schema, knob)
+        if node is not None:
+            node = resolve_ref(schema, node)
         if forbidden:
             # The schema forbids additional properties somewhere above
             # this knob: Helm refuses the value outright, so the knob
@@ -451,10 +596,12 @@ def main(argv):
         if not admits_string(node):
             narrowed.append((knob, node.get("type") if isinstance(node, dict) else None))
             continue
-        if node is None:
-            # The schema says nothing about this knob: Helm accepts any
-            # spelling there, so the string half is admitted — but the
-            # schema did not VERIFY it, and the count says so.
+        if not declares_type(node):
+            # The schema says nothing about this knob — it does not type
+            # it, or it types it through a reference that declares no
+            # type: Helm accepts any spelling there, so the string half
+            # is admitted — but the schema did not VERIFY it, and the
+            # count says so.
             untyped.append(knob)
 
     if unresolved:

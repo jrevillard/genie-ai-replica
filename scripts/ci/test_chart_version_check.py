@@ -630,13 +630,15 @@ def test_the_failure_message_names_the_fetch_knob_and_its_value(tmp_path):
     assert "CHART_HISTORY_DEPTH=777" in output
 
 
-def test_a_diff_base_with_a_cut_ancestry_fails_loudly(tmp_path):
+def test_a_diff_base_with_a_cut_ancestry_asks_for_more_history(tmp_path):
     """The diff-base range EXCLUDES the base's ancestors. A base whose
     own ancestry is cut (a shallow root — the checkout does not carry
     the history) makes the range carry the shared history with the
     target branch, and the read still SUCCEEDS: the gate cannot tell a
-    complete range from a truncated one, so it says it checked nothing
-    and fails, instead of judging a pair the change never made."""
+    complete range from a truncated one, so it says it checked nothing.
+    In a SHALLOW checkout that cut is recoverable — the job's deepening
+    carries it — so the gate answers "out of reach" and the job deepens
+    rather than failing a pipeline its own deepening would fix."""
     source = tmp_path / "cut-source"
     source.mkdir()
     diff_base = _history(source, [CHART_NOBUMP], main_count=0)
@@ -677,10 +679,8 @@ def test_a_diff_base_with_a_cut_ancestry_fails_loudly(tmp_path):
         env=env,
     )
     output = proc.stdout.strip()
-    assert proc.returncode == 1
-    assert output.startswith(
-        "FAIL: the chart history this change lives in could not be read"
-    )
+    assert proc.returncode == 3
+    assert output.startswith("OUT OF REACH:")
 
 
 def _branch_with_a_cut_parent(tmp_path):
@@ -998,13 +998,15 @@ def test_a_parent_whose_fork_point_cannot_be_read_is_not_replaced_by_another_ref
     assert first.startswith("OUT OF REACH:")
 
 
-def test_a_diff_base_the_checkout_does_not_carry_fails_loudly(tmp_path):
+def test_a_diff_base_the_checkout_does_not_carry_asks_for_more_history(tmp_path):
     """A merge request from a fork: its diff base lives in the target
     project, and the fetch that would bring it there was refused. The
-    base is not in this checkout AT ALL — no depth of history reaches a
-    commit this repository does not carry — so the gate says the history
-    is unreadable instead of sending the job into a deepening loop that
-    cannot help."""
+    base is not in this checkout AT ALL — and the checkout is shallow,
+    so the gate cannot tell "the commit sits deeper than the fetch
+    reached" from "this repository does not carry the commit". It
+    answers "out of reach" and the job deepens; when the budget runs
+    out, the job's message names BOTH causes, and says that raising the
+    knob cannot help for the second."""
     source = tmp_path / "absent-base-source"
     source.mkdir()
     _history(source, [CHART_NOBUMP], main_count=0)
@@ -1032,10 +1034,8 @@ def test_a_diff_base_the_checkout_does_not_carry_fails_loudly(tmp_path):
         check=False,
         env=env,
     )
-    assert proc.returncode == 1
-    assert proc.stdout.strip().startswith(
-        "FAIL: the chart history this change lives in could not be read"
-    )
+    assert proc.returncode == 3
+    assert proc.stdout.strip().startswith("OUT OF REACH:")
 
 
 def test_a_diff_base_outside_this_change_s_history_fails_loudly(tmp_path):

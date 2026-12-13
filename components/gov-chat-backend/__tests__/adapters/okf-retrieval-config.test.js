@@ -22,6 +22,17 @@ describe('adapters/okf retrieval-config', () => {
     });
   });
 
+  it('keeps the base path prefix when the base URL carries one', async () => {
+    mockGet.mockResolvedValue({ data: {} });
+    const c = create({ baseUrl: 'http://okf:3002/okf', timeoutMs: 3000 });
+    await c.fetchJson('/authz/retrieval-config', 'Bearer t');
+    // A leading slash must not reset the path to the origin root.
+    expect(mockGet).toHaveBeenCalledWith('http://okf:3002/okf/authz/retrieval-config', {
+      headers: { Authorization: 'Bearer t' },
+      timeout: 3000
+    });
+  });
+
   it('propagates an axios rejection unchanged', async () => {
     const err = Object.assign(new Error('timeout'), { code: 'ECONNABORTED' });
     mockGet.mockRejectedValue(err);

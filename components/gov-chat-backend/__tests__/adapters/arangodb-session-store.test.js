@@ -152,4 +152,17 @@ describe('adapters/arangodb session-store', () => {
     expect(query.query).toMatch(/COLLECT WITH COUNT INTO/);
     expect(Object.values(query.bindVars)).toEqual(expect.arrayContaining(['2026-01-01', '2026-02-01']));
   });
+
+  it("counts DISTINCT users, not one user group's session count", async () => {
+    const { db, cursor } = fakeDb();
+    cursor.next.mockResolvedValue({ uniqueUsers: 2 });
+
+    await createSessionStore({ getDb: () => db }).sessionStatistics('2026-01-01', '2026-02-01');
+
+    const query = lastQuery(db);
+    // One group per distinct user, then the group count is the answer.
+    expect(query.query).toContain('COLLECT userId = session.userId');
+    expect(query.query).toContain('uniqueUsers: LENGTH(');
+    expect(query.query).not.toMatch(/COLLECT userId = session\.userId WITH COUNT INTO count/);
+  });
 });

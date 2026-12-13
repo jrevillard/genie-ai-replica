@@ -58,19 +58,20 @@ jest.mock('../../src/adapters/cpu-translation/translation', () =>
   }))
 );
 
-jest.mock('../../src/adapters/vllm/translation', () =>
-  jest.fn().mockImplementation(() => ({
-    // Stands for "the deployment named no endpoint of its own". The service
-    // reads this to tell a configured GPU API from the in-cluster worker, so a
-    // mock without it would silently take the configured path in every test.
-    endpointExplicit: false,
+jest.mock('../../src/adapters/vllm/translation', () => {
+  const mock = jest.fn().mockImplementation(() => ({
     translate: mockGpuTranslate,
     getSupportedLanguages: jest.fn().mockReturnValue({ en: 'English', fr: 'French', es: 'Spanish' }),
     getLanguageCode: jest.fn().mockImplementation((lang) => lang),
     getBackendInfo: jest.fn(() => ({ model: 'stub-model' })),
     init: jest.fn().mockResolvedValue(undefined)
-  }))
-);
+  }));
+  // Stands for "the deployment named no endpoint of its own". The service
+  // reads this to tell a configured GPU API from the in-cluster worker, so a
+  // mock without it would silently take the configured path in every test.
+  mock.isEndpointExplicit = jest.fn(() => false);
+  return mock;
+});
 
 jest.mock('unified', () => ({ unified: jest.fn() }), { virtual: true });
 jest.mock('remark-parse', () => ({ default: jest.fn() }), { virtual: true });
@@ -226,6 +227,7 @@ describe('TranslationService', () => {
       'uses the GPU when only an explicit endpoint says one is configured (TRANSLATION_BACKEND=%s)',
       async (backend) => {
         const svc = serviceWithEnv({ backend, gpuNodeHost: '' });
+        GpuTranslateBackend.isEndpointExplicit.mockReturnValueOnce(true);
         GpuTranslateBackend.mockImplementationOnce(() => gpuApi());
 
         await svc.selectBackend();
@@ -258,6 +260,36 @@ describe('TranslationService', () => {
       await svc.selectBackend();
 
       expect(svc.backendType).toBe('cpu');
+    });
+
+    it('never constructs the GPU backend on the CPU branch', async () => {
+      // The constructor loads the GPU model's language map: constructing it
+      // for a decision that resolves to CPU can refuse to start a deployment
+      // that would never use it.
+      const svc = serviceWithEnv({ backend: 'cpu', gpuNodeHost: '' });
+
+      await svc.selectBackend();
+
+      expect(svc.backendType).toBe('cpu');
+      expect(GpuTranslateBackend).not.toHaveBeenCalled();
+    });
+
+    it('propagates a backend that does not implement the port instead of falling back to CPU', async () => {
+      // A missing port member is a wiring defect, not "the GPU did not
+      // answer": the auto probe must not swallow it.
+      const svc = serviceWithEnv({ backend: 'auto', gpuNodeHost: '' });
+      GpuTranslateBackend.mockImplementationOnce(() => ({
+        endpointExplicit: false,
+        init: jest.fn().mockResolvedValue(undefined),
+        getLanguageCode: (l) => l,
+        getSupportedLanguages: jest.fn(() => ({})),
+        // getBackendInfo is deliberately missing.
+        translate: mockGpuTranslate
+      }));
+
+      await expect(svc.selectBackend()).rejects.toThrow('does not implement the translation port');
+      expect(CpuTranslateBackend).not.toHaveBeenCalled();
+      expect(svc.backend).toBeNull();
     });
 
     it('still falls back to CPU in auto mode when no GPU API is configured', async () => {

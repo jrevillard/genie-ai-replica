@@ -181,7 +181,7 @@ def branch_fork_point():
             rc, base = git("merge-base", "HEAD", ref)
             if rc == 0 and base and base != head:
                 candidates.add(base)
-            elif rc != 0:
+            elif rc != 0 and not is_disjoint_root(tip):
                 unreadable.append((tip, ref))
     if not candidates:
         rc, base = git("merge-base", "HEAD", "origin/main")
@@ -269,6 +269,25 @@ def resolved(sha):
     """The commit's full SHA, or the input when it does not resolve."""
     rc, full = git("rev-parse", "--verify", f"{sha}^{{commit}}")
     return (full if rc == 0 and full else sha).strip().lower()
+
+
+def is_disjoint_root(tip):
+    """True when a ref's tip is a root commit whose history is complete.
+
+    A root commit has no parents: its history is one commit long and
+    complete, so no depth of fetch can ever produce a merge base with
+    it — unless this change descends from it, and then the merge base
+    WOULD be that root. Such a ref cannot be the branch's parent, and
+    treating it as an unreadable fork point blocks the scan for good:
+    the job deepens to its budget and then fails naming a knob that
+    cannot help.
+    """
+    rc, parents = git("rev-list", "--no-walk", "--parents", tip)
+    if rc != 0 or not parents:
+        return False
+    if len(parents.split()) > 1:
+        return False
+    return resolved(tip) not in shallow_roots()
 
 
 def is_ancestor(candidate, sha):
@@ -363,16 +382,6 @@ def chart_commits():
         # unbumped change here.
         rc, tip = git("rev-parse", "--verify", "HEAD^2")
         head = tip if rc == 0 and tip else "HEAD"
-        if not head_is_grafted() and not is_ancestor(base, head):
-            # The diff base is not in this change's history: the range
-            # would carry the commits between the two histories — the
-            # shared trunk — which this change never made. No depth of
-            # history brings the base into the change's line, so this
-            # is not a fetch that is too shallow. (A grafted checkout
-            # cannot answer the question at all: its history stops at
-            # the graft, and the fetch that undoes the graft is the
-            # job's own deepening step.)
-            return UNREADABLE
         if not range_is_certified(base, head):
             # The base's chain is cut above a cut the head's chain
             # reached: the range would carry the shared history between
@@ -381,6 +390,19 @@ def chart_commits():
             # contents do not tell; the cut does. A deeper fetch carries
             # the missing history into the base's chain too.
             return OUT_OF_REACH
+        if not head_is_grafted() and not is_ancestor(base, head):
+            # The diff base is not in this change's history: the range
+            # would carry the commits between the two histories — the
+            # shared trunk — which this change never made. No depth of
+            # history brings the base into the change's line, so this
+            # is not a fetch that is too shallow. (A grafted checkout
+            # cannot answer the question at all: its history stops at
+            # the graft, and the fetch that undoes the graft is the
+            # job's own deepening step. The check comes AFTER the cut
+            # comparison on purpose: a chain that is merely cut short
+            # is recoverable — the deepening resolves it — while a base
+            # that is not on this change's line never will be.)
+            return UNREADABLE
         rc, out = git(
             "log", "--no-merges", "--format=%H", f"{base}..{head}", "--", *WATCHED
         )

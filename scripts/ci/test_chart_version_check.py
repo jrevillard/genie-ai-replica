@@ -1092,3 +1092,70 @@ def test_a_diff_base_outside_this_change_s_history_fails_loudly(tmp_path):
     assert output.startswith(
         "FAIL: the chart history this change lives in could not be read"
     )
+
+
+def test_an_unrelated_remote_ref_does_not_block_the_fork_point_scan(tmp_path):
+    """A remote ref whose history is DISJOINT from this change's can
+    never yield a merge base — and no depth of fetch changes that. The
+    repo carries such a ref (a branch that starts from its own root
+    commit), and a scan that waits for it would block every branch
+    pipeline for good: the job would deepen to its budget and then fail
+    naming a knob that cannot help."""
+    source = tmp_path / "unrelated-ref-source"
+    source.mkdir()
+    # A history longer than the fetch depth, so the checkout stays
+    # shallow — the CI's shape.
+    _history(source, [OTHER] * 9, main_count=8)
+    # A history of its own: one root commit, no parents.
+    orphan = tmp_path / "orphan-source"
+    orphan.mkdir()
+    _git(orphan, "init", "-q", "-b", "main")
+    _git(orphan, "config", "user.email", "gate@example.org")
+    _git(orphan, "config", "user.name", "Gate")
+    _write(orphan, "README.md", "an unrelated history\n")
+    _git(orphan, "add", "-A")
+    _git(orphan, "commit", "-qm", "root")
+
+    checkout = tmp_path / "unrelated-ref-checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    _git(checkout, "remote", "add", "orphan", f"file://{orphan}")
+    # The CI's own fetch shape: a depth-1 checkout, then a deepen. It
+    # matters that the deepen runs — a root commit the fetch stops at
+    # is a shallow root, and the rule reads that as "its chain may be
+    # cut" (which is what the deepen settles).
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "--depth",
+        "3",
+        "origin",
+        "+refs/heads/*:refs/remotes/origin/*",
+    )
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "--depth",
+        "1",
+        "orphan",
+        "+refs/heads/main:refs/remotes/origin/orphan",
+    )
+    # The deepen settles the orphan's chain: a root commit the fetch
+    # stopped at is a shallow root, and the deepen shows its history is
+    # complete after all.
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "--deepen",
+        "50",
+        "orphan",
+        "+refs/heads/main:refs/remotes/origin/orphan",
+    )
+    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/feature")
+    code, first = _run(checkout)
+    assert code == 0
+    assert first == "no chart commits in this change — nothing to check"

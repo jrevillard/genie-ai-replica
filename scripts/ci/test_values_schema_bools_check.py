@@ -300,3 +300,29 @@ def test_a_served_knob_whose_enum_refuses_the_spelling_is_refused(tmp_path):
     assert code == 1
     assert "data.keycloak.verifyEmail" in output
     assert "refuses the string half" in output
+
+
+def test_a_rebinding_inside_a_nested_block_does_not_shadow_the_outer_one(tmp_path):
+    """A declaration's scope is the block it was DECLARED in — the
+    innermost enclosing one. A rebinding inside a NESTED block goes out
+    of scope at that block's `{{end}}`, and Go resolves the outer
+    binding after it. The gate must resolve the same one: the shadowed
+    path names a different knob, and a knob the gate checks by mistake
+    is a knob it does not protect."""
+    template = (
+        "{{- $data := .Values.data | default dict -}}\n"
+        "{{- $keycloak := $data.keycloak | default dict -}}\n"
+        "{{- if .Values.enabled -}}\n"
+        "{{- if .Values.other -}}\n"
+        "{{- $keycloak := .Values.other | default dict -}}\n"
+        "{{- end -}}\n"
+        'env: {{ include "genieai-umbrella.boolEnvValue" (dict "value" '
+        '$keycloak.verifyEmail "default" true) | quote }}\n'
+        "{{- end -}}\n"
+    )
+    code, output = _run(
+        _chart(tmp_path, ("boolean", ["boolean", "string"]), template)
+    )
+    assert code == 1
+    assert "data.keycloak.verifyEmail" in output
+    assert "refuses the string half" in output

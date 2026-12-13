@@ -6389,6 +6389,12 @@ chart:lint:
           exit 1
           ;;
       esac
+      case "$depth" in
+        '' | *[!0-9]*)
+          echo "CHART_HISTORY_DEPTH must be a number of commits (got '$depth')" >&2
+          exit 1
+          ;;
+      esac
       while :; do
         status=0
         python3 scripts/ci/chart-version-check.py charts/genieai-umbrella || status=$?

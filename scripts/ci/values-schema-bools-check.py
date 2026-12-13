@@ -117,9 +117,17 @@ def _block_ends(text):
 
 
 def _scope_end(blocks, position):
-    """Where the block a binding sits in ends (None = the file's end)."""
+    """Where the block a binding sits in ends (None = the file's end).
+
+    The scope of a declaration is the block it was DECLARED in — the
+    innermost enclosing one, whose `{{end}}` comes first. A rebinding
+    inside a nested block goes out of scope at THAT block's end, not
+    at the outer one's: Go resolves the outer binding after the inner
+    block closes, and a gate that resolved the shadowed one would check
+    a values path the template does not read.
+    """
     ends = [end for start, end in blocks if start < position < end]
-    return max(ends) if ends else None
+    return min(ends) if ends else None
 
 
 def _bindings(text, blocks):
@@ -211,9 +219,15 @@ def _root_expression(expression):
 
 
 def _is_definition(text, position):
-    """True when the mention is the helper's own `define` name."""
-    line = text[text.rfind("\n", 0, position) + 1 : position]
-    return "define" in line
+    """True when the mention is the helper's own `define` name.
+
+    The whole ACTION is read, not the line: a `define` whose name sits
+    on the next line is still a definition, and reading it as a call
+    site would fail the gate on a legal spelling.
+    """
+    start = text.rfind("{{", 0, position)
+    action = text[start:position] if start != -1 else text[:position]
+    return "define" in action
 
 
 def served_bool_knobs(templates_dir):
@@ -293,8 +307,7 @@ def admits_string(node):
     enum = node.get("enum")
     if isinstance(enum, list):
         if not any(
-            isinstance(item, str) and item.lower() in ("true", "false")
-            for item in enum
+            isinstance(item, str) and item in ("true", "false") for item in enum
         ):
             return False
     return True

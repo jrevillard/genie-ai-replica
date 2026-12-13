@@ -51,6 +51,7 @@ a synthetic package and checks that the same helpers report it.
 """
 
 import ast
+import os
 import re
 import tokenize
 from pathlib import Path
@@ -605,6 +606,17 @@ def test_harness_libraries_are_imported_by_their_one_driver_only(
     assert _io_violations(SERVICE.name, modules, with_libraries, harness_libraries) == set()
 
 
+def _is_docstring_statement(node: ast.stmt) -> bool:
+    """True when the statement IS a docstring.
+
+    One rule, one place: a docstring is a STRING constant statement — a
+    module opening on ``42`` or ``None`` has no docstring
+    (``ast.get_docstring`` returns ``None`` for those).
+    """
+
+    return isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)
+
+
 def _docstring_lines(source: str) -> set[int]:
     """The lines the module's, classes' and functions' docstrings occupy.
 
@@ -624,7 +636,7 @@ def _docstring_lines(source: str) -> set[int]:
         if not body:
             continue
         first = body[0]
-        if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
+        if _is_docstring_statement(first):
             lines.update(range(first.value.lineno, (first.value.end_lineno or first.value.lineno) + 1))
     return lines
 
@@ -643,7 +655,9 @@ def _code_text(path: Path, *, keep_docstrings: bool = False) -> str:
     states as often as a message does.
     """
 
-    source = path.read_text(encoding="utf-8")
+    # Lenient decode: a stray byte in a module must not abort the scan
+    # (the replacement characters are scanned like any other text).
+    source = path.read_text(encoding="utf-8", errors="replace")
     lines = source.splitlines(keepends=True)
     docstrings = _docstring_lines(source)
     try:
@@ -1213,3 +1227,212 @@ def test_a_planted_import_of_a_deleted_corpus_adapter_is_reported(tmp_path: Path
 def test_the_corpus_adapters_do_not_exist() -> None:
     for name in _CORPUS_ADAPTERS:
         assert not (SERVICE / "capabilities" / "adapters" / f"{name}.py").exists(), name
+
+
+_LICENCE_HEADER = (
+    "# Copyright (C) 2026 International Telecommunication Union (ITU)\n# SPDX-License-Identifier: Apache-2.0\n"
+)
+_LICENCE_HEADER_BYTES = _LICENCE_HEADER.encode("utf-8")
+# The one documented exception (``CLAUDE.md``): the package opens on its
+# docstring. An exception is valid only while its PREMISE holds: the path
+# exists, the file opens on a docstring, and it does not open on the
+# header (a file that gained the header follows the rule and no longer
+# needs the exemption). A broken premise is reported — an exemption that
+# outlives its premise hides the next regression on that path.
+_HEADER_EXCEPTIONS = {"pipelines/__init__.py"}
+
+
+def _component_modules(root: Path) -> list[Path]:
+    """The component's own modules.
+
+    The walk PRUNES as it goes: a hidden directory at ANY depth (a
+    developer's ``.venv``) and a ``__pycache__`` are not the component's
+    tree — a vendored module is not a module of the component, and
+    reporting it would be red locally and green in CI for a reason
+    unrelated to the code. Pruning (rather than filtering the results)
+    keeps the walk off those trees entirely: they hold thousands of
+    files.
+    """
+
+    found: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [name for name in dirnames if not name.startswith(".") and name != "__pycache__"]
+        found.extend(Path(dirpath) / name for name in filenames if name.endswith(".py"))
+    return sorted(found)
+
+
+def _opens_on_header(path: Path) -> bool:
+    """True when the module opens on the licence header.
+
+    The comparison is on the OPENING BYTES: the rule is about the first
+    lines, so the file is never decoded — a stray byte later in the
+    source cannot make the gate crash, and the gate never has to read a
+    whole module to look at its head.
+    """
+
+    with path.open("rb") as handle:
+        return handle.read(len(_LICENCE_HEADER_BYTES)).startswith(_LICENCE_HEADER_BYTES)
+
+
+def _opens_on_docstring(path: Path) -> bool:
+    """True when the module's first statement is its docstring."""
+
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (SyntaxError, UnicodeDecodeError):
+        # A source the gate cannot read fails the premise CLOSED: the
+        # exemption is reported, never kept on a file nobody can read.
+        return False
+    return ast.get_docstring(tree) is not None
+
+
+def _header_offenders(root: Path, exceptions: set[str]) -> tuple[list[str], list[str]]:
+    """The modules that do not open on the licence header, and the
+    exemptions whose premise no longer holds.
+
+    An exemption names a file that opens on its docstring INSTEAD of the
+    header. It is valid only while that is still true: a file that gained
+    the header no longer needs it, a file that stopped opening on its
+    docstring no longer matches it, and a path that no longer exists
+    pins nothing. Each of those is reported, so the exemption cannot
+    silently hide the next regression on its path.
+    """
+
+    offenders: list[str] = []
+    stale: list[str] = []
+    seen_exceptions: set[str] = set()
+    for path in _component_modules(root):
+        relative = path.relative_to(root).as_posix()
+        opens_on_header = _opens_on_header(path)
+        if relative in exceptions:
+            seen_exceptions.add(relative)
+            if opens_on_header or not _opens_on_docstring(path):
+                stale.append(relative)
+            continue
+        if not opens_on_header:
+            offenders.append(relative)
+    stale.extend(sorted(exceptions - seen_exceptions))
+    return offenders, sorted(stale)
+
+
+def test_every_module_opens_on_the_licence_header() -> None:
+    """The component's naming convention: every ``.py`` file starts with the
+    ITU copyright line and the SPDX identifier (``CLAUDE.md``; the one
+    exception today is ``pipelines/__init__.py``, which opens on its
+    docstring). A header-position gate or a reader scanning for the licence
+    misses a module whose first line is an import.
+    """
+
+    offenders, stale = _header_offenders(SERVICE, _HEADER_EXCEPTIONS)
+    assert offenders == []
+    assert stale == [], "an exemption whose premise no longer holds must be dropped"
+
+
+@pytest.mark.parametrize(
+    ("content", "expected_stale"),
+    [
+        # The exempt file opens on its docstring: the premise holds.
+        ('"""docstring first."""\n', False),
+        # It gained the header: it follows the rule and no longer needs the
+        # exemption.
+        (_LICENCE_HEADER + '"""docstring first."""\n', True),
+        # It stopped opening on its docstring: the premise is gone (the
+        # file carries neither the header nor the docstring the exception
+        # is for).
+        ("import os\n", True),
+        # A first statement that is a constant but NOT a string is not a
+        # docstring (``ast.get_docstring`` returns ``None`` for it).
+        ("42\n", True),
+    ],
+    ids=["docstring", "gained-the-header", "no-docstring", "constant-not-a-docstring"],
+)
+def test_the_header_rule_reports_an_exemption_whose_premise_lapsed(
+    tmp_path: Path, content: str, expected_stale: bool
+) -> None:
+    """The rule must be ABLE to fail — proven on a synthetic tree, so the
+    empty offender set above means "every module opens on the header", not
+    "the rule reads nothing". An exemption whose premise lapsed is
+    reported too: it would hide the next regression on that path."""
+
+    _plant(tmp_path, "pkg/offender.py", "import copy\n")
+    _plant(tmp_path, "pkg/good.py", _LICENCE_HEADER + "x = 1\n")
+    _plant(tmp_path, "pkg/exempt.py", content)
+
+    offenders, stale = _header_offenders(tmp_path, {"pkg/exempt.py"})
+    assert offenders == ["pkg/offender.py"]
+    assert stale == (["pkg/exempt.py"] if expected_stale else [])
+
+
+def test_the_header_rule_reports_an_exemption_it_cannot_read(tmp_path: Path) -> None:
+    """A source the gate cannot read fails the premise CLOSED: the
+    exemption is reported, never kept on a file nobody can read."""
+
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "exempt.py").write_bytes(b'"""docstring."""\nx = "\xff"\n')
+
+    offenders, stale = _header_offenders(tmp_path, {"pkg/exempt.py"})
+    assert offenders == []
+    assert stale == ["pkg/exempt.py"]
+
+
+def test_the_header_rule_reports_an_exemption_whose_path_vanished(tmp_path: Path) -> None:
+    """The exempt path no longer exists: the pin holds nothing and would
+    hide whatever lands on that path later."""
+
+    _plant(tmp_path, "pkg/offender.py", "import copy\n")
+
+    offenders, stale = _header_offenders(tmp_path, {"pkg/exempt.py"})
+    assert offenders == ["pkg/offender.py"]
+    assert stale == ["pkg/exempt.py"]
+
+
+def test_the_header_rule_ignores_a_vendored_tree_at_any_depth(tmp_path: Path) -> None:
+    """A hidden directory at ANY depth is not the component's tree.
+
+    A developer's ``.venv`` under the component must not turn every
+    vendored module into an offender: that is red locally and green in CI
+    for a reason unrelated to the code.
+    """
+
+    _plant(tmp_path, "pkg/.venv/lib/vendored.py", "import os\n")
+    _plant(tmp_path, "pkg/keep.py", _LICENCE_HEADER + "x = 1\n")
+
+    offenders, stale = _header_offenders(tmp_path, set())
+    assert offenders == []
+    assert stale == []
+
+
+def test_the_header_rule_ignores_a_pycache_tree(tmp_path: Path) -> None:
+    """A ``__pycache__`` is not the component's tree either: the tree walk
+    skips the whole directory, whatever it holds."""
+
+    _plant(tmp_path, "pkg/__pycache__/cached.py", "import os\n")
+
+    offenders, stale = _header_offenders(tmp_path, set())
+    assert offenders == []
+    assert stale == []
+
+
+def test_the_header_rule_reads_the_opening_not_the_whole_module(tmp_path: Path) -> None:
+    """The rule is about the OPENING: the gate compares the first bytes,
+    so a stray byte later in the source can neither crash it nor make it
+    report a module that opens on the header."""
+
+    (tmp_path / "compliant.py").write_bytes(_LICENCE_HEADER.encode("utf-8") + b"x = '\xff'\n")
+    (tmp_path / "offender.py").write_bytes(b"x = '\xff'\n")
+
+    offenders, stale = _header_offenders(tmp_path, set())
+    assert offenders == ["offender.py"]
+    assert stale == []
+
+
+def test_the_code_text_read_survives_a_stray_byte(tmp_path: Path) -> None:
+    """The file's other rules read the deciding modules' source: a stray
+    byte must not abort the scan (it is scanned like any other text)."""
+
+    path = tmp_path / "stray.py"
+    path.write_bytes(b"x = '\xff'\n")
+
+    text = _code_text(path)
+    assert isinstance(text, str)
+    assert "�" in text, "the stray byte is scanned as a replacement character, not dropped"

@@ -6,7 +6,7 @@ no filesystem to escape into: every name is a key in the run's state)."""
 
 import pytest
 
-from agent.run_filesystem import RunFilesystem
+from agent.run_filesystem import RunFilesystem, normalize_name
 
 
 def test_write_then_read_roundtrips_the_content():
@@ -176,3 +176,41 @@ def test_glob_star_does_not_cross_directory_separators():
     fs.write("notes/top.md", "y")
     assert fs.glob("notes/*.md") == ["notes/top.md"]
     assert fs.glob("notes/**/*.md") == ["notes/a/b.md", "notes/top.md"]
+
+
+def test_normalize_refuses_a_relative_parent_walk():
+    """#2572: `../x` names a file OUTSIDE the virtual root.
+
+    `posixpath.normpath` resolves the parent segment only when something
+    precedes it (`a/../b` is `b`); a LEADING `..` survives, and the guard
+    refused only the bare `..`. The name was accepted and keyed outside
+    the root, so a later `read("x")` could not see what `write("../x")`
+    wrote.
+    """
+    fs = RunFilesystem()
+    for raw in ("../x", "..\\x", "../../x", "a/../../x"):
+        with pytest.raises(ValueError, match="must name a file"):
+            fs.write(raw, "x")
+    assert fs.ls() == []
+    # An ABSOLUTE parent walk still clamps to the root (the docstring's
+    # promise): only a LEADING `..` in the normalized form escapes.
+    assert fs.write("/../x/../y", "x") == "y"
+
+
+def test_an_unknown_subject_is_refused_by_name():
+    """The refusal type is the contract: an unknown subject raises the
+    same ``ValueError`` as a refused name, never a ``KeyError``."""
+
+    with pytest.raises(ValueError, match=r"unknown run-filesystem subject 'bogus'"):
+        normalize_name("notes.md", subject="bogus")
+
+
+@pytest.mark.parametrize("pattern", ["../*.md", "", "."], ids=["escaping", "empty", "dot"])
+def test_a_glob_pattern_that_names_nothing_inside_is_refused_as_a_pattern(pattern):
+    """A pattern is not a file name: the refusal names the PATTERN, so the
+    model is not told it named a file when it named a glob — and it says
+    the pattern must NAME something, which is honest for the escaping
+    pattern and for the one that names nothing."""
+    fs = RunFilesystem()
+    with pytest.raises(ValueError, match="must name something"):
+        fs.glob(pattern)

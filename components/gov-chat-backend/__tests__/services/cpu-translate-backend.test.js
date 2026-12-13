@@ -365,6 +365,14 @@ describe('CpuTranslateBackend', () => {
         jest.useRealTimers();
       });
 
+      it('bounds the wait at one hour', () => {
+        // The bound is a user-visible contract (a translation may wait an
+        // hour for a large document), and the suite advances the clock by
+        // this very constant — so the VALUE has to be pinned here, or the
+        // bound could drift unnoticed.
+        expect(TRANSLATION_TIMEOUT_MS).toBe(3600000);
+      });
+
       it('rejects the pending translation when its timeout fires', async () => {
         // The timeout must REJECT the pending translation: dropping the queue
         // entry alone left the promise pending forever, so the caller waited
@@ -379,6 +387,10 @@ describe('CpuTranslateBackend', () => {
         // The diagnosis the caller never sees (the wrapper carries the
         // generic string): the timeout, not a worker failure.
         expect(error.cause.message).toMatch(/Translation timed out after \d+ms/);
+        // The refused request LEAVES the queue: an entry kept for every
+        // timed-out translation would grow the queue for the life of the
+        // process.
+        expect(backend.messageQueue.has(1)).toBe(false);
       });
 
       it("one translation's timeout never removes another translation's entry", async () => {

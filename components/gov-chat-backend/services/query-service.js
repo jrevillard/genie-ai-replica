@@ -1034,9 +1034,9 @@ class QueryService {
    *     at all while the fan-out is not engaged (that mode excludes the
    *     legacy corpus by definition).
    *
-   * A posture that could NOT be read names no graph either, and a posture
-   * the caller could not be resolved for names none — both stated at the
-   * guard below, where the rule is applied.
+   * A posture that could NOT be read names no graph either — unless it
+   * carries the deployment's last-known-good mode (the guard below) — and a
+   * posture the caller could not be resolved for names none.
    *
    * @param {Object|null} posture - A resolveFanoutPosture result, or null.
    * @returns {string[]}

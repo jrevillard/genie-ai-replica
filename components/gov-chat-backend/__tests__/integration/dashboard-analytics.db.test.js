@@ -58,7 +58,7 @@ const AUTH = authHeader(TEST_USER, TEST_PASSWORD);
 const describeWithDatabase = TEST_URL ? describe : describe.skip;
 
 // The window the dashboard is asked about, and the documents that answer
-// it: two queries of the SAME text inside the window, one query of the
+// it: two queries of the SAME text inside the window, two queries of the
 // same text OUTSIDE it — one before the window and one after it — and
 // two feedback rows inside the window.
 const WINDOW_START = '2026-06-01T00:00:00.000Z';

@@ -460,6 +460,12 @@ describe('AnalyticsService', () => {
       expect(blockBoundTo(query, field).endsWith(')[0]')).toBe(true);
     });
 
+    // The collection reference, matched tolerantly (a quoted name, a bind
+    // parameter prefix, any spacing). The header matcher and the count
+    // below share it, so a re-spelled reference cannot leave a loop
+    // outside the checked set on one side only.
+    const COLLECTION = /IN\s+(?:@@)?[`'"]?analytics\b/gi;
+
     // The filters of every loop over the analytics collection: a loop's
     // OWN filters are the ones indented one step deeper than its FOR
     // line. Scoping the check to them keeps a bound that sits elsewhere
@@ -469,7 +475,7 @@ describe('AnalyticsService', () => {
       const lines = query.split('\n');
       const loops = [];
       for (let index = 0; index < lines.length; index += 1) {
-        const header = lines[index].match(/^(\s*)FOR (\w+) IN\s+analytics\s*$/);
+        const header = lines[index].match(/^(\s*)FOR (\w+)\s+IN\s+(?:@@)?[`'"]?analytics\b\s*$/i);
         if (!header) continue;
         const indent = header[1].length;
         const own = [];
@@ -490,16 +496,19 @@ describe('AnalyticsService', () => {
       // carries BOTH bounds of the window, on ITS OWN timestamp — the
       // inner top-query loop included, or the average answers all history
       // while the count answers the window (#2602). Checked per loop, so
-      // the assertion holds whatever the loops are named.
+      // the assertion holds whatever the loops are named. (The bound is
+      // read as TEXT: a rewrite of the expression itself — BETWEEN
+      // instead of two comparisons — has to be re-approved by hand.)
       const loops = analyticsLoopFilters(query);
-      // Every reference to the collection IS a loop: a header that drifts
-      // out of the pattern must fail the test, not leave the checked set
-      // quietly.
-      expect((query.match(/IN\s+analytics/g) || []).length).toBe(loops.length);
+      // Every reference to the collection is a loop, and every loop is
+      // checked: a reference the header matcher cannot see fails the
+      // test instead of leaving the checked set quietly.
+      expect((query.match(COLLECTION) || []).length).toBe(loops.length);
       expect(loops.length).toBeGreaterThan(0);
       for (const loop of loops) {
-        expect(loop.filters).toMatch(new RegExp(`\\b${loop.alias}\\.timestamp >= @startDate`));
-        expect(loop.filters).toMatch(new RegExp(`\\b${loop.alias}\\.timestamp <= @endDate`));
+        // The bound is on the loop's own alias, at the root of the path.
+        expect(loop.filters).toMatch(new RegExp(`(?<![\\w.])${loop.alias}\\.timestamp >= @startDate`));
+        expect(loop.filters).toMatch(new RegExp(`(?<![\\w.])${loop.alias}\\.timestamp <= @endDate`));
       }
     });
   });

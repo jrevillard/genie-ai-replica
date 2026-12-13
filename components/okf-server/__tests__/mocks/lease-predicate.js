@@ -255,6 +255,21 @@ function candidateFilter(text, leaseField) {
 }
 
 /**
+ * The WHOLE filter a statement states, as one canonical form. It is what a
+ * lease-FREE statement's candidate is: the lease clause, if it had one, is
+ * part of it.
+ *
+ * @param {string} text the AQL statement
+ * @returns {string|null} the canonical filter, or null when the statement
+ *   states none
+ */
+function wholeFilter(text) {
+  const clauses = filterClauses(text);
+  if (!clauses.length) return null;
+  return canonicalClauseSet(clauses);
+}
+
+/**
  * The lease predicate a statement states: the canonical form of the
  * clauses that name the lease field. The clauses are identified by the
  * field they name — never by where they sit — so a statement that states
@@ -285,9 +300,8 @@ function statementUpdate(text) {
 
 /**
  * The collection a statement SCANS (its FOR clause) and the one it
- * UPDATES (its UPDATE ... IN clause), whitespace normalized. A FOR-shaped
- * statement names the collection it scans; a LET ... DOCUMENT(collection,
- * key) statement names the collection of the single document it reads.
+ * UPDATES (its UPDATE ... IN clause), whitespace normalized. They read a
+ * FOR-shaped statement.
  *
  * A statement that scans one collection and updates another touches
  * records nobody holds the lease on — and a pin that read the collection
@@ -300,8 +314,6 @@ function statementUpdate(text) {
  */
 function scannedCollection(text) {
   const flat = String(text).replace(/\s+/g, ' ');
-  const document = /DOCUMENT\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*,/.exec(flat);
-  if (document) return document[1];
   const at = /FOR\s+\S+\s+IN\s+/.exec(flat);
   if (!at) return null;
   const rest = flat.slice(at.index + at[0].length);
@@ -434,6 +446,11 @@ function payloadValue(text, key) {
  * @param {string} what what the statement is (the error names it)
  * @param {string} leaseField the lease field the lease predicate names
  */
+function canonicalModelled(expected) {
+  const stated = filterClauses(expected);
+  return canonicalClauseSet(stated.length ? stated : [String(expected)]);
+}
+
 function requireCandidateFilter(text, expected, what, leaseField) {
   if (!leaseField) {
     throw new Error(
@@ -441,8 +458,7 @@ function requireCandidateFilter(text, expected, what, leaseField) {
     );
   }
   const actual = candidateFilter(text, leaseField);
-  const stated = filterClauses(expected);
-  const wanted = canonicalClauseSet(stated.length ? stated : [String(expected)]);
+  const wanted = canonicalModelled(expected);
   if (actual !== wanted) {
     throw new Error(
       `mock: the ${what} no longer states the candidate filter it models\n` +
@@ -463,7 +479,7 @@ function requireCandidateFilter(text, expected, what, leaseField) {
  */
 function requireLeasePredicate(text, field, expected, what) {
   const actual = leasePredicate(text, field);
-  const wanted = canonicalClauseSet(expected);
+  const wanted = canonicalModelled(expected);
   if (actual === null || actual !== wanted) {
     throw new Error(
       `mock: the ${what} no longer states the lease predicate it models\n` +
@@ -530,13 +546,13 @@ function requireProjection(text, expected, what) {
 
 module.exports = {
   canonicalClauseSet,
-  canonicalPredicate,
   canonicalValue,
   candidateFilter,
   filterClauses,
   leasePredicate,
   payloadValue,
   scannedCollection,
+  wholeFilter,
   statementUpdate,
   updatedCollection,
   requireCandidateFilter,

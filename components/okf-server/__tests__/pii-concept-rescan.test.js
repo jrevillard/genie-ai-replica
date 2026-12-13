@@ -404,13 +404,25 @@ describe('repo-wide CONCEPT PII rescan (the pii_state=error unblock)', () => {
     // mock cannot evaluate AQL), and it REFUSES a statement that lost the
     // lease predicate — so the sweep's own error handling cannot hide a
     // regression behind a green count.
+    /**
+     * The sweep's own shape: the statement that filters the running scans
+     * and updates them. The lease heartbeat's statements touch the same
+     * collection, and the failure vocabulary is outside the contract.
+     */
+    function isSweepStatement(text) {
+      return text.includes('d.status') && text.includes('UPDATE');
+    }
+
     function programLeaseAwareSweep() {
       mockDb.query.mockImplementation(async (q, bind) => {
         const text = typeof q === 'string' ? q : q && q.query ? String(q.query) : '';
-        // The sweep is keyed on the COLLECTION it sweeps, not on its error
-        // vocabulary: a renamed failure code is outside the pinned
-        // contract, and keying on it would silently stop the contract check.
-        if (!text.includes('okf_pii_scan_runs')) return { all: async () => [] };
+        // The sweep is keyed on its SHAPE: the statement that filters the
+        // running scans AND updates them. Not on the collection (the lease
+        // heartbeat's statements touch the same one) and not on the error
+        // vocabulary (a renamed failure code is outside the pinned
+        // contract, and keying on it would silently stop the contract
+        // check).
+        if (!isSweepStatement(text)) return { all: async () => [] };
         // The statement's contract: the records it may touch, the lease
         // predicate that exempts the ones a live holder still owns, and
         // the payload it writes. A clause that is present but inert
@@ -477,7 +489,7 @@ describe('repo-wide CONCEPT PII rescan (the pii_state=error unblock)', () => {
       // CANONICALLY here (the clause set it states), not by needles.
       programLeaseAwareSweep();
       await piiService.sweepInterruptedScans();
-      const call = mockDb.query.mock.calls.find((c) => String(c[0]).includes('PII_SCAN_INTERRUPTED'));
+      const call = mockDb.query.mock.calls.find((c) => isSweepStatement(String(c[0])));
       expect(call).toBeDefined();
       const [, params] = call;
       // The cutoff is a real instant, in the past: a cutoff in the future

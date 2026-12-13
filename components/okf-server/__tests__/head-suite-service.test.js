@@ -67,7 +67,12 @@ const headTestService = require('../services/head-test-service');
 const { actorFrom } = require('../controllers/actor-from');
 const { __mockDb } = require('../shared-lib/db-connection-service');
 const runLease = require('../lib/run-lease');
-const { canonicalClauseSet, candidateFilter } = require('./mocks/lease-predicate');
+const { canonicalClauseSet, wholeFilter } = require('./mocks/lease-predicate');
+
+// The sweep legs are identified by WHAT they select, not by how the
+// statement spells it.
+const RUN_LEG = /d\.kind\s*==\s*['"]run['"]/;
+const EXPLAIN_LEG = /d\.kind\s*==\s*['"]explain['"]/;
 
 const FM = {
   topic: ['cancer-screening', 'cardiovascular-disease'],
@@ -2876,8 +2881,8 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
     // #2373) returns the seeded candidates
     const prev = __mockDb.query.getMockImplementation();
     __mockDb.query.mockImplementation(async (aql) => {
-      if (aql.includes("d.kind == 'run'")) return { all: async () => [] };
-      if (aql.includes("d.kind == 'explain'")) return { all: async () => keys.map((k) => ({ _key: k })) };
+      if (RUN_LEG.test(aql)) return { all: async () => [] };
+      if (EXPLAIN_LEG.test(aql)) return { all: async () => keys.map((k) => ({ _key: k })) };
       return prev ? prev(aql) : { all: async () => [] };
     });
   }
@@ -2898,8 +2903,8 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
     // candidate row and the JS loop + lease test decide
     const prev = __mockDb.query.getMockImplementation();
     __mockDb.query.mockImplementation(async (aql) => {
-      if (aql.includes("d.kind == 'run'")) return { all: async () => [{ _key: 'rForeignLive' }] };
-      if (aql.includes("d.kind == 'explain'")) return { all: async () => [] };
+      if (RUN_LEG.test(aql)) return { all: async () => [{ _key: 'rForeignLive' }] };
+      if (EXPLAIN_LEG.test(aql)) return { all: async () => [] };
       return prev ? prev(aql) : { all: async () => [] };
     });
     try {
@@ -2920,17 +2925,15 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
     try {
       await svc.sweepInterruptedRuns();
       const statements = __mockDb.query.mock.calls.map((call) => String(call[0]));
-      const runRead = statements.find((text) => text.includes("d.kind == 'run'"));
-      const explainRead = statements.find((text) => text.includes("d.kind == 'explain'"));
+      const runRead = statements.find((text) => RUN_LEG.test(text));
+      const explainRead = statements.find((text) => EXPLAIN_LEG.test(text));
       expect(runRead).toBeDefined();
       expect(explainRead).toBeDefined();
       // The pin states the WHOLE filter the read states: a filter added to
       // the read is a contract change, and the expectation moves with it
       // (the same rule every candidate pin in this suite follows).
-      expect(candidateFilter(runRead)).toBe(canonicalClauseSet("FILTER d.kind == 'run' && d.status == 'running'"));
-      expect(candidateFilter(explainRead)).toBe(
-        canonicalClauseSet("FILTER d.kind == 'explain' && d.status == 'running'")
-      );
+      expect(wholeFilter(runRead)).toBe(canonicalClauseSet("FILTER d.kind == 'run' && d.status == 'running'"));
+      expect(wholeFilter(explainRead)).toBe(canonicalClauseSet("FILTER d.kind == 'explain' && d.status == 'running'"));
     } finally {
       __mockDb.query.mockImplementation(prev || (() => Promise.resolve({ all: async () => [] })));
     }
@@ -3096,8 +3099,8 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
     }
     const prev = __mockDb.query.getMockImplementation();
     __mockDb.query.mockImplementation(async (aql) => {
-      if (aql.includes("d.kind == 'run'")) return { all: async () => [{ _key: 'rGhost1' }, { _key: 'rGhost2' }] };
-      if (aql.includes("d.kind == 'explain'")) return { all: async () => [] };
+      if (RUN_LEG.test(aql)) return { all: async () => [{ _key: 'rGhost1' }, { _key: 'rGhost2' }] };
+      if (EXPLAIN_LEG.test(aql)) return { all: async () => [] };
       return prev ? prev(aql) : { all: async () => [] };
     });
     try {

@@ -50,7 +50,13 @@ const repositoryService = require('../services/repository-service');
 const headTestService = require('../services/head-test-service');
 const { __mockDb } = require('../shared-lib/db-connection-service');
 const runLease = require('../lib/run-lease');
-const { canonicalClauseSet, candidateFilter, requireProjection } = require('./mocks/lease-predicate');
+const { canonicalClauseSet, wholeFilter, requireProjection } = require('./mocks/lease-predicate');
+
+// The sweep legs are identified by WHAT they select, not by how the
+// statement spells it: one locator for the run leg, one for the explain
+// leg, used by the mock's dispatcher and by the pins.
+const RUN_LEG = /d\.kind\s*==\s*['"]ragas_run['"]/;
+const EXPLAIN_LEG = /d\.kind\s*==\s*['"]ragas_explain['"]/;
 
 function llmResponse(obj) {
   return { data: { choices: [{ message: { content: JSON.stringify(obj) } }] } };
@@ -100,8 +106,8 @@ function programSweepReads(runRows, explainRows) {
   const previous = __mockDb.query.getMockImplementation();
   __mockDb.query.mockImplementation(async (aql, bind) => {
     const text = String(aql);
-    if (/d\.kind\s*==\s*['"]ragas_run['"]/.test(text)) return { all: async () => runRows };
-    if (/d\.kind\s*==\s*['"]ragas_explain['"]/.test(text)) return { all: async () => explainRows };
+    if (RUN_LEG.test(text)) return { all: async () => runRows };
+    if (EXPLAIN_LEG.test(text)) return { all: async () => explainRows };
     // A statement this mock does not model is the DEFAULT dispatcher's
     // business: answering [] would model a sweep that reads nothing else.
     return previous ? previous(aql, bind) : { all: async () => [] };
@@ -1507,12 +1513,12 @@ describe('explain', () => {
     // The LOCATOR is quote-agnostic (the statement's semantics do not depend on
     // ' vs "); the pinned predicate below is compared CANONICALLY, so its
     // clause order, its quote style and AND vs && carry no meaning either.
-    const runRead = statements.find((text) => /d\.kind\s*==\s*['"]ragas_run['"]/.test(text));
-    const explainRead = statements.find((text) => /d\.kind\s*==\s*['"]ragas_explain['"]/.test(text));
+    const runRead = statements.find((text) => RUN_LEG.test(text));
+    const explainRead = statements.find((text) => EXPLAIN_LEG.test(text));
     expect(runRead).toBeDefined();
     expect(explainRead).toBeDefined();
-    expect(candidateFilter(runRead)).toBe(canonicalClauseSet('FILTER d.kind == "ragas_run" AND d.status == "running"'));
-    expect(candidateFilter(explainRead)).toBe(
+    expect(wholeFilter(runRead)).toBe(canonicalClauseSet('FILTER d.kind == "ragas_run" AND d.status == "running"'));
+    expect(wholeFilter(explainRead)).toBe(
       canonicalClauseSet('FILTER d.kind == "ragas_explain" AND d.status == "running"')
     );
   });
@@ -1731,8 +1737,8 @@ describe('explain', () => {
       }
       // Each sweep read is located by the KIND it selects — the read
       // order is not part of the contract.
-      const runSweep = calls.find((c) => /d\.kind\s*==\s*['"]ragas_run['"]/.test(c));
-      const explainSweep = calls.find((c) => /d\.kind\s*==\s*['"]ragas_explain['"]/.test(c));
+      const runSweep = calls.find((c) => RUN_LEG.test(c));
+      const explainSweep = calls.find((c) => EXPLAIN_LEG.test(c));
       expect(runSweep).toBeDefined();
       expect(explainSweep).toBeDefined();
       // The projection is the sweep's ONLY way to see the lease (it has no

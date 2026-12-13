@@ -13,13 +13,12 @@ const os = require('os');
 const runLease = require('../lib/run-lease');
 const {
   canonicalClauseSet,
-  canonicalPredicate,
   canonicalValue,
-  filterClauses,
   payloadValue,
   scannedCollection,
   statementUpdate,
   updatedCollection,
+  wholeFilter,
   requireLeasePayload
 } = require('./mocks/lease-predicate');
 
@@ -132,7 +131,7 @@ describe('the run lease (#2482)', () => {
       // would canonicalise a clause set the production statement does not
       // state, and the contract check would then pass a different
       // statement than the one in the code.
-      expect(canonicalPredicate("FILTER d.note == 'a || b'")).toBe("d.note == 'a || b'");
+      expect(canonicalClauseSet("FILTER d.note == 'a || b'")).toBe("d.note == 'a || b'");
     });
 
     it("the freshness window floors at two of the SURFACE's beats, not of another surface's", () => {
@@ -146,20 +145,25 @@ describe('the run lease (#2482)', () => {
   });
 
   describe('the doc-borne statements', () => {
+    /**
+     * The doc-borne statement's contract: it scans and updates the SAME
+     * collection, and it states the modelled filter WHOLE (the key guard
+     * and the lease guards live in ONE clause, so the filter is the
+     * contract).
+     */
+    function expectDocBorneStatement(aql) {
+      expect(scannedCollection(aql)).toBe('okf_sentinel');
+      expect(updatedCollection(aql)).toBe('okf_sentinel');
+      expect(wholeFilter(aql)).toBe(canonicalClauseSet(DOC_BORNE_PREDICATE));
+    }
+
     it('the refresh carries the own-instance predicate (a finishing run cannot stamp a foreign holder)', () => {
       // The SENTINEL collection: the builder must honour the collection it
       // is given (the PII scans and the RAGAS runs call it with their own),
       // and it must scan and update THE SAME one — a refresh that updated
       // another collection would stamp the lease of a doc nobody holds.
       const aql = runLease.leaseRefreshAql('okf_sentinel');
-      expect(scannedCollection(aql)).toBe('okf_sentinel');
-      expect(updatedCollection(aql)).toBe('okf_sentinel');
-      // The statement's WHOLE filter: the key guard and the lease guards
-      // live in ONE clause, so the contract is the filter itself. A guard
-      // moved to its own clause states the SAME predicate — the canonical
-      // form of a clause set does not care where a conjunct sits — while
-      // a guard DROPPED changes it.
-      expect(canonicalClauseSet(filterClauses(aql))).toBe(canonicalClauseSet(DOC_BORNE_PREDICATE));
+      expectDocBorneStatement(aql);
       // The stamp it writes is the lease: a refresh that dropped the
       // instant would leave a lease nobody can age, and a static holder
       // would make every replica read it as its own.
@@ -168,9 +172,7 @@ describe('the run lease (#2482)', () => {
 
     it('the release carries the own-instance predicate (a finishing run cannot erase the lease of the replica that took over)', () => {
       const aql = runLease.leaseReleaseAql('okf_sentinel');
-      expect(scannedCollection(aql)).toBe('okf_sentinel');
-      expect(updatedCollection(aql)).toBe('okf_sentinel');
-      expect(canonicalClauseSet(filterClauses(aql))).toBe(canonicalClauseSet(DOC_BORNE_PREDICATE));
+      expectDocBorneStatement(aql);
       requireLeasePayload(aql, 'liveness', 'null', 'lease release');
     });
 

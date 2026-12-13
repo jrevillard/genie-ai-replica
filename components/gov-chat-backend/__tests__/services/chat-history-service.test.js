@@ -211,20 +211,33 @@ describe('ChatHistoryService', () => {
 
   describe('getConversation', () => {
     it('should return the store detail for the conversation', async () => {
+      jest.spyOn(connector, 'hasConversationAccess').mockResolvedValue(true);
       mockConversations.document.mockResolvedValue({ _key: 'conv-1', title: 't' });
       mockDb.query.mockResolvedValue(createMockCursor([]));
-      const result = await chatHistoryService.getConversation('conversations/conv-1');
+      const result = await chatHistoryService.getConversation('conversations/conv-1', 'caller-1');
       // The document id is normalized to its key before reaching the store.
       expect(mockConversations.document).toHaveBeenCalledWith('conv-1');
       expect(result).toMatchObject({ _key: 'conv-1', title: 't', messages: [], files: [] });
     });
 
+    it('should answer 404 to a caller with no edge on the conversation', async () => {
+      jest.spyOn(connector, 'hasConversationAccess').mockResolvedValue(false);
+      mockDb.query.mockResolvedValue(createMockCursor([]));
+
+      await expect(chatHistoryService.getConversation('conv-1', 'stranger')).rejects.toMatchObject({
+        name: 'NotFoundError'
+      });
+      // Nothing of the conversation is read for a caller that cannot see it.
+      expect(mockConversations.document).not.toHaveBeenCalled();
+    });
+
     it('should propagate a store failure', async () => {
+      jest.spyOn(connector, 'hasConversationAccess').mockResolvedValue(true);
       // The document read runs in parallel with the queries: a real db answers
       // both, so the fixture must too, or the un-awaited rejection crashes.
       mockDb.query.mockResolvedValue(createMockCursor([]));
       mockConversations.document.mockRejectedValue(new Error('document not found'));
-      await expect(chatHistoryService.getConversation('missing')).rejects.toThrow('document not found');
+      await expect(chatHistoryService.getConversation('missing', 'caller-1')).rejects.toThrow('document not found');
     });
   });
 
@@ -376,12 +389,21 @@ describe('ChatHistoryService', () => {
 
   describe('getConversationMessages', () => {
     it('should return paginated messages', async () => {
+      jest.spyOn(connector, 'hasConversationAccess').mockResolvedValue(true);
       mockDb.query
         .mockResolvedValueOnce(createMockCursor([{ _key: 'msg-1', content: 'Hi' }]))
         .mockResolvedValueOnce(createMockCursor([1]));
-      const result = await chatHistoryService.getConversationMessages('conv-1');
+      const result = await chatHistoryService.getConversationMessages('conv-1', {}, 'caller-1');
       expect(result.messages).toBeDefined();
       expect(result.pagination).toBeDefined();
+    });
+
+    it('should answer 404 to a caller with no edge on the conversation', async () => {
+      jest.spyOn(connector, 'hasConversationAccess').mockResolvedValue(false);
+
+      await expect(chatHistoryService.getConversationMessages('conv-1', {}, 'stranger')).rejects.toMatchObject({
+        name: 'NotFoundError'
+      });
     });
   });
 
@@ -537,22 +559,35 @@ describe('ChatHistoryService', () => {
 
     describe('getFolder', () => {
       it('delegates to the conversation store', async () => {
+        jest.spyOn(connector, 'hasFolderAccess').mockResolvedValue(true);
         const detail = { _key: 'folder-1', name: 'Test Folder', conversations: [], owners: [], childFolders: [] };
         const store = jest.spyOn(chatHistoryService.conversationStore, 'findFolderDetail').mockResolvedValue(detail);
 
-        const result = await chatHistoryService.getFolder('folder-1');
+        const result = await chatHistoryService.getFolder('folder-1', 'caller-1');
 
         expect(store).toHaveBeenCalledWith('folder-1');
         expect(result).toBe(detail);
         store.mockRestore();
       });
 
+      it('answers 404 to a caller with no edge on the folder', async () => {
+        jest.spyOn(connector, 'hasFolderAccess').mockResolvedValue(false);
+        const store = jest.spyOn(chatHistoryService.conversationStore, 'findFolderDetail');
+
+        await expect(chatHistoryService.getFolder('folder-1', 'stranger')).rejects.toMatchObject({
+          name: 'NotFoundError'
+        });
+        expect(store).not.toHaveBeenCalled();
+        store.mockRestore();
+      });
+
       it('propagates a store failure', async () => {
+        jest.spyOn(connector, 'hasFolderAccess').mockResolvedValue(true);
         const store = jest
           .spyOn(chatHistoryService.conversationStore, 'findFolderDetail')
           .mockRejectedValue(new Error('document not found'));
 
-        await expect(chatHistoryService.getFolder('missing')).rejects.toThrow('document not found');
+        await expect(chatHistoryService.getFolder('missing', 'caller-1')).rejects.toThrow('document not found');
         store.mockRestore();
       });
     });

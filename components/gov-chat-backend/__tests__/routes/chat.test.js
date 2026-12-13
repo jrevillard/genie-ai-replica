@@ -36,6 +36,8 @@ jest.mock('../../src/host/chat/history/chat-history-service', () => {
     getUserConversations: jest.fn(),
     createConversation: jest.fn(),
     getConversation: jest.fn(),
+    assertConversationAccess: jest.fn(),
+    assertFolderAccess: jest.fn(),
     updateConversation: jest.fn(),
     deleteConversation: jest.fn(),
     getConversationMessages: jest.fn(),
@@ -339,7 +341,7 @@ describe('GET /api/chat/conversations/:conversationId (AC4, AC5)', () => {
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual(convDetail);
-    expect(chatHistoryService.getConversation).toHaveBeenCalledWith('conv-1');
+    expect(chatHistoryService.getConversation).toHaveBeenCalledWith('conv-1', mockUser._key);
   });
 
   it('should return 404 when conversation not found', async () => {
@@ -373,7 +375,8 @@ describe('GET /api/chat/conversations/:conversationId/messages (AC6)', () => {
         limit: 10,
         offset: 0,
         newestFirst: true
-      })
+      }),
+      mockUser._key
     );
   });
 });

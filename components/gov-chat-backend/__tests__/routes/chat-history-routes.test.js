@@ -32,6 +32,8 @@ jest.mock('../../src/host/chat/history/chat-history-service', () => {
     getUserConversations: jest.fn(),
     createConversation: jest.fn(),
     getConversation: jest.fn(),
+    assertConversationAccess: jest.fn(),
+    assertFolderAccess: jest.fn(),
     updateConversation: jest.fn(),
     deleteConversation: jest.fn(),
     getConversationMessages: jest.fn(),
@@ -216,6 +218,15 @@ describe('Auth guard (DW-119)', () => {
 // GET /api/chat/conversations/:conversationId
 // ============================================================
 describe('GET /api/chat/conversations/:conversationId', () => {
+  it('should pass the caller key to the ownership-checked read', async () => {
+    chatHistoryService.getConversation.mockResolvedValue({ _key: 'conv-1', messages: [] });
+
+    const response = await authGet('/api/chat/conversations/conv-1');
+
+    expect(response.status).toBe(200);
+    expect(chatHistoryService.getConversation).toHaveBeenCalledWith('conv-1', mockUser._key);
+  });
+
   it('should answer 404 when the conversation does not exist', async () => {
     const { NotFoundError } = require('../../src/domain/errors');
     chatHistoryService.getConversation.mockRejectedValue(new NotFoundError('Conversation missing not found'));
@@ -223,6 +234,50 @@ describe('GET /api/chat/conversations/:conversationId', () => {
     const response = await authGet('/api/chat/conversations/missing');
 
     expect(response.status).toBe(404);
+  });
+});
+
+// ============================================================
+// GET /api/chat/conversations/:conversationId/messages
+// ============================================================
+describe('GET /api/chat/conversations/:conversationId/messages', () => {
+  it('should pass the caller key to the ownership-checked read', async () => {
+    chatHistoryService.getConversationMessages.mockResolvedValue({ messages: [], pagination: {} });
+
+    const response = await authGet('/api/chat/conversations/conv-1/messages');
+
+    expect(response.status).toBe(200);
+    expect(chatHistoryService.getConversationMessages).toHaveBeenCalledWith(
+      'conv-1',
+      expect.any(Object),
+      mockUser._key
+    );
+  });
+});
+
+// ============================================================
+// POST /api/chat/conversations/:conversationId/messages
+// ============================================================
+describe('POST /api/chat/conversations/:conversationId/messages', () => {
+  it('should append a message for a caller with an edge on the conversation', async () => {
+    chatHistoryService.assertConversationAccess.mockResolvedValue(undefined);
+    chatHistoryService.addMessage.mockResolvedValue({ _key: 'm-1' });
+
+    const response = await authPost('/api/chat/conversations/conv-1/messages', { content: 'hi', sender: 'user' });
+
+    expect(response.status).toBe(201);
+    expect(chatHistoryService.assertConversationAccess).toHaveBeenCalledWith('conv-1', mockUser._key);
+    expect(chatHistoryService.addMessage).toHaveBeenCalled();
+  });
+
+  it('should answer 404 and not append when the caller has no edge', async () => {
+    const { NotFoundError } = require('../../src/domain/errors');
+    chatHistoryService.assertConversationAccess.mockRejectedValue(new NotFoundError('Conversation conv-1 not found'));
+
+    const response = await authPost('/api/chat/conversations/conv-1/messages', { content: 'hi', sender: 'user' });
+
+    expect(response.status).toBe(404);
+    expect(chatHistoryService.addMessage).not.toHaveBeenCalled();
   });
 });
 
@@ -423,6 +478,7 @@ describe('GET /api/chat/folders/:folderId', () => {
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ _key: 'f-1', name: 'Docs' });
+    expect(chatHistoryService.getFolder).toHaveBeenCalledWith('f-1', mockUser._key);
   });
 
   it('should return 404 when folder not found', async () => {

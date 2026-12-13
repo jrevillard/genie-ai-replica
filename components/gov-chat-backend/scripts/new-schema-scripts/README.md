@@ -228,7 +228,7 @@ This structure enables:
 | Script | Purpose | Database Impact | Prerequisites |
 | :---- | :---- | :---- | :---- |
 | arango-schema-extractor.js | Extract complete database schema. | **READ ONLY** | None |
-| arango-schema-creator.js | Create new database from schema. | **CREATES DATABASE** | None |
+| arango-schema-creator.js | Create new database from schema. | **CREATES DATABASE** | The repo's shared tree (`components/shared/lib`) — the script loads the shared duplicate-name rule at start-up, so a copy of the script alone does not carry it |
 | export-service-categories.js | Export serviceCategories, services, categoryServices, and translation collections. | **READ ONLY** | None |
 | import-service-categories.js | Import serviceCategories, services, categoryServices, and translation collections from a full export file. | **WRITES DATA** | **Schema validation must be disabled** |
 | create-knowledge-hierarchy.js | Interactively or from a simple JSON file, **populates** the initial English serviceCategories and services hierarchy. | **WRITES DATA** | npm install inquirer yargs. **Target collections must exist.** |

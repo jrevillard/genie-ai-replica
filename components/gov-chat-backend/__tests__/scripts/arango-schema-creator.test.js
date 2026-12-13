@@ -157,7 +157,9 @@ describe('the loader — in a real node process', () => {
       file,
       kind === 'broken'
         ? "require('./missing-dep');\nmodule.exports = { isArangoDuplicateName: () => true };\n"
-        : 'module.exports = { isArangoDuplicateName: () => true };\n'
+        : kind === 'wrong'
+          ? 'module.exports = { duplicateName: () => true };\n'
+          : 'module.exports = { isArangoDuplicateName: () => true };\n'
     );
   }
 
@@ -226,5 +228,11 @@ describe('the loader — in a real node process', () => {
     const out = runLoader({ image: 'broken', checkout: 'ok' });
     expect(out.loaded).toBe(false);
     expect(out.stderr).toContain("Cannot find module './missing-dep'");
+  });
+
+  it('names the missing export when the module loads but does not export the rule', () => {
+    const out = runLoader({ image: 'wrong', checkout: 'ok' });
+    expect(out.loaded).toBe(false);
+    expect(out.stderr).toContain('the shared duplicate-name rule does not export isArangoDuplicateName');
   });
 });

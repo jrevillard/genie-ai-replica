@@ -13,10 +13,22 @@ const readline = require('readline');
 // okf-server script precedent). A DEEP import, not the barrel: the barrel
 // opens the shared logger's file transports and the shared DB driver, and a
 // one-shot schema creator must not drag either in.
+//
+// The rule is fetched, not assumed: a module that no longer exports the
+// predicate (a rename, a partial copy) would otherwise fail much later,
+// inside the first collection creation, with a message that points
+// nowhere near the cause.
+function assertSharedRule(rule) {
+  if (typeof rule !== 'function') {
+    throw new TypeError('the shared duplicate-name rule does not export isArangoDuplicateName');
+  }
+  return rule;
+}
+
 function loadIsArangoDuplicateName() {
   try {
     const { isArangoDuplicateName } = require('../../shared-lib/arango-duplicate-name');
-    return isArangoDuplicateName;
+    return assertSharedRule(isArangoDuplicateName);
   } catch (err) {
     // The image spelling failed. Only a failure whose FIRST LINE names the
     // IMAGE FILE counts as "the file is absent" — a MODULE_NOT_FOUND raised
@@ -32,7 +44,7 @@ function loadIsArangoDuplicateName() {
     try {
       // eslint-disable-next-line local/no-runtime-unresolvable-shared-path -- the CHECKOUT spelling, deliberately the fallback; the image carries `shared-lib`, never `shared/lib`.
       const { isArangoDuplicateName } = require('../../../shared/lib/arango-duplicate-name');
-      return isArangoDuplicateName;
+      return assertSharedRule(isArangoDuplicateName);
     } catch (fallbackErr) {
       // The checkout spelling failed too. Only a failure whose FIRST LINE
       // says the CHECKOUT FILE is missing counts as "the file is absent" —

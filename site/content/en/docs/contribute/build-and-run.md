@@ -647,7 +647,10 @@ node arango-schema-creator.js ./arango-schema.json   # Create collections + inde
 ```
 
 The script asks for confirmation before it writes, so it needs a terminal —
-without one it exits without creating anything.
+without one it exits without creating anything. It also loads the shared
+ArangoDB duplicate-name rule from `components/shared/lib` at start-up, so it
+has to run from the repository checkout (or from the backend image): a copy
+of the script alone does not carry the rule.
 
 **Seeding the taxonomy is manual on every setup.** An empty `serviceCategories`
 hierarchy boots and serves chats, but retrieval has no labels to filter on until

@@ -1,13 +1,13 @@
 const express = require('express');
 const { keycloakAuthMiddleware } = require('../middleware/keycloak-auth-middleware');
 const { logger } = require('../../../../shared-lib');
-const { NotFoundError, isClientError } = require('../../../../middleware/errors');
+const { NotFoundError, isClientError } = require('../../../domain/errors');
 
 /**
  * Answers a failed service-category request.
  *
  * A typed client error (`isClientError` — the one predicate, in
- * middleware/errors.js) is an EXPECTED OUTCOME, not a fault: it is logged
+ * src/domain/errors.js) is an EXPECTED OUTCOME, not a fault: it is logged
  * ONCE, at warn grade and without a stack, and answered here — the
  * service layer stays silent for it, so a client probing ids produces one
  * line per probe instead of a pair of error-grade lines.

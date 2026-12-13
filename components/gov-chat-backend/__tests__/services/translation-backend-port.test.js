@@ -15,7 +15,7 @@ jest.mock('unist-util-visit', () => {
   throw new Error('unist-util-visit imported before the port guard');
 });
 
-const { BACKEND_PORT_MEMBERS } = require('../../services/translation-service');
+const { BACKEND_PORT_MEMBERS } = require('../../src/host/chat/translation-service');
 
 describe('TranslationService backend port', () => {
   beforeEach(() => {
@@ -41,11 +41,9 @@ describe('TranslationService backend port', () => {
         mock.isEndpointExplicit = () => false;
         return mock;
       });
-      const service = require('../../services/translation-service');
+      const service = require('../../src/host/chat/translation-service');
 
-      await expect(service.selectBackend()).rejects.toThrow(
-        new RegExp(`does not implement the translation port \\(${missing}\\)`)
-      );
+      await expect(service.selectBackend()).rejects.toThrow(new RegExp(`does not implement the port \\(${missing}\\)`));
       // The refused backend never paid its own init (a CPU model load takes
       // minutes); the missing-init row has no init to check.
       if (missing !== 'init') expect(backend.init).not.toHaveBeenCalled();

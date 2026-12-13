@@ -38,7 +38,7 @@ function loadService() {
       jwks_uri: 'https://idp.example/auth/realms/genie/protocol/openid-connect/certs'
     })
   });
-  return require('../../services/keycloak-auth-service');
+  return require('../../../shared/lib/keycloak-auth-service');
 }
 
 function tokenWith(payload) {

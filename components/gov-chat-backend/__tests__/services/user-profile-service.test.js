@@ -111,7 +111,7 @@ beforeEach(() => {
   dbService.getConnection.mockResolvedValue(mockDb);
 
   jest.isolateModules(() => {
-    userProfileService = require('../../services/user-profile-service');
+    userProfileService = require('../../src/host/identity/user-profile-service');
   });
   userProfileService.initialized = false;
 });
@@ -138,7 +138,7 @@ describe('UserProfileService', () => {
       const { dbService: ds } = require('../../shared-lib');
       ds.getConnection.mockRejectedValueOnce(new Error('DB down'));
       jest.isolateModules(() => {
-        userProfileService = require('../../services/user-profile-service');
+        userProfileService = require('../../src/host/identity/user-profile-service');
       });
       userProfileService.initialized = false;
       await expect(userProfileService.init()).rejects.toThrow('DB down');

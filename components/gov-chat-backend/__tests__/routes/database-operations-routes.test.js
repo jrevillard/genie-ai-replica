@@ -6,14 +6,14 @@ require('../setup-env');
 jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });
 
 // Mock user-provisioning-service (used by middleware)
-jest.mock('../../services/user-provisioning-service', () => ({
+jest.mock('../../src/host/identity/user-provisioning-service', () => ({
   provisionUser: jest.fn(),
   initialize: jest.fn(),
   markUserAsDeleted: jest.fn()
 }));
 
 // Mock database-operations-service with proper implementation
-jest.mock('../../services/database-operations-service', () => {
+jest.mock('../../src/host/admin/database-operations-service', () => {
   return jest.fn().mockImplementation(() => ({
     init: jest.fn().mockResolvedValue(undefined),
     backupDatabase: jest.fn().mockResolvedValue({
@@ -29,23 +29,23 @@ jest.mock('../../services/database-operations-service', () => {
 });
 
 // Mock ALL other services loaded by index.js (even unused ones)
-jest.mock('../../services/admin-dashboard-service', () => ({}));
-jest.mock('../../services/user-profile-service', () => ({}));
-jest.mock('../../services/analytics-service', () => ({
+jest.mock('../../src/host/admin/analytics-service', () => ({
   init: jest.fn().mockResolvedValue(undefined)
 }));
-jest.mock('../../services/query-service', () => ({}));
-jest.mock('../../services/chat-history-service', () => ({}));
-jest.mock('../../services/service-category-service', () => ({}));
-jest.mock('../../services/weather-service', () => ({}));
-jest.mock('../../services/translation-service', () => ({}));
-jest.mock('../../services/session-service', () => ({
+jest.mock('../../src/host/admin/admin-dashboard-service', () => ({}));
+jest.mock('../../src/host/identity/user-profile-service', () => ({}));
+jest.mock('../../src/host/chat/query-service', () => ({}));
+jest.mock('../../src/host/catalog/service-category-service', () => ({}));
+jest.mock('../../src/host/weather/weather-service', () => ({}));
+jest.mock('../../src/host/identity/session-service', () => ({
   getUserSessions: jest.fn(),
   endSession: jest.fn(),
   createSession: jest.fn()
 }));
-jest.mock('../../services/logs-service', () => ({}));
-jest.mock('../../services/security-scan-service', () => ({}));
+jest.mock('../../src/host/chat/history/chat-history-service', () => ({}));
+jest.mock('../../src/host/chat/translation-service', () => ({}));
+jest.mock('../../src/host/admin/logs-service', () => ({}));
+jest.mock('../../src/host/admin/security-scan-service', () => ({}));
 
 // Mock swagger dependencies
 jest.mock(
@@ -84,10 +84,10 @@ afterAll(() => {
   process.exit = originalExit;
 });
 
-const { createApp } = require('../../index');
+const { createApp } = require('../../src/host/main');
 const request = require('supertest');
 const { createValidToken } = require('../fixtures/tokens');
-const DatabaseOperationsService = require('../../services/database-operations-service');
+const DatabaseOperationsService = require('../../src/host/admin/database-operations-service');
 
 const { keycloakAuthMiddleware } = require('../../src/host/http/middleware/keycloak-auth-middleware');
 

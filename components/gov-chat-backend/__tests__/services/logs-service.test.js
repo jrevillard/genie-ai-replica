@@ -31,7 +31,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   jest.resetModules();
   jest.isolateModules(() => {
-    logsService = require('../../services/logs-service');
+    logsService = require('../../src/host/admin/logs-service');
     logsService.initialized = false;
   });
 });
@@ -54,9 +54,9 @@ describe('LogsService (smoke — post-T8 single-channel contract)', () => {
     // The typed error is the only public class surface that survived
     // T8 (VlFilesDisabledError + the file-source helpers were all
     // dropped). Routes + the global error middleware reach for it via
-    // `require('./logs-service').VlUnavailableError`.
+    // `require('../src/host/admin/logs-service').VlUnavailableError`.
     it('is exported and carries the standard 503 envelope', () => {
-      const { VlUnavailableError } = require('../../services/logs-service');
+      const { VlUnavailableError } = require('../../src/host/admin/logs-service');
       const err = new VlUnavailableError();
       expect(err).toBeInstanceOf(Error);
       expect(err.name).toBe('VlUnavailableError');
@@ -67,7 +67,7 @@ describe('LogsService (smoke — post-T8 single-channel contract)', () => {
     });
 
     it('accepts a custom message and propagates it through `body.message`', () => {
-      const { VlUnavailableError } = require('../../services/logs-service');
+      const { VlUnavailableError } = require('../../src/host/admin/logs-service');
       const err = new VlUnavailableError('connection refused to victorialogs:9428');
       expect(err.message).toBe('connection refused to victorialogs:9428');
       expect(err.body.message).toBe('connection refused to victorialogs:9428');

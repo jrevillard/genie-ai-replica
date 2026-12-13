@@ -3,7 +3,7 @@
 /**
  * The translation rows written by the seed/migration scripts must use the
  * SAME locale form as the application write path
- * (`services/service-category-service.js`).
+ * (`src/host/catalog/service-category-service.js`).
  *
  * The service stores the locale UPPERCASED and keys the row
  * `${ownerKey}_${LOCALE}`; the scripts used to store the raw/lowercased
@@ -33,7 +33,7 @@ jest.mock('arangojs', () => ({
 
 jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });
 
-jest.mock('../../middleware/errors', () => ({
+jest.mock('../../src/domain/errors', () => ({
   NotFoundError: class NotFoundError extends Error {
     constructor(msg) {
       super(msg);
@@ -188,7 +188,7 @@ describe('seed scripts write the locale the application reads back', () => {
       collection: (name) => db.handles[name]
     });
     jest.isolateModules(() => {
-      service = require('../../services/service-category-service');
+      service = require('../../src/host/catalog/service-category-service');
     });
     service.initialized = false;
   });

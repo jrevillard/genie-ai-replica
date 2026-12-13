@@ -11,7 +11,8 @@
 //   the pagination block; page and count run together.
 // @property {(words: Array<string>, limit: number) => Promise<Array<Object>>} findSimilarQueries
 //   The queries whose text matches the most of the given words, best match
-//   first. The caller decides which words are significant.
+//   first. The caller decides which words are significant. The words match
+//   LITERALLY: LIKE metacharacters in them are not wildcards.
 // @property {(limit: number) => Promise<Array<{text: string, count: number}>>} findPopularQueries
 //   The most frequently asked query texts, most frequent first.
 // @property {(userId: string, limit: number) => Promise<Array<Object>>} findRecentQueries
@@ -22,5 +23,4 @@
 //
 // Implemented by adapters/arangodb/query-discovery. The host will inject it
 // once the legacy service moves; for now the service wires it itself.
-//   The words match LITERALLY: LIKE metacharacters in them are not wildcards.
 module.exports = {};

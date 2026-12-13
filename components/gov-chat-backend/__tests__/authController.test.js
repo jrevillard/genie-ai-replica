@@ -17,7 +17,7 @@ jest.mock(
 // Mock session-service
 const mockGetUserSessions = jest.fn();
 const mockEndSession = jest.fn();
-jest.mock('../services/session-service', () => ({
+jest.mock('../src/host/identity/session-service', () => ({
   getUserSessions: (...args) => mockGetUserSessions(...args),
   endSession: (...args) => mockEndSession(...args)
 }));

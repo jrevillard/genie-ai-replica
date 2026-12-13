@@ -6,13 +6,10 @@ const https = require('https');
 const { trace } = require('@opentelemetry/api');
 const { keycloakAuthMiddleware } = require('../middleware/keycloak-auth-middleware');
 const { logger, spanAttrs, tracingBaggage } = require('../../../../shared-lib');
-const translationService = require('../../../../services/translation-service');
+const translationService = require('../../chat/translation-service');
 const { extractCommittableUnit } = require('../../../domain/translation/stream-boundary');
 const { languageForLog } = require('../../../domain/translation/language-log');
-const {
-  isUnsupportedLanguage,
-  unsupportedLanguageBody
-} = require('../../../../services/translation/unsupported-language');
+const { isUnsupportedLanguage, unsupportedLanguageBody } = require('../../../domain/translation/unsupported-language');
 const { normalizeRequestedLanguage } = require('../../../domain/translation/language-request');
 const { parsePositiveInt } = require('../../../../shared-lib');
 
@@ -149,7 +146,7 @@ async function refuseUnsupportedLanguage(targetLanguage) {
 // cannot drift into storing different key sets for the same kind of query.
 //
 // "Not recorded" is encoded per field, following the parser convention in
-// query-service.js (parseChatQnASSELine):
+// src/host/chat/query-service.js (parseChatQnASSELine):
 // - Presence-keyed fields (self_confidence, query_translation_status) stay
 //   ABSENT. The Inspector renders the self-confidence block on
 //   hasOwnProperty, so an explicit null here would claim "feature was on,

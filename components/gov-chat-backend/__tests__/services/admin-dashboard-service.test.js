@@ -111,7 +111,7 @@ beforeEach(() => {
   dbService.getConnection.mockResolvedValue(mockDb);
 
   jest.isolateModules(() => {
-    adminDashboardService = require('../../services/admin-dashboard-service');
+    adminDashboardService = require('../../src/host/admin/admin-dashboard-service');
   });
   adminDashboardService.initialized = false;
 });
@@ -146,7 +146,7 @@ describe('AdminDashboardService', () => {
       const { dbService } = require('../../shared-lib');
       dbService.getConnection.mockRejectedValueOnce(new Error('DB down'));
       jest.isolateModules(() => {
-        adminDashboardService = require('../../services/admin-dashboard-service');
+        adminDashboardService = require('../../src/host/admin/admin-dashboard-service');
       });
       adminDashboardService.initialized = false;
       await expect(adminDashboardService.init()).rejects.toThrow('DB down');
@@ -1334,7 +1334,7 @@ describe('AdminDashboardService', () => {
 // This is host-timezone sensitive — production containers run UTC and hide
 // the split, so the assertion here is the only guard for a UTC+2 dev box.
 describe('_yesterdayRange agrees with the LogsService window', () => {
-  const logsService = require('../../services/logs-service');
+  const logsService = require('../../src/host/admin/logs-service');
 
   it('resolves yesterday to the local calendar day, like the log list', () => {
     const { start, end } = adminDashboardService._yesterdayRange();

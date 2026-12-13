@@ -43,7 +43,7 @@ let mockVlClient;
 function mountService() {
   let service;
   jest.isolateModules(() => {
-    service = require('../../services/logs-service');
+    service = require('../../src/host/admin/logs-service');
     service.initialized = false;
     service.setVictoriaLogsClient(mockVlClient);
   });
@@ -234,7 +234,7 @@ describe('Validation / programmer errors propagate unchanged (NOT wrapped)', () 
     }
     expect(captured).toBe(typeErr); // same instance, NOT wrapped
     expect(captured.name).toBe('TypeError');
-    const { VlUnavailableError } = require('../../services/logs-service');
+    const { VlUnavailableError } = require('../../src/host/admin/logs-service');
     expect(captured).not.toBeInstanceOf(VlUnavailableError);
   });
 

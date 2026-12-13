@@ -1,12 +1,12 @@
 require('dotenv').config();
-const { logger } = require('../shared-lib');
-const { NotFoundError, ForbiddenError } = require('../middleware/errors');
-const { traceQuery } = require('../src/adapters/arangodb/tracing');
-const { pickAllowedFields } = require('../src/domain/chat/history/conversation-fields');
-const { documentKey } = require('../src/adapters/arangodb/document-key');
-const { paginationOf } = require('../src/domain/pagination');
-const { assertPort } = require('../src/domain/port-check');
-const { CONVERSATION_STORE_METHODS } = require('../src/adapters/arangodb/conversation-store');
+const { logger } = require('../../../../shared-lib');
+const { NotFoundError, ForbiddenError } = require('../../../domain/errors');
+const { traceQuery } = require('../../../adapters/arangodb/tracing');
+const { pickAllowedFields } = require('../../../domain/chat/history/conversation-fields');
+const { documentKey } = require('../../../adapters/arangodb/document-key');
+const { paginationOf } = require('../../../domain/pagination');
+const { assertPort } = require('../../../domain/port-check');
+const { CONVERSATION_STORE_METHODS } = require('../../../adapters/arangodb/conversation-store');
 
 // What this service consumes from the chat-history port: the conversation-store
 // surface (its member names come from that connector, never a second list) plus

@@ -1,30 +1,40 @@
-// The historical require paths kept for out-of-tree consumers (docs, older
-// tests) must resolve to the SAME module instance as their src/ owner: a
-// dead-code sweep that deletes a shim breaks those consumers silently.
-jest.mock('jose', () => require('./mocks/jose'));
+// The historical require paths (the root shims and the middleware/
+// re-exports) were RETIRED once every consumer pointed at its src/ owner.
+// This suite pins the retirement: a shim re-appearing at an old path means a
+// consumer was left behind (or a migration was reverted) silently. It also
+// checks the src/ owners the shims used to forward to are still in place, so
+// retirement removed the alias and not the target.
+const fs = require('fs');
+const path = require('path');
 
-describe('compatibility shims', () => {
-  it('metrics.js is the src/host/metrics module', () => {
-    expect(require('../metrics')).toBe(require('../src/host/metrics'));
+const ROOT = path.resolve(__dirname, '..');
+
+const RETIRED = [
+  'config.js',
+  'index.js',
+  'metrics.js',
+  'tracing.js',
+  'tracing-db.js',
+  'middleware/errors.js',
+  'middleware/metrics-middleware.js'
+];
+
+const OWNERS = [
+  'src/host/main.js',
+  'src/host/config.js',
+  'src/host/metrics.js',
+  'src/host/tracing.js',
+  'src/adapters/arangodb/tracing.js',
+  'src/domain/errors.js',
+  'src/host/http/middleware/metrics-middleware.js'
+];
+
+describe('retired compatibility shims', () => {
+  it.each(RETIRED)('%s no longer exists at the component root', (rel) => {
+    expect(fs.existsSync(path.join(ROOT, rel))).toBe(false);
   });
 
-  it('middleware/metrics-middleware.js is the src/host/http middleware', () => {
-    expect(require('../middleware/metrics-middleware')).toBe(require('../src/host/http/middleware/metrics-middleware'));
-  });
-
-  it('middleware/errors.js is the src/domain error hierarchy', () => {
-    expect(require('../middleware/errors')).toBe(require('../src/domain/errors'));
-  });
-
-  it('tracing.js is the src/host SDK init', () => {
-    expect(require('../tracing')).toBe(require('../src/host/tracing'));
-  });
-
-  it('tracing-db.js is the src/adapters/arangodb span helper', () => {
-    expect(require('../tracing-db')).toBe(require('../src/adapters/arangodb/tracing'));
-  });
-
-  it('services/keycloak-auth-service.js is the shared OIDC verifier', () => {
-    expect(require('../services/keycloak-auth-service')).toBe(require('../shared-lib/keycloak-auth-service'));
+  it.each(OWNERS)('%s (the real owner) still exists', (rel) => {
+    expect(fs.existsSync(path.join(ROOT, rel))).toBe(true);
   });
 });

@@ -5,9 +5,18 @@
 // the query-edges connector.
 const { aql } = require('arangojs');
 const { QUERIES_COLLECTION } = require('./collections');
-const { documentKey } = require('./document-key');
+const { strictDocumentKey } = require('./document-key');
 const { findQueryDocument } = require('./query-document');
 const { drain } = require('./cursor');
+const { NotFoundError } = require('../../domain/errors');
+
+// The write paths obey the same id rule as the read: an id naming another
+// collection is a miss, never the same-keyed query.
+function writableKey(queryId) {
+  const key = strictDocumentKey(queryId, QUERIES_COLLECTION);
+  if (key === null) throw new NotFoundError(`Query ${queryId} not found`);
+  return key;
+}
 
 // One FILTER clause from a condition list; an empty list adds none.
 function filterOf(conditions) {
@@ -102,7 +111,8 @@ function createQueryStore({ getDb }) {
       // returnNew: the callers that echo the result (feedback, answered,
       // response time, category) serve the UPDATED document, never the write
       // metadata.
-      const result = await queries().update(documentKey(queryId), patch, { returnNew: true });
+      const key = writableKey(queryId);
+      const result = await queries().update(key, patch, { returnNew: true });
       return result.new;
     },
 
@@ -112,7 +122,7 @@ function createQueryStore({ getDb }) {
     },
 
     async removeQuery(queryId) {
-      return queries().remove(documentKey(queryId));
+      return queries().remove(writableKey(queryId));
     },
 
     async searchQueries(criteria, { limit, offset }) {

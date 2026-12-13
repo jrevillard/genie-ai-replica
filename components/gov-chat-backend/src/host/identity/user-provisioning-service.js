@@ -1,11 +1,12 @@
 'use strict';
 
 const { randomUUID } = require('crypto');
-const { logger, dbService, erasureTombstoneKey } = require('../shared-lib');
-const { createRedisCacheClient } = require('../src/adapters/redis/cache-client');
-const userDeletionStoreAdapter = require('../src/adapters/arangodb/user-deletion-store');
-const userProvisioningStoreAdapter = require('../src/adapters/arangodb/user-provisioning-store');
-const keycloakAuthService = require('./keycloak-auth-service');
+const { assertPort } = require('../../domain/port-check');
+const { logger, dbService, erasureTombstoneKey } = require('../../../shared-lib');
+const { createRedisCacheClient } = require('../../adapters/redis/cache-client');
+const userDeletionStoreAdapter = require('../../adapters/arangodb/user-deletion-store');
+const userProvisioningStoreAdapter = require('../../adapters/arangodb/user-provisioning-store');
+const keycloakAuthService = require('../../../shared-lib/keycloak-auth-service');
 
 /**
  * User Provisioning Service — JIT user provisioning via ArangoDB UPSERT
@@ -75,16 +76,6 @@ function getDb() {
     });
   }
   return _dbPromise;
-}
-
-// The port-shape check the stores share: a connector missing a member is a
-// code defect, and it must surface at wiring, not at the first request.
-function assertPort(connector, portName, methods) {
-  for (const method of methods) {
-    if (typeof connector[method] !== 'function') {
-      throw new TypeError(`${portName} does not implement the port (${method})`);
-    }
-  }
 }
 
 /**

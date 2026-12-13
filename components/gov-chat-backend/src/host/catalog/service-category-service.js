@@ -1,7 +1,8 @@
 require('dotenv').config();
-const { logger, dbService, isExpectedAbsence } = require('../shared-lib');
-const { NotFoundError, ValidationError, isClientError } = require('../middleware/errors');
-const { localeKey } = require('../src/domain/catalog/locale');
+const { logger, dbService, isExpectedAbsence } = require('../../../shared-lib');
+const { NotFoundError, ValidationError, isClientError } = require('../../domain/errors');
+const { localeKey } = require('../../domain/catalog/locale');
+const { assertPort } = require('../../domain/port-check');
 
 class ServiceCategoryService {
   constructor() {
@@ -19,10 +20,10 @@ class ServiceCategoryService {
       this.db = await dbService.getConnection('default');
 
       // The catalog-store port's connector.
-      this.catalogStore = require('../src/adapters/arangodb/catalog-store').createCatalogStore({
+      this.catalogStore = require('../../adapters/arangodb/catalog-store').createCatalogStore({
         getDb: () => this.db
       });
-      for (const method of [
+      assertPort(this.catalogStore, 'catalog-store', [
         'saveCategoryTranslations',
         'saveServiceTranslations',
         'findCategory',
@@ -39,11 +40,7 @@ class ServiceCategoryService {
         'appendService',
         'renameCategory',
         'renameService'
-      ]) {
-        if (typeof this.catalogStore[method] !== 'function') {
-          throw new TypeError(`catalogStore does not implement the catalog-store port (${method})`);
-        }
-      }
+      ]);
 
       this.initialized = true;
       logger.info('ServiceCategoryService initialized successfully (catalog-store port wired)');
@@ -270,21 +267,6 @@ class ServiceCategoryService {
     }
   }
 
-  /**
-   * Loads a document, converting an arangojs not-found error (which carries
-   * `code: 404` but no HTTP statusCode, so the global error middleware would
-   * answer 500) into a typed NotFoundError. Non-absence errors propagate.
-   *
-   * The verdict comes from the canonical absence classifier
-   * (components/shared/lib/arango-absence.js), NOT from the HTTP status: a
-   * missing COLLECTION also answers 404 (errorNum 1203), and reporting that
-   * as "no such document" would render a broken deployment as an empty
-   * result.
-   * @param {Object} collection - The ArangoDB collection handle.
-   * @param {String} key - The document _key.
-   * @param {String} label - Resource label for the error message.
-   * @returns {Promise<Object>} The document.
-   */
   _rethrowFailure(error, context) {
     if (!isClientError(error)) {
       logger.error(`${context}: ${error.message}`, { stack: error.stack });

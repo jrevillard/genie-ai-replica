@@ -54,11 +54,11 @@ jest.mock('ioredis', () => require('./mocks/ioredis'));
 // Mock the uploads cleaner the erasure calls (#1441; surfaced through the
 // filesDeletionFailed flag by #1460) — fs-touching singleton,
 // its behavior is covered by user-profile-service.test.js
-jest.mock('../services/user-profile-service', () => ({
+jest.mock('../src/host/identity/user-profile-service', () => ({
   deleteUserFiles: jest.fn().mockResolvedValue(undefined)
 }));
 
-const keycloakProxyService = require('../services/keycloak-proxy-service');
+const keycloakProxyService = require('../src/host/identity/keycloak-proxy-service');
 const { dbService } = require('../shared-lib');
 
 function mockCursor(result) {
@@ -124,7 +124,7 @@ describe('keycloak-proxy-service', () => {
   afterEach(() => {
     // The eviction/race tests seed the real provisioning cache — clear it
     // even when an assertion fails mid-test, so nothing leaks to the next test.
-    require('../services/user-provisioning-service')._reset();
+    require('../src/host/identity/user-provisioning-service')._reset();
   });
 
   afterAll(() => {
@@ -139,7 +139,7 @@ describe('keycloak-proxy-service', () => {
 
       // #1459: the missing record must be a typed 404 (the route maps it),
       // not a generic Error that lands in the 500 catch-all.
-      const { NotFoundError } = require('../middleware/errors');
+      const { NotFoundError } = require('../src/domain/errors');
       const rejection = keycloakProxyService._resolveKeycloakUserId('missing-key');
       await expect(rejection).rejects.toBeInstanceOf(NotFoundError);
       await expect(rejection).rejects.toMatchObject({ statusCode: 404, message: expect.stringContaining('not found') });
@@ -233,7 +233,7 @@ describe('keycloak-proxy-service', () => {
     // flag — a failed cleanup after a committed erasure keeps the 200 but the
     // caller (and the clients behind it) must be able to see it.
     it('should return filesDeletionFailed=false when the uploads cleanup succeeds', async () => {
-      const userProfileService = require('../services/user-profile-service');
+      const userProfileService = require('../src/host/identity/user-profile-service');
       keycloakProxyService._clearTokenCache();
       global.fetch = jest.fn().mockResolvedValueOnce(mockTokenResponse()).mockResolvedValueOnce(mockOkResponse(204));
 
@@ -247,7 +247,7 @@ describe('keycloak-proxy-service', () => {
     });
 
     it('should return filesDeletionFailed=true (not throw) when the uploads cleanup fails', async () => {
-      const userProfileService = require('../services/user-profile-service');
+      const userProfileService = require('../src/host/identity/user-profile-service');
       const { logger } = require('../shared-lib');
       userProfileService.deleteUserFiles.mockRejectedValueOnce(new Error('EACCES: permission denied'));
       keycloakProxyService._clearTokenCache();
@@ -434,7 +434,7 @@ describe('keycloak-proxy-service', () => {
     });
 
     it('should delete the uploaded files directory after the erasure commits (#1441)', async () => {
-      const userProfileService = require('../services/user-profile-service');
+      const userProfileService = require('../src/host/identity/user-profile-service');
       keycloakProxyService._clearTokenCache();
       global.fetch = jest.fn().mockResolvedValueOnce(mockTokenResponse()).mockResolvedValueOnce(mockOkResponse(204));
 
@@ -452,7 +452,7 @@ describe('keycloak-proxy-service', () => {
       // The erasure is committed once the ArangoDB write succeeds; a leftover
       // uploads directory (rm EACCES/EBUSY) must not answer 500 for an
       // erasure that already happened — warn instead.
-      const userProfileService = require('../services/user-profile-service');
+      const userProfileService = require('../src/host/identity/user-profile-service');
       userProfileService.deleteUserFiles.mockRejectedValueOnce(new Error('EACCES: permission denied'));
       keycloakProxyService._clearTokenCache();
       global.fetch = jest.fn().mockResolvedValueOnce(mockTokenResponse()).mockResolvedValueOnce(mockOkResponse(204));
@@ -473,7 +473,7 @@ describe('keycloak-proxy-service', () => {
       // The duplicate-removal REMOVE runs after the committed erasure UPDATE;
       // its failure must not skip the uploads cleanup — the files belong to an
       // erased account whether or not the racing duplicate existed.
-      const userProfileService = require('../services/user-profile-service');
+      const userProfileService = require('../src/host/identity/user-profile-service');
       keycloakProxyService._clearTokenCache();
       global.fetch = jest.fn().mockResolvedValueOnce(mockTokenResponse()).mockResolvedValueOnce(mockOkResponse(204));
 
@@ -494,7 +494,7 @@ describe('keycloak-proxy-service', () => {
       // operator who repairs the database can still recover the account, so
       // its uploaded files must survive the failed erasure (irreversible side
       // effect only after a committed erasure).
-      const userProfileService = require('../services/user-profile-service');
+      const userProfileService = require('../src/host/identity/user-profile-service');
       keycloakProxyService._clearTokenCache();
       global.fetch = jest.fn().mockResolvedValueOnce(mockTokenResponse()).mockResolvedValueOnce(mockOkResponse(204));
 
@@ -592,7 +592,7 @@ describe('keycloak-proxy-service', () => {
     });
 
     it('should evict the provisioning cache so the next provision re-reads the database', async () => {
-      const userProvisioningService = require('../services/user-provisioning-service');
+      const userProvisioningService = require('../src/host/identity/user-provisioning-service');
       userProvisioningService._reset();
       const issSub = 'https://kc.example#sub-1';
 
@@ -637,7 +637,7 @@ describe('keycloak-proxy-service', () => {
     });
 
     it('must not broadcast the pre-commit eviction — the only publish is the post-commit one (#1483)', async () => {
-      const userProvisioningService = require('../services/user-provisioning-service');
+      const userProvisioningService = require('../src/host/identity/user-provisioning-service');
       userProvisioningService._reset();
       const issSub = 'https://kc.example#sub-1';
       const claims = { iss_sub: issSub, iss: 'https://kc.example', sub: 'sub-1', email: 'test@test.com' };
@@ -679,7 +679,7 @@ describe('keycloak-proxy-service', () => {
     });
 
     it('serves the cached pre-erasure profile during the erase and drops it when the erasure commits', async () => {
-      const userProvisioningService = require('../services/user-provisioning-service');
+      const userProvisioningService = require('../src/host/identity/user-provisioning-service');
       userProvisioningService._reset();
       const issSub = 'https://kc.example#sub-1';
       const claims = { iss_sub: issSub, iss: 'https://kc.example', sub: 'sub-1', email: 'test@test.com' };
@@ -732,7 +732,7 @@ describe('keycloak-proxy-service', () => {
       // committed — the committed erasure must still be broadcast (#1483
       // review: without this, every replica serves the erased profile for the
       // full TTL, because the revalidation ignores erasures).
-      const userProvisioningService = require('../services/user-provisioning-service');
+      const userProvisioningService = require('../src/host/identity/user-provisioning-service');
       userProvisioningService._reset();
       const issSub = 'https://kc.example#sub-1';
 

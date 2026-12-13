@@ -1,10 +1,10 @@
 'use strict';
 
-const { logger, dbService, erasureTombstoneKey, createClientCredentialsMinter } = require('../shared-lib');
-const { NotFoundError } = require('../middleware/errors');
-const { GOV_PROFILE_SECTIONS } = require('../src/domain/user/jit-fields');
-const { createUserDirectory } = require('../src/adapters/arangodb/user-directory');
-const { createUserDeletionStore } = require('../src/adapters/arangodb/user-deletion-store');
+const { logger, dbService, erasureTombstoneKey, createClientCredentialsMinter } = require('../../../shared-lib');
+const { NotFoundError } = require('../../domain/errors');
+const { GOV_PROFILE_SECTIONS } = require('../../domain/user/jit-fields');
+const { createUserDirectory } = require('../../adapters/arangodb/user-directory');
+const { createUserDeletionStore } = require('../../adapters/arangodb/user-deletion-store');
 const userProvisioningService = require('./user-provisioning-service');
 const userProfileService = require('./user-profile-service');
 

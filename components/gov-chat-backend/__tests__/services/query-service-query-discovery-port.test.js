@@ -7,7 +7,7 @@ jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: t
 jest.mock('arangojs', () => ({ aql: jest.fn() }));
 
 function freshService() {
-  return require('../../services/query-service');
+  return require('../../src/host/chat/query-service');
 }
 
 function fakeConnector(overrides = {}) {
@@ -33,12 +33,12 @@ describe('QueryService query-discovery port', () => {
     jest.doMock('../../src/adapters/arangodb/query-discovery', () => ({
       createQueryDiscovery: () => partial
     }));
-    const service = require('../../services/query-service');
+    const service = require('../../src/host/chat/query-service');
     const { dbService } = require('../../shared-lib');
     // A db that can answer the collection open, so the port check is what fails.
     dbService.getConnection.mockResolvedValue({ collection: jest.fn(() => ({})) });
     await expect(service.init()).rejects.toThrow(TypeError);
-    await expect(service.init()).rejects.toThrow(/query-discovery port \(findPopularQueries\)/);
+    await expect(service.init()).rejects.toThrow(/query-discovery does not implement the port \(findPopularQueries\)/);
   });
 
   it('shapes the saved-query page from the connector answer', async () => {

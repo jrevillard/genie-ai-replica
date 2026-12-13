@@ -37,19 +37,19 @@ const createServiceMock = () => ({
   getHealth: jest.fn(() => Promise.resolve({ status: 'ok' }))
 });
 
-jest.mock('../services/user-profile-service', () => createServiceMock());
-jest.mock('../services/admin-dashboard-service', () => createServiceMock());
-jest.mock('../services/analytics-service', () => createServiceMock());
-jest.mock('../services/query-service', () => createServiceMock());
-jest.mock('../services/chat-history-service', () => createServiceMock());
-jest.mock('../services/service-category-service', () => createServiceMock());
-jest.mock('../services/session-service', () => createServiceMock());
-jest.mock('../services/logs-service', () => createServiceMock());
-jest.mock('../services/database-operations-service', () => createServiceMock());
-jest.mock('../services/weather-service', () => createServiceMock());
-jest.mock('../services/security-scan-service', () => createServiceMock());
-jest.mock('../services/translation-service', () => createServiceMock());
-jest.mock('../services/user-provisioning-service', () => createServiceMock());
+jest.mock('../src/host/identity/user-profile-service', () => createServiceMock());
+jest.mock('../src/host/admin/analytics-service', () => createServiceMock());
+jest.mock('../src/host/admin/admin-dashboard-service', () => createServiceMock());
+jest.mock('../src/host/chat/query-service', () => createServiceMock());
+jest.mock('../src/host/catalog/service-category-service', () => createServiceMock());
+jest.mock('../src/host/identity/session-service', () => createServiceMock());
+jest.mock('../src/host/admin/logs-service', () => createServiceMock());
+jest.mock('../src/host/weather/weather-service', () => createServiceMock());
+jest.mock('../src/host/admin/database-operations-service', () => createServiceMock());
+jest.mock('../src/host/chat/translation-service', () => createServiceMock());
+jest.mock('../src/host/identity/user-provisioning-service', () => createServiceMock());
+jest.mock('../src/host/admin/security-scan-service', () => createServiceMock());
+jest.mock('../src/host/chat/history/chat-history-service', () => createServiceMock());
 
 const mockUse = jest.fn();
 const mockGet = jest.fn();
@@ -104,7 +104,7 @@ afterAll(() => {
 });
 
 // Access the exported config objects directly — no capture mocking needed
-const { swaggerOptions, swaggerUiSetupOptions } = require('../index');
+const { swaggerOptions, swaggerUiSetupOptions } = require('../src/host/main');
 // File-scope binding: survives jest.resetModules() re-evaluations, so the
 // identity assert below holds regardless of test order.
 const sharedDefinition = require('../src/host/http/swagger/definition');
@@ -359,7 +359,7 @@ describe('Swagger Configuration', () => {
       setApiUrl(apiUrl);
       try {
         jest.resetModules();
-        return fn(require('../index'));
+        return fn(require('../src/host/main'));
       } finally {
         jest.resetModules();
         // Every index.js evaluation registers another module-level

@@ -292,12 +292,13 @@ describe('adapters/arangodb catalog-store', () => {
       // A full document id is normalized by the adapter.
       expect(db.collections.serviceCategories.remove).toHaveBeenCalledWith('c1');
       const texts = db.query.mock.calls.map(([t]) => t.query);
-      expect(texts).toHaveLength(5);
+      expect(texts).toHaveLength(6);
       expect(texts[0]).toContain('REMOVE trans IN serviceTranslations');
       expect(texts[1]).toContain('REMOVE tedge IN serviceTranslationsEdge');
-      expect(texts[2]).toMatch(/REMOVE edge IN categoryServices[\s\S]*REMOVE service IN services/);
-      expect(texts[3]).toContain('REMOVE trans IN serviceCategoryTranslations');
-      expect(texts[4]).toContain('REMOVE edge IN serviceCategoryTranslationsEdge');
+      expect(texts[2]).toContain('REMOVE service IN services');
+      expect(texts[3]).toContain('REMOVE edge IN categoryServices');
+      expect(texts[4]).toContain('REMOVE trans IN serviceCategoryTranslations');
+      expect(texts[5]).toContain('REMOVE edge IN serviceCategoryTranslationsEdge');
       // The services' translation edges go while the services still exist:
       // the edge cleanup precedes the services removal.
       expect(texts.findIndex((t) => t.includes('serviceTranslationsEdge'))).toBeLessThan(
@@ -305,7 +306,25 @@ describe('adapters/arangodb catalog-store', () => {
       );
       // The category id reaches the filters in document-id form.
       expect(Object.values(db.query.mock.calls[0][0].bindVars)).toContain('serviceCategories/c1');
-      expect(Object.values(db.query.mock.calls[3][0].bindVars)).toContain('c1');
+      expect(Object.values(db.query.mock.calls[4][0].bindVars)).toContain('c1');
+    });
+
+    it('guards the service removal with the null check, but always drops the edge', async () => {
+      const db = fakeDeleteDb({ _key: 'c1' });
+
+      await createCatalogStore({ getDb: () => db }).deleteCategoryGraph('serviceCategories/c1');
+
+      const texts = db.query.mock.calls.map(([t]) => t.query);
+      const serviceRemoval = texts.find((t) => t.includes('REMOVE service IN services'));
+      const edgeRemoval = texts.find((t) => t.includes('REMOVE edge IN categoryServices'));
+      // A dangling edge resolves to null: the FILTER must precede the REMOVE
+      // it guards, or the cascade aborts on the null document.
+      expect(serviceRemoval.indexOf('FILTER service != null')).toBeGreaterThan(-1);
+      expect(serviceRemoval.indexOf('FILTER service != null')).toBeLessThan(
+        serviceRemoval.indexOf('REMOVE service IN services')
+      );
+      // The edge itself is never guarded: a dangling edge is still cleaned up.
+      expect(edgeRemoval).not.toContain('service');
     });
 
     it('removes a service cascade and normalizes a full document id', async () => {

@@ -389,6 +389,7 @@ export default {
 /* Story 1-8: read-only head card. */
 .okf-step__head-card {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-sm);
   align-items: center;
   min-width: 0;

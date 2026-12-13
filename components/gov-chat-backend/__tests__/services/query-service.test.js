@@ -2744,6 +2744,24 @@ describe('buildAgentCallerContext (story 2.4)', () => {
     expect(context.requested_repos).toEqual([]);
   });
 
+  it('a posture that does not say it was read requests NOTHING', () => {
+    // The guard is fail-closed by default: only an EXPLICIT
+    // `postureUnknown: false` says the posture was read. A posture that
+    // omits the flag (a producer that forgot it, a refactor that dropped
+    // it) names no corpus — a scope that could not be read is never a
+    // wider one. Without this case the polarity could be flipped back to
+    // the permissive form with a green suite.
+    const posture = {
+      available: true,
+      mode: 'legacy',
+      engaged: false,
+      authorizedGraphs: [],
+      legacyGraph: 'GRAPH',
+      authz: null
+    };
+    expect(queryService.buildAgentCallerContext(queryData, posture).requested_graph_names).toEqual([]);
+  });
+
   it('a posture without a bearer requests NOTHING', () => {
     // No bearer: the authz endpoints are unreachable for such a caller, so
     // the posture carries the legacy default instead of a read scope. It

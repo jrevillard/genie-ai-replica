@@ -246,9 +246,11 @@ report to read it under the new vocabulary.
 
 On a deployment that serves the agent (`AGENT_ENABLED=1`), a run whose
 retrieval posture could not be read — the okf-server unreachable, a garbled
-answer — is now REFUSED (the agent answers `503 scope_unavailable`) instead
-of being answered from the legacy corpus. The refusal is the fail-closed
-direction: a scope that could not be read is never a wider one.
+answer — is now REFUSED instead of being answered from the legacy corpus.
+The agent answers `503 scope_unavailable` when its own scope authority is
+unreachable, and `403 scope_refused` over a caller who holds no scope at
+all. The refusal is the fail-closed direction: a scope that could not be
+read is never a wider one.
 
 The refusal lasts as long as the posture stays unreadable, with one
 exception: for the five minutes the backend still trusts its last-known-good

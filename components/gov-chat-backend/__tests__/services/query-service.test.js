@@ -2612,6 +2612,7 @@ describe('buildAgentCallerContext (story 2.4)', () => {
   it('hybrid engaged: the legacy graph is requested first, the OKF graphs after', () => {
     const posture = {
       available: true,
+      postureUnknown: false,
       mode: 'hybrid',
       engaged: true,
       authorizedGraphs: ['OKF_a_v1', 'OKF_b_v2'],
@@ -2626,6 +2627,7 @@ describe('buildAgentCallerContext (story 2.4)', () => {
   it('okf_only engaged: the legacy graph is never requested', () => {
     const posture = {
       available: true,
+      postureUnknown: false,
       mode: 'okf_only',
       engaged: true,
       authorizedGraphs: ['OKF_a_v1'],
@@ -2638,6 +2640,7 @@ describe('buildAgentCallerContext (story 2.4)', () => {
   it('a repo row naming a graph outside the requested set is dropped', () => {
     const posture = {
       available: true,
+      postureUnknown: false,
       mode: 'okf_only',
       engaged: true,
       authorizedGraphs: ['OKF_a_v1'],
@@ -2657,6 +2660,7 @@ describe('buildAgentCallerContext (story 2.4)', () => {
   it('a duplicate repo_id appears once (the first row wins)', () => {
     const posture = {
       available: true,
+      postureUnknown: false,
       mode: 'okf_only',
       engaged: true,
       authorizedGraphs: ['OKF_a_v1'],
@@ -2676,6 +2680,7 @@ describe('buildAgentCallerContext (story 2.4)', () => {
   it('an unengaged hybrid posture requests the legacy corpus (the corpus that answers)', () => {
     const posture = {
       available: true,
+      postureUnknown: false,
       mode: 'hybrid',
       engaged: false,
       authorizedGraphs: [],
@@ -2690,6 +2695,7 @@ describe('buildAgentCallerContext (story 2.4)', () => {
   it('the legacy mode requests the legacy corpus (the deployment has no OKF tier)', () => {
     const posture = {
       available: true,
+      postureUnknown: false,
       mode: 'legacy',
       engaged: false,
       authorizedGraphs: [],
@@ -2707,6 +2713,7 @@ describe('buildAgentCallerContext (story 2.4)', () => {
     // corpus nobody named.
     const posture = {
       available: true,
+      postureUnknown: false,
       mode: 'okf_only',
       engaged: false,
       authorizedGraphs: ['OKF_a_v1'],

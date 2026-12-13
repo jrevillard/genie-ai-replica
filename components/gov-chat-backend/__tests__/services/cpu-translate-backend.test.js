@@ -412,8 +412,10 @@ describe('CpuTranslateBackend', () => {
         });
         await expect(translatePromise).resolves.toEqual(['Bonjour']);
 
-        // The timer is cleared when the promise settles — advancing the clock
-        // past the bound must not refuse the delivered translation.
+        // The timer is cleared when the promise settles: no timer is left
+        // to fire, so the late bound can never refuse the delivered
+        // translation.
+        expect(jest.getTimerCount()).toBe(0);
         expect(() => jest.advanceTimersByTime(TRANSLATION_TIMEOUT_MS)).not.toThrow();
       });
     });

@@ -242,6 +242,32 @@ from that zero. The delta is now published as not-measurable (`null`), and
 the earlier zero carried no information a reader could act on. Re-run the E02
 report to read it under the new vocabulary.
 
+### An agent run whose retrieval posture cannot be read is refused
+
+On a deployment that serves the agent (`AGENT_ENABLED=1`), a run whose
+retrieval posture could not be read — the okf-server unreachable, a garbled
+answer — is now REFUSED (the agent answers `503 scope_unavailable`) instead
+of being answered from the legacy corpus. The refusal is the fail-closed
+direction: a scope that could not be read is never a wider one.
+
+The refusal lasts as long as the posture stays unreadable, with one
+exception: for the five minutes the backend still trusts its last-known-good
+copy (the mode the deployment published at its last successful read), a
+`legacy` or `hybrid` deployment keeps answering from its legacy corpus.
+
+**Manual step required** for a deployment that serves the agent and expects
+the legacy corpus to answer during an okf-server outage:
+
+- **Operational**: keep the okf-server reachable. A deployment that WANTS
+  the legacy corpus to answer through an outage must read the posture as
+  known — the refusal is the safe direction, and it is the deployment's own
+  posture that cannot be read.
+
+The chat path is unchanged: the legacy retriever still answers from the
+legacy corpus, as it always did. The agentic branch is dark by default
+(`AGENT_ENABLED=0`), so a deployment that does not serve the agent sees no
+change at all.
+
 ### The backend's custom metrics carry the backend's service name
 
 The backend emitted its custom instruments under the meter scope

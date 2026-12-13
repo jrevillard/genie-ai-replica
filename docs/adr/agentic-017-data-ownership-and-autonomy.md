@@ -349,8 +349,8 @@ the one exception: it carries the mode the deployment published at its last
 successful upstream read (trusted for the client's bounded horizon), so the mode's own
 scope applies again — a `legacy` or `hybrid` deployment names its legacy corpus, an
 `okf_only` one names nothing — never a wider one. The bound is unchanged: the
-exception re-permits only what the deployment declared, and the agent's own
-intersection keeps the run inside it.
+exception re-permits only what the deployment declared at its last successful
+read, and the agent's own intersection keeps the run inside it.
 
 **D16 — The resumed segment links to its origin.** The resumed run's fresh `queries`
 doc carries `resumed_from: <origin queryId>` (additive). The second doc is legitimate

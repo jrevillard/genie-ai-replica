@@ -1067,7 +1067,12 @@ class QueryService {
     // reading it as a posture answers a run from a corpus the deployment
     // may not even serve — the fail-open ADR agentic-017 D15 deletes
     // (#2544).
-    if (posture.postureUnknown === true && posture.postureFromLastKnownGood !== true) {
+    //
+    // The polarity is fail-closed: only an EXPLICIT `postureUnknown:
+    // false` says the posture was read. A posture that does not say so
+    // (a producer that forgot the flag, a refactor that dropped it) names
+    // no graph — a scope that could not be read is never a wider one.
+    if (posture.postureUnknown !== false && posture.postureFromLastKnownGood !== true) {
       return [];
     }
     const legacyGraph = posture.legacyGraph || process.env.ARANGO_GRAPH_NAME || 'GRAPH';

@@ -338,6 +338,15 @@ misleading log name `caller_context_failed_fail_closed` is renamed to describe w
 actually happened. The legacy-carrier fail-open is a pre-existing behavior recorded
 as a known issue with the same remedy, decided on the deployment-mode work, not
 bundled here.
+*Revised 2026-12-13 (#2544):* the refusal now covers the resolver's own outage
+synthesis — the LOCAL default the client falls back to when the deployment's posture
+cannot be read and no last-known-good copy survives. That posture's mode is the
+CLIENT's, not the deployment's, so it names no corpus. The last-known-good copy is
+the one exception: it carries the mode the deployment published at its last
+successful upstream read (trusted for the client's bounded horizon), so it names the
+corpus the deployment itself declared — never a wider one. The bound is unchanged:
+the exception re-permits only what the deployment declared, and the agent's own
+intersection keeps the run inside it.
 
 **D16 — The resumed segment links to its origin.** The resumed run's fresh `queries`
 doc carries `resumed_from: <origin queryId>` (additive). The second doc is legitimate

@@ -850,11 +850,14 @@ class QueryService {
    *   can still log it) passes it in; absent, one is generated here. The
    *   sticky lookup binds the caller's userId with its sessionId.
    * @returns {Promise<Object>} The posture:
-   *   `{ available, mode, engaged, warnings, postureUnknown, authorizedGraphs,
-   *      authz, stickyGraphs, legacyGraph, correlationId }`. `available` is
+   *   `{ available, mode, engaged, warnings, postureUnknown,
+   *      postureFromLastKnownGood, authorizedGraphs, authz, stickyGraphs,
+   *      legacyGraph, correlationId }`. `available` is
    *   false only when no bearer was presented (the authz endpoints are
    *   unreachable for such a caller) — the resolved fields then carry the
-   *   legacy default.
+   *   legacy default. `postureFromLastKnownGood` says the mode comes from
+   *   the client's last-known-good copy (the deployment's own mode, read at
+   *   its last successful upstream read) rather than from a local default.
    */
   async resolveFanoutPosture(authHeaders, { queryId, sessionId = null, userId = null, correlationId = null } = {}) {
     // The legacy graph the GRAPH-injection rule prepends — one computation
@@ -870,6 +873,7 @@ class QueryService {
         engaged: false,
         warnings: [],
         postureUnknown: false,
+        postureFromLastKnownGood: false,
         authorizedGraphs: [],
         authz: null,
         stickyGraphs: [],

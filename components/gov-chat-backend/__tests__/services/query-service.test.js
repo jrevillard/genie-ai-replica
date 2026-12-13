@@ -147,6 +147,7 @@ let mockServiceCategoryTranslationsCollection;
 let mockServiceTranslationsCollection;
 let mockQueryCategoriesCollection;
 let mockAnalyticsService;
+let retrievalConfigClient;
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -181,6 +182,9 @@ beforeEach(() => {
 
   jest.isolateModules(() => {
     queryService = require('../../services/query-service');
+    // The SAME isolated registry: the client instance query-service holds
+    // is the one a test can spy on (the producer side of the posture).
+    retrievalConfigClient = require('../../services/retrieval-config-client');
   });
 
   queryService.initialized = false;
@@ -2770,5 +2774,45 @@ describe('buildAgentCallerContext (story 2.4)', () => {
       authz: null
     };
     expect(queryService.buildAgentCallerContext(queryData, posture).requested_graph_names).toEqual(['GRAPH']);
+  });
+});
+
+describe('the posture resolution → the agent scope (the producer seam)', () => {
+  // The posture is DERIVED from the client's composition here, never
+  // hand-built: a hand-built posture keeps passing even when the
+  // resolution stops consulting the client's last-known-good vocabulary —
+  // the exact regression the correction exists to close.
+  it("the last-known-good copy reaches the agent scope (the deployment's own mode)", async () => {
+    jest.spyOn(retrievalConfigClient, 'getRetrievalConfig').mockResolvedValue({
+      config: { mode: 'hybrid' },
+      source: 'bff-last-known-good',
+      synthesis_reason: 'upstream_unreachable',
+      engaged: false,
+      serving_graph_count: 0,
+      serving_graphs: [],
+      warnings: []
+    });
+    const posture = await queryService.resolveFanoutPosture({ authorization: 'Bearer x' }, { queryId: 'q1' });
+
+    expect(posture.postureUnknown).toBe(true);
+    expect(posture.postureFromLastKnownGood).toBe(true);
+    expect(queryService.buildAgentCallerContext({ context: {} }, posture).requested_graph_names).toEqual(['GRAPH']);
+  });
+
+  it('the plain local default reaches the agent scope (nothing)', async () => {
+    jest.spyOn(retrievalConfigClient, 'getRetrievalConfig').mockResolvedValue({
+      config: { mode: 'legacy' },
+      source: 'bff-fail-closed-default',
+      synthesis_reason: 'upstream_unreachable',
+      engaged: false,
+      serving_graph_count: 0,
+      serving_graphs: [],
+      warnings: []
+    });
+    const posture = await queryService.resolveFanoutPosture({ authorization: 'Bearer x' }, { queryId: 'q2' });
+
+    expect(posture.postureUnknown).toBe(true);
+    expect(posture.postureFromLastKnownGood).toBe(false);
+    expect(queryService.buildAgentCallerContext({ context: {} }, posture).requested_graph_names).toEqual([]);
   });
 });

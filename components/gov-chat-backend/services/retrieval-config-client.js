@@ -160,7 +160,10 @@ function isPostureUnknown(config) {
  * back to when no copy survives: that default's mode is the client's own.
  * A consumer that must refuse a posture it could not read has to tell the
  * two apart — the last-known-good posture WAS read, the local default was
- * never read at all (#2544).
+ * never read at all (#2544). The source value is the BFF's OWN vocabulary
+ * (the upstream's `source` names where ITS answer came from and never
+ * carries this value), so the predicate cannot collide with an upstream
+ * field.
  * @param {object|null} config — a retrieval-config composition
  * @returns {boolean}
  */

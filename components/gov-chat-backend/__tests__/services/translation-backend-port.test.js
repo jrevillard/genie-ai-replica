@@ -34,7 +34,13 @@ describe('TranslationService backend port', () => {
       };
       delete backend[missing];
       jest.doMock('../../src/adapters/cpu-translation/translation', () => jest.fn(() => backend));
-      jest.doMock('../../src/adapters/vllm/translation', () => jest.fn(() => backend));
+      jest.doMock('../../src/adapters/vllm/translation', () => {
+        const mock = jest.fn(() => backend);
+        // The service reads this before constructing a backend; it is not the
+        // subject here.
+        mock.isEndpointExplicit = () => false;
+        return mock;
+      });
       const service = require('../../services/translation-service');
 
       await expect(service.selectBackend()).rejects.toThrow(

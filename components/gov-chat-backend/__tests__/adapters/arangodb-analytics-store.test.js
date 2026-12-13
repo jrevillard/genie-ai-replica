@@ -161,6 +161,26 @@ describe('adapters/arangodb analytics-store — dashboard aggregate', () => {
     expect(query).toContain("a.type == 'feedback'");
   });
 
+  it('unwraps the feedback and users subqueries so both paths return objects', async () => {
+    const db = fakeDb({});
+    await createAnalyticsStore({ getDb: () => db }).summarizeDashboard('a', 'b');
+
+    const [query] = db.query.mock.calls[0];
+    // The empty-data path returns plain objects; a one-element array with data
+    // would make feedback.total / users.activeCount undefined.
+    expect(query).toMatch(/LET feedbackStatsData = \([\s\S]*?\)\[0\]/);
+    expect(query).toMatch(/LET userStatsData = \([\s\S]*?\)\[0\]/);
+  });
+
+  it("restricts each top query's average response time to the requested window", async () => {
+    const db = fakeDb({});
+    await createAnalyticsStore({ getDb: () => db }).summarizeDashboard('a', 'b');
+
+    const [query] = db.query.mock.calls[0];
+    // Without the window filters the inner loop averages the whole history.
+    expect(query).toContain('FILTER q.timestamp >= @startDate AND q.timestamp <= @endDate');
+  });
+
   it('passes the aggregate row through unchanged', async () => {
     const db = fakeDb();
     const row = { sentinel: true };

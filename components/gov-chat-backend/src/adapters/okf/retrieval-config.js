@@ -14,8 +14,8 @@ function createRetrievalConfigConnector({ baseUrl, timeoutMs } = {}) {
   if (typeof timeoutMs !== 'number' || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
     throw new TypeError('retrieval-config connector: timeoutMs must be a positive number');
   }
-  const base = baseUrl;
-  const baseOrigin = new URL(base).origin; // fixed at factory time
+  const resolvedBase = new URL(baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`);
+  const baseOrigin = resolvedBase.origin; // fixed at factory time
   return {
     /**
      * @param {string} path - relative path, never an absolute URL
@@ -23,13 +23,19 @@ function createRetrievalConfigConnector({ baseUrl, timeoutMs } = {}) {
      * @returns {Promise<Object>} the parsed JSON body
      */
     async fetchJson(path, bearerHeader) {
-      // The egress guard sits with the concatenation: the composed URL must
-      // keep the configured origin ('@host' or '//host' would rewrite it).
+      // The path is resolved UNDER the configured base, keeping its path
+      // prefix: `new URL('/x', 'https://host/okf')` would resolve to
+      // `https://host/x` and drop `/okf`. The leading slashes are stripped so
+      // the path stays relative to the base, and a path that would rewrite the
+      // origin (an absolute URL, or protocol-relative `//host` / `\\host`) is
+      // rejected here rather than normalized into something harmless-looking.
       let url = null;
-      try {
-        url = new URL(path, base.endsWith('/') ? base : `${base}/`);
-      } catch {
-        // a non-string path never parses
+      if (typeof path === 'string' && !/^[/\\]{2}/.test(path) && !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(path)) {
+        try {
+          url = new URL(path.replace(/^\/+/, ''), resolvedBase);
+        } catch {
+          // a path the URL parser refuses stays null
+        }
       }
       if (!url || url.origin !== baseOrigin) {
         throw new Error(`retrieval-config connector: rejected non-relative path: ${String(path).slice(0, 80)}`);

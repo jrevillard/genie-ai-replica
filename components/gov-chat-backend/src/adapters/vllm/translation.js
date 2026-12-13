@@ -27,6 +27,14 @@ const DEFAULT_MODEL_INFO_TIMEOUT_MS = 5000;
 // deployment set nothing, so presence of the env var cannot distinguish the two.
 const IN_CLUSTER_ENDPOINT = 'http://vllm-translation-guardrail:9031';
 
+// Whether the deployment named an endpoint of its own, as opposed to leaving
+// the in-cluster worker as the target. Pure, so a caller can ask the question
+// WITHOUT constructing the backend (whose construction loads the model's
+// language map and can refuse an id the deployment will never use).
+function isEndpointExplicit() {
+  return (process.env.VLLM_TRANSLATION_ENDPOINT || IN_CLUSTER_ENDPOINT) !== IN_CLUSTER_ENDPOINT;
+}
+
 /**
  * GPU Translation Backend
  *
@@ -45,7 +53,7 @@ class GpuTranslateBackend {
     // Whether the deployment named an endpoint of its own, as opposed to
     // leaving the in-cluster worker as the target. `this.endpoint` is always
     // non-empty, so on its own it cannot answer "is a GPU API configured?".
-    this.endpointExplicit = this.endpoint !== IN_CLUSTER_ENDPOINT;
+    this.endpointExplicit = isEndpointExplicit();
 
     // `parsePositiveInt`, not `parseInt(x, 10) * 1000 || DEFAULT`: a negative
     // budget parses to a negative number, which is truthy and therefore survives
@@ -604,3 +612,4 @@ class GpuTranslateBackend {
 }
 
 module.exports = GpuTranslateBackend;
+module.exports.isEndpointExplicit = isEndpointExplicit;

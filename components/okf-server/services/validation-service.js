@@ -393,13 +393,13 @@ const ROWS_PAGE = 400; // rows per load pass — the same page size the dedup lo
  * concept_id). That index is NOT sparse (ArangoDB's default for a
  * persistent index: a document whose indexed attribute is missing is
  * indexed as null and uniqueness-checked like any other value), so at
- * most ONE row with a missing concept_id can exist per repository — and
- * only if the index is missing at all: it is ensured at boot,
- * fire-and-forget, so a failed ensure leaves it absent. Either way, NULL
- * never satisfies the walk's `concept_id > @last` comparison, so the
- * walk cannot read such a row at all. listEligibleIds below sees it as
- * eligible, and the report says the corpus is partial instead of hiding
- * the gap.
+ * most ONE row with a missing concept_id can exist per repository while
+ * the index is there — and MORE than one only if the index is missing at
+ * all: it is ensured at boot, fire-and-forget, so a failed ensure leaves
+ * it absent. Either way, NULL never satisfies the walk's
+ * `concept_id > @last` comparison, so the walk cannot read such a row at
+ * all. listEligibleIds below sees it as eligible, and the report says
+ * the corpus is partial instead of hiding the gap.
  */
 async function loadRows(repo_id) {
   const db = await dbService.getConnection('default');

@@ -134,7 +134,9 @@ const ADVISOR_MAX_ADDS = Math.max(1, intEnv(process.env.OKF_ADVISOR_MAX_ADDS, 3)
 // #2482 — the lease VOCABULARY and its rules moved to lib/run-lease.js, so
 // the PII rescans and the RAGAS runs/explains answer "is a peer holding
 // this?" with the same rule this file already used. The knobs below stay
-// this surface's own.
+// this surface's own: OKF_HEAD_TEST_* governs the head-suite and
+// OKF_LEASE_* the surfaces the vocabulary added — a knob that reads as
+// ZERO is not a period, so it falls back to the shared default.
 const LEASE_HEARTBEAT_MS = runLease.leaseHeartbeatMs(intEnv(process.env.OKF_HEAD_TEST_HEARTBEAT_MS, 10000));
 // The fresh window floors at two beats: a lease that expires BETWEEN two
 // refreshes makes the cross-process protection silently a no-op (the

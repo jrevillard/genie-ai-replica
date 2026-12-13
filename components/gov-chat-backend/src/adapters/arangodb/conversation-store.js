@@ -361,7 +361,9 @@ function createConversationStore({ getDb }) {
             order: folder.order || 0,
             conversationCount: conversationCount,
             childFolderCount: childFolderCount,
-            userRole: edge.role || "owner",
+            // No role means no elevated rights: defaulting to owner showed a
+            // viewer the owner controls (a partially written or legacy edge).
+            userRole: edge.role || null,
             lastAccessedAt: edge.lastAccessedAt || null
           }
       `);

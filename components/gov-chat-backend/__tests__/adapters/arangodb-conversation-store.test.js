@@ -360,6 +360,17 @@ describe('adapters/arangodb conversation-store', () => {
     expect(template.bindVars).toMatchObject({ value0: 'users/u1', value1: true, value2: 'p1' });
   });
 
+  it('never reports a role-less edge as owner', async () => {
+    const db = fakeDb();
+
+    await createConversationStore({ getDb: () => db }).findUserFolders('u1');
+
+    const [template] = db.query.mock.calls[0];
+    // Absence of a role must mean no elevated rights, not full ownership.
+    expect(template.query).toContain('userRole: edge.role || null');
+    expect(template.query).not.toContain('edge.role || "owner"');
+  });
+
   it('defaults to unarchived root folders', async () => {
     const db = fakeDb();
 

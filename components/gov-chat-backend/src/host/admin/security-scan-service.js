@@ -2,7 +2,10 @@ const fsPromises = require('fs').promises;
 const path = require('path');
 const { logger } = require('../../../shared-lib');
 const { DateTime } = require('luxon');
-const httpProbe = require('../../adapters/self-probe/http-client'); // the http-client port's connector
+// The http-client port's connector (src/adapters/self-probe) is injected by
+// the composition root (main.js) via setHttpProbe.
+let httpProbe = null;
+const { assertPort } = require('../../domain/port-check');
 const config = require('../config');
 const { LogsService } = require('./logs-service');
 const DAYS_TO_PROCESS = 10;
@@ -42,6 +45,15 @@ const VL_SCAN_DETAIL_LIMIT = 1000;
 const PATTERN_MATCH_TYPES = new Set(['token_issue', 'attack_attempt', 'unauthorized_access']);
 
 const securityScanService = {
+  /**
+   * Inject the http-client connector (the composition root does this).
+   * @param {Object} connector - the self-probe http-client adapter
+   */
+  setHttpProbe(connector) {
+    assertPort(connector, 'http-client', ['probe']);
+    httpProbe = connector;
+  },
+
   async checkCachedResults() {
     try {
       const scanResultsFile = '/app/data/security/last-scan-results.json';

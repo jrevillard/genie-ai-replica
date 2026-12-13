@@ -918,6 +918,10 @@ async function initializeServices() {
         services.weatherService.setWeatherProvider(require('../adapters/open-meteo/weather-provider'));
         logger.debug('WeatherService.setWeatherProvider completed');
       }
+      if (services.securityScanService && typeof services.securityScanService.setHttpProbe === 'function') {
+        services.securityScanService.setHttpProbe(require('../adapters/self-probe/http-client'));
+        logger.debug('SecurityScanService.setHttpProbe completed');
+      }
     } catch (error) {
       logger.error('Failed to set service dependencies:', {
         error: error.message,

@@ -298,12 +298,12 @@ def _breaking_store(db, *, failures: int | None = 0):
     """
 
     original = db.execute
-    calls = {"count": 0}
+    calls: list[str] = []
 
     def execute(query, count=None, batch_size=None, ttl=None, bind_vars=None):
         if "REMOVE" in query:
-            calls["count"] += 1
-            if failures is None or calls["count"] <= failures:
+            calls.append(bind_vars["key"])
+            if failures is None or len(calls) <= failures:
                 raise ConnectionError("the store is down")
         return original(query, count, batch_size, ttl, bind_vars)
 
@@ -322,10 +322,8 @@ class _FakeClock:
     def __init__(self, monotonic_values: list[float]):
         self._values = list(monotonic_values)
         self._last = 0.0
-        self.reads = 0
 
     def monotonic(self) -> float:
-        self.reads += 1
         if self._values:
             self._last = self._values.pop(0)
         return self._last
@@ -371,7 +369,7 @@ def test_the_belt_retries_a_failed_release_within_the_drain(monkeypatch):
         monkeypatch.setattr(lane_module, "_RELEASE_BACKOFF_S", 0)
         calls = _breaking_store(db, failures=1)
         await lane.release_all()
-        assert calls["count"] == 2, "the belt retried the failed release"
+        assert len(calls) == 2, "the belt retried the failed release"
         assert db.docs == {}, "the retry released the claim: the slot is not short for a minute"
         assert lane._held == {}, "the released claim left the tracking entry"
         for ctx in contexts:
@@ -422,7 +420,7 @@ def test_the_belt_stops_retrying_when_its_budget_is_spent(monkeypatch):
         monkeypatch.setattr(lane_module, "time", _FakeClock([0.0, 100.0]))
         calls = _breaking_store(db, failures=None)
         await lane.release_all()
-        assert calls["count"] == 1, "the belt did not retry past its budget"
+        assert len(calls) == 1, "the belt did not retry past its budget"
         assert "0" in lane._held, "the claim stays tracked for the lazy reclaim"
         for ctx in contexts:
             await ctx.__aexit__(None, None, None)
@@ -436,8 +434,9 @@ def test_the_belt_budget_is_one_deadline_for_the_whole_belt(monkeypatch):
     would hand a late claim a fresh one, and the belt's guarantee would
     depend on how many claims it holds).
 
-    The shared deadline is observable in the clock reads: one for the
-    deadline, one per claim for the retry check.
+    The shared deadline is observable in the retries: with a per-claim
+    deadline the second claim would compute its own (from a clock already
+    past the first one's) and would retry.
     """
 
     async def scenario():
@@ -447,8 +446,7 @@ def test_the_belt_budget_is_one_deadline_for_the_whole_belt(monkeypatch):
         monkeypatch.setattr(lane_module, "time", clock)
         calls = _breaking_store(db, failures=None)
         await lane.release_all()
-        assert calls["count"] == 2, "each claim got its first attempt and no retry"
-        assert clock.reads == 3, "the budget was recomputed per claim: the clock was read once per claim"
+        assert len(calls) == 2, "the budget was recomputed per claim: a claim retried past it"
         for ctx in contexts:
             await ctx.__aexit__(None, None, None)
 

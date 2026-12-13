@@ -2209,8 +2209,13 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     // would read as the failure happening twice.
     const lostLeaseLines = releaseLossLines();
     expect(lostLeaseLines).toHaveLength(1);
-    // And it names the row it is about.
-    expect(lostLeaseLines[0].meta).toMatchObject({ concept_id: expect.anything(), repo_id: expect.anything() });
+    // And it names the row it is about — THESE ids, not merely ids: a
+    // crossed or stale pair (the repo id and the concept id swapped, the
+    // previous job's id carried into the metadata) would still satisfy
+    // `expect.anything()`, and the operator could not correlate the line
+    // with the row it is about.
+    expect(lostLeaseLines[0].meta.concept_id).toBe(JOB.concept_id);
+    expect(lostLeaseLines[0].meta.repo_id).toBe(REPO);
     // And the operator-facing bundle ingestion log states it.
     await flushBundleLog();
     expect(bundleLogMessages().some((m) => m.includes('the release was refused (the lease was lost)'))).toBe(true);
@@ -2301,8 +2306,13 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     // would read as the failure happening twice.
     const lostLeaseLines = releaseLossLines();
     expect(lostLeaseLines).toHaveLength(1);
-    // And it names the row it is about.
-    expect(lostLeaseLines[0].meta).toMatchObject({ concept_id: expect.anything(), repo_id: expect.anything() });
+    // And it names the row it is about — THESE ids, not merely ids: a
+    // crossed or stale pair (the repo id and the concept id swapped, the
+    // previous job's id carried into the metadata) would still satisfy
+    // `expect.anything()`, and the operator could not correlate the line
+    // with the row it is about.
+    expect(lostLeaseLines[0].meta.concept_id).toBe(JOB.concept_id);
+    expect(lostLeaseLines[0].meta.repo_id).toBe(REPO);
     await flushBundleLog();
     expect(bundleLogMessages().some((m) => m.includes('the release was refused (the lease was lost)'))).toBe(true);
     expectMirrorLanded();
@@ -2377,8 +2387,13 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     // would read as the failure happening twice.
     const lostLeaseLines = releaseLossLines();
     expect(lostLeaseLines).toHaveLength(1);
-    // And it names the row it is about.
-    expect(lostLeaseLines[0].meta).toMatchObject({ concept_id: expect.anything(), repo_id: expect.anything() });
+    // And it names the row it is about — THESE ids, not merely ids: a
+    // crossed or stale pair (the repo id and the concept id swapped, the
+    // previous job's id carried into the metadata) would still satisfy
+    // `expect.anything()`, and the operator could not correlate the line
+    // with the row it is about.
+    expect(lostLeaseLines[0].meta.concept_id).toBe(JOB.concept_id);
+    expect(lostLeaseLines[0].meta.repo_id).toBe(REPO);
     await flushBundleLog();
     expect(bundleLogMessages().some((m) => m.includes('the release was refused (the lease was lost)'))).toBe(true);
     expectMirrorLanded();

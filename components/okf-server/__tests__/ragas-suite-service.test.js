@@ -1345,6 +1345,13 @@ describe('explain', () => {
     expect(doc.status).toBe('failed');
     expect(doc.error && doc.error.code).toBe('EXPLAIN_FAILED');
     expect(doc.error.message).toContain('db exploded mid-explain');
+    // A terminal doc carries NO lease (#2482): the failed explain's own
+    // stamp must not survive it.
+    const failed = Object.values(__mockDb._stores.okf_head_test_runs).find(
+      (entry) => entry.kind === 'ragas_explain' && entry.status === 'failed'
+    );
+    expect(failed).toBeDefined();
+    expect(failed.liveness).toBeNull();
   });
 
   // #2374 — the run-poll orphan-reap consults runInFlight, rescoreInFlight
@@ -1494,6 +1501,9 @@ describe('explain', () => {
     const healed = await __mockDb.collection('okf_head_test_runs').document('rx-orphan-1');
     expect(healed.status).toBe('failed');
     expect(healed.error && healed.error.code).toBe('EXPLAIN_INTERRUPTED');
+    // A terminal doc carries NO lease (#2482): the swept doc must not
+    // keep the stamp of the holder that is gone.
+    expect(healed.liveness).toBeNull();
   });
 
   // #2482 — the cross-replica lease on a running run / re-score / explain.
@@ -1564,6 +1574,8 @@ describe('explain', () => {
       __mockDb.query.mockResolvedValueOnce({ all: async () => [] });
       await svc.sweepInterruptedRuns();
       expect(__mockDb._stores['okf_head_test_runs']['rr-peer-dead'].status).toBe('failed');
+      // A terminal doc carries NO lease (#2482).
+      expect(__mockDb._stores['okf_head_test_runs']['rr-peer-dead'].liveness).toBeNull();
     });
 
     it('#2482 — the run STAMPS the lease (a peer can see this replica holds it)', async () => {

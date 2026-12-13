@@ -21,8 +21,9 @@
 //  - the LEASE PREDICATE — the clauses that decide which of those records
 //    the lease exempts.
 //  - the LEASE PAYLOAD — the key the lease is written under, and what it
-//    is written as. The rest of a payload (a failure's error vocabulary)
-//    is pinned by the test that owns that vocabulary.
+//    is written as. The REST of a payload (a failure's error vocabulary)
+//    is a different contract, and only the parts of it that a test pins
+//    are pinned.
 //
 // The comparison is CANONICAL: the clauses are compared as sets, so their
 // order carries no meaning (a disjunction and a conjunction are both
@@ -38,8 +39,7 @@
  * @returns {string} its canonical form
  */
 function canonicalPredicate(clauseList) {
-  return String(clauseList)
-    .replace(/\s+AND\s+/g, ' && ')
+  return normaliseAnd(String(clauseList))
     .split('||')
     .map((disjunct) =>
       disjunct
@@ -106,6 +106,40 @@ function statementUpdate(text) {
 }
 
 /**
+ * The AND keyword as the operator the canonical form splits on — outside
+ * a quoted literal, where the word is text and not an operator.
+ *
+ * @param {string} text the clause list
+ * @returns {string} the same text with the keyword normalised
+ */
+function normaliseAnd(text) {
+  let out = '';
+  let quote = null;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote) {
+      out += ch;
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      out += ch;
+      continue;
+    }
+    const rest = text.slice(i);
+    const keyword = /^(\s+)AND(\s+)/.exec(rest);
+    if (keyword) {
+      out += `${keyword[1]}&&${keyword[2]}`;
+      i += keyword[0].length - 1;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+/**
  * The canonical form of a payload VALUE: an object literal with its
  * entries sorted, any other text trimmed.
  *
@@ -118,7 +152,7 @@ function canonicalValue(value) {
   const inner = text.slice(1, text.lastIndexOf('}'));
   return `{ ${inner
     .split(',')
-    .map((entry) => entry.trim())
+    .map((entry) => entry.trim().replace(/\s*:\s*/, ': '))
     .sort()
     .join(', ')} }`;
 }
@@ -212,13 +246,14 @@ function requireLeasePayload(text, key, expected, what) {
  */
 function requireProjection(text, expected, what) {
   const flat = String(text).replace(/\s+/g, ' ');
-  const at = flat.indexOf('KEEP(d, [');
-  if (at < 0) {
+  const at = /KEEP\(\s*d\s*,\s*\[/.exec(flat);
+  if (!at) {
     throw new Error(`mock: the ${what} no longer projects the fields it models`);
   }
-  const close = flat.indexOf(']', at);
+  const listAt = at.index + at[0].length;
+  const close = flat.indexOf(']', listAt);
   const keys = flat
-    .slice(at + 'KEEP(d, ['.length, close)
+    .slice(listAt, close)
     .split(',')
     .map((key) => key.trim().replace(/^"|"$/g, ''))
     .sort();
@@ -236,6 +271,8 @@ module.exports = {
   canonicalPredicate,
   candidateFilter,
   leasePredicate,
+  payloadValue,
+  statementUpdate,
   requireCandidateFilter,
   requireLeasePredicate,
   requireLeasePayload,

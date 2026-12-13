@@ -11,7 +11,12 @@
 
 const os = require('os');
 const runLease = require('../lib/run-lease');
-const { requireLeasePayload, requireLeasePredicate } = require('./mocks/lease-predicate');
+const {
+  payloadValue,
+  statementUpdate,
+  requireLeasePayload,
+  requireLeasePredicate
+} = require('./mocks/lease-predicate');
 
 /**
  * The doc-borne lease predicate, WHOLE. These two statements govern the
@@ -127,12 +132,18 @@ describe('the run lease (#2482)', () => {
         const db = { query: jest.fn().mockResolvedValue({ all: async () => [] }) };
         const stop = runLease.startLeaseHeartbeat(db, 'okf_head_test_runs', 'run-1', 1000);
         jest.advanceTimersByTime(1000);
-        const refresh = db.query.mock.calls.find((call) => String(call[0]).includes('liveness: { instance'));
+        // Located by the PAYLOAD, not by literal text: the pin accepts the
+        // entries in any order, so the locator must accept them too.
+        const refresh = db.query.mock.calls.find(
+          (call) => payloadValue(statementUpdate(String(call[0])), 'liveness') !== null
+        );
         expect(refresh).toBeDefined();
         expect(refresh[1]).toMatchObject({ key: 'run-1', instance: runLease.LEASE_INSTANCE });
 
         stop();
-        const release = db.query.mock.calls.find((call) => String(call[0]).includes('liveness: null'));
+        const release = db.query.mock.calls.find(
+          (call) => payloadValue(statementUpdate(String(call[0])), 'liveness') === 'null'
+        );
         expect(release).toBeDefined();
         expect(release[1]).toMatchObject({ key: 'run-1', instance: runLease.LEASE_INSTANCE });
       } finally {

@@ -1206,7 +1206,7 @@ class AqlToSqlTranslator {
       // names the attribute.
       (/^\s*$/.test(segment.content) &&
         options[index - 1].content.trim() !== '' &&
-        !/(==|!=|<=|>=|<|>|=|,|\(|\+|-|\*|\/|\bAND|\bOR|\bNOT|\bIN)\s*$/i.test(options[index - 1].content));
+        !/(==|!=|<=|>=|<|>|=|,|\(|\+|-|\*|\/|&&|\|\||!|\bAND|\bOR|\bNOT|\bIN)\s*$/i.test(options[index - 1].content));
     if (options.slice(1).some((segment, i) => isOptionsClause(segment, i + 1))) {
       throw new AqlUnsupportedShapeError(
         'An OPTIONS clause follows a WHERE after the UPDATE target: it cannot be expressed in the SQL form.'

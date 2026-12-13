@@ -22,11 +22,11 @@ const RETIRED = [
 const OWNERS = [
   'src/host/main.js',
   'src/host/config.js',
-  'src/host/metrics.js',
+  '../shared/lib/metrics.js',
   'src/host/tracing.js',
   'src/adapters/arangodb/tracing.js',
   'src/domain/errors.js',
-  'src/host/http/middleware/metrics-middleware.js'
+  '../shared/lib/metrics-middleware.js'
 ];
 
 describe('retired compatibility shims', () => {

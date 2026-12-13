@@ -1,5 +1,5 @@
 require('./tracing');
-require('./metrics');
+require('../../shared-lib/metrics');
 require('dotenv').config();
 process.env.UV_THREADPOOL_SIZE = process.env.UV_THREADPOOL_SIZE || 128; // Increased from default 4 to support high concurrency
 const express = require('express');
@@ -13,7 +13,7 @@ const swaggerJsdoc = require('swagger-jsdoc');
 const swaggerUi = require('swagger-ui-express');
 const { logger, dbService, securityHeaders, SecurityMiddleware } = require('../../shared-lib');
 const { keycloakAuthMiddleware } = require('./http/middleware/keycloak-auth-middleware');
-const metricsMiddlewareFactory = require('./http/middleware/metrics-middleware');
+const metricsMiddlewareFactory = require('../../shared-lib/metrics-middleware');
 
 // Validate shared-lib imports
 logger.info('Validating shared-lib imports:', {

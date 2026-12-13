@@ -48,6 +48,8 @@
       "^\\.\\./shared/lib/melt$": "<rootDir>/../shared/lib/melt/index.js",
       "^\\.\\./shared/lib$": "<rootDir>/../shared/lib/index.js",
       "^\\.\\./shared-lib/tracing-background$": "<rootDir>/../shared/lib/tracing-background.js",
+      "^\\.\\./\\.\\./shared-lib/metrics$": "<rootDir>/../shared/lib/metrics.js",
+      "^\\.\\./\\.\\./shared-lib/metrics-middleware$": "<rootDir>/../shared/lib/metrics-middleware.js",
       "^\\.\\./\\.\\./shared-lib/tracing-baggage$": "<rootDir>/../shared/lib/tracing-baggage.js",
       "^\\.\\./\\.\\./shared-lib/pii-span-processor$": "<rootDir>/../shared/lib/pii-span-processor.js",
       "^\\.\\./\\.\\./shared-lib/tracing-background$": "<rootDir>/../shared/lib/tracing-background.js",

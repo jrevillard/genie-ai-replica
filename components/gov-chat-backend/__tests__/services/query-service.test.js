@@ -147,6 +147,7 @@ let mockServiceCategoryTranslationsCollection;
 let mockServiceTranslationsCollection;
 let mockQueryCategoriesCollection;
 let mockAnalyticsService;
+let retrievalConfigClient;
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -181,6 +182,9 @@ beforeEach(() => {
 
   jest.isolateModules(() => {
     queryService = require('../../services/query-service');
+    // The SAME isolated registry: the client instance query-service holds
+    // is the one a test can spy on (the producer side of the posture).
+    retrievalConfigClient = require('../../services/retrieval-config-client');
   });
 
   queryService.initialized = false;
@@ -2608,6 +2612,7 @@ describe('buildAgentCallerContext (story 2.4)', () => {
   it('hybrid engaged: the legacy graph is requested first, the OKF graphs after', () => {
     const posture = {
       available: true,
+      postureUnknown: false,
       mode: 'hybrid',
       engaged: true,
       authorizedGraphs: ['OKF_a_v1', 'OKF_b_v2'],
@@ -2622,6 +2627,7 @@ describe('buildAgentCallerContext (story 2.4)', () => {
   it('okf_only engaged: the legacy graph is never requested', () => {
     const posture = {
       available: true,
+      postureUnknown: false,
       mode: 'okf_only',
       engaged: true,
       authorizedGraphs: ['OKF_a_v1'],
@@ -2634,6 +2640,7 @@ describe('buildAgentCallerContext (story 2.4)', () => {
   it('a repo row naming a graph outside the requested set is dropped', () => {
     const posture = {
       available: true,
+      postureUnknown: false,
       mode: 'okf_only',
       engaged: true,
       authorizedGraphs: ['OKF_a_v1'],
@@ -2653,6 +2660,7 @@ describe('buildAgentCallerContext (story 2.4)', () => {
   it('a duplicate repo_id appears once (the first row wins)', () => {
     const posture = {
       available: true,
+      postureUnknown: false,
       mode: 'okf_only',
       engaged: true,
       authorizedGraphs: ['OKF_a_v1'],
@@ -2672,6 +2680,7 @@ describe('buildAgentCallerContext (story 2.4)', () => {
   it('an unengaged hybrid posture requests the legacy corpus (the corpus that answers)', () => {
     const posture = {
       available: true,
+      postureUnknown: false,
       mode: 'hybrid',
       engaged: false,
       authorizedGraphs: [],
@@ -2686,6 +2695,7 @@ describe('buildAgentCallerContext (story 2.4)', () => {
   it('the legacy mode requests the legacy corpus (the deployment has no OKF tier)', () => {
     const posture = {
       available: true,
+      postureUnknown: false,
       mode: 'legacy',
       engaged: false,
       authorizedGraphs: [],
@@ -2703,6 +2713,7 @@ describe('buildAgentCallerContext (story 2.4)', () => {
     // corpus nobody named.
     const posture = {
       available: true,
+      postureUnknown: false,
       mode: 'okf_only',
       engaged: false,
       authorizedGraphs: ['OKF_a_v1'],
@@ -2710,5 +2721,138 @@ describe('buildAgentCallerContext (story 2.4)', () => {
       authz: null
     };
     expect(queryService.buildAgentCallerContext(queryData, posture).requested_graph_names).toEqual([]);
+  });
+
+  it('a posture that could NOT be read requests NOTHING', () => {
+    // The resolver's own outage synthesis: the deployment's posture was
+    // unreadable (the upstream unreachable, a garbled body), so the
+    // composition carries a LOCAL default — `mode: 'legacy'` — and says so
+    // with `postureUnknown`. Reading it as a posture answers the run from
+    // the legacy corpus: the fail-open ADR agentic-017 D15 deletes
+    // (#2544). A posture that could not be read names NO graph.
+    const posture = {
+      available: true,
+      mode: 'legacy',
+      engaged: false,
+      postureUnknown: true,
+      authorizedGraphs: [],
+      legacyGraph: 'GRAPH',
+      authz: null
+    };
+    const context = queryService.buildAgentCallerContext(queryData, posture);
+    expect(context.requested_graph_names).toEqual([]);
+    expect(context.requested_repos).toEqual([]);
+  });
+
+  it('a posture that does not say it was read requests NOTHING', () => {
+    // The guard is fail-closed by default: only an EXPLICIT
+    // `postureUnknown: false` says the posture was read. A posture that
+    // omits the flag (a producer that forgot it, a refactor that dropped
+    // it) names no corpus — a scope that could not be read is never a
+    // wider one. Without this case the polarity could be flipped back to
+    // the permissive form with a green suite.
+    const posture = {
+      available: true,
+      mode: 'legacy',
+      engaged: false,
+      authorizedGraphs: [],
+      legacyGraph: 'GRAPH',
+      authz: null
+    };
+    expect(queryService.buildAgentCallerContext(queryData, posture).requested_graph_names).toEqual([]);
+  });
+
+  it('a posture without a bearer requests NOTHING', () => {
+    // No bearer: the authz endpoints are unreachable for such a caller, so
+    // the posture carries the legacy default instead of a read scope. It
+    // names no corpus — the request is refused, never answered from the
+    // legacy corpus.
+    const posture = {
+      available: false,
+      mode: 'legacy',
+      engaged: false,
+      postureUnknown: false,
+      authorizedGraphs: [],
+      legacyGraph: 'GRAPH',
+      authz: null
+    };
+    const context = queryService.buildAgentCallerContext(queryData, posture);
+    expect(context.requested_graph_names).toEqual([]);
+    expect(context.requested_repos).toEqual([]);
+  });
+});
+
+describe('the posture resolution → the agent scope (the producer seam)', () => {
+  // The posture is DERIVED from the client's composition here, never
+  // hand-built: a hand-built posture keeps passing even when the
+  // resolution stops consulting the client's last-known-good vocabulary —
+  // the exact regression the correction exists to close.
+  it("the last-known-good copy reaches the agent scope (the deployment's own mode)", async () => {
+    jest.spyOn(retrievalConfigClient, 'getRetrievalConfig').mockResolvedValue({
+      config: { mode: 'hybrid' },
+      source: 'bff-last-known-good',
+      synthesis_reason: 'upstream_unreachable',
+      engaged: false,
+      serving_graph_count: 0,
+      serving_graphs: [],
+      warnings: []
+    });
+    const posture = await queryService.resolveFanoutPosture({ authorization: 'Bearer x' }, { queryId: 'q1' });
+
+    expect(posture.postureUnknown).toBe(true);
+    expect(posture.postureFromLastKnownGood).toBe(true);
+    // The DEPLOYMENT's mode travelled through the resolution — not the
+    // client's local default (`legacy`), which names the same graph.
+    expect(posture.mode).toBe('hybrid');
+    expect(queryService.buildAgentCallerContext({ context: {} }, posture).requested_graph_names).toEqual(['GRAPH']);
+  });
+
+  it('the last-known-good copy of an okf_only deployment names NOTHING', async () => {
+    // The copy carries the mode, not the serving set: an `okf_only`
+    // deployment's copy names no graph (the mode excludes the legacy
+    // corpus by definition), so the run is refused — the exception never
+    // widens a deployment's scope.
+    jest.spyOn(retrievalConfigClient, 'getRetrievalConfig').mockResolvedValue({
+      config: { mode: 'okf_only' },
+      source: 'bff-last-known-good',
+      synthesis_reason: 'upstream_unreachable',
+      engaged: false,
+      serving_graph_count: 0,
+      serving_graphs: [],
+      warnings: []
+    });
+    const posture = await queryService.resolveFanoutPosture({ authorization: 'Bearer x' }, { queryId: 'q2' });
+
+    expect(posture.postureUnknown).toBe(true);
+    expect(posture.postureFromLastKnownGood).toBe(true);
+    expect(posture.mode).toBe('okf_only');
+    expect(queryService.buildAgentCallerContext({ context: {} }, posture).requested_graph_names).toEqual([]);
+  });
+
+  it('the plain local default reaches the agent scope (nothing)', async () => {
+    jest.spyOn(retrievalConfigClient, 'getRetrievalConfig').mockResolvedValue({
+      config: { mode: 'legacy' },
+      source: 'bff-fail-closed-default',
+      synthesis_reason: 'upstream_unreachable',
+      engaged: false,
+      serving_graph_count: 0,
+      serving_graphs: [],
+      warnings: []
+    });
+    const posture = await queryService.resolveFanoutPosture({ authorization: 'Bearer x' }, { queryId: 'q3' });
+
+    expect(posture.postureUnknown).toBe(true);
+    expect(posture.postureFromLastKnownGood).toBe(false);
+    expect(queryService.buildAgentCallerContext({ context: {} }, posture).requested_graph_names).toEqual([]);
+  });
+
+  it('a caller with no bearer reaches the agent scope (nothing)', async () => {
+    // The resolver's own no-bearer branch: no bearer means no per-caller
+    // scope could be resolved, and the posture carries the legacy default
+    // instead of a read scope.
+    const posture = await queryService.resolveFanoutPosture({}, { queryId: 'q4' });
+
+    expect(posture.available).toBe(false);
+    expect(queryService.buildAgentCallerContext({ context: {} }, posture).requested_graph_names).toEqual([]);
   });
 });

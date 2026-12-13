@@ -850,11 +850,14 @@ class QueryService {
    *   can still log it) passes it in; absent, one is generated here. The
    *   sticky lookup binds the caller's userId with its sessionId.
    * @returns {Promise<Object>} The posture:
-   *   `{ available, mode, engaged, warnings, postureUnknown, authorizedGraphs,
-   *      authz, stickyGraphs, legacyGraph, correlationId }`. `available` is
+   *   `{ available, mode, engaged, warnings, postureUnknown,
+   *      postureFromLastKnownGood, authorizedGraphs, authz, stickyGraphs,
+   *      legacyGraph, correlationId }`. `available` is
    *   false only when no bearer was presented (the authz endpoints are
    *   unreachable for such a caller) — the resolved fields then carry the
-   *   legacy default.
+   *   legacy default. `postureFromLastKnownGood` says the mode comes from
+   *   the client's last-known-good copy (the deployment's own mode, read at
+   *   its last successful upstream read) rather than from a local default.
    */
   async resolveFanoutPosture(authHeaders, { queryId, sessionId = null, userId = null, correlationId = null } = {}) {
     // The legacy graph the GRAPH-injection rule prepends — one computation
@@ -870,6 +873,7 @@ class QueryService {
         engaged: false,
         warnings: [],
         postureUnknown: false,
+        postureFromLastKnownGood: false,
         authorizedGraphs: [],
         authz: null,
         stickyGraphs: [],
@@ -890,6 +894,12 @@ class QueryService {
     // the deployment's posture could not be read" — read once, used by the
     // warning below and by the okf_only branch's genuine-zero-serving gate.
     const postureUnknown = retrievalConfigClient.isPostureUnknown(config);
+    // The client's own last-known-good copy: the mode the deployment
+    // published at its last successful upstream read, trusted until the
+    // client's horizon passes. It is the ONE unreadable posture that still
+    // carries the deployment's real mode — the local default (no copy
+    // survived) carries the client's own legacy mode instead.
+    const postureFromLastKnownGood = retrievalConfigClient.isLastKnownGood(config);
     logger.info('QueryService.fanout_config_resolved', {
       queryId,
       correlationId,
@@ -962,6 +972,7 @@ class QueryService {
       engaged,
       warnings,
       postureUnknown,
+      postureFromLastKnownGood,
       authorizedGraphs,
       authz,
       stickyGraphs,
@@ -1023,6 +1034,10 @@ class QueryService {
    *     at all while the fan-out is not engaged (that mode excludes the
    *     legacy corpus by definition).
    *
+   * A posture that could NOT be read names no graph either — unless it
+   * carries the deployment's last-known-good mode (the guard below) — and a
+   * posture the caller could not be resolved for names none.
+   *
    * @param {Object|null} posture - A resolveFanoutPosture result, or null.
    * @returns {string[]}
    */
@@ -1033,6 +1048,31 @@ class QueryService {
     // agentic-017 D9), so a scope that could not be read is never the
     // legacy corpus, and never any corpus at all.
     if (!posture) {
+      return [];
+    }
+    // An UNAVAILABLE posture names no graph: the caller presented no
+    // bearer, so the per-caller scope could not be resolved for it, and
+    // the posture carries the legacy default instead of a read scope. The
+    // request is refused, never answered from a corpus nobody named (ADR
+    // agentic-017 D9/D15).
+    if (posture.available === false) {
+      return [];
+    }
+    // A posture that could NOT be READ names no graph either — UNLESS it
+    // carries the deployment's own last-known-good mode: that copy WAS read
+    // (at the last successful upstream read) and stays trusted until the
+    // client's horizon passes, so its mode is the deployment's, not the
+    // client's local default. The local default (the upstream unreachable
+    // with no copy to fall back on) carries the CLIENT's legacy mode:
+    // reading it as a posture answers a run from a corpus the deployment
+    // may not even serve — the fail-open ADR agentic-017 D15 deletes
+    // (#2544).
+    //
+    // The polarity is fail-closed: only an EXPLICIT `postureUnknown:
+    // false` says the posture was read. A posture that does not say so
+    // (a producer that forgot the flag, a refactor that dropped it) names
+    // no graph — a scope that could not be read is never a wider one.
+    if (posture.postureUnknown !== false && posture.postureFromLastKnownGood !== true) {
       return [];
     }
     const legacyGraph = posture.legacyGraph || process.env.ARANGO_GRAPH_NAME || 'GRAPH';

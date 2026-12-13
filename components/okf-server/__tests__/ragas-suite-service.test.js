@@ -1469,15 +1469,16 @@ describe('explain', () => {
     // a read that also returned the terminal ones would let the sweep
     // overwrite a finished run or explain.
     //
-    // Each read is located by the KIND it selects: the read ORDER is not
-    // part of the contract (the two legs are independent), so a pin on it
-    // would refuse a statement that states the same predicate in another
-    // order. WHICH leg consumes WHICH rows is pinned by the effect test
-    // below.
+    // Each read is located by the KIND it selects: the ORDER in which the
+    // two reads are issued is not part of the contract (the legs are
+    // independent), so a pin on it would refuse a legitimate reorder.
+    // WHICH read each leg issues IS part of the contract — the effect test
+    // below pins it.
     __mockDb.query.mockResolvedValue({ all: async () => [] });
     await svc.sweepInterruptedRuns();
     const statements = __mockDb.query.mock.calls.map((call) => String(call[0]));
-    // Quote-agnostic: the statement's semantics do not depend on ' vs ".
+    // The LOCATOR is quote-agnostic (the statement's semantics do not depend on
+    // ' vs "); the pinned predicate below is still compared literally.
     const runRead = statements.find((text) => /d\.kind\s*==\s*['"]ragas_run['"]/.test(text));
     const explainRead = statements.find((text) => /d\.kind\s*==\s*['"]ragas_explain['"]/.test(text));
     expect(runRead).toBeDefined();
@@ -1663,13 +1664,20 @@ describe('explain', () => {
         sidecar_job_id: 'j-gone',
         payload: {}
       });
-      __mockDb.query.mockResolvedValueOnce({
-        all: async () => [
-          { _key: 'rr-sidecar-live', suite_key: 's1', sidecar_job_id: 'j-live' },
-          { _key: 'rr-sidecar-gone', suite_key: 's1', sidecar_job_id: 'j-gone' }
-        ]
+      // Keyed on the statement's KIND, not on the order the two reads are
+      // issued in: the read order is not part of the contract.
+      __mockDb.query.mockImplementation(async (aql) => {
+        const text = String(aql);
+        if (/d\.kind\s*==\s*['"]ragas_run['"]/.test(text)) {
+          return {
+            all: async () => [
+              { _key: 'rr-sidecar-live', suite_key: 's1', sidecar_job_id: 'j-live' },
+              { _key: 'rr-sidecar-gone', suite_key: 's1', sidecar_job_id: 'j-gone' }
+            ]
+          };
+        }
+        return { all: async () => [] };
       });
-      __mockDb.query.mockResolvedValueOnce({ all: async () => [] });
       await svc.sweepInterruptedRuns();
       expect(__mockDb._stores['okf_head_test_runs']['rr-sidecar-live'].status).toBe('running');
       // The sweep RAN and reached the rows.

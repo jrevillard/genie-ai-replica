@@ -412,9 +412,9 @@ class ArangoAdmissionLane:
         results = await asyncio.gather(
             *(self._release_claim(key, owner, deadline) for key, owner in claims), return_exceptions=True
         )
-        for result in results:
+        for (key, _), result in zip(claims, results, strict=True):
             if isinstance(result, BaseException):
-                logger.warning("the shutdown release raised for a slot: %s", result)
+                logger.warning("the shutdown release raised for slot %s: %s", key, result)
 
     async def _release_claim(self, key: str, owner: str, deadline: float) -> None:
         """Release one claim, retrying a failed write within the belt's

@@ -380,6 +380,20 @@ def test_the_run_end_release_keeps_a_failed_claim_tracked():
     asyncio.run(scenario())
 
 
+def test_a_successful_run_end_release_drops_the_tracking_entry():
+    """The other direction of the rule: a run-end release that SUCCEEDED
+    leaves no tracking entry behind (the claim is released, not tracked
+    for a retry that would never come)."""
+
+    async def scenario():
+        db, lane, contexts = await _claimed_lane()
+        await contexts[0].__aexit__(None, None, None)  # the run ends, the release succeeds
+        assert lane._held == {}, "the released claim left its tracking entry behind"
+        assert db.docs == {}, "the claim doc was removed"
+
+    asyncio.run(scenario())
+
+
 def test_the_belt_retries_a_failed_release_within_the_drain(monkeypatch):
     """The drain is the LAST chance: the belt retries the failed write
     itself (bounded), so a transient store error does not leave the slot

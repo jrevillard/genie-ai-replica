@@ -6,7 +6,7 @@ no filesystem to escape into: every name is a key in the run's state)."""
 
 import pytest
 
-from agent.run_filesystem import RunFilesystem
+from agent.run_filesystem import RunFilesystem, normalize_name
 
 
 def test_write_then_read_roundtrips_the_content():
@@ -195,6 +195,14 @@ def test_normalize_refuses_a_relative_parent_walk():
     # An ABSOLUTE parent walk still clamps to the root (the docstring's
     # promise): only a LEADING `..` in the normalized form escapes.
     assert fs.write("/../x/../y", "x") == "y"
+
+
+def test_an_unknown_subject_is_refused_by_name():
+    """The refusal type is the contract: an unknown subject raises the
+    same ``ValueError`` as a refused name, never a ``KeyError``."""
+
+    with pytest.raises(ValueError, match="unknown run-filesystem subject"):
+        normalize_name("notes.md", subject="bogus")
 
 
 @pytest.mark.parametrize("pattern", ["../*.md", "", "."], ids=["escaping", "empty", "dot"])

@@ -127,7 +127,13 @@ function createQueryStore({ getDb }) {
     },
 
     async removeQuery(queryId) {
-      return queries().remove(writableKey(queryId));
+      // The write path grades a missing document like the read: domain 404.
+      const key = writableKey(queryId);
+      try {
+        return await queries().remove(key);
+      } catch (error) {
+        throw gradeQueryDocumentError(error, key);
+      }
     },
 
     async searchQueries(criteria, { limit, offset }) {

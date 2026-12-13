@@ -157,8 +157,10 @@ describe('the loader — in a real node process', () => {
 
   function writeModule(file, kind) {
     if (kind === 'absent') return;
+    const content = MODULE_KINDS[kind];
+    if (content === undefined) throw new Error(`unknown module kind: ${kind}`);
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, MODULE_KINDS[kind]);
+    fs.writeFileSync(file, content);
   }
 
   function runLoader({ image, checkout }) {
@@ -216,37 +218,37 @@ describe('the loader — in a real node process', () => {
       name: "names the checkout module's own missing dependency, not the missing file",
       image: 'absent',
       checkout: 'broken',
-      stderr: "Cannot find module './missing-dep'"
+      stderrContains: "Cannot find module './missing-dep'"
     },
     {
       name: "names the image module's own missing dependency, not the missing file",
       image: 'broken',
       checkout: 'absent',
-      stderr: "Cannot find module './missing-dep'"
+      stderrContains: "Cannot find module './missing-dep'"
     },
     {
       name: "names the image module's own missing dependency even when the checkout copy would load",
       image: 'broken',
       checkout: 'ok',
-      stderr: "Cannot find module './missing-dep'"
+      stderrContains: "Cannot find module './missing-dep'"
     },
     {
       name: 'names the missing export when the module loads but does not export the rule',
       image: 'wrong',
       checkout: 'ok',
-      stderr: 'the shared duplicate-name rule does not export isArangoDuplicateName'
+      stderrContains: 'the shared duplicate-name rule does not export isArangoDuplicateName'
     },
     {
       name: 'names the missing export on the CHECKOUT spelling too',
       image: 'absent',
       checkout: 'wrong',
-      stderr: 'the shared duplicate-name rule does not export isArangoDuplicateName'
+      stderrContains: 'the shared duplicate-name rule does not export isArangoDuplicateName'
     }
   ];
 
-  it.each(FAILURES)('$name', ({ image, checkout, stderr }) => {
+  it.each(FAILURES)('$name', ({ image, checkout, stderrContains }) => {
     const out = runLoader({ image, checkout });
     expect(out.loaded).toBe(false);
-    expect(out.stderr).toContain(stderr);
+    expect(out.stderr).toContain(stderrContains);
   });
 });

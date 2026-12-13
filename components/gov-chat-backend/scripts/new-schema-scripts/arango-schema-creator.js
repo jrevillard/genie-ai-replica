@@ -16,11 +16,13 @@ function assertSharedRule(rule) {
 }
 
 // "The file itself is absent", as opposed to "the module loaded and its own
-// dependency is missing". Node's MODULE_NOT_FOUND message answers both, so
-// only the FIRST LINE decides: it names the module that could not be
-// resolved. The rest of the message is the require STACK, which names the
-// module that FAILED to load — matching the whole message would read every
-// broken module as a missing file and hide the real cause.
+// dependency is missing". Node's MODULE_NOT_FOUND message answers both: the
+// FIRST LINE names the module that could not be resolved, the rest is the
+// require STACK. The needle is the EXACT quoted specifier, and node's stack
+// lines quote ABSOLUTE paths — so the specifier appears on the first line
+// only. The first-line read is therefore belt-and-braces: it keeps the rule
+// true if the needle is ever loosened to a bare substring, which a stack
+// line WOULD match.
 function isMissingModule(err, specifier) {
   if (!err || err.code !== 'MODULE_NOT_FOUND') return false;
   return String(err.message || '')

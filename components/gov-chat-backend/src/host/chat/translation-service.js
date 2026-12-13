@@ -7,7 +7,7 @@ const { createRedisCacheClient } = require('../../adapters/redis/cache-client');
 const CpuTranslateBackend = require('../../adapters/cpu-translation/translation');
 const GpuTranslateBackend = require('../../adapters/vllm/translation');
 const { normalizeInlineSpacing } = require('../../domain/translation/markdown-normalize');
-const { planTranslationUnits, applyTranslations, flattenBatches } = require('../../domain/translation/markdown-units');
+const { planTranslationUnits, applyTranslations } = require('../../domain/translation/markdown-units');
 const { translationCacheKey } = require('../../domain/translation/translation-cache-key');
 const { UnsupportedLanguageError } = require('../../domain/translation/unsupported-language');
 const { languageForLog } = require('../../domain/translation/language-log');
@@ -86,11 +86,7 @@ class TranslationService {
       this.cacheClient = createRedisCacheClient();
       // The port's surface; `on`/`options` are the concrete adapter's extras
       // this transitional wiring still reads.
-      for (const method of CACHE_PORT_MEMBERS) {
-        if (typeof this.cacheClient[method] !== 'function') {
-          throw new TypeError(`cacheClient connector does not implement the cache-client port (${method})`);
-        }
-      }
+      assertPort(this.cacheClient, 'cache-client', CACHE_PORT_MEMBERS);
       logger.info(
         `[TRANSLATION-CONFIG] Cache connecting to Redis at ${this.cacheClient.options?.host}:${this.cacheClient.options?.port}`
       );
@@ -607,7 +603,7 @@ class TranslationService {
         const translatedBatches = await Promise.all(translationPromises);
 
         // Flatten the array of arrays back into a single array
-        const translatedTexts = flattenBatches(translatedBatches);
+        const translatedTexts = translatedBatches.flat();
 
         const duration = Date.now() - startTime;
         logger.info(

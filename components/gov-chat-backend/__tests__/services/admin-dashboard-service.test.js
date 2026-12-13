@@ -995,15 +995,15 @@ describe('AdminDashboardService', () => {
       const logContent = '[INFO] normal log\n[ERROR] error log\n';
       mockFs.readFile.mockResolvedValueOnce(logContent);
 
-      // Query order: MAU now, monthly snapshot, the monthly upsert, previous
-      // MAU, query stats, last month's query stats, the daily upsert.
+      // Query order: the parallel reads (MAU now, monthly snapshot, previous
+      // MAU, query stats, last month's query stats) then the two upserts.
       mockDb.query
         .mockResolvedValueOnce(createMockCursor([2]))
         .mockResolvedValueOnce(createMockCursor([{ uptime: 99.5, errorRate: 2.5 }]))
-        .mockResolvedValueOnce(createMockCursor([{ updated: true, key: 'm1' }]))
         .mockResolvedValueOnce(createMockCursor([1]))
         .mockResolvedValueOnce(createMockCursor([{ avgTime: 150, count: 10 }]))
         .mockResolvedValueOnce(createMockCursor([{ avgTime: 100, count: 5 }]))
+        .mockResolvedValueOnce(createMockCursor([{ updated: true, key: 'm1' }]))
         .mockResolvedValueOnce(createMockCursor([{ updated: true, key: 'd1' }]));
 
       mockFs.statfs.mockResolvedValueOnce({
@@ -1051,10 +1051,10 @@ describe('AdminDashboardService', () => {
       mockDb.query
         .mockResolvedValueOnce(createMockCursor([4])) // MAU now: the aggregate's number
         .mockResolvedValueOnce(createMockCursor([{ uptime: 99, errorRate: 1 }])) // monthly snapshot
-        .mockResolvedValueOnce(createMockCursor([{ updated: true, key: 'm1' }])) // monthly upsert
         .mockResolvedValueOnce(createMockCursor([2])) // MAU previous window
         .mockResolvedValueOnce(createMockCursor([{ avgTime: 100, count: 5 }]))
         .mockResolvedValueOnce(createMockCursor([{ avgTime: 100, count: 5 }]))
+        .mockResolvedValueOnce(createMockCursor([{ updated: true, key: 'm1' }])) // monthly upsert
         .mockResolvedValueOnce(createMockCursor([{ updated: true, key: 'd1' }])); // daily upsert
 
       mockFs.statfs.mockResolvedValueOnce({
@@ -1070,7 +1070,7 @@ describe('AdminDashboardService', () => {
       // The windows are chained, not swapped: the current one starts where the
       // previous one ends, and the current one has an open upper bound.
       const [, current] = mockDb.query.mock.calls[0];
-      const [, previous] = mockDb.query.mock.calls[3];
+      const [, previous] = mockDb.query.mock.calls[2];
       expect(current.endDate).toBeNull();
       expect(current.startDate).toBe(previous.endDate);
       expect(previous.startDate < current.startDate).toBe(true);
@@ -1082,10 +1082,10 @@ describe('AdminDashboardService', () => {
       mockDb.query
         .mockResolvedValueOnce(createMockCursor([])) // MAU now
         .mockResolvedValueOnce(createMockCursor([])) // monthly snapshot
-        .mockResolvedValueOnce(createMockCursor([])) // the monthly upsert
         .mockResolvedValueOnce(createMockCursor([])) // MAU previous
         .mockResolvedValueOnce(createMockCursor([{ avgTime: 0, count: 0 }])) // query stats
         .mockResolvedValueOnce(createMockCursor([])) // last month's query stats
+        .mockResolvedValueOnce(createMockCursor([])) // the monthly upsert
         .mockResolvedValueOnce(createMockCursor([])); // the daily upsert
 
       mockFs.statfs.mockResolvedValueOnce({

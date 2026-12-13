@@ -81,15 +81,4 @@ function applyTranslations(edges, translations) {
   return edges.map((edge, index) => edge.lead + (translations[index] || '') + edge.trail);
 }
 
-/**
- * Flattens the translated batches back into the nodes' order. The invariant
- * this keeps is the one batching promises: a contiguous partition, flattened
- * in batch order, is the original order.
- * @param {string[][]} batches
- * @returns {string[]}
- */
-function flattenBatches(batches) {
-  return batches.flat();
-}
-
-module.exports = { intoBatches, planTranslationUnits, applyTranslations, flattenBatches };
+module.exports = { intoBatches, planTranslationUnits, applyTranslations };

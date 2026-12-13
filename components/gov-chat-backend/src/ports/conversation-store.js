@@ -88,8 +88,6 @@
 // @property {(folderId: string, userKey: string) => Promise<boolean>} hasFolderAccess
 // @property {(conversationId: string, userKey: string) => Promise<boolean>} hasConversationAccess
 //   Whether the user holds the edge to that folder / conversation.
-// @property {(conversationId: string) => Promise<Object|null>} findConversationFolderEdge
-//   The folder membership of a conversation, whatever the folder, or null.
 // @property {(folderId: string, conversationId: string) => Promise<Object|null>} findFolderConversation
 //   The membership edge of that conversation in that folder, or null.
 // @property {(membership: {folderId: string, conversationId: string, addedBy: string}) => Promise<Object>} saveFolderConversation

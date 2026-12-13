@@ -18,6 +18,21 @@ const CHAT_HISTORY_METHODS = [
   'appendQueryToConversation'
 ];
 
+/**
+ * The service's public API for turning a finished query into a conversation.
+ *
+ * @typedef {Object} ConversationFromQueryResult
+ * @property {Object} conversation - the created conversation document
+ * @property {Object} userMessage - the user's first message
+ * @property {Object} [assistantMessage] - present when a response text was given
+ *
+ * @typedef {Object} ChatHistoryApi
+ * @property {(queryId: string, userId: string, options?: Object) => Promise<ConversationFromQueryResult>} createConversationFromQuery
+ * @property {(queryId: string, conversationId: string, messageId: string, options?: {responseType?: string, confidenceScore?: number}) => Promise<Object>} linkQueryToConversation
+ *   The service owns the defaults (responseType 'primary', confidence 1.0) and returns the stored edge as is; callers forward options untouched.
+ * @property {(queryId: string, userId: string) => Promise<Array|{forbidden: true}|null>} findMessagesForQuery
+ *   (array on success, { forbidden: true } when the query belongs to another user, null when it does not exist)
+ */
 class ChatHistoryService {
   constructor() {
     if (ChatHistoryService.instance) {

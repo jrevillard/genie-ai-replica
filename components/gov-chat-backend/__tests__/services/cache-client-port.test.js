@@ -28,7 +28,7 @@ describe('TranslationService cache-client port', () => {
 
     jest.isolateModules(() => {
       expect(() => require('../../src/host/chat/translation-service')).toThrow(
-        new RegExp(`cache-client port \\(${missing}\\)`)
+        new RegExp(`cache-client does not implement the port \\(${missing}\\)`)
       );
     });
   });

@@ -379,6 +379,10 @@ describe('CpuTranslateBackend', () => {
         // on a translation that could never arrive (#2610).
         const translatePromise = backend.translate(['Hello'], 'en', 'fr');
         const settled = translatePromise.catch((error) => error);
+        // The bound is armed: a timer that never fires would leave this
+        // promise pending forever, and the failure would surface as a
+        // test TIMEOUT (a minute of silence) instead of a fast red.
+        expect(jest.getTimerCount()).toBe(1);
 
         jest.advanceTimersByTime(TRANSLATION_TIMEOUT_MS);
 

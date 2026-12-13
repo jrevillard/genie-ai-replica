@@ -351,7 +351,10 @@ scope applies again — a `legacy` or `hybrid` deployment names its legacy corpu
 `okf_only` one names nothing — never a wider one. The bound is unchanged: the
 exception re-permits only what the deployment published at its last
 successful upstream read, and the agent's own intersection keeps the run
-inside it.
+inside it. The refusal covers the OUTAGE synthesis (the upstream
+unreachable, a garbled body). The 403 synthesis — the caller holds no okf
+scope — stays a by-design default, because for such a caller the legacy
+corpus IS the correct posture; the gap that leaves is recorded as #2682.
 
 **D16 — The resumed segment links to its origin.** The resumed run's fresh `queries`
 doc carries `resumed_from: <origin queryId>` (additive). The second doc is legitimate

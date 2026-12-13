@@ -2,8 +2,8 @@
 // emits: it must carry the same name the OTel resource carries
 // (`service.name`), or the backend's instruments and its traces are two
 // services and can never be correlated (#2519). The two read ONE constant
-// (tracing.js), and this test pins that constant and the resource's binding
-// to it.
+// (tracing.js), and this test pins that constant and the two bindings to
+// it.
 
 jest.mock('@opentelemetry/api', () => ({
   metrics: {
@@ -16,6 +16,16 @@ const path = require('path');
 const { metrics } = require('@opentelemetry/api');
 const { getMeter } = require('../metrics');
 const { SERVICE_NAME } = require('../tracing');
+
+/** A source file with its COMMENTS stripped: a commented-out or
+ *  trailing-decoy binding is dead code, and dead code must never satisfy
+ *  a gate. */
+function readSource(relativePath) {
+  return fs
+    .readFileSync(path.resolve(__dirname, relativePath), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*\/\/.*$/gm, '');
+}
 
 describe('the backend meter scope', () => {
   beforeEach(() => {
@@ -44,11 +54,18 @@ describe('the backend meter scope', () => {
     // in `components/shared/lib` (another component's). The binding is
     // therefore asserted where it is written: the resource's `service.name`
     // must be the shared constant, or the resource and the meter scope
-    // drift apart again — the exact defect #2519 fixed. The match is
-    // anchored to the start of a line: a commented-out or trailing-decoy
-    // binding is dead code, and dead code must not satisfy the gate.
-    const source = fs.readFileSync(path.resolve(__dirname, '../tracing.js'), 'utf8');
+    // drift apart again — the exact defect #2519 fixed.
+    const source = readSource('../tracing.js');
 
     expect(source).toMatch(/^\s*\[ATTR_SERVICE_NAME\]:\s*\bSERVICE_NAME\b/m);
+  });
+
+  it('is read from that constant by the meter scope itself', () => {
+    // The value alone is not the identity: a meter scope that hard-codes
+    // 'backend' would agree with the resource today and drift from it on
+    // the next rename. Both sides must READ the one constant.
+    const source = readSource('../metrics.js');
+
+    expect(source).toMatch(/getMeter\(\s*SERVICE_NAME\s*,/);
   });
 });

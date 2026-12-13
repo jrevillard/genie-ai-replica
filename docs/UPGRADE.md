@@ -258,13 +258,11 @@ exception: for the five minutes the backend still trusts its last-known-good
 copy (the mode the deployment published at its last successful read), a
 `legacy` or `hybrid` deployment keeps answering from its legacy corpus.
 
-**Manual step required** for a deployment that serves the agent and expects
-the legacy corpus to answer during an okf-server outage:
-
-- **Operational**: keep the okf-server reachable. A deployment that WANTS
-  the legacy corpus to answer through an outage must read the posture as
-  known — the refusal is the safe direction, and it is the deployment's own
-  posture that cannot be read.
+No manual step: the refusal is the safe direction (the deployment's own
+posture could not be read), and the chat path answers from the legacy corpus
+as it always did. A deployment that WANTS the agent to answer through an
+okf-server outage has no knob for it — the refusal lasts as long as the
+posture stays unreadable.
 
 The chat path is unchanged: the legacy retriever still answers from the
 legacy corpus, as it always did. The agentic branch is dark by default

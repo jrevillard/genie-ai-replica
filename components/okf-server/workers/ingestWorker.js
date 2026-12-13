@@ -623,6 +623,56 @@ async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}
 }
 
 /**
+ * What the release did, in the operator-facing words. The logger line and
+ * the bundle ingestion log state it next to the counter, so the three
+ * surfaces agree on what the cycle did.
+ * @param {'landed'|'refused'|'unknown'} release
+ * @returns {string} the clause to append (empty when the release landed)
+ */
+function releaseClause(release) {
+  if (release === 'refused') return ' — the release was refused (the lease was lost)';
+  if (release === 'unknown') return ' — the claim release could not be executed (the write state is unknown)';
+  return '';
+}
+
+/**
+ * Release the claim and COUNT the cycle under the outcome it really had.
+ *
+ * The counter states what HAPPENED, like the log: a REFUSED release (the
+ * lease was lost — another replica owns the row) did not do what the cycle
+ * was about to record, and counting it as that would hide the loss. A
+ * release that could not be EXECUTED (an ArangoDB outage — the query threw)
+ * leaves the write's state UNKNOWN: that is not a lost lease, and counting
+ * it as one would mask the outage as a lease loss. The cycle then keeps its
+ * own outcome.
+ *
+ * @param {object} db
+ * @param {string} repoId
+ * @param {string} conceptId
+ * @param {{instance: string, nonce: string}} owner the lease token
+ * @param {string} outcome the cycle's own outcome bucket
+ * @param {object} [patch] the release's patch
+ * @returns {Promise<'landed'|'refused'|'unknown'>} what the release did
+ */
+async function _releaseAndCount(db, repoId, conceptId, owner, outcome, patch = {}) {
+  try {
+    const released = await _releaseClaim(db, repoId, conceptId, owner, patch);
+    recordJob(released ? outcome : 'lease_lost', repoId);
+    return released ? 'landed' : 'refused';
+  } catch (err) {
+    // The write's state is unknown (an outage) — the cycle keeps its outcome.
+    // The failure is NOT swallowed: every drain failure reaches the log.
+    logger.error('Ingest worker: the claim release could not be executed (the write state is unknown)', {
+      repo_id: repoId,
+      concept_id: conceptId,
+      error: err && err.message
+    });
+    recordJob(outcome, repoId);
+    return 'unknown';
+  }
+}
+
+/**
  * The claim stamp counted the attempt, but the kick was REFUSED (dataprep
  * 429) — no ingest work happened. Un-count it while clearing the claim, so
  * the poison-pill reaper (>= OKF_INGEST_WORKER_MAX_CLAIMS REAL attempts)
@@ -1304,23 +1354,26 @@ async function _processOneJob() {
       }
     } catch (err) {
       const intent = job.last_good_index_at ? 're-index retract' : 'pre-POST retract';
-      logger.warn(`Ingest worker: ${intent} failed (aborting cycle, will retry): [${conceptId}] ${err.message}`);
+      const release = await _releaseAndCount(db, job.repo_id, conceptId, job.worker_claimed_by, 'error', {
+        last_worker_error: `${intent} failed: ${err.message}`.slice(0, 500),
+        next_attempt_after: nextAttemptAfter(job.ingest_attempts)
+      });
+      // The operator log states what the release did, like the two kick
+      // paths — one vocabulary, one surface per audience.
+      logger.warn(
+        `Ingest worker: ${intent} failed (aborting cycle, will retry): [${conceptId}] ${err.message}` +
+          releaseClause(release),
+        { concept_id: conceptId }
+      );
+      // The ingestion log states it too — the operator-facing surface says
+      // what the counter says.
       writeBundleIngestionLog(
         job.repo_id,
         conceptId,
         'WARN',
         'System',
-        `${intent} failed (aborting cycle, will retry): ` + err.message
+        `${intent} failed (aborting cycle, will retry): ` + err.message + releaseClause(release)
       );
-      try {
-        await _releaseClaim(db, job.repo_id, conceptId, job.worker_claimed_by, {
-          last_worker_error: `${intent} failed: ${err.message}`.slice(0, 500),
-          next_attempt_after: nextAttemptAfter(job.ingest_attempts)
-        });
-      } catch {
-        /* best-effort */
-      }
-      recordJob('error', job.repo_id);
       return { outcome: 'retract_failed', concept_id: conceptId };
     }
 
@@ -1389,57 +1442,59 @@ async function _processOneJob() {
       // updated_at) so claimNextJob's SORT updated_at ASC advances to the NEXT
       // concept next cycle — a poison concept must never starve the queue
       // head-of-line. The row stays 'parsed' and is retried on a later cycle.
-      try {
-        // §5.5 kick backoff — REVIEW FIX #3: axios THROWS on every real 4xx/
-        // 5xx (default validateStatus), so this catch sees BOTH. Park only a
-        // real 5xx (dataprep failing) or a transport error (no response at
-        // all); a 4xx is a deterministic rejection — prompt retry preserves
-        // the reaper's attempt accounting for it (the "5xx-only" gate in the
-        // non-200 branch below is for non-throwing 2xx-shaped bodies only).
-        const errStatus = err && err.response && err.response.status;
-        const parked = errStatus == null || errStatus >= 500 ? nextAttemptAfter(job.ingest_attempts) : null;
-        await _releaseClaim(db, job.repo_id, conceptId, job.worker_claimed_by, {
-          last_worker_error: `dataprep POST failed: ${err.message}`.slice(0, 500),
-          // CLEAR the claim (live-fixed 2026-09-03): the touch above moves
-          // the row to the FIFO BACK, so its legitimate retry is the whole
-          // queue away — but the reaper measures claim age. A stale claim
-          // on an errored row is NOT a lost drain; returning it to the
-          // unclaimed pool lets a lane re-claim it long before the grace
-          // window. (Live: 10 healthy rows dead-lettered after dataprep
-          // was briefly not-ready at worker start.)
-          ...(parked ? { next_attempt_after: parked } : {})
-        });
-      } catch {
-        /* best-effort — the error log below still records it */
-      }
-      recordJob('error', job.repo_id);
-      logger.error('Ingest worker: dataprep POST failed', { concept_id: conceptId, error: err.message });
+      // §5.5 kick backoff — REVIEW FIX #3: axios THROWS on every real 4xx/
+      // 5xx (default validateStatus), so this catch sees BOTH. Park only a
+      // real 5xx (dataprep failing) or a transport error (no response at
+      // all); a 4xx is a deterministic rejection — prompt retry preserves
+      // the reaper's attempt accounting for it (the "5xx-only" gate in the
+      // non-200 branch below is for non-throwing 2xx-shaped bodies only).
+      const errStatus = err && err.response && err.response.status;
+      const parked = errStatus == null || errStatus >= 500 ? nextAttemptAfter(job.ingest_attempts) : null;
+      const release = await _releaseAndCount(db, job.repo_id, conceptId, job.worker_claimed_by, 'error', {
+        last_worker_error: `dataprep POST failed: ${err.message}`.slice(0, 500),
+        // CLEAR the claim (live-fixed 2026-09-03): the touch above moves
+        // the row to the FIFO BACK, so its legitimate retry is the whole
+        // queue away — but the reaper measures claim age. A stale claim
+        // on an errored row is NOT a lost drain; returning it to the
+        // unclaimed pool lets a lane re-claim it long before the grace
+        // window. (Live: 10 healthy rows dead-lettered after dataprep
+        // was briefly not-ready at worker start.)
+        ...(parked ? { next_attempt_after: parked } : {})
+      });
+      logger.error('Ingest worker: dataprep POST failed' + releaseClause(release), {
+        concept_id: conceptId,
+        error: err.message
+      });
       // DIRECTIVE (David, 2026-09-04): EVERY drain failure reaches the
       // ingestion log — silent catch-and-continue is banned in the drain path.
-      writeBundleIngestionLog(job.repo_id, conceptId, 'ERROR', 'System', 'dataprep kick failed: ' + err.message);
-      return { outcome: 'error', concept_id: conceptId, error: err.message };
-    }
-    if (kick.status !== 200 && kick.status !== 202) {
-      try {
-        // §5.5 kick backoff: only a 5xx dataprep parks the row (the service
-        // is failing) — a 4xx is a deterministic rejection, prompt retry
-        // preserves the reaper's attempt accounting for it.
-        const parked = kick.status >= 500 ? nextAttemptAfter(job.ingest_attempts) : null;
-        await _releaseClaim(db, job.repo_id, conceptId, job.worker_claimed_by, {
-          last_worker_error: `dataprep status ${kick.status}`.slice(0, 500),
-          ...(parked ? { next_attempt_after: parked } : {})
-        });
-      } catch {
-        /* best-effort */
-      }
-      recordJob('error', job.repo_id);
-      logger.error('Ingest worker: dataprep rejected', { concept_id: conceptId, status: kick.status });
       writeBundleIngestionLog(
         job.repo_id,
         conceptId,
         'ERROR',
         'System',
-        'dataprep rejected the concept (status ' + kick.status + ')'
+        'dataprep kick failed: ' + err.message + releaseClause(release)
+      );
+      return { outcome: 'error', concept_id: conceptId, error: err.message };
+    }
+    if (kick.status !== 200 && kick.status !== 202) {
+      // §5.5 kick backoff: only a 5xx dataprep parks the row (the service
+      // is failing) — a 4xx is a deterministic rejection, prompt retry
+      // preserves the reaper's attempt accounting for it.
+      const parked = kick.status >= 500 ? nextAttemptAfter(job.ingest_attempts) : null;
+      const release = await _releaseAndCount(db, job.repo_id, conceptId, job.worker_claimed_by, 'error', {
+        last_worker_error: `dataprep status ${kick.status}`.slice(0, 500),
+        ...(parked ? { next_attempt_after: parked } : {})
+      });
+      logger.error('Ingest worker: dataprep rejected' + releaseClause(release), {
+        concept_id: conceptId,
+        status: kick.status
+      });
+      writeBundleIngestionLog(
+        job.repo_id,
+        conceptId,
+        'ERROR',
+        'System',
+        'dataprep rejected the concept (status ' + kick.status + ')' + releaseClause(release)
       );
       return { outcome: 'error', concept_id: conceptId, error: `dataprep status ${kick.status}` };
     }

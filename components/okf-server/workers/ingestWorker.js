@@ -670,6 +670,29 @@ function releaseLossReason(release) {
 }
 
 /**
+ * The counter bucket for a DEFERRAL site whose release did not land.
+ *
+ * A REFUSED release lost the lease (another replica owns the row now): the
+ * loss is the fact, and the site's own bucket would hide it. A release with
+ * NO lease token was never attempted: nothing was written, no lease was
+ * lost, and the defer did NOT land either — so it gets its own bucket
+ * rather than the site's (which means "the park landed") and rather than
+ * 'lease_lost' (which would claim a loss that never happened) (#2632).
+ *
+ * An UNEXECUTABLE release (the query threw) still counts as a loss here:
+ * that site's outcome shape is #2598's, still open.
+ *
+ * @param {'landed'|'refused'|'unknown'|'no_token'} release
+ * @param {string} ownBucket the site's own bucket ('deferred' / 'deferred_live')
+ * @returns {string} the bucket the cycle is counted under
+ */
+function deferralBucket(release, ownBucket) {
+  if (release === 'no_token') return 'release_not_attempted';
+  if (release === 'landed') return ownBucket;
+  return 'lease_lost';
+}
+
+/**
  * Release the claim and COUNT the cycle under the outcome it really had.
  *
  * The counter states what HAPPENED, like the log: a REFUSED release (the
@@ -1298,12 +1321,10 @@ async function _processOneJob() {
       // lease was lost — another replica owns the row) did not extend the
       // park, and recording it as a defer would hide the loss. A release
       // with NO lease token was never attempted (nothing written, nothing
-      // lost): that is not a lease loss, so the cycle keeps its own bucket
-      // (#2632). An unexecutable release still counts as a loss here — that
-      // shape is #2598's, still open.
+      // lost, and the park did not extend either): its own bucket, so
+      // 'deferred' keeps meaning "the park landed" (#2632).
       const extended = release === 'landed';
-      const lost = release === 'refused' || release === 'unknown';
-      recordJob(lost ? 'lease_lost' : 'deferred', job.repo_id);
+      recordJob(deferralBucket(release, 'deferred'), job.repo_id);
       logger.info(
         extended
           ? 'Ingest worker: expired park re-probed ALIVE — extending defer (no retract/re-kick)'
@@ -1366,11 +1387,8 @@ async function _processOneJob() {
         // (the lease was lost) did not defer this row — another replica owns
         // it — and counting it as a defer would hide the loss. A release
         // with NO lease token was never attempted (nothing written, nothing
-        // lost): that is not a lease loss, so the cycle keeps its own bucket
-        // (#2632). An unexecutable release still counts as a loss here — that
-        // shape is #2598's, still open.
-        const lost = release === 'refused' || release === 'unknown';
-        recordJob(lost ? 'lease_lost' : 'deferred_live', job.repo_id);
+        // lost, and the row was not deferred): its own bucket (#2632).
+        recordJob(deferralBucket(release, 'deferred_live'), job.repo_id);
         return { outcome: 'deferred_live', concept_id: conceptId };
       }
     }
@@ -1631,11 +1649,9 @@ async function _processOneJob() {
           // The log and the counter state what HAPPENED: a refused release
           // (the lease was lost — another replica owns the row) did not park
           // the row. A release with NO lease token was never attempted
-          // (nothing written, nothing lost): that is not a lease loss, so
-          // the cycle keeps its own bucket (#2632). An unexecutable release
-          // still counts as a loss here — that shape is #2598's, still open.
-          const lost = release === 'refused' || release === 'unknown';
-          recordJob(lost ? 'lease_lost' : 'deferred', job.repo_id);
+          // (nothing written, nothing lost, and the row was not parked
+          // either): its own bucket (#2632).
+          recordJob(deferralBucket(release, 'deferred'), job.repo_id);
           logger.info(
             parked
               ? 'Ingest worker: window expired but dataprep task ALIVE — deferred, no retract/re-kick'

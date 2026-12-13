@@ -132,6 +132,21 @@ describe('graph-lifecycle-service (versioned serving graph)', () => {
     expect(mockDb.createGraph).not.toHaveBeenCalled();
   });
 
+  test('an EMPTY created graph still gets a definition — the content test asks about EXISTENCE (#2664)', async () => {
+    // The member collections were CREATED but hold no document: dataprep's
+    // ensure-graph creates them at the FIRST kick, and the drain can fail
+    // right after. The production content test asks whether the collections
+    // EXIST, so it answers "the repo has content" — and the definition is
+    // recreated for a graph with zero documents. That is the bare shell the
+    // "born at ingest" comment forbids; tracked as #2664. This pins the
+    // behaviour AS IT STANDS, so the fix has a pin to turn green.
+    const DRAFT = 'OKF_kenya-government-services_v3';
+    for (const s of SUFFIXES) mockDb.createCollection(DRAFT + s);
+    const out = await promoteGraph(repoDoc({ lifecycle_state: 'retracted' }));
+    expect(out).toBe('OKF_kenya-government-services_v2');
+    expect(mockDb.createGraph).toHaveBeenCalled();
+  });
+
   test('promoteGraph tolerates the edge rewrite hitting MISSING collections (1203 — the settle wedge, 2026-11-03)', async () => {
     // A never-ingested repo (every concept failed before dataprep created
     // anything): the endpoint rewrite queries edge collections that DO NOT

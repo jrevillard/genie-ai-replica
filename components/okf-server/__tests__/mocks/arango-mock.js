@@ -27,26 +27,30 @@ function createMockDb() {
 
   function handleFor(name) {
     if (handles[name]) return handles[name];
-    const store = () => (stores[name] = stores[name] || {});
+    // The handle's OWN name is mutable: the driver rebinds it on a rename
+    // (arangojs collection.js:184-187 — `this._name = newName`), so a
+    // write through a renamed handle lands in the RENAMED collection.
+    const state = { name };
+    const store = () => (stores[state.name] = stores[state.name] || {});
     const handle = {
-      exists: jest.fn(async () => !!stores[name]),
+      exists: jest.fn(async () => !!stores[state.name]),
       create: jest.fn(async () => {
-        stores[name] = stores[name] || {};
+        stores[state.name] = stores[state.name] || {};
       }),
       ensureIndex: jest.fn(async () => {}),
       save: jest.fn(async (doc) => {
         const s = store();
         const k = doc._key || doc.repo_id || `k${++counter}`;
-        s[k] = { ...doc, _key: k, _id: `${name}/${k}`, _rev: '1' };
+        s[k] = { ...doc, _key: k, _id: `${state.name}/${k}`, _rev: '1' };
         return { ...s[k] };
       }),
       firstExample: jest.fn(async (ex) => {
-        const s = stores[name];
+        const s = stores[state.name];
         const found = s && Object.values(s).find((d) => Object.keys(ex).every((k) => d[k] === ex[k]));
         return found ? { ...found } : null;
       }),
       document: jest.fn(async (k) => {
-        const s = stores[name];
+        const s = stores[state.name];
         if (!s || !s[k]) {
           const e = new Error('not found');
           e.code = 404;
@@ -56,7 +60,7 @@ function createMockDb() {
         return { ...s[k] };
       }),
       update: jest.fn(async (k, patch) => {
-        const s = stores[name];
+        const s = stores[state.name];
         if (!s || !s[k]) {
           const e = new Error('not found');
           e.code = 404;
@@ -67,7 +71,7 @@ function createMockDb() {
         return { ...s[k] };
       }),
       replace: jest.fn(async (k, doc, opts) => {
-        const s = stores[name];
+        const s = stores[state.name];
         if (!s || !s[k]) {
           const e = new Error('not found');
           e.code = 404;
@@ -86,7 +90,7 @@ function createMockDb() {
           throw e;
         }
         const nextRev = String((Number(s[k]._rev) || 1) + 1);
-        s[k] = { ...doc, _key: k, _id: `${name}/${k}`, _rev: nextRev };
+        s[k] = { ...doc, _key: k, _id: `${state.name}/${k}`, _rev: nextRev };
         return { ...s[k] };
       }),
       indexes: jest.fn(async () => []),
@@ -94,7 +98,8 @@ function createMockDb() {
         // The server renames a collection: the source must EXIST (empty or
         // not) and the target must NOT (the server refuses a duplicate
         // name).
-        if (!stores[name]) {
+        const from = state.name;
+        if (!stores[from]) {
           const e = new Error('not found');
           e.code = 404;
           e.errorNum = 1204;
@@ -105,29 +110,27 @@ function createMockDb() {
           e.code = 409;
           throw e;
         }
-        stores[newName] = stores[name];
-        delete stores[name];
-        // Both names' cached handles are STALE: the source handle still
-        // closes over the old name, and the target's handle (if any) closes
-        // over the target. Dropping them makes the next lookup build a
-        // handle bound to the name it was asked for — so the collection
-        // exists under its NEW name and not under the old one (#2616: the
-        // existence answer must be about the name asked).
-        delete handles[name];
-        delete handles[newName];
+        stores[newName] = stores[from];
+        delete stores[from];
+        // The handle FOLLOWS the rename (the driver's own rule): it now
+        // addresses the renamed collection, so a write through it lands in
+        // the new one — and the old name answers "no such collection".
+        state.name = newName;
+        delete handles[from];
+        handles[newName] = handle;
       }),
       drop: jest.fn(async () => {
-        if (!stores[name]) {
+        if (!stores[state.name]) {
           const e = new Error('not found');
           e.code = 404;
           e.errorNum = 1204;
           throw e;
         }
-        delete stores[name];
-        delete handles[name];
+        delete stores[state.name];
+        delete handles[state.name];
       }),
       remove: jest.fn(async (key) => {
-        const s = stores[name];
+        const s = stores[state.name];
         if (!s || !s[key]) {
           const e = new Error('not found');
           e.code = 404;

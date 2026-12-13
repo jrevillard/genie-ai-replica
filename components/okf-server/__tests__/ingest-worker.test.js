@@ -2576,6 +2576,52 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     expect(buckets).not.toContain('deferred');
   });
 
+  test('a token-less park-extension release is NOT counted as a lost lease', async () => {
+    // The claim's projection did not carry the owner (a row stamped by a
+    // build whose projection dropped it): the release cannot be expressed,
+    // so NOTHING was written and NO lease was lost. The park did not extend
+    // either — so the cycle is not counted as a defer ('deferred' means the
+    // park landed) and not as a lost lease (no lease was lost): its own
+    // bucket states what happened (#2632).
+    process.env.OKF_CLAIM_STRATEGY = 'fair';
+    try {
+      programQueries(
+        {
+          job: {
+            repo_id: REPO,
+            concept_id: 'parked-no-token',
+            graph_name: `OKF_${REPO}`,
+            frontmatter: {},
+            body: '# p',
+            next_attempt_after: new Date(Date.now() - 1000).toISOString(), // the park EXPIRED
+            worker_claimed_by: { instance: 'host:1' } // the owner WITHOUT its nonce
+          },
+          repo_in_flight: 0,
+          repo_queue_depth: 1,
+          claim_wait_ms: 1
+        },
+        [{ index_status: 'indexed', chunk_count: 1 }]
+      );
+      authedAxios.post.mockImplementation(async (url) => {
+        if (String(url).includes('/v1/dataprep/task_status')) return { status: 200, data: { alive: true } };
+        return { status: 200 };
+      });
+      const res = await worker._processOneJob();
+      expect(res.outcome).toBe('deferred');
+      const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
+      expect(buckets).toContain('release_not_attempted');
+      expect(buckets).not.toContain('lease_lost');
+      expect(buckets).not.toContain('deferred');
+      // And the log names the real cause — the missing token, never a lost
+      // lease.
+      const info = logger.info.mock.calls.map((c) => String(c[0]));
+      expect(info.some((m) => m.includes('the defer did NOT land') && m.includes('no lease token'))).toBe(true);
+      expect(info.some((m) => m.includes('the lease was lost'))).toBe(false);
+    } finally {
+      delete process.env.OKF_CLAIM_STRATEGY;
+    }
+  });
+
   test('a refused stale-reclaim defer does NOT claim the row was deferred', async () => {
     // The stale-reclaim path probes dataprep before touching anything: a
     // LIVE task means the lane defers instead of retracting. When the

@@ -42,9 +42,15 @@ describe("the arango mock — the collection existence model (the server's)", ()
 
   test('a rename moves an EXISTING collection — the source must exist, the target must not', async () => {
     await db.createCollection('okf_from');
-    await expect(db.collection('okf_from').rename('okf_to')).resolves.toBeUndefined();
+    const handle = db.collection('okf_from');
+    await expect(handle.rename('okf_to')).resolves.toBeUndefined();
     expect(await db.collection('okf_to').exists()).toBe(true);
     expect(await db.collection('okf_from').exists()).toBe(false);
+    // The handle FOLLOWS the rename (the driver's own rule): a write
+    // through it lands in the renamed collection.
+    await handle.save({ _key: 'k1' });
+    expect(db._stores.okf_to.k1).toBeDefined();
+    expect(db._stores.okf_from).toBeUndefined();
     // The target must NOT exist: the server refuses a duplicate name.
     await db.createCollection('okf_other');
     await expect(db.collection('okf_other').rename('okf_to')).rejects.toThrow('duplicate name');

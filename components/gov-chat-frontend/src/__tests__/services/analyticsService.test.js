@@ -98,6 +98,27 @@ describe('analyticsService', () => {
       });
     });
 
+    describe('calculateTimeSeriesParams', () => {
+      it.each([
+        ['daily', { interval: 'hourly', startDate: '2026-05-19', endDate: '2026-05-19' }],
+        ['weekly', { interval: 'daily', startDate: '2026-05-13', endDate: '2026-05-19' }],
+        ['monthly', { interval: 'daily', startDate: '2026-04-20', endDate: '2026-05-19' }],
+        ['all-time', { interval: 'monthly', startDate: '2020-01-01', endDate: '2026-05-19' }]
+      ])('maps %s onto its interval and date range', (period, expected) => {
+        expect(analyticsService.calculateTimeSeriesParams(period, '2026-05-19')).toEqual(expected);
+      });
+
+      it('anchors on today when no date is given', () => {
+        const today = new Date().toISOString().split('T')[0];
+
+        expect(analyticsService.calculateTimeSeriesParams('daily')).toEqual({
+          interval: 'hourly',
+          startDate: today,
+          endDate: today
+        });
+      });
+    });
+
     describe('getUniqueUsersCount', () => {
       it('fetches unique users count', async () => {
         mockGet.mockResolvedValue({ data: { value: 234 } });

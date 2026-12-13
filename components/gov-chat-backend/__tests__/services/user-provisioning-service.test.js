@@ -1,5 +1,12 @@
 'use strict';
 
+// The CACHE and CONCURRENCY contract: cache hits and revalidation, TTL/epoch
+// behaviour, erasure racing an in-flight provision, the post-UPSERT re-check,
+// and the Keycloak reactivation gate. The base UPSERT/claims-mapping contract
+// lives in the sibling suite __tests__/user-provisioning-service.test.js (a
+// different, lighter harness). Add a case to the suite whose harness can
+// express it; do not replay it in both.
+
 require('../setup-env');
 
 jest.mock('dotenv', () => ({ config: jest.fn() }));

@@ -10,13 +10,18 @@ function freshService() {
   return require('../../src/host/chat/query-service');
 }
 
-const { QUERY_STORE_METHODS } = require('../../src/host/chat/query-service');
-
+// The port's methods, spelled out rather than read from the production
+// export: the fake is the test's own statement of the contract, so a method
+// dropped from the port cannot silently disappear from the fake too.
 function fakeStore(overrides = {}) {
-  // Derived from the one list: a method added to the port shows here too.
+  const ok = () => jest.fn().mockResolvedValue({ _key: 'q1' });
   return {
-    ...Object.fromEntries(QUERY_STORE_METHODS.map((method) => [method, jest.fn().mockResolvedValue({ _key: 'q1' })])),
-    ...overrides,
+    saveQuery: ok(),
+    updateQuery: ok(),
+    findQuery: ok(),
+    removeQuery: ok(),
+    searchQueries: ok(),
+    findInspectorQueries: ok(),
     ...overrides
   };
 }

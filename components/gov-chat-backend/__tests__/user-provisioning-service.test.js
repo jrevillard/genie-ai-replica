@@ -1,5 +1,13 @@
 'use strict';
 
+// The BASE provisioning contract: the UPSERT create/update paths, JIT-managed
+// field preservation, soft-delete reactivation, role/claim mapping and the
+// erasure tombstone. The cache revalidation, the erasure races and the
+// Keycloak reactivation gate live in the sibling suite
+// __tests__/services/user-provisioning-service.test.js (a different harness on
+// purpose: it needs the cache and the Keycloak helper wired). Add a case to
+// the suite whose harness can express it; do not replay it in both.
+//
 // Mock shared-lib
 const mockQuery = jest.fn();
 const mockDb = {
@@ -577,19 +585,6 @@ describe('userProvisioningService', () => {
       const upsertCall = mockQuery.mock.calls[2][0]; // no email → no legacy lookup
       expect(upsertCall.values[1].roles).toEqual([]); // newDoc
       expect(upsertCall.values[2].roles).toEqual([]); // updateDoc
-    });
-
-    it('should throw when UPSERT returns no result', async () => {
-      mockCursor.next.mockResolvedValue(undefined);
-
-      const decoded = {
-        ...mockJwtPayload,
-        iss_sub: ISS_SUB
-      };
-
-      await expect(userProvisioningService.provisionUser(decoded)).rejects.toThrow(
-        'User provisioning returned no result'
-      );
     });
 
     it('should throw when UPSERT returns result without new', async () => {

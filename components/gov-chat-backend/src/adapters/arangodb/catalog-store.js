@@ -538,14 +538,24 @@ function createCatalogStore({ getDb }) {
       `)
           );
 
+          // The service removal is guarded by the null check: a dangling
+          // edge (its service gone out-of-band) must not abort the cascade.
+          // The FILTER precedes the REMOVE it guards.
           await trx.step(() =>
             db.query(aql`
         FOR edge IN categoryServices
           FILTER edge._from == ${categoryId}
           LET service = DOCUMENT(edge._to)
-          REMOVE edge IN categoryServices
+          FILTER service != null
           REMOVE service IN services
-        FILTER service != null
+      `)
+          );
+
+          await trx.step(() =>
+            db.query(aql`
+        FOR edge IN categoryServices
+          FILTER edge._from == ${categoryId}
+          REMOVE edge IN categoryServices
       `)
           );
 

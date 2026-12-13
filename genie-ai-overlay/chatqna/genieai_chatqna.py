@@ -801,8 +801,8 @@ def _preserve_instruction(source_lang_name: str | None) -> str:
     name = source_lang_name if source_lang_name else "the source language"
     return (
         f"Any passage that is not in {name} is in the text on purpose "
-        f"(quoted statutes, foreign-language names, terms of art). Translate ONLY the "
-        f"{name} text; copy every passage in another language through "
+        f"(quoted statutes, foreign-language names, terms of art). "
+        f"Translate ONLY the text that is in {name}; copy every passage in another language through "
         f"verbatim, unchanged, in its original script."
     )
 
@@ -4196,7 +4196,9 @@ class ChatQnAService:
             f"CRITICAL: You MUST output ONLY in {target_name} ({target_code}). "
             f"{not_output} "
             f"{_preserve_instruction(source_name)} "
-            f"{script_clause}\n"
+            f"{script_clause}"
+            f"(That verbatim passthrough is the only exception to the "
+            f"output-language and script rules above.)\n"
             f"Produce only the {target_name} translation, without any additional "
             f"explanations or commentary. {request}:\n\n\n{text}"
             f"<end_of_turn>\n<start_of_turn>model\n"
@@ -4561,7 +4563,9 @@ class ChatQnAService:
                 f"Translate the following text to {target_lang} "
                 f"(ISO 639-1 code: {canonical_code}). {note} "
                 f"Only output the translated text, nothing else. "
-                f"{_preserve_instruction(chunk_source_name)}"
+                f"{_preserve_instruction(chunk_source_name)} "
+                f"(That verbatim passthrough is the only exception to the "
+                f"output-only rule above.)"
                 f"\n\nText: {text}\n\nTranslation:"
             )
         translated = await _translate_prompt(prompt, translategemma, translation_model_id)

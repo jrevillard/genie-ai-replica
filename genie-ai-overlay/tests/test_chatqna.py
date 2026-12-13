@@ -1927,16 +1927,24 @@ class TestTranslationHelpers:
     # ------------------------------------------------------------------
 
     def test_preserve_instruction_mirrors_the_canonical_wording(self):
+        # the FULL sentence, pinned: the JS module
+        # (components/gov-chat-backend/services/translation/preserve-instruction.js)
+        # is the canonical wording origin; fragment asserts let wording
+        # drift (or a malformed sentence) past green.
         text = chatqna_module._preserve_instruction("English")
-        assert "English" in text
-        assert "on purpose" in text
-        assert "verbatim" in text
-        assert "ONLY" in text
+        assert text == (
+            "Any passage that is not in English is in the text on purpose "
+            "(quoted statutes, foreign-language names, terms of art). "
+            "Translate ONLY the text that is in English; copy every passage in another language through "
+            "verbatim, unchanged, in its original script."
+        )
 
     def test_preserve_instruction_falls_back_without_a_source_name(self):
         text = chatqna_module._preserve_instruction(None)
         assert "the source language" in text
         assert "verbatim" in text
+        # the fallback must not double the article ("the the source")
+        assert "the the" not in text
 
     def test_build_translategemma_prompt_carries_the_preserve_instruction(self):
         svc = create_chatqna_service()
@@ -1948,6 +1956,9 @@ class TestTranslationHelpers:
         assert "on purpose" in prompt
         assert "verbatim" in prompt
         assert "English" in prompt
+        # the output-only + script rules above would otherwise contradict
+        # the passthrough; the prompt must name the exception
+        assert "exception" in prompt
 
     def test_build_translategemma_prompt_preserve_without_a_known_source(self):
         # a source the map does not key is not named; the instruction still
@@ -1990,6 +2001,7 @@ class TestTranslationHelpers:
         sent = str(payload)
         assert "on purpose" in sent
         assert "verbatim" in sent
+        assert "exception" in sent
 
     @pytest.mark.asyncio
     async def test_history_prompt_carries_the_preserve_instruction(self):

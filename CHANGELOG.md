@@ -114,7 +114,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   chat-answer path) carry the same preserve sentence too (#2627), mirroring the canonical
   wording this MR established.
   `TRANSLATION_LOGIC_VERSION` bumps 3 → 4 — cached translations from the old whole-text
-  prompt are never served again (the permanent cache keys on it; version-3 entries are
+  prompt are never served again (the backend's permanent translation cache keys on it — the
+  streamed chat path keeps no such cache; version-3 entries are
   orphaned, not deleted, per the cache policy).
 
 - **The CAP-1 identity join reads through okf-server** (#2412, ADR-017 D12). The

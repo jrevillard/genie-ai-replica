@@ -287,7 +287,7 @@ describe('TranslationService', () => {
         translate: mockGpuTranslate
       }));
 
-      await expect(svc.selectBackend()).rejects.toThrow('does not implement the translation port');
+      await expect(svc.selectBackend()).rejects.toThrow('does not implement the port');
       expect(CpuTranslateBackend).not.toHaveBeenCalled();
       expect(svc.backend).toBeNull();
     });

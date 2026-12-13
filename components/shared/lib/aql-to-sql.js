@@ -1119,9 +1119,11 @@ class AqlToSqlTranslator {
    */
   _whereExpression(body) {
     // The OPTIONS clause's AQL syntax is `OPTIONS { … }`: an attribute named
-    // `options` (`options == 1`) is not one.
+    // `options` (`options == 1`) is not one. Every segment after the first
+    // is checked - a mid-expression `options` splits the body too
+    // (`options == 1 OPTIONS { … }` -> ['', '== 1', '{ … }']).
     const options = this._splitClauses(body, ['OPTIONS']);
-    if (options.length > 1 && /^\s*\{/.test(options[1].content)) {
+    if (options.slice(1).some((segment) => /^\s*\{/.test(segment.content))) {
       throw new AqlUnsupportedShapeError(
         'An OPTIONS clause follows a WHERE after the UPDATE target: it cannot be expressed in the SQL form.'
       );

@@ -1175,6 +1175,15 @@ const testSuite = [
     expectedSql: `UPDATE users SET x = 1 WHERE options == 1`
   },
   {
+    description: '[#2577-11] a real OPTIONS after an options attribute is still refused (#2577)',
+    // The attribute splits the body too: the guard must check every
+    // segment, not only the first one after the split.
+    aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users WHERE options == 1 OPTIONS { ignoreErrors: true }`,
+    expectedError: 'OPTIONS clause follows a WHERE',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
     description: '[#2577-10] an OPTIONS after a post-RETURN WHERE is refused too (#2577)',
     aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users RETURN AFTER WHERE u.a == 1 OPTIONS { ignoreErrors: true }`,
     expectedError: 'OPTIONS clause follows a WHERE',

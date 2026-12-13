@@ -1074,7 +1074,7 @@ describe('adapters/arangodb conversation-store', () => {
     await expect(store.findQuery('q2')).rejects.toMatchObject({ code: 'ECONNREFUSED' });
   });
 
-  it('removes a folder graph in one transaction, reparenting or not', async () => {
+  it('removes a folder graph in one transaction, reparenting its children', async () => {
     const db = fakeDb();
     const folders = { remove: jest.fn().mockResolvedValue(undefined) };
     db.collection = jest.fn((name) => {
@@ -1085,11 +1085,18 @@ describe('adapters/arangodb conversation-store', () => {
     db.beginTransaction = jest.fn().mockResolvedValue(trx);
     const store = createConversationStore({ getDb: () => db });
 
-    await store.deleteFolderGraph({ folderId: 'folders/f1', linkKeys: ['e1', 'e2'] });
+    await store.deleteFolderGraph({ folderId: 'folders/f1' });
 
     const templates = db.query.mock.calls.map(([template]) => template);
-    const links = templates.find((template) => template.query.includes('FILTER edge._key IN @'));
-    expect(links.bindVars).toMatchObject({ value0: ['e1', 'e2'] });
+    // Every membership edge FROM the folder goes: a key list read before the
+    // transaction goes stale, and an edge added meanwhile would survive as a
+    // dangling edge to a removed folder.
+    const links = templates.find((template) => template.query.includes('REMOVE edge IN folderConversations'));
+    expect(links.query).toContain('FILTER edge._from == @');
+    expect(Object.values(links.bindVars)).toContain('folders/f1');
+    expect(db.beginTransaction).toHaveBeenCalledWith({
+      write: expect.arrayContaining(['folders', 'userFolders', 'folderConversations'])
+    });
     const userEdges = templates.find((template) => template.query.includes('REMOVE edge IN userFolders'));
     expect(Object.values(userEdges.bindVars)).toContain('folders/f1');
     const reparent = templates.find((template) => template.query.includes('parentFolderId: null'));

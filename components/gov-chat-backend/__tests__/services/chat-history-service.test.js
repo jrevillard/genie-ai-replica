@@ -596,9 +596,9 @@ describe('ChatHistoryService', () => {
 
         await chatHistoryService.deleteFolder('folder-1', 'user-1', true, 'key-9');
 
-        // The transaction reparents whatever is still attached, so the call
-        // carries only the link keys.
-        expect(graph).toHaveBeenLastCalledWith({ folderId: 'folder-1', linkKeys: [] });
+        // The transaction reparents whatever is still attached and sweeps the
+        // folder's own membership edges, so the call carries only the folder.
+        expect(graph).toHaveBeenLastCalledWith({ folderId: 'folder-1' });
       });
 
       it('should throw ForbiddenError when user lacks permission', async () => {
@@ -1209,12 +1209,17 @@ describe('ChatHistoryService', () => {
       expect(result.success).toBe(true);
       expect(result.conversationLinksDeleted).toBe(3);
 
-      // The links are removed in one query, by key set.
+      // The folder's membership edges are swept in one query, by source.
       const linkRemoval = mockDb.query.mock.calls
         .map(([template]) => template)
-        .find((template) => template.strings && template.strings.join('').includes('FILTER edge._key IN'));
+        .find(
+          (template) =>
+            template.strings &&
+            template.strings.join('').includes('FILTER edge._from') &&
+            template.strings.join('').includes('REMOVE edge IN folderConversations')
+        );
       expect(linkRemoval).toBeDefined();
-      expect(linkRemoval.values.flat()).toEqual(expect.arrayContaining(['fc-1', 'fc-2', 'fc-3']));
+      expect(linkRemoval.values.flat()).toContain('folders/folder-1');
 
       // Verify folders.remove called once for the folder itself
       expect(mockFolders.remove).toHaveBeenCalledWith('folder-1');

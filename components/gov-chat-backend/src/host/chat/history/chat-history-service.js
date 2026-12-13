@@ -903,10 +903,9 @@ class ChatHistoryService {
       }
 
       // One transaction owns the folder's own removal; nothing runs inside it.
-      await this.conversationStore.deleteFolderGraph({
-        folderId,
-        linkKeys: conversationLinks.map((link) => link.edgeKey)
-      });
+      // The graph delete sweeps the folder's membership edges itself, so a
+      // link added after the read above cannot survive as a dangling edge.
+      await this.conversationStore.deleteFolderGraph({ folderId });
 
       logger.info(`Folder ${folderId} deleted with ${conversationLinks.length} conversation links`);
 

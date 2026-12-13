@@ -947,6 +947,11 @@ class AqlToSqlTranslator {
         }
         if (afterCollect) {
           postCollectLets.push({ letVar, translatedExpr });
+        } else if (updateParts) {
+          // A LET after an UPDATE cannot be carried into the UPDATE
+          // statement, and dropping it silently would lose it (#2577
+          // review).
+          throw new AqlUnsupportedShapeError('A LET clause after an UPDATE cannot be expressed in the SQL form.');
         } else {
           postWithClauses.push(`${letVar} = ${translatedExpr}`);
         }
@@ -1065,21 +1070,31 @@ class AqlToSqlTranslator {
 
     if (type === 'update' && updateParts.collection) {
       // SQL clause order, once: UPDATE <coll> SET <pairs> WHERE <filters>
-      // ORDER BY / LIMIT <RETURN>. The filters are the FILTER clauses
+      // <ORDER BY / LIMIT> <RETURN>. The filters are the FILTER clauses
       // (wherever they were written) and the WHERE after the target
       // collection; each is parenthesized before the AND join so an OR
-      // inside one keeps its meaning.
+      // inside one keeps its meaning. The loop variable's prefix is
+      // stripped from the whole statement (SET values included), but
+      // never from inside a string literal.
       const allFilters = updateParts.filters.concat(updateReturnPlan.extraFilters);
       const joined = allFilters.length > 1 ? allFilters.map((part) => `(${part})`).join(' AND ') : allFilters.join('');
-      const whereClause = joined
-        ? ` WHERE ${this._replaceOutsideLiterals(
-            joined,
-            new RegExp(`(?<![\\w.])${escapeRegExp(varName)}\\.`, 'g'), // nosemgrep: eslint.detect-non-literal-regexp
-            () => ''
-          )}`
-        : '';
-      finalSql = `UPDATE ${updateParts.collection} SET ${updateParts.setSql}${whereClause}${updateParts.tail}${updateReturnPlan.returnSql}`;
+      const whereClause = joined ? ` WHERE ${joined}` : '';
+      finalSql = this._replaceOutsideLiterals(
+        `UPDATE ${updateParts.collection} SET ${updateParts.setSql}${whereClause}${updateParts.tail}${updateReturnPlan.returnSql}`,
+        new RegExp(`(?<![\\w.])${escapeRegExp(varName)}\\.`, 'g'), // nosemgrep: eslint.detect-non-literal-regexp
+        () => ''
+      );
     } else {
+      // An UPDATE clause that could not be assembled (no `IN <coll>`, no
+      // `WITH` payload) leaves the statement the SELECT it was: the
+      // filters it collected are put back, in order, so none is lost
+      // (#2577 review).
+      if (updateParts) {
+        for (const filter of updateParts.filters) {
+          finalSql += ` WHERE ${filter}`;
+        }
+        finalSql += updateParts.tail;
+      }
       if (groupByClause) {
         finalSql += groupByClause;
       }
@@ -1137,12 +1152,18 @@ class AqlToSqlTranslator {
    * @returns {string} the filter expression
    */
   _whereExpression(body) {
-    // The OPTIONS clause is `OPTIONS { … }` (or a bind variable): an
-    // attribute named `options` (`options == 1`) followed by an operator
-    // is not one. Every segment after the first is checked - a
-    // mid-expression `options` splits the body too.
+    // The OPTIONS clause is `OPTIONS { … }`, `OPTIONS :bind` or a bare
+    // `OPTIONS`: an attribute named `options` (`options == 1`, `a ==
+    // options`) is not one. Every segment after the first is checked - a
+    // mid-expression `options` splits the body too - and an EMPTY segment
+    // counts only when the text before it does not end with an operator
+    // (`a == options` is an operand, `a == 1 OPTIONS` is the clause).
     const options = this._splitClauses(body, ['OPTIONS']);
-    if (options.slice(1).some((segment) => /^\s*(\{|:\w+|$)/.test(segment.content))) {
+    const isOptionsClause = (segment, index) =>
+      /^\s*\{/.test(segment.content) ||
+      /^\s*:\w+\s*$/.test(segment.content) ||
+      (/^\s*$/.test(segment.content) && !/(==|!=|<=|>=|<|>|=|,|\(|\+|-|\*|\/)\s*$/.test(options[index - 1].content));
+    if (options.slice(1).some((segment, i) => isOptionsClause(segment, i + 1))) {
       throw new AqlUnsupportedShapeError(
         'An OPTIONS clause follows a WHERE after the UPDATE target: it cannot be expressed in the SQL form.'
       );
@@ -1172,16 +1193,24 @@ class AqlToSqlTranslator {
       // A WHERE written after the RETURN token is still a filter of the
       // statement: the RETURN is not the end of the clause list.
       const lead = content.match(/^(OLD|NEW|BEFORE|AFTER)(?:\s+WHERE\s+(.+))?$/i);
-      if (!lead) {
+      if (lead) {
+        returnSql = /^(OLD|BEFORE)$/i.test(lead[1]) ? ' RETURN BEFORE' : ' RETURN AFTER';
+        if (lead[2]) extraFilters.push(this._translateExpression(this._whereExpression(lead[2])));
+      } else {
         // An UPDATE statement does not project, so a RETURN expression
-        // has no SQL reading - dropping it silently would lose a filter
-        // or an OPTIONS written after it (#2577 review).
+        // has no SQL reading: the projection is dropped (a pre-existing
+        // defect of the whole family, filed) but the filter written
+        // after it still applies, and the update itself must still run.
+        const where = content.match(/\bWHERE\s+(.+)$/i);
+        if (where) extraFilters.push(this._translateExpression(this._whereExpression(where[1])));
+      }
+      if (/\bOPTIONS\b/i.test(content)) {
+        // An OPTIONS changes how the write behaves (ignoreErrors, keepNull):
+        // silently dropping it would change the write's meaning.
         throw new AqlUnsupportedShapeError(
-          `A RETURN after an UPDATE must be OLD/NEW (or BEFORE/AFTER): '${content}' has no SQL reading.`
+          `An OPTIONS after an UPDATE RETURN cannot be expressed: '${content}' has no SQL reading.`
         );
       }
-      returnSql = /^(OLD|BEFORE)$/i.test(lead[1]) ? ' RETURN BEFORE' : ' RETURN AFTER';
-      if (lead[2]) extraFilters.push(this._translateExpression(this._whereExpression(lead[2])));
     }
     return { returnSql, extraFilters };
   }

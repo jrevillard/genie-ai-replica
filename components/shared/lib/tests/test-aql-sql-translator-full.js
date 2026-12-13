@@ -1209,7 +1209,7 @@ const testSuite = [
     // The assembly no longer re-splits the statement: the ORDER BY is a
     // clause of its own, never inside the WHERE.
     aql: `FOR u IN users FILTER u.a == 1 SORT u.b FILTER u.c == 2 UPDATE u WITH { x: 1 } IN users`,
-    expectedSql: `UPDATE users SET x = 1 WHERE (a == 1) AND (c == 2) ORDER BY u.b`
+    expectedSql: `UPDATE users SET x = 1 WHERE (a == 1) AND (c == 2) ORDER BY b`
   },
   {
     description: '[#2577-13] a LIMIT written after the trailing WHERE stays after the WHERE (#2577)',
@@ -1227,16 +1227,14 @@ const testSuite = [
     expectedSql: `UPDATE users SET x = (FOR o IN others UPDATE o WITH { y: 1 } IN others RETURN AFTER) RETURN BEFORE`
   },
   {
-    description: '[#2577-16] a RETURN expression after an UPDATE is refused, not dropped (#2577)',
+    description: '[#2577-16] a post-RETURN WHERE still filters when the RETURN expression is dropped (#2577)',
     aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users RETURN { a: u.a } WHERE k == 1`,
-    expectedError: 'must be OLD/NEW',
-    expectedErrorStatus: 400,
-    expectedErrorCode: 'aql_unsupported_shape'
+    expectedSql: `UPDATE users SET x = 1 WHERE k == 1`
   },
   {
     description: '[#2577-17] an OPTIONS after an UPDATE RETURN is refused, not dropped (#2577)',
     aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users RETURN OLD OPTIONS { ignoreErrors: true }`,
-    expectedError: 'must be OLD/NEW',
+    expectedError: 'OPTIONS after an UPDATE RETURN',
     expectedErrorStatus: 400,
     expectedErrorCode: 'aql_unsupported_shape'
   },

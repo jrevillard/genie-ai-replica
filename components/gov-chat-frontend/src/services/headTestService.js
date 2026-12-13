@@ -12,7 +12,7 @@
  *   GET  /okf/repos/:id/frontmatter/history            — 1-8d save history
  *   POST /okf/repos/:id/frontmatter/revert             — 1-8d revert (admin)
  *
- * Error surface: httpService rejections carry the server envelope in
+ * Error surface: api-client rejections carry the server envelope in
  * err.data ({error, message}) — callers map to {ok, code, message}.
  */
 

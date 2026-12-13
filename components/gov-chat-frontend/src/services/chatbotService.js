@@ -92,7 +92,7 @@ export default {
     };
 
     // #1820 (dead SSO session on the chat surface): the stream rides native
-    // fetch, not the axios instance — its 401s never reach httpService's
+    // fetch, not the axios instance — its 401s never reach the http adapter's
     // 401→refresh→escalate interceptor, so a session past its wall surfaced
     // as endless processing errors with no login bounce. The same contract,
     // applied here: ONE silent refresh on a 401, one retried stream, then

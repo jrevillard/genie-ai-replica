@@ -5,7 +5,7 @@
  *
  * Bug fix: studioService originally called `apiClient.read('/api/okf/...')`,
  * producing `…/api/api/okf/...` against the backend. The convention everywhere
- * else in the codebase is no `/api` prefix — apiClient.baseUrl already ends
+ * else in the codebase is no `/api` prefix — the api base URL already ends
  * with `/api`. These tests pin the convention.
  *
  * Story 10.5: all three draft operations moved onto the repo resource at
@@ -25,14 +25,13 @@ const mockGet = jest.fn();
 const mockPut = jest.fn();
 const mockDelete = jest.fn();
 
-jest.mock('@/adapters/http', () => ({
-  read: (...args) => mockGet(...args),
-  replace: (...args) => mockPut(...args),
-  remove: (...args) => mockDelete(...args),
-  create: jest.fn(),
-  amend: jest.fn(),
-  urlFor: (path) => '/api' + path
-}));
+jest.mock('@/adapters/http', () =>
+  require('@/__tests__/helpers/httpAdapterMock').createHttpAdapterMock({
+    read: (...args) => mockGet(...args),
+    replace: (...args) => mockPut(...args),
+    remove: (...args) => mockDelete(...args)
+  })
+);
 
 const studioService = require('@/services/studioService').default;
 

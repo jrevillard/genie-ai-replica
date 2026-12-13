@@ -11,7 +11,7 @@
  * the TOP-LEVEL `/okf/studio_drafts/:id` (repo id LAST). No okf-server
  * version ever served it, so no compat alias exists.
  *
- * Error mapping (httpService rejects a PLAIN OBJECT `{ status, data, message }`,
+ * Error mapping (the api client rejects a PLAIN OBJECT `{ status, data, message }`,
  * never an Error — hence `err.data?.error` for the backend code). The
  * classification lives in ONE place, classifyDraftError:
  *   404 REPO_NOT_FOUND  the repo is gone / soft-deleted / outside the

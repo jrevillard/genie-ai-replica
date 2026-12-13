@@ -19,12 +19,7 @@
 import modelConfigService from '@/services/modelConfigService';
 import apiClient from '@/adapters/http';
 
-jest.mock('@/adapters/http', () => ({
-  __esModule: true,
-  default: { read: jest.fn(), create: jest.fn(), amend: jest.fn(), remove: jest.fn() },
-  replace: jest.fn(),
-  urlFor: (path) => '/api' + path
-}));
+jest.mock('@/adapters/http', () => require('@/__tests__/helpers/httpAdapterMock').createHttpAdapterMock());
 
 const ENVELOPE = {
   configs: [

@@ -157,7 +157,7 @@ const adminDashboardService = {
       // degraded}` uniformly — a previous shape dropped `services`, and on
       // error the admin filter dropdown rendered empty while the success
       // path populated it. The real error is deferred to the toast
-      // (httpService.handleResponseError already fires
+      // (handleResponseError in adapters/http/axios-instance already fires
       // notificationService.error); the synthetic envelope keeps the
       // dashboard tile well-formed during a VL outage.
       //

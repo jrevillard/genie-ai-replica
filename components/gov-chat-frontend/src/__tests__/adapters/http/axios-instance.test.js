@@ -1,5 +1,10 @@
 'use strict';
 
+// The http adapter's own contract, driven through the instance it builds:
+// the interceptors registered on the axios instance are the only surface a
+// caller has, so the tests invoke the handlers the instance carries instead
+// of reaching into the module's internals.
+
 const mockSigninSilent = jest.fn();
 const mockLogin = jest.fn();
 const mockGetAccessToken = jest.fn();
@@ -26,12 +31,13 @@ jest.mock('@/services/notificationService', () => ({
   }
 }));
 
-const mockAxiosInstance = {
-  defaults: { headers: { common: {} } },
-  interceptors: {
-    request: { use: jest.fn() },
-    response: { use: jest.fn() }
-  }
+// The instance is callable (it is the retry target the response interceptor
+// closes over) and carries the two interceptor registries.
+const mockAxiosInstance = jest.fn();
+mockAxiosInstance.defaults = { headers: { common: {} } };
+mockAxiosInstance.interceptors = {
+  request: { use: jest.fn() },
+  response: { use: jest.fn() }
 };
 
 jest.mock('axios', () => ({
@@ -39,7 +45,7 @@ jest.mock('axios', () => ({
   default: { create: jest.fn(() => mockAxiosInstance) }
 }));
 
-import { createAxiosInstance, handleResponseError, parseAuthError } from '@/adapters/http/axios-instance';
+import { createAxiosInstance } from '@/adapters/http/axios-instance';
 import notificationService from '@/services/notificationService';
 
 function createErrorResponse(status, data = {}, config = { headers: {} }) {
@@ -62,24 +68,32 @@ function createEnvelopeError(status, data = {}) {
 }
 
 describe('createAxiosInstance', () => {
+  let addAccessToken;
+  let handleResponseError;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockSigninSilent.mockReset();
+    mockLogin.mockReset();
+    mockGetAccessToken.mockReset();
+    mockGetUser.mockReset();
+    mockAxiosInstance.mockReset();
+
+    createAxiosInstance();
+    addAccessToken = mockAxiosInstance.interceptors.request.use.mock.calls[0][0];
+    handleResponseError = mockAxiosInstance.interceptors.response.use.mock.calls[0][1];
+  });
+
   it('registers the auth and error interceptors and the JSON content type', () => {
     const instance = createAxiosInstance();
 
     expect(instance).toBe(mockAxiosInstance);
     expect(mockAxiosInstance.defaults.headers.common['Content-Type']).toBe('application/json');
-    expect(mockAxiosInstance.interceptors.request.use).toHaveBeenCalledTimes(1);
-    expect(mockAxiosInstance.interceptors.response.use).toHaveBeenCalledTimes(1);
+    expect(mockAxiosInstance.interceptors.request.use).toHaveBeenCalledTimes(2);
+    expect(mockAxiosInstance.interceptors.response.use).toHaveBeenCalledTimes(2);
   });
 
   describe('request interceptor', () => {
-    let addAccessToken;
-
-    beforeEach(() => {
-      jest.clearAllMocks();
-      createAxiosInstance();
-      addAccessToken = mockAxiosInstance.interceptors.request.use.mock.calls[0][0];
-    });
-
     it('adds the Bearer token from the auth service', () => {
       mockGetAccessToken.mockReturnValue('test-token-123');
 
@@ -108,178 +122,164 @@ describe('createAxiosInstance', () => {
       expect(config.headers.Authorization).toBe('Bearer test-token');
     });
   });
-});
 
-describe('handleResponseError', () => {
-  let retry;
+  describe('response interceptor', () => {
+    it('refreshes the token once on a 401 and retries with it', async () => {
+      mockSigninSilent.mockResolvedValue({ access_token: 'refreshed-token' });
+      mockAxiosInstance.mockResolvedValue({ data: { success: true } });
+      const originalRequest = { headers: {} };
 
-  beforeEach(() => {
-    jest.clearAllMocks();
-    retry = jest.fn().mockResolvedValue({ data: { success: true } });
-  });
+      const result = await handleResponseError(createErrorResponse(401, {}, originalRequest));
 
-  it('refreshes the token once on a 401 and retries with it', async () => {
-    mockSigninSilent.mockResolvedValue({ access_token: 'refreshed-token' });
-    const originalRequest = { headers: {} };
-
-    const result = await handleResponseError(createErrorResponse(401, {}, originalRequest), retry);
-
-    expect(mockSigninSilent).toHaveBeenCalledTimes(1);
-    expect(originalRequest.headers.Authorization).toBe('Bearer refreshed-token');
-    expect(retry).toHaveBeenCalledWith(originalRequest);
-    expect(result.data).toEqual({ success: true });
-  });
-
-  it('does not retry more than once', async () => {
-    const error = createErrorResponse(401, {}, { headers: {}, _retryCount: 1 });
-
-    await expect(handleResponseError(error, retry)).rejects.toMatchObject({ status: 401 });
-    expect(mockSigninSilent).not.toHaveBeenCalled();
-  });
-
-  it('escalates when the retry rejects with an envelope-shaped 401', async () => {
-    mockGetUser.mockResolvedValue(null);
-    mockSigninSilent.mockResolvedValue({ access_token: 'refreshed-token' });
-    retry.mockRejectedValueOnce(createEnvelopeError(401, { message: 'session expired' }));
-
-    await expect(handleResponseError(createErrorResponse(401, { message: 'first 401' }), retry)).rejects.toMatchObject({
-      status: 401
+      expect(mockSigninSilent).toHaveBeenCalledTimes(1);
+      expect(originalRequest.headers.Authorization).toBe('Bearer refreshed-token');
+      expect(mockAxiosInstance).toHaveBeenCalledWith(originalRequest);
+      expect(result.data).toEqual({ success: true });
     });
 
-    expect(mockGetUser).toHaveBeenCalledTimes(1);
-    expect(mockLogin).toHaveBeenCalled();
-  });
+    it('does not retry more than once', async () => {
+      const error = createErrorResponse(401, {}, { headers: {}, _retryCount: 1 });
 
-  it('surfaces an envelope-shaped 502 retry verbatim without escalating', async () => {
-    mockSigninSilent.mockResolvedValue({ access_token: 'refreshed-token' });
-    const gatewayBlip = createEnvelopeError(502, { message: 'gateway blip' });
-    retry.mockRejectedValueOnce(gatewayBlip);
+      await expect(handleResponseError(error)).rejects.toMatchObject({ status: 401 });
+      expect(mockSigninSilent).not.toHaveBeenCalled();
+    });
 
-    await expect(handleResponseError(createErrorResponse(401), retry)).rejects.toBe(gatewayBlip);
+    it('keeps the session when the silent refresh throws', async () => {
+      mockSigninSilent.mockRejectedValue(new Error('refresh exploded'));
+      mockGetUser.mockResolvedValue({ expired: false });
 
-    expect(mockGetUser).not.toHaveBeenCalled();
-    expect(mockLogin).not.toHaveBeenCalled();
-  });
+      await expect(handleResponseError(createErrorResponse(401))).rejects.toMatchObject({ status: 401 });
 
-  it('logs in when the refresh yields no token and the stored session is gone', async () => {
-    mockSigninSilent.mockResolvedValue(null);
-    mockGetUser.mockResolvedValue({ expired: true });
+      expect(mockLogin).not.toHaveBeenCalled();
+    });
 
-    await expect(handleResponseError(createErrorResponse(401), retry)).rejects.toMatchObject({ status: 401 });
+    it('escalates when the retry rejects with an envelope-shaped 401', async () => {
+      mockGetUser.mockResolvedValue(null);
+      mockSigninSilent.mockResolvedValue({ access_token: 'refreshed-token' });
+      mockAxiosInstance.mockRejectedValueOnce(createEnvelopeError(401, { message: 'session expired' }));
 
-    expect(mockLogin).toHaveBeenCalled();
-  });
+      await expect(handleResponseError(createErrorResponse(401, { message: 'first 401' }))).rejects.toMatchObject({
+        status: 401
+      });
 
-  it('keeps the 401 envelope when the escalation itself fails', async () => {
-    mockSigninSilent.mockResolvedValue(null);
-    mockGetUser.mockRejectedValue(new Error('storage unavailable'));
+      expect(mockGetUser).toHaveBeenCalledTimes(1);
+      expect(mockLogin).toHaveBeenCalled();
+    });
 
-    await expect(
-      handleResponseError(createErrorResponse(401, { message: 'session expired' }), retry)
-    ).rejects.toMatchObject({
-      status: 401,
-      statusText: 'Unauthorized',
-      data: { message: 'session expired' }
+    it('surfaces an envelope-shaped 502 retry verbatim without escalating', async () => {
+      mockSigninSilent.mockResolvedValue({ access_token: 'refreshed-token' });
+      const gatewayBlip = createEnvelopeError(502, { message: 'gateway blip' });
+      mockAxiosInstance.mockRejectedValueOnce(gatewayBlip);
+
+      await expect(handleResponseError(createErrorResponse(401))).rejects.toBe(gatewayBlip);
+
+      expect(mockGetUser).not.toHaveBeenCalled();
+      expect(mockLogin).not.toHaveBeenCalled();
+    });
+
+    it('logs in when the refresh yields no token and the stored session is gone', async () => {
+      mockSigninSilent.mockResolvedValue(null);
+      mockGetUser.mockResolvedValue({ expired: true });
+
+      await expect(handleResponseError(createErrorResponse(401))).rejects.toMatchObject({ status: 401 });
+
+      expect(mockLogin).toHaveBeenCalled();
+    });
+
+    it('keeps the 401 envelope when the escalation itself fails', async () => {
+      mockSigninSilent.mockResolvedValue(null);
+      mockGetUser.mockRejectedValue(new Error('storage unavailable'));
+
+      await expect(handleResponseError(createErrorResponse(401, { message: 'session expired' }))).rejects.toMatchObject(
+        {
+          status: 401,
+          statusText: 'Unauthorized',
+          data: { message: 'session expired' }
+        }
+      );
+    });
+
+    it('does not refresh on a non-401 error', async () => {
+      await expect(
+        handleResponseError(createErrorResponse(403, { error: 'INSUFFICIENT_ROLES' }))
+      ).rejects.toBeDefined();
+
+      expect(mockSigninSilent).not.toHaveBeenCalled();
+      expect(mockLogin).not.toHaveBeenCalled();
+    });
+
+    it('rejects a network failure with the status-0 envelope', async () => {
+      const error = new Error('Network Error');
+      error.request = {};
+
+      await expect(handleResponseError(error)).rejects.toEqual({
+        status: 0,
+        message: 'Network error. Please check your connection.'
+      });
+    });
+
+    it('does not toast a 401', async () => {
+      mockSigninSilent.mockResolvedValue(null);
+      mockGetUser.mockResolvedValue({ expired: false });
+
+      await expect(handleResponseError(createErrorResponse(401, { message: 'expired' }))).rejects.toMatchObject({
+        status: 401
+      });
+
+      expect(notificationService.error).not.toHaveBeenCalled();
     });
   });
 
-  it('does not refresh on a non-401 error', async () => {
-    await expect(
-      handleResponseError(createErrorResponse(403, { error: 'INSUFFICIENT_ROLES' }), retry)
-    ).rejects.toBeDefined();
+  describe('error notifications', () => {
+    it('announces the backend message for a non-401 error', async () => {
+      await expect(
+        handleResponseError(createErrorResponse(404, { message: 'Crawl job not found' }))
+      ).rejects.toBeDefined();
 
-    expect(mockSigninSilent).not.toHaveBeenCalled();
-    expect(mockLogin).not.toHaveBeenCalled();
-  });
-
-  it('rejects a network failure with the status-0 envelope', async () => {
-    const error = new Error('Network Error');
-    error.request = {};
-
-    await expect(handleResponseError(error, retry)).rejects.toEqual({
-      status: 0,
-      message: 'Network error. Please check your connection.'
+      expect(notificationService.error).toHaveBeenCalledWith('Crawl job not found');
     });
-  });
-});
 
-describe('error notifications', () => {
-  let retry;
+    it('stays silent when the caller asked for it', async () => {
+      const error = createErrorResponse(404, { message: 'Crawl job not found' }, { silent: true });
 
-  beforeEach(() => {
-    jest.clearAllMocks();
-    retry = jest.fn();
-  });
+      await expect(handleResponseError(error)).rejects.toBeDefined();
 
-  it('announces the backend message for a non-401 error', async () => {
-    await expect(
-      handleResponseError(createErrorResponse(404, { message: 'Crawl job not found' }), retry)
-    ).rejects.toBeDefined();
+      expect(notificationService.error).not.toHaveBeenCalled();
+    });
 
-    expect(notificationService.error).toHaveBeenCalledWith('Crawl job not found');
-  });
+    it('never exposes the details field', async () => {
+      await expect(
+        handleResponseError(
+          createErrorResponse(403, {
+            error: 'FORBIDDEN',
+            message: 'Access denied',
+            details: { internalTrace: 'stack' }
+          })
+        )
+      ).rejects.toBeDefined();
 
-  it('stays silent when the caller asked for it', async () => {
-    const error = createErrorResponse(404, { message: 'Crawl job not found' }, { silent: true });
+      expect(notificationService.error).toHaveBeenCalled();
+      for (const [message] of notificationService.error.mock.calls) {
+        expect(message).not.toContain('internalTrace');
+        expect(message).not.toContain('stack');
+      }
+    });
 
-    await expect(handleResponseError(error, retry)).rejects.toBeDefined();
+    it.each([
+      [{ error: 'TOKEN_INVALID', message: 'Invalid token signature' }, 'Invalid token signature'],
+      [{ error: 'TOKEN_EXPIRED', message: 'Token has expired' }, 'Token has expired'],
+      [{ error: 'FORBIDDEN', message: 'Access denied' }, 'Access denied'],
+      [{ error: 'INSUFFICIENT_ROLES', message: 'You lack required permissions' }, 'You lack required permissions'],
+      [{ error: 'AUTH_SERVICE_UNAVAILABLE', message: 'Auth service unavailable' }, 'Auth service unavailable'],
+      [{ error: 'PROVISIONING_FAILED', message: 'User provisioning failed' }, 'User provisioning failed'],
+      [{ foo: 'bar' }, 'An error occurred'],
+      [null, 'An error occurred'],
+      [{ message: 'Some error' }, 'Some error'],
+      [{ error: 'TOKEN_INVALID' }, 'Your session is invalid. Please log in again.']
+    ])('maps %j onto %j', async (errorResponse, expectedMessage) => {
+      await expect(handleResponseError(createErrorResponse(403, errorResponse))).rejects.toBeDefined();
 
-    expect(notificationService.error).not.toHaveBeenCalled();
-  });
-
-  it('never exposes the details field', async () => {
-    await expect(
-      handleResponseError(
-        createErrorResponse(403, { error: 'FORBIDDEN', message: 'Access denied', details: { internalTrace: 'stack' } }),
-        retry
-      )
-    ).rejects.toBeDefined();
-
-    expect(notificationService.error).toHaveBeenCalled();
-    for (const [message] of notificationService.error.mock.calls) {
-      expect(message).not.toContain('internalTrace');
-      expect(message).not.toContain('stack');
-    }
-  });
-});
-
-describe('parseAuthError', () => {
-  it.each([
-    [
-      { error: 'TOKEN_INVALID', message: 'Invalid token signature' },
-      { code: 'TOKEN_INVALID', message: 'Invalid token signature' }
-    ],
-    [
-      { error: 'TOKEN_EXPIRED', message: 'Token has expired' },
-      { code: 'TOKEN_EXPIRED', message: 'Token has expired' }
-    ],
-    [
-      { error: 'FORBIDDEN', message: 'Access denied' },
-      { code: 'FORBIDDEN', message: 'Access denied' }
-    ],
-    [
-      { error: 'INSUFFICIENT_ROLES', message: 'You lack required permissions' },
-      { code: 'INSUFFICIENT_ROLES', message: 'You lack required permissions' }
-    ],
-    [
-      { error: 'AUTH_SERVICE_UNAVAILABLE', message: 'Auth service unavailable' },
-      { code: 'AUTH_SERVICE_UNAVAILABLE', message: 'Auth service unavailable' }
-    ],
-    [
-      { error: 'PROVISIONING_FAILED', message: 'User provisioning failed' },
-      { code: 'PROVISIONING_FAILED', message: 'User provisioning failed' }
-    ],
-    [{ foo: 'bar' }, { code: 'UNKNOWN_ERROR', message: 'An error occurred' }],
-    [null, { code: 'UNKNOWN_ERROR', message: 'An error occurred' }],
-    [{ message: 'Some error' }, { code: 'UNKNOWN_ERROR', message: 'Some error' }],
-    [{ error: 'TOKEN_INVALID' }, { code: 'TOKEN_INVALID', message: 'Your session is invalid. Please log in again.' }]
-  ])('parses %j', (errorResponse, expected) => {
-    expect(parseAuthError(errorResponse)).toEqual(expected);
-  });
-
-  it('never includes the details field', () => {
-    const result = parseAuthError({ error: 'TOKEN_INVALID', message: 'Invalid', details: { sensitive: 'data' } });
-
-    expect(result).not.toHaveProperty('details');
+      expect(notificationService.error).toHaveBeenCalledWith(expectedMessage);
+    });
   });
 });

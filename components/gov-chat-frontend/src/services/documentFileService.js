@@ -268,7 +268,7 @@ const documentFileService = {
   async getCrawlJob(fileId) {
     // { silent: true }: a 404 ("no crawl job") is an expected, handled outcome
     // for crawl-origin files whose job is not (yet) present — it must not
-    // surface a user-facing error toast via the global httpService interceptor.
+    // surface a user-facing error toast via the shared HTTP error interceptor.
     const response = await apiClient.read(`/files/${fileId}/crawl-job`, {}, { silent: true });
     return response.data;
   },

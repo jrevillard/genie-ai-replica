@@ -36,20 +36,7 @@ jest.mock('@/services/evalContextService', () => ({
     previewContext: jest.fn()
   }
 }));
-jest.mock('@/adapters/http', () => ({
-  __esModule: true,
-  default: {
-    read: jest.fn(),
-    create: jest.fn(),
-    remove: jest.fn(),
-    replace: jest.fn(),
-    amend: jest.fn(),
-    urlFor: (path) => '/api' + path
-  },
-  replace: jest.fn(),
-  amend: jest.fn(),
-  urlFor: (path) => '/api' + path
-}));
+jest.mock('@/adapters/http', () => require('@/__tests__/helpers/httpAdapterMock').createHttpAdapterMock());
 
 const evalContextService = require('@/services/evalContextService').default;
 const apiClient = require('@/adapters/http').default;

@@ -20,7 +20,7 @@
  *   POST /okf/repos/:id/ragas-testsuite/import                  — suite xlsx upload
  *   POST /okf/repos/:id/ragas-testsuite/:key/results-export     — results xlsx
  *
- * Error surface: httpService rejections carry the server envelope in
+ * Error surface: api-client rejections carry the server envelope in
  * err.data ({error, message}) — the store maps to {ok, code, message}.
  */
 
@@ -152,7 +152,7 @@ const ragasService = {
   },
 
   /** opts.silent: expected-miss lookups (the advisor auto-load — a run that
-   *  was never explained 404s by design) skip the shared httpService error
+   *  was never explained 404s by design) skip the shared api-client error
    *  toast + console noise — the caller owns the outcome. The flag is an
    *  axios OPTION (third arg) — in the params slot it leaks onto the wire as
    *  ?silent=true and never reaches error.config (field report 2026-10-19). */

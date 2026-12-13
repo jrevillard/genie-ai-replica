@@ -2656,6 +2656,49 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     expect(buckets).not.toContain('deferred_live');
   });
 
+  test('a token-less stale-reclaim defer is NOT counted as a lost lease', async () => {
+    // The same site, the OTHER token axis: the release carried no lease
+    // token, so it was never attempted — nothing was written, no lease was
+    // lost, and the row was NOT deferred by this lane. The counter says so
+    // in its own bucket (#2632).
+    process.env.OKF_CLAIM_STRATEGY = 'fair';
+    try {
+      programQueries(
+        {
+          job: {
+            repo_id: REPO,
+            concept_id: 'stale-no-token',
+            graph_name: `OKF_${REPO}`,
+            frontmatter: {},
+            body: '# s',
+            worker_claimed_at: '2026-09-01T00:00:00.000Z',
+            was_stale_reclaim: true,
+            worker_claimed_by: { instance: 'host:1' } // the owner WITHOUT its nonce
+          },
+          repo_in_flight: 0,
+          repo_queue_depth: 1,
+          claim_wait_ms: 1
+        },
+        [{ index_status: 'parsed' }]
+      );
+      authedAxios.post.mockImplementation(async (url) => {
+        if (String(url).includes('/v1/dataprep/task_status')) return { status: 200, data: { alive: true } };
+        return { status: 200 };
+      });
+      const res = await worker._processOneJob();
+      expect(res.outcome).toBe('deferred_live');
+      const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
+      expect(buckets).toContain('release_not_attempted');
+      expect(buckets).not.toContain('lease_lost');
+      expect(buckets).not.toContain('deferred_live');
+      const info = logger.info.mock.calls.map((c) => String(c[0]));
+      expect(info.some((m) => m.includes('the defer did NOT land') && m.includes('no lease token'))).toBe(true);
+      expect(info.some((m) => m.includes('the lease was lost'))).toBe(false);
+    } finally {
+      delete process.env.OKF_CLAIM_STRATEGY;
+    }
+  });
+
   test('a refused window-expiry defer does NOT claim the row was parked', async () => {
     // The adaptive-window expiry path probes dataprep before parking: an
     // ALIVE task means the lane parks the row for another window. When the
@@ -2683,6 +2726,53 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
       expect(buckets).not.toContain('deferred');
     } finally {
       // The env knobs must not leak into the next test in this worker.
+      delete process.env.OKF_JOB_WINDOW_ADAPTIVE;
+      delete process.env.OKF_JOB_WINDOW_FLOOR_MS;
+      delete process.env.OKF_JOB_WINDOW_SEC_PER_CHUNK_MS;
+    }
+  });
+
+  test('a token-less window-expiry defer is NOT counted as a lost lease', async () => {
+    // The third deferral site, the other token axis: the release carried no
+    // lease token, so it was never attempted — nothing was written, no
+    // lease was lost, and the row was NOT parked (#2632).
+    process.env.OKF_CLAIM_STRATEGY = 'fair';
+    process.env.OKF_JOB_WINDOW_ADAPTIVE = 'true';
+    process.env.OKF_JOB_WINDOW_FLOOR_MS = '60';
+    process.env.OKF_JOB_WINDOW_SEC_PER_CHUNK_MS = '10';
+    try {
+      programQueries(
+        {
+          job: {
+            repo_id: REPO,
+            concept_id: 'window-no-token',
+            graph_name: `OKF_${REPO}`,
+            frontmatter: {},
+            body: '# w',
+            worker_claimed_by: { instance: 'host:1' } // the owner WITHOUT its nonce
+          },
+          repo_in_flight: 0,
+          repo_queue_depth: 1,
+          claim_wait_ms: 1
+        },
+        [{ index_status: 'parsed' }]
+      );
+      authedAxios.post.mockImplementation(async (url) => {
+        if (String(url).includes('/v1/dataprep/task_status')) return { status: 200, data: { alive: true } };
+        return { status: 200 };
+      });
+      const res = await worker._processOneJob();
+      expect(res.outcome).toBe('deferred');
+      const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
+      expect(buckets).toContain('release_not_attempted');
+      expect(buckets).not.toContain('lease_lost');
+      expect(buckets).not.toContain('deferred');
+      const info = logger.info.mock.calls.map((c) => String(c[0]));
+      expect(info.some((m) => m.includes('the defer did NOT land') && m.includes('no lease token'))).toBe(true);
+      expect(info.some((m) => m.includes('the lease was lost'))).toBe(false);
+    } finally {
+      // The env knobs must not leak into the next test in this worker.
+      delete process.env.OKF_CLAIM_STRATEGY;
       delete process.env.OKF_JOB_WINDOW_ADAPTIVE;
       delete process.env.OKF_JOB_WINDOW_FLOOR_MS;
       delete process.env.OKF_JOB_WINDOW_SEC_PER_CHUNK_MS;

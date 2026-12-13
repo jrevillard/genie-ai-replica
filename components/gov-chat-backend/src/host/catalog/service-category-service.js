@@ -1,4 +1,3 @@
-require('dotenv').config();
 const { logger, dbService, isExpectedAbsence } = require('../../../shared-lib');
 const { NotFoundError, ValidationError, isClientError } = require('../../domain/errors');
 const { localeKey } = require('../../domain/catalog/locale');

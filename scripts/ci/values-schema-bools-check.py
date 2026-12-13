@@ -86,12 +86,7 @@ BIND_VAR = re.compile(r"^\$(\w+)((?:\.[A-Za-z][A-Za-z0-9_-]*)*)")
 BIND_INDEX = re.compile(
     r'^index\s+\(?\s*\$(\w+)(?:\s*\|\s*default\s+dict\s*)?\)?\s*"([^"]+)"'
 )
-# The same call whose leaf comes from a constant dict — `(index $x (dict
-# "k" "v"))` is `$x.v`, and Helm renders it.
-BIND_INDEX_DICT = re.compile(
-    r'^index\s+\(?\s*\$(\w+)(?:\s*\|\s*default\s+dict\s*)?\)?\s*'
-    r'\(\s*dict\s+"[^"]*"\s*"([^"]*)"\s*\)'
-)
+
 BINDING = re.compile(r"\$(\w+)\s*:=\s*")
 
 # The blocks a template variable is scoped to. A variable declared inside
@@ -163,13 +158,18 @@ def _bindings(text, blocks):
 
 
 def _skip_quoted(text, start):
-    """The index just after the quoted string that starts at `start`."""
+    """The index just after the quoted string that starts at `start`.
+
+    Both Go string forms: an interpreted `"..."` (with escapes) and a
+    raw backtick string (no escapes).
+    """
+    delimiter = text[start]
     index = start + 1
     while index < len(text):
-        if text[index] == "\\":
+        if delimiter == '"' and text[index] == "\\":
             index += 2
             continue
-        if text[index] == '"':
+        if text[index] == delimiter:
             return index + 1
         index += 1
     return len(text)
@@ -191,7 +191,7 @@ def _dict_call_args(text, start):
     index = opening
     while index < len(text):
         char = text[index]
-        if char == '"':
+        if char in '\"`':
             index = _skip_quoted(text, index)
             continue
         if char == "(":
@@ -219,7 +219,7 @@ def _split_arguments(args):
         if char.isspace() or char == ",":
             index += 1
             continue
-        if char == '"':
+        if char in '\"`':
             end = _skip_quoted(args, index)
             elements.append(args[index + 1 : end - 1])
             index = end
@@ -228,7 +228,7 @@ def _split_arguments(args):
             depth = 0
             end = index
             while end < length:
-                if args[end] == '"':
+                if args[end] in '\"`':
                     end = _skip_quoted(args, end)
                     continue
                 if args[end] == "(":
@@ -280,10 +280,6 @@ def _values_path(expression, resolve):
     if index:
         base = resolve(index.group(1))
         return None if base is None else f"{base}.{index.group(2)}"
-    constant = BIND_INDEX_DICT.match(text)
-    if constant:
-        base = resolve(constant.group(1))
-        return None if base is None else f"{base}.{constant.group(2)}"
     absolute = BIND_VALUES.match(text)
     if absolute:
         return absolute.group(1).lstrip(".")

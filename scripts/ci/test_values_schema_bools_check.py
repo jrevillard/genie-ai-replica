@@ -363,9 +363,29 @@ def test_a_call_site_whose_arguments_hold_a_closing_parenthesis_is_read(tmp_path
     assert "admits the string half (1 knobs" in output
 
 
-def test_a_call_site_whose_value_nests_calls_is_read(tmp_path):
-    """A value expression may nest calls: `(index $x (dict "k" "v"))`
-    renders fine under Helm, and the gate must read it whole."""
+def test_a_call_site_whose_argument_is_a_raw_string_is_read(tmp_path):
+    """Go has two string forms, and a backtick string is a legal Helm
+    spelling: `dict "value" $root.leaf "note" `x)`` renders fine. A scan
+    that only knew the quoted form would read the `)` inside it as the
+    call's end."""
+    template = (
+        "{{- $data := .Values.data | default dict -}}\n"
+        "{{- $keycloak := $data.keycloak | default dict -}}\n"
+        'env: {{ include "genieai-umbrella.boolEnvValue" (dict "value" '
+        '$keycloak.verifyEmail "note" `x)` "default" true) | quote }}\n'
+    )
+    code, output = _run(
+        _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), template)
+    )
+    assert code == 0
+    assert "admits the string half (1 knobs" in output
+
+
+def test_a_call_site_whose_value_indexes_a_dict_fails_loudly(tmp_path):
+    """`(index $x (dict "k" "v"))` indexes with a MAP, and Helm rejects it
+    ("value has type map[string]interface {}; should be string"). The
+    gate must not map it to a values path and pass: it cannot name it,
+    and it says so."""
     template = (
         "{{- $data := .Values.data | default dict -}}\n"
         "{{- $keycloak := $data.keycloak | default dict -}}\n"
@@ -375,8 +395,8 @@ def test_a_call_site_whose_value_nests_calls_is_read(tmp_path):
     code, output = _run(
         _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), template)
     )
-    assert code == 0
-    assert "admits the string half (1 knobs" in output
+    assert code == 1
+    assert "cannot name" in output
 
 
 def test_a_served_knob_typed_through_a_reference_to_a_boolean_is_refused(tmp_path):

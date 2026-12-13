@@ -6389,13 +6389,13 @@ chart:lint:
       (
       set -u
       # The depth the fetched history has reached, MEASURED rather than
-      # estimated: the checkout's chain holds what the job's fetch block
-      # fetched (the target branch's chain and this checkout's own
-      # chain overlap at the merge result, so the chain the gate reads
-      # is the deepest one). The loop's two deepens both advance it —
-      # the target branch's chain IS the checkout's chain above the
-      # merge result — so the counter grows by what the round applies.
-      fetched_depth="$(git rev-list --count HEAD 2>/dev/null || echo "${CHART_HISTORY_DEPTH:-200}")"
+      # estimated, in the unit the deepening moves: `--deepen=N` adds N
+      # FIRST-PARENT commits to a ref's chain, so the counter counts
+      # first-parent commits too. Counting every reachable commit would
+      # read a merge-heavy history as far deeper than any deepen can
+      # explain (on this repository: 205 first-parent at depth 200,
+      # 552 reachable) and spend the bound before the loop starts.
+      fetched_depth="$(git rev-list --first-parent --count HEAD 2>/dev/null || echo "${CHART_HISTORY_DEPTH:-200}")"
       step=50
       max="${CHART_HISTORY_MAX_DEPTH:-500}"
       case "$max" in

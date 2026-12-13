@@ -17,9 +17,14 @@
 //
 //  - the CANDIDATE filter — which records the statement may touch. The
 //    mock decides the same question from its own model, so the two must
-//    agree.
+//    agree. It is the WHOLE non-lease FILTER conjunction: AQL conjoins
+//    successive FILTER clauses, so a statement that states the same
+//    clauses in another order states the same predicate, and a pin that
+//    located the candidate by POSITION turned a legitimate reformat into
+//    a false red.
 //  - the LEASE PREDICATE — the clauses that decide which of those records
-//    the lease exempts.
+//    the lease exempts. The lease clause is identified by the field it
+//    names, never by where it sits.
 //  - the LEASE PAYLOAD — the key the lease is written under, and what it
 //    is written as. The REST of a payload (a failure's error vocabulary)
 //    is a different contract, and only the parts of it that a test pins
@@ -90,28 +95,87 @@ function splitClauses(text, operator) {
 }
 
 /**
- * The CANDIDATE filter a statement states: the text of its first FILTER,
- * up to the next FILTER, UPDATE or RETURN.
+ * The top-level FILTER clauses a statement states, in the order it states
+ * them. AQL conjoins successive FILTER clauses, so a statement that
+ * states the same clauses in another order states the SAME predicate: a
+ * clause is identified by what it SAYS, not by where it sits.
+ *
+ * A FILTER keyword inside a quoted literal is TEXT, not a keyword — the
+ * same rule the clause splitter follows.
  *
  * @param {string} text the AQL statement
- * @returns {string|null} the normalized candidate filter, or null when
- *   the statement has none
+ * @returns {string[]} the clause texts, each including its FILTER keyword
  */
-function candidateFilter(text) {
+function filterClauses(text) {
   const flat = String(text).replace(/\s+/g, ' ');
-  const at = flat.indexOf('FILTER ');
-  if (at < 0) return null;
-  const next = flat.indexOf(' FILTER ', at + 1);
-  const update = flat.indexOf(' UPDATE ', at);
-  const ret = flat.indexOf(' RETURN ', at);
-  const ends = [next, update, ret].filter((end) => end >= 0);
-  const end = ends.length ? Math.min(...ends) : flat.length;
-  return flat.slice(at, end).trim();
+  const clauses = [];
+  let quote = null;
+  let start = -1;
+  for (let i = 0; i < flat.length; i += 1) {
+    const ch = flat[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      continue;
+    }
+    if (flat.startsWith('FILTER ', i) && (i === 0 || !/[A-Za-z0-9_]/.test(flat[i - 1]))) {
+      if (start >= 0) clauses.push(flat.slice(start, i).trim());
+      start = i;
+      i += 'FILTER '.length - 1;
+      continue;
+    }
+    if (flat.startsWith('UPDATE ', i) || flat.startsWith('RETURN ', i)) {
+      if (start >= 0) clauses.push(flat.slice(start, i).trim());
+      start = -1;
+      break;
+    }
+  }
+  if (start >= 0) clauses.push(flat.slice(start).trim());
+  return clauses;
 }
 
 /**
- * The lease predicate a statement states: the text from the FILTER that
- * names the lease field to the next UPDATE, whitespace normalized.
+ * The CANDIDATE clauses a statement states: the top-level FILTER clauses
+ * that do NOT name the lease field. The lease clause is identified by the
+ * field it names — never by its position — so the candidate is what the
+ * statement SAYS and not where it sits.
+ *
+ * @param {string} text the AQL statement
+ * @param {string} [leaseField] the lease field the lease predicate names
+ * @returns {string[]} the candidate clauses
+ */
+function candidateClauses(text, leaseField) {
+  const clauses = filterClauses(text);
+  if (!leaseField) return clauses;
+  return clauses.filter((clause) => !clause.includes(leaseField));
+}
+
+/**
+ * The CANDIDATE filter a statement states: the canonical form of the
+ * clauses it may touch.
+ *
+ * @param {string} text the AQL statement
+ * @param {string} [leaseField] the lease field the lease predicate names
+ * @returns {string|null} the canonical candidate filter, or null when the
+ *   statement has none
+ */
+function candidateFilter(text, leaseField) {
+  const clauses = candidateClauses(text, leaseField);
+  if (!clauses.length) return null;
+  return clauses
+    .map((clause) => canonicalPredicate(clause))
+    .sort()
+    .join(' && ');
+}
+
+/**
+ * The lease predicate a statement states: the FILTER clause that names
+ * the lease field, whitespace normalized. The clause is identified by the
+ * field it names — never by where it sits — so a statement that states
+ * its clauses in another order states the same predicate.
  *
  * @param {string} text the AQL statement
  * @param {string} field the lease field the predicate names (e.g. 'd.liveness')
@@ -119,13 +183,8 @@ function candidateFilter(text) {
  *   statement names no lease field at all
  */
 function leasePredicate(text, field) {
-  const flat = String(text).replace(/\s+/g, ' ');
-  const fieldAt = flat.indexOf(field);
-  if (fieldAt < 0) return null;
-  const filterAt = flat.lastIndexOf('FILTER ', fieldAt);
-  if (filterAt < 0) return null;
-  const end = flat.indexOf(' UPDATE ', filterAt);
-  return flat.slice(filterAt, end < 0 ? flat.length : end).trim();
+  const clause = filterClauses(text).find((candidate) => candidate.includes(field));
+  return clause === undefined ? null : clause;
 }
 
 /**
@@ -212,17 +271,26 @@ function payloadValue(text, key) {
  * mock models: the filter decides which records the statement may touch,
  * and the mock decides the same question.
  *
+ * The clauses are compared as a SET: AQL conjoins successive FILTER
+ * clauses, so their order carries no meaning, and the lease clause is
+ * excluded (it is the LEASE PREDICATE, pinned by requireLeasePredicate).
+ *
  * @param {string} text the AQL statement
  * @param {string} expected the filter the mock models
  * @param {string} what what the statement is (the error names it)
+ * @param {string} leaseField the lease field the lease predicate names
  */
-function requireCandidateFilter(text, expected, what) {
-  const actual = candidateFilter(text);
-  if (actual === null || canonicalPredicate(actual) !== canonicalPredicate(expected)) {
+function requireCandidateFilter(text, expected, what, leaseField) {
+  const actual = candidateClauses(text, leaseField)
+    .map((clause) => canonicalPredicate(clause))
+    .sort();
+  const stated = filterClauses(expected);
+  const wanted = (stated.length ? stated : [String(expected)]).map((clause) => canonicalPredicate(clause)).sort();
+  if (actual.length !== wanted.length || actual.some((clause, i) => clause !== wanted[i])) {
     throw new Error(
       `mock: the ${what} no longer states the candidate filter it models\n` +
-        `  modelled: ${canonicalPredicate(expected)}\n` +
-        `  stated:   ${actual === null ? 'no candidate filter at all' : canonicalPredicate(actual)}`
+        `  modelled: ${wanted.join(' && ')}\n` +
+        `  stated:   ${actual.length ? actual.join(' && ') : 'no candidate filter at all'}`
     );
   }
 }
@@ -305,7 +373,9 @@ function requireProjection(text, expected, what) {
 module.exports = {
   canonicalPredicate,
   canonicalValue,
+  candidateClauses,
   candidateFilter,
+  filterClauses,
   leasePredicate,
   payloadValue,
   statementUpdate,

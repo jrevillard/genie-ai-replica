@@ -154,7 +154,7 @@ function programQuery(mockDb, faults) {
       // predicate that exempts the ones a live holder still owns. A
       // statement that states a different one is a different statement,
       // so the mock refuses to model it.
-      requireCandidateFilter(text, LEASE_CANDIDATES.sweep, 'boot sweep');
+      requireCandidateFilter(text, LEASE_CANDIDATES.sweep, 'boot sweep', 'conversion_liveness');
       requireLeasePredicate(text, 'conversion_liveness', LEASE_PREDICATES.reap, 'boot sweep');
       for (const repo of Object.values((mockDb._stores && mockDb._stores[REPOS]) || {})) {
         const conv = repo && repo.conversion;
@@ -181,7 +181,7 @@ function programQuery(mockDb, faults) {
     // while a conversion runs, and its filter is what stops it from
     // overwriting a live peer's lease.
     if (/_key IN @repos/.test(text)) {
-      requireCandidateFilter(text, LEASE_CANDIDATES.held, 'lease heartbeat');
+      requireCandidateFilter(text, LEASE_CANDIDATES.held, 'lease heartbeat', 'conversion_liveness');
       requireLeasePredicate(text, 'conversion_liveness', LEASE_PREDICATES.heartbeat, 'lease heartbeat');
       requireLeasePayload(text, 'conversion_liveness', LEASE_PAYLOAD, 'lease heartbeat');
       const repos = (mockDb._stores && mockDb._stores[REPOS]) || {};
@@ -204,7 +204,7 @@ function programQuery(mockDb, faults) {
       const repo = ((mockDb._stores && mockDb._stores[REPOS]) || {})[bind.repo_id];
       if (!repo) return { all: async () => [] };
       if (/conversion_liveness: null/.test(text)) {
-        requireCandidateFilter(text, LEASE_CANDIDATES.repo, 'lease release');
+        requireCandidateFilter(text, LEASE_CANDIDATES.repo, 'lease release', 'conversion_liveness');
         requireLeasePredicate(text, 'conversion_liveness', LEASE_PREDICATES.release, 'lease release');
         requireLeasePayload(text, 'conversion_liveness', 'null', 'lease release');
         if (repo.conversion_liveness && repo.conversion_liveness.instance === bind.instance) {
@@ -212,7 +212,7 @@ function programQuery(mockDb, faults) {
         }
         return { all: async () => [1] };
       }
-      requireCandidateFilter(text, LEASE_CANDIDATES.repo, 'lease stamp');
+      requireCandidateFilter(text, LEASE_CANDIDATES.repo, 'lease stamp', 'conversion_liveness');
       requireLeasePredicate(text, 'conversion_liveness', LEASE_PREDICATES.stamp, 'lease stamp');
       requireLeasePayload(text, 'conversion_liveness', LEASE_PAYLOAD, 'lease stamp');
       // A FRESH foreign lease is never overwritten — it belongs to a live
@@ -346,20 +346,6 @@ describe('the conversion strands', () => {
     // #2482 — the boot sweep reaps a non-terminal record only when NO
     // replica holds it. The lease rides the repo doc beside the record
     // (conversion_liveness: {instance, at}).
-    it('#2482 — the boot sweep leaves a conversion a PEER replica holds alone', async () => {
-      const faults = { close: 0, wholesale: 0 };
-      const { fresh, mockDb } = await withServer(faults);
-      seedRepo(mockDb, 'r1', { status: 'queued', started_at: 'T1' });
-      mockDb._stores[REPOS].r1.conversion_liveness = {
-        instance: 'other-replica-host',
-        at: new Date().toISOString()
-      };
-
-      await fresh.sweepInterruptedOnce();
-
-      expect(readRepo(mockDb, 'r1').conversion.status).toBe('queued');
-    });
-
     it('#2482 — the boot sweep RAN: it reaps the unleased repository and leaves the leased one', async () => {
       const faults = { close: 0, wholesale: 0 };
       const { fresh, mockDb } = await withServer(faults);
@@ -374,8 +360,8 @@ describe('the conversion strands', () => {
 
       // The unleased repository was reaped — the sweep RAN (a sweep that
       // failed leaves both records alone, and the sweep swallows its own
-      // errors: without this second assertion the "the leased one survives"
-      // test would pass on a sweep that never ran).
+      // errors: without this assertion the leased repository's survival
+      // would prove nothing).
       expect(readRepo(mockDb, 'r2').conversion.status).toBe('failed');
       expect(readRepo(mockDb, 'r1').conversion.status).toBe('queued');
     });
@@ -549,18 +535,25 @@ describe('the conversion strands', () => {
       expect(readRepo(mockDb, 'r1').conversion_liveness).toBeFalsy();
     });
 
-    it('#2482 — the boot sweep still reaps a conversion whose peer lease is STALE (the holder died)', async () => {
+    it('#2482 — the boot sweep leaves a FRESH own-instance lease alone (the rule is the AGE, not whose it looks)', async () => {
       const faults = { close: 0, wholesale: 0 };
       const { fresh, mockDb } = await withServer(faults);
       seedRepo(mockDb, 'r1', { status: 'queued', started_at: 'T1' });
+      // The same hostname:pid as this process — a container restarted in the
+      // same pod keeps the identity — but FRESH. The reap predicate is
+      // instance-agnostic: it spares a lease nobody can age away, whoever
+      // holds it. Paired with "the boot sweep reaps a conversion whose lease
+      // is THIS instance's and stale" (same holder, other age), the two
+      // fixtures land on DIFFERENT branches: the lease's AGE decides, not
+      // its holder.
       mockDb._stores[REPOS].r1.conversion_liveness = {
-        instance: 'dead-replica-host',
-        at: new Date(Date.now() - 10 * 60 * 1000).toISOString()
+        instance: require('os').hostname() + ':1',
+        at: new Date().toISOString()
       };
 
       await fresh.sweepInterruptedOnce();
 
-      expect(readRepo(mockDb, 'r1').conversion.status).toBe('failed');
+      expect(readRepo(mockDb, 'r1').conversion.status).toBe('queued');
     });
 
     it('#2482 — the conversion claim stamps the lease on the repo doc (a peer can see it)', async () => {

@@ -149,6 +149,8 @@ beforeEach(() => {
           }
         })
       );
+    if (u.includes('/jobs/j-live'))
+      return Promise.resolve(okJson({ job_id: 'j-live', kind: 'evaluate', status: 'running' }));
     if (u.includes('/xlsx/')) return Promise.resolve(okJson({}));
     return Promise.reject(new Error(`unexpected fetch ${u}`));
   });
@@ -1466,13 +1468,17 @@ describe('explain', () => {
     // The sweep's READ decides which docs the lease judgement applies to:
     // a read that also returned the terminal ones would let the sweep
     // overwrite a finished run or explain.
+    //
+    // The two reads are captured in ISSUE ORDER, not by their text: the run
+    // leg and the explain leg are DIFFERENT loops (the run leg alone
+    // consults the sidecar job's liveness), and a pin located by a
+    // substring cannot say which loop consumes which rows — swapping the
+    // two statements left every pin green.
     __mockDb.query.mockResolvedValue({ all: async () => [] });
     await svc.sweepInterruptedRuns();
     const statements = __mockDb.query.mock.calls.map((call) => String(call[0]));
-    const runRead = statements.find((text) => text.includes('"ragas_run"'));
-    const explainRead = statements.find((text) => text.includes('"ragas_explain"'));
-    expect(runRead).toBeDefined();
-    expect(explainRead).toBeDefined();
+    expect(statements).toHaveLength(2);
+    const [runRead, explainRead] = statements;
     expect(canonicalPredicate(candidateFilter(runRead))).toBe(
       canonicalPredicate('FILTER d.kind == "ragas_run" AND d.status == "running"')
     );
@@ -1578,6 +1584,30 @@ describe('explain', () => {
       expect(__mockDb._stores['okf_head_test_runs']['rr-peer-dead'].liveness).toBeNull();
     });
 
+    it('#2482 — the boot sweep SKIPS a run whose SIDECAR job is still running (the sidecar is the authority)', async () => {
+      // The lease is okf-server's; the SIDE-CAR job is the worker's. A run
+      // whose sidecar job is still running must survive the sweep: its
+      // judge leg keeps paying the GPU, and failing the doc would report a
+      // LIVE run as interrupted. The doc carries NO lease — the sidecar
+      // probe is the only thing that can spare it.
+      await __mockDb.collection('okf_head_test_runs').save({
+        _key: 'rr-sidecar-live',
+        repo_id: 'me',
+        suite_key: 's1',
+        kind: 'ragas_run',
+        status: 'running',
+        created_at: new Date().toISOString(),
+        sidecar_job_id: 'j-live',
+        payload: {}
+      });
+      __mockDb.query.mockResolvedValueOnce({
+        all: async () => [{ _key: 'rr-sidecar-live', suite_key: 's1', sidecar_job_id: 'j-live' }]
+      });
+      __mockDb.query.mockResolvedValueOnce({ all: async () => [] });
+      await svc.sweepInterruptedRuns();
+      expect(__mockDb._stores['okf_head_test_runs']['rr-sidecar-live'].status).toBe('running');
+    });
+
     it('#2482 — the run STAMPS the lease (a peer can see this replica holds it)', async () => {
       const { suite_key } = await makeSuiteWithRun();
       const begun = await svc.beginRunSuite('me', suite_key, { mode: 'whatif' }, {});
@@ -1618,8 +1648,12 @@ describe('explain', () => {
       } finally {
         __mockDb.query.mockImplementation(prev || (() => Promise.resolve({ all: async () => [] })));
       }
-      const runSweep = calls.find((c) => c.includes('d.kind == "ragas_run"'));
-      const explainSweep = calls.find((c) => c.includes('d.kind == "ragas_explain"'));
+      // The sweep's two reads, in ISSUE ORDER: the run leg, then the
+      // explain leg. Located by their text, the two projections could be
+      // swapped and every pin would still hold.
+      expect(calls).toHaveLength(2);
+      const runSweep = calls[0];
+      const explainSweep = calls[1];
       // The projection is the sweep's ONLY way to see the lease (it has no
       // re-read guard, unlike the head-suite's): a projected field that is
       // RENAMED is a field the sweep does not see, and every peer-held run

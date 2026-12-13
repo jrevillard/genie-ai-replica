@@ -413,7 +413,7 @@ describe('repo-wide CONCEPT PII rescan (the pii_state=error unblock)', () => {
         // the payload it writes. A clause that is present but inert
         // (negated), reconnected (|| -> &&) or added changes what the
         // sweep reaps — and a needle check is satisfied by all of them.
-        requireCandidateFilter(text, "FILTER d.status == 'running'", 'boot sweep');
+        requireCandidateFilter(text, "FILTER d.status == 'running'", 'boot sweep', 'd.liveness');
         requireLeasePredicate(
           text,
           'd.liveness',
@@ -469,19 +469,17 @@ describe('repo-wide CONCEPT PII rescan (the pii_state=error unblock)', () => {
       expect(mockDb._stores.okf_pii_scan_runs.orphan.liveness).toBeNull();
     });
 
-    it('#2482 — the sweep statement carries the lease predicate and a past cutoff', async () => {
+    it('#2482 — the sweep binds a cutoff that is already in the PAST', async () => {
       await piiService.sweepInterruptedScans();
-      const [statement, params] = mockDb.query.mock.calls.find((call) =>
-        String(call[0]).includes('PII_SCAN_INTERRUPTED')
-      );
-      expect(String(statement)).toContain('d.liveness');
-      expect(String(statement)).toContain('@staleBefore');
-      // The rule is the AGE, not whose the lease looks: a container
-      // restarted in the same pod has the same hostname:pid, so an
-      // own-instance clause would protect its predecessor's strand.
-      expect(String(statement)).toContain('d.liveness.at <= @staleBefore');
-      expect(String(statement)).not.toContain('d.liveness.instance != @instance');
-      // The cutoff is a real instant, in the past.
+      const [, params] = mockDb.query.mock.calls.find((call) => String(call[0]).includes('PII_SCAN_INTERRUPTED'));
+      // The cutoff is a real instant, in the past: a cutoff in the future
+      // would spare every stale scan.
+      //
+      // The STATEMENT's contract is not re-checked here — the mock pins it
+      // canonically (the sibling test programs the lease-aware sweep, and
+      // a needle on the same statement is satisfied by a clause that is
+      // present but inert). What the needles never covered is the BIND:
+      // the value the cutoff carries.
       expect(Date.parse(params.staleBefore)).toBeLessThan(Date.now());
     });
   });

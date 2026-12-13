@@ -249,11 +249,18 @@ describe('access-controller.grantAccess — the three shapes', () => {
   // moved.
   test('#2498 — a grant bumps the repository ACCESS VERSION', async () => {
     kc.findUserByUsername.mockResolvedValue({ id: 'u1', username: 'alice' });
+    // MOVEMENT, not PRESENCE: the other replica's caches compare the
+    // version they last saw with the one on the doc, so a stamp that
+    // never moves leaves every replica answering with the state before
+    // the write. Movement needs TWO versions to compare: the first grant
+    // is the baseline, the second the write under test.
+    await drive(controller.grantAccess, { body: { usernames: ['alice'], level: 'admin' } });
+    const before = (await mockDb.collection('okf_repositories').document(REPO)).access_version;
     const { res } = await drive(controller.grantAccess, { body: { usernames: ['alice'], level: 'admin' } });
     expect(res.statusCode).toBe(200);
-    const repo = await mockDb.collection('okf_repositories').document(REPO);
-    expect(repo.access_version).toEqual(expect.any(String));
-    expect(repo.access_version.length).toBeGreaterThan(0);
+    const after = (await mockDb.collection('okf_repositories').document(REPO)).access_version;
+    expect(before).toEqual(expect.any(String));
+    expect(after).not.toBe(before);
   });
 
   test('#2498 — EVERY access write bumps a version that MOVES', async () => {
@@ -286,11 +293,15 @@ describe('access-controller.grantAccess — the three shapes', () => {
   test('#2498 — a revoke bumps the ACCESS VERSION too', async () => {
     kc.findUserByUsername.mockResolvedValue({ id: 'u1', username: 'alice' });
     kc.userScopes.mockReturnValue(['okf:t:' + REPO + ':admin']);
+    // The baseline is the version the GRANT left behind: comparing
+    // against a repository that carries no version yet (undefined) would
+    // be satisfied by a stamp that never moves.
+    await drive(controller.grantAccess, { body: { usernames: ['alice'], level: 'admin' } });
     const before = (await mockDb.collection('okf_repositories').document(REPO)).access_version;
     const { res } = await drive(controller.revokeAccess, { body: { usernames: ['alice'] } });
     expect(res.statusCode).toBe(200);
     const after = (await mockDb.collection('okf_repositories').document(REPO)).access_version;
-    expect(after).toBeDefined();
+    expect(before).toEqual(expect.any(String));
     expect(after).not.toBe(before);
   });
 

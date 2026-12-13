@@ -5,7 +5,7 @@
  *
  * Bug fix: conceptService originally called `apiClient.read('/api/okf/...')`,
  * producing `…/api/api/okf/...` against the backend. The convention everywhere
- * else in the codebase is no `/api` prefix — apiClient.baseUrl already ends
+ * else in the codebase is no `/api` prefix — the api base URL already ends
  * with `/api`. These tests pin the convention.
  */
 
@@ -15,14 +15,15 @@ const mockPut = jest.fn();
 const mockDelete = jest.fn();
 const mockPatch = jest.fn();
 
-jest.mock('@/adapters/http', () => ({
-  read: (...args) => mockGet(...args),
-  create: (...args) => mockPost(...args),
-  replace: (...args) => mockPut(...args),
-  remove: (...args) => mockDelete(...args),
-  amend: (...args) => mockPatch(...args),
-  urlFor: (path) => '/api' + path
-}));
+jest.mock('@/adapters/http', () =>
+  require('@/__tests__/helpers/httpAdapterMock').createHttpAdapterMock({
+    read: (...args) => mockGet(...args),
+    create: (...args) => mockPost(...args),
+    replace: (...args) => mockPut(...args),
+    remove: (...args) => mockDelete(...args),
+    amend: (...args) => mockPatch(...args)
+  })
+);
 
 const conceptService = require('@/services/conceptService').default;
 

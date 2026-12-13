@@ -17,7 +17,7 @@
  *
  * Every call here is SUPERADMIN-gated on the server: a context may name any
  * repository, so it is a deployment-wide fact, not a per-repo one. The
- * error surface is httpService's: a rejection carries the server envelope
+ * error surface is the api client's: a rejection carries the server envelope
  * in err.data ({error, message}).
  *
  * The CATALOGUE is memoised: the Lab renders two pickers and the composer

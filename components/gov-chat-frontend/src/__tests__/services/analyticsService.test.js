@@ -5,14 +5,11 @@
 // routes are the only ones it consumes.
 const mockGet = jest.fn();
 
-jest.mock('@/adapters/http', () => ({
-  read: (...args) => mockGet(...args),
-  create: jest.fn(),
-  replace: jest.fn(),
-  amend: jest.fn(),
-  remove: jest.fn(),
-  urlFor: (path) => '/api' + path
-}));
+jest.mock('@/adapters/http', () =>
+  require('@/__tests__/helpers/httpAdapterMock').createHttpAdapterMock({
+    read: (...args) => mockGet(...args)
+  })
+);
 
 // Mock window.APP_CONFIG for baseUrl resolution
 global.window = { APP_CONFIG: { apiUrl: '/api' } };

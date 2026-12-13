@@ -29,8 +29,8 @@ const conceptService = {
     const qs = params.length ? `?${params.join('&')}` : '';
     try {
       // #2188: opts.signal threads a caller-owned AbortSignal through
-      // httpService's options spread — no httpService change; the abort
-      // decision stays with the caller (the operation-wait overlay's Cancel).
+      // the api client's options spread; the abort decision stays with the
+      // caller (the operation-wait overlay's Cancel).
       const res = await apiClient.read(
         `/okf/repos/${encodeURIComponent(repoId)}/concepts${qs}`,
         {},

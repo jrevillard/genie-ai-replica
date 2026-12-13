@@ -3753,7 +3753,7 @@ export default {
         await this.loadKnowledgeHierarchy(); // Refresh the admin dashboard tree
         eventBus.$emit('knowledge-hierarchy-updated'); // Emit global event for other components
       } catch (error) {
-        // httpService's interceptor already toasts the backend's rejection
+        // the api client's response interceptor already toasts the backend's rejection
         // reason for non-401 responses; this generic toast marks the failed
         // action in the dashboard context.
         this.showNotification(
@@ -4136,7 +4136,7 @@ export default {
             } catch (error) {
               // BUNDLE_PROTECTED surfaces server-side as 403 — surface the
               // verbatim backend message so the steward knows the cause.
-              // httpService rejects with the PARSED envelope {status,
+              // the api client rejects with the PARSED envelope {status,
               // statusText, data, message} — there is no `.response` on it
               // (round 16, #80118: the axios-shape read left this branch
               // dead and the steward got the generic error).

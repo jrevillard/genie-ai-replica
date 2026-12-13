@@ -9,14 +9,11 @@ import UsageTrendChart from '@/components/charts/UsageTrendChart.vue';
 
 const mockRead = jest.fn();
 
-jest.mock('@/adapters/http', () => ({
-  read: (...args) => mockRead(...args),
-  create: jest.fn(),
-  replace: jest.fn(),
-  amend: jest.fn(),
-  remove: jest.fn(),
-  urlFor: (path) => '/api' + path
-}));
+jest.mock('@/adapters/http', () =>
+  require('@/__tests__/helpers/httpAdapterMock').createHttpAdapterMock({
+    read: (...args) => mockRead(...args)
+  })
+);
 
 // d3 is ESM and outside the transform allow-list; this spec exercises the
 // fetch path, not the drawing, so the two chain calls the component makes are

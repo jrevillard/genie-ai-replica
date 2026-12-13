@@ -67,15 +67,36 @@ describe('api-client adapter', () => {
 
 describe('base URL resolution', () => {
   const originalConfig = window.APP_CONFIG;
+  const originalEnv = process.env.VUE_APP_API_URL;
 
   afterEach(() => {
     window.APP_CONFIG = originalConfig;
+    if (originalEnv === undefined) {
+      delete process.env.VUE_APP_API_URL;
+    } else {
+      process.env.VUE_APP_API_URL = originalEnv;
+    }
   });
 
   it('reads the runtime configuration first', () => {
     window.APP_CONFIG = { apiUrl: 'https://runtime.example/api' };
+    process.env.VUE_APP_API_URL = 'https://build.example/api';
 
     expect(resolveApiBaseUrl()).toBe('https://runtime.example/api');
+  });
+
+  it('falls back to the build-time variable', () => {
+    window.APP_CONFIG = {};
+    process.env.VUE_APP_API_URL = 'https://build.example/api';
+
+    expect(resolveApiBaseUrl()).toBe('https://build.example/api');
+  });
+
+  it('keeps the dev-server default when nothing is configured', () => {
+    window.APP_CONFIG = {};
+    delete process.env.VUE_APP_API_URL;
+
+    expect(resolveApiBaseUrl()).toBe('http://localhost:3000/api');
   });
 
   it('joins endpoints tolerating slashes on either side', () => {

@@ -6,14 +6,15 @@ const mockPut = jest.fn();
 const mockDelete = jest.fn();
 const mockPatch = jest.fn();
 
-jest.mock('@/adapters/http', () => ({
-  read: (...args) => mockGet(...args),
-  create: (...args) => mockPost(...args),
-  replace: (...args) => mockPut(...args),
-  remove: (...args) => mockDelete(...args),
-  amend: (...args) => mockPatch(...args),
-  urlFor: (path) => '/api' + path
-}));
+jest.mock('@/adapters/http', () =>
+  require('@/__tests__/helpers/httpAdapterMock').createHttpAdapterMock({
+    read: (...args) => mockGet(...args),
+    create: (...args) => mockPost(...args),
+    replace: (...args) => mockPut(...args),
+    remove: (...args) => mockDelete(...args),
+    amend: (...args) => mockPatch(...args)
+  })
+);
 
 const adminDashboardService = require('@/services/adminDashboardService').default;
 

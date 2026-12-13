@@ -35,17 +35,11 @@ const mockListVersions = jest.fn();
 const mockMintVersion = jest.fn();
 const mockHttpGet = jest.fn();
 
-jest.mock('@/adapters/http', () => ({
-  __esModule: true,
-  default: {
-    read: (...a) => mockHttpGet(...a),
-    create: jest.fn(),
-    replace: jest.fn(),
-    amend: jest.fn(),
-    remove: jest.fn(),
-    urlFor: (path) => '/api' + path
-  }
-}));
+jest.mock('@/adapters/http', () =>
+  require('@/__tests__/helpers/httpAdapterMock').createHttpAdapterMock({
+    read: (...a) => mockHttpGet(...a)
+  })
+);
 
 jest.mock('@/services/conceptService', () => ({
   __esModule: true,

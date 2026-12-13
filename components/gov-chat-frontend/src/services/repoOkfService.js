@@ -571,7 +571,7 @@ const repoOkfService = {
       );
       return res && res.data ? res.data : { ok: false, code: 'PREVIEW_EMPTY', message: 'Empty preview answer' };
     } catch (err) {
-      // httpService rejects SERVER answers carrying their body (data.error =
+      // the api client rejects SERVER answers carrying their body (data.error =
       // the typed refusal code); transport failures have no data — the two
       // origins are distinguishable exactly here, at the one place that sees
       // the rejection's shape.

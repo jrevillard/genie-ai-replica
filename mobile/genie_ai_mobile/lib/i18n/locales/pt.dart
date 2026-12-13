@@ -1184,6 +1184,8 @@ const Map<String, dynamic> ptLocale = {
   },
   'welcomeMessage': 'Bem-vindo! Como posso ajudá-lo hoje?',
   "okfBrowser": {
+    "translationFallback":
+        "Alguns conteúdos não puderam ser traduzidos — exibindo o original.",
     "title": "Explorar o repositório",
     "currentNotice":
         "Mostra o que está indexado agora — não necessariamente a versão citada.",

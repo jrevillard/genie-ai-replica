@@ -27,7 +27,7 @@
  */
 const nodeCrypto = require('node:crypto');
 const { createJobRegistry } = require('./job-registry');
-const { findNearDuplicateGroupsDetailed } = require('./validation-service');
+const { findNearDuplicateGroupsDetailed, yieldNow } = require('./validation-service');
 const auditService = require('./audit-service');
 const ingestService = require('./ingest-service');
 const dbService = require('../shared-lib/db-connection-service');
@@ -38,7 +38,6 @@ const PAGE = 400; // rows per body-load pass
 const HEAD_CHARS = 24000; // the same prefix projection validation uses
 
 const norm = (s) => String(s || '').trim();
-const yieldNow = () => new Promise((resolve) => setImmediate(resolve));
 
 function normalizeBody(text) {
   return String(text || '')
@@ -66,13 +65,16 @@ function inDegreeMap(rows) {
 
 /**
  * Pure grouping over {concept_id, title, links, body, updated_at} rows.
- * Returns { groups, near_dup_complete, comparisons, cap } — groups carry
- * members (+title/body_len), the suggested keeper and the signal
- * ('exact' | 'near'). Empty/duplicate ids are the caller's problem.
+ * Returns a PROMISE of { groups, near_dup_complete, comparisons, cap } —
+ * groups carry members (+title/body_len), the suggested keeper and the
+ * signal ('exact' | 'near'). Empty/duplicate ids are the caller's problem.
+ *
+ * #2203 — the near-dup scan YIELDS to the event loop (it is a CPU-bound
+ * pass over the whole corpus), so the grouping is a promise.
  */
-function groupDuplicates(rows, opts = {}) {
+async function groupDuplicates(rows, opts = {}) {
   const nearCap = opts.nearCap || undefined;
-  const near = findNearDuplicateGroupsDetailed(
+  const near = await findNearDuplicateGroupsDetailed(
     rows.map((r) => ({
       concept_id: norm(r.concept_id),
       body_len: String(r.body || '').length,

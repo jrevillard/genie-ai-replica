@@ -89,18 +89,82 @@ function jaccard(a, b) {
 const DUP_MIN_BODY = 400; // too short to judge similarity meaningfully
 const DUP_SIM = 0.85; // measured (David, 2026-10-02): the NCD template sets sit at 0.896 — 0.9 missed them
 const DUP_MAX_COMPARISONS = 20000; // runaway guard for pathological repos
+// The event loop never waits longer than DUP_YIELD_MS plus the work between
+// two clock reads: one row's fingerprint in the construction phase, one
+// DUP_YIELD_CHECK-sized batch of comparisons in the comparison phase.
+const DUP_YIELD_MS = 25;
+const DUP_YIELD_CHECK = 50;
+
+/** One turn of the event loop — the scan is CPU-bound and must breathe. */
+const yieldNow = () => new Promise((resolve) => setImmediate(resolve));
+
+/**
+ * The length window of one candidate pair — the ONE definition the scan
+ * breaks on and the pair counter counts with (they must never disagree).
+ */
+const outsideWindow = (lenI, lenJ) => lenJ - lenI > Math.max(lenI, lenJ) * 0.05;
+
+/**
+ * How many pairs the scan WOULD compare, in O(n).
+ *
+ * The candidates are sorted by length, so the window of one candidate is a
+ * contiguous range whose end never moves backwards — a two-pointer walk
+ * counts the whole matrix without touching it. The count is what lets the
+ * cap report say how much of the corpus was left uncompared, WITHOUT
+ * walking the pairs the cap skipped (that walk is O(n²) — the very cost
+ * the cap exists to bound).
+ */
+function countWindowPairs(cand) {
+  let total = 0;
+  let end = 0;
+  for (let i = 0; i < cand.length; i += 1) {
+    if (end < i + 1) end = i + 1;
+    while (end < cand.length && !outsideWindow(cand[i].len, cand[end].len)) end += 1;
+    total += end - i - 1;
+  }
+  return total;
+}
 
 /**
  * #2232 — the SAME scan, reporting its stats: whether the comparison cap
  * was hit (a silent partial result is the failure this exists to prevent)
  * and how many comparisons ran. The legacy findNearDuplicateGroups keeps
  * its exact shape and delegates here.
+ *
+ * #2203 — the scan yields to the event loop while it works, so a
+ * 10k-concept validation never holds the request path: the cap warn fires
+ * ONCE per scan (naming the corpus, the candidates it considered and the pairs
+ * the cap left uncompared), the construction and comparison phases breathe
+ * on a time budget, and a capped scan is reported as PARTIAL
+ * (`complete: false`). Returns a Promise of { groups, complete,
+ * comparisons, cap }.
  */
-function findNearDuplicateGroupsDetailed(rows, { cap = DUP_MAX_COMPARISONS } = {}) {
-  const cand = rows
-    .filter((r) => (r.body_len || 0) >= DUP_MIN_BODY)
-    .map((r) => ({ id: norm(r.concept_id), len: r.body_len, sh: shingles(r.body_head) }))
-    .sort((a, b) => a.len - b.len);
+async function findNearDuplicateGroupsDetailed(rows, { cap = DUP_MAX_COMPARISONS } = {}) {
+  const cand = [];
+  // ONE budget for the whole scan: the clock guard below yields whenever
+  // DUP_YIELD_MS has passed since the LAST yield of either phase, so the
+  // event loop never waits longer than the budget plus one row's work (or
+  // one DUP_YIELD_CHECK-sized batch of comparisons). The budget reads a
+  // MONOTONIC clock: the wall clock can step backwards (NTP) or stand
+  // still (a frozen host), and either would silence the yields — the very
+  // starvation this scan must not cause.
+  let lastYield = process.hrtime.bigint();
+  const breathe = async () => {
+    const now = process.hrtime.bigint();
+    if (Number(now - lastYield) / 1e6 >= DUP_YIELD_MS) {
+      lastYield = now;
+      await yieldNow();
+    }
+  };
+  // The candidates, built with their shingle fingerprints — building one
+  // costs milliseconds on a 24k-char body, so the construction pass is
+  // CPU-bound like the comparison pass and breathes with it.
+  for (const r of rows) {
+    if ((r.body_len || 0) < DUP_MIN_BODY) continue;
+    cand.push({ id: norm(r.concept_id), len: r.body_len, sh: shingles(r.body_head) });
+    await breathe();
+  }
+  cand.sort((a, b) => a.len - b.len);
   const parent = new Map(cand.map((c) => [c.id, c.id]));
   const find = (x) => {
     while (parent.get(x) !== x) {
@@ -111,23 +175,41 @@ function findNearDuplicateGroupsDetailed(rows, { cap = DUP_MAX_COMPARISONS } = {
   };
   let comparisons = 0;
   let capped = false;
-  for (let i = 0; i < cand.length; i += 1) {
+  outer: for (let i = 0; i < cand.length; i += 1) {
     for (let j = i + 1; j < cand.length; j += 1) {
-      if (cand[j].len - cand[i].len > Math.max(cand[i].len, cand[j].len) * 0.05) break;
+      if (outsideWindow(cand[i].len, cand[j].len)) break;
       if (comparisons >= cap) {
+        // The cap has tripped: comparisons and groups are frozen from
+        // here on — walking the remaining candidates only re-checks the
+        // cap, so the scan stops.
         capped = true;
-        logger.warn('validation near-dup scan hit the comparison cap — results may be partial', {
-          comparisons
-        });
-        break;
+        break outer;
       }
       comparisons += 1;
+      if (comparisons % DUP_YIELD_CHECK === 0) await breathe();
       if (cand[i].sh.size && jaccard(cand[i].sh, cand[j].sh) >= DUP_SIM) {
         const ra = find(cand[i].id);
         const rb = find(cand[j].id);
         if (ra !== rb) parent.set(ra, rb);
       }
     }
+  }
+  if (capped) {
+    // The corpus, the CANDIDATES the scan considered (the rows that
+    // passed the length floor — the rest were never near-duplicate
+    // checked) and the pairs the cap left uncompared. The candidates are
+    // not what the scan COVERED: on a capped scan the tail of the
+    // candidate list never entered a comparison at all — `skipped_pairs`
+    // is what measures that.
+    const skipped = countWindowPairs(cand) - comparisons;
+    logger.warn('validation near-dup scan hit the comparison cap — results may be partial', {
+      rows: rows.length,
+      candidates_eligible: cand.length,
+      min_body: DUP_MIN_BODY,
+      comparisons,
+      cap,
+      skipped_pairs: skipped
+    });
   }
   const groups = new Map();
   for (const c of cand) {
@@ -143,9 +225,12 @@ function findNearDuplicateGroupsDetailed(rows, { cap = DUP_MAX_COMPARISONS } = {
   };
 }
 
-/** Legacy shape — [[id, id, ...], ...], multi-member groups only. */
-function findNearDuplicateGroups(rows) {
-  return findNearDuplicateGroupsDetailed(rows).groups;
+/**
+ * Legacy shape — [[id, id, ...], ...], multi-member groups only.
+ * Returns a PROMISE of that shape (the scan yields to the event loop).
+ */
+async function findNearDuplicateGroups(rows) {
+  return (await findNearDuplicateGroupsDetailed(rows)).groups;
 }
 
 /**
@@ -200,8 +285,15 @@ function citationState(rows) {
  * Compose the unified issue list (pure — the DB wrapper feeds it rows).
  * Row shape: { concept_id, title, is_index, links, issues, sources,
  *              body_head, body_len }.
+ *
+ * Returns a PROMISE of the report: the near-dup scan yields to the event
+ * loop while it runs, so the composition cannot be synchronous.
+ *
+ * #2203 — the report says whether the near-dup scan was COMPLETE: a capped
+ * scan is a partial result, and a partial result must be labelled as one
+ * (the same evidence-grade rule the dedup panel already follows).
  */
-function computeReport(rows) {
+async function computeReport(rows) {
   const issues = [];
   const titleOf = (r) => (r && (r.title || norm(r.concept_id))) || '';
 
@@ -236,7 +328,8 @@ function computeReport(rows) {
   }
 
   // 3. Near-duplicate groups (one issue per group).
-  for (const members of findNearDuplicateGroups(rows)) {
+  const near = await findNearDuplicateGroupsDetailed(rows);
+  for (const members of near.groups) {
     issues.push({
       type: 'near_duplicate',
       severity: 'warning',
@@ -269,6 +362,9 @@ function computeReport(rows) {
   return {
     issues,
     citations: cit,
+    // #2203 — the near-dup scan's own evidence grade: false when the
+    // comparison cap cut the scan short (the groups above are partial).
+    near_dup_complete: near.complete,
     summary: {
       total: issues.length,
       blockers: issues.filter((i) => i.severity === 'blocker').length,
@@ -279,19 +375,93 @@ function computeReport(rows) {
   };
 }
 
-/** One meta query feeds every check. Body is bounded to a 24K head — enough
- * for the shingle fingerprint, cheap even on big bundles. */
+const ROWS_PAGE = 400; // rows per load pass — the same page size the dedup loader uses
+
+/**
+ * One meta query feeds every check. Body is bounded to a 24K head — enough
+ * for the shingle fingerprint, cheap even on big bundles. The load is PAGED
+ * (400 rows per pass) and yields between pages: a 10k-concept corpus is
+ * ~240 MB of JSON the driver would otherwise materialise in one pass the
+ * event loop could not yield through — the load phase was the one stage a
+ * big validation still blocked. The pages walk the concept_id KEYSET (not
+ * an OFFSET): a concept written or removed while the report loads shifts
+ * every OFFSET page but leaves a keyset window where it is. The ORDERING is
+ * the database's (the predicate is evaluated by the engine) — nothing here
+ * re-derives it, because AQL compares strings with ICU collation and
+ * JavaScript with code units: the two disagree on any corpus mixing case,
+ * and a walk that stops on that disagreement truncates a healthy report.
+ *
+ * THE KEYSET'S INVARIANT: a meta row's concept_id is a non-empty string,
+ * unique per repository — enforced by the unique index on (repo_id,
+ * concept_id). That index is NOT sparse (ArangoDB's default for a
+ * persistent index: a document whose indexed attribute is missing is
+ * indexed as null and uniqueness-checked like any other value), so at
+ * most ONE row with a missing concept_id can exist per repository while
+ * the index is there. The index is provisioned by the deployment's
+ * migrate tier and DEMANDED at boot (the server refuses to listen
+ * without it), so a running server holds it — a row that predates it is
+ * the only way one gets in. Either way, NULL never satisfies the walk's
+ * `concept_id > @last` comparison, so the walk cannot read such a row at
+ * all. listEligibleIds below sees it as eligible, and the report says
+ * the corpus is partial instead of hiding the gap.
+ */
 async function loadRows(repo_id) {
   const db = await dbService.getConnection('default');
-  return (
+  const out = [];
+  let lastId = '';
+  for (;;) {
+    const page = await (
+      await db.query(
+        'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" ' +
+          'AND m.concept_id > @last SORT m.concept_id LIMIT @page ' +
+          'RETURN { concept_id: m.concept_id, title: m.title, is_index: m.is_index == true, links: m.links, ' +
+          'issues: m.conformance_issues, sources: m.frontmatter.sources, body_head: SUBSTRING(m.body, 0, 24000), ' +
+          'body_len: LENGTH(m.body) }',
+        { r: repo_id, last: lastId, page: ROWS_PAGE }
+      )
+    ).all();
+    out.push(...page);
+    await yieldNow();
+    if (page.length < ROWS_PAGE) break;
+    lastId = page[page.length - 1].concept_id;
+  }
+  return out;
+}
+
+/**
+ * The concept_ids the repository holds NOW — the eligible rows, by
+ * IDENTITY (with a count conjunct on the verdict — see getValidationReport).
+ *
+ * The ids are what the completeness check leans on: a count cannot tell a
+ * MISSED row from a row REMOVED while the walk was running (the two cancel
+ * out, and the report then calls a partial corpus complete), while the ids
+ * can — every eligible id the walk did not read is a row the report does
+ * not cover.
+ *
+ * The scan is the one a count query would do (the same filter; one
+ * column per row instead of a count), plus the ids it returns: one
+ * projected document per eligible row (the #2203 corpus — the log-storm
+ * evidence of 2026-11-26 — held 9,893 concepts, so ~10k documents of an id
+ * and nothing else), against the ~240 MB of bodies the walk itself already
+ * moves.
+ */
+async function listEligibleIds(repo_id) {
+  const db = await dbService.getConnection('default');
+  const rows = await (
     await db.query(
-      'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" SORT m.concept_id ' +
-        'RETURN { concept_id: m.concept_id, title: m.title, is_index: m.is_index == true, links: m.links, ' +
-        'issues: m.conformance_issues, sources: m.frontmatter.sources, body_head: SUBSTRING(m.body, 0, 24000), ' +
-        'body_len: LENGTH(m.body) }',
-      { r: repo_id }
+      'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" ' +
+        'RETURN { eligible_id: m.concept_id }',
+      { r: repo_id },
+      // An explicit batch size, so the transfer is deliberate rather than
+      // a driver default (the default cursor batch is 1000). The arango
+      // path honours it; the ArcadeDB adapter takes two arguments and
+      // ignores it — the id list is small either way.
+      { batchSize: 5000 }
     )
   ).all();
+  // A row whose concept_id is MISSING comes back as null — that is the
+  // row the walk can never read, and it must stay visible here.
+  return rows.map((r) => (r && r.eligible_id !== undefined ? r.eligible_id : null));
 }
 
 /** GET /repos/:repo_id/validation — the Step-7 issue list. */
@@ -299,15 +469,89 @@ async function getValidationReport(repo_id) {
   return withSpan('okf.validation.report', async (span) => {
     span.setAttribute('okf.repo_id', repo_id);
     const rows = await loadRows(repo_id);
+    // The repository's ids NOW, read AFTER the walk. The verdict rests on
+    // the IDS (plus one count conjunct — see below): a count alone cannot
+    // tell a MISSED row from a row REMOVED while the walk was running (the
+    // two cancel out and the report then calls a partial corpus complete),
+    // while the ids can — every eligible id the walk did not read is a row
+    // the report does not cover.
+    const eligibleIds = await listEligibleIds(repo_id);
+    const readIds = new Set(rows.map((r) => r.concept_id));
+    // Every eligible id the walk did NOT read is a row the report does
+    // not cover — including the rows whose concept_id is missing (the
+    // walk can never read those: null never satisfies the keyset
+    // comparison, so it is never in readIds).
+    const missed = eligibleIds.filter((id) => !readIds.has(id));
+    // The count conjunct catches what the ids alone cannot: TWO eligible
+    // rows sharing one concept_id, where the pair STRADDLES a page
+    // boundary. The keyset is strict (`concept_id > @last`), so the copy
+    // that would fall on the next page is dropped — the row is missed,
+    // while the shared id is in readIds either way, so the id comparison
+    // sees nothing.
+    // (Both copies landing in ONE page are both read: the report then
+    // covers every row, and 'complete' is the honest verdict — the
+    // duplicate itself is what the unique index on
+    // (repo_id, concept_id) guards: it is provisioned by the deployment's
+    // migrate tier and demanded at boot, so a running server holds it,
+    // and only a row that predates it can be a duplicate. This is the
+    // belt to its braces.)
+    const loadComplete = missed.length === 0 && rows.length >= eligibleIds.length;
+    // WHY the report is partial, when it is: an id the walk did not read
+    // (a row it cannot read, or one that appeared mid-report), or the
+    // duplicate case above, where every id was read but fewer rows than
+    // the repository holds. When BOTH apply, the unread id wins — the
+    // reason names one cause, and the id gap is the one a consumer can
+    // act on first.
+    const loadPartialReason = loadComplete ? null : missed.length > 0 ? 'rows_missing' : 'duplicate_ids';
+    if (!loadComplete) {
+      // A WARN, like the near-dup partial: under an active import the
+      // corpus moves under every report, and an ERROR per report would be
+      // the log noise this MR exists to remove.
+      logger.warn('OKF validation load: the report did not cover every row of the repository — it is partial', {
+        repo_id,
+        loaded: rows.length,
+        eligible: eligibleIds.length,
+        missed: missed.length,
+        reason: loadPartialReason
+      });
+    }
     span.setAttribute('okf.concepts', rows.length);
-    const report = computeReport(rows);
+    const report = await computeReport(rows);
     logger.info('OKF validation report', {
       repo_id,
       concepts: rows.length,
       issues: report.summary.total,
       blockers: report.summary.blockers
     });
-    return { repo_id, generated_at: new Date().toISOString(), ...report };
+    return {
+      repo_id,
+      generated_at: new Date().toISOString(),
+      ...report,
+      // The load's own evidence grade — a DIFFERENT fact from
+      // near_dup_complete (that one is the scan's comparison cap): false
+      // when the report does not cover every row the repository holds.
+      load_complete: loadComplete,
+      // WHY the report is partial, so a consumer can act:
+      // 'rows_missing' — the walk did not read every eligible id (a row it
+      // cannot read, or one that appeared mid-report);
+      // 'duplicate_ids' — every eligible id was read, yet the repository
+      // holds MORE eligible rows than the walk read (two rows sharing one
+      // concept_id whose pair straddles a page boundary: the strict keyset
+      // drops the copy that would fall on the next page). Here rows_missed
+      // is 0 — the gap is in rows, not in ids.
+      load_partial_reason: loadPartialReason,
+      rows_loaded: rows.length,
+      // How many eligible rows the repository holds NOW. It can be SMALLER
+      // than rows_loaded: a row deleted after the walk read it leaves the
+      // report a superset (stale, not partial).
+      rows_eligible: eligibleIds.length,
+      // How many ELIGIBLE ID ENTRIES the walk did not read (a duplicated id
+      // counts once per entry) — the count the identity half of the
+      // verdict rests on (rows_loaded and rows_eligible alone cannot tell
+      // a covered row from a superseded one). Zero in the 'duplicate_ids'
+      // case: the gap is in rows, not in ids.
+      rows_missed: missed.length
+    };
   });
 }
 
@@ -444,5 +688,8 @@ module.exports = {
   findOrphans,
   findNearDuplicateGroups,
   findNearDuplicateGroupsDetailed,
-  citationState
+  citationState,
+  // the event-loop turn the CPU-bound passes of this module share with the
+  // dedup service (which consumes this module one-way)
+  yieldNow
 };

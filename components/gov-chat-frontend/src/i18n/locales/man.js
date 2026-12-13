@@ -3139,6 +3139,7 @@ export default {
       piiTitle: 'Personal data — concept flagta kiling etale',
       loading: 'Checking the repository…',
       loadFailed: 'Validation reportoo ti looti.',
+      loadPartial: 'Validation reportoo ti goll ny aolep page ko — woo ga boori.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

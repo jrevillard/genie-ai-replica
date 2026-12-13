@@ -321,6 +321,19 @@ function createConversationStore({ getDb }) {
     async findUserFolders(userKey, { includeArchived = false, parentFolderId = null } = {}) {
       const userIdWithPrefix = userDocId(userKey);
       return all(aql`
+        // One grouped pass over the caller's own folder edges, joined on the
+        // outer rows: the previous shape re-ran this scan for every listed
+        // folder, and counted children the caller cannot see.
+        LET childFolderCounts = (
+          FOR childEdge IN userFolders
+            FILTER childEdge._from == ${userIdWithPrefix}
+            LET childFolder = DOCUMENT(childEdge._to)
+            FILTER childFolder != null
+            FILTER ${includeArchived} ? true : (childFolder.isArchived == false || childFolder.isArchived == null)
+            COLLECT parentFolderId = childFolder.parentFolderId WITH COUNT INTO count
+            RETURN { parentFolderId, count }
+        )
+
         FOR edge IN userFolders
           FILTER edge._from == ${userIdWithPrefix}
 
@@ -335,15 +348,18 @@ function createConversationStore({ getDb }) {
           LET conversationCount = LENGTH(
             FOR convEdge IN folderConversations
               FILTER convEdge._from == folder._id
-              RETURN 1
+              // A dangling edge (conversation removed without it) must not
+              // inflate the badge forever.
+              FOR conv IN conversations
+                FILTER conv._id == convEdge._to
+                RETURN 1
           )
 
-          LET childFolderCount = LENGTH(
-            FOR childFolder IN folders
-              FILTER childFolder.parentFolderId == folder._key
-              FILTER ${includeArchived} ? true : (childFolder.isArchived == false || childFolder.isArchived == null)
-              RETURN 1
-          )
+          LET childFolderCount = FIRST(
+            FOR childCount IN childFolderCounts
+              FILTER childCount.parentFolderId == folder._key
+              RETURN childCount.count
+          ) || 0
 
           SORT folder.order ASC, folder.name ASC
 
@@ -361,10 +377,33 @@ function createConversationStore({ getDb }) {
             order: folder.order || 0,
             conversationCount: conversationCount,
             childFolderCount: childFolderCount,
-            userRole: edge.role || "owner",
+            // No role means no elevated rights: defaulting to owner showed a
+            // viewer the owner controls (a partially written or legacy edge).
+            userRole: edge.role || null,
             lastAccessedAt: edge.lastAccessedAt || null
           }
       `);
+    },
+
+    async countUserFolders(userKey, { includeArchived = false, parentFolderId = null } = {}) {
+      const userIdWithPrefix = userDocId(userKey);
+      // The same visibility filters as findUserFolders, without the projection:
+      // the create route only needs the sibling count for the next order.
+      const [count] = await all(aql`
+        LET n = LENGTH(
+          FOR edge IN userFolders
+            FILTER edge._from == ${userIdWithPrefix}
+
+            LET folder = DOCUMENT(edge._to)
+            FILTER folder != null
+
+            FILTER ${includeArchived} ? true : (folder.isArchived == false || folder.isArchived == null)
+            FILTER ${parentFolderId} != null ? folder.parentFolderId == ${parentFolderId} : (folder.parentFolderId == null || folder.parentFolderId == "" || !HAS(folder, "parentFolderId"))
+            RETURN 1
+        )
+        RETURN n
+      `);
+      return count ?? 0;
     },
 
     async findConversationFolder(conversationId) {
@@ -518,28 +557,34 @@ function createConversationStore({ getDb }) {
 
     async appendMessage({ conversationId, content, sender, timestamp, readStatus, metadata }) {
       const convKey = documentKey(conversationId);
-      // The next sequence is read then written: two concurrent appends can
-      // pick the same number (no unique index on it) -- tracked in #2497.
-      const [latest] = await all(lastMessageOf(aql`${convKey}`));
-      // ?? 0: a legacy row without the field must not poison the sequence to NaN.
-      const latestSequence = latest?.sequence ?? 0;
+      const db = getDb();
+      // The next sequence is read then written: an exclusive lock on the
+      // collection, taken before the read, serializes concurrent appends so
+      // two of them cannot pick the same number (#2497).
+      return inTransaction(db, { exclusive: ['messages'] }, async (trx) => {
+        // LIMIT 1 keeps the read to one batch: inside a step callback only the
+        // first arangojs call carries the transaction id.
+        const latest = await trx.step(() => db.query(lastMessageOf(aql`${convKey}`)).then((cursor) => cursor.next()));
+        // ?? 0: a legacy row without the field must not poison the sequence to NaN.
+        const latestSequence = latest?.sequence ?? 0;
 
-      const saved = await getDb()
-        .collection('messages')
-        .save(
-          {
-            conversationId: convKey,
-            content,
-            timestamp: timestamp || new Date().toISOString(),
-            sender,
-            sequence: latestSequence + 1,
-            readStatus: readStatus ?? true,
-            metadata: metadata || {}
-          },
-          { returnNew: true }
+        const saved = await trx.step(() =>
+          db.collection('messages').save(
+            {
+              conversationId: convKey,
+              content,
+              timestamp: timestamp || new Date().toISOString(),
+              sender,
+              sequence: latestSequence + 1,
+              readStatus: readStatus ?? true,
+              metadata: metadata || {}
+            },
+            { returnNew: true }
+          )
         );
-      // save() answers metadata only; the port promises the stored document.
-      return saved.new;
+        // save() answers metadata only; the port promises the stored document.
+        return saved.new;
+      });
     },
 
     async linkReferenceDocuments({ conversationId, messageId, documents }) {
@@ -632,8 +677,10 @@ function createConversationStore({ getDb }) {
     },
 
     async ensureMessageQueryLink({ queryId, messageId, responseType, confidenceScore }) {
-      const from = `queries/${documentKey(queryId)}`;
-      const to = `messages/${documentKey(messageId)}`;
+      const queryKey = documentKey(queryId);
+      const messageKey = documentKey(messageId);
+      const from = `queries/${queryKey}`;
+      const to = `messages/${messageKey}`;
       const existingCursor = await getDb().query(aql`
         FOR edge IN queryMessages
           FILTER edge._from == ${from} AND edge._to == ${to}
@@ -642,10 +689,28 @@ function createConversationStore({ getDb }) {
       const existing = await existingCursor.next();
       if (existing) return { created: false, link: existing };
 
-      const link = await getDb()
-        .collection('queryMessages')
-        .save({ _from: from, _to: to, responseType, confidenceScore, createdAt: new Date().toISOString() });
-      return { created: true, link };
+      // Deterministic key, length-prefixed so two pairs can never collide:
+      // a concurrent call for the same pair hits the primary index instead of
+      // inserting a duplicate edge (which made the message list it twice).
+      const linkKey = `${queryKey.length}-${queryKey}-${messageKey.length}-${messageKey}`;
+      const queryMessages = getDb().collection('queryMessages');
+      try {
+        const link = await queryMessages.save({
+          _key: linkKey,
+          _from: from,
+          _to: to,
+          responseType,
+          confidenceScore,
+          createdAt: new Date().toISOString()
+        });
+        return { created: true, link };
+      } catch (error) {
+        // 1210 = unique constraint: the concurrent caller won the insert.
+        if (error.errorNum === 1210) {
+          return { created: false, link: await queryMessages.document(linkKey) };
+        }
+        throw error;
+      }
     },
 
     async searchConversations(userKey, searchTerm, page = {}) {

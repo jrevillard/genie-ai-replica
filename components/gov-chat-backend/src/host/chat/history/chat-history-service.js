@@ -295,7 +295,13 @@ class ChatHistoryService {
       logger.info(`Getting conversations for user ${userId}`);
 
       // The document-id format is the connector's; the service logs the key.
+      // userId is the identity (iss_sub), not the document key: a fallback
+      // would silently match nothing whenever the two differ, so a missing key
+      // is refused instead.
       const userKey = options.userKey;
+      if (!userKey) {
+        throw new ValidationError("userKey is required to list a user's conversations");
+      }
       logger.info(`Using user key: ${userKey}`);
 
       const limit = options.limit || 20;
@@ -544,13 +550,19 @@ class ChatHistoryService {
     try {
       logger.info(`Linking query ${queryId} to conversation ${conversationId} via message ${messageId}`);
 
+      // Normalize once: every handle below (reads, ownership comparison,
+      // category edge) is the bare document key, whatever id form arrived.
+      const queryKey = documentKey(queryId);
+      const conversationKey = documentKey(conversationId);
+      const messageKey = documentKey(messageId);
+
       // Ensure all IDs exist
-      const query = await this.conversationStore.findQuery(queryId);
-      await this.conversationStore.findConversation(conversationId);
-      const message = await this.conversationStore.findMessage(messageId);
+      const query = await this.conversationStore.findQuery(queryKey);
+      await this.conversationStore.findConversation(conversationKey);
+      const message = await this.conversationStore.findMessage(messageKey);
 
       // Check if message belongs to conversation
-      if (message.conversationId !== conversationId) {
+      if (message.conversationId !== conversationKey) {
         logger.warn(`Message ${messageId} does not belong to conversation ${conversationId}`);
         throw new Error('Message does not belong to the specified conversation');
       }
@@ -564,27 +576,28 @@ class ChatHistoryService {
           ? Number(rawConfidence)
           : 1.0;
       const { created, link: edge } = await this.conversationStore.ensureMessageQueryLink({
-        queryId,
-        messageId,
+        queryId: queryKey,
+        messageId: messageKey,
         responseType: options.responseType || 'primary',
         confidenceScore
       });
 
-      if (!created) {
+      if (created) {
+        logger.info(`Created link between query ${queryId} and message ${messageId}`);
+      } else {
         logger.info(`Link between query ${queryId} and message ${messageId} already exists`);
-        return edge;
       }
 
-      logger.info(`Created link between query ${queryId} and message ${messageId}`);
-
-      // If there's a category on the query, make sure the conversation carries it.
+      // On BOTH paths: the edge can already exist (addMessage saved it) while
+      // the conversation still lacks the query's category. The store's check
+      // makes this idempotent, so a repeat call heals instead of skipping.
       if (query.categoryId) {
         const { linked, reason } = await this.conversationStore.ensureConversationCategory(
-          conversationId,
+          conversationKey,
           query.categoryId
         );
         if (linked) {
-          logger.info(`Updated conversation ${conversationId} with category from query: ${query.categoryId}`);
+          logger.info(`Updated conversation ${conversationKey} with category from query: ${query.categoryId}`);
         } else {
           logger.warn(`Category ${query.categoryId} not applied on query ${queryId} (${reason})`);
         }
@@ -841,6 +854,25 @@ class ChatHistoryService {
       return folders;
     } catch (error) {
       logger.error(`Error getting folders for user ${userId}:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Count the folders a user's folder list would return.
+   * @param {String} userId - User ID
+   * @param {Object} options - The same filters as getUserFolders
+   * @returns {Promise<Number>} The folder count
+   */
+  async countUserFolders(userId, options = {}) {
+    try {
+      logger.info(`Counting folders for user ${userId}`);
+      return await this.conversationStore.countUserFolders(options.userKey, {
+        includeArchived: options.includeArchived,
+        parentFolderId: options.parentFolderId || null
+      });
+    } catch (error) {
+      logger.error(`Error counting folders for user ${userId}:`, error);
       throw error;
     }
   }

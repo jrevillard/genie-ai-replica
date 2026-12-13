@@ -35,6 +35,8 @@
 //   The user's folders (archived ones only when asked, one parent level at a
 //   time), each with its conversation and child-folder counts and
 //   the caller's role in it.
+// @property {(userKey: string, filters: {includeArchived?: boolean, parentFolderId?: string|null}) => Promise<number>} countUserFolders
+//   How many folders findUserFolders would list with the same filters.
 // @property {(conversationId: string) => Promise<Object|null>} findConversationFolder
 //   The folder containing a conversation (with when and by whom it was
 //   added), null when it is in none.

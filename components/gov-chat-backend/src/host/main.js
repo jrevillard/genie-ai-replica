@@ -855,6 +855,25 @@ async function initializeServices() {
     services.analyticsService.setAnalyticsStore(
       require('../adapters/arangodb/analytics-store').createAnalyticsStore({ getDb: () => defaultDbConnection })
     );
+    services.queryService.setLlmChat(require('../adapters/opea/llm-chat'));
+    services.queryService.setScopeCatalog(
+      require('../adapters/arangodb/scope-catalog').createScopeCatalog({ getDb: () => defaultDbConnection })
+    );
+    services.queryService.setQueryDiscovery(
+      require('../adapters/arangodb/query-discovery').createQueryDiscovery({ getDb: () => defaultDbConnection })
+    );
+    services.queryService.setQueryStore(
+      require('../adapters/arangodb/query-store').createQueryStore({ getDb: () => defaultDbConnection })
+    );
+    services.queryService.setUserDirectory(
+      require('../adapters/arangodb/user-directory').createUserDirectory({ getDb: () => defaultDbConnection })
+    );
+    services.queryService.setQueryEdges(
+      require('../adapters/arangodb/query-edges').createQueryEdges({ getDb: () => defaultDbConnection })
+    );
+    services.queryService.setConversationStore(
+      require('../adapters/arangodb/conversation-store').createConversationStore({ getDb: () => defaultDbConnection })
+    );
     services.databaseOperationsService.setConnectors({
       collectionUsage: require('../adapters/arangodb/collection-usage').createCollectionUsage({
         getDb: () => defaultDbConnection

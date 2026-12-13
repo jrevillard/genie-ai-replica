@@ -32,14 +32,11 @@ describe('QueryService query-store port', () => {
     jest.unmock('../../src/adapters/arangodb/query-store');
   });
 
-  it('init rejects a connector missing a port method', async () => {
-    jest.doMock('../../src/adapters/arangodb/query-store', () => ({
-      createQueryStore: () => ({ saveQuery: jest.fn(), updateQuery: jest.fn(), findQuery: jest.fn() })
-    }));
+  it('setQueryStore rejects a connector missing a port method', () => {
     const service = require('../../src/host/chat/query-service');
-    const { dbService } = require('../../shared-lib');
-    dbService.getConnection.mockResolvedValue({});
-    await expect(service.init()).rejects.toThrow(/query-store does not implement the port \(removeQuery\)/);
+    expect(() => service.setQueryStore({ saveQuery: jest.fn(), updateQuery: jest.fn(), findQuery: jest.fn() })).toThrow(
+      /query-store does not implement the port \(removeQuery\)/
+    );
   });
 
   it('reads a query through the connector', async () => {

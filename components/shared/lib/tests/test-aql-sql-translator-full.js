@@ -1278,6 +1278,11 @@ const testSuite = [
     expectedSql: `UPDATE users SET x = 1 WHERE a == 1 && options || !options`
   },
   {
+    description: '[#2577-23] two WHEREs after the UPDATE target are both kept (#2577)',
+    aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users WHERE u.a == 1 WHERE u.b == 2`,
+    expectedSql: `UPDATE users SET x = 1 WHERE (a == 1) AND (b == 2)`
+  },
+  {
     description: '[#2581-10] a LET after a LIMIT is hoisted, not refused (#2581)',
     // LET is row-wise: the WITH alias filters nothing, the LIMIT still
     // bounds the FROM stream.

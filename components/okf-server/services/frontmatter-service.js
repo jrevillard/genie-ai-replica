@@ -111,16 +111,15 @@ const OKF_FRONTMATTER_INCONSISTENCY_THRESHOLD = parseFloat(
 
 // Story 1.7 (2026-10-08, supersedes the Story 1.6 dedicated collection):
 // the per-repo tag set lives in `okf_repositories.frontmatter` (a new
-// doc field, additive). The two collection constants below are KEPT for
-// the duration of the migration window (so the migration script can
-// read from them) but are NOT written to by this service. The service
+// doc field, additive). The collection constant below is KEPT for the
+// duration of the migration window (the service still READS it on the
+// fall-through path) but is NOT written to by this service. The service
 // surfaces a deprecation note in the audit log on every read. After
 // the migration script runs (one-shot, idempotent) and the new doc
-// field is verified live, both collections can be DROPPED in a
-// follow-up commit. Until then, the constants remain so the migration
-// and any remaining readers don't break.
+// field is verified live, the collection can be DROPPED in a follow-up
+// commit. Until then, the constant remains so the fall-through read
+// does not break.
 const FRONTMATTER_COLLECTION = 'okf_repo_frontmatter';
-const FRONTMATTER_SUMMARY_COLLECTION = 'okf_repositories_frontmatter_summary';
 const IS_FRONTMATTER_COLLECTION_RETIRED = true;
 
 const VALID_FIELDS = ['topic', 'entity', 'scope', 'forbidden', 'summary', 'keyword'];
@@ -1575,7 +1574,6 @@ module.exports = {
   readFrontmatterFromRepoDoc,
   // constants (for tests)
   FRONTMATTER_COLLECTION,
-  FRONTMATTER_SUMMARY_COLLECTION,
   FIELD_RANGES,
   // vector primitives shared with head-test-service's removal simulation
   averageVectors,

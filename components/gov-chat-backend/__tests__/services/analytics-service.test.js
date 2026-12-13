@@ -407,6 +407,64 @@ describe('AnalyticsService', () => {
     });
   });
 
+  describe('getDashboardAnalytics - aggregate query shape', () => {
+    // The live response and the empty-data path must agree on the shape:
+    // a subquery yields an ARRAY, so the feedback and the user stats were
+    // returned as one-element arrays while every client (and
+    // getEmptyDashboardData) reads objects — the dashboard silently showed
+    // zero users and zero feedback (#2601). The mock below answers with
+    // the objects the database returns NOW; the query itself is what
+    // decides the shape, and these assertions pin it.
+    const dashboardQuery = () => {
+      const call = mockDb.query.mock.calls.find((c) => typeof c[0] === 'string' && c[0].includes('totalQueriesCount'));
+      return call ? call[0] : '';
+    };
+
+    beforeEach(() => {
+      mockDb.query.mockResolvedValueOnce(createMockCursor([{ test: 'Connection is working' }])).mockResolvedValueOnce(
+        createMockCursor([
+          {
+            queries: { total: 0, unanswered: 0, answeredPercentage: 0, avgResponseTime: 0 },
+            categories: [],
+            feedback: {
+              total: 0,
+              positive: 0,
+              neutral: 0,
+              negative: 0,
+              positivePercentage: 0,
+              negativePercentage: 0
+            },
+            users: { activeCount: 0 },
+            topQueries: []
+          }
+        ])
+      );
+    });
+
+    it('unwraps the feedback stats into an object', async () => {
+      await analyticsService.getDashboardAnalytics('2026-01-01', '2026-01-31');
+      const query = dashboardQuery();
+      const block = query.slice(query.indexOf('LET feedbackStatsData'), query.indexOf('LET userStatsData'));
+      expect(block.trimEnd().endsWith(')[0]')).toBe(true);
+    });
+
+    it('unwraps the user stats into an object', async () => {
+      await analyticsService.getDashboardAnalytics('2026-01-01', '2026-01-31');
+      const query = dashboardQuery();
+      const block = query.slice(query.indexOf('LET userStatsData'), query.indexOf('LET topQueriesData'));
+      expect(block.trimEnd().endsWith(')[0]')).toBe(true);
+    });
+
+    it('windows the top-query average response time like every other loop', async () => {
+      await analyticsService.getDashboardAnalytics('2026-01-01', '2026-01-31');
+      const query = dashboardQuery();
+      const inner = query.slice(query.indexOf('LET responseTimeData = ('), query.indexOf('RETURN q.data.responseTime'));
+      // The inner loop averages the response times of the SAME query text
+      // over ALL history unless it carries the window itself (#2602).
+      expect(inner).toContain('q.timestamp >= @startDate AND q.timestamp <= @endDate');
+    });
+  });
+
   describe('getDashboardAnalytics - zero-data aggregation', () => {
     it('should calculate percentages correctly with zero total', async () => {
       mockDb.query

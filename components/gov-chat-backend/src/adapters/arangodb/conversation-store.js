@@ -3,10 +3,11 @@
 // its logging and error policy.
 const { aql } = require('arangojs');
 const { documentKey } = require('./document-key');
-const { QUERIES_COLLECTION } = require('./collections');
+const { COLLECTIONS, QUERIES_COLLECTION } = require('./collections');
 const { drain } = require('./cursor');
 const { inTransaction } = require('./transaction');
 const { NotFoundError } = require('../../domain/errors');
+const { notFoundOr } = require('./absence');
 const { isExpectedAbsence } = require('../../../shared-lib/arango-absence');
 
 // The last message of a conversation, used by both list readers.
@@ -34,7 +35,7 @@ const queryLinkTraversal = (messageRef) => aql`
  *   each call (the service may reconnect)
  */
 function createConversationStore({ getDb }) {
-  const conversations = () => getDb().collection('conversations');
+  const conversations = () => getDb().collection(COLLECTIONS.CONVERSATIONS);
   // A caller may hand a full document id ('users/u1') or the bare key; a
   // missing key stays null so the filter matches nothing (the old answer)
   // instead of throwing.
@@ -72,10 +73,7 @@ function createConversationStore({ getDb }) {
       const conversation = await conversations()
         .document(convKey)
         .catch((error) => {
-          if (!isExpectedAbsence(error)) throw error;
-          const absence = new NotFoundError(`Conversation ${convKey} not found`);
-          absence.cause = error;
-          throw absence;
+          throw notFoundOr(error, `Conversation ${convKey} not found`, { cause: true });
         });
 
       const [messages, categories, owners, files] = await Promise.all([
@@ -282,7 +280,7 @@ function createConversationStore({ getDb }) {
       // Accept a full document id like every sibling read: the relations
       // address folders/<key>, never folders/folders/<key>.
       const folderKey = documentKey(folderId);
-      const folder = await getDb().collection('folders').document(folderKey);
+      const folder = await getDb().collection(COLLECTIONS.FOLDERS).document(folderKey);
       const folderFullId = `folders/${folderKey}`;
 
       const [conversations, owners, childFolders] = await Promise.all([
@@ -431,7 +429,7 @@ function createConversationStore({ getDb }) {
     },
 
     async findFolderPath(folderId) {
-      const folders = getDb().collection('folders');
+      const folders = getDb().collection(COLLECTIONS.FOLDERS);
       const path = [];
       const seen = new Set();
       let currentId = documentKey(folderId);
@@ -561,7 +559,7 @@ function createConversationStore({ getDb }) {
       // The next sequence is read then written: an exclusive lock on the
       // collection, taken before the read, serializes concurrent appends so
       // two of them cannot pick the same number (#2497).
-      return inTransaction(db, { exclusive: ['messages'] }, async (trx) => {
+      return inTransaction(db, { exclusive: [COLLECTIONS.MESSAGES] }, async (trx) => {
         // LIMIT 1 keeps the read to one batch: inside a step callback only the
         // first arangojs call carries the transaction id.
         const latest = await trx.step(() => db.query(lastMessageOf(aql`${convKey}`)).then((cursor) => cursor.next()));
@@ -569,7 +567,7 @@ function createConversationStore({ getDb }) {
         const latestSequence = latest?.sequence ?? 0;
 
         const saved = await trx.step(() =>
-          db.collection('messages').save(
+          db.collection(COLLECTIONS.MESSAGES).save(
             {
               conversationId: convKey,
               content,
@@ -588,7 +586,7 @@ function createConversationStore({ getDb }) {
     },
 
     async linkReferenceDocuments({ conversationId, messageId, documents }) {
-      const conversationFiles = getDb().collection('conversationFiles');
+      const conversationFiles = getDb().collection(COLLECTIONS.CONVERSATION_FILES);
       const rows = documents.map((document) => {
         const fileId = String(document.fileId);
         return {
@@ -655,12 +653,10 @@ function createConversationStore({ getDb }) {
       try {
         return await getDb().collection(QUERIES_COLLECTION).document(key);
       } catch (error) {
-        // 1202 = document not found; a 404 for a missing collection or
-        // database is an infrastructure fault and stays a 500.
-        if (error.errorNum === 1202) {
-          throw new NotFoundError(`Query ${key} not found`);
-        }
-        throw error;
+        // A missing document is the domain 404; a 404 for a missing collection
+        // or database is an infrastructure fault and stays a 500 (the shared
+        // predicate keeps 1203 out).
+        throw notFoundOr(error, `Query ${key} not found`);
       }
     },
 
@@ -693,7 +689,7 @@ function createConversationStore({ getDb }) {
       // a concurrent call for the same pair hits the primary index instead of
       // inserting a duplicate edge (which made the message list it twice).
       const linkKey = `${queryKey.length}-${queryKey}-${messageKey.length}-${messageKey}`;
-      const queryMessages = getDb().collection('queryMessages');
+      const queryMessages = getDb().collection(COLLECTIONS.QUERY_MESSAGES);
       try {
         const link = await queryMessages.save({
           _key: linkKey,
@@ -806,9 +802,9 @@ function createConversationStore({ getDb }) {
       }
       if (folderDoc.parentFolderId != null) folderDoc.parentFolderId = documentKey(folderDoc.parentFolderId);
 
-      const folder = await db.collection('folders').save(folderDoc);
+      const folder = await db.collection(COLLECTIONS.FOLDERS).save(folderDoc);
       try {
-        await db.collection('userFolders').save({
+        await db.collection(COLLECTIONS.USER_FOLDERS).save({
           _from: userDocId(userKey),
           _to: `folders/${folder._key}`,
           role: role || 'owner',
@@ -817,7 +813,7 @@ function createConversationStore({ getDb }) {
       } catch (error) {
         // The folder without its edge is invisible everywhere: remove it.
         await db
-          .collection('folders')
+          .collection(COLLECTIONS.FOLDERS)
           .remove(folder._key)
           .catch(() => {});
         throw error;
@@ -829,7 +825,7 @@ function createConversationStore({ getDb }) {
       const normalized = { ...fields };
       if (normalized.parentFolderId != null) normalized.parentFolderId = documentKey(normalized.parentFolderId);
       const updated = await getDb()
-        .collection('folders')
+        .collection(COLLECTIONS.FOLDERS)
         .update(documentKey(folderId), normalized, { returnNew: true });
       return updated.new;
     },
@@ -874,7 +870,7 @@ function createConversationStore({ getDb }) {
 
     async saveFolderConversation({ folderId, conversationId, addedBy }) {
       return getDb()
-        .collection('folderConversations')
+        .collection(COLLECTIONS.FOLDER_CONVERSATIONS)
         .save({
           _from: `folders/${documentKey(folderId)}`,
           _to: `conversations/${documentKey(conversationId)}`,
@@ -884,7 +880,7 @@ function createConversationStore({ getDb }) {
     },
 
     async removeFolderConversation(edgeKey) {
-      await getDb().collection('folderConversations').remove(edgeKey);
+      await getDb().collection(COLLECTIONS.FOLDER_CONVERSATIONS).remove(edgeKey);
     },
 
     async moveConversationMembership({ conversationId, targetFolderId, addedBy }) {
@@ -892,7 +888,7 @@ function createConversationStore({ getDb }) {
       const convFullId = conversationDocId(conversationId);
       const targetFullId = targetFolderId ? `folders/${documentKey(targetFolderId)}` : null;
 
-      return inTransaction(db, ['folderConversations'], async (trx) => {
+      return inTransaction(db, [COLLECTIONS.FOLDER_CONVERSATIONS], async (trx) => {
         // The read must run INSIDE the transaction, or the read/remove/save
         // sequence is not atomic and two moves can both see the same state.
         // LIMIT 1 keeps the read to one batch: inside a step callback only
@@ -914,13 +910,13 @@ function createConversationStore({ getDb }) {
 
         if (existing) {
           if (!targetFullId) {
-            await trx.step(() => db.collection('folderConversations').remove(existing._key));
+            await trx.step(() => db.collection(COLLECTIONS.FOLDER_CONVERSATIONS).remove(existing._key));
           } else if (existing._from === targetFullId) {
             return { noChangesNeeded: true, sourceFolderId };
           } else {
-            await trx.step(() => db.collection('folderConversations').remove(existing._key));
+            await trx.step(() => db.collection(COLLECTIONS.FOLDER_CONVERSATIONS).remove(existing._key));
             await trx.step(() =>
-              db.collection('folderConversations').save({
+              db.collection(COLLECTIONS.FOLDER_CONVERSATIONS).save({
                 _from: targetFullId,
                 _to: convFullId,
                 addedAt: new Date().toISOString(),
@@ -930,7 +926,7 @@ function createConversationStore({ getDb }) {
           }
         } else if (targetFullId) {
           await trx.step(() =>
-            db.collection('folderConversations').save({
+            db.collection(COLLECTIONS.FOLDER_CONVERSATIONS).save({
               _from: targetFullId,
               _to: convFullId,
               addedAt: new Date().toISOString(),
@@ -957,7 +953,7 @@ function createConversationStore({ getDb }) {
 
       const db = getDb();
       const parentKey = parentFolderId == null ? null : documentKey(parentFolderId);
-      await inTransaction(db, ['folders'], async (trx) => {
+      await inTransaction(db, [COLLECTIONS.FOLDERS], async (trx) => {
         // One statement owns the invariant: it re-checks the parent at write
         // time (a folder moved since the caller's check would otherwise be
         // reordered at the wrong level) and applies every order at once.
@@ -993,7 +989,7 @@ function createConversationStore({ getDb }) {
       const folderKey = documentKey(folderId);
       const folderFullId = `folders/${folderKey}`;
       // Only what this call writes is locked.
-      const write = ['folders', 'userFolders', 'folderConversations'];
+      const write = [COLLECTIONS.FOLDERS, COLLECTIONS.USER_FOLDERS, COLLECTIONS.FOLDER_CONVERSATIONS];
 
       return inTransaction(db, write, async (trx) => {
         // Every membership edge FROM this folder, read inside the transaction:
@@ -1025,7 +1021,7 @@ function createConversationStore({ getDb }) {
         );
         await trx.step(async () => {
           try {
-            await db.collection('folders').remove(folderKey);
+            await db.collection(COLLECTIONS.FOLDERS).remove(folderKey);
           } catch (error) {
             // Idempotent: a concurrent delete already did it (the port says so).
             if (!isExpectedAbsence(error)) throw error;
@@ -1064,7 +1060,7 @@ function createConversationStore({ getDb }) {
 
     async saveUserConversation({ userKey, conversationKey, role }) {
       return getDb()
-        .collection('userConversations')
+        .collection(COLLECTIONS.USER_CONVERSATIONS)
         .save({
           _from: userDocId(userKey),
           _to: conversationDocId(conversationKey),
@@ -1092,7 +1088,7 @@ function createConversationStore({ getDb }) {
 
       // One operation, one transaction: the edge and the displayed name are
       // two representations of one fact and cannot be written apart.
-      return inTransaction(db, ['conversationCategories', 'conversations'], async (trx) => {
+      return inTransaction(db, [COLLECTIONS.CONVERSATION_CATEGORIES, COLLECTIONS.CONVERSATIONS], async (trx) => {
         const exists = await trx.step(() =>
           edgeExists(aql`
           FOR edge IN conversationCategories
@@ -1124,7 +1120,7 @@ function createConversationStore({ getDb }) {
 
     async saveConversationCategory({ conversationKey, categoryId, relevanceScore = 1.0 }) {
       return getDb()
-        .collection('conversationCategories')
+        .collection(COLLECTIONS.CONVERSATION_CATEGORIES)
         .save({
           _from: conversationDocId(conversationKey),
           _to: categoryDocId(categoryId),
@@ -1142,7 +1138,7 @@ function createConversationStore({ getDb }) {
       const convFullId = conversationDocId(conversationId);
       // Both writes or neither: a failed save must not leave the conversation
       // uncategorized.
-      return inTransaction(db, ['conversationCategories'], async (trx) => {
+      return inTransaction(db, [COLLECTIONS.CONVERSATION_CATEGORIES], async (trx) => {
         await trx.step(() =>
           db.query(aql`
             FOR edge IN conversationCategories
@@ -1151,7 +1147,7 @@ function createConversationStore({ getDb }) {
           `)
         );
         return trx.step(() =>
-          db.collection('conversationCategories').save({
+          db.collection(COLLECTIONS.CONVERSATION_CATEGORIES).save({
             _from: convFullId,
             _to: categoryDocId(categoryId),
             relevanceScore
@@ -1167,13 +1163,13 @@ function createConversationStore({ getDb }) {
       return inTransaction(
         db,
         [
-          'messages',
-          'queryMessages',
-          'userConversations',
-          'conversationCategories',
-          'conversations',
-          'conversationFiles',
-          'folderConversations'
+          COLLECTIONS.MESSAGES,
+          COLLECTIONS.QUERY_MESSAGES,
+          COLLECTIONS.USER_CONVERSATIONS,
+          COLLECTIONS.CONVERSATION_CATEGORIES,
+          COLLECTIONS.CONVERSATIONS,
+          COLLECTIONS.CONVERSATION_FILES,
+          COLLECTIONS.FOLDER_CONVERSATIONS
         ],
         async (trx) => {
           await trx.step(() =>

@@ -2,6 +2,7 @@
 
 const { logger, dbService, erasureTombstoneKey, createClientCredentialsMinter } = require('../../../shared-lib');
 const { NotFoundError } = require('../../domain/errors');
+const { assertPort } = require('../../domain/port-check');
 const { GOV_PROFILE_SECTIONS } = require('../../domain/user/jit-fields');
 const { createUserDirectory } = require('../../adapters/arangodb/user-directory');
 const { createUserDeletionStore } = require('../../adapters/arangodb/user-deletion-store');
@@ -57,11 +58,7 @@ function storesFor(db) {
   const stores = {};
   for (const { key, port, create, methods } of STORE_PORTS) {
     const connector = create({ getDb: () => db });
-    for (const method of methods) {
-      if (typeof connector[method] !== 'function') {
-        throw new TypeError(`${port} does not implement the port (${method})`);
-      }
-    }
+    assertPort(connector, port, methods);
     stores[key] = connector;
   }
   return stores;

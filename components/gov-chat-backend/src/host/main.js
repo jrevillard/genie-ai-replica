@@ -853,10 +853,9 @@ async function initializeServices() {
       { service: services.translationService, name: 'TranslationService' }
     ];
 
-    for (const { service, name, preInit, optional } of initPromises) {
+    for (const { service, name, optional } of initPromises) {
       logger.info(`Initializing ${name}`);
       try {
-        if (preInit) await preInit();
         if (typeof service.init === 'function') await service.init();
         logger.info(`${name} initialized successfully`);
       } catch (initError) {

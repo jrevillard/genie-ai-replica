@@ -5,6 +5,12 @@ const { assertPort } = require('../../domain/port-check');
 const { NotFoundError } = require('../../domain/errors');
 const { pickUserText } = require('../../domain/chat/pick-user-text');
 const { pickLanguage } = require('../../domain/chat/pick-language');
+const { resolveCarrierLimit, CARRIER_MAX_GRAPHS_DEFAULT } = require('../../domain/chat/carrier-limit');
+
+// The carrier cap's one-shot pin log (#2081 F5a): logged ONCE per process when
+// the deployment pins a non-default limit. A per-query INFO would be
+// steady-state noise that trains operators to ignore the carrier signals.
+let carrierPinLogged = false;
 const api = require('@opentelemetry/api');
 const retrievalConfigClient = require('./retrieval-config-client');
 
@@ -692,31 +698,65 @@ class QueryService {
         stickyGraphs = await stickyPromise;
       }
 
-      if (mode === 'hybrid') {
+      if (mode === 'hybrid' || mode === 'okf_only') {
         context.mode = mode;
-        context.authorized_graph_names = engaged ? [...new Set([legacyGraph, ...authorizedGraphs])] : [];
-        const stickyClean = stickyGraphs.filter((g) => authorizedGraphs.includes(g) && g !== legacyGraph);
+        // ONE assembly for both OKF modes (#2081 F5a/F6): the carrier is
+        // capped (env OKF_CARRIER_MAX_GRAPHS, default 4096) so a crawl-scale
+        // deployment authorized for thousands of graphs hands chatqna a
+        // bounded payload. The cap is the SOURCE-side bound; chatqna and the
+        // retriever clamp their own copies (defense in depth). Head-clamp
+        // keeps the legacy graph (it rides FIRST in hybrid). A second copy of
+        // this block is exactly how the okf_only side drifted from hybrid
+        // before F6 shipped.
+        const limit = resolveCarrierLimit(process.env.OKF_CARRIER_MAX_GRAPHS);
+        if (limit !== CARRIER_MAX_GRAPHS_DEFAULT && !carrierPinLogged) {
+          carrierPinLogged = true;
+          logger.info('QueryService.carrier_limit_pinned', { limit });
+        }
+        const composed = engaged
+          ? [...new Set(mode === 'hybrid' ? [legacyGraph, ...authorizedGraphs] : authorizedGraphs)]
+          : [];
+        const authorizedCapped = composed.slice(0, limit);
+        context.authorized_graph_names = authorizedCapped;
+        if (mode === 'okf_only') {
+          // okf_only LITERALLY means OKF only — the legacy free-form corpus
+          // is NEVER queried, regardless of engaged (resolved Open Question,
+          // 2026-10-06). The exclude_legacy signal enforces it retriever-side.
+          context.exclude_legacy = true;
+        }
+        // Story 1.3 / #2081 F6 — the sticky set is intersected with the
+        // CAPPED carrier (a sticky graph past the cap window is not in the
+        // carrier the retriever will honor — attaching it would make the
+        // routing diagnostics overstate the continuity set), and the legacy
+        // graph is never sticky (the retriever searches sticky graphs
+        // UNCONDITIONALLY, so a sticky legacy name would defeat okf_only's
+        // own exclude_legacy; in hybrid the legacy leg is always searched
+        // anyway and never sticks).
+        const stickyCleared = stickyGraphs.filter((g) => authorizedGraphs.includes(g) && g !== legacyGraph);
+        const stickyClean = stickyCleared.filter((g) => authorizedCapped.includes(g));
         if (engaged && stickyClean.length) {
           context.sticky_graph_names = stickyClean;
           logger.info('QueryService.sticky_carrier_attached', { queryId, correlationId, sticky: stickyClean });
+        }
+        if (authorizedCapped.length < composed.length || stickyClean.length < stickyCleared.length) {
+          // ONE emission per query when the CAP bit (authorization drops are
+          // not clamping): the original/final counts tell the operator how
+          // much was dropped and how to size OKF_CARRIER_MAX_GRAPHS.
+          logger.warn('QueryService.carrier_clamped', {
+            queryId,
+            correlationId,
+            limit,
+            authorized_original: composed.length,
+            authorized_final: authorizedCapped.length,
+            sticky_original: stickyCleared.length,
+            sticky_final: stickyClean.length
+          });
         }
         // A REAL hybrid zero-serving response needs no warning (normal
         // free-form-only operation, per the okf-server's own engagement
         // comment); a degraded hybrid posture is covered by the single
         // posture_unknown emission above.
-      } else if (mode === 'okf_only') {
-        // okf_only LITERALLY means OKF only — the legacy free-form corpus is
-        // NEVER queried, regardless of engaged (resolved Open Question,
-        // 2026-10-06). The exclude_legacy signal enforces it retriever-side.
-        context.mode = mode;
-        context.authorized_graph_names = engaged ? [...new Set(authorizedGraphs)] : [];
-        context.exclude_legacy = true;
-        const stickyClean = stickyGraphs.filter((g) => authorizedGraphs.includes(g));
-        if (engaged && stickyClean.length) {
-          context.sticky_graph_names = stickyClean;
-          logger.info('QueryService.sticky_carrier_attached', { queryId, correlationId, sticky: stickyClean });
-        }
-        if (!engaged && !postureUnknown) {
+        if (mode === 'okf_only' && !engaged && !postureUnknown) {
           // Structured telemetry for the admin dashboard (NOT surfaced to the
           // user chat): a REAL okf_only zero-serving response (the upstream
           // answered: the deployment genuinely serves zero graphs). A locally

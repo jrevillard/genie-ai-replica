@@ -643,3 +643,98 @@ describe('QueryService sticky routing (Story 1.3 — conversation continuity)', 
     );
   });
 });
+
+describe('QueryService carrier cap (#2081 F5a restored)', () => {
+  afterEach(() => {
+    delete process.env.OKF_CARRIER_MAX_GRAPHS;
+  });
+
+  function stickyDb(rows) {
+    const mockDb = {
+      collection: jest.fn().mockReturnValue({
+        save: jest.fn().mockResolvedValue({ _key: 'query-1' }),
+        update: jest.fn().mockResolvedValue({ _key: 'query-1' })
+      }),
+      query: jest.fn().mockResolvedValue({ all: jest.fn().mockResolvedValue(rows) })
+    };
+    queryService.db = mockDb;
+    installQueryStore(mockDb.collection());
+    queryService.queryEdges = require('../src/adapters/arangodb/query-edges').createQueryEdges({
+      getDb: () => mockDb
+    });
+    return mockDb;
+  }
+
+  it('CARRIER_CAP_PINNED: OKF_CARRIER_MAX_GRAPHS bounds the hybrid carrier and the pin is logged once', async () => {
+    process.env.ARANGO_GRAPH_NAME = 'GRAPH';
+    process.env.OKF_CARRIER_MAX_GRAPHS = '2';
+    stickyDb([[]]);
+    retrievalConfigClient.getRetrievalConfig.mockResolvedValue(
+      okfConfig({ config: { mode: 'hybrid' }, engaged: true, serving_graph_count: 3 })
+    );
+    retrievalConfigClient.getAuthorizedGraphs.mockResolvedValue({
+      graph_names: ['OKF_agro_v1', 'OKF_health_v2', 'OKF_tax_v3']
+    });
+
+    const { opeaPayload } = await queryService.initStreamQuery(makeQueryData(), BEARER);
+
+    // Head-clamp keeps GRAPH first (hybrid), then the first authorized graph.
+    expect(opeaPayload.context.authorized_graph_names).toEqual(['GRAPH', 'OKF_agro_v1']);
+    expect(logger.info).toHaveBeenCalledWith('QueryService.carrier_limit_pinned', { limit: 2 });
+    expect(logger.warn.mock.calls.filter(([m]) => m === 'QueryService.carrier_clamped').length).toBe(1);
+  });
+
+  it('CARRIER_CAP_STICKY: a sticky graph past the cap window is not attached', async () => {
+    process.env.ARANGO_GRAPH_NAME = 'GRAPH';
+    process.env.OKF_CARRIER_MAX_GRAPHS = '2';
+    stickyDb([['OKF_tax_v3']]);
+    retrievalConfigClient.getRetrievalConfig.mockResolvedValue(
+      okfConfig({ config: { mode: 'hybrid' }, engaged: true, serving_graph_count: 3 })
+    );
+    retrievalConfigClient.getAuthorizedGraphs.mockResolvedValue({
+      graph_names: ['OKF_agro_v1', 'OKF_health_v2', 'OKF_tax_v3']
+    });
+
+    const { opeaPayload } = await queryService.initStreamQuery(makeQueryData(), BEARER);
+
+    // OKF_tax_v3 is authorized but outside the capped carrier → not sticky.
+    expect(opeaPayload.context.authorized_graph_names).toEqual(['GRAPH', 'OKF_agro_v1']);
+    expect(opeaPayload.context.sticky_graph_names).toBeUndefined();
+  });
+
+  it('CARRIER_CAP_OKF_ONLY_PARITY: okf_only applies the same cap', async () => {
+    process.env.ARANGO_GRAPH_NAME = 'GRAPH';
+    process.env.OKF_CARRIER_MAX_GRAPHS = '1';
+    stickyDb([['OKF_health_v2']]);
+    retrievalConfigClient.getRetrievalConfig.mockResolvedValue(
+      okfConfig({ config: { mode: 'okf_only' }, engaged: true, serving_graph_count: 2 })
+    );
+    retrievalConfigClient.getAuthorizedGraphs.mockResolvedValue({
+      graph_names: ['OKF_agro_v1', 'OKF_health_v2']
+    });
+
+    const { opeaPayload } = await queryService.initStreamQuery(makeQueryData(), BEARER);
+
+    expect(opeaPayload.context.authorized_graph_names).toEqual(['OKF_agro_v1']);
+    expect(opeaPayload.context.exclude_legacy).toBe(true);
+    // OKF_health_v2 is authorized but past the cap window → not sticky.
+    expect(opeaPayload.context.sticky_graph_names).toBeUndefined();
+  });
+
+  it('CARRIER_CAP_OKF_ONLY_LEGACY_GUARD: the legacy graph is never sticky in okf_only', async () => {
+    process.env.ARANGO_GRAPH_NAME = 'GRAPH';
+    stickyDb([['GRAPH', 'OKF_health_v2']]);
+    retrievalConfigClient.getRetrievalConfig.mockResolvedValue(
+      okfConfig({ config: { mode: 'okf_only' }, engaged: true, serving_graph_count: 2 })
+    );
+    // The authz answer names GRAPH: without the legacy guard, the sticky filter
+    // (authorization only) would keep it and defeat exclude_legacy.
+    retrievalConfigClient.getAuthorizedGraphs.mockResolvedValue({
+      graph_names: ['OKF_agro_v1', 'OKF_health_v2', 'GRAPH']
+    });
+
+    const { opeaPayload } = await queryService.initStreamQuery(makeQueryData(), BEARER);
+
+    expect(opeaPayload.context.sticky_graph_names).toEqual(['OKF_health_v2']);
+  });
+});

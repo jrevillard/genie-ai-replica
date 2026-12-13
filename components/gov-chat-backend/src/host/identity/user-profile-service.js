@@ -2,6 +2,7 @@ const path = require('path');
 const fs = require('fs');
 const { logger, dbService } = require('../../../shared-lib');
 const { NotFoundError, isNotFound } = require('../../domain/errors');
+const { assertPort } = require('../../domain/port-check');
 const { JIT_PROTECTED_FIELDS, RESET_PRESERVED_FIELDS, GOV_PROFILE_SECTIONS } = require('../../domain/user/jit-fields');
 
 class UserProfileService {
@@ -26,9 +27,7 @@ class UserProfileService {
     this.profileStore = require('../../adapters/arangodb/user-profile-store').createUserProfileStore({
       getDb: () => this.db
     });
-    if (typeof this.profileStore.resetProfileKeeping !== 'function') {
-      throw new TypeError('profileStore does not implement the user-profile-store port (resetProfileKeeping)');
-    }
+    assertPort(this.profileStore, 'profileStore', ['resetProfileKeeping']);
     logger.info('UserProfileService.initialized');
   }
 

@@ -4,6 +4,7 @@ const fs = require('fs');
 const KDBush = require('kdbush').default;
 const { around: geokdbushAround } = require('geokdbush');
 const { logger, dbService } = require('../../../shared-lib');
+const { assertPort } = require('../../domain/port-check');
 
 // Max distance (km) for geokdbush nearest-neighbor reverse geocoding. 25 km
 // covers rural users between cities; anything further throws a typed 503
@@ -15,9 +16,7 @@ class WeatherService {
     this.dbService = dbService;
     // The weather-provider port's connector (src/adapters/open-meteo).
     this.weatherProvider = require('../../adapters/open-meteo/weather-provider');
-    if (typeof this.weatherProvider?.fetchForecast !== 'function') {
-      throw new TypeError('weatherProvider does not implement the weather-provider port (fetchForecast)');
-    }
+    assertPort(this.weatherProvider, 'weatherProvider', ['fetchForecast']);
     this.db = null;
     this.weatherRequests = null;
     this.initialized = false;

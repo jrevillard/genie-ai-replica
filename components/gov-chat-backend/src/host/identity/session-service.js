@@ -1,5 +1,6 @@
 require('dotenv').config();
 const { logger, dbService } = require('../../../shared-lib');
+const { assertPort } = require('../../domain/port-check');
 
 // The members of the session-store port this consumer uses (src/ports/session-store.js
 // is the prose contract). A connector missing one is a code defect, not a runtime case.
@@ -40,11 +41,7 @@ class SessionService {
         getDb: () => this.db,
         logger
       });
-      for (const method of SESSION_STORE_METHODS) {
-        if (typeof this.sessionStore[method] !== 'function') {
-          throw new TypeError(`sessionStore connector does not implement the session-store port (${method})`);
-        }
-      }
+      assertPort(this.sessionStore, 'session-store', SESSION_STORE_METHODS);
       this.userSessions = this.db.collection('userSessions');
 
       this.initialized = true;

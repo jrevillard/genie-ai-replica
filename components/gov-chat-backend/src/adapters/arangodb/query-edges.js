@@ -4,6 +4,7 @@
 // format; the consuming service keeps its policy (when to maintain an edge,
 // what to log, and whether a failure is fatal).
 const { aql } = require('arangojs');
+const { COLLECTIONS } = require('./collections');
 const { drain } = require('./cursor');
 
 /**
@@ -39,14 +40,14 @@ function createQueryEdges({ getDb }) {
       const existingEdge = await edgeCursor.next();
 
       if (existingEdge) {
-        await db.collection('queryCategories').update(existingEdge._key, {
+        await db.collection(COLLECTIONS.QUERY_CATEGORIES).update(existingEdge._key, {
           _to: `serviceCategories/${categoryId}`,
           updatedAt: new Date().toISOString()
         });
         return { created: false };
       }
 
-      await db.collection('queryCategories').save({
+      await db.collection(COLLECTIONS.QUERY_CATEGORIES).save({
         _from: `queries/${queryId}`,
         _to: `serviceCategories/${categoryId}`,
         createdAt: new Date().toISOString()

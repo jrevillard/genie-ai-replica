@@ -4,6 +4,7 @@ const path = require('path');
 const { logger, dbService, formatSize } = require('../../../shared-lib');
 const { createCollectionUsage } = require('../../adapters/arangodb/collection-usage');
 const { createDatabaseMaintenance } = require('../../adapters/arangodb/database-maintenance');
+const { assertPort } = require('../../domain/port-check');
 
 class DatabaseOperationsService {
   constructor() {
@@ -16,18 +17,9 @@ class DatabaseOperationsService {
     this.initialized = false;
     // Wired once, shape-checked here (the hexagon's rule).
     this.collectionUsage = createCollectionUsage({ getDb: () => this.db });
-    if (typeof this.collectionUsage.summarizeCollectionUsage !== 'function') {
-      throw new TypeError('collectionUsage does not implement the collection-usage port (summarizeCollectionUsage)');
-    }
+    assertPort(this.collectionUsage, 'collectionUsage', ['summarizeCollectionUsage']);
     this.maintenance = createDatabaseMaintenance({ getDb: () => this.db });
-    if (
-      typeof this.maintenance.probeConnection !== 'function' ||
-      typeof this.maintenance.streamCollectionDocuments !== 'function'
-    ) {
-      throw new TypeError(
-        'maintenance does not implement the database-maintenance port (probeConnection, streamCollectionDocuments)'
-      );
-    }
+    assertPort(this.maintenance, 'maintenance', ['probeConnection', 'streamCollectionDocuments']);
     logger.info('DatabaseOperationsService constructor called');
   }
 

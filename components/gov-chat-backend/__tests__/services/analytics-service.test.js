@@ -94,13 +94,9 @@ describe('AnalyticsService', () => {
   });
 
   describe('init', () => {
-    it('should initialize all collections', async () => {
+    it('should initialize the collections it reads', async () => {
       expect(mockDb.collection).toHaveBeenCalledWith('analytics');
       expect(mockDb.collection).toHaveBeenCalledWith('events');
-      expect(mockDb.collection).toHaveBeenCalledWith('queries');
-      expect(mockDb.collection).toHaveBeenCalledWith('users');
-      expect(mockDb.collection).toHaveBeenCalledWith('sessions');
-      expect(mockDb.collection).toHaveBeenCalledWith('serviceCategories');
       expect(analyticsService.initialized).toBe(true);
     });
 

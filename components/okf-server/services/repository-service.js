@@ -264,22 +264,20 @@ function encodeCursor(created_at, repo_id) {
  * holder is gone, on the read that finds them.
  *
  * The conversion service owns the lease and the close (it owns the record's
- * vocabulary and the lease's rules), so the read path hands it the
- * documents it read. The import is LAZY: the conversion service imports the
- * ingestion service, which imports THIS one (the documents path writes the
- * same conversion record), and a module-load cycle would leave one of the
- * two holding an unfinished export.
+ * vocabulary and the lease's rules), so the read path asks it to heal. The
+ * import is LAZY: the conversion service imports the ingestion service,
+ * which imports THIS one (the documents path writes the same conversion
+ * record), and a module-load cycle would leave one of the two holding an
+ * unfinished export.
  *
  * FAIL-SOFT: a read must not fail because the self-heal could not run —
  * the repository is already fetched, and the strand is closed by the next
  * read or by the sweep either way.
- *
- * @param {object[]} docs - the repository documents the read returned
  */
-async function healStrandedConversions(docs) {
+async function healStrandedConversions() {
   try {
     const crawlConversion = require('./crawl-conversion-service');
-    await crawlConversion.healStrandedConversions(docs);
+    await crawlConversion.healStrandedConversions();
   } catch (err) {
     logger.warn('Conversion self-heal failed (non-fatal) — the next read retries it', { error: err.message });
   }
@@ -770,12 +768,6 @@ async function list({ domain, authz, cursor, limit, projection } = {}) {
     `;
     const result = await db.query(query);
     const docs = await result.all();
-    // #2554 — the READ-PATH self-heal: a conversion record whose holder is
-    // gone is closed on the read that finds it, so the dashboard's card
-    // does not sit on a conversion that no worker owns until the next
-    // sweep. It runs on the DOCUMENTS (they carry the lease the heal
-    // judges by); the projection below then ships the closed record.
-    await healStrandedConversions(docs);
     // projection:'summary' — the list endpoint's card projection (#2191).
     // Absent ⇒ the full document (internal callers unchanged; additive-first).
     const items = docs.map(projection === 'summary' ? toSummary : toResponse);
@@ -902,6 +894,12 @@ async function getById(repo_id, { domain, authz, lean = false } = {}) {
     span.setAttribute('okf.repo_id', repo_id);
     span.setAttribute('okf.lean', lean);
     assertAuthzSet(authz);
+    // #2554 — the READ-PATH self-heal: a conversion record whose holder is
+    // gone is closed on the read that finds it (the read that shows the
+    // card), so the strand does not wait for the next sweep. It runs
+    // BEFORE the document is fetched, so the response carries the closed
+    // record.
+    await healStrandedConversions();
     const db = await getDb();
     let doc;
     try {
@@ -917,10 +915,6 @@ async function getById(repo_id, { domain, authz, lean = false } = {}) {
       throw new RepoError('REPO_NOT_FOUND', `Repository ${repo_id} not found`, 404);
     }
     recordOp('get', 'success');
-    // #2554 — the READ-PATH self-heal: a conversion record whose holder is
-    // gone is closed on the read that finds it (the read that shows the
-    // card), so the strand does not wait for the next sweep.
-    await healStrandedConversions([doc]);
     const repo = toResponse(doc);
     // #2340 — the LEAN mode: callers whose contract is only the throw /
     // exists+authz verdict above (the head-suite/head-test pre-flights, the
@@ -1617,6 +1611,10 @@ module.exports = {
   remove,
   frontmatterHistory,
   revertFrontmatter,
+  // #2554 — the READ-PATH self-heal: the list route calls it BEFORE the
+  // catalogue's marker is computed, so a stranded conversion closes on the
+  // poll that would otherwise answer 304 with the card still spinning.
+  healStrandedConversions,
   RepoError,
   LIFECYCLE_STATES
 };

@@ -158,8 +158,9 @@ function isLeaseFresh(liveness, freshMs) {
  * THE STRING ORDER IS THE CHRONOLOGICAL ORDER because every writer emits
  * `new Date().toISOString()` — UTC, a `Z` suffix, millisecond precision.
  * A stamp in another shape (an offset, another precision) would sort
- * wrongly; nothing in this service writes one, and a lease that carries
- * one is left to the sweep rather than aged on a guess.
+ * wrongly; nothing in this service writes one, and the reader and the
+ * statement would age it the SAME wrong way — so it is the writer's
+ * contract, not the reader's, that keeps the string order right.
  *
  * @param {{instance?: string, at?: string}} [liveness] - the lease stamp
  * @param {number} freshMs - the freshness window

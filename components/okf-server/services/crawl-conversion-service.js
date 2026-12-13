@@ -766,43 +766,8 @@ async function sweepStrands() {
 }
 
 /**
- * Close ONE stranded conversion record — the write the read-path self-heal
- * issues. The statement re-checks what the reader decided, in the reader's
- * OWN rule: the record's token (a run that started after the read keeps its
- * record), the terminal states (a finished run is not reaped) and the lease
- * (the STALE predicate — the lease names a holder that stopped renewing it;
- * an absent or fresh lease is left alone, whoever holds it).
- *
- * @param {string} repoId
- * @param {string|null} startedAt - the token of the record the read found
- * @param {object} failure - the interrupted-record vocabulary
- * @returns {Promise<boolean>} true when the record was closed
- */
-async function closeStrandedConversion(repoId, startedAt, failure) {
-  const db = await getDb();
-  const cursor = await db.query(
-    `LET doc = DOCUMENT(${COLLECTION}, @repo_id)
-     FILTER doc != null
-     FILTER doc.conversion != null && doc.conversion.started_at == @startedAt
-     FILTER doc.conversion.status NOT IN @terminal
-     FILTER ${runLease.leaseStalePredicate('doc', CONVERSION_LEASE_FIELD)}
-     UPDATE doc WITH { conversion: MERGE(doc.conversion, @failure) } IN ${COLLECTION}
-     RETURN 1`,
-    {
-      repo_id: repoId,
-      startedAt,
-      terminal: TERMINAL_STATES,
-      staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS),
-      failure
-    }
-  );
-  const rows = await cursor.all();
-  return !!(rows && rows.length);
-}
-
-/**
  * The READ-PATH self-heal (#2554) — close the conversion records whose
- * holder is gone, on the read that finds them.
+ * holder stopped renewing its lease.
  *
  * WHY IT EXISTS: a pod that dies mid-run leaves a conversion record
  * non-terminal. The sweep closes it — but on its own tick, and only while
@@ -810,13 +775,25 @@ async function closeStrandedConversion(repoId, startedAt, failure) {
  * can sit on a conversion that no worker owns for a whole freshness window,
  * and on a busy pod for as long as that conversion runs.
  *
+ * IT IS SELF-SUFFICIENT (#2554's second review): it does NOT read the
+ * documents the caller's read returned. The route that carries the
+ * dashboard's poll answers 304 BEFORE the body is produced (the
+ * catalogue's marker is the validator), and a stranded record changes
+ * nothing — so the marker stays fresh, the poll answers 304, and a heal
+ * that rode the body would never run on the poll that matters.
+ *
  * THE RULE (the read path's own rule — it differs from the sweep's by the
  * absent-lease case):
  *   - the record is NOT terminal (a terminal record is a finished run);
  *   - this process does NOT hold the repository — the sweep's own gate,
  *     per record: a live run here is never reaped;
  *   - the lease names a holder that STOPPED RENEWING it: the lease is
- *     present and older than the freshness window.
+ *     present and older than the freshness window;
+ *   - the lease belongs to the RUN that owns the record: its instant is
+ *     not older than the record's own `started_at`. An older lease
+ *     belongs to an EARLIER run — the slot's lease was released (or its
+ *     renewal lost) while a new run took the record — and closing the new
+ *     run's record would kill live work.
  *
  * A lease that is FRESH — this process's or a peer's — belongs to a live
  * holder, and the record is left alone. So is a record whose lease is
@@ -825,37 +802,34 @@ async function closeStrandedConversion(repoId, startedAt, failure) {
  * continued, #2605), and a read that closed such a record would kill a
  * conversion that is really running. The sweep reaps those, as it did
  * before — it runs rarely and only while this process is idle.
- *
- * @param {object[]} docs - the repository documents a read returned
- * @returns {Promise<object[]>} the same documents, healed in place
  */
-async function healStrandedConversions(docs) {
-  if (!Array.isArray(docs) || docs.length === 0) return docs;
-  const held = new Set(leasedRepoIds());
-  const stranded = docs.filter((doc) => {
-    if (!doc || !doc.conversion || !doc.conversion.status) return false;
-    if (TERMINAL_STATES.includes(doc.conversion.status)) return false;
-    const repoId = doc.repo_id || doc._key;
-    if (!repoId || held.has(repoId)) return false;
-    return runLease.isLeaseStale(doc[CONVERSION_LEASE_FIELD], LEASE_FRESH_MS);
-  });
-  if (!stranded.length) return docs;
-  for (const doc of stranded) {
-    const repoId = doc.repo_id || doc._key;
-    const failure = interruptedRecord();
-    // A write that fails leaves the strand where it is: the next read
-    // tries again, and the sweep closes it in the meantime.
-    const closed = await closeStrandedConversion(repoId, doc.conversion.started_at || null, failure).catch((err) => {
-      logger.warn('Stranded conversion close failed (non-fatal) — the next read retries it', {
-        repo_id: repoId,
-        error: err.message
-      });
-      return false;
-    });
-    if (!closed) continue;
-    doc.conversion = { ...doc.conversion, ...failure };
+async function healStrandedConversions() {
+  const db = await getDb();
+  try {
+    await db.query(
+      `
+      FOR r IN ${COLLECTION}
+        FILTER r.conversion != null
+          && r.conversion.status != null
+          && r.conversion.status NOT IN @terminal
+        FILTER r._key NOT IN @held
+        FILTER ${runLease.leaseStalePredicate('r', CONVERSION_LEASE_FIELD)} && r.conversion_liveness.at >= r.conversion.started_at
+        UPDATE r WITH { conversion: MERGE(r.conversion, @failure, { keepNull: true }) } IN ${COLLECTION}
+    `,
+      {
+        terminal: TERMINAL_STATES,
+        staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS),
+        // The repositories THIS process converts: a live run here is never
+        // reaped, whatever its lease says (the sweep's own gate).
+        held: leasedRepoIds(),
+        failure: interruptedRecord()
+      }
+    );
+  } catch (err) {
+    // A write that fails leaves the strand where it is: the next read tries
+    // again, and the sweep closes it in the meantime.
+    logger.warn('Stranded conversion close failed (non-fatal) — the next read retries it', { error: err.message });
   }
-  return docs;
 }
 
 let resweepTimer = null;

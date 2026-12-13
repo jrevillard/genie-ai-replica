@@ -10,14 +10,23 @@
 // strand for a whole freshness window (and on a busy pod for as long as
 // that conversion runs).
 //
-// The read path closes it on the read that FINDS it, under its own rule:
-// the record is not terminal, this process does not hold the repository,
-// and the record's lease names a holder that STOPPED RENEWING it (the
-// lease is present and older than the freshness window). A fresh lease —
-// this process's or a peer's — belongs to a live holder, and so does an
+// The read path closes it on the read that finds it, under its own rule:
+// the record is not terminal, this pod does not hold the repository, and
+// the record's lease names a holder that STOPPED RENEWING it (the lease is
+// present and older than the freshness window) AND belongs to the run that
+// owns the record (its instant is not older than the record's own
+// `started_at` — an older lease belongs to an EARLIER run). A fresh lease
+// — this pod's or a peer's — belongs to a live holder, and so does an
 // ABSENT one (a replica's run can be unleased while it runs — #2605): the
 // record is left alone in both cases, and the sweep closes the absent
 // ones, as it did before.
+//
+// The heal is SELF-SUFFICIENT: it does not read the documents the caller's
+// read returned. The route that carries the dashboard's poll answers 304
+// BEFORE the body is produced (the catalogue's marker is the validator),
+// and a stranded record changes nothing — so the marker stays fresh, the
+// poll answers 304, and a heal that rode the body would never run on the
+// poll that matters.
 
 jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
@@ -38,13 +47,15 @@ const REPOS = 'okf_repositories';
 
 const { requireLeasePredicate } = require('./mocks/lease-predicate');
 
-/** The read-path close's lease predicate, WHOLE: the lease names a holder
- * and an instant, and that instant is older than the cutoff. An ABSENT
- * lease is not stale — it says nothing about a holder's fate (#2605) — so
- * the close statement must not state the sweep's broader reap rule. */
+/** The heal's lease clause, WHOLE: the lease names a holder and an
+ * instant, that instant is older than the cutoff, and it belongs to the
+ * run that owns the record. An ABSENT lease is not stale — it says
+ * nothing about a holder's fate (#2605) — so the close statement must not
+ * state the sweep's broader reap rule. */
 const STALE_CLAUSES =
-  'FILTER doc.conversion_liveness != null && doc.conversion_liveness.instance != null && ' +
-  'doc.conversion_liveness.at != null && doc.conversion_liveness.at <= @staleBefore';
+  'FILTER r.conversion_liveness != null && r.conversion_liveness.instance != null && ' +
+  'r.conversion_liveness.at != null && r.conversion_liveness.at <= @staleBefore && ' +
+  'r.conversion_liveness.at >= r.conversion.started_at';
 
 /**
  * Record a refusal: the mock does not model a statement it does not
@@ -71,43 +82,33 @@ function programQuery(mockDb) {
     const text = String(aql || '');
     const repos = (mockDb._stores && mockDb._stores[REPOS]) || {};
 
-    // The read-path close: ONE repository, the record the read found (its
-    // own token), and the lease that does not protect it.
-    if (/MERGE\(doc\.conversion, @failure\)/.test(text)) {
-      // The close moves the CONVERSION record, not the repository: the
-      // sweep's write does not stamp `updated_at` either, and a read that
-      // moved the repository's timestamp would make the card's "updated"
-      // line jump to the moment someone looked at it.
-      if (/updated_at/.test(text)) {
-        refuse(mockDb, 'the read-path close must not move the repository timestamp');
-        return { all: async () => [] };
-      }
-      // The statement's CONTRACT: the lease predicate it states. The mock
-      // refuses to model a statement whose contract is not the one it
-      // models — so a close that fell back to the sweep's broader reap
-      // rule (an absent lease) is refused here, not modelled. The refusal
-      // is RECORDED (the production swallows the error it raises), so a
-      // failing test names the drift.
+    // The HEAL: the strand close, over the repositories it may touch. It
+    // is dispatched on its own guard (`NOT IN @held`) — the sweep's
+    // statement is a different one.
+    if (/NOT IN @held/.test(text)) {
       try {
         requireLeasePredicate(text, 'conversion_liveness', STALE_CLAUSES, 'read-path close');
       } catch (err) {
         refuse(mockDb, err.message);
         return { all: async () => [] };
       }
-      const repo = repos[bind.repo_id];
-      if (!repo) return { all: async () => [] };
-      const conv = repo.conversion;
-      if (!conv || conv.started_at !== bind.startedAt) return { all: async () => [] };
-      if ((bind.terminal || []).includes(conv.status)) return { all: async () => [] };
-      const lease = repo.conversion_liveness;
-      // The STALE predicate, in the statement's shape (`!= null`, not a
-      // falsy test): the lease names a holder and an instant, and that
-      // instant is aged. An ABSENT or FRESH lease protects the record —
-      // whoever holds it.
-      if (!lease || lease.instance == null || lease.at == null) return { all: async () => [] };
-      if (!(lease.at <= bind.staleBefore)) return { all: async () => [] };
-      repo.conversion = { ...conv, ...bind.failure };
-      return { all: async () => [1] };
+      for (const repo of Object.values(repos)) {
+        const conv = repo.conversion;
+        if (!conv || !conv.status) continue;
+        if ((bind.terminal || []).includes(conv.status)) continue;
+        const lease = repo.conversion_liveness;
+        // The STALE predicate, in the statement's shape (`!= null`, not a
+        // falsy test): the lease names a holder and an instant, and that
+        // instant is aged.
+        if (!lease || lease.instance == null || lease.at == null) continue;
+        if (!(lease.at <= bind.staleBefore)) continue;
+        // The lease belongs to the run that owns the record.
+        if (!(lease.at >= conv.started_at)) continue;
+        // This pod does not convert it.
+        if ((bind.held || []).includes(repo._key)) continue;
+        repo.conversion = { ...conv, ...bind.failure };
+      }
+      return { all: async () => [] };
     }
 
     // The RENEWAL first: its statement carries the same payload shape as
@@ -127,6 +128,7 @@ function programQuery(mockDb) {
       }
       return { all: async () => [] };
     }
+
     // The lease statements (the slot's stamp, its release) — modelled, so a
     // test that reserves a conversion sees a lease.
     if (/conversion_liveness: null/.test(text)) {
@@ -141,6 +143,7 @@ function programQuery(mockDb) {
       if (repo) repo.conversion_liveness = { instance: bind.instance, at: bind.at };
       return { all: async () => [1] };
     }
+
     return { all: async () => [] };
   });
 }
@@ -172,9 +175,16 @@ function seedRepo(mockDb, repoId, conversion, lease = null) {
   return repos[repoId];
 }
 
+/** The run's token — the instant the run started (an ISO stamp, like
+ * every run writes). The lease's instant is compared with it, so the two
+ * must share the shape. */
+function runStartedAt(olderByMs = 20 * 60 * 1000) {
+  return new Date(Date.now() - olderByMs).toISOString();
+}
+
 /** A lease whose holder stopped renewing it. */
-function staleLease() {
-  return { instance: 'dead-replica-host', at: new Date(Date.now() - 10 * 60 * 1000).toISOString() };
+function staleLease(at) {
+  return { instance: 'dead-replica-host', at: at || new Date(Date.now() - 10 * 60 * 1000).toISOString() };
 }
 
 /** A lease a live holder still renews. */
@@ -190,58 +200,23 @@ describe('the read-path self-heal (#2554)', () => {
 
   it('closes a conversion record whose holder stopped renewing its lease', async () => {
     const { fresh, mockDb } = await withServer();
-    const doc = seedRepo(mockDb, 'r1', { status: 'queued', started_at: 'T1' }, staleLease());
+    seedRepo(mockDb, 'r1', { status: 'queued', started_at: runStartedAt() }, staleLease());
 
-    await fresh.healStrandedConversions([doc]);
+    await fresh.healStrandedConversions();
 
-    expect(doc.conversion.status).toBe('failed');
-    expect(doc.conversion.stage).toBe('failed');
-    expect(doc.conversion.code).toBe('CONVERSION_FAILED');
-    expect(doc.conversion.summary).toBeNull();
-    expect(doc.conversion.error).toMatch(/interrupted/);
-    // The record in the store carries the same outcome.
     expect(mockDb._stores[REPOS].r1.conversion.status).toBe('failed');
+    expect(mockDb._stores[REPOS].r1.conversion.stage).toBe('failed');
+    expect(mockDb._stores[REPOS].r1.conversion.code).toBe('CONVERSION_FAILED');
+    expect(mockDb._stores[REPOS].r1.conversion.summary).toBeNull();
+    expect(mockDb._stores[REPOS].r1.conversion.error).toMatch(/interrupted/);
   });
 
   it('leaves a conversion a LIVE holder owns alone (a fresh lease, whoever holds it)', async () => {
     const { fresh, mockDb } = await withServer();
-    const doc = seedRepo(mockDb, 'r1', { status: 'queued', started_at: 'T1' }, freshLease());
+    seedRepo(mockDb, 'r1', { status: 'queued', started_at: runStartedAt() }, freshLease());
 
-    await fresh.healStrandedConversions([doc]);
+    await fresh.healStrandedConversions();
 
-    expect(doc.conversion.status).toBe('queued');
-    expect(mockDb._stores[REPOS].r1.conversion.status).toBe('queued');
-  });
-
-  it("leaves a conversion THIS PROCESS holds alone (the sweep's gate, per record)", async () => {
-    // The sweep never reaps while this process converts; the read path
-    // applies the same rule to the repository it is asked about.
-    const { fresh, mockDb } = await withServer();
-    const doc = seedRepo(mockDb, 'r1', { status: 'running', started_at: 'T1' }, staleLease());
-    fresh.reserveConversion('r1');
-
-    await fresh.healStrandedConversions([doc]);
-
-    expect(doc.conversion.status).toBe('running');
-    expect(mockDb._stores[REPOS].r1.conversion.status).toBe('running');
-  });
-
-  it('does not close a record a NEWER run owns (the token moved under the read)', async () => {
-    // A run that started after the read owns the record now: the close is
-    // scoped to the record the read found.
-    const { fresh, mockDb } = await withServer();
-    seedRepo(mockDb, 'r1', { status: 'queued', started_at: 'T2' }, staleLease());
-    // What the read found: the record of the run that is gone.
-    const doc = {
-      _key: 'r1',
-      repo_id: 'r1',
-      conversion: { status: 'queued', started_at: 'T1' },
-      conversion_liveness: staleLease()
-    };
-
-    await fresh.healStrandedConversions([doc]);
-
-    expect(doc.conversion.status).toBe('queued');
     expect(mockDb._stores[REPOS].r1.conversion.status).toBe('queued');
   });
 
@@ -253,21 +228,44 @@ describe('the read-path self-heal (#2554)', () => {
     // lease does not say the holder died: the read path must not close that
     // record (the sweep reaps those, as it did before).
     const { fresh, mockDb } = await withServer();
-    const doc = seedRepo(mockDb, 'r1', { status: 'adding', started_at: 'T1' }, null);
+    seedRepo(mockDb, 'r1', { status: 'adding', started_at: runStartedAt() }, null);
 
-    await fresh.healStrandedConversions([doc]);
+    await fresh.healStrandedConversions();
 
-    expect(doc.conversion.status).toBe('adding');
     expect(mockDb._stores[REPOS].r1.conversion.status).toBe('adding');
+  });
+
+  it("leaves a record whose lease belongs to an EARLIER run alone (the run's own lease is newer)", async () => {
+    // The slot's lease was stamped for a PREVIOUS run (its renewal was lost
+    // or its release is queued behind a stuck write) and a new run took the
+    // record. The lease is stale, but it is not THIS run's lease: closing
+    // the record would kill a live conversion.
+    const { fresh, mockDb } = await withServer();
+    seedRepo(mockDb, 'r1', { status: 'queued', started_at: runStartedAt(0) }, staleLease('2026-01-01T00:00:00.000Z'));
+
+    await fresh.healStrandedConversions();
+
+    expect(mockDb._stores[REPOS].r1.conversion.status).toBe('queued');
+  });
+
+  it("leaves a conversion THIS PROCESS holds alone (the sweep's gate, per record)", async () => {
+    // The sweep never reaps while this process converts; the read path
+    // applies the same rule to the repository it is asked about.
+    const { fresh, mockDb } = await withServer();
+    seedRepo(mockDb, 'r1', { status: 'running', started_at: runStartedAt() }, staleLease());
+    fresh.reserveConversion('r1');
+
+    await fresh.healStrandedConversions();
+
+    expect(mockDb._stores[REPOS].r1.conversion.status).toBe('running');
   });
 
   it('a TERMINAL record is never touched', async () => {
     const { fresh, mockDb } = await withServer();
-    const doc = seedRepo(mockDb, 'r1', { status: 'done', started_at: 'T1' }, staleLease());
+    seedRepo(mockDb, 'r1', { status: 'done', started_at: runStartedAt() }, staleLease());
 
-    await fresh.healStrandedConversions([doc]);
+    await fresh.healStrandedConversions();
 
-    expect(doc.conversion.status).toBe('done');
     expect(mockDb._stores[REPOS].r1.conversion.status).toBe('done');
   });
 
@@ -275,10 +273,10 @@ describe('the read-path self-heal (#2554)', () => {
     // A read that moved the repository's timestamp would make the card's
     // "updated" line jump to the moment someone looked at it.
     const { fresh, mockDb } = await withServer();
-    const doc = seedRepo(mockDb, 'r1', { status: 'queued', started_at: 'T1' }, staleLease());
+    seedRepo(mockDb, 'r1', { status: 'queued', started_at: runStartedAt() }, staleLease());
     mockDb._stores[REPOS].r1.updated_at = '2026-01-01T00:00:00.000Z';
 
-    await fresh.healStrandedConversions([doc]);
+    await fresh.healStrandedConversions();
 
     expect(mockDb._stores[REPOS].r1.conversion.status).toBe('failed');
     expect(mockDb._stores[REPOS].r1.updated_at).toBe('2026-01-01T00:00:00.000Z');
@@ -304,7 +302,7 @@ describe('the read-path self-heal (#2554)', () => {
       dbService.getConnection.mockResolvedValue(mockDb);
       dbService.getDb.mockResolvedValue(mockDb);
       const repoService = require('../services/repository-service');
-      seedRepo(mockDb, 'r1', { status: 'queued', started_at: 'T1' }, staleLease());
+      seedRepo(mockDb, 'r1', { status: 'queued', started_at: runStartedAt() }, staleLease());
 
       const repo = await repoService.getById('r1', { lean: true });
 
@@ -318,7 +316,7 @@ describe('the read-path self-heal (#2554)', () => {
   it('the repository READ closes the strand it finds (the card flips on the read)', async () => {
     // The read path is the one the Studio's Building card polls.
     const { mockDb } = await withServer();
-    seedRepo(mockDb, 'r1', { status: 'queued', started_at: 'T1' }, staleLease());
+    seedRepo(mockDb, 'r1', { status: 'queued', started_at: runStartedAt() }, staleLease());
     const repoService = require('../services/repository-service');
 
     const repo = await repoService.getById('r1', { lean: true });

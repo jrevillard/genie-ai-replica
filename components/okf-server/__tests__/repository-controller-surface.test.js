@@ -19,6 +19,11 @@ jest.mock('../shared-lib/db-connection-service', () => ({ getConnection: jest.fn
 jest.mock('../services/repository-service', () => ({
   getById: jest.fn().mockResolvedValue({ repo_id: 'r1', name: 'R' }),
   list: jest.fn().mockResolvedValue({ items: [], next_cursor: null }),
+  // #2554 — the READ-PATH self-heal: the list route calls it BEFORE the
+  // catalogue's marker is compared, so a stranded conversion closes on the
+  // poll that would otherwise answer 304.
+  healStrandedConversions: jest.fn().mockResolvedValue(undefined),
+  catalogueVersion: jest.fn().mockResolvedValue({ catalogue_version: 'marker-1' }),
   create: jest.fn().mockResolvedValue({ repo_id: 'r1' }),
   update: jest.fn().mockResolvedValue({ repo_id: 'r1' }),
   remove: jest.fn().mockResolvedValue({ repo_id: 'r1', status: 'deleted', deletion_reason: null }),
@@ -261,6 +266,25 @@ const { drive } = createDriver({
     saved_at: 'T1'
   },
   okfIsSuperAdmin: true
+});
+
+describe('repository-controller — the read-path self-heal (#2554)', () => {
+  it('listRepos heals the stranded conversions BEFORE the conditional comparison', async () => {
+    // A stranded conversion record changes nothing, so the catalogue's
+    // marker stays fresh and the dashboard's poll answers 304 — with the
+    // Building card still spinning on a conversion that no worker owns. The
+    // heal runs before the comparison, so the strand closes on the poll.
+    repoService.catalogueVersion.mockResolvedValueOnce({ catalogue_version: 'marker-1' });
+
+    const { res, next } = await drive(controller.listRepos, {
+      query: { catalogue_version: '1' },
+      headers: { 'if-none-match': 'W/"marker-1"' }
+    });
+
+    expect(repoService.healStrandedConversions).toHaveBeenCalled();
+    expect(res.statusCode).toBe(304);
+    expect(next).not.toHaveBeenCalled();
+  });
 });
 
 describe('repository-controller — head/Lab handlers (call() surface)', () => {

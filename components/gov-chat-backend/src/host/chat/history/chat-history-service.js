@@ -852,6 +852,25 @@ class ChatHistoryService {
   }
 
   /**
+   * Count the folders a user's folder list would return.
+   * @param {String} userId - User ID
+   * @param {Object} options - The same filters as getUserFolders
+   * @returns {Promise<Number>} The folder count
+   */
+  async countUserFolders(userId, options = {}) {
+    try {
+      logger.info(`Counting folders for user ${userId}`);
+      return await this.conversationStore.countUserFolders(options.userKey, {
+        includeArchived: options.includeArchived,
+        parentFolderId: options.parentFolderId || null
+      });
+    } catch (error) {
+      logger.error(`Error counting folders for user ${userId}:`, error);
+      throw error;
+    }
+  }
+
+  /**
    * Update folder properties
    * @param {String} folderId - Folder ID
    * @param {Object} updateData - Properties to update

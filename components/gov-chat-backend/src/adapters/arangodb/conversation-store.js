@@ -321,6 +321,15 @@ function createConversationStore({ getDb }) {
     async findUserFolders(userKey, { includeArchived = false, parentFolderId = null } = {}) {
       const userIdWithPrefix = userDocId(userKey);
       return all(aql`
+        // One grouped pass over the folders collection, joined on the outer
+        // rows: the previous shape re-ran this scan for every listed folder.
+        LET childFolderCounts = (
+          FOR childFolder IN folders
+            FILTER ${includeArchived} ? true : (childFolder.isArchived == false || childFolder.isArchived == null)
+            COLLECT parentFolderId = childFolder.parentFolderId WITH COUNT INTO count
+            RETURN { parentFolderId, count }
+        )
+
         FOR edge IN userFolders
           FILTER edge._from == ${userIdWithPrefix}
 
@@ -338,12 +347,11 @@ function createConversationStore({ getDb }) {
               RETURN 1
           )
 
-          LET childFolderCount = LENGTH(
-            FOR childFolder IN folders
-              FILTER childFolder.parentFolderId == folder._key
-              FILTER ${includeArchived} ? true : (childFolder.isArchived == false || childFolder.isArchived == null)
-              RETURN 1
-          )
+          LET childFolderCount = FIRST(
+            FOR childCount IN childFolderCounts
+              FILTER childCount.parentFolderId == folder._key
+              RETURN childCount.count
+          ) || 0
 
           SORT folder.order ASC, folder.name ASC
 
@@ -367,6 +375,27 @@ function createConversationStore({ getDb }) {
             lastAccessedAt: edge.lastAccessedAt || null
           }
       `);
+    },
+
+    async countUserFolders(userKey, { includeArchived = false, parentFolderId = null } = {}) {
+      const userIdWithPrefix = userDocId(userKey);
+      // The same visibility filters as findUserFolders, without the projection:
+      // the create route only needs the sibling count for the next order.
+      const [count] = await all(aql`
+        LET n = LENGTH(
+          FOR edge IN userFolders
+            FILTER edge._from == ${userIdWithPrefix}
+
+            LET folder = DOCUMENT(edge._to)
+            FILTER folder != null
+
+            FILTER ${includeArchived} ? true : (folder.isArchived == false || folder.isArchived == null)
+            FILTER ${parentFolderId} != null ? folder.parentFolderId == ${parentFolderId} : (folder.parentFolderId == null || folder.parentFolderId == "" || !HAS(folder, "parentFolderId"))
+            RETURN 1
+        )
+        RETURN n
+      `);
+      return count ?? 0;
     },
 
     async findConversationFolder(conversationId) {

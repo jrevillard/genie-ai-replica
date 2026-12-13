@@ -1019,6 +1019,20 @@ describe('ChatHistoryService', () => {
     });
   });
 
+  describe('countUserFolders', () => {
+    it('asks the store for the count with the same filters as the list', async () => {
+      const store = jest.spyOn(chatHistoryService.conversationStore, 'countUserFolders').mockResolvedValue(3);
+
+      const count = await chatHistoryService.countUserFolders('user-1', {
+        userKey: 'user-1',
+        parentFolderId: 'p1'
+      });
+
+      expect(store).toHaveBeenCalledWith('user-1', { includeArchived: undefined, parentFolderId: 'p1' });
+      expect(count).toBe(3);
+    });
+  });
+
   describe('findConversationFolder', () => {
     it('should return folder containing the conversation', async () => {
       mockDb.query.mockResolvedValue(

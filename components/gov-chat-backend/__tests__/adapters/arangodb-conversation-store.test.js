@@ -344,7 +344,8 @@ describe('adapters/arangodb conversation-store', () => {
       parentFolderId: 'p1'
     });
 
-    expect(folders).toEqual(['userFolders']);
+    // One query; its first collection read is the grouped child count.
+    expect(folders).toEqual(['folders']);
     expect(db.query).toHaveBeenCalledTimes(1);
     const [template] = db.query.mock.calls[0];
     expect(template.query).toMatch(/IN userFolders\b/);
@@ -357,6 +358,38 @@ describe('adapters/arangodb conversation-store', () => {
     expect(template.query).toContain('childFolderCount: childFolderCount');
     // By bind position, not by array length: arangojs dedupes the repeated
     // includeArchived interpolation, and a swap of two values still shows.
+    // The grouped child count runs first and binds includeArchived before
+    // the outer loop binds the user id.
+    expect(template.bindVars).toMatchObject({ value0: true, value1: 'users/u1', value2: 'p1' });
+  });
+
+  it('counts child folders in one pass instead of scanning per listed folder', async () => {
+    const db = fakeDb();
+
+    await createConversationStore({ getDb: () => db }).findUserFolders('u1');
+
+    const [template] = db.query.mock.calls[0];
+    // The old shape re-ran the folders scan for every listed folder.
+    expect(template.query).not.toContain('FILTER childFolder.parentFolderId == folder._key');
+    expect(template.query).toMatch(/COLLECT\s+parentFolderId = childFolder\.parentFolderId WITH COUNT INTO/);
+  });
+
+  it('counts the user folders without projecting them', async () => {
+    const db = fakeDb();
+    db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue([7]) });
+
+    const count = await createConversationStore({ getDb: () => db }).countUserFolders('u1', {
+      includeArchived: true,
+      parentFolderId: 'p1'
+    });
+
+    expect(count).toBe(7);
+    expect(db.query).toHaveBeenCalledTimes(1);
+    const [template] = db.query.mock.calls[0];
+    expect(template.query).toMatch(/IN userFolders\b/);
+    expect(template.query).toContain('LENGTH(');
+    // Same visibility filters as the list, so the two can never disagree.
+    expect(template.query).toContain('FILTER folder != null');
     expect(template.bindVars).toMatchObject({ value0: 'users/u1', value1: true, value2: 'p1' });
   });
 
@@ -376,7 +409,7 @@ describe('adapters/arangodb conversation-store', () => {
 
     await createConversationStore({ getDb: () => db }).findUserFolders('u1');
 
-    expect(db.query.mock.calls[0][0].bindVars).toMatchObject({ value0: 'users/u1', value1: false, value2: null });
+    expect(db.query.mock.calls[0][0].bindVars).toMatchObject({ value0: false, value1: 'users/u1', value2: null });
   });
 
   it('guards the conversation list against dangling user edges', async () => {

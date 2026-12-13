@@ -538,6 +538,11 @@ describe('the conversion strands', () => {
       const faults = { close: 0, wholesale: 0 };
       const { fresh, mockDb } = await withServer(faults);
       seedRepo(mockDb, 'r1', { status: 'queued', started_at: 'T1' });
+      // The positive control: an unleased repository the sweep MUST reap.
+      // Without it, a sweep that never ran — or that threw and swallowed
+      // its own error — would leave the record 'queued' and this test
+      // would pass.
+      seedRepo(mockDb, 'r2', { status: 'queued', started_at: 'T2' });
       // The same hostname:pid as this process — a container restarted in the
       // same pod keeps the identity — but FRESH. The reap predicate is
       // instance-agnostic: it spares a lease that is not yet STALE, whoever
@@ -554,6 +559,8 @@ describe('the conversion strands', () => {
       await fresh.sweepInterruptedOnce();
 
       expect(readRepo(mockDb, 'r1').conversion.status).toBe('queued');
+      // The sweep RAN: the unleased repository was reaped.
+      expect(readRepo(mockDb, 'r2').conversion.status).toBe('failed');
     });
 
     it('#2482 — the conversion claim stamps the lease on the repo doc (a peer can see it)', async () => {

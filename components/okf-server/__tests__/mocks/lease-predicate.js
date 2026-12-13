@@ -274,7 +274,7 @@ function leasePredicate(text, field) {
  */
 function statementUpdate(text) {
   const flat = String(text).replace(/\s+/g, ' ');
-  const at = flat.indexOf(' UPDATE ');
+  const at = flat.startsWith('UPDATE ') ? 0 : flat.indexOf(' UPDATE ');
   return at < 0 ? '' : flat.slice(at);
 }
 
@@ -295,11 +295,14 @@ function statementUpdate(text) {
  */
 function scannedCollection(text) {
   const flat = String(text).replace(/\s+/g, ' ');
+  const document = /DOCUMENT\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*,/.exec(flat);
+  if (document) return document[1];
   const at = /FOR\s+\S+\s+IN\s+/.exec(flat);
   if (!at) return null;
   const rest = flat.slice(at.index + at[0].length);
   const end = rest.search(/ (FILTER|UPDATE|RETURN|LET|INSERT|REMOVE) /);
-  return (end < 0 ? rest : rest.slice(0, end)).trim();
+  const name = (end < 0 ? rest : rest.slice(0, end)).trim();
+  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : null;
 }
 
 /**
@@ -317,7 +320,11 @@ function updatedCollection(text) {
   if (at < 0) return null;
   const rest = update.slice(at + ' IN '.length);
   const end = rest.search(/ (RETURN|LET|FILTER|WITH) /);
-  return (end < 0 ? rest : rest.slice(0, end)).trim();
+  const name = (end < 0 ? rest : rest.slice(0, end)).trim();
+  // A literal may carry an ' IN ' of its own; the collection is a bare
+  // identifier, so a name that is quoted is TEXT and not a collection.
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) return null;
+  return name;
 }
 
 /**
@@ -402,6 +409,11 @@ function payloadValue(text, key) {
  * @param {string} leaseField the lease field the lease predicate names
  */
 function requireCandidateFilter(text, expected, what, leaseField) {
+  if (!leaseField) {
+    throw new Error(
+      `mock: the ${what} states a lease, so the candidate filter must be checked against it: name the lease field`
+    );
+  }
   const actual = candidateFilter(text, leaseField);
   const stated = filterClauses(expected);
   const wanted = canonicalClauseSet(stated.length ? stated : [String(expected)]);

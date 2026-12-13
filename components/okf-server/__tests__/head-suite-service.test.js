@@ -2927,10 +2927,8 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
       // The pin states the WHOLE filter the read states: a filter added to
       // the read is a contract change, and the expectation moves with it
       // (the same rule every candidate pin in this suite follows).
-      expect(candidateFilter(runRead, 'd.liveness')).toBe(
-        canonicalClauseSet("FILTER d.kind == 'run' && d.status == 'running'")
-      );
-      expect(candidateFilter(explainRead, 'd.liveness')).toBe(
+      expect(candidateFilter(runRead)).toBe(canonicalClauseSet("FILTER d.kind == 'run' && d.status == 'running'"));
+      expect(candidateFilter(explainRead)).toBe(
         canonicalClauseSet("FILTER d.kind == 'explain' && d.status == 'running'")
       );
     } finally {

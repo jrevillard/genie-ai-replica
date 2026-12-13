@@ -4,11 +4,11 @@ The composition root and the DRIVING adapters (what calls INTO the app).
 
 - **May import**: anything (it is the root; gate C4 still keeps it off the
   legacy areas except through its equality-pinned ratchet).
-- `main.js` is `index.js` (createApp, registerRoutes, initializeServices,
-  start); `index.js` at the component root is a shim preserving
-  `require.main === module`.
+- `main.js` is the entry point (createApp, registerRoutes, initializeServices,
+  start). It preserves the `require.main === module` auto-start guard, so
+  `package.json` `main`/`start`/`dev` and the Dockerfile `CMD` run it directly.
 - `config.js`, `tracing.js` (OTel SDK init, FIRST import), `metrics.js` (meter
-  wrapper) are host code with shims at the old root paths.
+  wrapper) live here; the old root shims that forwarded to them are retired.
 
 ## http/
 

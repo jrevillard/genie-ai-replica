@@ -91,10 +91,9 @@ class GpuTranslateBackend {
       // Static literal specs (the gate sees them), loaded lazily: only the
       // selected model's map is required.
       const modelToMap = {
-        'google/translategemma-4b-it': () =>
-          require('../../../services/translation/language-maps/translategemma-map.js'),
-        'google/gemma-3-4b-it': () => require('../../../services/translation/language-maps/gemma-3-map.js'),
-        'google/gemma-3-1b-it': () => require('../../../services/translation/language-maps/gemma-3-map.js')
+        'google/translategemma-4b-it': () => require('../../domain/translation/language-maps/translategemma-map.js'),
+        'google/gemma-3-4b-it': () => require('../../domain/translation/language-maps/gemma-3-map.js'),
+        'google/gemma-3-1b-it': () => require('../../domain/translation/language-maps/gemma-3-map.js')
       };
 
       this.languageMap = modelToMap[modelId] ? modelToMap[modelId]() : undefined;

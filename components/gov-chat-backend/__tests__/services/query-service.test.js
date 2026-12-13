@@ -165,7 +165,7 @@ beforeEach(() => {
   };
 
   jest.isolateModules(() => {
-    queryService = require('../../services/query-service');
+    queryService = require('../../src/host/chat/query-service');
   });
 
   queryService.initialized = false;
@@ -200,7 +200,7 @@ describe('QueryService', () => {
       const { dbService: ds } = require('../../shared-lib');
       ds.getConnection.mockRejectedValueOnce(new Error('DB down'));
       jest.isolateModules(() => {
-        queryService = require('../../services/query-service');
+        queryService = require('../../src/host/chat/query-service');
       });
       queryService.initialized = false;
       await expect(queryService.init()).rejects.toThrow('DB down');
@@ -234,7 +234,7 @@ describe('QueryService', () => {
         };
         delete port[missing];
         expect(() => queryService.setChatHistoryService(port)).toThrow(
-          new RegExp(`does not implement the chat-history port \\(${missing}\\)`)
+          new RegExp(`chat-history does not implement the port \\(${missing}\\)`)
         );
       }
     );

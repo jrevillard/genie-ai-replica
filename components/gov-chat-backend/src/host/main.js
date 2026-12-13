@@ -410,7 +410,7 @@ function createApp({ services = {} } = {}) {
   // Secure static serving for frontend files
   try {
     app.use(
-      express.static('dist', {
+      express.static(path.join(__dirname, '..', '..', 'dist'), {
         setHeaders: (res, staticPath) => {
           if (staticPath.endsWith('.html')) {
             res.setHeader('Cache-Control', 'no-cache');
@@ -562,17 +562,17 @@ function registerRoutes(app, services) {
   // edge. A route file that fails to load throws here, before the loop - a
   // boot failure, not a silently skipped route.
   const routeModules = {
-    'user-routes': require('../../src/host/http/routers/user-routes'),
-    'query-routes': require('../../src/host/http/routers/query-routes'),
-    'service-routes': require('../../src/host/http/routers/service-routes'),
-    'chat-history-routes': require('../../src/host/http/routers/chat-history-routes'),
-    'analytics-routes': require('../../src/host/http/routers/analytics-routes'),
-    'service-category-routes': require('../../src/host/http/routers/service-category-routes'),
-    'auth-routes': require('../../src/host/http/routers/auth-routes'),
-    'database-operations-routes': require('../../src/host/http/routers/database-operations-routes'),
-    'admin-routes': require('../../src/host/http/routers/admin-routes'),
-    'translation-routes': require('../../src/host/http/routers/translation-routes'),
-    'weather-routes': require('../../src/host/http/routers/weather-routes')
+    'user-routes': require('./http/routers/user-routes'),
+    'query-routes': require('./http/routers/query-routes'),
+    'service-routes': require('./http/routers/service-routes'),
+    'chat-history-routes': require('./http/routers/chat-history-routes'),
+    'analytics-routes': require('./http/routers/analytics-routes'),
+    'service-category-routes': require('./http/routers/service-category-routes'),
+    'auth-routes': require('./http/routers/auth-routes'),
+    'database-operations-routes': require('./http/routers/database-operations-routes'),
+    'admin-routes': require('./http/routers/admin-routes'),
+    'translation-routes': require('./http/routers/translation-routes'),
+    'weather-routes': require('./http/routers/weather-routes')
   };
 
   // Load and mount routes
@@ -596,11 +596,7 @@ function registerRoutes(app, services) {
     let routeInstance;
     try {
       logger.debug(`Instantiating route ${config.file} with service: ${service ? service.constructor.name : 'null'}`);
-      if (config.file === 'analytics-routes') {
-        const AnalyticsController = require('./http/controllers/analyticsController');
-        const analyticsController = new AnalyticsController(service);
-        routeInstance = routeModule(service, analyticsController);
-      } else if (config.file === 'admin-routes') {
+      if (config.file === 'admin-routes') {
         routeInstance = routeModule(service, extraService);
       } else if (config.file === 'auth-routes') {
         // auth-routes exports a plain router (no factory function)
@@ -748,17 +744,17 @@ async function initializeServices() {
   // Static map of the services the composition root loads: literal specs,
   // so the import-boundary gate sees every edge (no non-literal require).
   const serviceModules = {
-    UserProfileService: require('../../services/user-profile-service'),
-    AdminDashboardService: require('../../services/admin-dashboard-service'),
-    AnalyticsService: require('../../services/analytics-service'),
-    QueryService: require('../../services/query-service'),
-    ChatHistoryService: require('../../services/chat-history-service'),
-    ServiceCategoryService: require('../../services/service-category-service'),
-    LogsService: require('../../services/logs-service'),
-    DatabaseOperationsService: require('../../services/database-operations-service'),
-    WeatherService: require('../../services/weather-service'),
-    SecurityScanService: require('../../services/security-scan-service'),
-    TranslationService: require('../../services/translation-service')
+    UserProfileService: require('./identity/user-profile-service'),
+    AnalyticsService: require('./admin/analytics-service'),
+    AdminDashboardService: require('./admin/admin-dashboard-service'),
+    QueryService: require('./chat/query-service'),
+    ServiceCategoryService: require('./catalog/service-category-service'),
+    LogsService: require('./admin/logs-service'),
+    WeatherService: require('./weather/weather-service'),
+    DatabaseOperationsService: require('./admin/database-operations-service'),
+    TranslationService: require('./chat/translation-service'),
+    SecurityScanService: require('./admin/security-scan-service'),
+    ChatHistoryService: require('./chat/history/chat-history-service')
   };
 
   const importService = (name) => {
@@ -782,7 +778,7 @@ async function initializeServices() {
     translationService = await importService('TranslationService');
 
     // Initialize user provisioning schema (indexes, legacy cleanup)
-    const userProvisioningService = require('../../services/user-provisioning-service');
+    const userProvisioningService = require('./identity/user-provisioning-service');
     await userProvisioningService.initialize();
 
     logger.info('Constructing service map');

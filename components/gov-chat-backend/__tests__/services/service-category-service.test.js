@@ -106,11 +106,11 @@ beforeEach(() => {
   dbService.getConnection.mockResolvedValue(mockDb);
 
   jest.isolateModules(() => {
-    service = require('../../services/service-category-service');
+    service = require('../../src/host/catalog/service-category-service');
     // The service is loaded in an isolated registry, so the error classes it
     // sees are NOT the ones the outer registry holds: `instanceof` across
     // the two boundaries is false. Capture them from inside the isolation.
-    mockErrors = require('../../middleware/errors');
+    mockErrors = require('../../src/domain/errors');
   });
   service.initialized = false;
 });
@@ -128,11 +128,11 @@ describe('ServiceCategoryService', () => {
       jest.doMock('../../src/adapters/arangodb/catalog-store', () => ({ createCatalogStore: () => ({}) }));
       let svc;
       jest.isolateModules(() => {
-        svc = require('../../services/service-category-service');
+        svc = require('../../src/host/catalog/service-category-service');
       });
       svc.initialized = false;
 
-      await expect(svc.init()).rejects.toThrow(/does not implement the catalog-store port/);
+      await expect(svc.init()).rejects.toThrow(/catalog-store does not implement the port/);
     });
 
     it('initializes without reaching for a collection handle', async () => {

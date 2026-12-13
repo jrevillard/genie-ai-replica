@@ -34,18 +34,18 @@ jest.mock('swagger-ui-express', () => ({
   setup: () => (req, res, next) => next()
 }));
 
-jest.mock('../../services/user-profile-service', () => ({}));
-jest.mock('../../services/admin-dashboard-service', () => ({}));
-jest.mock('../../services/analytics-service', () => ({}));
-jest.mock('../../services/query-service', () => ({}));
-jest.mock('../../services/chat-history-service', () => ({}));
-jest.mock('../../services/service-category-service', () => ({}));
-jest.mock('../../services/logs-service', () => ({}));
-jest.mock('../../services/database-operations-service', () => ({}));
-jest.mock('../../services/weather-service', () => ({}));
-jest.mock('../../services/security-scan-service', () => ({}));
-jest.mock('../../services/translation-service', () => ({}));
-jest.mock('../../services/user-provisioning-service', () => ({ initialize: jest.fn() }));
+jest.mock('../../src/host/identity/user-profile-service', () => ({}));
+jest.mock('../../src/host/admin/analytics-service', () => ({}));
+jest.mock('../../src/host/admin/admin-dashboard-service', () => ({}));
+jest.mock('../../src/host/chat/query-service', () => ({}));
+jest.mock('../../src/host/catalog/service-category-service', () => ({}));
+jest.mock('../../src/host/admin/logs-service', () => ({}));
+jest.mock('../../src/host/weather/weather-service', () => ({}));
+jest.mock('../../src/host/admin/database-operations-service', () => ({}));
+jest.mock('../../src/host/chat/translation-service', () => ({}));
+jest.mock('../../src/host/identity/user-provisioning-service', () => ({ initialize: jest.fn() }));
+jest.mock('../../src/host/admin/security-scan-service', () => ({}));
+jest.mock('../../src/host/chat/history/chat-history-service', () => ({}));
 jest.mock(
   '../../src/host/http/controllers/analyticsController',
   () =>
@@ -62,7 +62,7 @@ afterAll(() => {
   process.exit = originalExit;
 });
 
-const { createApp } = require('../../index');
+const { createApp } = require('../../src/host/main');
 const request = require('supertest');
 
 describe('security middleware', () => {
@@ -139,7 +139,7 @@ describe('security middleware', () => {
       process.env.CORS_ALLOWED_ORIGINS = 'http://localhost:5173,/\\.example\\.com$/';
       let freshApp;
       jest.isolateModules(() => {
-        freshApp = require('../../index').createApp({ services: {} });
+        freshApp = require('../../src/host/main').createApp({ services: {} });
       });
       const res = await request(freshApp).get('/').set('Origin', 'http://test.example.com');
       expect(res.status).toBe(200);

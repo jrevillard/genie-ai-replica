@@ -1,7 +1,7 @@
-// The query-record persistence the query domain needs. One method per real
-// need: the collection name, the document-id format and the write options stay
-// in the connector, while the service keeps its policy (what to persist, when,
-// and its logging).
+// The query-record persistence and Inspector reads the query domain needs. One
+// method per real need: the collection names, the document-id format, the write
+// options and the AQL stay in the connector, while the service keeps its policy
+// (option parsing, pagination, logging and error handling).
 //
 // @typedef {Object} QueryStore
 // @property {(document: Object) => Promise<Object>} saveQuery

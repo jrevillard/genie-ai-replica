@@ -35,7 +35,7 @@ jest.mock('../src/adapters/keycloak/token-verifier', () => ({
 
 // Mock user-provisioning-service
 const mockProvisionUser = jest.fn();
-jest.mock('../services/user-provisioning-service', () => ({
+jest.mock('../src/host/identity/user-provisioning-service', () => ({
   provisionUser: (...args) => mockProvisionUser(...args)
 }));
 

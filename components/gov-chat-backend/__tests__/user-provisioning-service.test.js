@@ -36,12 +36,12 @@ jest.mock('ioredis', () => require('./mocks/ioredis'));
 // Reactivation gate: these tests exercise the enabled path, so Keycloak
 // always confirms the account (the fail-closed branches live in
 // __tests__/services/user-provisioning-service.test.js)
-jest.mock('../services/keycloak-auth-service', () => ({
+jest.mock('../../shared/lib/keycloak-auth-service', () => ({
   checkUserStatusInKeycloak: jest.fn().mockResolvedValue({ active: true, disabled: false })
 }));
 
 const { mockJwtPayload } = require('../test-fixtures/mockJwtPayload');
-const userProvisioningService = require('../services/user-provisioning-service');
+const userProvisioningService = require('../src/host/identity/user-provisioning-service');
 
 describe('userProvisioningService', () => {
   let mockCursor;

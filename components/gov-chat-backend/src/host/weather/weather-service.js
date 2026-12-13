@@ -3,7 +3,7 @@ const fs = require('fs');
 // `require('kdbush').default` form is the documented Node.js usage.
 const KDBush = require('kdbush').default;
 const { around: geokdbushAround } = require('geokdbush');
-const { logger, dbService } = require('../shared-lib');
+const { logger, dbService } = require('../../../shared-lib');
 
 // Max distance (km) for geokdbush nearest-neighbor reverse geocoding. 25 km
 // covers rural users between cities; anything further throws a typed 503
@@ -14,7 +14,7 @@ class WeatherService {
   constructor() {
     this.dbService = dbService;
     // The weather-provider port's connector (src/adapters/open-meteo).
-    this.weatherProvider = require('../src/adapters/open-meteo/weather-provider');
+    this.weatherProvider = require('../../adapters/open-meteo/weather-provider');
     if (typeof this.weatherProvider?.fetchForecast !== 'function') {
       throw new TypeError('weatherProvider does not implement the weather-provider port (fetchForecast)');
     }

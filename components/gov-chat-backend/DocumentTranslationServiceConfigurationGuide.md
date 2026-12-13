@@ -527,7 +527,7 @@ If GPU costs $1/hour and saves 35 minutes per large document:
 
 **Solutions:**
 1. Check the language is in the map of the backend that is loaded
-   (`services/translation/language-maps/`): 41 languages, and the same list the
+   (`src/domain/translation/language-maps/`): 41 languages, and the same list the
    chatqna service accepts
 2. Verify the code is the one the map is keyed by — ISO 639-1 ('es', not 'spa').
    The code is trimmed and case-insensitive
@@ -726,7 +726,7 @@ A: In `auto` mode, it falls back to CPU and retries. In `gpu` mode, the translat
 ## Additional Resources
 
 - **Architecture Specification:** `TRANSLATION-SERVICE-ARCHITECTURE.md`
-- **Language Maps:** `services/translation/language-maps/`
+- **Language Maps:** `src/domain/translation/language-maps/`
 - **Backend Implementations:** `src/adapters/cpu-translation/translation.js`, `src/adapters/vllm/translation.js`
 - **Main Service:** `services/translation-service.js`
 

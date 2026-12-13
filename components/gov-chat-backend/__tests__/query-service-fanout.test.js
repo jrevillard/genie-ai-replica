@@ -41,11 +41,11 @@ jest.mock('worker_threads', () => ({
   }))
 }));
 
-jest.mock('../services/retrieval-config-client', () => {
+jest.mock('../src/host/chat/retrieval-config-client', () => {
   // The REAL module for everything but the network calls: the predicates it
   // exports (isPostureUnknown, over synthesis_reason) must not be
   // re-implemented here, or the mock drifts from production silently.
-  const actual = jest.requireActual('../services/retrieval-config-client');
+  const actual = jest.requireActual('../src/host/chat/retrieval-config-client');
   return {
     ...actual,
     getRetrievalConfig: jest.fn(),
@@ -53,7 +53,7 @@ jest.mock('../services/retrieval-config-client', () => {
   };
 });
 
-const retrievalConfigClient = require('../services/retrieval-config-client');
+const retrievalConfigClient = require('../src/host/chat/retrieval-config-client');
 const { logger } = require('../shared-lib');
 
 function okfConfig(overrides = {}) {
@@ -118,7 +118,7 @@ beforeEach(() => {
   dbService.getConnection.mockResolvedValue(mockDb);
 
   jest.isolateModules(() => {
-    queryService = require('../services/query-service');
+    queryService = require('../src/host/chat/query-service');
   });
   queryService.initialized = true;
   queryService.db = mockDb;
@@ -440,7 +440,7 @@ describe('QueryService fan-out carrier (Story 1.1 — I/O Matrix)', () => {
     // fanout-carrier assertions in this suite remain the behavioural
     // coverage; this one pins the structural fact the carrier tests assume.
     const sources = [
-      path.join(__dirname, '..', 'services', 'query-service.js'),
+      path.join(__dirname, '..', 'src', 'host', 'chat', 'query-service.js'),
       path.join(__dirname, '..', 'src', 'host', 'http', 'routers', 'query-routes.js')
     ];
     for (const file of sources) {

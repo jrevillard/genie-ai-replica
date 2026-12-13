@@ -1,8 +1,8 @@
 const fsPromises = require('fs').promises;
 const path = require('path');
-const { logger } = require('../shared-lib');
+const { logger } = require('../../../shared-lib');
 const { DateTime } = require('luxon');
-const httpProbe = require('../src/adapters/self-probe/http-client'); // the http-client port's connector
+const httpProbe = require('../../adapters/self-probe/http-client'); // the http-client port's connector
 const config = require('../config');
 const { LogsService } = require('./logs-service');
 const DAYS_TO_PROCESS = 10;

@@ -49,7 +49,7 @@ function makeBearer(scopes = [], roles = [], sub = 'user-1', extra = {}) {
 }
 
 /** Decode a bearer header's payload (the fixtures are synthetic — unverified).
- *  Mirrors decodeJwtPayload in services/retrieval-config-client.js — change
+ *  Mirrors decodeJwtPayload in src/host/chat/retrieval-config-client.js — change
  *  them together: an undecodable bearer yields null, not a throw. */
 function payloadOf(bearer) {
   const token = String(bearer || '')
@@ -109,7 +109,7 @@ beforeEach(() => {
   process.env.OKF_ENABLED = '1';
   // Required AFTER resetModules so the test's axios binding is the same
   // instance the freshly-loaded client module captured.
-  client = require('../services/retrieval-config-client');
+  client = require('../src/host/chat/retrieval-config-client');
   axios = require('axios');
   axios.get.mockReset();
 });
@@ -431,7 +431,7 @@ describe('retrieval-config-client (Story 1.1)', () => {
     function loadWithLongTtl() {
       process.env.OKF_RETRIEVAL_CONFIG_TTL_MS = String(LONG_TTL_MS);
       jest.resetModules();
-      const loaded = require('../services/retrieval-config-client');
+      const loaded = require('../src/host/chat/retrieval-config-client');
       const axiosLong = require('axios');
       axiosLong.get.mockReset();
       return { loaded, axiosLong };
@@ -829,7 +829,7 @@ describe('retrieval-config-client (Story 1.1)', () => {
         // parked env (beforeEach loaded it with the flag ENABLED) and
         // bind the axios mock of the SAME registry generation for the assertion.
         jest.resetModules();
-        const parked = require('../services/retrieval-config-client');
+        const parked = require('../src/host/chat/retrieval-config-client');
         const axiosParked = require('axios');
         const cfg = await parked.getRetrievalConfig(makeBearer());
         expect(cfg).toMatchObject({
@@ -862,7 +862,7 @@ describe('retrieval-config-client (Story 1.1)', () => {
       if (value === undefined) delete process.env[VAR];
       else process.env[VAR] = value;
       jest.resetModules();
-      const loaded = require('../services/retrieval-config-client');
+      const loaded = require('../src/host/chat/retrieval-config-client');
       const { logger: caseLogger } = require('../shared-lib');
       return { loaded, caseLogger };
     }

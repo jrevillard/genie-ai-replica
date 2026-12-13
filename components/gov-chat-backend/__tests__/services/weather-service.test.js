@@ -75,7 +75,7 @@ function setupService({ cityIndexLoaded = true } = {}) {
 
   let service;
   jest.isolateModules(() => {
-    service = require('../../services/weather-service');
+    service = require('../../src/host/weather/weather-service');
   });
 
   return { service, mockDb, mockWeatherRequests };

@@ -1,12 +1,12 @@
-const { logger, dbService, parsePositiveInt, formatSize } = require('../shared-lib');
+const { logger, dbService, parsePositiveInt, formatSize } = require('../../../shared-lib');
 const os = require('os');
 const fs = require('fs').promises;
 const path = require('path');
-const logReader = require('../src/adapters/victorialogs/log-reader');
-const { createCollectionUsage } = require('../src/adapters/arangodb/collection-usage');
-const { createActiveUsers } = require('../src/adapters/arangodb/active-users');
-const { createUserDirectory } = require('../src/adapters/arangodb/user-directory');
-const { createAnalyticsStore } = require('../src/adapters/arangodb/analytics-store');
+const logReader = require('../../adapters/victorialogs/log-reader');
+const { createCollectionUsage } = require('../../adapters/arangodb/collection-usage');
+const { createActiveUsers } = require('../../adapters/arangodb/active-users');
+const { createUserDirectory } = require('../../adapters/arangodb/user-directory');
+const { createAnalyticsStore } = require('../../adapters/arangodb/analytics-store');
 
 class AdminDashboardService {
   constructor() {

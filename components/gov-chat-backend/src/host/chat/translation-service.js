@@ -1,17 +1,18 @@
-const { logger, parsePositiveInt } = require('../shared-lib');
+const { assertPort } = require('../../domain/port-check');
+const { logger, parsePositiveInt } = require('../../../shared-lib');
 const nodeCrypto = require('crypto'); // For generating cache key
-const { createRedisCacheClient } = require('../src/adapters/redis/cache-client');
+const { createRedisCacheClient } = require('../../adapters/redis/cache-client');
 
 // Import backend modules
-const CpuTranslateBackend = require('../src/adapters/cpu-translation/translation');
-const GpuTranslateBackend = require('../src/adapters/vllm/translation');
-const { normalizeInlineSpacing } = require('../src/domain/translation/markdown-normalize');
-const { planTranslationUnits, applyTranslations, flattenBatches } = require('../src/domain/translation/markdown-units');
-const { translationCacheKey } = require('../src/domain/translation/translation-cache-key');
-const { UnsupportedLanguageError } = require('./translation/unsupported-language');
-const { languageForLog } = require('../src/domain/translation/language-log');
-const { normalizeRequestedLanguage } = require('../src/domain/translation/language-request');
-const { BACKEND_DECISION, decideBackend } = require('../src/domain/translation/backend-selection');
+const CpuTranslateBackend = require('../../adapters/cpu-translation/translation');
+const GpuTranslateBackend = require('../../adapters/vllm/translation');
+const { normalizeInlineSpacing } = require('../../domain/translation/markdown-normalize');
+const { planTranslationUnits, applyTranslations, flattenBatches } = require('../../domain/translation/markdown-units');
+const { translationCacheKey } = require('../../domain/translation/translation-cache-key');
+const { UnsupportedLanguageError } = require('../../domain/translation/unsupported-language');
+const { languageForLog } = require('../../domain/translation/language-log');
+const { normalizeRequestedLanguage } = require('../../domain/translation/language-request');
+const { BACKEND_DECISION, decideBackend } = require('../../domain/translation/backend-selection');
 
 // --- Read settings from environment variables ---
 const DEFAULT_THREADS = 4;
@@ -46,19 +47,11 @@ const BACKEND_PORT_MEMBERS = ['init', 'translate', 'getLanguageCode', 'getSuppor
 // driver 'error' event with no listener kills the process.
 const CACHE_PORT_MEMBERS = ['get', 'set', 'on'];
 
-function assertBackendPort(backend) {
-  for (const method of BACKEND_PORT_MEMBERS) {
-    if (typeof backend[method] !== 'function') {
-      throw new TypeError(`translation backend does not implement the translation port (${method})`);
-    }
-  }
-}
-
 // The check runs BEFORE the backend's own init (a CPU model load takes
 // minutes): a connector missing a member is a code defect, and it must not
 // pay the load first.
 async function startBackend(backend) {
-  assertBackendPort(backend);
+  assertPort(backend, 'translation', BACKEND_PORT_MEMBERS);
   await backend.init();
   return backend;
 }

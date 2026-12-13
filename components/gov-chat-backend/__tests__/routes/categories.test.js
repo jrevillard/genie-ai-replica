@@ -16,14 +16,14 @@ jest.mock('../../src/adapters/keycloak/token-verifier', () => {
 });
 
 // Mock user-provisioning-service (used by middleware)
-jest.mock('../../services/user-provisioning-service', () => ({
+jest.mock('../../src/host/identity/user-provisioning-service', () => ({
   provisionUser: jest.fn(),
   initialize: jest.fn(),
   markUserAsDeleted: jest.fn()
 }));
 
 // Mock session-service singleton (loaded by index.js)
-jest.mock('../../services/session-service', () => ({
+jest.mock('../../src/host/identity/session-service', () => ({
   getUserSessions: jest.fn(),
   endSession: jest.fn(),
   createSession: jest.fn()
@@ -32,8 +32,8 @@ jest.mock('../../services/session-service', () => ({
 // Automock the real service: the mock can only expose what the service
 // implements, so a route calling a method the service lacks cannot pass its
 // own test.
-jest.mock('../../services/service-category-service', () =>
-  jest.createMockFromModule('../../services/service-category-service')
+jest.mock('../../src/host/catalog/service-category-service', () =>
+  jest.createMockFromModule('../../src/host/catalog/service-category-service')
 );
 
 // Mock swagger dependencies
@@ -57,16 +57,16 @@ jest.mock(
 );
 
 // Mock all other services loaded by index.js
-jest.mock('../../services/user-profile-service', () => ({}));
-jest.mock('../../services/admin-dashboard-service', () => ({}));
-jest.mock('../../services/analytics-service', () => ({}));
-jest.mock('../../services/query-service', () => ({}));
-jest.mock('../../services/chat-history-service', () => ({}));
-jest.mock('../../services/logs-service', () => ({}));
-jest.mock('../../services/database-operations-service', () => ({}));
-jest.mock('../../services/weather-service', () => ({}));
-jest.mock('../../services/security-scan-service', () => ({}));
-jest.mock('../../services/translation-service', () => ({}));
+jest.mock('../../src/host/identity/user-profile-service', () => ({}));
+jest.mock('../../src/host/admin/analytics-service', () => ({}));
+jest.mock('../../src/host/chat/query-service', () => ({}));
+jest.mock('../../src/host/admin/logs-service', () => ({}));
+jest.mock('../../src/host/weather/weather-service', () => ({}));
+jest.mock('../../src/host/admin/admin-dashboard-service', () => ({}));
+jest.mock('../../src/host/admin/database-operations-service', () => ({}));
+jest.mock('../../src/host/chat/translation-service', () => ({}));
+jest.mock('../../src/host/admin/security-scan-service', () => ({}));
+jest.mock('../../src/host/chat/history/chat-history-service', () => ({}));
 
 // Mock analytics controller (required to prevent errors when index.js loads analytics-routes)
 jest.mock('../../src/host/http/controllers/analyticsController', () => {
@@ -84,16 +84,16 @@ afterAll(() => {
   process.exit = originalExit;
 });
 
-const { createApp } = require('../../index');
+const { createApp } = require('../../src/host/main');
 const request = require('supertest');
-const { AppError, NotFoundError } = require('../../middleware/errors');
+const { AppError, NotFoundError } = require('../../src/domain/errors');
 const { createValidToken } = require('../fixtures/tokens');
 const { createMockUser } = require('../fixtures/users');
 
 // Get references to mocked modules
 const tokenVerifier = require('../../src/adapters/keycloak/token-verifier').createTokenVerifier();
-const userProvisioningService = require('../../services/user-provisioning-service');
-const serviceCategoryService = require('../../services/service-category-service');
+const serviceCategoryService = require('../../src/host/catalog/service-category-service');
+const userProvisioningService = require('../../src/host/identity/user-provisioning-service');
 
 const mockUser = createMockUser();
 const validToken = createValidToken();
@@ -415,7 +415,7 @@ describe('write handlers map ValidationError to 400', () => {
     it(`${verb.toUpperCase()} ${path} returns 400 on ValidationError`, async () => {
       // The service layer throws a real ValidationError; the route checks
       // the class identity with instanceof.
-      const { ValidationError } = require('../../middleware/errors');
+      const { ValidationError } = require('../../src/domain/errors');
       serviceCategoryService[serviceKey].mockRejectedValue(new ValidationError('nameEN is required'));
 
       const response = await request(app)[verb](path).set('Authorization', `Bearer ${validToken}`).send(body);
@@ -592,7 +592,7 @@ describe('expected 404 logging contract', () => {
 
   it('a typed 400 is one warn line too', async () => {
     serviceCategoryService.updateServiceWithTranslations.mockRejectedValue(
-      new (require('../../middleware/errors').ValidationError)('nameEN is required and must be a non-empty string')
+      new (require('../../src/domain/errors').ValidationError)('nameEN is required and must be a non-empty string')
     );
 
     const response = await authPut('/api/service-categories/services/svc-1', { nameEN: '' });

@@ -1,9 +1,9 @@
 require('dotenv').config();
 const fs = require('fs').promises;
 const path = require('path');
-const { logger, dbService, formatSize } = require('../shared-lib');
-const { createCollectionUsage } = require('../src/adapters/arangodb/collection-usage');
-const { createDatabaseMaintenance } = require('../src/adapters/arangodb/database-maintenance');
+const { logger, dbService, formatSize } = require('../../../shared-lib');
+const { createCollectionUsage } = require('../../adapters/arangodb/collection-usage');
+const { createDatabaseMaintenance } = require('../../adapters/arangodb/database-maintenance');
 
 class DatabaseOperationsService {
   constructor() {

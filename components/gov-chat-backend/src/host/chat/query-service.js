@@ -1,10 +1,11 @@
 require('dotenv').config();
-const { logger, dbService } = require('../shared-lib');
-const { NotFoundError } = require('../middleware/errors');
-const { pickUserText } = require('../src/domain/chat/pick-user-text');
-const { pickLanguage } = require('../src/domain/chat/pick-language');
+const { logger, dbService } = require('../../../shared-lib');
+const { parsePositiveInt } = require('../../../shared-lib');
+const { assertPort } = require('../../domain/port-check');
+const { NotFoundError } = require('../../domain/errors');
+const { pickUserText } = require('../../domain/chat/pick-user-text');
+const { pickLanguage } = require('../../domain/chat/pick-language');
 const api = require('@opentelemetry/api');
-const { parsePositiveInt } = require('../shared-lib');
 const retrievalConfigClient = require('./retrieval-config-client');
 
 // The user-visible question stored in queries.text for the Query Inspector is
@@ -21,14 +22,6 @@ function opeaChatQnaUrl() {
   return `http://${process.env.OPEA_HOST || DEFAULT_OPEA_HOST}:${process.env.OPEA_PORT || DEFAULT_OPEA_PORT}/v1/chatqna`;
 }
 
-// The one wiring check: a connector must implement every member its port names.
-const assertPort = (connector, portName, methods) => {
-  for (const method of methods) {
-    if (typeof connector?.[method] !== 'function') {
-      throw new TypeError(`${portName} connector does not implement the ${portName} port (${method})`);
-    }
-  }
-};
 const QUERY_STORE_METHODS = [
   'saveQuery',
   'updateQuery',
@@ -42,10 +35,8 @@ const QUERY_EDGES_METHODS = ['findStickyGraphs', 'upsertCategoryEdge', 'removeQu
 class QueryService {
   constructor() {
     this.dbService = dbService; // Store the service reference instead of the promise
-    this.llmChat = require('../src/adapters/opea/llm-chat'); // the llm-chat port's connector, injectable
-    if (typeof this.llmChat.chat !== 'function') {
-      throw new TypeError('llmChat connector does not implement the llm-chat port (chat)');
-    }
+    this.llmChat = require('../../adapters/opea/llm-chat'); // the llm-chat port's connector, injectable
+    assertPort(this.llmChat, 'llm-chat', ['chat']);
     this.db = null;
     this.scopeCatalog = null;
     this.queryDiscovery = null;
@@ -179,12 +170,12 @@ class QueryService {
       this.db = await this.dbService.getConnection('default');
 
       // The scope-catalog port's connector, wired once the handle exists.
-      this.scopeCatalog = require('../src/adapters/arangodb/scope-catalog').createScopeCatalog({
+      this.scopeCatalog = require('../../adapters/arangodb/scope-catalog').createScopeCatalog({
         getDb: () => this.db
       });
       assertPort(this.scopeCatalog, 'scope-catalog', ['resolveCategoryId', 'resolveServiceIds']);
       // The query-discovery port's connector, wired once the handle exists.
-      this.queryDiscovery = require('../src/adapters/arangodb/query-discovery').createQueryDiscovery({
+      this.queryDiscovery = require('../../adapters/arangodb/query-discovery').createQueryDiscovery({
         getDb: () => this.db
       });
       assertPort(this.queryDiscovery, 'query-discovery', [
@@ -195,22 +186,22 @@ class QueryService {
         'findRecommendedTexts'
       ]);
       // The query-store port's connector, wired once the handle exists.
-      this.queryStore = require('../src/adapters/arangodb/query-store').createQueryStore({
+      this.queryStore = require('../../adapters/arangodb/query-store').createQueryStore({
         getDb: () => this.db
       });
       assertPort(this.queryStore, 'query-store', QUERY_STORE_METHODS);
       // The user-directory port's connector, for the Inspector's identity read.
-      this.userDirectory = require('../src/adapters/arangodb/user-directory').createUserDirectory({
+      this.userDirectory = require('../../adapters/arangodb/user-directory').createUserDirectory({
         getDb: () => this.db
       });
       assertPort(this.userDirectory, 'user-directory', ['findUserIdentity']);
       // The query-edges port's connector: the sticky read and the edge upkeep.
-      this.queryEdges = require('../src/adapters/arangodb/query-edges').createQueryEdges({
+      this.queryEdges = require('../../adapters/arangodb/query-edges').createQueryEdges({
         getDb: () => this.db
       });
       assertPort(this.queryEdges, 'query-edges', QUERY_EDGES_METHODS);
       // The conversation-store port's connector, for the message lookup.
-      this.conversationStore = require('../src/adapters/arangodb/conversation-store').createConversationStore({
+      this.conversationStore = require('../../adapters/arangodb/conversation-store').createConversationStore({
         getDb: () => this.db
       });
       assertPort(this.conversationStore, 'conversation-store', ['findMessageConversation']);
@@ -1030,7 +1021,7 @@ class QueryService {
         };
         // Story 1.3 — sticky persistence (empty persists too: RESETS stickiness).
         this._persistRoutedGraphs(updateData, opeaMetadata, queryId);
-        await this.queryStore.updateQuery(queryId, updateData);
+        persistedQuery = await this.queryStore.updateQuery(queryId, updateData);
       }
 
       // Record the query in analytics: the persisted document, not a re-read
@@ -1753,6 +1744,8 @@ class QueryService {
 
       // The option parsing stays here; the AQL and the read-model projection
       // belong to the query-store connector.
+      // The options are parsed here (an unparsable one filters nothing); the
+      // AQL over the criteria is the query-store port's.
       const criteria = {};
       if (options.userId) criteria.userId = options.userId;
       if (options.startDate) {

@@ -121,7 +121,7 @@ describeWithDatabase('the category tree (against a real ArangoDB)', () => {
     // not open a connection, and the driver keeps one open until it is
     // closed.
     const { Database } = require('arangojs');
-    serviceCategoryService = require('../../services/service-category-service');
+    serviceCategoryService = require('../../src/host/catalog/service-category-service');
     // The database is created over the HTTP API (arangojs 8's Database
     // binds to an existing one) and dropped in afterAll: a database
     // left behind by an interrupted run is dropped first, both halves

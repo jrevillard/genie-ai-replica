@@ -1111,7 +1111,7 @@ BACKEND_SERVICE_URL = os.getenv("BACKEND_SERVICE_URL", "http://backend:3000")  #
 # The language registry is the single source of the supported languages: each
 # entry carries the canonical code, the display name and the script. It lives
 # with the backend's language maps
-# (components/gov-chat-backend/services/translation/language-maps/
+# (components/gov-chat-backend/src/domain/translation/language-maps/
 # language-registry.json) and reaches this directory as a symlink in the
 # source tree and a COPY in the image, so the two runtimes cannot list
 # different languages. It is the whitelist every caller-supplied language is

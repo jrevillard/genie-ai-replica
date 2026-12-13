@@ -26,11 +26,6 @@ const config = {
         return [];
       }
     })()
-  },
-
-  // Security scan configuration
-  security: {
-    hiddenFiles: ['/.env', '/.git/config', '/.gitignore', '/.npmrc', '/node_modules/.package-lock.json']
   }
 };
 

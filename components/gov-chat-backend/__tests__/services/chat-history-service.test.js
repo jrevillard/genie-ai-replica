@@ -22,7 +22,7 @@ jest.mock('arangojs', () => ({
   aql: (strings, ...values) => ({ _aql: true, strings, values })
 }));
 
-jest.mock('../../middleware/errors', () => ({
+jest.mock('../../src/domain/errors', () => ({
   NotFoundError: class NotFoundError extends Error {
     constructor(msg) {
       super(msg);
@@ -84,7 +84,7 @@ beforeEach(() => {
   jest.clearAllMocks();
 
   // Reset singleton
-  const ChatHistoryService = require('../../services/chat-history-service');
+  const ChatHistoryService = require('../../src/host/chat/history/chat-history-service');
   if (ChatHistoryService.instance) {
     delete ChatHistoryService.instance;
   }
@@ -124,7 +124,7 @@ beforeEach(() => {
   dbService.getConnection.mockResolvedValue(mockDb);
 
   jest.isolateModules(() => {
-    chatHistoryService = require('../../services/chat-history-service');
+    chatHistoryService = require('../../src/host/chat/history/chat-history-service');
     // The port connector the host injects in production: the real adapter over
     // the fake handle, so the service's persistence runs the shipped code.
     const { createChatHistory } = require('../../src/adapters/arangodb/chat-history');

@@ -1,5 +1,5 @@
 require('dotenv').config();
-const { logger, dbService } = require('../shared-lib');
+const { logger, dbService } = require('../../../shared-lib');
 
 // The members of the session-store port this consumer uses (src/ports/session-store.js
 // is the prose contract). A connector missing one is a code defect, not a runtime case.
@@ -36,7 +36,7 @@ class SessionService {
 
       this.sessions = this.db.collection('sessions');
       // The session-store port's connector (src/adapters/arangodb).
-      this.sessionStore = require('../src/adapters/arangodb/session-store').createSessionStore({
+      this.sessionStore = require('../../adapters/arangodb/session-store').createSessionStore({
         getDb: () => this.db,
         logger
       });

@@ -6,21 +6,21 @@ require('../setup-env');
 jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });
 
 // Mock user-provisioning-service (used by middleware)
-jest.mock('../../services/user-provisioning-service', () => ({
+jest.mock('../../src/host/identity/user-provisioning-service', () => ({
   provisionUser: jest.fn(),
   initialize: jest.fn(),
   markUserAsDeleted: jest.fn()
 }));
 
 // Mock session-service singleton (loaded by index.js)
-jest.mock('../../services/session-service', () => ({
+jest.mock('../../src/host/identity/session-service', () => ({
   getUserSessions: jest.fn(),
   endSession: jest.fn(),
   createSession: jest.fn()
 }));
 
 // Mock adminDashboardService with ALL methods validated by route constructor
-jest.mock('../../services/admin-dashboard-service', () => ({
+jest.mock('../../src/host/admin/admin-dashboard-service', () => ({
   getSystemHealth: jest.fn(),
   getDatabaseStats: jest.fn(),
   getLogs: jest.fn(),
@@ -35,8 +35,8 @@ jest.mock('../../services/admin-dashboard-service', () => ({
 
 // Mock logsService — VlUnavailableError must be a real class so the route
 // test can `new VlUnavailableError(...)` and assert the 503 envelope shape.
-jest.mock('../../services/logs-service', () => {
-  const { VlUnavailableError } = jest.requireActual('../../services/logs-service');
+jest.mock('../../src/host/admin/logs-service', () => {
+  const { VlUnavailableError } = jest.requireActual('../../src/host/admin/logs-service');
   return {
     getLogsSummary: jest.fn(),
     VlUnavailableError
@@ -44,7 +44,7 @@ jest.mock('../../services/logs-service', () => {
 });
 
 // Mock securityScanService (imported directly by admin-routes.js)
-jest.mock('../../services/security-scan-service', () => ({
+jest.mock('../../src/host/admin/security-scan-service', () => ({
   getLastScanDetails: jest.fn(),
   runSecurityScan: jest.fn()
 }));
@@ -70,14 +70,14 @@ jest.mock(
 );
 
 // Mock all other services loaded by index.js
-jest.mock('../../services/user-profile-service', () => ({}));
-jest.mock('../../services/analytics-service', () => ({}));
-jest.mock('../../services/query-service', () => ({}));
-jest.mock('../../services/chat-history-service', () => ({}));
-jest.mock('../../services/service-category-service', () => ({}));
-jest.mock('../../services/database-operations-service', () => ({}));
-jest.mock('../../services/weather-service', () => ({}));
-jest.mock('../../services/translation-service', () => ({}));
+jest.mock('../../src/host/admin/analytics-service', () => ({}));
+jest.mock('../../src/host/identity/user-profile-service', () => ({}));
+jest.mock('../../src/host/chat/query-service', () => ({}));
+jest.mock('../../src/host/catalog/service-category-service', () => ({}));
+jest.mock('../../src/host/weather/weather-service', () => ({}));
+jest.mock('../../src/host/chat/translation-service', () => ({}));
+jest.mock('../../src/host/admin/database-operations-service', () => ({}));
+jest.mock('../../src/host/chat/history/chat-history-service', () => ({}));
 
 // Mock keycloak-auth-middleware — allow pass-through, override for 401/403 tests
 jest.mock('../../src/host/http/middleware/keycloak-auth-middleware', () => ({
@@ -96,15 +96,15 @@ afterAll(() => {
   process.exit = originalExit;
 });
 
-const { createApp } = require('../../index');
+const { createApp } = require('../../src/host/main');
 const request = require('supertest');
 const { createValidToken } = require('../fixtures/tokens');
 
 // Get references to mocked modules
 const { keycloakAuthMiddleware } = require('../../src/host/http/middleware/keycloak-auth-middleware');
-const adminService = require('../../services/admin-dashboard-service');
-const logsService = require('../../services/logs-service');
-const securityScanService = require('../../services/security-scan-service');
+const adminService = require('../../src/host/admin/admin-dashboard-service');
+const logsService = require('../../src/host/admin/logs-service');
+const securityScanService = require('../../src/host/admin/security-scan-service');
 
 const validToken = createValidToken();
 
@@ -321,7 +321,7 @@ describe('AC3: Log management endpoints', () => {
       // `{error: 'vl_unreachable', message}` envelope. The global error
       // middleware at `index.js` reads `err.statusCode` + `err.body` and
       // renders the response verbatim.
-      const { VlUnavailableError } = require('../../services/logs-service');
+      const { VlUnavailableError } = require('../../src/host/admin/logs-service');
       const err = new VlUnavailableError('VictoriaLogs is currently unreachable');
       logsService.getLogsSummary.mockRejectedValue(err);
 
@@ -461,7 +461,7 @@ describe('AC4: Security endpoints', () => {
       // catch at `admin-routes.js` reads `err.statusCode` + `err.body`
       // and renders the response verbatim (parallel to the global error
       // middleware at `index.js`).
-      const { VlUnavailableError } = require('../../services/logs-service');
+      const { VlUnavailableError } = require('../../src/host/admin/logs-service');
       const err = new VlUnavailableError('VictoriaLogs is currently unreachable');
       securityScanService.runSecurityScan.mockRejectedValue(err);
 

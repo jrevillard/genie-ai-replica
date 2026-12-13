@@ -6,21 +6,21 @@ process.env.OPEA_STREAMING = 'true';
 process.env.CHATQNA_STREAM_TIMEOUT = '5000';
 
 const { Readable } = require('stream');
-const translationService = require('../../services/translation-service');
+const translationService = require('../../src/host/chat/translation-service');
 
 // Mock shared-lib — virtual because it only exists after Docker packaging
 jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });
 jest.mock('../../shared-lib/validation-utils', () => require('../mocks/shared-lib'), { virtual: true });
 
 // Mock user-provisioning-service (used by middleware)
-jest.mock('../../services/user-provisioning-service', () => ({
+jest.mock('../../src/host/identity/user-provisioning-service', () => ({
   provisionUser: jest.fn(),
   initialize: jest.fn(),
   markUserAsDeleted: jest.fn()
 }));
 
 // Mock the TARGET service
-jest.mock('../../services/query-service', () => ({
+jest.mock('../../src/host/chat/query-service', () => ({
   initStreamQuery: jest.fn(),
   finalizeStreamQuery: jest.fn(),
   parseChatQnASSELine: jest.fn(),
@@ -42,7 +42,7 @@ jest.mock('axios', () => ({
 }));
 
 // Mock ALL other services loaded by index.js (even unused ones)
-jest.mock('../../services/admin-dashboard-service', () => ({
+jest.mock('../../src/host/admin/admin-dashboard-service', () => ({
   getSystemHealth: jest.fn(),
   getDatabaseStats: jest.fn(),
   getLogs: jest.fn(),
@@ -54,28 +54,28 @@ jest.mock('../../services/admin-dashboard-service', () => ({
   searchUsers: jest.fn(),
   runDiagnostics: jest.fn()
 }));
-jest.mock('../../services/user-profile-service', () => ({}));
-jest.mock('../../services/analytics-service', () => ({}));
-jest.mock('../../services/chat-history-service', () => ({}));
-jest.mock('../../services/service-category-service', () => ({}));
-jest.mock('../../services/database-operations-service', () => ({}));
-jest.mock('../../services/weather-service', () => ({}));
-jest.mock('../../services/translation-service', () => ({
+jest.mock('../../src/host/admin/analytics-service', () => ({}));
+jest.mock('../../src/host/identity/user-profile-service', () => ({}));
+jest.mock('../../src/host/catalog/service-category-service', () => ({}));
+jest.mock('../../src/host/weather/weather-service', () => ({}));
+jest.mock('../../src/host/chat/translation-service', () => ({
   translate: jest.fn(),
   translateMarkdown: jest.fn(),
   init: jest.fn(),
   createMarkdownTranslator: jest.fn(),
   resolveLanguagePair: jest.fn()
 }));
-jest.mock('../../services/session-service', () => ({
+jest.mock('../../src/host/chat/history/chat-history-service', () => ({}));
+jest.mock('../../src/host/admin/database-operations-service', () => ({}));
+jest.mock('../../src/host/identity/session-service', () => ({
   getUserSessions: jest.fn(),
   endSession: jest.fn(),
   createSession: jest.fn()
 }));
-jest.mock('../../services/logs-service', () => ({
+jest.mock('../../src/host/admin/logs-service', () => ({
   getLogsSummary: jest.fn()
 }));
-jest.mock('../../services/security-scan-service', () => ({
+jest.mock('../../src/host/admin/security-scan-service', () => ({
   getLastScanDetails: jest.fn(),
   runSecurityScan: jest.fn()
 }));
@@ -120,11 +120,11 @@ afterAll(() => {
   process.exit = originalExit;
 });
 
-const { createApp } = require('../../index');
+const { createApp } = require('../../src/host/main');
 const request = require('supertest');
 const { createValidToken } = require('../fixtures/tokens');
 
-const queryService = require('../../services/query-service');
+const queryService = require('../../src/host/chat/query-service');
 const axios = require('axios');
 const { keycloakAuthMiddleware } = require('../../src/host/http/middleware/keycloak-auth-middleware');
 const { context, propagation, trace } = require('@opentelemetry/api');
@@ -1014,7 +1014,7 @@ describe('POST /stream', () => {
 // The language boundary on the chat path
 // ============================================================
 describe('the language the client asked for', () => {
-  const { UnsupportedLanguageError } = require('../../services/translation/unsupported-language');
+  const { UnsupportedLanguageError } = require('../../src/domain/translation/unsupported-language');
 
   // The two paths refuse differently: the streamed one resolves the pair by
   // building a translator, the non-streamed one resolves it without building
@@ -1667,7 +1667,7 @@ describe('GET /:queryId', () => {
   });
 
   describe('SSE translation', () => {
-    const translationService = require('../../services/translation-service');
+    const translationService = require('../../src/host/chat/translation-service');
 
     it('should emit translation SSE event for non-EN language', async () => {
       const mockStream = setupSSEStream();

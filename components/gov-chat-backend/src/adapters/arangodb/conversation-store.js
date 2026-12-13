@@ -671,8 +671,10 @@ function createConversationStore({ getDb }) {
     },
 
     async ensureMessageQueryLink({ queryId, messageId, responseType, confidenceScore }) {
-      const from = `queries/${documentKey(queryId)}`;
-      const to = `messages/${documentKey(messageId)}`;
+      const queryKey = documentKey(queryId);
+      const messageKey = documentKey(messageId);
+      const from = `queries/${queryKey}`;
+      const to = `messages/${messageKey}`;
       const existingCursor = await getDb().query(aql`
         FOR edge IN queryMessages
           FILTER edge._from == ${from} AND edge._to == ${to}
@@ -681,10 +683,28 @@ function createConversationStore({ getDb }) {
       const existing = await existingCursor.next();
       if (existing) return { created: false, link: existing };
 
-      const link = await getDb()
-        .collection('queryMessages')
-        .save({ _from: from, _to: to, responseType, confidenceScore, createdAt: new Date().toISOString() });
-      return { created: true, link };
+      // Deterministic key, length-prefixed so two pairs can never collide:
+      // a concurrent call for the same pair hits the primary index instead of
+      // inserting a duplicate edge (which made the message list it twice).
+      const linkKey = `${queryKey.length}-${queryKey}-${messageKey.length}-${messageKey}`;
+      const queryMessages = getDb().collection('queryMessages');
+      try {
+        const link = await queryMessages.save({
+          _key: linkKey,
+          _from: from,
+          _to: to,
+          responseType,
+          confidenceScore,
+          createdAt: new Date().toISOString()
+        });
+        return { created: true, link };
+      } catch (error) {
+        // 1210 = unique constraint: the concurrent caller won the insert.
+        if (error.errorNum === 1210) {
+          return { created: false, link: await queryMessages.document(linkKey) };
+        }
+        throw error;
+      }
     },
 
     async searchConversations(userKey, searchTerm, page = {}) {

@@ -649,12 +649,36 @@ describe('adapters/arangodb conversation-store', () => {
       link: { _key: 'e1' }
     });
     expect(queryMessages.save).toHaveBeenCalledWith({
+      // Deterministic key: a concurrent insert of the same pair collides on
+      // the primary index instead of duplicating the edge.
+      _key: '2-q1-2-m1',
       _from: 'queries/q1',
       _to: 'messages/m1',
       responseType: 'primary',
       confidenceScore: 1,
       createdAt: expect.any(String)
     });
+  });
+
+  it('re-reads the winner when a concurrent insert takes the link', async () => {
+    const db = fakeDb();
+    const winner = { _key: '2-q1-2-m1', _from: 'queries/q1', _to: 'messages/m1' };
+    const queryMessages = {
+      save: jest.fn().mockRejectedValue(Object.assign(new Error('unique constraint violated'), { errorNum: 1210 })),
+      document: jest.fn().mockResolvedValue(winner)
+    };
+    db.collection = jest.fn(() => queryMessages);
+    db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(null) });
+
+    await expect(
+      createConversationStore({ getDb: () => db }).ensureMessageQueryLink({
+        queryId: 'queries/q1',
+        messageId: 'messages/m1',
+        responseType: 'primary',
+        confidenceScore: 1
+      })
+    ).resolves.toEqual({ created: false, link: winner });
+    expect(queryMessages.document).toHaveBeenCalledWith('2-q1-2-m1');
   });
 
   it('appends a message as the next sequence of its conversation', async () => {

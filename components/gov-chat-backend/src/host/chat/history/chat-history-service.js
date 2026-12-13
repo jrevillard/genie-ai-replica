@@ -550,13 +550,19 @@ class ChatHistoryService {
     try {
       logger.info(`Linking query ${queryId} to conversation ${conversationId} via message ${messageId}`);
 
+      // Normalize once: every handle below (reads, ownership comparison,
+      // category edge) is the bare document key, whatever id form arrived.
+      const queryKey = documentKey(queryId);
+      const conversationKey = documentKey(conversationId);
+      const messageKey = documentKey(messageId);
+
       // Ensure all IDs exist
-      const query = await this.conversationStore.findQuery(queryId);
-      await this.conversationStore.findConversation(conversationId);
-      const message = await this.conversationStore.findMessage(messageId);
+      const query = await this.conversationStore.findQuery(queryKey);
+      await this.conversationStore.findConversation(conversationKey);
+      const message = await this.conversationStore.findMessage(messageKey);
 
       // Check if message belongs to conversation
-      if (message.conversationId !== conversationId) {
+      if (message.conversationId !== conversationKey) {
         logger.warn(`Message ${messageId} does not belong to conversation ${conversationId}`);
         throw new Error('Message does not belong to the specified conversation');
       }
@@ -570,27 +576,28 @@ class ChatHistoryService {
           ? Number(rawConfidence)
           : 1.0;
       const { created, link: edge } = await this.conversationStore.ensureMessageQueryLink({
-        queryId,
-        messageId,
+        queryId: queryKey,
+        messageId: messageKey,
         responseType: options.responseType || 'primary',
         confidenceScore
       });
 
-      if (!created) {
+      if (created) {
+        logger.info(`Created link between query ${queryId} and message ${messageId}`);
+      } else {
         logger.info(`Link between query ${queryId} and message ${messageId} already exists`);
-        return edge;
       }
 
-      logger.info(`Created link between query ${queryId} and message ${messageId}`);
-
-      // If there's a category on the query, make sure the conversation carries it.
+      // On BOTH paths: the edge can already exist (addMessage saved it) while
+      // the conversation still lacks the query's category. The store's check
+      // makes this idempotent, so a repeat call heals instead of skipping.
       if (query.categoryId) {
         const { linked, reason } = await this.conversationStore.ensureConversationCategory(
-          conversationId,
+          conversationKey,
           query.categoryId
         );
         if (linked) {
-          logger.info(`Updated conversation ${conversationId} with category from query: ${query.categoryId}`);
+          logger.info(`Updated conversation ${conversationKey} with category from query: ${query.categoryId}`);
         } else {
           logger.warn(`Category ${query.categoryId} not applied on query ${queryId} (${reason})`);
         }

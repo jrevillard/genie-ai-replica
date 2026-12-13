@@ -850,6 +850,27 @@ describe('ChatHistoryService', () => {
         });
       });
 
+      it('normalizes full document ids before comparing and syncing', async () => {
+        mockMessages.document.mockResolvedValueOnce({ _key: 'msg-1', conversationId: 'conv-1' });
+        mockDb.collection.mockImplementation((name) => {
+          if (name === 'queries') {
+            return Object.assign(createMockCollection(), {
+              document: jest.fn().mockResolvedValue({ _key: 'q1', categoryId: 'cat1' })
+            });
+          }
+          const map = { messages: mockMessages, conversations: mockConversations };
+          return map[name] || createMockCollection();
+        });
+        const store = chatHistoryService.conversationStore;
+        jest.spyOn(store, 'ensureMessageQueryLink').mockResolvedValue({ created: true, link: { _key: 'e1' } });
+        const ensure = jest.spyOn(store, 'ensureConversationCategory').mockResolvedValue({ linked: true });
+
+        await chatHistoryService.linkQueryToConversation('queries/q1', 'conversations/conv-1', 'messages/msg-1');
+
+        // The ownership comparison and the category edge both use the bare key.
+        expect(ensure).toHaveBeenCalledWith('conv-1', 'cat1');
+      });
+
       it('rejects a non-numeric confidence instead of storing it', async () => {
         mockMessages.document.mockResolvedValueOnce({ _key: 'msg-1', conversationId: 'conv-1' });
         mockDb.query.mockResolvedValueOnce(createMockCursor([]));
@@ -870,7 +891,7 @@ describe('ChatHistoryService', () => {
     });
 
     describe('category sync', () => {
-      async function linkWithCategory(outcome) {
+      async function linkWithCategory(outcome, created = true) {
         mockMessages.document.mockResolvedValueOnce({ _key: 'msg-1', conversationId: 'conv-1' });
         mockDb.collection.mockImplementation((n) => {
           if (n === 'queries') {
@@ -884,7 +905,7 @@ describe('ChatHistoryService', () => {
           return map[n] || createMockCollection();
         });
         const store = chatHistoryService.conversationStore;
-        jest.spyOn(store, 'ensureMessageQueryLink').mockResolvedValue({ created: true, link: { _key: 'e1' } });
+        jest.spyOn(store, 'ensureMessageQueryLink').mockResolvedValue({ created, link: { _key: 'e1' } });
         const ensure = jest.spyOn(store, 'ensureConversationCategory').mockResolvedValue(outcome);
 
         await chatHistoryService.linkQueryToConversation('q1', 'conv-1', 'msg-1');
@@ -896,6 +917,11 @@ describe('ChatHistoryService', () => {
         const ensure = await linkWithCategory({ linked: true });
         expect(ensure).toHaveBeenCalledWith('conv-1', 'cat1');
         expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('Updated conversation conv-1'));
+      });
+
+      it('syncs the category even when the link already exists', async () => {
+        const ensure = await linkWithCategory({ linked: true }, false);
+        expect(ensure).toHaveBeenCalledWith('conv-1', 'cat1');
       });
 
       it('warns, without failing, when the category does not resolve', async () => {

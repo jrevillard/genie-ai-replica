@@ -1935,16 +1935,20 @@ class TestTranslationHelpers:
         assert text == (
             "Any passage that is not in English is in the text on purpose "
             "(quoted statutes, foreign-language names, terms of art). "
-            "Translate ONLY the text that is in English; copy every passage in another language through "
+            "Translate ONLY the English text; copy every passage in another language through "
             "verbatim, unchanged, in its original script."
         )
 
     def test_preserve_instruction_falls_back_without_a_source_name(self):
+        # the canonical template would read "the the source language" with
+        # a fallback name — the fallback arm has its own grammatical shape
         text = chatqna_module._preserve_instruction(None)
-        assert "the source language" in text
-        assert "verbatim" in text
-        # the fallback must not double the article ("the the source")
-        assert "the the" not in text
+        assert text == (
+            "Any passage that is not in the predominant language of this text is in the text on purpose "
+            "(quoted statutes, foreign-language names, terms of art). "
+            "Translate ONLY the predominant-language text; copy every passage in another language through "
+            "verbatim, unchanged, in its original script."
+        )
 
     def test_build_translategemma_prompt_carries_the_preserve_instruction(self):
         svc = create_chatqna_service()
@@ -1970,7 +1974,7 @@ class TestTranslationHelpers:
             target_lang_code="fr",
         )
         assert "verbatim" in prompt
-        assert "the source language" in prompt
+        assert "the predominant language" in prompt
 
     @pytest.mark.asyncio
     async def test_chunk_prompt_carries_the_preserve_instruction(self):

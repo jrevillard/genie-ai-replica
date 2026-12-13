@@ -798,12 +798,25 @@ def _preserve_instruction(source_lang_name: str | None) -> str:
     does not name falls back to the generic wording: the instruction
     must ride every prompt, and "the source language" still bounds it.
     """
-    name = source_lang_name if source_lang_name else "the source language"
+    if source_lang_name:
+        # the canonical shape (the JS module) — grammatical with a bare
+        # language name
+        return (
+            f"Any passage that is not in {source_lang_name} is in the text on purpose "
+            f"(quoted statutes, foreign-language names, terms of art). "
+            f"Translate ONLY the {source_lang_name} text; copy every passage in another language through "
+            f"verbatim, unchanged, in its original script."
+        )
+    # the fallback arm: the canonical template would read "the the source
+    # language" with a fallback name, so the unnamed-source case carries
+    # its own grammatical wording — the Python-side adaptation of the same
+    # requirement (the docstring's mirror claim covers the named arm,
+    # which is what every mapped language ships).
     return (
-        f"Any passage that is not in {name} is in the text on purpose "
-        f"(quoted statutes, foreign-language names, terms of art). "
-        f"Translate ONLY the text that is in {name}; copy every passage in another language through "
-        f"verbatim, unchanged, in its original script."
+        "Any passage that is not in the predominant language of this text is in the text on purpose "
+        "(quoted statutes, foreign-language names, terms of art). "
+        "Translate ONLY the predominant-language text; copy every passage in another language through "
+        "verbatim, unchanged, in its original script."
     )
 
 

@@ -13,11 +13,15 @@
  * concept while a repository was written. ONE pager, ONE guarantee: both
  * consumers walk the keyset now.
  *
- * THE PAGED READERS: this one, and the citation-hub wire
- * (validation-service.js — wireCitationHub), which reads the eligible rows
- * in ONE unpaged pass: it needs the whole corpus to wire the hub, and it
- * predates this pager (#2579 left it alone — it is not a scan, so it has no
- * page boundary to shift).
+ * THE READERS of okf_concepts_meta with this filter — the map, so the next
+ * reader knows where it stands:
+ *   - loadRows (validation) and loadDedupRows (dedup) — PAGED, through
+ *     this pager.
+ *   - listEligibleIds (validation) — ONE pass, one column per eligible row
+ *     (the completeness conjunct: it must SEE the rows the walk cannot read).
+ *   - repoVersion (dedup) — an AGGREGATE (count + max(updated_at)), one row.
+ *   - wireCitationHub (validation) — ONE unpaged pass over the whole
+ *     corpus: it wires the hub, so it needs every row (filed as #2695).
  *
  * THE KEYSET'S INVARIANT (the validation loader's, unchanged): a meta row's
  * concept_id is a non-empty string, unique per repository — enforced by the
@@ -65,7 +69,9 @@ const PAGE = 400; // rows per load pass — the page size both consumers used
  */
 async function* conceptMetaPages(repo_id, { columns, pageSize = PAGE } = {}) {
   if (!Array.isArray(columns) || columns.length === 0) {
-    throw new Error('conceptMetaPages requires the columns to project');
+    throw new Error(
+      'conceptMetaPages requires `columns`: a non-empty list of RETURN members, each one `alias: expression`'
+    );
   }
   const db = await dbService.getConnection('default');
   const projection = ['concept_id: m.concept_id', ...columns].join(', ');
@@ -82,15 +88,16 @@ async function* conceptMetaPages(repo_id, { columns, pageSize = PAGE } = {}) {
     ).all();
     yield page;
     if (page.length < pageSize) return;
-    const cursor = page[page.length - 1].concept_id;
+    const cursor = page[page.length - 1]?.concept_id;
     if (typeof cursor !== 'string' || cursor === '') {
       // The keyset needs a comparable cursor. A row whose concept_id is
-      // missing sorts FIRST (null before every string), so it can never be
-      // the page's last row — but a cursor that is not an id would end the
-      // walk silently, and a silent truncation is the defect this pager
-      // exists to remove (#2579). Say so instead.
+      // missing sorts FIRST (null before every string) and the FILTER
+      // (`concept_id > @last`) excludes it anyway, so the database cannot
+      // hand one back — but a cursor that is not an id would end the walk
+      // silently, and a silent truncation is the defect this pager exists
+      // to remove (#2579). Say so instead of ending the scan quietly.
       throw new Error(
-        'the meta walk cursor is not a concept_id string — the corpus holds a row the keyset cannot order'
+        'the meta walk cursor is not a concept_id string — the database returned a row the keyset cannot order'
       );
     }
     lastId = cursor;

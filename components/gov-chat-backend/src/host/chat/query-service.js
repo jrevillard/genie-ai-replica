@@ -1,4 +1,3 @@
-require('dotenv').config();
 const { logger, dbService } = require('../../../shared-lib');
 const { parsePositiveInt } = require('../../../shared-lib');
 const { assertPort } = require('../../domain/port-check');

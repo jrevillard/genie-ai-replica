@@ -1,6 +1,5 @@
 'use strict';
 
-const { createTokenVerifier } = require('../../../adapters/keycloak/token-verifier');
 const { assertPort } = require('../../../domain/port-check');
 const userProvisioningService = require('../../identity/user-provisioning-service');
 const { logger } = require('../../../../shared-lib');
@@ -9,10 +8,9 @@ const { logger } = require('../../../../shared-lib');
 // defect and must surface at construction, never at the first request.
 const TOKEN_VERIFIER_METHODS = ['verify', 'acceptedIssuers', 'checkAccountStatus'];
 
-// The verifier is injected: the host wires the Keycloak connector, tests
-// substitute their own. The default keeps the existing callers working.
-let tokenVerifier = createTokenVerifier();
-assertPort(tokenVerifier, 'token-verifier', TOKEN_VERIFIER_METHODS);
+// The verifier is injected: the composition root (main.js) wires the Keycloak
+// connector, tests substitute their own via setTokenVerifier.
+let tokenVerifier = null;
 
 /**
  * Replace the token verifier (tests, or a host that wires another connector).
@@ -93,6 +91,15 @@ const keycloakAuthMiddleware = {
     const path = req.originalUrl || req.path || req.url || '/';
     if (isPublicRoute(path)) {
       return next();
+    }
+
+    if (!tokenVerifier) {
+      logger.error('[KeycloakAuth Middleware] token verifier was not injected by the composition root');
+      return res.status(500).json({
+        error: 'AUTH_NOT_CONFIGURED',
+        message: 'Authentication is not configured',
+        details: {}
+      });
     }
 
     try {

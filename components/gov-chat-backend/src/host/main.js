@@ -12,7 +12,7 @@ const fs = require('fs');
 const swaggerJsdoc = require('swagger-jsdoc');
 const swaggerUi = require('swagger-ui-express');
 const { logger, dbService, securityHeaders, SecurityMiddleware } = require('../../shared-lib');
-const { keycloakAuthMiddleware } = require('./http/middleware/keycloak-auth-middleware');
+const { keycloakAuthMiddleware, setTokenVerifier } = require('./http/middleware/keycloak-auth-middleware');
 const metricsMiddlewareFactory = require('../../shared-lib/metrics-middleware');
 
 // Validate shared-lib imports
@@ -870,6 +870,9 @@ async function initializeServices() {
       logReader: require('../adapters/victorialogs/log-reader')
     });
     services.logsService.setLogReader(require('../adapters/victorialogs/log-reader'));
+    // The auth middleware is mounted onto the app after this runs, so the
+    // verifier is in place before the first request.
+    setTokenVerifier(require('../adapters/keycloak/token-verifier').createTokenVerifier());
     require('./identity/session-service').setSessionStore(
       require('../adapters/arangodb/session-store').createSessionStore({
         getDb: () => defaultDbConnection,

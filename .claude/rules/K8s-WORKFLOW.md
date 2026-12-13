@@ -102,9 +102,33 @@ and travel with the release. `charts/README.md` and `charts/Makefile`
 sit OUTSIDE the watched paths and need no bump.
 
 The gate is `scripts/ci/chart-version-check.py` (the `chart:lint` job):
-it compares the last two chart-touching commits of the change and fails
-when the content moved without the version moving. It runs in CI, so a
-missed bump is caught by the pipeline — but it is cheaper not to trip it.
+it reads the change's OWN commit range — the merge request's diff base,
+or the branch's fork point — and fails when the content moved without
+the version moving. It runs in CI, so a missed bump is caught by the
+pipeline — but it is cheaper not to trip it.
+
+Three answers, and the third one is not a failure:
+
+| Exit | Meaning | What the job does |
+|---|---|---|
+| 0 | a verdict was reached | the job continues |
+| 1 | the history the range needs could not be read | the job fails, naming the cause |
+| 3 | the range's bound lies beyond the fetched history | the job deepens and asks again |
+
+The job's own deepening is bounded by `CHART_HISTORY_MAX_DEPTH` (the
+depth it may ADD to the history it fetched first); when the bound is
+out of reach past it, the job fails naming the knob — and says plainly
+that a bound which does not lie on this change's line is not a depth
+problem at all.
+
+A second gate covers the same chart from the schema side:
+`scripts/ci/values-schema-bools-check.py` requires every knob the
+`boolEnvValue` helper serves to admit the quoted `"true"` / `"false"`
+spelling the compose parity uses — a schema typed `"boolean"` alone
+refuses it at render time, with a message naming a template instead of
+the operator's value (#2433). The served knobs are discovered from the
+templates; a root the scan cannot name fails the gate loudly rather
+than passing over the knob behind it.
 
 > A `make chart-dashboards` or `make keycloak-theme` regeneration touches
 > `charts/genieai-assets/**` — it is a chart change, and it needs the bump

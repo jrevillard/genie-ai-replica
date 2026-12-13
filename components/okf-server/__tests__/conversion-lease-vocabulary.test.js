@@ -22,7 +22,7 @@
 //    erases the lease of the replica that took over from it);
 //  - the REAP predicate is the sweep's: a lease nobody holds — the AGE
 //    decides, not the holder;
-//  - the strip is parameterised, and the expiration rule is holder-
+//  - the strip is parameterised, and the staleness rule is holder-
 //    agnostic (a fresh lease of THIS process still protects the work).
 
 const runLease = require('../lib/run-lease');
@@ -114,32 +114,43 @@ describe('the conversion lease in the shared vocabulary (#2625)', () => {
     });
   });
 
-  describe('the expiration rule', () => {
+  describe('the staleness rule', () => {
     const FRESH_MS = 60000;
 
-    it('a FRESH lease protects the work — whoever holds it', () => {
-      // The holder's identity is irrelevant to the REAPER: a fresh lease of
-      // THIS process protects the work as much as a peer's.
-      expect(
-        runLease.isLeaseExpired({ instance: runLease.LEASE_INSTANCE, at: new Date().toISOString() }, FRESH_MS)
-      ).toBe(false);
-      expect(runLease.isLeaseExpired({ instance: 'other-replica-host', at: new Date().toISOString() }, FRESH_MS)).toBe(
+    it('a FRESH lease is not stale — whoever holds it', () => {
+      // The holder's identity is irrelevant: a fresh lease of THIS process
+      // protects the work as much as a peer's.
+      expect(runLease.isLeaseStale({ instance: runLease.LEASE_INSTANCE, at: new Date().toISOString() }, FRESH_MS)).toBe(
+        false
+      );
+      expect(runLease.isLeaseStale({ instance: 'other-replica-host', at: new Date().toISOString() }, FRESH_MS)).toBe(
         false
       );
     });
 
-    it('an ABSENT or INCOMPLETE lease protects nothing', () => {
-      expect(runLease.isLeaseExpired(null, FRESH_MS)).toBe(true);
-      expect(runLease.isLeaseExpired(undefined, FRESH_MS)).toBe(true);
-      expect(runLease.isLeaseExpired({}, FRESH_MS)).toBe(true);
-      expect(runLease.isLeaseExpired({ instance: 'other-replica-host' }, FRESH_MS)).toBe(true);
-      expect(runLease.isLeaseExpired({ at: new Date().toISOString() }, FRESH_MS)).toBe(true);
-      expect(runLease.isLeaseExpired({ instance: 'x', at: 'not-a-date' }, FRESH_MS)).toBe(true);
+    it('an ABSENT or INCOMPLETE lease is NOT stale (it says nothing about a holder)', () => {
+      // A missing lease does not say the holder died: a peer replica's run
+      // can be unleased (#2605) — the slot's lease was released while the
+      // peer's run continued — and the read path must not close its record.
+      // Those records are the sweep's.
+      expect(runLease.isLeaseStale(null, FRESH_MS)).toBe(false);
+      expect(runLease.isLeaseStale(undefined, FRESH_MS)).toBe(false);
+      expect(runLease.isLeaseStale({}, FRESH_MS)).toBe(false);
+      expect(runLease.isLeaseStale({ instance: 'other-replica-host' }, FRESH_MS)).toBe(false);
+      expect(runLease.isLeaseStale({ at: new Date().toISOString() }, FRESH_MS)).toBe(false);
     });
 
-    it('a lease older than the window protects nothing (its holder is gone)', () => {
+    it('an UNREADABLE stamp is not stale (it cannot be aged — and the statement agrees)', () => {
+      // The sweep's statement compares the stamp as an ISO string, so a
+      // value that does not parse never matches its cutoff: a reader that
+      // called it expired would issue, on EVERY read, a write the statement
+      // refuses.
+      expect(runLease.isLeaseStale({ instance: 'x', at: 'not-a-date' }, FRESH_MS)).toBe(false);
+    });
+
+    it('a lease older than the window is stale (its holder stopped renewing it)', () => {
       const old = { instance: 'dead-replica-host', at: new Date(Date.now() - 10 * 60 * 1000).toISOString() };
-      expect(runLease.isLeaseExpired(old, FRESH_MS)).toBe(true);
+      expect(runLease.isLeaseStale(old, FRESH_MS)).toBe(true);
     });
   });
 });

@@ -187,6 +187,22 @@ describe('the read-path self-heal (#2554)', () => {
     expect(mockDb._stores[REPOS].r1.conversion.status).toBe('queued');
   });
 
+  it('leaves a record whose lease is MISSING alone (a peer replica runs it unleased, #2605)', async () => {
+    // The reservation does not travel across replicas: replica B's run on a
+    // repository replica A holds is refused its stamp and runs UNLEASED. When
+    // A's run ends, its release clears the lease — so the record is
+    // non-terminal with NO lease while B is still converting it. A missing
+    // lease does not say the holder died: the read path must not close that
+    // record (the sweep reaps those, as it did before).
+    const { fresh, mockDb } = await withServer();
+    const doc = seedRepo(mockDb, 'r1', { status: 'adding', started_at: 'T1' }, null);
+
+    await fresh.healStrandedConversions([doc]);
+
+    expect(doc.conversion.status).toBe('adding');
+    expect(mockDb._stores[REPOS].r1.conversion.status).toBe('adding');
+  });
+
   it('a TERMINAL record is never touched', async () => {
     const { fresh, mockDb } = await withServer();
     const doc = seedRepo(mockDb, 'r1', { status: 'done', started_at: 'T1' }, staleLease());

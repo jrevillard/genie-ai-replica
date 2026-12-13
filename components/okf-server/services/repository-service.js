@@ -270,11 +270,19 @@ function encodeCursor(created_at, repo_id) {
  * same conversion record), and a module-load cycle would leave one of the
  * two holding an unfinished export.
  *
+ * FAIL-SOFT: a read must not fail because the self-heal could not run —
+ * the repository is already fetched, and the strand is closed by the next
+ * read or by the sweep either way.
+ *
  * @param {object[]} docs - the repository documents the read returned
  */
 async function healStrandedConversions(docs) {
-  const crawlConversion = require('./crawl-conversion-service');
-  await crawlConversion.healStrandedConversions(docs);
+  try {
+    const crawlConversion = require('./crawl-conversion-service');
+    await crawlConversion.healStrandedConversions(docs);
+  } catch (err) {
+    logger.warn('Conversion self-heal failed (non-fatal) — the next read retries it', { error: err.message });
+  }
 }
 
 /**

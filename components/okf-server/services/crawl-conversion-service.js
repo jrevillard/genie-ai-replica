@@ -335,6 +335,16 @@ function releaseConversionLease(repoId) {
 
 let leaseTimer = null;
 
+/**
+ * The repositories whose renewal is already QUEUED. A second renewal for
+ * the same repository would stamp the same lease again: the pending one
+ * stamps the CURRENT instant when it lands, so the beat that follows it
+ * has nothing to add. Without this, a repository whose write is stuck
+ * accumulates one pending renewal per beat — a burst of writes on a
+ * repository whose lease has meanwhile expired.
+ */
+const renewalPending = new Set();
+
 /** Start the lease heartbeat (one per process, while conversions run). */
 function ensureLeaseHeartbeat() {
   if (leaseTimer) return;
@@ -342,6 +352,8 @@ function ensureLeaseHeartbeat() {
     // ONE renewal per repository, on THAT repository's chain: the renewal
     // is ordered behind its own writes and behind nothing else (#2633).
     for (const repoId of leasedRepoIds()) {
+      if (renewalPending.has(repoId)) continue;
+      renewalPending.add(repoId);
       queueLeaseWrite(repoId, () =>
         getDb()
           .then((db) =>
@@ -353,7 +365,7 @@ function ensureLeaseHeartbeat() {
             })
           )
           .catch(() => {})
-      );
+      ).then(() => renewalPending.delete(repoId));
     }
   }, LEASE_HEARTBEAT_MS);
   leaseTimer.unref();
@@ -773,15 +785,14 @@ async function closeStrandedConversion(repoId, startedAt, failure) {
      FILTER doc.conversion != null && doc.conversion.started_at == @startedAt
      FILTER doc.conversion.status NOT IN @terminal
      FILTER ${runLease.leaseReapPredicate('doc', CONVERSION_LEASE_FIELD)}
-     UPDATE doc WITH { conversion: MERGE(doc.conversion, @failure), updated_at: @now } IN ${COLLECTION}
+     UPDATE doc WITH { conversion: MERGE(doc.conversion, @failure) } IN ${COLLECTION}
      RETURN 1`,
     {
       repo_id: repoId,
       startedAt,
       terminal: TERMINAL_STATES,
       staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS),
-      failure,
-      now: new Date().toISOString()
+      failure
     }
   );
   const rows = await cursor.all();
@@ -802,9 +813,16 @@ async function closeStrandedConversion(repoId, startedAt, failure) {
  *   - the record is NOT terminal (a terminal record is a finished run);
  *   - this process does NOT hold the repository — the sweep's own gate,
  *     per record: a live run here is never reaped;
- *   - the lease does not protect it: absent, incomplete, or aged past the
- *     freshness window. A FRESH lease — this process's or a peer's —
- *     belongs to a live holder, and the record is left alone.
+ *   - the lease names a holder that STOPPED RENEWING it: the lease is
+ *     present and older than the freshness window.
+ *
+ * A lease that is FRESH — this process's or a peer's — belongs to a live
+ * holder, and the record is left alone. So is a record whose lease is
+ * ABSENT: a missing lease does not say the holder died (a peer replica's
+ * run can be unleased — the slot's lease was released while the peer's run
+ * continued, #2605), and a read that closed such a record would kill a
+ * conversion that is really running. The sweep reaps those, as it did
+ * before — it runs rarely and only while this process is idle.
  *
  * @param {object[]} docs - the repository documents a read returned
  * @returns {Promise<object[]>} the same documents, healed in place
@@ -817,7 +835,7 @@ async function healStrandedConversions(docs) {
     if (TERMINAL_STATES.includes(doc.conversion.status)) return false;
     const repoId = doc.repo_id || doc._key;
     if (!repoId || held.has(repoId)) return false;
-    return runLease.isLeaseExpired(doc[CONVERSION_LEASE_FIELD], LEASE_FRESH_MS);
+    return runLease.isLeaseStale(doc[CONVERSION_LEASE_FIELD], LEASE_FRESH_MS);
   });
   if (!stranded.length) return docs;
   for (const doc of stranded) {

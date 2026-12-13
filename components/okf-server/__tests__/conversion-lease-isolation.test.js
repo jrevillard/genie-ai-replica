@@ -43,6 +43,9 @@ const REPOS = 'okf_repositories';
  * @param {string|null} [opts.hangRepoId] - the repository whose stamp never
  *   lands (the hung write)
  */
+/** The release of the hung write (set while the write waits). */
+let releaseHungWrite = null;
+
 function programQuery(mockDb, { hangRepoId = null } = {}) {
   mockDb.query.mockImplementation(async (aql, bind) => {
     const text = String(aql || '');
@@ -60,8 +63,11 @@ function programQuery(mockDb, { hangRepoId = null } = {}) {
     // The STAMP (the claim): a lease this process may take over.
     if (/conversion_liveness: \{/.test(text)) {
       if (hangRepoId && bind.repo_id === hangRepoId) {
-        // The write never lands — the hang the isolation is about.
-        return new Promise(() => {});
+        // The write hangs until the test releases it — the hang the
+        // isolation is about.
+        await new Promise((resolve) => {
+          releaseHungWrite = resolve;
+        });
       }
       const repo = repos[bind.repo_id];
       if (repo) {
@@ -142,6 +148,37 @@ describe('the lease write chains, per repository (#2633)', () => {
       expect(renewals(mockDb)).toContainEqual(['r2']);
       expect(renewals(mockDb)).not.toContainEqual(['r1']);
       expect(mockDb._stores[REPOS].r2.conversion_liveness).toBeDefined();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('a stuck repository does not accumulate a renewal per beat', async () => {
+    // The pending renewal stamps the CURRENT instant when it lands, so the
+    // beat that follows it has nothing to add. Without the coalescing, a
+    // repository whose write is stuck queued one renewal per beat — a burst
+    // of writes on a repository whose lease has meanwhile expired.
+    jest.useFakeTimers();
+    try {
+      releaseHungWrite = null;
+      const { fresh, mockDb } = await withServer({ hangRepoId: 'r1' });
+      seedRepo(mockDb, 'r1', { status: 'running', started_at: 'T1' });
+
+      fresh.reserveConversion('r1'); // its stamp hangs
+      await jest.advanceTimersByTimeAsync(0);
+
+      // Six beats pass while the write is stuck.
+      await jest.advanceTimersByTimeAsync(61 * 1000);
+      await jest.advanceTimersByTimeAsync(0);
+
+      // The write lands: the chain drains.
+      releaseHungWrite();
+      await jest.advanceTimersByTimeAsync(0);
+      await jest.advanceTimersByTimeAsync(0);
+
+      // ONE renewal ran — the beats that passed while the write was stuck
+      // found it pending.
+      expect(renewals(mockDb)).toEqual([['r1']]);
     } finally {
       jest.useRealTimers();
     }

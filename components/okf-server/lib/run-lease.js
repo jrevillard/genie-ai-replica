@@ -121,23 +121,29 @@ function isLeaseFresh(liveness, freshMs) {
 }
 
 /**
- * Does this lease protect NOTHING — is its holder gone?
+ * Is this lease STALE — its holder named it and then stopped renewing it?
  *
- * The REAPER's rule, and it is NOT the reader's rule (`isLeaseFresh`): a
- * lease that is ABSENT, INCOMPLETE (no holder or no instant) or older than
- * the freshness window protects nobody. The holder's identity is
- * irrelevant here — a lease this process took is spared while it is FRESH,
- * because the age is what says whether its holder is still alive (a
- * container restarted in place keeps its hostname:pid).
+ * The READ PATH's rule, and the one the sweep's AQL predicate agrees with
+ * for a lease that EXISTS: the lease names a holder and an instant, the
+ * instant is readable, and it is older than the freshness window. The
+ * holder's identity is irrelevant — a container restarted in place keeps
+ * its hostname:pid, so the AGE is what says whether the holder is alive.
+ *
+ * An ABSENT lease is NOT stale: a missing lease does not say the holder
+ * died. A peer replica's run can be unleased — the lease of the run that
+ * held the slot is released while the peer's run continues (#2605) — and a
+ * lease that cannot be aged (no holder, no instant, an unreadable stamp)
+ * says nothing about a holder's fate either. Those records are the
+ * SWEEP's, not the read path's.
  *
  * @param {{instance?: string, at?: string}} [liveness] - the lease stamp
  * @param {number} freshMs - the freshness window
- * @returns {boolean} true when no live holder is behind the lease
+ * @returns {boolean} true when the lease names a holder that stopped renewing
  */
-function isLeaseExpired(liveness, freshMs) {
-  if (!liveness || !liveness.instance || !liveness.at) return true;
+function isLeaseStale(liveness, freshMs) {
+  if (!liveness || !liveness.instance || !liveness.at) return false;
   const at = Date.parse(liveness.at);
-  if (Number.isNaN(at)) return true; // an unreadable stamp ages nobody
+  if (Number.isNaN(at)) return false; // an unreadable stamp cannot be aged
   return Date.now() - at >= freshMs;
 }
 
@@ -365,7 +371,7 @@ module.exports = {
   leaseFreshMs,
   leaseStamp,
   isLeaseFresh,
-  isLeaseExpired,
+  isLeaseStale,
   leaseStaleBefore,
   leaseTakeoverPredicate,
   leaseReapPredicate,

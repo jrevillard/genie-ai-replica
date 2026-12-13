@@ -1212,9 +1212,12 @@ const testSuite = [
     expectedSql: `UPDATE users SET x = 1 WHERE (a == 1) AND (c == 2) ORDER BY b`
   },
   {
-    description: '[#2577-13] a LIMIT written after the trailing WHERE stays after the WHERE (#2577)',
+    description: '[#2577-13] a WHERE after a RETURN that follows a LIMIT is refused (#2577)',
+    // AQL limits then filters; the SQL form would filter then limit.
     aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users WHERE u.a == 1 RETURN OLD WHERE u.b == 2 LIMIT 5`,
-    expectedSql: `UPDATE users SET x = 1 WHERE (a == 1) AND (b == 2) LIMIT 5 RETURN BEFORE`
+    expectedError: 'FILTER clause follows a LIMIT',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
   },
   {
     description: '[#2577-14] a payload key named where no longer splits the statement (#2577)',
@@ -1248,7 +1251,7 @@ const testSuite = [
   {
     description: '[#2577-18] a post-COLLECT filter in an UPDATE is refused, not dropped (#2577)',
     aql: `FOR u IN users COLLECT c = u.a INTO g KEEP u UPDATE u WITH { x: 1 } IN users FILTER c > 1`,
-    expectedError: 'FILTER after a COLLECT in an UPDATE',
+    expectedError: 'COLLECT in an UPDATE statement',
     expectedErrorStatus: 400,
     expectedErrorCode: 'aql_unsupported_shape'
   },

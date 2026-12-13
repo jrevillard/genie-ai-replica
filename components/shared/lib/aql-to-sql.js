@@ -911,7 +911,9 @@ class AqlToSqlTranslator {
       // AQL applies the clauses in the order they are written; the SQL form
       // applies every FILTER before the LIMIT, so a clause written after a
       // LIMIT would select different rows (#2581).
-      if (limitSeen && ['FILTER', 'SORT', 'LET', 'COLLECT', 'UPDATE', 'REMOVE', 'LIMIT'].includes(clause.type)) {
+      // LET is not in the set: it is row-wise, so hoisting it into the WITH
+      // clause returns the same rows.
+      if (limitSeen && ['FILTER', 'SORT', 'COLLECT', 'UPDATE', 'REMOVE', 'LIMIT'].includes(clause.type)) {
         this._refuseClauseAfterLimit(clause.type);
       }
       if (clause.type === 'FILTER') {
@@ -955,20 +957,26 @@ class AqlToSqlTranslator {
         if (isArrayIndex) {
           translatedExpr = `(${translatedExpr})[0]`;
         }
-        if (afterCollect) {
-          postCollectLets.push({ letVar, translatedExpr });
-        } else if (updateParts) {
+        if (updateParts) {
           // A LET in an UPDATE statement cannot be carried into the
           // UPDATE assembly (a WITH clause is not part of it), and
           // dropping it silently would lose it (#2577 review) - wherever
-          // it was written.
+          // it was written, COLLECT or not.
           throw new AqlUnsupportedShapeError(
             'A LET clause in an UPDATE statement cannot be expressed in the SQL form.'
           );
+        } else if (afterCollect) {
+          postCollectLets.push({ letVar, translatedExpr });
         } else {
           postWithClauses.push(`${letVar} = ${translatedExpr}`);
         }
       } else if (clause.type === 'COLLECT') {
+        if (updateParts) {
+          // The UPDATE assembly renders no GROUP BY: the grouping that
+          // was meant to scope the write would be dropped, and the
+          // update would hit every row (#2577 review).
+          throw new AqlUnsupportedShapeError('A COLLECT in an UPDATE statement cannot be expressed in the SQL form.');
+        }
         afterCollect = true;
         hasAgg = true;
         const collect = clause.content;
@@ -1089,6 +1097,12 @@ class AqlToSqlTranslator {
       // inside one keeps its meaning. The loop variable's prefix is
       // stripped from the whole statement (SET values included), but
       // never from inside a string literal.
+      // A WHERE written after a LIMIT cannot be hoisted before it: AQL
+      // limits then filters, the SQL form would filter then limit (#2577
+      // review).
+      if (updateReturnPlan.extraFilters.length && updateParts.tail.match(/\bLIMIT\b/i)) {
+        this._refuseClauseAfterLimit('FILTER');
+      }
       const allFilters = updateParts.filters.concat(updateReturnPlan.extraFilters);
       const joined = allFilters.length > 1 ? allFilters.map((part) => `(${part})`).join(' AND ') : allFilters.join('');
       const whereClause = joined ? ` WHERE ${joined}` : '';
@@ -1182,7 +1196,10 @@ class AqlToSqlTranslator {
       /^\s*\{/.test(segment.content) ||
       /^\s*:\w+\s*$/.test(segment.content) ||
       (/^\s*$/.test(segment.content) &&
-        !/(==|!=|<=|>=|<|>|=|,|\(|\+|-|\*|\/|\bAND|\bOR|\bNOT|\bIN)\s*$/i.test(options[index - 1].content));
+        !/(==|!=|<=|>=|<|>|=|,|\(|\+|-|\*|\/|\bAND|\bOR|\bNOT|\bIN)\s*$/i.test(options[index - 1].content) &&
+        // At the END of the body, `options` is an operand (`FILTER
+        // options`) - only a payload or a bind var after it is a clause.
+        index < options.length - 1);
     if (options.slice(1).some((segment, i) => isOptionsClause(segment, i + 1))) {
       throw new AqlUnsupportedShapeError(
         'An OPTIONS clause follows a WHERE after the UPDATE target: it cannot be expressed in the SQL form.'

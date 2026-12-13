@@ -1,6 +1,6 @@
 require('dotenv').config();
 const { logger } = require('../../../../shared-lib');
-const { NotFoundError, ForbiddenError } = require('../../../domain/errors');
+const { NotFoundError, ForbiddenError, ValidationError } = require('../../../domain/errors');
 const { traceQuery } = require('../../../adapters/arangodb/tracing');
 const { pickAllowedFields } = require('../../../domain/chat/history/conversation-fields');
 const { documentKey } = require('../../../adapters/arangodb/document-key');
@@ -233,14 +233,43 @@ class ChatHistoryService {
   }
 
   /**
+   * Ownership gate for the by-id chat surfaces. Any role on the edge passes,
+   * so access shared through the userConversations edge stays possible. A
+   * caller without an edge gets the same 404 as a missing resource: the
+   * answer must not tell the two apart.
+   * @param {String} conversationId - Conversation ID
+   * @param {String} userKey - Caller's ArangoDB user key
+   */
+  async assertConversationAccess(conversationId, userKey) {
+    if (!(await this.conversationStore.hasConversationAccess(conversationId, userKey))) {
+      logger.warn(`User key ${userKey} has no access to conversation ${conversationId}`);
+      throw new NotFoundError(`Conversation ${conversationId} not found`);
+    }
+  }
+
+  /**
+   * The folder twin of {@link assertConversationAccess}.
+   * @param {String} folderId - Folder ID
+   * @param {String} userKey - Caller's ArangoDB user key
+   */
+  async assertFolderAccess(folderId, userKey) {
+    if (!(await this.conversationStore.hasFolderAccess(folderId, userKey))) {
+      logger.warn(`User key ${userKey} has no access to folder ${folderId}`);
+      throw new NotFoundError(`Folder ${folderId} not found`);
+    }
+  }
+
+  /**
    * Get a conversation by ID
    * @param {String} conversationId - Conversation ID
+   * @param {String} userKey - Caller's ArangoDB user key (ownership check)
    * @returns {Promise<Object>} Conversation details with messages
    */
-  async getConversation(conversationId) {
+  async getConversation(conversationId, userKey) {
     try {
       logger.info(`Getting conversation with ID: ${conversationId}`);
 
+      await this.assertConversationAccess(conversationId, userKey);
       const detail = await this.conversationStore.findConversationDetail(conversationId);
       logger.info(
         `Found ${detail.messages.length} messages and ${detail.files.length} files for conversation ${conversationId}`
@@ -303,12 +332,14 @@ class ChatHistoryService {
    * Get conversation messages
    * @param {String} conversationId - Conversation ID
    * @param {Object} options - Query options (limit, offset, newestFirst)
+   * @param {String} userKey - Caller's ArangoDB user key (ownership check)
    * @returns {Promise<Object>} Messages with pagination
    */
-  async getConversationMessages(conversationId, options = {}) {
+  async getConversationMessages(conversationId, options = {}, userKey) {
     try {
       logger.info(`Getting messages for conversation ${conversationId}`);
 
+      await this.assertConversationAccess(conversationId, userKey);
       const limit = options.limit || 50;
       const offset = options.offset || 0;
 
@@ -357,7 +388,10 @@ class ChatHistoryService {
       // always make the object non-empty and the guard could never fire.
       if (Object.keys(filteredData).length === 0) {
         logger.warn('No valid fields to update');
-        throw new Error('No valid fields to update');
+        // A client mistake, not a fault: name what the endpoint accepts.
+        throw new ValidationError(
+          `No valid fields to update (accepted: ${[...allowedFields, 'categoryId'].join(', ')})`
+        );
       }
 
       // Always update the 'updated' timestamp
@@ -765,12 +799,14 @@ class ChatHistoryService {
   /**
    * Get a folder by ID
    * @param {String} folderId - Folder ID
+   * @param {String} userKey - Caller's ArangoDB user key (ownership check)
    * @returns {Promise<Object>} Folder details with conversations
    */
-  async getFolder(folderId) {
+  async getFolder(folderId, userKey) {
     try {
       logger.info(`Getting folder with ID: ${folderId}`);
 
+      await this.assertFolderAccess(folderId, userKey);
       const detail = await this.conversationStore.findFolderDetail(folderId);
       logger.info(`Found ${detail.conversations?.length ?? 0} conversations for folder ${folderId}`);
 
@@ -903,10 +939,9 @@ class ChatHistoryService {
       }
 
       // One transaction owns the folder's own removal; nothing runs inside it.
-      await this.conversationStore.deleteFolderGraph({
-        folderId,
-        linkKeys: conversationLinks.map((link) => link.edgeKey)
-      });
+      // The graph delete sweeps the folder's membership edges itself, so a
+      // link added after the read above cannot survive as a dangling edge.
+      await this.conversationStore.deleteFolderGraph({ folderId });
 
       logger.info(`Folder ${folderId} deleted with ${conversationLinks.length} conversation links`);
 

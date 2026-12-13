@@ -68,7 +68,15 @@ function createConversationStore({ getDb }) {
 
       // The document read first: when the conversation does not exist (a
       // stale link, a typo id) the four queries below would run for nothing.
-      const conversation = await conversations().document(convKey);
+      // A missing document is the domain 404, not the driver's raw error.
+      const conversation = await conversations()
+        .document(convKey)
+        .catch((error) => {
+          if (!isExpectedAbsence(error)) throw error;
+          const absence = new NotFoundError(`Conversation ${convKey} not found`);
+          absence.cause = error;
+          throw absence;
+        });
 
       const [messages, categories, owners, files] = await Promise.all([
         all(aql`
@@ -915,25 +923,24 @@ function createConversationStore({ getDb }) {
       `);
     },
 
-    async deleteFolderGraph({ folderId, linkKeys = [] }) {
+    async deleteFolderGraph({ folderId }) {
       const db = getDb();
       const folderKey = documentKey(folderId);
       const folderFullId = `folders/${folderKey}`;
       // Only what this call writes is locked.
-      const write = ['folders', 'userFolders'];
-      if (linkKeys.length > 0) write.push('folderConversations');
+      const write = ['folders', 'userFolders', 'folderConversations'];
 
       return inTransaction(db, write, async (trx) => {
-        if (linkKeys.length > 0) {
-          // One query: an edge already gone is simply not matched.
-          await trx.step(() =>
-            db.query(aql`
-              FOR edge IN folderConversations
-                FILTER edge._key IN ${linkKeys}
-                REMOVE edge IN folderConversations
-            `)
-          );
-        }
+        // Every membership edge FROM this folder, read inside the transaction:
+        // a key list read before it goes stale, and an edge added meanwhile
+        // would survive as a dangling edge to the removed folder.
+        await trx.step(() =>
+          db.query(aql`
+            FOR edge IN folderConversations
+              FILTER edge._from == ${folderFullId}
+              REMOVE edge IN folderConversations
+          `)
+        );
         await trx.step(() =>
           db.query(aql`
             FOR edge IN userFolders

@@ -45,7 +45,7 @@ describe('QueryService query-edges port', () => {
     expect(edges.findStickyGraphs).toHaveBeenCalledWith('session-1');
   });
 
-  it('deletes the edges through the connector, then the document', async () => {
+  it('removes the document, then its edges', async () => {
     const service = freshService();
     const edges = fakeEdges();
     service.queryEdges = edges;
@@ -54,10 +54,22 @@ describe('QueryService query-edges port', () => {
     await expect(service.deleteQuery('q1')).resolves.toEqual({ _key: 'q1' });
     expect(edges.removeQueryEdges).toHaveBeenCalledWith('q1');
     expect(service.queryStore.removeQuery).toHaveBeenCalledWith('q1');
-    // The order the name promises: the edges go before the document.
-    expect(edges.removeQueryEdges.mock.invocationCallOrder[0]).toBeLessThan(
-      service.queryStore.removeQuery.mock.invocationCallOrder[0]
+    // The document removal is the authority on existence: it runs first so a
+    // missing or foreign id aborts before any edge is touched.
+    expect(service.queryStore.removeQuery.mock.invocationCallOrder[0]).toBeLessThan(
+      edges.removeQueryEdges.mock.invocationCallOrder[0]
     );
+  });
+
+  it('leaves the edges alone when the document removal rejects', async () => {
+    const service = freshService();
+    const edges = fakeEdges();
+    service.queryEdges = edges;
+    const missing = Object.assign(new Error('Query q1 not found'), { statusCode: 404 });
+    service.queryStore = { removeQuery: jest.fn().mockRejectedValue(missing) };
+
+    await expect(service.deleteQuery('q1')).rejects.toBe(missing);
+    expect(edges.removeQueryEdges).not.toHaveBeenCalled();
   });
 
   it('continues when the edge removal fails', async () => {

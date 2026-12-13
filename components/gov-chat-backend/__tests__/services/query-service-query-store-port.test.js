@@ -104,11 +104,13 @@ describe('QueryService query-store port', () => {
     expect(store.updateQuery).not.toHaveBeenCalled();
   });
 
-  it('grades the driver 404 into the domain NotFoundError', async () => {
+  it('lets the connector-graded 404 through to the route unchanged', async () => {
     const service = freshService();
-    const error = Object.assign(new Error('document not found'), { name: 'ArangoError', errorNum: 1202 });
-    service.queryStore = fakeStore({ updateQuery: jest.fn().mockRejectedValue(error) });
+    // The query-store connector owns the driver-to-domain grading; the
+    // service must not swallow or re-wrap the typed 404 the route needs.
+    const absence = Object.assign(new Error('Query q1 not found'), { statusCode: 404 });
+    service.queryStore = fakeStore({ updateQuery: jest.fn().mockRejectedValue(absence) });
 
-    await expect(service.markQueryAsAnswered('q1', 100)).rejects.toThrow('Query not found');
+    await expect(service.markQueryAsAnswered('q1', 100)).rejects.toBe(absence);
   });
 });

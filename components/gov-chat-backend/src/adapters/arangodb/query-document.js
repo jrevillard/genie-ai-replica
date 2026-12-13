@@ -4,6 +4,24 @@ const { strictDocumentKey } = require('./document-key');
 const { NotFoundError } = require('../../domain/errors');
 
 /**
+ * The driver's document-absence error as the domain 404. Any other error is
+ * returned unchanged, so a real fault keeps its own shape.
+ * @param {Error} error - the error thrown by the driver
+ * @param {string} key - the queries document key the operation addressed
+ * @returns {Error} the graded error to throw
+ */
+function gradeQueryDocumentError(error, key) {
+  // The tool's vocabulary stops here: a missing document is the domain 404.
+  if (error.errorNum === 1202) {
+    const absence = new NotFoundError(`Query ${key} not found`);
+    // The driver error rides along: "never existed" stays distinguishable.
+    absence.cause = error;
+    return absence;
+  }
+  return error;
+}
+
+/**
  * @param {Object} db - the live Arango handle
  * @param {string} queryId
  * @returns {Promise<Object>} the stored query document
@@ -15,15 +33,8 @@ async function findQueryDocument(db, queryId) {
   try {
     return await db.collection('queries').document(key);
   } catch (error) {
-    // The tool's vocabulary stops here: a missing document is the domain 404.
-    if (error.errorNum === 1202) {
-      const absence = new NotFoundError(`Query ${key} not found`);
-      // The driver error rides along: "never existed" stays distinguishable.
-      absence.cause = error;
-      throw absence;
-    }
-    throw error;
+    throw gradeQueryDocumentError(error, key);
   }
 }
 
-module.exports = { findQueryDocument };
+module.exports = { findQueryDocument, gradeQueryDocumentError };

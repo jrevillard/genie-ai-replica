@@ -460,7 +460,8 @@ class AqlToSqlTranslator {
     // (`LIMIT x, 5 garbage` -> `LIMIT 5 OFFSET x`) instead of refusing it.
     const pair = trimmed.match(/^(\S+)\s*,\s*(\S+)$/);
     for (const value of pair ? [pair[1], pair[2]] : [trimmed]) {
-      if (!/^(\d+|:\w+)$/.test(value)) {
+      // AQL accepts every numeric literal form (an exponent included).
+      if (!/^(\d+(\.\d+)?([eE][+-]?\d+)?|:\w+)$/.test(value)) {
         throw new AqlUnsupportedShapeError(
           `A LIMIT operand could not be read: '${trimmed}' is neither a number nor a bind variable.`
         );
@@ -1206,7 +1207,9 @@ class AqlToSqlTranslator {
       // names the attribute.
       (/^\s*$/.test(segment.content) &&
         options[index - 1].content.trim() !== '' &&
-        !/(==|!=|<=|>=|<|>|=|,|\(|\+|-|\*|\/|&&|\|\||!|\bAND|\bOR|\bNOT|\bIN)\s*$/i.test(options[index - 1].content));
+        !/(==|!=|<=|>=|<|>|=|,|\(|\+|-|\*|\/|&&|\|\||!|\?|:|\bAND|\bOR|\bNOT|\bIN|\bXOR|\bLIKE|\bMOD)\s*$/i.test(
+          options[index - 1].content
+        ));
     if (options.slice(1).some((segment, i) => isOptionsClause(segment, i + 1))) {
       throw new AqlUnsupportedShapeError(
         'An OPTIONS clause follows a WHERE after the UPDATE target: it cannot be expressed in the SQL form.'

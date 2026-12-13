@@ -7,12 +7,13 @@ const mockPut = jest.fn();
 const mockDelete = jest.fn();
 const mockPatch = jest.fn();
 
-jest.mock('@/services/httpService', () => ({
-  get: (...args) => mockGet(...args),
-  post: (...args) => mockPost(...args),
-  put: (...args) => mockPut(...args),
-  delete: (...args) => mockDelete(...args),
-  patch: (...args) => mockPatch(...args)
+jest.mock('@/adapters/http', () => ({
+  read: (...args) => mockGet(...args),
+  create: (...args) => mockPost(...args),
+  replace: (...args) => mockPut(...args),
+  remove: (...args) => mockDelete(...args),
+  amend: (...args) => mockPatch(...args),
+  urlFor: (path) => '/api' + path
 }));
 
 const serviceTreeService = require('@/services/serviceTreeService').default;
@@ -35,7 +36,7 @@ describe('serviceTreeService', () => {
       // hierarchy 'loading' forever (the grid hidden, the restore's await
       // unresolved, the chat unusable).
       //
-      // The bound lives in the THIRD argument — httpService.get's axios
+      // The bound lives in the THIRD argument — apiClient.read's axios
       // options. Its second argument is the QUERY: it reads `params` from
       // it and sends the rest as query parameters, so a timeout placed
       // there is dropped and axios waits forever. This assertion pins the

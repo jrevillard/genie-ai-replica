@@ -7,12 +7,13 @@ const mockPut = jest.fn();
 const mockDelete = jest.fn();
 const mockPatch = jest.fn();
 
-jest.mock('@/services/httpService', () => ({
-  get: (...args) => mockGet(...args),
-  post: (...args) => mockPost(...args),
-  put: (...args) => mockPut(...args),
-  delete: (...args) => mockDelete(...args),
-  patch: (...args) => mockPatch(...args)
+jest.mock('@/adapters/http', () => ({
+  read: (...args) => mockGet(...args),
+  create: (...args) => mockPost(...args),
+  replace: (...args) => mockPut(...args),
+  remove: (...args) => mockDelete(...args),
+  amend: (...args) => mockPatch(...args),
+  urlFor: (path) => '/api' + path
 }));
 
 const userProfileService = require('@/services/userProfileService').default;

@@ -29,7 +29,10 @@
  * '/okf/...' without the leading '/api' (the convention used by
  * okfRepoOps.js / repoOkfService / conceptService).
  */
-import httpService from './httpService';
+import { assertApiClient } from '../ports/api-client';
+import httpApiClient from '../adapters/http';
+
+const apiClient = assertApiClient(httpApiClient, ['amend', 'create', 'read']);
 
 function repoUrl(repoId) {
   return `/okf/repos/${encodeURIComponent(repoId)}`;
@@ -42,7 +45,7 @@ function repoUrl(repoId) {
 // server-side `getFrontmatter` endpoint is removed; the canonical
 // store is the doc field.
 export async function getFrontmatter(repoId) {
-  const res = await httpService.get(repoUrl(repoId));
+  const res = await apiClient.read(repoUrl(repoId));
   const repo = (res && res.data && res.data.data) || res.data || res;
   const fm = repo && repo.frontmatter;
   if (!fm) return { repo_id: repoId, frontmatter: [] };
@@ -105,12 +108,12 @@ const SUGGEST_POLL_MAX_MS = 15 * 60 * 1000;
 
 export async function suggestFrontmatter(repoId) {
   const base = `/okf/repos/${encodeURIComponent(repoId)}/frontmatter/suggest`;
-  const start = await httpService.post(base);
+  const start = await apiClient.create(base);
   const jobId = start && start.data && start.data.job_id;
   if (!jobId) return start && start.data; // older sync servers
   const deadline = Date.now() + SUGGEST_POLL_MAX_MS;
   for (;;) {
-    const res = await httpService.get(`${base}/jobs/${encodeURIComponent(jobId)}`);
+    const res = await apiClient.read(`${base}/jobs/${encodeURIComponent(jobId)}`);
     const job = res && res.data;
     if (job && job.status === 'done') return job;
     if (job && job.status === 'failed') throw new Error(job.error || 'suggest job failed');
@@ -130,7 +133,7 @@ export async function patchFrontmatter(repoId, frontmatter, ledgerMeta) {
   // PATCH (ledger_meta); the plain editor save omits it. UPDATABLE_FIELDS
   // on the server never persists it — the ledger consumes it.
   const body = ledgerMeta ? { frontmatter, ledger_meta: ledgerMeta } : { frontmatter };
-  const res = await httpService.patch(repoUrl(repoId), body);
+  const res = await apiClient.amend(repoUrl(repoId), body);
   return res.data;
 }
 
@@ -138,7 +141,7 @@ export async function patchFrontmatter(repoId, frontmatter, ledgerMeta) {
  * #2335 WI-4a — the applied-edit ledger (JSON rows, recent first).
  */
 export async function headLedger(repoId) {
-  const res = await httpService.get(repoUrl(repoId) + '/head-tuning-ledger');
+  const res = await apiClient.read(repoUrl(repoId) + '/head-tuning-ledger');
   return res.data;
 }
 

@@ -386,7 +386,7 @@ describe('Input workbench — bulk PII actions (#1040)', () => {
     expect(mockListConcepts).toHaveBeenCalledTimes(1); // no refresh on failure
   });
 
-  // Round 19, #80773: httpService REJECTS on HTTP errors (409 drain freeze,
+  // Round 19, #80773: apiClient REJECTS on HTTP errors (409 drain freeze,
   // 5xx) — pre-fix, try/finally without a catch let the rejection escape:
   // busy reset, dialog closed, no inputError, flags kept as if the action
   // had run. The rejection must surface exactly like the {ok:false} shape.

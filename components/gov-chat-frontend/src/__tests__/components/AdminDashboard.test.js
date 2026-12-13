@@ -1022,7 +1022,7 @@ describe('AdminDashboard', () => {
 
     it('shows the generic save-error toast when the service call rejects', async () => {
       const { wrapper, treeMock } = mountEditingService([{ lang: 'fr', text: 'Nom' }]);
-      // httpService rejects with {status, data, message} and toasts the
+      // apiClient rejects with {status, data, message} and toasts the
       // backend reason itself; the component adds its own action-level toast.
       treeMock.updateService.mockRejectedValueOnce({
         status: 400,
@@ -2802,7 +2802,7 @@ describe('AdminDashboard', () => {
 
     it('delete: 403 BUNDLE_PROTECTED surfaces the verbatim backend message', async () => {
       const documentFileService = require('../../services/documentFileService');
-      // httpService rejects with the PARSED envelope {status, statusText,
+      // apiClient rejects with the PARSED envelope {status, statusText,
       // data, message} — there is no `.response` on it (round 16, #80118).
       // The old mock used the axios shape and so exercised a dead branch.
       documentFileService.deleteMultipleFiles.mockRejectedValueOnce({

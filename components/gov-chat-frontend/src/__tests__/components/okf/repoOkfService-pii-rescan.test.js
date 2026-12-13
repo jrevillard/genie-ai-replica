@@ -19,12 +19,15 @@
 describe('repoOkfService — PII re-scan routes', () => {
   const withHttp = ({ post, get }) => {
     jest.resetModules();
-    jest.doMock('@/services/httpService', () => ({
+    jest.doMock('@/adapters/http', () => ({
       __esModule: true,
       default: {
-        post: post || jest.fn(),
-        get: get || jest.fn(),
-        delete: jest.fn()
+        read: get || jest.fn(),
+        create: post || jest.fn(),
+        replace: jest.fn(),
+        amend: jest.fn(),
+        remove: jest.fn(),
+        urlFor: (path) => '/api' + path
       }
     }));
     return require('@/services/repoOkfService').default;
@@ -32,7 +35,7 @@ describe('repoOkfService — PII re-scan routes', () => {
 
   afterEach(() => {
     jest.resetModules();
-    jest.dontMock('@/services/httpService');
+    jest.dontMock('@/adapters/http');
   });
 
   describe('startRepoPiiScan — arm the repo-wide concept rescan', () => {
@@ -135,9 +138,16 @@ describe('repoOkfService — PII re-scan routes', () => {
       expect((await svc.scanConceptPii('r1', 'c1', { body: 'x' })).scanned).toBe(1);
 
       jest.resetModules();
-      jest.doMock('@/services/httpService', () => ({
+      jest.doMock('@/adapters/http', () => ({
         __esModule: true,
-        default: { post: jest.fn().mockResolvedValue({ data: null }), get: jest.fn(), delete: jest.fn() }
+        default: {
+          read: jest.fn(),
+          create: jest.fn().mockResolvedValue({ data: null }),
+          replace: jest.fn(),
+          amend: jest.fn(),
+          remove: jest.fn(),
+          urlFor: (path) => '/api' + path
+        }
       }));
       const svc2 = require('@/services/repoOkfService').default;
       // A fake success here would make an empty answer look like a clean scan.

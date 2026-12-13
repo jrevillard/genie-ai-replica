@@ -7,8 +7,11 @@
  * and 4.8.
  */
 
-import httpService from './httpService';
+import { assertApiClient } from '../ports/api-client';
+import httpApiClient from '../adapters/http';
 import { pollJob } from './pollJob';
+
+const apiClient = assertApiClient(httpApiClient, ['amend', 'create', 'read', 'remove', 'replace']);
 
 function notReady(reason) {
   const err = new Error('NOT_READY');
@@ -196,7 +199,7 @@ const repoOkfService = {
           // axios rejects anything outside 2xx by default, so a 304 (which
           // carries NO body) throws here rather than reading as an empty
           // catalogue — that would blank the dashboard's lanes.
-          httpService.get(url),
+          apiClient.read(url),
         firstPage
       );
     } catch (err) {
@@ -246,7 +249,7 @@ const repoOkfService = {
     const trustworthy = Boolean(state && state.trustworthy);
     const validator = revalidate && trustworthy ? state.validator : null;
     const url = catalogueUrl(stage, null);
-    const res = await httpService.get(
+    const res = await apiClient.read(
       url,
       {},
       validator ? { ...options, headers: { 'If-None-Match': validator } } : { ...options }
@@ -280,7 +283,7 @@ const repoOkfService = {
   },
 
   async get(repoId) {
-    const res = await httpService.get(`/okf/repos/${encodeURIComponent(repoId)}`);
+    const res = await apiClient.read(`/okf/repos/${encodeURIComponent(repoId)}`);
     return res && res.data ? res.data : null;
   },
 
@@ -294,7 +297,7 @@ const repoOkfService = {
    */
   async listConcepts(repoId, opts = {}) {
     try {
-      const res = await httpService.get(`/okf/repos/${encodeURIComponent(repoId)}/concepts`, {}, { silent: true });
+      const res = await apiClient.read(`/okf/repos/${encodeURIComponent(repoId)}/concepts`, {}, { silent: true });
       const body = res && res.data;
       if (Array.isArray(body)) return body;
       if (body && Array.isArray(body.concepts)) return body.concepts;
@@ -312,7 +315,7 @@ const repoOkfService = {
    * concepts into the new repository via the standard /import upsert.
    */
   async getConcept(repoId, conceptId) {
-    const res = await httpService.get(
+    const res = await apiClient.read(
       `/okf/repos/${encodeURIComponent(repoId)}/concepts/${encodeURIComponent(conceptId)}`,
       {},
       { silent: true }
@@ -323,7 +326,7 @@ const repoOkfService = {
   async create(body) {
     // silent: the create dialog owns the outcome display (e.g. a friendly
     // DUPLICATE_REPO message) — no global toast, no console.error.
-    const res = await httpService.post('/okf/repos', body, { silent: true });
+    const res = await apiClient.create('/okf/repos', body, { silent: true });
     return res && res.data ? res.data : null;
   },
 
@@ -334,7 +337,7 @@ const repoOkfService = {
   // already created it) — the conversion lands there instead of minting one.
   async importDocuments({ file_ids, name, domain, classification, repo_id }) {
     // silent: the import dialog owns the outcome display.
-    const res = await httpService.post(
+    const res = await apiClient.create(
       '/okf/repos/convert-from-documents',
       { file_ids, name, domain, classification, repo_id },
       { silent: true }
@@ -345,7 +348,7 @@ const repoOkfService = {
   // Amendment A (B1): crawl conversion into an EXISTING repo (wizard Input
   // → Produce). split_mode 'B' (per-page) is the historical default.
   async convertFromCrawlInto({ repo_id, file_id, url, crawl_job_id, classification, split_mode = 'B' }) {
-    const res = await httpService.post(
+    const res = await apiClient.create(
       '/okf/repos/convert-from-crawl',
       { repo_id, file_id, url, crawl_job_id, classification, split_mode },
       { silent: true }
@@ -354,7 +357,7 @@ const repoOkfService = {
   },
 
   async update(repoId, patch) {
-    const res = await httpService.patch(`/okf/repos/${encodeURIComponent(repoId)}`, patch);
+    const res = await apiClient.amend(`/okf/repos/${encodeURIComponent(repoId)}`, patch);
     return res && res.data ? res.data : { ok: true };
   },
 
@@ -367,11 +370,7 @@ const repoOkfService = {
    */
   async saveStudioStep(repoId, studioStep) {
     try {
-      await httpService.patch(
-        `/okf/repos/${encodeURIComponent(repoId)}`,
-        { studio_step: studioStep },
-        { silent: true }
-      );
+      await apiClient.amend(`/okf/repos/${encodeURIComponent(repoId)}`, { studio_step: studioStep }, { silent: true });
       return true;
     } catch {
       return false;
@@ -383,7 +382,7 @@ const repoOkfService = {
       // silent: a fresh repo's bundle is NOT settled until the indexing worker
       // finishes — the 404 is an expected, handled outcome (the graph view
       // renders nodes without edges). No toast, no console noise.
-      const res = await httpService.get(`/okf/repos/${encodeURIComponent(repoId)}/manifest`, {}, { silent: true });
+      const res = await apiClient.read(`/okf/repos/${encodeURIComponent(repoId)}/manifest`, {}, { silent: true });
       return res && res.data ? res.data : null;
     } catch (err) {
       if (err && (err.status === 404 || err.status === 501)) throw notReady('okf.repos.manifest.notReady');
@@ -393,7 +392,7 @@ const repoOkfService = {
 
   async getMetrics(repoId) {
     try {
-      const res = await httpService.get(`/okf/repos/${encodeURIComponent(repoId)}/metrics`);
+      const res = await apiClient.read(`/okf/repos/${encodeURIComponent(repoId)}/metrics`);
       return res && res.data ? res.data : null;
     } catch (err) {
       if (err && (err.status === 404 || err.status === 501)) return null;
@@ -404,7 +403,7 @@ const repoOkfService = {
   // --- Story 6-1c: per-repository access control (the admin facility,
   //     enterprise scale: bulk user grants + group grants via roles). ---
   async getAccess(repoId) {
-    const res = await httpService.get(`/okf/repos/${encodeURIComponent(repoId)}/access`);
+    const res = await apiClient.read(`/okf/repos/${encodeURIComponent(repoId)}/access`);
     const b = res && res.data;
     return {
       restricted: Boolean(b && b.restricted),
@@ -424,7 +423,7 @@ const repoOkfService = {
    * now read the server's shared answer.
    */
   async getAccessSummary(repoId) {
-    const res = await httpService.get(`/okf/repos/${encodeURIComponent(repoId)}/access/summary`);
+    const res = await apiClient.read(`/okf/repos/${encodeURIComponent(repoId)}/access/summary`);
     const b = res && res.data;
     return {
       restricted: Boolean(b && b.restricted),
@@ -436,19 +435,19 @@ const repoOkfService = {
     };
   },
   async putAccess(repoId, restricted) {
-    const res = await httpService.put(`/okf/repos/${encodeURIComponent(repoId)}/access`, { restricted });
+    const res = await apiClient.replace(`/okf/repos/${encodeURIComponent(repoId)}/access`, { restricted });
     return res && res.data;
   },
   /** Picker search: server-side Keycloak user search + has_access marks. */
   async getAccessUsers(repoId, q) {
-    const res = await httpService.get(
+    const res = await apiClient.read(
       `/okf/repos/${encodeURIComponent(repoId)}/access/users?q=${encodeURIComponent(q || '')}`
     );
     return res && res.data;
   },
   /** Group combobox search: server-side Keycloak group search + has_access. */
   async getAccessGroups(repoId, q) {
-    const res = await httpService.get(
+    const res = await apiClient.read(
       `/okf/repos/${encodeURIComponent(repoId)}/access/groups?q=${encodeURIComponent(q || '')}`
     );
     return res && res.data;
@@ -457,20 +456,20 @@ const repoOkfService = {
    * grant-by-search (query: every matching directory user, server-side). */
   async grantAccess(repoId, { usernames, username, query }) {
     const body = query ? { query } : usernames ? { usernames } : { username };
-    const res = await httpService.post(`/okf/repos/${encodeURIComponent(repoId)}/access/grant`, body);
+    const res = await apiClient.create(`/okf/repos/${encodeURIComponent(repoId)}/access/grant`, body);
     return res && res.data;
   },
   async revokeAccess(repoId, { usernames, username }) {
     const body = usernames ? { usernames } : { username };
-    const res = await httpService.post(`/okf/repos/${encodeURIComponent(repoId)}/access/revoke`, body);
+    const res = await apiClient.create(`/okf/repos/${encodeURIComponent(repoId)}/access/revoke`, body);
     return res && res.data;
   },
   async grantGroupAccess(repoId, { group, level }) {
-    const res = await httpService.post(`/okf/repos/${encodeURIComponent(repoId)}/access/grant-group`, { group, level });
+    const res = await apiClient.create(`/okf/repos/${encodeURIComponent(repoId)}/access/grant-group`, { group, level });
     return res && res.data;
   },
   async revokeGroupAccess(repoId, { group, level }) {
-    const res = await httpService.post(
+    const res = await apiClient.create(
       `/okf/repos/${encodeURIComponent(repoId)}/access/revoke-group`,
       level ? { group, level } : { group }
     );
@@ -483,7 +482,7 @@ const repoOkfService = {
     // legacy backends without the route return 404 and the graph view falls
     // back to the settled manifest.
     try {
-      const res = await httpService.get(`/okf/repos/${encodeURIComponent(repoId)}/links`, {}, { silent: true });
+      const res = await apiClient.read(`/okf/repos/${encodeURIComponent(repoId)}/links`, {}, { silent: true });
       return res && res.data ? res.data : null;
     } catch (err) {
       if (err && (err.status === 404 || err.status === 501)) return null;
@@ -492,14 +491,14 @@ const repoOkfService = {
   },
 
   async mintVersion(repoId, body = {}, actor = {}) {
-    const res = await httpService.post(`/okf/repos/${encodeURIComponent(repoId)}/versions`, body, {
+    const res = await apiClient.create(`/okf/repos/${encodeURIComponent(repoId)}/versions`, body, {
       headers: actor && actor.sub ? { 'x-actor-sub': actor.sub } : {}
     });
     return res && res.data ? res.data : { ok: true };
   },
 
   async clone(sourceId, body = {}) {
-    const res = await httpService.post(`/okf/repos/${encodeURIComponent(sourceId)}/clone`, body);
+    const res = await apiClient.create(`/okf/repos/${encodeURIComponent(sourceId)}/clone`, body);
     return res && res.data ? res.data : null;
   },
 
@@ -508,7 +507,7 @@ const repoOkfService = {
    * body). Returns { ok, concept_id, content_hash, index_status, updated_at }.
    */
   async patchConcept(repoId, conceptId, markdown, actor = {}) {
-    const res = await httpService.patch(
+    const res = await apiClient.amend(
       `/okf/repos/${encodeURIComponent(repoId)}/concepts/${encodeURIComponent(conceptId)}`,
       { markdown },
       // The PATCH re-scans server-side (Presidio) — a big page legitimately
@@ -526,7 +525,7 @@ const repoOkfService = {
    * concurrent label write). Returns the same shape as patchConcept.
    */
   async patchConceptBody(repoId, conceptId, body, actor = {}) {
-    const res = await httpService.patch(
+    const res = await apiClient.amend(
       `/okf/repos/${encodeURIComponent(repoId)}/concepts/${encodeURIComponent(conceptId)}`,
       { body },
       { headers: actor && actor.sub ? { 'x-actor-sub': actor.sub } : {}, timeout: 180000 }
@@ -542,7 +541,7 @@ const repoOkfService = {
   async resplit(repoId, mode, fileId, actor = {}) {
     const body = { mode };
     if (fileId) body.file_id = fileId;
-    const res = await httpService.post(`/okf/repos/${encodeURIComponent(repoId)}/resplit`, body, {
+    const res = await apiClient.create(`/okf/repos/${encodeURIComponent(repoId)}/resplit`, body, {
       headers: actor && actor.sub ? { 'x-actor-sub': actor.sub } : {}
     });
     return res && res.data ? res.data : { ok: true };
@@ -565,7 +564,7 @@ const repoOkfService = {
    */
   async splitPreview(repoId, conceptId) {
     try {
-      const res = await httpService.get(
+      const res = await apiClient.read(
         `/okf/repos/${encodeURIComponent(repoId)}/concepts/${encodeURIComponent(conceptId)}/split-preview`,
         {},
         { silent: true }
@@ -594,7 +593,7 @@ const repoOkfService = {
    * Throws on non-2xx; the store action owns the catch.
    */
   async splitConcept(repoId, conceptId, actor = {}) {
-    const res = await httpService.post(
+    const res = await apiClient.create(
       `/okf/repos/${encodeURIComponent(repoId)}/concepts/${encodeURIComponent(conceptId)}/split`,
       {},
       {
@@ -618,7 +617,7 @@ const repoOkfService = {
     const body = { dry_run: !!dryRun };
     if (mode) body.mode = mode;
     if (conceptId) body.concept_id = conceptId;
-    const res = await httpService.post(`/okf/repos/${encodeURIComponent(repoId)}/autocorrect`, body, {
+    const res = await apiClient.create(`/okf/repos/${encodeURIComponent(repoId)}/autocorrect`, body, {
       headers: actor && actor.sub ? { 'x-actor-sub': actor.sub } : {}
     });
     return res && res.data ? res.data : { ok: true };
@@ -631,7 +630,7 @@ const repoOkfService = {
    * importing stores parsed meta rows — NOTHING is chunked pre-ingest.
    */
   async importConcepts(repoId, concepts, actor = {}, extras = {}) {
-    const res = await httpService.post(
+    const res = await apiClient.create(
       `/okf/repos/${encodeURIComponent(repoId)}/import`,
       { concepts, ...extras },
       { headers: actor && actor.sub ? { 'x-actor-sub': actor.sub } : {} }
@@ -643,7 +642,7 @@ const repoOkfService = {
    * #2232 — start the dedup analysis (202 → { job_id, repo_id, status }).
    */
   async dedupAnalyze(repoId, actor = {}) {
-    const res = await httpService.post(
+    const res = await apiClient.create(
       `/okf/repos/${encodeURIComponent(repoId)}/concepts/dedup/analyze`,
       {},
       {
@@ -656,8 +655,9 @@ const repoOkfService = {
 
   /** #2232 — poll the analysis job. */
   async dedupPoll(repoId, jobId) {
-    const res = await httpService.get(
+    const res = await apiClient.read(
       `/okf/repos/${encodeURIComponent(repoId)}/concepts/dedup/analyze/${encodeURIComponent(jobId)}`,
+      {},
       { silent: true }
     );
     return res && res.data ? res.data : null;
@@ -668,7 +668,7 @@ const repoOkfService = {
    * single-concept cascade per prunee and writes one audit row per group).
    */
   async dedupPrune(repoId, { group, keeper, prune } = {}, actor = {}) {
-    const res = await httpService.post(
+    const res = await apiClient.create(
       `/okf/repos/${encodeURIComponent(repoId)}/concepts/dedup/prune`,
       { group, keeper, prune },
       {
@@ -684,7 +684,7 @@ const repoOkfService = {
    * every reference follows the id).
    */
   async renameConcept(repoId, conceptId, newName, actor = {}) {
-    const res = await httpService.put(
+    const res = await apiClient.replace(
       `/okf/repos/${encodeURIComponent(repoId)}/concepts/${encodeURIComponent(conceptId)}/rename`,
       { new_name: newName },
       // silent: the rename DIALOG renders the refusal inline — the global
@@ -701,7 +701,7 @@ const repoOkfService = {
    * Story #978 — delete ONE concept (meta row + indexed chunks + graph).
    */
   async deleteConcept(repoId, conceptId, actor = {}) {
-    const res = await httpService.delete(
+    const res = await apiClient.remove(
       `/okf/repos/${encodeURIComponent(repoId)}/concepts/${encodeURIComponent(conceptId)}`,
       { headers: actor && actor.sub ? { 'x-actor-sub': actor.sub } : {} }
     );
@@ -714,7 +714,7 @@ const repoOkfService = {
    * bundle zip (<name>-v<N>.zip) to the document repository.
    */
   async lifecycle(repoId, action, actor = {}) {
-    const res = await httpService.post(
+    const res = await apiClient.create(
       `/okf/repos/${encodeURIComponent(repoId)}/lifecycle`,
       { action },
       { headers: actor && actor.sub ? { 'x-actor-sub': actor.sub } : {} }
@@ -733,8 +733,8 @@ const repoOkfService = {
     // No reason → the exact wire shape the route has always seen (a bare
     // DELETE); a reason rides a JSON body.
     const res = reason
-      ? await httpService.delete(`/okf/repos/${encodeURIComponent(repoId)}`, { data: { reason: String(reason) } })
-      : await httpService.delete(`/okf/repos/${encodeURIComponent(repoId)}`);
+      ? await apiClient.remove(`/okf/repos/${encodeURIComponent(repoId)}`, { data: { reason: String(reason) } })
+      : await apiClient.remove(`/okf/repos/${encodeURIComponent(repoId)}`);
     return res && res.data ? res.data : { ok: true };
   },
 
@@ -743,7 +743,7 @@ const repoOkfService = {
    * PII 'hit' publish gate for REVIEWED public entities (audited server-side).
    */
   async acknowledgePii(repoId, acknowledge = true, actor = {}) {
-    const res = await httpService.post(
+    const res = await apiClient.create(
       `/okf/repos/${encodeURIComponent(repoId)}/pii-acknowledge`,
       { acknowledge },
       { headers: actor && actor.sub ? { 'x-actor-sub': actor.sub } : {} }
@@ -757,7 +757,7 @@ const repoOkfService = {
    * minted_at, concept_count}] }.
    */
   async listVersions(repoId) {
-    const res = await httpService.get(`/okf/repos/${encodeURIComponent(repoId)}/versions`);
+    const res = await apiClient.read(`/okf/repos/${encodeURIComponent(repoId)}/versions`);
     return res && res.data && Array.isArray(res.data.versions) ? res.data.versions : [];
   },
 
@@ -767,7 +767,7 @@ const repoOkfService = {
    * actor_name, action, description, details, concept_id?}] }.
    */
   async getRepoLogs(repoId) {
-    const res = await httpService.get(`/okf/repos/${encodeURIComponent(repoId)}/logs`);
+    const res = await apiClient.read(`/okf/repos/${encodeURIComponent(repoId)}/logs`);
     return res && res.data && Array.isArray(res.data.logs) ? res.data.logs : [];
   },
 
@@ -781,7 +781,7 @@ const repoOkfService = {
   /** The live posture: effective config + source + engagement gate + the
    *  caller's serving-graph view + the server's validation limits. */
   async getRetrievalConfig() {
-    const res = await httpService.get('/okf/retrieval-config');
+    const res = await apiClient.read('/okf/retrieval-config');
     return res && res.data ? res.data : null;
   },
 
@@ -789,14 +789,14 @@ const repoOkfService = {
    *  is a PATCH of the fields that change; the server validates, bumps the
    *  revision and audits before→after. */
   async putRetrievalConfig(patch) {
-    const res = await httpService.put('/okf/retrieval-config', patch);
+    const res = await apiClient.replace('/okf/retrieval-config', patch);
     return res && res.data ? res.data : null;
   },
 
   /** The governance trail: the newest before→after audit rows for the
    *  config (tools-admin only server-side). */
   async getRetrievalConfigAudit(limit = 25) {
-    const res = await httpService.get(`/okf/retrieval-config/audit?limit=${encodeURIComponent(limit)}`);
+    const res = await apiClient.read(`/okf/retrieval-config/audit?limit=${encodeURIComponent(limit)}`);
     return res && res.data && Array.isArray(res.data.rows) ? res.data.rows : [];
   },
 
@@ -808,7 +808,7 @@ const repoOkfService = {
    *  — a catalog past the server's page cap reports truncated, and the panel
    *  names it rather than silently dropping repos. */
   async getConformanceDebt() {
-    const res = await httpService.get('/okf/repos/conformance-debt');
+    const res = await apiClient.read('/okf/repos/conformance-debt');
     const body = res && res.data ? res.data : {};
     return {
       items: Array.isArray(body.items) ? body.items : [],
@@ -821,7 +821,7 @@ const repoOkfService = {
    *  near-duplicate groups and unlinked citations, each with severity +
    *  remedy. Read-only. */
   async getRepoValidation(repoId) {
-    const res = await httpService.get(`/okf/repos/${encodeURIComponent(repoId)}/validation`);
+    const res = await apiClient.read(`/okf/repos/${encodeURIComponent(repoId)}/validation`);
     const body = res && res.data ? res.data : {};
     return {
       issues: Array.isArray(body.issues) ? body.issues : [],
@@ -840,7 +840,7 @@ const repoOkfService = {
     // rescan (David, 2026-09-13): the explicit Re-scan button forces a live
     // Presidio scan; plain opens are served from the server's persisted
     // span cache when the content is unchanged.
-    const res = await httpService.post(
+    const res = await apiClient.create(
       `/okf/repos/${encodeURIComponent(repoId)}/concepts/${encodeURIComponent(conceptId)}/pii-inspect`,
       { rescan: Boolean(opts.rescan) },
       { timeout: 120000 }
@@ -857,7 +857,7 @@ const repoOkfService = {
    * {ok, pii_state, occurrences, resolutions, frontmatter, body}.
    */
   async remediatePii(repoId, conceptId, selection) {
-    const res = await httpService.post(
+    const res = await apiClient.create(
       `/okf/repos/${encodeURIComponent(repoId)}/concepts/${encodeURIComponent(conceptId)}/pii-remediate`,
       selection,
       { timeout: 120000 }
@@ -871,7 +871,7 @@ const repoOkfService = {
    * derives arithmetically. Returns {ok, pii_state, counts_by_type, ...}.
    */
   async acceptPii(repoId, conceptId, selection) {
-    const res = await httpService.post(
+    const res = await apiClient.create(
       `/okf/repos/${encodeURIComponent(repoId)}/concepts/${encodeURIComponent(conceptId)}/pii-accept`,
       selection,
       { timeout: 120000 }
@@ -885,7 +885,7 @@ const repoOkfService = {
    * so the server path is scan-free. Returns the standard action payload.
    */
   async fileActionPii(repoId, conceptId, payload) {
-    const res = await httpService.post(
+    const res = await apiClient.create(
       `/okf/repos/${encodeURIComponent(repoId)}/concepts/${encodeURIComponent(conceptId)}/pii-file-action`,
       payload,
       { timeout: 120000 }
@@ -899,7 +899,7 @@ const repoOkfService = {
    * payload shape as remediatePii.
    */
   async redactWholeFilePii(repoId, conceptId) {
-    const res = await httpService.post(
+    const res = await apiClient.create(
       `/okf/repos/${encodeURIComponent(repoId)}/concepts/${encodeURIComponent(conceptId)}/pii-redact-file`,
       {},
       { timeout: 120000 }
@@ -920,7 +920,7 @@ const repoOkfService = {
    */
   async bulkPiiActionDetached(repoId, action, { onProgress, signal, pollMs = 2000, timeoutMs = 15 * 60 * 1000 } = {}) {
     const base = `/okf/repos/${encodeURIComponent(repoId)}/pii-bulk`;
-    const start = await httpService.post(`${base}/jobs`, { action });
+    const start = await apiClient.create(`${base}/jobs`, { action });
     const job = start && start.data;
     const jobId = job && job.job_id;
     if (!jobId) return { ok: false };
@@ -932,7 +932,7 @@ const repoOkfService = {
     report(job);
     const res = await pollJob({
       fetchDoc: async () => {
-        const r = await httpService.get(`${base}/jobs/${encodeURIComponent(jobId)}`);
+        const r = await apiClient.read(`${base}/jobs/${encodeURIComponent(jobId)}`);
         return r && r.data;
       },
       pollMs,
@@ -982,7 +982,7 @@ const repoOkfService = {
     const path = conceptId ? `${base}/concepts/${encodeURIComponent(conceptId)}/reingest` : `${base}/reingest-failed`;
     // Conditional header like every sibling — an absent actor must not send
     // `x-actor-sub: undefined` (review !622 round 10, #78753).
-    const res = await httpService.post(path, {}, { headers: actor && actor.sub ? { 'x-actor-sub': actor.sub } : {} });
+    const res = await apiClient.create(path, {}, { headers: actor && actor.sub ? { 'x-actor-sub': actor.sub } : {} });
     return res && res.data ? res.data : { ok: false };
   },
 
@@ -1018,7 +1018,7 @@ const repoOkfService = {
    * results[].pii_state and render 'error' as blocking, never as success.
    */
   async scanConceptPii(repoId, conceptId, opts = {}) {
-    const res = await httpService.post(
+    const res = await apiClient.create(
       `/okf/repos/${encodeURIComponent(repoId)}/pii-scan`,
       {
         concepts: [
@@ -1054,7 +1054,7 @@ const repoOkfService = {
    *         422 { details } (body validation)
    */
   async startRepoPiiScan(repoId) {
-    const res = await httpService.post(
+    const res = await apiClient.create(
       `/okf/repos/${encodeURIComponent(repoId)}/pii-scan`,
       { scope: 'concepts' },
       { timeout: 120000, silent: true }
@@ -1079,7 +1079,7 @@ const repoOkfService = {
    * Errors: 404 { error:'PII_SCAN_NOT_FOUND', message }
    */
   async getRepoPiiScan(repoId, scanKey) {
-    const res = await httpService.get(
+    const res = await apiClient.read(
       `/okf/repos/${encodeURIComponent(repoId)}/pii-scan/${encodeURIComponent(scanKey)}`,
       {},
       { silent: true }
@@ -1121,14 +1121,14 @@ export async function fileActionPii(repoId, conceptId, payload) {
 /** The unified Step-7 issue list: per-concept conformance, orphaned concepts,
  * near-duplicate groups, unlinked citations — each with severity + remedy. */
 export async function getValidation(repoId) {
-  const res = await httpService.get(`/okf/repos/${encodeURIComponent(repoId)}/validation`, {}, { silent: true });
+  const res = await apiClient.read(`/okf/repos/${encodeURIComponent(repoId)}/validation`, {}, { silent: true });
   return res && res.data ? res.data : null;
 }
 
 /** CITATION HUB WIRING (#1036): create the Sources page when missing (from
  * the citing pages' own metadata) and link every citing page to it. */
 export async function wireCitations(repoId, hubConceptId) {
-  const res = await httpService.post(
+  const res = await apiClient.create(
     `/okf/repos/${encodeURIComponent(repoId)}/citations/wire`,
     hubConceptId ? { hub_concept_id: hubConceptId } : {},
     { silent: true }
@@ -1139,7 +1139,7 @@ export async function wireCitations(repoId, hubConceptId) {
 /** LINK SUGGESTIONS (#1036 Class A): the LLM proposes which existing concepts
  * an orphaned page references. Read-only — nothing is written on accept-less. */
 export async function suggestLinks(repoId, conceptId) {
-  const res = await httpService.post(
+  const res = await apiClient.create(
     `/okf/repos/${encodeURIComponent(repoId)}/concepts/${encodeURIComponent(conceptId)}/link-suggestions`,
     {},
     { silent: true }
@@ -1150,7 +1150,7 @@ export async function suggestLinks(repoId, conceptId) {
 /** ACCEPT one suggested link: a frontmatter links[] append (born right —
  * survives body saves and feeds the editor projection + the ingest graph). */
 export async function acceptLink(repoId, conceptId, toConceptId, label) {
-  const res = await httpService.post(
+  const res = await apiClient.create(
     `/okf/repos/${encodeURIComponent(repoId)}/concepts/${encodeURIComponent(conceptId)}/links`,
     { to_concept_id: toConceptId, label },
     { silent: true }
@@ -1163,7 +1163,7 @@ export async function acceptLink(repoId, conceptId, toConceptId, label) {
  * Detached server-side (202), so this resolves as soon as the run is armed;
  * poll getTopicLinkRun for progress. */
 export async function startTopicLinks(repoId, dryRun) {
-  const res = await httpService.post(
+  const res = await apiClient.create(
     `/okf/repos/${encodeURIComponent(repoId)}/topic-links`,
     dryRun ? { dry_run: true } : {},
     { silent: true }
@@ -1173,7 +1173,7 @@ export async function startTopicLinks(repoId, dryRun) {
 
 /** The topic-link run state (poll target) — null when the repo never ran one. */
 export async function getTopicLinkRun(repoId) {
-  const res = await httpService.get(`/okf/repos/${encodeURIComponent(repoId)}/topic-links`, {}, { silent: true });
+  const res = await apiClient.read(`/okf/repos/${encodeURIComponent(repoId)}/topic-links`, {}, { silent: true });
   return res && res.data ? res.data.run || null : null;
 }
 

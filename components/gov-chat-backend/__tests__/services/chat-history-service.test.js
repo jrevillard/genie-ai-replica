@@ -34,6 +34,13 @@ jest.mock('../../src/domain/errors', () => ({
       super(msg);
       this.name = 'ForbiddenError';
     }
+  },
+  ValidationError: class ValidationError extends Error {
+    constructor(msg) {
+      super(msg);
+      this.name = 'ValidationError';
+      this.statusCode = 400;
+    }
   }
 }));
 
@@ -448,6 +455,13 @@ describe('ChatHistoryService', () => {
       expect(patch.isStarred).toBe(true);
       expect(patch).not.toHaveProperty('isArchived');
       expect(patch).not.toHaveProperty('title');
+    });
+
+    it('rejects a patch with no accepted field as a typed 400 naming them', async () => {
+      await expect(
+        chatHistoryService.updateConversation('conv-1', { title: null, unknownField: 'x' })
+      ).rejects.toMatchObject({ statusCode: 400, message: expect.stringContaining('title') });
+      expect(mockConversations.update).not.toHaveBeenCalled();
     });
   });
 

@@ -246,6 +246,16 @@ describe('PATCH /api/chat/conversations/:conversationId', () => {
     const response = await authPatch('/api/chat/conversations/conv-1', { title: 'X' });
     expect(response.status).toBe(500);
   });
+
+  it('should answer 400 for a patch with no accepted field', async () => {
+    const { ValidationError } = require('../../src/domain/errors');
+    chatHistoryService.updateConversation.mockRejectedValue(new ValidationError('No valid fields to update'));
+
+    const response = await authPatch('/api/chat/conversations/conv-1', {});
+
+    expect(response.status).toBe(400);
+    expect(response.body.message).toContain('No valid fields');
+  });
 });
 
 // ============================================================

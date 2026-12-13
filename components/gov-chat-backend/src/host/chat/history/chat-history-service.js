@@ -1,6 +1,6 @@
 require('dotenv').config();
 const { logger } = require('../../../../shared-lib');
-const { NotFoundError, ForbiddenError } = require('../../../domain/errors');
+const { NotFoundError, ForbiddenError, ValidationError } = require('../../../domain/errors');
 const { traceQuery } = require('../../../adapters/arangodb/tracing');
 const { pickAllowedFields } = require('../../../domain/chat/history/conversation-fields');
 const { documentKey } = require('../../../adapters/arangodb/document-key');
@@ -357,7 +357,10 @@ class ChatHistoryService {
       // always make the object non-empty and the guard could never fire.
       if (Object.keys(filteredData).length === 0) {
         logger.warn('No valid fields to update');
-        throw new Error('No valid fields to update');
+        // A client mistake, not a fault: name what the endpoint accepts.
+        throw new ValidationError(
+          `No valid fields to update (accepted: ${[...allowedFields, 'categoryId'].join(', ')})`
+        );
       }
 
       // Always update the 'updated' timestamp

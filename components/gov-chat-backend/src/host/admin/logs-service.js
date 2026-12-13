@@ -1,7 +1,7 @@
 // components/gov-chat-backend/src/host/admin/logs-service.js
 //
 // VictoriaLogs single-channel rewrite (T0-T8): every public log API
-// (`getLogsInRange`, `getLogsSummary`, `searchLogs`, `getDebugYesterday`,
+// (`getLogsInRange`, `getLogsSummary`, `searchLogs`, `debugYesterdayLogs`,
 // outages are surfaced as a typed `VlUnavailableError` (503
 // `vl_unreachable`) so the route layer renders the standard
 // `{error, message}` envelope — no silent fallback, no
@@ -1295,18 +1295,6 @@ class LogsService {
     } catch (err) {
       LogsService._vlOrThrow(err);
     }
-  }
-
-  // ------------------------------------------------------------------
-  // Deprecated public method — kept for backward compat
-  // ------------------------------------------------------------------
-
-  /**
-   * Backward-compat alias. Prefer `debugYesterdayLogs()` (matches the
-   * `getDebugYesterday` shape from the route layer).
-   */
-  async getDebugYesterday() {
-    return this.debugYesterdayLogs();
   }
 }
 

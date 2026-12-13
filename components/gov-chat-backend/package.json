@@ -66,13 +66,10 @@
       "^\\.\\./\\.\\./\\.\\./shared-lib/arango-absence$": "<rootDir>/../shared/lib/arango-absence.js"
     },
     "collectCoverageFrom": [
-      "routes/**/*.js",
-      "services/**/*.js",
-      "middleware/**/*.js",
       "src/domain/**/*.js",
       "src/adapters/**/*.js",
       "src/host/**/*.js",
-      "config/**/*.js",
+      "src/ports/**/*.js",
       "../../shared/lib/logger.js",
       "!**/node_modules/**",
       "!**/__tests__/**"

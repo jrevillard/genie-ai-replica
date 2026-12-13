@@ -34,6 +34,15 @@ class ValidationError extends AppError {
 }
 
 /**
+ * An ordinary miss: a 404 the callers answer without an error-grade log.
+ * @param {Error|Object} error
+ * @returns {Boolean}
+ */
+function isNotFound(error) {
+  return isClientError(error) && error.statusCode === 404;
+}
+
+/**
  * True when the error is a typed client outcome (an AppError below 500 —
  * the 404 of an unknown id, the 400 of a malformed payload, the 403 of a
  * denied access): an expected outcome, not a fault.
@@ -48,15 +57,6 @@ class ValidationError extends AppError {
  * @param {Error|Object} error - The caught error.
  * @returns {Boolean} True when the error is an expected client outcome.
  */
-/**
- * An ordinary miss: a 404 the callers answer without an error-grade log.
- * @param {Error|Object} error
- * @returns {Boolean}
- */
-function isNotFound(error) {
-  return isClientError(error) && error.statusCode === 404;
-}
-
 function isClientError(error) {
   return (
     error?.isAppError === true &&

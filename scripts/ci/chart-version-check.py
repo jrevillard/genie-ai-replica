@@ -57,6 +57,7 @@ Exit codes:
      deepens and retries on this code; it is not a verdict.
 """
 
+import functools
 import os
 import subprocess
 import sys
@@ -182,15 +183,15 @@ def branch_fork_point():
             if rc == 0 and base and base != head:
                 candidates.add(base)
             elif rc != 0 and not is_disjoint_root(tip):
-                unreadable.append((tip, ref))
+                unreadable.append(tip)
     if not candidates:
         rc, base = git("merge-base", "HEAD", "origin/main")
         if rc == 0 and base and base != head:
             candidates.add(base)
         elif rc != 0:
-            unreadable.append((None, "origin/main"))
+            unreadable.append(None)
     if not candidates:
-        if unreadable and git("rev-parse", "--is-shallow-repository")[1] == "true":
+        if unreadable and is_shallow():
             # The checkout carries this change's own history — HEAD is
             # not grafted — but the fork point is deeper than the fetch
             # reached. A grafted checkout is the OTHER failure (the
@@ -229,12 +230,12 @@ def branch_fork_point():
     # this change never made (#2396). A candidate that cannot be the
     # closer parent is harmless: its tip is already in HEAD's history,
     # or below the fork point that was read.
-    for tip, _ref in unreadable:
+    for tip in unreadable:
         if tip is not None and (
             is_ancestor(tip, head) or is_ancestor(tip, selected)
         ):
             continue
-        if git("rev-parse", "--is-shallow-repository")[1] == "true":
+        if is_shallow():
             # The checkout carries this change's own history — HEAD is
             # not grafted — so the missing fork point is a depth bound,
             # not a fact about the branch: a deeper fetch resolves it.
@@ -244,6 +245,9 @@ def branch_fork_point():
     return selected
 
 
+# The checkout's shallowness is a fact for the life of this process:
+# nothing here fetches. One git call per fact, not one per question.
+@functools.lru_cache(maxsize=1)
 def shallow_roots():
     """The commits whose parents the checkout does not carry.
 
@@ -265,6 +269,7 @@ def shallow_roots():
         return set()
 
 
+@functools.lru_cache(maxsize=None)
 def resolved(sha):
     """The commit's full SHA, or the input when it does not resolve."""
     rc, full = git("rev-parse", "--verify", f"{sha}^{{commit}}")
@@ -287,7 +292,7 @@ def is_disjoint_root(tip):
         return False
     if len(parents.split()) > 1:
         return False
-    return resolved(tip) not in shallow_roots()
+    return not is_shallow_root(tip)
 
 
 def is_ancestor(candidate, sha):
@@ -295,6 +300,7 @@ def is_ancestor(candidate, sha):
     return git("merge-base", "--is-ancestor", candidate, sha)[0] == 0
 
 
+@functools.lru_cache(maxsize=1)
 def head_is_grafted():
     """True when the checkout carries no history for HEAD itself.
 
@@ -303,7 +309,7 @@ def head_is_grafted():
     the whole history is missing, not the last few commits of it — and
     it keeps the loud failure the grafted checkout already earns.
     """
-    return resolved("HEAD") in shallow_roots()
+    return is_shallow_root("HEAD")
 
 
 def range_is_certified(bound, head):
@@ -326,7 +332,13 @@ def range_is_certified(bound, head):
     return True
 
 
-def ancestry_cut(sha):
+@functools.lru_cache(maxsize=1)
+def is_shallow():
+    """Whether the checkout is shallow (a fact for this process's life)."""
+    return git("rev-parse", "--is-shallow-repository")[1] == "true"
+
+
+def is_shallow_root(sha):
     """True when the commit's own ancestry is cut short (a shallow root).
 
     The diff-base range EXCLUDES the base's ancestors. When that set is
@@ -369,11 +381,11 @@ def chart_commits():
             # history, so a base it does not hold is a commit this
             # repository does not carry (a merge request from a fork,
             # whose base lives in the target project).
-            if git("rev-parse", "--is-shallow-repository")[1] == "true":
+            if is_shallow():
                 return OUT_OF_REACH
             return UNREADABLE
         base = resolved_base
-        if ancestry_cut(base):
+        if is_shallow_root(base):
             # The base's own ancestry is cut: the range would carry the
             # shared history with the target branch (the cross-branch
             # laundering this path exists to prevent), and the read
@@ -382,7 +394,7 @@ def chart_commits():
             # history that is merely too shallow is carried deeper by
             # the job's own deepening, and a checkout that holds the
             # whole history has no cut to recover from.
-            if git("rev-parse", "--is-shallow-repository")[1] == "true":
+            if is_shallow():
                 return OUT_OF_REACH
             return UNREADABLE
         # A merged-result checkout's HEAD is the merge commit: first

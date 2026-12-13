@@ -175,23 +175,18 @@ def _skip_quoted(text, start):
     return len(text)
 
 
-def _dict_call_args(text, start):
-    """The argument text of the `(dict ...)` call that follows `start`.
+def _match_paren(text, opening):
+    """The index of the parenthesis that closes the one at `opening`.
 
-    None when there is no such call. The scan is parenthesis- and
-    quote-aware: a quoted string may hold a closing parenthesis and an
-    argument may itself be a call, so the call's own closing
-    parenthesis is the first one at depth zero outside a string.
+    Parenthesis- and quote-aware: a quoted string may hold a closing
+    parenthesis and a nested call adds its own, so the match is the
+    first `)` at depth zero outside a string. None when it never closes.
     """
-    match = DICT_CALL.match(text, start)
-    if match is None:
-        return None
-    opening = text.rindex("(", start, match.end())
     depth = 0
     index = opening
     while index < len(text):
         char = text[index]
-        if char in '\"`':
+        if char in '"`':
             index = _skip_quoted(text, index)
             continue
         if char == "(":
@@ -199,10 +194,23 @@ def _dict_call_args(text, start):
         elif char == ")":
             depth -= 1
             if depth == 0:
-                # The arguments start after the `dict` keyword.
-                return text[match.end() : index]
+                return index
         index += 1
     return None
+
+
+def _dict_call_args(text, start):
+    """The argument text of the `(dict ...)` call that follows `start`.
+
+    None when there is no such call. The arguments are what the call's
+    own parentheses hold after the `dict` keyword.
+    """
+    match = DICT_CALL.match(text, start)
+    if match is None:
+        return None
+    opening = text.rindex("(", start, match.end())
+    closing = _match_paren(text, opening)
+    return None if closing is None else text[match.end() : closing]
 
 
 def _split_arguments(args):
@@ -225,19 +233,9 @@ def _split_arguments(args):
             index = end
             continue
         if char == "(":
-            depth = 0
-            end = index
-            while end < length:
-                if args[end] in '\"`':
-                    end = _skip_quoted(args, end)
-                    continue
-                if args[end] == "(":
-                    depth += 1
-                elif args[end] == ")":
-                    depth -= 1
-                    if depth == 0:
-                        break
-                end += 1
+            end = _match_paren(args, index)
+            if end is None:
+                end = length - 1
             elements.append(args[index : end + 1])
             index = end + 1
             continue

@@ -77,6 +77,9 @@ function setupService({ cityIndexLoaded = true } = {}) {
   jest.isolateModules(() => {
     service = require('../../src/host/weather/weather-service');
   });
+  // The composition root injects the connector in production; the suite
+  // injects the real adapter here (its axios dependency is mocked above).
+  service.setWeatherProvider(require('../../src/adapters/open-meteo/weather-provider'));
 
   return { service, mockDb, mockWeatherRequests };
 }

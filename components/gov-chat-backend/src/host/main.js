@@ -912,6 +912,12 @@ async function initializeServices() {
         services.adminDashboardService.setSecurityScanService(services.securityScanService);
         logger.debug('AdminDashboardService.setSecurityScanService completed');
       }
+      // WeatherService takes its weather-provider connector from here: the
+      // composition root is the only host file that requires an adapter.
+      if (services.weatherService && typeof services.weatherService.setWeatherProvider === 'function') {
+        services.weatherService.setWeatherProvider(require('../adapters/open-meteo/weather-provider'));
+        logger.debug('WeatherService.setWeatherProvider completed');
+      }
     } catch (error) {
       logger.error('Failed to set service dependencies:', {
         error: error.message,

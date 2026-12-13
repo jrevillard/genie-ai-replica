@@ -10,7 +10,7 @@ const { BUILTIN_ROLES, BUILTIN_ROLE_PREFIX } = require('../../domain/user/keyclo
 const BUILTIN_ROLE_FILTER = `${BUILTIN_ROLES.map((role) => `r != "${role}"`).join(
   ' AND '
 )} AND r NOT LIKE "${BUILTIN_ROLE_PREFIX}%"`;
-// One soft-delete policy for every query below.
+// One soft-delete policy for the admin listings below.
 const NON_DELETED = 'u.deleted != true';
 
 const { escapeLikePattern } = require('./like-pattern');
@@ -29,12 +29,16 @@ const COUNT_NEW_USERS_AQL = `
   )
 `;
 
+// The identity display name: the personal-identification one, else the
+// legacy top-level name.
+const USER_FULLNAME = `HAS(u, "personalIdentification") ? u.personalIdentification.fullName : u.name`;
+
 // The identity fields both listings publish, in one place.
 const USER_IDENTITY_FIELDS = `
       _key: u._key,
       loginName: u.loginName,
       email: u.email,
-      fullName: HAS(u, "personalIdentification") ? u.personalIdentification.fullName : u.name,
+      fullName: ${USER_FULLNAME},
       roles: HAS(u, "roles") ? (FOR r IN u.roles FILTER ${BUILTIN_ROLE_FILTER} RETURN r) : (HAS(u, "role") ? [u.role] : [])`;
 
 const LIST_RECENT_USERS_AQL = `
@@ -116,6 +120,20 @@ function createUserDirectory({ getDb }) {
       }
       const cursor = await getDb().query(LIST_RECENT_USERS_AQL, { limit });
       return cursor.all();
+    },
+
+    async findUserIdentity(userId) {
+      // Deliberately unfiltered by soft-delete: the Inspector resolves the
+      // owner of an existing query, and a hidden owner hides the citation.
+      const [user] = await drain(
+        getDb(),
+        `FOR u IN users
+           FILTER u._key == @userId
+           RETURN { fullName: ${USER_FULLNAME}, email: u.email }`,
+        { userId }
+      );
+      if (!user) return null;
+      return { fullName: user.fullName || null, email: user.email || null };
     },
 
     async searchUsers({ field, term, limit, offset }) {

@@ -44,12 +44,15 @@ def normalize_name(raw: str, *, subject: str = "name") -> str:
     ``subject`` names what was refused — a file NAME or a glob PATTERN —
     so the message tells the model which of the two it got wrong.
     """
+    refusal = _REFUSALS.get(subject)
+    if refusal is None:
+        raise ValueError(f"unknown run-filesystem subject {subject!r} (expected one of {sorted(_REFUSALS)})")
     cleaned = posixpath.normpath(raw.replace("\\", "/")).lstrip("/")
     # A LEADING `..` survives normpath (only a parent with something
     # before it resolves): `../x` stays `../x` and would be keyed outside
     # the virtual root. Any leading parent segment escapes.
     if not cleaned or cleaned == "." or cleaned == ".." or cleaned.startswith("../"):
-        raise ValueError(f"{_REFUSALS[subject]} (got {raw!r})")
+        raise ValueError(f"{refusal} (got {raw!r})")
     return cleaned
 
 

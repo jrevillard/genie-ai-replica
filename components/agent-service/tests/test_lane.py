@@ -358,6 +358,28 @@ def test_the_shutdown_belt_keeps_a_claim_whose_release_failed(monkeypatch):
     asyncio.run(scenario())
 
 
+def test_the_run_end_release_keeps_a_failed_claim_tracked():
+    """The rule is the same on the run-end path: a release write that
+    fails leaves the claim TRACKED, and the shutdown belt retries it.
+
+    The run ends here, not at the drain: the claim that this path failed
+    to release must still be the belt's to release, or the slot stays
+    claimed in the store until the freshness window lapses.
+    """
+
+    async def scenario():
+        db, lane, contexts = await _claimed_lane()
+        _breaking_store(db, failures=1)  # the run-end write fails
+        await contexts[0].__aexit__(None, None, None)  # the run ends
+        assert "0" in lane._held, "the failed run-end release stays tracked"
+        assert db.docs, "the claim doc is still owned in the store"
+        await lane.release_all()  # the belt's second chance
+        assert lane._held == {}, "the successful retry drops the entry"
+        assert db.docs == {}, "the successful retry removed the claim doc"
+
+    asyncio.run(scenario())
+
+
 def test_the_belt_retries_a_failed_release_within_the_drain(monkeypatch):
     """The drain is the LAST chance: the belt retries the failed write
     itself (bounded), so a transient store error does not leave the slot
@@ -399,7 +421,7 @@ def test_the_belt_releases_the_claims_together():
 
         db.execute = execute
         await lane.release_all()
-        assert state["peak"] == 2, "the claims were released one after the other"
+        assert state["peak"] == 2, "the claims were NOT released together"
         assert db.docs == {}, "both claims were released"
         for ctx in contexts:
             await ctx.__aexit__(None, None, None)

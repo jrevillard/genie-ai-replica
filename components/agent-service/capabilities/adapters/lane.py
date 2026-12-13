@@ -76,12 +76,15 @@ _SETTLE_WAIT_S = 10
 # The shutdown belt's retry budget: the drain is the LAST chance to
 # release a claim (the process exits right after it), so a transient store
 # error is retried HERE rather than left to the freshness window. The
-# attempts and the backoff are the belt's; the budget bounds the RETRIES
-# (a store that does not answer is bounded by the pod's stop grace, and
-# the claim it kept falls to the lazy reclaim).
+# attempts and the backoff are the belt's; the budget bounds the RETRIES.
+# It is BELOW the attempts' worst case (the store bounds one call at 10 s,
+# so three attempts would take 30 s): the budget must be able to cut the
+# retries with the shipped configuration, not only in theory. A store that
+# does not answer is bounded by the pod's stop grace, and the claim it kept
+# falls to the lazy reclaim.
 _RELEASE_ATTEMPTS = 3
 _RELEASE_BACKOFF_S = 0.2
-_RELEASE_BUDGET_S = 45
+_RELEASE_BUDGET_S = 20
 
 
 def _unique_constraint(exc: Exception) -> bool:
@@ -404,7 +407,14 @@ class ArangoAdmissionLane:
         past its grace leaves its docs to lazy reclaim."""
         deadline = time.monotonic() + _RELEASE_BUDGET_S
         claims = list(self._held.items())
-        await asyncio.gather(*(self._release_claim(key, owner, deadline) for key, owner in claims))
+        # ``return_exceptions``: one claim's failure must never abandon the
+        # other claims' releases — the belt releases EVERY claim it holds.
+        results = await asyncio.gather(
+            *(self._release_claim(key, owner, deadline) for key, owner in claims), return_exceptions=True
+        )
+        for result in results:
+            if isinstance(result, BaseException):
+                logger.warning("the shutdown release raised for a slot: %s", result)
 
     async def _release_claim(self, key: str, owner: str, deadline: float) -> None:
         """Release one claim, retrying a failed write within the belt's
@@ -428,8 +438,11 @@ class ArangoAdmissionLane:
                 if attempt < _RELEASE_ATTEMPTS and time.monotonic() < deadline:
                     await asyncio.sleep(_RELEASE_BACKOFF_S)
                     continue
-                # The belt's budget is spent: the claim waits for the lazy
-                # reclaim. Every claim still got its FIRST attempt — the
-                # budget bounds the RETRIES.
+                # The claim waits for the lazy reclaim. Every claim still got
+                # its FIRST attempt — the budget bounds the RETRIES. The
+                # reason names which of the two ran out, so a reader
+                # debugging the drain is pointed at the right knob.
+                exhausted = "the attempts ran out" if attempt >= _RELEASE_ATTEMPTS else "the budget is spent"
+                logger.warning("the shutdown release gave up on slot %s (%s)", key, exhausted)
                 return
             return

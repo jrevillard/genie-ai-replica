@@ -2993,6 +2993,8 @@ export default {
         versionSummary: 'Matoleo {n} · jipya zaidi v{latest}'
       },
       publish: {
+        labReadOnlyLead:
+          'Kusoma tu kwenye wizard — marekebisho ya kichwa yako kwenye Testing Lab iliyofunguliwa kutoka kwa mwonekano wa Mhariri.',
         labReadOnlyHint:
           'Testing Lab ya wizard hii ni ya kusoma tu — endesha suite kwa uhuru; zana za marekebisho (kujenga kichwa upya, kufafanua makosa, kufafanua na kupendekeza, mapendekezo ya Advisor, kuhariri lebo zilizozuiwa) ziko kwenye Testing Lab iliyofunguliwa kutoka kwa mwonekano wa Mhariri.',
         frontmatterPending: 'Lebo za frontmatter hazijaandaliwa',

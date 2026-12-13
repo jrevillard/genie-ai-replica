@@ -2893,6 +2893,7 @@ export default {
         versionSummary: '{n} 个版本 · 最新 v{latest}'
       },
       publish: {
+        labReadOnlyLead: '向导内只读 — 头向量调整位于从编辑器视图打开的测试实验室中。',
         labReadOnlyHint:
           '此向导中的测试实验室为只读 — 可自由运行测试套件；修复工具（重建头向量、解释失败、解释与建议、顾问建议、禁用标签编辑）位于从编辑器视图打开的测试实验室中。',
         frontmatterPending: '尚未起草 frontmatter 标签',

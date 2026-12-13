@@ -3011,6 +3011,8 @@ export default {
         versionSummary: 'Mefuta {n} · ea morao-rao v{latest}'
       },
       publish: {
+        labReadOnlyLead:
+          'Ho bala feela wizard ena — litokiso tsa hlooho li Testing Lab e buloeng ho tsoa pono ya Mohariri.',
         labReadOnlyHint:
           'Testing Lab ya wizard ena ke ya ho bala feela — matha li-suite lokang; lisebelisoa tsa lokiso (ho aha hlooho hape, hlalosa mathata, hlalosa le fana ka thuto, litolelo tsa Advisor, litokiso tsa li-tags tse thibetsoeng) lula Testing Lab e buloeng ho tsoa pono ya Mohariri.',
         frontmatterPending: 'Malafrontmatter ha e a ngoloa',

@@ -1056,9 +1056,12 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
           positivePivots: positivePivotsForCall
         });
         const resp = await frontmatterService.vllmChatCompletions([{ role: 'user', content: callPrompt }], {
-          // ~34 tokens per row + JSON overhead, scaled to the chunk — a
-          // fixed budget truncated large asks mid-JSON.
-          maxTokens: Math.min(6000, 500 + 34 * rowsInCall),
+          // #2619 — ~50 MEASURED tokens/row on this prompt family
+          // (granite-4.1-8b: 1894 completion tokens for 41 rows; sibling
+          // repositories ran ~44 and squeaked under the old 34/row
+          // line). 50 closes the JSON on the normal path and repair
+          // stays the safety net for model variance.
+          maxTokens: Math.min(6000, 500 + 50 * rowsInCall),
           temperature: 0.7,
           // #2476 — 5x the effective default call budget (see
           // SUITE_GEN_CALL_BUDGET_MULTIPLIER): the phase budget rides the
@@ -1075,9 +1078,15 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
         const content = choice && choice.message;
         const finishReason = (choice && choice.finish_reason) || null;
         const contentText = content && typeof content.content === 'string' ? content.content : '';
-        const parsed = parseJsonObject(contentText);
         const truncated = finishReason === 'length';
         if (truncated) genTruncatedCalls += 1;
+        // #2619 — a truncation is no longer a whole-call loss: the repair
+        // path (the suggest/validate callers already pass it) cuts the
+        // partial JSON back to the last complete string literal and
+        // closes the brackets. rows_discarded counts only what repair
+        // could NOT recover — a salvaged call is a used response, not a
+        // failure.
+        const parsed = frontmatterService.extractJson(contentText, { repair: truncated });
         if (!parsed) {
           genParseFailures += 1;
           genRowsDiscarded += rowsInCall;
@@ -1088,8 +1097,19 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
             content_length: contentText.length,
             rows_expected: rowsInCall,
             outcome: truncated
-              ? 'truncated at the token budget — the partial JSON was discarded whole'
+              ? 'truncated at the token budget — repair could not salvage the partial JSON'
               : 'unparseable — the whole response was discarded'
+          });
+        } else if (truncated) {
+          // #2619 — the salvage is loud too: the operator sees what the
+          // budget cut and what repair handed back (rows_expected is the
+          // ASK, not the recovered count — the dedupe decides that).
+          logger.info('head-suite.generate.truncation_repaired', {
+            repo_id: repoId,
+            call,
+            finish_reason: finishReason,
+            content_length: contentText.length,
+            rows_expected: rowsInCall
           });
         }
         const before =

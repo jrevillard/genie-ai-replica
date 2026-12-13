@@ -20,6 +20,7 @@ jest.mock('../shared-lib/db-connection-service', () => {
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
 jest.mock('../services/frontmatter-service', () => ({
+  ...jest.requireActual('../services/frontmatter-service'),
   readFrontmatterFromRepoDoc: jest.fn(),
   vllmChatCompletions: jest.fn(),
   teiEmbed: jest.fn()
@@ -5172,5 +5173,77 @@ describe('#2589/#2590 — the truncation was silent and the hollow stall read as
     const suite = await svc.generateSuite('me', { n_positive: 0, n_negative: 2 }, {});
     expect(suite.payload.generation.status).toBeUndefined();
     expect(suite.payload.positive).toHaveLength(0);
+  });
+});
+
+// ===========================================================================
+// #2619 — a truncation is no longer a whole-call loss.
+//
+// !1435 made the truncation LOUD; the rows still died: the budget formula
+// (34 tokens/row) cut every generation call mid-JSON and the raw parse
+// threw the whole response away. Two levers, per the issue: the suite loop
+// adopts the repair path (the suggest/validate callers already pass repair
+// on finish_reason "length" — the salvage cuts back to the last complete
+// string literal and closes the brackets; nothing is invented) and the
+// per-row estimate rises 34 -> 50 so the normal path closes its JSON.
+// rows_discarded counts only what repair could NOT recover.
+describe('#2619 — the truncation is repaired, the budget closes its JSON', () => {
+  const { logger } = require('../shared-lib/logger');
+  const choiceResponse = (finishReason, content) => ({
+    data: { choices: [{ finish_reason: finishReason, message: { content, model: 'test-model' } }] }
+  });
+  const minimalAsk = { n_positive: 3, n_negative: 0, n_negative_random: 0, n_meta: 0, n_near_miss: 0 };
+
+  beforeEach(() => {
+    __mockDb.query.mockResolvedValue({ all: async () => [] });
+  });
+
+  it('a truncation cut after a complete row is REPAIRED: finished rows are minted, not discarded', async () => {
+    // the live shape minus the salvage: JSON cut mid-object after the row's
+    // last complete string literal — the closing braces never arrived
+    frontmatterService.vllmChatCompletions.mockImplementation(async () =>
+      choiceResponse('length', '{"positive": [{"query": "breast cancer screening", "reason": "hit"')
+    );
+    const suite = await svc.generateSuite('me', minimalAsk, {});
+    const g = suite.payload.generation;
+    expect(suite.payload.positive).toHaveLength(1);
+    expect(suite.payload.positive[0].query).toBe('breast cancer screening');
+    // the response was USED — not a parse failure, nothing discarded
+    expect(g.parse_failures).toBe(0);
+    expect(g.rows_discarded).toBe(0);
+    expect(g.truncated_calls).toBeGreaterThan(0);
+    expect(g.status).toBeUndefined();
+    // loud on both arms: no rejection warn, an info line for every salvage
+    expect(logger.warn.mock.calls.filter((c) => c[0] === 'head-suite.generate.call_rejected')).toHaveLength(0);
+    const rep = logger.info.mock.calls
+      .filter((c) => c[0] === 'head-suite.generate.truncation_repaired')
+      .map((c) => c[1]);
+    expect(rep.length).toBeGreaterThan(0);
+    expect(rep[0]).toMatchObject({ finish_reason: 'length', rows_expected: 3 });
+  });
+
+  it('a repair-null truncation (cut mid-string) still loses the rows honestly — repair invents nothing', async () => {
+    frontmatterService.vllmChatCompletions.mockImplementation(async () =>
+      choiceResponse('length', '{"positive": [{"query": "breast cancer scree')
+    );
+    const suite = await svc.generateSuite('me', minimalAsk, {});
+    const g = suite.payload.generation;
+    expect(suite.payload.positive).toHaveLength(0);
+    expect(g.parse_failures).toBeGreaterThan(0);
+    expect(g.rows_discarded).toBeGreaterThan(0);
+    expect(g.status).toBe('failed');
+  });
+
+  it('the per-row budget estimate leaves room for the JSON to close: 50 tokens/row', async () => {
+    frontmatterService.vllmChatCompletions.mockResolvedValue(
+      choiceResponse('stop', '{"positive": [], "keywords": []}')
+    );
+    await svc.generateSuite(
+      'me',
+      { n_positive: 20, n_negative: 0, n_negative_random: 0, n_meta: 0, n_near_miss: 0 },
+      {}
+    );
+    const opts = frontmatterService.vllmChatCompletions.mock.calls[0][1];
+    expect(opts.maxTokens).toBe(500 + 50 * 20); // 1500 — was 1180 at 34/row
   });
 });

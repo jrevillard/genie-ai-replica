@@ -1593,6 +1593,10 @@ module.exports = {
   // Story 1-8 MR-B: shared guided-JSON chat primitive (head-suite-service
   // generates test suites through the same model/retry as tag suggestion).
   vllmChatCompletions,
+  // #2619 — the truncated-JSON salvage (repairTruncatedJson + the bracket
+  // closing) shared by the finish_reason "length" callers: suggest,
+  // validate, and now the suite generation loop.
+  extractJson,
   // reader
   getFrontmatter,
   readFrontmatterFromRepoDoc,

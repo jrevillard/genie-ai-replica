@@ -557,28 +557,34 @@ function createConversationStore({ getDb }) {
 
     async appendMessage({ conversationId, content, sender, timestamp, readStatus, metadata }) {
       const convKey = documentKey(conversationId);
-      // The next sequence is read then written: two concurrent appends can
-      // pick the same number (no unique index on it) -- tracked in #2497.
-      const [latest] = await all(lastMessageOf(aql`${convKey}`));
-      // ?? 0: a legacy row without the field must not poison the sequence to NaN.
-      const latestSequence = latest?.sequence ?? 0;
+      const db = getDb();
+      // The next sequence is read then written: an exclusive lock on the
+      // collection, taken before the read, serializes concurrent appends so
+      // two of them cannot pick the same number (#2497).
+      return inTransaction(db, { exclusive: ['messages'] }, async (trx) => {
+        // LIMIT 1 keeps the read to one batch: inside a step callback only the
+        // first arangojs call carries the transaction id.
+        const latest = await trx.step(() => db.query(lastMessageOf(aql`${convKey}`)).then((cursor) => cursor.next()));
+        // ?? 0: a legacy row without the field must not poison the sequence to NaN.
+        const latestSequence = latest?.sequence ?? 0;
 
-      const saved = await getDb()
-        .collection('messages')
-        .save(
-          {
-            conversationId: convKey,
-            content,
-            timestamp: timestamp || new Date().toISOString(),
-            sender,
-            sequence: latestSequence + 1,
-            readStatus: readStatus ?? true,
-            metadata: metadata || {}
-          },
-          { returnNew: true }
+        const saved = await trx.step(() =>
+          db.collection('messages').save(
+            {
+              conversationId: convKey,
+              content,
+              timestamp: timestamp || new Date().toISOString(),
+              sender,
+              sequence: latestSequence + 1,
+              readStatus: readStatus ?? true,
+              metadata: metadata || {}
+            },
+            { returnNew: true }
+          )
         );
-      // save() answers metadata only; the port promises the stored document.
-      return saved.new;
+        // save() answers metadata only; the port promises the stored document.
+        return saved.new;
+      });
     },
 
     async linkReferenceDocuments({ conversationId, messageId, documents }) {

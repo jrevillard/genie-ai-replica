@@ -7,12 +7,13 @@ const mockPut = jest.fn();
 const mockDelete = jest.fn();
 const mockPatch = jest.fn();
 
-jest.mock('@/services/httpService', () => ({
-  get: (...args) => mockGet(...args),
-  post: (...args) => mockPost(...args),
-  put: (...args) => mockPut(...args),
-  delete: (...args) => mockDelete(...args),
-  patch: (...args) => mockPatch(...args)
+jest.mock('@/adapters/http', () => ({
+  read: (...args) => mockGet(...args),
+  create: (...args) => mockPost(...args),
+  replace: (...args) => mockPut(...args),
+  remove: (...args) => mockDelete(...args),
+  amend: (...args) => mockPatch(...args),
+  urlFor: (path) => '/api' + path
 }));
 
 // Mock keycloakAuthService — file-level import triggers module load
@@ -231,7 +232,7 @@ describe('chatbotService', () => {
 
       expect(controller).toBeInstanceOf(AbortController);
       expect(mockFetch).toHaveBeenCalledWith(
-        'http://localhost:3000/api/queries/stream',
+        '/api/queries/stream',
         expect.objectContaining({
           method: 'POST',
           headers: expect.objectContaining({
@@ -321,7 +322,7 @@ describe('chatbotService', () => {
     });
 
     // #1820 — dead SSO session on the stream path: ONE silent-refresh round
-    // trip, then the httpService escalation contract (login only when the
+    // trip, then the apiClient escalation contract (login only when the
     // stored user is gone/expired). Never a loop.
     describe('#1820 dead-session recovery', () => {
       const okResponse = () => {

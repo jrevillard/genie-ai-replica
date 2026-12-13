@@ -203,17 +203,7 @@ export default {
       try {
         const params = analyticsService.calculateTimeSeriesParams(this.period, this.selectedDate);
 
-        const url = `/api/analytics/timeseries/queries`;
-
-        const response = await fetch(
-          `${url}?interval=${params.interval}&startDate=${params.startDate}&endDate=${params.endDate}`
-        );
-
-        if (!response.ok) {
-          throw new Error(`API request failed with status ${response.status}`);
-        }
-
-        const data = await response.json();
+        const data = await analyticsService.getQueryTimeseries(params);
 
         if (Array.isArray(data) && data.length > 0) {
           this.chartData = data.map((item) => ({

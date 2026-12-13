@@ -27,7 +27,10 @@
  * service, the single owner of that decision.
  */
 
-import httpService from './httpService';
+import { assertApiClient } from '../ports/api-client';
+import httpApiClient from '../adapters/http';
+
+const apiClient = assertApiClient(httpApiClient, ['create', 'read', 'remove']);
 
 function cid(id) {
   return encodeURIComponent(id);
@@ -41,7 +44,7 @@ const evalContextService = {
   async listContexts() {
     if (catalogueCache) return catalogueCache;
     if (catalogueInFlight) return catalogueInFlight;
-    catalogueInFlight = httpService.get('/okf/eval-contexts').then((res) => {
+    catalogueInFlight = apiClient.read('/okf/eval-contexts').then((res) => {
       const items = res && res.data && Array.isArray(res.data.items) ? res.data.items : [];
       catalogueCache = Promise.resolve(items);
       catalogueInFlight = null;
@@ -68,14 +71,14 @@ const evalContextService = {
    * show what was frozen.
    */
   async createContext(payload) {
-    const res = await httpService.post('/okf/eval-contexts', payload);
+    const res = await apiClient.create('/okf/eval-contexts', payload);
     evalContextService.invalidateContexts();
     return res && res.data ? res.data : null;
   },
 
   /** REFRESH a context: re-resolve the same memberships, bump the version. */
   async refreshContext(id) {
-    const res = await httpService.post(`/okf/eval-contexts/${cid(id)}/refresh`);
+    const res = await apiClient.create(`/okf/eval-contexts/${cid(id)}/refresh`);
     evalContextService.invalidateContexts();
     return res && res.data ? res.data : null;
   },
@@ -86,7 +89,7 @@ const evalContextService = {
    * bumps the version.
    */
   async updateContext(id, payload) {
-    const res = await httpService.post(`/okf/eval-contexts/${cid(id)}/update`, payload);
+    const res = await apiClient.create(`/okf/eval-contexts/${cid(id)}/update`, payload);
     evalContextService.invalidateContexts();
     return res && res.data ? res.data : null;
   },
@@ -96,7 +99,7 @@ const evalContextService = {
    * test suite is minted for it.
    */
   async deleteContext(id) {
-    const res = await httpService.delete(`/okf/eval-contexts/${cid(id)}`);
+    const res = await apiClient.remove(`/okf/eval-contexts/${cid(id)}`);
     evalContextService.invalidateContexts();
     return res && res.data ? res.data : null;
   },
@@ -106,7 +109,7 @@ const evalContextService = {
    * carries and how many members it holds.
    */
   async listGroups(q = '') {
-    const res = await httpService.get(`/okf/eval-contexts/groups?q=${encodeURIComponent(q || '')}`);
+    const res = await apiClient.read(`/okf/eval-contexts/groups?q=${encodeURIComponent(q || '')}`);
     return res && res.data && Array.isArray(res.data.items) ? res.data.items : [];
   },
 
@@ -115,7 +118,7 @@ const evalContextService = {
    * anything: the composer sees the union before it commits a name to it.
    */
   async previewContext(payload) {
-    const res = await httpService.post('/okf/eval-contexts/preview', payload);
+    const res = await apiClient.create('/okf/eval-contexts/preview', payload);
     return res && res.data ? res.data : null;
   }
 };

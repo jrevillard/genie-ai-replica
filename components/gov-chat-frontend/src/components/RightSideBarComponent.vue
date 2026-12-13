@@ -191,6 +191,7 @@ import {
 } from '../utils/document-opener.js';
 import { isOkfConceptSource, okfConceptBadge, canBrowseSource } from '../utils/okfCitation.js';
 import notificationService from '../services/notificationService';
+import faqService from '../services/faqService';
 import DsStateDisplay from './ds/StateDisplay.vue';
 import { Files, FileText, HelpCircle, ChevronUp, ChevronDown, Languages, ExternalLink, Library } from '@lucide/vue';
 import DsCard from './ds/Card.vue';
@@ -300,11 +301,7 @@ export default {
       this.faqTranslationFailed = false;
 
       try {
-        const response = await fetch('/FAQ.md');
-        if (!response.ok) {
-          throw new Error('FAQ.md not found');
-        }
-        let markdown = await response.text();
+        let markdown = await faqService.loadFaqMarkdown();
 
         if (this.currentLocale !== 'en') {
           const translated = await this.translateMarkdown(markdown);
@@ -366,39 +363,7 @@ export default {
         return null;
       }
 
-      try {
-        const response = await fetch('/api/translate/markdown', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${authToken}`
-          },
-          body: JSON.stringify({
-            markdown,
-            source_lang: 'en',
-            target_lang: this.currentLocale
-          })
-        });
-
-        if (!response.ok) {
-          throw new Error(`HTTP error! status: ${response.status}`);
-        }
-
-        const data = await response.json();
-        // A translation is a non-empty string. A response that carries
-        // nothing usable is not a translation: it would leave the FAQ empty
-        // (or unreadable) and the user would see an English FAQ they were
-        // told was translated. The caller keeps the English original and
-        // says so.
-        if (typeof data.translated_markdown !== 'string' || data.translated_markdown.length === 0) {
-          console.error('Translation response carried no translated markdown.');
-          return null;
-        }
-        return data.translated_markdown;
-      } catch (error) {
-        console.error('Translation failed:', error);
-        return null;
-      }
+      return faqService.translateMarkdown(markdown, this.currentLocale, authToken);
     },
 
     toggleSidebar() {

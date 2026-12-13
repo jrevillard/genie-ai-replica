@@ -38,7 +38,7 @@ function buildStore() {
 
 const DRAFT = { repo_id: 'r1', name: 'Demo', studio_step: 5 };
 
-/** The shape httpService's response interceptor rejects with. */
+/** The shape apiClient's response interceptor rejects with. */
 function httpError(status, errorCode) {
   return { status, statusText: 'Not Found', data: { error: errorCode }, message: 'boom' };
 }

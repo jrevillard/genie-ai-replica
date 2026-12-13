@@ -1,5 +1,8 @@
 // src/services/userService.js
-import httpService from './httpService';
+import { assertApiClient } from '../ports/api-client';
+import httpApiClient from '../adapters/http';
+
+const apiClient = assertApiClient(httpApiClient, ['create']);
 
 /**
  * Service for user data operations (post-OIDC cleanup).
@@ -17,7 +20,7 @@ class UserService {
    */
   async resetUserData() {
     try {
-      const response = await httpService.post(`${this.userEndpoint}/reset-data`);
+      const response = await apiClient.create(`${this.userEndpoint}/reset-data`);
       return response.data;
     } catch (error) {
       console.error('Error resetting user data:', error);
@@ -31,7 +34,7 @@ class UserService {
    */
   async deleteAccount() {
     try {
-      const response = await httpService.post(`${this.userEndpoint}/delete`);
+      const response = await apiClient.create(`${this.userEndpoint}/delete`);
       return response.data;
     } catch (error) {
       console.error('Error deleting account:', error);

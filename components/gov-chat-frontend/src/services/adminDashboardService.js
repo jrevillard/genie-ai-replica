@@ -1,5 +1,8 @@
 // src/services/adminDashboardService.js
-import httpService from './httpService';
+import { assertApiClient } from '../ports/api-client';
+import httpApiClient from '../adapters/http';
+
+const apiClient = assertApiClient(httpApiClient, ['create', 'read']);
 
 /**
  * Service for managing admin dashboard data
@@ -12,7 +15,7 @@ const adminDashboardService = {
    */
   async getSystemHealth() {
     try {
-      const response = await httpService.get('/admin/system-health');
+      const response = await apiClient.read('/admin/system-health');
       // The backend now provides all necessary metrics directly.
       // The faulty, redundant client-side logic has been removed to fix the error.
       return response.data;
@@ -32,7 +35,7 @@ const adminDashboardService = {
    */
   async getLogs(options = {}) {
     try {
-      return await httpService.get('admin/logs', { params: options });
+      return await apiClient.read('admin/logs', { params: options });
     } catch (error) {
       console.error('Error fetching logs:', error);
       throw error;
@@ -46,7 +49,7 @@ const adminDashboardService = {
    */
   async getUserStats(options = {}) {
     try {
-      const response = await httpService.get('admin/user-stats', { params: options });
+      const response = await apiClient.read('admin/user-stats', { params: options });
       return response.data;
     } catch (error) {
       console.error('Error fetching user stats:', error, {
@@ -68,7 +71,7 @@ const adminDashboardService = {
    */
   async getSecurityMetrics() {
     try {
-      const response = await httpService.get('admin/security-metrics');
+      const response = await apiClient.read('admin/security-metrics');
       return response.data;
     } catch (error) {
       console.error('Error fetching security metrics:', error);
@@ -87,7 +90,7 @@ const adminDashboardService = {
    */
   async getSecurityDetails() {
     try {
-      const response = await httpService.get('/admin/security/last-scan');
+      const response = await apiClient.read('/admin/security/last-scan');
       return response.data;
     } catch (error) {
       console.error('[AdminDashboardService] Error fetching security scan details:', error.message, error.stack);
@@ -102,7 +105,7 @@ const adminDashboardService = {
   async runDiagnostics() {
     try {
       // Get the full response
-      const response = await httpService.post('admin/diagnostics');
+      const response = await apiClient.create('admin/diagnostics');
       // Return only the data payload, as expected by the component
       return response.data;
     } catch (error) {
@@ -117,7 +120,7 @@ const adminDashboardService = {
    */
   async runSecurityScan() {
     try {
-      const response = await httpService.post('/admin/security-scan');
+      const response = await apiClient.create('/admin/security-scan');
       return response.data;
     } catch (error) {
       console.error('[AdminDashboardService] Error running security scan:', error.message, error.stack);
@@ -145,7 +148,7 @@ const adminDashboardService = {
       // wire contract for /admin/* endpoints. Extracting `.data` here was
       // mismatched with the backend wire (pre-MR !343 round-2) and stayed
       // mismatched with the new raw wire (post-fix finding #6b).
-      const response = await httpService.get('/admin/logs/summary', { params: options });
+      const response = await apiClient.read('/admin/logs/summary', { params: options });
       return response;
     } catch (error) {
       console.error('[AdminDashboardService] Error fetching logs summary:', error.message, error.stack);
@@ -191,7 +194,7 @@ const adminDashboardService = {
         ...dateParams,
         includeArchived: true
       };
-      const response = await httpService.get('admin/logs/search', { params: searchParams });
+      const response = await apiClient.read('admin/logs/search', { params: searchParams });
       return response;
     } catch (error) {
       console.error('Error searching logs:', error);
@@ -268,7 +271,7 @@ const adminDashboardService = {
    */
   async searchUsers(options = {}) {
     try {
-      return await httpService.get('admin/users/search', { params: options });
+      return await apiClient.read('admin/users/search', { params: options });
     } catch (error) {
       console.error('Error searching users:', error);
       throw error;
@@ -277,7 +280,7 @@ const adminDashboardService = {
 
   async getQueriesForInspector(options = {}) {
     try {
-      const response = await httpService.get('/admin/queries/inspect', { params: options });
+      const response = await apiClient.read('/admin/queries/inspect', { params: options });
       return response.data;
     } catch (error) {
       console.error('[AdminDashboardService] Error fetching queries for inspector:', error.message);
@@ -287,7 +290,7 @@ const adminDashboardService = {
 
   async getQueryInspectorDetails(queryId) {
     try {
-      const response = await httpService.get(`/admin/queries/inspect/${queryId}`);
+      const response = await apiClient.read(`/admin/queries/inspect/${queryId}`);
       return response.data;
     } catch (error) {
       console.error('[AdminDashboardService] Error fetching query details:', error.message);

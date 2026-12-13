@@ -20,7 +20,10 @@
  * Permissions: tools-admin (matches repo create/ingest).
  */
 
-import httpService from './httpService';
+import { assertApiClient } from '../ports/api-client';
+import httpApiClient from '../adapters/http';
+
+const apiClient = assertApiClient(httpApiClient, ['create']);
 
 const crawlerToOkfService = {
   /**
@@ -54,7 +57,7 @@ const crawlerToOkfService = {
     const headers = actor && actor.sub ? { 'x-actor-sub': actor.sub } : {};
     // silent: true — the dialog/list owns the user-facing error; a raw
     // failure here would otherwise pop a global toast from the interceptor.
-    const created = await httpService.post(
+    const created = await apiClient.create(
       '/okf/repos/convert-from-crawl',
       {
         file_id: fileId,

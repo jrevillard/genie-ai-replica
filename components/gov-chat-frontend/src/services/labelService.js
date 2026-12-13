@@ -1,4 +1,7 @@
-import httpService from './httpService';
+import { assertApiClient } from '../ports/api-client';
+import httpApiClient from '../adapters/http';
+
+const apiClient = assertApiClient(httpApiClient, ['amend', 'create', 'read', 'remove']);
 
 /**
  * Service for handling all label-related API requests to the document repository.
@@ -13,7 +16,7 @@ const labelService = {
    */
   async getLabels(params = {}) {
     try {
-      const response = await httpService.get('/labels', { params });
+      const response = await apiClient.read('/labels', { params });
       return response.data;
     } catch (error) {
       console.error('Error fetching labels:', error);
@@ -31,7 +34,7 @@ const labelService = {
    */
   async createLabel(labelData) {
     try {
-      const response = await httpService.post('/labels', labelData);
+      const response = await apiClient.create('/labels', labelData);
       return response.data;
     } catch (error) {
       console.error('Error creating label:', error);
@@ -47,7 +50,7 @@ const labelService = {
    */
   async updateLabel(labelId, updates) {
     try {
-      const response = await httpService.patch(`/labels/${labelId}`, updates);
+      const response = await apiClient.amend(`/labels/${labelId}`, updates);
       return response.data;
     } catch (error) {
       console.error(`Error updating label ${labelId}:`, error);
@@ -62,7 +65,7 @@ const labelService = {
    */
   async deleteLabel(labelId) {
     try {
-      const response = await httpService.delete(`/labels/${labelId}`);
+      const response = await apiClient.remove(`/labels/${labelId}`);
       return response.data;
     } catch (error) {
       console.error(`Error deleting label ${labelId}:`, error);

@@ -194,6 +194,16 @@ async function flushBundleLog() {
   await new Promise((resolve) => setImmediate(resolve));
 }
 
+/** The mirror write must LAND: the bundle ingestion log is written
+ * fire-and-forget and a failed write is swallowed with a warning — so the
+ * assertion checks that the operator surface RECEIVED the row, not that
+ * the drain tried to write it. */
+function expectMirrorLanded() {
+  const { logger } = require('../shared-lib/logger');
+  const warns = logger.warn.mock.calls.map((c) => String(c[0]));
+  expect(warns.some((m) => m.includes('Bundle ingestion-log mirror failed'))).toBe(false);
+}
+
 /** The drain's POSTs are three different endpoints: the dataprep retract,
  * the dataprep kick and the operator mirror (the bundle ingestion log).
  * The mirror must LAND — an assertion that reads the operator surface must
@@ -2155,38 +2165,66 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
     expect(buckets).toContain('lease_lost');
     expect(buckets).not.toContain('error');
-    // The LOG states the loss too — the counter and the log agree.
-    const errors = logger.error.mock.calls.map((c) => String(c[0]));
-    expect(errors.some((m) => m.includes('the release was refused (the lease was lost)'))).toBe(true);
+    // The LOG states the loss too — the counter and the log agree. The
+    // release refuses with its OWN line (it names the row and the cause),
+    // so the log is never a second copy of the counter.
+    const warns = logger.warn.mock.calls.map((c) => String(c[0]));
+    expect(warns.some((m) => m.includes('the lease was lost'))).toBe(true);
     // And the operator-facing bundle ingestion log states it.
     await flushBundleLog();
     expect(bundleLogMessages().some((m) => m.includes('the release was refused (the lease was lost)'))).toBe(true);
+    expectMirrorLanded();
   });
 
-  test('the dataprep failure reaches the operator surfaces BEFORE the release is attempted', async () => {
-    // The release attempt can stall on an ArangoDB outage (the query timeout
-    // is a minute) and the drain's directive is that EVERY failure reaches
-    // the log — the operator must not wait behind the release.
-    programQueries([JOB]);
-    programPosts({ kick: 'fail' }); // the retract succeeds, the KICK fails
-    // Only the calls THIS cycle makes are compared — the mocks' call history
-    // is the file's, not the cycle's.
-    const logsBefore = logger.error.mock.invocationCallOrder.length;
-    const getsBefore = authedAxios.get.mock.invocationCallOrder.length;
-    const queriesBefore = mockDb.query.mock.invocationCallOrder.length;
-    await worker._processOneJob();
-    const newQueries = mockDb.query.mock.invocationCallOrder.slice(queriesBefore);
-    const newQueryCalls = mockDb.query.mock.calls.slice(queriesBefore);
-    const releaseIdx = newQueryCalls.findIndex((c) =>
-      String((c[0] && c[0].query) || '').includes('worker_claimed_by.nonce ==')
-    );
-    expect(releaseIdx).toBeGreaterThanOrEqual(0);
-    const releaseOrder = newQueries[releaseIdx];
-    // The logger line, and the mirror write that follows it, are issued
-    // before the release is even attempted.
-    expect(logger.error.mock.invocationCallOrder[logsBefore]).toBeLessThan(releaseOrder);
-    expect(authedAxios.get.mock.invocationCallOrder[getsBefore]).toBeLessThan(releaseOrder);
-  });
+  // The three dataprep-failure paths, each with the failure line it emits
+  // and the level it emits it at. The pin covers all three: each one
+  // releases the claim, and each one must state its failure BEFORE it does.
+  const FAILURE_PATHS = [
+    {
+      name: 'the retract',
+      program: () => programPosts({ retract: 'fail' }),
+      line: 'pre-POST retract failed',
+      level: 'warn'
+    },
+    { name: 'the kick', program: () => programPosts({ kick: 'fail' }), line: 'dataprep POST failed', level: 'error' },
+    {
+      name: 'the non-200 kick',
+      program: () => programPosts({ kick: '500' }),
+      line: 'dataprep rejected',
+      level: 'error'
+    }
+  ];
+
+  for (const path of FAILURE_PATHS) {
+    test(`${path.name} failure reaches the operator surfaces BEFORE the release is attempted`, async () => {
+      // The release attempt can stall on an ArangoDB outage (the query timeout
+      // is a minute) and the drain's directive is that EVERY failure reaches
+      // the log — the operator must not wait behind the release.
+      programQueries([JOB]);
+      path.program();
+      // Only the calls THIS cycle makes are compared — the mocks' call history
+      // is the file's, not the cycle's.
+      const logsBefore = logger[path.level].mock.invocationCallOrder.length;
+      const getsBefore = authedAxios.get.mock.invocationCallOrder.length;
+      const queriesBefore = mockDb.query.mock.invocationCallOrder.length;
+      await worker._processOneJob();
+      const newQueries = mockDb.query.mock.invocationCallOrder.slice(queriesBefore);
+      const newQueryCalls = mockDb.query.mock.calls.slice(queriesBefore);
+      const releaseIdx = newQueryCalls.findIndex((c) =>
+        String((c[0] && c[0].query) || '').includes('worker_claimed_by.nonce ==')
+      );
+      expect(releaseIdx).toBeGreaterThanOrEqual(0);
+      const releaseOrder = newQueries[releaseIdx];
+      // The FAILURE line itself — found by its message, not by position: an
+      // unrelated log call earlier in the cycle must not satisfy the pin.
+      const failureIdx = logger[path.level].mock.calls.findIndex((c) => String(c[0]).includes(path.line));
+      expect(failureIdx).toBeGreaterThanOrEqual(0);
+      expect(logger[path.level].mock.invocationCallOrder[logsBefore + failureIdx]).toBeLessThan(releaseOrder);
+      // And the mirror write that follows the failure line is issued before
+      // the release as well.
+      expect(authedAxios.get.mock.invocationCallOrder[getsBefore]).toBeLessThan(releaseOrder);
+    });
+  }
 
   test('a release that LANDS keeps the cycle in its own bucket — no phantom lease loss', async () => {
     // The other half of the counter: a release that landed did what the
@@ -2214,9 +2252,10 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     expect(buckets).not.toContain('error');
     // The operator sees the loss on both surfaces.
     const warns = logger.warn.mock.calls.map((c) => String(c[0]));
-    expect(warns.some((m) => m.includes('the release was refused (the lease was lost)'))).toBe(true);
+    expect(warns.some((m) => m.includes('the lease was lost'))).toBe(true);
     await flushBundleLog();
     expect(bundleLogMessages().some((m) => m.includes('the release was refused (the lease was lost)'))).toBe(true);
+    expectMirrorLanded();
   });
 
   test('an unexecutable release on the retract path reaches the bundle ingestion log', async () => {
@@ -2232,6 +2271,7 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     expect(buckets).not.toContain('lease_lost');
     await flushBundleLog();
     expect(bundleLogMessages().some((m) => m.includes('the claim release could not be executed'))).toBe(true);
+    expectMirrorLanded();
   });
 
   test('a release that could not be EXECUTED (the database is down) is NOT counted as a lost lease', async () => {
@@ -2253,6 +2293,7 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     // And it reaches the operator-facing bundle ingestion log too.
     await flushBundleLog();
     expect(bundleLogMessages().some((m) => m.includes('the claim release could not be executed'))).toBe(true);
+    expectMirrorLanded();
   });
 
   test('a refused non-200 kick release is counted as a LOST lease, not as a plain error', async () => {
@@ -2268,10 +2309,11 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     expect(buckets).toContain('lease_lost');
     expect(buckets).not.toContain('error');
     // The logger line and the bundle ingestion log state the loss.
-    const errors = logger.error.mock.calls.map((c) => String(c[0]));
-    expect(errors.some((m) => m.includes('the release was refused (the lease was lost)'))).toBe(true);
+    const warns = logger.warn.mock.calls.map((c) => String(c[0]));
+    expect(warns.some((m) => m.includes('the lease was lost'))).toBe(true);
     await flushBundleLog();
     expect(bundleLogMessages().some((m) => m.includes('the release was refused (the lease was lost)'))).toBe(true);
+    expectMirrorLanded();
   });
 
   test('a non-200 kick release that LANDS keeps the cycle in its own bucket', async () => {

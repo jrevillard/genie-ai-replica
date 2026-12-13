@@ -623,15 +623,17 @@ async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}
 }
 
 /**
- * What the release did, in the operator-facing words. The logger line and
- * the bundle ingestion log state it next to the counter, so the three
- * surfaces agree on what the cycle did.
+ * What the release did, in the operator-facing words — the bundle ingestion
+ * log's own row, so the operator surface says what the counter says.
  *
- * It is a statement of its OWN, not a decoration on the failure that
- * precedes it: the failure reaches the operator surfaces BEFORE the release
- * is attempted (the attempt can stall on an ArangoDB outage — the query
- * timeout is a minute), and the release's outcome is stated once it is
- * known.
+ * The CONTAINER log states it too, and it does so from the release itself:
+ * a refused release logs the lost lease (naming the row), and a release
+ * that could not be executed logs the unknown write state with the real
+ * cause — the dataprep failure that triggered the cycle is NOT the cause
+ * of a failed release, and the log must not blame it for one.
+ *
+ * Asked for only when the release was not clean: a landed release has
+ * nothing to state.
  * @param {'landed'|'refused'|'unknown'} release
  * @returns {string} the outcome (empty when the release landed)
  */
@@ -1377,10 +1379,10 @@ async function _processOneJob() {
         last_worker_error: `${intent} failed: ${err.message}`.slice(0, 500),
         next_attempt_after: nextAttemptAfter(job.ingest_attempts)
       });
-      // The release's outcome is a SECOND fact, stated on its own line — one
-      // vocabulary, one surface per audience, next to the counter.
+      // The release's outcome is a SECOND fact: the container log states it
+      // from the release itself (the lost lease, named with the row), and
+      // the operator-facing bundle log gets its own row here.
       if (release !== 'landed') {
-        logger.warn(`Ingest worker: ${releaseOutcome(release)} [${conceptId}]`, { concept_id: conceptId });
         writeBundleIngestionLog(job.repo_id, conceptId, 'WARN', 'System', releaseOutcome(release));
       }
       return { outcome: 'retract_failed', concept_id: conceptId };
@@ -1479,9 +1481,11 @@ async function _processOneJob() {
         // was briefly not-ready at worker start.)
         ...(parked ? { next_attempt_after: parked } : {})
       });
-      // The release's outcome is a SECOND fact, stated on its own line.
+      // The release's outcome is a SECOND fact: the container log states it
+      // from the release itself (the lost lease, or the unknown write state
+      // with the real cause — not the dataprep error), and the operator-
+      // facing bundle log gets its own row here.
       if (release !== 'landed') {
-        logger.error(`Ingest worker: ${releaseOutcome(release)}`, { concept_id: conceptId, error: err.message });
         writeBundleIngestionLog(job.repo_id, conceptId, 'ERROR', 'System', releaseOutcome(release));
       }
       return { outcome: 'error', concept_id: conceptId, error: err.message };
@@ -1503,9 +1507,11 @@ async function _processOneJob() {
         last_worker_error: `dataprep status ${kick.status}`.slice(0, 500),
         ...(parked ? { next_attempt_after: parked } : {})
       });
-      // The release's outcome is a SECOND fact, stated on its own line.
+      // The release's outcome is a SECOND fact: the container log states it
+      // from the release itself (the lost lease, or the unknown write state
+      // with the real cause — not the dataprep status), and the operator-
+      // facing bundle log gets its own row here.
       if (release !== 'landed') {
-        logger.error(`Ingest worker: ${releaseOutcome(release)}`, { concept_id: conceptId, status: kick.status });
         writeBundleIngestionLog(job.repo_id, conceptId, 'ERROR', 'System', releaseOutcome(release));
       }
       return { outcome: 'error', concept_id: conceptId, error: `dataprep status ${kick.status}` };

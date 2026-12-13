@@ -180,6 +180,20 @@ describe('Auth guard (DW-119)', () => {
     expect(response.body).toMatchObject({ _key: 'c-1', title: 'Test', messageCount: 0 });
   });
 
+  it('should count the initial message in the created conversation', async () => {
+    chatHistoryService.createConversation.mockResolvedValue({ _key: 'c-1', title: 'Test', messageCount: 0 });
+    chatHistoryService.addMessage.mockResolvedValue({ _key: 'm-1' });
+
+    const response = await authPost('/api/chat/conversations', { title: 'Test', initialMessage: 'hello' });
+
+    expect(response.status).toBe(201);
+    expect(chatHistoryService.addMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'c-1', content: 'hello', sender: 'user' })
+    );
+    // The client renders this body: a stored message must not read as empty.
+    expect(response.body.messageCount).toBe(1);
+  });
+
   it('should return 401 on GET /api/chat/folders without token', async () => {
     const response = await request(app).get('/api/chat/folders');
     expect(response.status).toBe(401);

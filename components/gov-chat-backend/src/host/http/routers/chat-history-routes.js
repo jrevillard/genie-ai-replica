@@ -225,6 +225,10 @@ module.exports = (chatHistoryService) => {
           sender: 'user',
           userId: userId
         });
+        // The response is the client's first render: it must show the stored
+        // message, not an empty conversation. The count comes from the write
+        // above, not from a re-read the background stats touch would race.
+        conversation.messageCount = (conversation.messageCount ?? 0) + 1;
       }
 
       res.status(201).json(conversation);

@@ -5234,6 +5234,22 @@ describe('#2619 — the truncation is repaired, the budget closes its JSON', () 
     expect(g.status).toBe('failed');
   });
 
+  it('a truncated call whose JSON closed COMPLETE parses without repair — no salvage claimed (#2619 review)', async () => {
+    // the cut landed after the closing brace: the greedy regex parses it
+    // on the normal path. The salvage must not take the credit — the
+    // truncation_repaired line names a recovery that never engaged.
+    frontmatterService.vllmChatCompletions.mockImplementation(async () =>
+      choiceResponse('length', '{"positive": [{"query": "the only positive", "reason": "sole"}]}')
+    );
+    const suite = await svc.generateSuite('me', minimalAsk, {});
+    const g = suite.payload.generation;
+    expect(suite.payload.positive).toHaveLength(1);
+    expect(g.truncated_calls).toBeGreaterThan(0);
+    expect(g.parse_failures).toBe(0);
+    expect(g.rows_discarded).toBe(0);
+    expect(logger.info.mock.calls.filter((c) => c[0] === 'head-suite.generate.truncation_repaired')).toHaveLength(0);
+  });
+
   it('the per-row budget estimate leaves room for the JSON to close: 50 tokens/row', async () => {
     frontmatterService.vllmChatCompletions.mockResolvedValue(
       choiceResponse('stop', '{"positive": [], "keywords": []}')

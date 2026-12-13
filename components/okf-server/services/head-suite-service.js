@@ -1080,13 +1080,15 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
         const contentText = content && typeof content.content === 'string' ? content.content : '';
         const truncated = finishReason === 'length';
         if (truncated) genTruncatedCalls += 1;
-        // #2619 — a truncation is no longer a whole-call loss: the repair
-        // path (the suggest/validate callers already pass it) cuts the
-        // partial JSON back to the last complete string literal and
-        // closes the brackets. rows_discarded counts only what repair
-        // could NOT recover — a salvaged call is a used response, not a
-        // failure.
-        const parsed = frontmatterService.extractJson(contentText, { repair: truncated });
+        // #2619 — a truncation is no longer a whole-call loss: when the
+        // normal parse fails on a cut response, the repair path (the
+        // suggest/validate callers already pass it) cuts the partial
+        // JSON back to the last complete string literal and closes the
+        // brackets. rows_discarded counts only what repair could NOT
+        // recover — a salvaged call is a used response, not a failure.
+        let parsed = parseJsonObject(contentText);
+        const salvaged = !parsed && truncated;
+        if (salvaged) parsed = frontmatterService.extractJson(contentText, { repair: true });
         if (!parsed) {
           genParseFailures += 1;
           genRowsDiscarded += rowsInCall;
@@ -1100,7 +1102,7 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
               ? 'truncated at the token budget — repair could not salvage the partial JSON'
               : 'unparseable — the whole response was discarded'
           });
-        } else if (truncated) {
+        } else if (salvaged) {
           // #2619 — the salvage is loud too: the operator sees what the
           // budget cut and what repair handed back (rows_expected is the
           // ASK, not the recovered count — the dedupe decides that).

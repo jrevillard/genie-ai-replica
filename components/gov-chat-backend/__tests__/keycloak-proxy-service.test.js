@@ -59,6 +59,12 @@ jest.mock('../src/host/identity/user-profile-service', () => ({
 }));
 
 const keycloakProxyService = require('../src/host/identity/keycloak-proxy-service');
+// The composition root injects the connector factories in production; the
+// suite injects the real adapters here, over the mock db.
+keycloakProxyService.setStoreFactories({
+  createUserDirectory: require('../src/adapters/arangodb/user-directory').createUserDirectory,
+  createUserDeletionStore: require('../src/adapters/arangodb/user-deletion-store').createUserDeletionStore
+});
 const { dbService } = require('../shared-lib');
 
 function mockCursor(result) {

@@ -4,8 +4,6 @@ const { logger, dbService, erasureTombstoneKey, createClientCredentialsMinter } 
 const { NotFoundError } = require('../../domain/errors');
 const { assertPort } = require('../../domain/port-check');
 const { GOV_PROFILE_SECTIONS } = require('../../domain/user/jit-fields');
-const { createUserDirectory } = require('../../adapters/arangodb/user-directory');
-const { createUserDeletionStore } = require('../../adapters/arangodb/user-deletion-store');
 const userProvisioningService = require('./user-provisioning-service');
 const userProfileService = require('./user-profile-service');
 
@@ -41,27 +39,32 @@ function serviceAccountMinter() {
   return _serviceAccountMinter;
 }
 
-// The connectors of the user-directory and user-deletion-store ports, shape-
-// checked on each build: the Arango handle is a fresh proxy per call, so
-// caching per handle buys nothing.
-const STORE_PORTS = [
-  { key: 'userDirectory', port: 'user-directory', create: createUserDirectory, methods: ['findIdentity'] },
-  {
-    key: 'deletionStore',
-    port: 'user-deletion-store',
-    create: createUserDeletionStore,
-    methods: ['eraseUser', 'removeDuplicatesByIssSub']
+// The connector FACTORIES of the user-directory and user-deletion-store ports
+// are injected by the composition root (main.js) via setStoreFactories. A
+// factory is injected rather than a connector because the Arango handle is
+// resolved per call, and the connector must be built over that handle.
+let storeFactories = null;
+
+/**
+ * Inject the arangodb store connector factories (the composition root does this).
+ * @param {Object} deps
+ * @param {Function} deps.createUserDirectory - user-directory factory
+ * @param {Function} deps.createUserDeletionStore - user-deletion-store factory
+ */
+function setStoreFactories({ createUserDirectory, createUserDeletionStore }) {
+  if (typeof createUserDirectory !== 'function' || typeof createUserDeletionStore !== 'function') {
+    throw new TypeError('KeycloakProxyService: store connector factories must be functions');
   }
-];
+  storeFactories = { createUserDirectory, createUserDeletionStore };
+}
 
 function storesFor(db) {
-  const stores = {};
-  for (const { key, port, create, methods } of STORE_PORTS) {
-    const connector = create({ getDb: () => db });
-    assertPort(connector, port, methods);
-    stores[key] = connector;
-  }
-  return stores;
+  if (!storeFactories) throw new Error('KeycloakProxyService: store connector factories were not injected');
+  const userDirectory = storeFactories.createUserDirectory({ getDb: () => db });
+  assertPort(userDirectory, 'user-directory', ['findIdentity']);
+  const deletionStore = storeFactories.createUserDeletionStore({ getDb: () => db });
+  assertPort(deletionStore, 'user-deletion-store', ['eraseUser', 'removeDuplicatesByIssSub']);
+  return { userDirectory, deletionStore };
 }
 
 // Gov-profile sections and email-adjacent state nulled by the GDPR erasure,
@@ -374,4 +377,5 @@ const keycloakProxyService = {
   }
 };
 
+keycloakProxyService.setStoreFactories = setStoreFactories;
 module.exports = keycloakProxyService;

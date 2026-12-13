@@ -477,9 +477,10 @@ describe('#2203 — the near-dup scan at scale', () => {
   });
 
   test('two eligible rows sharing ONE concept id, split across a page boundary, leave the report partial', async () => {
-    // The unique index on (repo_id, concept_id) is the guard — but it is
-    // ensured at boot (fire-and-forget), so a failed ensure leaves it
-    // missing and a duplicate can exist. The walk's keyset is STRICT
+    // The unique index on (repo_id, concept_id) is the guard — it is
+    // provisioned by the deployment's migrate tier and demanded at boot,
+    // so a running server holds it and only a row that PREDATES it can be
+    // a duplicate. The walk's keyset is STRICT
     // (`concept_id > @last`), so when the pair STRADDLES a page boundary
     // the copy that would fall on the next page is dropped — the row is
     // missed, while the shared id is in readIds either way, so the identity

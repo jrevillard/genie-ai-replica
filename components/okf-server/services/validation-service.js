@@ -397,9 +397,10 @@ const ROWS_PAGE = 400; // rows per load pass — the same page size the dedup lo
  * persistent index: a document whose indexed attribute is missing is
  * indexed as null and uniqueness-checked like any other value), so at
  * most ONE row with a missing concept_id can exist per repository while
- * the index is there — and MORE than one only if the index is missing at
- * all: it is ensured at boot, fire-and-forget, so a failed ensure leaves
- * it absent. Either way, NULL never satisfies the walk's
+ * the index is there. The index is provisioned by the deployment's
+ * migrate tier and DEMANDED at boot (the server refuses to listen
+ * without it), so a running server holds it — a row that predates it is
+ * the only way one gets in. Either way, NULL never satisfies the walk's
  * `concept_id > @last` comparison, so the walk cannot read such a row at
  * all. listEligibleIds below sees it as eligible, and the report says
  * the corpus is partial instead of hiding the gap.
@@ -490,9 +491,10 @@ async function getValidationReport(repo_id) {
     // (Both copies landing in ONE page are both read: the report then
     // covers every row, and 'complete' is the honest verdict — the
     // duplicate itself is what the unique index on
-    // (repo_id, concept_id) guards, when that index is there: it is
-    // ensured at boot, fire-and-forget, and a failed ensure leaves it
-    // missing. This is the belt to its braces.)
+    // (repo_id, concept_id) guards: it is provisioned by the deployment's
+    // migrate tier and demanded at boot, so a running server holds it,
+    // and only a row that predates it can be a duplicate. This is the
+    // belt to its braces.)
     const loadComplete = missed.length === 0 && rows.length >= eligibleIds.length;
     // WHY the report is partial, when it is: an id the walk did not read
     // (a row it cannot read, or one that appeared mid-report), or the

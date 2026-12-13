@@ -127,6 +127,14 @@ beforeEach(() => {
   // Re-require to reset singleton
   jest.isolateModules(() => {
     sessionService = require('../src/host/identity/session-service');
+    // The composition root injects the connector in production; the suite
+    // injects the real adapter here, over the mock db.
+    sessionService.setSessionStore(
+      require('../src/adapters/arangodb/session-store').createSessionStore({
+        getDb: () => mockDb,
+        logger: require('../shared-lib').logger
+      })
+    );
   });
 
   // Reset initialized state so init() can be called in tests
@@ -303,6 +311,12 @@ describe('SessionService', () => {
       process.env.SESSION_EXPIRATION_TIME = '60000'; // 1 minute
       jest.isolateModules(() => {
         sessionService = require('../src/host/identity/session-service');
+        sessionService.setSessionStore(
+          require('../src/adapters/arangodb/session-store').createSessionStore({
+            getDb: () => mockDb,
+            logger: require('../shared-lib').logger
+          })
+        );
       });
       sessionService.initialized = false;
       await sessionService.init();
@@ -314,6 +328,12 @@ describe('SessionService', () => {
       delete process.env.SESSION_EXPIRATION_TIME;
       jest.isolateModules(() => {
         sessionService = require('../src/host/identity/session-service');
+        sessionService.setSessionStore(
+          require('../src/adapters/arangodb/session-store').createSessionStore({
+            getDb: () => mockDb,
+            logger: require('../shared-lib').logger
+          })
+        );
       });
       sessionService.initialized = false;
       await sessionService.init();
@@ -855,16 +875,13 @@ describe('SessionService', () => {
 });
 
 describe('the session-store port shape', () => {
-  it('refuses a connector that misses a port member at init', async () => {
+  it('refuses a connector that misses a port member at injection', async () => {
     await jest.isolateModulesAsync(async () => {
-      const { dbService } = require('../shared-lib');
-      dbService.getConnection.mockResolvedValue(mockDb);
-      const adapter = require('../src/adapters/arangodb/session-store');
-      jest.spyOn(adapter, 'createSessionStore').mockReturnValue({ findActiveSession: jest.fn() });
       const service = require('../src/host/identity/session-service');
-      service.initialized = false;
 
-      await expect(service.init()).rejects.toThrow(/session-store does not implement the port \(findUserSessions\)/);
+      expect(() => service.setSessionStore({ findActiveSession: jest.fn() })).toThrow(
+        /session-store does not implement the port \(findUserSessions\)/
+      );
     });
   });
 });

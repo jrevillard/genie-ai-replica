@@ -870,6 +870,12 @@ async function initializeServices() {
       logReader: require('../adapters/victorialogs/log-reader')
     });
     services.logsService.setLogReader(require('../adapters/victorialogs/log-reader'));
+    require('./identity/session-service').setSessionStore(
+      require('../adapters/arangodb/session-store').createSessionStore({
+        getDb: () => defaultDbConnection,
+        logger
+      })
+    );
 
     // Initialize services with detailed error logging and optional service handling
     logger.info('Initializing services');

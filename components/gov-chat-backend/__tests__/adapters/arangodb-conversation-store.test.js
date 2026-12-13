@@ -72,6 +72,27 @@ describe('adapters/arangodb conversation-store', () => {
     expect(detail).toMatchObject({ _key: 'abc', title: 't' });
   });
 
+  it('grades a missing conversation document as the domain 404', async () => {
+    const db = fakeDb();
+    const error = Object.assign(new Error('document not found'), { name: 'ArangoError', errorNum: 1202, code: 404 });
+    conversations.document.mockRejectedValue(error);
+
+    await expect(createConversationStore({ getDb: () => db }).findConversationDetail('missing')).rejects.toMatchObject({
+      statusCode: 404,
+      cause: error
+    });
+  });
+
+  it('rethrows a real fault from the conversation document read', async () => {
+    const db = fakeDb();
+    // A missing COLLECTION carries a 404 too: only the errorNum separates it
+    // from an absence, and it must stay a fault.
+    const fault = Object.assign(new Error('collection not found'), { name: 'ArangoError', errorNum: 1203, code: 404 });
+    conversations.document.mockRejectedValue(fault);
+
+    await expect(createConversationStore({ getDb: () => db }).findConversationDetail('abc')).rejects.toBe(fault);
+  });
+
   it('puts each query result in its own field', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc' });

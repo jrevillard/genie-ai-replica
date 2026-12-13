@@ -68,7 +68,15 @@ function createConversationStore({ getDb }) {
 
       // The document read first: when the conversation does not exist (a
       // stale link, a typo id) the four queries below would run for nothing.
-      const conversation = await conversations().document(convKey);
+      // A missing document is the domain 404, not the driver's raw error.
+      const conversation = await conversations()
+        .document(convKey)
+        .catch((error) => {
+          if (!isExpectedAbsence(error)) throw error;
+          const absence = new NotFoundError(`Conversation ${convKey} not found`);
+          absence.cause = error;
+          throw absence;
+        });
 
       const [messages, categories, owners, files] = await Promise.all([
         all(aql`

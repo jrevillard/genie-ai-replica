@@ -213,6 +213,20 @@ describe('Auth guard (DW-119)', () => {
 });
 
 // ============================================================
+// GET /api/chat/conversations/:conversationId
+// ============================================================
+describe('GET /api/chat/conversations/:conversationId', () => {
+  it('should answer 404 when the conversation does not exist', async () => {
+    const { NotFoundError } = require('../../src/domain/errors');
+    chatHistoryService.getConversation.mockRejectedValue(new NotFoundError('Conversation missing not found'));
+
+    const response = await authGet('/api/chat/conversations/missing');
+
+    expect(response.status).toBe(404);
+  });
+});
+
+// ============================================================
 // PATCH /api/chat/conversations/:conversationId
 // ============================================================
 describe('PATCH /api/chat/conversations/:conversationId', () => {

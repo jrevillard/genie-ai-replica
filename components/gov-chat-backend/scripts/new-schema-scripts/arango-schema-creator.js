@@ -17,8 +17,8 @@ function assertSharedRule(rule) {
 
 // The duplicate-name rule has ONE home: components/shared/lib
 // (arango-duplicate-name.js), beside the absence class. This script is a
-// STANDALONE CLI — it runs from a checkout
-// (`cd components/gov-chat-backend/scripts/new-schema-scripts`) and from the
+// STANDALONE CLI — it sits in a checkout
+// (components/gov-chat-backend/scripts/new-schema-scripts) and in the
 // backend image, so the shared tree sits at two different depths; the image
 // spelling comes first, the checkout spelling is the fallback (the
 // okf-server script precedent). A DEEP import, not the barrel: the barrel

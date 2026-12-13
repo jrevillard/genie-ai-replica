@@ -214,12 +214,22 @@ function leaseClauses(text, field) {
  * @returns {boolean} true when the clause names the field
  */
 function namesField(clause, field) {
-  let at = clause.indexOf(field);
-  while (at >= 0) {
-    const before = at === 0 ? '' : clause[at - 1];
-    const after = clause[at + field.length] || '';
+  let quote = null;
+  for (let i = 0; i < clause.length; i += 1) {
+    const ch = clause[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      continue;
+    }
+    if (!clause.startsWith(field, i)) continue;
+    const before = i === 0 ? '' : clause[i - 1];
+    const after = clause[i + field.length] || '';
     if (!/[A-Za-z0-9_]/.test(before) && !/[A-Za-z0-9_]/.test(after)) return true;
-    at = clause.indexOf(field, at + field.length);
+    i += field.length - 1;
   }
   return false;
 }
@@ -270,7 +280,9 @@ function statementUpdate(text) {
 
 /**
  * The collection a statement SCANS (its FOR clause) and the one it
- * UPDATES (its UPDATE ... IN clause), whitespace normalized.
+ * UPDATES (its UPDATE ... IN clause), whitespace normalized. They read a
+ * FOR-shaped statement: a LET ... DOCUMENT(...) statement scans a single
+ * document and states no collection to scan.
  *
  * A statement that scans one collection and updates another touches
  * records nobody holds the lease on — and a pin that read the collection

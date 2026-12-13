@@ -540,11 +540,12 @@ describe('the conversion strands', () => {
       seedRepo(mockDb, 'r1', { status: 'queued', started_at: 'T1' });
       // The same hostname:pid as this process — a container restarted in the
       // same pod keeps the identity — but FRESH. The reap predicate is
-      // instance-agnostic: it spares a lease nobody can age away, whoever
-      // holds it. Paired with "the boot sweep reaps a conversion whose lease
-      // is THIS instance's and stale" (same holder, other age), the two
-      // fixtures land on DIFFERENT branches: the lease's AGE decides, not
-      // its holder.
+      // instance-agnostic: it spares a lease that is not yet STALE, whoever
+      // holds it (the re-sweep reaps it once the freshness window elapses).
+      // Paired with "the boot sweep reaps a conversion whose lease is THIS
+      // instance's and stale" (same holder, other age), the two fixtures
+      // land on DIFFERENT branches: the lease's AGE decides, not its
+      // holder.
       mockDb._stores[REPOS].r1.conversion_liveness = {
         instance: runLease.LEASE_INSTANCE,
         at: new Date().toISOString()

@@ -480,10 +480,9 @@ describe('repo-wide CONCEPT PII rescan (the pii_state=error unblock)', () => {
       // The cutoff is a real instant, in the past: a cutoff in the future
       // would spare every stale scan.
       //
-      // The STATEMENT's contract is not re-checked here — the mock pins it
-      // canonically (the sibling test programs the lease-aware sweep, and
-      // a needle on the same statement is satisfied by a clause that is
-      // present but inert). What the needles never covered is the BIND:
+      // The statement's CONTRACT is checked here — the lease-aware mock
+      // refuses a statement whose candidate filter, lease predicate or
+      // lease payload moved. What the contract never covered is the BIND:
       // the value the cutoff carries.
       expect(Date.parse(params.staleBefore)).toBeLessThan(Date.now());
     });

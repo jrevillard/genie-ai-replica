@@ -507,10 +507,16 @@ const userProvisioningService = {
     // update it with iss_sub so the UPSERT below finds and updates it
     // instead of inserting a duplicate.
     if (profile.email) {
+      // The legacy documents are the ones WITHOUT iss_sub — the sparse
+      // unique index on iss_sub does not cover them, so several may share
+      // one email. The pick must be the same document on every run: the
+      // lowest _key (#2603).
       const legacyCursor = await db.query(
         aql`
           FOR u IN users
             FILTER u.email == ${profile.email} AND u.iss_sub == null
+            SORT u._key
+            LIMIT 1
             RETURN u
         `
       );
@@ -553,10 +559,16 @@ const userProvisioningService = {
     }
 
     // Check if user exists and is soft-deleted before upserting
+    // The soft-deleted document is the one the reactivation gate decides
+    // on, and the UPSERT below updates the document the iss_sub index
+    // yields — so the read must be the same document on every run, not
+    // whichever one the store happens to return first (#2603).
     const checkCursor = await db.query(
       aql`
         FOR u IN users
           FILTER u.iss_sub == ${issSub} AND u.deleted == true
+          SORT u._key
+          LIMIT 1
           RETURN u
       `
     );

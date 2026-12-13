@@ -43,7 +43,7 @@
 
 const { createRetrievalConfigConnector } = require('../../adapters/okf/retrieval-config');
 const nodeCrypto = require('crypto');
-const { logger, parsePositiveInt } = require('../../../shared-lib');
+const { logger, parsePositiveInt, parseOkfScopes } = require('../../../shared-lib');
 
 /**
  * Local positive-int env parse (self-contained — no shared-lib symbol touched
@@ -210,46 +210,6 @@ function decodeJwtPayload(bearerHeader) {
   } catch {
     return null;
   }
-}
-
-/**
- * Parse `okf:{tenant}:{repo}:{read|admin}` scopes from a JWT payload — the
- * SAME semantics as components/okf-server middleware/auth.js parseOkfScopes
- * (okf_scopes claim, array or space-joined, then the standard scope claim,
- * then realm ROLE NAMES that ARE scope strings — Story 6-1c group grants;
- * okf:-prefixed entries only; duplicates removed).
- */
-function parseOkfScopes(payload) {
-  const out = [];
-  const seen = new Set();
-  const push = (entry) => {
-    if (typeof entry === 'string' && entry.startsWith('okf:') && !seen.has(entry)) {
-      seen.add(entry);
-      out.push(entry);
-    }
-  };
-  const p = payload || {};
-  if (Array.isArray(p.okf_scopes)) {
-    p.okf_scopes.forEach((el) => {
-      if (typeof el === 'string') el.split(/\s+/).forEach(push);
-      else push(el);
-    });
-  } else if (typeof p.okf_scopes === 'string') {
-    p.okf_scopes.split(/\s+/).forEach(push);
-  }
-  if (typeof p.scope === 'string') {
-    p.scope.split(/\s+/).forEach(push);
-  }
-  // Source 3 (Story 6-1c, DW-428, review 2026-10-29 round 3): realm ROLE
-  // NAMES that ARE scope strings. The okf-server copy folds
-  // `realm_access.roles` in — a user granted a scope-shaped role directly or
-  // through a GROUP carries it there — so this copy must see the same set.
-  // Missing it keyed a role-granted caller as scope-less (`[]`), colliding
-  // with every scope-less caller on the shared authz cache entry.
-  if (p.realm_access && Array.isArray(p.realm_access.roles)) {
-    p.realm_access.roles.forEach(push);
-  }
-  return out;
 }
 
 /**

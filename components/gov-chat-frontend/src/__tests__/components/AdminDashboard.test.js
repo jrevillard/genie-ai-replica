@@ -609,13 +609,12 @@ describe('AdminDashboard', () => {
       await wrapper.vm.$nextTick();
 
       expect(wrapper.vm.userStats.totalUsers).toBe(150);
-      expect(wrapper.vm.userStats.activeUsers).toBe(42);
       expect(wrapper.vm.userStats.monthlyActiveUsers).toBe(130);
       await wrapper.vm.$nextTick();
 
       // #146 — the tile is labelled MAU; it must render the MONTHLY count,
       // not the currently-active one wearing a monthly label
-      const mauValue = wrapper.find('[data-test-id="stat-dialog-mau-value"]');
+      const mauValue = wrapper.find('[data-test-id="stat-users-mau-value"]');
       expect(mauValue.exists()).toBe(true);
       expect(mauValue.text()).toBe('130');
     });

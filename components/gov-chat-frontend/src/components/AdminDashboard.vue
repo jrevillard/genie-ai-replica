@@ -1519,7 +1519,7 @@
                         <span class="stat-label">
                           {{ translate('admin.monthlyActiveUsers', 'Monthly Active Users (MAU)') }}:
                         </span>
-                        <span class="stat-value" data-test-id="stat-dialog-mau-value">{{
+                        <span class="stat-value" data-test-id="stat-users-mau-value">{{
                           userStats.monthlyActiveUsers
                         }}</span>
                       </div>
@@ -1813,8 +1813,7 @@ const blankTrends = () => ({
   uptime: null,
   responseTime: null,
   errorRate: null,
-  activeUsers: null,
-  monthlyActiveUsers: null
+  activeUsers: null
 });
 import { statusKey, statusVariant, displayStatus, normalizeStatus } from '../utils/documentStatus.js';
 import { themeManager } from '../utils/ThemeManager';
@@ -2011,6 +2010,7 @@ export default {
       userStats: {
         totalUsers: 0,
         activeUsers: 0,
+        monthlyActiveUsers: 0,
         newUsers: 0,
         users: []
       },

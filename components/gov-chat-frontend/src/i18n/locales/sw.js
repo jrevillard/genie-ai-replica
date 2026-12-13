@@ -3184,6 +3184,8 @@ export default {
       piiTitle: 'Data za binafsi — kagua kila dhana iliyowekewa alama',
       loading: 'Checking the repository…',
       loadFailed: 'Haikuweza kupakia ripoti ya uthibitishaji.',
+      loadPartial:
+        'Ripoti ya uthibitishaji haikufikilia kila mstari wa kumbukumbu — baadhi ya mistari hawakughaguliwa kamwe.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

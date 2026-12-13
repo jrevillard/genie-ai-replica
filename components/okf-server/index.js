@@ -17,6 +17,27 @@ const okfRoutes = require('./routes/okf-routes');
 const internalRoutes = require('./routes/internal-routes');
 const errorHandler = require('./middleware/error-handler');
 
+/** The authorization derivation — the path the surface limit exempts. */
+const DERIVATION_PATH = '/api/okf/authz/graphs';
+
+/**
+ * Is this request the authorization derivation?
+ *
+ * The exemption is narrow on purpose. The JSON body reader is mounted
+ * BEFORE the authentication, so a body on an unbounded path costs a full
+ * read and parse before the 401 — an unbounded path that accepts a body is
+ * a free denial of service. The derivation is a bodyless GET, so the
+ * exemption covers exactly that: never a request that carries a body, and
+ * never another method.
+ */
+function isDerivationRequest(req) {
+  if (req.method !== 'GET') return false;
+  if (req.path !== DERIVATION_PATH && req.path !== `${DERIVATION_PATH}/`) return false;
+  if (req.headers['transfer-encoding']) return false;
+  const length = Number(req.headers['content-length'] || 0);
+  return !(length > 0);
+}
+
 /**
  * Create an isolated Express app (createApp pattern for testability).
  * @returns {import('express').Express}
@@ -35,7 +56,30 @@ function createApp() {
   // batches legitimately carry tens of MB; the outer nginx already allows
   // client_max_body_size 50m. (10mb 413'd a 200-concept batch — 2026-09-01.)
   app.use(express.json({ limit: '50mb' }));
-  app.use(rateLimit({ windowMs: 15 * 60 * 1000, max: 1000 }));
+  // #2486/#2498 — the surface rate limit.
+  //
+  // WHAT IT PROTECTS: the expensive WRITE surfaces — the 50 MB ingest
+  // batches, the conversions, the crawls. It is a PER-POD budget (the
+  // store is this process's memory): with N replicas behind the Service
+  // the deployment-wide allowance is N x 1000 requests per 15 minutes per
+  // client IP. It is a per-process guard, NOT a fleet-wide SLO.
+  //
+  // WHAT IT DOES NOT PROTECT: the authorization derivation
+  // (GET /api/okf/authz/graphs). The admission critical path calls it
+  // once per agent run, and in-cluster every caller shares ONE bucket
+  // (the proxy's address), so a global budget turned a fleet-scale run
+  // into REFUSED RUNS — the consumer fails closed. The derivation is a
+  // memoized read: it carries no budget of its own, and the ceiling it
+  // sustains is what the ADR's acceptance probe measures (see
+  // scripts/acceptance/probe_okf_authz_qps.py — its numbers are ONE
+  // pod's, not the deployment's).
+  app.use(
+    rateLimit({
+      windowMs: 15 * 60 * 1000,
+      max: 1000,
+      skip: isDerivationRequest
+    })
+  );
   app.use(metricsMiddleware()); // OTel HTTP metrics → OTLP → VictoriaMetrics (MELT)
   app.use((req, res, next) => {
     req.startedAt = Date.now();
@@ -90,7 +134,10 @@ if (require.main === module) {
       ingestWorker.start();
       // (David, 2026-09-04) stale conversions self-heal on EVERY restart —
       // the sweep was lazy (first startConversion) and dead jobs sat in the
-      // UI lanes until someone started a new conversion. Boot-time, one-shot.
+      // UI lanes until someone started a new conversion. The boot sweep is
+      // the one-shot; it arms a ROLLING re-sweep (the lease's consequence:
+      // a peer replica can die later, and only a later sweep closes its
+      // strand — the conversion path has no poll-side reap).
       require('./services/crawl-conversion-service')
         .sweepInterruptedOnce()
         .catch((err) => logger.error('Conversion boot sweep failed (non-fatal)', { error: err.message }));

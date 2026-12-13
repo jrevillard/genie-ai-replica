@@ -1078,7 +1078,7 @@ describe('producer-service — startDocumentsConversion + run', () => {
       expect(arm.patch).toMatchObject({ status: 'failed', code: 'CONVERSION_FAILED' });
       // The strand must not outlive the failure: the sweep closes it — the
       // armed close, ownership-scoped, with the run's OWN failure (not the
-      // sweep's generic "interrupted by server restart").
+      // sweep's generic "interrupted — the holder stopped renewing its lease").
       await crawlConversion.sweepInterruptedOnce();
       const repoDoc = await mockDb.collection('okf_repositories').document(RID);
       expect(repoDoc.conversion.status).toBe('failed');
@@ -1111,8 +1111,10 @@ describe('producer-service — startDocumentsConversion + run', () => {
       const text = typeof q === 'string' ? q : q && q.query;
       // The PROGRESS writes: the conversion MERGE without the close's
       // mergeObjects marker (the close is ownership-scoped and carries the
-      // token in its FILTER, not in its patch).
-      if (text && text.includes('UPDATE doc WITH { conversion') && !(bind && typeof bind.mergeObjects === 'boolean')) {
+      // token in its FILTER, not in its patch). The field is matched WITH
+      // its colon: the lease stamp writes the SIBLING field
+      // (conversion_liveness, #2482), not the conversion record.
+      if (text && text.includes('UPDATE doc WITH { conversion:') && !(bind && typeof bind.mergeObjects === 'boolean')) {
         progressPatches.push(bind && bind.patch);
       }
       return programQueryImpl(q, bind);

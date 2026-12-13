@@ -3208,6 +3208,8 @@ export default {
       piiTitle: 'Datos personales — revise cada concepto marcado',
       loading: 'Checking the repository…',
       loadFailed: 'No se pudo cargar el informe de validación.',
+      loadPartial:
+        'El informe de validación no cubrió todas las filas del repositorio: algunas filas nunca se comprobaron.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

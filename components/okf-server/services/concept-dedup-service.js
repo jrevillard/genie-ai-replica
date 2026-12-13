@@ -33,8 +33,8 @@ const ingestService = require('./ingest-service');
 const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
+const { conceptMetaPages } = require('../lib/concept-meta-loader');
 
-const PAGE = 400; // rows per body-load pass
 const HEAD_CHARS = 24000; // the same prefix projection validation uses
 
 const norm = (s) => String(s || '').trim();
@@ -182,22 +182,19 @@ async function repoVersion(repo_id) {
 }
 
 async function loadDedupRows(repo_id, onProgress) {
-  const db = await dbService.getConnection('default');
   const out = [];
-  let offset = 0;
-  for (;;) {
-    const page = await (
-      await db.query(
-        'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" SORT m.concept_id LIMIT @offset, @page ' +
-          'RETURN { concept_id: m.concept_id, title: m.title, links: m.links, body: m.body, updated_at: m.updated_at }',
-        { r: repo_id, offset, page: PAGE }
-      )
-    ).all();
+  // #2579 — the pages walk the concept_id KEYSET, through the ONE pager the
+  // corpus has (lib/concept-meta-loader.js): an OFFSET page shifts when the
+  // corpus moves under it (a concept written or removed mid-load shifts
+  // every page: a row read twice, or missed), so the dedup panel could
+  // propose or prune a group built from a duplicated (or missing) concept.
+  // The validation loader walked the keyset already; this one now shares it.
+  for await (const page of conceptMetaPages(repo_id, {
+    projection: '{ concept_id: m.concept_id, title: m.title, links: m.links, body: m.body, updated_at: m.updated_at }'
+  })) {
     out.push(...page);
     if (onProgress) onProgress(out.length);
     await yieldNow(); // the event loop breathes between pages
-    if (page.length < PAGE) break;
-    offset += PAGE;
   }
   return out;
 }

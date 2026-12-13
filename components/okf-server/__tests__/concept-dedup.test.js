@@ -222,3 +222,51 @@ describe('runAnalysis — the job carries the analysis result (live finding 2026
     expect(snap.result.concept_count).toBe(2);
   });
 });
+
+describe('the dedup load walks the concept_id keyset, not an offset (#2579)', () => {
+  // The dedup panel and the validation report read the SAME collection with
+  // the SAME filter. The validation loader paged the concept_id KEYSET; the
+  // dedup loader paged OFFSET. An OFFSET page shifts when the corpus moves
+  // under it (a concept written or removed mid-load shifts every page: a
+  // row read twice, or missed), so the panel could propose or prune a group
+  // built from a duplicated (or missing) concept. One pager, one guarantee.
+  // The mock carries no AQL engine, so this is the query's SHAPE contract:
+  // the next page must start after the last id of the previous one.
+  test('the second page starts after the last id of the first', async () => {
+    const { getConnection } = require('../shared-lib/db-connection-service');
+    const page1 = Array.from({ length: 400 }, (_, i) => ({
+      concept_id: `c${String(i).padStart(4, '0')}`,
+      title: 'T',
+      links: [],
+      body: 'x', // under the near-dup length floor: the scan skips the row
+      updated_at: '2026-11-01T00:00:00.000Z'
+    }));
+    const page2 = [{ ...page1[0], concept_id: 'c0400' }];
+    const calls = [];
+    const q = jest.fn(async (query, binds) => {
+      calls.push({ text: String(query), binds });
+      if (String(query).startsWith('LET n')) {
+        return { all: async () => [{ count: 401, stamp: '2026-11-01T00:00:00.000Z' }] };
+      }
+      // the loader's own pages (the version stamp reads the same collection)
+      const pages = calls.filter((c) => c.text.includes('okf_concepts_meta') && !c.text.startsWith('LET n'));
+      return { all: async () => (pages.length === 1 ? page1 : page2) };
+    });
+    getConnection.mockResolvedValue({ query: q });
+
+    const job = service.startAnalysis('repo-keyset');
+    let snap = await service.getAnalysisJob(job.job_id);
+    for (let i = 0; i < 100 && snap && snap.status === 'running'; i += 1) {
+      await new Promise((r) => setTimeout(r, 5));
+      snap = await service.getAnalysisJob(job.job_id);
+    }
+    expect(snap.status).toBe('done');
+
+    const pages = calls.filter((c) => c.text.includes('okf_concepts_meta') && !c.text.startsWith('LET n'));
+    expect(pages.length).toBe(2);
+    expect(pages[1].text).toContain('m.concept_id > @last');
+    expect(pages[1].text).not.toContain('@offset');
+    expect(pages[1].binds.last).toBe('c0399'); // the last id of page 1
+    expect(snap.result.concept_count).toBe(401);
+  });
+});

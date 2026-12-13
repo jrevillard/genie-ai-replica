@@ -118,11 +118,11 @@ class TranslationService {
     logger.info(`[TRANSLATION-SERVICE] Selecting backend: ${translationBackend}`);
 
     try {
-      // Constructed up front: `endpointExplicit` is how a deployment says it
-      // named a GPU API, and the instance is needed on every branch that
-      // resolves to GPU anyway.
-      const gpuBackend = new GpuTranslateBackend();
-      const gpuApiConfigured = Boolean(gpuNodeHost) || gpuBackend.endpointExplicit;
+      // `endpointExplicit` is read without constructing the backend: the
+      // constructor loads the GPU model's language map, which a CPU-only
+      // deployment must never pay (nor be refused by). The instance is built
+      // only on the branches that resolve to GPU.
+      const gpuApiConfigured = Boolean(gpuNodeHost) || GpuTranslateBackend.isEndpointExplicit();
 
       // The policy itself is pure and lives in the domain
       // (src/domain/translation/backend-selection.js); this method only
@@ -134,7 +134,7 @@ class TranslationService {
         // request. A failure propagates: the backend is not optional in
         // `index.js`, so the service refuses to start rather than
         // translating with a model the deployment did not ask for.
-        this.backend = await startBackend(gpuBackend);
+        this.backend = await startBackend(new GpuTranslateBackend());
         this.backendType = 'gpu';
         logger.info(
           `[TRANSLATION-SERVICE] GPU backend selected and initialized (TRANSLATION_BACKEND=${translationBackend}, gpuApiConfigured=${gpuApiConfigured})`
@@ -155,7 +155,6 @@ class TranslationService {
         // (`_resolve_docling_device`). A backend that dies later is a failure
         // to report, not a reason to switch models for the rest of the
         // process's life.
-        //
         // Each backend is assigned only after its init resolves. An instance
         // whose worker never started is not a backend, and `selectBackend`
         // short-circuits on `this.backend` — caching one that failed to
@@ -163,11 +162,16 @@ class TranslationService {
         // process, with the service reporting itself ready.
         try {
           logger.info('[TRANSLATION-SERVICE] Auto mode: Probing GPU backend');
-          this.backend = await startBackend(gpuBackend);
+          this.backend = await startBackend(new GpuTranslateBackend());
           this.backendType = 'gpu';
           logger.info('[TRANSLATION-SERVICE] Auto mode: GPU backend selected');
           return this.backend;
         } catch (gpuError) {
+          // Only "the GPU did not answer" selects the CPU. A TypeError is a
+          // wiring/programming defect (a backend that does not implement the
+          // port, a bad call shape): falling back would hide a real bug behind
+          // a working-looking CPU translation.
+          if (gpuError instanceof TypeError) throw gpuError;
           logger.warn(`[TRANSLATION-SERVICE] Auto mode: GPU unavailable (${gpuError.message}), selecting CPU`);
           this.backend = await startBackend(new CpuTranslateBackend());
           this.backendType = 'cpu';

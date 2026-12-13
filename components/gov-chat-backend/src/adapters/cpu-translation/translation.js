@@ -274,32 +274,39 @@ class CpuTranslateBackend {
     try {
       const startTime = Date.now();
 
-      // Generate unique message ID
+      // Generate unique message ID. Captured in a local: the timeout callback
+      // must address THIS request's entry even after a later translation has
+      // advanced `this.messageId`.
       this.messageId++;
-
-      // Set timeout for this translation (1 hour for large documents)
-      const timeout = setTimeout(() => {
-        if (this.messageQueue.has(this.messageId)) {
-          this.messageQueue.delete(this.messageId);
-        }
-      }, 3600000);
+      const messageId = this.messageId;
 
       // Create a promise for this translation request
       const translationPromise = new Promise((resolve, reject) => {
         // Store the promise callbacks
-        this.messageQueue.set(this.messageId, { resolve, reject });
+        this.messageQueue.set(messageId, { resolve, reject });
 
         // Send translation request to worker (include messageId for response matching)
         this.worker.postMessage({
           type: 'translate',
           data: {
-            messageId: this.messageId,
+            messageId,
             texts,
             sourceCode,
             targetCode
           }
         });
       });
+
+      // Set timeout for this translation (1 hour for large documents). A
+      // request that never answers must fail, not stay pending forever: the
+      // entry is rejected (and removed) so the caller's await returns.
+      const timeout = setTimeout(() => {
+        const pending = this.messageQueue.get(messageId);
+        if (pending) {
+          this.messageQueue.delete(messageId);
+          pending.reject(new Error(`[CPU-BACKEND] Translation timeout after 3600000ms`));
+        }
+      }, 3600000);
 
       // Wait for worker to complete translation (main thread is free!)
       const translatedTexts = await translationPromise.finally(() => clearTimeout(timeout));

@@ -133,7 +133,7 @@ const DASHBOARD_AQL = `
       positivePercentage: totalFeedbackCount > 0 ? (positiveFeedbackCount / totalFeedbackCount) * 100 : 0,
       negativePercentage: totalFeedbackCount > 0 ? (negativeFeedbackCount / totalFeedbackCount) * 100 : 0
     }
-  )
+  )[0]
 
   LET userStatsData = (
     LET activeUsersData = (
@@ -150,7 +150,7 @@ const DASHBOARD_AQL = `
     RETURN {
       activeCount: LENGTH(activeUsersData)
     }
-  )
+  )[0]
 
   LET topQueriesData = (
     FOR a IN ${ANALYTICS_COLLECTION}
@@ -161,6 +161,7 @@ const DASHBOARD_AQL = `
       LET responseTimeData = (
         FOR q IN ${ANALYTICS_COLLECTION}
           FILTER q.type == 'query'
+          FILTER q.timestamp >= @startDate AND q.timestamp <= @endDate
           FILTER q.data.text == queryText
           FILTER q.data.responseTime > 0
           RETURN q.data.responseTime

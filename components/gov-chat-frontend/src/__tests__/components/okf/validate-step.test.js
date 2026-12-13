@@ -150,7 +150,8 @@ describe('OkfStepValidate — the partial load (#2203)', () => {
   it('never reads a partial load as a clean one', async () => {
     // A load that could not read every row of the repository returns an
     // EMPTY issue list: the rows it never read can hide an issue, so the
-    // all-clear must not say "nothing to fix".
+    // all-clear must not say "nothing to fix". With nothing else to
+    // report, the HEADLINE carries the notice — once, not twice.
     const { w } = mountValidate({
       'okf/fetchValidation': () => ({
         ok: true,
@@ -159,8 +160,27 @@ describe('OkfStepValidate — the partial load (#2203)', () => {
     });
     await settle(w);
     expect(w.text()).not.toContain('Looks good. Nothing to fix.');
-    expect(w.find('[data-test-id="okf-validate-load-partial"]').exists()).toBe(true);
     expect(w.text()).toContain('did not cover every row of the repository');
+    expect(w.text().split('did not cover every row of the repository')).toHaveLength(2);
+    expect(w.find('[data-test-id="okf-validate-load-partial"]').exists()).toBe(false);
+  });
+
+  it('shows BOTH partial notices when the scan and the load are both partial', async () => {
+    // The headline carries one sentence; the other partiality must not be
+    // lost because of it. The near-dup notice sits in the paragraph, the
+    // load notice in the headline — each exactly once.
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), near_dup_complete: false, load_complete: false }
+      })
+    });
+    await settle(w);
+    expect(w.text()).not.toContain('Looks good. Nothing to fix.');
+    expect(w.text()).toContain('The near-duplicate scan hit its comparison cap');
+    expect(w.text()).toContain('did not cover every row of the repository');
+    expect(w.find('[data-test-id="okf-validate-near-dup-partial"]').exists()).toBe(true);
+    expect(w.find('[data-test-id="okf-validate-load-partial"]').exists()).toBe(false);
   });
 
   it('shows the partial notice beside the issues when there are some', async () => {

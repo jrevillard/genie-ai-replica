@@ -146,8 +146,13 @@
           "
         />
       </p>
+      <!-- The headline carries ONE sentence; a notice it carries is not
+        repeated here, and a notice it does not carry is stated here. With
+        BOTH partialities and nothing to report, the headline carries the
+        load notice and this paragraph carries the near-dup one: both are
+        visible, neither twice. -->
       <p
-        v-if="nearDupPartial && validationIssues.length > 0"
+        v-if="nearDupPartial && !headlineShowsNearDupNotice"
         class="okf-step-validate__dedup-partial"
         data-test-id="okf-validate-near-dup-partial"
       >
@@ -158,7 +163,11 @@
         appeared while the report was loading) can hide an issue, so the
         list is stated as partial instead of passing it off as the whole
         repository. -->
-      <p v-if="loadPartial" class="okf-step-validate__load-partial" data-test-id="okf-validate-load-partial">
+      <p
+        v-if="loadPartial && !headlineShowsLoadNotice"
+        class="okf-step-validate__load-partial"
+        data-test-id="okf-validate-load-partial"
+      >
         {{ loadPartialNotice }}
       </p>
       <p v-if="validationIssues.length === 0 && !nearDupPartial && !loadPartial" class="okf-step-validate__all-clear">
@@ -622,6 +631,16 @@ export default {
     // hide an issue, so the step must not claim the repository is clean.
     loadPartial() {
       return this.report?.load_complete === false;
+    },
+    // The headline carries ONE sentence. When it carries a partial notice,
+    // the notice paragraph must not repeat it; when it does not (there are
+    // issues to report, or the other partiality took the headline), the
+    // paragraph states it.
+    headlineShowsLoadNotice() {
+      return this.loadPartial && this.validationIssues.length === 0;
+    },
+    headlineShowsNearDupNotice() {
+      return this.nearDupPartial && !this.loadPartial && this.validationIssues.length === 0;
     },
     loadPartialNotice() {
       return this.translate(

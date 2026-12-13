@@ -486,31 +486,38 @@ describe('#2203 — the near-dup scan at scale', () => {
     // missed, while the shared id is in readIds either way, so the identity
     // comparison sees nothing. The count conjunct is what catches it. (Both
     // copies inside ONE page are both read — the companion test below.)
+    //
+    // The mock below is FAITHFUL: it applies the engine's own predicate
+    // (`concept_id > @last`) to a corpus of 401 rows whose last two share
+    // the id 'c0399', so the walk reads 400 rows and the STRICT comparison
+    // drops the copy that would have fallen on the next page. A mock that
+    // simply returned fewer rows would prove the count conjunct alone.
+    const row = (concept_id) => ({
+      concept_id,
+      title: 'T',
+      is_index: false,
+      links: [],
+      issues: [],
+      sources: null,
+      body_head: 'x',
+      body_len: 10
+    });
+    const ids = Array.from({ length: 400 }, (_, i) => `c${String(i).padStart(4, '0')}`);
+    const corpus = [...ids.map(row), row('c0399')]; // 401 rows, the last two share an id
     const prev = db.query.getMockImplementation();
-    db.query.mockImplementation(async (text) => {
+    db.query.mockImplementation(async (text, binds) => {
       if (String(text).includes('eligible_id')) {
-        return { all: async () => [{ eligible_id: 'c1' }, { eligible_id: 'c1' }] };
+        return { all: async () => corpus.map((r) => ({ eligible_id: r.concept_id })) };
       }
-      return {
-        all: async () => [
-          {
-            concept_id: 'c1',
-            title: 'T',
-            is_index: false,
-            links: [],
-            issues: [],
-            sources: null,
-            body_head: 'x',
-            body_len: 10
-          }
-        ]
-      };
+      // the engine's page: the strict predicate, then the page size
+      const page = corpus.filter((r) => r.concept_id > binds.last).slice(0, 400);
+      return { all: async () => page };
     });
     try {
       const report = await validationService.getValidationReport('repo-1');
 
-      expect(report.rows_loaded).toBe(1);
-      expect(report.rows_eligible).toBe(2);
+      expect(report.rows_loaded).toBe(400);
+      expect(report.rows_eligible).toBe(401);
       expect(report.load_complete).toBe(false);
       // Every id WAS read — the gap is in rows, not in ids, and the reason
       // must say so: a consumer reading 'rows_missing' would hunt for an id

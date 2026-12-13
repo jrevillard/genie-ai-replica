@@ -84,6 +84,16 @@ beforeEach(() => {
 
   jest.isolateModules(() => {
     service = require('../../src/host/admin/database-operations-service');
+    // The composition root injects the connectors in production; the suite
+    // injects the real adapters here, over the mock db.
+    service.setConnectors({
+      collectionUsage: require('../../src/adapters/arangodb/collection-usage').createCollectionUsage({
+        getDb: () => mockDb
+      }),
+      maintenance: require('../../src/adapters/arangodb/database-maintenance').createDatabaseMaintenance({
+        getDb: () => mockDb
+      })
+    });
   });
   service.initialized = false;
 });

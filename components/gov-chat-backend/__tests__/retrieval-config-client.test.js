@@ -115,6 +115,14 @@ beforeEach(() => {
   // Required AFTER resetModules so the test's axios binding is the same
   // instance the freshly-loaded client module captured.
   client = require('../src/host/chat/retrieval-config-client');
+  // The composition root injects the connector in production; the suite
+  // injects the real adapter here (its axios dependency is mocked).
+  client.setConnector(
+    require('../src/adapters/okf/retrieval-config').createRetrievalConfigConnector({
+      baseUrl: client.OKF_SERVER_URL,
+      timeoutMs: client.REQUEST_TIMEOUT_MS
+    })
+  );
   axios = require('axios');
   axios.get.mockReset();
 });
@@ -426,6 +434,12 @@ describe('retrieval-config-client (Story 1.1)', () => {
       process.env.OKF_RETRIEVAL_CONFIG_TTL_MS = String(LONG_TTL_MS);
       jest.resetModules();
       const loaded = require('../src/host/chat/retrieval-config-client');
+      loaded.setConnector(
+        require('../src/adapters/okf/retrieval-config').createRetrievalConfigConnector({
+          baseUrl: loaded.OKF_SERVER_URL,
+          timeoutMs: loaded.REQUEST_TIMEOUT_MS
+        })
+      );
       const axiosLong = require('axios');
       axiosLong.get.mockReset();
       return { loaded, axiosLong };
@@ -840,6 +854,12 @@ describe('retrieval-config-client (Story 1.1)', () => {
       else process.env[VAR] = value;
       jest.resetModules();
       const loaded = require('../src/host/chat/retrieval-config-client');
+      loaded.setConnector(
+        require('../src/adapters/okf/retrieval-config').createRetrievalConfigConnector({
+          baseUrl: loaded.OKF_SERVER_URL,
+          timeoutMs: loaded.REQUEST_TIMEOUT_MS
+        })
+      );
       const { logger: caseLogger } = require('../shared-lib');
       const caseAxios = require('axios');
       caseAxios.get.mockReset();

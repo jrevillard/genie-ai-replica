@@ -1,12 +1,10 @@
 const fs = require('fs').promises;
 const path = require('path');
 const { logger, dbService, formatSize } = require('../../../shared-lib');
-const { createCollectionUsage } = require('../../adapters/arangodb/collection-usage');
-const { createDatabaseMaintenance } = require('../../adapters/arangodb/database-maintenance');
 const { assertPort } = require('../../domain/port-check');
 
 class DatabaseOperationsService {
-  constructor() {
+  constructor({ collectionUsage = null, maintenance = null } = {}) {
     this.backupDir = process.env.BACKUP_DIR || path.join(process.cwd(), 'database_backups');
     this.maxBackups = parseInt(process.env.MAX_BACKUPS || '5', 10);
     this.backupFormat = process.env.BACKUP_FORMAT || 'json';
@@ -14,12 +12,27 @@ class DatabaseOperationsService {
     this.appName = process.env.APP_NAME || 'huduma';
     this.db = null;
     this.initialized = false;
-    // Wired once, shape-checked here (the hexagon's rule).
-    this.collectionUsage = createCollectionUsage({ getDb: () => this.db });
-    assertPort(this.collectionUsage, 'collectionUsage', ['summarizeCollectionUsage']);
-    this.maintenance = createDatabaseMaintenance({ getDb: () => this.db });
-    assertPort(this.maintenance, 'maintenance', ['probeConnection', 'streamCollectionDocuments']);
+    // The connectors are injected by the composition root (main.js):
+    // setConnectors at boot, or the constructor's deps. Shape-checked at
+    // the injection point (the hexagon's rule).
+    this.collectionUsage = collectionUsage;
+    this.maintenance = maintenance;
+    if (this.collectionUsage) assertPort(this.collectionUsage, 'collectionUsage', ['summarizeCollectionUsage']);
+    if (this.maintenance) assertPort(this.maintenance, 'maintenance', ['probeConnection', 'streamCollectionDocuments']);
     logger.info('DatabaseOperationsService constructor called');
+  }
+
+  /**
+   * Inject the arangodb connectors (the composition root does this).
+   * @param {Object} deps
+   * @param {Object} deps.collectionUsage - collection-usage adapter
+   * @param {Object} deps.maintenance - database-maintenance adapter
+   */
+  setConnectors({ collectionUsage, maintenance }) {
+    assertPort(collectionUsage, 'collectionUsage', ['summarizeCollectionUsage']);
+    assertPort(maintenance, 'maintenance', ['probeConnection', 'streamCollectionDocuments']);
+    this.collectionUsage = collectionUsage;
+    this.maintenance = maintenance;
   }
 
   async init() {
@@ -54,6 +67,7 @@ class DatabaseOperationsService {
 
   async _testConnection() {
     try {
+      if (!this.maintenance) throw new Error('database-maintenance connector was not injected');
       await this.maintenance.probeConnection();
       logger.info('Database connection tested successfully');
     } catch (error) {

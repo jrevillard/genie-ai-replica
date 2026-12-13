@@ -44,6 +44,7 @@ function mountService() {
   let service;
   jest.isolateModules(() => {
     service = require('../../src/host/admin/logs-service');
+    service.setLogReader(require('../../src/adapters/victorialogs/log-reader'));
     service.initialized = false;
     service.setVictoriaLogsClient(mockVlClient);
   });

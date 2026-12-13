@@ -6,9 +6,33 @@ const { logger, dbService, erasureTombstoneKey } = require('../../../shared-lib'
 // The canonical ArangoDB absence rule, kept as its own import: it is a pure
 // predicate with no dependency on the barrel's heavy members.
 const { isExpectedAbsence } = require('../../../shared-lib/arango-absence');
-const { createRedisCacheClient } = require('../../adapters/redis/cache-client');
-const userDeletionStoreAdapter = require('../../adapters/arangodb/user-deletion-store');
-const userProvisioningStoreAdapter = require('../../adapters/arangodb/user-provisioning-store');
+// The connector factories (redis cache-client, user-deletion-store,
+// user-provisioning-store) are injected by the composition root (main.js)
+// via setAdapterFactories.
+let _adapterFactories = null;
+
+/**
+ * Inject the connector factories (the composition root does this).
+ * @param {Object} deps
+ * @param {Function} deps.createRedisCacheClient
+ * @param {Function} deps.createUserDeletionStore
+ * @param {Function} deps.createUserProvisioningStore
+ */
+function setAdapterFactories({ createRedisCacheClient, createUserDeletionStore, createUserProvisioningStore }) {
+  for (const [name, fn] of Object.entries({
+    createRedisCacheClient,
+    createUserDeletionStore,
+    createUserProvisioningStore
+  })) {
+    if (typeof fn !== 'function') throw new TypeError(`UserProvisioningService: ${name} must be a function`);
+  }
+  _adapterFactories = { createRedisCacheClient, createUserDeletionStore, createUserProvisioningStore };
+}
+
+function adapterFactories() {
+  if (!_adapterFactories) throw new Error('UserProvisioningService: connector factories were not injected');
+  return _adapterFactories;
+}
 const keycloakAuthService = require('../../../shared-lib/keycloak-auth-service');
 
 /**
@@ -98,7 +122,7 @@ let _deletionStores = new WeakMap();
 function deletionStoreFor(db) {
   let store = _deletionStores.get(db);
   if (!store) {
-    store = userDeletionStoreAdapter.createUserDeletionStore({ getDb: () => db });
+    store = adapterFactories().createUserDeletionStore({ getDb: () => db });
     assertPort(store, 'user-deletion-store', USER_DELETION_STORE_METHODS);
     _deletionStores.set(db, store);
   }
@@ -115,7 +139,7 @@ let _provisioningStores = new WeakMap();
 function provisioningStoreFor(db) {
   let store = _provisioningStores.get(db);
   if (!store) {
-    store = userProvisioningStoreAdapter.createUserProvisioningStore({ getDb: () => db });
+    store = adapterFactories().createUserProvisioningStore({ getDb: () => db });
     assertPort(store, 'user-provisioning-store', USER_PROVISIONING_STORE_METHODS);
     _provisioningStores.set(db, store);
   }
@@ -240,7 +264,7 @@ function evictLocal(issSub) {
  * erasure path), it only degrades the other replicas to the TTL bound.
  */
 function createPublisher() {
-  const publisher = createRedisCacheClient();
+  const publisher = adapterFactories().createRedisCacheClient();
   publisher.on('error', (err) => {
     logger.warn('[UserProvisioning] Invalidation publisher error', { error: err.message });
   });
@@ -360,12 +384,12 @@ const userProvisioningService = {
     // database's state, on an inert handle: a connector missing a port member
     // fails here, not at the first request.
     assertPort(
-      userDeletionStoreAdapter.createUserDeletionStore({ getDb: () => null }),
+      adapterFactories().createUserDeletionStore({ getDb: () => null }),
       'user-deletion-store',
       USER_DELETION_STORE_METHODS
     );
     assertPort(
-      userProvisioningStoreAdapter.createUserProvisioningStore({ getDb: () => null }),
+      adapterFactories().createUserProvisioningStore({ getDb: () => null }),
       'user-provisioning-store',
       USER_PROVISIONING_STORE_METHODS
     );
@@ -408,7 +432,7 @@ const userProvisioningService = {
       // start still delivers broadcasts — and once subscribed, ioredis
       // auto-resubscribes after every reconnect. A rejected subscribe here
       // would permanently silence reception until the next boot.
-      _subscriber = createRedisCacheClient({
+      _subscriber = adapterFactories().createRedisCacheClient({
         enableOfflineQueue: true,
         maxRetriesPerRequest: null
       });
@@ -724,4 +748,5 @@ const userProvisioningService = {
   }
 };
 
+userProvisioningService.setAdapterFactories = setAdapterFactories;
 module.exports = userProvisioningService;

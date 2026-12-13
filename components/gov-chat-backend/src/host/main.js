@@ -12,7 +12,7 @@ const fs = require('fs');
 const swaggerJsdoc = require('swagger-jsdoc');
 const swaggerUi = require('swagger-ui-express');
 const { logger, dbService, securityHeaders, SecurityMiddleware } = require('../../shared-lib');
-const { keycloakAuthMiddleware } = require('./http/middleware/keycloak-auth-middleware');
+const { keycloakAuthMiddleware, setTokenVerifier } = require('./http/middleware/keycloak-auth-middleware');
 const metricsMiddlewareFactory = require('../../shared-lib/metrics-middleware');
 
 // Validate shared-lib imports
@@ -734,6 +734,15 @@ async function initializeServices() {
     throw error;
   }
 
+  // UserProvisioningService is initialized below (schema/index work) and is
+  // also required by the auth middleware, so its connector factories are
+  // injected before anything uses it.
+  require('./identity/user-provisioning-service').setAdapterFactories({
+    createRedisCacheClient: require('../adapters/redis/cache-client').createRedisCacheClient,
+    createUserDeletionStore: require('../adapters/arangodb/user-deletion-store').createUserDeletionStore,
+    createUserProvisioningStore: require('../adapters/arangodb/user-provisioning-store').createUserProvisioningStore
+  });
+
   const services = {};
 
   // Import services individually with error handling
@@ -836,6 +845,96 @@ async function initializeServices() {
     const chatHistoryDb = defaultDbConnection;
     const { createChatHistory } = require('../adapters/arangodb/chat-history');
     services.chatHistoryService.setConnector(createChatHistory({ getDb: () => chatHistoryDb }));
+    services.chatHistoryService.setHelpers({
+      documentKey: require('../adapters/arangodb/document-key').documentKey
+    });
+
+    // ServiceCategoryService's connector must be in place before its init()
+    // runs in the loop below: the composition root builds it from the handle
+    // the pre-initialization test already resolved.
+    services.serviceCategoryService.setCatalogStore(
+      require('../adapters/arangodb/catalog-store').createCatalogStore({ getDb: () => defaultDbConnection })
+    );
+    services.analyticsService.setAnalyticsStore(
+      require('../adapters/arangodb/analytics-store').createAnalyticsStore({ getDb: () => defaultDbConnection })
+    );
+    services.queryService.setLlmChat(require('../adapters/opea/llm-chat'));
+    services.translationService.setAdapterDeps({
+      createRedisCacheClient: require('../adapters/redis/cache-client').createRedisCacheClient,
+      CpuTranslateBackend: require('../adapters/cpu-translation/translation'),
+      GpuTranslateBackend: require('../adapters/vllm/translation')
+    });
+    services.queryService.setScopeCatalog(
+      require('../adapters/arangodb/scope-catalog').createScopeCatalog({ getDb: () => defaultDbConnection })
+    );
+    services.queryService.setQueryDiscovery(
+      require('../adapters/arangodb/query-discovery').createQueryDiscovery({ getDb: () => defaultDbConnection })
+    );
+    services.queryService.setQueryStore(
+      require('../adapters/arangodb/query-store').createQueryStore({ getDb: () => defaultDbConnection })
+    );
+    services.queryService.setUserDirectory(
+      require('../adapters/arangodb/user-directory').createUserDirectory({ getDb: () => defaultDbConnection })
+    );
+    services.queryService.setQueryEdges(
+      require('../adapters/arangodb/query-edges').createQueryEdges({ getDb: () => defaultDbConnection })
+    );
+    services.queryService.setConversationStore(
+      require('../adapters/arangodb/conversation-store').createConversationStore({ getDb: () => defaultDbConnection })
+    );
+    services.databaseOperationsService.setConnectors({
+      collectionUsage: require('../adapters/arangodb/collection-usage').createCollectionUsage({
+        getDb: () => defaultDbConnection
+      }),
+      maintenance: require('../adapters/arangodb/database-maintenance').createDatabaseMaintenance({
+        getDb: () => defaultDbConnection
+      })
+    });
+    services.adminDashboardService.setConnectors({
+      collectionUsage: require('../adapters/arangodb/collection-usage').createCollectionUsage({
+        getDb: () => defaultDbConnection
+      }),
+      activeUsers: require('../adapters/arangodb/active-users').createActiveUsers({
+        getDb: () => defaultDbConnection
+      }),
+      userDirectory: require('../adapters/arangodb/user-directory').createUserDirectory({
+        getDb: () => defaultDbConnection
+      }),
+      analyticsStore: require('../adapters/arangodb/analytics-store').createAnalyticsStore({
+        getDb: () => defaultDbConnection
+      }),
+      logReader: require('../adapters/victorialogs/log-reader')
+    });
+    services.logsService.setLogReader(require('../adapters/victorialogs/log-reader'));
+    // The auth middleware is mounted onto the app after this runs, so the
+    // verifier is in place before the first request.
+    setTokenVerifier(require('../adapters/keycloak/token-verifier').createTokenVerifier());
+    const retrievalConfigClient = require('./chat/retrieval-config-client');
+    retrievalConfigClient.setConnector(
+      require('../adapters/okf/retrieval-config').createRetrievalConfigConnector({
+        baseUrl: retrievalConfigClient.OKF_SERVER_URL,
+        timeoutMs: retrievalConfigClient.REQUEST_TIMEOUT_MS
+      })
+    );
+    require('./identity/keycloak-proxy-service').setStoreFactories({
+      createUserDirectory: require('../adapters/arangodb/user-directory').createUserDirectory,
+      createUserDeletionStore: require('../adapters/arangodb/user-deletion-store').createUserDeletionStore
+    });
+    services.userProfileService.setConnectors({
+      fileStore: require('../adapters/local-fs/file-store').createFileStore({
+        uploadDir: services.userProfileService.uploadDir,
+        logger
+      }),
+      profileStore: require('../adapters/arangodb/user-profile-store').createUserProfileStore({
+        getDb: () => defaultDbConnection
+      })
+    });
+    require('./identity/session-service').setSessionStore(
+      require('../adapters/arangodb/session-store').createSessionStore({
+        getDb: () => defaultDbConnection,
+        logger
+      })
+    );
 
     // Initialize services with detailed error logging and optional service handling
     logger.info('Initializing services');
@@ -911,6 +1010,16 @@ async function initializeServices() {
       ) {
         services.adminDashboardService.setSecurityScanService(services.securityScanService);
         logger.debug('AdminDashboardService.setSecurityScanService completed');
+      }
+      // WeatherService takes its weather-provider connector from here: the
+      // composition root is the only host file that requires an adapter.
+      if (services.weatherService && typeof services.weatherService.setWeatherProvider === 'function') {
+        services.weatherService.setWeatherProvider(require('../adapters/open-meteo/weather-provider'));
+        logger.debug('WeatherService.setWeatherProvider completed');
+      }
+      if (services.securityScanService && typeof services.securityScanService.setHttpProbe === 'function') {
+        services.securityScanService.setHttpProbe(require('../adapters/self-probe/http-client'));
+        logger.debug('SecurityScanService.setHttpProbe completed');
       }
     } catch (error) {
       logger.error('Failed to set service dependencies:', {

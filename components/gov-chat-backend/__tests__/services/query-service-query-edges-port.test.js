@@ -26,14 +26,11 @@ describe('QueryService query-edges port', () => {
     jest.unmock('../../src/adapters/arangodb/conversation-store');
   });
 
-  it('init rejects a connector missing a port method', async () => {
-    jest.doMock('../../src/adapters/arangodb/query-edges', () => ({
-      createQueryEdges: () => ({ findStickyGraphs: jest.fn() })
-    }));
+  it('setQueryEdges rejects a connector missing a port method', () => {
     const service = require('../../src/host/chat/query-service');
-    const { dbService } = require('../../shared-lib');
-    dbService.getConnection.mockResolvedValue({});
-    await expect(service.init()).rejects.toThrow(/query-edges does not implement the port \(upsertCategoryEdge\)/);
+    expect(() => service.setQueryEdges({ findStickyGraphs: jest.fn() })).toThrow(
+      /query-edges does not implement the port \(upsertCategoryEdge\)/
+    );
   });
 
   it('loads the sticky set through the connector', async () => {

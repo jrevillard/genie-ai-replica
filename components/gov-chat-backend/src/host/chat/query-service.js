@@ -40,8 +40,9 @@ const QUERY_EDGES_METHODS = ['findStickyGraphs', 'upsertCategoryEdge', 'removeQu
 class QueryService {
   constructor() {
     this.dbService = dbService; // Store the service reference instead of the promise
-    this.llmChat = require('../../adapters/opea/llm-chat'); // the llm-chat port's connector, injectable
-    assertPort(this.llmChat, 'llm-chat', ['chat']);
+    // The llm-chat port's connector is injected by the composition root
+    // (main.js) via setLlmChat.
+    this.llmChat = null;
     this.db = null;
     this.scopeCatalog = null;
     this.queryDiscovery = null;
@@ -53,6 +54,55 @@ class QueryService {
     this.chatHistoryService = null; // Will be set via dependency injection
     this.initialized = false;
     logger.info('QueryService constructor called');
+  }
+
+  /**
+   * Inject the llm-chat connector (the composition root does this).
+   * @param {Object} connector - the opea llm-chat adapter
+   */
+  setLlmChat(connector) {
+    assertPort(connector, 'llm-chat', ['chat']);
+    this.llmChat = connector;
+  }
+
+  /**
+   * Inject the arangodb store connectors (the composition root does this
+   * before init). Each is shape-checked here, at the injection point.
+   */
+  setScopeCatalog(connector) {
+    assertPort(connector, 'scope-catalog', ['resolveCategoryId', 'resolveServiceIds']);
+    this.scopeCatalog = connector;
+  }
+
+  setQueryDiscovery(connector) {
+    assertPort(connector, 'query-discovery', [
+      'findSavedQueries',
+      'findSimilarQueries',
+      'findPopularQueries',
+      'findRecentQueries',
+      'findRecommendedTexts'
+    ]);
+    this.queryDiscovery = connector;
+  }
+
+  setQueryStore(connector) {
+    assertPort(connector, 'query-store', QUERY_STORE_METHODS);
+    this.queryStore = connector;
+  }
+
+  setUserDirectory(connector) {
+    assertPort(connector, 'user-directory', ['findUserIdentity']);
+    this.userDirectory = connector;
+  }
+
+  setQueryEdges(connector) {
+    assertPort(connector, 'query-edges', QUERY_EDGES_METHODS);
+    this.queryEdges = connector;
+  }
+
+  setConversationStore(connector) {
+    assertPort(connector, 'conversation-store', ['findMessageConversation']);
+    this.conversationStore = connector;
   }
 
   /**
@@ -174,42 +224,21 @@ class QueryService {
     try {
       this.db = await this.dbService.getConnection('default');
 
-      // The scope-catalog port's connector, wired once the handle exists.
-      this.scopeCatalog = require('../../adapters/arangodb/scope-catalog').createScopeCatalog({
-        getDb: () => this.db
-      });
-      assertPort(this.scopeCatalog, 'scope-catalog', ['resolveCategoryId', 'resolveServiceIds']);
-      // The query-discovery port's connector, wired once the handle exists.
-      this.queryDiscovery = require('../../adapters/arangodb/query-discovery').createQueryDiscovery({
-        getDb: () => this.db
-      });
-      assertPort(this.queryDiscovery, 'query-discovery', [
-        'findSavedQueries',
-        'findSimilarQueries',
-        'findPopularQueries',
-        'findRecentQueries',
-        'findRecommendedTexts'
-      ]);
-      // The query-store port's connector, wired once the handle exists.
-      this.queryStore = require('../../adapters/arangodb/query-store').createQueryStore({
-        getDb: () => this.db
-      });
-      assertPort(this.queryStore, 'query-store', QUERY_STORE_METHODS);
-      // The user-directory port's connector, for the Inspector's identity read.
-      this.userDirectory = require('../../adapters/arangodb/user-directory').createUserDirectory({
-        getDb: () => this.db
-      });
-      assertPort(this.userDirectory, 'user-directory', ['findUserIdentity']);
-      // The query-edges port's connector: the sticky read and the edge upkeep.
-      this.queryEdges = require('../../adapters/arangodb/query-edges').createQueryEdges({
-        getDb: () => this.db
-      });
-      assertPort(this.queryEdges, 'query-edges', QUERY_EDGES_METHODS);
-      // The conversation-store port's connector, for the message lookup.
-      this.conversationStore = require('../../adapters/arangodb/conversation-store').createConversationStore({
-        getDb: () => this.db
-      });
-      assertPort(this.conversationStore, 'conversation-store', ['findMessageConversation']);
+      // The store connectors are injected by the composition root (setStores).
+      const missing = [
+        'scopeCatalog',
+        'queryDiscovery',
+        'queryStore',
+        'userDirectory',
+        'queryEdges',
+        'conversationStore'
+      ].filter((key) => !this[key]);
+      if (missing.length > 0) {
+        throw new Error(`QueryService: connectors were not injected: ${missing.join(', ')}`);
+      }
+      if (!this.llmChat) {
+        throw new Error('QueryService: llm-chat connector was not injected');
+      }
       this.initialized = true;
       logger.info('QueryService initialized successfully');
     } catch (error) {

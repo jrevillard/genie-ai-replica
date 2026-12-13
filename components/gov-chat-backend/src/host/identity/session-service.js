@@ -20,10 +20,21 @@ class SessionService {
     this.db = null;
     this.sessions = null;
     this.userSessions = null;
+    this.sessionStore = null;
     this.initialized = false;
     this._lastCleanupTime = 0;
     this._cleanupIntervalMs = 5 * 60 * 1000; // Throttle: cleanup at most every 5 minutes
     logger.info('SessionService constructor called');
+  }
+
+  /**
+   * Inject the session-store connector (the composition root does this
+   * before init). The port shape is checked here, at the injection point.
+   * @param {Object} connector - the arangodb session-store adapter
+   */
+  setSessionStore(connector) {
+    assertPort(connector, 'session-store', SESSION_STORE_METHODS);
+    this.sessionStore = connector;
   }
 
   async init() {
@@ -35,12 +46,9 @@ class SessionService {
       this.db = await dbService.getConnection('default');
 
       this.sessions = this.db.collection('sessions');
-      // The session-store port's connector (src/adapters/arangodb).
-      this.sessionStore = require('../../adapters/arangodb/session-store').createSessionStore({
-        getDb: () => this.db,
-        logger
-      });
-      assertPort(this.sessionStore, 'session-store', SESSION_STORE_METHODS);
+      if (!this.sessionStore) {
+        throw new Error('SessionService: session-store connector was not injected');
+      }
       this.userSessions = this.db.collection('userSessions');
 
       this.initialized = true;

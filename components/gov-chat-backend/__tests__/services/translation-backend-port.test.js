@@ -41,7 +41,11 @@ describe('TranslationService backend port', () => {
         mock.isEndpointExplicit = () => false;
         return mock;
       });
-      const service = require('../../src/host/chat/translation-service');
+      const service = require('../../src/host/chat/translation-service').setAdapterDeps({
+        createRedisCacheClient: jest.fn(),
+        CpuTranslateBackend: require('../../src/adapters/cpu-translation/translation'),
+        GpuTranslateBackend: require('../../src/adapters/vllm/translation')
+      });
 
       await expect(service.selectBackend()).rejects.toThrow(new RegExp(`does not implement the port \\(${missing}\\)`));
       // The refused backend never paid its own init (a CPU model load takes

@@ -68,6 +68,27 @@ beforeEach(() => {
 
   jest.isolateModules(() => {
     queryService = require('../../src/host/chat/query-service');
+    // The composition root injects the connectors in production; the suite
+    // injects the real adapters here, over the mock db.
+    queryService.setLlmChat(require('../../src/adapters/opea/llm-chat'));
+    queryService.setScopeCatalog(
+      require('../../src/adapters/arangodb/scope-catalog').createScopeCatalog({ getDb: () => mockDb })
+    );
+    queryService.setQueryDiscovery(
+      require('../../src/adapters/arangodb/query-discovery').createQueryDiscovery({ getDb: () => mockDb })
+    );
+    queryService.setQueryStore(
+      require('../../src/adapters/arangodb/query-store').createQueryStore({ getDb: () => mockDb })
+    );
+    queryService.setUserDirectory(
+      require('../../src/adapters/arangodb/user-directory').createUserDirectory({ getDb: () => mockDb })
+    );
+    queryService.setQueryEdges(
+      require('../../src/adapters/arangodb/query-edges').createQueryEdges({ getDb: () => mockDb })
+    );
+    queryService.setConversationStore(
+      require('../../src/adapters/arangodb/conversation-store').createConversationStore({ getDb: () => mockDb })
+    );
   });
 
   queryService.initialized = false;

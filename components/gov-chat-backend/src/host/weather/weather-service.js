@@ -12,11 +12,13 @@ const { assertPort } = require('../../domain/port-check');
 const CITY_LOOKUP_RADIUS_KM = 25;
 
 class WeatherService {
-  constructor() {
+  constructor({ weatherProvider = null } = {}) {
     this.dbService = dbService;
-    // The weather-provider port's connector (src/adapters/open-meteo).
-    this.weatherProvider = require('../../adapters/open-meteo/weather-provider');
-    assertPort(this.weatherProvider, 'weatherProvider', ['fetchForecast']);
+    // The weather-provider port's connector (src/adapters/open-meteo) is
+    // injected by the composition root (main.js). Set at construction or
+    // through setWeatherProvider; a missing connector is caught at use.
+    this.weatherProvider = weatherProvider;
+    if (this.weatherProvider) assertPort(this.weatherProvider, 'weatherProvider', ['fetchForecast']);
     this.db = null;
     this.weatherRequests = null;
     this.initialized = false;
@@ -27,6 +29,17 @@ class WeatherService {
     this.cityIndex = null;
     this.cityMeta = null;
     logger.info('WeatherService constructor called');
+  }
+
+  /**
+   * Inject the weather-provider connector (the composition root does this).
+   * The port shape is checked here, at the injection point, so a connector
+   * missing a member is a TypeError at wiring time, not a request-time crash.
+   * @param {Object} connector - the open-meteo weather-provider adapter
+   */
+  setWeatherProvider(connector) {
+    assertPort(connector, 'weatherProvider', ['fetchForecast']);
+    this.weatherProvider = connector;
   }
 
   /**
@@ -196,6 +209,12 @@ class WeatherService {
       logger.debug('WeatherService.location_selected', { latitude, longitude, city });
 
       // Open-Meteo request, through the weather-provider connector.
+      if (!this.weatherProvider) {
+        const typedError = new Error('Weather service temporarily unavailable');
+        typedError.statusCode = 503;
+        typedError.code = 'WEATHER_UPSTREAM_UNAVAILABLE';
+        throw typedError;
+      }
 
       // Fetch weather data — wrap in try/catch. A flaky upstream (timeouts,
       // ECONNREFUSED, 5xx) must NOT surface as a generic 500 to the

@@ -39,8 +39,20 @@ jest.mock('../src/host/identity/user-provisioning-service', () => ({
   provisionUser: (...args) => mockProvisionUser(...args)
 }));
 
-const { keycloakAuthMiddleware, isPublicRoute } = require('../src/host/http/middleware/keycloak-auth-middleware');
+const {
+  keycloakAuthMiddleware,
+  isPublicRoute,
+  setTokenVerifier
+} = require('../src/host/http/middleware/keycloak-auth-middleware');
 const { mockJwtPayload } = require('../test-fixtures/mockJwtPayload');
+
+// The composition root injects the connector in production; the suite
+// injects its mock here.
+setTokenVerifier({
+  verify: (...args) => mockVerifyToken(...args),
+  acceptedIssuers: () => [],
+  checkAccountStatus: jest.fn()
+});
 
 describe('Story 2-10: OPEA Continuity', () => {
   let req, res, next;

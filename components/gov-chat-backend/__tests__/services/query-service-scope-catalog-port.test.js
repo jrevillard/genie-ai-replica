@@ -27,14 +27,11 @@ describe('QueryService scope-catalog port', () => {
     jest.unmock('../../src/adapters/arangodb/scope-catalog');
   });
 
-  it('init rejects a connector missing a port method', async () => {
-    jest.doMock('../../src/adapters/arangodb/scope-catalog', () => ({
-      createScopeCatalog: () => ({ resolveCategoryId: jest.fn() })
-    }));
+  it('setScopeCatalog rejects a connector missing a port method', () => {
     const service = require('../../src/host/chat/query-service');
-    const { dbService } = require('../../shared-lib');
-    dbService.getConnection.mockResolvedValue({});
-    await expect(service.init()).rejects.toThrow(/scope-catalog does not implement the port \(resolveServiceIds\)/);
+    expect(() => service.setScopeCatalog({ resolveCategoryId: jest.fn() })).toThrow(
+      /scope-catalog does not implement the port \(resolveServiceIds\)/
+    );
   });
 
   it('resolves both ids through the connector, returning its answer unchanged', async () => {

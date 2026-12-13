@@ -1,4 +1,4 @@
-const { logger, dbService, isExpectedAbsence } = require('../../../shared-lib');
+const { logger, isExpectedAbsence } = require('../../../shared-lib');
 const { NotFoundError, ValidationError, isClientError } = require('../../domain/errors');
 const { localeKey } = require('../../domain/catalog/locale');
 const { assertPort } = require('../../domain/port-check');
@@ -6,8 +6,35 @@ const { assertPort } = require('../../domain/port-check');
 class ServiceCategoryService {
   constructor() {
     logger.info('ServiceCategoryService constructor called');
-    this.db = null;
+    this.catalogStore = null;
     this.initialized = false;
+  }
+
+  /**
+   * Inject the catalog-store connector (the composition root does this before
+   * init). The port shape is checked here, at the injection point.
+   * @param {Object} connector - the arangodb catalog-store adapter
+   */
+  setCatalogStore(connector) {
+    assertPort(connector, 'catalog-store', [
+      'saveCategoryTranslations',
+      'saveServiceTranslations',
+      'findCategory',
+      'findService',
+      'findCategoryTranslations',
+      'findServiceTranslations',
+      'listCategoriesWithServices',
+      'listAdminCategoriesWithServices',
+      'findCategoryWithServices',
+      'searchCategoriesAndServices',
+      'deleteCategoryGraph',
+      'deleteServiceGraph',
+      'appendCategory',
+      'appendService',
+      'renameCategory',
+      'renameService'
+    ]);
+    this.catalogStore = connector;
   }
 
   async init() {
@@ -16,31 +43,9 @@ class ServiceCategoryService {
       return;
     }
     try {
-      this.db = await dbService.getConnection('default');
-
-      // The catalog-store port's connector.
-      this.catalogStore = require('../../adapters/arangodb/catalog-store').createCatalogStore({
-        getDb: () => this.db
-      });
-      assertPort(this.catalogStore, 'catalog-store', [
-        'saveCategoryTranslations',
-        'saveServiceTranslations',
-        'findCategory',
-        'findService',
-        'findCategoryTranslations',
-        'findServiceTranslations',
-        'listCategoriesWithServices',
-        'listAdminCategoriesWithServices',
-        'findCategoryWithServices',
-        'searchCategoriesAndServices',
-        'deleteCategoryGraph',
-        'deleteServiceGraph',
-        'appendCategory',
-        'appendService',
-        'renameCategory',
-        'renameService'
-      ]);
-
+      if (!this.catalogStore) {
+        throw new Error('ServiceCategoryService: catalog-store connector was not injected');
+      }
       this.initialized = true;
       logger.info('ServiceCategoryService initialized successfully (catalog-store port wired)');
     } catch (error) {

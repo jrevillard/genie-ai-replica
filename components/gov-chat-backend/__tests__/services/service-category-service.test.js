@@ -41,7 +41,7 @@ jest.mock('arangojs', () => ({
 
 jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });
 
-const { dbService, logger } = require('../../shared-lib');
+const { logger } = require('../../shared-lib');
 
 function createMockCollection() {
   return {
@@ -103,10 +103,13 @@ beforeEach(() => {
     })
   };
 
-  dbService.getConnection.mockResolvedValue(mockDb);
-
   jest.isolateModules(() => {
     service = require('../../src/host/catalog/service-category-service');
+    // The composition root injects the connector in production; the suite
+    // injects the real adapter here, over the mock db.
+    service.setCatalogStore(
+      require('../../src/adapters/arangodb/catalog-store').createCatalogStore({ getDb: () => mockDb })
+    );
     // The service is loaded in an isolated registry, so the error classes it
     // sees are NOT the ones the outer registry holds: `instanceof` across
     // the two boundaries is false. Capture them from inside the isolation.
@@ -122,30 +125,32 @@ describe('ServiceCategoryService', () => {
   });
 
   describe('init', () => {
-    afterEach(() => jest.dontMock('../../src/adapters/arangodb/catalog-store'));
+    it('refuses a catalog store without a port method', () => {
+      // The injection point is where the port shape is checked.
+      expect(() => service.setCatalogStore({})).toThrow(/catalog-store does not implement the port/);
+    });
 
-    it('refuses a catalog store without a port method', async () => {
-      jest.doMock('../../src/adapters/arangodb/catalog-store', () => ({ createCatalogStore: () => ({}) }));
+    it('refuses to initialize when no connector was injected', async () => {
       let svc;
       jest.isolateModules(() => {
         svc = require('../../src/host/catalog/service-category-service');
       });
       svc.initialized = false;
 
-      await expect(svc.init()).rejects.toThrow(/catalog-store does not implement the port/);
+      await expect(svc.init()).rejects.toThrow(/connector was not injected/);
     });
 
     it('initializes without reaching for a collection handle', async () => {
-      // The connector owns the collections and the query text: the service
-      // holds the db handle only as the connector's connection source.
+      // The connector owns the collections and the query text.
       expect(mockDb.collection).not.toHaveBeenCalled();
       expect(service.initialized).toBe(true);
     });
 
     it('should skip re-initialization', async () => {
+      const store = service.catalogStore;
       service.initialized = true;
       await service.init();
-      expect(dbService.getConnection).toHaveBeenCalledTimes(1);
+      expect(service.catalogStore).toBe(store);
     });
   });
 

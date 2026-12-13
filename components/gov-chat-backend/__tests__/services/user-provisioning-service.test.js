@@ -71,6 +71,14 @@ beforeEach(() => {
 
   jest.isolateModules(() => {
     userProvisioningService = require('../../src/host/identity/user-provisioning-service');
+    // The composition root injects the connector factories in production;
+    // the suite injects the real adapters here.
+    userProvisioningService.setAdapterFactories({
+      createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
+      createUserDeletionStore: require('../../src/adapters/arangodb/user-deletion-store').createUserDeletionStore,
+      createUserProvisioningStore: require('../../src/adapters/arangodb/user-provisioning-store')
+        .createUserProvisioningStore
+    });
   });
   userProvisioningService._reset();
 });
@@ -1285,6 +1293,12 @@ describe('UserProvisioningService', () => {
     it('should not crash initialization when the subscriber cannot be created', async () => {
       jest.isolateModules(() => {
         userProvisioningService = require('../../src/host/identity/user-provisioning-service');
+        userProvisioningService.setAdapterFactories({
+          createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
+          createUserDeletionStore: require('../../src/adapters/arangodb/user-deletion-store').createUserDeletionStore,
+          createUserProvisioningStore: require('../../src/adapters/arangodb/user-provisioning-store')
+            .createUserProvisioningStore
+        });
       });
       userProvisioningService._reset();
       const MockRedisBroken = require('ioredis');

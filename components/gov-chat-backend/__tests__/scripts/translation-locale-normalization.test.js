@@ -183,12 +183,18 @@ describe('seed scripts write the locale the application reads back', () => {
     logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
     db = createMemoryDb();
     const { dbService } = require('../../shared-lib');
-    dbService.getConnection.mockResolvedValue({
+    const dbHandle = {
       query: db.query,
       collection: (name) => db.handles[name]
-    });
+    };
+    dbService.getConnection.mockResolvedValue(dbHandle);
     jest.isolateModules(() => {
       service = require('../../src/host/catalog/service-category-service');
+      // The composition root injects the connector in production; the suite
+      // injects the real adapter over the in-memory db.
+      service.setCatalogStore(
+        require('../../src/adapters/arangodb/catalog-store').createCatalogStore({ getDb: () => dbHandle })
+      );
     });
     service.initialized = false;
   });

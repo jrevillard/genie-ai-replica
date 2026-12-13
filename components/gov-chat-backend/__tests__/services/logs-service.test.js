@@ -32,6 +32,7 @@ beforeEach(() => {
   jest.resetModules();
   jest.isolateModules(() => {
     logsService = require('../../src/host/admin/logs-service');
+    logsService.setLogReader(require('../../src/adapters/victorialogs/log-reader'));
     logsService.initialized = false;
   });
 });

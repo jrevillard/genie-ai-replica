@@ -84,6 +84,11 @@ beforeEach(() => {
 
   jest.isolateModules(() => {
     analyticsService = require('../../src/host/admin/analytics-service');
+    // The composition root injects the connectors in production; the suite
+    // injects the real adapters here, over the mock db.
+    analyticsService.setAnalyticsStore(
+      require('../../src/adapters/arangodb/analytics-store').createAnalyticsStore({ getDb: () => mockDb })
+    );
   });
   analyticsService.initialized = false;
 });

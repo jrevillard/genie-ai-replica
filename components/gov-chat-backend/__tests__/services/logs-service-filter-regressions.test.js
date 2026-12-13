@@ -57,6 +57,7 @@ beforeEach(() => {
   isValidDateStr.mockReturnValue(true);
   jest.isolateModules(() => {
     logsService = require('../../src/host/admin/logs-service');
+    logsService.setLogReader(require('../../src/adapters/victorialogs/log-reader'));
     LogsService = logsService.LogsService;
     logsService.initialized = false;
     logsService.setVictoriaLogsClient(mockVlClient);

@@ -344,6 +344,8 @@ describe('adapters/arangodb conversation-store', () => {
       parentFolderId: 'p1'
     });
 
+    // One query; its first collection read is the grouped child count over
+    // the caller's edges.
     expect(folders).toEqual(['userFolders']);
     expect(db.query).toHaveBeenCalledTimes(1);
     const [template] = db.query.mock.calls[0];
@@ -356,8 +358,76 @@ describe('adapters/arangodb conversation-store', () => {
     expect(template.query).toContain('conversationCount: conversationCount');
     expect(template.query).toContain('childFolderCount: childFolderCount');
     // By bind position, not by array length: arangojs dedupes the repeated
-    // includeArchived interpolation, and a swap of two values still shows.
+    // interpolations, and a swap of two values still shows.
     expect(template.bindVars).toMatchObject({ value0: 'users/u1', value1: true, value2: 'p1' });
+  });
+
+  it('counts only conversations that still exist', async () => {
+    const db = fakeDb();
+
+    await createConversationStore({ getDb: () => db }).findUserFolders('u1');
+
+    const [template] = db.query.mock.calls[0];
+    // A dangling folderConversations edge must not inflate the badge.
+    expect(template.query).toContain('FILTER conv._id == convEdge._to');
+  });
+
+  it('counts only child folders the caller can see', async () => {
+    const db = fakeDb();
+
+    await createConversationStore({ getDb: () => db }).findUserFolders('u1');
+
+    const [template] = db.query.mock.calls[0];
+    // The child count walks the caller's own edges, not the whole collection:
+    // a shared folder must not count children its viewer cannot list.
+    const childCount = template.query.slice(
+      template.query.indexOf('LET childFolderCounts'),
+      template.query.indexOf('FOR edge IN userFolders')
+    );
+    expect(childCount).toMatch(/FOR childEdge IN userFolders\b/);
+    expect(childCount).toContain('FILTER childEdge._from == @');
+    expect(childCount).not.toMatch(/FOR childFolder IN folders\b/);
+  });
+
+  it('counts child folders in one pass instead of scanning per listed folder', async () => {
+    const db = fakeDb();
+
+    await createConversationStore({ getDb: () => db }).findUserFolders('u1');
+
+    const [template] = db.query.mock.calls[0];
+    // The old shape re-ran the folders scan for every listed folder.
+    expect(template.query).not.toContain('FILTER childFolder.parentFolderId == folder._key');
+    expect(template.query).toMatch(/COLLECT\s+parentFolderId = childFolder\.parentFolderId WITH COUNT INTO/);
+  });
+
+  it('counts the user folders without projecting them', async () => {
+    const db = fakeDb();
+    db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue([7]) });
+
+    const count = await createConversationStore({ getDb: () => db }).countUserFolders('u1', {
+      includeArchived: true,
+      parentFolderId: 'p1'
+    });
+
+    expect(count).toBe(7);
+    expect(db.query).toHaveBeenCalledTimes(1);
+    const [template] = db.query.mock.calls[0];
+    expect(template.query).toMatch(/IN userFolders\b/);
+    expect(template.query).toContain('LENGTH(');
+    // Same visibility filters as the list, so the two can never disagree.
+    expect(template.query).toContain('FILTER folder != null');
+    expect(template.bindVars).toMatchObject({ value0: 'users/u1', value1: true, value2: 'p1' });
+  });
+
+  it('never reports a role-less edge as owner', async () => {
+    const db = fakeDb();
+
+    await createConversationStore({ getDb: () => db }).findUserFolders('u1');
+
+    const [template] = db.query.mock.calls[0];
+    // Absence of a role must mean no elevated rights, not full ownership.
+    expect(template.query).toContain('userRole: edge.role || null');
+    expect(template.query).not.toContain('edge.role || "owner"');
   });
 
   it('defaults to unarchived root folders', async () => {
@@ -579,12 +649,36 @@ describe('adapters/arangodb conversation-store', () => {
       link: { _key: 'e1' }
     });
     expect(queryMessages.save).toHaveBeenCalledWith({
+      // Deterministic key: a concurrent insert of the same pair collides on
+      // the primary index instead of duplicating the edge.
+      _key: '2-q1-2-m1',
       _from: 'queries/q1',
       _to: 'messages/m1',
       responseType: 'primary',
       confidenceScore: 1,
       createdAt: expect.any(String)
     });
+  });
+
+  it('re-reads the winner when a concurrent insert takes the link', async () => {
+    const db = fakeDb();
+    const winner = { _key: '2-q1-2-m1', _from: 'queries/q1', _to: 'messages/m1' };
+    const queryMessages = {
+      save: jest.fn().mockRejectedValue(Object.assign(new Error('unique constraint violated'), { errorNum: 1210 })),
+      document: jest.fn().mockResolvedValue(winner)
+    };
+    db.collection = jest.fn(() => queryMessages);
+    db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(null) });
+
+    await expect(
+      createConversationStore({ getDb: () => db }).ensureMessageQueryLink({
+        queryId: 'queries/q1',
+        messageId: 'messages/m1',
+        responseType: 'primary',
+        confidenceScore: 1
+      })
+    ).resolves.toEqual({ created: false, link: winner });
+    expect(queryMessages.document).toHaveBeenCalledWith('2-q1-2-m1');
   });
 
   it('appends a message as the next sequence of its conversation', async () => {
@@ -594,7 +688,7 @@ describe('adapters/arangodb conversation-store', () => {
       save: jest.fn((doc) => Promise.resolve({ _key: 'm2', _id: 'messages/m2', new: { _key: 'm2', ...doc } }))
     };
     db.collection = jest.fn(() => messages);
-    db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue([{ sequence: 4 }]) });
+    db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue({ sequence: 4 }) });
 
     const saved = await createConversationStore({ getDb: () => db }).appendMessage({
       conversationId: 'conversations/c1',
@@ -605,6 +699,28 @@ describe('adapters/arangodb conversation-store', () => {
     expect(saved).toMatchObject({ _key: 'm2', conversationId: 'c1', sequence: 5, readStatus: true, metadata: {} });
     expect(messages.save.mock.calls[0][1]).toEqual({ returnNew: true });
     expect(Object.values(db.query.mock.calls[0][0].bindVars)).toContain('c1');
+  });
+
+  it('assigns the sequence under an exclusive lock so concurrent appends cannot share it', async () => {
+    const db = fakeDb();
+    const messages = {
+      save: jest.fn((doc) => Promise.resolve({ _key: 'm2', new: { _key: 'm2', ...doc } }))
+    };
+    db.collection = jest.fn(() => messages);
+    db.beginTransaction = jest.fn().mockResolvedValue(fakeTransaction());
+    db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue({ sequence: 4 }) });
+
+    const saved = await createConversationStore({ getDb: () => db }).appendMessage({
+      conversationId: 'conversations/c1',
+      content: 'hi',
+      sender: 'user'
+    });
+
+    expect(saved).toMatchObject({ _key: 'm2', sequence: 5 });
+    // The lock is taken before the read, so two appends serialize instead of
+    // both reading 4 and both writing 5.
+    expect(db.beginTransaction).toHaveBeenCalledWith({ exclusive: ['messages'] });
+    expect(db.beginTransaction.mock.invocationCallOrder[0]).toBeLessThan(db.query.mock.invocationCallOrder[0]);
   });
 
   it('stores every reference snapshot, reporting the failures', async () => {

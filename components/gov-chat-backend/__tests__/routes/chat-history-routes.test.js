@@ -47,6 +47,7 @@ jest.mock('../../src/host/chat/history/chat-history-service', () => {
     getRecentConversations: jest.fn(),
     getUserConversationStats: jest.fn(),
     getUserFolders: jest.fn(),
+    countUserFolders: jest.fn(),
     createFolder: jest.fn(),
     getFolder: jest.fn(),
     updateFolder: jest.fn(),
@@ -410,7 +411,7 @@ describe('GET /api/chat/folders', () => {
 // ============================================================
 describe('POST /api/chat/folders', () => {
   it('should create folder and return 201', async () => {
-    chatHistoryService.getUserFolders.mockResolvedValue([]);
+    chatHistoryService.countUserFolders.mockResolvedValue(0);
     chatHistoryService.createFolder.mockResolvedValue({ _key: 'f-1', name: 'New Folder' });
 
     const response = await authPost('/api/chat/folders', { name: 'New Folder' });
@@ -422,6 +423,20 @@ describe('POST /api/chat/folders', () => {
         name: 'New Folder'
       })
     );
+  });
+
+  it('derives the next order from a count, not the whole folder list', async () => {
+    chatHistoryService.countUserFolders.mockResolvedValue(3);
+    chatHistoryService.createFolder.mockResolvedValue({ _key: 'f-4' });
+
+    await authPost('/api/chat/folders', { name: 'Fourth' });
+
+    expect(chatHistoryService.countUserFolders).toHaveBeenCalledWith(
+      mockUser.iss_sub,
+      expect.objectContaining({ parentFolderId: null, userKey: mockUser._key })
+    );
+    expect(chatHistoryService.getUserFolders).not.toHaveBeenCalled();
+    expect(chatHistoryService.createFolder).toHaveBeenCalledWith(expect.objectContaining({ order: 3 }));
   });
 
   it('should return 400 when name is missing', async () => {

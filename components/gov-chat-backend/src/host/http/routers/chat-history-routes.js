@@ -1086,11 +1086,13 @@ module.exports = (chatHistoryService) => {
         }
       }
 
-      const existingFolders = await chatHistoryService.getUserFolders(userId, {
-        parentFolderId: parentFolderId,
+      // A count is all the next order needs: the whole list projection (with
+      // its per-folder counts) was a full scan for one number.
+      const order = await chatHistoryService.countUserFolders(userId, {
+        // Empty string means root, the same convention the list route uses.
+        parentFolderId: parentFolderId || null,
         userKey
       });
-      const order = existingFolders.length;
 
       const folderData = {
         userId: userId,

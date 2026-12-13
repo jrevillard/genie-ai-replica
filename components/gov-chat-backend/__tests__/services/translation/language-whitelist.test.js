@@ -49,6 +49,15 @@ process.env.TRANSLATION_CACHE = 'on';
 const TranslationService = require('../../../src/host/chat/translation-service');
 const GpuTranslateBackend = require('../../../src/adapters/vllm/translation');
 
+// The composition root injects the adapters in production; the suite injects
+// them here and builds the cache client (the cache key is part of what it pins).
+TranslationService.setAdapterDeps({
+  createRedisCacheClient: require('../../../src/adapters/redis/cache-client').createRedisCacheClient,
+  CpuTranslateBackend: require('../../../src/adapters/cpu-translation/translation'),
+  GpuTranslateBackend
+});
+TranslationService._initCache();
+
 afterAll(() => {
   if (cacheFlagBeforeSuite === undefined) {
     delete process.env.TRANSLATION_CACHE;

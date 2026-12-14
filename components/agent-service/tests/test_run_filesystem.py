@@ -100,6 +100,40 @@ def test_glob_drops_an_invalid_range():
     assert fs.glob("[z-a].md") == []
 
 
+def test_glob_keeps_the_members_around_a_range():
+    """A dash next to a COMPLETED range is a literal member, and a literal
+    dash can itself open a range — the two spellings every shell takes."""
+    fs = RunFilesystem()
+    fs.write("a.md", "x")
+    fs.write("b.md", "y")
+    fs.write("c.md", "z")
+    fs.write("-.md", "w")
+    fs.write("0.md", "v")
+    assert fs.glob("[a-b-c].md") == ["-.md", "a.md", "b.md", "c.md"]
+    assert fs.glob("[--0].md") == ["-.md", "0.md"]
+
+
+def test_glob_bracket_expression_never_matches_a_separator_through_a_range():
+    """A range that spans the separator is clipped by it: the class names
+    a character of ONE segment, never a separator."""
+    fs = RunFilesystem()
+    fs.write("a.b", "x")
+    fs.write("a/b", "y")
+    assert fs.glob("a[.-0]b") == ["a.b"]
+
+
+def test_glob_reads_a_posix_character_class():
+    """`[:alpha:]` names the alphabetic characters and `[:digit:]` the
+    digits — the POSIX classes a bracket expression may carry."""
+    fs = RunFilesystem()
+    fs.write("a.md", "x")
+    fs.write("B.md", "y")
+    fs.write("0.md", "z")
+    assert fs.glob("[[:alpha:]].md") == ["B.md", "a.md"]
+    assert fs.glob("[[:digit:]].md") == ["0.md"]
+    assert fs.glob("[![:digit:]].md") == ["B.md", "a.md"]
+
+
 def test_glob_wildcards_inside_a_bracket_expression_are_literal():
     """`*` and `?` are literal INSIDE a bracket expression — the set names
     the characters, it does not re-enter the wildcard grammar."""

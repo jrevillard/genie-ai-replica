@@ -56,6 +56,46 @@ def normalize_name(raw: str, *, subject: str = "name") -> str:
     return cleaned
 
 
+# The POSIX character classes a bracket expression may name, and the regex
+# fragment each one stands for.
+_POSIX_CLASSES = {
+    "alnum": "0-9A-Za-z",
+    "alpha": "A-Za-z",
+    "ascii": r"\x00-\x7f",
+    "blank": r" \t",
+    "cntrl": r"\x00-\x1f\x7f",
+    "digit": "0-9",
+    "graph": r"\x21-\x7e",
+    "lower": "a-z",
+    "print": r"\x20-\x7e",
+    "punct": r"!-/:-@\[-`{-~",
+    "space": r" \t\n\r\v\f",
+    "upper": "A-Z",
+    "xdigit": "0-9A-Fa-f",
+}
+
+
+def _find_closer(text: str, index: int) -> int:
+    """The index of the ``]`` that closes a bracket expression whose members
+    start at ``index``, or ``-1`` when it never closes.
+
+    A POSIX character class (``[:alpha:]``) holds a ``]`` of its own, so
+    the scan steps over it.
+    """
+    length = len(text)
+    while index < length:
+        if text[index] == "[" and text[index + 1 : index + 2] == ":":
+            end = text.find(":]", index + 2)
+            if end == -1:
+                return -1
+            index = end + 2
+            continue
+        if text[index] == "]":
+            return index
+        index += 1
+    return -1
+
+
 def _bracket_parse(text: str, start: int) -> tuple[str, bool, int] | None:
     """The bracket expression opening at ``text[start]``: its members, its
     negation flag and the index just past its closer.
@@ -74,16 +114,23 @@ def _bracket_parse(text: str, start: int) -> tuple[str, bool, int] | None:
     if index < length and text[index] == "]":
         # A `]` in the FIRST member position is a member, not the closer
         # (`[]]` is the class of `]`).
-        closer = text.find("]", index + 1)
+        closer = _find_closer(text, index + 1)
         if closer == -1:
             return None
         members = "]" + text[index + 1 : closer]
     else:
-        closer = text.find("]", index)
+        closer = _find_closer(text, index)
         if closer == -1:
             return None
         members = text[index:closer]
     return members, negated, closer + 1
+
+
+def _class_member(char: str) -> str:
+    """One member of a bracket expression, escaped for a regex class."""
+    if char in ("]", "[", "-", "^"):
+        return "\\" + char
+    return char
 
 
 def _character_class(members: str, *, negated: bool) -> str:
@@ -91,52 +138,64 @@ def _character_class(members: str, *, negated: bool) -> str:
 
     A ``-`` BETWEEN two members is a range; an inverted one (``[z-a]``)
     matches NOTHING, as in every shell — never a range that would answer
-    with characters nobody asked for. The class never matches a
-    separator: a positive class drops the ``/`` it holds, and a negated
-    one refuses it.
+    with characters nobody asked for. A ``-`` that is not between two
+    members is a literal one. A POSIX character class (``[:alpha:]``)
+    stands for its own set of characters.
+
+    The class never matches a separator: the guard refuses the ``/`` the
+    class would otherwise take, whether it is a member or a range's
+    inside.
     """
     # A `\` never arrives here: the pattern is normalized before it is
     # compiled, and the normalization rewrites it to a separator.
-    content = members if negated else members.replace("/", "")
-    parts = []
+    parts: list[str] = []
+    singles: list[str | None] = []
     index = 0
-    length = len(content)
+    length = len(members)
     while index < length:
-        char = content[index]
-        if char == "-" and parts and index + 1 < length:
-            start = parts[-1]
-            end = content[index + 1]
-            if len(start) == 1 and not start.startswith("\\") and start <= end:
+        char = members[index]
+        if char == "[" and members[index + 1 : index + 2] == ":":
+            end = members.find(":]", index + 2)
+            name = members[index + 2 : end] if end != -1 else ""
+            fragment = _POSIX_CLASSES.get(name)
+            if fragment is not None:
+                parts.append(fragment)
+                singles.append(None)
+            # An unknown class name names nothing: it contributes no member.
+            index = end + 2 if end != -1 else index + 1
+            continue
+        if char == "-" and singles and singles[-1] is not None and index + 1 < length:
+            start = singles[-1]
+            end_char = members[index + 1]
+            if end_char == "[" and members[index + 2 : index + 3] == ":":
+                # A character class is not a range's end: the dash is a
+                # literal member.
+                parts.append(r"\-")
+                singles.append("-")
+                index += 1
+                continue
+            if start <= end_char:
                 # A valid range: the start is already emitted, the dash and
                 # the end complete it.
-                parts[-1] = start + "-" + end
+                if start != end_char:
+                    parts[-1] = parts[-1] + "-" + end_char
+                    singles[-1] = None
                 index += 2
                 continue
             # An inverted range matches nothing: the whole range (start,
             # dash, end) is dropped.
             parts.pop()
+            singles.pop()
             index += 2
             continue
-        if char == "-":
-            parts.append(r"\-")
-        elif char == "]":
-            parts.append(r"\]")
-        elif char == "[":
-            parts.append(r"\[")
-        else:
-            parts.append(char)
+        parts.append(_class_member(char))
+        singles.append(char)
         index += 1
     body = "".join(parts)
-    if negated:
-        # The negated class refuses the separator too: `[^x]` must not
-        # walk out of its segment.
-        return "[^" + body + "/]"
     if not body:
-        # An empty class matches nothing (a `/` was its only member).
-        return r"[^\s\S]"
-    if body.startswith("^"):
-        body = "\\" + body
-    return "[" + body + "]"
+        # An empty class matches nothing.
+        return r"(?![/])[^\s\S]"
+    return r"(?![/])" + ("[^" if negated else "[") + body + "]"
 
 
 def _split_segments(pattern: str) -> list[str]:
@@ -206,12 +265,12 @@ def _segment_regex(segment: str) -> str:
 
 
 def _glob_regex(pattern: str) -> re.Pattern:
-    """The glob pattern compiled with TRUE POSIX semantics: ``*`` and
-    ``?`` stay inside one path segment (fnmatch's ``*`` would cross
-    separators and make ``notes/*.md`` match ``notes/a/b.md``); a bracket
-    expression (``[ab]``, ``[a-z]``, ``[!a]``) names a SET of characters;
-    ``**`` as a whole segment walks the tree, like every shell's
-    globstar."""
+    """The glob pattern compiled with the semantics every shell gives it:
+    ``*`` and ``?`` stay inside one path segment (fnmatch's ``*`` would
+    cross separators and make ``notes/*.md`` match ``notes/a/b.md``); a
+    bracket expression (``[ab]``, ``[a-z]``, ``[!a]``, ``[:alpha:]``)
+    names a SET of characters and never a separator; ``**`` as a whole
+    segment walks the tree, like every shell's globstar."""
     parts = []
     segments = _split_segments(pattern)
     last = len(segments) - 1

@@ -68,8 +68,9 @@ of the same walk still clamps to the root (`/../notes` is `notes`). Glob
 patterns follow shell semantics: `*.md` matches the workspace root's
 files only — it does not walk the tree; `**` as a whole segment walks it
 (`notes/**` is every file below `notes`); a bracket expression (`[ab]`,
-`[a-z]`, `[!a]`) names a set of characters, and a literal `[` is written
-`[[]`. A pattern that cannot name
+`[a-z]`, `[!a]`, `[:alpha:]`) names a set of characters, never a `/`
+(`[^/]*` is the root's names), an inverted range (`[z-a]`) matches
+nothing, and a literal `[` is written `[[]`. A pattern that cannot name
 something inside the workspace is refused too, and the refusal says it was
 a pattern — the model is never told it named a file when it named a glob.
 

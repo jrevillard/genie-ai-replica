@@ -182,8 +182,11 @@ max_cosine, proposal}` — where `max_cosine` is always MEASURED (the run's reco
   `ENABLE_OBSERVABILITY=0` no SDK runs, the fluentd label forwards the COMPOSE block name instead
   (chatqna-xeon-backend-server, dataprep-arango-service, retriever-arango-service, ...), and the
   Python services' debug/error rows were invisible exactly when diagnosing an OPEA-side failure.
-  The query now shares ONE fleet list with the error-rate tile (which already carried the full
-  roster), so both surfaces see the same services.
+  The query now shares ONE fleet list with the error-rate tile — the roster verified against the
+  docker-compose service block names (embedding and textgen are bare block names; the compose redis
+  block is redis-cache), so both surfaces see the same services. The debug view also reports
+  `truncated: true` when its 1000-row page cap is hit — VL returns newest-first, so a full page
+  means older rows were cut and `total` alone no longer reads as a complete quiet day.
 - **A batch ingest no longer reports failures just because dataprep was busy** (#1019). Submitting
   several files at once while an ingest was running used to fail every file after the first with a
   dataprep 429 — the files were healthy, the machine was busy. The batch handler now retries a busy

@@ -590,7 +590,7 @@ class _ChatFoldersPanelState extends ConsumerState<ChatFoldersPanel> {
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     itemCount: _filteredConversations.length,
                     itemBuilder: (ctx, idx) =>
-                        _buildChatItem(_filteredConversations[idx]),
+                        _buildChatItem(_filteredConversations[idx], idx),
                   ),
           ),
         ],
@@ -607,7 +607,7 @@ class _ChatFoldersPanelState extends ConsumerState<ChatFoldersPanel> {
                   padding: const EdgeInsets.symmetric(vertical: 8),
                   itemCount: _filteredConversations.length,
                   itemBuilder: (ctx, idx) =>
-                      _buildChatItem(_filteredConversations[idx]),
+                      _buildChatItem(_filteredConversations[idx], idx),
                 ),
         ),
       ],
@@ -788,7 +788,7 @@ class _ChatFoldersPanelState extends ConsumerState<ChatFoldersPanel> {
     );
   }
 
-  Widget _buildChatItem(Map<String, dynamic> chat) {
+  Widget _buildChatItem(Map<String, dynamic> chat, int index) {
     final tokens = ThemeManager().tokens;
 
     // 1. Calculate Message Count
@@ -822,12 +822,23 @@ class _ChatFoldersPanelState extends ConsumerState<ChatFoldersPanel> {
     final String dateStr = _formatDate(chat['updated']);
 
     return Container(
+      // #382: the row's identity key — when the filtered list changes
+      // composition (a search narrowing, a delete), Flutter retargets each
+      // row's Element/state by this key instead of by position, so a
+      // surviving conversation cannot inherit a retired row's state. Same
+      // contract the chat message bubbles carry; a row whose server id is
+      // missing falls back to its position.
+      key: ValueKey('conv-${chat['_id'] ?? index}'),
       margin: const EdgeInsets.symmetric(
         horizontal: DsSpacing.md,
         vertical: DsSpacing.xs,
       ),
       decoration: BoxDecoration(
-        color: tokens.surface,
+        // The row's surface lives ON the ListTile below: a colored
+        // DecoratedBox between the tile and its Material hides the tile's
+        // ink and trips the framework's invisible-ink assertion. The
+        // Container keeps the shadow and clips; the tile paints the
+        // surface and the splash.
         borderRadius: BorderRadius.circular(DsRadii.lg),
         boxShadow: tokens.isDark
             ? []
@@ -840,6 +851,10 @@ class _ChatFoldersPanelState extends ConsumerState<ChatFoldersPanel> {
               ],
       ),
       child: ListTile(
+        tileColor: tokens.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(DsRadii.lg),
+        ),
         onTap: () {
           widget.onOpenChat(chat['_id']);
           Scaffold.maybeOf(context)?.closeDrawer();

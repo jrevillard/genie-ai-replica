@@ -3384,9 +3384,10 @@ services:
       # from its worst case at the deployment's own knobs (2 waves x 10 chunks
       # x the graph call's (1 + 2 retries) x 600 s ladder = 36,000 s at the
       # shipped knobs, then x1.25 headroom = 45,000 s), so the budget follows
-      # the model budgets instead of competing with a static. Set a positive
-      # value to pin it. An ingest whose graph phase expires FAILS and
-      # retracts the partial graph (no fallback).
+      # the graph call's own ladder and the batch/gate knobs instead of
+      # competing with a static. Set a positive value to pin it. An ingest
+      # whose graph phase expires FAILS and retracts the partial graph
+      # (no fallback).
       DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS: ${DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS:-0}
       DATAPREP_LLM_PROGRESS_INTERVAL_SECONDS: ${DATAPREP_LLM_PROGRESS_INTERVAL_SECONDS:-60}
     extra_hosts:

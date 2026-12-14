@@ -125,13 +125,8 @@ def _chatopenai_max_retries_kwargs(module):
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
-        names = set()
-        func = node.func
-        while isinstance(func, ast.Attribute):
-            names.add(func.attr)
-            func = func.value
-        if isinstance(func, ast.Name):
-            names.add(func.id)
+        names = {n.id for n in ast.walk(node.func) if isinstance(n, ast.Name)}
+        names |= {n.attr for n in ast.walk(node.func) if isinstance(n, ast.Attribute)}
         if "ChatOpenAI" not in names:
             continue
         for kw in node.keywords:

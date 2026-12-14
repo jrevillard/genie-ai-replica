@@ -1249,12 +1249,13 @@ class TestThePhaseCeilingMustOutliveTheRetryLadder:
             "warning fires on every stock deployment and the phase expires under the very "
             "knobs the warning tells the operator to serve this document with"
         )
-        assert round(1.25 * needed) == dataprep._GRAPH_PHASE_DEFAULT_SECONDS, (
-            "the graph default must derive from the worst-case arithmetic at 1.25x (the "
-            "labelling default's ratio over its own worst case), not from a second "
-            "hand-maintained number that can drift from the warning"
+        headroom = dataprep._GRAPH_PHASE_DEFAULT_HEADROOM
+        assert round(headroom * needed) == dataprep._GRAPH_PHASE_DEFAULT_SECONDS, (
+            "the graph default must derive from the worst-case arithmetic at the named "
+            "headroom (the labelling default's ratio over its own worst case), not from a "
+            "second hand-maintained number that can drift from the warning"
         )
-        assert round(1.25 * needed) == 45000, (
+        assert round(headroom * needed) == 45000, (
             "the derivation no longer lands on the number the env / Ansible docs name — "
             "update those docs together with it"
         )
@@ -1271,6 +1272,20 @@ class TestThePhaseCeilingMustOutliveTheRetryLadder:
         assert 'DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS: "0"' in values, (
             "the chart values must ship the 0-derive sentinel — a static default there "
             "would override the derivation and freeze the budget against retuned knobs"
+        )
+        # The two operator-facing docs carry the derivation's numbers in prose;
+        # their drift is the one the sentinel pins cannot see (Altitude finding
+        # on the quality pass: the env template and the Ansible group_vars are
+        # the surfaces an operator reads first).
+        env_doc = (repo_root / "env").read_text(encoding="utf-8")
+        assert "36,000" in env_doc and "45,000" in env_doc, (
+            "the env template's graph-budget entry no longer names the derivation's "
+            "numbers — update the prose with the code"
+        )
+        ansible_doc = (repo_root / "deploy" / "ansible" / "group_vars" / "all.yml").read_text(encoding="utf-8")
+        assert "36,000" in ansible_doc and "45,000" in ansible_doc, (
+            "the Ansible group_vars' graph-budget entry no longer names the derivation's "
+            "numbers — update the prose with the code"
         )
 
 

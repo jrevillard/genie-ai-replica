@@ -536,18 +536,20 @@ def _one_batched_call_worst_case(retries: int, per_call_seconds: float) -> float
 # HTTP-budget debt). Verified against the versions the image locks
 # (dataprep/requirements-cpu.txt): comps v1.5 ``arangodb.py`` builds its
 # ``ChatOpenAI`` with no ``max_retries`` kwarg, langchain-openai 0.3.23 passes
-# nothing to the client when it is ``None``, and openai 1.81.0 then applies its
+# nothing to the client when it is ``None``, and openai 1.81.0 then applies
+# its own ``DEFAULT_MAX_RETRIES = 2`` — retrying timeouts and connection
 # errors, the dead-GPU case this budget exists for. So one dead socket costs
 # (1 + 2) x 600 s, not 600 s, and this constant MIRRORS that whole ladder
 # rather than configuring it (``contracts/test_contract_http_budget.py`` pins
 # the no-explicit-retries construction in-image, so an OPEA bump that changes
 # it fails the contract suite instead of silently moving this number).
-_GRAPH_CALL_ATTEMPTS = 3.0  # (1 + openai DEFAULT_MAX_RETRIES)
+_GRAPH_CALL_RETRIES = 2  # the openai SDK's DEFAULT_MAX_RETRIES
+_GRAPH_CALL_ATTEMPTS = 1 + _GRAPH_CALL_RETRIES
 _GRAPH_CALL_ATTEMPT_SECONDS = 600.0  # comps' hardcoded ChatOpenAI timeout
 _GRAPH_CALL_CEILING_SECONDS = _GRAPH_CALL_ATTEMPTS * _GRAPH_CALL_ATTEMPT_SECONDS
 
 
-def _graph_reference_arithmetic(chunks: int | None = None):
+def _graph_reference_arithmetic():
     """The batch/wave count behind one graph phase's worst case, spelled out.
 
     One copy of the two-level formula: chunks to graph batches, batches to
@@ -556,22 +558,17 @@ def _graph_reference_arithmetic(chunks: int | None = None):
     so the printed segments and the printed total cannot drift apart after an
     edit to any one of them.
 
-    The per-chunk ceiling is the graph call's OWN budget, not the labelling
-    one: the calls run through the vendored comps graph transformer, which
-    builds its own HTTP client that neither MODEL_LLM_TIMEOUT_SECONDS nor
-    MODEL_LLM_MAX_RETRIES reach (genie-ai-overlay/OVERRIDES.yaml — the single
-    remaining gap of the comps HTTP-budget debt). See
-    ``_GRAPH_CALL_CEILING_SECONDS`` for the ladder the ceiling carries.
+    The per-chunk ladder is the graph call's OWN, not the labelling one —
+    see ``_GRAPH_CALL_CEILING_SECONDS`` for what it carries and why it is
+    mirrored rather than configured.
     """
-    if chunks is None:
-        chunks = _PHASE_REFERENCE_CHUNKS
     batch_size = max(1, int(os.getenv("DATAPREP_GRAPH_BATCH_SIZE", "10")))
-    batches = -(-chunks // batch_size)
+    batches = -(-_PHASE_REFERENCE_CHUNKS // batch_size)
     waves = -(-batches // max(1, MAX_CONCURRENT_BATCHES))
     return batch_size, batches, waves, waves * batch_size * _GRAPH_CALL_CEILING_SECONDS
 
 
-def _graph_phase_worst_case_seconds(chunks: int | None = None) -> float:
+def _graph_phase_worst_case_seconds() -> float:
     """What one graph-insertion phase can cost: every chunk call at its ladder.
 
     Unlike labelling, the graph phase has NO degradation path: an expiry fails
@@ -580,7 +577,7 @@ def _graph_phase_worst_case_seconds(chunks: int | None = None) -> float:
     wave of batches costs a full batch's worth of chunk calls (batch size x
     per-chunk ladder), and the waves are the batch count over the gate.
     """
-    return _graph_reference_arithmetic(chunks)[3]
+    return _graph_reference_arithmetic()[3]
 
 
 # The GRAPH phase's own budget (#2008 finding 5): its unit is the CHUNK (one
@@ -596,13 +593,16 @@ def _graph_phase_worst_case_seconds(chunks: int | None = None) -> float:
 # on every stock deployment, and a contended GPU abandoned the phase at the
 # ceiling, failing the whole ingest (#2522). The derivation carries the same
 # headroom the labelling default carries over its own worst case (900 s over
-# 720 s = 1.25x), landing on 45,000 s. The surfaces (docker-compose.yaml, the
+# 720 s), landing on 45,000 s. The surfaces (docker-compose.yaml, the
 # chart values) ship the 0-derive sentinel rather than a competing static — 0
 # does not parse as a positive budget, so positive_float_env falls back to the
 # derivation, and the derivation keeps adapting to retuned knobs; the suite
 # pins the surfaces to the sentinel and the docs (env, Ansible) to the number,
 # so drift surfaces instead of passing silently.
-_GRAPH_PHASE_DEFAULT_SECONDS = round(1.25 * _graph_phase_worst_case_seconds())
+_GRAPH_PHASE_DEFAULT_HEADROOM = 1.25  # the labelling default's ratio over its
+#                                        own worst case (900 s over its 720 s
+#                                        of fully-budgeted waves)
+_GRAPH_PHASE_DEFAULT_SECONDS = round(_GRAPH_PHASE_DEFAULT_HEADROOM * _graph_phase_worst_case_seconds())
 DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS = positive_float_env(
     "DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS", default=_GRAPH_PHASE_DEFAULT_SECONDS
 )
@@ -739,19 +739,16 @@ def _warn_if_phase_ceiling_too_low(
     # large document whose calls each finish inside their own budget, because the
     # waves run back to back and share the one ceiling.
     needed = max(worst, waves * per_call_seconds)
-    graph_needed = _graph_phase_worst_case_seconds()
+    _graph_batch_size, _graph_batches, _graph_waves, graph_needed = _graph_reference_arithmetic()
     graph_budget = graph_seconds if graph_seconds is not None else phase_seconds
     # <= not <: a budget equal to the worst case leaves zero margin for the
     # per-wave overhead, so it is not "above" it.
     if graph_budget <= graph_needed:
         # No fallback in the graph phase: the warning says FAIL, not degrade.
-        # The spelled arithmetic is the code's own two-level count — chunks to
-        # graph batches, batches to waves over the gate, waves x batch size x
-        # the graph call's OWN ladder (the vendored transformer's 600 s per
-        # attempt on the openai SDK's retry ladder; the MODEL_LLM budgets do
-        # not reach it) — not chunks / gate, which would skip the batch level
-        # and print a number the knob would still be under.
-        _graph_batch_size, _graph_batches, _graph_waves, _ = _graph_reference_arithmetic()
+        # The printed arithmetic is the helper's own two-level count (see
+        # _graph_reference_arithmetic) — NOT the chunks-over-gate shortcut,
+        # which skips the batch level and prints a number the knob would
+        # still sit under.
         logger.warning(
             f"DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS ({graph_budget:.0f} s) does not exceed what one graph "
             f"phase needs for the {_PHASE_REFERENCE_CHUNKS}-chunk reference document: "

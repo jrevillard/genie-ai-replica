@@ -289,9 +289,14 @@ class AqlToSqlTranslator {
           }
         }
         const extraFilters = filterParts.map((f) => this._translateExpression(f));
-        const whereClause = extraFilters.length ? ` AND ${extraFilters.join(' AND ')}` : '';
+        // Every filter the traversal ANDs - the outer FILTER first - is
+        // joined parenthesized: a bare join would let an OR inside one
+        // filter leak into the next (AND binds tighter) and select
+        // different rows (#2672). With no extra filter the outer filter
+        // keeps its own shape.
+        const whereSql = this._whereSql([filter1, ...extraFilters]);
         const returnProcessed = this._translateReturnProjection(ret);
-        const finalSql = `SELECT ${returnProcessed} FROM ${edgeColl} AS ${edgeVar} JOIN ${docColl} AS ${docVar} ON ${docVar}._id = ${edgeVar}._${direction} WHERE ${filter1}${whereClause}${sortClause}${limitClause}`;
+        const finalSql = `SELECT ${returnProcessed} FROM ${edgeColl} AS ${edgeVar} JOIN ${docColl} AS ${docVar} ON ${docVar}._id = ${edgeVar}._${direction}${whereSql}${sortClause}${limitClause}`;
         logger.debug(`[AQL_TRANSLATE_NESTED_FOR] Translated to: ${finalSql}`);
         return { sql: finalSql, params, type: 'select' };
       }
@@ -778,10 +783,13 @@ class AqlToSqlTranslator {
       // The loop variable's prefix is stripped from the filter - but NOT
       // from inside a string literal: a literal that holds the prefix
       // (`u.name == 'u.x'`) is a VALUE, and rewriting it would make the
-      // DELETE match the wrong rows.
+      // DELETE match the wrong rows. The strip is word-bounded: `u.` also
+      // sits inside an attribute name that ENDS in the variable's name
+      // (`menu.`), and stripping there corrupts it (#2668) - the same
+      // lookbehind the UPDATE assembly uses.
       const filters = this._replaceOutsideLiterals(
         this._translateExpression(match[3]),
-        new RegExp(`${escapeRegExp(varName)}\\.`, 'gi'), // nosemgrep: eslint.detect-non-literal-regexp
+        new RegExp(`(?<![\\w.])${escapeRegExp(varName)}\\.`, 'gi'), // nosemgrep: eslint.detect-non-literal-regexp
         () => ''
       );
       let finalSql = `DELETE FROM ${coll} WHERE ${filters}`;
@@ -1093,11 +1101,13 @@ class AqlToSqlTranslator {
         if (match) {
           const removeColl = match[2];
           finalSql = `DELETE FROM ${removeColl}` + finalSql.replace(` FROM ${coll} LET ${varName} = @this`, '');
-          // The same prefix strip as the UPDATE branch, and with the same
-          // rule: a string literal keeps the prefix it holds.
+          // The same word-bounded prefix strip as the UPDATE branch, and
+          // with the same rules: a string literal keeps the prefix it
+          // holds, and an attribute ending in the variable's name is not
+          // the prefix (#2668).
           finalSql = this._replaceOutsideLiterals(
             finalSql,
-            new RegExp(`${escapeRegExp(varName)}\\.`, 'g'), // nosemgrep: eslint.detect-non-literal-regexp
+            new RegExp(`(?<![\\w.])${escapeRegExp(varName)}\\.`, 'g'), // nosemgrep: eslint.detect-non-literal-regexp
             () => ''
           );
           type = 'delete';
@@ -1175,13 +1185,38 @@ class AqlToSqlTranslator {
    * collection of an UPDATE ('IN users WHERE … WHERE …'), in order. A
    * `WHERE` inside a literal or glued to an attribute is content: the
    * file's one clause scanner decides. An OPTIONS inside any of them is
-   * refused (it cannot be expressed).
+   * refused (it cannot be expressed), and so is an OPTIONS written
+   * between the collection and the first WHERE, or with no WHERE at all:
+   * it changes how the write behaves (ignoreErrors, keepNull), the SQL
+   * form carries no OPTIONS, and dropping it silently would change the
+   * write's meaning (#2671).
    *
    * @param {string} text - the text after the collection
    * @returns {string[]} the WHERE expressions, possibly empty
    */
   _trailingWheres(text) {
-    return this._splitClauses(text, ['WHERE'])
+    // The leading-OPTIONS scan stays OUT of the WHERE gathering's
+    // keywords: OPTIONS must not become a boundary of this split, or a
+    // WHERE body that OPENS with the attribute `options`
+    // (`WHERE options == 1`) would be split at the attribute and lose the
+    // filter. Inside a WHERE body, _whereExpression keeps the operand
+    // reading and refuses a real OPTIONS clause there.
+    const wheres = this._splitClauses(text, ['WHERE']);
+    const firstWhere = wheres.findIndex((segment) => segment.keyword === 'WHERE');
+    const leadingText = firstWhere === -1 ? text : wheres[0].content;
+    if (leadingText.trim() !== '') {
+      const leadingSegments = this._splitClauses(leadingText, ['OPTIONS']);
+      if (
+        leadingSegments.some(
+          (segment, i) => segment.keyword === 'OPTIONS' && i > 0 && this._isOptionsClause(leadingSegments, i)
+        )
+      ) {
+        throw new AqlUnsupportedShapeError(
+          'An OPTIONS clause after an UPDATE target collection cannot be expressed in the SQL form.'
+        );
+      }
+    }
+    return wheres
       .filter((segment) => segment.keyword === 'WHERE')
       .map((segment) => this._whereExpression(segment.content))
       .filter((expr) => expr !== '');
@@ -1203,6 +1238,35 @@ class AqlToSqlTranslator {
   }
 
   /**
+   * Whether the OPTIONS segment at `index` of a `['WHERE', 'OPTIONS']`
+   * clause split is a real OPTIONS clause, not the attribute `options`
+   * read as an operand. The clause is `OPTIONS { … }`, `OPTIONS :bind` or
+   * a bare `OPTIONS`: an attribute named `options` (`options == 1`, `a ==
+   * options`, `a == 1 AND options`) is not one. Callers pass a split whose
+   * first segment is the pre-keyword text, so `index` is >= 1.
+   *
+   * @param {{keyword: string|null, content: string}[]} segments - the split
+   * @param {number} index - the segment holding the OPTIONS keyword
+   * @returns {boolean} true when the segment is a clause
+   */
+  _isOptionsClause(segments, index) {
+    const segment = segments[index];
+    return (
+      /^\s*\{/.test(segment.content) ||
+      /^\s*:\w+\s*$/.test(segment.content) ||
+      // An EMPTY segment is a clause only after a COMPLETE expression: a
+      // body that starts with `options`, or one whose previous text ends
+      // with an operator or a conjunction (`a == options`, `AND options`),
+      // names the attribute.
+      (/^\s*$/.test(segment.content) &&
+        segments[index - 1].content.trim() !== '' &&
+        !/(==|!=|<=|>=|<|>|=|,|\(|\+|-|\*|\/|&&|\|\||!|\?|:|\bAND|\bOR|\bNOT|\bIN|\bXOR|\bLIKE|\bMOD)\s*$/i.test(
+          segments[index - 1].content
+        ))
+    );
+  }
+
+  /**
    * Read a WHERE body, refusing an OPTIONS clause written inside it: OPTIONS
    * is a clause of its own, not part of the filter expression, so carrying
    * it into the WHERE would emit invalid SQL. Only a real OPTIONS clause
@@ -1212,28 +1276,8 @@ class AqlToSqlTranslator {
    * @returns {string} the filter expression
    */
   _whereExpression(body) {
-    // The OPTIONS clause is `OPTIONS { … }`, `OPTIONS :bind` or a bare
-    // `OPTIONS`: an attribute named `options` (`options == 1`, `a ==
-    // options`, `a == 1 AND options`) is not one. Every segment after the
-    // first is checked - a mid-expression `options` splits the body too -
-    // and an EMPTY segment counts only when the text before it expects a
-    // complete expression next (it does not end with an operator or a
-    // conjunction: `a == options` and `AND options` are operands,
-    // `a == 1 OPTIONS` is the clause).
     const options = this._splitClauses(body, ['OPTIONS']);
-    const isOptionsClause = (segment, index) =>
-      /^\s*\{/.test(segment.content) ||
-      /^\s*:\w+\s*$/.test(segment.content) ||
-      // An EMPTY segment is a clause only after a COMPLETE expression: a
-      // body that starts with `options`, or one whose previous text ends
-      // with an operator or a conjunction (`a == options`, `AND options`),
-      // names the attribute.
-      (/^\s*$/.test(segment.content) &&
-        options[index - 1].content.trim() !== '' &&
-        !/(==|!=|<=|>=|<|>|=|,|\(|\+|-|\*|\/|&&|\|\||!|\?|:|\bAND|\bOR|\bNOT|\bIN|\bXOR|\bLIKE|\bMOD)\s*$/i.test(
-          options[index - 1].content
-        ));
-    if (options.some((segment, i) => i > 0 && isOptionsClause(segment, i))) {
+    if (options.some((segment, i) => i > 0 && this._isOptionsClause(options, i))) {
       throw new AqlUnsupportedShapeError(
         'An OPTIONS clause follows a WHERE after the UPDATE target: it cannot be expressed in the SQL form.'
       );

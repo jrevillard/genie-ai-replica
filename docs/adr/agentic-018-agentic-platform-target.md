@@ -386,11 +386,11 @@ ruling of 2026-12-08, below); `iss#sub` is the identity.
 body is never read. The identity is derived once, at ingress, from the validated bearer, and
 everything downstream takes it there: the memory's scope, the pause's user binding, the run
 record, the audit. This replaces D1's refusal and ADR agentic-015 Decision 2's comparison —
-there is nothing left to compare — and a body that still carries `context.user_id` is refused
+there is nothing left to compare — and a body that carries `context.user_id` is refused
 as an unknown field (`extra="forbid"` on `CallerContext`, `capabilities/contract.py`). When this
 record was written the body carried the field and four sites read it; #2502 removed the field —
 the body carries none, and those sites take the identity derived at ingress
-(`request.caller_identity`).
+(`request.caller_identity`, `agent/orchestrator.py`).
 
 The body's authorization fields become `requested_*`, a ceiling the derived scope intersects
 (ADR agentic-017 D9). The
@@ -505,12 +505,13 @@ variable (#2726).
 recorded product decision (`currentScopeMode`, `components/okf-server/services/scope-authz-service.js`) — and
 stays there: self-registration is on by default (`registrationAllowed`, `values.yaml`), a self-registering user
 has no scope, and under `closed` reads no OKF repository
-(`site/content/en/docs/knowledge-base/access-control.md:50`, `:86`). A deployment that talks to
+(the `What each caller gets` and `The mode flag: OKF_SCOPE_MODE` sections of
+`site/content/en/docs/knowledge-base/access-control.md`). A deployment that talks to
 citizens keeps `open` with `acl.restricted`. `closed` is an explicit, named choice for an
 internal deployment whose users are assigned; it is built when the first such deployment asks
 (T17), never through the wildcard `okf:*:*:read`. The gate that proves the default costs
 nothing: under `open`, a scopeless caller sees the public base — the chat E2E specs already run
-as a scopeless `testuser` (the `E2E_FIXTURES` `testuser`, `tests/e2e/helpers/e2e-fixtures.js`).
+as a scopeless `testuser` (the `testuser` of `E2E_FIXTURES`, `tests/e2e/helpers/e2e-fixtures.js`).
 
 ### Runtime, privilege, and what not to build
 
@@ -522,13 +523,14 @@ venue runs it; that evidence is outside this repository. Inside it: compose and 
 carry the row now — compose's default is unset (an unset value refuses at startup,
 `runtime_factory_from_env`, `agent/runtimes/__init__.py`), and the chart renders it from
 `agent.runtime.id`, refusing its absence and a dissonant pair at render; `agent.imageTagSuffix`
-defaults to the base image (`agent.imageTagSuffix`, `values.yaml`); CI promotes three variants
+defaults to the base image (`values.yaml`); CI promotes three variants
 and keeps doing so (R6, ruled). A base image asked for `deep-agents` refuses before the factory
 (`_require_dependency`, `agent/runtimes/__init__.py`). Which runtime the platform
 should serve is not settled here: the only written verdict on `deep-agents` is the spike's — "4
 réservations, not recommended in prod"
 (`_bmad-output/implementation-artifacts/agentic-completion-plan.md:103`) — and the loop's own
-docstring calls the base loop "a PROBE candidate, not a production commitment" (`agent/loop.py:7-8`).
+docstring calls the base loop "a PROBE candidate, not a production commitment" (the module
+docstring, `agent/loop.py`).
 
 **T15 — Least privilege reaches every service, and no service creates schema at runtime.**
 Per-service Arango users (dataprep read-write on the corpus database, retrieval-service
@@ -537,7 +539,8 @@ moves to its owner's migration tier, okf-server's `ensureCollections`
 included (since removed — `assertSchema` asserts only,
 `components/okf-server/db/collections.js`). dataprep remains the vector index's
 creator. The agent's corpus grant is revoked at the corpus split, after its lazy
-`<GRAPH>_BM25_VIEW` creation is deleted with the corpus adapters (#2464) — D13's ordering, carried.
+`<GRAPH>_BM25_VIEW` creation (`capabilities/adapters/arango_retrieval.py`) is deleted with the
+corpus adapters (#2464) — D13's ordering, carried.
 
 **T16 — The approximate-search flip is gated on a measurement.** The dense leg's recall delta
 against the exact scan is measured on the eval harness; dataprep creates the index;
@@ -547,10 +550,10 @@ accepted.
 **T17 — Nothing is built for a consumer that does not exist.** No artifact channel, no pack
 SDK, no tenant fields on ACL labels until the pilot pack needs them. Memory keeps its own
 database at the first deployment that enables it (ADR agentic-017 D14). The `noagent` pipeline
-has no serving caller and moves to `measurement/` — after what the kernel imports from it today
-moves first: the configuration helpers and the lane port (`Lane`, `LaneBusyError`) at
-`app.py`, `lane.py`, `assembly.py` and `agent/orchestrator.py` (the pre-move import sites the
-Landed note below describes). `noagent`
+has no serving caller and moves to `measurement/` — after what the kernel imports from it
+(the pre-move import sites the Landed note below describes) moves first: the configuration
+helpers and the lane port (`Lane`, `LaneBusyError`) at
+`app.py`, `lane.py`, `assembly.py` and `agent/orchestrator.py`. `noagent`
 is a declared core package (`SERVICE_LAYOUT.core_packages`, `tests/test_architecture.py`), so the layout changes with the move,
 and the benchmark's config-B arm — the one that drives `noagent.pipeline`
 (`tests/rag-benchmarks/protocol/config_b_driver.py`) — keeps running from `measurement/`.
@@ -586,8 +589,7 @@ decision kernels. They are listed once, by slice, so none is lost.
   refusal beyond the bound.
 - **The frontend.** A full lane shows a waiting message in the user's language, read from
   `Retry-After`, not `chatbot.processingError`
-  (the `chatbot.processingError` fallback,
-  `components/gov-chat-frontend/src/store/modules/conversation.js`). The defect exists
+  (`components/gov-chat-frontend/src/store/modules/conversation.js`). The defect exists
   today with one replica; the fix waits for neither R1 nor #2406.
 - **#2409 — run events and the audit.** `run_id` and `seq` as attributes in both copies of the
   collector transform; the run record's last `seq`, so a lost trace does not read as an empty
@@ -608,7 +610,8 @@ decision kernels. They are listed once, by slice, so none is lost.
 - **The runtime slice (R5).** `tests/test_runtimes.py`'s unset-refusal test
   (`test_an_unset_env_refuses_naming_the_knob`) flipped; the row in compose, the
   chart and the `AGENT_RUNTIME_ID` row of `scripts/acceptance/rotate_pass.sh`; the remedy sites — the `env` template,
-  `deploy/ansible/templates/env.j2`, `site/content/en/docs/operate/agent-runtime.md:17` — and
+  `deploy/ansible/templates/env.j2`, the `Choosing a runtime` section of
+  `site/content/en/docs/operate/agent-runtime.md` — and
   the CHANGELOG and UPGRADE entries.
 - **The web-search and memory switches (R7).** The risk's text test; the tested inventory of
   caller-text writes (T9's table) with its planted violation; searxng naming its engines in the

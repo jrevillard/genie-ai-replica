@@ -1511,10 +1511,17 @@
                         <span class="stat-value">{{ userStats.totalUsers }}</span>
                       </div>
                       <div class="stat-item">
+                        <!-- #146 — this tile is the MONTHLY count (the same
+                             contract the dashboard's MAU card uses); it used
+                             to render the currently-active number under the
+                             MAU label, inflated by sessions abandoned
+                             without logout. -->
                         <span class="stat-label">
-                          {{ translate('admin.monthlyActiveUsers', 'Currently Active Users (CAU)') }}:
+                          {{ translate('admin.monthlyActiveUsers', 'Monthly Active Users (MAU)') }}:
                         </span>
-                        <span class="stat-value">{{ userStats.activeUsers }}</span>
+                        <span class="stat-value" data-test-id="stat-users-mau-value">{{
+                          userStats.monthlyActiveUsers
+                        }}</span>
                       </div>
                       <div class="stat-item">
                         <span class="stat-label"
@@ -2003,6 +2010,7 @@ export default {
       userStats: {
         totalUsers: 0,
         activeUsers: 0,
+        monthlyActiveUsers: 0,
         newUsers: 0,
         users: []
       },
@@ -3227,6 +3235,7 @@ export default {
           if (statsResponse) {
             this.userStats.totalUsers = statsResponse.totalUsers;
             this.userStats.activeUsers = statsResponse.activeUsers;
+            this.userStats.monthlyActiveUsers = statsResponse.monthlyActiveUsers;
             this.userStats.newUsers = statsResponse.newUsers;
           }
         }

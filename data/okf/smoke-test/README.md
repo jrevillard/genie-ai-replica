@@ -68,8 +68,10 @@ route table by `tests/okf-smoke-routes/check-smoke-routes.sh` (CI:
 `lint:smoke-routes`). A harness citing a retired (410) or nonexistent route
 fails the gate with the offending call named — the harnesses are manual
 (docker cp + node, nothing executes them in CI), so this gate is what makes
-a route rename loud instead of a silent kill (#2506, #2540). A new call
-shape the gate cannot read drops the pinned citation census and fails the
-run until the pins are updated; the document-repository (`/api/files/...`)
-and Keycloak surfaces the same harnesses call are out of its scope by
-design.
+a route rename loud instead of a silent kill (#2506, #2540). The pinned
+citation census catches a NARROWING of the extraction (an existing citation
+the gate stops reading fails the run until the pins are updated); it does
+not see a NET-NEW call written in a shape the extractor cannot read, so new
+harness code keeps to the extraction forms the gate documents. The
+document-repository (`/api/files/...`) and Keycloak surfaces the same
+harnesses call are out of its scope by design.

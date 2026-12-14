@@ -13,31 +13,45 @@
 # a copy — a copy would drift exactly the way the original bug did) and the
 # okf-server route citations from the harness sources, then fails when a
 # citation is not a LIVE route. A citation that matches only a RETIRED route
-# (the 410 stubs: registration statements naming a handler identifier that
-# starts with "retired", e.g. ctrl.retiredIngestRoute) fails naming the
-# route; a citation matching nothing fails as not-live. The document-repo
-# and Keycloak surfaces the same harnesses call are a DIFFERENT service's
-# route table — out of scope here by design (#2540's note).
+# fails naming the route; a citation matching nothing fails as not-live. A
+# route is RETIRED when its registration statement names a handler
+# identifier starting with "retired" (the shipped convention,
+# ctrl.retiredIngestRoute) OR answers 410 inline (status(410) in the
+# statement — the retired answer per #2540). The document-repo and Keycloak
+# surfaces the same harnesses call are a DIFFERENT service's route table —
+# out of scope here by design (#2540's note).
+#
+# KNOWN BLIND SPOTS: the retired detection reads only the registration
+# STATEMENT, so a 410 answered inside a REFERENCED controller's body is
+# caught only through the retired* identifier convention; and
+# strip_comments has no regex-literal awareness, so a regex literal holding
+# //, /* or a quote in a scanned file could corrupt the parse (a corrupted
+# registration then fails loudly as not-live — never silently). Neither
+# shape exists in the scanned files today; if one appears, teach the
+# scanner or fix the file.
 #
 # Pinned expectations (the ansible-flags doctrine): the citation census and
 # the retired-route count are PINNED below. Adding or removing a citation,
 # or retiring / un-retiring a route, changes the numbers and fails the run
-# until the pins are updated — a silent narrowing of the extraction (a call
-# form the regex stops matching) is exactly the defect this gate exists to
-# close, and the census is what makes it loud.
+# until the pins are updated — a silent NARROWING of the extraction (a call
+# form the regex stops matching, so an existing citation stops being read)
+# is exactly the defect this gate exists to close, and the census is what
+# makes it loud. The census does NOT catch NET-NEW calls written in a shape
+# the extractor cannot read (the count simply never moves); new harness
+# code should keep to the extraction forms below, and a reviewer of a new
+# harness checks its citations against the table deliberately.
 #
 # Extraction forms (all verified in the shipped harnesses): template literals
 # and quoted strings carrying the full /api/okf path; concatenation on a base
 # variable; and the bare-suffix form where the harness's own call() helper
 # prepends an okf base (fetch(BASE + url) inside the helper — BASE's value
-# must literally end in /api/okf for the suffix form to count). A harness
-# that introduces a new call shape the extractor cannot read drops the
-# census and fails the pin, which is the wanted behavior.
+# must literally end in /api/okf for the suffix form to count).
 #
 # The gate carries its own mutation gate (a gate with no proof it can fail is
 # decoration): fixture harnesses citing the retired route and a nonexistent
 # route must FAIL naming both, and a live-only fixture must PASS, against the
-# real extracted table.
+# real extracted table; a second pair runs against a SYNTHETIC okf source to
+# prove the inline-410 retired detection and the literal-segment matches.
 
 set -euo pipefail
 cd "$(dirname "$0")/../.." # repo root
@@ -58,14 +72,14 @@ EXPECTED_OKF_CITATIONS=175
 EXPECTED_CITATION_FILES=10
 EXPECTED_RETIRED_ROUTES=1
 
-run_gate() { # $1 = harness dir, $2 = report file; exits with python's status
-  python3 - "$1" "$OKF_SRC" "$2" <<'PYEOF'
+run_gate() { # $1 = harness dir, $2 = report file, $3 = okf src (default the real one)
+  python3 - "$1" "${3:-$OKF_SRC}" "$2" <<'PYEOF'
 import json, os, re, sys
 
 harness_dir, okf_src, report_out = sys.argv[1], sys.argv[2], sys.argv[3]
 ROUTES_DIR = os.path.join(okf_src, "routes")
 
-VERBS = ("get", "post", "put", "patch", "delete")
+VERBS = ("get", "post", "put", "patch", "delete", "head", "options")
 VERB_RE = r"\.(%s)\(\s*['\"](/[^'\"]*)['\"]" % "|".join(VERBS)
 PASSTHROUGH = {"url", "path", "endpoint", "uri"}
 
@@ -137,9 +151,11 @@ def walk(basename, prefixes):
         verb, p = m.group(1), m.group(2)
         nxt = regs[i + 1].start() if i + 1 < len(regs) else len(src)
         # the statement after the path, up to the next registration — the
-        # retired-410 convention names its handler retiredXxxRoute there.
+        # retired detection reads exactly this span: the retired* handler
+        # convention, or a 410 answered inline (the retired answer #2540).
         stmt = src[m.start():nxt]
-        retired = bool(re.search(r"\bretired\w*", stmt))
+        retired = bool(re.search(r"\bretired\w*", stmt)
+                       or re.search(r"status\(\s*410\s*\)", stmt))
         for pfx in prefixes:
             full = pfx.rstrip("/") + p
             # Citations are compared after their /api/okf prefix is stripped,
@@ -173,7 +189,10 @@ retired = [r for r in routes if r["retired"]]
 def matches(r, method, segs):
     """A route matches a citation when the verbs agree, the segment counts
     agree, and every LITERAL route segment is matched by the same literal —
-    a route param accepts anything (a {P} interpolation or a literal)."""
+    a route param accepts anything (a {P} interpolation or a literal), while
+    a citation {P} NEVER matches a literal route segment: an interpolated
+    value cannot be trusted to be that literal, so such a citation fails as
+    not-live rather than passing on a guess."""
     if r["method"] != method or len(r["segments"]) != len(segs):
         return False
     for i, (c_kind, c_val) in enumerate(segs):
@@ -222,6 +241,39 @@ def first_arg_end(text, start):
             return i
         i += 1
     return len(text)
+
+
+def options_top_level(span):
+    """The options object's top-level text: from the first `{`, keeping only
+    depth-1 characters. Nested braces (a body payload's own object) and
+    string contents are skipped at depth > 1, so a `method:` key inside a
+    body is never mistaken for the fetch's verb."""
+    i = span.find("{")
+    if i == -1:
+        return ""
+    out, depth = [], 0
+    while i < len(span):
+        ch = span[i]
+        if ch in "\"'`":
+            q = ch
+            j = i + 1
+            while j < len(span) and span[j] != q:
+                j += 2 if span[j] == "\\" else 1
+            j += 1
+            if depth == 1:
+                out.append(span[i:j])
+            i = j
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                break
+        elif depth == 1:
+            out.append(ch)
+        i += 1
+    return "".join(out)
 
 
 def tokenize(expr, bases):
@@ -280,7 +332,16 @@ def citations_in(path):
             expr = src[arg1_end + 1:nxt].strip()
         else:
             expr = arg1
-            mm = re.search(r"method:\s*['\"](\w+)['\"]", src[arg1_end:arg1_end + 200])
+            # bound the verb search to THIS call's own arguments: when arg1
+            # ended on ')' the call already closed (no options — the JS
+            # default GET applies); when it ended on ',', the options span
+            # runs to the call's own closing paren. A fixed char window
+            # would reach into LATER statements' options.
+            if arg1_end < len(src) and src[arg1_end] == ")":
+                opts = ""
+            else:
+                opts = src[arg1_end:first_arg_end(src, arg1_end + 1)]
+            mm = re.search(r"method:\s*['\"](\w+)['\"]", options_top_level(opts))
             method = (mm.group(1) if mm else "GET").upper()
         joined, leading = tokenize(expr, bases)
         idx = joined.find("/api/okf")
@@ -398,6 +459,40 @@ run_gate "$TMP/fixture-good" "$TMP/selftest-good.json" \
   > "$TMP/selftest-good.log" 2>&1 || SELFTEST_RC=$?
 [ "$SELFTEST_RC" -eq 0 ] ||
   fail "self-test: the gate FAILED a harness citing only live routes: $(tail -3 "$TMP/selftest-good.log")"
+
+# The inline-410 retirement and the literal-segment match, against a
+# SYNTHETIC okf source (the real table carries no inline-410 stub today).
+mkdir -p "$TMP/src-okf/routes" "$TMP/fixture-410"
+cat > "$TMP/src-okf/index.js" <<'EOF'
+const okfRoutes = require('./routes/okf-routes');
+module.exports = function buildApp(app) { app.use('/api/okf', okfRoutes); };
+EOF
+cat > "$TMP/src-okf/routes/okf-routes.js" <<'EOF'
+const router = require('express').Router();
+router.get('/things', (req, res) => res.json({ ok: true }));
+router.post('/things/:id', (req, res) => res.status(410).json({ error: 'gone' }));
+router.get('/things/live', (req, res) => res.status(200).json({ ok: true }));
+module.exports = router;
+EOF
+cat > "$TMP/fixture-410/run-smoke-fixture.js" <<'EOF'
+const BASE = process.env.OKF_SMOKE_BASE_URL || 'http://localhost:3002/api/okf';
+async function call(method, url) { return fetch(BASE + url); }
+await call('GET', '/things/live');        // live, literal segment
+await call('POST', '/things/' + ID, {});  // retired: an INLINE 410 stub
+await call('GET', '/things/missing');     // never existed
+EOF
+
+SELFTEST_RC=0
+run_gate "$TMP/fixture-410" "$TMP/selftest-410.json" "$TMP/src-okf" \
+  > "$TMP/selftest-410.log" 2>&1 || SELFTEST_RC=$?
+[ "$SELFTEST_RC" -ne 0 ] ||
+  fail "self-test: the gate PASSED an inline-410 stub and a nonexistent route on the synthetic table"
+grep -q "POST /api/okf/things/{P} — RETIRED route" "$TMP/selftest-410.log" ||
+  fail "self-test: the inline-410 stub is not named as retired: $(tail -3 "$TMP/selftest-410.log")"
+grep -q "GET /api/okf/things/missing — NOT a live" "$TMP/selftest-410.log" ||
+  fail "self-test: the nonexistent route is not named as not-live"
+! grep -q "GET /api/okf/things/live" "$TMP/selftest-410.log" ||
+  fail "self-test: the refusal flags the live literal-segment citation"
 
 # --- the real check --------------------------------------------------------------
 HARNESS_DIR="${1:-data/okf/smoke-test}"

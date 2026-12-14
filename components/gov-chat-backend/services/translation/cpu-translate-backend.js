@@ -315,12 +315,15 @@ class CpuTranslateBackend {
             }
           });
         } catch (err) {
-          // The worker can die between the readiness check and this hand-off
-          // (the exit handler nulls `this.worker`): the call throws, the
-          // promise rejects, and the `finally` clears the timer — so neither
-          // the timer nor a worker response can ever remove the entry. The
-          // failed hand-off deletes the entry it captured (#2696), the same
-          // discipline the timeout has (it deletes the entry it refuses).
+          // The hand-off CAN throw: a worker that died so hard its port
+          // closed before this process's exit handler ran (the exit event
+          // lands on a later turn, so the readiness check above still
+          // passes), or a payload the structured clone refuses. When it
+          // does, the promise rejects and the `finally` clears the timer —
+          // the one path that would otherwise have purged this entry — so
+          // the failed hand-off deletes the entry it captured (#2696), the
+          // same discipline the timeout has (it deletes the entry it
+          // refuses).
           this.messageQueue.delete(messageId);
           throw err;
         }

@@ -24,25 +24,15 @@ jest.mock('@/services/notificationService', () => ({
 // Subject Areas load from the Knowledge Hierarchy via okfRepoOps — the
 // dashboard's domain-filter regression test pins that contract with a
 // canned tree (no network in jsdom).
-// The REAL module is spread in (#1523): the pure predicates (isBuilding,
-// isRedraining, isLabelsStale, friendlyLifecycleError) run for real — no
-// hand mirror to drift — and only the I/O exports the mounted stack
-// reaches are overridden.
-jest.mock('@/services/okfRepoOps', () => {
-  // BOTH spellings: components import .default; others use the named exports.
-  const impl = {
-    ...jest.requireActual('@/services/okfRepoOps'),
+jest.mock('@/services/okfRepoOps', () =>
+  require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps({
     loadSubjectAreaOptions: jest.fn().mockResolvedValue([
       { value: 'Water Supply', label: 'Water Supply' },
       { value: 'Health Services', label: 'Health Services' },
       { value: 'transport', label: 'transport (legacy)' }
     ])
-  };
-  delete impl.default; // the namespace's own bundle — impl IS the default now
-  // default LAST: impl carries the actual's own `default` key from the
-  // spread, and a trailing `...impl` would put the REAL module back.
-  return { __esModule: true, ...impl, default: impl };
-});
+  })
+);
 
 function fakeStore() {
   const dispatched = [];

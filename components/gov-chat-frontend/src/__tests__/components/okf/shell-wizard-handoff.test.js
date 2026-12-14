@@ -34,14 +34,11 @@ jest.mock('@/components/okf/editor/BuildProgressCard.vue', () => ({
   props: ['repo'],
   template: '<div class="build-stub" />'
 }));
-jest.mock('@/services/okfRepoOps', () => ({
-  __esModule: true,
-  default: {
-    isBuilding: () => false,
-    isRedraining: () => false,
+jest.mock('@/services/okfRepoOps', () =>
+  require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps({
     loadSubjectAreaOptions: jest.fn().mockResolvedValue([])
-  }
-}));
+  })
+);
 
 const OkfRepoEditorShell = require('@/components/okf/editor/RepoEditorShell.vue').default;
 

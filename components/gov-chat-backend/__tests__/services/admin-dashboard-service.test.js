@@ -666,6 +666,51 @@ describe('AdminDashboardService', () => {
       );
     });
 
+    it('queries the FULL fleet — the Compose-label names Python services carry under ENABLE_OBSERVABILITY=0 (#1151)', async () => {
+      // With the OTel SDK off, no service.name is set at source and the
+      // fluentd label forwards the COMPOSE BLOCK NAME (chatqna-xeon-
+      // backend-server, dataprep-arango-service, retriever-arango-service).
+      // A debug query listing only backend/genieai-* misses ~60% of the
+      // fleet exactly when diagnosing an OPEA-side failure.
+      await adminDashboardService.debugYesterdayLogs();
+      const q = mockVlClient.query.mock.calls[0][0].q;
+      // Per-family pins use the names the pipeline ACTUALLY stamps — the
+      // Compose BLOCK names under ENABLE_OBSERVABILITY=0 (verified against
+      // docker-compose.yaml): prefix-wildcards only where the block names
+      // carry the prefix (chatqna-xeon-*, dataprep-arango-*), EXACT names
+      // where they do not (embedding and textgen are bare block names —
+      // 'embedding-*' matches nothing).
+      expect(q).toContain('chatqna-*');
+      expect(q).toContain('dataprep-*');
+      expect(q).toContain('retriever-*');
+      expect(q).toContain(' embedding');
+      expect(q).toContain(' textgen');
+      expect(q).toContain('redis-cache');
+      expect(q).toContain('clamav');
+      expect(q).toContain('arango-vector-db');
+      expect(q).toContain('okf-server');
+      expect(q).not.toContain('embedding-*');
+      expect(q).not.toContain('textgen-*');
+    });
+
+    it('marks the answer truncated when the response hits the limit cap (#1151)', async () => {
+      const row = (n) => ({
+        timestamp: '2026-05-25T10:00:00.000Z',
+        date: '2026-05-25',
+        time: '10:00:00',
+        message: 'm' + n,
+        level: 'DEBUG',
+        service: 'genie-backend',
+        fields: { severity_text: 'DEBUG', 'service.name': 'genie-backend' }
+      });
+      // VL returns at most  rows newest-first; a full page means the
+      // day likely holds more rows than the answer shows.
+      mockVlClient.query.mockResolvedValueOnce(Array.from({ length: 1000 }, (_, n) => row(n)));
+      const result = await adminDashboardService.debugYesterdayLogs();
+      expect(result.total).toBe(1000);
+      expect(result.truncated).toBe(true);
+    });
+
     it('wraps VL outage as VlUnavailableError (503, body vl_unreachable)', async () => {
       // VL outage from `debugYesterdayLogs` is funnelled through
       // `LogsService._vlOrThrow` so the global error middleware

@@ -181,13 +181,14 @@ describe('OkfStepValidate — the partial load (#2203)', () => {
     expect(w.text()).toContain('did not cover every row of the repository');
     expect(w.find('[data-test-id="okf-validate-near-dup-partial"]').exists()).toBe(true);
     expect(w.find('[data-test-id="okf-validate-load-partial"]').exists()).toBe(false);
-    // The summary line names the cause that changed the count's BASE: with
-    // both partialities true the clean count is taken over the rows the
-    // report read, so the load is the cause the line must name.
+    // The summary line names BOTH causes: the load changed the count's
+    // BASE (the counts are taken over the rows the report read) and the
+    // capped scan may have MISSED near-duplicate issues. A line that
+    // named only one would let a reader take the other for a clean check.
     expect(w.text()).toContain(
       "the report read only some of the repository's rows, so the counts cover those rows only"
     );
-    expect(w.text()).not.toContain('the near-duplicate check was partial, so near-duplicate issues may be missing');
+    expect(w.text()).toContain('the near-duplicate check was partial, so near-duplicate issues may be missing');
   });
 
   it('shows the partial notice beside the issues when there are some', async () => {
@@ -354,12 +355,48 @@ describe('OkfStepValidate — a partial load is not a clean whole either (#2566)
   });
 });
 
+describe('OkfStepValidate — the health verdict follows the score’s source (#2566)', () => {
+  it('keeps the verdict when the score comes from the whole-corpus metrics', async () => {
+    // The server's metrics measure the WHOLE corpus (conformance + stale
+    // over the repository's concept count): neither a capped near-dup scan
+    // nor a partial walk changes that number, so the score it carries is a
+    // verdict even when the report behind it is partial.
+    const { w } = mountValidate({
+      'okf/fetchRepoMetrics': () => ({
+        ok: true,
+        metrics: { concept_count: 10, conformance_issue_count: 0, stale_concept_count: 0 }
+      }),
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), near_dup_complete: false, load_complete: false }
+      })
+    });
+    await settle(w);
+    expect(w.find('.ds-health-ring__bar--muted').exists()).toBe(false);
+    expect(w.find('.ds-health-ring__label').exists()).toBe(true);
+    expect(w.findComponent({ name: 'DsHealthRing' }).props('score')).toBe(100);
+    expect(w.find('.ds-health-ring').attributes('aria-label')).toContain('Health: 100 percent');
+  });
+
+  it('states no verdict when the report never loaded', async () => {
+    // Nothing was examined, so the panel states nothing: the health block
+    // disappears and the error box says why. A ring above it would read
+    // as a verdict on a repository nobody looked at.
+    const { w } = mountValidate({});
+    await settle(w);
+    expect(w.find('.okf-step-validate__health').exists()).toBe(false);
+    expect(w.text()).not.toContain('Looks good. Nothing to fix.');
+    expect(w.text()).not.toContain('10 clean');
+    expect(w.text()).toContain('Could not load the validation report.');
+  });
+});
+
 describe('OkfStepValidate — the load’s evidence grade (#2586)', () => {
-  it('states the rows the report read and the rows it never read', async () => {
+  it('states the coverage over the eligible rows', async () => {
     // The notice says the load was partial; the grade says how much of it
-    // was covered. rows_loaded and rows_eligible alone cannot tell a
-    // covered row from a superseded one: the count the verdict rests on is
-    // rows_missed (the eligible ids the walk never read).
+    // was covered. The grade states COVERAGE over the eligible rows, not
+    // the rows the walk read: rows_loaded counts rows and can exceed
+    // rows_eligible, so the two counts cannot be added.
     const { w } = mountValidate({
       'okf/fetchValidation': () => ({
         ok: true,
@@ -369,7 +406,7 @@ describe('OkfStepValidate — the load’s evidence grade (#2586)', () => {
     await settle(w);
     const grade = w.find('[data-test-id="okf-validate-load-grade"]');
     expect(grade.exists()).toBe(true);
-    expect(grade.text()).toContain('It read 10 row(s); 1 row(s) were never read.');
+    expect(grade.text()).toContain('It covered 9 of 10 row(s).');
   });
 
   it('states the row gap when every eligible id was read', async () => {
@@ -385,7 +422,25 @@ describe('OkfStepValidate — the load’s evidence grade (#2586)', () => {
     await settle(w);
     const grade = w.find('[data-test-id="okf-validate-load-grade"]');
     expect(grade.exists()).toBe(true);
-    expect(grade.text()).toContain('It read 49 row(s); 1 row(s) were never read.');
+    expect(grade.text()).toContain('It covered 49 of 50 row(s).');
+  });
+
+  it('never states more covered rows than the repository holds', async () => {
+    // The walk read 10 rows but only 9 are eligible now (one was deleted
+    // after the walk) and one eligible id was never read: 8 of the 9
+    // eligible rows are covered. The grade cannot claim more than the
+    // repository holds.
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), load_complete: false, rows_loaded: 10, rows_eligible: 9, rows_missed: 1 }
+      })
+    });
+    await settle(w);
+    const grade = w.find('[data-test-id="okf-validate-load-grade"]');
+    expect(grade.exists()).toBe(true);
+    expect(grade.text()).toContain('It covered 8 of 9 row(s).');
+    expect(grade.text()).not.toContain('10 row(s)');
   });
 
   it('states no grade when the load covered the whole repository', async () => {

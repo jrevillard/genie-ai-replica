@@ -3216,8 +3216,8 @@ export default {
       },
       summary: '{clean} fehlerfrei · {warnings} erfordert Prüfung · {blockers} blockierend',
       summaryPartial: '{clean} fehlerfrei · {warnings} erfordert Prüfung · {blockers} blockierend — {clause}',
-      partialNearDup: 'der Vergleich auf nahe Dubletten war unvollständig, es können nahe Dubletten fehlen',
-      partialLoad:
+      partialCauseNearDup: 'der Vergleich auf nahe Dubletten war unvollständig, es können nahe Dubletten fehlen',
+      partialCauseLoad:
         'der Bericht hat nur einige Zeilen des Repositorys gelesen, die Zählungen decken daher nur diese Zeilen ab',
       formatter: {
         notReady: 'Formatierer folgt in Story 4.2b.'
@@ -3230,7 +3230,7 @@ export default {
       loadFailed: 'Der Validierungsbericht konnte nicht geladen werden.',
       loadPartial:
         'Der Validierungsbericht hat nicht jede Zeile des Repositorys abgedeckt — einige Zeilen wurden nie geprüft.',
-      loadGrade: 'Er hat {loaded} Zeile(n) gelesen; {gap} Zeile(n) wurden nie gelesen.',
+      loadGrade: 'Er hat {covered} von {eligible} Zeile(n) gelesen.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

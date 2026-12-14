@@ -3132,8 +3132,8 @@ export default {
       },
       summary: '{clean} erreo · {warnings} aikuj etale · {blockers} kabōjrak',
       summaryPartial: '{clean} erreo · {warnings} aikuj etale · {blockers} kabōjrak — {clause}',
-      partialNearDup: 'zeera kaŋ šiŋmaa ga duu kalkam žen — woo ga boori',
-      partialLoad: 'validation reportoo ti lale page woo ga boori, ny ny goll ny page lale koo',
+      partialCauseNearDup: 'zeera kaŋ šiŋmaa ga duu kalkam žen — woo ga boori',
+      partialCauseLoad: 'validation reportoo ti lale row woo ga boori, ny ny goll ny row lale koo',
       formatter: {
         notReady: 'Ri-kōm̦m̦an enaj itok ilo Bwebwenato 4.2b.'
       },
@@ -3143,8 +3143,8 @@ export default {
       piiTitle: 'Personal data — concept flagta kiling etale',
       loading: 'Checking the repository…',
       loadFailed: 'Validation reportoo ti looti.',
-      loadPartial: 'Validation reportoo ti goll ny aolep page ko — woo ga boori.',
-      loadGrade: 'Ti lale {loaded} page; {gap} page bo lale.',
+      loadPartial: 'Validation reportoo ti goll ny aolep row ko — woo ga boori.',
+      loadGrade: 'Ti lale {covered} row jeh {eligible} row.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

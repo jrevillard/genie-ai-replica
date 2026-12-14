@@ -25,12 +25,15 @@
         ).replace('{v}', frozenAt)
       }}
     </p>
-    <div class="okf-step-validate__health">
+    <!-- #2566 — the health block states the REPORT's verdict. A report
+      that never loaded states no verdict at all: the block disappears
+      and the error box below says why. -->
+    <div v-if="report" class="okf-step-validate__health">
       <DsHealthRing
         :score="healthRingScore"
         :state="healthState"
         :size="'lg'"
-        :show-label="!partialReport"
+        :show-label="healthVerdict"
         :aria-label="healthAria"
       />
       <p class="okf-step-validate__headline">{{ headline }}</p>
@@ -710,10 +713,19 @@ export default {
       const rank = { blocker: 0, warning: 1, info: 2 };
       return issues.sort((a, b) => (rank[a.severity] ?? 1) - (rank[b.severity] ?? 1));
     },
+    // #2566 — the health score has TWO sources, and only one of them
+    // inherits the report's partiality. The server's metrics measure the
+    // WHOLE corpus (conformance + stale over the repository's concept
+    // count): neither a capped near-duplicate scan nor a partial walk
+    // changes that number, so a score read from there keeps its verdict.
+    healthFromMetrics() {
+      const m = this._metrics;
+      return !!(m && typeof m.concept_count === 'number' && m.concept_count > 0);
+    },
     healthScore() {
       // Prefer server metrics when the fetch succeeded; else derive from issues.
       const m = this._metrics;
-      if (m && typeof m.concept_count === 'number' && m.concept_count > 0) {
+      if (this.healthFromMetrics) {
         const issues = (m.conformance_issue_count || 0) + (m.stale_concept_count || 0);
         return Math.max(0, Math.min(100, Math.round(100 * (1 - issues / Math.max(m.concept_count, 1)))));
       }
@@ -721,13 +733,24 @@ export default {
       const concepts = (this.draft && this.draft.concept_count) || 1;
       return Math.max(0, Math.min(100, Math.round(100 * (1 - total / Math.max(concepts, 5)))));
     },
+    // #2566 — the panel states a verdict only when the score it shows is
+    // one the report's partiality cannot weaken:
+    //  - no report at all: nothing was examined, so nothing is established
+    //    (the health block is not rendered at all);
+    //  - a score read from the server's whole-corpus metrics: the partial
+    //    report does not touch that measure, so the verdict stands;
+    //  - a score derived from the REPORT's own issue list: a partial
+    //    report makes that number an upper bound, so it carries no verdict.
+    healthVerdict() {
+      if (!this.report) return false;
+      if (this.healthFromMetrics) return true;
+      return !this.partialReport;
+    },
     healthAria() {
       // Translated (round 18, #80492) — aria labels are user-facing text.
-      // #2566 — a PARTIAL report cannot carry a health verdict: the score
-      // counts the issues the report FOUND, and a capped near-dup scan or
-      // an unread part of the repository can hide some. The label states
-      // that instead of a percentage the report does not support.
-      if (this.partialReport) {
+      // #2566 — a score with no verdict states that instead of a
+      // percentage the report does not support.
+      if (!this.healthVerdict) {
         return this.translate('okf.validation.healthPartial', 'Health: not established — {clause}').replace(
           '{clause}',
           this.partialClause
@@ -737,19 +760,15 @@ export default {
         .replace('{pct}', String(this.healthScore))
         .replace('{n}', String(this.validationIssues.length));
     },
-    // #2566 — the score counts the issues the report FOUND. A capped
-    // near-dup scan can have MISSED near-duplicate issues, and a partial
-    // load leaves rows the report never read: the score is an upper
-    // bound rather than a verdict, so the ring shows no state instead of
-    // a confident one.
+    // #2566 — a score with no verdict shows no state instead of a
+    // confident one.
     healthState() {
-      return this.partialReport ? 'muted' : null;
+      return this.healthVerdict ? null : 'muted';
     },
-    // #2566 — while the report is partial the score is an upper bound, not
-    // a measurement: the ring draws no fill, so no channel presents it as
-    // the repository's health.
+    // #2566 — while the score carries no verdict the ring draws no fill,
+    // so no channel presents it as the repository's health.
     healthRingScore() {
-      return this.partialReport ? 0 : this.healthScore;
+      return this.healthVerdict ? this.healthScore : 0;
     },
     // #2566 — the panel carries no verdict while the report is partial.
     // Two partialities, one rule: a capped near-dup scan and a partial
@@ -757,20 +776,24 @@ export default {
     partialReport() {
       return this.nearDupPartial || this.loadPartial;
     },
-    // #2566 — WHY the counts are provisional. A partial load changed the
-    // base the counts are taken over (the rows the report read), so it
-    // wins when both hold; the near-duplicate notice states its own cause
-    // in the panel anyway.
+    // #2566 — WHY the counts are provisional. Both causes are named when
+    // both hold: the load changed the base the counts are taken over, and
+    // the capped scan may have missed near-duplicate issues.
     partialClause() {
-      return this.loadPartial
+      const load = this.loadPartial
         ? this.translate(
-            'okf.validation.partialLoad',
+            'okf.validation.partialCauseLoad',
             "the report read only some of the repository's rows, so the counts cover those rows only"
           )
-        : this.translate(
-            'okf.validation.partialNearDup',
+        : '';
+      const nearDup = this.nearDupPartial
+        ? this.translate(
+            'okf.validation.partialCauseNearDup',
             'the near-duplicate check was partial, so near-duplicate issues may be missing'
-          );
+          )
+        : '';
+      if (load && nearDup) return `${load}; ${nearDup}`;
+      return load || nearDup;
     },
     headline() {
       const blockers = this.validationIssues.filter((i) => i.severity === 'blocker').length;
@@ -822,9 +845,9 @@ export default {
         : this.translate('okf.validation.summary', '{clean} clean · {warnings} needs review · {blockers} blocking');
       return line.replace('{clean}', clean).replace('{warnings}', warnings).replace('{blockers}', blockers);
     },
-    // #2586 — the LOAD's evidence grade: the rows the report read, and the
-    // rows it never read. The notice says the load was partial; this says
-    // how much of it was covered. A report that does not carry the numbers
+    // #2586 — the LOAD's evidence grade: how much of the repository the
+    // report covered. The notice says the load was partial; this says how
+    // much of it was covered. A report that does not carry the numbers
     // states no grade — the panel never estimates.
     loadGrade() {
       if (!this.loadPartial) return '';
@@ -832,17 +855,22 @@ export default {
       const eligible = this.report?.rows_eligible;
       const missed = this.report?.rows_missed;
       if (!Number.isInteger(loaded) || !Number.isInteger(eligible) || !Number.isInteger(missed)) return '';
-      // The gap the report does NOT cover. Two counts of different things
+      // The rows the report does NOT cover. Two counts of different things
       // meet here: rows_missed is the ELIGIBLE IDS the walk never read (the
       // identity half of the server's verdict), and eligible - loaded is
       // the ROW gap the 'duplicate_ids' case leaves (every id read, one
       // copy of a pair dropped at a page boundary). The grade states the
-      // larger one — rows_loaded and rows_eligible alone cannot tell a
-      // covered row from a superseded one.
+      // larger one.
       const gap = Math.max(missed, eligible - loaded);
-      return this.translate('okf.validation.loadGrade', 'It read {loaded} row(s); {gap} row(s) were never read.')
-        .replace('{loaded}', String(loaded))
-        .replace('{gap}', String(gap));
+      // The grade states COVERAGE over the eligible rows, not the rows the
+      // walk read: rows_loaded counts ROWS and can exceed rows_eligible
+      // (the walk reads rows that are no longer eligible, and a row
+      // deleted after the walk leaves a stale superset), so the two counts
+      // cannot be added. Covered never exceeds what the repository holds.
+      const covered = Math.max(0, eligible - gap);
+      return this.translate('okf.validation.loadGrade', 'It covered {covered} of {eligible} row(s).')
+        .replace('{covered}', String(covered))
+        .replace('{eligible}', String(eligible));
     },
     // The error rows from the last repo-wide re-scan — the concepts that are
     // STILL refusing the hand-off after it. Server-side pii_scan_error rides

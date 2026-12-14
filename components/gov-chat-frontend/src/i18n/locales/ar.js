@@ -3129,8 +3129,8 @@ export default {
       },
       summary: '{clean} سليم · {warnings} يحتاج إلى مراجعة · {blockers} معرقل',
       summaryPartial: '{clean} سليم · {warnings} يحتاج إلى مراجعة · {blockers} معرقل — {clause}',
-      partialNearDup: 'كان فحص التكرار القريب جزئيًا، لذا قد تكون هناك تكرارات قريبة مفقودة',
-      partialLoad: 'قرأ التقرير بعض صفوف المستودع فقط، لذا تقتصر الأعداد على تلك الصفوف',
+      partialCauseNearDup: 'كان فحص التكرار القريب جزئيًا، لذا قد تكون هناك تكرارات قريبة مفقودة',
+      partialCauseLoad: 'قرأ التقرير بعض صفوف المستودع فقط، لذا تقتصر الأعداد على تلك الصفوف',
       formatter: {
         notReady: 'ستتوفر أداة التنسيق في المهمة 4.2b.'
       },
@@ -3141,7 +3141,7 @@ export default {
       loading: 'جارٍ فحص المستودع…',
       loadFailed: 'تعذر تحميل تقرير التحقق.',
       loadPartial: 'لم يغطي تقرير التحقق كل صفوف المستودع — بعض الصفوف لم تُفحص قط.',
-      loadGrade: 'قرأ {loaded} صفًا؛ {gap} صفوف لم تُقرأ قط.',
+      loadGrade: 'غطّى {covered} صفًا من أصل {eligible} صفًا.',
       retry: 'إعادة المحاولة',
       issuesTitle: 'مشكلات للمراجعة',
       howToFix: 'كيفية الإصلاح',

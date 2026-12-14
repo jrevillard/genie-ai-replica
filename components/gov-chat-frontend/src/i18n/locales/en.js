@@ -4460,8 +4460,8 @@ export default {
       },
       summary: '{clean} clean · {warnings} needs review · {blockers} blocking',
       summaryPartial: '{clean} clean · {warnings} needs review · {blockers} blocking — {clause}',
-      partialNearDup: 'the near-duplicate check was partial, so near-duplicate issues may be missing',
-      partialLoad: "the report read only some of the repository's rows, so the counts cover those rows only",
+      partialCauseNearDup: 'the near-duplicate check was partial, so near-duplicate issues may be missing',
+      partialCauseLoad: "the report read only some of the repository's rows, so the counts cover those rows only",
       formatter: {
         notReady: 'Formatter lands in Story 4.2b.'
       },
@@ -4472,7 +4472,7 @@ export default {
       loading: 'Checking the repository…',
       loadFailed: 'Could not load the validation report.',
       loadPartial: 'The validation report did not cover every row of the repository — some rows were never checked.',
-      loadGrade: 'It read {loaded} row(s); {gap} row(s) were never read.',
+      loadGrade: 'It covered {covered} of {eligible} row(s).',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

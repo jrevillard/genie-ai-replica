@@ -3180,8 +3180,10 @@ export default {
       },
       summary: '{clean} bersih · {warnings} perlu peninjauan · {blockers} memblokir',
       summaryPartial: '{clean} bersih · {warnings} perlu peninjauan · {blockers} memblokir — {clause}',
-      partialNearDup: 'pemeriksaan duplikat mirip hanya sebagian, jadi beberapa duplikat mirip mungkin belum ditemukan',
-      partialLoad: 'laporan hanya membaca sebagian baris repositori, jadi hitungannya hanya mencakup baris-baris itu',
+      partialCauseNearDup:
+        'pemeriksaan duplikat mirip hanya sebagian, jadi beberapa duplikat mirip mungkin belum ditemukan',
+      partialCauseLoad:
+        'laporan hanya membaca sebagian baris repositori, jadi hitungannya hanya mencakup baris-baris itu',
       formatter: {
         notReady: 'Pemformat hadir di Story 4.2b.'
       },
@@ -3192,7 +3194,7 @@ export default {
       loading: 'Checking the repository…',
       loadFailed: 'Tidak dapat memuat laporan validasi.',
       loadPartial: 'Laporan validasi tidak mencakup setiap baris repositori — sebagian baris tidak pernah diperiksa.',
-      loadGrade: 'Membaca {loaded} baris; {gap} baris tidak pernah dibaca.',
+      loadGrade: 'Membaca {covered} dari {eligible} baris.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

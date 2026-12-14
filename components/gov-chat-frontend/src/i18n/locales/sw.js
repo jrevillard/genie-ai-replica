@@ -3177,9 +3177,9 @@ export default {
       },
       summary: '{clean} ziko safi · {warnings} zinahitaji ukaguzi · {blockers} zinazuia',
       summaryPartial: '{clean} ziko safi · {warnings} zinahitaji ukaguzi · {blockers} zinazuia — {clause}',
-      partialNearDup:
+      partialCauseNearDup:
         'ukaguzi wa nakala zinazofanana hauku kamili, kwa hivyo baadhi ya nakala zinazofanana zinaweza kukosekana',
-      partialLoad:
+      partialCauseLoad:
         'ripoti imesoma baadhi ya mistari ya kumbukumbu pekee, kwa hivyo hesabu zinahusisha mistari hizo pekee',
       formatter: {
         notReady: 'Kipangilio kitaletwa katika Kisa cha 4.2b.'
@@ -3192,7 +3192,7 @@ export default {
       loadFailed: 'Haikuweza kupakia ripoti ya uthibitishaji.',
       loadPartial:
         'Ripoti ya uthibitishaji haikufikilia kila mstari wa kumbukumbu — baadhi ya mistari hawakughaguliwa kamwe.',
-      loadGrade: 'Imesoma mistari {loaded}; mistari {gap} hawakusomwa kamwe.',
+      loadGrade: 'Imesoma mistari {covered} kati ya {eligible}.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

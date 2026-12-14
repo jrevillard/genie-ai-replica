@@ -3196,9 +3196,10 @@ export default {
       },
       summary: '{clean} e hloekileng · {warnings} e hloka tlhahlobo · {blockers} e thibelang',
       summaryPartial: '{clean} e hloekileng · {warnings} e hloka tlhahlobo · {blockers} e thibelang — {clause}',
-      partialNearDup:
+      partialCauseNearDup:
         'sekolo sa tšoanang ka ho bona se ne ka se sa phetha, ka koo tšoanang ka ho bona tse ding tsa ka lahleheloa',
-      partialLoad: 'TLaleho e ile ha lintlha tse ding tsa polokelo, kahoo balekane li akasa feela lintlha tseo feela',
+      partialCauseLoad:
+        'TLaleho e ile ha lintlha tse ding tsa polokelo, kahoo balekane li akasa feela lintlha tseo feela',
       formatter: {
         notReady: 'Sehlophisi se tla fihla ho Pale ea 4.2b.'
       },
@@ -3210,7 +3211,7 @@ export default {
       loadFailed: 'Ha e kgone ho jarolla tlaleho ea netefatso.',
       loadPartial:
         'TLaleho ea netefatso e se ha nthoeng lintlha tsa polokelo tsohle — lintlha tse ling tsa polokelo ha li a hlahloa ka sebokeng.',
-      loadGrade: 'E ile lintlha {loaded}; lintlha {gap} ha li a bale ka bile.',
+      loadGrade: 'E ka {covered} ea {eligible} lintlha.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

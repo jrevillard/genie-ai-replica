@@ -3212,8 +3212,9 @@ export default {
       },
       summary: '{clean} sans erreur · {warnings} à vérifier · {blockers} bloquant(s)',
       summaryPartial: '{clean} sans erreur · {warnings} à vérifier · {blockers} bloquant(s) — {clause}',
-      partialNearDup: "l'analyse des doublons proches a été partielle, des doublons proches peuvent donc manquer",
-      partialLoad: "le rapport n'a lu que certaines lignes du dépôt, les comptes ne portent donc que sur ces lignes",
+      partialCauseNearDup: "l'analyse des doublons proches a été partielle, des doublons proches peuvent donc manquer",
+      partialCauseLoad:
+        "le rapport n'a lu que certaines lignes du dépôt, les comptes ne portent donc que sur ces lignes",
       formatter: {
         notReady: "L'outil de formatage arrive dans la Story 4.2b."
       },
@@ -3225,7 +3226,7 @@ export default {
       loadFailed: 'Impossible de charger le rapport de validation.',
       loadPartial:
         "Le rapport de validation n'a pas couvert chaque ligne du dépôt — certaines lignes n'ont jamais été vérifiées.",
-      loadGrade: "Il a lu {loaded} ligne(s) ; {gap} ligne(s) n'ont jamais été lues.",
+      loadGrade: 'Il a lu {covered} ligne(s) sur les {eligible}.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

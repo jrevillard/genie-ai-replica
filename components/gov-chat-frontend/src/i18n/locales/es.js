@@ -3201,8 +3201,10 @@ export default {
       },
       summary: '{clean} sin errores · {warnings} requieren revisión · {blockers} bloqueantes',
       summaryPartial: '{clean} sin errores · {warnings} requieren revisión · {blockers} bloqueantes — {clause}',
-      partialNearDup: 'el escaneo de duplicados cercanos fue parcial, por lo que pueden faltar duplicados cercanos',
-      partialLoad: 'el informe solo leyó algunas filas del repositorio, por lo que las cuentas cubren solo esas filas',
+      partialCauseNearDup:
+        'el escaneo de duplicados cercanos fue parcial, por lo que pueden faltar duplicados cercanos',
+      partialCauseLoad:
+        'el informe solo leyó algunas filas del repositorio, por lo que las cuentas cubren solo esas filas',
       formatter: {
         notReady: 'El formateador estará disponible en la historia 4.2b.'
       },
@@ -3214,7 +3216,7 @@ export default {
       loadFailed: 'No se pudo cargar el informe de validación.',
       loadPartial:
         'El informe de validación no cubrió todas las filas del repositorio: algunas filas nunca se comprobaron.',
-      loadGrade: 'Leyó {loaded} fila(s); {gap} fila(s) nunca se leyeron.',
+      loadGrade: 'Cubrió {covered} de las {eligible} fila(s).',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

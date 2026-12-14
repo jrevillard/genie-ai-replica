@@ -3196,8 +3196,8 @@ export default {
       },
       summary: '{clean} limpo(s) · {warnings} precisa(m) de revisão · {blockers} impeditivo(s)',
       summaryPartial: '{clean} limpo(s) · {warnings} precisa(m) de revisão · {blockers} impeditivo(s) — {clause}',
-      partialNearDup: 'a análise de duplicados próximos foi parcial, por isso podem faltar duplicados próximos',
-      partialLoad:
+      partialCauseNearDup: 'a análise de duplicados próximos foi parcial, por isso podem faltar duplicados próximos',
+      partialCauseLoad:
         'o relatório leu apenas algumas linhas do repositório, por isso as contagens cobrem apenas essas linhas',
       formatter: {
         notReady: 'O formatador virá na História 4.2b.'
@@ -3210,7 +3210,7 @@ export default {
       loadFailed: 'Não foi possível carregar o relatório de validação.',
       loadPartial:
         'O relatório de validação não cobriu todas as linhas do repositório — algumas linhas nunca foram verificadas.',
-      loadGrade: 'Leu {loaded} linha(s); {gap} linha(s) nunca foram lidas.',
+      loadGrade: 'Leu {covered} das {eligible} linha(s).',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

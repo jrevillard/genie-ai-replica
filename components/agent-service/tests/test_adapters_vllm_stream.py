@@ -545,6 +545,11 @@ def test_a_merged_done_sentinel_closes_the_stream(caplog):
             1,
             id="a_delivery_reconstructing_into_a_non_object",
         ),
+        pytest.param(
+            _merged("not-json", "not-json-2"),
+            2,
+            id="two_bodies_that_reconstruct_nothing",
+        ),
     ],
 )
 def test_the_count_is_the_number_of_events_not_of_bodies(payload, expected):
@@ -553,6 +558,10 @@ def test_the_count_is_the_number_of_events_not_of_bodies(payload, expected):
     event — the shortest run that parses — so a count on the bodies would
     report one lost event twice (an event cut in two), three times (the
     same event cut in three) or four times (two events, each cut).
+
+    Bodies that reconstruct NOTHING are each an event of their own: a
+    payload carrying two of them lost TWO events, and a count that lumped
+    them into one would hide the second loss.
 
     A delivery whose pieces reconstruct into a value that is NOT an object
     is still one lost event: it could not be read, and a count of zero
@@ -646,7 +655,7 @@ def test_the_count_rides_a_long_failure_in_front_of_the_clamp():
 
     message = str(exc.value)
     assert len(message) > MESSAGE_TRUNCATION
-    assert message.startswith("unread events: 1; ")
+    assert message[:MESSAGE_TRUNCATION].startswith("unread events: 1; ")
 
 
 def test_the_unread_count_rides_the_engine_error():

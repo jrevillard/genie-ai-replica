@@ -693,6 +693,61 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
     expect(collections.update).not.toHaveBeenCalled();
   });
 
+  it('an identity-provider outage 503 passes through with its own name', async () => {
+    // The typed identity-provider refusal is a Keycloak outage, not a missing
+    // budget knob: logged as run_surface_unconfigured it sends the operator
+    // to the AGENT_RUN_* knobs while the real fault is the identity provider.
+    // The split is body-conditional — collapsing it reds this.
+    axios.post.mockResolvedValue({
+      status: 503,
+      headers: {},
+      data: dataStream(
+        '{"error":"identity_provider_unavailable","message":"the identity provider could not be reached"}'
+      )
+    });
+
+    const response = await postQuery();
+
+    expect(response.status).toBe(503);
+    expect(response.body).toEqual({
+      error: 'identity_provider_unavailable',
+      message: 'the identity provider could not be reached'
+    });
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.warn).toHaveBeenCalledWith(
+      'AgentJsonResult.identity_provider_unavailable',
+      expect.objectContaining({ body: expect.objectContaining({ error: 'identity_provider_unavailable' }) })
+    );
+    expect(collections.update).not.toHaveBeenCalled();
+  });
+
+  it('a lane-configuration 503 passes through with its own name', async () => {
+    // The typed lane lock-path refusal is a lane store defect, not a missing
+    // budget knob: logged as run_surface_unconfigured it sends the operator
+    // to the AGENT_RUN_* knobs while the real fault is the lane's lock path.
+    // The split is body-conditional — collapsing it reds this.
+    axios.post.mockResolvedValue({
+      status: 503,
+      headers: {},
+      data: dataStream('{"error":"lane_configuration_error","message":"the lane lock path is broken","knob":null}')
+    });
+
+    const response = await postQuery();
+
+    expect(response.status).toBe(503);
+    expect(response.body).toEqual({
+      error: 'lane_configuration_error',
+      message: 'the lane lock path is broken',
+      knob: null
+    });
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.warn).toHaveBeenCalledWith(
+      'AgentJsonResult.lane_configuration_error',
+      expect.objectContaining({ body: expect.objectContaining({ error: 'lane_configuration_error' }) })
+    );
+    expect(collections.update).not.toHaveBeenCalled();
+  });
+
   it('a malformed run request (422) passes through — a request problem, not an outage', async () => {
     axios.post.mockResolvedValue({
       status: 422,

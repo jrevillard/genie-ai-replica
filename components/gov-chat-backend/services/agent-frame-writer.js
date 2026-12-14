@@ -14,6 +14,7 @@ const {
   createAgentRunAttribution,
   readUpstreamBody,
   passthroughBody,
+  runRefusal503LogEvent,
   agentHttpAgent,
   agentHttpsAgent,
   _internals: contractInternals
@@ -156,6 +157,10 @@ async function proxyAgentRun({
   // anything that arrives after the stream is finished.
   let capturedPause = null;
   let usageRecord = null;
+  // Whether the stream delivered ANY parsed seam content (a seam event or
+  // the terminal usage record). The event-less end below reads it: a stream
+  // that spoke never took the error contract, whatever it carried.
+  let seamContentSeen = false;
   // The in-stream resume refusal's revert (ADR-017 D3b): latched — the
   // marker event (or the close-path safety net below) fires the hook once
   // per stream, never once per marker.
@@ -496,11 +501,11 @@ async function proxyAgentRun({
     if (parsed === CLIENT_GONE) {
       return;
     }
-    // Two 503s: an unconfigured run surface, and a scope that could not be
-    // derived (the authority unreachable, or a request that names no
-    // corpus). The log names which one the body carries.
-    const scopeUnavailable = parsed?.error === 'scope_unavailable';
-    logger.warn(scopeUnavailable ? 'AgentFrameWriter.scope_unavailable' : 'AgentFrameWriter.run_surface_unconfigured', {
+    // The typed 503s keep their own log events, the catch-all covers the
+    // rest — ONE home for the split (agent-run-contract.js), so the same
+    // body classifies the same way on both consumers. When the body parsed,
+    // the true error rides in the logged `body`.
+    logger.warn(runRefusal503LogEvent('AgentFrameWriter', 'AgentFrameWriter.run_surface_unconfigured', parsed), {
       queryId,
       body: parsed
     });
@@ -930,8 +935,10 @@ async function proxyAgentRun({
   const handleSeamDataLine = (dataContent) => {
     const parsed = parseAgentSeamLine(dataContent);
     if (parsed.type === 'event') {
+      seamContentSeen = true;
       onSeamEvent(parsed.event);
     } else if (parsed.type === 'usage_record') {
+      seamContentSeen = true;
       // The failure latch: a usage record that arrives AFTER the terminal
       // (the stream's own teardown) must not overwrite the record the
       // terminal read — the JSON sibling's loop breaks on the same latch.
@@ -986,6 +993,20 @@ async function proxyAgentRun({
       handleSeamDataLine(remainder.slice(6));
     }
     buffer = '';
+    // An event-less stream — not one byte of seam content arrived — means
+    // the agent service crashed after the SSE 200 headers, or a proxy
+    // returned 200 with an empty body. The legacy lane's contract applies —
+    // the error frame ends it honestly ("the upstream stream ended without
+    // an answer"), the doc stays unanswered — because a terminal here would
+    // persist an ANSWERED turn whose answer is the empty string. The done
+    // frame only ever rides a stream that actually spoke: a run established
+    // but silent (run_started captured, no text) stays the completed
+    // terminal's answered-empty turn, the JSON consumer's pinned contract.
+    if (!seamContentSeen) {
+      logger.error('AgentFrameWriter.agent_stream_ended_without_answer', { queryId });
+      finishWithErrorFrame('the upstream stream ended without an answer', 'AGENT_STREAM_ERROR', 'interrupted');
+      return;
+    }
     doAgentTerminal();
   });
 

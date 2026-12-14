@@ -1734,3 +1734,23 @@ describe('summary projection carries the PII banner inputs (#2438 — every scan
     expect(result.items[0]).not.toHaveProperty('pii_ack');
   });
 });
+
+// --- review-round #2711 (!1491) pins: the hexagon must keep the legacy
+// best-effort contracts through the port boundary -----------------------
+
+describe('review-round pins', () => {
+  test('a failing studio-draft sweep stays best-effort: the delete completes (Story 10.5)', async () => {
+    const created = await repoService.create(validCreateInput(), ACTOR);
+    const spy = jest.spyOn(db.collection('okf_studio_drafts'), 'remove').mockRejectedValueOnce(new Error('boom'));
+    const out = await repoService.remove(created.repo_id, ACTOR);
+    expect(out.status).toBe('deleted'); // the cascade step must NEVER fail the delete
+    spy.mockRestore();
+  });
+
+  test('timestamps keep the legacy Z spelling byte-identically (luxon toUTC().toISO() emits Z)', async () => {
+    const created = await repoService.create(validCreateInput(), ACTOR);
+    expect(created.created_at).toMatch(/Z$/);
+    expect(created.created_at).not.toContain('+00:00');
+    expect(created.updated_at).toMatch(/Z$/);
+  });
+});

@@ -1204,11 +1204,13 @@ services:
       # a warning), per the env-file contract — not silently become open.
       - OKF_SCOPE_MODE=${OKF_SCOPE_MODE-open}
       # The authorization derivation's OWN rate-limit ceiling (#2629) —
-      # requests per 15 minutes on GET /api/okf/authz/graphs (the surface
-      # limit exempts that path, so this is the only ceiling on it). The
-      # explicit 0 disables the budget (the T13 probe's raw-capacity
-      # measurement runs with 0 — a limiter must never be recorded as the
-      # resolver's capacity). Unset = the code default (20000).
+      # requests per CALLER per 15 minutes on GET /api/okf/authz/graphs
+      # (the surface limit exempts that path, so this is the only ceiling
+      # on it; the budget counts only authenticated spend and keys on the
+      # verified subject). Any value that reduces numerically to 0
+      # disables the budget (the T13 probe's raw-capacity measurement runs
+      # with 0 — a limiter must never be recorded as the resolver's
+      # capacity). Unset = the code default (20000).
       - OKF_AUTHZ_RATE_LIMIT_MAX=${OKF_AUTHZ_RATE_LIMIT_MAX:-20000}
       # Service-account credentials for okf-server → doc-repo HTTP
       # (the okf-server Keycloak client). Empty = calls

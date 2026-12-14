@@ -51,8 +51,10 @@ the crawls). The exemption is the derivation's OWN shape (a bodyless GET):
 the JSON body is parsed before the authentication, so an exemption that
 accepted a body would be an unbounded read-and-parse for an unauthenticated
 caller. The derivation answers to its OWN dedicated budget instead
-(#2629: OKF_AUTHZ_RATE_LIMIT_MAX, default 20000 requests per 15 minutes —
-components/okf-server/index.js). THIS PROBE MUST RUN WITH THAT BUDGET
+(#2629: OKF_AUTHZ_RATE_LIMIT_MAX, default 20000 requests per CALLER per
+15 minutes, keyed on the verified subject —
+components/okf-server/middleware/derivation-rate-limit.js). THIS PROBE
+MUST RUN WITH THAT BUDGET
 DISABLED — set OKF_AUTHZ_RATE_LIMIT_MAX=0 on the pod under test (compose
 carries the passthrough; on the chart path it needs the chart to wire the
 knob) — or the census measures the budget, not the resolver. This probe

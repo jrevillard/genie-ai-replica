@@ -13,8 +13,9 @@
 // caller shares ONE bucket (the proxy's address), so a global budget turned
 // a fleet-scale run into REFUSED RUNS — the consumer fails closed. The
 // derivation is a memoized read; the budget it answers to is its own
-// dedicated one (#2629, __tests__/derivation-rate-limit.test.js), never
-// this store.
+// dedicated one (#2629, middleware/derivation-rate-limit.js — mounted on
+// the route, after the authentication, keyed on the verified subject),
+// never this store.
 jest.mock('../shared-lib/keycloak-auth-service', () => ({ verifyToken: jest.fn() }));
 jest.mock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolvedValue(null) }));
 jest.mock('../shared-lib/logger', () => ({

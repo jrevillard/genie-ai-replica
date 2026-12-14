@@ -10,46 +10,17 @@ const express = require('express');
 const helmet = require('helmet');
 const cors = require('cors');
 const rateLimit = require('express-rate-limit');
-const { parsePositiveInt } = require('./shared-lib/validation-utils');
 const { logger } = require('./shared-lib/logger'); // shared logger — imported directly, not the full index
 const metricsMiddleware = require('./shared-lib/metrics-middleware'); // shared OTel HTTP metrics → OTLP (MELT)
 const healthRoutes = require('./routes/health-routes');
 const okfRoutes = require('./routes/okf-routes');
 const internalRoutes = require('./routes/internal-routes');
 const errorHandler = require('./middleware/error-handler');
-
-/** The authorization derivation — the path the surface limit exempts. */
-const DERIVATION_PATH = '/api/okf/authz/graphs';
-
-/**
- * The derivation's OWN budget default (#2629): requests per 15 minutes.
- * Deliberately ~20x the fleet-scale derivation spend that exhausted the
- * shared surface budget (#2486) and an order of magnitude below what a
- * valid-token caller can drive (the derivation is a JWT verification plus
- * a memoized read — hundreds of QPS on one pod). The MEASURED ceiling is
- * the ADR agentic-018 T13 venue run's to take
- * (scripts/acceptance/probe_okf_authz_qps.py); this default only has to
- * bound abuse without ever shaping a legitimate fleet-scale run.
- */
-const DERIVATION_BUDGET_DEFAULT = 20000;
-
-/**
- * Is this request the authorization derivation?
- *
- * The exemption is narrow on purpose. The JSON body reader is mounted
- * BEFORE the authentication, so a body on an unbounded path costs a full
- * read and parse before the 401 — an unbounded path that accepts a body is
- * a free denial of service. The derivation is a bodyless GET, so the
- * exemption covers exactly that: never a request that carries a body, and
- * never another method.
- */
-function isDerivationRequest(req) {
-  if (req.method !== 'GET') return false;
-  if (req.path !== DERIVATION_PATH && req.path !== `${DERIVATION_PATH}/`) return false;
-  if (req.headers['transfer-encoding']) return false;
-  const length = Number(req.headers['content-length'] || 0);
-  return !(length > 0);
-}
+// The derivation's own budget (#2629) lives in its middleware module — it
+// is mounted on the ROUTE (after the authentication, keyed on the verified
+// subject), and this file only needs its exemption predicate for the
+// surface limit's skip below.
+const { isDerivationRequest } = require('./middleware/derivation-rate-limit');
 
 /**
  * Create an isolated Express app (createApp pattern for testability).
@@ -69,28 +40,6 @@ function createApp() {
   // batches legitimately carry tens of MB; the outer nginx already allows
   // client_max_body_size 50m. (10mb 413'd a 200-concept batch — 2026-09-01.)
   app.use(express.json({ limit: '50mb' }));
-  // #2629 — the DERIVATION's own budget. The surface limit below exempts
-  // the authorization derivation (GET /api/okf/authz/graphs), and that
-  // exemption left it with NO ceiling in this repository: every call pays
-  // a JWT verification plus the resolver's work, so a caller holding a
-  // valid token could drive the pod's CPU without a limit. This budget
-  // counts ONLY the derivation's own shape (the exact requests the surface
-  // limit skips — the two stores are disjoint by construction), so a
-  // fleet-scale derivation spend is never starved by the write surfaces'
-  // traffic, and the reverse. It is sized by OKF_AUTHZ_RATE_LIMIT_MAX;
-  // the explicit `0` disables it (the measured T13 ceiling is the venue
-  // run's to take — express-rate-limit 7 refuses a 0 limit, so "off" is
-  // this skip branch, never a passed 0).
-  const rawDerivationMax = (process.env.OKF_AUTHZ_RATE_LIMIT_MAX ?? '').trim();
-  const derivationUnlimited = rawDerivationMax === '0';
-  app.use(
-    rateLimit({
-      windowMs: 15 * 60 * 1000,
-      limit: parsePositiveInt(rawDerivationMax || undefined, DERIVATION_BUDGET_DEFAULT, { min: 1 }),
-      skip: (req) => derivationUnlimited || !isDerivationRequest(req)
-    })
-  );
-
   // #2486/#2498 — the surface rate limit.
   //
   // WHAT IT PROTECTS: the expensive WRITE surfaces — the 50 MB ingest
@@ -104,10 +53,12 @@ function createApp() {
   // once per agent run, and in-cluster every caller shares ONE bucket
   // (the proxy's address), so a global budget turned a fleet-scale run
   // into REFUSED RUNS — the consumer fails closed. The derivation is a
-  // memoized read: the budget it answers to is the dedicated one above
-  // (#2629), and the ceiling it sustains is what the ADR's acceptance
-  // probe measures (see scripts/acceptance/probe_okf_authz_qps.py — its
-  // numbers are ONE pod's, not the deployment's).
+  // memoized read: the budget it answers to is its OWN dedicated one
+  // (#2629, middleware/derivation-rate-limit.js — mounted on the route,
+  // after the authentication, keyed on the verified subject), and the
+  // ceiling it sustains is what the ADR's acceptance probe measures (see
+  // scripts/acceptance/probe_okf_authz_qps.py — its numbers are ONE
+  // pod's, not the deployment's).
   app.use(
     rateLimit({
       windowMs: 15 * 60 * 1000,

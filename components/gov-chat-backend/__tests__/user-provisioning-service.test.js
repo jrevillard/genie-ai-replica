@@ -644,10 +644,18 @@ describe('userProvisioningService', () => {
     it.each([
       [
         'soft-deleted',
-        // The tombstone lookup also filters on the deleted flag; it is
-        // told apart by the tombstone's own filter, not by the spelling
-        // of the null comparison.
-        (text) => /\w+\.deleted == true/.test(text) && !/\w+\.erased_key/.test(text)
+        // The deleted-check is told apart by its own filters: it names
+        // the SUBJECT's iss_sub and the deleted flag. The tombstone
+        // lookup carries the deleted flag too (it is excluded by the
+        // tombstone's own filter), and the cache-revalidation query
+        // carries the deleted flag as well — but it filters on the
+        // document key and on `iss_sub != null`, so it cannot match the
+        // subject's iss_sub. Without that, the pin could latch onto the
+        // revalidation statement and pass on the wrong query.
+        (text) =>
+          /\w+\.iss_sub ==/.test(text) &&
+          /\w+\.deleted == true/.test(text) &&
+          !/\w+\.erased_key/.test(text)
       ],
       ['legacy', (text) => /\w+\.email ==/.test(text) && /\w+\.iss_sub == null/.test(text)]
     ])('reads one %s document, in _key order', async (_label, matches) => {

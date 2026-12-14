@@ -29,10 +29,10 @@ jest.mock('@/services/conceptService', () => ({
   __esModule: true,
   default: { listForRepo: jest.fn().mockResolvedValue([]), get: jest.fn().mockResolvedValue({}), update: jest.fn() }
 }));
-jest.mock('@/services/okfRepoOps', () => ({
-  __esModule: true,
-  default: new Proxy({}, { get: () => jest.fn().mockResolvedValue({}) })
-}));
+jest.mock(
+  '@/services/okfRepoOps',
+  () => require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps()
+);
 jest.mock('@/services/headTestService', () => ({
   __esModule: true,
   default: new Proxy({}, { get: () => jest.fn().mockResolvedValue({}) })

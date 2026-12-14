@@ -3223,7 +3223,7 @@ services:
       # So the graph phase keeps comps' own int 600 s default - what it ran at
       # before this policy, and the right value for a phase with no degradation
       # path. The phase itself is bounded from the outside by
-      # DATAPREP_LLM_PHASE_TIMEOUT_SECONDS (a wedged endpoint fails that
+      # DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS (a wedged endpoint fails that
       # ingest instead of holding the single ingest lane); binding the per-call
       # budget differently needs a patch to the vendored source, tracked in
       # genie-ai-overlay/OVERRIDES.yaml, not a compose line.
@@ -3380,6 +3380,14 @@ services:
       # where the two-name split is explained.
       MODEL_CONTROL_PLANE_TIMEOUT_SECONDS: ${MODEL_CONTROL_PLANE_TIMEOUT_SECONDS:-30}
       DATAPREP_LLM_PHASE_TIMEOUT_SECONDS: ${DATAPREP_LLM_PHASE_TIMEOUT_SECONDS:-900}
+      # The graph phase's own ceiling. 0 = DERIVE: dataprep derives the budget
+      # from its worst case at the deployment's own knobs (2 waves x 10 chunks
+      # x the graph call's 600 s ceiling = 12,000 s at the shipped knobs, then
+      # x1.25 headroom = 15,000 s), so the budget follows the model budgets
+      # instead of competing with a static. Set a positive value to pin it.
+      # An ingest whose graph phase expires FAILS and retracts the partial
+      # graph (no fallback).
+      DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS: ${DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS:-0}
       DATAPREP_LLM_PROGRESS_INTERVAL_SECONDS: ${DATAPREP_LLM_PROGRESS_INTERVAL_SECONDS:-60}
     extra_hosts:
       - "localhost:host-gateway"

@@ -1836,6 +1836,13 @@ opea:
       # retrieval calls run inside it, so raising the per-call budgets
       # without raising this one makes dataprep warn at startup.
       DATAPREP_LLM_PHASE_TIMEOUT_SECONDS: "900"
+      # The graph phase's own ceiling (no fallback — an expiry FAILS the
+      # ingest). 0 = DERIVE: dataprep derives the budget from its worst case
+      # at the deployment's own knobs (2 waves x 10 chunks x the graph call's
+      # 600 s ceiling = 12,000 s at the shipped knobs, then x1.25 = 15,000 s),
+      # so the budget follows the model budgets instead of competing with a
+      # static. Set a positive value to pin it.
+      DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS: "0"
       # How often the phase reports its progress.
       DATAPREP_LLM_PROGRESS_INTERVAL_SECONDS: "60"
       # Model-endpoint HTTP budgets, resolved by the shared policy module.

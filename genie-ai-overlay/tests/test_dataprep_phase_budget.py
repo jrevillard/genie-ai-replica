@@ -1144,14 +1144,16 @@ class TestThePhaseCeilingMustOutliveTheRetryLadder:
             assert warned is not expected, f"graph budget {graph}s vs needed {needed}s: warned={warned}"
 
     def test_the_graph_worst_case_is_sized_on_the_batch_unit(self):
-        """The gate bounds BATCHES: one wave costs a full batch's ladder, not one chunk's.
+        """The gate bounds BATCHES: one wave costs a full batch's chunk calls, not one chunk's.
 
         A chunk-unit estimate (chunks / gate) under-counts by the batch size, so a
         budget between the two numbers passes the startup warning and still fails
-        the ingest.
+        the ingest. The per-chunk unit is the graph call's OWN ceiling — the
+        vendored transformer's hardcoded 600 s, one attempt, no retry ladder; the
+        MODEL_LLM budgets do not reach it (OVERRIDES.yaml).
         """
         batch_size = max(1, int(os.getenv("DATAPREP_GRAPH_BATCH_SIZE", "10")))
-        per_chunk = dataprep._one_batched_call_worst_case(dataprep.LLM_MAX_RETRIES, dataprep.LLM_TIMEOUT_SECONDS)
+        per_chunk = dataprep._GRAPH_CALL_CEILING_SECONDS
         batches = -(-dataprep._PHASE_REFERENCE_CHUNKS // batch_size)
         waves = -(-batches // max(1, dataprep.MAX_CONCURRENT_BATCHES))
         assert dataprep._graph_phase_worst_case_seconds() == waves * batch_size * per_chunk
@@ -1214,6 +1216,51 @@ class TestThePhaseCeilingMustOutliveTheRetryLadder:
         ), (
             "the shipped defaults already violate the phase-ceiling constraint — every batched "
             "labelling call would be cancelled before it could return"
+        )
+
+    def test_the_graph_default_is_derived_above_the_graph_worst_case(self):
+        """The shipped graph default must outlast the shipped worst case (#2522).
+
+        The default was a hardcoded 1800 s while the reference document's graph
+        worst case at the shipped knobs is 12,000 s (the vendored transformer's
+        own 600 s per chunk call, one attempt, no retry ladder — the MODEL_LLM
+        budgets do not reach it): the startup warning fired on EVERY stock
+        deployment, and a contended GPU abandoned the phase at the ceiling — a
+        FAILED ingest with the partial graph retracted, for a document the
+        shipped knobs claim to serve. The default is DERIVED from the same
+        arithmetic the warning checks, carrying the same headroom the labelling
+        default carries over its own worst case (900 s over 720 s). The surfaces
+        that reach the container ship the 0-derive sentinel rather than a
+        competing static, so the derivation keeps adapting to retuned knobs.
+        """
+        needed = dataprep._graph_phase_worst_case_seconds()
+        assert needed < dataprep._GRAPH_PHASE_DEFAULT_SECONDS, (
+            "the shipped graph default does not exceed the graph worst case — the startup "
+            "warning fires on every stock deployment and the phase expires under the very "
+            "knobs the warning tells the operator to serve this document with"
+        )
+        assert round(1.25 * needed) == dataprep._GRAPH_PHASE_DEFAULT_SECONDS, (
+            "the graph default must derive from the worst-case arithmetic at 1.25x (the "
+            "labelling default's ratio over its own worst case), not from a second "
+            "hand-maintained number that can drift from the warning"
+        )
+        assert round(1.25 * needed) == 15000, (
+            "the derivation no longer lands on the number the env / Ansible docs name — "
+            "update those docs together with it"
+        )
+        # The surfaces that reach the container must NOT pin a competing static:
+        # a static would silence the derivation exactly when a retuned knob
+        # moves the worst case away from it (the #2522 shape, resurrected).
+        repo_root = OVERLAY_ROOT.parent
+        compose = (repo_root / "docker-compose.yaml").read_text(encoding="utf-8")
+        assert "DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS: ${DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS:-0}" in compose, (
+            "docker-compose.yaml must ship the 0-derive sentinel — a static default there "
+            "would override the derivation and freeze the budget against retuned knobs"
+        )
+        values = (repo_root / "charts" / "genieai-umbrella" / "values.yaml").read_text(encoding="utf-8")
+        assert 'DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS: "0"' in values, (
+            "the chart values must ship the 0-derive sentinel — a static default there "
+            "would override the derivation and freeze the budget against retuned knobs"
         )
 
 

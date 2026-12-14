@@ -517,14 +517,76 @@ def _is_acl_label(label: Any) -> bool:
 # budget for a slower model DOES cross one: 300 s per call is 4 x 300 = 1200 s
 # of waves, over the ceiling.
 DATAPREP_LLM_PHASE_TIMEOUT_SECONDS = positive_float_env("DATAPREP_LLM_PHASE_TIMEOUT_SECONDS", default=900.0)
+
+# Document size the wave arithmetic is stated for: the one in the incident
+# report. Raising the ceiling is the fix for a larger document; this only makes
+# the startup check speak about a concrete case instead of an abstract one.
+_PHASE_REFERENCE_CHUNKS = 260
+
+
+# Worst case for one batched call: every attempt at the full per-request budget.
+def _one_batched_call_worst_case(retries: int, per_call_seconds: float) -> float:
+    return (1 + retries) * per_call_seconds
+
+
+# The GRAPH call's per-chunk ceiling: comps' hardcoded 600 s, one attempt, no
+# retry ladder. The vendored transformer builds its own HTTP client, so neither
+# MODEL_LLM_TIMEOUT_SECONDS nor MODEL_LLM_MAX_RETRIES reach it — this constant
+# MIRRORS the vendored default rather than configuring it (the OVERRIDES.yaml
+# entry owns closing that gap). If comps' default ever moves, this number and
+# the derivation below move with it — the suite's equality test is where the
+# drift surfaces.
+_GRAPH_CALL_CEILING_SECONDS = 600.0
+
+
+def _graph_phase_worst_case_seconds(chunks: int | None = None) -> float:
+    """What one graph-insertion phase can cost: every chunk call at its ceiling.
+
+    Unlike labelling, the graph phase has NO degradation path: an expiry fails
+    the ingest and retracts the partial graph. The gate bounds BATCHES, not
+    chunks: each batch thread makes one vLLM call per chunk SEQUENTIALLY, so one
+    wave of batches costs a full batch's worth of chunk calls (batch size x
+    per-chunk ceiling), and the waves are the batch count over the gate.
+
+    The per-chunk ceiling is the graph call's OWN budget, not the labelling
+    one: the calls run through the vendored comps graph transformer, which
+    builds its own HTTP client that neither MODEL_LLM_TIMEOUT_SECONDS nor
+    MODEL_LLM_MAX_RETRIES reach (genie-ai-overlay/OVERRIDES.yaml — the single
+    remaining gap of the comps HTTP-budget debt). It keeps comps' hardcoded
+    600 s per call, one attempt, no retry ladder.
+    """
+    if chunks is None:
+        chunks = _PHASE_REFERENCE_CHUNKS
+    batch_size = max(1, int(os.getenv("DATAPREP_GRAPH_BATCH_SIZE", "10")))
+    per_batch = batch_size * _GRAPH_CALL_CEILING_SECONDS
+    batches = -(-chunks // batch_size)
+    waves = -(-batches // max(1, MAX_CONCURRENT_BATCHES))
+    return waves * per_batch
+
+
 # The GRAPH phase's own budget (#2008 finding 5): its unit is the CHUNK (one
 # sequential call per chunk inside a batch thread), ~10x the labelling unit, and
 # it has NO degradation path — an expiry fails the ingest and retracts the
 # partial graph. Sharing the labelling ceiling made a shared-GPU graph phase
-# fail on documents that ingested fine while the phase was unbounded. Default:
-# the graph worst case for the reference document at the shipped knobs, with
-# the same headroom the labelling default carries over its 720 s waves.
-DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS = positive_float_env("DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS", default=1800.0)
+# fail on documents that ingested fine while the phase was unbounded.
+#
+# Default: DERIVED from the worst case above, not hand-picked. The first
+# default (1800 s) sat BELOW the worst case it claimed to cover — the reference
+# document needs 12,000 s at the shipped knobs (2 waves x 10 chunks x the
+# graph call's 600 s ceiling) — so the startup warning fired on every stock
+# deployment, and a contended GPU abandoned the phase at the ceiling, failing
+# the whole ingest (#2522). The derivation carries the same headroom the
+# labelling default carries over its own worst case (900 s over 720 s = 1.25x),
+# landing on 15,000 s. The surfaces (docker-compose.yaml, the chart values)
+# ship the 0-derive sentinel rather than a competing static — 0 does not parse
+# as a positive budget, so positive_float_env falls back to the derivation, and
+# the derivation keeps adapting to retuned knobs; the suite pins the surfaces
+# to the sentinel and the docs (env, Ansible) to the number, so drift
+# surfaces instead of passing silently.
+_GRAPH_PHASE_DEFAULT_SECONDS = round(1.25 * _graph_phase_worst_case_seconds())
+DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS = positive_float_env(
+    "DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS", default=_GRAPH_PHASE_DEFAULT_SECONDS
+)
 
 # Why a phase degraded. A phase can stop early for reasons that have DIFFERENT
 # fixes — an expired budget is fixed by raising the budget, a vLLM client that
@@ -615,17 +677,10 @@ DEGRADED_REMEDIES = {
     ),
 }
 
-# Document size the wave arithmetic above is stated for: the one in the incident
-# report. Raising the ceiling is the fix for a larger document; this only makes
-# the startup check speak about a concrete case instead of an abstract one.
-_PHASE_REFERENCE_CHUNKS = 260
 
-
-# Worst case for one batched call: every attempt at the full per-request budget.
-def _one_batched_call_worst_case(retries: int, per_call_seconds: float) -> float:
-    return (1 + retries) * per_call_seconds
-
-
+# Waves the reference document costs at the LABEL unit's concurrency: this is
+# the labelling/context wave count the LLM-phase ceiling is sized against (the
+# graph phase has its own, chunk-sequential arithmetic above).
 def _phase_waves_for_reference_document(chunks: int | None = None) -> int:
     """Waves the reference document costs at the configured concurrency.
 
@@ -634,32 +689,14 @@ def _phase_waves_for_reference_document(chunks: int | None = None) -> int:
     document being ingested, so this only says whether the SHIPPED default
     survives a document of that size with every call at its full budget.
 
-    The default is read from the global inside the body, not as a default
-    argument: a default is bound once at ``def`` time, which would both freeze
-    the value and fail to resolve, since the constant is declared below.
+    The default is read from the global inside the body rather than bound as a
+    default argument, so the value is resolved at call time, not frozen at
+    ``def`` time.
     """
     if chunks is None:
         chunks = _PHASE_REFERENCE_CHUNKS
     batches = -(-chunks // LABEL_LLM_BATCH_SIZE)
     return -(-batches // max(1, MAX_CONCURRENT_BATCHES))
-
-
-def _graph_phase_worst_case_seconds(chunks: int | None = None) -> float:
-    """What one graph-insertion phase can cost: every batch at the full ladder.
-
-    Unlike labelling, the graph phase has NO degradation path: an expiry fails
-    the ingest and retracts the partial graph. The gate bounds BATCHES, not
-    chunks: each batch thread makes one vLLM call per chunk SEQUENTIALLY, so one
-    wave of batches costs a full batch's ladder (batch size x per-chunk call),
-    and the waves are the batch count over the gate.
-    """
-    if chunks is None:
-        chunks = _PHASE_REFERENCE_CHUNKS
-    batch_size = max(1, int(os.getenv("DATAPREP_GRAPH_BATCH_SIZE", "10")))
-    per_batch = batch_size * _one_batched_call_worst_case(LLM_MAX_RETRIES, LLM_TIMEOUT_SECONDS)
-    batches = -(-chunks // batch_size)
-    waves = -(-batches // max(1, MAX_CONCURRENT_BATCHES))
-    return waves * per_batch
 
 
 def _warn_if_phase_ceiling_too_low(
@@ -689,15 +726,25 @@ def _warn_if_phase_ceiling_too_low(
     # per-wave overhead, so it is not "above" it.
     if graph_budget <= graph_needed:
         # No fallback in the graph phase: the warning says FAIL, not degrade.
+        # The spelled arithmetic is the code's own two-level count — chunks to
+        # graph batches, batches to waves over the gate, waves x batch size x
+        # the graph call's OWN ceiling (the vendored transformer's 600 s; the
+        # MODEL_LLM budgets do not reach it) — not chunks / gate, which would
+        # skip the batch level and print a number the knob would still be
+        # under.
+        _graph_batch_size = max(1, int(os.getenv("DATAPREP_GRAPH_BATCH_SIZE", "10")))
+        _graph_batches = -(-_PHASE_REFERENCE_CHUNKS // _graph_batch_size)
+        _graph_waves = -(-_graph_batches // max(1, MAX_CONCURRENT_BATCHES))
         logger.warning(
             f"DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS ({graph_budget:.0f} s) does not exceed what one graph "
             f"phase needs for the {_PHASE_REFERENCE_CHUNKS}-chunk reference document: "
-            f"{_PHASE_REFERENCE_CHUNKS} chunks / the global batch gate ({MAX_CONCURRENT_BATCHES}) "
-            f"x (1 + MODEL_LLM_MAX_RETRIES={retries}) x MODEL_LLM_TIMEOUT_SECONDS "
-            f"({per_call_seconds:.0f} s) = {graph_needed:.0f} s. "
+            f"{_PHASE_REFERENCE_CHUNKS} chunks / DATAPREP_GRAPH_BATCH_SIZE ({_graph_batch_size}) = "
+            f"{_graph_batches} batches / the batch gate ({MAX_CONCURRENT_BATCHES}) = "
+            f"{_graph_waves} waves x {_graph_batch_size} chunks x "
+            f"the graph call's {_GRAPH_CALL_CEILING_SECONDS:.0f} s ceiling = {graph_needed:.0f} s. "
             "A graph phase that expires FAILS the ingest and retracts the partial graph (it has "
             f"no fallback) — raise DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS above {graph_needed:.0f} s, "
-            "or lower DATAPREP_GRAPH_BATCH_SIZE / raise the gate to shorten the queue."
+            f"or raise DATAPREP_MAX_CONCURRENT_BATCHES to shorten the wave count."
         )
         graph_warned = True
     else:

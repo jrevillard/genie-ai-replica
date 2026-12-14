@@ -642,7 +642,7 @@ HUGGING_FACE_HUB_TOKEN=
 #                                 #   correct, that being the one phase with no
 #                                 #   fallback. The phase itself is bounded from
 #                                 #   the outside by
-#                                 #   DATAPREP_LLM_PHASE_TIMEOUT_SECONDS: a
+#                                 #   DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS: a
 #                                 #   wedged endpoint FAILS that ingest instead
 #                                 #   of holding the single ingest lane. See
 #                                 #   genie-ai-overlay/OVERRIDES.yaml.
@@ -654,7 +654,11 @@ HUGGING_FACE_HUB_TOKEN=
 # the ingest FAILS, the partial graph is retracted, and the file needs a
 # manual re-kick.
 #
-# DATAPREP_LLM_PHASE_TIMEOUT_SECONDS=900   # labelling / context generation / graph.
+# DATAPREP_LLM_PHASE_TIMEOUT_SECONDS=900   # labelling / context generation.
+#                                 #   (The GRAPH phase stopped sharing this
+#                                 #   ceiling at the split — it reads its own
+#                                 #   DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS,
+#                                 #   the next entry.)
 #                                 #   Wall clock for a whole LLM phase, not for
 #                                 #   one call. Above a single batched call
 #                                 #   ((1+MAX_RETRIES) x 180 = 540s) so a slow
@@ -689,6 +693,29 @@ HUGGING_FACE_HUB_TOKEN=
 #                                 #   as 'Ingested with Warnings'. The defaults
 #                                 #   leave a 180s margin. dataprep warns at
 #                                 #   startup naming both if it is too low.
+# DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS=0    # the GRAPH phase only — its own
+#                                 #   ceiling since the split (the entry above
+#                                 #   no longer covers it). 0 (or unset) =
+#                                 #   DERIVE: dataprep derives the budget from
+#                                 #   the phase's worst case at the deployment
+#                                 #  's own knobs (260 chunks / 10 per graph
+#                                 #   batch / batch gate 20 = 2 waves x 10
+#                                 #   chunks x the graph call's 600 s ceiling
+#                                 #   = 12,000 s at the shipped knobs, then
+#                                 #   x1.25 headroom = 15,000 s — the vendored
+#                                 #   transformer keeps its own 600 s per
+#                                 #   call, one attempt; MODEL_LLM budgets do
+#                                 #   not reach it). Set a positive value to
+#                                 #   pin it. There is NO fallback: an expiry
+#                                 #   FAILS the ingest and retracts the
+#                                 #   partial graph — the file needs a manual
+#                                 #   re-kick. Raise it for larger documents
+#                                 #   (the ceiling does not scale with size),
+#                                 #   or raise DATAPREP_MAX_CONCURRENT_BATCHES
+#                                 #   to shorten the wave count. dataprep
+#                                 #   warns at startup when the budget does
+#                                 #   not exceed the reference document's
+#                                 #   worst case.
 # DATAPREP_LLM_PROGRESS_INTERVAL_SECONDS=60  # how often a running phase reports
 #                                 #   "LLM labeling in progress: N/M batches
 #                                 #   completed, K in flight, Ts elapsed

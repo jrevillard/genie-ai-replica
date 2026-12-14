@@ -15,6 +15,7 @@ turn whose call still counted server-side).
 import asyncio
 import json
 import logging
+import time
 
 import httpx
 import pytest
@@ -738,6 +739,25 @@ def test_an_empty_body_is_a_keepalive_and_is_not_counted():
 
     assert "finish reason" in str(exc.value)
     assert "unread events" not in str(exc.value)
+
+
+def test_a_payload_of_thousands_of_unreadable_bodies_does_not_stall_the_loop():
+    """The count of the events the stream could not read must not cost the
+    event loop seconds. The probe used to try every candidate run of the
+    payload, so a payload of two thousand unreadable bodies spent
+    twenty-three seconds in the count alone — on the thread that serves
+    every other run. The count is still exact, and the read stays inside
+    the second an operator can wait for."""
+    bodies = 2000
+    transport = _FakeStreamTransport([_merged(*(["not-json"] * bodies))])
+
+    started = time.perf_counter()
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(transport, lambda t: None))
+    elapsed = time.perf_counter() - started
+
+    assert f"unread events: {bodies}" in str(exc.value)
+    assert elapsed < 5
 
 
 def test_a_failure_without_an_unreadable_body_keeps_its_plain_message():

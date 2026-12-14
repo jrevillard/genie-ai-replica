@@ -15,6 +15,7 @@ It is an adapter: the core drives the ``LoopModelClient`` protocol, and the
 shapes it returns are the port's.
 """
 
+import bisect
 import contextlib
 import json
 import logging
@@ -42,6 +43,11 @@ from capabilities.model import (
 )
 
 logger = logging.getLogger(__name__)
+
+# The decoder that reads a VALUE out of a text without demanding that the
+# text ends there: the probe needs to know where a body run ends, not
+# whether the text after it is another value.
+_DECODER = json.JSONDecoder()
 
 
 class VllmTransientError(RuntimeError):
@@ -130,26 +136,72 @@ def _lost_events(pool: list[str]) -> int:
     The count is the number of events the stream could not read. It never
     falls below that number, and it can exceed it: a fragment that is
     itself a valid JSON object is served as an event of its own, so the
-    event it was a piece of is counted as several lost ones."""
+    event it was a piece of is counted as several lost ones.
+
+    The probe is ONE pass over the payload, not one parse per candidate
+    run: a payload of thousands of bodies must not cost the event loop
+    seconds (#2706).
+    """
+    text = "".join(pool)
+    # Where each body ends in the joined text: a run of bodies is the
+    # slice of the text between two of them.
+    ends = []
+    offset = 0
+    for body in pool:
+        offset += len(body)
+        ends.append(offset)
     lost = 0
     index = 0
     while index < len(pool):
-        for end in range(index + 1, len(pool) + 1):
-            try:
-                # The parse is the PROBE: does this run reconstruct into a
-                # value? What it reconstructs into does not decide the count
-                # — the run's length does.
-                json.loads("".join(pool[index:end]))
-            except ValueError:
-                continue
-            if end - index > 1:
-                lost += 1
-            index = end
-            break
-        else:
+        if _reads_on_its_own(pool[index]):
+            # A body that reads on its own carries no event and no loss.
+            index += 1
+            continue
+        end = _reconstructing_run(text, ends, index)
+        if end is None:
+            # Nothing reconstructs: the body is a lost event of its own.
             lost += 1
             index += 1
+            continue
+        # A run of MORE THAN ONE body is one lost event.
+        lost += 1
+        index = end
     return lost
+
+
+def _reads_on_its_own(body: str) -> bool:
+    """Whether the body reads as one value on its own."""
+    try:
+        json.loads(body)
+    except ValueError:
+        return False
+    return True
+
+
+def _reconstructing_run(text: str, ends: list[int], index: int) -> int | None:
+    """The index the run of bodies that reconstructs one value ends at.
+
+    The bodies of ONE event concatenate into it, so the run is the
+    SHORTEST slice of the text that reads as one value. A number is the
+    only value another value can extend, so only a number's run can end
+    earlier than the value the text reads as — ``12`` is both a number
+    and the first half of ``123``."""
+    start = ends[index - 1] if index else 0
+    try:
+        value, stop = _DECODER.raw_decode(text, start)
+    except ValueError:
+        return None
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        for end in range(index + 1, len(ends) + 1):
+            if ends[end - 1] > stop:
+                break
+            if _reads_on_its_own(text[start : ends[end - 1]]):
+                return end
+        return None
+    position = bisect.bisect_left(ends, stop)
+    if position < len(ends) and ends[position] == stop:
+        return position + 1
+    return None
 
 
 def _unread_note(count: int) -> str:
@@ -457,11 +509,13 @@ class VllmModelClient:
         stream (no choice chunk at all) is the stream shape of "carries
         no choice" — the same typed transient.
 
-        The count of the unread events rides EVERY failure this method
+        The count of the unread events rides every failure this method
         raises — the transport's own, the engine's, the malformed tool
         arguments', and the two honesty checks below: a failure that names
         the delivery where the defect is the framing sends the operator
-        after the wrong thing.
+        after the wrong thing. The transport's STATUS error is the one
+        exception: it is raised before the first event, so there is
+        nothing to count.
         """
         payload["stream"] = True
         payload["stream_options"] = {"include_usage": True}

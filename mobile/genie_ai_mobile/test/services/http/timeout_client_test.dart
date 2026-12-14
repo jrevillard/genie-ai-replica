@@ -16,25 +16,34 @@ class NeverAnsweringClient extends http.BaseClient {
   void close() {}
 }
 
-/// An inner client that answers after [delay] with a streamed body of
-/// [chunks] — each chunk delivered on a separate timer tick, so the body
-/// streams LONGER than the header wait.
+/// An inner client that answers after [headerDelay] with a streamed body of
+/// [chunks] — chunk [i] delivered on a REAL timer at [chunkDelay] * (i + 1),
+/// so with chunkDelay &gt; the wrapper bound the body bytes arrive AFTER the
+/// timeout instant while the headers arrived BEFORE it.
 class DelayedStreamingClient extends http.BaseClient {
-  DelayedStreamingClient(this.delay, this.chunks);
+  DelayedStreamingClient(
+    this.headerDelay,
+    this.chunks, {
+    this.chunkDelay = Duration.zero,
+  });
 
-  final Duration delay;
+  final Duration headerDelay;
   final List<String> chunks;
+  final Duration chunkDelay;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
-    await Future<void>.delayed(delay);
+    await Future<void>.delayed(headerDelay);
     final controller = StreamController<List<int>>();
-    for (final c in chunks) {
-      scheduleMicrotask(() {
+    for (var i = 0; i < chunks.length; i++) {
+      final c = chunks[i];
+      Future<void>.delayed(chunkDelay * (i + 1)).then((_) {
         controller.add(utf8.encode(c));
       });
     }
-    scheduleMicrotask(controller.close);
+    Future<void>.delayed(chunkDelay * (chunks.length + 1)).then((_) {
+      controller.close();
+    });
     return http.StreamedResponse(controller.stream, 200);
   }
 
@@ -88,19 +97,21 @@ void main() {
             'chunk-1',
             'chunk-2',
             'chunk-3',
-          ]),
+          ], chunkDelay: const Duration(milliseconds: 30)),
           timeout: const Duration(milliseconds: 50),
         );
         final response = await client
             .send(get(Uri.parse('https://backend.test/api/chat/stream')))
             .timeout(const Duration(seconds: 5));
+        // Chunks land at absolute 50/80/110ms — AT and AFTER the 50ms bound.
+        // Headers arrived at 20ms, so send() resolved; the body must still
+        // arrive whole.
         final body = await response.stream.bytesToString();
         expect(body, 'chunk-1chunk-2chunk-3');
       },
     );
 
     test('close delegates to the inner client', () async {
-      final inner = NeverAnsweringClient();
       var closed = false;
       final client = TimeoutClient(
         inner: _ClosingClient(() => closed = true),
@@ -108,7 +119,6 @@ void main() {
       );
       client.close();
       expect(closed, isTrue);
-      expect(inner, isNotNull);
     });
   });
 }

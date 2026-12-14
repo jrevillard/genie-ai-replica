@@ -11,8 +11,17 @@ import 'package:http/http.dart' as http;
 /// stream is never cut — an SSE chat response that streams for minutes is
 /// safe under a 30-second header bound.
 ///
-/// A timeout surfaces as [TimeoutException] from send(); the generated
-/// client propagates it to the caller's existing error handling.
+/// Caveat (inherent to Dart's `Future.timeout`, accepted here as
+/// `okf_translation_service.dart` documents for its own bound): the timed-out
+/// request is NOT cancelled — an unresponsive backend that accepts TCP leaves
+/// one abandoned in-flight connection per timed-out call until the transport
+/// gives up, and a response that lands just after the timer fired is dropped.
+/// The wrapper fixes the user-visible hang, not the socket accounting.
+///
+/// What the caller observes: raw sends (the chat SSE path) see [TimeoutException]
+/// verbatim; the generated openapi client catches any exception and re-wraps it
+/// as an ApiException (HTTP 400 code, with this as the inner error) — callers of
+/// the generated APIs see ApiException, not TimeoutException.
 class TimeoutClient extends http.BaseClient {
   final http.Client _inner;
   final Duration timeout;

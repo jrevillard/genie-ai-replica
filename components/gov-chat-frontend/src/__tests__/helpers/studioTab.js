@@ -81,15 +81,15 @@ jest.mock('@/services/crawlerToOkfService', () => ({
   default: { convertCrawlToOkf: jest.fn() }
 }));
 // BOTH surfaces: components import .default; the store requires the
-// NAMESPACE (no .default) — named exports must exist at top level too.
-jest.mock('@/services/okfRepoOps', () => {
-  const impl = {
-    loadSubjectAreaOptions: (...a) => mockLoad(...a),
-    createRepo: (...a) => mockCreateRepo(...a),
-    importZipIntoRepo: (...a) => mockImportZip(...a)
-  };
-  return { __esModule: true, default: impl, ...impl };
-});
+// NAMESPACE (no .default) — the factory serves named exports and .default
+// alike, with the REAL predicates (no hand mirror to drift).
+jest.mock('@/services/okfRepoOps', () =>
+  require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps({
+    loadSubjectAreaOptions: mockLoad,
+    createRepo: mockCreateRepo,
+    importZipIntoRepo: mockImportZip
+  })
+);
 
 const Vuex = require('vuex');
 const { mount } = require('@vue/test-utils');

@@ -38,9 +38,6 @@ jest.mock('@/services/repoOkfService', () => ({
 }));
 
 const mockExportRepoZip = jest.fn().mockResolvedValue('demo-v1.zip');
-const mockPublish = jest.fn();
-const mockIngest = jest.fn();
-const mockRetract = jest.fn();
 const mockLifecycle = jest.fn().mockResolvedValue({ ok: true });
 const mockDeleteRepo = jest.fn().mockResolvedValue({ status: 'deleted' });
 const mockListVersions = jest.fn().mockResolvedValue([]);
@@ -49,9 +46,6 @@ const mockLoadSubjectAreaOptions = jest.fn().mockResolvedValue([]);
 jest.mock('@/services/okfRepoOps', () =>
   require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps({
     exportRepoZip: mockExportRepoZip,
-    publish: mockPublish,
-    ingest: mockIngest,
-    retract: mockRetract,
     lifecycle: mockLifecycle,
     deleteRepo: mockDeleteRepo,
     listVersions: mockListVersions,

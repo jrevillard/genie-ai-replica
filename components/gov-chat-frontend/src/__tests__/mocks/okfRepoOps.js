@@ -36,6 +36,12 @@ const actual = jest.requireActual('@/services/okfRepoOps');
  * @returns {object} the mock namespace: named exports + `.default` = itself.
  */
 function mockOkfRepoOps(overrides = {}) {
+  if (overrides && overrides.default !== undefined) {
+    // `.default` is ALWAYS impl itself (rule 2) — a caller trying to stub
+    // the bundle wholesale is a bug this factory refuses loudly instead of
+    // silently dropping the key.
+    throw new Error('mockOkfRepoOps: override NAMED exports; .default is the namespace itself');
+  }
   const impl = { ...actual, ...overrides };
   delete impl.default; // the namespace's own bundle — impl IS the default now
   // default LAST — see rule 2 above: a trailing `...impl` would put the

@@ -3118,6 +3118,8 @@ export default {
     },
     validation: {
       healthAria: 'الصحة: {pct} بالمئة، {n} مشكلة',
+      healthAriaPartial: 'الصحة: {pct} بالمئة، {n} مشكلة — {clause}',
+      healthPartial: 'الصحة: غير محددة — {clause}',
       frozen: 'المحتوى مجمد عند {v} — معاينة للقراءة فقط. اسحب الإصدار المتاح للخدمة لإجراء تغييرات.',
       none: 'لا يوجد',
       expertHint: 'قم بالتبديل إلى وضع الخبير لرؤية كائن JSON الأولي للتحقق، والتصفية حسب الأهمية، وتجاوز الفحوصات.',
@@ -3127,6 +3129,10 @@ export default {
         ok: 'يبدو جيدًا. لا يوجد شيء للإصلاح.'
       },
       summary: '{clean} سليم · {warnings} يحتاج إلى مراجعة · {blockers} معرقل',
+      summaryPartial: '{clean} سليم · {warnings} يحتاج إلى مراجعة · {blockers} معرقل — {clause}',
+      partialCauseNearDup: 'كان فحص التكرار القريب جزئيًا، لذا قد تكون هناك تكرارات قريبة مفقودة',
+      partialCauseLoad: 'قرأ التقرير بعض صفوف المستودع فقط، لذا تقتصر الأعداد على تلك الصفوف',
+      partialClauseBoth: '{load}؛ {nearDup}',
       formatter: {
         notReady: 'ستتوفر أداة التنسيق في المهمة 4.2b.'
       },
@@ -3137,6 +3143,7 @@ export default {
       loading: 'جارٍ فحص المستودع…',
       loadFailed: 'تعذر تحميل تقرير التحقق.',
       loadPartial: 'لم يغطي تقرير التحقق كل صفوف المستودع — بعض الصفوف لم تُفحص قط.',
+      loadGrade: 'غطّى {covered} صفًا من أصل {eligible} صفًا.',
       retry: 'إعادة المحاولة',
       issuesTitle: 'مشكلات للمراجعة',
       howToFix: 'كيفية الإصلاح',

@@ -181,6 +181,14 @@ describe('OkfStepValidate — the partial load (#2203)', () => {
     expect(w.text()).toContain('did not cover every row of the repository');
     expect(w.find('[data-test-id="okf-validate-near-dup-partial"]').exists()).toBe(true);
     expect(w.find('[data-test-id="okf-validate-load-partial"]').exists()).toBe(false);
+    // The summary line names BOTH causes, joined by TRANSLATED text: the
+    // load changed the count's BASE (the counts are taken over the rows
+    // the report read) and the capped scan may have MISSED near-duplicate
+    // issues. A line that named only one would let a reader take the
+    // other for a clean check; a hardcoded separator would not translate.
+    expect(w.text()).toContain(
+      "the report read only some of the repository's rows, so the counts cover those rows only, and the near-duplicate check was partial, so near-duplicate issues may be missing"
+    );
   });
 
   it('shows the partial notice beside the issues when there are some', async () => {
@@ -221,13 +229,19 @@ describe('OkfStepValidate — the partial load (#2203)', () => {
   });
 
   it('does not count the rows it never read as clean', async () => {
-    // The draft says the repository holds 10 concepts; the report read 4
-    // of them. The other 6 are UNEXAMINED — calling them clean is the same
-    // lie the all-clear was.
+    // The draft says the repository holds 10 concepts; the report covered
+    // 4 of them. The other 6 are UNEXAMINED — calling them clean is the
+    // same lie the all-clear was.
     const { w } = mountValidate({
       'okf/fetchValidation': () => ({
         ok: true,
-        report: { ...reportWith([]), load_complete: false, rows_loaded: 4, rows_eligible: 10 }
+        report: {
+          ...reportWith([]),
+          load_complete: false,
+          rows_loaded: 4,
+          rows_eligible: 10,
+          rows_missed: 6
+        }
       })
     });
     await settle(w);
@@ -249,6 +263,302 @@ describe('OkfStepValidate — the partial load (#2203)', () => {
     await settle(w);
     expect(w.text()).toContain('0 clean');
     expect(w.text()).not.toContain('10 clean');
+  });
+});
+
+describe('OkfStepValidate — the capped near-dup scan is not a clean whole (#2566)', () => {
+  it('qualifies the clean count when the near-duplicate check was partial', async () => {
+    // The counts are the issues the report FOUND. A capped scan can have
+    // MISSED near-duplicate issues, so the clean count is an upper bound:
+    // the line says so instead of passing the count off as the
+    // repository's verdict.
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), near_dup_complete: false }
+      })
+    });
+    await settle(w);
+    expect(w.text()).toContain('the near-duplicate check was partial, so near-duplicate issues may be missing');
+    expect(w.text()).toContain('10 clean');
+  });
+
+  it('keeps the plain count when the near-duplicate check was complete', async () => {
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), near_dup_complete: true }
+      })
+    });
+    await settle(w);
+    expect(w.text()).toContain('10 clean');
+    expect(w.text()).not.toContain('the near-duplicate check was partial');
+  });
+
+  it('shows no health verdict when the near-duplicate check was partial', async () => {
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), near_dup_complete: false }
+      })
+    });
+    await settle(w);
+    expect(w.find('.ds-health-ring__bar--muted').exists()).toBe(true);
+    // the score carries no verdict, so no percentage is shown
+    expect(w.find('.ds-health-ring__label').exists()).toBe(false);
+    // and no channel draws it: the ring is empty, not "almost full"
+    expect(w.findComponent({ name: 'DsHealthRing' }).props('score')).toBe(0);
+    // the screen-reader text says WHY the score carries no verdict
+    expect(w.find('.ds-health-ring').attributes('aria-label')).toContain('Health: not established');
+    expect(w.find('.ds-health-ring').attributes('aria-label')).toContain(
+      'the near-duplicate check was partial, so near-duplicate issues may be missing'
+    );
+  });
+
+  it('keeps the health verdict when the near-duplicate check was complete', async () => {
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), near_dup_complete: true }
+      })
+    });
+    await settle(w);
+    expect(w.find('.ds-health-ring__bar--muted').exists()).toBe(false);
+    expect(w.find('.ds-health-ring__label').exists()).toBe(true);
+    expect(w.find('.ds-health-ring').attributes('aria-label')).toContain('Health:');
+  });
+});
+
+describe('OkfStepValidate — a partial load is not a clean whole either (#2566)', () => {
+  it('qualifies the clean count when the load was partial', async () => {
+    // The count is taken over the rows the report read, so the line has to
+    // say so: "58 clean" alone reads as the repository's verdict while 40
+    // rows were never examined.
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), load_complete: false, rows_loaded: 6, rows_eligible: 10, rows_missed: 4 }
+      })
+    });
+    await settle(w);
+    expect(w.text()).toContain(
+      "the report read only some of the repository's rows, so the counts cover those rows only"
+    );
+    expect(w.text()).toContain('6 clean');
+  });
+
+  it('shows no health verdict when the load was partial', async () => {
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), load_complete: false, rows_loaded: 6, rows_eligible: 10, rows_missed: 4 }
+      })
+    });
+    await settle(w);
+    expect(w.find('.ds-health-ring__bar--muted').exists()).toBe(true);
+    expect(w.find('.ds-health-ring__label').exists()).toBe(false);
+    expect(w.find('.ds-health-ring').attributes('aria-label')).toContain('Health: not established');
+  });
+});
+
+describe('OkfStepValidate — the health verdict follows the score’s source (#2566)', () => {
+  it('keeps the verdict when the score comes from the whole-corpus metrics', async () => {
+    // The server's metrics measure the WHOLE corpus (conformance + stale
+    // over the repository's concept count): neither a capped near-dup scan
+    // nor a partial walk changes that number, so the score it carries is a
+    // verdict even when the report behind it is partial.
+    const { w } = mountValidate({
+      'okf/fetchRepoMetrics': () => ({
+        ok: true,
+        metrics: { concept_count: 10, conformance_issue_count: 0, stale_concept_count: 0 }
+      }),
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), near_dup_complete: false, load_complete: false }
+      })
+    });
+    await settle(w);
+    expect(w.find('.ds-health-ring__bar--muted').exists()).toBe(false);
+    expect(w.find('.ds-health-ring__label').exists()).toBe(true);
+    expect(w.findComponent({ name: 'DsHealthRing' }).props('score')).toBe(100);
+    expect(w.find('.ds-health-ring').attributes('aria-label')).toContain('Health: 100 percent');
+  });
+
+  it('carries the caveat with the issue count when the score comes from the metrics', async () => {
+    // The percentage measures the WHOLE corpus; the issue count is what
+    // the report FOUND, and a capped scan may have missed some. The label
+    // states the caveat so the two are not read as one verdict.
+    const { w } = mountValidate({
+      'okf/fetchRepoMetrics': () => ({
+        ok: true,
+        metrics: { concept_count: 10, conformance_issue_count: 0, stale_concept_count: 0 }
+      }),
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), near_dup_complete: false }
+      })
+    });
+    await settle(w);
+    const aria = w.find('.ds-health-ring').attributes('aria-label');
+    expect(aria).toContain('Health: 100 percent, 0 issue(s)');
+    expect(aria).toContain('the near-duplicate check was partial, so near-duplicate issues may be missing');
+  });
+
+  it('states no verdict when the report never loaded', async () => {
+    // Nothing was examined, so the panel states nothing: the health block
+    // disappears and the error box says why. A ring above it would read
+    // as a verdict on a repository nobody looked at.
+    const { w } = mountValidate({});
+    await settle(w);
+    expect(w.find('.okf-step-validate__health').exists()).toBe(false);
+    expect(w.text()).not.toContain('Looks good. Nothing to fix.');
+    expect(w.text()).not.toContain('10 clean');
+    expect(w.text()).toContain('Could not load the validation report.');
+  });
+
+  it('states no all-clear when the panel has no report', async () => {
+    // The all-clear is a verdict about a REPORT. A panel that holds none
+    // (the report came back empty, or the step has no repository to read)
+    // has established nothing and states nothing.
+    const { w } = mountValidate({ 'okf/fetchValidation': () => ({ ok: true, report: null }) });
+    await settle(w);
+    expect(w.find('.okf-step-validate__all-clear').exists()).toBe(false);
+    expect(w.text()).not.toContain('Looks good. Nothing to fix.');
+  });
+
+  it('follows the metrics across a refresh (the verdict is not frozen)', async () => {
+    // The metrics land on their own, sometimes after the first load. A
+    // verdict computed from a non-reactive field would be decided once and
+    // never revisited: the panel would keep muting a score the server has
+    // since published.
+    let metrics = null;
+    const { w } = mountValidate({
+      'okf/fetchRepoMetrics': () => ({ ok: true, metrics }),
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), near_dup_complete: false }
+      })
+    });
+    await settle(w);
+    // no metrics yet: the score comes from the report's own issue list, and
+    // a partial report gives it no verdict
+    expect(w.find('.ds-health-ring__bar--muted').exists()).toBe(true);
+    metrics = { concept_count: 10, conformance_issue_count: 0, stale_concept_count: 0 };
+    await w.vm.refresh();
+    await settle(w);
+    // the metrics now carry the score, and they measure the whole corpus
+    expect(w.find('.ds-health-ring__bar--muted').exists()).toBe(false);
+    expect(w.findComponent({ name: 'DsHealthRing' }).props('score')).toBe(100);
+    expect(w.find('.ds-health-ring').attributes('aria-label')).toContain('Health: 100 percent');
+  });
+
+  it('keeps the verdict across a refresh (the metrics are not cleared mid-flight)', async () => {
+    // The refresh keeps the old report until the new one arrives, and the
+    // verdict reads the same field: clearing the metrics at the start of a
+    // refresh would transiently collapse a verdict the panel is about to
+    // re-establish — after every repair click, every prune, every rescan.
+    const metrics = { concept_count: 10, conformance_issue_count: 0, stale_concept_count: 0 };
+    let gate = null;
+    const { w } = mountValidate({
+      'okf/fetchRepoMetrics': () => ({ ok: true, metrics }),
+      'okf/fetchValidation': () =>
+        gate
+          ? new Promise((resolve) => gate.push(resolve))
+          : Promise.resolve({ ok: true, report: { ...reportWith([]), near_dup_complete: false } })
+    });
+    await settle(w);
+    // the metrics carry the score: a partial report does not mute them
+    expect(w.find('.ds-health-ring__bar--muted').exists()).toBe(false);
+    // a second refresh that has not answered yet must not collapse the verdict
+    gate = [];
+    const pending = w.vm.refresh();
+    await w.vm.$nextTick();
+    expect(w.find('.ds-health-ring__bar--muted').exists()).toBe(false);
+    expect(w.findComponent({ name: 'DsHealthRing' }).props('score')).toBe(100);
+    gate.forEach((resolve) => resolve({ ok: true, report: { ...reportWith([]), near_dup_complete: false } }));
+    await pending;
+    await settle(w);
+    expect(w.find('.ds-health-ring__bar--muted').exists()).toBe(false);
+  });
+});
+
+describe('OkfStepValidate — the load’s evidence grade (#2586)', () => {
+  it('states the coverage over the eligible rows', async () => {
+    // The notice says the load was partial; the grade says how much of it
+    // was covered. The grade states COVERAGE over the eligible rows, not
+    // the rows the walk read: rows_loaded counts rows and can exceed
+    // rows_eligible, so the two counts cannot be added.
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), load_complete: false, rows_loaded: 10, rows_eligible: 10, rows_missed: 1 }
+      })
+    });
+    await settle(w);
+    const grade = w.find('[data-test-id="okf-validate-load-grade"]');
+    expect(grade.exists()).toBe(true);
+    expect(grade.text()).toContain('It covered 9 of 10 row(s).');
+  });
+
+  it('states the row gap when every eligible id was read', async () => {
+    // The 'duplicate_ids' case: every id was read, but one copy of a pair
+    // straddling a page boundary was dropped — the gap is in rows, and
+    // rows_missed is 0.
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), load_complete: false, rows_loaded: 49, rows_eligible: 50, rows_missed: 0 }
+      })
+    });
+    await settle(w);
+    const grade = w.find('[data-test-id="okf-validate-load-grade"]');
+    expect(grade.exists()).toBe(true);
+    expect(grade.text()).toContain('It covered 49 of 50 row(s).');
+  });
+
+  it('never states more covered rows than the repository holds', async () => {
+    // The walk read 10 rows but only 9 are eligible now (one was deleted
+    // after the walk) and one eligible id was never read: 8 of the 9
+    // eligible rows are covered. The grade cannot claim more than the
+    // repository holds.
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), load_complete: false, rows_loaded: 10, rows_eligible: 9, rows_missed: 1 }
+      })
+    });
+    await settle(w);
+    const grade = w.find('[data-test-id="okf-validate-load-grade"]');
+    expect(grade.exists()).toBe(true);
+    expect(grade.text()).toContain('It covered 8 of 9 row(s).');
+    expect(grade.text()).not.toContain('10 row(s)');
+    // and the clean count beside it states the SAME number, not the stale
+    // superset: one panel, one coverage, neither count above the repository
+    expect(w.text()).toContain('8 clean');
+    expect(w.text()).not.toContain('10 clean');
+  });
+
+  it('states no grade when the load covered the whole repository', async () => {
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), load_complete: true, rows_loaded: 10, rows_eligible: 10, rows_missed: 0 }
+      })
+    });
+    await settle(w);
+    expect(w.find('[data-test-id="okf-validate-load-grade"]').exists()).toBe(false);
+  });
+
+  it('states no grade when the report does not say how far it got', async () => {
+    // An unknown coverage is not a coverage: the panel never estimates it.
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), load_complete: false }
+      })
+    });
+    await settle(w);
+    expect(w.find('[data-test-id="okf-validate-load-grade"]').exists()).toBe(false);
   });
 });
 

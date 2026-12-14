@@ -3167,6 +3167,8 @@ export default {
     },
     validation: {
       healthAria: 'Kesehatan: {pct} persen, {n} masalah',
+      healthAriaPartial: 'Kesehatan: {pct} persen, {n} masalah — {clause}',
+      healthPartial: 'Kesehatan: belum dapat dipastikan — {clause}',
       frozen:
         'Konten dibekukan pada {v} — pratinjau hanya-baca. Lakukan retract pada versi yang sedang serving untuk membuat perubahan.',
       none: 'Tidak ada',
@@ -3178,6 +3180,12 @@ export default {
         ok: 'Terlihat bagus. Tidak ada yang perlu diperbaiki.'
       },
       summary: '{clean} bersih · {warnings} perlu peninjauan · {blockers} memblokir',
+      summaryPartial: '{clean} bersih · {warnings} perlu peninjauan · {blockers} memblokir — {clause}',
+      partialCauseNearDup:
+        'pemeriksaan duplikat mirip hanya sebagian, jadi beberapa duplikat mirip mungkin belum ditemukan',
+      partialCauseLoad:
+        'laporan hanya membaca sebagian baris repositori, jadi hitungannya hanya mencakup baris-baris itu',
+      partialClauseBoth: '{load}; {nearDup}',
       formatter: {
         notReady: 'Pemformat hadir di Story 4.2b.'
       },
@@ -3188,6 +3196,7 @@ export default {
       loading: 'Checking the repository…',
       loadFailed: 'Tidak dapat memuat laporan validasi.',
       loadPartial: 'Laporan validasi tidak mencakup setiap baris repositori — sebagian baris tidak pernah diperiksa.',
+      loadGrade: 'Menutupi {covered} dari {eligible} baris.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

@@ -658,6 +658,7 @@ const repoOkfService = {
   async dedupPoll(repoId, jobId) {
     const res = await httpService.get(
       `/okf/repos/${encodeURIComponent(repoId)}/concepts/dedup/analyze/${encodeURIComponent(jobId)}`,
+      {},
       { silent: true }
     );
     return res && res.data ? res.data : null;

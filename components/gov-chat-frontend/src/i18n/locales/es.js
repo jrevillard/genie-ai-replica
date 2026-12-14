@@ -3188,6 +3188,8 @@ export default {
     },
     validation: {
       healthAria: 'Salud: {pct} por ciento, {n} problema(s)',
+      healthAriaPartial: 'Salud: {pct} por ciento, {n} problema(s) — {clause}',
+      healthPartial: 'Salud: no establecida — {clause}',
       frozen:
         'Contenido fijado en {v} — vista previa de solo lectura. Aplique retract en la versión en serving para hacer cambios.',
       none: 'Ninguno',
@@ -3199,6 +3201,12 @@ export default {
         ok: 'Todo correcto. Nada que corregir.'
       },
       summary: '{clean} sin errores · {warnings} requieren revisión · {blockers} bloqueantes',
+      summaryPartial: '{clean} sin errores · {warnings} requieren revisión · {blockers} bloqueantes — {clause}',
+      partialCauseNearDup:
+        'el escaneo de duplicados cercanos fue parcial, por lo que pueden faltar duplicados cercanos',
+      partialCauseLoad:
+        'el informe solo leyó algunas filas del repositorio, por lo que las cuentas cubren solo esas filas',
+      partialClauseBoth: '{load}; {nearDup}',
       formatter: {
         notReady: 'El formateador estará disponible en la historia 4.2b.'
       },
@@ -3210,6 +3218,7 @@ export default {
       loadFailed: 'No se pudo cargar el informe de validación.',
       loadPartial:
         'El informe de validación no cubrió todas las filas del repositorio: algunas filas nunca se comprobaron.',
+      loadGrade: 'Cubrió {covered} de las {eligible} fila(s).',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

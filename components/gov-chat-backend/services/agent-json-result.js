@@ -13,6 +13,7 @@ const {
   createAgentRunAttribution,
   readUpstreamBody,
   passthroughBody,
+  runRefusal503LogEvent,
   agentHttpAgent,
   agentHttpsAgent
 } = require('./agent-run-contract');
@@ -308,11 +309,11 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   if (refusal) {
     const { parsed } = await readUpstreamBody(response.data, status);
     clearDeadline();
-    // Two 503s share the row: an unconfigured run surface, and a scope
-    // that could not be derived. The log names which one the body carries
-    // — the same split the streaming path makes.
-    const event =
-      status === 503 && parsed?.error === 'scope_unavailable' ? 'AgentJsonResult.scope_unavailable' : refusal.event;
+    // The typed 503s keep their own log events, the catch-all covers the
+    // rest — the shared home's split (agent-run-contract.js), the same
+    // body-conditional classification the streaming path makes. When the
+    // body parsed, the true error rides in the logged `body`.
+    const event = status === 503 ? runRefusal503LogEvent('AgentJsonResult', refusal.event, parsed) : refusal.event;
     logger.warn(event, { queryId, body: parsed });
     const headersOut = {};
     if (status === 429 && response.headers?.['retry-after'] !== undefined) {

@@ -127,8 +127,13 @@ def _bracket_parse(text: str, start: int) -> tuple[str, bool, int] | None:
 
 
 def _class_member(char: str) -> str:
-    """One member of a bracket expression, escaped for a regex class."""
-    if char in ("]", "[", "-", "^"):
+    """One member of a bracket expression, escaped for a regex class.
+
+    The set operators (``&``, ``|``, ``~``) are escaped too: a regex
+    reads them as an intersection, a union or a difference, and a glob
+    means them as plain members.
+    """
+    if char in ("]", "[", "-", "^", "&", "|", "~"):
         return "\\" + char
     return char
 
@@ -137,10 +142,10 @@ def _character_class(members: str, *, negated: bool) -> str:
     """The regex for one bracket expression's members.
 
     A ``-`` BETWEEN two members is a range; an inverted one (``[z-a]``)
-    matches NOTHING, as in every shell — never a range that would answer
-    with characters nobody asked for. A ``-`` that is not between two
-    members is a literal one. A POSIX character class (``[:alpha:]``)
-    stands for its own set of characters.
+    is DROPPED — never a range that would answer with characters nobody
+    asked for. A ``-`` that is not between two members is a literal one.
+    A POSIX character class (``[:alpha:]``) stands for its own set of
+    characters.
 
     The class never matches a separator: the guard refuses the ``/`` the
     class would otherwise take, whether it is a member or a range's
@@ -185,8 +190,8 @@ def _character_class(members: str, *, negated: bool) -> str:
                 singles[-1] = None
                 index += 2
                 continue
-            # An inverted range matches nothing: the whole range (start,
-            # dash, end) is dropped.
+            # An inverted range is dropped: the whole range (start, dash,
+            # end) contributes nothing.
             parts.pop()
             singles.pop()
             index += 2

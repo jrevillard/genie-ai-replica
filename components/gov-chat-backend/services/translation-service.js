@@ -26,7 +26,13 @@ const translationBackend = process.env.TRANSLATION_BACKEND || 'auto';
 // TRANSLATION_TIMEOUT_MS shortens it for a deployment whose callers carry a
 // tighter HTTP deadline than that (#2666) — the same knob the CPU backend
 // reads for its own per-call bound, so both bounds move together.
-const TRANSLATION_TIMEOUT_MS = parsePositiveInt(process.env.TRANSLATION_TIMEOUT_MS, 3600000, { min: 1 });
+const TRANSLATION_TIMEOUT_MS = parsePositiveInt(process.env.TRANSLATION_TIMEOUT_MS, 3600000, {
+  min: 1,
+  // Node clamps a setTimeout delay above 2^31-1 to 1 ms; saturate there
+  // instead of letting an "effectively unbounded" value refuse every
+  // translation ~1 ms after it starts.
+  max: 2147483647
+});
 
 // The `auto` readiness window. A vLLM that is still loading answers its boot
 // health check non-2xx: a single probe would then pin the CPU model for the

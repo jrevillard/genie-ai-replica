@@ -396,7 +396,10 @@ describe('CpuTranslateBackend', () => {
       it('falls back to the default when TRANSLATION_TIMEOUT_MS is not a positive integer', () => {
         // Garbage, zero and negatives must not reach setTimeout: a NaN or a
         // sub-millisecond bound would fire immediately and refuse every
-        // translation.
+        // translation. Values above Node's 32-bit setTimeout ceiling are
+        // pinned to the ceiling, not passed through: setTimeout CLAMPS a
+        // delay above 2147483647 to 1 ms, so a pass-through would fire
+        // immediately and refuse every translation.
         for (const bad of ['abc', '0', '-5']) {
           process.env.TRANSLATION_TIMEOUT_MS = bad;
           try {
@@ -408,6 +411,23 @@ describe('CpuTranslateBackend', () => {
           } finally {
             delete process.env.TRANSLATION_TIMEOUT_MS;
           }
+        }
+      });
+
+      it('pins TRANSLATION_TIMEOUT_MS above the setTimeout ceiling to the ceiling', () => {
+        // Node clamps a setTimeout delay above 2147483647 to 1 ms, so an
+        // "effectively unbounded" value would refuse every translation ~1 ms
+        // after it starts, silently. The knob saturates at the ceiling
+        // instead — the largest bound setTimeout can actually arm.
+        process.env.TRANSLATION_TIMEOUT_MS = '5000000000';
+        try {
+          let WithOverflow;
+          jest.isolateModules(() => {
+            WithOverflow = require('../../services/translation/cpu-translate-backend');
+          });
+          expect(WithOverflow._internals.TRANSLATION_TIMEOUT_MS).toBe(2147483647);
+        } finally {
+          delete process.env.TRANSLATION_TIMEOUT_MS;
         }
       });
 

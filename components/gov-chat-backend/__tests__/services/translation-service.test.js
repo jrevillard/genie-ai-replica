@@ -188,6 +188,18 @@ describe('TranslationService', () => {
         expect(translationService._internals?.TRANSLATION_TIMEOUT_MS).toBe(3600000);
       }
     });
+
+    it('pins TRANSLATION_TIMEOUT_MS above the setTimeout ceiling to the ceiling', () => {
+      // Node clamps a setTimeout delay above 2147483647 to 1 ms, so an
+      // "effectively unbounded" value would refuse every translation ~1 ms
+      // after it starts, silently. The knob saturates at the ceiling
+      // instead — the largest bound setTimeout can actually arm.
+      setEnv('TRANSLATION_TIMEOUT_MS', '5000000000');
+      jest.isolateModules(() => {
+        translationService = require('../../services/translation-service');
+      });
+      expect(translationService._internals?.TRANSLATION_TIMEOUT_MS).toBe(2147483647);
+    });
   });
 
   describe('selectBackend', () => {

@@ -9,7 +9,13 @@ const { ownLanguageCode, hasOwnLanguage, supportedLanguages } = require('./langu
 // deployment whose callers carry a tighter HTTP deadline — #2666). The
 // timer rejects the PENDING translation — it never touches another one
 // (#2610).
-const TRANSLATION_TIMEOUT_MS = parsePositiveInt(process.env.TRANSLATION_TIMEOUT_MS, 3600000, { min: 1 });
+const TRANSLATION_TIMEOUT_MS = parsePositiveInt(process.env.TRANSLATION_TIMEOUT_MS, 3600000, {
+  min: 1,
+  // Node clamps a setTimeout delay above 2^31-1 to 1 ms; saturate there
+  // instead of letting an "effectively unbounded" value refuse every
+  // translation ~1 ms after it starts.
+  max: 2147483647
+});
 
 /**
  * CPU Translation Backend

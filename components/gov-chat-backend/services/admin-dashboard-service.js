@@ -8,6 +8,15 @@ const path = require('path');
 function escapeLikePattern(value) {
   return value.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_');
 }
+// #1151: ONE fleet list for every VL service.name filter. With the OTel SDK
+// off (ENABLE_OBSERVABILITY=0) no service.name is set at source — the fluentd
+// label forwards the COMPOSE BLOCK NAME (chatqna-xeon-backend-server,
+// dataprep-arango-service, retriever-arango-service, ...). A filter listing
+// only the SDK-side names misses ~60% of the fleet exactly when diagnosing
+// an OPEA-side failure.
+const VL_FLEET_SERVICES =
+  'backend OR document-repository OR genieai-* OR reranker OR chatqna-* OR dataprep-* OR retriever-* OR embedding-* OR textgen-* OR nginx OR kong OR postgres OR keycloak OR redis OR otel-collector OR victoriametrics OR victoriatraces OR tempo-proxy';
+
 class AdminDashboardService {
   constructor() {
     this.db = null;
@@ -137,7 +146,7 @@ class AdminDashboardService {
           // retriever-arango-service) — that mode would have zeroed out
           // this tile entirely. OR-join both naming conventions so the
           // operator sees one unified count regardless of mode.
-          q: 'service.name:(backend OR document-repository OR genieai-* OR reranker OR chatqna-* OR dataprep-* OR retriever-* OR embedding-* OR textgen-* OR nginx OR kong OR postgres OR keycloak OR redis OR otel-collector OR victoriametrics OR victoriatraces OR tempo-proxy)',
+          q: `service.name:(${VL_FLEET_SERVICES})`,
           field: 'severity_text',
           start: yesterdayStartIso,
           end: yesterdayEndIso
@@ -603,7 +612,7 @@ class AdminDashboardService {
       results = await (
         await this._getVlClient()
       ).query({
-        q: 'severity_text:(DEBUG OR ERROR) service.name:(backend OR document-repository OR genieai-* OR reranker)',
+        q: `severity_text:(DEBUG OR ERROR) service.name:(${VL_FLEET_SERVICES})`,
         start,
         end,
         limit: 1000

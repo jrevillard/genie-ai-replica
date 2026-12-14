@@ -666,6 +666,21 @@ describe('AdminDashboardService', () => {
       );
     });
 
+    it('queries the FULL fleet — the Compose-label names Python services carry under ENABLE_OBSERVABILITY=0 (#1151)', async () => {
+      // With the OTel SDK off, no service.name is set at source and the
+      // fluentd label forwards the COMPOSE BLOCK NAME (chatqna-xeon-
+      // backend-server, dataprep-arango-service, retriever-arango-service).
+      // A debug query listing only backend/genieai-* misses ~60% of the
+      // fleet exactly when diagnosing an OPEA-side failure.
+      await adminDashboardService.debugYesterdayLogs();
+      const q = mockVlClient.query.mock.calls[0][0].q;
+      expect(q).toContain('chatqna-*');
+      expect(q).toContain('dataprep-*');
+      expect(q).toContain('retriever-*');
+      expect(q).toContain('embedding-*');
+      expect(q).toContain('textgen-*');
+    });
+
     it('wraps VL outage as VlUnavailableError (503, body vl_unreachable)', async () => {
       // VL outage from `debugYesterdayLogs` is funnelled through
       // `LogsService._vlOrThrow` so the global error middleware

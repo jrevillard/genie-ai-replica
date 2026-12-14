@@ -1216,6 +1216,21 @@ class TestCheckBm25View:
         mock_logger.warning.assert_called_once()
         assert "text" in mock_logger.warning.call_args[0][0]
 
+    def test_per_field_analyzer_override_is_drift_even_with_include_all_fields(self):
+        # #2475 — an EXPLICIT field entry wins over the link's analyzers even
+        # under includeAllFields: the shortcut covers only ABSENT entries, so
+        # {includeAllFields: true, fields: {text: {analyzers: [text_fr]}}}
+        # still zeroes BM25 rows while passing the link-level check — the
+        # same silent-zero-rows shape the check must make observable.
+        db = _bm25_view_db(
+            _linked_properties(fields={"text": {"analyzers": ["text_fr"]}, "chunk_labels": {}}, include_all_fields=True)
+        )
+        retriever = create_retriever(db_mock=db)
+        with patch("retriever.genieai_retriever_arangodb.logger") as mock_logger:
+            assert retriever._check_bm25_view("GRAPH") is False
+        mock_logger.warning.assert_called_once()
+        assert "text" in mock_logger.warning.call_args[0][0]
+
     def test_availability_check_failure_not_cached_so_retries(self):
         # A transient check failure must NOT be cached (otherwise the channel
         # dies silently forever) — but its ERROR is reported once per graph

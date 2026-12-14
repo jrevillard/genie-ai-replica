@@ -305,3 +305,47 @@ def test_invoke_hybrid_path_calls_rrf_fuse_and_flag_on(comps):
         "_extract_for_graph); both must participate in the hybrid path"
     )
     assert mod.HYBRID_RETRIEVAL_ENABLED is True, "hybrid retrieval default flipped OFF"
+
+
+# --- contract: the ViewGetError response shape the 404 branch reads (#2473) --
+
+
+def test_viewget_error_carries_the_response_status_path():
+    """#2473 — pin the REAL python-arango ViewGetError response shape.
+
+    The retriever's missing-view verdict reads ``e.response.status_code ==
+    404`` off the raised exception (the broad except in
+    ``_check_bm25_view``). The mocked suite fabricates that shape on a plain
+    ``Exception`` (``tests/test_retriever.py::_missing_view_error``) because
+    the real class is unreachable under its ``arango.exceptions`` mock — so a
+    python-arango bump that renames ``.response`` or moves the status can
+    only be caught HERE, in-image against the pinned dependency. A shape
+    change silently degrades missing views to the generic ERROR path: verdict,
+    dense-only degradation and re-check all unchanged, but the operator-facing
+    "dataprep creates it at ingest" warning is lost.
+
+    Pure logic — constructs the real exception against a stub Response, no
+    server. Skips where python-arango is absent (the retriever image pins it
+    at requirements-slim.in: python-arango==8.3.3).
+    """
+    exceptions = pytest.importorskip("arango.exceptions")
+    from arango.request import Request
+    from arango.response import Response
+
+    resp = Response(
+        method="GET",
+        url="/_api/view/missing_graph_BM25_VIEW",
+        headers={},
+        status_code=404,
+        status_text="Not Found",
+        raw_body='{"error": true, "errorNum": 32, "errorMessage": "view or graph not found"}',
+    )
+    # The HTTP executor populates these from the error body before raising:
+    resp.error_code = 32
+    resp.error_message = "view or graph not found"
+    err = exceptions.ViewGetError(resp, Request(method="get", endpoint="/_api/view/missing_graph_BM25_VIEW"))
+
+    # The exact attribute path the retriever's 404 branch reads — verbatim,
+    # so a rename anywhere along it fails this assertion instead of the branch.
+    assert getattr(getattr(err, "response", None), "status_code", None) == 404
+    assert isinstance(err, Exception)

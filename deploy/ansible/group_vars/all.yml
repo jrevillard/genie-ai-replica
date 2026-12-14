@@ -454,6 +454,27 @@ keycloak_theme: genie
 #                                         #   as a labelling-quality regression
 #                                         #   rather than a misconfiguration, so
 #                                         #   dataprep warns at startup naming both.
+#   dataprep_graph_phase_timeout_seconds: 0    # the GRAPH phase's own ceiling
+#                                         #   (it stopped sharing the LLM-phase
+#                                         #   one at the split). 0 (or unset) =
+#                                         #   DERIVE: dataprep derives it from
+#                                         #   the phase's worst case at the
+#                                         #   deployment's own knobs (2 waves x
+#                                         #   10 chunks x the graph call's
+#                                         #   (1 + 2 retries) x 600 s ladder =
+#                                         #   36,000 s at the shipped knobs,
+#                                         #   then x1.25 = 45,000 s — the
+#                                         #   vendored transformer keeps its own
+#                                         #   600 s per attempt on the openai
+#                                         #   SDK's retry ladder; MODEL_LLM
+#                                         #   budgets do not reach it). NO
+#                                         #   fallback: an expiry FAILS the
+#                                         #   ingest and retracts the partial
+#                                         #   graph. Set a positive value to
+#                                         #   pin it; raise it for larger
+#                                         #   documents, or raise
+#                                         #   dataprep_max_concurrent_batches
+#                                         #   to shorten the wave count.
 #   dataprep_llm_progress_interval_seconds: 60  # how often a phase reports to the
 #                                         #   document ingestion log the admin UI reads
 #

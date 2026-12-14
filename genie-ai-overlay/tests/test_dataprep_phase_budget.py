@@ -1144,21 +1144,31 @@ class TestThePhaseCeilingMustOutliveTheRetryLadder:
             assert warned is not expected, f"graph budget {graph}s vs needed {needed}s: warned={warned}"
 
     def test_the_graph_worst_case_is_sized_on_the_batch_unit(self):
-        """The gate bounds BATCHES: one wave costs a full batch's ladder, not one chunk's.
+        """The gate bounds BATCHES: one wave costs a full batch's chunk calls, not one chunk's.
 
         A chunk-unit estimate (chunks / gate) under-counts by the batch size, so a
         budget between the two numbers passes the startup warning and still fails
-        the ingest.
+        the ingest. The per-chunk unit is the graph call's OWN ladder — the
+        vendored transformer's hardcoded 600 s per attempt on the openai SDK's
+        retry ladder (comps passes no max_retries, langchain-openai passes
+        nothing when it is None, openai applies DEFAULT_MAX_RETRIES=2); the
+        MODEL_LLM budgets do not reach it (OVERRIDES.yaml).
         """
-        batch_size = max(1, int(os.getenv("DATAPREP_GRAPH_BATCH_SIZE", "10")))
-        per_chunk = dataprep._one_batched_call_worst_case(dataprep.LLM_MAX_RETRIES, dataprep.LLM_TIMEOUT_SECONDS)
-        batches = -(-dataprep._PHASE_REFERENCE_CHUNKS // batch_size)
-        waves = -(-batches // max(1, dataprep.MAX_CONCURRENT_BATCHES))
-        assert dataprep._graph_phase_worst_case_seconds() == waves * batch_size * per_chunk
-        assert (
-            dataprep._graph_phase_worst_case_seconds()
-            > (-(-dataprep._PHASE_REFERENCE_CHUNKS // dataprep.MAX_CONCURRENT_BATCHES)) * per_chunk
+        batch_size, batches, waves, total = dataprep._graph_reference_arithmetic()
+        assert batch_size == max(1, int(os.getenv("DATAPREP_GRAPH_BATCH_SIZE", "10")))
+        assert batches == -(-dataprep._PHASE_REFERENCE_CHUNKS // batch_size)
+        assert waves == -(-batches // max(1, dataprep.MAX_CONCURRENT_BATCHES))
+        per_chunk_ladder = dataprep._GRAPH_CALL_CEILING_SECONDS
+        assert dataprep._graph_phase_worst_case_seconds() == total == waves * batch_size * per_chunk_ladder
+        assert dataprep._GRAPH_CALL_ATTEMPTS == 3.0 and dataprep._GRAPH_CALL_ATTEMPT_SECONDS == 600.0, (
+            "the vendored ladder moved: comps' ChatOpenAI timeout or the openai SDK's "
+            "retry default is no longer what the derivation mirrors — re-verify against "
+            "the pinned versions and update this constant with them"
         )
+        chunk_unit_estimate = (
+            -(-dataprep._PHASE_REFERENCE_CHUNKS // dataprep.MAX_CONCURRENT_BATCHES)
+        ) * dataprep._GRAPH_CALL_ATTEMPT_SECONDS
+        assert dataprep._graph_phase_worst_case_seconds() > chunk_unit_estimate
 
     def test_the_wave_count_is_what_binds_at_the_defaults(self):
         """The single-call constraint is necessary and NOT sufficient.
@@ -1214,6 +1224,68 @@ class TestThePhaseCeilingMustOutliveTheRetryLadder:
         ), (
             "the shipped defaults already violate the phase-ceiling constraint — every batched "
             "labelling call would be cancelled before it could return"
+        )
+
+    def test_the_graph_default_is_derived_above_the_graph_worst_case(self):
+        """The shipped graph default must outlast the shipped worst case (#2522).
+
+        The default was a hardcoded 1800 s while the reference document's graph
+        worst case at the shipped knobs is 36,000 s (the vendored transformer's
+        600 s per chunk call attempt on the openai SDK's retry ladder — comps
+        passes no max_retries, so the SDK applies its own DEFAULT_MAX_RETRIES=2;
+        the MODEL_LLM budgets do not reach it): the startup warning fired on
+        EVERY stock deployment, and a contended GPU abandoned the phase at the
+        ceiling — a FAILED ingest with the partial graph retracted, for a
+        document the shipped knobs claim to serve. The default is DERIVED from
+        the same arithmetic the warning checks, carrying the same headroom the
+        labelling default carries over its own worst case (900 s over 720 s).
+        The surfaces that reach the container ship the 0-derive sentinel rather
+        than a competing static, so the derivation keeps adapting to retuned
+        knobs.
+        """
+        needed = dataprep._graph_phase_worst_case_seconds()
+        assert needed < dataprep._GRAPH_PHASE_DEFAULT_SECONDS, (
+            "the shipped graph default does not exceed the graph worst case — the startup "
+            "warning fires on every stock deployment and the phase expires under the very "
+            "knobs the warning tells the operator to serve this document with"
+        )
+        headroom = dataprep._GRAPH_PHASE_DEFAULT_HEADROOM
+        assert round(headroom * needed) == dataprep._GRAPH_PHASE_DEFAULT_SECONDS, (
+            "the graph default must derive from the worst-case arithmetic at the named "
+            "headroom (the labelling default's ratio over its own worst case), not from a "
+            "second hand-maintained number that can drift from the warning"
+        )
+        assert round(headroom * needed) == 45000, (
+            "the derivation no longer lands on the number the env / Ansible docs name — "
+            "update those docs together with it"
+        )
+        # The surfaces that reach the container must NOT pin a competing static:
+        # a static would silence the derivation exactly when a retuned knob
+        # moves the worst case away from it (the #2522 shape, resurrected).
+        repo_root = OVERLAY_ROOT.parent
+        compose = (repo_root / "docker-compose.yaml").read_text(encoding="utf-8")
+        assert "DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS: ${DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS:-0}" in compose, (
+            "docker-compose.yaml must ship the 0-derive sentinel — a static default there "
+            "would override the derivation and freeze the budget against retuned knobs"
+        )
+        values = (repo_root / "charts" / "genieai-umbrella" / "values.yaml").read_text(encoding="utf-8")
+        assert 'DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS: "0"' in values, (
+            "the chart values must ship the 0-derive sentinel — a static default there "
+            "would override the derivation and freeze the budget against retuned knobs"
+        )
+        # The two operator-facing docs carry the derivation's numbers in prose;
+        # their drift is the one the sentinel pins cannot see (Altitude finding
+        # on the quality pass: the env template and the Ansible group_vars are
+        # the surfaces an operator reads first).
+        env_doc = (repo_root / "env").read_text(encoding="utf-8")
+        assert "36,000" in env_doc and "45,000" in env_doc, (
+            "the env template's graph-budget entry no longer names the derivation's "
+            "numbers — update the prose with the code"
+        )
+        ansible_doc = (repo_root / "deploy" / "ansible" / "group_vars" / "all.yml").read_text(encoding="utf-8")
+        assert "36,000" in ansible_doc and "45,000" in ansible_doc, (
+            "the Ansible group_vars' graph-budget entry no longer names the derivation's "
+            "numbers — update the prose with the code"
         )
 
 

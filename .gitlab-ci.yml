@@ -5925,10 +5925,12 @@ chart:lint:
           # so the pair of gates (this pin and the chart's render) holds the
           # shipped file to the DECLARATION rules (the document's version,
           # the kind, the text fields, the egress class) before any pod
-          # boots. The LOADER stays the authority for everything else - a
-          # catalog it refuses is refused whole at startup and the run
-          # surface answers 503 naming it (a fail-closed refusal, never a
-          # silent pass).
+          # boots. The LOADER stays the authority for everything else -
+          # an ENTRY it refuses costs the ENTRY (the tool is absent, a
+          # loud startup ERROR, the catalog's other tools keep serving);
+          # only the whole-file defects (a duplicate name, an unreadable
+          # file, a wrong shape) refuse the catalog and answer 503
+          # naming it.
           server = entry.get('server')
           tool = entry.get('tool')
           discovered = server is not None or tool is not None
@@ -5943,11 +5945,20 @@ chart:lint:
               bad.append(f"static entry {name!r} declares kind {entry['kind']!r}")
           if discovered and not has_kind:
               bad.append(f"discovered entry {name!r} (server {server!r}, tool {tool!r}) declares no kind")
+          if has_kind and entry['kind'] not in ('retrieval', 'fact', 'scratch'):
+              # The loader types the kind (agent/registry.py: ToolKind);
+              # a kind it does not know refuses the catalog WHOLE.
+              bad.append(f"entry {name!r} declares the unknown kind {entry['kind']!r}")
           has_text = entry.get('text_fields') is not None
           if not discovered and has_text:
               bad.append(f"static entry {name!r} declares text_fields {entry['text_fields']!r}")
           if discovered and not has_text:
               bad.append(f"discovered entry {name!r} (server {server!r}, tool {tool!r}) declares no text_fields")
+          if has_text and (not isinstance(entry['text_fields'], list)
+                           or not all(isinstance(f, str) for f in entry['text_fields'])):
+              # The loader types the declared fields (a tuple of names);
+              # a shape it does not know refuses the catalog WHOLE.
+              bad.append(f"entry {name!r} declares text_fields {entry['text_fields']!r}, which is not a list of names")
           egress = entry.get('egress')
           if egress is None:
               bad.append(f"entry {name!r} declares no egress class")

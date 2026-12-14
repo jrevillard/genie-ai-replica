@@ -17,8 +17,14 @@ import pytest
 def _reset_jwks_module_state():
     """The validator keeps its cached key set, its forced-refetch timestamp and
     its outage marker in module globals. A test that leaves them set hands its
-    outage to the next one — and to the other suites that import the same
-    module — so every test starts from, and leaves behind, a clean state."""
+    outage to the next one, so every test starts from, and leaves behind, a
+    clean state.
+
+    The reset reaches THIS module object — the package one the tests exercise.
+    The chat route imports the TOP-LEVEL ``keycloak_token_validator``, a
+    different module object (mocked in ``conftest.py``), whose globals this
+    reset does not touch; the route-level coverage that would need it is
+    tracked in #2708."""
     import chatqna.keycloak_token_validator as v
 
     def _reset():
@@ -393,12 +399,6 @@ def test_empty_internal_url_env_behaves_like_unset(monkeypatch):
     # imported and put the module back under the ambient env before leaving,
     # so tests collected after this one see the same module object state.
     saved = v.KEYCLOAK_INTERNAL_URL
-    # A reload rebuilds the exception CLASS too, and the chat route binds it
-    # at ITS import time (`from keycloak_token_validator import
-    # JwksUnavailableError`): a rebuilt class is no longer the one the route
-    # catches, so a validator outage would answer 401 instead of 503 for
-    # every test collected after this one. Keep the original class.
-    saved_error = v.JwksUnavailableError
     try:
         monkeypatch.setenv("KEYCLOAK_INTERNAL_URL", "")
         importlib.reload(v)
@@ -414,7 +414,6 @@ def test_empty_internal_url_env_behaves_like_unset(monkeypatch):
     finally:
         monkeypatch.undo()
         importlib.reload(v)
-        v.JwksUnavailableError = saved_error
         assert saved == v.KEYCLOAK_INTERNAL_URL
 
 

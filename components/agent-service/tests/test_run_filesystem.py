@@ -337,6 +337,42 @@ def test_glob_star_does_not_cross_directory_separators():
     assert fs.glob("notes/**/*.md") == ["notes/a/b.md", "notes/top.md"]
 
 
+def test_glob_question_mark_stays_inside_one_segment():
+    """`?` is one character of ONE segment, like `*`: translated to a
+    non-separator class, never to a dot that would cross one."""
+    fs = RunFilesystem()
+    fs.write("notes/a.md", "x")
+    fs.write("notes/deep/b.md", "y")
+    assert fs.glob("notes/?.md") == ["notes/a.md"]
+
+
+def test_glob_treats_a_first_member_bracket_as_a_member():
+    """A `]` in the FIRST member position is a member, not the closer:
+    `[]]` is the class of `]` itself."""
+    fs = RunFilesystem()
+    fs.write("]", "x")
+    fs.write("a]", "y")
+    assert fs.glob("[]]") == ["]"]
+
+
+def test_glob_unknown_posix_class_names_nothing_but_keeps_the_bracket():
+    """An unknown POSIX class name contributes no member while the rest
+    of the bracket keeps its members — `x` alone names `x.md`."""
+    fs = RunFilesystem()
+    fs.write("x.md", "x")
+    fs.write("a.md", "y")
+    assert fs.glob("[[:foo:]x].md") == ["x.md"]
+
+
+def test_glob_normalizes_a_trailing_slash_off_a_globstar():
+    """The pattern is normalized like a name: a trailing slash comes off
+    a trailing globstar, and the pattern answers the whole subtree."""
+    fs = RunFilesystem()
+    fs.write("notes/one.md", "x")
+    fs.write("notes/deep/two.md", "y")
+    assert fs.glob("notes/**/") == ["notes/deep/two.md", "notes/one.md"]
+
+
 def test_normalize_refuses_a_relative_parent_walk():
     """#2572: `../x` names a file OUTSIDE the virtual root.
 

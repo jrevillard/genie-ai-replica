@@ -20,7 +20,9 @@ purpose: the one glob engine the dependency tree carries (wcmatch) is
 variant-only — the base image's requirements do not include it — and its
 dialect differs at the edges (it hides dotfiles and refuses a class
 that names the separator), so this module owns the pattern grammar and
-the tests pin it against bash.
+the tests pin it — against bash where bash can express the shape, and
+against the POSIX reading where it cannot (a bracket holding a
+separator, an unknown class name).
 """
 
 import posixpath

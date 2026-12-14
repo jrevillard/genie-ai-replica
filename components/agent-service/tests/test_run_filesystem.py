@@ -113,6 +113,27 @@ def test_glob_keeps_the_members_around_a_range():
     assert fs.glob("[--0].md") == ["-.md", "0.md"]
 
 
+def test_glob_keeps_the_members_around_a_degenerate_range():
+    """A range whose start IS its end completes the range too: the dash
+    that follows is a literal member, not a second range."""
+    fs = RunFilesystem()
+    fs.write("a.md", "x")
+    fs.write("b.md", "y")
+    fs.write("c.md", "z")
+    fs.write("-.md", "w")
+    assert fs.glob("[a-a-c].md") == ["-.md", "a.md", "c.md"]
+
+
+def test_glob_negated_inverted_range_excludes_nothing():
+    """An inverted range inside a NEGATED class excludes nothing: the
+    class names every character but the separator."""
+    fs = RunFilesystem()
+    fs.write("a.md", "x")
+    fs.write("b.md", "y")
+    fs.write("notes/c.md", "z")
+    assert fs.glob("[!z-a].md") == ["a.md", "b.md"]
+
+
 def test_glob_bracket_expression_never_matches_a_separator_through_a_range():
     """A range that spans the separator is clipped by it: the class names
     a character of ONE segment, never a separator."""

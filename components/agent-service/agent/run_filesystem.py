@@ -179,7 +179,10 @@ def _character_class(members: str, *, negated: bool) -> str:
                 # the end complete it.
                 if start != end_char:
                     parts[-1] = parts[-1] + "-" + end_char
-                    singles[-1] = None
+                # A degenerate range (the start IS the end) completes the
+                # range too: the dash that follows is a literal member, not
+                # a range's start.
+                singles[-1] = None
                 index += 2
                 continue
             # An inverted range matches nothing: the whole range (start,
@@ -193,8 +196,9 @@ def _character_class(members: str, *, negated: bool) -> str:
         index += 1
     body = "".join(parts)
     if not body:
-        # An empty class matches nothing.
-        return r"(?![/])[^\s\S]"
+        # An empty class names no character; an empty NEGATED class excludes
+        # none, so it names every character but the separator.
+        return r"(?![/])[^/]" if negated else r"(?![/])[^\s\S]"
     return r"(?![/])" + ("[^" if negated else "[") + body + "]"
 
 

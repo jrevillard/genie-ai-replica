@@ -96,6 +96,20 @@ def test_glob_treats_an_unclosed_bracket_as_a_literal():
     assert fs.glob("[ab.md") == ["[ab.md"]
 
 
+def test_glob_trailing_globstar_matches_the_whole_subtree():
+    """#2588: a globstar in the LAST position walks the tree AND the tail
+    itself — `notes/**` is every file below `notes`, `**` every file of
+    the workspace. The globstar's part could only match whole segments
+    each followed by a slash, so the pattern matched the literal string
+    `notes/` and returned nothing."""
+    fs = RunFilesystem()
+    fs.write("top.md", "x")
+    fs.write("notes/one.md", "y")
+    fs.write("notes/deep/two.md", "z")
+    assert fs.glob("notes/**") == ["notes/deep/two.md", "notes/one.md"]
+    assert fs.glob("**") == ["notes/deep/two.md", "notes/one.md", "top.md"]
+
+
 def test_grep_returns_matching_names_and_lines():
     fs = RunFilesystem()
     fs.write("one.md", "the budget line\nthe other line")

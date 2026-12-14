@@ -150,6 +150,7 @@ def _glob_regex(pattern: str) -> re.Pattern:
     globstar."""
     parts = []
     segments = pattern.split("/")
+    last = len(segments) - 1
     for index, segment in enumerate(segments):
         if segment == "**":
             # The globstar matches ZERO or more whole segments — `notes/**/*.md`
@@ -157,6 +158,12 @@ def _glob_regex(pattern: str) -> re.Pattern:
             # Its part carries its own trailing slash, so the assembly adds
             # none here.
             parts.append(r"(?:[^/]+/)*")
+            if index == last:
+                # A TRAILING globstar walks the tree AND the tail itself:
+                # `notes/**` is every file below `notes`, `**` every file of
+                # the workspace. Without the tail the pattern could only
+                # match a name ending with a slash — and no stored name does.
+                parts.append("[^/]*")
         else:
             parts.append(_segment_regex(segment))
             if index < len(segments) - 1:

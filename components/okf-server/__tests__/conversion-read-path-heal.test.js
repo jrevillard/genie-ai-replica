@@ -28,7 +28,9 @@
 // poll that matters.
 //
 // The heal is BOUNDED: the close is a write over the whole collection, so
-// it runs at most once per freshness window per process.
+// a pass that SUCCEEDS runs at most once per freshness window per process
+// (a pass that FAILS releases the window, so an unhealthy database is
+// retried on the next read rather than waited out).
 //
 // THE MOCK IS A CONTRACT: it models the EFFECT of the statements it
 // recognises, and it REFUSES a statement it does not recognise. The
@@ -123,10 +125,11 @@ function filterConjuncts(text) {
 
 /**
  * Refuse a close that no longer writes the collection it models — the
- * repositories. A statement that names another collection fails in
- * production ("collection not found"), the failure is swallowed as
- * non-fatal, and the heal is then dead on every read: the strands wait
- * for the sweep and nothing says why.
+ * repositories. A statement that names another collection either fails in
+ * production (an unknown collection) or, worse, closes records in
+ * another one; either way the failure is swallowed as non-fatal and the
+ * heal is then dead on every read: the strands wait for the sweep and
+ * nothing says why.
  *
  * @param {string} text the AQL statement
  * @param {string} collection the collection the close must scan and write
@@ -161,7 +164,14 @@ function requireCollection(text, collection, what) {
 function namedCollections(text) {
   const all = new Set();
   const top = new Set();
-  const flat = String(text);
+  // The whitespace is flattened FIRST: a collection name is a name, and
+  // `IN\n   okf_other` names it as much as `IN okf_other` does. The
+  // comments are stripped for the same reason — a comment that mentions a
+  // collection does not make the statement touch it.
+  const flat = String(text)
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/\/\/[^\n]*/g, ' ')
+    .replace(/\s+/g, ' ');
   let depth = 0;
   let quote = null;
   for (let i = 0; i < flat.length; i += 1) {
@@ -183,11 +193,22 @@ function namedCollections(text) {
       continue;
     }
     if (!flat.startsWith('IN ', i)) continue;
-    const name = /^[A-Za-z0-9_]+/.exec(flat.slice(i + 3));
-    if (!name) continue; // a bind parameter (`IN @held`), not a collection
-    all.add(name[0]);
-    if (depth === 0) top.add(name[0]);
-    i += 2 + name[0].length;
+    // A value bind (`IN @held`) is not a collection. A COLLECTION bind
+    // (`IN @@repos`) is: the statement touches a collection this mock does
+    // not model, so it is named — and the guard refuses it.
+    const name = /^(@@)?[A-Za-z0-9_]+/.exec(flat.slice(i + 3));
+    if (!name) continue;
+    const named = name[0];
+    if (named.startsWith('@')) {
+      if (!named.startsWith('@@')) continue; // a value bind
+      all.add(named);
+      if (depth === 0) top.add(named);
+      i += 2 + named.length;
+      continue;
+    }
+    all.add(named);
+    if (depth === 0) top.add(named);
+    i += 2 + named.length;
   }
   return { all: [...all].sort(), top: [...top].sort() };
 }

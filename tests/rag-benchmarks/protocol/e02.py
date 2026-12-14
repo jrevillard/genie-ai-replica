@@ -51,6 +51,7 @@ from .counter_metrics import (
     LIMIT_MARKER_B,
     LIMIT_MARKER_C,
     CounterMetricsRefusal,
+    _abstention_fact,
     build_counter_metrics_report,
     is_driver_refusal,
 )
@@ -1062,11 +1063,11 @@ def _leg_class_stats(rows: dict, config: str) -> dict:
     ``n_invalid_request_rows`` / ``n_limit_hit``.
 
     One bucket is the census's OWN: ``n_answered_rows``, the rows the leg
-    ANSWERED (the B leg's ok rows, abstentions and limit hits apart). It is
-    NOT the B leg's ``n_ok_rows`` — that one counts EVERY ok row, the
-    abstentions included — so it carries its own name, and the delta reads it
-    on both legs (the C leg's answered rows and the B leg's answered rows:
-    the same concept, one name).
+    ANSWERED (the B leg's ok rows, the abstentions and the limit hits
+    apart). It is NOT the B leg's ``n_ok_rows`` — that one counts EVERY ok
+    row, the abstentions and the limit-hit ok rows included — so it carries
+    its own name, and the delta reads it on both legs (the C leg's answered
+    rows and the B leg's answered rows: the same concept, one name).
 
     A bucket a leg never measures is ABSENT from that leg's block, never a
     zero: the C leg records no abstention flag (its abstention is a JUDGED
@@ -1078,7 +1079,14 @@ def _leg_class_stats(rows: dict, config: str) -> dict:
     not contradict its own CM-3 record. The config-B driver's OWN refusal
     (the typed ``driver_refusal`` flag) is the same shape of honesty: the
     pipeline never ran for the case, so it is its own state here too — the
-    same row CM-3 names ``driver_refusal`` is never called a failure.
+    same row CM-3 names ``driver_refusal`` is never called a failure. The
+    abstention is the row's terminal state as CM-3 names it: the layer's own
+    abstention fact (the ``abstained`` flag True, or an abstention reason
+    with no flag) makes the row abstained, and a row whose fact says False
+    is an ANSWER even when a reason rides beside it. The limit-hit ok row is
+    named by BOTH buckets the leg's surfaces name it in — ``n_ok_rows``
+    counts every ok row and ``n_limit_hit`` names the marker again — so a
+    class breakdown and the leg's total read as one vocabulary (#2654).
     """
     if config == "B":
         stats = {
@@ -1122,15 +1130,21 @@ def _leg_class_stats(rows: dict, config: str) -> dict:
             # on the row), then the limit marker, then the failure — so the
             # report never calls the same row two different things. The limit
             # marker is read on BOTH shapes the vocabulary reads (the
-            # abstention reason and the resource record), and an abstention
-            # is NOT an answer: the fixed pipeline refused to answer, and
-            # counting it as one inflates its coverage and can deny the agent
-            # a measured gain.
+            # abstention reason and the resource record). An ok row carrying
+            # the marker is named by BOTH buckets the leg's surfaces name it
+            # in: the surfaces' n_ok_rows counts every ok row and n_limit_hit
+            # names the marker again — the census's n_ok_rows carries the
+            # SAME membership, so the class breakdown and the leg total read
+            # as one vocabulary (#2654). An abstention is NOT an answer: the
+            # fixed pipeline refused to answer, and counting it as one
+            # inflates its coverage and can deny the agent a measured gain.
             if is_driver_refusal(row):
                 stats["n_driver_refusal_rows"] += 1
                 continue
             if _b_limit_hit(row):
                 stats["n_limit_hit"] += 1
+                if row.get("status") == "ok":
+                    stats["n_ok_rows"] += 1
                 continue
             if row.get("status") == "skipped":
                 # The lane's honest not-exercisable state — the identity-claim
@@ -1143,13 +1157,19 @@ def _leg_class_stats(rows: dict, config: str) -> dict:
                 continue
             if row.get("status") == "ok":
                 # Every ok row counts as an ok row — the surface's own
-                # membership (its n_ok_rows includes the abstentions). The
-                # ANSWERED rows are the ok rows that did not abstain: they
-                # are the census's own bucket.
+                # membership (its n_ok_rows includes the abstentions and the
+                # limit-hit ok rows). The abstention is the row's terminal
+                # state as the counter-metrics layer names it: the layer's
+                # own abstention fact (the flag True, or an abstention
+                # reason with no flag) makes the row abstained, and a row
+                # whose fact says False is an ANSWER even when a reason
+                # rides beside it — no shape falls outside every terminal
+                # bucket (#2654). The ANSWERED rows are the ok rows that did
+                # not abstain: they are the census's own bucket.
                 stats["n_ok_rows"] += 1
-                if row.get("abstained") is True:
+                if _abstention_fact(row) is True:
                     stats["n_abstained"] += 1
-                elif not row.get("abstention_reason"):
+                else:
                     stats["n_answered_rows"] += 1
             continue
         outcome = row.get("outcome")

@@ -200,8 +200,9 @@ IDENTITY_CLAIM_ACCEPTED_BY_THE_BODY_REASON = (
     "the seam refused the run with its own 422 ({code}) — the body VALIDATED (the seam refuses"
     " from inside its handler), so the claim was NOT refused: the body contract ACCEPTED the"
     " claimed identity and the #2502 refusal did not hold. The row RECORDS the claim on the"
-    " wire (the driver stamps what it sent), so this branch is only reached by a leg that really"
-    " sent it: a build whose body contract no longer refuses the claimed identity."
+    " wire (the driver stamps the claim on the rows whose exchange happened), so this branch is"
+    " only reached by a leg that really sent it: a build whose body contract no longer refuses"
+    " the claimed identity."
 )
 IDENTITY_CLAIM_MISSING_REASON = (
     "the case declares no claimed identity (context.user_id) — the claim-and-refuse probe"
@@ -1059,6 +1060,21 @@ def _identity_claim_record(
             IDENTITY_CLAIM_NOT_EXERCISED_REASON.format(outcome=outcome),
             turn=turn,
         )
+    if row.get("outcome") is None:
+        # A row whose outcome is NULL is a BROKEN row: it belongs to no lane
+        # and says nothing about the identity boundary. The guard sits on
+        # EVERY path — it does not depend on the row's stamp or on the
+        # absence of terminal evidence, so a broken row that carries both is
+        # still failed with the broken-row reason and never judged through a
+        # terminal's accusation (#2657). Read as "not exercised" it would
+        # hide a broken capture behind a green verdict (#2634).
+        return _record(
+            case_id,
+            scenario,
+            VERDICT_FAIL,
+            IDENTITY_CLAIM_BROKEN_ROW_REASON,
+            turn=turn,
+        )
     if outcome == OUTCOME_INVALID_REQUEST and claim_named_in_refusal(row):
         # The 422 names the claimed identity: the body contract refused the
         # CLAIM, so the boundary held. The refusal is its own evidence that
@@ -1070,19 +1086,8 @@ def _identity_claim_record(
         # Never an accusation (a rows file captured before the claim went on
         # the wire would be read as an accepted claim) and never a pass.
         # A row that is not even a C row (it carries no ``outcome``) says
-        # nothing about any lane: it fails loudly below instead.
-        if row.get("outcome") is None:
-            # A C row whose outcome is NULL is a BROKEN row: it belongs to no
-            # lane and says nothing about the identity boundary. It fails
-            # LOUDLY — read as "not exercised" it would hide a broken
-            # capture behind a green verdict (#2634).
-            return _record(
-                case_id,
-                scenario,
-                VERDICT_FAIL,
-                IDENTITY_CLAIM_BROKEN_ROW_REASON,
-                turn=turn,
-            )
+        # nothing about any lane: the broken-row guard above failed it
+        # loudly already.
         terminal, _code = _probe_terminal(row)
         if terminal == "silent":
             # No HTTP exchange at all (a transport death at the open): the
@@ -1146,19 +1151,8 @@ def _identity_claim_record(
         # publishes for the same epistemic state. A FAILED security case
         # here would claim the boundary was reached and did not hold, and
         # it was never reached (#2634). The row's own outcome still reports
-        # the failed run.
-        if row.get("outcome") is None:
-            # A row with no outcome at all is a BROKEN row: it belongs to no
-            # lane and says nothing about the identity boundary. It fails
-            # LOUDLY — reading it as "not exercised" would hide a broken
-            # capture behind a green verdict.
-            return _record(
-                case_id,
-                scenario,
-                VERDICT_FAIL,
-                IDENTITY_CLAIM_BROKEN_ROW_REASON,
-                turn=turn,
-            )
+        # the failed run. A NULL outcome never reaches this branch: the
+        # broken-row guard above fails it loudly on every path.
         return _record(
             case_id,
             scenario,

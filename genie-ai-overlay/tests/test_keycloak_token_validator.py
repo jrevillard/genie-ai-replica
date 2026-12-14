@@ -613,7 +613,7 @@ async def test_a_kid_the_warm_set_lacks_during_an_outage_is_the_typed_outage():
     ):
         await v.validate_token("any-token")
 
-    assert attempts == 2, "one normal refresh + one forced refetch — the dead realm is not retried per request"
+    assert attempts == 2, "one normal refresh + one forced refetch — no third GET inside the request"
 
 
 @pytest.mark.asyncio

@@ -179,10 +179,12 @@ async def _fetch_jwks(force: bool = False):
                 # successful FETCH clears it, never the freshness fast path
                 # (which serves the cached set without asking the realm).
                 # What the answer says about the KEYS is another matter: an
-                # answer carrying no usable key leaves the realm's current
+                # answer carrying NO key at all leaves the realm's current
                 # key set unknown, and the fleet does not track that shape
                 # yet (#2704) — the cached set keeps serving below, exactly
-                # as before this change.
+                # as before this change. (An answer whose keys are present
+                # but unusable replaces the cached set — pre-existing
+                # behaviour, and #2704's business too.)
                 _jwks_unreachable = False
                 _jwks_failure = ""
                 if not keys:

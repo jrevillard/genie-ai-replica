@@ -44,25 +44,31 @@ Env:
   P99_BUDGET_MS  the latency budget the p99 must stay inside (default 100 —
                   the SLO ADR agentic-018 T13 states)
 
-WHAT BUDGET THIS MEASURES (#2486, #2498): the DERIVATION carries NO rate
-limit of its own — a bodyless GET on that path is exempt from okf-server's
-surface limit, which protects the expensive write surfaces (the 50 MB
-ingest batches, the conversions, the crawls). The exemption is the
-derivation's OWN shape (a bodyless GET): the JSON body is parsed before the
-authentication, so an exemption that accepted a body would be an unbounded
-read-and-parse for an unauthenticated caller. This probe drives a bodyless
-GET, so it measures the resolver: the number it reports is the
-RESOLVER's own capacity under that concurrency — ONE pod's, not the
-deployment's (the fleet's ceiling is the sum over the pods behind the
-Service). The surface limit itself is a PER-POD budget (1000 requests
-per 15 minutes per client IP — components/okf-server/index.js), so a
-deployment of N replicas allows N x that on the write surfaces.
+WHAT BUDGET THIS MEASURES (#2486, #2498, #2629): a bodyless GET on the
+derivation path is exempt from okf-server's surface limit, which protects
+the expensive write surfaces (the 50 MB ingest batches, the conversions,
+the crawls). The exemption is the derivation's OWN shape (a bodyless GET):
+the JSON body is parsed before the authentication, so an exemption that
+accepted a body would be an unbounded read-and-parse for an unauthenticated
+caller. The derivation answers to its OWN dedicated budget instead
+(#2629: OKF_AUTHZ_RATE_LIMIT_MAX, default 20000 requests per 15 minutes —
+components/okf-server/index.js). THIS PROBE MUST RUN WITH THAT BUDGET
+DISABLED — set OKF_AUTHZ_RATE_LIMIT_MAX=0 on the pod under test (compose
+carries the passthrough; on the chart path it needs the chart to wire the
+knob) — or the census measures the budget, not the resolver. This probe
+drives a bodyless GET, so with the budget off it measures the resolver:
+the number it reports is the RESOLVER's own capacity under that
+concurrency — ONE pod's, not the deployment's (the fleet's ceiling is the
+sum over the pods behind the Service). The surface limit itself is a
+PER-POD budget (1000 requests per 15 minutes per client IP —
+components/okf-server/index.js), so a deployment of N replicas allows
+N x that on the write surfaces.
 
 READ THE CENSUS BEFORE THE THROUGHPUT: a 429 (and every other 4xx) FAILS
 the objective — a limiter-shaped or auth-shaped ceiling must never be
-recorded as the authorization authority's capacity. With the derivation
-exempt, a 429 here means something ELSE answered (a proxy, an edge) — read
-it as the venue's shape, not as the resolver's.
+recorded as the authorization authority's capacity. With the derivation's
+own budget disabled, a 429 here means something ELSE answered (a proxy, an
+edge) — read it as the venue's shape, not as the resolver's.
 """
 import http.client
 import json

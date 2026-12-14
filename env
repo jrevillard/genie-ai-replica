@@ -2258,6 +2258,21 @@ GENIE_AI_TEMPO_PROXY_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-late
 #   with a logged warning).
 #   Used by: okf-server (read side).
 #   Compose: yes. Ansible: yes (okf_scope_mode).
+# OKF_AUTHZ_RATE_LIMIT_MAX=20000
+#   Default: 20000 — requests per 15 minutes. The authorization derivation's
+#   OWN budget (#2629): the surface rate limit EXEMPTS
+#   GET /api/okf/authz/graphs, so this is the only ceiling on that path —
+#   every call pays a JWT verification plus the resolver's work, and a
+#   caller holding a valid token could otherwise drive the pod's CPU
+#   without a limit. ~20x the fleet-scale derivation spend that exhausted
+#   the old shared budget (#2486); the MEASURED ceiling is the ADR
+#   agentic-018 T13 venue run's to take
+#   (scripts/acceptance/probe_okf_authz_qps.py — run the measurement with 0
+#   so the limiter never masquerades as the resolver's capacity). The
+#   explicit 0 disables the budget; any other value is the per-15-minute
+#   allowance, and an invalid value falls back to the default (never to
+#   disabled).
+#   Used by: okf-server. Compose: yes. Ansible: yes (okf_authz_rate_limit_max).
 #   DEFAULT-OPEN OKF read authorization (product decision 2026-10-16):
 #   open — a caller whose JWT carries NO okf:* scopes is authorized for ALL
 #   serving repos, so every regular user's chat query can reach each

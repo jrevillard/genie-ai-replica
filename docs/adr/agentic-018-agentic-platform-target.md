@@ -471,6 +471,19 @@ shared vocabulary owns is the FLOOR — a window is never shorter than two of it
 whatever the numbers say. The knobs are read from the environment, but no deployment surface
 exposes them yet (the same state as the head-suite's pair); the plumbing is filed as #2630.
 
+*State (2026-12-14, issue #2629).* The unbounded surface the #2486 exemption left is bounded
+again — by a budget of the derivation's OWN, not by the surface's. okf-server counts
+`GET /api/okf/authz/graphs` against a dedicated limiter (`OKF_AUTHZ_RATE_LIMIT_MAX`, default
+20000 requests per 15 minutes, the explicit `0` disables — compose carries the passthrough)
+whose store is disjoint from the surface limit's by construction: each limiter skips exactly
+the requests the other counts. The default is ~20x the fleet-scale derivation spend that
+exhausted the old shared budget (#2486) and an order of magnitude below what a valid-token
+caller can drive — a ceiling against abuse, never a shaper of a legitimate fleet-scale run.
+The MEASURED ceiling stays the venue run's to take: the probe must run with the budget
+disabled (`OKF_AUTHZ_RATE_LIMIT_MAX=0`), or its census measures the budget instead of the
+resolver. On the chart path the knob is not wired yet — the raw-capacity measurement on a
+chart venue needs the chart to carry the variable (filed as a follow-up from #2629's MR).
+
 **T18 — The scope default stays `open` (ruling R4).** `OKF_SCOPE_MODE` defaults to `open` — a
 recorded product decision (`components/okf-server/services/scope-authz-service.js:19`) — and
 stays there: self-registration is on by default (`values.yaml:518`), a self-registering user

@@ -212,12 +212,14 @@
   the source's NAME let an `mcp` entry that names no pair through the
   render, and the loader then refused it as a static entry at the first
   run — a green deployment whose tool never registered. */ -}}
-{{- $server := $entry.server | default nil -}}
-{{- $tool := $entry.tool | default nil -}}
+{{- $server := $entry.server -}}
+{{- $tool := $entry.tool -}}
 {{- /* The loader reads an absent field and a NULL field the same way (both
   are None), so this render must too: `hasKey` would call a null
   `kind` DECLARED while the loader calls it absent, and the shape that
-  passes here would be refused at the first run. */ -}}
+  passes here would be refused at the first run. An EMPTY string is
+  PRESENT for the loader, so it is present here too — no `default`
+  collapses it. */ -}}
 {{- $hasServer := not (kindIs "invalid" $server) -}}
 {{- $hasTool := not (kindIs "invalid" $tool) -}}
 {{- $discovered := or $hasServer $hasTool -}}
@@ -250,11 +252,11 @@
   pack declares it — an external exit nobody policed. The destination
   rule comes first: an external entry that names no destination is the
   more specific defect. */ -}}
-{{- if not (hasKey $entry "egress") -}}
+{{- if kindIs "invalid" $entry.egress -}}
 {{- fail (printf "catalog entry %q declares no egress class: egress is required (internal | open_web | external) and has no default — an undeclared egress is an egress nobody policed" $entry.name) -}}
 {{- end -}}
-{{- if eq ($entry.egress | default "") "external" -}}
-{{- if or (not (hasKey $entry "destination")) (not (trim (toString ($entry.destination | default "")))) -}}
+{{- if eq (toString $entry.egress) "external" -}}
+{{- if or (kindIs "invalid" $entry.destination) (not (trim (toString $entry.destination))) -}}
 {{- fail (printf "catalog entry %q declares the external egress class and names no destination: an external entry must say where it reaches, or the exit is one nobody can police" $entry.name) -}}
 {{- end -}}
 {{- fail (printf "catalog entry %q declares the external egress class: no pack declares that class yet, so the deployment refuses it" $entry.name) -}}

@@ -5923,8 +5923,12 @@ chart:lint:
           # it is addressed by - the LOADER's rule (components/agent-service/
           # tool_catalog.py). The pin classifies the entries the same way,
           # so the pair of gates (this pin and the chart's render) holds the
-          # shipped file to the loader's rule: a catalog that renders green
-          # is not refused at the first run.
+          # shipped file to the DECLARATION rules (the document's version,
+          # the kind, the text fields, the egress class) before any pod
+          # boots. The LOADER stays the authority for everything else - a
+          # catalog it refuses is refused whole at startup and the run
+          # surface answers 503 naming it (a fail-closed refusal, never a
+          # silent pass).
           server = entry.get('server')
           tool = entry.get('tool')
           discovered = server is not None or tool is not None

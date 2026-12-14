@@ -68,7 +68,7 @@ spec:
   # rows name the peer by the label the OPERATOR stamps on every member
   # pod (`app: arangodb`), so the rule selects the data tier instead of
   # admitting every destination on the port. The operator's own stamp is
-  # the one that keeps matching — and it is the only one that could:
+  # the one the chart can rely on:
   # `labelsMode` speaks the operator's lowercase vocabulary
   # (`disabled|append|replace`), and a spelling it does not know is
   # SILENTLY IGNORED (its patch switch has no default case), so a label

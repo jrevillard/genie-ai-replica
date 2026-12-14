@@ -153,7 +153,14 @@ describe('the derivation rate limit', () => {
     for (const spelling of ['0', '00', '0.0']) {
       const h = freshApp(spelling);
       h.asSubject('caller-a');
-      for (let i = 0; i < 20; i++) {
+      // The discriminator the status codes cannot give at a 20000-request
+      // default: the pass-through arm never sets a rate-limit header,
+      // while the real limiter always carries the legacy X-RateLimit trio
+      // (legacyHeaders defaults on).
+      const first = await request(h.app).get(DERIVATION).set('Authorization', 'Bearer x');
+      expect(first.status).toBe(200);
+      expect(first.headers['x-ratelimit-limit']).toBeUndefined();
+      for (let i = 0; i < 19; i++) {
         const res = await request(h.app).get(DERIVATION).set('Authorization', 'Bearer x');
         expect(res.status).toBe(200); // never a 429 — the probe's raw-capacity run rides this
       }

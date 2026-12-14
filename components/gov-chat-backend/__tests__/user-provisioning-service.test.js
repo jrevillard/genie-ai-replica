@@ -652,10 +652,7 @@ describe('userProvisioningService', () => {
         // document key and on `iss_sub != null`, so it cannot match the
         // subject's iss_sub. Without that, the pin could latch onto the
         // revalidation statement and pass on the wrong query.
-        (text) =>
-          /\w+\.iss_sub ==/.test(text) &&
-          /\w+\.deleted == true/.test(text) &&
-          !/\w+\.erased_key/.test(text)
+        (text) => /\w+\.iss_sub ==/.test(text) && /\w+\.deleted == true/.test(text) && !/\w+\.erased_key/.test(text)
       ],
       ['legacy', (text) => /\w+\.email ==/.test(text) && /\w+\.iss_sub == null/.test(text)]
     ])('reads one %s document, in _key order', async (_label, matches) => {

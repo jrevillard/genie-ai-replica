@@ -13,8 +13,8 @@
 // The read path closes it on the read that finds it, under its own rule:
 // the record is not terminal, this pod does not hold the repository, the
 // record's lease names a holder that STOPPED RENEWING it (the lease is
-// present and older than the freshness window), and the slot's lease was
-// still being renewed when the record's own run started. A fresh lease —
+// present and older than the freshness window), and the lease's LAST
+// RENEWAL is not older than the record's own run start. A fresh lease —
 // this pod's or a peer's — belongs to a live holder, and so does an
 // ABSENT one (a replica's run can be unleased while it runs — #2605): the
 // record is left alone in both cases, and the sweep closes the absent
@@ -68,8 +68,8 @@ const CANDIDATE_CLAUSES = [
 
 /** The LEASE clause, WHOLE: the vocabulary's own predicate — the lease
  * names a holder and an instant, that instant is older than the cutoff,
- * and the slot's lease was still being renewed when the record's own run
- * started. An ABSENT lease is not stale — it says nothing about a
+ * and the lease's LAST RENEWAL is not older than the record's own run
+ * start. An ABSENT lease is not stale — it says nothing about a
  * holder's fate (#2605) — so the close statement must not state the
  * sweep's broader reap rule. */
 const LEASE_CLAUSES = `${runLease.leaseStalePredicate('r', 'conversion_liveness')} && r.conversion_liveness.at >= r.conversion.started_at`;
@@ -133,18 +133,63 @@ function filterConjuncts(text) {
  * @param {string} what what the statement is (the error names it)
  */
 function requireCollection(text, collection, what) {
-  const flat = String(text).replace(/\s+/g, ' ').trim();
-  const scan = /FOR\s+r\s+IN\s+([A-Za-z0-9_]+)/.exec(flat);
-  const update = /UPDATE\s+r\s+WITH\b.*?\bIN\s+([A-Za-z0-9_]+)\b/.exec(flat);
-  const scanned = scan ? scan[1] : null;
-  const written = update ? update[1] : null;
-  if (scanned !== collection || written !== collection) {
+  const named = namedCollections(text);
+  // EVERY collection the statement names must be the modelled one — a
+  // nested subquery's collection is the statement's business too: a close
+  // that scans another collection closes nothing, and the heal dies
+  // silently on every read. The top level is checked as well: a statement
+  // that names the right collection only in a subquery scans another one.
+  if (named.all.length !== 1 || named.all[0] !== collection || named.top.length !== 1 || named.top[0] !== collection) {
     throw new Error(
       `mock: the ${what} no longer writes the collection it models\n` +
         `  modelled: ${collection}\n` +
-        `  stated:   scans ${scanned}, writes ${written}`
+        `  stated:   names ${named.all.join(', ') || 'no collection'}; at the top level ${named.top.join(', ') || 'none'}`
     );
   }
+}
+
+/**
+ * The collections a statement names — every one of them, and the ones it
+ * names at the TOP LEVEL. A nested subquery sits inside parentheses, so
+ * its collection is not the statement's own; the depth is what tells the
+ * two apart (a textual match on the first `FOR … IN` would be answered by
+ * a shadowing subquery).
+ *
+ * @param {string} text the AQL statement
+ * @returns {{all: string[], top: string[]}} the collections, sorted
+ */
+function namedCollections(text) {
+  const all = new Set();
+  const top = new Set();
+  const flat = String(text);
+  let depth = 0;
+  let quote = null;
+  for (let i = 0; i < flat.length; i += 1) {
+    const ch = flat[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '(') {
+      depth += 1;
+      continue;
+    }
+    if (ch === ')') {
+      depth -= 1;
+      continue;
+    }
+    if (!flat.startsWith('IN ', i)) continue;
+    const name = /^[A-Za-z0-9_]+/.exec(flat.slice(i + 3));
+    if (!name) continue; // a bind parameter (`IN @held`), not a collection
+    all.add(name[0]);
+    if (depth === 0) top.add(name[0]);
+    i += 2 + name[0].length;
+  }
+  return { all: [...all].sort(), top: [...top].sort() };
 }
 
 /**
@@ -185,12 +230,15 @@ function programQuery(mockDb) {
     const repos = (mockDb._stores && mockDb._stores[REPOS]) || {};
 
     // The HEAL: the strand close, over the repositories it may touch. It
-    // is dispatched on its own MARKER — the filter that keeps a live run
-    // here from being reaped, which the sweep's statement does not carry.
+    // is dispatched on its own MARKERS — the filter that keeps a live run
+    // here from being reaped, and the run guard the sweep does not state.
     // (The two statements share their UPDATE clause byte for byte: the
     // sweep's lease rule is the difference, and a sweep statement that
-    // reached this branch would be REFUSED, not modelled.)
-    if (/NOT IN @held/.test(text)) {
+    // reached this branch would be REFUSED, not modelled. Dispatching on a
+    // marker a DRIFTED heal would lose would let the drift fall through to
+    // the silent fallback, so both are recognised here and the contract
+    // below refuses what they no longer state.)
+    if (/NOT IN @held|r\.conversion_liveness\.at >= r\.conversion\.started_at/.test(text)) {
       try {
         requireCollection(text, REPOS, 'read-path close');
         requireCandidateClauses(text, CANDIDATE_CLAUSES, 'read-path close');

@@ -789,11 +789,13 @@ let lastHealAt = 0;
  * nothing — so the marker stays fresh, the poll answers 304, and a heal
  * that rode the body would never run on the poll that matters.
  *
- * IT IS BOUNDED: the close is a WRITE over the whole collection, so it
- * runs at most once per freshness window per process. A read that lands
- * inside the window leaves the strand where it is and a later read (or
- * the sweep) closes it — the strand is at least a freshness window old
- * already, so the card flips within one more window.
+ * IT IS BOUNDED: the close is a WRITE over the whole collection, so a
+ * pass that SUCCEEDS runs at most once per freshness window per process.
+ * A read that lands inside the window leaves the strand where it is and a
+ * later read (or the sweep) closes it — the strand is at least a freshness
+ * window old already, so the card flips within one more window. A pass
+ * that FAILS releases the window, so an unhealthy database is retried on
+ * the next read rather than being waited out.
  *
  * THE RULE (the read path's own rule — it differs from the sweep's by the
  * absent-lease case):

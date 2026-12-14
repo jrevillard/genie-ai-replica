@@ -14,6 +14,7 @@ turn whose call still counted server-side).
 
 import asyncio
 import json
+import logging
 
 import httpx
 import pytest
@@ -416,3 +417,119 @@ def test_streamed_transport_failures_classify_like_the_whole_body_path(failure):
 
     assert str(streamed.value) == str(whole.value)
     assert streamed.value.__cause__ is failure
+
+
+# ---------------------------------------------------------------------
+# The stream's tolerance of a non-conformant framing (issues #2394,
+# #2395)
+# ---------------------------------------------------------------------
+
+
+def _merged(*bodies) -> str:
+    """The payload a separator-less endpoint delivers: ONE event whose body
+    carries several bodies, joined the way the transport joins an event's
+    ``data:`` lines (``\\n`` — see the framing tests in
+    ``test_adapters_httpx.py``)."""
+    return "\n".join(bodies)
+
+
+def test_two_events_merged_by_a_separatorless_endpoint_are_both_served():
+    """An endpoint that omits the blank line between two SSE events makes
+    the transport join their bodies into ONE payload (#2380 reads it as one
+    event, per the framing rules). The joined payload is not one JSON
+    value, so BOTH events were lost and the call died with "carries no
+    choice" — a whole answer lost to one missing separator. The client
+    reads such a payload body by body: each body that is one JSON object
+    is an event of its own (issue #2394)."""
+    transport = _FakeStreamTransport(
+        [
+            _merged(
+                json.dumps(_content_chunk("AAA")),
+                json.dumps(_content_chunk("BBB", finish_reason="stop")),
+            ),
+            "[DONE]",
+        ]
+    )
+    seen = []
+
+    turn, _ = asyncio.run(_collect(transport, seen.append))
+
+    assert seen == ["AAA", "BBB"]
+    assert turn.content == "AAABBB"
+    assert turn.finish_reason == "stop"
+
+
+def test_a_merged_done_sentinel_is_recognised_and_is_not_counted():
+    """The ``[DONE]`` sentinel rides the same stream: an endpoint that omits
+    the separator merges it with the last body. It is recognised among the
+    bodies — not read as an unreadable one — and the last body is still
+    served."""
+    transport = _FakeStreamTransport(
+        [
+            _merged(
+                json.dumps(_content_chunk("last", finish_reason="stop")),
+                "[DONE]",
+            )
+        ]
+    )
+    seen = []
+
+    turn, _ = asyncio.run(_collect(transport, seen.append))
+
+    assert seen == ["last"]
+    assert turn.content == "last"
+    assert turn.finish_reason == "stop"
+
+
+def test_an_unreadable_body_is_counted_in_the_failure():
+    """A body that is not JSON is lost — but it no longer vanishes
+    silently: the terminal failure names the count, so the operator
+    debugs the FRAMING instead of the delivery (issue #2395)."""
+    transport = _FakeStreamTransport(_sse(["not-json", _content_chunk("partial")]))
+
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(transport, lambda t: None))
+
+    assert "finish reason" in str(exc.value)
+    assert "unread event bodies: 1" in str(exc.value)
+
+
+def test_an_unreadable_body_in_a_healthy_stream_leaves_a_trace(caplog):
+    """A stream that SUCCEEDS but lost a body is the worst case: the answer
+    is amputated and nothing says so. The loss leaves a trace — one line
+    per stream, carrying the count and never the body itself (a chunk can
+    carry personal data)."""
+    transport = _FakeStreamTransport(_sse(["not-json", _content_chunk("a", finish_reason="stop"), "[DONE]"]))
+
+    with caplog.at_level(logging.WARNING, logger="capabilities.adapters.vllm"):
+        turn, _ = asyncio.run(_collect(transport, lambda t: None))
+
+    assert turn.content == "a"
+    assert any("unread event bodies: 1" in record.getMessage() for record in caplog.records)
+    assert "not-json" not in caplog.text
+
+
+def test_an_empty_body_is_a_keepalive_and_is_not_counted():
+    """A ``data:`` line with no value is a keepalive, not an event: it is
+    skipped, it does not fail the call, and it does not inflate the count
+    — a proxy that sends keepalives must not send the operator hunting a
+    framing defect that is not there."""
+    transport = _FakeStreamTransport(_sse(["", _content_chunk("partial")]))
+
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(transport, lambda t: None))
+
+    assert "finish reason" in str(exc.value)
+    assert "unread event bodies" not in str(exc.value)
+
+
+def test_a_failure_without_an_unreadable_body_keeps_its_plain_message():
+    """The count rides the failure only when there is one: a stream that
+    ends without a finish reason for any other reason keeps the message it
+    has always carried."""
+    transport = _FakeStreamTransport(_sse([_content_chunk("partial")]))
+
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(transport, lambda t: None))
+
+    assert str(exc.value) == "the generation stream ended without a finish reason; the delivery is incomplete"

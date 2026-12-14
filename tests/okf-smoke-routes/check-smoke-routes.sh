@@ -21,13 +21,18 @@
 # surfaces the same harnesses call are a DIFFERENT service's route table —
 # out of scope here by design (#2540's note).
 #
-# KNOWN BLIND SPOTS: the retired detection reads only the registration
-# STATEMENT, so a 410 answered inside a REFERENCED controller's body is
-# caught only through the retired* identifier convention; and
-# strip_comments has no regex-literal awareness, so a regex literal holding
-# //, /* or a quote in a scanned file could corrupt the parse (a corrupted
-# registration then fails loudly as not-live — never silently). Neither
-# shape exists in the scanned files today; if one appears, teach the
+# KNOWN BLIND SPOTS: the retired detection reads the registration statement
+# AND the code up to the next registration, so a 410 answered inside a
+# REFERENCED controller's body is caught only through the retired*
+# identifier convention; strip_comments has no regex-literal awareness, so
+# a regex literal holding //, /* or a quote in a scanned file could corrupt
+# the parse (a corrupted registration then fails loudly as not-live — never
+# silently; tests/config-validator/validators/js-files.js stripJsComments
+# already solved that class with the JSLint heuristic — port it if the
+# shape ever appears); and the fetch-verb inference reads the options
+# object's depth-1 strings verbatim, so a top-level string VALUE whose text
+# contains method: "X" would set the verb (no harness carries that shape).
+# None of these exist in the scanned files today; if one appears, teach the
 # scanner or fix the file.
 #
 # Pinned expectations (the ansible-flags doctrine): the citation census and
@@ -84,6 +89,22 @@ VERB_RE = r"\.(%s)\(\s*['\"](/[^'\"]*)['\"]" % "|".join(VERBS)
 PASSTHROUGH = {"url", "path", "endpoint", "uri"}
 
 
+def skip_string(text, i):
+    """Index just past the string literal opening at `i` (a quote); escape
+    sequences are consumed with their backslash. One scanner, shared by the
+    three passes that must agree on where strings end."""
+    q = text[i]
+    i += 1
+    while i < len(text):
+        if text[i] == "\\":
+            i += 2
+            continue
+        i += 1
+        if text[i - 1] == q:
+            break
+    return i
+
+
 def strip_comments(text):
     """Blank out // and /* */ comments while preserving every newline and
     every remaining character position (line numbers stay exact)."""
@@ -103,18 +124,9 @@ def strip_comments(text):
             out.append(" " * (j - i))
             i = j
         elif c in "\"'`":
-            q = c
-            out.append(c)
-            i += 1
-            while i < n:
-                if text[i] == "\\":
-                    out.append(text[i:i + 2])
-                    i += 2
-                    continue
-                out.append(text[i])
-                i += 1
-                if text[i - 1] == q:
-                    break
+            end = skip_string(text, i)
+            out.append(text[i:end])
+            i = end
         else:
             out.append(c)
             i += 1
@@ -225,11 +237,7 @@ def first_arg_end(text, start):
     while i < len(text):
         c = text[i]
         if c in "\"'`":
-            q = c
-            i += 1
-            while i < len(text) and text[i] != q:
-                i += 2 if text[i] == "\\" else 1
-            i += 1
+            i = skip_string(text, i)
             continue
         if c in "([{":
             depth += 1
@@ -245,9 +253,10 @@ def first_arg_end(text, start):
 
 def options_top_level(span):
     """The options object's top-level text: from the first `{`, keeping only
-    depth-1 characters. Nested braces (a body payload's own object) and
-    string contents are skipped at depth > 1, so a `method:` key inside a
-    body is never mistaken for the fetch's verb."""
+    depth-1 characters. Nested braces (a body payload's own object) are
+    skipped, so a `method:` key inside a body is never mistaken for the
+    fetch's verb; depth-1 strings are kept verbatim (the verb's own value
+    lives inside one)."""
     i = span.find("{")
     if i == -1:
         return ""
@@ -255,11 +264,7 @@ def options_top_level(span):
     while i < len(span):
         ch = span[i]
         if ch in "\"'`":
-            q = ch
-            j = i + 1
-            while j < len(span) and span[j] != q:
-                j += 2 if span[j] == "\\" else 1
-            j += 1
+            j = skip_string(span, i)
             if depth == 1:
                 out.append(span[i:j])
             i = j
@@ -364,7 +369,6 @@ def citations_in(path):
             "line": src[:m.start()].count("\n") + 1,
             "method": method,
             "segments": segs,
-            "raw": joined,
         })
     return found
 
@@ -399,10 +403,11 @@ report = {
     "retired_routes": sorted({r["method"] + " " + r["raw"] for r in retired}),
     "all_routes": sorted({r["method"] + " " + r["raw"] for r in routes}),
     "citations": len(citations), "files": len(files_with),
-    "files_with": files_with, "failures": failures,
+    "failures": failures,
 }
-with open(report_out, "w") as fh:
-    json.dump(report, fh, indent=1)
+if report_out != "none":  # the self-test runs read the log, not the report
+    with open(report_out, "w") as fh:
+        json.dump(report, fh, indent=1)
 
 if failures:
     print("FAIL: %d okf route citation(s) do not resolve to a live okf-server route:"
@@ -440,25 +445,31 @@ open(os.path.join(good, "run-smoke-fixture.js"), "w").write(
     "await call('POST', '/repos/' + ID + '/import', {});  // live, suffix form\n")
 PYEOF
 
-SELFTEST_RC=0
-run_gate "$TMP/fixture-bad" "$TMP/selftest-bad.json" \
-  > "$TMP/selftest-bad.log" 2>&1 || SELFTEST_RC=$?
-[ "$SELFTEST_RC" -ne 0 ] ||
-  fail "self-test: the gate PASSED a harness citing the retired /ingest route and a nonexistent route — it cannot see its own defect class"
-grep -q "RETIRED route" "$TMP/selftest-bad.log" ||
+expect_gate_fail() { # $1 = harness dir, $2 = okf src ("" = the real one); the
+  # caller greps $TMP/gate.log afterwards
+  local rc=0
+  run_gate "$1" none "$2" > "$TMP/gate.log" 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] ||
+    fail "self-test: the gate PASSED a harness it must fail ($1): $(tail -3 "$TMP/gate.log")"
+}
+expect_gate_pass() { # $1 = harness dir, $2 = okf src ("" = the real one)
+  local rc=0
+  run_gate "$1" none "$2" > "$TMP/gate.log" 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] ||
+    fail "self-test: the gate FAILED a harness citing only live routes: $(tail -3 "$TMP/gate.log")"
+}
+
+expect_gate_fail "$TMP/fixture-bad" ""
+grep -q "RETIRED route" "$TMP/gate.log" ||
   fail "self-test: the refusal does not name the retired route as retired"
-grep -q "/repos/{P}/ingest" "$TMP/selftest-bad.log" ||
+grep -q "/repos/{P}/ingest" "$TMP/gate.log" ||
   fail "self-test: the refusal does not name /ingest"
-grep -q "/repos/{P}/frobnicate" "$TMP/selftest-bad.log" ||
+grep -q "/repos/{P}/frobnicate" "$TMP/gate.log" ||
   fail "self-test: the refusal does not name the nonexistent route"
-! grep -q "GET /api/okf/repos" "$TMP/selftest-bad.log" ||
+! grep -q "GET /api/okf/repos" "$TMP/gate.log" ||
   fail "self-test: the refusal flags a citation that is live"
 
-SELFTEST_RC=0
-run_gate "$TMP/fixture-good" "$TMP/selftest-good.json" \
-  > "$TMP/selftest-good.log" 2>&1 || SELFTEST_RC=$?
-[ "$SELFTEST_RC" -eq 0 ] ||
-  fail "self-test: the gate FAILED a harness citing only live routes: $(tail -3 "$TMP/selftest-good.log")"
+expect_gate_pass "$TMP/fixture-good" ""
 
 # The inline-410 retirement and the literal-segment match, against a
 # SYNTHETIC okf source (the real table carries no inline-410 stub today).
@@ -482,16 +493,12 @@ await call('POST', '/things/' + ID, {});  // retired: an INLINE 410 stub
 await call('GET', '/things/missing');     // never existed
 EOF
 
-SELFTEST_RC=0
-run_gate "$TMP/fixture-410" "$TMP/selftest-410.json" "$TMP/src-okf" \
-  > "$TMP/selftest-410.log" 2>&1 || SELFTEST_RC=$?
-[ "$SELFTEST_RC" -ne 0 ] ||
-  fail "self-test: the gate PASSED an inline-410 stub and a nonexistent route on the synthetic table"
-grep -q "POST /api/okf/things/{P} — RETIRED route" "$TMP/selftest-410.log" ||
-  fail "self-test: the inline-410 stub is not named as retired: $(tail -3 "$TMP/selftest-410.log")"
-grep -q "GET /api/okf/things/missing — NOT a live" "$TMP/selftest-410.log" ||
+expect_gate_fail "$TMP/fixture-410" "$TMP/src-okf"
+grep -q "POST /api/okf/things/{P} — RETIRED route" "$TMP/gate.log" ||
+  fail "self-test: the inline-410 stub is not named as retired: $(tail -3 "$TMP/gate.log")"
+grep -q "GET /api/okf/things/missing — NOT a live" "$TMP/gate.log" ||
   fail "self-test: the nonexistent route is not named as not-live"
-! grep -q "GET /api/okf/things/live" "$TMP/selftest-410.log" ||
+! grep -q "GET /api/okf/things/live" "$TMP/gate.log" ||
   fail "self-test: the refusal flags the live literal-segment citation"
 
 # --- the real check --------------------------------------------------------------
@@ -507,10 +514,10 @@ python3 - "$TMP/real.json" "$EXPECTED_OKF_CITATIONS" \
 import json, sys
 r = json.load(open(sys.argv[1]))
 exp_cit, exp_files, exp_retired = int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
-if r["routes"] == 0 or r["citations"] == 0:
-    sys.exit("FAIL: vacuous run — %d routes, %d citations extracted; a "
-             "vacuous run is a broken gate, never a pass"
-             % (r["routes"], r["citations"]))
+if r["citations"] == 0:
+    sys.exit("FAIL: vacuous run — 0 citations extracted across %d files; an "
+             "empty harness directory or a broken extraction is a broken "
+             "gate, never a pass" % r["files"])
 if "POST /repos/:repo_id/import" not in r["all_routes"]:
     sys.exit("FAIL: the live import route (POST /api/okf/repos/:repo_id/"
              "import, the #2506 re-anchor target) is not in the extracted "

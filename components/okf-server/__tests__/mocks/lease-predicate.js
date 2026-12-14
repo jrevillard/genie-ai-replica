@@ -224,29 +224,6 @@ function namesField(clause, field) {
 }
 
 /**
- * The CANDIDATE filter a statement states: the canonical form of the
- * clauses it may touch — the top-level FILTER clauses that do NOT name the
- * lease field. The lease clause is identified by the field it names, never
- * by its position.
- *
- * The lease field is REQUIRED: without it there is nothing to exclude, and
- * the candidate would BE the whole filter — which wholeFilter states.
- *
- * @param {string} text the AQL statement
- * @param {string} leaseField the lease field the lease predicate names
- * @returns {string|null} the canonical candidate filter, or null when the
- *   statement has none
- */
-function candidateFilter(text, leaseField) {
-  if (!leaseField) {
-    throw new Error('mock: the candidate filter needs the lease field: without it, the candidate IS the whole filter');
-  }
-  const clauses = filterClauses(text).filter((clause) => !namesField(clause, leaseField));
-  if (!clauses.length) return null;
-  return canonicalClauseSet(clauses);
-}
-
-/**
  * The WHOLE filter a statement states, as one canonical form. It is what a
  * lease-FREE statement's candidate is: the lease clause, if it had one, is
  * part of it.
@@ -449,7 +426,13 @@ function requireCandidateFilter(text, expected, what, leaseField) {
       `mock: the ${what} states a lease, so the candidate filter must be checked against it: name the lease field`
     );
   }
-  const actual = candidateFilter(text, leaseField);
+  // The CANDIDATE clauses: the top-level FILTER clauses that do NOT name the
+  // lease field. The lease clause is identified by the field it names, never
+  // by its position — and the lease field is REQUIRED here, because without
+  // it there is nothing to exclude and the candidate would BE the whole
+  // filter (which wholeFilter states).
+  const clauses = filterClauses(text).filter((clause) => !namesField(clause, leaseField));
+  const actual = clauses.length ? canonicalClauseSet(clauses) : null;
   const wanted = canonicalModelled(expected);
   if (actual !== wanted) {
     throw new Error(

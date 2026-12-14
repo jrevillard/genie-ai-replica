@@ -371,17 +371,19 @@ describe('the conversion strands', () => {
       const faults = { close: 0, wholesale: 0 };
       const { fresh, mockDb } = await withServer(faults);
       seedRepo(mockDb, 'r1', { status: 'queued', started_at: 'T1' });
-      seedRepo(mockDb, 'r3', { status: 'queued', started_at: 'T3' });
+      seedRepo(mockDb, 'r2', { status: 'queued', started_at: 'T2' });
       // The same hostname:pid as this process — a container restarted in the
       // same pod has the same identity. TWO leases, ONE holder, two ages:
       // the stale one is reaped, the fresh one is spared. A sweep that
-      // judged by the HOLDER would reap both; one that judged by nothing
-      // would reap both.
+      // judged by the HOLDER would treat both the same — sparing this
+      // instance's leases leaves the stale one standing, reaping them
+      // takes the fresh one too — so one of the two assertions fails; one
+      // that judged by nothing would reap both.
       mockDb._stores[REPOS].r1.conversion_liveness = {
         instance: runLease.LEASE_INSTANCE,
         at: new Date(Date.now() - 10 * 60 * 1000).toISOString()
       };
-      mockDb._stores[REPOS].r3.conversion_liveness = {
+      mockDb._stores[REPOS].r2.conversion_liveness = {
         instance: runLease.LEASE_INSTANCE,
         at: new Date().toISOString()
       };
@@ -389,7 +391,7 @@ describe('the conversion strands', () => {
       await fresh.sweepInterruptedOnce();
 
       expect(readRepo(mockDb, 'r1').conversion.status).toBe('failed');
-      expect(readRepo(mockDb, 'r3').conversion.status).toBe('queued');
+      expect(readRepo(mockDb, 'r2').conversion.status).toBe('queued');
     });
 
     it('#2482 — the strands are swept AGAIN after the freshness window (a holder that dies)', async () => {

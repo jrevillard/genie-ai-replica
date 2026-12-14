@@ -561,6 +561,11 @@ def test_a_merged_done_sentinel_closes_the_stream(caplog):
             1,
             id="a_value_that_ends_on_a_body_boundary",
         ),
+        pytest.param(
+            _merged('{"a":', "1}", "not-json"),
+            2,
+            id="a_run_and_the_unreadable_body_that_follows_it",
+        ),
     ],
 )
 def test_the_count_is_the_number_of_events_not_of_bodies(payload, expected):
@@ -579,12 +584,16 @@ def test_the_count_is_the_number_of_events_not_of_bodies(payload, expected):
     would send the operator after the delivery instead of the framing
     (issue #2395).
 
-    The run that counts is the one whose value ENDS on a body boundary:
-    a value that ends inside a body belongs to no run, so its bodies are
-    counted one by one (the pieces '"', '{' and '"s"' read as the string
-    '"{', which ends inside the third body — two lost events), while a
-    value that ends exactly on a boundary is one event (the pieces '"'
-    and '"' read as the string '""' — one lost event)."""
+    The run that counts is the one whose value ENDS on a body boundary —
+    for a value that is not a number (a number's run is the shortest one
+    that reads as a number; the number test states that rule): a value
+    that ends inside a body belongs to no run, so the bodies before it
+    are counted one by one (the pieces '"', '{' and '"s"' read as the
+    string '"{', which ends inside the third body — the first two bodies
+    are lost events, the third reads on its own and carries no loss —
+    two lost events), while a value that ends exactly on a boundary is
+    one event (the pieces '"' and '"' read as the string '""' — one lost
+    event)."""
     transport = _FakeStreamTransport(_sse([payload]))
 
     with pytest.raises(VllmTransientError) as exc:
@@ -814,8 +823,9 @@ def test_a_payload_of_thousands_of_unreadable_bodies_does_not_stall_the_loop(bod
     payload never closes, so its decode fails at the END of the payload.
     Every failed decode builds its message over the text that precedes
     the failure, so the cost grows with the number of bodies times the
-    payload's size — 0.66 s here against the 0.02 s of the first
-    shape."""
+    payload's size. The constant is machine-specific, so the gate
+    asserts a bound (five seconds) rather than a measurement: both
+    shapes finish well under a second here."""
     transport = _FakeStreamTransport([_merged(*bodies)])
 
     started = time.perf_counter()
@@ -825,6 +835,22 @@ def test_a_payload_of_thousands_of_unreadable_bodies_does_not_stall_the_loop(bod
 
     assert f"unread events: {len(bodies)}" in str(exc.value)
     assert elapsed < bound
+
+
+def test_a_payload_nested_past_the_decoders_depth_guard_is_counted_not_raised():
+    """A payload nested deeper than the JSON decoder's depth guard must be
+    COUNTED, not raised: the guard refuses the value, and a refusal that
+    escapes the read takes the whole answer with it — the count the
+    failure carries is what tells the operator the framing is broken
+    rather than the delivery truncated (issue #2395).
+
+    The body is one unreadable piece, so the count is one."""
+    transport = _FakeStreamTransport(['{"a":' * 20000])
+
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(transport, lambda t: None))
+
+    assert "unread events: 1; " in str(exc.value)
 
 
 def test_a_failure_without_an_unreadable_body_keeps_its_plain_message():

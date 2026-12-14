@@ -82,10 +82,14 @@ def _read_event(payload: str) -> tuple[list[dict], int, bool]:
     on its own — but the second one stays in the pool, because it may be
     one piece of an event whose other pieces are unreadable, and then it
     is counted with them.
+
+    A payload the decoder refuses — malformed, or nested past its depth
+    guard — is read body by body like any other: the count reports what
+    could not be read instead of the read raising out of the stream.
     """
     try:
         chunk = json.loads(payload)
-    except ValueError:
+    except (ValueError, RecursionError):
         pass
     else:
         return ([chunk] if isinstance(chunk, dict) else []), 0, False
@@ -103,7 +107,7 @@ def _read_event(payload: str) -> tuple[list[dict], int, bool]:
             break
         try:
             piece = json.loads(body)
-        except ValueError:
+        except (ValueError, RecursionError):
             pool.append(body)
             continue
         if isinstance(piece, dict):
@@ -148,6 +152,12 @@ def _lost_events(pool: list[str]) -> int:
     payload never closes: every failed decode builds its message over the
     text that precedes it, so the total is the number of bodies times the
     payload's size.
+
+    Past the JSON decoder's depth guard the probe stops reading the run:
+    a payload of ten thousand nested bodies trips the guard, and the
+    bodies are then counted one by one. The count over-reports there —
+    the run was one event — but it reports instead of raising, and the
+    failure it rides stays a typed one.
     """
     text = "".join(pool)
     # Where each body ends in the joined text: a run of bodies is the
@@ -180,7 +190,10 @@ def _reads_on_its_own(body: str) -> bool:
     """Whether the body reads as one value on its own."""
     try:
         json.loads(body)
-    except ValueError:
+    except (ValueError, RecursionError):
+        # A body that nests deeper than the decoder's depth guard does
+        # not read either: the guard refuses the value, it does not raise
+        # a defect of ours.
         return False
     return True
 
@@ -192,21 +205,32 @@ def _reconstructing_run(text: str, ends: list[int], index: int) -> int | None:
     SHORTEST slice of the text that reads as one value. A number is the
     only value another value can extend, so only a number's run can end
     earlier than the value the text reads as — ``12`` is both a number
-    and the first half of ``123``."""
+    and the first half of ``123``.
+
+    A value the decoder refuses — malformed, or nested past its depth
+    guard — reconstructs nothing: the bodies are then counted one by one
+    rather than raising out of the count."""
     start = ends[index - 1] if index else 0
     try:
         value, stop = _DECODER.raw_decode(text, start)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     if isinstance(value, (int, float)) and not isinstance(value, bool):
-        for end in range(index + 1, len(ends) + 1):
+        # The run's own body already failed to read on its own, so the
+        # search starts at the body after it.
+        for end in range(index + 2, len(ends) + 1):
             if ends[end - 1] > stop:
+                # The number ends before this body, so no longer run reads
+                # as a value: the search stops here and stays bounded.
                 break
             if _reads_on_its_own(text[start : ends[end - 1]]):
                 return end
         return None
+    # The value ends at `stop`, so the run ends where a body ends: the
+    # first boundary at or after `stop` is the one it ends on. `stop`
+    # never exceeds the joined text, so the position is inside the list.
     position = bisect.bisect_left(ends, stop)
-    if position < len(ends) and ends[position] == stop:
+    if ends[position] == stop:
         return position + 1
     return None
 

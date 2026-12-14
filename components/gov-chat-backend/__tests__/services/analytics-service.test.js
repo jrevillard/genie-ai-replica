@@ -503,8 +503,11 @@ describe('AnalyticsService', () => {
       //
       // The bound is read as TEXT: the rewrites this pin cannot see are
       // a different conjunction (OR instead of AND), a negated bound, and
-      // a removed loop — the real-ArangoDB suite is the gate for those
-      // (its corpus carries rows on both sides of the window).
+      // a removed loop — the real-ArangoDB suite is the gate for those.
+      // Its corpus carries a query row on EACH side of the window, but
+      // the row before the window is a QUERY, so the feedback loop's
+      // corpus carries a row only AFTER it: dropping that loop's LOWER
+      // bound alone is invisible there, and this pin is what covers it.
       const loops = analyticsLoopFilters(query);
       // Every reference to the collection is checked, and every checked
       // loop is a reference: a reference the header matcher cannot see

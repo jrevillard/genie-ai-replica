@@ -308,11 +308,20 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   if (refusal) {
     const { parsed } = await readUpstreamBody(response.data, status);
     clearDeadline();
-    // Two 503s share the row: an unconfigured run surface, and a scope
-    // that could not be derived. The log names which one the body carries
-    // — the same split the streaming path makes.
-    const event =
-      status === 503 && parsed?.error === 'scope_unavailable' ? 'AgentJsonResult.scope_unavailable' : refusal.event;
+    // Three 503s share the row: an unconfigured run surface, an
+    // identity-provider outage (a routine Keycloak fault, not a missing
+    // budget knob), and a scope that could not be derived. The log names
+    // which one the body carries — the same body-conditional split the
+    // streaming path makes.
+    let event = refusal.event;
+    if (status === 503) {
+      event =
+        parsed?.error === 'scope_unavailable'
+          ? 'AgentJsonResult.scope_unavailable'
+          : parsed?.error === 'identity_provider_unavailable'
+            ? 'AgentJsonResult.identity_provider_unavailable'
+            : refusal.event;
+    }
     logger.warn(event, { queryId, body: parsed });
     const headersOut = {};
     if (status === 429 && response.headers?.['retry-after'] !== undefined) {

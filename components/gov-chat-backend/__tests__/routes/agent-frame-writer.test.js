@@ -727,6 +727,41 @@ describe('POST /api/queries/stream — pre-stream refusals (JSON, before any SSE
     expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
   });
 
+  it('an identity-provider outage 503 passes through with its own name', async () => {
+    // The typed identity-provider refusal is a Keycloak outage, not a missing
+    // budget knob: logged as run_surface_unconfigured it sends the operator
+    // to the AGENT_RUN_* knobs while the real fault is the identity provider.
+    // The split is body-conditional — collapsing it reds this.
+    setupAgentQuery();
+    axios.post.mockResolvedValue({
+      status: 503,
+      headers: {},
+      data: dataStream(
+        '{"error":"identity_provider_unavailable","message":"the identity provider could not be reached"}'
+      )
+    });
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'hello' }]
+    });
+
+    expect(response.status).toBe(503);
+    expect(response.body).toEqual({
+      error: 'identity_provider_unavailable',
+      message: 'the identity provider could not be reached'
+    });
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.warn).toHaveBeenCalledWith(
+      'AgentFrameWriter.identity_provider_unavailable',
+      expect.objectContaining({
+        queryId: expect.any(String),
+        body: expect.objectContaining({ error: 'identity_provider_unavailable' })
+      })
+    );
+    expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
+  });
+
   it('an unparseable 429 body still answers the documented error name', async () => {
     setupAgentQuery();
     axios.post.mockResolvedValue({ status: 429, headers: {}, data: dataStream('gateway timeout') });
@@ -892,6 +927,70 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
     expect(queryService.persistAgentRunOutcome).toHaveBeenCalledTimes(1);
     expect(queryService.persistAgentRunOutcome).toHaveBeenCalledWith('q1', 'budget_exhausted');
+  });
+
+  it('an event-less stream ends with the error contract, never an answered-empty turn', async () => {
+    // The agent service crashed after the SSE 200 headers (or a proxy
+    // returned 200 with an empty body): the seam stream ends having
+    // delivered nothing — no run_started ever arrived, so no run exists.
+    // The legacy lane answers that with the error contract ("the upstream
+    // stream ended without an answer"); the agentic terminal must not
+    // persist an ANSWERED turn with an empty answer — the done frame only
+    // ever rides a stream that actually carried an answer.
+    setupAgentQuery();
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
+
+    const responsePromise = authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'q' }]
+    });
+    responsePromise.catch(() => {});
+    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
+      await flush(10);
+    }
+    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+    mockStream.push(null); // 'end' with zero seam events
+
+    const response = await responsePromise;
+    const frames = parseSSEEvents(response.text);
+    expect(frames).toHaveLength(1);
+    expect(frames[0]).toEqual({
+      type: 'error',
+      message: 'the upstream stream ended without an answer',
+      code: 'AGENT_STREAM_ERROR'
+    });
+    // The doc stays unanswered (no finalize — an empty answer is nothing to
+    // finalize); only the honest outcome patch rides.
+    expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
+    expect(queryService.persistAgentRunOutcome).toHaveBeenCalledWith('q1', 'interrupted');
+  });
+
+  it('a run established but silent (no text events) still completes as answered-empty', async () => {
+    // The boundary the event-less branch guards: run_started DID arrive, so
+    // the run is real — a completed run that delivered no text is the honest
+    // empty answer (the JSON sibling pins the same contract), never an error.
+    setupAgentQuery();
+    axios.post.mockResolvedValue({
+      status: 200,
+      headers: {},
+      data: seamStream([
+        envelope('run_started', { question: 'q' }, { seq: 0 }),
+        envelope('run_finished', { outcome: 'answered' }, { seq: 1 }),
+        { usage_record: USAGE_RECORD }
+      ])
+    });
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'q' }]
+    });
+
+    expect(response.status).toBe(200);
+    const frames = parseSSEEvents(response.text);
+    expect(frames[frames.length - 1].type).toBe('done');
+    expect(frames.find((f) => f.type === 'error')).toBeUndefined();
+    expect(queryService.finalizeStreamQuery).toHaveBeenCalledTimes(1);
   });
 
   it('an answered run without a verdict event reads unverified — never a confident default', async () => {

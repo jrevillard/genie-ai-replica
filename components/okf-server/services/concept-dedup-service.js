@@ -17,25 +17,28 @@
  *    silent partial result.
  *
  * The analysis runs as a registry job (job-registry, the extracted
- * 202+poll pattern) with the full-body load PAGED (400 rows/pass) so a
- * 10k-concept repo never holds every body in memory at once and the event
- * loop breathes between pages — the fix family the validation scan's
- * per-pair logging bug came from.
+ * 202+poll pattern) with the full-body load PAGED (400 rows/pass) so the
+ * driver never materialises the whole corpus in one pass, and the event loop
+ * breathes between pages — the fix family the validation scan's per-pair
+ * logging bug came from. (The rows are accumulated — the paging bounds the
+ * DRIVER's materialisation, not the process's memory.)
+ *
+ * The pager FAILS LOUDLY on a row whose concept_id is not a string (a row
+ * the keyset cannot order): the analysis errors out instead of proposing a
+ * group built on a concept it cannot name.
  *
  * Results cache per repo + a version stamp (count + max updated_at): any
  * concept change moves the stamp, so a stale panel can never render.
  */
 const nodeCrypto = require('node:crypto');
 const { createJobRegistry } = require('./job-registry');
-const { findNearDuplicateGroupsDetailed, yieldNow } = require('./validation-service');
+const { findNearDuplicateGroupsDetailed } = require('./validation-service');
 const auditService = require('./audit-service');
 const ingestService = require('./ingest-service');
 const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
-
-const PAGE = 400; // rows per body-load pass
-const HEAD_CHARS = 24000; // the same prefix projection validation uses
+const { loadConceptMeta, yieldNow, BODY_HEAD_CHARS } = require('../lib/concept-meta-loader');
 
 const norm = (s) => String(s || '').trim();
 
@@ -78,7 +81,7 @@ async function groupDuplicates(rows, opts = {}) {
     rows.map((r) => ({
       concept_id: norm(r.concept_id),
       body_len: String(r.body || '').length,
-      body_head: String(r.body || '').slice(0, HEAD_CHARS)
+      body_head: String(r.body || '').slice(0, BODY_HEAD_CHARS)
     })),
     nearCap ? { cap: nearCap } : {}
   );
@@ -182,24 +185,14 @@ async function repoVersion(repo_id) {
 }
 
 async function loadDedupRows(repo_id, onProgress) {
-  const db = await dbService.getConnection('default');
-  const out = [];
-  let offset = 0;
-  for (;;) {
-    const page = await (
-      await db.query(
-        'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" SORT m.concept_id LIMIT @offset, @page ' +
-          'RETURN { concept_id: m.concept_id, title: m.title, links: m.links, body: m.body, updated_at: m.updated_at }',
-        { r: repo_id, offset, page: PAGE }
-      )
-    ).all();
-    out.push(...page);
-    if (onProgress) onProgress(out.length);
-    await yieldNow(); // the event loop breathes between pages
-    if (page.length < PAGE) break;
-    offset += PAGE;
-  }
-  return out;
+  // #2579 — the ONE pager of the corpus (lib/concept-meta-loader.js) walks
+  // the concept_id KEYSET; the guarantee and the reasoning behind it are
+  // documented there.
+  return loadConceptMeta(
+    repo_id,
+    { title: 'm.title', links: 'm.links', body: 'm.body', updated_at: 'm.updated_at' },
+    { onPage: onProgress }
+  );
 }
 
 async function runAnalysis(job, repo_id) {

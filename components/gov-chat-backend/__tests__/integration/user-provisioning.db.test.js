@@ -212,7 +212,7 @@ describeWithDatabase('the provisioning lookups (against a real ArangoDB)', () =>
 
     expect(provisioned.iss_sub).toBe(FRESH_ISS_SUB);
     expect(provisioned.deleted).toBe(false);
-    const cursor = await db.query('FOR u IN users FILTER u.iss_sub == $iss RETURN u', {
+    const cursor = await db.query('FOR u IN users FILTER u.iss_sub == @iss RETURN u', {
       iss: FRESH_ISS_SUB
     });
     const found = await cursor.next();

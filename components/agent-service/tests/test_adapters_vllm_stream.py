@@ -258,7 +258,7 @@ def test_an_empty_stream_is_the_typed_no_choice_failure():
 
     with pytest.raises(VllmTransientError) as exc:
         asyncio.run(_collect(transport, lambda t: None))
-    assert "no choice" in str(exc.value)
+    assert str(exc.value) == "the generation response carries no choice"
 
 
 def test_malformed_and_non_object_chunks_are_skipped():
@@ -566,6 +566,23 @@ def test_a_piece_that_parses_as_a_non_object_belongs_to_its_event():
 
     assert "unread events: 1" in str(exc.value)
     assert "unread events: 3" not in str(exc.value)
+
+
+def test_a_non_object_piece_beside_an_unreadable_body_is_not_counted(caplog):
+    """A body that PARSES into something that is not an object is no event:
+    it is not counted, not even beside an unreadable one. Only the
+    unreadable body is a lost event."""
+    transport = _FakeStreamTransport(
+        _sse(["[]" + chr(10) + "not-json", _content_chunk("a", finish_reason="stop"), "[DONE]"])
+    )
+
+    with caplog.at_level(logging.INFO, logger="capabilities.adapters.vllm"):
+        turn, _ = asyncio.run(_collect(transport, lambda t: None))
+
+    assert turn.content == "a"
+    traces = [record for record in caplog.records if "unread events" in record.getMessage()]
+    assert len(traces) == 1
+    assert "unread events: 1" in traces[0].getMessage()
 
 
 def test_the_trace_is_one_line_per_stream(caplog):

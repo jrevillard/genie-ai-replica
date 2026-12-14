@@ -100,8 +100,9 @@ def _read_event(payload: str) -> tuple[list[dict], int, bool]:
         if isinstance(piece, dict):
             chunks.append(piece)
         else:
-            # Not an event, so not served and not counted — but it may be
-            # one piece of an event whose other pieces are unreadable.
+            # Not an event, so not served and not counted on its own — but
+            # it may be one piece of an event whose other pieces are
+            # unreadable, and then it is counted with them.
             unread.append(body)
     return chunks, _lost_events(unread), done
 
@@ -117,7 +118,12 @@ def _lost_events(unread: list[str]) -> int:
     are two lost events, not one.
 
     A run that parses into something that is not an object is no event: it
-    is not counted."""
+    is not counted.
+
+    The count is the number of events the stream could not read. It never
+    falls below that number, and it can exceed it: a fragment that is
+    itself a valid JSON object is served as an event of its own, so the
+    event it was a piece of is counted as several lost ones."""
     lost = 0
     index = 0
     while index < len(unread):

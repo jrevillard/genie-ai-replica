@@ -56,15 +56,26 @@ _DECODER = json.JSONDecoder()
 # payload never ends makes the decoder scan to the end of the payload,
 # and that scan is paid once per body (two thousand bodies of four
 # thousand three hundred one digits cost thirty-four seconds without the
-# window, half a second with it). The cost is therefore the number of
-# bodies times the window — twenty thousand bodies cost three seconds —
-# and a window of thirty-two kilobytes leaves a legitimate run of ten
-# kilobytes readable. The join and the read of each body on its own are
-# not window-bounded: they are paid once over the payload. The law
-# assumes the interpreter's integer-conversion limit is on: an
-# interpreter that converts integers of any length makes a body of many
-# digits the expensive one.
+# window, half a second with it). The cost of the window reads is
+# therefore the number of probes times the window, bounded by the
+# probe's budget below — and a window of thirty-two kilobytes leaves a
+# legitimate run of ten kilobytes readable. The join and the read of
+# each body on its own are not window-bounded: they are paid once over
+# the payload. The law assumes the interpreter's integer-conversion
+# limit is on: an interpreter that converts integers of any length makes
+# a body of many digits the expensive one.
 _WINDOW = 32768
+
+# The number of window reads one payload's count may spend. Past the
+# budget the bodies are counted one by one without probing. Each probe
+# reads the window, so without the budget the cost of a payload of
+# unreadable bodies is the number of bodies times the window - twenty
+# thousand bodies cost ten seconds that way, and the event loop that
+# serves every other run stalls with them. The budget bounds the count's
+# cost and makes the count over-report past it: a run that would have
+# been found after the budget is spent is counted body by body, the
+# stance the window and the depth guard already take.
+_PROBE_BUDGET = 64
 
 
 class VllmTransientError(RuntimeError):
@@ -98,7 +109,10 @@ def _read_event(payload: str) -> tuple[list[dict], int, bool]:
     at all: a keepalive, or a shape the stream skips. Neither is a loss
     on its own — but the second one stays in the pool, because it may be
     one piece of an event whose other pieces are unreadable, and then it
-    is counted with them.
+    is counted with them. That is also why the same value counts
+    differently by framing: a payload that IS one non-object value was
+    read — the stream parsed it — while its pieces could not be read as
+    one, and pieces that cannot be read are what the count is for.
 
     A payload the decoder refuses — malformed, or nested past its depth
     guard — is read body by body like any other: the count reports what
@@ -157,10 +171,11 @@ def _lost_events(pool: list[str]) -> int:
     The count is the number of events the stream could not read. It never
     falls below that number, and it can exceed it: a fragment that is
     itself a valid JSON object is served as an event of its own, so the
-    event it was a piece of is counted as several lost ones; and a run
-    whose value reaches past the window the probe reads in is not read at
-    all, so its bodies are counted one by one though the run was one
-    event.
+    event it was a piece of is counted as several lost ones; a run whose
+    value reaches past the window the probe reads in is not read at all,
+    so its bodies are counted one by one though the run was one event;
+    and a run that would have been found after the probe's budget is
+    spent is counted body by body for the same reason.
 
     The probe decodes the joined text once per body — the body itself and
     the text at it, within the window — plus a bounded search inside a
@@ -171,15 +186,13 @@ def _lost_events(pool: list[str]) -> int:
     The worst shape is a payload whose bodies each open a value the
     payload never closes: the decode of such a body reaches the end of
     the window, and it is paid once per body — so the count's cost grows
-    with the number of bodies times the window, plus the payload's size
-    once: the join and the read of each body on its own are not
-    window-bounded (two thousand bodies of four thousand three hundred
-    one digits: thirty-four seconds before the window, half a second
-    after it; two thousand bodies of a quarter of a megabyte: two and a
-    half seconds for the count, of which the join and the per-body reads
-    are two seconds — the window-bounded part is a quarter of a second).
-    The count alone stays inside the five seconds an operator can wait
-    for up to bodies of roughly a quarter of a megabyte.
+    with the number of bodies times the window up to the probe's budget,
+    plus the payload's size once: the join and the read of each body on
+    its own are not window-bounded (two thousand bodies of four thousand
+    three hundred one digits: thirty-four seconds before the window, half
+    a second after it; twenty thousand bodies: ten seconds before the
+    budget, under one second after it). The count stays inside the five
+    seconds an operator can wait for whatever the payload carries.
 
     Past the JSON decoder's depth guard the probe stops reading the run:
     a payload of ten thousand nested bodies trips the guard, and the
@@ -197,11 +210,20 @@ def _lost_events(pool: list[str]) -> int:
         ends.append(offset)
     lost = 0
     index = 0
+    probes = _PROBE_BUDGET
     while index < len(pool):
         if _reads_on_its_own(pool[index]):
             # A body that reads on its own carries no event and no loss.
             index += 1
             continue
+        if not probes:
+            # The probe's budget is spent: the body is a lost event of its
+            # own, counted without probing - the cost of the count stays
+            # bounded whatever the payload carries.
+            lost += 1
+            index += 1
+            continue
+        probes -= 1
         end = _reconstructing_run(text, ends, index)
         if end is None:
             # Nothing reconstructs: the body is a lost event of its own.

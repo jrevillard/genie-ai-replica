@@ -648,6 +648,21 @@ def test_the_count_of_a_run_that_reads_as_a_number(payload, expected):
     assert f"unread events: {expected}; " in str(exc.value)
 
 
+def test_the_probe_spends_its_budget_and_counts_the_rest_without_probing():
+    """The probe may read the window sixty-four times in one payload: past
+    that the bodies are counted one by one without probing, whatever the
+    payload carries. The budget bounds the cost of the count — and it
+    makes the count over-report past it, the stance the window and the
+    depth guard already take: sixty-four bodies that reconstruct nothing,
+    then one event cut in two, are sixty-six lost events."""
+    transport = _FakeStreamTransport(_sse([_merged(*(["not-json"] * 64), '{"a":', "1}")]))
+
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(transport, lambda t: None))
+
+    assert "unread events: 66; " in str(exc.value)
+
+
 def test_a_run_the_window_can_read_is_one_lost_event():
     """A run of bodies whose joined value is bigger than one body but
     still inside the window the probe reads in is ONE lost event: the
@@ -892,6 +907,11 @@ def test_a_body_with_no_value_is_a_keepalive_and_is_not_counted(body):
             5,
             id="bodies_that_are_a_number_the_payload_never_ends",
             marks=pytest.mark.skipif(not _DIGITS, reason="this interpreter converts integers of any length"),
+        ),
+        pytest.param(
+            ['{"a":' + " " * 93] * 20000,
+            5,
+            id="twenty_thousand_bodies_that_open_a_value_the_payload_never_closes",
         ),
     ],
 )

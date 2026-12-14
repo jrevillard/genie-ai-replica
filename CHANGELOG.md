@@ -177,6 +177,15 @@ max_cosine, proposal}` — where `max_cosine` is always MEASURED (the run's reco
 - **THIRD_PARTY.md states the real licence posture**: ArangoDB's BSL 1.1 + Community License terms, the Redis re-licence, the previously undocumented Grafana (AGPL-3.0, unmodified upstream container), VictoriaMetrics stack and OTel collector (Apache-2.0), busybox (GPL-2.0-only) and certbot (MPL-2.0) containers, the fat-lock-only html2text (GPL-3.0), gensim (LGPL-2.1-only) and NVIDIA CUDA wheels (proprietary), and the PyMuPDF removal; the stale MongoDB and Konga entries are gone.
 
 ### Fixed
+- **The mobile app can no longer hang forever on an unresponsive backend** (#380). Every
+  HTTP call through the authenticated API chain — the generated client's calls and the
+  chat SSE send alike — and every Keycloak-transport call (token refresh, session
+  logout, endpoint discovery) now carries a 30-second bound on time-to-response-headers,
+  wired once per transport instead of per call site (the generated client carries no
+  timeout of its own). A streamed body is never cut by the bound: an SSE chat response
+  that streams for minutes is safe under a 30-second header bound. A timeout surfaces
+  as `TimeoutException` on raw sends; the generated client re-wraps it as an
+  `ApiException` (400 code, inner error) as it does any exception.
 
 - **The admin Users tab shows a true Monthly Active Users count** (#146). The tile was labelled MAU but the number behind it counted a 1-DAY window with an `OR s.active == true` arm — and sessions only flip inactive on an explicit logout, so every session abandoned in a closed tab counted forever and the number grew with no relation to any month. The Users tab now carries the same 30-day distinct-user contract the dashboard MAU card uses (`monthlyActiveUsers`), and the currently-active count keeps its day window WITHOUT the stale-session arm — a session abandoned in a closed tab is not a currently-active user.
 

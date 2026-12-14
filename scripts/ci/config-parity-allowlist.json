@@ -386,8 +386,7 @@
         "RAGAS_JUDGE_BASE_URL": "the chart derives the LLM endpoint from the OPEA GPU tier (external nodeHost or the in-cluster service); Compose points at its own vllm container",
         "RAGAS_EMBED_BASE_URL": "the chart derives the embedding endpoint from the OPEA GPU tier (external nodeHost or the in-cluster service); Compose names its own TEI container — a name that exists on neither Kubernetes surface, so the derived address is the only live one here",
         "RAGAS_JUDGE_MODEL": "SINCE #1217 Compose is explicit-only (unset = the served model is DISCOVERED on the judge base); the chart still flows the deployment's declared model id (opea.models.*) — a deliberate pin that overrides discovery. Both venues must converge on the discovery contract (#2709)",
-        "RAGAS_EMBED_MODEL": "the chart flows the deployment's declared model id (opea.models.*); Compose carries an unresolvable nested default that resolves to empty at runtime — with the id empty the judge falls back to the server's served model, with it set the judge names the model explicitly",
-        "RAGAS_MODEL_DISCOVERY_TTL": "the discovery-cache knob (#1217) is Compose-side only for now — the chart venue's whole judge contract is deferred to #2709, which carries both this knob and the RAGAS_JUDGE_MODEL convergence"
+        "RAGAS_EMBED_MODEL": "the chart flows the deployment's declared model id (opea.models.*); Compose carries an unresolvable nested default that resolves to empty at runtime — with the id empty the judge falls back to the server's served model, with it set the judge names the model explicitly"
       },
       "secretProvided": {
         "RAGAS_INTERNAL_SECRET": {

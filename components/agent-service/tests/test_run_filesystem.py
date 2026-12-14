@@ -44,6 +44,165 @@ def test_glob_matches_names_only():
     assert sorted(fs.glob("*.md")) == ["report.md"]
 
 
+def test_glob_matches_a_bracket_expression_against_one_character():
+    """#2587: a bracket expression names a SET of characters — `[ab].md`
+    matches `a.md` and `b.md` and never `c.md`. The pattern used to be
+    escaped whole, so it matched the literal text `[ab].md`."""
+    fs = RunFilesystem()
+    fs.write("a.md", "x")
+    fs.write("b.md", "y")
+    fs.write("c.md", "z")
+    assert fs.glob("[ab].md") == ["a.md", "b.md"]
+
+
+def test_glob_bracket_expression_takes_a_range_and_a_negation():
+    """The range and the negation are the two spellings a model reaches
+    for; both name ONE character of the segment."""
+    fs = RunFilesystem()
+    fs.write("a.md", "x")
+    fs.write("b.md", "y")
+    fs.write("c.md", "z")
+    fs.write("d.md", "w")
+    assert fs.glob("[a-c].md") == ["a.md", "b.md", "c.md"]
+    assert fs.glob("[!a].md") == ["b.md", "c.md", "d.md"]
+    assert fs.glob("[^a].md") == ["b.md", "c.md", "d.md"]
+
+
+def test_glob_bracket_expression_never_matches_a_separator():
+    """A bracket expression names ONE character of ONE segment: the `/`
+    it holds is not a member, and a negated class refuses the separator
+    instead of walking across it."""
+    fs = RunFilesystem()
+    fs.write("notes/a.md", "x")
+    fs.write("notes/b.md", "y")
+    fs.write("notes/deep/c.md", "z")
+    assert fs.glob("notes/[a/b].md") == ["notes/a.md", "notes/b.md"]
+    assert fs.glob("notes/[^x]*") == ["notes/a.md", "notes/b.md"]
+
+
+def test_glob_bracket_expression_names_the_root_with_the_posix_negated_separator():
+    """`[^/]*` is the root's names: the separator is refused, so the
+    pattern never reaches into the tree."""
+    fs = RunFilesystem()
+    fs.write("a.md", "x")
+    fs.write("notes/b.md", "y")
+    assert fs.glob("[^/]*") == ["a.md"]
+
+
+def test_glob_drops_an_invalid_range():
+    """An inverted range (``[z-a]``) matches NOTHING, as in every shell —
+    never a range that answers with characters nobody asked for."""
+    fs = RunFilesystem()
+    fs.write("a.md", "x")
+    fs.write("b.md", "y")
+    fs.write("-.md", "z")
+    assert fs.glob("[a--b].md") == ["b.md"]
+    assert fs.glob("[z-a].md") == []
+
+
+def test_glob_keeps_the_members_around_a_range():
+    """A dash next to a COMPLETED range is a literal member, and a literal
+    dash can itself open a range — the two spellings every shell takes."""
+    fs = RunFilesystem()
+    fs.write("a.md", "x")
+    fs.write("b.md", "y")
+    fs.write("c.md", "z")
+    fs.write("-.md", "w")
+    fs.write("0.md", "v")
+    assert fs.glob("[a-b-c].md") == ["-.md", "a.md", "b.md", "c.md"]
+    assert fs.glob("[--0].md") == ["-.md", "0.md"]
+
+
+def test_glob_keeps_the_members_around_a_degenerate_range():
+    """A range whose start IS its end completes the range too: the dash
+    that follows is a literal member, not a second range."""
+    fs = RunFilesystem()
+    fs.write("a.md", "x")
+    fs.write("b.md", "y")
+    fs.write("c.md", "z")
+    fs.write("-.md", "w")
+    assert fs.glob("[a-a-c].md") == ["-.md", "a.md", "c.md"]
+
+
+def test_glob_negated_inverted_range_excludes_nothing():
+    """An inverted range inside a NEGATED class excludes nothing: the
+    class names every character but the separator."""
+    fs = RunFilesystem()
+    fs.write("a.md", "x")
+    fs.write("b.md", "y")
+    fs.write("notes/c.md", "z")
+    assert fs.glob("[!z-a].md") == ["a.md", "b.md"]
+
+
+def test_glob_bracket_expression_never_matches_a_separator_through_a_range():
+    """A range that spans the separator is clipped by it: the class names
+    a character of ONE segment, never a separator."""
+    fs = RunFilesystem()
+    fs.write("a.b", "x")
+    fs.write("a/b", "y")
+    assert fs.glob("a[.-0]b") == ["a.b"]
+
+
+def test_glob_reads_a_posix_character_class():
+    """`[:alpha:]` names the alphabetic characters and `[:digit:]` the
+    digits — the POSIX classes a bracket expression may carry."""
+    fs = RunFilesystem()
+    fs.write("a.md", "x")
+    fs.write("B.md", "y")
+    fs.write("0.md", "z")
+    assert fs.glob("[[:alpha:]].md") == ["B.md", "a.md"]
+    assert fs.glob("[[:digit:]].md") == ["0.md"]
+    assert fs.glob("[![:digit:]].md") == ["B.md", "a.md"]
+
+
+def test_glob_wildcards_inside_a_bracket_expression_are_literal():
+    """`*` and `?` are literal INSIDE a bracket expression — the set names
+    the characters, it does not re-enter the wildcard grammar."""
+    fs = RunFilesystem()
+    fs.write("?.md", "x")
+    fs.write("x.md", "y")
+    assert fs.glob("[?].md") == ["?.md"]
+    assert fs.glob("[*].md") == []
+
+
+def test_glob_treats_an_unclosed_bracket_as_a_literal():
+    """An unclosed `[` opens nothing: it is a literal `[`, as in every
+    shell (and the pattern must not raise)."""
+    fs = RunFilesystem()
+    fs.write("[ab.md", "x")
+    fs.write("a.md", "y")
+    assert fs.glob("[ab.md") == ["[ab.md"]
+
+
+def test_glob_treats_an_unclosed_posix_class_as_an_unclosed_bracket():
+    """A POSIX class that never closes makes the WHOLE first bracket
+    unclosed — no later `]` closes it, and the `[` stays a literal while
+    the pattern's tail keeps parsing on its own."""
+    fs = RunFilesystem()
+    fs.write("[a[:]b]", "x")
+    fs.write("[a:b]", "y")
+    fs.write("b]", "z")
+    assert fs.glob("[a[:]b]") == ["[a:b]"]
+    # the search ends at the unclosed class, not at the pattern: a
+    # well-formed bracket after it still parses as a class
+    fs.write("[a:]b", "w")
+    assert fs.glob("[a[:]][b]") == ["[a:]b"]
+
+
+def test_glob_trailing_globstar_matches_the_whole_subtree():
+    """#2588: a globstar in the LAST position walks the tree AND the tail
+    itself — `notes/**` is every file below `notes`, `**` every file of
+    the workspace. The globstar's part could only match whole segments
+    each followed by a slash, so the pattern matched the literal string
+    `notes/` and returned nothing."""
+    fs = RunFilesystem()
+    fs.write("top.md", "x")
+    fs.write("notes/one.md", "y")
+    fs.write("notes/deep/two.md", "z")
+    assert fs.glob("notes/**") == ["notes/deep/two.md", "notes/one.md"]
+    assert fs.glob("**") == ["notes/deep/two.md", "notes/one.md", "top.md"]
+
+
 def test_grep_returns_matching_names_and_lines():
     fs = RunFilesystem()
     fs.write("one.md", "the budget line\nthe other line")
@@ -176,6 +335,44 @@ def test_glob_star_does_not_cross_directory_separators():
     fs.write("notes/top.md", "y")
     assert fs.glob("notes/*.md") == ["notes/top.md"]
     assert fs.glob("notes/**/*.md") == ["notes/a/b.md", "notes/top.md"]
+
+
+def test_glob_question_mark_stays_inside_one_segment():
+    """`?` is one character of ONE segment, like `*`: translated to a
+    non-separator class, never to a dot that would cross one."""
+    fs = RunFilesystem()
+    fs.write("notes/a.md", "x")
+    fs.write("notes/deep/b.md", "y")
+    assert fs.glob("notes/?.md") == ["notes/a.md"]
+    assert fs.glob("notes/deep?b.md") == []
+
+
+def test_glob_treats_a_first_member_bracket_as_a_member():
+    """A `]` in the FIRST member position is a member, not the closer:
+    `[]]` is the class of `]` itself."""
+    fs = RunFilesystem()
+    fs.write("]", "x")
+    fs.write("a]", "y")
+    assert fs.glob("[]]") == ["]"]
+
+
+def test_glob_unknown_posix_class_names_nothing_but_keeps_the_bracket():
+    """An unknown POSIX class name contributes no member while the rest
+    of the bracket keeps its members — `x` alone names `x.md`."""
+    fs = RunFilesystem()
+    fs.write("x.md", "x")
+    fs.write("a.md", "y")
+    fs.write("f.md", "z")
+    assert fs.glob("[[:foo:]x].md") == ["x.md"]
+
+
+def test_glob_normalizes_a_trailing_slash_off_a_globstar():
+    """The pattern is normalized like a name: a trailing slash comes off
+    a trailing globstar, and the pattern answers the whole subtree."""
+    fs = RunFilesystem()
+    fs.write("notes/one.md", "x")
+    fs.write("notes/deep/two.md", "y")
+    assert fs.glob("notes/**/") == ["notes/deep/two.md", "notes/one.md"]
 
 
 def test_normalize_refuses_a_relative_parent_walk():

@@ -14,6 +14,15 @@ run's memory budget past what the deployment reserved.
 The state dies with the run (the source that owns it is built per run);
 a durable scratchpad is a separate decision, never an accident of this
 class.
+
+The glob the ``runfs_glob`` tool serves is translated in tree on
+purpose: the one glob engine the dependency tree carries (wcmatch) is
+variant-only — the base image's requirements do not include it — and its
+dialect differs at the edges (it hides dotfiles and refuses a class
+that names the separator), so this module owns the pattern grammar and
+the tests pin it — against bash where bash can express the shape, and
+against the POSIX reading where it cannot (a bracket holding a
+separator, a `^` negation, a trailing slash on a globstar).
 """
 
 import posixpath
@@ -56,13 +65,246 @@ def normalize_name(raw: str, *, subject: str = "name") -> str:
     return cleaned
 
 
-def _glob_regex(pattern: str) -> re.Pattern:
-    """The glob pattern compiled with TRUE POSIX semantics: ``*`` and
-    ``?`` stay inside one path segment (fnmatch's ``*`` would cross
-    separators and make ``notes/*.md`` match ``notes/a/b.md``); ``**``
-    as a whole segment walks the tree, like every shell's globstar."""
+# The POSIX character classes a bracket expression may name, and the regex
+# fragment each one stands for.
+_POSIX_CLASSES = {
+    "alnum": "0-9A-Za-z",
+    "alpha": "A-Za-z",
+    "ascii": r"\x00-\x7f",
+    "blank": r" \t",
+    "cntrl": r"\x00-\x1f\x7f",
+    "digit": "0-9",
+    "graph": r"\x21-\x7e",
+    "lower": "a-z",
+    "print": r"\x20-\x7e",
+    "punct": r"!-/:-@\[-`{-~",
+    "space": r" \t\n\r\v\f",
+    "upper": "A-Z",
+    "xdigit": "0-9A-Fa-f",
+}
+
+
+def _posix_class_end(text: str, index: int) -> int | None:
+    """The index just past the ``:]`` of the POSIX character class that
+    opens at ``text[index]``, ``None`` when no class opens there, and
+    ``-1`` when one opens and never closes.
+
+    The ONE recognizer for the ``[:name:]`` syntax: the closer scan and
+    the member translation both step over a class through it, so the two
+    cannot disagree about where a class ends. A class that never closes
+    makes the WHOLE bracket unclosed — the scan must not keep looking
+    past it.
+    """
+    if text[index + 1 : index + 2] != ":":
+        return None
+    end = text.find(":]", index + 2)
+    return end + 2 if end != -1 else -1
+
+
+def _find_closer(text: str, index: int) -> int:
+    """The index of the ``]`` that closes a bracket expression whose members
+    start at ``index``, or ``-1`` when it never closes.
+
+    A POSIX character class (``[:alpha:]``) holds a ``]`` of its own, so
+    the scan steps over it — and one that never closes ends the search:
+    the bracket is unclosed, no later ``]`` may close it.
+    """
+    length = len(text)
+    while index < length:
+        if text[index] == "[":
+            end = _posix_class_end(text, index)
+            if end == -1:
+                return -1
+            if end is not None:
+                index = end
+                continue
+        if text[index] == "]":
+            return index
+        index += 1
+    return -1
+
+
+def _bracket_parse(text: str, start: int) -> tuple[str, bool, int] | None:
+    """The bracket expression opening at ``text[start]``: its members, its
+    negation flag and the index just past its closer.
+
+    ``None`` means the ``[`` opens nothing: an unclosed bracket is a
+    literal ``[``, as in every shell.
+    """
+    length = len(text)
+    index = start + 1
+    negated = False
+    if index < length and text[index] in "!^":
+        # `!` is POSIX's negation, `^` the other spelling every shell
+        # also takes.
+        negated = True
+        index += 1
+    if index < length and text[index] == "]":
+        # A `]` in the FIRST member position is a member, not the closer
+        # (`[]]` is the class of `]`).
+        closer = _find_closer(text, index + 1)
+        if closer == -1:
+            return None
+        members = "]" + text[index + 1 : closer]
+    else:
+        closer = _find_closer(text, index)
+        if closer == -1:
+            return None
+        members = text[index:closer]
+    return members, negated, closer + 1
+
+
+def _character_class(members: str, *, negated: bool) -> str:
+    """The regex for one bracket expression's members.
+
+    A ``-`` BETWEEN two members is a range; an inverted one (``[z-a]``)
+    is DROPPED — never a range that would answer with characters nobody
+    asked for. A ``-`` that is not between two members is a literal one.
+    A POSIX character class (``[:alpha:]``) stands for its own set of
+    characters.
+
+    The class never matches a separator: a negated class refuses it
+    outright, and a positive one carries the guard that refuses the
+    ``/`` a range could otherwise take in its stride.
+    """
+    # A `\` never arrives here: the pattern is normalized before it is
+    # compiled, and the normalization rewrites it to a separator. One
+    # entry per member: the character it contributes (None when the
+    # member cannot open a range) and the regex fragment it renders to.
+    built: list[tuple[str | None, str]] = []
+    index = 0
+    length = len(members)
+    while index < length:
+        char = members[index]
+        if char == "[":
+            end = _posix_class_end(members, index)
+            if end is not None and end != -1:
+                # An unknown class name names nothing: it contributes no
+                # member.
+                fragment = _POSIX_CLASSES.get(members[index + 2 : end - 2])
+                if fragment is not None:
+                    built.append((None, fragment))
+                index = end
+                continue
+        # The members never hold an unclosed class: `_bracket_parse`
+        # refuses the whole bracket when `_find_closer` cannot close it,
+        # so the recognizer's -1 cannot arrive here.
+        if char == "-" and built and built[-1][0] is not None and index + 1 < length:
+            start = built[-1][0]
+            end_char = members[index + 1]
+            if end_char == "[" and _posix_class_end(members, index + 1) is not None:
+                # A character class is not a range's end: the dash is a
+                # literal member.
+                built.append((char, re.escape(char)))
+                index += 1
+                continue
+            if start <= end_char:
+                # A valid range: the start is already emitted, the dash and
+                # the end complete it. A degenerate range (the start IS the
+                # end) completes the range too: the dash that follows is a
+                # literal member, not a range's start.
+                _start, fragment = built[-1]
+                if start != end_char:
+                    # The range's end is escaped too: a raw `-` there would
+                    # leave the class reading as a set difference.
+                    fragment += "-" + re.escape(end_char)
+                built[-1] = (None, fragment)
+                index += 2
+                continue
+            # An inverted range is dropped: the whole range (start, dash,
+            # end) contributes nothing.
+            built.pop()
+            index += 2
+            continue
+        built.append((char, re.escape(char)))
+        index += 1
+    body = "".join(fragment for _char, fragment in built)
+    if negated:
+        # The negated class refuses the separator outright: the separator
+        # joins the excluded set.
+        return "[^" + body + "/]"
+    if not body:
+        # An empty class names no character.
+        return r"[^\s\S]"
+    return "(?![/])[" + body + "]"
+
+
+def _split_segments(pattern: str) -> list[str]:
+    """The pattern's segments, split at the separators that are NOT
+    inside a bracket expression.
+
+    A bracket expression names ONE character of ONE segment, and the
+    separator it holds cannot be matched — so it does not split the
+    pattern either (``[^/]*`` is the root's names).
+    """
+    segments = []
+    current = []
+    index = 0
+    length = len(pattern)
+    while index < length:
+        char = pattern[index]
+        if char == "[":
+            parsed = _bracket_parse(pattern, index)
+            if parsed is None:
+                current.append(char)
+                index += 1
+                continue
+            _members, _negated, end = parsed
+            current.append(pattern[index:end])
+            index = end
+            continue
+        if char == "/":
+            segments.append("".join(current))
+            current = []
+            index += 1
+            continue
+        current.append(char)
+        index += 1
+    segments.append("".join(current))
+    return segments
+
+
+def _segment_regex(segment: str) -> str:
+    """One path segment translated to its regex.
+
+    ``*`` and ``?`` stay inside the segment, a bracket expression names
+    a SET of characters, and everything else is literal.
+    """
     parts = []
-    segments = pattern.split("/")
+    index = 0
+    length = len(segment)
+    while index < length:
+        char = segment[index]
+        if char == "*":
+            parts.append("[^/]*")
+            index += 1
+        elif char == "?":
+            parts.append("[^/]")
+            index += 1
+        elif char == "[":
+            parsed = _bracket_parse(segment, index)
+            if parsed is None:
+                parts.append(re.escape("["))
+                index += 1
+                continue
+            members, negated, index = parsed
+            parts.append(_character_class(members, negated=negated))
+        else:
+            parts.append(re.escape(char))
+            index += 1
+    return "".join(parts)
+
+
+def _glob_regex(pattern: str) -> re.Pattern:
+    """The glob pattern compiled with the semantics every shell gives it:
+    ``*`` and ``?`` stay inside one path segment (fnmatch's ``*`` would
+    cross separators and make ``notes/*.md`` match ``notes/a/b.md``); a
+    bracket expression (``[ab]``, ``[a-z]``, ``[!a]``, ``[:alpha:]``)
+    names a SET of characters and never a separator; ``**`` as a whole
+    segment walks the tree, like every shell's globstar."""
+    parts = []
+    segments = _split_segments(pattern)
+    last = len(segments) - 1
     for index, segment in enumerate(segments):
         if segment == "**":
             # The globstar matches ZERO or more whole segments — `notes/**/*.md`
@@ -70,10 +312,15 @@ def _glob_regex(pattern: str) -> re.Pattern:
             # Its part carries its own trailing slash, so the assembly adds
             # none here.
             parts.append(r"(?:[^/]+/)*")
+            if index == last:
+                # A TRAILING globstar walks the tree AND the tail itself:
+                # `notes/**` is every file below `notes`, `**` every file of
+                # the workspace. Without the tail the pattern could only
+                # match a name ending with a slash — and no stored name does.
+                parts.append("[^/]*")
         else:
-            escaped = re.escape(segment).replace(r"\*", r"[^/]*").replace(r"\?", r"[^/]")
-            parts.append(escaped)
-            if index < len(segments) - 1:
+            parts.append(_segment_regex(segment))
+            if index < last:
                 parts.append("/")
     return re.compile("^" + "".join(parts) + "$")
 

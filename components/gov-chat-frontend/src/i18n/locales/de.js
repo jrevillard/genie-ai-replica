@@ -3204,7 +3204,7 @@ export default {
     validation: {
       healthAria: 'Zustand: {pct} Prozent, {n} Problem(e)',
       healthAriaPartial: 'Zustand: {pct} Prozent, {n} Problem(e) — {clause}',
-      healthPartial: 'Gesundheit: nicht ermittelt — {clause}',
+      healthPartial: 'Zustand: nicht ermittelt — {clause}',
       frozen:
         'Inhalt bei {v} eingefroren — schreibgeschützte Vorschau. Retract für die serving-Version ausführen, um Änderungen vorzunehmen.',
       none: 'Keine',

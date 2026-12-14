@@ -23,6 +23,7 @@ jest.mock('../shared-lib/logger', () => ({
   logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }
 }));
 
+const { returnMembers } = require('./helpers/return-members');
 const db = require('../shared-lib/db-connection-service').__mockDb;
 const conceptMeta = require('../services/concept-meta-service');
 const ingestService = require('../services/ingest-service');
@@ -370,8 +371,7 @@ describe('#2203 — the near-dup scan at scale', () => {
       await validationService.getValidationReport('repo-1');
 
       const load = calls.find((c) => c.text.includes('okf_concepts_meta') && !c.text.includes('eligible_id'));
-      const members = [.../RETURN \{([\s\S]*)\}/.exec(load.text)[1].matchAll(/(\w+):/g)].map((m) => m[1]);
-      expect(members.sort()).toEqual([
+      expect(returnMembers(load.text).sort()).toEqual([
         'body_head',
         'body_len',
         'concept_id',

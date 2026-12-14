@@ -28,6 +28,7 @@ function row(id, body, extra = {}) {
   };
 }
 
+const { returnMembers } = require('./helpers/return-members');
 const service = require('../services/concept-dedup-service');
 const { findNearDuplicateGroups, findNearDuplicateGroupsDetailed } = require('../services/validation-service');
 
@@ -274,8 +275,7 @@ describe('the dedup load walks the concept_id keyset, not an offset (#2579)', ()
     // the columns the dedup scan needs: the FULL body (the validation report
     // reads a 24k head), the links, the title the panel renders, and the
     // stamp.
-    const members = [.../RETURN \{([\s\S]*)\}/.exec(pages[0].text)[1].matchAll(/(\w+):/g)].map((m) => m[1]);
-    expect(members.sort()).toEqual(['body', 'concept_id', 'links', 'title', 'updated_at']);
+    expect(returnMembers(pages[0].text).sort()).toEqual(['body', 'concept_id', 'links', 'title', 'updated_at']);
     expect(snap.result.concept_count).toBe(401);
   });
 });

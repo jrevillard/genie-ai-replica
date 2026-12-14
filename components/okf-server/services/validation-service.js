@@ -36,7 +36,7 @@
 const { withSpan } = require('../shared-lib/tracing');
 const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
-const { conceptMetaPages } = require('../lib/concept-meta-loader');
+const { loadConceptMeta, yieldNow, BODY_HEAD_CHARS } = require('../lib/concept-meta-loader');
 
 const norm = (id) => String(id || '').replace(/^concepts\//, '');
 
@@ -95,9 +95,6 @@ const DUP_MAX_COMPARISONS = 20000; // runaway guard for pathological repos
 // DUP_YIELD_CHECK-sized batch of comparisons in the comparison phase.
 const DUP_YIELD_MS = 25;
 const DUP_YIELD_CHECK = 50;
-
-/** One turn of the event loop — the scan is CPU-bound and must breathe. */
-const yieldNow = () => new Promise((resolve) => setImmediate(resolve));
 
 /**
  * The length window of one candidate pair — the ONE definition the scan
@@ -393,22 +390,15 @@ async function computeReport(rows) {
  * the gap.
  */
 async function loadRows(repo_id) {
-  const out = [];
-  for await (const page of conceptMetaPages(repo_id, {
-    columns: [
-      'title: m.title',
-      'is_index: m.is_index == true',
-      'links: m.links',
-      'issues: m.conformance_issues',
-      'sources: m.frontmatter.sources',
-      'body_head: SUBSTRING(m.body, 0, 24000)',
-      'body_len: LENGTH(m.body)'
-    ]
-  })) {
-    out.push(...page);
-    await yieldNow();
-  }
-  return out;
+  return loadConceptMeta(repo_id, {
+    title: 'm.title',
+    is_index: 'm.is_index == true',
+    links: 'm.links',
+    issues: 'm.conformance_issues',
+    sources: 'm.frontmatter.sources',
+    body_head: `SUBSTRING(m.body, 0, ${BODY_HEAD_CHARS})`,
+    body_len: 'LENGTH(m.body)'
+  });
 }
 
 /**
@@ -671,8 +661,5 @@ module.exports = {
   findOrphans,
   findNearDuplicateGroups,
   findNearDuplicateGroupsDetailed,
-  citationState,
-  // the event-loop turn the CPU-bound passes of this module share with the
-  // dedup service (which consumes this module one-way)
-  yieldNow
+  citationState
 };

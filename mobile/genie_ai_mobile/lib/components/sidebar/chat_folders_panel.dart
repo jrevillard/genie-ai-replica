@@ -837,8 +837,8 @@ class _ChatFoldersPanelState extends ConsumerState<ChatFoldersPanel> {
         // The row's surface lives ON the ListTile below: a colored
         // DecoratedBox between the tile and its Material hides the tile's
         // ink and trips the framework's invisible-ink assertion. The
-        // Container keeps the shadow and clips; the tile paints the
-        // surface and the splash.
+        // Container keeps the shadow; the tile paints the surface and
+        // the splash.
         borderRadius: BorderRadius.circular(DsRadii.lg),
         boxShadow: tokens.isDark
             ? []

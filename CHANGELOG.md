@@ -180,11 +180,13 @@ max_cosine, proposal}` — where `max_cosine` is always MEASURED (the run's reco
 - **The sidebar folders panel's conversation rows can no longer inherit a retired row's state** (#382).
   The rows rendered with no key at all, so when the filtered list changed composition (a search
   narrowing, a delete) Flutter could reuse the previous row's Element for a DIFFERENT conversation
-  — stale title and state on a survivor. Every row now carries a ValueKey derived from its own
+  — the row's internal state (an open popup menu, a mid-ripple) landing on the wrong conversation.
+  Every row now carries a ValueKey derived from its own
   conversation id (position fallback when the server served no id), the same contract the chat
   message bubbles already carried. The row's surface color moved onto the ListTile itself: a
   colored DecoratedBox between the tile and its Material hid the ink splash and tripped the
-  framework's invisible-ink assertion in debug builds.
+  framework's invisible-ink assertion in debug builds — the panel's rows were unmountable by any
+  widget test because of it.
 - **The mobile app can no longer hang forever on an unresponsive backend** (#380). Every
   HTTP call through the authenticated API chain — the generated client's calls and the
   chat SSE send alike — and every Keycloak-transport call (token refresh, session

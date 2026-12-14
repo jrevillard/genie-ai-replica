@@ -189,6 +189,10 @@ describe('OkfStepValidate — the partial load (#2203)', () => {
       "the report read only some of the repository's rows, so the counts cover those rows only"
     );
     expect(w.text()).toContain('the near-duplicate check was partial, so near-duplicate issues may be missing');
+    // the two clauses are joined by TRANSLATED text, not by a hardcoded separator
+    expect(w.text()).toContain(
+      "the report read only some of the repository's rows, so the counts cover those rows only, and the near-duplicate check was partial, so near-duplicate issues may be missing"
+    );
   });
 
   it('shows the partial notice beside the issues when there are some', async () => {
@@ -378,6 +382,26 @@ describe('OkfStepValidate — the health verdict follows the score’s source (#
     expect(w.find('.ds-health-ring').attributes('aria-label')).toContain('Health: 100 percent');
   });
 
+  it('carries the caveat with the issue count when the score comes from the metrics', async () => {
+    // The percentage measures the WHOLE corpus; the issue count is what
+    // the report FOUND, and a capped scan may have missed some. The label
+    // states the caveat so the two are not read as one verdict.
+    const { w } = mountValidate({
+      'okf/fetchRepoMetrics': () => ({
+        ok: true,
+        metrics: { concept_count: 10, conformance_issue_count: 0, stale_concept_count: 0 }
+      }),
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), near_dup_complete: false }
+      })
+    });
+    await settle(w);
+    const aria = w.find('.ds-health-ring').attributes('aria-label');
+    expect(aria).toContain('Health: 100 percent, 0 issue(s)');
+    expect(aria).toContain('the near-duplicate check was partial, so near-duplicate issues may be missing');
+  });
+
   it('states no verdict when the report never loaded', async () => {
     // Nothing was examined, so the panel states nothing: the health block
     // disappears and the error box says why. A ring above it would read
@@ -388,6 +412,42 @@ describe('OkfStepValidate — the health verdict follows the score’s source (#
     expect(w.text()).not.toContain('Looks good. Nothing to fix.');
     expect(w.text()).not.toContain('10 clean');
     expect(w.text()).toContain('Could not load the validation report.');
+  });
+
+  it('states no all-clear when the panel has no report', async () => {
+    // The all-clear is a verdict about a REPORT. A panel that holds none
+    // (the report came back empty, or the step has no repository to read)
+    // has established nothing and states nothing.
+    const { w } = mountValidate({ 'okf/fetchValidation': () => ({ ok: true, report: null }) });
+    await settle(w);
+    expect(w.find('.okf-step-validate__all-clear').exists()).toBe(false);
+    expect(w.text()).not.toContain('Looks good. Nothing to fix.');
+  });
+
+  it('follows the metrics across a refresh (the verdict is not frozen)', async () => {
+    // The metrics land on their own, sometimes after the first load. A
+    // verdict computed from a non-reactive field would be decided once and
+    // never revisited: the panel would keep muting a score the server has
+    // since published.
+    let metrics = null;
+    const { w } = mountValidate({
+      'okf/fetchRepoMetrics': () => ({ ok: true, metrics }),
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), near_dup_complete: false }
+      })
+    });
+    await settle(w);
+    // no metrics yet: the score comes from the report's own issue list, and
+    // a partial report gives it no verdict
+    expect(w.find('.ds-health-ring__bar--muted').exists()).toBe(true);
+    metrics = { concept_count: 10, conformance_issue_count: 0, stale_concept_count: 0 };
+    await w.vm.refresh();
+    await settle(w);
+    // the metrics now carry the score, and they measure the whole corpus
+    expect(w.find('.ds-health-ring__bar--muted').exists()).toBe(false);
+    expect(w.findComponent({ name: 'DsHealthRing' }).props('score')).toBe(100);
+    expect(w.find('.ds-health-ring').attributes('aria-label')).toContain('Health: 100 percent');
   });
 });
 

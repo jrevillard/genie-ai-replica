@@ -3157,6 +3157,7 @@ export default {
     },
     validation: {
       healthAria: 'স্বাস্থ্য: {pct} শতাংশ, {n}টি সমস্যা',
+      healthAriaPartial: 'স্বাস্থ্য: {pct} শতাংশ, {n}টি সমস্যা — {clause}',
       healthPartial: 'স্বাস্থ্য: নির্ধারিত হয়নি — {clause}',
       frozen:
         '{v}-এ সামগ্রী স্থির করা হয়েছে — শুধুমাত্র পড়ার জন্য পূর্বরূপ। পরিবর্তন করতে serving সংস্করণটি retract করুন।',
@@ -3172,6 +3173,7 @@ export default {
       summaryPartial: '{clean}টি ত্রুটিহীন · {warnings}টি পর্যালোচনার প্রয়োজন · {blockers}টি ব্লকিং — {clause}',
       partialCauseNearDup: 'কাছাকাছি সদৃশ পরীক্ষা আংশিক ছিল, তাই কিছু কাছাকাছি সদৃশ অনুপস্থিত থাকতে পারে',
       partialCauseLoad: 'রিপোর্টটি কেবল রিপোজিটরির কিছু সারি পড়েছে, তাই গণনাগুলো কেবল সেই সারিগুলোকেই অন্তর্ভুক্ত করে',
+      partialClauseBoth: '{load}; {nearDup}',
       formatter: {
         notReady: 'ফরম্যাটার গল্প ৪.২b-এ আসবে।'
       },
@@ -3182,7 +3184,7 @@ export default {
       loading: 'রিপোজিটরি পরীক্ষা করা হচ্ছে…',
       loadFailed: 'যাচাইকরণ রিপোর্ট লোড করা যায়নি।',
       loadPartial: 'যাচাইকরণ রিপোর্ট প্রতিটি সারি অন্তর্ভুক্ত করেনি — কিছু সারি কখনও পরীক্ষা করা হয়নি।',
-      loadGrade: '{eligible}টির মধ্যে {covered}টি সারি পড়া হয়েছে।',
+      loadGrade: '{eligible}টির মধ্যে {covered}টি সারি অন্তর্ভুক্ত হয়েছে।',
       retry: 'আবার চেষ্টা করুন',
       issuesTitle: 'পর্যালোচনার জন্য সমস্যা',
       howToFix: 'কীভাবে ঠিক করবেন',

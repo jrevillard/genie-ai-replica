@@ -3118,6 +3118,7 @@ export default {
     },
     validation: {
       healthAria: 'الصحة: {pct} بالمئة، {n} مشكلة',
+      healthAriaPartial: 'الصحة: {pct} بالمئة، {n} مشكلة — {clause}',
       healthPartial: 'الصحة: غير محددة — {clause}',
       frozen: 'المحتوى مجمد عند {v} — معاينة للقراءة فقط. اسحب الإصدار المتاح للخدمة لإجراء تغييرات.',
       none: 'لا يوجد',
@@ -3131,6 +3132,7 @@ export default {
       summaryPartial: '{clean} سليم · {warnings} يحتاج إلى مراجعة · {blockers} معرقل — {clause}',
       partialCauseNearDup: 'كان فحص التكرار القريب جزئيًا، لذا قد تكون هناك تكرارات قريبة مفقودة',
       partialCauseLoad: 'قرأ التقرير بعض صفوف المستودع فقط، لذا تقتصر الأعداد على تلك الصفوف',
+      partialClauseBoth: '{load}؛ {nearDup}',
       formatter: {
         notReady: 'ستتوفر أداة التنسيق في المهمة 4.2b.'
       },

@@ -3199,6 +3199,7 @@ export default {
     },
     validation: {
       healthAria: 'Santé : {pct} pour cent, {n} problème(s)',
+      healthAriaPartial: 'Santé : {pct} pour cent, {n} problème(s) — {clause}',
       healthPartial: 'Santé : non établie — {clause}',
       frozen:
         'Contenu figé à la version {v} — aperçu en lecture seule. Exécutez retract sur la version serving pour apporter des modifications.',
@@ -3215,6 +3216,7 @@ export default {
       partialCauseNearDup: "l'analyse des doublons proches a été partielle, des doublons proches peuvent donc manquer",
       partialCauseLoad:
         "le rapport n'a lu que certaines lignes du dépôt, les comptes ne portent donc que sur ces lignes",
+      partialClauseBoth: '{load} ; {nearDup}',
       formatter: {
         notReady: "L'outil de formatage arrive dans la Story 4.2b."
       },
@@ -3226,7 +3228,7 @@ export default {
       loadFailed: 'Impossible de charger le rapport de validation.',
       loadPartial:
         "Le rapport de validation n'a pas couvert chaque ligne du dépôt — certaines lignes n'ont jamais été vérifiées.",
-      loadGrade: 'Il a lu {covered} ligne(s) sur les {eligible}.',
+      loadGrade: 'Il couvre {covered} ligne(s) sur les {eligible}.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

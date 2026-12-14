@@ -4449,6 +4449,7 @@ export default {
     },
     validation: {
       healthAria: 'Health: {pct} percent, {n} issue(s)',
+      healthAriaPartial: 'Health: {pct} percent, {n} issue(s) — {clause}',
       healthPartial: 'Health: not established — {clause}',
       frozen: 'Content frozen at {v} — read-only preview. Retract the serving version to make changes.',
       none: 'None',
@@ -4462,6 +4463,7 @@ export default {
       summaryPartial: '{clean} clean · {warnings} needs review · {blockers} blocking — {clause}',
       partialCauseNearDup: 'the near-duplicate check was partial, so near-duplicate issues may be missing',
       partialCauseLoad: "the report read only some of the repository's rows, so the counts cover those rows only",
+      partialClauseBoth: '{load}, and {nearDup}',
       formatter: {
         notReady: 'Formatter lands in Story 4.2b.'
       },

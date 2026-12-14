@@ -179,14 +179,20 @@
       >
         {{ loadPartialNotice }}
       </p>
-      <!-- #2586 — the load's own EVIDENCE GRADE: the rows the report read
-        and the rows it never read. The notice above says the load was
+      <!-- #2586 — the load's own EVIDENCE GRADE: how much of the
+        repository the report covered. The notice above says the load was
         partial; this says how much of it was covered. Both numbers come
         from the report — the panel never estimates them. -->
       <p v-if="loadGrade" class="okf-step-validate__load-grade" data-test-id="okf-validate-load-grade">
         {{ loadGrade }}
       </p>
-      <p v-if="validationIssues.length === 0 && !nearDupPartial && !loadPartial" class="okf-step-validate__all-clear">
+      <!-- #2566 — the all-clear is a verdict about a REPORT. A panel with
+        no report (the report never loaded, or the step has no repository
+        to read) has established nothing and states nothing. -->
+      <p
+        v-if="report && validationIssues.length === 0 && !nearDupPartial && !loadPartial"
+        class="okf-step-validate__all-clear"
+      >
         {{ translate('okf.validation.headline.ok', 'Looks good. Nothing to fix.') }}
       </p>
       <ul class="okf-step-validate__issue-list">
@@ -555,6 +561,12 @@ export default {
   data() {
     return {
       report: null,
+      // The repository's whole-corpus metrics (the health score's first
+      // source). It lives in data() because the health verdict READS it:
+      // a plain instance property is not reactive, and a computed with no
+      // reactive dependency is evaluated once and cached forever — the
+      // verdict would then be frozen at the first load.
+      repoMetrics: null,
       indexFailed: [],
       frozenAt: null,
       piiConcepts: [],
@@ -719,13 +731,13 @@ export default {
     // count): neither a capped near-duplicate scan nor a partial walk
     // changes that number, so a score read from there keeps its verdict.
     healthFromMetrics() {
-      const m = this._metrics;
+      const m = this.repoMetrics;
       return !!(m && typeof m.concept_count === 'number' && m.concept_count > 0);
     },
     healthScore() {
       // Prefer server metrics when the fetch succeeded; else derive from issues.
-      const m = this._metrics;
-      if (this.healthFromMetrics) {
+      const m = this.repoMetrics;
+      if (m && this.healthFromMetrics) {
         const issues = (m.conformance_issue_count || 0) + (m.stale_concept_count || 0);
         return Math.max(0, Math.min(100, Math.round(100 * (1 - issues / Math.max(m.concept_count, 1)))));
       }
@@ -755,6 +767,16 @@ export default {
           '{clause}',
           this.partialClause
         );
+      }
+      // #2566 — a score that stands (the whole-corpus metrics) beside a
+      // PARTIAL report's issue count: the percentage measures the whole
+      // corpus, the count is what the report FOUND. The label carries the
+      // caveat with the count so the two are not read as one verdict.
+      if (this.partialReport) {
+        return this.translate('okf.validation.healthAriaPartial', 'Health: {pct} percent, {n} issue(s) — {clause}')
+          .replace('{pct}', String(this.healthScore))
+          .replace('{n}', String(this.validationIssues.length))
+          .replace('{clause}', this.partialClause);
       }
       return this.translate('okf.validation.healthAria', 'Health: {pct} percent, {n} issue(s)')
         .replace('{pct}', String(this.healthScore))
@@ -792,7 +814,13 @@ export default {
             'the near-duplicate check was partial, so near-duplicate issues may be missing'
           )
         : '';
-      if (load && nearDup) return `${load}; ${nearDup}`;
+      if (load && nearDup) {
+        // The join between the two clauses is text too: it is translated
+        // with them, not hardcoded in the component.
+        return this.translate('okf.validation.partialClauseBoth', '{load}, and {nearDup}')
+          .replace('{load}', load)
+          .replace('{nearDup}', nearDup);
+      }
       return load || nearDup;
     },
     headline() {
@@ -904,7 +932,7 @@ export default {
     async refresh() {
       this.loading = true;
       this.loadError = null;
-      this._metrics = null;
+      this.repoMetrics = null;
       const repoId = this.draft && this.draft.repo_id;
       if (!repoId) {
         this.loading = false;
@@ -951,7 +979,7 @@ export default {
       }
       // 3. Metrics envelope (A10): unwrap tolerantly.
       const mRaw = metrics.status === 'fulfilled' ? metrics.value : null;
-      this._metrics = (mRaw && mRaw.metrics) || mRaw || null;
+      this.repoMetrics = (mRaw && mRaw.metrics) || mRaw || null;
       this.loading = false;
       this.$emit('gate', true); // validation never blocks the hand-off (D4)
       // Review round (#2432): the rescan follow gates its settle on THIS

@@ -3120,6 +3120,7 @@ export default {
     },
     validation: {
       healthAria: 'Menin: {pct} percent, {n} issue',
+      healthAriaPartial: 'Menin: {pct} percent, {n} issue — {clause}',
       healthPartial: 'Menin: bo goll — {clause}',
       frozen: 'Kobban em̦ōj kabōjrak ilo {v} — riiti wōt. Retract wāween eo ej serving bwe kwōn kōm̦m̦an oktak.',
       none: 'Ejjel̦o̦k',
@@ -3134,6 +3135,7 @@ export default {
       summaryPartial: '{clean} erreo · {warnings} aikuj etale · {blockers} kabōjrak — {clause}',
       partialCauseNearDup: 'zeera kaŋ šiŋmaa ga duu kalkam žen — woo ga boori',
       partialCauseLoad: 'validation reportoo ti lale row woo ga boori, ny ny goll ny row lale koo',
+      partialClauseBoth: '{load} as {nearDup}',
       formatter: {
         notReady: 'Ri-kōm̦m̦an enaj itok ilo Bwebwenato 4.2b.'
       },
@@ -3144,7 +3146,7 @@ export default {
       loading: 'Checking the repository…',
       loadFailed: 'Validation reportoo ti looti.',
       loadPartial: 'Validation reportoo ti goll ny aolep row ko — woo ga boori.',
-      loadGrade: 'Ti lale {covered} row jeh {eligible} row.',
+      loadGrade: 'Ti goll {covered} row jeh {eligible} row.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

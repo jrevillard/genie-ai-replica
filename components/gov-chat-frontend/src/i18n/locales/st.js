@@ -3183,6 +3183,7 @@ export default {
     },
     validation: {
       healthAria: 'Bophelo: {pct} lekholo, bothata {n}',
+      healthAriaPartial: 'Bophelo: {pct} lekholo, bothata {n} — {clause}',
       healthPartial: 'Boitheko: haeba letho — {clause}',
       frozen:
         'Litaba li emisitsoe ho {v} — pono ea ho bala feela. Etsa retract mofuteng o sebetsang ho serving ho etsa liphetoho.',
@@ -3200,6 +3201,7 @@ export default {
         'sekolo sa tšoanang ka ho bona se ne ka se sa phetha, ka koo tšoanang ka ho bona tse ding tsa ka lahleheloa',
       partialCauseLoad:
         'TLaleho e ile ha lintlha tse ding tsa polokelo, kahoo balekane li akasa feela lintlha tseo feela',
+      partialClauseBoth: '{load}; {nearDup}',
       formatter: {
         notReady: 'Sehlophisi se tla fihla ho Pale ea 4.2b.'
       },

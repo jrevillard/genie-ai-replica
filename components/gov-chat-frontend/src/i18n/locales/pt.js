@@ -3183,6 +3183,7 @@ export default {
     },
     validation: {
       healthAria: 'Saúde: {pct} por cento, {n} problema(s)',
+      healthAriaPartial: 'Saúde: {pct} por cento, {n} problema(s) — {clause}',
       healthPartial: 'Saúde: não determinada — {clause}',
       frozen:
         'Conteúdo congelado em {v} — visualização somente leitura. Execute retract na versão em serving para fazer alterações.',
@@ -3199,6 +3200,7 @@ export default {
       partialCauseNearDup: 'a análise de duplicados próximos foi parcial, por isso podem faltar duplicados próximos',
       partialCauseLoad:
         'o relatório leu apenas algumas linhas do repositório, por isso as contagens cobrem apenas essas linhas',
+      partialClauseBoth: '{load}; {nearDup}',
       formatter: {
         notReady: 'O formatador virá na História 4.2b.'
       },
@@ -3210,7 +3212,7 @@ export default {
       loadFailed: 'Não foi possível carregar o relatório de validação.',
       loadPartial:
         'O relatório de validação não cobriu todas as linhas do repositório — algumas linhas nunca foram verificadas.',
-      loadGrade: 'Leu {covered} das {eligible} linha(s).',
+      loadGrade: 'Cobre {covered} das {eligible} linha(s).',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

@@ -3203,6 +3203,7 @@ export default {
     },
     validation: {
       healthAria: 'Zustand: {pct} Prozent, {n} Problem(e)',
+      healthAriaPartial: 'Zustand: {pct} Prozent, {n} Problem(e) — {clause}',
       healthPartial: 'Gesundheit: nicht ermittelt — {clause}',
       frozen:
         'Inhalt bei {v} eingefroren — schreibgeschützte Vorschau. Retract für die serving-Version ausführen, um Änderungen vorzunehmen.',
@@ -3219,6 +3220,7 @@ export default {
       partialCauseNearDup: 'der Vergleich auf nahe Dubletten war unvollständig, es können nahe Dubletten fehlen',
       partialCauseLoad:
         'der Bericht hat nur einige Zeilen des Repositorys gelesen, die Zählungen decken daher nur diese Zeilen ab',
+      partialClauseBoth: '{load}; {nearDup}',
       formatter: {
         notReady: 'Formatierer folgt in Story 4.2b.'
       },
@@ -3230,7 +3232,7 @@ export default {
       loadFailed: 'Der Validierungsbericht konnte nicht geladen werden.',
       loadPartial:
         'Der Validierungsbericht hat nicht jede Zeile des Repositorys abgedeckt — einige Zeilen wurden nie geprüft.',
-      loadGrade: 'Er hat {covered} von {eligible} Zeile(n) gelesen.',
+      loadGrade: 'Es deckt {covered} von {eligible} Zeile(n) ab.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

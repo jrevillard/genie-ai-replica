@@ -3058,6 +3058,7 @@ export default {
     },
     validation: {
       healthAria: '健康度：{pct}%，{n} 个问题',
+      healthAriaPartial: '健康度：{pct}%，{n} 个问题 —— {clause}',
       healthPartial: '健康状态：未确定 —— {clause}',
       frozen: '内容已冻结于 {v} — 仅供只读预览。如需更改，请先对 serving 版本执行 retract。',
       none: '无',
@@ -3071,6 +3072,7 @@ export default {
       summaryPartial: '{clean} 项正常 · {warnings} 项需复核 · {blockers} 项阻断 —— {clause}',
       partialCauseNearDup: '近似重复检查不完整，可能遗漏近似重复项',
       partialCauseLoad: '报告只读取了仓库中的部分条目，因此计数仅涵盖这些条目',
+      partialClauseBoth: '{load}；{nearDup}',
       formatter: {
         notReady: '格式化工具将在故事 4.2b 中落地。'
       },

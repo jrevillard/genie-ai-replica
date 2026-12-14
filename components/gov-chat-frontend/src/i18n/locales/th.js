@@ -3122,6 +3122,7 @@ export default {
     },
     validation: {
       healthAria: 'สุขภาพ: {pct} เปอร์เซ็นต์, {n} ปัญหา',
+      healthAriaPartial: 'สุขภาพ: {pct} เปอร์เซ็นต์, {n} ปัญหา — {clause}',
       healthPartial: 'สุขภาพ: ไม่ได้ประเมิน — {clause}',
       frozen:
         'เนื้อหาถูกตรึงไว้ที่ {v} — ดูตัวอย่างแบบอ่านอย่างเดียว ทำ retract เวอร์ชันที่ serving เพื่อทำการเปลี่ยนแปลง',
@@ -3136,6 +3137,7 @@ export default {
       summaryPartial: '{clean} รายการสมบูรณ์ · {warnings} รายการต้องตรวจทาน · {blockers} รายการติดขัด — {clause}',
       partialCauseNearDup: 'การตรวจสอบรายการซ้ำบางส่วนทำได้ไม่ครบ จึงอาจมีรายการซ้ำบางส่วนหายไป',
       partialCauseLoad: 'รายงานอ่านเฉพาะบางแถวของที่เก็บข้อมูล ดังนั้นตัวเลขจึงครอบคลุมเฉพาะแถวเหล่านั้น',
+      partialClauseBoth: '{load}; {nearDup}',
       formatter: {
         notReady: 'ตัวจัดรูปแบบจะพร้อมใช้งานในเรื่องราว 4.2b'
       },
@@ -3146,7 +3148,7 @@ export default {
       loading: 'กำลังตรวจสอบที่เก็บ…',
       loadFailed: 'ไม่สามารถโหลดรายงานการตรวจสอบได้',
       loadPartial: 'รายงานการตรวจสอบไม่ได้ครอบคลุมทุกแถวของที่เก็บข้อมูล — บางแถวไม่เคยถูกตรวจสอบ',
-      loadGrade: 'อ่านไป {covered} แถวจากทั้งหมด {eligible} แถว',
+      loadGrade: 'ครอบคลุม {covered} แถวจากทั้งหมด {eligible} แถว',
       retry: 'ลองใหม่',
       issuesTitle: 'ปัญหาที่ต้องตรวจทาน',
       howToFix: 'วิธีแก้ไข',

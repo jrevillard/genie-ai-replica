@@ -66,10 +66,26 @@ const { canonicalClauseSet, wholeFilter, requireProjection } = require('./mocks/
 // (`AND` / `&&`) nor the order in which they are stated carries a
 // meaning: a behaviour-preserving rewrite of the production read must
 // not turn the suite red.
+//
+// They must still belong to the SAME clause: the text between them is a
+// CONNECTIVE and nothing else. A statement that names the kind in one
+// clause and the running status in another is not the sweep's read.
+const CONNECTIVE_GAP = /^[\s()]*(?:AND|&&)[\s()]*$/i;
+
 function legLocator(kind) {
   const kindClause = new RegExp(`d\\.kind\\s*==\\s*['"]${kind}['"]`);
   const runningClause = /d\.status\s*==\s*['"]running['"]/;
-  return { test: (text) => kindClause.test(text) && runningClause.test(text) };
+  return {
+    test: (text) => {
+      const source = String(text);
+      const kind = kindClause.exec(source);
+      const running = runningClause.exec(source);
+      if (!kind || !running) return false;
+      const earlier = kind.index <= running.index ? kind : running;
+      const later = kind.index <= running.index ? running : kind;
+      return CONNECTIVE_GAP.test(source.slice(earlier.index + earlier[0].length, later.index));
+    }
+  };
 }
 
 const RUN_LEG = legLocator('ragas_run');

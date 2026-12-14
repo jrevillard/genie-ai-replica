@@ -81,10 +81,26 @@ const { canonicalClauseSet, wholeFilter } = require('./mocks/lease-predicate');
 // (`AND` / `&&`) nor the order in which they are stated carries a
 // meaning: a behaviour-preserving rewrite of the production read must
 // not turn the suite red.
+//
+// They must still belong to the SAME clause: the text between them is a
+// CONNECTIVE and nothing else. A statement that names the kind in one
+// clause and the running status in another is not the sweep's read.
+const CONNECTIVE_GAP = /^[\s()]*(?:AND|&&)[\s()]*$/i;
+
 function legLocator(kind) {
   const kindClause = new RegExp(`d\\.kind\\s*==\\s*['"]${kind}['"]`);
   const runningClause = /d\.status\s*==\s*['"]running['"]/;
-  return { test: (text) => kindClause.test(text) && runningClause.test(text) };
+  return {
+    test: (text) => {
+      const source = String(text);
+      const kind = kindClause.exec(source);
+      const running = runningClause.exec(source);
+      if (!kind || !running) return false;
+      const earlier = kind.index <= running.index ? kind : running;
+      const later = kind.index <= running.index ? running : kind;
+      return CONNECTIVE_GAP.test(source.slice(earlier.index + earlier[0].length, later.index));
+    }
+  };
 }
 
 const RUN_LEG = legLocator('run');
@@ -2945,6 +2961,12 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
       const explainRead = statements.find((text) => EXPLAIN_LEG.test(text));
       expect(runRead).toBeDefined();
       expect(explainRead).toBeDefined();
+      // The LOCATOR is quote-agnostic (the statement's semantics do not depend on
+      // ' vs "); the pinned predicate below is compared CANONICALLY, so its
+      // clause order and AND vs && carry no meaning. Its QUOTE style does: the
+      // canonical form compares every atom verbatim, so a requoted clause reads
+      // as a different contract (#2673 tracks the quote normalisation).
+      //
       // The pin states the WHOLE filter the read states: a filter added to
       // the read is a contract change, and the expectation moves with it
       // (the same rule every candidate pin in this suite follows).

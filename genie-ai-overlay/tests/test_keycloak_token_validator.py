@@ -16,7 +16,7 @@ import pytest
 @pytest.fixture(autouse=True)
 def _reset_jwks_module_state():
     """The validator keeps its cached key set, its forced-refetch timestamp and
-    its outage marker in module globals. A test that leaves them set hands its
+    its failure marker in module globals. A test that leaves them set hands its
     outage to the next one, so every test starts from, and leaves behind, a
     clean state.
 

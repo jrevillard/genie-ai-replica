@@ -79,13 +79,13 @@ _JWKS_CACHE_TTL = 300  # 5 minutes
 _JWKS_FORCE_REFETCH_COOLDOWN = 10.0  # seconds
 _jwks_forced_at: float = 0.0
 # The failure that left the realm's CURRENT key set UNCONFIRMED: the last
-# fetch attempt failed — the realm unreachable, an HTTP error, or a body
-# that is not JSON — so nothing it would say about a kid can be trusted.
-# The cached set keeps serving the requests whose key it DOES carry — but a
-# kid it does NOT carry cannot be refused on its word: the question went to
-# an identity provider that could not answer it, and an IdP outage is never
-# a bad token (#2565). EMPTY means no failure stands: the last attempt
-# succeeded, so the realm confirmed its key set.
+# fetch FAILED — or its answer was unusable — so nothing the realm would
+# say about a kid can be trusted. The cached set keeps serving the requests
+# whose key it DOES carry — but a kid it does NOT carry cannot be refused
+# on its word: the question went to an identity provider that could not
+# answer it, and an IdP outage is never a bad token (#2565). EMPTY means no
+# fetch failed — an answer carrying no usable key is a different shape
+# (#2704).
 _jwks_failure: str = ""
 # One lock per running event loop. ``asyncio.Lock`` binds to whichever loop
 # created it; pytest-asyncio spawns a fresh loop per test, so a module-level

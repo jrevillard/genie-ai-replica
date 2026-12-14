@@ -183,8 +183,8 @@ async def _fetch_jwks(force: bool = False):
                 # key set unknown, and the fleet does not track that shape
                 # yet (#2704) — the cached set keeps serving below, exactly
                 # as before this change. (An answer whose keys are present
-                # but unusable replaces the cached set — pre-existing
-                # behaviour, and #2704's business too.)
+                # but unusable replaces the cached set and re-arms its TTL —
+                # pre-existing behaviour, and #2704's business too.)
                 _jwks_unreachable = False
                 _jwks_failure = ""
                 if not keys:

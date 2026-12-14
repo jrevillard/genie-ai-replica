@@ -97,7 +97,9 @@ const ANALYTICS_DOCS = [
   { type: 'feedback', timestamp: '2026-06-12T12:00:00.000Z', data: { rating: 5 } },
   { type: 'feedback', timestamp: '2026-06-13T12:00:00.000Z', data: { rating: 1 } },
   // A feedback row OUTSIDE the window: it must not enter the counts, so
-  // the feedback loop's own window is observable here.
+  // the feedback loop's UPPER bound is observable here. Its lower bound is
+  // not: the row before the window is a query, and the feedback loop
+  // filters on the feedback type — the unit pin covers that one.
   { type: 'feedback', timestamp: '2026-07-06T12:00:00.000Z', data: { rating: 5 } }
 ];
 

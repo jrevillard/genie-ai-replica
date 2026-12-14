@@ -66,13 +66,15 @@ def _read_event(payload: str) -> tuple[list[dict], int, bool]:
     wait for a stream that is over — until the read timeout, throwing the
     whole answer away.
 
-    A body that is not JSON is an event the stream could not read: it is
-    counted, never guessed at. The count is what tells the operator the
-    framing is broken rather than the delivery truncated — an unread body
-    used to vanish without a trace (issue #2395).
+    A body that is not JSON is a PIECE of an event the stream could not
+    read: it is counted, never guessed at. The count is what tells the
+    operator the framing is broken rather than the delivery truncated — an
+    unread body used to vanish without a trace (issue #2395).
 
     A body that is empty, or that is JSON but not an object, is no event
-    at all: a keepalive, or a shape the stream skips. Neither is a loss.
+    at all: a keepalive, or a shape the stream skips. Neither is a loss —
+    but the second one stays in the pool, because it may be one piece of
+    an event whose other pieces are unreadable.
     """
     try:
         chunk = json.loads(payload)
@@ -97,6 +99,10 @@ def _read_event(payload: str) -> tuple[list[dict], int, bool]:
             continue
         if isinstance(piece, dict):
             chunks.append(piece)
+        else:
+            # Not an event, so not served and not counted — but it may be
+            # one piece of an event whose other pieces are unreadable.
+            unread.append(body)
     return chunks, _lost_events(unread), done
 
 
@@ -108,7 +114,10 @@ def _lost_events(unread: list[str]) -> int:
     — and the shortest run that parses IS that event (a JSON object
     cannot be a prefix of another one). A body that reconstructs nothing
     is one event of its own: two events merged into one payload and lost
-    are two lost events, not one."""
+    are two lost events, not one.
+
+    A run that parses into something that is not an object is no event: it
+    is not counted."""
     lost = 0
     index = 0
     while index < len(unread):
@@ -119,8 +128,8 @@ def _lost_events(unread: list[str]) -> int:
                 continue
             if isinstance(joined, dict):
                 lost += 1
-                index = end
-                break
+            index = end
+            break
         else:
             lost += 1
             index += 1

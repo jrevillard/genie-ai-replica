@@ -540,6 +540,50 @@ def test_two_cut_events_are_two_lost_events():
     assert "unread events: 2" in str(exc.value)
 
 
+def test_an_event_cut_into_three_pieces_is_one_lost_event():
+    """The count is the number of EVENTS, and an event can be cut into any
+    number of pieces: three pieces are ONE lost event, not two. A formula
+    on the number of bodies would say two here."""
+    cut = '{"choices": [{"delta": {"content": "a' + chr(10) + "b" + chr(10) + 'c"}}]}'
+    transport = _FakeStreamTransport(_sse([cut]))
+
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(transport, lambda t: None))
+
+    assert "unread events: 1" in str(exc.value)
+    assert "unread events: 2" not in str(exc.value)
+
+
+def test_a_piece_that_parses_as_a_non_object_belongs_to_its_event():
+    """A piece of an event that parses into a bare number is not an event
+    of its own — it is one piece of the event around it. The count must
+    not split one lost event into several."""
+    cut = '{"choices": [{"delta": {"content": "' + chr(10) + 't3x", "i":' + chr(10) + " 3" + chr(10) + "}}]}"
+    transport = _FakeStreamTransport(_sse([cut]))
+
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(transport, lambda t: None))
+
+    assert "unread events: 1" in str(exc.value)
+    assert "unread events: 3" not in str(exc.value)
+
+
+def test_the_trace_is_one_line_per_stream(caplog):
+    """Two lost events, one line: the trace names the loss of the stream,
+    it does not repeat itself per event."""
+    transport = _FakeStreamTransport(
+        _sse(["not-json", "not-json", _content_chunk("a", finish_reason="stop"), "[DONE]"])
+    )
+
+    with caplog.at_level(logging.INFO, logger="capabilities.adapters.vllm"):
+        turn, _ = asyncio.run(_collect(transport, lambda t: None))
+
+    assert turn.content == "a"
+    traces = [record for record in caplog.records if "unread events" in record.getMessage()]
+    assert len(traces) == 1
+    assert "unread events: 2" in traces[0].getMessage()
+
+
 def test_a_body_that_is_json_but_not_an_object_is_not_a_lost_event(caplog):
     """A body that is JSON but not an object carries no event: nothing was
     lost, so it is not counted. The count is the number of EVENTS the

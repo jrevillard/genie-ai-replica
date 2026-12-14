@@ -72,9 +72,10 @@ def _read_event(payload: str) -> tuple[list[dict], int, bool]:
     unread body used to vanish without a trace (issue #2395).
 
     A body that is empty, or that is JSON but not an object, is no event
-    at all: a keepalive, or a shape the stream skips. Neither is a loss —
-    but the second one stays in the pool, because it may be one piece of
-    an event whose other pieces are unreadable.
+    at all: a keepalive, or a shape the stream skips. Neither is a loss
+    on its own — but the second one stays in the pool, because it may be
+    one piece of an event whose other pieces are unreadable, and then it
+    is counted with them.
     """
     try:
         chunk = json.loads(payload)
@@ -83,7 +84,10 @@ def _read_event(payload: str) -> tuple[list[dict], int, bool]:
     else:
         return ([chunk] if isinstance(chunk, dict) else []), 0, False
     chunks: list[dict] = []
-    unread: list[str] = []
+    # The bodies that carried no event, with whether each one parsed on
+    # its own: a piece that did not is a piece of a delivery that could
+    # not be read, and that delivery is a lost event.
+    pool: list[tuple[str, bool]] = []
     done = False
     for raw in payload.split("\n"):
         body = raw.strip()
@@ -95,7 +99,7 @@ def _read_event(payload: str) -> tuple[list[dict], int, bool]:
         try:
             piece = json.loads(body)
         except ValueError:
-            unread.append(body)
+            pool.append((body, False))
             continue
         if isinstance(piece, dict):
             chunks.append(piece)
@@ -103,22 +107,24 @@ def _read_event(payload: str) -> tuple[list[dict], int, bool]:
             # Not an event, so not served and not counted on its own — but
             # it may be one piece of an event whose other pieces are
             # unreadable, and then it is counted with them.
-            unread.append(body)
-    return chunks, _lost_events(unread), done
+            pool.append((body, True))
+    return chunks, _lost_events(pool), done
 
 
-def _lost_events(unread: list[str]) -> int:
-    """The events the unread bodies carried.
+def _lost_events(pool: list[tuple[str, bool]]) -> int:
+    """The events the bodies of one payload carried that we could not read.
 
     The framing rules join an event's data lines with a newline the JSON
     never carried, so the bodies of ONE event concatenate into one object
     — and the shortest run that parses IS that event (a JSON object
-    cannot be a prefix of another one). A body that reconstructs nothing
+    cannot be a prefix of another one). A run that reconstructs nothing
     is one event of its own: two events merged into one payload and lost
     are two lost events, not one.
 
-    A run that parses into something that is not an object is no event: it
-    is not counted.
+    A run that parses into something that is not an object carries no
+    event — UNLESS one of its pieces did not parse on its own: then the
+    delivery could not be read at all, and an event payload that fails to
+    parse must leave a trace (issue #2395).
 
     The count is the number of events the stream could not read. It never
     falls below that number, and it can exceed it: a fragment that is
@@ -126,13 +132,13 @@ def _lost_events(unread: list[str]) -> int:
     event it was a piece of is counted as several lost ones."""
     lost = 0
     index = 0
-    while index < len(unread):
-        for end in range(index + 1, len(unread) + 1):
+    while index < len(pool):
+        for end in range(index + 1, len(pool) + 1):
             try:
-                joined = json.loads("".join(unread[index:end]))
+                joined = json.loads("".join(body for body, _ in pool[index:end]))
             except ValueError:
                 continue
-            if isinstance(joined, dict):
+            if isinstance(joined, dict) or not all(readable for _, readable in pool[index:end]):
                 lost += 1
             index = end
             break

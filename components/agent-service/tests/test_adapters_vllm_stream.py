@@ -585,6 +585,39 @@ def test_a_non_object_piece_beside_an_unreadable_body_is_not_counted(caplog):
     assert "unread events: 1" in traces[0].getMessage()
 
 
+def test_a_delivery_that_reconstructs_into_a_non_object_is_still_a_lost_event():
+    """The delivery could not be read: its pieces do not parse on their
+    own, and together they reconstruct a value that is not an object. It
+    is still one lost event: an event payload that fails to parse must
+    leave a trace (issue #2395) — a count of zero would send the operator
+    after the delivery."""
+    transport = _FakeStreamTransport(_sse(["nul" + chr(10) + "l"]))
+
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(transport, lambda t: None))
+
+    assert "unread events: 1" in str(exc.value)
+
+
+def test_only_the_unreadable_bodies_are_counted(caplog):
+    """Two unreadable bodies beside a non-object one: the count is the two
+    unreadable ones. A count that included the non-object body would say
+    three."""
+    transport = _FakeStreamTransport(
+        _sse(
+            ["[]" + chr(10) + "not-json" + chr(10) + "not-json-2", _content_chunk("a", finish_reason="stop"), "[DONE]"]
+        )
+    )
+
+    with caplog.at_level(logging.INFO, logger="capabilities.adapters.vllm"):
+        turn, _ = asyncio.run(_collect(transport, lambda t: None))
+
+    assert turn.content == "a"
+    traces = [record for record in caplog.records if "unread events" in record.getMessage()]
+    assert len(traces) == 1
+    assert "unread events: 2" in traces[0].getMessage()
+
+
 def test_the_trace_is_one_line_per_stream(caplog):
     """Two lost events, one line: the trace names the loss of the stream,
     it does not repeat itself per event."""

@@ -1334,6 +1334,23 @@ const testSuite = [
     expectedSql: `UPDATE users SET x = 1 WHERE a == 1`
   },
   {
+    description: '[#2671] a bare OPTIONS with no body is refused, not dropped (#2671 global review)',
+    // The leading region is no expression: an OPTIONS keyword there is
+    // the clause whatever follows it, and dropping it silently would let
+    // the write proceed without it.
+    aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users OPTIONS`,
+    expectedError: 'OPTIONS clause after an UPDATE target',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2671] an OPTIONS whose body is not an object is refused too (#2671 global review)',
+    aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users OPTIONS ignoreErrors`,
+    expectedError: 'OPTIONS clause after an UPDATE target',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
     description: '[#2672] the nested-FOR filters are parenthesized before the AND join (#2672)',
     // A bare AND join let an OR inside one filter leak into the next
     // (AND binds tighter): `a OR b AND c` is not `(a OR b) AND c`.

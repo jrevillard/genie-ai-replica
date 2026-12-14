@@ -71,7 +71,7 @@ def _write_catalog(tmp_path, extra_tools):
         *extra_tools,
     ]
     path = tmp_path / "tool-catalog-run-fs.json"
-    path.write_text(json.dumps({"version": 1, "tools": entries}), encoding="utf-8")
+    path.write_text(json.dumps({"version": 2, "tools": entries}), encoding="utf-8")
     return path
 
 

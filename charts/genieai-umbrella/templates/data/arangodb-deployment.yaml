@@ -64,6 +64,16 @@ metadata:
     {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "data-arangodb") | nindent 4 }}
     genieai.io/data-tier: arangodb
 spec:
+  # No `spec.labels` here (issue #2454): the data tier's NetworkPolicy
+  # rows name the peer by the label the OPERATOR stamps on every member
+  # pod (`app: arangodb`), so the rule selects the data tier instead of
+  # admitting every destination on the port. The operator's own stamp is
+  # the one the chart can rely on:
+  # `labelsMode` speaks the operator's lowercase vocabulary
+  # (`disabled|append|replace`), and a spelling it does not know is
+  # SILENTLY IGNORED (its patch switch has no default case), so a label
+  # this CR propagates can reach no pod at all — and a NetworkPolicy
+  # that selects nothing admits nothing.
   mode: Single
   # Hardcoded `library/arangodb:3.12.14` (no registry prefix) — neither
   # registry mirror carries this image (the legacy UNICC mirror nor the
@@ -133,6 +143,8 @@ metadata:
     {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "data-arangodb") | nindent 4 }}
     genieai.io/data-tier: arangodb
 spec:
+  # The peer labels the data tier's NetworkPolicy rows select (issue
+  # #2454) — see the Single branch above.
   mode: Cluster
   # Hardcoded `library/arangodb:3.12.14` (no registry prefix) — see
   # the `Single` branch above for the mirror-coverage rationale.

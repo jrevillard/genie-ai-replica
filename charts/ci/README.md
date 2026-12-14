@@ -46,6 +46,17 @@ only shows for one host shape (a DNS name with dots, an explicit port, an
 IP literal — which changes the derived egress ipBlock) was covered in one
 job and missing from the other.
 
+## The agent's GPU peer is a NAMED CIDR
+
+`render-agent-flags` carries `opea.gpu.allowedCIDRs={203.0.113.0/24}` —
+the documentation range (RFC 5737), never a routable address. The
+agent's NetworkPolicy refuses a GPU peer it cannot NAME (a NetworkPolicy
+cannot express a hostname, so a DNS node host with no allowed CIDRs
+would render a rule admitting every destination on the port — issue
+#2454). The CI's GPU host is a DNS name, so every render that enables
+the agent tier must name the peer, and the flag file is where they all
+pick it up (each of them reads it).
+
 ## The API versions the renders declare
 
 `--api-versions <group>/<version>/<Kind>` — one line per operator-owned

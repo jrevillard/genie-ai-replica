@@ -311,12 +311,14 @@ def _catalog_entry(name, source="mcp", server="scheduler", tool=None):
         "scopes": [],
         # A DISCOVERED tool's kind is the deployment's declaration.
         "kind": "fact",
+        # ... and so is where its scannable text lives.
+        "text_fields": [],
     }
 
 
 def _write(tmp_path, tools):
     path = tmp_path / "tool-catalog.json"
-    path.write_text(json.dumps({"version": 1, "tools": tools}), encoding="utf-8")
+    path.write_text(json.dumps({"version": 2, "tools": tools}), encoding="utf-8")
     return path
 
 
@@ -328,6 +330,7 @@ def test_a_discovered_server_scoped_entry_is_accepted(tmp_path):
         path,
         served_names={"mcp": frozenset({"list_slots"})},
         ceiling=CEILING,
+        egress_classes={"mcp": McpToolSource.egress_classes},
         server_scoped_sources=frozenset({"mcp"}),
     )
     assert catalog.entry("list_slots") is not None
@@ -342,6 +345,7 @@ def test_an_undiscovered_server_scoped_tool_costs_the_entry(tmp_path, caplog):
             path,
             served_names={"mcp": frozenset()},
             ceiling=CEILING,
+            egress_classes={"mcp": McpToolSource.egress_classes},
             server_scoped_sources=frozenset({"mcp"}),
         )
     assert catalog.entries == ()

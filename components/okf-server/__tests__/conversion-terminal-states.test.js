@@ -152,9 +152,11 @@ describe('conversion sweep vocabulary', () => {
 
     it('writes the failed-record vocabulary — a failed record carries NO summary', async () => {
       // The sweep is ONE AQL statement and cannot call failedConversionRecord,
-      // so it spells the vocabulary's fields out. A failed record carries no
-      // result: without `summary: null` the previous run's counts survive
-      // beside the failure and the Studio reads "import failed" next to them.
+      // so it carries the vocabulary as a BOUND record (#2554: ONE vocabulary,
+      // TWO writers — the sweep and the read-path self-heal). A failed record
+      // carries no result: without `summary: null` the previous run's counts
+      // survive beside the failure and the Studio reads "import failed" next
+      // to them.
       const captured = [];
       const db = {
         query: jest.fn(async (aql, bind) => {
@@ -166,10 +168,16 @@ describe('conversion sweep vocabulary', () => {
 
       await withMockedDb(db);
 
-      const { aql } = wholesaleOf(captured);
-      expect(aql).toMatch(/summary: null/);
-      expect(aql).toMatch(/code: 'CONVERSION_FAILED'/);
-      expect(aql).toMatch(/status: 'failed'/);
+      const { aql, bind } = wholesaleOf(captured);
+      expect(aql).toMatch(/MERGE\(r\.conversion, @failure\)/);
+      expect(bind.failure).toMatchObject({
+        status: 'failed',
+        stage: 'failed',
+        code: 'CONVERSION_FAILED',
+        summary: null
+      });
+      expect(bind.failure.error).toEqual(expect.any(String));
+      expect(bind.failure.finished_at).toEqual(expect.any(String));
     });
 
     it('selects by exclusion (NOT IN terminal), never by enumerating active states', async () => {

@@ -225,6 +225,9 @@ function releaseConversion(repoId, settle) {
 // belongs to a live holder and is left alone.
 const LEASE_HEARTBEAT_MS = runLease.leaseHeartbeatMs();
 const LEASE_FRESH_MS = runLease.leaseFreshMs();
+/** The carrier the conversion slot's lease rides on (the vocabulary's
+ * name for it — the writer and the reader of the lease cannot drift). */
+const CONVERSION_LEASE_FIELD = runLease.LEASE_FIELD.CONVERSION;
 
 /** The repositories this process is converting: the reservation registry
  * (the crawl and documents paths) plus the zip imports (which take no
@@ -238,24 +241,42 @@ function leasedRepoIds() {
 }
 
 /**
- * Every lease write this process issues goes through ONE chain, so the
- * writes land in the order they were issued. A release that landed BEFORE
- * the stamp would find no lease (its own-instance predicate matches
- * nothing), write nothing, and leave the stamp to write a FRESH lease on a
- * record nobody converts any more: for a whole window a peer's claim on
- * that repository is refused, and the peer's run runs UNLEASED.
+ * The lease write chains, ONE PER REPOSITORY (#2633).
+ *
+ * WHY PER REPOSITORY: the chain was PROCESS-GLOBAL, so one slow or hung
+ * write (an Arango write-write conflict, a query running to the client's
+ * 60 s request timeout) suspended the renewal of EVERY lease in the pod —
+ * not just that repository's. With the shipped defaults (a 10 s beat, a
+ * 60 s window) a stall that begins just after a refresh lets the leases
+ * expire, and a peer replica reaps live work — the failure the lease
+ * exists to prevent.
+ *
+ * THE ORDERING IS KEPT, PER REPOSITORY: a repository's stamp, release and
+ * renewal keep their order (a release that landed BEFORE the stamp would
+ * leave a FRESH lease behind on a record nobody converts any more, and a
+ * renewal that landed after the release would renew the lease the release
+ * had just cleared). Another repository's stuck write no longer holds
+ * them.
  */
-let leaseWriteChain = Promise.resolve();
+const leaseWriteChains = new Map();
 
 /**
- * Queue a lease write behind the ones already issued.
+ * Queue a lease write behind the ones already issued FOR THAT REPOSITORY.
+ * @param {string} repoId - the repository the write belongs to
  * @param {Function} write - the write to run (it may reject: the chain
  *   carries on either way)
  * @returns {Promise} resolved when the write settled
  */
-function queueLeaseWrite(write) {
-  leaseWriteChain = leaseWriteChain.then(write).catch(() => {});
-  return leaseWriteChain;
+function queueLeaseWrite(repoId, write) {
+  const previous = leaseWriteChains.get(repoId) || Promise.resolve();
+  const next = previous.then(write).catch(() => {});
+  leaseWriteChains.set(repoId, next);
+  // The entry leaves when the chain settles and nothing queued behind it:
+  // a repository nobody converts leaves no chain behind.
+  next.then(() => {
+    if (leaseWriteChains.get(repoId) === next) leaseWriteChains.delete(repoId);
+  });
+  return next;
 }
 
 /**
@@ -268,23 +289,15 @@ function queueLeaseWrite(write) {
  */
 function stampConversionLease(repoId) {
   if (!repoId) return;
-  queueLeaseWrite(() =>
+  queueLeaseWrite(repoId, () =>
     getDb()
       .then((db) =>
-        db.query(
-          `LET doc = DOCUMENT(${COLLECTION}, @repo_id)
-         FILTER doc != null
-         FILTER doc.conversion_liveness == null || doc.conversion_liveness.at == null
-          || doc.conversion_liveness.instance == null || doc.conversion_liveness.instance == @instance
-          || doc.conversion_liveness.at <= @staleBefore
-         UPDATE doc WITH { conversion_liveness: { instance: @instance, at: @at } } IN ${COLLECTION}`,
-          {
-            repo_id: repoId,
-            instance: runLease.LEASE_INSTANCE,
-            at: new Date().toISOString(),
-            staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS)
-          }
-        )
+        db.query(runLease.leaseClaimAql(COLLECTION, CONVERSION_LEASE_FIELD), {
+          repo_id: repoId,
+          instance: runLease.LEASE_INSTANCE,
+          at: new Date().toISOString(),
+          staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS)
+        })
       )
       .catch((err) => logger.warn('Conversion lease stamp failed (non-fatal)', { repo_id: repoId, error: err.message }))
   );
@@ -306,16 +319,13 @@ function releaseConversionLease(repoId) {
   if (leasedRepoIds().includes(repoId)) return; // a sibling run still holds the slot
   // Queued behind the stamp: the release must not land before it (see the
   // chain's note above).
-  queueLeaseWrite(() =>
+  queueLeaseWrite(repoId, () =>
     getDb()
       .then((db) =>
-        db.query(
-          `LET doc = DOCUMENT(${COLLECTION}, @repo_id)
-         FILTER doc != null
-         FILTER doc.conversion_liveness != null && doc.conversion_liveness.instance == @instance
-         UPDATE doc WITH { conversion_liveness: null } IN ${COLLECTION}`,
-          { repo_id: repoId, instance: runLease.LEASE_INSTANCE }
-        )
+        db.query(runLease.leaseDocReleaseAql(COLLECTION, CONVERSION_LEASE_FIELD), {
+          repo_id: repoId,
+          instance: runLease.LEASE_INSTANCE
+        })
       )
       .catch((err) =>
         logger.warn('Conversion lease release failed (non-fatal)', { repo_id: repoId, error: err.message })
@@ -325,34 +335,38 @@ function releaseConversionLease(repoId) {
 
 let leaseTimer = null;
 
+/**
+ * The repositories whose renewal is already QUEUED. A second renewal for
+ * the same repository would stamp the same lease again: the pending one
+ * stamps the CURRENT instant when it lands, so the beat that follows it
+ * has nothing to add. Without this, a repository whose write is stuck
+ * accumulates one pending renewal per beat — a burst of writes on a
+ * repository whose lease has meanwhile expired.
+ */
+const renewalPending = new Set();
+
 /** Start the lease heartbeat (one per process, while conversions run). */
 function ensureLeaseHeartbeat() {
   if (leaseTimer) return;
   leaseTimer = setInterval(() => {
-    // Queued behind the writes already issued, so the renewal never lands
-    // after a release that cleared the lease it was meant to renew.
-    queueLeaseWrite(() => {
-      const repos = leasedRepoIds();
-      if (!repos.length) return null;
-      return getDb()
-        .then((db) =>
-          db.query(
-            `FOR r IN ${COLLECTION}
-             FILTER r._key IN @repos
-             FILTER r.conversion_liveness == null || r.conversion_liveness.at == null
-               || r.conversion_liveness.instance == null || r.conversion_liveness.instance == @instance
-               || r.conversion_liveness.at <= @staleBefore
-           UPDATE r WITH { conversion_liveness: { instance: @instance, at: @at } } IN ${COLLECTION}`,
-            {
-              repos,
+    // ONE renewal per repository, on THAT repository's chain: the renewal
+    // is ordered behind its own writes and behind nothing else (#2633).
+    for (const repoId of leasedRepoIds()) {
+      if (renewalPending.has(repoId)) continue;
+      renewalPending.add(repoId);
+      queueLeaseWrite(repoId, () =>
+        getDb()
+          .then((db) =>
+            db.query(runLease.leaseRenewAql(COLLECTION, CONVERSION_LEASE_FIELD), {
+              repos: [repoId],
               instance: runLease.LEASE_INSTANCE,
               at: new Date().toISOString(),
               staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS)
-            }
+            })
           )
-        )
-        .catch(() => {});
-    });
+          .catch(() => {})
+      ).then(() => renewalPending.delete(repoId));
+    }
   }, LEASE_HEARTBEAT_MS);
   leaseTimer.unref();
 }
@@ -675,7 +689,8 @@ function warnForeignClose(repoId, path, outcome) {
  * vocabulary (failedConversionRecord): status, stage, error, code and
  * `summary: null` — a failed record carries no result, so the previous
  * run's counts must not survive beside the failure. The sweep is ONE AQL
- * statement and cannot call the helper, so its fields are spelled out here.
+ * statement, so it carries that vocabulary as a BOUND payload (@failure —
+ * `interruptedRecord`) instead of spelling the fields out in the statement.
  */
 async function sweepInterruptedOnce() {
   await closeArmedStrands();
@@ -709,31 +724,162 @@ async function sweepInterruptedOnce() {
 }
 
 /**
+ * The INTERRUPTED-record vocabulary — the record a stranded conversion is
+ * closed with. ONE vocabulary, TWO writers: the sweep (the whole
+ * collection) and the read-path self-heal (the record a read found). They
+ * say the same thing about the same event, so they say it in ONE place.
+ *
+ * The record is the file's OWN failed-record vocabulary (failedConversionRecord)
+ * with the interruption as its cause: the same fields, so a failure the
+ * sweep writes and a failure the heal writes are one shape — a field
+ * added to the vocabulary reaches both.
+ *
+ * @returns {object} the failure record
+ */
+function interruptedRecord() {
+  return failedConversionRecord(
+    new Error('interrupted — the holder stopped renewing its lease (a restart or a crash) — start the conversion again')
+  );
+}
+
+/**
+ * The STRANDED-close statement — the AQL that closes a conversion record
+ * whose holder is gone. ONE statement, TWO lease rules: the sweep reaps
+ * on the broader rule (a lease NOBODY holds) and the read-path self-heal
+ * on its own (a lease that names a holder and an instant, aged). The
+ * records they may touch and the payload they write are the same, so they
+ * are stated ONCE and only the lease rule differs.
+ *
+ * @param {string[]} leaseClauses - the FILTER lines that state the lease
+ *   rule (the sweep's own, or the read path's)
+ * @returns {string} the AQL
+ */
+function closeStrandedAql(leaseClauses) {
+  return `
+      FOR r IN ${COLLECTION}
+        FILTER r.conversion != null
+          && r.conversion.status != null
+          && r.conversion.status NOT IN @terminal
+        ${leaseClauses.join('\n        ')}
+        UPDATE r WITH { conversion: MERGE(r.conversion, @failure) } IN ${COLLECTION}
+    `;
+}
+
+/**
  * The strands sweep itself: every non-terminal record whose lease is NOT
  * fresh. It is safe at any time — a live peer's record carries a fresh
  * lease and is skipped, and so does this process's own run.
  */
 async function sweepStrands() {
   const db = await getDb();
-  await db.query(
-    `
-      FOR r IN ${COLLECTION}
-        FILTER r.conversion != null
-          && r.conversion.status != null
-          && r.conversion.status NOT IN @terminal
-        FILTER r.conversion_liveness == null || r.conversion_liveness.at == null
-          || r.conversion_liveness.instance == null || r.conversion_liveness.at <= @staleBefore
-        UPDATE r WITH { conversion: MERGE(r.conversion, {
-        status: 'failed',
-        stage: 'failed',
-        error: 'interrupted — the holder stopped renewing its lease (a restart or a crash) — start the conversion again',
-        code: 'CONVERSION_FAILED',
-        summary: null,
-        finished_at: DATE_ISO8601(DATE_NOW())
-      })} IN ${COLLECTION}
-    `,
-    { terminal: TERMINAL_STATES, staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS) }
-  );
+  await db.query(closeStrandedAql([`FILTER ${runLease.leaseReapPredicate('r', CONVERSION_LEASE_FIELD)}`]), {
+    terminal: TERMINAL_STATES,
+    staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS),
+    failure: interruptedRecord()
+  });
+}
+
+/**
+ * When the last read-path heal pass ran (0 = never). The heal is a
+ * write over the whole collection, so it is bounded to one pass per
+ * freshness window per process.
+ */
+let lastHealAt = 0;
+
+/**
+ * The READ-PATH self-heal (#2554) — close the conversion records whose
+ * holder stopped renewing its lease.
+ *
+ * WHY IT EXISTS: a pod that dies mid-run leaves a conversion record
+ * non-terminal. The sweep closes it — but on its own tick, and only while
+ * this process holds no conversion at all — so the Studio's Building card
+ * can sit on a conversion that no worker owns for a whole freshness window,
+ * and on a busy pod for as long as that conversion runs.
+ *
+ * IT IS SELF-SUFFICIENT (#2554's second review): it does NOT read the
+ * documents the caller's read returned. The route that carries the
+ * dashboard's poll answers 304 BEFORE the body is produced (the
+ * catalogue's marker is the validator), and a stranded record changes
+ * nothing — so the marker stays fresh, the poll answers 304, and a heal
+ * that rode the body would never run on the poll that matters.
+ *
+ * IT IS BOUNDED: the close is a WRITE over the whole collection, so a
+ * pass that SUCCEEDS runs at most once per freshness window per process.
+ * A read that lands inside the window leaves the strand where it is and a
+ * later read (or the sweep) closes it — the strand is at least a freshness
+ * window old already, so the card flips within one more window. A pass
+ * that FAILS releases the window, so an unhealthy database is retried on
+ * the next read rather than being waited out.
+ *
+ * THE RULE (the read path's own rule — it differs from the sweep's by the
+ * absent-lease case):
+ *   - the record is NOT terminal (a terminal record is a finished run);
+ *   - this process does NOT hold the repository — the sweep's own gate,
+ *     per record: a live run here is never reaped;
+ *   - the lease names a holder that STOPPED RENEWING it: the lease is
+ *     present and older than the freshness window;
+ *   - the lease's LAST RENEWAL is not older than the record's own run
+ *     start: the lease's instant is not older than the record's
+ *     `started_at`. A lease frozen BEFORE that belongs to an EARLIER
+ *     period of the slot — the run that owns the record took the record
+ *     after it, so the lease it would be judged by is not its own — and
+ *     closing it would kill a run the lease says nothing about. Such a
+ *     record is left to the sweep, whose rule is broader.
+ *
+ * WHAT THE LAST CLAUSE DOES NOT PROVE: it does not prove that the lease
+ * belongs to the run that owns the record. The lease carries the holder
+ * and the instant of its last RENEWAL — not a run token — and the record
+ * carries the run's `started_at` but no holder. So a live run that was
+ * refused the slot (#2605) can sit under a foreign lease, and the read
+ * path cannot tell that lease from the run's own: the residual is filed
+ * as #2700. The sweep, which reaps on a broader rule, has the same
+ * exposure — the read path is narrower (a present, aged lease only) and
+ * rarer (once per window), not a new class of harm.
+ *
+ * A lease that is FRESH — this process's or a peer's — belongs to a live
+ * holder, and the record is left alone. So is a record whose lease is
+ * ABSENT: a missing lease does not say the holder died (a peer replica's
+ * run can be unleased — the slot's lease was released while the peer's run
+ * continued, #2605), and a read that closed such a record would kill a
+ * conversion that is really running. The sweep reaps those, as it did
+ * before — it runs rarely and only while this process is idle.
+ *
+ * THE OUTCOME is the sweep's own: the record is merged with the SAME
+ * failure vocabulary (`interruptedRecord`), in the SAME shape (one MERGE,
+ * one payload) — the two writers write one record.
+ */
+async function healStrandedConversions() {
+  // The window guard: one pass per freshness window per process. The
+  // stamp is taken BEFORE the write, so two concurrent reads do not both
+  // run the pass; a failed pass releases it, so the next read retries.
+  const now = Date.now();
+  if (lastHealAt && now - lastHealAt < LEASE_FRESH_MS) return;
+  lastHealAt = now;
+  try {
+    // The connection is taken INSIDE the guard's try: a database that
+    // cannot be reached must release the window too, or the heal would
+    // stay silent for a whole window over a transient outage.
+    const db = await getDb();
+    await db.query(
+      closeStrandedAql([
+        'FILTER r._key NOT IN @held',
+        `FILTER ${runLease.leaseStalePredicate('r', CONVERSION_LEASE_FIELD)} && r.${CONVERSION_LEASE_FIELD}.at >= r.conversion.started_at`
+      ]),
+      {
+        terminal: TERMINAL_STATES,
+        staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS),
+        // The repositories THIS process converts: a live run here is never
+        // reaped, whatever its lease says (the sweep's own gate).
+        held: leasedRepoIds(),
+        failure: interruptedRecord()
+      }
+    );
+  } catch (err) {
+    // A write that fails leaves the strand where it is: the next read
+    // tries again, and the sweep closes it in the meantime.
+    lastHealAt = 0;
+    logger.warn('Stranded conversion close failed (non-fatal) — the next read retries it', { error: err.message });
+  }
 }
 
 let resweepTimer = null;
@@ -1657,5 +1803,8 @@ module.exports = {
   // reserve the conversion slot, so the sweep's idle gate needs this to see
   // a live import before it re-runs the whole-collection form.
   beginZipRun,
-  endZipRun
+  endZipRun,
+  // The READ-PATH self-heal (#2554): the repository read path closes the
+  // conversion records whose holder is gone, on the read that finds them.
+  healStrandedConversions
 };

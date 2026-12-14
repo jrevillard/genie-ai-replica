@@ -30,33 +30,21 @@ jest.mock('@/services/repoOkfService', () => ({
 }));
 
 const mockOpsLifecycle = jest.fn().mockResolvedValue({ ok: true });
-const mockOpsDelete = jest.fn().mockResolvedValue({ status: 'deleted' });
 const mockOpsVersions = jest
   .fn()
   .mockResolvedValue([{ bundle_version: 1, okf_tag: 'okf:v1', trigger: 'publish', concept_count: 2 }]);
 
-jest.mock('@/services/okfRepoOps', () => {
-  // BOTH surfaces: components import .default; the store's ensureServices()
-  // requires the NAMESPACE (no .default) and uses the named exports.
-  // The REAL module is spread in (#1523): the pure predicates (isBuilding,
-  // isRedraining, isLabelsStale) run for real — the building UI reacts to
-  // REAL shapes with no hand mirror to drift — and only the I/O exports
-  // the mounted stack reaches are overridden.
-  const impl = {
-    ...jest.requireActual('@/services/okfRepoOps'),
+jest.mock('@/services/okfRepoOps', () =>
+  require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps({
     exportRepoZip: jest.fn().mockResolvedValue('demo-v1.zip'),
     lifecycle: mockOpsLifecycle,
-    deleteRepo: mockOpsDelete,
+    deleteRepo: jest.fn().mockResolvedValue({ status: 'deleted' }),
     listVersions: mockOpsVersions,
     // Subject Areas load from the Knowledge Hierarchy — canned for the
     // dashboard mount (no network in jsdom).
     loadSubjectAreaOptions: jest.fn().mockResolvedValue([{ value: 'Water Supply', label: 'Water Supply' }])
-  };
-  delete impl.default; // the namespace's own bundle — impl IS the default now
-  // default LAST: impl carries the actual's own `default` key from the
-  // spread, and a trailing `...impl` would put the REAL module back.
-  return { __esModule: true, ...impl, default: impl };
-});
+  })
+);
 
 const okfRepoOps = require('@/services/okfRepoOps').default;
 const repoOkfService = require('@/services/repoOkfService').default;

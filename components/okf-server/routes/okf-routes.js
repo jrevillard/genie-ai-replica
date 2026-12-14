@@ -7,6 +7,7 @@ const { requireScope, requireRepoScope } = require('../middleware/require-scope'
 const { requireRole } = require('../middleware/require-role');
 const retrievalConfigController = require('../controllers/retrieval-config-controller');
 const authzResolverController = require('../controllers/authz-resolver-controller');
+const { derivationRateLimit } = require('../middleware/derivation-rate-limit');
 const { withSpan } = require('../shared-lib/tracing');
 
 // Auth on all OKF API routes (per-route via router.use, NOT global):
@@ -206,7 +207,11 @@ servingReads.use(requireScope('read', { allowScopelessWhenOpen: true }));
  *             counter), like the card's own bundle_version.
  */
 servingReads.get('/retrieval-config', retrievalConfigController.getRetrievalConfig);
-servingReads.get('/authz/graphs', authzResolverController.getGraphs);
+// #2629 — the derivation's own budget rides THE ROUTE (after the router's
+// authenticate, so it counts only authenticated spend and keys on the
+// verified subject): the surface limit exempts this path, and a
+// shared-bucket ceiling here is what refused fleet-scale runs (#2486).
+servingReads.get('/authz/graphs', derivationRateLimit, authzResolverController.getGraphs);
 // CAP-2 (chat-source resolution, 2026-11-04): the concept CONTENT read is a
 // serving read — the citizen's citation card opens what the answer grounded
 // on, under the same default-open posture as retrieval. Registering it HERE

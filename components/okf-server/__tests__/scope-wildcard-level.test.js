@@ -47,6 +47,10 @@ jest.mock('../services/repository-service', () => ({
   getById: jest.fn().mockResolvedValue(null),
   list: jest.fn().mockResolvedValue({ items: [], next_cursor: null }),
   catalogueVersion: jest.fn().mockResolvedValue({ catalogue_version: 'cv-1' }),
+  // #2554 — the read-path self-heal: the list route closes the stranded
+  // conversion records BEFORE the catalogue's marker is compared, so a
+  // dashboard's poll cannot answer 304 over a record nobody owns.
+  healStrandedConversions: jest.fn().mockResolvedValue(null),
   RepoError: class RepoError extends Error {
     constructor(code, message, status) {
       super(message);

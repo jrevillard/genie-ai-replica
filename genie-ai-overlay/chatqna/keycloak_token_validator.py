@@ -20,10 +20,15 @@ logger = logging.getLogger("GENIE.AI_CHATQNA")
 
 class JwksUnavailableError(Exception):
     """
-    Keycloak JWKS endpoint is unreachable and no cached keys are
-    available. Distinct from a bad-token 401 so the route layer can
-    surface IdP outages as 503 Service Unavailable rather than masking
-    them as client 401s.
+    Keycloak JWKS endpoint is unreachable — so the realm's current key set
+    is unknown. Distinct from a bad-token 401 so the route layer can
+    surface IdP outages as 503 Service Unavailable rather than masking them
+    as client 401s.
+
+    Raised in two cases: the fetch failed and no cached key set exists at
+    all (nothing can be served), and the FORCED refetch a kid miss needs
+    failed — there the cached set EXISTS but cannot answer the question it
+    was asked, because the realm it would speak for could not be reached.
     """
 
 
@@ -73,6 +78,16 @@ _JWKS_CACHE_TTL = 300  # 5 minutes
 # Keycloak GET — a fetch storm against the identity provider.
 _JWKS_FORCE_REFETCH_COOLDOWN = 10.0  # seconds
 _jwks_forced_at: float = 0.0
+# The failure that left the realm's CURRENT key set UNCONFIRMED: the last
+# fetch FAILED — or its answer was unusable — so nothing the realm would
+# say about a kid can be trusted. The cached set keeps serving the requests
+# whose key it DOES carry — but a kid it does NOT carry cannot be refused
+# on its word: the question went to an identity provider that could not
+# answer it, and an IdP outage is never a bad token (#2565). EMPTY means no
+# failure stands: the last fetch attempt did not fail — an earlier failure
+# a later success cleared leaves no trace — and an answer carrying no
+# usable key is a different shape (#2704).
+_jwks_failure: str = ""
 # One lock per running event loop. ``asyncio.Lock`` binds to whichever loop
 # created it; pytest-asyncio spawns a fresh loop per test, so a module-level
 # lock breaks across the second test. Key by ``id(loop)`` to stay portable.
@@ -107,11 +122,22 @@ async def _fetch_jwks(force: bool = False):
     inside the window, the cached set answers (the caller's kid miss
     stands) and no GET reaches Keycloak. Bar an in-window rotation: the
     miss then stands until the window lapses, still bounded.
+
+    The FORCED path exists to ANSWER a kid miss, so it must not answer it
+    with a set the realm could not confirm: when the realm is unreachable,
+    the forced fetch raises the typed outage instead of serving the cached
+    set (which cannot say whether it carries the kid) — an IdP outage is
+    never a bad token (#2565). The NORMAL path keeps serving the warm set
+    across the outage: the requests whose key it DOES carry keep
+    validating.
     """
-    global _jwks_keys, _jwks_fetched_at, _jwks_forced_at
+    global _jwks_keys, _jwks_fetched_at, _jwks_forced_at, _jwks_failure
 
     now = datetime.now(UTC).timestamp()
     # Fast path: cached and still fresh → return without taking the lock.
+    # The failure marker is untouched here: the warm set keeps serving the
+    # keys it carries, and the marker is read only where a kid miss asks
+    # the realm (the forced path).
     if not force and _jwks_keys and (now - _jwks_fetched_at) < _JWKS_CACHE_TTL:
         return _jwks_keys
 
@@ -130,6 +156,13 @@ async def _fetch_jwks(force: bool = False):
                 # answers from the cache and the kid miss stands. Barring a
                 # rotation INSIDE the window: the miss then stands until
                 # the window lapses — still bounded.
+                if _jwks_failure:
+                    # The fetch inside the window FAILED: the realm could
+                    # not be reached, so the cached set is UNCONFIRMED and
+                    # cannot say whether it carries the kid this miss asks
+                    # about. The typed outage (#2565), never a bad-token 401
+                    # — an identity-provider outage is not a bad token.
+                    raise JwksUnavailableError(_jwks_failure)
                 return _jwks_keys
             _jwks_forced_at = now
 
@@ -142,6 +175,18 @@ async def _fetch_jwks(force: bool = False):
                 response = await client.get(jwks_uri)
                 response.raise_for_status()
                 keys = response.json().get("keys", [])
+                # The realm ANSWERED: it is reachable, so the transport is
+                # fine again and the failure marker is cleared — only a
+                # successful FETCH clears it, never the freshness fast path
+                # (which serves the cached set without asking the realm).
+                # What the answer says about the KEYS is another matter: an
+                # answer carrying NO key at all leaves the realm's current
+                # key set unknown, and the fleet does not track that shape
+                # yet (#2704) — the cached set keeps serving below, exactly
+                # as before this change. (An answer whose keys are present
+                # but unusable replaces the cached set and re-arms its TTL —
+                # pre-existing behaviour, and #2704's business too.)
+                _jwks_failure = ""
                 if not keys:
                     # An empty answer is NOT a refresh: it must not replace
                     # the cached set. An empty cache never satisfies the
@@ -156,6 +201,20 @@ async def _fetch_jwks(force: bool = False):
                 logger.info(f"JWKS refreshed from {jwks_uri} ({len(_jwks_keys)} keys)")
                 return _jwks_keys
         except Exception as e:
+            # The realm could not be reached (or could not answer): its
+            # CURRENT key set is unknown. The cached set keeps serving the
+            # requests whose key it DOES carry — but it cannot answer a kid
+            # miss, because the question went to an identity provider that
+            # could not answer it.
+            _jwks_failure = str(e) or type(e).__name__
+            if force:
+                # The FORCED refetch exists to ANSWER a kid miss, and an
+                # unreachable realm cannot answer it: serving the cached set
+                # here would refuse a bearer the realm may in fact serve —
+                # the exact misreading #2508/#2565 forbids. The typed outage
+                # (503 at the route layer), never a bad-token 401.
+                logger.warning(f"Forced JWKS refetch failed: {e}")
+                raise JwksUnavailableError(_jwks_failure) from e
             if _jwks_keys:
                 logger.warning(f"JWKS refresh failed, using cached keys: {e}")
                 return _jwks_keys
@@ -165,7 +224,7 @@ async def _fetch_jwks(force: bool = False):
             # The previous None-return made both cases surface as the
             # same 'Token validation failed' 401, masking Keycloak
             # outages from operator dashboards.
-            raise JwksUnavailableError(str(e)) from e
+            raise JwksUnavailableError(_jwks_failure) from e
 
 
 def _find_key(keys, kid):

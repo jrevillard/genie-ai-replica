@@ -219,6 +219,18 @@ describe('access-controller.putAccess — the restriction toggle (6-1c)', () => 
 });
 
 describe('access-controller.grantAccess — the three shapes', () => {
+  // The repository's ACCESS VERSION, and the contract every access write
+  // carries: the version MOVES, and it is a non-empty string.
+  const version = async () => (await mockDb.collection('okf_repositories').document(REPO)).access_version;
+  const expectVersionMoved = async (before) => {
+    const after = await version();
+    expect(before).toEqual(expect.any(String));
+    expect(before.length).toBeGreaterThan(0);
+    expect(after).toEqual(expect.any(String));
+    expect(after.length).toBeGreaterThan(0);
+    expect(after).not.toBe(before);
+  };
+
   test('usernames[] grants found users and 404s only when NOTHING was granted', async () => {
     kc.findUserByUsername.mockImplementation(async (u) => (u === 'ghost' ? null : { id: 'u1', username: u }));
     const { res } = await drive(controller.grantAccess, {
@@ -249,11 +261,17 @@ describe('access-controller.grantAccess — the three shapes', () => {
   // moved.
   test('#2498 — a grant bumps the repository ACCESS VERSION', async () => {
     kc.findUserByUsername.mockResolvedValue({ id: 'u1', username: 'alice' });
+    // MOVEMENT, not PRESENCE: the other replica's caches compare the
+    // version they last saw with the one on the doc, so a stamp that
+    // never moves leaves every replica answering with the state before
+    // the write. Movement needs TWO versions to compare: the first grant
+    // is the baseline, the second the write under test.
+    const baseline = await drive(controller.grantAccess, { body: { usernames: ['alice'], level: 'admin' } });
+    expect(baseline.res.statusCode).toBe(200);
+    const before = await version();
     const { res } = await drive(controller.grantAccess, { body: { usernames: ['alice'], level: 'admin' } });
     expect(res.statusCode).toBe(200);
-    const repo = await mockDb.collection('okf_repositories').document(REPO);
-    expect(repo.access_version).toEqual(expect.any(String));
-    expect(repo.access_version.length).toBeGreaterThan(0);
+    await expectVersionMoved(before);
   });
 
   test('#2498 — EVERY access write bumps a version that MOVES', async () => {
@@ -263,8 +281,6 @@ describe('access-controller.grantAccess — the three shapes', () => {
     kc.ensureRole.mockResolvedValue({ id: 'role-1', name: 'okf:t:' + REPO + ':read' });
     kc.ensureGroup.mockResolvedValue({ id: 'g1', name: 'curators' });
     kc.findGroupByName.mockResolvedValue({ id: 'g1', name: 'curators' });
-    const version = async () => (await mockDb.collection('okf_repositories').document(REPO)).access_version;
-
     const versions = [];
     await drive(controller.grantAccess, { body: { usernames: ['alice'], level: 'admin' } });
     versions.push(await version());
@@ -286,12 +302,15 @@ describe('access-controller.grantAccess — the three shapes', () => {
   test('#2498 — a revoke bumps the ACCESS VERSION too', async () => {
     kc.findUserByUsername.mockResolvedValue({ id: 'u1', username: 'alice' });
     kc.userScopes.mockReturnValue(['okf:t:' + REPO + ':admin']);
-    const before = (await mockDb.collection('okf_repositories').document(REPO)).access_version;
+    // The baseline is the version the GRANT left behind: comparing
+    // against a repository that carries no version yet (undefined) would
+    // be satisfied by a stamp that never moves.
+    const baseline = await drive(controller.grantAccess, { body: { usernames: ['alice'], level: 'admin' } });
+    expect(baseline.res.statusCode).toBe(200);
+    const before = await version();
     const { res } = await drive(controller.revokeAccess, { body: { usernames: ['alice'] } });
     expect(res.statusCode).toBe(200);
-    const after = (await mockDb.collection('okf_repositories').document(REPO)).access_version;
-    expect(after).toBeDefined();
-    expect(after).not.toBe(before);
+    await expectVersionMoved(before);
   });
 
   test('an unconfigured facility is a 503 ACCESS_CONTROL_UNCONFIGURED', async () => {

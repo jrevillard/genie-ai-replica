@@ -64,17 +64,13 @@ jest.mock('@/services/crawlerToOkfService', () => ({
   __esModule: true,
   default: { convertCrawlToOkf: jest.fn() }
 }));
-jest.mock('@/services/okfRepoOps', () => ({
-  __esModule: true,
-  default: {
+jest.mock('@/services/okfRepoOps', () =>
+  require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps({
     loadSubjectAreaOptions: jest.fn().mockResolvedValue([]),
     createRepo: jest.fn(),
     importZipIntoRepo: jest.fn()
-  },
-  loadSubjectAreaOptions: jest.fn().mockResolvedValue([]),
-  createRepo: jest.fn(),
-  importZipIntoRepo: jest.fn()
-}));
+  })
+);
 
 const Vuex = require('vuex');
 const { mount } = require('@vue/test-utils');

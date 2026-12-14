@@ -415,6 +415,15 @@ async function listRepos(req, res, next) {
     // deliberately unified them), and the poll's validator must be the
     // MARKER's, so the first page always asks for it. The walk's later
     // pages do not.
+    // #2554 — the READ-PATH self-heal: close the conversion records whose
+    // holder stopped renewing its lease. It runs HERE, BEFORE the
+    // catalogue's marker is computed: a stranded record changes nothing, so
+    // the marker stays fresh, the poll answers 304, and the Studio's
+    // Building card keeps spinning on a conversion that no worker owns.
+    // The heal is the conversion service's own (it owns the lease's rules
+    // and the failure vocabulary) and it is self-sufficient — it does not
+    // read the page this route is about to fetch.
+    await repoService.healStrandedConversions();
     const wantVersion = req.query.catalogue_version === '1' && !cursor;
     const authz = authzForService(req);
     let catalogueVersion = null;

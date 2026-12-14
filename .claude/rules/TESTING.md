@@ -106,6 +106,7 @@ an unwired, undocumented directory is how the drift starts.
 | `legacy/` | archived manual harnesses (2026-03 RAG parameter-grid sweep) — renamed off `*_test.py` so a bare pytest never collects them | nothing; revive manually if the grid sweep is needed |
 | `log-assertions/` | polyglot (js+py) log-assertion helpers from the admin-logs VL work — no runner wired | manual library |
 | `metrics-overhead/` | k6 metrics-overhead probe | manual / venue-only |
+| `okf-smoke-routes/` | the OKF smoke-harness route-citation gate (`check-smoke-routes.sh`, #2540): extracts okf-server's route table and every `/api/okf` route the `run-smoke-*` harnesses cite, fails on a citation that is retired (410 stub) or not live; census pinned, carries its own mutation-gate self-test | CI `lint:smoke-routes` |
 | `otel-collector/` | PII-redactor smoke (`run-pii-smoke.sh`), redactor self-test, VL fixture producer | manual — no CI job covers it |
 | `rag-benchmarks/` | RAG accuracy/performance benchmarks + `eval/` suite + baseline capture | CI `test:rag-benchmarks` + manual |
 | `test-fixtures/` | shared fixture data (logs, ssl) consumed by the manual probes | n/a |

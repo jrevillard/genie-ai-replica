@@ -15,11 +15,9 @@ final authenticatedApiProvider = Provider<ApiClient>((ref) {
   final client = config.allowInsecureConnections
       ? InsecureHttpClient()
       : http.Client();
-  // #380: the generated client carries no timeout of its own and a hung
-  // backend held the app's spinner forever. ONE bound here covers every
-  // call that rides this chain — the generated API calls and the chat SSE
-  // send alike. The bound covers time-to-response-headers only; a streamed
-  // body is never cut (see TimeoutClient's doc).
+  // #380: ONE bound here covers every call that rides this chain — the
+  // generated API calls and the chat SSE send alike. Headers only; a
+  // streamed body is never cut (see TimeoutClient's doc).
   final timeoutClient = TimeoutClient(inner: client);
 
   final interceptor = AuthInterceptor(

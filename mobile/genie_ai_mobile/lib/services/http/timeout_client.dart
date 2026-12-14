@@ -18,22 +18,29 @@ import 'package:http/http.dart' as http;
 /// gives up, and a response that lands just after the timer fired is dropped.
 /// The wrapper fixes the user-visible hang, not the socket accounting.
 ///
+/// The 30s default caps EVERY rider’s header wait on a transport — a root
+/// that carries a caller needing longer passes its own [timeout]. Residual
+/// (inherent to headers-only): once headers arrive, a body that stalls still
+/// hangs the caller unless it carries its own whole-operation bound — the
+/// generated client’s riders do via call-site bounds where needed.
+///
 /// What the caller observes: raw sends (the chat SSE path) see [TimeoutException]
 /// verbatim; the generated openapi client catches any exception and re-wraps it
 /// as an ApiException (HTTP 400 code, with this as the inner error) — callers of
 /// the generated APIs see ApiException, not TimeoutException.
 class TimeoutClient extends http.BaseClient {
   final http.Client _inner;
-  final Duration timeout;
+  final Duration _timeout;
 
   TimeoutClient({
     required http.Client inner,
-    this.timeout = const Duration(seconds: 30),
-  }) : _inner = inner;
+    Duration timeout = const Duration(seconds: 30),
+  }) : _inner = inner,
+       _timeout = timeout;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) =>
-      _inner.send(request).timeout(timeout);
+      _inner.send(request).timeout(_timeout);
 
   @override
   void close() => _inner.close();

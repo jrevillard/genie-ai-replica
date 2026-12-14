@@ -6,14 +6,19 @@ import 'package:http/http.dart' as http;
 import 'package:genie_ai_mobile/services/http/timeout_client.dart';
 
 /// An inner client whose send() never completes — the hung-server arm.
+/// [onClose] records close() delegation (the close test rides the same class).
 class NeverAnsweringClient extends http.BaseClient {
+  NeverAnsweringClient({void Function()? onClose}) : _onClose = onClose;
+
+  final void Function()? _onClose;
+
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) {
     return Completer<http.StreamedResponse>().future;
   }
 
   @override
-  void close() {}
+  void close() => _onClose?.call();
 }
 
 /// An inner client that answers after [headerDelay] with a streamed body of
@@ -93,11 +98,11 @@ void main() {
       'the bound covers time-to-HEADERS only — a body that streams longer than the bound is not cut',
       () async {
         final client = TimeoutClient(
-          inner: DelayedStreamingClient(const Duration(milliseconds: 20), [
-            'chunk-1',
-            'chunk-2',
-            'chunk-3',
-          ], chunkDelay: const Duration(milliseconds: 30)),
+          inner: DelayedStreamingClient(
+            const Duration(milliseconds: 20),
+            ['chunk-1', 'chunk-2', 'chunk-3'],
+            chunkDelay: const Duration(milliseconds: 30),
+          ),
           timeout: const Duration(milliseconds: 50),
         );
         final response = await client
@@ -114,25 +119,11 @@ void main() {
     test('close delegates to the inner client', () async {
       var closed = false;
       final client = TimeoutClient(
-        inner: _ClosingClient(() => closed = true),
+        inner: NeverAnsweringClient(onClose: () => closed = true),
         timeout: const Duration(milliseconds: 100),
       );
       client.close();
       expect(closed, isTrue);
     });
   });
-}
-
-class _ClosingClient extends http.BaseClient {
-  _ClosingClient(this.onClose);
-
-  final void Function() onClose;
-
-  @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) {
-    return Completer<http.StreamedResponse>().future;
-  }
-
-  @override
-  void close() => onClose();
 }

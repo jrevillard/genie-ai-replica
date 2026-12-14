@@ -661,14 +661,19 @@ def test_the_count_rides_a_long_failure_in_front_of_the_clamp():
 def test_the_unread_count_rides_the_engine_error():
     """The engine's mid-stream error is a failure of its own: it must carry
     the count as well, or the framing defect stays invisible behind the
-    engine's message."""
-    transport = _FakeStreamTransport(_sse(["not-json", {"error": "the scheduler is wedged"}]))
+    engine's message. The engine's message is long here, so the count has
+    to ride in FRONT of it: the core clamps the failure message to 200
+    characters, and a note at the tail would be cut by that clamp."""
+    transport = _FakeStreamTransport(_sse(["not-json", {"error": "the scheduler is wedged: " + "e" * 300}]))
 
     with pytest.raises(VllmTransientError) as exc:
         asyncio.run(_collect(transport, lambda t: None))
 
-    assert "the scheduler is wedged" in str(exc.value)
-    assert "unread events: 1" in str(exc.value)
+    message = str(exc.value)
+    assert "the scheduler is wedged" in message
+    assert "unread events: 1" in message
+    assert len(message) > MESSAGE_TRUNCATION
+    assert message[:MESSAGE_TRUNCATION].startswith("unread events: 1; ")
 
 
 def test_an_unreadable_body_is_counted_in_the_failure():

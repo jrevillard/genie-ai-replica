@@ -1206,13 +1206,14 @@ class AqlToSqlTranslator {
     const leadingText = firstWhere === -1 ? text : wheres[0].content;
     if (leadingText.trim() !== '') {
       // The leading region precedes any WHERE: it is no expression, so
-      // the attribute-as-operand reading has nothing to live in - an
-      // `options` at the head of the region lands in the pre-keyword
-      // segment (index 0, never judged), and every OPTIONS segment after
-      // it is the clause, whatever its body looks like. A bare OPTIONS or
-      // a body the object grammar would reject is refused too: dropping
-      // it silently is the defect this scan exists to close (#2671,
-      // global review).
+      // the attribute-as-operand reading has nothing to live in - a
+      // whitespace-delimited `options` at the head of the region is
+      // itself an OPTIONS keyword segment (index 1) and is refused, and
+      // only glue-attached text (`usersoptions`) stays in the pre-keyword
+      // segment 0. Every OPTIONS segment is the clause, whatever its body
+      // looks like: a bare OPTIONS or a body the object grammar would
+      // reject is refused too, because dropping it silently is the defect
+      // this scan exists to close (#2671, global review).
       const leadingSegments = this._splitClauses(leadingText, ['OPTIONS']);
       if (leadingSegments.some((segment, i) => i > 0 && segment.keyword === 'OPTIONS')) {
         throw new AqlUnsupportedShapeError(

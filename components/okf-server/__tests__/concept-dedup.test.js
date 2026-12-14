@@ -29,6 +29,7 @@ function row(id, body, extra = {}) {
 }
 
 const { returnMembers } = require('./helpers/return-members');
+const { cursorBindOf } = require('./helpers/cursor-bind');
 const service = require('../services/concept-dedup-service');
 const { findNearDuplicateGroups, findNearDuplicateGroupsDetailed } = require('../services/validation-service');
 
@@ -269,7 +270,8 @@ describe('the dedup load walks the concept_id keyset, not an offset (#2579)', ()
     // one — the predicate, the cursor it carries, and the ABSENCE of an
     // offset bind (the shape an OFFSET pager would carry). The cursor's BIND
     // NAME is read from the query, so the assertion survives a rename of it.
-    const cursorBind = /m\.concept_id > @(\w+)/.exec(pages[1].text)[1];
+    const cursorBind = cursorBindOf(pages[1].text);
+    expect(cursorBind).not.toBeNull();
     expect(pages[1].text).not.toContain('@offset');
     expect(pages[1].binds[cursorBind]).toBe('c0399'); // the last id of page 1
     expect(Object.keys(pages[1].binds).sort()).toEqual(['page', 'r', cursorBind].sort());

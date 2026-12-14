@@ -31,7 +31,7 @@
  *
  * THE OTHER READERS of this collection with this filter (a census as of
  * #2579 — it is exhaustive, and re-derivable: grep
- * `index_status != "rejected"`; each of them writes the same filter out, so
+ * `index_status.*rejected`; each of them writes the same filter out, so
  * the list goes stale the moment one of them changes):
  *   - listEligibleIds (validation) — one pass, one column per eligible row.
  *     It is DELIBERATELY unpaged: it must SEE the rows the walk cannot read
@@ -39,8 +39,9 @@
  *   - wireCitationHub (validation), topic-link-authoring's loadConcepts and
  *     llm-curation's curateRepoConcepts — one unpaged pass over the whole
  *     corpus each (filed as #2695).
- *   - repoVersion (dedup) and countLabelledConcepts (llm-curation) — one
- *     AGGREGATE row each.
+ *   - repoVersion (dedup) — one AGGREGATE row (count + max(updated_at)).
+ *   - countLabelledConcepts (llm-curation) — one AGGREGATE row, over a
+ *     STRICTER set than this filter (the curatable rows that carry labels).
  *
  * (concept-meta-service pages the collection too, but with a DIFFERENT
  * filter — the browse surface, where OFFSET paging is the contract.)
@@ -86,7 +87,7 @@ async function loadConceptMeta(repo_id, columns, { onPage } = {}) {
   }
   const aliases = Object.keys(columns);
   if (aliases.length === 0) {
-    throw new Error('loadConceptMeta requires `columns`: the RETURN members to project, as alias -> AQL expression');
+    throw new Error('loadConceptMeta requires `columns` to hold at least one member to project');
   }
   const malformed = aliases.filter((a) => !/^[A-Za-z_]\w*$/.test(a));
   if (malformed.length) {

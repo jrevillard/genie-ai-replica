@@ -50,8 +50,9 @@ class VllmTransientError(RuntimeError):
     never becomes one — it propagates untouched."""
 
 
-def _read_event(payload: str) -> tuple[list[dict], int]:
-    """The chunks one streamed event carries, and the bodies we could not read.
+def _read_event(payload: str) -> tuple[list[dict], int, bool]:
+    """The chunks one streamed event carries, the events we could not read,
+    and whether the payload closed the stream.
 
     A payload that is one JSON object is one event. A payload that is NOT
     one — an endpoint that omitted the blank line between two events joined
@@ -60,33 +61,64 @@ def _read_event(payload: str) -> tuple[list[dict], int]:
     object is an event of its own. Without that read, ONE missing
     separator loses BOTH events and the whole answer with them.
 
-    A body that is not JSON is unread: it is counted, never guessed at.
-    The count is what tells the operator the framing is broken rather than
-    the delivery truncated — an unread body used to vanish without a trace
-    (issue #2395).
+    The ``[DONE]`` sentinel closes the stream wherever it sits: the bodies
+    after it are not events, and a client that did not stop there would
+    wait for a stream that is over — until the read timeout, throwing the
+    whole answer away.
 
-    An empty body is neither: a ``data:`` line with no value is a
-    keepalive, not an event."""
+    A body that is not JSON is an event we could not read: it is counted,
+    never guessed at. The count is what tells the operator the framing is
+    broken rather than the delivery truncated — an unread body used to
+    vanish without a trace (issue #2395). Bodies that reconstruct ONE event
+    — the framing rules join an event's data lines with a newline the JSON
+    never carried, so a body cut inside a JSON string is ONE lost event —
+    are counted as one.
+
+    A body that is empty, or that is JSON but not an object, is no event
+    at all: a keepalive, or a shape the stream skips. Neither is a loss.
+    """
     try:
         chunk = json.loads(payload)
     except ValueError:
         pass
     else:
-        return ([chunk] if isinstance(chunk, dict) else []), 0
+        return ([chunk] if isinstance(chunk, dict) else []), 0, False
     chunks: list[dict] = []
-    unread = 0
-    for body in payload.split("\n"):
-        body = body.strip()
-        if not body or body == "[DONE]":
+    unread_bodies: list[str] = []
+    done = False
+    for raw in payload.split("\n"):
+        body = raw.strip()
+        if not body:
             continue
+        if body == "[DONE]":
+            done = True
+            break
         try:
             piece = json.loads(body)
         except ValueError:
-            unread += 1
+            unread_bodies.append(body)
             continue
         if isinstance(piece, dict):
             chunks.append(piece)
-    return chunks, unread
+    unread = len(unread_bodies)
+    if unread > 1:
+        # The bodies may be ONE event cut across the framing's newline —
+        # the rules join an event's data lines with a newline the JSON
+        # never carried.
+        try:
+            joined = json.loads("".join(unread_bodies))
+        except ValueError:
+            pass
+        else:
+            if isinstance(joined, dict):
+                unread = 1
+    return chunks, unread, done
+
+
+def _unread_note(count: int) -> str:
+    """The count of the events the stream could not read — the suffix a
+    failure carries when the framing cost the stream events."""
+    return f"; unread events: {count}" if count else ""
 
 
 def _tool_request(call_id, name, raw_arguments: str) -> ToolCallRequest:
@@ -382,48 +414,57 @@ class VllmModelClient:
         body by body, so both events are served (issue #2394). An EMPTY
         stream (no choice chunk at all) is the stream shape of "carries
         no choice" — the same typed transient.
+
+        The count of the unread events rides EVERY failure this method
+        raises — the transport's own, the engine's, and the two honesty
+        checks below: a failure that names the delivery where the defect
+        is the framing sends the operator after the wrong thing.
         """
         payload["stream"] = True
         payload["stream_options"] = {"include_usage": True}
         assembler = _StreamAssembler()
-        unread_bodies = 0
-        # aclosing: a consumer that breaks out of the loop (the [DONE]
-        # sentinel) never calls aclose() itself — without this, the
-        # transport's connection closes only when the async generator
-        # finalizer happens to run (a GC-timed release of a pooled
-        # connection, not a deterministic close).
-        async with contextlib.aclosing(
-            self._transport.post_stream(url, headers, payload, self._config.llm_timeout_seconds)
-        ) as stream:
-            while True:
-                try:
-                    data = await anext(stream)
-                except StopAsyncIteration:
-                    break
-                except TransportStreamStatusError as failure:
-                    raise VllmTransientError(
-                        f"the generation endpoint answered {failure.status}: {failure.body[:200]}"
-                    ) from failure
-                except Exception as failure:  # noqa: BLE001 — every transport failure is transient
-                    raise VllmTransientError(
-                        f"the generation call failed: {type(failure).__name__}: {str(failure)[:200]}"
-                    ) from failure
-                if data == "[DONE]":
-                    break
-                chunks, unread = _read_event(data)
-                unread_bodies += unread
-                for chunk in chunks:
-                    for delta in assembler.feed(chunk):
-                        on_delta(delta)
-        if unread_bodies:
-            # One line per stream, and the COUNT only: a body can carry
-            # personal data, and a per-body line would flood the log the
-            # way the near-duplicate scan's did.
-            logger.warning("the generation stream left unread event bodies: %d", unread_bodies)
-        # The count rides the failure below, and only when there is one:
-        # without it the failure names the delivery where the defect is
-        # the framing.
-        unread_note = f"; unread event bodies: {unread_bodies}" if unread_bodies else ""
+        unread_events = 0
+        try:
+            # aclosing: a consumer that breaks out of the loop (the [DONE]
+            # sentinel) never calls aclose() itself — without this, the
+            # transport's connection closes only when the async generator
+            # finalizer happens to run (a GC-timed release of a pooled
+            # connection, not a deterministic close).
+            async with contextlib.aclosing(
+                self._transport.post_stream(url, headers, payload, self._config.llm_timeout_seconds)
+            ) as stream:
+                while True:
+                    try:
+                        data = await anext(stream)
+                    except StopAsyncIteration:
+                        break
+                    except TransportStreamStatusError as failure:
+                        raise VllmTransientError(
+                            f"the generation endpoint answered {failure.status}: {failure.body[:200]}"
+                            f"{_unread_note(unread_events)}"
+                        ) from failure
+                    except Exception as failure:  # noqa: BLE001 — every transport failure is transient
+                        raise VllmTransientError(
+                            f"the generation call failed: {type(failure).__name__}: {str(failure)[:200]}"
+                            f"{_unread_note(unread_events)}"
+                        ) from failure
+                    if data == "[DONE]":
+                        break
+                    chunks, unread, done = _read_event(data)
+                    unread_events += unread
+                    for chunk in chunks:
+                        for delta in assembler.feed(chunk):
+                            on_delta(delta)
+                    if done:
+                        break
+        finally:
+            if unread_events:
+                # One line per stream, and the COUNT only: a body can
+                # carry personal data, and a per-body line would flood the
+                # log the way the near-duplicate scan's did. The level is
+                # INFO, not WARNING: an endpoint that keeps its framing
+                # must not raise a warning on every call.
+                logger.info("the generation stream left unread events: %d", unread_events)
         # The classification guard above covers ONLY the transport read
         # (``anext``): the caller's ``on_delta`` exceptions never enter it.
         # The stream's honesty checks — a failed generation must never
@@ -436,12 +477,15 @@ class VllmModelClient:
         # Whichever check fires, the deltas the client already saw are
         # lost exactly like the whole-body path's failed call.
         if assembler.error is not None:
-            raise VllmTransientError(f"the generation stream carried an error: {assembler.error[:200]}")
+            raise VllmTransientError(
+                f"the generation stream carried an error: {assembler.error[:200]}{_unread_note(unread_events)}"
+            )
         if not assembler.saw_choice:
-            raise VllmTransientError(f"the generation response carries no choice{unread_note}")
+            raise VllmTransientError(f"the generation response carries no choice{_unread_note(unread_events)}")
         if assembler.finish_reason is None:
             raise VllmTransientError(
-                f"the generation stream ended without a finish reason; the delivery is incomplete{unread_note}"
+                "the generation stream ended without a finish reason; the delivery is incomplete"
+                f"{_unread_note(unread_events)}"
             )
         return ModelTurn(
             content=assembler.text,

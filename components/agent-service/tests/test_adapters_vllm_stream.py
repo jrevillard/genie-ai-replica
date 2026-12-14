@@ -459,17 +459,20 @@ def test_two_events_merged_by_a_separatorless_endpoint_are_both_served():
     assert turn.finish_reason == "stop"
 
 
-def test_a_merged_done_sentinel_is_recognised_and_is_not_counted():
+def test_a_merged_done_sentinel_closes_the_stream():
     """The ``[DONE]`` sentinel rides the same stream: an endpoint that omits
     the separator merges it with the last body. It is recognised among the
-    bodies — not read as an unreadable one — and the last body is still
-    served."""
+    bodies — not read as an unreadable one — the last body is still served,
+    and the stream CLOSES there: a client that went on reading would wait
+    for an event that never comes, until the read timeout threw the whole
+    answer away. The bodies after the sentinel are not events."""
     transport = _FakeStreamTransport(
         [
             _merged(
                 json.dumps(_content_chunk("last", finish_reason="stop")),
                 "[DONE]",
-            )
+            ),
+            json.dumps(_content_chunk("after the sentinel")),
         ]
     )
     seen = []
@@ -479,6 +482,93 @@ def test_a_merged_done_sentinel_is_recognised_and_is_not_counted():
     assert seen == ["last"]
     assert turn.content == "last"
     assert turn.finish_reason == "stop"
+
+
+def test_a_merged_done_sentinel_is_not_counted(caplog):
+    """The sentinel is not an event the stream lost: it closes the stream,
+    so it is neither served nor counted."""
+    transport = _FakeStreamTransport(
+        [
+            _merged(
+                json.dumps(_content_chunk("last", finish_reason="stop")),
+                "[DONE]",
+            )
+        ]
+    )
+
+    with caplog.at_level(logging.INFO, logger="capabilities.adapters.vllm"):
+        turn, _ = asyncio.run(_collect(transport, lambda t: None))
+
+    assert turn.content == "last"
+    assert not [record for record in caplog.records if "unread events" in record.getMessage()]
+
+
+def test_a_body_cut_inside_a_json_string_is_one_lost_event():
+    """The framing rules join an event's data lines with a newline the JSON
+    never carried, so a body cut INSIDE a JSON string cannot be read back.
+    The two halves are ONE event, and the count says so: a count of bodies
+    would report the loss of an event twice."""
+    cut = '{"choices": [{"delta": {"content": "hel\nlo"}}]}'
+    transport = _FakeStreamTransport(_sse([cut]))
+
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(transport, lambda t: None))
+
+    assert "unread events: 1" in str(exc.value)
+    assert "unread events: 2" not in str(exc.value)
+
+
+def test_a_body_that_is_json_but_not_an_object_is_not_a_lost_event(caplog):
+    """A body that is JSON but not an object carries no event: nothing was
+    lost, so it is not counted. The count is the number of EVENTS the
+    stream could not read."""
+    transport = _FakeStreamTransport(_sse(["[]", _content_chunk("a", finish_reason="stop"), "[DONE]"]))
+
+    with caplog.at_level(logging.INFO, logger="capabilities.adapters.vllm"):
+        turn, _ = asyncio.run(_collect(transport, lambda t: None))
+
+    assert turn.content == "a"
+    assert not [record for record in caplog.records if "unread events" in record.getMessage()]
+
+
+def test_the_unread_count_rides_a_transport_failure():
+    """The transport can die mid-stream, and the failure it raises must
+    carry the count too: a stream that lost events and then lost its
+    connection is a framing defect the failure would otherwise hide."""
+    failure = httpx.ReadError("connection reset mid-stream")
+
+    class _DyingTransport:
+        def __init__(self):
+            self.closed = False
+
+        async def post_stream(self, url, headers, payload, timeout_s):
+            try:
+                yield "not-json"
+                raise failure
+            finally:
+                self.closed = True
+
+    transport = _DyingTransport()
+
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(transport, lambda t: None))
+
+    assert "ReadError" in str(exc.value)
+    assert "unread events: 1" in str(exc.value)
+    assert transport.closed
+
+
+def test_the_unread_count_rides_the_engine_error():
+    """The engine's mid-stream error is a failure of its own: it must carry
+    the count as well, or the framing defect stays invisible behind the
+    engine's message."""
+    transport = _FakeStreamTransport(_sse(["not-json", {"error": "the scheduler is wedged"}]))
+
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(transport, lambda t: None))
+
+    assert "the scheduler is wedged" in str(exc.value)
+    assert "unread events: 1" in str(exc.value)
 
 
 def test_an_unreadable_body_is_counted_in_the_failure():
@@ -491,7 +581,7 @@ def test_an_unreadable_body_is_counted_in_the_failure():
         asyncio.run(_collect(transport, lambda t: None))
 
     assert "finish reason" in str(exc.value)
-    assert "unread event bodies: 1" in str(exc.value)
+    assert "unread events: 1" in str(exc.value)
 
 
 def test_an_unreadable_body_in_a_healthy_stream_leaves_a_trace(caplog):
@@ -501,11 +591,15 @@ def test_an_unreadable_body_in_a_healthy_stream_leaves_a_trace(caplog):
     carry personal data)."""
     transport = _FakeStreamTransport(_sse(["not-json", _content_chunk("a", finish_reason="stop"), "[DONE]"]))
 
-    with caplog.at_level(logging.WARNING, logger="capabilities.adapters.vllm"):
+    with caplog.at_level(logging.INFO, logger="capabilities.adapters.vllm"):
         turn, _ = asyncio.run(_collect(transport, lambda t: None))
 
     assert turn.content == "a"
-    assert any("unread event bodies: 1" in record.getMessage() for record in caplog.records)
+    traces = [record for record in caplog.records if "unread events: 1" in record.getMessage()]
+    assert traces
+    # INFO, not WARNING: an endpoint that keeps its framing must not raise
+    # a warning on every call.
+    assert traces[0].levelno == logging.INFO
     assert "not-json" not in caplog.text
 
 
@@ -520,7 +614,7 @@ def test_an_empty_body_is_a_keepalive_and_is_not_counted():
         asyncio.run(_collect(transport, lambda t: None))
 
     assert "finish reason" in str(exc.value)
-    assert "unread event bodies" not in str(exc.value)
+    assert "unread events" not in str(exc.value)
 
 
 def test_a_failure_without_an_unreadable_body_keeps_its_plain_message():

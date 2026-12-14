@@ -29,17 +29,18 @@ a platform's vocabulary:
 
 | # | The leak | Where | What it cost |
 |---|---|---|---|
-| **F1** | The **form** of a document id (`[0-9]+`) | `capabilities/identifiers.py:24` | The guard refuses the ids the doc-repo actually mints (`<timestamp>_<uuid-prefix>`), so `read_source` fails with `authorization_failure` on **every** document |
-| **F2** | The **Arango adapter** imported by a core module | `capabilities/search_knowledge.py:178` | The port builds its own connector; `capabilities.search_knowledge` had to be added to `KNOWN_ADAPTER_IMPORTERS` for R3 to hold |
-| **F3** | The **charset of an Arango graph name** | `capabilities/identifiers.py:68`, `capabilities/executor.py:93` | The core validates a deployment-configuration value against the database's accepted identifier charset |
-| **F4** | The **vocabulary of the OKF counterparty** (`repo_id`, `concept_id`, `bundle_version`) | `capabilities/contract.py`, `capabilities/executor.py:208`, `agent/taint.py:79`, `agent/verification.py:135` | The core's *identity model* is the counterparty's data model |
-| **F5** | A **display name derived from an id** (`str(file_id).replace("_", " ")`) | `capabilities/citations.py:69,89` | The citation card shows `"1794932396634 ea188888"` — a deformed id, not a name; the E2E's source-card assertion can never hold |
+| **F1** | The **form** of a document id (`[0-9]+`) | `validate_file_id` (`capabilities/identifiers.py`) | The guard refuses the ids the doc-repo actually mints (`<timestamp>_<uuid-prefix>`), so `read_source` fails with `authorization_failure` on **every** document |
+| **F2** | The **Arango adapter** imported by a core module | `capabilities/search_knowledge.py` (the adapter import then; closed — see the leak ledger) | The port builds its own connector; `capabilities.search_knowledge` had to be added to `KNOWN_ADAPTER_IMPORTERS` for R3 to hold |
+| **F3** | The **charset of an Arango graph name** | `validate_graph_name`/`ensure_graph_name_config` (`capabilities/identifiers.py`), applied to the deployment's graph in `AuthorizedExecutor` (`capabilities/executor.py`) | The core validates a deployment-configuration value against the database's accepted identifier charset |
+| **F4** | The **vocabulary of the OKF counterparty** (`repo_id`, `concept_id`, `bundle_version`) | `capabilities/contract.py`, `AuthorizedExecutor._read_okf_concept` (`capabilities/executor.py`), `content_finding` (`agent/taint.py`), `check_reference_validity` (`agent/verification.py`) | The core's *identity model* is the counterparty's data model |
+| **F5** | A **display name derived from an id** (`str(file_id).replace("_", " ")`) | `capabilities/citations.py` (the derivation then; closed — see the leak ledger) | The citation card shows `"1794932396634 ea188888"` — a deformed id, not a name; the E2E's source-card assertion can never hold |
 
 F5 was a **recorded delta**, not an oversight: `capabilities/citations.py`'s own docstring named it
 ("the deployed legacy branch resolves `document_name`/`url`/`categoryLabels` from doc-repo metadata per
 answer … Widening the delta — resolving doc-repo metadata here — is a deliberate future extension, not
 silently taken"). The deployed path resolves the metadata per answer
-(`genieai_chatqna.py:3749-3757`); the agentic path now does too — on BOTH branches, each asking the
+(the per-answer metadata resolution of `ChatQnAService`,
+`genie-ai-overlay/chatqna/genieai_chatqna.py`); the agentic path now does too — on BOTH branches, each asking the
 platform that holds the source.
 
 ### What is NOT a leak
@@ -68,7 +69,8 @@ platform to exist is fetched from that platform, never derived from an identifie
    **The rule is symmetric**: each branch asks ITS OWN platform for its source's name — the document
    repository for a legacy document, the OKF server for a concept — and a name that does not resolve
    is as fatal as an identity that does not resolve. There is no branch that keeps an id-derived
-   label: the deployed path's OKF fallback (`genieai_chatqna.py:3724`, the concept's id as the
+   label: the deployed path's OKF fallback (the id-derived `document_name`, `ChatQnAService` in
+   `genie-ai-overlay/chatqna/genieai_chatqna.py`, the concept's id as the
    label) is a **divergence we accept**, not a shape we inherit.
 3. **The corpus leg is a label, not a database concept.** The core manipulates an opaque leg label;
    the adapter that serves a leg resolves it to the collection, the view and the identifier the
@@ -124,7 +126,7 @@ without a rule is a leak that returns.
 | F2 | The **Arango adapter** imported by a core module | **R3** + **L2** — the capability leaves `KNOWN_ADAPTER_IMPORTERS` and reaches the corpus through the ports alone | closed (`a1c7e5c67`) |
 | F3 | The **charset of an Arango graph name** | **R6** — the core states no foreign system's acceptance rules | closed (`c68f856b4`) |
 | F4 | The **vocabulary of the OKF counterparty** | the port boundary itself — the core consumes the port's types and declares none of its own | verified, no change |
-| F5 | A **display name derived from an id** | **R4** — the deciding modules carry no platform vocabulary | closed on **both** branches: the legacy branch resolves the document's name through the doc-repo port (`f8100fab9`), the OKF branch resolves the concept's title through the OKF port — and the R4 ratchet's known-leak set is **empty** (which says the core carries none of the shapes and vocabularies R4 reads — see "What the ratchets prove"). The scope is the **agent service's core** (the modules R4 scans): the BFF's compatibility fallback for an OLDER agent payload still derives a label from an id (`components/gov-chat-backend/services/agent-run-contract.js:119`), unreachable with a payload that carries `source_documents` — the backend is the adapter to the client, not the core |
+| F5 | A **display name derived from an id** | **R4** — the deciding modules carry no platform vocabulary | closed on **both** branches: the legacy branch resolves the document's name through the doc-repo port (`f8100fab9`), the OKF branch resolves the concept's title through the OKF port — and the R4 ratchet's known-leak set is **empty** (which says the core carries none of the shapes and vocabularies R4 reads — see "What the ratchets prove"). The scope is the **agent service's core** (the modules R4 scans): the BFF's compatibility fallback for an OLDER agent payload, which derived a label from an id when this was written, is gone since the web-citation slice — and in any case the backend is the adapter to the client, not the core |
 
 **R6 is generic.** It reads the core's text for the SHAPE of an acceptance
 claim — a subject and an acceptance verb, or a `<name>-safe` compound — and
@@ -179,10 +181,14 @@ agentic-009, F4) — the two are kept in step by the equivalence suite, not by o
 
 **The vocabulary no rule reads, recorded.** The core still carries platform names that the
 rules above do not look for, and the ledger's empty sets do not speak about them: the OKF
-counterparty's name in the concept read's error messages
-(`capabilities/executor.py:235,244`), the model endpoint's name in the no-agent path's prose
-(`measurement/noagent/generation.py:109,145`), and the deployment's `CHATQNA_*` / `VLLM_*`
-environment names (`agent/config.py:246-278`, `preparation/translation.py:104-186`). These pre-date this
+counterparty's name in the port guards' prose
+(`validate_repo_id`/`validate_concept_id`, `capabilities/identifiers.py` — the concept read's
+error messages carried it when this was written; they no longer do), the
+model endpoint's name in the no-agent path's prose
+(`GenerationClient.model_id`/`GenerationClient.generate`,
+`measurement/noagent/generation.py`), and the deployment's `CHATQNA_*` / `VLLM_*`
+environment names (`NoAgentConfig.load`, `agent/config.py`;
+`_VLLM_CONTEXT_OVERFLOW_MARKERS`/`parse_tokenize_count`, `preparation/translation.py`). These pre-date this
 slice — the slice added the DECISION, not these strings — and they are left in place as a
 recorded residual rather than silently fixed: the no-agent path reads the deployment's
 environment names and the OpenAI-compatible wire shapes by design, and moving them behind a
@@ -212,7 +218,8 @@ through the OKF server, and it resolves a concept's IDENTITY through the
 CAP-1 join. The deployed path does neither.
 
 **What differs — the name.** The deployed path surfaces an OKF concept with
-its id as the label (`genieai_chatqna.py:3724`:
+its id as the label (the OKF fallback of `ChatQnAService`,
+`genie-ai-overlay/chatqna/genieai_chatqna.py`:
 `str(file_id).replace("_", " ").strip()`). The agentic path reads the
 concept's card through the OKF port and surfaces the card's **title**. The
 deployed path's id-derived label is a value derived from a token — F5 — and
@@ -220,7 +227,7 @@ this path does not derive it.
 
 **What differs — the identity.** The deployed path recognises an OKF concept
 by the GRAPH NAME of the provenance (`graph_name.startswith("OKF_")`,
-`genieai_chatqna.py:3709`): a chunk the document repository cannot resolve
+`ChatQnAService`, `genie-ai-overlay/chatqna/genieai_chatqna.py`): a chunk the document repository cannot resolve
 (an OKF concept has no document) is still surfaced, as an OKF source, and its
 score counts. The agentic path recognises it by the **CAP-1 identity join**:
 `capabilities/search_knowledge.py` builds the OKF provenance only when the
@@ -291,7 +298,9 @@ and the degraded case reproducible.
 - The id guard and its consumers: `components/agent-service/capabilities/identifiers.py`,
   `components/agent-service/capabilities/executor.py`.
 - The citation envelope and its recorded delta: `components/agent-service/capabilities/citations.py`;
-  the deployed resolution: `genie-ai-overlay/chatqna/genieai_chatqna.py:3700-3760`.
-- The document repository's minted id: `components/document-repository/src/utils/fileUtils.js:16-21`.
+  the deployed resolution: the OKF-fallback tail of `ChatQnAService`,
+  `genie-ai-overlay/chatqna/genieai_chatqna.py`.
+- The document repository's minted id: `generateUniqueFileId`,
+  `components/document-repository/src/utils/fileUtils.js`.
 - ADR agentic-004 (runtime port governance by construction), ADR agentic-005 (tool sources and MCP
   consumption), ADR agentic-001 (retained answer visibility — the D1 rule's provenance).

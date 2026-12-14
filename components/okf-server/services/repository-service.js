@@ -197,11 +197,9 @@ const SUMMARY_FIELDS = [
   'ingested_graph_name',
   'studio_step',
   'conversion',
-  // #2554 — the CONVERSION lease rides along so the read path can tell a
-  // LIVE conversion from a STRANDED one (a record whose holder stopped
-  // renewing its lease). It is internal: the summary strips it before the
-  // response, exactly like toResponse does for the full document.
-  'conversion_liveness',
+  // The CONVERSION lease is NOT projected: the read path's self-heal is
+  // self-sufficient (it judges the records with its own statement, not
+  // with the documents the read returned), so no list row needs the lease.
   'rag_ingestion',
   'rag_drain_active',
   // #2438: the publish banner's repository inputs. PiiReviewSummary reads
@@ -228,10 +226,9 @@ function toSummary(doc) {
   for (const k of SUMMARY_FIELDS) {
     if (doc[k] !== undefined) out[k] = doc[k];
   }
-  // #2554 — the CONVERSION lease is internal: it rides along so the read
-  // path can tell a live conversion from a stranded one, and it leaves the
-  // server with the row (the same rule toResponse applies to the full
-  // document).
+  // The CONVERSION lease is internal and never leaves the server (the same
+  // rule toResponse applies to the full document). The projection does not
+  // carry it any more; the delete is the belt to that braces.
   delete out.conversion_liveness;
   if (out.head) {
     // #2191 (live-measured on the first deploy): `head` carried the whole
@@ -755,6 +752,12 @@ async function list({ domain, authz, cursor, limit, projection } = {}) {
     // pattern (internal-controller KEEP, ingestWorker CLAIM_KEEP_FIELDS)
     // projects in AQL. One allowlist serves both the RETURN and the
     // Node-side toSummary (the enrichers run after either shape).
+    // #2554 — the READ-PATH self-heal, BEFORE the page is fetched: the
+    // row the caller receives then carries the closed record. The heal is
+    // bounded (one pass per freshness window per process) and fail-soft,
+    // so a list is never delayed by it for long and never fails because
+    // of it.
+    await healStrandedConversions();
     const returnClause = projection === 'summary' ? aql`RETURN KEEP(d, ${SUMMARY_FIELDS})` : aql`RETURN d`;
     const query = aql`
       FOR d IN ${db.collection(COLLECTION)}

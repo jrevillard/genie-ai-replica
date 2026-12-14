@@ -130,63 +130,33 @@ describe('the conversion lease in the shared vocabulary (#2625)', () => {
     });
   });
 
-  describe('the staleness rule', () => {
-    const FRESH_MS = 60000;
-
-    it('a FRESH lease is not stale — whoever holds it', () => {
-      // The holder's identity is irrelevant: a fresh lease of THIS process
-      // protects the work as much as a peer's.
-      expect(runLease.isLeaseStale({ instance: runLease.LEASE_INSTANCE, at: new Date().toISOString() }, FRESH_MS)).toBe(
-        false
-      );
-      expect(runLease.isLeaseStale({ instance: 'other-replica-host', at: new Date().toISOString() }, FRESH_MS)).toBe(
-        false
-      );
+  describe("the staleness rule (the statement's rule)", () => {
+    // The read path's rule is stated by the STATEMENT: the close's AQL
+    // carries `leaseStalePredicate`, and the suite that exercises that
+    // close derives its expected clauses from this very generator — so a
+    // statement that drifts away from the vocabulary fails the suite
+    // (the pin lives with the statement, not here).
+    it('the predicate names a holder and an instant, and ages the instant', () => {
+      const predicate = runLease.leaseStalePredicate('r', 'conversion_liveness');
+      expect(predicate).toContain('r.conversion_liveness != null');
+      expect(predicate).toContain('r.conversion_liveness.instance != null');
+      expect(predicate).toContain('r.conversion_liveness.at != null');
+      expect(predicate).toContain('r.conversion_liveness.at <= @staleBefore');
     });
 
-    it('an ABSENT or INCOMPLETE lease is NOT stale (it says nothing about a holder)', () => {
-      // A missing lease does not say the holder died: a peer replica's run
-      // can be unleased (#2605) — the slot's lease was released while the
-      // peer's run continued — and the read path must not close its record.
-      // Those records are the sweep's.
-      expect(runLease.isLeaseStale(null, FRESH_MS)).toBe(false);
-      expect(runLease.isLeaseStale(undefined, FRESH_MS)).toBe(false);
-      expect(runLease.isLeaseStale({}, FRESH_MS)).toBe(false);
-      expect(runLease.isLeaseStale({ instance: 'other-replica-host' }, FRESH_MS)).toBe(false);
-      expect(runLease.isLeaseStale({ at: new Date().toISOString() }, FRESH_MS)).toBe(false);
+    it('an ABSENT lease is NOT stale — the predicate has no disjunction', () => {
+      // A missing lease says nothing about a holder's fate (#2605): the
+      // predicate states a CONJUNCTION, so an absent lease matches none of
+      // its clauses. A disjunction here would make the read path reap the
+      // records the sweep owns.
+      const predicate = runLease.leaseStalePredicate('r', 'conversion_liveness');
+      expect(predicate).not.toContain('||');
     });
 
-    it('an UNREADABLE stamp is not stale (it cannot be aged — and the statement agrees)', () => {
-      // The read path's statement compares the stamp as an ISO string, so
-      // a value that does not parse never matches its cutoff: a reader
-      // that called it expired would issue, on EVERY read, a write the
-      // statement refuses.
-      expect(runLease.isLeaseStale({ instance: 'x', at: 'not-a-date' }, FRESH_MS)).toBe(false);
-    });
-
-    it('the reader and the statement agree on every stamp shape (ONE rule)', () => {
-      // The reader decides in JS and the statement re-checks in AQL: they
-      // must give the same answer for the same stamp, or the reader issues
-      // a write the statement refuses (on every read).
-      const FRESH_MS = 60000;
-      const cutoff = runLease.leaseStaleBefore(FRESH_MS);
-      const stamps = [
-        new Date().toISOString(), // fresh
-        new Date(Date.now() - 10 * 60 * 1000).toISOString(), // aged
-        'June 1, 2025', // Date.parse accepts it; the ISO order does not
-        'not-a-date',
-        '' // an empty instant: the statement says stale, so the reader must too
-      ];
-      for (const at of stamps) {
-        const lease = { instance: 'other-replica-host', at };
-        const statementSays = lease.at != null && lease.at <= cutoff;
-        expect(runLease.isLeaseStale(lease, FRESH_MS)).toBe(statementSays);
-      }
-    });
-
-    it('a lease older than the window is stale (its holder stopped renewing it)', () => {
-      const old = { instance: 'dead-replica-host', at: new Date(Date.now() - 10 * 60 * 1000).toISOString() };
-      expect(runLease.isLeaseStale(old, FRESH_MS)).toBe(true);
+    it('the cutoff is an ISO stamp, comparable as a string', () => {
+      const cutoff = runLease.leaseStaleBefore(60000);
+      expect(cutoff).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+      expect(cutoff < new Date().toISOString()).toBe(true);
     });
   });
 });

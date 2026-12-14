@@ -766,6 +766,13 @@ async function sweepStrands() {
 }
 
 /**
+ * When the last read-path heal pass ran (0 = never). The heal is a
+ * write over the whole collection, so it is bounded to one pass per
+ * freshness window per process.
+ */
+let lastHealAt = 0;
+
+/**
  * The READ-PATH self-heal (#2554) — close the conversion records whose
  * holder stopped renewing its lease.
  *
@@ -782,6 +789,12 @@ async function sweepStrands() {
  * nothing — so the marker stays fresh, the poll answers 304, and a heal
  * that rode the body would never run on the poll that matters.
  *
+ * IT IS BOUNDED: the close is a WRITE over the whole collection, so it
+ * runs at most once per freshness window per process. A read that lands
+ * inside the window leaves the strand where it is and a later read (or
+ * the sweep) closes it — the strand is at least a freshness window old
+ * already, so the card flips within one more window.
+ *
  * THE RULE (the read path's own rule — it differs from the sweep's by the
  * absent-lease case):
  *   - the record is NOT terminal (a terminal record is a finished run);
@@ -789,11 +802,23 @@ async function sweepStrands() {
  *     per record: a live run here is never reaped;
  *   - the lease names a holder that STOPPED RENEWING it: the lease is
  *     present and older than the freshness window;
- *   - the lease belongs to the RUN that owns the record: its instant is
- *     not older than the record's own `started_at`. An older lease
- *     belongs to an EARLIER run — the slot's lease was released (or its
- *     renewal lost) while a new run took the record — and closing the new
- *     run's record would kill live work.
+ *   - the slot's lease was still being renewed when the record's own run
+ *     STARTED: the lease's instant is not older than the record's
+ *     `started_at`. A lease frozen BEFORE that belongs to an EARLIER
+ *     period of the slot — the run that owns the record took the record
+ *     after it, so the lease it would be judged by is not its own — and
+ *     closing it would kill a run the lease says nothing about. Such a
+ *     record is left to the sweep, whose rule is broader.
+ *
+ * WHAT THE LAST CLAUSE DOES NOT PROVE: it does not prove that the lease
+ * belongs to the run that owns the record. The lease carries the holder
+ * and the instant of its last RENEWAL — not a run token — and the record
+ * carries the run's `started_at` but no holder. So a live run that was
+ * refused the slot (#2605) can sit under a foreign lease, and the read
+ * path cannot tell that lease from the run's own: the residual is filed
+ * as #2700. The sweep, which reaps on a broader rule, has the same
+ * exposure — the read path is narrower (a present, aged lease only) and
+ * rarer (once per window), not a new class of harm.
  *
  * A lease that is FRESH — this process's or a peer's — belongs to a live
  * holder, and the record is left alone. So is a record whose lease is
@@ -802,8 +827,18 @@ async function sweepStrands() {
  * continued, #2605), and a read that closed such a record would kill a
  * conversion that is really running. The sweep reaps those, as it did
  * before — it runs rarely and only while this process is idle.
+ *
+ * THE OUTCOME is the sweep's own: the record is merged with the SAME
+ * failure vocabulary (`interruptedRecord`), in the SAME shape (one MERGE,
+ * one payload) — the two writers write one record.
  */
 async function healStrandedConversions() {
+  // The window guard: one pass per freshness window per process. The
+  // stamp is taken BEFORE the write, so two concurrent reads do not both
+  // run the pass; a failed pass releases it, so the next read retries.
+  const now = Date.now();
+  if (lastHealAt && now - lastHealAt < LEASE_FRESH_MS) return;
+  lastHealAt = now;
   const db = await getDb();
   try {
     await db.query(
@@ -814,7 +849,7 @@ async function healStrandedConversions() {
           && r.conversion.status NOT IN @terminal
         FILTER r._key NOT IN @held
         FILTER ${runLease.leaseStalePredicate('r', CONVERSION_LEASE_FIELD)} && r.conversion_liveness.at >= r.conversion.started_at
-        UPDATE r WITH { conversion: MERGE(r.conversion, @failure, { keepNull: true }) } IN ${COLLECTION}
+        UPDATE r WITH { conversion: MERGE(r.conversion, @failure) } IN ${COLLECTION}
     `,
       {
         terminal: TERMINAL_STATES,
@@ -826,8 +861,9 @@ async function healStrandedConversions() {
       }
     );
   } catch (err) {
-    // A write that fails leaves the strand where it is: the next read tries
-    // again, and the sweep closes it in the meantime.
+    // A write that fails leaves the strand where it is: the next read
+    // tries again, and the sweep closes it in the meantime.
+    lastHealAt = 0;
     logger.warn('Stranded conversion close failed (non-fatal) — the next read retries it', { error: err.message });
   }
 }

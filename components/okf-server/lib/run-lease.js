@@ -23,18 +23,20 @@
 //   - the REAPER's rule (`leaseReapPredicate`): a lease NOBODY holds —
 //     absent, incomplete, or stale — may be reaped. The sweep reaps on
 //     this one, and it runs rarely and only while the process is idle;
-//   - the READ PATH's rule (`isLeaseStale`): only a lease that names a
-//     holder and an instant, and that instant is AGED, says the holder
-//     stopped renewing it. An ABSENT lease says nothing about a holder's
-//     fate (a replica's run can be unleased while it runs — #2605), so a
-//     read never reaps on an absent lease: it would kill live work.
+//   - the READ PATH's rule (`leaseStalePredicate`): only a lease that
+//     names a holder and an instant, and that instant is AGED, says the
+//     holder stopped renewing it. An ABSENT lease says nothing about a
+//     holder's fate (a replica's run can be unleased while it runs —
+//     #2605), so a read never reaps on an absent lease: it would kill
+//     live work.
 //
 // THE FRESHNESS WINDOW floors at two heartbeats: a lease that expires
 // BETWEEN two refreshes makes the cross-process protection silently a
 // no-op. The window is compared as an ISO-STRING comparison against a
-// cutoff computed here — the same rule in JS and in the statements, so a
-// reader never decides what a statement would refuse. (`isLeaseFresh` is
-// the one exception: it has no statement counterpart, so it reads the
+// cutoff computed here — and the rule is ONE, stated by the STATEMENT
+// (`leaseStalePredicate`): a surface that must decide the same question
+// asks for the same cutoff (`leaseStaleBefore`). (`isLeaseFresh` is the
+// one JS reader left, and it has no statement counterpart: it reads the
 // stamp with Date.parse.)
 //
 // THE CARRIERS: a lease rides a FIELD of a doc. Two carriers are in this
@@ -131,50 +133,6 @@ function isLeaseFresh(liveness, freshMs) {
   const at = Date.parse(liveness.at);
   if (Number.isNaN(at)) return false; // fail-safe toward cleanup
   return Date.now() - at < freshMs;
-}
-
-/**
- * Is this lease STALE — its holder named it and then stopped renewing it?
- *
- * The READ PATH's rule, and the one its statement re-checks
- * (`leaseStalePredicate`): the lease names a holder and an instant, and
- * that instant is older than the freshness window. The holder's identity
- * is irrelevant — a container restarted in place keeps its hostname:pid,
- * so the AGE is what says whether the holder is alive.
- *
- * An ABSENT lease is NOT stale: a missing lease does not say the holder
- * died. A peer replica's run can be unleased — the lease of the run that
- * held the slot is released while the peer's run continues (#2605) — and a
- * lease that cannot be aged (no holder, no instant) says nothing about a
- * holder's fate either. Those records are the SWEEP's, not the read
- * path's.
- *
- * THE COMPARISON IS THE STATEMENT'S: the stamp is compared with the ISO
- * cutoff as a STRING, exactly as `leaseStalePredicate` compares it in the
- * statement. The two are ONE rule: a reader that aged a stamp the
- * statement would not (an exotic shape, a timezone offset) would issue a
- * write the statement refuses, on every read.
- *
- * THE STRING ORDER IS THE CHRONOLOGICAL ORDER because every writer emits
- * `new Date().toISOString()` — UTC, a `Z` suffix, millisecond precision.
- * A stamp in another shape (an offset, another precision) would sort
- * wrongly; nothing in this service writes one, and the reader and the
- * statement would age it the SAME wrong way — so it is the writer's
- * contract, not the reader's, that keeps the string order right.
- *
- * @param {{instance?: string, at?: string}} [liveness] - the lease stamp
- * @param {number} freshMs - the freshness window
- * @returns {boolean} true when the lease names a holder that stopped renewing
- */
-function isLeaseStale(liveness, freshMs) {
-  // The `== null` shape, not a falsy test: the statement states
-  // `field.instance != null && field.at != null`, and the reader must
-  // refuse exactly what the statement refuses.
-  if (!liveness || liveness.instance == null || liveness.at == null) return false;
-  // A window that cannot be read is not a window: `new Date(NaN)` would
-  // throw, and a throw inside a repository read would be a 500.
-  const window = Number.isFinite(freshMs) && freshMs > 0 ? freshMs : leaseFreshMs();
-  return liveness.at <= leaseStaleBefore(window);
 }
 
 /**
@@ -419,7 +377,6 @@ module.exports = {
   leaseFreshMs,
   leaseStamp,
   isLeaseFresh,
-  isLeaseStale,
   leaseStaleBefore,
   leaseTakeoverPredicate,
   leaseReapPredicate,

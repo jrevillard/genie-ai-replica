@@ -11,12 +11,11 @@
 // that conversion runs).
 //
 // The read path closes it on the read that finds it, under its own rule:
-// the record is not terminal, this pod does not hold the repository, and
-// the record's lease names a holder that STOPPED RENEWING it (the lease is
-// present and older than the freshness window) AND belongs to the run that
-// owns the record (its instant is not older than the record's own
-// `started_at` — an older lease belongs to an EARLIER run). A fresh lease
-// — this pod's or a peer's — belongs to a live holder, and so does an
+// the record is not terminal, this pod does not hold the repository, the
+// record's lease names a holder that STOPPED RENEWING it (the lease is
+// present and older than the freshness window), and the slot's lease was
+// still being renewed when the record's own run started. A fresh lease —
+// this pod's or a peer's — belongs to a live holder, and so does an
 // ABSENT one (a replica's run can be unleased while it runs — #2605): the
 // record is left alone in both cases, and the sweep closes the absent
 // ones, as it did before.
@@ -27,6 +26,15 @@
 // and a stranded record changes nothing — so the marker stays fresh, the
 // poll answers 304, and a heal that rode the body would never run on the
 // poll that matters.
+//
+// The heal is BOUNDED: the close is a write over the whole collection, so
+// it runs at most once per freshness window per process.
+//
+// THE MOCK IS A CONTRACT: it models the EFFECT of the statements it
+// recognises, and it REFUSES a statement it does not recognise. The
+// expected clauses are derived from the VOCABULARY (the generation the
+// production uses), never hand-written — so a statement that drifts away
+// from `leaseStalePredicate` fails the suite instead of passing it.
 
 jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
@@ -45,23 +53,36 @@ jest.mock('../shared-lib/tracing', () => ({
 
 const REPOS = 'okf_repositories';
 
-const { requireLeasePredicate } = require('./mocks/lease-predicate');
+const { requireLeasePredicate, statementUpdate } = require('./mocks/lease-predicate');
+const runLease = require('../lib/run-lease');
 
-/** The heal's lease clause, WHOLE: the lease names a holder and an
- * instant, that instant is older than the cutoff, and it belongs to the
- * run that owns the record. An ABSENT lease is not stale — it says
- * nothing about a holder's fate (#2605) — so the close statement must not
- * state the sweep's broader reap rule. */
-const STALE_CLAUSES =
-  'FILTER r.conversion_liveness != null && r.conversion_liveness.instance != null && ' +
-  'r.conversion_liveness.at != null && r.conversion_liveness.at <= @staleBefore && ' +
-  'r.conversion_liveness.at >= r.conversion.started_at';
+/** The CANDIDATE clauses the close states: the records it may touch — a
+ * conversion record that is NOT finished — and the repositories this
+ * process holds, which it never reaps. */
+const CANDIDATE_CLAUSES = [
+  'r.conversion != null',
+  'r.conversion.status != null',
+  'r.conversion.status NOT IN @terminal',
+  'r._key NOT IN @held'
+];
+
+/** The LEASE clause, WHOLE: the vocabulary's own predicate — the lease
+ * names a holder and an instant, that instant is older than the cutoff,
+ * and the slot's lease was still being renewed when the record's own run
+ * started. An ABSENT lease is not stale — it says nothing about a
+ * holder's fate (#2605) — so the close statement must not state the
+ * sweep's broader reap rule. */
+const LEASE_CLAUSES = `${runLease.leaseStalePredicate('r', 'conversion_liveness')} && r.conversion_liveness.at >= r.conversion.started_at`;
+
+/** The UPDATE the close performs — the sweep's own shape: ONE payload,
+ * the failure vocabulary merged into the record. */
+const UPDATE_CLAUSE = 'UPDATE r WITH { conversion: MERGE(r.conversion, @failure) }';
 
 /**
  * Record a refusal: the mock does not model a statement it does not
  * recognise, and the production swallows the error the refusal would
- * raise — so the refusal is recorded here and the test asserts the list is
- * empty (a failing test then names the drift).
+ * raise — so the refusal is recorded here and the suite asserts the list
+ * is empty (a failing test then names the drift).
  *
  * @param {object} mockDb the shared Arango mock
  * @param {string} message what the mock refuses to model
@@ -69,6 +90,61 @@ const STALE_CLAUSES =
 function refuse(mockDb, message) {
   if (!mockDb.__leaseRefusals) mockDb.__leaseRefusals = [];
   mockDb.__leaseRefusals.push(message);
+}
+
+/**
+ * The top-level FILTER clauses a statement states, in order, and the
+ * conjuncts of each.
+ *
+ * The check is this suite's OWN — it does not lean on the shared mock's
+ * helpers, whose contract the sibling seat is rewriting: the close's
+ * clauses are pinned here, on the production's own vocabulary.
+ *
+ * @param {string} text the AQL statement
+ * @returns {string[][]} the conjuncts of each filter clause
+ */
+function filterConjuncts(text) {
+  const flat = String(text).replace(/\s+/g, ' ');
+  const from = flat.indexOf('FILTER ');
+  if (from < 0) return [];
+  const body = flat.slice(from);
+  const end = body.indexOf(' UPDATE ');
+  const filters = (end >= 0 ? body.slice(0, end) : body)
+    .split(' FILTER ')
+    .map((clause) => clause.replace(/^FILTER /, '').trim())
+    .filter((clause) => clause.length);
+  return filters.map((clause) =>
+    clause
+      .split('&&')
+      .map((conjunct) => conjunct.trim())
+      .filter((conjunct) => conjunct.length)
+  );
+}
+
+/**
+ * Refuse a close that no longer states the records it may touch: the
+ * candidate clauses (a record that is NOT finished) and the repositories
+ * this process holds (which it never reaps). A clause that is dropped,
+ * negated or reconnected changes which records the close touches, and a
+ * clause that is ADDED closes records it must not.
+ *
+ * @param {string} text the AQL statement
+ * @param {string[]} expected the conjuncts the close must state
+ * @param {string} what what the statement is (the error names it)
+ */
+function requireCandidateClauses(text, expected, what) {
+  const stated = filterConjuncts(text)
+    .flat()
+    .filter((conjunct) => !conjunct.includes('conversion_liveness'));
+  const wanted = [...expected].sort();
+  const actual = [...stated].sort();
+  if (actual.join(' && ') !== wanted.join(' && ')) {
+    throw new Error(
+      `mock: the ${what} no longer states the candidate clauses it models\n` +
+        `  modelled: ${wanted.join(' && ')}\n` +
+        `  stated:   ${actual.join(' && ')}`
+    );
+  }
 }
 
 /**
@@ -83,11 +159,21 @@ function programQuery(mockDb) {
     const repos = (mockDb._stores && mockDb._stores[REPOS]) || {};
 
     // The HEAL: the strand close, over the repositories it may touch. It
-    // is dispatched on its own guard (`NOT IN @held`) — the sweep's
-    // statement is a different one.
-    if (/NOT IN @held/.test(text)) {
+    // is dispatched on its own PAYLOAD — the sweep's statement carries a
+    // different lease rule, and a close that drifted from the payload it
+    // states must be REFUSED, not silently ignored.
+    if (/MERGE\(r\.conversion, @failure\)/.test(text)) {
       try {
-        requireLeasePredicate(text, 'conversion_liveness', STALE_CLAUSES, 'read-path close');
+        requireCandidateClauses(text, CANDIDATE_CLAUSES, 'read-path close');
+        requireLeasePredicate(text, 'conversion_liveness', LEASE_CLAUSES, 'read-path close');
+        const update = statementUpdate(text).trim();
+        if (!update.startsWith(UPDATE_CLAUSE)) {
+          throw new Error(
+            `mock: the read-path close no longer writes the payload it models\n` +
+              `  modelled: ${UPDATE_CLAUSE}\n` +
+              `  stated:   ${update}`
+          );
+        }
       } catch (err) {
         refuse(mockDb, err.message);
         return { all: async () => [] };
@@ -102,7 +188,8 @@ function programQuery(mockDb) {
         // instant is aged.
         if (!lease || lease.instance == null || lease.at == null) continue;
         if (!(lease.at <= bind.staleBefore)) continue;
-        // The lease belongs to the run that owns the record.
+        // The slot's lease was still being renewed when the record's own
+        // run started.
         if (!(lease.at >= conv.started_at)) continue;
         // This pod does not convert it.
         if ((bind.held || []).includes(repo._key)) continue;
@@ -136,12 +223,12 @@ function programQuery(mockDb) {
       if (repo && repo.conversion_liveness && repo.conversion_liveness.instance === bind.instance) {
         repo.conversion_liveness = null;
       }
-      return { all: async () => [1] };
+      return { all: async () => [] };
     }
     if (/conversion_liveness: \{/.test(text)) {
       const repo = repos[bind.repo_id];
       if (repo) repo.conversion_liveness = { instance: bind.instance, at: bind.at };
-      return { all: async () => [1] };
+      return { all: async () => [] };
     }
 
     return { all: async () => [] };
@@ -198,6 +285,14 @@ describe('the read-path self-heal (#2554)', () => {
     jest.resetModules();
   });
 
+  afterEach(() => {
+    // The mock models the EFFECT of the statements it recognises and
+    // REFUSES the ones it does not: a refusal is a drift between the
+    // production statement and the contract this suite pins.
+    const mockDb = require('../shared-lib/db-connection-service').__mockDb;
+    expect(mockDb.__leaseRefusals || []).toEqual([]);
+  });
+
   it('closes a conversion record whose holder stopped renewing its lease', async () => {
     const { fresh, mockDb } = await withServer();
     seedRepo(mockDb, 'r1', { status: 'queued', started_at: runStartedAt() }, staleLease());
@@ -235,11 +330,12 @@ describe('the read-path self-heal (#2554)', () => {
     expect(mockDb._stores[REPOS].r1.conversion.status).toBe('adding');
   });
 
-  it("leaves a record whose lease belongs to an EARLIER run alone (the run's own lease is newer)", async () => {
-    // The slot's lease was stamped for a PREVIOUS run (its renewal was lost
-    // or its release is queued behind a stuck write) and a new run took the
-    // record. The lease is stale, but it is not THIS run's lease: closing
-    // the record would kill a live conversion.
+  it('leaves a record whose lease was frozen BEFORE its run started alone', async () => {
+    // The slot's lease was stamped for an EARLIER period of the slot (its
+    // renewal was lost, or its release is queued behind a stuck write) and
+    // a new run took the record. The lease is stale, but the run that owns
+    // the record did not have it — closing the record would kill a run the
+    // lease says nothing about.
     const { fresh, mockDb } = await withServer();
     seedRepo(mockDb, 'r1', { status: 'queued', started_at: runStartedAt(0) }, staleLease('2026-01-01T00:00:00.000Z'));
 
@@ -271,7 +367,9 @@ describe('the read-path self-heal (#2554)', () => {
 
   it('the close does not move the repository timestamp (the sweep does not either)', async () => {
     // A read that moved the repository's timestamp would make the card's
-    // "updated" line jump to the moment someone looked at it.
+    // "updated" line jump to the moment someone looked at it. The mock
+    // REFUSES a close that states an updated_at, so this is a contract,
+    // not an observation of a mock that never writes one.
     const { fresh, mockDb } = await withServer();
     seedRepo(mockDb, 'r1', { status: 'queued', started_at: runStartedAt() }, staleLease());
     mockDb._stores[REPOS].r1.updated_at = '2026-01-01T00:00:00.000Z';
@@ -280,8 +378,21 @@ describe('the read-path self-heal (#2554)', () => {
 
     expect(mockDb._stores[REPOS].r1.conversion.status).toBe('failed');
     expect(mockDb._stores[REPOS].r1.updated_at).toBe('2026-01-01T00:00:00.000Z');
-    // The mock modelled every statement it was given.
-    expect(mockDb.__leaseRefusals || []).toEqual([]);
+  });
+
+  it('the close runs at most once per freshness window (the heal is a whole-collection write)', async () => {
+    // The strand is closed by the FIRST pass; the reads that follow inside
+    // the window find it already closed. The bound is what keeps a read
+    // (a head-suite pass does dozens) from writing the whole collection
+    // every time.
+    const { fresh, mockDb } = await withServer();
+    seedRepo(mockDb, 'r1', { status: 'queued', started_at: runStartedAt() }, staleLease());
+
+    await fresh.healStrandedConversions();
+    const passes = mockDb.query.mock.calls.length;
+    await fresh.healStrandedConversions();
+
+    expect(mockDb.query.mock.calls.length).toBe(passes);
   });
 
   it('the self-heal cannot fail the read (the GET answers the repository it fetched)', async () => {

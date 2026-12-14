@@ -177,6 +177,19 @@ max_cosine, proposal}` — where `max_cosine` is always MEASURED (the run's reco
 - **THIRD_PARTY.md states the real licence posture**: ArangoDB's BSL 1.1 + Community License terms, the Redis re-licence, the previously undocumented Grafana (AGPL-3.0, unmodified upstream container), VictoriaMetrics stack and OTel collector (Apache-2.0), busybox (GPL-2.0-only) and certbot (MPL-2.0) containers, the fat-lock-only html2text (GPL-3.0), gensim (LGPL-2.1-only) and NVIDIA CUDA wheels (proprietary), and the PyMuPDF removal; the stale MongoDB and Konga entries are gone.
 
 ### Fixed
+- **Re-splitting a legacy crawl file now yields the SAME concept identities the original
+  conversion produced** (#1172). The dataprep re-ingest path (mode B) split "## Source:" blocks
+  with its own private path/title derivations that had drifted from the crawl-to-OKF author side:
+  no-URL pages fell back to `crawl-<fileId>-N.md` instead of `crawl-page-N.md`, and titles were
+  the raw markdown heading or the raw URL instead of the cleaned, link-unwrapped, unslugified
+  names — so a re-split deduped against nothing and minted duplicate concepts. The reader now
+  derives identity with the author service's own helpers (one grammar, one export), and a
+  marker-regex bug that swallowed the next line into the URL whenever a source marker carried no
+  URL is fixed alongside. **Identity note for existing content**: legacy crawl documents
+  re-ingested through mode B after this change get NEW concept ids/titles (converging with the
+  author side); anything re-ingested before carries the old identities and re-ingesting again now
+  re-splits to the author-side forms — the old rows dedupe away on the next publish cycle. The
+  modern crawl-to-OKF import path never re-splits and is unaffected.
 - **The admin debug-yesterday view sees the whole fleet again** (#1151). The debug query listed only
   the OTel-SDK service names (backend, document-repository, genieai-*, reranker) — under
   `ENABLE_OBSERVABILITY=0` no SDK runs, the fluentd label forwards the COMPOSE block name instead

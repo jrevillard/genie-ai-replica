@@ -1032,6 +1032,9 @@ module.exports = {
   deriveTitleFromUrl,
   deriveTitleFromBody,
   cleanTitle, // title ruling tests (David 2026-09-06)
+  // #1172: the re-split reader (ingest-service) derives identity with the
+  // SAME grammar — this is the ONE slug-a-URL-to-a-concept-path definition.
+  conceptPathForUrl,
   live, // in-process registry — tests await in-flight conversions before resetting mocks
   // SHARED CONVERSION SLOT (Story 7.7, 2026-09-14): the documents producer
   // joins the SAME FIFO semaphore — one heavy conversion at a time across

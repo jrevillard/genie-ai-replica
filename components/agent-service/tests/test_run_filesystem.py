@@ -68,13 +68,36 @@ def test_glob_bracket_expression_takes_a_range_and_a_negation():
     assert fs.glob("[^a].md") == ["b.md", "c.md", "d.md"]
 
 
-def test_glob_bracket_expression_never_crosses_a_separator():
+def test_glob_bracket_expression_never_matches_a_separator():
     """A bracket expression names ONE character of ONE segment: the `/`
-    inside it is not a member — the class must not match a separator."""
+    it holds is not a member, and a negated class refuses the separator
+    instead of walking across it."""
     fs = RunFilesystem()
-    fs.write("notes/a/b.md", "x")
-    fs.write("notes/a.md", "y")
-    assert fs.glob("notes/[a/b].md") == []
+    fs.write("notes/a.md", "x")
+    fs.write("notes/b.md", "y")
+    fs.write("notes/deep/c.md", "z")
+    assert fs.glob("notes/[a/b].md") == ["notes/a.md", "notes/b.md"]
+    assert fs.glob("notes/[^x]*") == ["notes/a.md", "notes/b.md"]
+
+
+def test_glob_bracket_expression_names_the_root_with_the_posix_negated_separator():
+    """`[^/]*` is the root's names: the separator is refused, so the
+    pattern never reaches into the tree."""
+    fs = RunFilesystem()
+    fs.write("a.md", "x")
+    fs.write("notes/b.md", "y")
+    assert fs.glob("[^/]*") == ["a.md"]
+
+
+def test_glob_drops_an_invalid_range():
+    """An inverted range (``[z-a]``) matches NOTHING, as in every shell —
+    never a range that answers with characters nobody asked for."""
+    fs = RunFilesystem()
+    fs.write("a.md", "x")
+    fs.write("b.md", "y")
+    fs.write("-.md", "z")
+    assert fs.glob("[a--b].md") == ["b.md"]
+    assert fs.glob("[z-a].md") == []
 
 
 def test_glob_wildcards_inside_a_bracket_expression_are_literal():

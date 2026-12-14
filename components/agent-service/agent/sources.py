@@ -699,8 +699,11 @@ _RUNFS_LS_DEFINITION = ToolDefinition(
 _RUNFS_GLOB_DEFINITION = ToolDefinition(
     name="runfs_glob",
     description=(
-        "List the scratch files whose path matches a glob pattern. A pattern with no directory part "
-        "matches the workspace root's files only (POSIX glob semantics: `*.md` is not `**/*.md`)."
+        "List the scratch files whose path matches a glob pattern. `*` and `?` stay inside one path "
+        "segment (`*.md` matches the workspace root's files only — it does not walk the tree); a "
+        "bracket expression (`[ab]`, `[a-z]`, `[!a]`) names a set of characters, and a literal `[` "
+        "is written `[[]`; `**` as a whole segment walks the tree (`notes/**` is every file below "
+        "`notes`)."
     ),
     parameters={
         "type": "object",

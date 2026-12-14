@@ -638,6 +638,15 @@ export default {
     display: block;
   }
 
+  /* #2233 follow-up - the OPEN sheet's own close control must stay
+     clickable: the overlay (z-index 1000) covered the handle (no
+     z-index), so the chevron that opened the sheet could not close it.
+     Above both the overlay and the sheet's inner content (1001), below
+     nothing else. */
+  .sidebar-handle {
+    z-index: 1002;
+  }
+
   .sidebar-inner :deep(.ds-tabs__btn) {
     padding: var(--space-md) 0;
   }

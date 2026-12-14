@@ -177,22 +177,6 @@ function canonicalClauseSet(clauses) {
 }
 
 /**
- * The CANDIDATE clauses a statement states: the top-level FILTER clauses
- * that do NOT name the lease field. The lease clause is identified by the
- * field it names — never by its position — so the candidate is what the
- * statement SAYS and not where it sits.
- *
- * @param {string} text the AQL statement
- * @param {string} [leaseField] the lease field the lease predicate names
- * @returns {string[]} the candidate clauses
- */
-function candidateClauses(text, leaseField) {
-  const clauses = filterClauses(text);
-  if (!leaseField) return clauses;
-  return clauses.filter((clause) => !namesField(clause, leaseField));
-}
-
-/**
  * The LEASE clauses a statement states: the top-level FILTER clauses that
  * name the lease field. Every clause naming it belongs to the lease
  * predicate — an ADDED one is a different predicate, and the contract
@@ -241,15 +225,23 @@ function namesField(clause, field) {
 
 /**
  * The CANDIDATE filter a statement states: the canonical form of the
- * clauses it may touch.
+ * clauses it may touch — the top-level FILTER clauses that do NOT name the
+ * lease field. The lease clause is identified by the field it names, never
+ * by its position.
+ *
+ * The lease field is REQUIRED: without it there is nothing to exclude, and
+ * the candidate would BE the whole filter — which wholeFilter states.
  *
  * @param {string} text the AQL statement
- * @param {string} [leaseField] the lease field the lease predicate names
+ * @param {string} leaseField the lease field the lease predicate names
  * @returns {string|null} the canonical candidate filter, or null when the
  *   statement has none
  */
 function candidateFilter(text, leaseField) {
-  const clauses = candidateClauses(text, leaseField);
+  if (!leaseField) {
+    throw new Error('mock: the candidate filter needs the lease field: without it, the candidate IS the whole filter');
+  }
+  const clauses = filterClauses(text).filter((clause) => !namesField(clause, leaseField));
   if (!clauses.length) return null;
   return canonicalClauseSet(clauses);
 }
@@ -547,8 +539,6 @@ function requireProjection(text, expected, what) {
 module.exports = {
   canonicalClauseSet,
   canonicalValue,
-  candidateFilter,
-  filterClauses,
   leasePredicate,
   payloadValue,
   scannedCollection,

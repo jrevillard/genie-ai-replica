@@ -367,21 +367,29 @@ describe('the conversion strands', () => {
       expect(readRepo(mockDb, 'r1').conversion.status).toBe('queued');
     });
 
-    it("#2482 — the boot sweep reaps a conversion whose lease is THIS instance's and stale (a restart repeats the pid)", async () => {
+    it("#2482 — the boot sweep judges the lease by its AGE, not by whose it looks (a restart repeats the pid)", async () => {
       const faults = { close: 0, wholesale: 0 };
       const { fresh, mockDb } = await withServer(faults);
       seedRepo(mockDb, 'r1', { status: 'queued', started_at: 'T1' });
+      seedRepo(mockDb, 'r3', { status: 'queued', started_at: 'T3' });
       // The same hostname:pid as this process — a container restarted in the
-      // same pod has the same identity, so the sweep must judge the lease
-      // by its AGE, not by whose it looks.
+      // same pod has the same identity. TWO leases, ONE holder, two ages:
+      // the stale one is reaped, the fresh one is spared. A sweep that
+      // judged by the HOLDER would reap both; one that judged by nothing
+      // would reap both.
       mockDb._stores[REPOS].r1.conversion_liveness = {
         instance: runLease.LEASE_INSTANCE,
         at: new Date(Date.now() - 10 * 60 * 1000).toISOString()
+      };
+      mockDb._stores[REPOS].r3.conversion_liveness = {
+        instance: runLease.LEASE_INSTANCE,
+        at: new Date().toISOString()
       };
 
       await fresh.sweepInterruptedOnce();
 
       expect(readRepo(mockDb, 'r1').conversion.status).toBe('failed');
+      expect(readRepo(mockDb, 'r3').conversion.status).toBe('queued');
     });
 
     it('#2482 — the strands are swept AGAIN after the freshness window (a holder that dies)', async () => {
@@ -532,35 +540,6 @@ describe('the conversion strands', () => {
       fresh.endZipRun(handle);
       await new Promise((resolve) => setImmediate(resolve));
       expect(readRepo(mockDb, 'r1').conversion_liveness).toBeFalsy();
-    });
-
-    it('#2482 — the boot sweep leaves a FRESH own-instance lease alone (the rule is the AGE, not whose it looks)', async () => {
-      const faults = { close: 0, wholesale: 0 };
-      const { fresh, mockDb } = await withServer(faults);
-      seedRepo(mockDb, 'r1', { status: 'queued', started_at: 'T1' });
-      // The positive control: an unleased repository the sweep MUST reap.
-      // Without it, a sweep that never ran — or that threw and swallowed
-      // its own error — would leave the record 'queued' and this test
-      // would pass.
-      seedRepo(mockDb, 'r2', { status: 'queued', started_at: 'T2' });
-      // The same hostname:pid as this process — a container restarted in the
-      // same pod keeps the identity — but FRESH. The reap predicate is
-      // instance-agnostic: it spares a lease that is not yet STALE, whoever
-      // holds it (the re-sweep reaps it once the freshness window elapses).
-      // Paired with "the boot sweep reaps a conversion whose lease is THIS
-      // instance's and stale" (same holder, other age), the two fixtures
-      // land on DIFFERENT branches: the lease's AGE decides, not its
-      // holder.
-      mockDb._stores[REPOS].r1.conversion_liveness = {
-        instance: runLease.LEASE_INSTANCE,
-        at: new Date().toISOString()
-      };
-
-      await fresh.sweepInterruptedOnce();
-
-      expect(readRepo(mockDb, 'r1').conversion.status).toBe('queued');
-      // The sweep RAN: the unleased repository was reaped.
-      expect(readRepo(mockDb, 'r2').conversion.status).toBe('failed');
     });
 
     it('#2482 — the conversion claim stamps the lease on the repo doc (a peer can see it)', async () => {

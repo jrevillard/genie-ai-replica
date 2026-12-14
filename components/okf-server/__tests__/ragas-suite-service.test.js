@@ -179,9 +179,10 @@ beforeEach(() => {
     if (u.includes('/jobs/j-sweep-live'))
       return Promise.resolve(okJson({ job_id: 'j-sweep-live', kind: 'evaluate', status: 'running' }));
     if (u.includes('/jobs/j-sweep-gone')) {
-      // The sidecar ANSWERS: it does not have this job. A sidecar that does
-      // not ANSWER at all is a different answer (the sidecar is
-      // unreachable) and is tracked separately (#2689).
+      // The sidecar ANSWERS: it does not have this job. The production path
+      // treats every failure alike — an unreachable sidecar and an unknown
+      // job both read as "not live" — so this branch cannot be told apart
+      // from a rejection here (#2689 tracks that).
       return Promise.resolve({ ok: false, status: 404, json: async () => ({ detail: 'job not found' }) });
     }
     if (u.includes('/xlsx/')) return Promise.resolve(okJson({}));
@@ -1512,7 +1513,9 @@ describe('explain', () => {
     const statements = __mockDb.query.mock.calls.map((call) => String(call[0]));
     // The LOCATOR is quote-agnostic (the statement's semantics do not depend on
     // ' vs "); the pinned predicate below is compared CANONICALLY, so its
-    // clause order, its quote style and AND vs && carry no meaning either.
+    // clause order and AND vs && carry no meaning. Its QUOTE style does: the
+    // canonical form compares every atom verbatim, so a requoted clause reads
+    // as a different contract (#2673 tracks the quote normalisation).
     const runRead = statements.find((text) => RUN_LEG.test(text));
     const explainRead = statements.find((text) => EXPLAIN_LEG.test(text));
     expect(runRead).toBeDefined();

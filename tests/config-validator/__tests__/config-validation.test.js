@@ -1207,7 +1207,10 @@ describe('Configuration Validation Suite', () => {
         found: true,
         url: 'http://tei:80'
       });
-      expect({ found: !!vars.RAGAS_MODEL_DISCOVERY_TTL, v: vars.RAGAS_MODEL_DISCOVERY_TTL ? vars.RAGAS_MODEL_DISCOVERY_TTL.default : null }).toEqual({
+      expect({
+        found: !!vars.RAGAS_MODEL_DISCOVERY_TTL,
+        v: vars.RAGAS_MODEL_DISCOVERY_TTL ? vars.RAGAS_MODEL_DISCOVERY_TTL.default : null
+      }).toEqual({
         found: true,
         v: '60'
       });

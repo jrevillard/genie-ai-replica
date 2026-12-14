@@ -57,6 +57,9 @@ function createDriver(reqDefaults = {}) {
       res.body = b;
       return res;
     });
+    // #2554 — the conditional GET's 304 answers `res.status(304).end()`:
+    // the mock must carry `end` or driving that path throws.
+    res.end = jest.fn(() => res);
     return res;
   }
 

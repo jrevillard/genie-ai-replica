@@ -19,6 +19,11 @@ jest.mock('../shared-lib/db-connection-service', () => ({ getConnection: jest.fn
 jest.mock('../services/repository-service', () => ({
   getById: jest.fn().mockResolvedValue({ repo_id: 'r1', name: 'R' }),
   list: jest.fn().mockResolvedValue({ items: [], next_cursor: null }),
+  // #2554 — the READ-PATH self-heal: the list route calls it BEFORE the
+  // catalogue's marker is compared, so a stranded conversion closes on the
+  // poll that would otherwise answer 304.
+  healStrandedConversions: jest.fn().mockResolvedValue(undefined),
+  catalogueVersion: jest.fn().mockResolvedValue({ catalogue_version: 'marker-1' }),
   create: jest.fn().mockResolvedValue({ repo_id: 'r1' }),
   update: jest.fn().mockResolvedValue({ repo_id: 'r1' }),
   remove: jest.fn().mockResolvedValue({ repo_id: 'r1', status: 'deleted', deletion_reason: null }),
@@ -261,6 +266,57 @@ const { drive } = createDriver({
     saved_at: 'T1'
   },
   okfIsSuperAdmin: true
+});
+
+describe('repository-controller — the read-path self-heal (#2554)', () => {
+  it('listRepos heals the stranded conversions BEFORE the catalogue marker is computed', async () => {
+    // A stranded conversion record changes nothing, so the catalogue's
+    // marker stays fresh and the dashboard's poll answers 304 — with the
+    // Building card still spinning on a conversion that no worker owns. The
+    // heal must therefore run BEFORE the marker is computed, and the ORDER
+    // is what this pins: the heal MOVES the marker the route will read, so
+    // a route that read the marker first still compares 'marker-1' (304)
+    // while a route that healed first compares 'marker-2' (200). A test
+    // that only asserted "the heal was called" would pass a route that
+    // healed AFTER the 304 — the very defect #2554 fixes.
+    repoService.catalogueVersion.mockImplementation(async () => ({ catalogue_version: 'marker-1' }));
+    repoService.healStrandedConversions.mockImplementationOnce(async () => {
+      repoService.catalogueVersion.mockImplementation(async () => ({ catalogue_version: 'marker-2' }));
+    });
+
+    try {
+      const { res, next } = await drive(controller.listRepos, {
+        query: { catalogue_version: '1' },
+        headers: { 'if-none-match': 'W/"marker-1"' }
+      });
+
+      expect(repoService.healStrandedConversions).toHaveBeenCalled();
+      // The marker the poll compared was read AFTER the heal: it is
+      // 'marker-2', so the caller's 'marker-1' no longer matches and the
+      // poll answers 200 instead of 304 over the strand.
+      expect(res.statusCode).toBe(200);
+      expect(next).not.toHaveBeenCalled();
+    } finally {
+      // This file has no global beforeEach — the defaults are restored here.
+      repoService.catalogueVersion.mockImplementation(async () => ({ catalogue_version: 'marker-1' }));
+      repoService.healStrandedConversions.mockImplementation(async () => undefined);
+    }
+  });
+
+  it('listRepos answers 304 when the catalogue did not change', async () => {
+    // The poll's own contract, unchanged by the heal: an unchanged
+    // catalogue answers 304 and the body is never produced.
+    repoService.catalogueVersion.mockResolvedValueOnce({ catalogue_version: 'marker-1' });
+
+    const { res, next } = await drive(controller.listRepos, {
+      query: { catalogue_version: '1' },
+      headers: { 'if-none-match': 'W/"marker-1"' }
+    });
+
+    expect(repoService.healStrandedConversions).toHaveBeenCalled();
+    expect(res.statusCode).toBe(304);
+    expect(next).not.toHaveBeenCalled();
+  });
 });
 
 describe('repository-controller — head/Lab handlers (call() surface)', () => {

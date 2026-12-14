@@ -18,7 +18,7 @@
 
 ## Selection notes
 
-- Compose defaults inherit the deployment's LLM configuration (`RAGAS_JUDGE_MODEL` ← `VLLM_LLM_MODEL_ID`); override per endpoint freely — the feature never assumes the inherited value beyond these minimums.
+- Compose defaults are explicit-only since #1217 (`RAGAS_JUDGE_MODEL` no longer inherits `VLLM_LLM_MODEL_ID`; unset, the served model is discovered on the judge base); override per endpoint freely — the feature never assumes the discovered value beyond these minimums.
 - Resource-constrained nodes may run a *smaller* judge than the serving LLM if it still meets minimums, or point `RAGAS_JUDGE_BASE_URL` at a different endpoint entirely.
 - Known failure modes to document for operators (from the harness's recorded experience): reasoning-token budget burn (all-NaN); non-JSON judge (silent 0s per metric); missing embed model (answer_relevancy silently dropped); window pressure truncating contexts before the judge sees them.
 - **Rate limiting reads as a corpus weakness, not as a model failure.** A judge that is reachable but answers 429 contributes no scores; the run still completes and the coverage collapses (live: the same 100 answers covered 21/100 on `context_entities_recall` under a MiniMax judge and 98/100 under granite — the low coverage was the judge). Capability minimums are not availability: a deployment must also ensure the endpoint is reachable AND has rate-limit headroom for the workload, and every reported aggregate must carry the rows-scored count beside it so the difference is visible.

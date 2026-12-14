@@ -2196,15 +2196,19 @@ GENIE_AI_TEMPO_PROXY_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-late
 #   model server: okf-server sends the deployment credential to the judge
 #   only when the judge base IS the deployment endpoint.
 # RAGAS_JUDGE_MODEL=<model id>
-#   The ragas sidecar has NO model discovery: without a name here (or a
-#   pinned VLLM_LLM_MODEL_ID) its judge is "not configured" and the
-#   benchmark leg answers 503. okf-server does NOT
-#   default it: the deployment's model name must never be sent to a judge
-#   base that serves another model — unset, the served model is discovered
-#   on the judge base (the deployment pin applies when the judge base IS
-#   the deployment endpoint). Must meet the model-requirements minimums
+#   Explicit-only in compose (the !640 policy, #1217): the deployment's model
+#   name must never be sent to a judge base that serves another model. Unset,
+#   the sidecar DISCOVERS the served model on the judge base (GET /models,
+#   TTL-cached per base; RAGAS_MODEL_DISCOVERY_TTL seconds, default 60); a
+#   base that cannot be listed is named by the benchmark leg's error. A pin
+#   still wins — set it when the judge base serves a model the listing does
+#   not name first. Must meet the model-requirements minimums
 #   (strict JSON output; window sized for question+answer+contexts; no
 #   reasoning tokens in completions).
+# RAGAS_MODEL_DISCOVERY_TTL=60
+#   Default: 60. How long (seconds) the sidecar reuses a discovered judge
+#   model id before re-listing the judge base (#1217). 0 = re-list on every
+#   run (ride out a repoint instantly; one extra GET per build).
 # RAGAS_JUDGE_API_KEY=<bearer for the judge endpoint>
 #   Default: VLLM_API_KEY for the ragas sidecar. okf-server sends the
 #   deployment credential to the judge only when the judge base IS the

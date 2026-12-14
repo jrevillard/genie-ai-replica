@@ -434,7 +434,7 @@ reasoning-token leak into judge completions) are part of the feature's spec.
 | `OKF_RAGAS_URL` | `http://ragas-service:8090` | The ragas-service sidecar's URL as okf-server resolves it. Unreachable = honest `503 RAGAS_UNAVAILABLE` per Lab route — never a hang. |
 | `RAGAS_INTERNAL_SECRET` | = `OKF_INTERNAL_SECRET` | Shared secret authenticating okf-server to the sidecar (fail-closed when unset). |
 | `RAGAS_JUDGE_BASE_URL` | = vLLM endpoint `/v1` | Judge + testset-generator endpoint (any OpenAI-compatible local server: vLLM, LiteLLM, …). |
-| `RAGAS_JUDGE_MODEL` | = `VLLM_LLM_MODEL_ID` | The judge/generator model — must meet the minimums above. |
+| `RAGAS_JUDGE_MODEL` | explicit only (unset = discovered on the judge base, #1217) | The judge/generator model — must meet the minimums above. |
 | `RAGAS_JUDGE_API_KEY` | = `VLLM_API_KEY` | Bearer token for the judge endpoint. |
 | `RAGAS_EMBED_BASE_URL` | `http://tei:80` (the TEI embedding service's native `/embed` route). ROCm venue override, operator-set in `.env` (not shipped by the profile): `http://vllm-embedding:8000/v1` + `RAGAS_EMBED_API=openai` — required only when the embedder should ride the GPU vLLM pooling instance; the compose default works on the venue. | Embedder endpoint (answer relevancy + testset generation). |
 | `RAGAS_EMBED_MODEL` | = `EMBED_MODEL_ID` | Embedding model — must be consistent within a run. |

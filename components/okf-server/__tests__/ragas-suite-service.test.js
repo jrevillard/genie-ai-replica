@@ -1526,7 +1526,7 @@ describe('explain', () => {
     );
   });
 
-  it('#2482 — the boot sweep feeds each leg its OWN rows (the run leg never consumes the explain rows)', async () => {
+  it('#2482 — the boot sweep feeds each leg its OWN rows (each row is reaped by the leg that owns it)', async () => {
     // The two legs are DIFFERENT loops: the run leg alone consults the
     // sidecar job's liveness. The mock answers the question each
     // statement asks — the run leg's read returns the run docs, the
@@ -1541,7 +1541,6 @@ describe('explain', () => {
       kind: 'ragas_run',
       status: 'running',
       created_at: new Date().toISOString(),
-      sidecar_job_id: 'j-sweep-live',
       payload: {}
     });
     await __mockDb.collection('okf_head_test_runs').save({
@@ -1553,16 +1552,19 @@ describe('explain', () => {
       created_at: new Date().toISOString(),
       payload: { run_key: 'rr-leg' }
     });
-    programSweepReads(
-      [{ _key: 'rr-leg', suite_key: 's1', sidecar_job_id: 'j-sweep-live' }],
-      [{ _key: 'rx-leg', suite_key: 's1' }]
-    );
+    // The run row carries NO live sidecar job, so the run leg REAPS it:
+    // a row the sidecar still reports as running is SPARED — that is the
+    // sidecar's branch, and the test below owns it. Sparing it here would
+    // leave the run leg's half of this test with nothing to detect: a run
+    // leg that consumed nothing at all would leave the row untouched.
+    programSweepReads([{ _key: 'rr-leg', suite_key: 's1' }], [{ _key: 'rx-leg', suite_key: 's1' }]);
     await svc.sweepInterruptedRuns();
-    // The RUN leg consumed the run row and spared it: the sidecar job is
-    // still running.
-    expect(__mockDb._stores['okf_head_test_runs']['rr-leg'].status).toBe('running');
-    // The EXPLAIN leg consumed the explain row and reaped it — and the
-    // error vocabulary names the leg that reaped it.
+    // The RUN leg consumed the run row and reaped it — and the error
+    // vocabulary names the leg that reaped it.
+    const run = __mockDb._stores['okf_head_test_runs']['rr-leg'];
+    expect(run.status).toBe('failed');
+    expect(run.error && run.error.code).toBe('RUN_INTERRUPTED');
+    // The EXPLAIN leg consumed the explain row and reaped it.
     const explain = __mockDb._stores['okf_head_test_runs']['rx-leg'];
     expect(explain.status).toBe('failed');
     expect(explain.error && explain.error.code).toBe('EXPLAIN_INTERRUPTED');

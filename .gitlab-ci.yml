@@ -5107,6 +5107,35 @@ docs:validate:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
       when: on_success
 
+# The OKF smoke-harness route-citation gate (#2540): every /api/okf route a
+# run-smoke-* harness cites must resolve to a LIVE route in okf-server's
+# extracted route table — retired (410 stub) or nonexistent citations fail
+# with the offending call named. The harnesses are manual (docker cp + node,
+# no CI job executes them), so a route rename used to kill a harness in
+# silence (twice: #2506, #2540 — the building-gate harness cited the retired
+# POST /api/okf/repos/:id/ingest from the day it was written). Both sides of
+# the comparison are EXTRACTED from source (never copied — the
+# check-flag-gates.sh doctrine), the citation census is pinned so an
+# extraction that silently narrows fails loudly, and the script carries its
+# own mutation gate (fixture harnesses must fail naming the defect).
+lint:smoke-routes:
+  image: python:3.11-slim
+  stage: lint
+  dependencies: []
+  script:
+    - bash tests/okf-smoke-routes/check-smoke-routes.sh
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - "data/okf/smoke-test/**/*"
+        - "components/okf-server/routes/**/*"
+        - "components/okf-server/index.js"
+        - "tests/okf-smoke-routes/**/*"
+        - ".gitlab-ci.yml"
+      when: on_success
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
+      when: on_success
+
 # --- Test jobs ---
 
 test:backend:

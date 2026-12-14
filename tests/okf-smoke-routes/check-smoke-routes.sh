@@ -1,0 +1,438 @@
+#!/usr/bin/env bash
+# check-smoke-routes.sh — the route-citation gate for the OKF smoke harness.
+#
+# The run-smoke-* family under data/okf/smoke-test/ is manual (docker cp into
+# the okf-server container, then node), so no CI job executes it and nothing
+# fails when okf-server renames a route — the harness keeps calling the old
+# path until a human runs it, if ever. That happened twice before this gate
+# existed (#2506, #2540): the building-gate harness cited the retired
+# POST /api/okf/repos/:id/ingest from the day it was written.
+#
+# This script closes the class the way check-flag-gates.sh closes the flag
+# class: it EXTRACTS the route table from okf-server's own route files (never
+# a copy — a copy would drift exactly the way the original bug did) and the
+# okf-server route citations from the harness sources, then fails when a
+# citation is not a LIVE route. A citation that matches only a RETIRED route
+# (the 410 stubs: registration statements naming a handler identifier that
+# starts with "retired", e.g. ctrl.retiredIngestRoute) fails naming the
+# route; a citation matching nothing fails as not-live. The document-repo
+# and Keycloak surfaces the same harnesses call are a DIFFERENT service's
+# route table — out of scope here by design (#2540's note).
+#
+# Pinned expectations (the ansible-flags doctrine): the citation census and
+# the retired-route count are PINNED below. Adding or removing a citation,
+# or retiring / un-retiring a route, changes the numbers and fails the run
+# until the pins are updated — a silent narrowing of the extraction (a call
+# form the regex stops matching) is exactly the defect this gate exists to
+# close, and the census is what makes it loud.
+#
+# Extraction forms (all verified in the shipped harnesses): template literals
+# and quoted strings carrying the full /api/okf path; concatenation on a base
+# variable; and the bare-suffix form where the harness's own call() helper
+# prepends an okf base (fetch(BASE + url) inside the helper — BASE's value
+# must literally end in /api/okf for the suffix form to count). A harness
+# that introduces a new call shape the extractor cannot read drops the
+# census and fails the pin, which is the wanted behavior.
+#
+# The gate carries its own mutation gate (a gate with no proof it can fail is
+# decoration): fixture harnesses citing the retired route and a nonexistent
+# route must FAIL naming both, and a live-only fixture must PASS, against the
+# real extracted table.
+
+set -euo pipefail
+cd "$(dirname "$0")/../.." # repo root
+
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+OKF_SRC="${2:-components/okf-server}"
+
+# --- pinned expectations -----------------------------------------------------
+# Census of okf-server route citations across data/okf/smoke-test (the count
+# the extractor must find — a new harness, a deleted citation or an
+# extraction regression moves it), how many files carry citations, and how
+# many RETIRED routes the table currently carries.
+EXPECTED_OKF_CITATIONS=175
+EXPECTED_CITATION_FILES=10
+EXPECTED_RETIRED_ROUTES=1
+
+run_gate() { # $1 = harness dir, $2 = report file; exits with python's status
+  python3 - "$1" "$OKF_SRC" "$2" <<'PYEOF'
+import json, os, re, sys
+
+harness_dir, okf_src, report_out = sys.argv[1], sys.argv[2], sys.argv[3]
+ROUTES_DIR = os.path.join(okf_src, "routes")
+
+VERBS = ("get", "post", "put", "patch", "delete")
+VERB_RE = r"\.(%s)\(\s*['\"](/[^'\"]*)['\"]" % "|".join(VERBS)
+PASSTHROUGH = {"url", "path", "endpoint", "uri"}
+
+
+def strip_comments(text):
+    """Blank out // and /* */ comments while preserving every newline and
+    every remaining character position (line numbers stay exact)."""
+    out = []
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if c == "/" and nxt == "*":
+            j = text.find("*/", i + 2)
+            j = n if j == -1 else j + 2
+            out.append("".join(ch if ch == "\n" else " " for ch in text[i:j]))
+            i = j
+        elif c == "/" and nxt == "/":
+            j = text.find("\n", i)
+            j = n if j == -1 else j
+            out.append(" " * (j - i))
+            i = j
+        elif c in "\"'`":
+            q = c
+            out.append(c)
+            i += 1
+            while i < n:
+                if text[i] == "\\":
+                    out.append(text[i:i + 2])
+                    i += 2
+                    continue
+                out.append(text[i])
+                i += 1
+                if text[i - 1] == q:
+                    break
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
+# --- the route table, extracted from okf-server -------------------------------
+index_src = strip_comments(open(os.path.join(okf_src, "index.js")).read())
+file_of_var = dict(re.findall(
+    r"const\s+(\w+)\s*=\s*require\('\./routes/([\w-]+)'\)", index_src))
+mounts = {}  # route-file basename -> [prefix, ...]
+for prefix, var in re.findall(r"app\.use\('([^']+)',\s*(\w+)\)", index_src):
+    base = file_of_var.get(var)
+    if base:
+        mounts.setdefault(base, []).append(prefix)
+if not mounts:
+    sys.exit("FAIL: no route mounts extracted from %s/index.js — the "
+             "extraction is broken or the mount shape changed" % okf_src)
+
+routes = []  # {method, raw, segments, file, retired}
+seen_files = set()
+
+
+def walk(basename, prefixes):
+    if basename in seen_files:
+        return
+    seen_files.add(basename)
+    path = os.path.join(ROUTES_DIR, basename + ".js")
+    if not os.path.exists(path):
+        sys.exit("FAIL: mounted route file %s.js does not exist" % basename)
+    src = strip_comments(open(path).read())
+    regs = list(re.finditer(VERB_RE, src))
+    for i, m in enumerate(regs):
+        verb, p = m.group(1), m.group(2)
+        nxt = regs[i + 1].start() if i + 1 < len(regs) else len(src)
+        # the statement after the path, up to the next registration — the
+        # retired-410 convention names its handler retiredXxxRoute there.
+        stmt = src[m.start():nxt]
+        retired = bool(re.search(r"\bretired\w*", stmt))
+        for pfx in prefixes:
+            full = pfx.rstrip("/") + p
+            # Citations are compared after their /api/okf prefix is stripped,
+            # so the table is stored the same way. Routes outside that mount
+            # (the health surface) keep their full path and simply never match.
+            if full == "/api/okf" or full.startswith("/api/okf/"):
+                full = full[len("/api/okf"):] or "/"
+            routes.append({
+                "method": verb.upper(),
+                "raw": full,
+                "segments": [(":" if s.startswith(":") else "", s.lstrip(":"))
+                             for s in full.split("/") if s],
+                "file": basename,
+                "retired": retired,
+            })
+    for child_prefix, child in re.findall(
+            r"router\.use\('([^']+)',\s*require\('\./([\w-]+)'\)\)", src):
+        walk(child, [pfx.rstrip("/") + child_prefix for pfx in prefixes])
+
+
+for base, prefixes in sorted(mounts.items()):
+    walk(base, prefixes)
+if not routes:
+    sys.exit("FAIL: no routes extracted from %s/routes — the extraction is "
+             "broken or the registration shape changed" % ROUTES_DIR)
+
+live = [r for r in routes if not r["retired"]]
+retired = [r for r in routes if r["retired"]]
+
+
+def matches(r, method, segs):
+    """A route matches a citation when the verbs agree, the segment counts
+    agree, and every LITERAL route segment is matched by the same literal —
+    a route param accepts anything (a {P} interpolation or a literal)."""
+    if r["method"] != method or len(r["segments"]) != len(segs):
+        return False
+    for i, (c_kind, c_val) in enumerate(segs):
+        r_kind, r_val = r["segments"][i]
+        if r_kind == ":":
+            continue
+        if c_kind == ":" or c_val != r_val:
+            return False
+    return True
+
+
+# --- the harness citations -----------------------------------------------------
+def base_vars(src):
+    """const NAME = ...;  ->  the URL path part of its last string literal
+    (the deployment fallback is the last literal in the initializer)."""
+    out = {}
+    for m in re.finditer(r"const\s+(\w+)\s*=\s*([^;]+);", src):
+        lits = re.findall(r"['\"](https?://[^'\"]+)['\"]", m.group(2))
+        if not lits:
+            continue
+        mm = re.match(r"https?://[^/]+(/.*)?$", lits[-1])
+        out[m.group(1)] = mm.group(1) if mm and mm.group(1) else "/"
+    return out
+
+
+def first_arg_end(text, start):
+    """End index of the argument starting at `start` (the top-level `,` or
+    closing `)` that ends it — strings and nesting are skipped)."""
+    i, depth = start, 0
+    while i < len(text):
+        c = text[i]
+        if c in "\"'`":
+            q = c
+            i += 1
+            while i < len(text) and text[i] != q:
+                i += 2 if text[i] == "\\" else 1
+            i += 1
+            continue
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            if depth == 0:
+                return i
+            depth -= 1
+        elif c == "," and depth == 0:
+            return i
+        i += 1
+    return len(text)
+
+
+def tokenize(expr, bases):
+    """A URL expression -> (joined path text, leading identifier or None).
+    Template interpolations, member expressions (r.repo_id), function calls
+    (encodeURIComponent(x)) and non-base identifiers become {P} (a path
+    parameter); a known base variable contributes its path part; the
+    call-helper's passthrough parameter contributes nothing."""
+    out, leading = [], None
+    for m in re.finditer(
+            r"`(?:[^`\\]|\\.)*`"
+            r"|'(?:[^'\\]|\\.)*'"
+            r'|"(?:[^"\\]|\\.)*"'
+            # a dotted member chain, optionally called: ONE token, so
+            # r.repo_id and encodeURIComponent(x) are one parameter each
+            # (a dot split would fabricate two adjacent params and let a
+            # mangled literal masquerade as a match)
+            r"|[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*"
+            r"(?:\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))?",
+            expr):
+        tok = m.group(0)
+        c = tok[0]
+        if c in "\"'":
+            out.append(tok[1:-1])
+        elif c == "`":
+            out.append(re.sub(r"\$\{[^}]*\}", "{P}", tok[1:-1]))
+        else:
+            if leading is None:
+                leading = tok.split("(")[0].strip().split(".")[0]
+            if "(" in tok:
+                out.append("{P}")
+            elif tok in bases:
+                out.append(bases[tok])
+            elif tok not in PASSTHROUGH:
+                out.append("{P}")
+    return "".join(out), leading
+
+
+def citations_in(path):
+    src = strip_comments(open(path).read())
+    bases = base_vars(src)
+    m = re.search(r"fetch\((\w+)\s*\+\s*(?:%s)\b" % "|".join(PASSTHROUGH), src)
+    call_base = m.group(1) if m else None
+    found = []
+    for m in re.finditer(r"(?<![\w.])(call|fetch)\s*\(", src):
+        kind = m.group(1)
+        arg_start = m.end()
+        arg1_end = first_arg_end(src, arg_start)
+        arg1 = src[arg_start:arg1_end].strip()
+        if kind == "call":
+            mm = re.match(r"['\"](\w+)['\"]$", arg1)
+            if not mm:
+                continue  # the helper's own definition or an internal retry
+            method = mm.group(1).upper()
+            nxt = first_arg_end(src, arg1_end + 1)
+            expr = src[arg1_end + 1:nxt].strip()
+        else:
+            expr = arg1
+            mm = re.search(r"method:\s*['\"](\w+)['\"]", src[arg1_end:arg1_end + 200])
+            method = (mm.group(1) if mm else "GET").upper()
+        joined, leading = tokenize(expr, bases)
+        idx = joined.find("/api/okf")
+        if idx >= 0:
+            p = joined[idx + len("/api/okf"):]
+        elif leading in bases and bases[leading].rstrip("/").endswith("/api/okf"):
+            p = joined  # fetch(BASE + '/repos/...') on an okf base
+        elif kind == "call" and call_base in bases \
+                and bases[call_base].rstrip("/").endswith("/api/okf"):
+            p = joined  # call('POST', '/repos/...') through an okf call helper
+        else:
+            continue  # a different service's surface (doc-repo, Keycloak)
+        p = p.split("?")[0].strip("/")
+        segs = [(":", "P") if s == "{P}" else ("", s)
+                for s in p.split("/") if s]
+        if not segs or any(v == "" for _, v in segs):
+            continue  # the call-helper's own passthrough line, or empty
+        found.append({
+            "file": os.path.basename(path),
+            "line": src[:m.start()].count("\n") + 1,
+            "method": method,
+            "segments": segs,
+            "raw": joined,
+        })
+    return found
+
+
+citations = []
+files_with = []
+if os.path.isdir(harness_dir):
+    for name in sorted(os.listdir(harness_dir)):
+        if name.endswith((".js", ".mjs")):
+            cs = citations_in(os.path.join(harness_dir, name))
+            if cs:
+                files_with.append(name)
+                citations.extend(cs)
+
+# --- match ---------------------------------------------------------------------
+failures = []
+for c in citations:
+    hits = [r for r in routes if matches(r, c["method"], c["segments"])]
+    shown = "/" + "/".join(("{" + v + "}") if k == ":" else v
+                           for k, v in c["segments"])
+    if not hits:
+        failures.append("%s:%d %s /api/okf%s — NOT a live okf-server route"
+                        % (c["file"], c["line"], c["method"], shown))
+    elif all(h["retired"] for h in hits):
+        failures.append(
+            "%s:%d %s /api/okf%s — RETIRED route (410 stub: %s)"
+            % (c["file"], c["line"], c["method"], shown,
+               ", ".join(sorted({h["raw"] for h in hits}))))
+
+report = {
+    "routes": len(routes), "retired": len(retired),
+    "retired_routes": sorted({r["method"] + " " + r["raw"] for r in retired}),
+    "all_routes": sorted({r["method"] + " " + r["raw"] for r in routes}),
+    "citations": len(citations), "files": len(files_with),
+    "files_with": files_with, "failures": failures,
+}
+with open(report_out, "w") as fh:
+    json.dump(report, fh, indent=1)
+
+if failures:
+    print("FAIL: %d okf route citation(s) do not resolve to a live okf-server route:"
+          % len(failures), file=sys.stderr)
+    for f in failures:
+        print("  " + f, file=sys.stderr)
+    sys.exit(1)
+print("OK: %d okf route citations across %d harness files resolve to live "
+      "okf-server routes (%d routes in the table, %d retired)"
+      % (len(citations), len(files_with), len(routes), len(retired)))
+PYEOF
+}
+
+# --- self-test: the mutation gate ----------------------------------------------
+# A fixture citing the retired ingest route and a nonexistent route must FAIL
+# naming both; a live-only fixture must PASS. Both run against the REAL
+# extracted table.
+python3 - "$TMP" <<'PYEOF'
+import os, sys
+tmp = sys.argv[1]
+bad, good = os.path.join(tmp, "fixture-bad"), os.path.join(tmp, "fixture-good")
+os.makedirs(bad)
+os.makedirs(good)
+open(os.path.join(bad, "run-smoke-fixture.js"), "w").write(
+    "const BASE = process.env.OKF_SMOKE_BASE_URL || 'http://localhost:3002/api/okf';\n"
+    "async function call(method, url) { return fetch(BASE + url); }\n"
+    "// the two defects the gate exists to catch:\n"
+    "await call('POST', `/repos/${ID}/ingest`, {});      // retired 410 stub\n"
+    "await call('POST', `/repos/${ID}/frobnicate`, {});  // never existed\n"
+    "await call('GET', '/repos');                        // live\n")
+open(os.path.join(good, "run-smoke-fixture.js"), "w").write(
+    "const BASE = process.env.OKF_SMOKE_BASE_URL || 'http://localhost:3002/api/okf';\n"
+    "async function call(method, url) { return fetch(BASE + url); }\n"
+    "await call('GET', '/repos');   // live\n"
+    "await call('POST', '/repos/' + ID + '/import', {});  // live, suffix form\n")
+PYEOF
+
+SELFTEST_RC=0
+run_gate "$TMP/fixture-bad" "$TMP/selftest-bad.json" \
+  > "$TMP/selftest-bad.log" 2>&1 || SELFTEST_RC=$?
+[ "$SELFTEST_RC" -ne 0 ] ||
+  fail "self-test: the gate PASSED a harness citing the retired /ingest route and a nonexistent route — it cannot see its own defect class"
+grep -q "RETIRED route" "$TMP/selftest-bad.log" ||
+  fail "self-test: the refusal does not name the retired route as retired"
+grep -q "/repos/{P}/ingest" "$TMP/selftest-bad.log" ||
+  fail "self-test: the refusal does not name /ingest"
+grep -q "/repos/{P}/frobnicate" "$TMP/selftest-bad.log" ||
+  fail "self-test: the refusal does not name the nonexistent route"
+! grep -q "GET /api/okf/repos" "$TMP/selftest-bad.log" ||
+  fail "self-test: the refusal flags a citation that is live"
+
+SELFTEST_RC=0
+run_gate "$TMP/fixture-good" "$TMP/selftest-good.json" \
+  > "$TMP/selftest-good.log" 2>&1 || SELFTEST_RC=$?
+[ "$SELFTEST_RC" -eq 0 ] ||
+  fail "self-test: the gate FAILED a harness citing only live routes: $(tail -3 "$TMP/selftest-good.log")"
+
+# --- the real check --------------------------------------------------------------
+HARNESS_DIR="${1:-data/okf/smoke-test}"
+run_gate "$HARNESS_DIR" "$TMP/real.json" || fail "the smoke harness cites routes that are not live (see the list above)"
+
+# Vacuity + the presence pins + the census pins, read from the real report:
+# the extraction must have found something, it must have seen the live
+# import route the harness re-anchored to (#2506) and the retired ingest
+# route the issue cites (#2540), and the censuses must match the pins above.
+python3 - "$TMP/real.json" "$EXPECTED_OKF_CITATIONS" \
+  "$EXPECTED_CITATION_FILES" "$EXPECTED_RETIRED_ROUTES" <<'PYEOF'
+import json, sys
+r = json.load(open(sys.argv[1]))
+exp_cit, exp_files, exp_retired = int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
+if r["routes"] == 0 or r["citations"] == 0:
+    sys.exit("FAIL: vacuous run — %d routes, %d citations extracted; a "
+             "vacuous run is a broken gate, never a pass"
+             % (r["routes"], r["citations"]))
+if "POST /repos/:repo_id/import" not in r["all_routes"]:
+    sys.exit("FAIL: the live import route (POST /api/okf/repos/:repo_id/"
+             "import, the #2506 re-anchor target) is not in the extracted "
+             "table — the extraction broke")
+if "POST /repos/:repo_id/ingest" not in r["retired_routes"]:
+    sys.exit("FAIL: the retired ingest route (POST /api/okf/repos/:repo_id/"
+             "ingest, the #2540 defect) is not detected as retired — the "
+             "retired detection broke")
+if r["retired"] != exp_retired:
+    sys.exit("FAIL: %d retired routes in the table (pinned: %d) — the retired "
+             "set moved; update EXPECTED_RETIRED_ROUTES consciously"
+             % (r["retired"], exp_retired))
+if r["citations"] != exp_cit or r["files"] != exp_files:
+    sys.exit("FAIL: %d okf citations across %d files extracted (pinned: %d "
+             "across %d) — the citation census moved; update "
+             "EXPECTED_OKF_CITATIONS / EXPECTED_CITATION_FILES consciously"
+             % (r["citations"], r["files"], exp_cit, exp_files))
+PYEOF
+
+echo "OK: the route-citation gate holds (retired set and citation census pinned)."

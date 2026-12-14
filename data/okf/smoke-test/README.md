@@ -60,3 +60,16 @@ plus the settle windows.
 `kenya-bundle-2.0` corpus were deleted as one-shot session artifacts (the
 same sweep that removed the frontend codemods). Their output, where it
 mattered, is baked into the surviving fixtures and this family.
+
+## Route-citation gate (#2540)
+
+Every `/api/okf` route a harness cites is checked against okf-server's OWN
+route table by `tests/okf-smoke-routes/check-smoke-routes.sh` (CI:
+`lint:smoke-routes`). A harness citing a retired (410) or nonexistent route
+fails the gate with the offending call named — the harnesses are manual
+(docker cp + node, nothing executes them in CI), so this gate is what makes
+a route rename loud instead of a silent kill (#2506, #2540). A new call
+shape the gate cannot read drops the pinned citation census and fails the
+run until the pins are updated; the document-repository (`/api/files/...`)
+and Keycloak surfaces the same harnesses call are out of its scope by
+design.

@@ -157,8 +157,8 @@ def _main(argv=None) -> int:
         )
 
     from arango import ArangoClient
-    from retrieval_service.adapters.arango_corpus import ArangoCorpusAdapter
-    from retrieval_service.adapters.tei_embedding import TeiEmbeddingAdapter
+    from retrieval_service.adapters.arangodb.arango_corpus import ArangoCorpusAdapter
+    from retrieval_service.adapters.tei.tei_embedding import TeiEmbeddingAdapter
     from retrieval_service.config import ArangoConfig
 
     cfg = ArangoConfig.load(os.environ)

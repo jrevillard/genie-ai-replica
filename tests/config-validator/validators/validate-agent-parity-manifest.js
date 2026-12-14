@@ -19,8 +19,8 @@
 //       retriever-arango-service block (#2429), so the forwarding
 //       cannot be dropped from both surfaces silently.
 //   (b) agent-code defaults — every default the agent's env surface
-//       parses (capabilities/adapters/env_config.py and
-//       capabilities/adapters/query_instruction.py) equals the
+//       parses (capabilities/adapters/env/env_config.py and
+//       retrieval_service/adapters/tei/query_instruction.py) equals the
 //       manifest default, in BOTH directions: a manifest row the code
 //       does not read, and a knob the code reads without a manifest
 //       row, are both drifts. The sweep is INVERTED (#2428): EVERY env
@@ -47,7 +47,7 @@ const { escapeRegExp } = require('./js-files');
 
 const MANIFEST_FILE = 'tests/config-validator/parity-manifest.json';
 const ENV_CONFIG_FILE = 'components/retrieval-service/retrieval_service/config.py';
-const QUERY_INSTRUCTION_FILE = 'components/retrieval-service/retrieval_service/adapters/query_instruction.py';
+const QUERY_INSTRUCTION_FILE = 'components/retrieval-service/retrieval_service/adapters/tei/query_instruction.py';
 // The agent's own env surface: the two calibration rows it still reads.
 const AGENT_ENV_CONFIG_FILE = 'components/agent-service/capabilities/score_calibration.py';
 const COMPOSE_FILE = 'docker-compose.yaml';

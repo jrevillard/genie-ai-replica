@@ -367,7 +367,7 @@ describe('the conversion strands', () => {
       expect(readRepo(mockDb, 'r1').conversion.status).toBe('queued');
     });
 
-    it("#2482 — the boot sweep judges the lease by its AGE, not by whose it looks (a restart repeats the pid)", async () => {
+    it('#2482 — the boot sweep judges the lease by its AGE, not by whose it looks (a restart repeats the pid)', async () => {
       const faults = { close: 0, wholesale: 0 };
       const { fresh, mockDb } = await withServer(faults);
       seedRepo(mockDb, 'r1', { status: 'queued', started_at: 'T1' });

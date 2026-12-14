@@ -2205,6 +2205,10 @@ GENIE_AI_TEMPO_PROXY_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-late
 #   not name first. Must meet the model-requirements minimums
 #   (strict JSON output; window sized for question+answer+contexts; no
 #   reasoning tokens in completions).
+# RAGAS_MODEL_DISCOVERY_TTL=60
+#   Default: 60. How long (seconds) the sidecar reuses a discovered judge
+#   model id before re-listing the judge base (#1217). 0 = re-list on every
+#   run (ride out a repoint instantly; one extra GET per build).
 # RAGAS_JUDGE_API_KEY=<bearer for the judge endpoint>
 #   Default: VLLM_API_KEY for the ragas sidecar. okf-server sends the
 #   deployment credential to the judge only when the judge base IS the

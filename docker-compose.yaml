@@ -1417,6 +1417,9 @@ services:
       # (GET /models, TTL-cached); the pin applies only when the judge base IS
       # the deployment endpoint.
       - RAGAS_JUDGE_MODEL=${RAGAS_JUDGE_MODEL:-}
+      # Discovery cache TTL (seconds) — how long a listed model id is reused
+      # before the sidecar re-lists the judge base (#1217). 0 = re-list per run.
+      - RAGAS_MODEL_DISCOVERY_TTL=${RAGAS_MODEL_DISCOVERY_TTL:-60}
       - RAGAS_JUDGE_API_KEY=${RAGAS_JUDGE_API_KEY:-${VLLM_API_KEY:-}}
       # The judge's context window — RAGAS sizes its KG-input cap from it
       # ('auto': pair-safe derivation, see ragas_engine._doc_char_cap), so

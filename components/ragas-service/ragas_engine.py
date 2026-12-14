@@ -154,7 +154,12 @@ def _tls_client_kwargs() -> dict[str, Any]:
 
 
 def judge_configured() -> bool:
-    return bool(_judge_base_url() and os.getenv("RAGAS_JUDGE_MODEL"))
+    """A judge is configured when a BASE is (#1217): the compose default for
+    RAGAS_JUDGE_MODEL is explicit-only and the model is discovered at build
+    time — demanding a name here would 503 every default deployment before
+    discovery ever runs. An unlistable base fails later, named by the
+    build's own error."""
+    return bool(_judge_base_url())
 
 
 # Served-model discovery (#1217 — the !640 policy mirrored to Python): the
@@ -195,7 +200,11 @@ def _discover_served_model(base: str) -> str | None:
         cached = _discovered_models.get(base)
     if cached and now - cached[0] < _discovery_ttl():
         return cached[1]
-    url = f"{base}/models"
+    # The SAME version-segment rule the judge calls apply (2026-10-21 review
+    # F15): a version-less base lists at {base}/v1/models — the bare /models
+    # 404s on every OpenAI-compatible server.
+    listing_base = base if re.search(r"/v\d+$", base) else f"{base}/v1"
+    url = f"{listing_base}/models"
     headers: dict[str, str] = {}
     key = _scoped_judge_key(base)
     if key and key != "sk-no-key":
@@ -214,7 +223,8 @@ def _discover_served_model(base: str) -> str | None:
             model = str(data[0]["id"])
     elif isinstance(payload, list) and payload:
         first = payload[0]
-        model = str(first.get("id") if isinstance(first, dict) else first)
+        mid = first.get("id") if isinstance(first, dict) else first
+        model = str(mid) if mid else None  # an idless entry is NOT the name "None"
     if not model:
         logger.warning("RAGAS model discovery on %s returned no model ids", url)
         return None
@@ -227,6 +237,24 @@ def _discover_served_model(base: str) -> str | None:
     with _discovery_lock:
         _discovered_models[base] = (time.monotonic(), model)
     return model
+
+
+def effective_judge_model() -> str | None:
+    """The judge model a run on the env path will ACTUALLY use (#1217): the
+    explicit pin when set, else the id discovery last resolved for the
+    configured base, else None. The run records (generator.model, the
+    evaluate summary) read this so the provenance names the model that
+    judged — not an env echo the compose default no longer fills."""
+    pinned = os.getenv("RAGAS_JUDGE_MODEL")
+    if pinned:
+        return pinned
+    base = _judge_base_url()
+    if base:
+        with _discovery_lock:
+            cached = _discovered_models.get(base)
+        if cached:
+            return cached[1]
+    return None
 
 
 def _doc_char_cap() -> int:
@@ -1018,11 +1046,17 @@ def build_llm(
     else:
         base = _judge_base_url()
         model = os.getenv("RAGAS_JUDGE_MODEL")
+        model_tag = None  # explicit env pin — the key reads the env var, unchanged
         if not model and base:
             # #1217 — explicit-only compose default: unset, discover what the
-            # endpoint actually serves (TTL-cached; model_tag stays None so the
-            # disk cache key is unchanged whichever id the listing answers).
+            # endpoint actually serves (TTL-cached). The listing's answer IS
+            # the judge identity: it threads into the cache tag, so a repoint
+            # that changes the served model cannot replay the old model's
+            # answers (the 8-7 identity rule — with model_tag=None every
+            # discovered run would key on one constant).
             model = _discover_served_model(base)
+            if model:
+                model_tag = f"env:{base}:{model}"
         api_key = _scoped_judge_key(base)  # #1209 — the injected bearer stays bound to the deployment endpoint
         if not base or not model:
             detail = (
@@ -1031,7 +1065,6 @@ def build_llm(
                 else "RAGAS_JUDGE_BASE_URL is unset"
             )
             raise RuntimeError(f"judge endpoint not configured (RAGAS_JUDGE_BASE_URL / RAGAS_JUDGE_MODEL): {detail}")
-        model_tag = None  # env tag — keeps the existing disk cache valid
 
     if provider == "anthropic":
         try:
@@ -2006,7 +2039,7 @@ async def generate_testset(
     # field still reported RAGAS_JUDGE_MODEL — a suite generated under GLM
     # was recorded under the granite default's name (2026-10-21 review F9,
     # the sibling of the evaluate-path fix).
-    generator_model = str(judge.get("model")) if judge and judge.get("model") else os.getenv("RAGAS_JUDGE_MODEL")
+    generator_model = str(judge.get("model")) if judge and judge.get("model") else effective_judge_model()
     generator_embed = str(embed.get("model")) if embed and embed.get("model") else os.getenv("RAGAS_EMBED_MODEL")
     return {
         "samples": samples,
@@ -2229,7 +2262,7 @@ async def evaluate_samples(
     # model configs) replaces the env default for every call, but this field
     # still reported RAGAS_JUDGE_MODEL — a live GLM-judged run was recorded
     # with the granite default's name (2026-10-21).
-    effective_model = str(judge.get("model")) if judge and judge.get("model") else os.getenv("RAGAS_JUDGE_MODEL")
+    effective_model = str(judge.get("model")) if judge and judge.get("model") else effective_judge_model()
     return {
         "aggregate": aggregate,
         "coverage": coverage,

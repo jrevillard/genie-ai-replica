@@ -351,7 +351,11 @@ async def generate_testset(req: GenerateRequest):
         raise HTTPException(status_code=400, detail="documents must not be empty")
     if not req.judge and not ragas_engine.judge_configured():
         raise HTTPException(
-            status_code=503, detail="judge endpoint not configured (RAGAS_JUDGE_BASE_URL / RAGAS_JUDGE_MODEL)"
+            status_code=503,
+            detail=(
+                "judge endpoint not configured (RAGAS_JUDGE_BASE_URL) — set it; "
+                "without a RAGAS_JUDGE_MODEL pin the served model is discovered on the base (#1217)"
+            ),
         )
     job_id = await _start_job("generate-testset")
     _spawn_job(
@@ -391,7 +395,11 @@ async def evaluate(req: EvaluateRequest):
         raise HTTPException(status_code=400, detail="samples must not be empty")
     if not req.judge and not ragas_engine.judge_configured():
         raise HTTPException(
-            status_code=503, detail="judge endpoint not configured (RAGAS_JUDGE_BASE_URL / RAGAS_JUDGE_MODEL)"
+            status_code=503,
+            detail=(
+                "judge endpoint not configured (RAGAS_JUDGE_BASE_URL) — set it; "
+                "without a RAGAS_JUDGE_MODEL pin the served model is discovered on the base (#1217)"
+            ),
         )
     job_id = await _start_job("evaluate")
     _spawn_job(

@@ -184,7 +184,13 @@ max_cosine, proposal}` — where `max_cosine` is always MEASURED (the run's reco
   Python): unset, `build_llm` lists the judge base (`GET {base}/models` — OpenAI shape or a
   bare JSON list, the same scoped bearer the judge calls use, TTL-cached per base for 60s via
   `RAGAS_MODEL_DISCOVERY_TTL`) and judges with the first served id; a base that cannot be
-  listed is NAMED by the benchmark leg's error instead of a bare "not configured".
+  listed is NAMED by the benchmark leg's error instead of a bare "not configured". The
+  readiness gate (`judge_configured`) now asks for a BASE only — demanding a model name
+  would 503 every default deployment before discovery ever ran — and the discovered id
+  threads into the disk-cache tag (the 8-7 judge-identity rule: a repoint that changes
+  the served model cannot replay the old model's answers; an explicit pin keys exactly
+  as before). `RAGAS_MODEL_DISCOVERY_TTL` is a real deployment surface (compose,
+  Ansible, env template; 60s default).
 - **Re-splitting a legacy crawl file now yields the SAME concept identities the original
   conversion produced** (#1172). The dataprep re-ingest path (mode B) split "## Source:" blocks
   with its own private path/title derivations that had drifted from the crawl-to-OKF author side:

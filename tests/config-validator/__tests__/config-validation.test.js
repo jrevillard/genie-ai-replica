@@ -998,11 +998,15 @@ describe('Configuration Validation Suite', () => {
       expect(okfBlock).toMatch(/- OKF_RAGAS_URL=\$\{OKF_RAGAS_URL:-http:\/\/ragas-service:8090\}/);
     });
 
-    test('the ragas-service compose block carries judge/embedder env with inherited defaults', () => {
+    test('the ragas-service compose block carries judge/embedder env (model explicit-only since #1217)', () => {
       const full = fs.readFileSync(COMPOSE_FILE, 'utf8');
       const block = full.slice(full.indexOf('  ragas-service:'), full.indexOf('  document-repository:'));
       expect(block).toMatch(/- RAGAS_JUDGE_BASE_URL=\$\{RAGAS_JUDGE_BASE_URL:-http:\/\/vllm:8000\/v1\}/);
-      expect(block).toMatch(/- RAGAS_JUDGE_MODEL=\$\{RAGAS_JUDGE_MODEL:-\$\{VLLM_LLM_MODEL_ID:-\}\}/);
+      // NO model default (#1217 — the !640 policy mirrored to the sidecar):
+      // unset = the served model is DISCOVERED on the judge base.
+      expect(block).toMatch(/- RAGAS_JUDGE_MODEL=\$\{RAGAS_JUDGE_MODEL:-\}/);
+      // The discovery knob is a real deployment surface (compose default 60).
+      expect(block).toMatch(/- RAGAS_MODEL_DISCOVERY_TTL=\$\{RAGAS_MODEL_DISCOVERY_TTL:-60\}/);
       expect(block).toMatch(/- RAGAS_INTERNAL_SECRET=\$\{RAGAS_INTERNAL_SECRET:-\$\{OKF_INTERNAL_SECRET:-\}\}/);
       // Embedder: EMBEDDING_MODEL_ID is the deployment's actual var (the stack
       // has no EMBED_MODEL_ID); the TEI dialect default hits {base}/embed.
@@ -1176,6 +1180,11 @@ describe('Configuration Validation Suite', () => {
       expect(vars.RAGAS_EVAL_TIMEOUT_SECONDS && vars.RAGAS_EVAL_TIMEOUT_SECONDS.default).toBe('600');
     });
 
+    test('RAGAS_MODEL_DISCOVERY_TTL is documented in the env template with the 60 default (#1217)', () => {
+      const envText = fs.readFileSync(ENV_FILE, 'utf8');
+      expect(envText).toMatch(/^#\s*RAGAS_MODEL_DISCOVERY_TTL=60.*$/m);
+    });
+
     test('the ragas vars are emitted by ansible env.j2 (inherited defaults)', () => {
       const vars = parseAnsibleEnvVars(
         fs.readFileSync(path.resolve(__dirname, '../../../deploy/ansible/templates/env.j2'), 'utf8')
@@ -1197,6 +1206,10 @@ describe('Configuration Validation Suite', () => {
       }).toEqual({
         found: true,
         url: 'http://tei:80'
+      });
+      expect({ found: !!vars.RAGAS_MODEL_DISCOVERY_TTL, v: vars.RAGAS_MODEL_DISCOVERY_TTL ? vars.RAGAS_MODEL_DISCOVERY_TTL.default : null }).toEqual({
+        found: true,
+        v: '60'
       });
       expect({ found: !!vars.RAGAS_EMBED_API, v: vars.RAGAS_EMBED_API ? vars.RAGAS_EMBED_API.default : null }).toEqual({
         found: true,

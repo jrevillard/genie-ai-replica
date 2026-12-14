@@ -2379,3 +2379,96 @@ class TestServedModelDiscovery:
             ragas_engine.build_llm(temperature=0.0)
         with pytest.raises(RuntimeError, match="RAGAS_JUDGE_MODEL"):
             ragas_engine.build_llm(temperature=0.0)
+
+    # --- review round 1 (#1217 fixes) ---------------------------------------
+
+    def test_judge_configured_is_base_only(self, discovery_env):
+        """The gate must not demand a model name anymore: the compose default
+        is explicit-only and the model is discovered at build time — a base
+        alone is a configured judge (the unlistable case fails later, named)."""
+        assert ragas_engine.judge_configured() is True  # base set, model unset
+        import os
+
+        os.environ.pop("RAGAS_JUDGE_BASE_URL", None)
+        try:
+            assert ragas_engine.judge_configured() is False  # nothing configured
+        finally:
+            os.environ["RAGAS_JUDGE_BASE_URL"] = "http://vllm:8000/v1"
+
+    def test_bare_host_base_gets_the_version_segment(self, discovery_env, monkeypatch):
+        """The F15 rule (2026-10-21) applies to the LISTING too: a version-less
+        judge base lists at {base}/v1/models — the bare /models 404s on every
+        OpenAI-compatible server while the judge calls themselves would work."""
+        import httpx
+
+        calls, captured = [], {}
+
+        class _Resp:
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {"data": [{"id": "served-judge"}]}
+
+        def picky_get(url, headers=None, timeout=None, verify=None):
+            if not str(url).endswith("/v1/models"):
+                raise httpx.HTTPStatusError("404", request=None, response=None)
+            calls.append({"url": str(url)})
+            return _Resp()
+
+        monkeypatch.setenv("RAGAS_JUDGE_BASE_URL", "http://vllm:8000")
+        monkeypatch.setattr(httpx, "get", picky_get)
+        self._capture_chatopenai(monkeypatch, captured)
+        ragas_engine.build_llm(temperature=0.0)
+        assert calls[0]["url"] == "http://vllm:8000/v1/models"
+        assert captured["model"] == "served-judge"
+
+    def test_idless_bare_list_entry_is_rejected_not_stringified(self, discovery_env, monkeypatch):
+        """[{"name": "m1"}] must NOT become the model name "None" (str(None))
+        — an idless entry is an unlistable base: the error names it."""
+        import httpx
+
+        class _Resp:
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return [{"name": "m1"}]
+
+        def fake_get(url, **kwargs):
+            return _Resp()
+
+        monkeypatch.setattr(httpx, "get", fake_get)
+        self._capture_chatopenai(monkeypatch, {})
+        with pytest.raises(RuntimeError, match=r"http://vllm:8000/v1"):
+            ragas_engine.build_llm(temperature=0.0)
+
+    def test_discovered_model_threads_into_the_cache_tag(self, discovery_env, monkeypatch):
+        """The 8-7 identity rule: on the discovered path the listing's answer
+        IS the judge identity — it must reach the cache tag, or every
+        discovered run keyed on one constant and a repointed endpoint's
+        answers replayed cross-model. The explicit pin keeps the env-read tag
+        (byte-identical to the pre-#1217 key)."""
+
+        calls, captured = [], {}
+        self._fake_listing(monkeypatch, {"data": [{"id": "served-judge"}]}, calls)
+        self._capture_chatopenai(monkeypatch, captured)
+        w = ragas_engine.build_llm(temperature=0.0)
+        assert w._model_tag == "env:http://vllm:8000/v1:served-judge"
+        # the explicit pin: unchanged tag (reads the env var)
+        discovery_env.setenv("RAGAS_JUDGE_MODEL", "pinned-model")
+        w2 = ragas_engine.build_llm(temperature=0.0)
+        assert w2._model_tag == "env:http://vllm:8000/v1:pinned-model"
+
+    def test_effective_judge_model_names_what_will_judge(self, discovery_env, monkeypatch):
+        """The run records read this (generator.model, evaluate summary): the
+        pin when set, the discovery answer when resolved, None before either —
+        never a stale env echo that no longer judges."""
+        assert ragas_engine.effective_judge_model() is None  # nothing resolved yet
+        calls, captured = [], {}
+        self._fake_listing(monkeypatch, {"data": [{"id": "served-judge"}]}, calls)
+        self._capture_chatopenai(monkeypatch, captured)
+        ragas_engine.build_llm(temperature=0.0)
+        assert ragas_engine.effective_judge_model() == "served-judge"
+        discovery_env.setenv("RAGAS_JUDGE_MODEL", "pinned-model")
+        assert ragas_engine.effective_judge_model() == "pinned-model"  # the pin wins

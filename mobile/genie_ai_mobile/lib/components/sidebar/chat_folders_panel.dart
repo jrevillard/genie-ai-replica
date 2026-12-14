@@ -822,12 +822,10 @@ class _ChatFoldersPanelState extends ConsumerState<ChatFoldersPanel> {
     final String dateStr = _formatDate(chat['updated']);
 
     return Container(
-      // #382: the row's identity key — when the filtered list changes
-      // composition (a search narrowing, a delete), Flutter retargets each
-      // row's Element/state by this key instead of by position, so a
-      // surviving conversation cannot inherit a retired row's state. Same
-      // contract the chat message bubbles carry; a row whose server id is
-      // missing falls back to its position.
+      // #382: the row's identity key — a list-composition change retargets
+      // Element/state by key, not position, so a surviving conversation
+      // never inherits a retired row's state. Same contract the chat
+      // message bubbles carry; position fallback when no server id.
       key: ValueKey('conv-${chat['_id'] ?? index}'),
       margin: const EdgeInsets.symmetric(
         horizontal: DsSpacing.md,

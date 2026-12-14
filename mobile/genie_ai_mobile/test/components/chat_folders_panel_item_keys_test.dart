@@ -42,6 +42,23 @@ class _ConversationsMockClient extends http.BaseClient {
   }
 }
 
+/// The two-conversation fixture all three scenarios share: the tests
+/// differ in the tab and the interaction, never in the rows.
+final _twoConversations = <dynamic>[
+  {
+    '_id': 'conv-a',
+    'title': 'Alpha',
+    'lastMessage': 'hello from alpha',
+    'updated': '2026-12-01T10:00:00Z',
+  },
+  {
+    '_id': 'conv-b',
+    'title': 'Beta',
+    'lastMessage': 'hi from beta',
+    'updated': '2026-12-02T10:00:00Z',
+  },
+];
+
 Future<void> pumpPanel(
   WidgetTester tester,
   http.BaseClient mock, {
@@ -70,23 +87,7 @@ void main() {
   testWidgets(
     'every conversation row renders under a key derived from its own id',
     (tester) async {
-      await pumpPanel(
-        tester,
-        _ConversationsMockClient(<dynamic>[
-          {
-            '_id': 'conv-a',
-            'title': 'Alpha',
-            'lastMessage': 'hello from alpha',
-            'updated': '2026-12-01T10:00:00Z',
-          },
-          {
-            '_id': 'conv-b',
-            'title': 'Beta',
-            'lastMessage': 'hi from beta',
-            'updated': '2026-12-02T10:00:00Z',
-          },
-        ]),
-      );
+      await pumpPanel(tester, _ConversationsMockClient(_twoConversations));
       await tester.pumpAndSettle();
 
       expect(find.text('Alpha'), findsOneWidget);
@@ -99,23 +100,7 @@ void main() {
   testWidgets(
     'a narrowing search retires the filtered-out row and keeps the survivor its own identity',
     (tester) async {
-      await pumpPanel(
-        tester,
-        _ConversationsMockClient(<dynamic>[
-          {
-            '_id': 'conv-a',
-            'title': 'Alpha',
-            'lastMessage': 'hello from alpha',
-            'updated': '2026-12-01T10:00:00Z',
-          },
-          {
-            '_id': 'conv-b',
-            'title': 'Beta',
-            'lastMessage': 'hi from beta',
-            'updated': '2026-12-02T10:00:00Z',
-          },
-        ]),
-      );
+      await pumpPanel(tester, _ConversationsMockClient(_twoConversations));
       await tester.pumpAndSettle();
 
       await tester.enterText(find.byType(TextField).first, 'Beta');
@@ -142,20 +127,7 @@ void main() {
   ) async {
     await pumpPanel(
       tester,
-      _ConversationsMockClient(<dynamic>[
-        {
-          '_id': 'conv-a',
-          'title': 'Alpha',
-          'lastMessage': 'hello from alpha',
-          'updated': '2026-12-01T10:00:00Z',
-        },
-        {
-          '_id': 'conv-b',
-          'title': 'Beta',
-          'lastMessage': 'hi from beta',
-          'updated': '2026-12-02T10:00:00Z',
-        },
-      ]),
+      _ConversationsMockClient(_twoConversations),
       activeTab: 'folders',
     );
     await tester.pumpAndSettle();
@@ -166,6 +138,30 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('conv-conv-a')), findsOneWidget);
+    expect(find.byKey(const ValueKey('conv-conv-b')), findsOneWidget);
+  });
+  testWidgets('a row whose server id is missing falls back to its position', (
+    tester,
+  ) async {
+    await pumpPanel(
+      tester,
+      _ConversationsMockClient(<dynamic>[
+        {
+          'title': 'No id',
+          'lastMessage': 'x',
+          'updated': '2026-12-03T10:00:00Z',
+        },
+        {
+          '_id': 'conv-b',
+          'title': 'Beta',
+          'lastMessage': 'y',
+          'updated': '2026-12-02T10:00:00Z',
+        },
+      ]),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('conv-0')), findsOneWidget);
     expect(find.byKey(const ValueKey('conv-conv-b')), findsOneWidget);
   });
 }

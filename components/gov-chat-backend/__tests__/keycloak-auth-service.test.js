@@ -49,7 +49,7 @@ jest.mock('axios', () => ({
 // Mock global fetch for OIDC discovery
 global.fetch = jest.fn();
 
-const keycloakAuthService = require('../services/keycloak-auth-service');
+const keycloakAuthService = require('../../shared/lib/keycloak-auth-service');
 
 // Discovery response matching KEYCLOAK_URL + KEYCLOAK_REALM
 const mockDiscovery = {

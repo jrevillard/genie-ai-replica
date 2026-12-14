@@ -158,9 +158,9 @@ function mountCard({ roles = [], response = posture(), audit = [] } = {}) {
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 /**
- * The envelope httpService ACTUALLY rejects with: `{status, statusText,
+ * The envelope apiClient ACTUALLY rejects with: `{status, statusText,
  * data, message}` — there is NO `.response` on it
- * (httpService.handleResponseError). A test that rejects with the axios
+ * (apiClient.handleResponseError). A test that rejects with the axios
  * shape pins a path the production code never takes.
  */
 function refusal(status, body) {
@@ -384,7 +384,7 @@ describe('RetrievalCard — the write', () => {
   test('a refused write surfaces the server reason (and the posture still stands)', async () => {
     const w = mountCard({ roles: ['tools-admin'] });
     // AFTER the mount: mountCard installs the happy-path mock.
-    // The REAL envelope httpService rejects with — no `.response` on it.
+    // The REAL envelope apiClient rejects with — no `.response` on it.
     repoOkfService.putRetrievalConfig.mockRejectedValue(
       refusal(400, {
         error: 'VALIDATION_ERROR',

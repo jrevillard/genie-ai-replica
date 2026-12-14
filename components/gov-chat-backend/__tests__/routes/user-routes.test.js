@@ -5,32 +5,26 @@ require('../setup-env');
 // Mock shared-lib — virtual because it only exists after Docker packaging
 jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });
 
-// Mock keycloak-auth-service (used by middleware)
-jest.mock('../../services/keycloak-auth-service', () => ({
-  verifyToken: jest.fn(),
-  checkUserStatusInKeycloak: jest.fn()
-}));
-
 // Mock user-provisioning-service (used by middleware)
-jest.mock('../../services/user-provisioning-service', () => ({
+jest.mock('../../src/host/identity/user-provisioning-service', () => ({
   provisionUser: jest.fn(),
   initialize: jest.fn(),
   markUserAsDeleted: jest.fn()
 }));
 
 // Mock the TARGET services
-jest.mock('../../services/user-profile-service', () => ({
+jest.mock('../../src/host/identity/user-profile-service', () => ({
   getUserProfile: jest.fn(),
   updateUserProfile: jest.fn(),
   resetUserData: jest.fn()
 }));
-jest.mock('../../services/keycloak-proxy-service', () => ({
+jest.mock('../../src/host/identity/keycloak-proxy-service', () => ({
   updateOwnProfile: jest.fn(),
   deleteUser: jest.fn()
 }));
 
 // Mock ALL other services loaded by index.js (even unused ones)
-jest.mock('../../services/admin-dashboard-service', () => ({
+jest.mock('../../src/host/admin/admin-dashboard-service', () => ({
   getSystemHealth: jest.fn(),
   getDatabaseStats: jest.fn(),
   getLogs: jest.fn(),
@@ -42,22 +36,22 @@ jest.mock('../../services/admin-dashboard-service', () => ({
   searchUsers: jest.fn(),
   runDiagnostics: jest.fn()
 }));
-jest.mock('../../services/analytics-service', () => ({}));
-jest.mock('../../services/query-service', () => ({}));
-jest.mock('../../services/chat-history-service', () => ({}));
-jest.mock('../../services/service-category-service', () => ({}));
-jest.mock('../../services/database-operations-service', () => ({}));
-jest.mock('../../services/weather-service', () => ({}));
-jest.mock('../../services/translation-service', () => ({}));
-jest.mock('../../services/session-service', () => ({
+jest.mock('../../src/host/admin/analytics-service', () => ({}));
+jest.mock('../../src/host/chat/query-service', () => ({}));
+jest.mock('../../src/host/catalog/service-category-service', () => ({}));
+jest.mock('../../src/host/weather/weather-service', () => ({}));
+jest.mock('../../src/host/identity/session-service', () => ({
   getUserSessions: jest.fn(),
   endSession: jest.fn(),
   createSession: jest.fn()
 }));
-jest.mock('../../services/logs-service', () => ({
+jest.mock('../../src/host/chat/history/chat-history-service', () => ({}));
+jest.mock('../../src/host/admin/database-operations-service', () => ({}));
+jest.mock('../../src/host/chat/translation-service', () => ({}));
+jest.mock('../../src/host/admin/logs-service', () => ({
   getLogsSummary: jest.fn()
 }));
-jest.mock('../../services/security-scan-service', () => ({
+jest.mock('../../src/host/admin/security-scan-service', () => ({
   getLastScanDetails: jest.fn(),
   runSecurityScan: jest.fn()
 }));
@@ -83,7 +77,7 @@ jest.mock(
 );
 
 // Mock keycloak-auth-middleware — allow pass-through, override for 401/403 tests
-jest.mock('../../middleware/keycloak-auth-middleware', () => ({
+jest.mock('../../src/host/http/middleware/keycloak-auth-middleware', () => ({
   keycloakAuthMiddleware: {
     authenticate: jest.fn((req, res, next) => next()),
     requireAdmin: jest.fn((req, res, next) => next())
@@ -99,13 +93,13 @@ afterAll(() => {
   process.exit = originalExit;
 });
 
-const { createApp } = require('../../index');
+const { createApp } = require('../../src/host/main');
 const request = require('supertest');
 const { createValidToken } = require('../fixtures/tokens');
 
-const userProfileService = require('../../services/user-profile-service');
-const keycloakProxyService = require('../../services/keycloak-proxy-service');
-const { keycloakAuthMiddleware } = require('../../middleware/keycloak-auth-middleware');
+const userProfileService = require('../../src/host/identity/user-profile-service');
+const keycloakProxyService = require('../../src/host/identity/keycloak-proxy-service');
+const { keycloakAuthMiddleware } = require('../../src/host/http/middleware/keycloak-auth-middleware');
 
 const validToken = createValidToken();
 
@@ -323,7 +317,7 @@ describe('POST /api/me/reset-data', () => {
     // mid-session) — a NotFoundError from the service must surface as 404,
     // not as the generic 500, and must not log error-grade (alerting noise
     // for an ordinary 404 condition).
-    const { NotFoundError } = require('../../middleware/errors');
+    const { NotFoundError } = require('../../src/domain/errors');
     const { logger } = require('../../shared-lib');
     userProfileService.resetUserData.mockRejectedValue(new NotFoundError('User with ID user-123 not found'));
 
@@ -392,7 +386,7 @@ describe('POST /api/me/delete', () => {
     // mid-session) — a typed NotFoundError from the service must surface as
     // 404, not as the generic 500, and must not log error-grade (alerting
     // noise for an ordinary 404 condition).
-    const { NotFoundError } = require('../../middleware/errors');
+    const { NotFoundError } = require('../../src/domain/errors');
     const { logger } = require('../../shared-lib');
     keycloakProxyService.deleteUser.mockRejectedValue(new NotFoundError('User user-123 not found'));
 

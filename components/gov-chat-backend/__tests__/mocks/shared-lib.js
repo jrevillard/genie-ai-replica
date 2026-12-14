@@ -22,6 +22,9 @@ const { formatSize, readCollectionUsage } = require('../../../shared/lib/format-
 // pure — the proxy tests exercise the actual minting core through it while
 // the mock keeps isolating db/logger.
 const { createClientCredentialsMinter } = require('../../../shared/lib/client-credentials');
+// Re-exported for real (pure function, no deps): the okf scope parser the
+// retrieval-config client keys its authz cache with.
+const { parseOkfScopes } = require('../../../shared/lib/okf-scope');
 
 module.exports = {
   logger: {
@@ -40,6 +43,7 @@ module.exports = {
   formatSize,
   readCollectionUsage,
   createClientCredentialsMinter,
+  parseOkfScopes,
   spanAttrs,
   tracingBaggage
 };

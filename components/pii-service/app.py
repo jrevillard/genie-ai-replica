@@ -297,6 +297,7 @@ NATIONAL_ID_PATTERNS: dict[str, list[dict]] = {
     **_load_national_id_overrides(),
 }
 
+
 def effective_recognizer_score(pattern: dict) -> float:
     """The score a pattern can reach: its base, plus the context bonus when
     context words are configured (presidio's LemmaContextAwareEnhancer lifts

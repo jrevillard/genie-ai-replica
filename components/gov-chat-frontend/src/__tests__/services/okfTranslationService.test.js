@@ -16,9 +16,9 @@
 
 const mockPost = jest.fn();
 
-jest.mock('@/services/httpService', () => ({
+jest.mock('@/adapters/http', () => ({
   __esModule: true,
-  default: { post: (...a) => mockPost(...a) }
+  default: { create: (...a) => mockPost(...a) }
 }));
 
 // A fresh module per test: the memo is module state, and a clean memo per

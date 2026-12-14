@@ -677,7 +677,7 @@ def _build_user_content(user_context_string: str, history_string: str, rag_augme
 # Latin ~4) — and a wrong estimate either overflows the window (the server
 # rejects the request) or truncates the translation.
 # The constants mirror the backend translation path's rule
-# (components/gov-chat-backend/services/translation/gpu-translate-backend.js):
+# (components/gov-chat-backend/src/adapters/vllm/translation.js):
 # the same safety margin, the same refusal floor, the same need bound.
 TRANSLATION_COMPLETION_SAFETY_TOKENS = 128
 # A prompt that leaves less room than this cannot produce a translation:
@@ -1159,7 +1159,7 @@ BACKEND_SERVICE_URL = os.getenv("BACKEND_SERVICE_URL", "http://backend:3000")  #
 # The language registry is the single source of the supported languages: each
 # entry carries the canonical code, the display name and the script. It lives
 # with the backend's language maps
-# (components/gov-chat-backend/services/translation/language-maps/
+# (components/gov-chat-backend/src/domain/translation/language-maps/
 # language-registry.json) and reaches this directory as a symlink in the
 # source tree and a COPY in the image, so the two runtimes cannot list
 # different languages. It is the whitelist every caller-supplied language is
@@ -1219,7 +1219,7 @@ _LANGUAGE_CODE_PATTERN = re.compile(r"^[a-z]{2,3}(-[a-z0-9]{2,8})?$")
 # carries is a few characters long, so a longer value is not a language: the
 # bound keeps the lookup short whatever the caller sent. The backend applies
 # the same bound, in the same order, to the value it forwards
-# (components/gov-chat-backend/services/translation/language-request.js).
+# (components/gov-chat-backend/src/domain/translation/language-request.js).
 MAX_LANGUAGE_LENGTH = 32
 
 
@@ -1239,7 +1239,7 @@ def _canonical_language_code(raw_language, language_codes: dict) -> str | None:
     # a language cut before it is trimmed is a language that disappears, and
     # the answer is then delivered in English without ever being refused.
     # The backend applies the same order to the value it forwards
-    # (components/gov-chat-backend/services/translation/language-request.js).
+    # (components/gov-chat-backend/src/domain/translation/language-request.js).
     candidate = raw_language.strip()[:MAX_LANGUAGE_LENGTH].lower()
     if not candidate or candidate == "auto":
         return None
@@ -1292,7 +1292,7 @@ def _language_display(raw_language) -> str:
     embedded newline. The value is trimmed before it is cut, so a language
     the caller padded with spaces still names itself in the log. The backend
     applies the same rule to the value it logs
-    (services/translation/language-log.js) — including the sentinel it uses
+    (src/domain/translation/language-log.js) — including the sentinel it uses
     for a value that is not a string at all, so a log query written against
     one service finds the lines of the other.
     """

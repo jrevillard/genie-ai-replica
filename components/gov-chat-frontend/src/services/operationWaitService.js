@@ -10,7 +10,7 @@
 // thread is saturated by a 10k-row commit.
 //
 // Fence note (2026-11-26): this service is consumed by the OKF Studio (an
-// AdminDashboard tab) and mounts nothing global; httpService is NOT wired.
+// AdminDashboard tab) and mounts nothing global; the api client is NOT wired.
 
 const MIN_VISIBLE_MS = 600; // a completed op stays listed this long — no flicker on fast ops
 

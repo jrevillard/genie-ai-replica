@@ -41,7 +41,7 @@ function runInTimezone(tz) {
     env: {
       ...process.env,
       TZ: tz,
-      LS_PATH: path.join(BACKEND_DIR, 'services', 'logs-service.js'),
+      LS_PATH: path.join(BACKEND_DIR, 'src', 'host', 'admin', 'logs-service.js'),
       SHARED_LIB: path.join(REPO_ROOT, 'components', 'shared', 'lib'),
       NODE_PATH: path.join(BACKEND_DIR, 'node_modules'),
       ENABLE_OBSERVABILITY: '0'

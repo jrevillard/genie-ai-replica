@@ -35,7 +35,10 @@ jest.mock(
       error: jest.fn(),
       warn: jest.fn(),
       debug: jest.fn()
-    }
+    },
+    // Re-export the real one (pure, no deps): the service reads its env
+    // policy at load time.
+    parsePositiveInt: require('../../../shared/lib/validation-utils').parsePositiveInt
   }),
   { virtual: true }
 );
@@ -45,27 +48,30 @@ jest.mock(
 const mockCpuTranslate = jest.fn().mockResolvedValue(['translated text']);
 const mockGpuTranslate = jest.fn().mockResolvedValue(['gpu translated text']);
 
-jest.mock('../../services/translation/cpu-translate-backend', () =>
+jest.mock('../../src/adapters/cpu-translation/translation', () =>
   jest.fn().mockImplementation(() => ({
     translate: mockCpuTranslate,
     getSupportedLanguages: jest.fn().mockReturnValue({ en: 'English', fr: 'French', es: 'Spanish' }),
     getLanguageCode: jest.fn().mockImplementation((lang) => lang),
+    getBackendInfo: jest.fn(() => ({ model: 'stub-model' })),
     init: jest.fn().mockResolvedValue(undefined)
   }))
 );
 
-jest.mock('../../services/translation/gpu-translate-backend', () =>
-  jest.fn().mockImplementation(() => ({
-    // Stands for "the deployment named no endpoint of its own". The service
-    // reads this to tell a configured GPU API from the in-cluster worker, so a
-    // mock without it would silently take the configured path in every test.
-    endpointExplicit: false,
+jest.mock('../../src/adapters/vllm/translation', () => {
+  const mock = jest.fn().mockImplementation(() => ({
     translate: mockGpuTranslate,
     getSupportedLanguages: jest.fn().mockReturnValue({ en: 'English', fr: 'French', es: 'Spanish' }),
     getLanguageCode: jest.fn().mockImplementation((lang) => lang),
+    getBackendInfo: jest.fn(() => ({ model: 'stub-model' })),
     init: jest.fn().mockResolvedValue(undefined)
-  }))
-);
+  }));
+  // Stands for "the deployment named no endpoint of its own". The service
+  // reads this to tell a configured GPU API from the in-cluster worker, so a
+  // mock without it would silently take the configured path in every test.
+  mock.isEndpointExplicit = jest.fn(() => false);
+  return mock;
+});
 
 jest.mock('unified', () => ({ unified: jest.fn() }), { virtual: true });
 jest.mock('remark-parse', () => ({ default: jest.fn() }), { virtual: true });
@@ -78,8 +84,8 @@ jest.mock('unist-util-visit', () => ({ visit: jest.fn() }), { virtual: true });
 // 1. Run integration tests in a Docker container with real ESM support, or
 // 2. Refactor the service to accept a markdown processor via dependency injection.
 
-const CpuTranslateBackend = require('../../services/translation/cpu-translate-backend');
-const GpuTranslateBackend = require('../../services/translation/gpu-translate-backend');
+const CpuTranslateBackend = require('../../src/adapters/cpu-translation/translation');
+const GpuTranslateBackend = require('../../src/adapters/vllm/translation');
 
 let translationService;
 let savedEnvVars;
@@ -90,7 +96,11 @@ beforeEach(() => {
   savedEnvVars = {};
 
   jest.isolateModules(() => {
-    translationService = require('../../services/translation-service');
+    translationService = require('../../src/host/chat/translation-service').setAdapterDeps({
+      createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
+      CpuTranslateBackend,
+      GpuTranslateBackend
+    });
   });
   translationService.initialized = false;
 });
@@ -129,7 +139,11 @@ describe('TranslationService', () => {
     it('should force CPU backend when TRANSLATION_BACKEND=cpu', async () => {
       setEnv('TRANSLATION_BACKEND', 'cpu');
       jest.isolateModules(() => {
-        translationService = require('../../services/translation-service');
+        translationService = require('../../src/host/chat/translation-service').setAdapterDeps({
+          createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
+          CpuTranslateBackend,
+          GpuTranslateBackend
+        });
       });
       translationService.initialized = false;
       translationService.backend = null;
@@ -140,7 +154,11 @@ describe('TranslationService', () => {
     it('should force GPU backend when TRANSLATION_BACKEND=gpu', async () => {
       setEnv('TRANSLATION_BACKEND', 'gpu');
       jest.isolateModules(() => {
-        translationService = require('../../services/translation-service');
+        translationService = require('../../src/host/chat/translation-service').setAdapterDeps({
+          createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
+          CpuTranslateBackend,
+          GpuTranslateBackend
+        });
       });
       translationService.initialized = false;
       translationService.backend = null;
@@ -151,7 +169,11 @@ describe('TranslationService', () => {
     it('should return existing backend if already selected', async () => {
       setEnv('TRANSLATION_BACKEND', 'cpu');
       jest.isolateModules(() => {
-        translationService = require('../../services/translation-service');
+        translationService = require('../../src/host/chat/translation-service').setAdapterDeps({
+          createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
+          CpuTranslateBackend,
+          GpuTranslateBackend
+        });
       });
       translationService.initialized = false;
       translationService.backend = new CpuTranslateBackend();
@@ -164,7 +186,11 @@ describe('TranslationService', () => {
     it('should throw on invalid backend value', async () => {
       setEnv('TRANSLATION_BACKEND', 'invalid');
       jest.isolateModules(() => {
-        translationService = require('../../services/translation-service');
+        translationService = require('../../src/host/chat/translation-service').setAdapterDeps({
+          createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
+          CpuTranslateBackend,
+          GpuTranslateBackend
+        });
       });
       translationService.initialized = false;
       translationService.backend = null;
@@ -185,7 +211,11 @@ describe('TranslationService', () => {
       setEnv('TRANSLATION_BACKEND', env.backend);
       setEnv('GPU_NODE_HOST', env.gpuNodeHost);
       jest.isolateModules(() => {
-        translationService = require('../../services/translation-service');
+        translationService = require('../../src/host/chat/translation-service').setAdapterDeps({
+          createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
+          CpuTranslateBackend,
+          GpuTranslateBackend
+        });
       });
       translationService.initialized = false;
       translationService.backend = null;
@@ -199,6 +229,8 @@ describe('TranslationService', () => {
       endpointExplicit: true,
       init: jest.fn().mockResolvedValue(undefined),
       getLanguageCode: (l) => l,
+      getSupportedLanguages: jest.fn(() => ({})),
+      getBackendInfo: jest.fn(() => ({ model: 'stub-model' })),
       translate: mockGpuTranslate,
       ...overrides
     });
@@ -219,6 +251,7 @@ describe('TranslationService', () => {
       'uses the GPU when only an explicit endpoint says one is configured (TRANSLATION_BACKEND=%s)',
       async (backend) => {
         const svc = serviceWithEnv({ backend, gpuNodeHost: '' });
+        GpuTranslateBackend.isEndpointExplicit.mockReturnValueOnce(true);
         GpuTranslateBackend.mockImplementationOnce(() => gpuApi());
 
         await svc.selectBackend();
@@ -253,6 +286,36 @@ describe('TranslationService', () => {
       expect(svc.backendType).toBe('cpu');
     });
 
+    it('never constructs the GPU backend on the CPU branch', async () => {
+      // The constructor loads the GPU model's language map: constructing it
+      // for a decision that resolves to CPU can refuse to start a deployment
+      // that would never use it.
+      const svc = serviceWithEnv({ backend: 'cpu', gpuNodeHost: '' });
+
+      await svc.selectBackend();
+
+      expect(svc.backendType).toBe('cpu');
+      expect(GpuTranslateBackend).not.toHaveBeenCalled();
+    });
+
+    it('propagates a backend that does not implement the port instead of falling back to CPU', async () => {
+      // A missing port member is a wiring defect, not "the GPU did not
+      // answer": the auto probe must not swallow it.
+      const svc = serviceWithEnv({ backend: 'auto', gpuNodeHost: '' });
+      GpuTranslateBackend.mockImplementationOnce(() => ({
+        endpointExplicit: false,
+        init: jest.fn().mockResolvedValue(undefined),
+        getLanguageCode: (l) => l,
+        getSupportedLanguages: jest.fn(() => ({})),
+        // getBackendInfo is deliberately missing.
+        translate: mockGpuTranslate
+      }));
+
+      await expect(svc.selectBackend()).rejects.toThrow('does not implement the port');
+      expect(CpuTranslateBackend).not.toHaveBeenCalled();
+      expect(svc.backend).toBeNull();
+    });
+
     it('still falls back to CPU in auto mode when no GPU API is configured', async () => {
       // The one branch where CPU is a legitimate outcome rather than a silent
       // substitution: nothing was configured to be mandatory.
@@ -271,7 +334,11 @@ describe('TranslationService', () => {
     it('should return languages from backend', () => {
       setEnv('TRANSLATION_BACKEND', 'cpu');
       jest.isolateModules(() => {
-        translationService = require('../../services/translation-service');
+        translationService = require('../../src/host/chat/translation-service').setAdapterDeps({
+          createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
+          CpuTranslateBackend,
+          GpuTranslateBackend
+        });
       });
       translationService.initialized = false;
       translationService.backend = new CpuTranslateBackend();
@@ -342,7 +409,11 @@ describe('TranslationService', () => {
     const withGpuBackend = () => {
       setEnv('TRANSLATION_BACKEND', 'auto');
       jest.isolateModules(() => {
-        translationService = require('../../services/translation-service');
+        translationService = require('../../src/host/chat/translation-service').setAdapterDeps({
+          createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
+          CpuTranslateBackend,
+          GpuTranslateBackend
+        });
       });
       translationService.initialized = true;
       translationService.backendType = 'gpu';
@@ -366,18 +437,27 @@ describe('TranslationService', () => {
       // process while the service reported itself ready on a dead backend.
       setEnv('TRANSLATION_BACKEND', 'auto');
       jest.isolateModules(() => {
-        translationService = require('../../services/translation-service');
+        translationService = require('../../src/host/chat/translation-service').setAdapterDeps({
+          createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
+          CpuTranslateBackend,
+          GpuTranslateBackend
+        });
       });
       // selectBackend constructs its own instances, so the failures have to be
       // queued on the constructors rather than on an instance held here.
       GpuTranslateBackend.mockImplementationOnce(() => ({
         init: jest.fn().mockRejectedValue(new Error('GPU OOM')),
         getLanguageCode: (l) => l,
+        getSupportedLanguages: jest.fn(() => ({})),
+        getBackendInfo: jest.fn(() => ({ model: 'stub-model' })),
         translate: mockGpuTranslate
       }));
       CpuTranslateBackend.mockImplementationOnce(() => ({
         init: jest.fn().mockRejectedValue(new Error('NLLB worker failed to start')),
-        getLanguageCode: (l) => l
+        getLanguageCode: (l) => l,
+        getSupportedLanguages: jest.fn(() => ({})),
+        getBackendInfo: jest.fn(() => ({ model: 'stub-model' })),
+        translate: mockCpuTranslate
       }));
 
       await expect(translationService.selectBackend()).rejects.toThrow('NLLB worker failed to start');
@@ -392,8 +472,13 @@ describe('TranslationService', () => {
     const serviceWithCache = (backend) => {
       setEnv('TRANSLATION_CACHE', 'on');
       jest.isolateModules(() => {
-        translationService = require('../../services/translation-service');
+        translationService = require('../../src/host/chat/translation-service').setAdapterDeps({
+          createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
+          CpuTranslateBackend,
+          GpuTranslateBackend
+        });
       });
+      translationService._initCache();
       translationService.initialized = true;
       translationService.backend = backend;
       translationService.backendType = 'stub';
@@ -439,7 +524,7 @@ describe('TranslationService', () => {
       // The shipped NLLB map sends two languages to the same model code
       // ("man" and "mnk" are both "dyu_Latn"), so they are the same request
       // to the model and belong in the same cache entry.
-      const nllbMap = require('../../services/translation/language-maps/nllb-200-map.js');
+      const nllbMap = require('../../src/domain/translation/language-maps/nllb-200-map.js');
       const svc = serviceWithCache(stubBackendWithModelCodes(nllbMap.languageMap));
 
       await svc.translateMarkdown('hello', 'en', 'man');
@@ -467,7 +552,12 @@ describe('TranslationService', () => {
       // the options THIS service created, not a leftover
       mockRedis.options = undefined;
       jest.isolateModules(() => {
-        require('../../services/translation-service');
+        const svc = require('../../src/host/chat/translation-service').setAdapterDeps({
+          createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
+          CpuTranslateBackend,
+          GpuTranslateBackend
+        });
+        svc._initCache();
       });
 
       const options = mockRedis.options;

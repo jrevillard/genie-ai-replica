@@ -173,7 +173,7 @@ const getLetStatementTests = () => [
       }
     ]
   },
-  // --- from service-category-service.js ---
+  // --- from src/adapters/arangodb/catalog-store.js ---
   {
     description: '[SCS-4] getCategoryWithServices',
     aql: `LET category = DOCUMENT(@categoryId)`,

@@ -7,24 +7,24 @@
 // Quick Help grid stayed hidden with no error, the restore's await never
 // resolved, and the chat was unusable until the request finally failed.
 //
-// The serviceTreeService unit test mocks httpService, so it can only see
+// The serviceTreeService unit test mocks apiClient, so it can only see
 // the SHAPE of the call — a shape that can carry a `timeout` that the real
 // client silently drops (it lands in the `params` argument, not in the
 // `options` one). That is exactly what happened: the call site passed
-// `{ params, timeout }`, httpService.get reads only `params` from its
+// `{ params, timeout }`, apiClient.read reads only `params` from its
 // second argument, and axios never received a timeout.
 //
-// This test goes the whole way — the real service, the real httpService,
+// This test goes the whole way — the real service, the real apiClient,
 // a mocked axios — and asserts on the config axios actually receives.
 //
 // MUTATION CHECK:
 //   - move `timeout` back into the params bag in serviceTreeService
 //     -> this test fails (axios receives no timeout)
-//   - drop `...options` from the config httpService builds
+//   - drop `...options` from the config apiClient builds
 //     -> this test fails
 //   - change 15000 to any other value -> this test fails
 
-jest.mock('axios', () => ({
+const mockAxiosInstance = {
   defaults: { headers: { common: {} } },
   interceptors: {
     request: { use: jest.fn() },
@@ -35,6 +35,11 @@ jest.mock('axios', () => ({
   put: jest.fn(),
   delete: jest.fn(),
   patch: jest.fn()
+};
+
+jest.mock('axios', () => ({
+  create: jest.fn(() => mockAxiosInstance),
+  ...mockAxiosInstance
 }));
 
 jest.mock('@/services/keycloakAuthService', () => ({

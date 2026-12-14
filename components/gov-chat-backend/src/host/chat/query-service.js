@@ -1,0 +1,1958 @@
+const { logger, dbService } = require('../../../shared-lib');
+const { parsePositiveInt } = require('../../../shared-lib');
+const { assertPort } = require('../../domain/port-check');
+const { NotFoundError } = require('../../domain/errors');
+const { pickUserText } = require('../../domain/chat/pick-user-text');
+const { pickLanguage } = require('../../domain/chat/pick-language');
+const { resolveCarrierLimit, CARRIER_MAX_GRAPHS_DEFAULT } = require('../../domain/chat/carrier-limit');
+
+// The carrier cap's one-shot pin log (#2081 F5a): logged ONCE per process when
+// the deployment pins a non-default limit. A per-query INFO would be
+// steady-state noise that trains operators to ignore the carrier signals.
+let carrierPinLogged = false;
+const api = require('@opentelemetry/api');
+const retrievalConfigClient = require('./retrieval-config-client');
+
+// The user-visible question stored in queries.text for the Query Inspector is
+// picked by src/domain/chat/pick-user-text (its header states the contract).
+//
+// The OPEA upstream is deployment configuration. Compose and the Helm chart
+// both set OPEA_HOST; the fallback is the Compose service name so an unset
+// variable points at the documented topology rather than a hostname that
+// only ever resolved on one developer's machine.
+const DEFAULT_OPEA_HOST = 'chatqna-xeon-backend-server';
+const DEFAULT_OPEA_PORT = '8888';
+
+function opeaChatQnaUrl() {
+  return `http://${process.env.OPEA_HOST || DEFAULT_OPEA_HOST}:${process.env.OPEA_PORT || DEFAULT_OPEA_PORT}/v1/chatqna`;
+}
+
+const QUERY_STORE_METHODS = [
+  'saveQuery',
+  'updateQuery',
+  'findQuery',
+  'removeQuery',
+  'searchQueries',
+  'findInspectorQueries'
+];
+const QUERY_EDGES_METHODS = ['findStickyGraphs', 'upsertCategoryEdge', 'removeQueryEdges'];
+
+class QueryService {
+  constructor() {
+    this.dbService = dbService; // Store the service reference instead of the promise
+    // The llm-chat port's connector is injected by the composition root
+    // (main.js) via setLlmChat.
+    this.llmChat = null;
+    this.db = null;
+    this.scopeCatalog = null;
+    this.queryDiscovery = null;
+    this.queryStore = null;
+    this.userDirectory = null;
+    this.queryEdges = null;
+    this.conversationStore = null;
+    this.analyticsService = null; // Will be set via dependency injection
+    this.chatHistoryService = null; // Will be set via dependency injection
+    this.initialized = false;
+    logger.info('QueryService constructor called');
+  }
+
+  /**
+   * Inject the llm-chat connector (the composition root does this).
+   * @param {Object} connector - the opea llm-chat adapter
+   */
+  setLlmChat(connector) {
+    assertPort(connector, 'llm-chat', ['chat']);
+    this.llmChat = connector;
+  }
+
+  /**
+   * Inject the arangodb store connectors (the composition root does this
+   * before init). Each is shape-checked here, at the injection point.
+   */
+  setScopeCatalog(connector) {
+    assertPort(connector, 'scope-catalog', ['resolveCategoryId', 'resolveServiceIds']);
+    this.scopeCatalog = connector;
+  }
+
+  setQueryDiscovery(connector) {
+    assertPort(connector, 'query-discovery', [
+      'findSavedQueries',
+      'findSimilarQueries',
+      'findPopularQueries',
+      'findRecentQueries',
+      'findRecommendedTexts'
+    ]);
+    this.queryDiscovery = connector;
+  }
+
+  setQueryStore(connector) {
+    assertPort(connector, 'query-store', QUERY_STORE_METHODS);
+    this.queryStore = connector;
+  }
+
+  setUserDirectory(connector) {
+    assertPort(connector, 'user-directory', ['findUserIdentity']);
+    this.userDirectory = connector;
+  }
+
+  setQueryEdges(connector) {
+    assertPort(connector, 'query-edges', QUERY_EDGES_METHODS);
+    this.queryEdges = connector;
+  }
+
+  setConversationStore(connector) {
+    assertPort(connector, 'conversation-store', ['findMessageConversation']);
+    this.conversationStore = connector;
+  }
+
+  /**
+   * Normalize a request's context to the one contract both query paths
+   * speak. A bare serviceLabels string is ONE label (never a sequence of
+   * characters, never an EMPTY scope — dropping it would send the query
+   * out with no filter at all); categoryLabel stays null when the request
+   * declares no category (never 'General' — that label names no entity).
+   */
+  normalizeQueryContext(context) {
+    const normalized = { ...(context || {}) };
+    if (!Array.isArray(normalized.serviceLabels)) {
+      // A bare string is ONE label — but a bare EMPTY string is NOTHING:
+      // wrapping it into [''] would let the blank take the service branch
+      // and eclipse the declared category downstream.
+      normalized.serviceLabels =
+        typeof normalized.serviceLabels === 'string' && normalized.serviceLabels !== ''
+          ? [normalized.serviceLabels]
+          : [];
+    }
+    if (normalized.categoryLabel === undefined) {
+      normalized.categoryLabel = null;
+    }
+    // The upstream OPEA spelling of the category is a LIST. A bare string
+    // is ONE label — the same rule serviceLabels follows. Dropping the
+    // spelling instead of carrying it would answer from the whole corpus
+    // while the caller believed it asked a category-scoped question.
+    if (typeof normalized.categoryLabels === 'string') {
+      if (normalized.categoryLabels !== '') {
+        normalized.categoryLabels = [normalized.categoryLabels];
+      } else {
+        delete normalized.categoryLabels;
+      }
+    }
+    return normalized;
+  }
+
+  /**
+   * Resolve the wire's EN labels to the entities they name, for the query
+   * record's links (analytics). The EN translation is the SSOT; the
+   * document's cached `nameEN` is the FALLBACK for entities imported
+   * outside the write path (no translation row at all). The WIRE itself
+   * is untouched: the retriever filters on what the client sent.
+   */
+  async resolveScopeIds(context = {}) {
+    // The category and the service resolutions are INDEPENDENT - the one
+    // never feeds the other - so they run in PARALLEL instead of paying
+    // both Arango round-trip latencies back to back. The caller narrows the
+    // context to what it needs: a field it omits is never looked up.
+    const fromCatalogCategory = async () => {
+      if (!context.categoryLabel) return null;
+      try {
+        return await this.scopeCatalog.resolveCategoryId(context.categoryLabel);
+      } catch (error) {
+        logger.error(`Error resolving categoryId: ${error.message}`);
+        return null;
+      }
+    };
+    const fromCatalogServices = async () => {
+      if (!context.serviceLabels?.length) return [];
+      try {
+        return await this.scopeCatalog.resolveServiceIds(context.serviceLabels);
+      } catch (error) {
+        logger.error(`Error resolving serviceIds: ${error.message}`);
+        return [];
+      }
+    };
+    const [categoryId, serviceIds] = await Promise.all([fromCatalogCategory(), fromCatalogServices()]);
+    return { categoryId, serviceIds };
+  }
+
+  /**
+   * The shared scope policy of both send paths: resolve ONLY what the
+   * request does not already carry — a lookup whose result would be
+   * thrown away is Arango queries per send for nothing — and take both
+   * ids out of ONE resolveScopeIds call (two calls meant up to four
+   * queries per send).
+   */
+  async resolveMissingScopeIds(queryData) {
+    let categoryId = queryData.categoryId || null;
+    let serviceIds = queryData.serviceId ? [queryData.serviceId] : [];
+    const needCategory = !categoryId && Boolean(queryData.context?.categoryLabel);
+    const needServices = queryData.context?.serviceLabels?.length > 0 && serviceIds.length === 0;
+    if (needCategory || needServices) {
+      // Only what is needed is named: the resolver looks up nothing else.
+      const resolved = await this.resolveScopeIds({
+        categoryLabel: needCategory ? queryData.context?.categoryLabel : null,
+        serviceLabels: needServices ? queryData.context?.serviceLabels : undefined
+      });
+      if (needCategory) {
+        categoryId = resolved.categoryId;
+        if (!categoryId) {
+          logger.warn(`Category not found for label: ${queryData.context.categoryLabel}`);
+        } else {
+          logger.info(`Resolved categoryLabel "${queryData.context.categoryLabel}" to categoryId: ${categoryId}`);
+        }
+      }
+      if (needServices) {
+        serviceIds = resolved.serviceIds;
+        if (serviceIds.length === 0) {
+          logger.warn(`No services found for labels: ${queryData.context.serviceLabels.join(', ')}`);
+        } else {
+          logger.info(`Resolved serviceLabels to serviceIds: ${serviceIds.join(', ')}`);
+        }
+      }
+    }
+    return { categoryId, serviceIds };
+  }
+
+  /**
+   * Initialize the QueryService
+   * @returns {Promise<void>}
+   */
+  async init() {
+    if (this.initialized) {
+      logger.debug('QueryService already initialized, skipping');
+      return;
+    }
+    try {
+      this.db = await this.dbService.getConnection('default');
+
+      // The store connectors are injected by the composition root (setStores).
+      const missing = [
+        'scopeCatalog',
+        'queryDiscovery',
+        'queryStore',
+        'userDirectory',
+        'queryEdges',
+        'conversationStore'
+      ].filter((key) => !this[key]);
+      if (missing.length > 0) {
+        throw new Error(`QueryService: connectors were not injected: ${missing.join(', ')}`);
+      }
+      if (!this.llmChat) {
+        throw new Error('QueryService: llm-chat connector was not injected');
+      }
+
+      // #2434 - the sticky lookup full-scans this collection without the
+      // compound index (EXPLAIN on a 412-row local collection: estimated
+      // cost 4097 unindexed vs 14 indexed, NO SortNode on the indexed plan -
+      // the index serves the equality filter AND the timestamp DESC sort).
+      // Ensured at boot, the erased_key precedent (userProvisioningService):
+      // operators never re-run migrations, so the migration + schema entries
+      // alone would leave running deployments on the unbounded scan. NOT
+      // sparse: the AQL binds `userId || null`, and a sparse index may be
+      // skipped where the optimizer cannot prove the bound non-null.
+      // THE SAME five keys as the 002 migration entry and the schema
+      // snapshot - ensureIndex-by-name silently keeps a mismatched
+      // definition if the surfaces drift (002's own warning).
+      try {
+        await this.db.collection('queries').ensureIndex({
+          type: 'persistent',
+          fields: ['sessionId', 'userId', 'timestamp'],
+          unique: false,
+          sparse: false,
+          deduplicate: false,
+          name: 'idx_queries_sessionId_userId_timestamp'
+        });
+      } catch (indexError) {
+        // A missing queries collection (fresh, not-yet-migrated database) or
+        // an unreachable ArangoDB must not crash the boot - init() never
+        // rejected for an index before. Only the lookup speed degrades until
+        // the next successful boot. On a grown collection the foreground
+        // build can outlive (or time out) this request while the SERVER-SIDE
+        // build keeps running - the next boot then confirms the index.
+        logger.warn(
+          'QueryService.sticky_index_ensure_failed — sticky lookups full-scan until next boot (a server-side build may still be completing; the next boot confirms)',
+          { error: indexError.message }
+        );
+      }
+      this.initialized = true;
+      logger.info('QueryService initialized successfully');
+    } catch (error) {
+      logger.error(`Error initializing QueryService: ${error.message}`, { stack: error.stack });
+      throw error;
+    }
+  }
+
+  /**
+   * Set the analytics service
+   * @param {Object} analyticsService - Analytics service instance
+   */
+  setAnalyticsService(analyticsService) {
+    this.analyticsService = analyticsService;
+    logger.info('QueryService.analytics_service_set');
+  }
+
+  /**
+   * Set the chat history service
+   * @param {Object} chatHistoryService - Chat history service instance
+   */
+  setChatHistoryService(chatHistoryService) {
+    // The injected connector must satisfy the chat-history port. Synchronous
+    // on purpose: the caller in index.js does not await, so a throw here is a
+    // startup error, not an unhandled rejection.
+    assertPort(chatHistoryService, 'chat-history', [
+      'createConversationFromQuery',
+      'linkQueryToConversation',
+      'findMessagesForQuery'
+    ]);
+    this.chatHistoryService = chatHistoryService;
+    logger.info('QueryService.chat_history_service_set');
+  }
+
+  /**
+   * Ask the configured llm-chat connector for an answer.
+   * @param {string} url - The OPEA endpoint URL
+   * @param {Object} payload - The request payload
+   * @param {Object|null} headers - Caller identity and trace headers to forward
+   * @returns {Promise<Object>} The connector result { response, metadata, responseTime }
+   */
+  runOPEAWorker(url, payload, headers = null) {
+    // The llm-chat port's connector (worker thread mechanics live in
+    // src/adapters/opea/llm-chat.js, injected in the constructor).
+    return this.llmChat.chat({ url, payload, headers });
+  }
+
+  /**
+   * Generates a mock OPEA response for testing purposes.
+   * @param {Object} queryData - The incoming query data.
+   * @returns {Object} A mock response object { response, metadata }.
+   */
+  getMockOpeaResponse(queryData) {
+    logger.info('[DEBUG] Generating mock OPEA response for test mode.');
+    const { categoryLabel, serviceLabels } = queryData.context;
+    const lastMessage = queryData.messages[queryData.messages.length - 1].content.toLowerCase();
+
+    let response = `This is a general mock response. You asked about "${lastMessage}" within the context of "${categoryLabel}".`;
+    const metadata = {
+      source_documents: [],
+      confidence_score: Math.random() * (0.98 - 0.85) + 0.85
+    };
+
+    // Main theme response based on categoryLabel
+    switch (categoryLabel) {
+      case 'Identity & Civil Registration':
+        response = `This is a mock response regarding **Identity & Civil Registration**. This category covers services like applying for National IDs, passports, and birth certificates. What specific service do you need help with?`;
+        break;
+      case 'Taxes & Revenue':
+        response = `This is a mock response for **Taxes & Revenue**. You can get assistance with filing returns, paying taxes, or getting a tax compliance certificate. Please specify what you need.`;
+        break;
+      case 'Business & Trade':
+        response = `This is a mock response for **Business & Trade**. We can help with business registration, permits, and licenses. How can I assist you today?`;
+        break;
+      case 'Healthcare & Social Services':
+        response = `This is a mock response for **Healthcare & Social Services**. This includes finding hospitals, information on national health insurance, and other social programs.`;
+        break;
+      case 'Education & Learning':
+        response = `This is a mock response for **Education & Learning**. You can find information on public schools, higher education loans, and curriculum details here.`;
+        break;
+      case 'Transportation & Mobility':
+        response = `This is a mock response for **Transport & Licenses**. This covers driver's licenses, vehicle registration, and public transport information.`;
+        break;
+      case 'Housing & Urban Development':
+        response = `This is a mock response for **Housing & Urban Development**. Information about affordable housing programs, land rates, and building permits can be found here.`;
+        break;
+      case 'Employment & Labor Services':
+        response = `This is a mock response for **Employment & Labor Services**. We can provide information on job searching, labor laws, and workplace safety.`;
+        break;
+      case 'General':
+        response = `This is a general mock response as no specific category was selected. I can answer questions about a wide range of government services. What would you like to know?`;
+        break;
+    }
+
+    // Add documents based on serviceLabels
+    if (serviceLabels && serviceLabels.length > 0) {
+      serviceLabels.forEach((label) => {
+        if (label.toLowerCase().includes('id')) {
+          metadata.source_documents.push({
+            document_id: `doc_id_${Math.floor(Math.random() * 1000)}`,
+            url: 'http://example.com/docs/id_application_form.pdf',
+            text: 'Official form for National ID card application.',
+            categoryLabel: categoryLabel || 'Identity & Civil Registration',
+            serviceLabels: [label],
+            score: 0.95
+          });
+        }
+        if (label.toLowerCase().includes('birth registration')) {
+          metadata.source_documents.push({
+            document_id: `doc_birth_${Math.floor(Math.random() * 1000)}`,
+            url: 'http://example.com/docs/birth_registration_guide',
+            text: 'A step-by-step guide on registering a birth.',
+            categoryLabel: categoryLabel || 'Identity & Civil Registration',
+            serviceLabels: [label],
+            score: 0.98
+          });
+        }
+        if (label.toLowerCase().includes('passport')) {
+          metadata.source_documents.push({
+            document_id: `doc_passport_${Math.floor(Math.random() * 1000)}`,
+            url: 'http://example.com/docs/passport_application',
+            text: 'Link to the national portal for passport applications.',
+            categoryLabel: categoryLabel || 'Identity & Civil Registration',
+            serviceLabels: [label],
+            score: 0.93
+          });
+        }
+        if (label.toLowerCase().includes('tax')) {
+          metadata.source_documents.push({
+            document_id: `doc_tax_${Math.floor(Math.random() * 1000)}`,
+            url: 'http://example.com/docs/tax_payment_options',
+            text: 'Information on various methods to pay your taxes.',
+            categoryLabel: categoryLabel || 'Taxes & Revenue',
+            serviceLabels: [label],
+            score: 0.91
+          });
+        }
+        if (label.toLowerCase().includes('business')) {
+          metadata.source_documents.push({
+            document_id: `doc_biz_${Math.floor(Math.random() * 1000)}`,
+            url: 'http://example.com/docs/business_registration_requirements',
+            text: 'Checklist of requirements for starting a new business.',
+            categoryLabel: categoryLabel || 'Business & Trade',
+            serviceLabels: [label],
+            score: 0.96
+          });
+        }
+      });
+    }
+
+    // If no specific documents were added but we have labels, add a generic one.
+    if (metadata.source_documents.length === 0 && serviceLabels && serviceLabels.length > 0) {
+      metadata.source_documents.push({
+        document_id: `doc_generic_${Math.floor(Math.random() * 1000)}`,
+        url: 'http://example.com/docs/general_info',
+        text: `General information document related to your query about ${serviceLabels.join(', ')}.`,
+        categoryLabel: categoryLabel || 'General',
+        serviceLabels: serviceLabels,
+        score: 0.85
+      });
+    }
+
+    return { response, metadata };
+  }
+
+  /**
+   * Parse a raw SSE line from ChatQnA's align_generator output.
+   * ChatQnA outputs Python repr() of bytes: data: b'text'\n\n
+   * @param {string} line - Raw SSE data line (without "data: " prefix)
+   * @returns {Object} Parsed event: { type: 'chunk'|'done'|'error', content?|raw? } or,
+   *   for chatqna metadata events, { type: 'metadata', ...known fields } plus every
+   *   other key chatqna sent (the known-field set is normalized/defaulted; unknown
+   *   diagnostic fields pass through unchanged)
+   */
+  parseChatQnASSELine(line) {
+    const trimmed = line.trim();
+    if (trimmed === '[DONE]') {
+      return { type: 'done' };
+    }
+    // chatqna metadata event: a raw JSON object (NOT a Python-repr token chunk).
+    // Carries the reranker-grounded source documents, confidence, and is_grounded flag.
+    if (trimmed.startsWith('{')) {
+      try {
+        const obj = JSON.parse(trimmed);
+        if (obj && obj.type === 'metadata') {
+          const parsed = {
+            type: 'metadata',
+            source_documents: obj.source_documents ?? [],
+            confidence_score: obj.confidence_score ?? 0,
+            // Raw retrieval confidence (rank-weighted) and LLM self-grade, for
+            // admin/eval (QueryInspector). confidence_score above is the
+            // citizen-facing value (LLM self-grade when enabled, else retrieval).
+            retrieval_confidence_score: obj.retrieval_confidence_score ?? null,
+            // Why the answer is missing, when it is: chatqna abstains with a
+            // machine-readable reason (e.g. "reranker_input_too_long"), and the
+            // generic is_grounded=false alone cannot tell an ingestion-side
+            // abstention from an ordinary low-confidence one.
+            abstained: obj.abstained ?? false,
+            abstention_reason: obj.abstention_reason ?? null,
+            // The labels the retrieval filtered on (chatqna computes them with
+            // the pipeline's own rule). The Query Inspector names the scope
+            // behind an abstention from them; dropping them here would leave
+            // every streamed query without a scope. Absent means the pipeline
+            // never reported a scope — null, so the Inspector's dash says "not
+            // recorded", not "Unfiltered" (an empty list is a reported empty
+            // scope and means exactly that).
+            filter_labels: Array.isArray(obj.filter_labels) ? obj.filter_labels : null,
+            is_grounded: obj.is_grounded ?? false
+          };
+          // Passthrough of chatqna's own metadata keys: a diagnostic field not
+          // on the known list above must reach the streamed path too — the
+          // JSON path forwards metadata verbatim, and a field-by-field rebuild
+          // here made the two paths disagree (retrieval_confidence_score,
+          // self_confidence and query_translation_status were each lost this
+          // way until a backend edit). Known fields are already on `parsed`
+          // with their defaults/normalization; this copies only the rest.
+          //
+          // The copy is by PRESENCE, not by value: a key chatqna sent keeps
+          // its value verbatim (explicit null included), a key it omitted
+          // stays absent. self_confidence relies on that distinction — chatqna
+          // emits it only when LLM_SELF_CONFIDENCE_ENABLED and an explicit
+          // null when the sentinel was omitted or malformed; the inspector
+          // renders its block on hasOwnProperty and its "no sentinel" state on
+          // a null value, so defaulting "feature off" to null would make the
+          // two indistinguishable. query_translation_status (what the history
+          // translator fed the embedder — "translated", "passthrough_english",
+          // "passthrough_unknown_language", "fallback_timeout" or
+          // "fallback_error", the response-side counterpart of the
+          // rag.translation.query_status span attribute) relies on it too: an
+          // older chatqna without the key stays mock/test-friendly.
+          //
+          // `__proto__` is excluded: JSON.parse yields it as an own property,
+          // but ordinary assignment routes through the inherited setter and
+          // would replace `parsed`'s prototype instead of copying the value.
+          for (const [key, value] of Object.entries(obj)) {
+            if (key === '__proto__') continue;
+            if (!Object.prototype.hasOwnProperty.call(parsed, key)) {
+              parsed[key] = value;
+            }
+          }
+          return parsed;
+        }
+      } catch {
+        // Not valid JSON — fall through to token-chunk handling.
+      }
+    }
+    // Match Python repr: b'...' or b"..."
+    const match = trimmed.match(/^b(['"])(.*)\1$/s);
+    if (match) {
+      const quote = match[1];
+      let content = match[2];
+      // Decode Python repr escape sequences.
+      // Order matters: \\ must be handled before \x to avoid consuming escaped backslashes.
+      // Use placeholder for \\ so \x doesn't match the second backslash in \\xHH.
+      const BS = '\x00BS\x00';
+      content = content
+        .replace(/\\\\/g, BS)
+        .replace(/(?:\\x([0-9a-fA-F]{2}))+/g, (m) => {
+          const hex = m.replace(/\\x/g, '');
+          return Buffer.from(hex, 'hex').toString('utf8');
+        })
+        .replace(/\\n/g, '\n')
+        .replace(/\\t/g, '\t')
+        .replace(/\\r/g, '\r')
+        .replace(quote === "'" ? /\\'/g : /\\"/g, quote === '"' ? '"' : "'")
+        .replace(new RegExp(BS, 'g'), '\\')
+        // eslint-disable-next-line no-control-regex -- intentional: strip control chars from LLM output
+        .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
+      return { type: 'chunk', content };
+    }
+    return { type: 'error', raw: trimmed };
+  }
+
+  /**
+   * Initialize a streaming query — validate, save to DB, build OPEA payload.
+   * Returns early without calling ChatQnA (caller handles the stream).
+   * @param {Object} queryData - Query data from the request
+   * @param {Object} authHeaders - Auth headers to forward to OPEA
+   * @returns {Promise<Object>} { queryId, opeaUrl, opeaPayload, queryData }
+   */
+  async initStreamQuery(queryData, authHeaders) {
+    logger.info('QueryService.init_stream_query_start');
+
+    // Validation (reuse same logic as createQuery)
+    const missingFields = [];
+    if (!queryData.userId) missingFields.push('userId');
+    if (!queryData.sessionId) missingFields.push('sessionId');
+
+    if (!Array.isArray(queryData.messages) || queryData.messages.length === 0) {
+      if (queryData.text) {
+        queryData.messages = [{ role: 'user', content: queryData.text }];
+      } else {
+        missingFields.push('messages');
+      }
+    }
+
+    queryData.context = this.normalizeQueryContext(queryData.context);
+
+    if (missingFields.length > 0) {
+      throw new Error(`Missing required query data. Fields: ${missingFields.join(', ')}`);
+    }
+
+    const queryText = pickUserText(queryData.messages, queryData.userQuestion, logger);
+    if (!queryText) {
+      logger.warn('QueryService.init_stream_no_extractable_text', {
+        sessionId: queryData.sessionId,
+        messagesLen: Array.isArray(queryData.messages) ? queryData.messages.length : 0,
+        hasUserQuestion: queryData.userQuestion != null
+      });
+    }
+
+    // Resolve the wire's EN labels to the entities they name (the
+    // query record's links). The wire itself is untouched. The shared
+    // policy of both send paths lives in resolveMissingScopeIds: only
+    // what the request does not already carry is looked up — a request
+    // that carries its own categoryId still gets its service links.
+    const { categoryId, serviceIds } = await this.resolveMissingScopeIds(queryData);
+
+    const backendMode = process.env.CONTEXT_OPTION || 'conversation-with-context-labels';
+
+    const basicQueryDoc = {
+      userId: queryData.userId,
+      sessionId: queryData.sessionId,
+      timestamp: queryData.timestamp || new Date().toISOString(),
+      isAnswered: false,
+      categoryId,
+      serviceId: serviceIds.length > 0 ? serviceIds : null,
+      responseTime: 0,
+      contextOption: backendMode,
+      messages: queryData.messages,
+      context: queryData.context,
+      text: queryText
+    };
+
+    const query = await this.queryStore.saveQuery(basicQueryDoc);
+    const queryId = query._key;
+    logger.info('QueryService.stream_query_created', { queryId });
+
+    // Build OPEA payload with stream: true
+    const opeaUrl = opeaChatQnaUrl();
+
+    let opeaPayload;
+    if (backendMode === 'single-message') {
+      opeaPayload = { messages: queryText, stream: true };
+    } else {
+      opeaPayload = {
+        messages: queryData.messages,
+        context: {
+          categoryLabel: queryData.context.categoryLabel,
+          // The legacy PLURAL spelling rides along when the caller used
+          // it: the chatqna contract accepts both, and a scope the
+          // request declared must never die at this boundary.
+          categoryLabels: queryData.context.categoryLabels,
+          serviceLabels: queryData.context.serviceLabels,
+          language: pickLanguage(queryData.context, logger)
+        },
+        stream: true
+      };
+    }
+
+    // Story 1.1 — resolve the OKF retrieval posture + the caller's authorized
+    // graph set and attach the fan-out carrier to the payload context.
+    // Fail-closed: any resolver problem (except a 401, which propagates — the
+    // request itself is invalid) degrades to the legacy carrier, i.e. the
+    // payload stays byte-identical to pre-1.1.
+    await this._attachFanoutCarrier(opeaPayload, authHeaders, queryId, queryData);
+
+    return { queryId, opeaUrl, opeaPayload, authHeaders, queryData };
+  }
+
+  /**
+   * Story 1.1 (ADR-okf-039) — attach the multi-graph fan-out carrier to the
+   * chatqna payload context.
+   *
+   * The okf-server is the source of truth: the client's `engaged` flag is the
+   * AUTHORITATIVE engagement gate (mode ∈ {okf_only, hybrid} AND ≥1 serving
+   * graph for this caller, computed server-side) and is never re-computed
+   * here. Carrier rules:
+   *   - mode == 'hybrid' AND engaged → `authorized_graph_names` = legacy graph
+   *     (process.env.ARANGO_GRAPH_NAME) FIRST, then the authz-resolver's OKF
+   *     graphs (the GRAPH-injection rule — legacy first, OKF after).
+   *   - mode == 'okf_only' → NEVER prepend the legacy graph; the legacy
+   *     free-form corpus is NEVER queried (engaged or not) — signalled to
+   *     chatqna via `exclude_legacy: true`.
+   *   - engaged == false AND mode == 'hybrid' → empty `authorized_graph_names`
+   *     (the retriever stays on the legacy path).
+   *   - engaged == false AND mode == 'okf_only' → empty carrier AND
+   *     `exclude_legacy: true` — the retriever REFUSES the legacy free-form
+   *     corpus (zero hits; okf_only never falls back to legacy).
+   *   - mode == 'legacy' (or never resolved) → NOTHING is added — the payload
+   *     is byte-identical to pre-1.1 (the D8 invariant).
+   * @param {Object} opeaPayload - The payload to mutate (context carrier).
+   * @param {Object} authHeaders - {authorization: 'Bearer ...'} of the caller.
+   * @param {string} queryId - For log correlation.
+   * @returns {Promise<Object>} The same payload (mutated in place).
+   */
+  async _attachFanoutCarrier(opeaPayload, authHeaders, queryId, queryData = {}) {
+    // #2082 review round — the caller's whole queryData rides in, so a new
+    // carrier-relevant field can never be half-threaded: the sessionId/userId
+    // the sticky lookup binds are read HERE, from the same validated object
+    // both entry points hold (the loose-optional signature let createQuery
+    // miss the userId and silently kill non-stream sticky).
+    const sessionId = queryData?.sessionId || null;
+    const userId = queryData?.userId || null;
+    const context = opeaPayload && opeaPayload.context;
+    // single-message mode has no context object — nothing to carry.
+    if (!context) {
+      logger.info('QueryService.fanout_carrier_skipped_no_context', { queryId });
+      return opeaPayload;
+    }
+    const bearer = authHeaders?.authorization;
+    if (!bearer) {
+      // No bearer → the authz endpoints are unreachable for this caller;
+      // legacy path (chatqna still authenticates the stream itself).
+      logger.info('QueryService.fanout_carrier_skipped_no_bearer', { queryId });
+      return opeaPayload;
+    }
+    const correlationId = crypto.randomUUID();
+    try {
+      const config = await retrievalConfigClient.getRetrievalConfig(bearer, { correlationId, queryId });
+      const mode = config?.config?.mode || 'legacy';
+      // The SERVER's engaged flag is the gate — read, never re-derived.
+      const engaged = config?.engaged === true;
+      const warnings = Array.isArray(config?.warnings) ? config.warnings : [];
+      // The single discriminant for "this answer was composed locally because
+      // the deployment's posture could not be read" — read once, used by the
+      // warning below and by the okf_only branch's genuine-zero-serving gate.
+      const postureUnknown = retrievalConfigClient.isPostureUnknown(config);
+      logger.info('QueryService.fanout_config_resolved', {
+        queryId,
+        correlationId,
+        mode,
+        engaged,
+        source: config?.source,
+        serving_graph_count: config?.serving_graph_count,
+        serving_graphs: Array.isArray(config?.serving_graphs) ? config.serving_graphs.length : 0,
+        warnings: warnings.length
+      });
+      if (postureUnknown) {
+        // ONE emission site for the whole "the deployment's posture could not
+        // be read" fact (#1687): an unreachable upstream or a garbled body —
+        // whatever mode the local fallback carries. The warning code is the
+        // same; `source` and `mode` in the payload say which fallback is
+        // being served and why, so a dashboard cannot read the outage as
+        // "the deployment serves zero graphs" or "the deployment runs
+        // legacy/hybrid", and can tell a transport outage from a broken
+        // upstream payload. The by-design defaults (OKF parked, a caller
+        // without okf scopes) never reach this: their legacy answer IS the
+        // correct posture.
+        logger.warn('QueryService.fanout_warning', {
+          queryId,
+          correlationId,
+          fanout: { warning: 'posture_unknown', mode, engaged },
+          source: config?.source,
+          synthesis_reason: config?.synthesis_reason
+        });
+      }
+
+      // Per-call authz — only when the server engaged the fan-out (the carrier
+      // is empty regardless when engaged is false).
+      // Story 1.3 — the sticky lookup (below) needs only engaged+sessionId and
+      // is INDEPENDENT of the authz call, so both start together: one fewer
+      // sequential ArangoDB round-trip per engaged chat query (review
+      // 2026-10-29).
+      let stickyGraphs = [];
+      const stickyPromise =
+        engaged && sessionId
+          ? this._loadStickyGraphs(sessionId, userId, queryId).catch((stickyErr) => {
+              // Sticky is an optimization — a lookup problem must never break the query.
+              logger.warn('QueryService.sticky_load_failed', { queryId, correlationId, error: stickyErr?.message });
+              return [];
+            })
+          : null;
+
+      let authorizedGraphs = [];
+      if (engaged) {
+        const authz = await retrievalConfigClient.getAuthorizedGraphs(bearer, { correlationId, queryId });
+        authorizedGraphs = Array.isArray(authz?.graph_names)
+          ? authz.graph_names.filter((g) => typeof g === 'string' && g.trim())
+          : [];
+      }
+
+      // Story 1.3 — sticky conversation-continuity set: the routed graphs that
+      // produced previous answers in THIS conversation. The retriever searches
+      // them unconditionally (they bypass affinity qualification), which keeps
+      // signal-free follow-ups ("why are they missing from the table?") locked
+      // to the conversation's subject. Authorization still wins: the sticky
+      // set is intersected with the carrier's authorized graphs and the legacy
+      // graph is never sticky (the legacy leg is outside routing entirely).
+      const legacyGraph = process.env.ARANGO_GRAPH_NAME || 'GRAPH';
+      if (stickyPromise) {
+        stickyGraphs = await stickyPromise;
+      }
+
+      if (mode === 'hybrid' || mode === 'okf_only') {
+        context.mode = mode;
+        // ONE assembly for both OKF modes (#2081 F5a/F6): the carrier is
+        // capped (env OKF_CARRIER_MAX_GRAPHS, default 4096) so a crawl-scale
+        // deployment authorized for thousands of graphs hands chatqna a
+        // bounded payload. The cap is the SOURCE-side bound; chatqna and the
+        // retriever clamp their own copies (defense in depth). Head-clamp
+        // keeps the legacy graph (it rides FIRST in hybrid). A second copy of
+        // this block is exactly how the okf_only side drifted from hybrid
+        // before F6 shipped.
+        const limit = resolveCarrierLimit(process.env.OKF_CARRIER_MAX_GRAPHS);
+        if (limit !== CARRIER_MAX_GRAPHS_DEFAULT && !carrierPinLogged) {
+          carrierPinLogged = true;
+          logger.info('QueryService.carrier_limit_pinned', { limit });
+        }
+        const composed = engaged
+          ? [...new Set(mode === 'hybrid' ? [legacyGraph, ...authorizedGraphs] : authorizedGraphs)]
+          : [];
+        const authorizedCapped = composed.slice(0, limit);
+        context.authorized_graph_names = authorizedCapped;
+        if (mode === 'okf_only') {
+          // okf_only LITERALLY means OKF only — the legacy free-form corpus
+          // is NEVER queried, regardless of engaged (resolved Open Question,
+          // 2026-10-06). The exclude_legacy signal enforces it retriever-side.
+          context.exclude_legacy = true;
+        }
+        // Story 1.3 / #2081 F6 — the sticky set is intersected with the
+        // CAPPED carrier (a sticky graph past the cap window is not in the
+        // carrier the retriever will honor — attaching it would make the
+        // routing diagnostics overstate the continuity set), and the legacy
+        // graph is never sticky (the retriever searches sticky graphs
+        // UNCONDITIONALLY, so a sticky legacy name would defeat okf_only's
+        // own exclude_legacy; in hybrid the legacy leg is always searched
+        // anyway and never sticks).
+        const stickyCleared = stickyGraphs.filter((g) => authorizedGraphs.includes(g) && g !== legacyGraph);
+        const stickyClean = stickyCleared.filter((g) => authorizedCapped.includes(g));
+        if (engaged && stickyClean.length) {
+          context.sticky_graph_names = stickyClean;
+          logger.info('QueryService.sticky_carrier_attached', { queryId, correlationId, sticky: stickyClean });
+        }
+        if (authorizedCapped.length < composed.length || stickyClean.length < stickyCleared.length) {
+          // ONE emission per query when the CAP bit (authorization drops are
+          // not clamping): the original/final counts tell the operator how
+          // much was dropped and how to size OKF_CARRIER_MAX_GRAPHS.
+          logger.warn('QueryService.carrier_clamped', {
+            queryId,
+            correlationId,
+            limit,
+            authorized_original: composed.length,
+            authorized_final: authorizedCapped.length,
+            sticky_original: stickyCleared.length,
+            sticky_final: stickyClean.length
+          });
+        }
+        // A REAL hybrid zero-serving response needs no warning (normal
+        // free-form-only operation, per the okf-server's own engagement
+        // comment); a degraded hybrid posture is covered by the single
+        // posture_unknown emission above.
+        if (mode === 'okf_only' && !engaged && !postureUnknown) {
+          // Structured telemetry for the admin dashboard (NOT surfaced to the
+          // user chat): a REAL okf_only zero-serving response (the upstream
+          // answered: the deployment genuinely serves zero graphs). A locally
+          // synthesized composition already warned as posture_unknown above —
+          // this branch must not double-warn it.
+          logger.warn('QueryService.fanout_warning', {
+            queryId,
+            correlationId,
+            fanout: { warning: 'okf_only_zero_serving', mode, engaged },
+            server_warnings: warnings
+          });
+        }
+      } else {
+        // legacy (or an unknown mode) — add NOTHING; the payload stays
+        // byte-identical to pre-1.1. The unreadable-posture warning is the
+        // single emission above.
+        logger.info('QueryService.fanout_carrier_empty_legacy', { queryId, correlationId, mode, engaged });
+      }
+      return opeaPayload;
+    } catch (err) {
+      if (err?.statusCode === 401) {
+        // BEARER_TOKEN_EXPIRED — the request is invalid; never silently fall
+        // back to the legacy path.
+        throw err;
+      }
+      logger.error('QueryService.fanout_carrier_failed_fail_closed', {
+        queryId,
+        correlationId,
+        error: err?.message
+      });
+      return opeaPayload; // fail-closed: legacy payload (no carrier keys added)
+    }
+  }
+
+  /**
+   * Story 1.3 — load the sticky (conversation-continuity) graph set for a
+   * session: the routed graphs persisted on the most recent query of this
+   * session that carries one. Single indexed-enough lookup; empty when the
+   * conversation has no prior OKF answer (first query → fresh routing only).
+   * @param {string} sessionId - The conversation/session id
+   * @param {string} queryId - Correlation for logs
+   * @returns {Promise<string[]>} Sticky graph names (possibly empty)
+   */
+  async _loadStickyGraphs(sessionId, userId, queryId) {
+    // The connector owns the "most recent PERSISTED set, empty included" rule
+    // (see the query-edges port): loading "most recent NON-empty" glued a
+    // session to a graph that had stopped serving. The userId filter stays in
+    // the query: a session id alone must not read another user's routing.
+    const sticky = await this.queryEdges.findStickyGraphs(sessionId, userId);
+    logger.info('QueryService.sticky_loaded', { queryId, sessionId, sticky_count: sticky.length });
+    return sticky;
+  }
+
+  /**
+   * Story 1.3 — derive the routed-graph set from a finalized answer's source
+   * documents: distinct graph_name values, legacy graph excluded (it is
+   * always searched anyway and must never stick). Persisted on the query
+   * document; the NEXT query in the session reads it as its sticky set.
+   * @param {Object} metadata - Finalized metadata (source_documents)
+   * @returns {string[]} Distinct OKF graph names (possibly empty)
+   */
+  _deriveRoutedGraphs(metadata) {
+    const legacyGraph = process.env.ARANGO_GRAPH_NAME || 'GRAPH';
+    const docs = Array.isArray(metadata?.source_documents) ? metadata.source_documents : [];
+    return [...new Set(docs.map((d) => d?.graph_name).filter((g) => typeof g === 'string' && g && g !== legacyGraph))];
+  }
+
+  /**
+   * Story 1.3 — persist the routed-graph set on a finalized query (ONE
+   * helper for all three finalize paths). An EMPTY set is persisted too:
+   * that is what lets _loadStickyGraphs reset a session's stickiness when
+   * routing moves on (see the load-side note).
+   * @param {Object} updateData - The update payload being assembled
+   * @param {Object} metadata - Finalized metadata (source_documents)
+   * @param {string} queryId - Correlation for logs
+   */
+  _persistRoutedGraphs(updateData, metadata, queryId) {
+    const routedGraphs = this._deriveRoutedGraphs(metadata);
+    updateData.okfRoutedGraphs = routedGraphs;
+    logger.info('QueryService.sticky_routed_graphs_persisted', { queryId, routedGraphs });
+  }
+
+  /**
+   * Finalize a streaming query — update DB with response and metadata.
+   * @param {string} queryId - The query ID
+   * @param {string} responseText - The full accumulated response text
+   * @param {number} responseTime - Response time in milliseconds
+   * @param {Object} metadata - Metadata object (source_documents, confidence_score)
+   */
+  async finalizeStreamQuery(queryId, responseText, responseTime, metadata) {
+    logger.info('QueryService.finalize_stream_query_start', { queryId });
+
+    const updateData = {
+      response: responseText,
+      responseTime,
+      isAnswered: true,
+      metadata
+    };
+    // Story 1.3 — persist the routed set (empty persists too: it RESETS stickiness).
+    this._persistRoutedGraphs(updateData, metadata, queryId);
+    const updatedQuery = await this.queryStore.updateQuery(queryId, updateData);
+
+    // Record analytics
+    if (this.analyticsService) {
+      try {
+        await this.analyticsService.recordQuery(updatedQuery);
+      } catch (error) {
+        logger.error('QueryService.stream_analytics_failed', { queryId, error: error.message });
+      }
+    }
+
+    logger.info('QueryService.finalize_stream_query_complete', { queryId, responseTime });
+  }
+
+  /**
+   * Create a new query
+   * @param {Object} queryData - Query data
+   * @returns {Promise<Object>} The created query
+   */
+  async createQuery(queryData, headers = null) {
+    const startTime = Date.now();
+    try {
+      logger.info('QueryService.create_query_start');
+      logger.info(`[DEBUG] Received full request payload from frontend: ${JSON.stringify(queryData, null, 2)}`);
+
+      const backendMode = process.env.CONTEXT_OPTION || 'conversation-with-context-labels';
+      logger.info(`[DEBUG] Backend is configured in "${backendMode}" mode.`);
+
+      logger.info('[DEBUG] Starting validation of incoming data...');
+      const missingFields = [];
+
+      if (!queryData.userId) {
+        logger.warn('[DEBUG] Validation FAILED: userId is missing.');
+        missingFields.push('userId');
+      } else {
+        logger.info(`[DEBUG] Validation PASSED: userId is present (${queryData.userId}).`);
+      }
+
+      if (!queryData.sessionId) {
+        logger.warn('[DEBUG] Validation FAILED: sessionId is missing.');
+        missingFields.push('sessionId');
+      } else {
+        logger.info(`[DEBUG] Validation PASSED: sessionId is present (${queryData.sessionId}).`);
+      }
+
+      // --- FIX: START messages VALIDATION ---
+      if (!Array.isArray(queryData.messages) || queryData.messages.length === 0) {
+        // Fallback: Check for the legacy 'text' field
+        if (queryData.text) {
+          logger.warn('[DEBUG] Validation: messages array is missing. Synthesizing from legacy "text" field.');
+          // Create the messages array from the text field
+          queryData.messages = [{ role: 'user', content: queryData.text }];
+          logger.info(`[DEBUG] Validation PASSED: messages array synthesized with 1 item.`);
+        } else {
+          // Only fail if BOTH messages and text are missing
+          logger.warn(
+            '[DEBUG] Validation FAILED: messages array is missing or empty and no legacy "text" field found.'
+          );
+          missingFields.push('messages');
+        }
+      } else {
+        logger.info(`[DEBUG] Validation PASSED: messages array is present with ${queryData.messages.length} items.`);
+      }
+      // --- FIX: END messages VALIDATION ---
+
+      // --- FIX: START context VALIDATION ---
+      // The SAME normalization the stream path applies: the two paths are
+      // one contract, written once.
+      queryData.context = this.normalizeQueryContext(queryData.context);
+      // --- FIX: END context VALIDATION ---
+
+      if (missingFields.length > 0) {
+        const errorMsg = `Missing required query data from frontend. Fields: ${missingFields.join(', ')}`;
+        logger.error('QueryService.missing_required_data', { missingFields: missingFields.join(', ') });
+        throw new Error(errorMsg);
+      }
+      logger.info('[DEBUG] All validations passed successfully.');
+
+      // Derive text from the last message for backward compatibility and analytics
+      const queryText = pickUserText(queryData.messages, queryData.userQuestion, logger);
+      if (!queryText) {
+        logger.warn('No extractable text from messages; analytics may be affected.');
+      }
+
+      // Resolve the wire's EN labels to the entities they name — the
+      // shared policy of both send paths (see resolveMissingScopeIds):
+      // only what the request does not already carry, both ids out of
+      // ONE call.
+      const { categoryId, serviceIds } = await this.resolveMissingScopeIds(queryData);
+
+      const basicQueryDoc = {
+        userId: queryData.userId,
+        sessionId: queryData.sessionId,
+        timestamp: queryData.timestamp || new Date().toISOString(),
+        isAnswered: false, // Will be updated after response
+        categoryId: categoryId,
+        serviceId: serviceIds.length > 0 ? serviceIds : null, // Store as array or null
+        responseTime: 0, // Will be updated after response
+        contextOption: backendMode,
+        messages: queryData.messages,
+        context: queryData.context,
+        text: queryText
+      };
+
+      logger.debug('QueryService.saving_query_document', { basicQueryDoc });
+      const query = await this.queryStore.saveQuery(basicQueryDoc);
+      const queryId = query._key;
+      logger.info('QueryService.query_created', { queryId });
+
+      let opeaResponseContent = null;
+      let opeaMetadata = null;
+      let opeaResponseTime = 0;
+      let persistedQuery = null;
+      const opeaStartTime = Date.now();
+
+      // *** START: TEST MODE LOGIC ***
+      if (backendMode === 'test-mode') {
+        logger.info('[DEBUG] TEST MODE ACTIVATED. Bypassing OPEA call.');
+        const mockData = this.getMockOpeaResponse(queryData);
+        opeaResponseContent = mockData.response;
+        opeaMetadata = mockData.metadata;
+        opeaResponseTime = Date.now() - opeaStartTime + Math.floor(Math.random() * 200); // Simulate network delay
+
+        logger.info(`[DEBUG] Mock response generated in ${opeaResponseTime}ms.`);
+        logger.info(`[DEBUG] Mock Response Content: ${opeaResponseContent}`);
+        logger.info(`[DEBUG] Mock Metadata: ${JSON.stringify(opeaMetadata, null, 2)}`);
+
+        const updateData = {
+          response: opeaResponseContent,
+          responseTime: opeaResponseTime,
+          isAnswered: true,
+          metadata: opeaMetadata
+        };
+        // Story 1.3 — sticky persistence (empty persists too: RESETS stickiness).
+        this._persistRoutedGraphs(updateData, opeaMetadata, queryId);
+        persistedQuery = await this.queryStore.updateQuery(queryId, updateData);
+      } else {
+        // *** EXISTING OPEA CALL LOGIC (NOW USING WORKER THREAD) ***
+        const opeaUrl = opeaChatQnaUrl();
+
+        let opeaPayload;
+        if (backendMode === 'single-message') {
+          logger.info('[DEBUG] Backend mode is "single-message". Extracting last message for OPEA.');
+          const lastMessage = queryData.messages[queryData.messages.length - 1];
+          const queryText = lastMessage ? lastMessage.content : '';
+
+          if (!queryText) {
+            throw new Error('Could not extract last message content for single-message mode.');
+          }
+
+          opeaPayload = {
+            messages: queryText,
+            stream: false,
+            context: {
+              language: pickLanguage(queryData.context, logger)
+            }
+          };
+        } else {
+          logger.info('[DEBUG] Backend mode is "conversation-with-labels". Formatting payload with full context.');
+          opeaPayload = {
+            messages: queryData.messages,
+            context: {
+              categoryLabel: queryData.context.categoryLabel,
+              // Same rule as the stream path: the plural spelling rides
+              // along when the caller used it.
+              categoryLabels: queryData.context.categoryLabels,
+              serviceLabels: queryData.context.serviceLabels,
+              language: pickLanguage(queryData.context, logger)
+            },
+            stream: false
+          };
+        }
+
+        // Story 1.1 — attach the fan-out carrier exactly as the stream path
+        // does (initStreamQuery): okf_only must not leak into the legacy
+        // corpus and hybrid must fan out on this route too. Same 401
+        // propagation / no-bearer-skip / fail-closed semantics.
+        await this._attachFanoutCarrier(opeaPayload, headers, queryId, queryData);
+
+        logger.info('[DEBUG] Sending request to OPEA via Worker Thread...');
+        logger.info(`[DEBUG] OPEA Payload: ${JSON.stringify(opeaPayload, null, 2)}`);
+
+        // Inject traceparent from active OTel context so OPEA services join the distributed trace
+        const traceHeaders = {};
+        api.propagation.inject(api.context.active(), traceHeaders);
+        const workerHeaders = { ...headers, ...traceHeaders };
+
+        const workerResult = await this.runOPEAWorker(opeaUrl, opeaPayload, workerHeaders);
+
+        opeaResponseTime = workerResult.responseTime;
+        opeaResponseContent = workerResult.response;
+        opeaMetadata = workerResult.metadata;
+
+        logger.info(`[DEBUG] Worker thread returned result in ${opeaResponseTime}ms.`);
+        logger.info(`[DEBUG] OPEA Response Content: ${opeaResponseContent}`);
+        logger.info(`[DEBUG] OPEA Metadata: ${JSON.stringify(opeaMetadata, null, 2)}`);
+
+        const updateData = {
+          response: opeaResponseContent,
+          responseTime: opeaResponseTime,
+          isAnswered: true,
+          metadata: opeaMetadata
+        };
+        // Story 1.3 — sticky persistence (empty persists too: RESETS stickiness).
+        this._persistRoutedGraphs(updateData, opeaMetadata, queryId);
+        persistedQuery = await this.queryStore.updateQuery(queryId, updateData);
+      }
+
+      // Record the query in analytics: the persisted document, not a re-read
+      // (the write already returned it).
+      if (this.analyticsService) {
+        await this.analyticsService.recordQuery(persistedQuery ?? (await this.queryStore.findQuery(queryId)));
+      }
+
+      const totalDuration = Date.now() - startTime;
+      logger.info('QueryService.create_query_complete', {
+        queryId,
+        mode: backendMode,
+        responseTime: opeaResponseTime,
+        totalDuration
+      });
+
+      return {
+        queryId,
+        response: opeaResponseContent,
+        metadata: opeaMetadata,
+        responseTime: opeaResponseTime
+      };
+    } catch (error) {
+      const totalDuration = Date.now() - startTime;
+      logger.error('QueryService.create_query_failed', {
+        error: error.message,
+        stack: error.stack,
+        durationMs: totalDuration
+      });
+      throw error;
+    }
+  }
+
+  /**
+   * Add feedback to a query
+   * @param {String} queryId - Query ID
+   * @param {Object} feedback - Feedback data
+   * @returns {Promise<Object>} The updated query
+   */
+  async addFeedback(queryId, feedback) {
+    const startTime = Date.now();
+    try {
+      logger.info('QueryService.add_feedback_start', { queryId });
+
+      // Ensure feedback has required fields
+      if (feedback.rating === undefined) {
+        logger.warn('QueryService.feedback_rating_required', { queryId });
+        throw new Error('Feedback rating is required');
+      }
+
+      // Prepare feedback object
+      const userFeedback = {
+        rating: feedback.rating,
+        comment: feedback.comment || '',
+        providedAt: new Date().toISOString()
+      };
+
+      // Update the query with feedback
+      const updatedQuery = await this.queryStore.updateQuery(queryId, { userFeedback });
+
+      // Update analytics if service is set
+      if (this.analyticsService) {
+        try {
+          await this.analyticsService.recordFeedback(queryId, userFeedback);
+          logger.info('QueryService.analytics_feedback_updated', { queryId });
+        } catch (error) {
+          logger.error('QueryService.update_analytics_feedback_failed', {
+            queryId,
+            error: error.message
+          });
+          // Continue even if analytics update fails
+        }
+      }
+
+      logger.info('QueryService.feedback_added', {
+        queryId,
+        durationMs: Date.now() - startTime
+      });
+      return updatedQuery;
+    } catch (error) {
+      logger.error('QueryService.add_feedback_failed', {
+        queryId,
+        error: error.message,
+        stack: error.stack,
+        durationMs: Date.now() - startTime
+      });
+      throw error;
+    }
+  }
+
+  /**
+   * Get a query by ID
+   * @param {String} queryId - Query ID
+   * @returns {Promise<Object>} The query
+   */
+  async getQuery(queryId) {
+    const startTime = Date.now();
+    try {
+      logger.info('QueryService.get_query_start', { queryId });
+      const query = await this.queryStore.findQuery(queryId);
+      logger.info('QueryService.query_retrieved', {
+        queryId,
+        durationMs: Date.now() - startTime
+      });
+      return query;
+    } catch (error) {
+      logger.error('QueryService.get_query_failed', {
+        queryId,
+        error: error.message,
+        stack: error.stack,
+        durationMs: Date.now() - startTime
+      });
+      throw error;
+    }
+  }
+
+  /**
+   * Update the response time for a query
+   * @param {String} queryId - Query ID
+   * @param {Number} responseTime - Response time in milliseconds
+   * @returns {Promise<Object>} The updated query
+   */
+  async updateQueryResponseTime(queryId, responseTime) {
+    const startTime = Date.now();
+    try {
+      logger.info('QueryService.update_query_response_time_start', { queryId, responseTime });
+
+      // Validate responseTime
+      if (typeof responseTime !== 'number' || responseTime < 0) {
+        logger.warn('QueryService.invalid_response_time', { queryId, responseTime });
+        throw new Error('Invalid response time');
+      }
+
+      // Update the query with response time
+      const updatedQuery = await this.queryStore.updateQuery(queryId, {
+        responseTime,
+        updatedAt: new Date().toISOString()
+      });
+
+      logger.info('QueryService.query_response_time_updated', {
+        queryId,
+        durationMs: Date.now() - startTime
+      });
+      return updatedQuery;
+    } catch (error) {
+      logger.error('QueryService.update_query_response_time_failed', {
+        queryId,
+        error: error.message,
+        stack: error.stack,
+        durationMs: Date.now() - startTime
+      });
+      throw error;
+    }
+  }
+
+  /**
+   * Set query category and service
+   * @param {String} queryId - Query ID
+   * @param {String} categoryId - Category ID
+   * @param {String} serviceId - Service ID (optional)
+   * @returns {Promise<Object>} The updated query
+   */
+  async setQueryCategory(queryId, categoryId, serviceId = null) {
+    const startTime = Date.now();
+    try {
+      logger.info('QueryService.set_query_category_start', { queryId, categoryId, serviceId });
+
+      // Update the query with category and service
+      const updateData = { categoryId };
+      if (serviceId) {
+        updateData.serviceId = serviceId;
+      }
+
+      const updatedQuery = await this.queryStore.updateQuery(queryId, updateData);
+
+      // Update or create edge between query and category
+      try {
+        const { created } = await this.queryEdges.upsertCategoryEdge(queryId, categoryId);
+        logger.debug(
+          created ? 'QueryService.creating_query_category_edge' : 'QueryService.updating_query_category_edge',
+          {
+            queryId
+          }
+        );
+      } catch (error) {
+        logger.error('QueryService.update_query_category_edge_failed', {
+          queryId,
+          error: error.message
+        });
+        // Continue even if edge update fails
+      }
+
+      logger.info('QueryService.category_set', {
+        queryId,
+        durationMs: Date.now() - startTime
+      });
+      return updatedQuery;
+    } catch (error) {
+      logger.error('QueryService.set_query_category_failed', {
+        queryId,
+        error: error.message,
+        stack: error.stack,
+        durationMs: Date.now() - startTime
+      });
+      throw error;
+    }
+  }
+
+  /**
+   * Search for queries based on criteria
+   * @param {Object} criteria - Search criteria
+   * @param {Number} limit - Maximum number of results (default: 20)
+   * @param {Number} offset - Offset for pagination (default: 0)
+   * @returns {Promise<Object>} Search results
+   */
+  async searchQueries(criteria, limit = 20, offset = 0) {
+    const startTime = Date.now();
+    try {
+      logger.info('QueryService.search_queries_start', { criteria, limit, offset });
+
+      const { queries, totalCount } = await this.queryStore.searchQueries(criteria, { limit, offset });
+
+      logger.info('QueryService.search_queries_completed', {
+        resultCount: queries.length,
+        totalCount,
+        durationMs: Date.now() - startTime
+      });
+      return {
+        queries,
+        pagination: {
+          total: totalCount,
+          limit,
+          offset,
+          pages: Math.ceil(totalCount / limit),
+          currentPage: Math.floor(offset / limit) + 1
+        }
+      };
+    } catch (error) {
+      logger.error('QueryService.search_queries_failed', {
+        criteria,
+        error: error.message,
+        stack: error.stack,
+        durationMs: Date.now() - startTime
+      });
+      throw error;
+    }
+  }
+
+  /**
+   * Delete a query
+   * @param {String} queryId - Query ID
+   * @returns {Promise<Object>} Deletion result
+   */
+  async deleteQuery(queryId) {
+    const startTime = Date.now();
+    try {
+      logger.info('QueryService.delete_query_start', { queryId });
+
+      // The document removal runs first: it is the authority on existence
+      // (a missing or foreign id is the typed 404), so a bad id aborts before
+      // any edge is touched.
+      const result = await this.queryStore.removeQuery(queryId);
+
+      // Delete edges connected to the query
+      try {
+        await this.queryEdges.removeQueryEdges(queryId);
+        logger.info('QueryService.edges_deleted', { queryId });
+      } catch (error) {
+        logger.error('QueryService.delete_edges_failed', {
+          queryId,
+          error: error.message
+        });
+        // Continue even if edge deletion fails
+      }
+
+      logger.info('QueryService.query_deleted', {
+        queryId,
+        durationMs: Date.now() - startTime
+      });
+      return result;
+    } catch (error) {
+      logger.error('QueryService.delete_query_failed', {
+        queryId,
+        error: error.message,
+        stack: error.stack,
+        durationMs: Date.now() - startTime
+      });
+      throw error;
+    }
+  }
+
+  /**
+   * Get similar queries
+   * @param {String} queryText - Query text to find similar queries
+   * @param {Number} limit - Maximum number of similar queries to return
+   * @returns {Promise<Array>} Similar queries
+   */
+  async getSimilarQueries(queryText, limit = 5) {
+    const startTime = Date.now();
+    try {
+      logger.info('QueryService.get_similar_queries_start', { queryText });
+
+      const lowerQueryText = queryText.toLowerCase();
+      const stopWords = ['the', 'a', 'an', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for', 'with', 'by'];
+      const words = lowerQueryText.split(/\s+/).filter((word) => word.length > 2 && !stopWords.includes(word));
+
+      if (words.length === 0) {
+        logger.info('QueryService.no_significant_words', { queryText });
+        return [];
+      }
+
+      const similarQueries = await this.queryDiscovery.findSimilarQueries(words, limit);
+      logger.info('QueryService.similar_queries_found', {
+        count: similarQueries.length,
+        durationMs: Date.now() - startTime
+      });
+      return similarQueries;
+    } catch (error) {
+      logger.error('QueryService.get_similar_queries_failed', {
+        queryText,
+        error: error.message,
+        stack: error.stack,
+        durationMs: Date.now() - startTime
+      });
+      return [];
+    }
+  }
+
+  /**
+   * Save a query with its criteria for future recall
+   * @param {Object} queryData - Query data with criteria
+   * @returns {Promise<Object>} The saved query
+   */
+  async saveQueryWithCriteria(queryData) {
+    const startTime = Date.now();
+    try {
+      logger.info('QueryService.save_query_with_criteria_start', { dataLength: JSON.stringify(queryData).length });
+
+      if (!queryData.userId || !queryData.text) {
+        logger.warn('QueryService.missing_required_data', { queryData });
+        throw new Error('Missing required query data');
+      }
+
+      const basicQueryDoc = {
+        userId: queryData.userId,
+        text: queryData.text,
+        timestamp: queryData.timestamp || new Date().toISOString()
+      };
+
+      if (queryData.categoryId) basicQueryDoc.categoryId = queryData.categoryId;
+      if (queryData.serviceId) basicQueryDoc.serviceId = queryData.serviceId;
+
+      basicQueryDoc.metadata = {
+        criteria: queryData.criteria || '',
+        tags: Array.isArray(queryData.tags) ? queryData.tags : [],
+        isSaved: true,
+        name: queryData.name || `Query ${new Date().toISOString()}`,
+        description: queryData.description || ''
+      };
+
+      logger.debug('QueryService.saving_query_with_criteria', { basicQueryDoc });
+      const query = await this.queryStore.saveQuery(basicQueryDoc);
+      logger.info('QueryService.query_saved', {
+        queryId: query._key,
+        durationMs: Date.now() - startTime
+      });
+
+      return query;
+    } catch (error) {
+      logger.error('QueryService.save_query_with_criteria_failed', {
+        error: error.message,
+        stack: error.stack,
+        durationMs: Date.now() - startTime
+      });
+      throw error;
+    }
+  }
+
+  /**
+   * Get saved queries for a user
+   * @param {String} userId - User ID
+   * @param {Number} limit - Maximum number of queries to return
+   * @param {Number} offset - Offset for pagination
+   * @returns {Promise<Object>} Saved queries with pagination
+   */
+  async getSavedQueries(userId, limit = 20, offset = 0) {
+    const startTime = Date.now();
+    try {
+      logger.info('QueryService.get_saved_queries_start', { userId });
+
+      const { queries, totalCount } = await this.queryDiscovery.findSavedQueries(userId, { limit, offset });
+
+      logger.info('QueryService.saved_queries_retrieved', {
+        userId,
+        count: queries.length,
+        totalCount,
+        durationMs: Date.now() - startTime
+      });
+      return {
+        queries,
+        pagination: {
+          total: totalCount,
+          limit,
+          offset,
+          pages: Math.ceil(totalCount / limit),
+          currentPage: Math.floor(offset / limit) + 1
+        }
+      };
+    } catch (error) {
+      logger.error('QueryService.get_saved_queries_failed', {
+        userId,
+        error: error.message,
+        stack: error.stack,
+        durationMs: Date.now() - startTime
+      });
+      throw error;
+    }
+  }
+
+  /**
+   * Get query recommendations based on user history
+   * @param {String} userId - User ID
+   * @param {Number} limit - Maximum number of recommendations
+   * @returns {Promise<Array>} Recommended queries
+   */
+  async getQueryRecommendations(userId, limit = 5) {
+    const startTime = Date.now();
+    try {
+      logger.info('QueryService.get_query_recommendations_start', { userId });
+
+      const recentQueries = await this.queryDiscovery.findRecentQueries(userId, 10);
+
+      if (recentQueries.length === 0) {
+        logger.info('QueryService.no_recent_queries', { userId });
+        const popularQueries = await this.getPopularQueries(limit);
+        return popularQueries.map((q) => q.text);
+      }
+
+      const categories = recentQueries.filter((q) => q.categoryId).map((q) => q.categoryId);
+
+      const services = recentQueries.filter((q) => q.serviceId).map((q) => q.serviceId);
+
+      if (categories.length === 0 && services.length === 0) {
+        logger.info('QueryService.no_categories_or_services', { userId });
+        const popularQueries = await this.getPopularQueries(limit);
+        return popularQueries.map((q) => q.text);
+      }
+
+      const recommendations = await this.queryDiscovery.findRecommendedTexts({
+        userId,
+        categories,
+        services,
+        limit
+      });
+
+      if (recommendations.length < limit) {
+        logger.info('QueryService.insufficient_recommendations', {
+          count: recommendations.length,
+          limit
+        });
+        const popularQueries = await this.getPopularQueries(limit - recommendations.length);
+        return [...recommendations, ...popularQueries.map((q) => q.text)];
+      }
+
+      logger.info('QueryService.query_recommendations_found', {
+        userId,
+        count: recommendations.length,
+        durationMs: Date.now() - startTime
+      });
+      return recommendations;
+    } catch (error) {
+      logger.error('QueryService.get_query_recommendations_failed', {
+        userId,
+        error: error.message,
+        stack: error.stack,
+        durationMs: Date.now() - startTime
+      });
+      return await this.getPopularQueries(limit).then((queries) => queries.map((q) => q.text));
+    }
+  }
+
+  /**
+   * Get popular queries
+   * @param {Number} limit - Maximum number of queries to return
+   * @returns {Promise<Array>} Popular queries
+   */
+  async getPopularQueries(limit = 5) {
+    const startTime = Date.now();
+    try {
+      logger.info('QueryService.get_popular_queries_start');
+      const popularQueries = await this.queryDiscovery.findPopularQueries(limit);
+      logger.info('QueryService.popular_queries_found', {
+        count: popularQueries.length,
+        durationMs: Date.now() - startTime
+      });
+      return popularQueries;
+    } catch (error) {
+      logger.error('QueryService.get_popular_queries_failed', {
+        error: error.message,
+        stack: error.stack,
+        durationMs: Date.now() - startTime
+      });
+      return [];
+    }
+  }
+
+  /**
+   * Create a conversation from a query
+   * @param {String} queryId - Query ID
+   * @param {Object} options - Additional options
+   * @returns {Promise<Object>} Created conversation data
+   */
+  async createConversationFromQuery(queryId, options = {}) {
+    const startTime = Date.now();
+    try {
+      logger.info('QueryService.create_conversation_from_query_start', { queryId });
+
+      if (!this.chatHistoryService) {
+        logger.error('QueryService.chat_history_service_not_set');
+        throw new Error('Chat history service is not set');
+      }
+
+      const query = await this.getQuery(queryId);
+
+      if (!query) {
+        logger.warn('QueryService.query_not_found', { queryId });
+        throw new NotFoundError('Query not found');
+      }
+
+      const conversation = await this.chatHistoryService.createConversationFromQuery(queryId, query.userId, {
+        title: options.title || query.text,
+        responseText: options.responseText,
+        tags: options.tags || [],
+        userKey: options.userKey
+      });
+
+      logger.info('QueryService.conversation_created', {
+        queryId,
+        conversationId: conversation.conversation._key,
+        durationMs: Date.now() - startTime
+      });
+      return conversation;
+    } catch (error) {
+      logger.error('QueryService.create_conversation_from_query_failed', {
+        queryId,
+        error: error.message,
+        stack: error.stack,
+        durationMs: Date.now() - startTime
+      });
+      throw error;
+    }
+  }
+
+  /**
+   * Get conversations for a query
+   * @param {String} queryId - Query ID
+   * @returns {Promise<Array>} Conversations associated with the query
+   */
+  async getConversationsForQuery(queryId, userId) {
+    const startTime = Date.now();
+    try {
+      logger.info('QueryService.get_conversations_for_query_start', { queryId });
+
+      if (!this.chatHistoryService) {
+        logger.error('QueryService.chat_history_service_not_set');
+        throw new Error('Chat history service is not set');
+      }
+
+      const relatedMessages = await this.chatHistoryService.findMessagesForQuery(queryId, userId);
+
+      // Handle ownership check returns
+      if (relatedMessages === null) {
+        return []; // Query not found
+      }
+      if (relatedMessages && relatedMessages.forbidden) {
+        throw new Error('Access denied');
+      }
+
+      const conversationMap = new Map();
+      for (const item of relatedMessages) {
+        if (item.conversation && !conversationMap.has(item.conversation._key)) {
+          conversationMap.set(item.conversation._key, {
+            conversation: item.conversation,
+            messages: []
+          });
+        }
+
+        if (item.message) {
+          const conversation = conversationMap.get(item.conversation._key);
+          if (conversation) {
+            conversation.messages.push(item.message);
+          }
+        }
+      }
+
+      const conversations = Array.from(conversationMap.values());
+      logger.info('QueryService.conversations_found', {
+        queryId,
+        count: conversations.length,
+        durationMs: Date.now() - startTime
+      });
+      return conversations;
+    } catch (error) {
+      logger.error('QueryService.get_conversations_for_query_failed', {
+        queryId,
+        error: error.message,
+        stack: error.stack,
+        durationMs: Date.now() - startTime
+      });
+      throw error;
+    }
+  }
+
+  /**
+   * Mark a query as answered
+   * @param {String} queryId - Query ID
+   * @param {Number} responseTime - Response time in milliseconds
+   * @returns {Promise<Object>} Updated query
+   */
+  async markQueryAsAnswered(queryId, responseTime) {
+    const startTime = Date.now();
+    try {
+      if (!queryId || queryId === 'undefined') {
+        logger.warn('QueryService.mark_query_as_answered_invalid_id', { queryId });
+        throw new Error('Invalid query ID provided');
+      }
+
+      logger.info('QueryService.mark_query_as_answered_start', { queryId, responseTime });
+
+      const updateData = {
+        isAnswered: true,
+        responseTime,
+        updatedAt: new Date().toISOString()
+      };
+
+      const updatedQuery = await this.queryStore.updateQuery(queryId, updateData);
+
+      logger.info('QueryService.query_marked_as_answered', {
+        queryId,
+        responseTime,
+        durationMs: Date.now() - startTime
+      });
+
+      // The updated document: the route decides what of it it publishes.
+      return updatedQuery;
+    } catch (error) {
+      logger.error('QueryService.mark_query_as_answered_failed', {
+        queryId,
+        error: error.message,
+        stack: error.stack,
+        durationMs: Date.now() - startTime
+      });
+
+      // A missing query arrives already graded as the domain 404 by the
+      // query-store connector; every other error keeps its own shape.
+      throw error;
+    }
+  }
+
+  /**
+   * Link query to an existing conversation message
+   * @param {String} queryId - Query ID
+   * @param {String} messageId - Message ID
+   * @param {Object} options - Additional options
+   * @returns {Promise<Object>} Link details
+   */
+  async linkQueryToMessage(queryId, messageId, options = {}) {
+    const startTime = Date.now();
+    try {
+      logger.info('QueryService.link_query_to_message_start', { queryId, messageId });
+
+      if (!this.chatHistoryService) {
+        logger.error('QueryService.chat_history_service_not_set');
+        throw new Error('Chat history service is not set');
+      }
+      if (!this.conversationStore) {
+        logger.error('QueryService.conversation_store_not_set');
+        throw new Error('Conversation store is not set');
+      }
+
+      const message = await this.conversationStore.findMessageConversation(messageId);
+
+      if (!message) {
+        logger.warn('QueryService.message_not_found', { messageId });
+        throw new NotFoundError('Message not found');
+      }
+
+      // The defaults belong to the callee (linkQueryToConversation).
+      const link = await this.chatHistoryService.linkQueryToConversation(
+        queryId,
+        message.conversationId,
+        messageId,
+        options
+      );
+
+      logger.info('QueryService.query_linked_to_message', {
+        queryId,
+        messageId,
+        conversationId: message.conversationId,
+        durationMs: Date.now() - startTime
+      });
+      return link;
+    } catch (error) {
+      logger.error('QueryService.link_query_to_message_failed', {
+        queryId,
+        messageId,
+        error: error.message,
+        stack: error.stack,
+        durationMs: Date.now() - startTime
+      });
+      throw error;
+    }
+  }
+
+  async getQueriesForInspector(options = {}) {
+    const startTime = Date.now();
+    try {
+      const limit = parsePositiveInt(options.limit, 50, { min: 1, max: 100 });
+      const offset = parsePositiveInt(options.offset, 0, { min: 0 });
+
+      logger.info('QueryService.get_queries_for_inspector_start', { options });
+
+      // The option parsing stays here; the AQL and the read-model projection
+      // belong to the query-store connector.
+      // The options are parsed here (an unparsable one filters nothing); the
+      // AQL over the criteria is the query-store port's.
+      const criteria = {};
+      if (options.userId) criteria.userId = options.userId;
+      if (options.startDate) {
+        const startDate = new Date(options.startDate);
+        if (!isNaN(startDate.getTime())) criteria.startDate = startDate.toISOString();
+      }
+      if (options.endDate) {
+        const endDate = new Date(options.endDate);
+        if (!isNaN(endDate.getTime())) criteria.endDate = endDate.toISOString();
+      }
+      if (options.minConfidence !== undefined && options.minConfidence !== '') {
+        const minConf = parseFloat(options.minConfidence);
+        if (!isNaN(minConf)) criteria.minConfidence = minConf;
+      }
+      if (options.maxConfidence !== undefined && options.maxConfidence !== '') {
+        const maxConf = parseFloat(options.maxConfidence);
+        if (!isNaN(maxConf)) criteria.maxConfidence = maxConf;
+      }
+      if (options.searchText) criteria.searchText = options.searchText;
+
+      const { queries, totalCount } = await this.queryStore.findInspectorQueries(criteria, { limit, offset });
+
+      logger.info('QueryService.get_queries_for_inspector_complete', {
+        resultCount: queries.length,
+        totalCount,
+        durationMs: Date.now() - startTime
+      });
+
+      return {
+        success: true,
+        data: {
+          queries,
+          pagination: {
+            total: totalCount,
+            limit,
+            offset,
+            pages: Math.ceil(totalCount / limit),
+            currentPage: Math.floor(offset / limit) + 1
+          }
+        }
+      };
+    } catch (error) {
+      logger.error('QueryService.get_queries_for_inspector_failed', {
+        error: error.message,
+        stack: error.stack,
+        durationMs: Date.now() - startTime
+      });
+      throw error;
+    }
+  }
+
+  async getQueryInspectorDetails(queryId) {
+    const startTime = Date.now();
+    try {
+      logger.info('QueryService.get_query_inspector_details_start', { queryId });
+
+      const queryDoc = await this.queryStore.findQuery(queryId);
+
+      let userName = null;
+      if (queryDoc.userId) {
+        try {
+          const user = await this.userDirectory.findUserIdentity(queryDoc.userId);
+          if (user) {
+            userName = user.fullName || user.email;
+          }
+        } catch (e) {
+          logger.warn('QueryService.user_lookup_failed', { userId: queryDoc.userId, error: e.message });
+        }
+      }
+
+      logger.info('QueryService.get_query_inspector_details_complete', {
+        queryId,
+        durationMs: Date.now() - startTime
+      });
+
+      return {
+        success: true,
+        data: {
+          ...queryDoc,
+          userName
+        }
+      };
+    } catch (error) {
+      logger.error('QueryService.get_query_inspector_details_failed', {
+        queryId,
+        error: error.message,
+        stack: error.stack,
+        durationMs: Date.now() - startTime
+      });
+      throw error;
+    }
+  }
+}
+
+// Singleton instance
+const instance = new QueryService();
+module.exports = instance;
+module.exports.QUERY_STORE_METHODS = QUERY_STORE_METHODS;

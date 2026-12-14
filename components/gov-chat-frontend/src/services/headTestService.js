@@ -12,12 +12,15 @@
  *   GET  /okf/repos/:id/frontmatter/history            — 1-8d save history
  *   POST /okf/repos/:id/frontmatter/revert             — 1-8d revert (admin)
  *
- * Error surface: httpService rejections carry the server envelope in
+ * Error surface: api-client rejections carry the server envelope in
  * err.data ({error, message}) — callers map to {ok, code, message}.
  */
 
-import httpService from './httpService';
+import { assertApiClient } from '../ports/api-client';
+import httpApiClient from '../adapters/http';
 import repoOkfService from './repoOkfService';
+
+const apiClient = assertApiClient(httpApiClient, ['create', 'read', 'remove']);
 
 function rid(repoId) {
   return encodeURIComponent(repoId);
@@ -28,7 +31,7 @@ const headTestService = {
    * (fixes a missing head — publish is warn-only on a TEI outage — or a
    * stale one — frontmatter edited after publish). Admin action. */
   async rebuildHead(repoId) {
-    const res = await httpService.post(`/okf/repos/${rid(repoId)}/head/rebuild`);
+    const res = await apiClient.create(`/okf/repos/${rid(repoId)}/head/rebuild`);
     return res && res.data ? res.data : null;
   },
 
@@ -36,20 +39,20 @@ const headTestService = {
    * include_probes?, sibling_limit?}. Returns the full contract:
    * under_test / siblings[] / verdict / fidelity. */
   async routingTest(repoId, body) {
-    const res = await httpService.post(`/okf/repos/${rid(repoId)}/routing-test`, body);
+    const res = await apiClient.create(`/okf/repos/${rid(repoId)}/routing-test`, body);
     return res && res.data ? res.data : null;
   },
 
   /** Generate a test suite (LLM positives + confusable-sibling negatives
    * + deterministic forbidden-derived negatives). Admin, LLM-burning. */
   async generateSuite(repoId, opts = {}) {
-    const res = await httpService.post(`/okf/repos/${rid(repoId)}/routing-testsuite`, opts);
+    const res = await apiClient.create(`/okf/repos/${rid(repoId)}/routing-testsuite`, opts);
     return res && res.data ? res.data : null;
   },
 
   /** Curator free-text additions (kind: 'positive' | 'negative'). */
   async addSuiteQueries(repoId, suiteKey, queries) {
-    const res = await httpService.post(
+    const res = await apiClient.create(
       `/okf/repos/${rid(repoId)}/routing-testsuite/${encodeURIComponent(suiteKey)}/queries`,
       {
         queries
@@ -60,13 +63,13 @@ const headTestService = {
 
   /** Story 1-8f — load ONE saved suite (full rows) back into the Lab. */
   async getSuite(repoId, suiteKey) {
-    const res = await httpService.get(`/okf/repos/${rid(repoId)}/routing-testsuite/${encodeURIComponent(suiteKey)}`);
+    const res = await apiClient.read(`/okf/repos/${rid(repoId)}/routing-testsuite/${encodeURIComponent(suiteKey)}`);
     return res && res.data ? res.data : null;
   },
 
   /** Story 1-8f — name/rename a saved suite. */
   async renameSuite(repoId, suiteKey, name) {
-    const res = await httpService.post(
+    const res = await apiClient.create(
       `/okf/repos/${rid(repoId)}/routing-testsuite/${encodeURIComponent(suiteKey)}/rename`,
       {
         name
@@ -77,7 +80,7 @@ const headTestService = {
 
   /** Story 1-8g — delete a saved suite (and its run docs). */
   async deleteSuite(repoId, suiteKey) {
-    const res = await httpService.delete(`/okf/repos/${rid(repoId)}/routing-testsuite/${encodeURIComponent(suiteKey)}`);
+    const res = await apiClient.remove(`/okf/repos/${rid(repoId)}/routing-testsuite/${encodeURIComponent(suiteKey)}`);
     return res && res.data ? res.data : null;
   },
 
@@ -85,7 +88,7 @@ const headTestService = {
    * (embed → top-K → the pipeline's TEI rerank → coverage verdict),
    * persisted on the matching suite rows. */
   async probeSuiteQuery(repoId, suiteKey, query) {
-    const res = await httpService.post(
+    const res = await apiClient.create(
       `/okf/repos/${rid(repoId)}/routing-testsuite/${encodeURIComponent(suiteKey)}/probe`,
       {
         query
@@ -98,7 +101,7 @@ const headTestService = {
    * fix — the row is searched in BOTH arrays) and removes. Returns the
    * updated suite doc. */
   async updateSuiteRows(repoId, suiteKey, payload) {
-    const res = await httpService.post(
+    const res = await apiClient.create(
       `/okf/repos/${rid(repoId)}/routing-testsuite/${encodeURIComponent(suiteKey)}/rows`,
       payload
     );
@@ -116,7 +119,7 @@ const headTestService = {
     // THAT context — the server refuses a run that names no context at all
     // (the deployment is not the context), so the client sends the suite's
     // own binding. An empty id keeps the pre-contexts behaviour.
-    const res = await httpService.post(
+    const res = await apiClient.create(
       `/okf/repos/${rid(repoId)}/routing-testsuite/${encodeURIComponent(suiteKey)}/run`,
       contextId ? { context_id: contextId } : {}
     );
@@ -126,7 +129,7 @@ const headTestService = {
   /** 1-8g-v — poll/load ONE run: {status:'running'} keep-waiting,
    * {status:'failed', error}, or the full run doc. */
   async getRun(repoId, suiteKey, runKey) {
-    const res = await httpService.get(
+    const res = await apiClient.read(
       `/okf/repos/${rid(repoId)}/routing-testsuite/${encodeURIComponent(suiteKey)}/runs/${encodeURIComponent(runKey)}`
     );
     return res && res.data ? res.data : null;
@@ -137,7 +140,7 @@ const headTestService = {
    * proposed forbidden tags. The full routing-test contract rides along
    * (under_test / siblings / verdict / fidelity). */
   async explainRouting(repoId, query) {
-    const res = await httpService.post(`/okf/repos/${rid(repoId)}/routing-explain`, { query });
+    const res = await apiClient.create(`/okf/repos/${rid(repoId)}/routing-explain`, { query });
     return res && res.data ? res.data : null;
   },
 
@@ -154,7 +157,7 @@ const headTestService = {
    * getExplainFailures() until status leaves 'running'.
    */
   async explainSuiteFailures(repoId, suiteKey) {
-    const res = await httpService.post(
+    const res = await apiClient.create(
       `/okf/repos/${rid(repoId)}/routing-testsuite/${encodeURIComponent(suiteKey)}/explain`
     );
     return res && res.data ? res.data : null;
@@ -162,7 +165,7 @@ const headTestService = {
 
   /** The async explain's poll: {status:'running'} | {status:'failed', error} | payload. */
   async getExplainFailures(repoId, suiteKey, runKey) {
-    const res = await httpService.get(
+    const res = await apiClient.read(
       `/okf/repos/${rid(repoId)}/routing-testsuite/${encodeURIComponent(suiteKey)}/explain/${encodeURIComponent(runKey)}`
     );
     return res && res.data ? res.data : null;
@@ -174,7 +177,7 @@ const headTestService = {
     if (opts.limit) params.set('limit', String(opts.limit));
     if (opts.kind) params.set('kind', opts.kind);
     const qs = params.toString();
-    const res = await httpService.get(`/okf/repos/${rid(repoId)}/routing-testsuite/runs${qs ? '?' + qs : ''}`);
+    const res = await apiClient.read(`/okf/repos/${rid(repoId)}/routing-testsuite/runs${qs ? '?' + qs : ''}`);
     const body = res && res.data;
     return body && Array.isArray(body.runs) ? body.runs : [];
   },
@@ -183,7 +186,7 @@ const headTestService = {
    * server caps at 10). Each entry: {saved_at, actor, forbidden_count,
    * shape}. Backs the Lab's Revert-tags panel. */
   async frontmatterHistory(repoId) {
-    const res = await httpService.get(`/okf/repos/${rid(repoId)}/frontmatter/history`);
+    const res = await apiClient.read(`/okf/repos/${rid(repoId)}/frontmatter/history`);
     const body = res && res.data;
     return body && Array.isArray(body.entries) ? body.entries : [];
   },
@@ -193,7 +196,7 @@ const headTestService = {
    * snapshotted — revert-of-revert works). Admin action. Returns
    * {repo_id, reverted_to, frontmatter}. */
   async revertFrontmatter(repoId, savedAt) {
-    const res = await httpService.post(`/okf/repos/${rid(repoId)}/frontmatter/revert`, { saved_at: savedAt });
+    const res = await apiClient.create(`/okf/repos/${rid(repoId)}/frontmatter/revert`, { saved_at: savedAt });
     return res && res.data ? res.data : null;
   },
 
@@ -211,7 +214,7 @@ const headTestService = {
    * error handling stay untouched. Tolerates a synchronous server that
    * answers 200 inline (no job_key) — not coupled to deploy order. */
   async recommendTags(repoId, payload = {}) {
-    const res = await httpService.post(`/okf/repos/${rid(repoId)}/routing-advisor`, payload);
+    const res = await apiClient.create(`/okf/repos/${rid(repoId)}/routing-advisor`, payload);
     const started = res && res.data;
     if (!started || !started.job_key) return started;
     const POLL_MS = 2000;
@@ -259,7 +262,7 @@ const headTestService = {
   /** The async advisor's poll: {status:'running'} | {status:'failed',
    * error} | the finished advice in `payload`. */
   async getRecommendJob(repoId, jobKey) {
-    const res = await httpService.get(`/okf/repos/${rid(repoId)}/routing-advisor/jobs/${encodeURIComponent(jobKey)}`);
+    const res = await apiClient.read(`/okf/repos/${rid(repoId)}/routing-advisor/jobs/${encodeURIComponent(jobKey)}`);
     return res && res.data ? res.data : null;
   },
 
@@ -267,7 +270,7 @@ const headTestService = {
 
   /** Suite xlsx download → Blob. */
   async exportSuiteXlsx(repoId, suiteKey) {
-    const res = await httpService.get(
+    const res = await apiClient.read(
       `/okf/repos/${rid(repoId)}/routing-testsuite/${encodeURIComponent(suiteKey)}/export`,
       {},
       { responseType: 'arraybuffer' }
@@ -279,7 +282,7 @@ const headTestService = {
    *  n_skipped_no_query, unbound: true} (the created suite is necessarily
    *  unbound — the xlsx carries no binding data). */
   async importSuiteXlsx(repoId, arrayBuffer) {
-    const res = await httpService.post(`/okf/repos/${rid(repoId)}/routing-testsuite/import`, arrayBuffer, {
+    const res = await apiClient.create(`/okf/repos/${rid(repoId)}/routing-testsuite/import`, arrayBuffer, {
       headers: { 'Content-Type': 'application/octet-stream' }
     });
     return res && res.data ? res.data : null;
@@ -288,7 +291,7 @@ const headTestService = {
   /** The fill-in template download (the SAME workbook the RAGAS tab
    *  serves — one layout, one template) → Blob. */
   async downloadSuiteTemplate(repoId) {
-    const res = await httpService.get(
+    const res = await apiClient.read(
       `/okf/repos/${rid(repoId)}/routing-testsuite/template`,
       {},
       {
@@ -306,7 +309,7 @@ const headTestService = {
    *  named run; absent → the repo's latest run. */
   async stealMatrix(repoId, runKey) {
     const q = runKey ? `?run_key=${encodeURIComponent(runKey)}` : '';
-    const res = await httpService.get(`/okf/repos/${rid(repoId)}/routing-steal-matrix${q}`);
+    const res = await apiClient.read(`/okf/repos/${rid(repoId)}/routing-steal-matrix${q}`);
     return res && res.data ? res.data : null;
   },
 

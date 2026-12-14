@@ -307,7 +307,7 @@ in practice the frontend sends:
 
 - `firstName`, `lastName`, `email`, `username` → forwarded to Keycloak
   Account API (JIT fields; see `JIT_FORWARD_FIELDS` in
-  `constants/jit-fields.js`)
+  `src/domain/user/jit-fields.js`)
 - `locale`, `theme`, `avatarUrl`, and any custom fields → written to
   ArangoDB
 - `avatar` (image file, recommended) → max **10 MB** (multer limit at
@@ -893,7 +893,7 @@ they arrive instead of buffering the full English response and flipping at
 the end. When enabled:
 
 - The backend buffers English chunks unit-by-unit (sentence / paragraph
-  boundaries — see `services/translation/stream-boundary.js`).
+  boundaries — see `src/domain/translation/stream-boundary.js`).
 - Each complete unit is translated via
   `translationService.translateMarkdown` (AST-preserving: only text leaf
   nodes reach the model).

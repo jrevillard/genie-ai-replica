@@ -38,19 +38,10 @@
 // 6-1c-repo-access-control-admin-keycloak).
 
 const { logger } = require('../shared-lib/logger');
-
-const LEVELS = ['read', 'admin'];
-
-/** Parse `okf:{tenant}:{repo}:{read|admin}` → {tenant, repo, level} | null.
- * Level MUST be a grammar level — anything else (typos like 'write') is not a
- * scope and grants nothing. */
-function parseOkfScope(scope) {
-  if (typeof scope !== 'string') return null;
-  const parts = scope.split(':');
-  if (parts.length !== 4 || parts[0] !== 'okf') return null;
-  if (!LEVELS.includes(parts[3])) return null;
-  return { tenant: parts[1], repo: parts[2], level: parts[3] };
-}
+// The scope grammar itself is shared with the BFF (shared/lib/okf-scope.js) —
+// one implementation of `okf:{tenant}:{repo}:{read|admin}`, re-exported below
+// so require-scope keeps importing it from this authority.
+const { LEVELS, parseOkfScope } = require('../shared-lib/okf-scope');
 
 const LEVEL_SATISFIES = {
   read: (level) => level === 'read' || level === 'admin',

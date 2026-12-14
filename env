@@ -2259,7 +2259,8 @@ GENIE_AI_TEMPO_PROXY_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-late
 #   Used by: okf-server (read side).
 #   Compose: yes. Ansible: yes (okf_scope_mode).
 # OKF_AUTHZ_RATE_LIMIT_MAX=20000
-#   Default: 20000 — requests per CALLER per 15 minutes. The authorization
+#   Default: 20000 — requests per CALLER per 15 minutes per POD (the store
+#   is one process's memory: N replicas allow N x the number). The authorization
 #   derivation's OWN budget (#2629): the surface rate limit EXEMPTS
 #   GET /api/okf/authz/graphs, so this is the only ceiling on that path —
 #   every call pays a JWT verification plus the resolver's work, and a

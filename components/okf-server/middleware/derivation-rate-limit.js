@@ -29,8 +29,11 @@
 //   magnitude under the ceiling; a caller driving ~22 requests per second
 //   sustained is abusing the resolver and is capped alone, its peers
 //   untouched.
-// - Its store is disjoint from the surface limit's by construction: the
-//   surface limit skips exactly the requests this one counts.
+// - For the derivation's own shape, its store is disjoint from the
+//   surface limit's by construction: the surface limit skips exactly
+//   those requests. (A body-carrying GET on the path is NOT the
+//   derivation's shape and is counted by BOTH — it is bounded in each
+//   store, never exempt.)
 //
 // OKF_AUTHZ_RATE_LIMIT_MAX sizes it (requests per 15 minutes, default
 // 20000). Any value that reduces numerically to 0 (0, 00, 0.0) DISABLES
@@ -85,4 +88,4 @@ const derivationRateLimit = derivationUnlimited
       keyGenerator: (req) => req.user?.sub || req.ip
     });
 
-module.exports = { derivationRateLimit, isDerivationRequest, DERIVATION_PATH };
+module.exports = { derivationRateLimit, isDerivationRequest };

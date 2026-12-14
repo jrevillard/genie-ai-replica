@@ -476,7 +476,8 @@ again — by a budget of the derivation's OWN, not by the surface's, and NOT by 
 IP-keyed bucket (that is the shape that died in #2486). okf-server counts
 `GET /api/okf/authz/graphs` against a dedicated limiter mounted on the route AFTER the
 authentication (`middleware/derivation-rate-limit.js`; `OKF_AUTHZ_RATE_LIMIT_MAX`, default
-20000 requests per CALLER per 15 minutes; any value that reduces numerically to 0 disables
+20000 requests per CALLER per 15 minutes per POD — the store is one process's memory, so N
+replicas allow N x the number; any value that reduces numerically to 0 disables
 it — compose carries the passthrough, the Ansible `env.j2` emits it). It counts only
 AUTHENTICATED spend — a tokenless (or unverifiable-bearer) request is a plain 401 with no
 crypto and never spends anything — and keys on the VERIFIED SUBJECT, so each caller carries

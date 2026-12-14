@@ -57,7 +57,6 @@ function freshApp(envValue) {
   // fresh registry): the resolver answers 200 so the budget tests observe
   // the limiter, not the store.
   const keycloak = require('../shared-lib/keycloak-auth-service');
-  const authz = require('../services/authz-resolver-service');
   const { createApp } = require('../index');
   return {
     app: createApp(),
@@ -68,8 +67,7 @@ function freshApp(envValue) {
     /** Make the auth gate refuse the bearer (verification fails). */
     asUnverifiable() {
       keycloak.verifyToken.mockResolvedValue(null);
-    },
-    resolveSpy: authz.resolveGraphSet
+    }
   };
 }
 
@@ -151,21 +149,14 @@ describe('the derivation rate limit', () => {
     expect((await request(h.app).get(DERIVATION).set('Authorization', 'Bearer x')).status).toBe(429);
   });
 
-  it('OKF_AUTHZ_RATE_LIMIT_MAX=0 disables the budget (explicitly unlimited)', async () => {
-    const h = freshApp('0');
-    h.asSubject('caller-a');
-    for (let i = 0; i < 20; i++) {
-      const res = await request(h.app).get(DERIVATION).set('Authorization', 'Bearer x');
-      expect(res.status).toBe(200); // never a 429 — the probe's raw-capacity run rides this
-    }
-  });
-
-  it('OKF_AUTHZ_RATE_LIMIT_MAX=00 disables the budget too (zero is zero)', async () => {
-    const h = freshApp('00');
-    h.asSubject('caller-a');
-    for (let i = 0; i < 5; i++) {
-      const res = await request(h.app).get(DERIVATION).set('Authorization', 'Bearer x');
-      expect(res.status).toBe(200);
+  it('every zero spelling disables the budget (explicitly unlimited)', async () => {
+    for (const spelling of ['0', '00', '0.0']) {
+      const h = freshApp(spelling);
+      h.asSubject('caller-a');
+      for (let i = 0; i < 20; i++) {
+        const res = await request(h.app).get(DERIVATION).set('Authorization', 'Bearer x');
+        expect(res.status).toBe(200); // never a 429 — the probe's raw-capacity run rides this
+      }
     }
   });
 

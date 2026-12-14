@@ -54,6 +54,7 @@ const rateLimit = require('express-rate-limit');
 const { parsePositiveInt } = require('../shared-lib/validation-utils');
 
 const DERIVATION_PATH = '/api/okf/authz/graphs';
+const DERIVATION_PATH_SLASH = `${DERIVATION_PATH}/`;
 
 /** The derivation budget default: requests per caller per 15 minutes. */
 const DERIVATION_BUDGET_DEFAULT = 20000;
@@ -70,7 +71,7 @@ const DERIVATION_BUDGET_DEFAULT = 20000;
  */
 function isDerivationRequest(req) {
   if (req.method !== 'GET') return false;
-  if (req.path !== DERIVATION_PATH && req.path !== `${DERIVATION_PATH}/`) return false;
+  if (req.path !== DERIVATION_PATH && req.path !== DERIVATION_PATH_SLASH) return false;
   if (req.headers['transfer-encoding']) return false;
   const length = Number(req.headers['content-length'] || 0);
   return !(length > 0);
@@ -84,7 +85,7 @@ const derivationRateLimit = derivationUnlimited
   ? (req, res, next) => next()
   : rateLimit({
       windowMs: 15 * 60 * 1000,
-      limit: parsePositiveInt(rawDerivationMax || undefined, DERIVATION_BUDGET_DEFAULT, { min: 1 }),
+      limit: parsePositiveInt(rawDerivationMax, DERIVATION_BUDGET_DEFAULT, { min: 1 }),
       keyGenerator: (req) => req.user?.sub || req.ip
     });
 

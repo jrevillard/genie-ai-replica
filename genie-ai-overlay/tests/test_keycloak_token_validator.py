@@ -780,11 +780,7 @@ async def test_an_unusable_answer_keeps_the_set_unconfirmed_through_a_later_tran
     keys = [{"kid": "abc", "kty": "RSA"}]
     _seed_fresh_cache(v, keys, fetched_age=v._JWKS_CACHE_TTL + 1.0)
 
-    fetches = 0
-
-    async def counting_empty_get(self, url):
-        nonlocal fetches
-        fetches += 1
+    async def empty_get(self, url):
         return _FakeJwksResp([])
 
     with (
@@ -792,7 +788,7 @@ async def test_an_unusable_answer_keeps_the_set_unconfirmed_through_a_later_tran
             "chatqna.keycloak_token_validator.jwt.get_unverified_header",
             return_value={"kid": "unknown", "alg": "RS256"},
         ),
-        patch("httpx.AsyncClient.get", new=counting_empty_get),
+        patch("httpx.AsyncClient.get", new=empty_get),
     ):
         with pytest.raises(v.JwksUnavailableError):
             await v.validate_token("any-token")

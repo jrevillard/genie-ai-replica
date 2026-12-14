@@ -314,7 +314,7 @@ async def _fetch_jwks(force: bool = False):
             # confirmation either: the realm's current key set is unknown,
             # so the set is marked unreadable and a kid it does not carry
             # is the typed outage.
-            return _mark_unreadable_and_keep_serving("the realm answered with no usable key")
+            return _mark_unreadable_and_keep_serving("the realm answered with no key at all")
         # Parse each key now, and commit only when at least one is usable
         # (#2704): a document whose every key fails to parse must not
         # freeze the known-good set out for a TTL. The fleet stores the
@@ -335,7 +335,7 @@ async def _fetch_jwks(force: bool = False):
             usable_keys.append(key_data)
         if not usable_keys:
             if _jwks_keys:
-                return _mark_unreadable_and_keep_serving("the realm answered with no usable key")
+                return _mark_unreadable_and_keep_serving("the realm answered with keys that all fail to parse")
             # No cached set to fall back on: the identity source is what is
             # broken, not the caller's token (#2704). The typed outage (503
             # at the route layer), never a bad-token 401. The failure window

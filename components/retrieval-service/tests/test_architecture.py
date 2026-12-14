@@ -150,6 +150,18 @@ def _root_adapter_offenders(adapters: pathlib.Path, technologies: tuple[str, ...
     return offenders
 
 
+def _missing_technology_directories(adapters: pathlib.Path, technologies: tuple[str, ...]) -> list[str]:
+    """The declared technologies the tree has lost (the list→tree direction).
+
+    A technology directory that is renamed or deleted leaves a phantom
+    declaration: the shape rule then finds no offenders, and the C3
+    pairwise rule over the phantom package holds vacuously. Each declared
+    technology must be a real package (its ``__init__.py`` present).
+    """
+
+    return [tech for tech in technologies if not (adapters / tech / "__init__.py").is_file()]
+
+
 def test_every_adapter_module_lives_in_a_technology_directory():
     """The adapters' one axis is technology: every module under
     ``retrieval_service/adapters/`` sits in the directory of the technology
@@ -157,13 +169,22 @@ def test_every_adapter_module_lives_in_a_technology_directory():
     An adapter module planted at the old root is the per-role layout and is
     refused. The check runs in BOTH directions: the tree carries no module
     outside a declared technology directory, and the declaration names no
-    directory the tree has lost — a renamed or deleted technology would
-    otherwise leave a phantom entry the shape rule cannot see, and the C3
-    pairwise rule over it would hold vacuously."""
+    directory the tree has lost."""
 
     assert _root_adapter_offenders(ADAPTERS_ROOT, TECHNOLOGY_DIRECTORIES) == []
-    missing = [tech for tech in TECHNOLOGY_DIRECTORIES if not (ADAPTERS_ROOT / tech / "__init__.py").is_file()]
-    assert missing == [], "a declared technology directory is gone: the list leads the tree"
+    assert _missing_technology_directories(ADAPTERS_ROOT, TECHNOLOGY_DIRECTORIES) == []
+
+
+def test_the_missing_technology_rule_refuses_a_phantom_declaration(tmp_path):
+    """The list→tree direction must be ABLE to fail — a declared technology
+    whose package is gone is named."""
+
+    adapters = tmp_path / "adapters"
+    (adapters / "arangodb").mkdir(parents=True)
+    (adapters / "okf").mkdir()
+    for tech in ("arangodb", "okf"):
+        (adapters / tech / "__init__.py").write_text("")
+    assert _missing_technology_directories(adapters, TECHNOLOGY_DIRECTORIES) == ["tei"]
 
 
 def test_the_adapter_shape_rule_refuses_a_planted_root_module(tmp_path):

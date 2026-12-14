@@ -170,7 +170,15 @@ describe('the derivation rate limit', () => {
   it('a non-numeric value falls back to the default budget, not to disabled', async () => {
     const h = freshApp('garbage');
     h.asSubject('caller-a');
-    for (let i = 0; i < 5; i++) {
+    // The discriminator: a real limiter carries the legacy X-RateLimit
+    // trio, the pass-through arm never does. The fail-safe direction is
+    // the contract — an invalid value must ARM the default ceiling, never
+    // disable it (a `!Number(raw)` regression would answer 200 with no
+    // header, and this assertion fails).
+    const first = await request(h.app).get(DERIVATION).set('Authorization', 'Bearer x');
+    expect(first.status).toBe(200);
+    expect(first.headers['x-ratelimit-limit']).toBe('20000');
+    for (let i = 0; i < 4; i++) {
       const res = await request(h.app).get(DERIVATION).set('Authorization', 'Bearer x');
       expect(res.status).toBe(200); // a small spend never trips the default ceiling
     }

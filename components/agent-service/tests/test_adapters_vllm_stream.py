@@ -807,12 +807,21 @@ def test_an_unreadable_body_in_a_healthy_stream_leaves_a_trace(caplog):
     assert "not-json" not in caplog.text
 
 
-def test_an_empty_body_is_a_keepalive_and_is_not_counted():
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param("", id="an_empty_body"),
+        pytest.param(" ", id="a_body_of_spaces"),
+        pytest.param("\t", id="a_body_of_a_tab"),
+    ],
+)
+def test_a_body_with_no_value_is_a_keepalive_and_is_not_counted(body):
     """A ``data:`` line with no value is a keepalive, not an event: it is
     skipped, it does not fail the call, and it does not inflate the count
     — a proxy that sends keepalives must not send the operator hunting a
-    framing defect that is not there."""
-    transport = _FakeStreamTransport(_sse(["", _content_chunk("partial")]))
+    framing defect that is not there. A body that carries only whitespace
+    carries no value either."""
+    transport = _FakeStreamTransport(_sse([body, _content_chunk("partial")]))
 
     with pytest.raises(VllmTransientError) as exc:
         asyncio.run(_collect(transport, lambda t: None))
@@ -827,6 +836,7 @@ def test_an_empty_body_is_a_keepalive_and_is_not_counted():
         pytest.param(["not-json"] * 2000, 5, id="bodies_that_fail_at_their_first_character"),
         pytest.param(['{"a":' + " " * 93] * 2000, 5, id="bodies_that_open_a_value_the_payload_never_closes"),
         pytest.param(["1" * 1000 + "x"] * 2000, 5, id="bodies_that_start_a_number_the_payload_never_ends"),
+        pytest.param(["1" * 4301] * 2000, 5, id="bodies_that_are_a_number_the_payload_never_ends"),
     ],
 )
 def test_a_payload_of_thousands_of_unreadable_bodies_does_not_stall_the_loop(bodies, bound):
@@ -845,9 +855,13 @@ def test_a_payload_of_thousands_of_unreadable_bodies_does_not_stall_the_loop(bod
     searches: a body that opens a number the payload never ends, so the
     search for the run that reads as one value runs on until that number
     ends — a bound stops it there, and without that bound the search
-    walks the rest of the payload. The constant is machine-specific, so
-    the gate asserts a bound (five seconds) rather than a measurement:
-    all three shapes finish well under a second here."""
+    walks the rest of the payload. The fourth shape is that number with
+    no terminator at all: the decoder scans to the end of the payload
+    and then refuses the conversion, so the window the probe reads in is
+    what keeps the cost off the payload's size. The constant is
+    machine-specific, so the gate asserts a bound (five seconds) rather
+    than a measurement: all four shapes finish well under a second
+    here."""
     transport = _FakeStreamTransport([_merged(*bodies)])
 
     started = time.perf_counter()

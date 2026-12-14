@@ -49,6 +49,16 @@ logger = logging.getLogger(__name__)
 # whether the text after it is another value.
 _DECODER = json.JSONDecoder()
 
+# The window the probe reads a value in: a value that reaches further
+# than the window is not read, and the bodies are counted one by one —
+# the over-report the depth guard already accepts. The window is what
+# keeps the count's cost off the payload's size: a body whose value the
+# payload never ends makes the decoder scan to the end of the payload,
+# and that scan is paid once per body (two thousand bodies of four
+# thousand three hundred one digits cost thirty-four seconds without the
+# window, half a second with it).
+_WINDOW = 65536
+
 
 class VllmTransientError(RuntimeError):
     """The model endpoint failed transiently or answered a shape the probe
@@ -143,15 +153,17 @@ def _lost_events(pool: list[str]) -> int:
     event it was a piece of is counted as several lost ones.
 
     The probe decodes the joined text once per body — the body itself and
-    the text at it — plus a bounded search inside a numeric run, instead
-    of decoding every candidate run: a payload of two thousand unreadable
-    bodies cost twenty-three seconds in the candidate search and now costs
-    a fraction of a second (#2706).
+    the text at it, within the window — plus a bounded search inside a
+    numeric run, instead of decoding every candidate run: a payload of
+    two thousand unreadable bodies cost twenty-three seconds in the
+    candidate search and now costs a fraction of a second (#2706).
 
     The worst shape is a payload whose bodies each open a value the
-    payload never closes: every failed decode builds its message over the
-    text that precedes it, so the total is the number of bodies times the
-    payload's size.
+    payload never closes: the decode of such a body reaches the end of
+    the window, and it is paid once per body — so the count's cost grows
+    with the number of bodies, not with the payload's size (two thousand
+    bodies of four thousand three hundred one digits: thirty-four seconds
+    before the window, half a second after it).
 
     Past the JSON decoder's depth guard the probe stops reading the run:
     a payload of ten thousand nested bodies trips the guard, and the
@@ -209,12 +221,17 @@ def _reconstructing_run(text: str, ends: list[int], index: int) -> int | None:
 
     A value the decoder refuses — malformed, or nested past its depth
     guard — reconstructs nothing: the bodies are then counted one by one
-    rather than raising out of the count."""
+    rather than raising out of the count. So does a value that reaches
+    past the window the probe reads in: the window bounds the cost, and
+    the count over-reports there."""
     start = ends[index - 1] if index else 0
     try:
-        value, stop = _DECODER.raw_decode(text, start)
+        value, stop = _DECODER.raw_decode(text[start : start + _WINDOW])
     except (ValueError, RecursionError):
         return None
+    # The window is read from the run's first body, so the value ends
+    # that many characters further on.
+    stop += start
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         # The run's own body already failed to read on its own, so the
         # search starts at the body after it.

@@ -1132,23 +1132,17 @@ def _leg_class_stats(rows: dict, config: str) -> dict:
             # The terminal states are read in the counter-metrics vocabulary's
             # order — the driver's own refusal first (the most specific fact
             # on the row), then the limit marker, then the failure — so the
-            # report never calls the same row two different things. The limit
-            # marker is read on BOTH shapes the vocabulary reads (the
-            # abstention reason and the resource record). An ok row carrying
-            # the marker is named by BOTH buckets the leg's surfaces name it
-            # in: the surfaces' n_ok_rows counts every ok row and n_limit_hit
-            # names the marker again — the census's n_ok_rows carries the
-            # SAME membership, so the class breakdown and the leg total read
-            # as one vocabulary (#2654). An abstention is NOT an answer: the
-            # fixed pipeline refused to answer, and counting it as one
-            # inflates its coverage and can deny the agent a measured gain.
+            # report never calls the same row two different things. The
+            # buckets' memberships are the docstring's (#2654): every ok row
+            # counts as an n_ok_rows row wherever else it lands, and the
+            # abstention is the fact the counter-metrics layer names.
             if is_driver_refusal(row):
                 stats["n_driver_refusal_rows"] += 1
                 continue
+            if row.get("status") == "ok":
+                stats["n_ok_rows"] += 1
             if _b_limit_hit(row):
                 stats["n_limit_hit"] += 1
-                if row.get("status") == "ok":
-                    stats["n_ok_rows"] += 1
                 continue
             if row.get("status") == "skipped":
                 # The lane's honest not-exercisable state — the identity-claim
@@ -1160,17 +1154,12 @@ def _leg_class_stats(rows: dict, config: str) -> dict:
                 stats["n_failure_rows"] += 1
                 continue
             if row.get("status") == "ok":
-                # Every ok row counts as an ok row — the surface's own
-                # membership (its n_ok_rows includes the abstentions and the
-                # limit-hit ok rows). The abstention is the row's terminal
-                # state as the counter-metrics layer names it: the layer's
-                # own abstention fact (the flag True, or an abstention
-                # reason with no flag) makes the row abstained, and a row
-                # whose fact says False is an ANSWER even when a reason
-                # rides beside it — no shape falls outside every terminal
-                # bucket (#2654). The ANSWERED rows are the ok rows that did
-                # not abstain: they are the census's own bucket.
-                stats["n_ok_rows"] += 1
+                # The ok row's abstention is its terminal state as the
+                # counter-metrics layer names it (the docstring's rule): the
+                # ANSWERED rows are the ok rows that did not abstain — the
+                # census's own bucket. An abstention is NOT an answer:
+                # counting it as one inflates the fixed pipeline's coverage
+                # and can deny the agent a measured gain.
                 if abstention_fact(row) is True:
                     stats["n_abstained"] += 1
                 else:

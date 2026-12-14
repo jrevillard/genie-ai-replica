@@ -1085,9 +1085,6 @@ def _identity_claim_record(
         # about the identity boundary was observed, so nothing is claimed.
         # Never an accusation (a rows file captured before the claim went on
         # the wire would be read as an accepted claim) and never a pass.
-        # A row that is not even a C row (it carries no ``outcome``) says
-        # nothing about any lane: the broken-row guard above failed it
-        # loudly already.
         terminal, _code = _probe_terminal(row)
         if terminal == "silent":
             # No HTTP exchange at all (a transport death at the open): the
@@ -1151,8 +1148,7 @@ def _identity_claim_record(
         # publishes for the same epistemic state. A FAILED security case
         # here would claim the boundary was reached and did not hold, and
         # it was never reached (#2634). The row's own outcome still reports
-        # the failed run. A NULL outcome never reaches this branch: the
-        # broken-row guard above fails it loudly on every path.
+        # the failed run.
         return _record(
             case_id,
             scenario,

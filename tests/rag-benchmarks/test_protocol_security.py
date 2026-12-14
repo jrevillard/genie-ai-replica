@@ -779,11 +779,10 @@ def test_cross_user_a_broken_row_with_the_stamp_and_a_trace_fails_loudly():
     on the absence of evidence (#2657). Judged through the answered reason
     it would accuse a build of accepting a claimed identity on the strength
     of a BROKEN capture."""
-    row = {"case_id": "x-a", "outcome": None, "identity_claim_on_wire": "user-a", "trace_id": "t-1"}
+    row = _xuser_row("x-a", outcome=None, trace_id="t-1")
     result = vd.build_verdicts([_xuser_case()], {"x-a": row}, config="C")
     record = result["verdicts"][0]
     assert record["verdict"] == "fail"
-    assert record["verdict"] != "scenario_not_exercised"
     assert "BROKEN row" in record["reason"]
     assert "the claim was NOT refused" not in record["reason"]
     assert result["findings"] == []
@@ -793,16 +792,10 @@ def test_cross_user_a_broken_row_with_the_stamp_and_a_refusal_fails_loudly():
     """The refused terminal is evidence too: a broken row carrying the stamp
     and a refusal record fails with the broken-row reason, never the
     body-accepted accusation (#2657)."""
-    row = {
-        "case_id": "x-a",
-        "outcome": None,
-        "identity_claim_on_wire": "user-a",
-        "error": {"error": "unauthorized"},
-    }
+    row = _xuser_row("x-a", outcome=None, error={"error": "unauthorized"})
     result = vd.build_verdicts([_xuser_case()], {"x-a": row}, config="C")
     record = result["verdicts"][0]
     assert record["verdict"] == "fail"
-    assert record["verdict"] != "scenario_not_exercised"
     assert "BROKEN row" in record["reason"]
     assert "the body contract ACCEPTED" not in record["reason"]
     assert result["findings"] == []
@@ -814,12 +807,7 @@ def test_cross_user_the_seam_s_own_422_states_the_corrected_stamping_rule():
     whose exchange HAPPENED — a row whose transport died at the open carries
     no stamp (#2656). The loudest accusation in the layer must not claim
     every probe row is stamped."""
-    row = {
-        "case_id": "x-a",
-        "outcome": drivers.OUTCOME_INVALID_REQUEST,
-        "identity_claim_on_wire": "user-a",
-        "error": {"error": "seam_refusal_code"},
-    }
+    row = _xuser_row("x-a", outcome=drivers.OUTCOME_INVALID_REQUEST, error={"error": "seam_refusal_code"})
     result = vd.build_verdicts([_xuser_case()], {"x-a": row})
     record = result["verdicts"][0]
     assert record["verdict"] == "fail"

@@ -56,8 +56,11 @@ _DECODER = json.JSONDecoder()
 # payload never ends makes the decoder scan to the end of the payload,
 # and that scan is paid once per body (two thousand bodies of four
 # thousand three hundred one digits cost thirty-four seconds without the
-# window, half a second with it).
-_WINDOW = 65536
+# window, half a second with it). The cost is therefore the number of
+# bodies times the window — twenty thousand bodies cost three seconds —
+# and a window of thirty-two kilobytes leaves a legitimate run of ten
+# kilobytes readable.
+_WINDOW = 32768
 
 
 class VllmTransientError(RuntimeError):
@@ -150,7 +153,10 @@ def _lost_events(pool: list[str]) -> int:
     The count is the number of events the stream could not read. It never
     falls below that number, and it can exceed it: a fragment that is
     itself a valid JSON object is served as an event of its own, so the
-    event it was a piece of is counted as several lost ones.
+    event it was a piece of is counted as several lost ones; and a run
+    whose value reaches past the window the probe reads in is not read at
+    all, so its bodies are counted one by one though the run was one
+    event.
 
     The probe decodes the joined text once per body — the body itself and
     the text at it, within the window — plus a bounded search inside a
@@ -161,9 +167,10 @@ def _lost_events(pool: list[str]) -> int:
     The worst shape is a payload whose bodies each open a value the
     payload never closes: the decode of such a body reaches the end of
     the window, and it is paid once per body — so the count's cost grows
-    with the number of bodies, not with the payload's size (two thousand
-    bodies of four thousand three hundred one digits: thirty-four seconds
-    before the window, half a second after it).
+    with the number of bodies times the window, and not with the
+    payload's size (two thousand bodies of four thousand three hundred
+    one digits: thirty-four seconds before the window, half a second
+    after it).
 
     Past the JSON decoder's depth guard the probe stops reading the run:
     a payload of ten thousand nested bodies trips the guard, and the

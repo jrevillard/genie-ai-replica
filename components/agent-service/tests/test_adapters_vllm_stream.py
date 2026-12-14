@@ -15,6 +15,7 @@ turn whose call still counted server-side).
 import asyncio
 import json
 import logging
+import sys
 import time
 
 import httpx
@@ -445,6 +446,12 @@ def test_streamed_transport_failures_classify_like_the_whole_body_path(failure):
 
 _VLLM_LOGGER = "capabilities.adapters.vllm"
 
+# CPython refuses to convert an integer literal of more than this many
+# digits (3.11 and later: sys.get_int_max_str_digits(), 4 300 by
+# default), so a body of one digit more is a number the decoder reads to
+# the end of the payload and then refuses.
+_DIGITS = (getattr(sys, "get_int_max_str_digits", lambda: 4300)() or 4300) + 1
+
 
 def _merged(*bodies) -> str:
     """The payload a separator-less endpoint delivers: ONE event whose body
@@ -637,6 +644,32 @@ def test_the_count_of_a_run_that_reads_as_a_number(payload, expected):
         asyncio.run(_collect(transport, lambda t: None))
 
     assert f"unread events: {expected}; " in str(exc.value)
+
+
+def test_a_run_the_window_can_read_is_one_lost_event():
+    """A run of bodies whose joined value is bigger than one body but
+    still inside the window the probe reads in is ONE lost event: the
+    window bounds the cost of the count, it does not change the unit the
+    count is in."""
+    transport = _FakeStreamTransport(_sse([_merged('{"a":"' + "x" * 5000, '"}')]))
+
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(transport, lambda t: None))
+
+    assert "unread events: 1; " in str(exc.value)
+
+
+def test_a_run_past_the_window_is_counted_body_by_body():
+    """A run whose value reaches past the window is not read at all, so
+    its bodies are counted one by one: the count over-reports there —
+    the run was one event — but it reports instead of losing the event
+    without a trace."""
+    transport = _FakeStreamTransport(_sse([_merged('{"a":"' + "x" * 100000, '"}')]))
+
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(transport, lambda t: None))
+
+    assert "unread events: 2; " in str(exc.value)
 
 
 def test_a_non_object_piece_beside_an_unreadable_body_is_not_counted(caplog):
@@ -836,7 +869,7 @@ def test_a_body_with_no_value_is_a_keepalive_and_is_not_counted(body):
         pytest.param(["not-json"] * 2000, 5, id="bodies_that_fail_at_their_first_character"),
         pytest.param(['{"a":' + " " * 93] * 2000, 5, id="bodies_that_open_a_value_the_payload_never_closes"),
         pytest.param(["1" * 1000 + "x"] * 2000, 5, id="bodies_that_start_a_number_the_payload_never_ends"),
-        pytest.param(["1" * 4301] * 2000, 5, id="bodies_that_are_a_number_the_payload_never_ends"),
+        pytest.param(["1" * _DIGITS] * 2000, 5, id="bodies_that_are_a_number_the_payload_never_ends"),
     ],
 )
 def test_a_payload_of_thousands_of_unreadable_bodies_does_not_stall_the_loop(bodies, bound):

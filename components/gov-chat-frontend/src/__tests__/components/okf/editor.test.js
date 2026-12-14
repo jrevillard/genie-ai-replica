@@ -24,15 +24,13 @@ jest.mock('@/services/notificationService', () => ({
 // Subject Areas load from the Knowledge Hierarchy via okfRepoOps — the
 // dashboard's domain-filter regression test pins that contract with a
 // canned tree (no network in jsdom).
-const mockLoadSubjectAreaOptions = jest.fn().mockResolvedValue([
-  { value: 'Water Supply', label: 'Water Supply' },
-  { value: 'Health Services', label: 'Health Services' },
-  { value: 'transport', label: 'transport (legacy)' }
-]);
-
 jest.mock('@/services/okfRepoOps', () =>
   require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps({
-    loadSubjectAreaOptions: mockLoadSubjectAreaOptions
+    loadSubjectAreaOptions: jest.fn().mockResolvedValue([
+      { value: 'Water Supply', label: 'Water Supply' },
+      { value: 'Health Services', label: 'Health Services' },
+      { value: 'transport', label: 'transport (legacy)' }
+    ])
   })
 );
 

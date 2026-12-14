@@ -34,11 +34,9 @@ jest.mock('@/components/okf/editor/BuildProgressCard.vue', () => ({
   props: ['repo'],
   template: '<div class="build-stub" />'
 }));
-const mockLoadSubjectAreaOptions = jest.fn().mockResolvedValue([]);
-
 jest.mock('@/services/okfRepoOps', () =>
   require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps({
-    loadSubjectAreaOptions: mockLoadSubjectAreaOptions
+    loadSubjectAreaOptions: jest.fn().mockResolvedValue([])
   })
 );
 

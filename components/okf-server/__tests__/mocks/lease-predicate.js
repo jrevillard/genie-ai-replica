@@ -402,6 +402,18 @@ function payloadValue(text, key) {
 }
 
 /**
+ * The canonical form of the filter the mock MODELS: the same canonical
+ * form the statement's own clauses are compared in.
+ *
+ * @param {string} expected the filter the mock models
+ * @returns {string} the canonical form of the modelled filter
+ */
+function canonicalModelled(expected) {
+  const stated = filterClauses(expected);
+  return canonicalClauseSet(stated.length ? stated : [String(expected)]);
+}
+
+/**
  * Refuse to model a statement whose candidate filter is not the one the
  * mock models: the filter decides which records the statement may touch,
  * and the mock decides the same question.
@@ -415,11 +427,6 @@ function payloadValue(text, key) {
  * @param {string} what what the statement is (the error names it)
  * @param {string} leaseField the lease field the lease predicate names
  */
-function canonicalModelled(expected) {
-  const stated = filterClauses(expected);
-  return canonicalClauseSet(stated.length ? stated : [String(expected)]);
-}
-
 function requireCandidateFilter(text, expected, what, leaseField) {
   if (!leaseField) {
     throw new Error(

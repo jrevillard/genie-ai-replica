@@ -15,6 +15,7 @@ the port.
 """
 
 import ast
+import importlib.util
 import pathlib
 
 _COMPONENT_ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -36,8 +37,8 @@ IO_LIBRARIES = {"httpx", "http", "arango", "fastapi", "uvicorn", "requests", "so
 HOST_MODULES = {"app", "assembly", "tracing"}
 
 
-def _module_name(path: pathlib.Path) -> str:
-    rel = path.relative_to(_COMPONENT_ROOT)
+def _module_name(path: pathlib.Path, root: pathlib.Path = _COMPONENT_ROOT) -> str:
+    rel = path.relative_to(root)
     parts = list(rel.with_suffix("").parts)
     if parts[-1] == "__init__":
         parts = parts[:-1]
@@ -107,8 +108,16 @@ def test_ports_import_stdlib_only():
         assert top not in IO_LIBRARIES | {"retrieval_service"}, f"ports.py:{node.lineno}: the ports import {name!r}"
 
 
+# The adapters' one axis: TECHNOLOGY (the fleet convention — one directory
+# per technology, the BFF's ``src/adapters/<tool>/`` shape). Every adapter
+# module lives in the directory of the technology it reaches.
+TECHNOLOGY_DIRECTORIES = ("arangodb", "tei", "okf")
+
+ADAPTERS_ROOT = _COMPONENT_ROOT / "retrieval_service" / "adapters"
+
+
 def test_adapters_never_import_the_host():
-    for path in _COMPONENT_ROOT.glob("retrieval_service/adapters/**/*.py"):
+    for path in ADAPTERS_ROOT.rglob("*.py"):
         module = _module_name(path)
         for node, name in _iter_imports(path):
             top = _top_level(name)
@@ -118,20 +127,16 @@ def test_adapters_never_import_the_host():
             )
 
 
-# The adapters' one axis: TECHNOLOGY (the fleet convention — one directory
-# per technology, the BFF's ``src/adapters/<tool>/`` shape). Every adapter
-# module lives in the directory of the technology it reaches.
-TECHNOLOGY_DIRECTORIES = ("arangodb", "tei", "okf")
-
-ADAPTERS_ROOT = _COMPONENT_ROOT / "retrieval_service" / "adapters"
-
-
 def _root_adapter_offenders(adapters: pathlib.Path, technologies: tuple[str, ...]) -> list[str]:
     """The adapter modules that do not live in a technology directory.
 
     Two offenders: a module directly on the adapters root (the old per-role
     layout), and a module under a directory the technology list does not
     name. ``__init__.py`` is the package's own marker, never an adapter.
+
+    The agent service's ``tests/test_architecture.py`` carries the TWIN of
+    this helper (same shape rule, one directory per technology there too) —
+    change both together.
     """
 
     offenders = [path.name for path in sorted(adapters.glob("*.py")) if path.name != "__init__.py"]
@@ -150,9 +155,15 @@ def test_every_adapter_module_lives_in_a_technology_directory():
     ``retrieval_service/adapters/`` sits in the directory of the technology
     it reaches (the fleet convention, the BFF's ``src/adapters/<tool>/``).
     An adapter module planted at the old root is the per-role layout and is
-    refused."""
+    refused. The check runs in BOTH directions: the tree carries no module
+    outside a declared technology directory, and the declaration names no
+    directory the tree has lost — a renamed or deleted technology would
+    otherwise leave a phantom entry the shape rule cannot see, and the C3
+    pairwise rule over it would hold vacuously."""
 
     assert _root_adapter_offenders(ADAPTERS_ROOT, TECHNOLOGY_DIRECTORIES) == []
+    missing = [tech for tech in TECHNOLOGY_DIRECTORIES if not (ADAPTERS_ROOT / tech / "__init__.py").is_file()]
+    assert missing == [], "a declared technology directory is gone: the list leads the tree"
 
 
 def test_the_adapter_shape_rule_refuses_a_planted_root_module(tmp_path):
@@ -174,17 +185,13 @@ def _absolute_import_target(module: str, node) -> str:
 
     ``_iter_imports`` yields the alias name for a bare ``from . import x``
     and drops the dots of ``from ..x import y`` — both would mis-resolve
-    against the technology directories. Relative imports resolve from the
-    importing module's own package: one level is the package itself, each
-    further level climbs one parent. A level-0 ``from`` is already absolute.
+    against the technology directories. The stdlib resolver does the
+    package-climbing: the level's dots name the target relative to the
+    importing module's own package, and a level-0 ``from`` (already
+    absolute) passes through unchanged.
     """
 
-    if not node.level:
-        return node.module
-    package = module.split(".")[:-1]
-    for _ in range(node.level - 1):
-        package = package[:-1]
-    return ".".join([*package, node.module]) if node.module else ".".join(package)
+    return importlib.util.resolve_name("." * node.level + (node.module or ""), module.rpartition(".")[0])
 
 
 def _adapter_technology(module: str, technologies: tuple[str, ...]) -> str | None:
@@ -211,10 +218,7 @@ def _cross_technology_imports(
 
     findings = []
     for path in sorted(adapters.rglob("*.py")):
-        parts = list(path.relative_to(package_root).with_suffix("").parts)
-        if parts[-1] == "__init__":
-            parts = parts[:-1]
-        module = ".".join(parts)
+        module = _module_name(path, package_root)
         technology = _adapter_technology(module, technologies)
         if technology is None:
             continue
@@ -247,15 +251,20 @@ def test_the_confinement_rule_refuses_a_planted_cross_technology_import(tmp_path
     )
     (adapters / "okf" / "__init__.py").write_text("")
     (adapters / "okf" / "known.py").write_text("")
+    # The RELATIVE spelling of the same escape — ``from ..okf.x import y``
+    # loses its dots in ``_iter_imports`` and would slip past a scanner that
+    # only resolved absolute targets.
+    (adapters / "arangodb" / "sneak2.py").write_text("from ..okf.known import OkfIdentityAdapter\n")
     findings = _cross_technology_imports(adapters, tmp_path, TECHNOLOGY_DIRECTORIES)
-    assert len(findings) == 1 and "arangodb.sneak" in findings[0]
+    assert len(findings) == 2 and "arangodb.sneak" in findings[0] and "arangodb.sneak2" in findings[1]
 
-    # The repair proves the report came from the cross-technology import: the
-    # same module importing its OWN technology's directory is clean.
+    # The repair proves the report came from the cross-technology imports: the
+    # same modules importing their OWN technology's directory are clean.
     (adapters / "arangodb" / "sneak.py").write_text(
         "from retrieval_service.adapters.arangodb.corpus import ArangoCorpusAdapter\n"
     )
     (adapters / "arangodb" / "corpus.py").write_text("")
+    (adapters / "arangodb" / "sneak2.py").write_text("from ..corpus import ArangoCorpusAdapter\n")
     assert _cross_technology_imports(adapters, tmp_path, TECHNOLOGY_DIRECTORIES) == []
 
 

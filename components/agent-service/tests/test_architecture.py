@@ -581,6 +581,10 @@ def _root_adapter_offenders(adapters: Path, technologies: tuple[str, ...]) -> li
     Two offenders: a module directly on the adapters root (the old per-role
     layout), and a module under a directory the technology list does not
     name. ``__init__.py`` is the package's own marker, never an adapter.
+
+    The retrieval service's ``tests/test_architecture.py`` carries the TWIN
+    of this helper (same shape rule, one directory per technology there
+    too) — change both together.
     """
 
     offenders = [path.name for path in sorted(adapters.glob("*.py")) if path.name != "__init__.py"]
@@ -599,9 +603,19 @@ def test_every_adapter_module_lives_in_a_technology_directory() -> None:
     ``capabilities/adapters/`` sits in the directory of the technology it
     reaches (the fleet convention, the BFF's ``src/adapters/<tool>/``). An
     adapter module planted at the old root is the per-role layout and is
-    refused."""
+    refused. The check runs in BOTH directions: the tree carries no module
+    outside a declared technology directory, and the declaration names no
+    directory the tree has lost — a renamed or deleted technology would
+    otherwise leave a phantom entry the shape rule cannot see, and the C3
+    pairwise rule over it would hold vacuously."""
 
     assert _root_adapter_offenders(SERVICE / "capabilities" / "adapters", TECHNOLOGY_DIRECTORIES) == []
+    missing = [
+        tech
+        for tech in TECHNOLOGY_DIRECTORIES
+        if not (SERVICE / "capabilities" / "adapters" / tech / "__init__.py").is_file()
+    ]
+    assert missing == [], "a declared technology directory is gone: the list leads the tree"
 
 
 def test_the_adapter_shape_rule_refuses_a_planted_root_module(tmp_path: Path) -> None:

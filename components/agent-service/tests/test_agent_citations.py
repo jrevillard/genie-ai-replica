@@ -21,6 +21,7 @@ from types import SimpleNamespace
 from conftest import FakeConceptSource, FakeMetadataSource
 
 import measurement.noagent.pipeline as noagent_pipeline
+from agent.sources import WEB_SEARCH_DEFINITION
 from agent.verification import RetrievalLedger, check_reference_validity
 from capabilities.citations import (
     SourceRecords,
@@ -433,7 +434,7 @@ def test_the_ledger_dedup_survives_the_projection_url_keyed_first_served():
     ONE entry, url-keyed. The construction goes THROUGH the ledger: the
     ledger dedups on record, and hand-built citation lists would bypass
     that."""
-    ledger = RetrievalLedger()
+    ledger = RetrievalLedger(text_fields_of=lambda _name: WEB_SEARCH_DEFINITION.text_fields)
     ledger.record(
         "web_search",
         {
@@ -471,7 +472,7 @@ def test_a_web_score_that_is_not_a_readable_number_carries_none():
     ``bool`` IS an ``int`` in Python, so ``True``/``False`` are unreadable
     here, not numbers. The PRODUCER applies the same rule (the ledger's
     triples never carry a bool score either)."""
-    ledger = RetrievalLedger()
+    ledger = RetrievalLedger(text_fields_of=lambda _name: WEB_SEARCH_DEFINITION.text_fields)
     ledger.record(
         "web_search",
         {

@@ -56,7 +56,7 @@ from fixtures.local_lane import LocalLane
 
 from agent.events import AgentEvent
 from agent.orchestrator import AgentRunRequest, RequestOrchestrator
-from agent.sources import DocumentToolSource
+from agent.sources import DocumentToolSource, McpToolSource
 from capabilities.contract import CallerContext
 from tool_catalog import DeclaredSource, build_tool_source_factory, load_catalog
 
@@ -79,16 +79,18 @@ def _capture(lane_dir: Path) -> list[dict]:
     catalog_path = lane_dir / "tool-catalog.json"
     catalog_path.parent.mkdir(parents=True, exist_ok=True)  # the lane creates its dir later
     catalog_document = {
+        "version": 2,
         "tools": [
-            {"source": "document", "name": "search_knowledge"},
-            {"source": "document", "name": "read_source"},
-        ]
+            {"source": "document", "name": "search_knowledge", "egress": "internal"},
+            {"source": "document", "name": "read_source", "egress": "internal"},
+        ],
     }
     catalog_path.write_text(json.dumps(catalog_document), encoding="utf-8")
     catalog = load_catalog(
         catalog_path,
         served_names={"document": frozenset({"search_knowledge", "read_source"})},
         ceiling=orchestrator_config().operation_budget,
+        egress_classes={"document": DocumentToolSource.egress_classes, "mcp": McpToolSource.egress_classes},
     )
     orchestrator = RequestOrchestrator(
         config=orchestrator_config(),

@@ -138,7 +138,7 @@ def test_the_assembly_carries_the_env_chosen_factory(monkeypatch, tmp_path):
     catalog.write_text(
         json.dumps(
             {
-                "version": 1,
+                "version": 2,
                 "tools": [
                     {
                         "name": "search_knowledge",

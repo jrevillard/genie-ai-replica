@@ -29,7 +29,7 @@ from fixtures.local_lane import LocalLane
 
 import app as app_module
 from agent.registry import ApprovalRequired, build_registry
-from agent.sources import ToolSourceContext
+from agent.sources import DocumentToolSource, McpToolSource, ToolSourceContext
 from assembly import build_mcp_server_adapter, mcp_server_url_knob
 from capabilities.contract import CallerContext, OperationBudget
 from capabilities.model import ModelTurn
@@ -58,6 +58,9 @@ def _entry(name, server="scheduler", tool=None, **overrides):
         "scopes": [],
         # A DISCOVERED tool's kind is the deployment's declaration.
         "kind": "fact",
+        # ... and so is where its scannable text lives (an empty list:
+        # this tool yields none).
+        "text_fields": [],
     }
     entry.update(overrides)
     return entry
@@ -90,7 +93,7 @@ def _write_catalog(tmp_path, tools):
         *tools,
     ]
     path = tmp_path / "tool-catalog-mcp.json"
-    path.write_text(json.dumps({"version": 1, "tools": entries}), encoding="utf-8")
+    path.write_text(json.dumps({"version": 2, "tools": entries}), encoding="utf-8")
     return path
 
 
@@ -240,6 +243,7 @@ def test_the_bindings_resolve_only_the_catalog_declared_tools(scheduler_server, 
                 "mcp": app_module._mcp_discovered_names(os.environ, discovery),
             },
             ceiling=OperationBudget(timeout_ms=30000, max_results=10, max_result_bytes=262144),
+            egress_classes={"document": DocumentToolSource.egress_classes, "mcp": McpToolSource.egress_classes},
             server_scoped_sources=frozenset({"mcp"}),
         )
         bindings = app_module._mcp_bindings(os.environ, discovery, catalog)
@@ -270,6 +274,7 @@ def test_a_discovered_tool_carries_the_deployment_s_declared_kind(scheduler_serv
                 "mcp": app_module._mcp_discovered_names(os.environ, discovery),
             },
             ceiling=OperationBudget(timeout_ms=30000, max_results=10, max_result_bytes=262144),
+            egress_classes={"document": DocumentToolSource.egress_classes, "mcp": McpToolSource.egress_classes},
             server_scoped_sources=frozenset({"mcp"}),
         )
         bindings = app_module._mcp_bindings(os.environ, discovery, catalog)

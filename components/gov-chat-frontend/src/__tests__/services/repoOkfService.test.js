@@ -235,6 +235,16 @@ describe('repoOkfService', () => {
       expect(res).toMatchObject({ status: 'done' });
     });
 
+    it('polls SILENT in the axios OPTIONS (3rd arg), not in params (#2583)', async () => {
+      // The poll asks about a job that may still be settling: a refusal is
+      // an expected outcome the caller handles, not an error to toast. The
+      // silent flag rides the OPTIONS slot — in the params bag it became a
+      // query parameter and the global error toast fired on every refusal.
+      mockGet.mockResolvedValue({ data: { status: 'running' } });
+      await repoOkfService.dedupPoll('r-1', 'dd1');
+      expect(mockGet).toHaveBeenCalledWith('/okf/repos/r-1/concepts/dedup/analyze/dd1', {}, { silent: true });
+    });
+
     it('POSTs the prune selection', async () => {
       mockPost.mockResolvedValue({ data: { ok: true } });
       await repoOkfService.dedupPrune('r-1', { group: ['k', 'd1'], keeper: 'k', prune: ['d1'] });

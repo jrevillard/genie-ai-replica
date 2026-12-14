@@ -5107,6 +5107,35 @@ docs:validate:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
       when: on_success
 
+# The OKF smoke-harness route-citation gate (#2540): every /api/okf route a
+# run-smoke-* harness cites must resolve to a LIVE route in okf-server's
+# extracted route table — retired (410 stub) or nonexistent citations fail
+# with the offending call named. The harnesses are manual (docker cp + node,
+# no CI job executes them), so a route rename used to kill a harness in
+# silence (twice: #2506, #2540 — the building-gate harness cited the retired
+# POST /api/okf/repos/:id/ingest from the day it was written). Both sides of
+# the comparison are EXTRACTED from source (never copied — the
+# check-flag-gates.sh doctrine), the citation census is pinned so an
+# extraction that silently narrows fails loudly, and the script carries its
+# own mutation gate (fixture harnesses must fail naming the defect).
+lint:smoke-routes:
+  image: python:3.11-slim
+  stage: lint
+  dependencies: []
+  script:
+    - bash tests/okf-smoke-routes/check-smoke-routes.sh
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - "data/okf/smoke-test/**/*"
+        - "components/okf-server/routes/**/*"
+        - "components/okf-server/index.js"
+        - "tests/okf-smoke-routes/**/*"
+        - ".gitlab-ci.yml"
+      when: on_success
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
+      when: on_success
+
 # --- Test jobs ---
 
 test:backend:
@@ -5907,11 +5936,17 @@ chart:lint:
     # the env names the Job actually exports, and the placeholders the
     # realm actually carries.
     - python3 scripts/ci/realm-placeholder-export-check.py /tmp/rendered.yaml charts/genieai-assets/files/genie-realm.yaml
-    # The tool catalog's `kind` discipline (issue #2353, live venue
-    # 2026-12-06): a STATIC source's kind is its own ToolDefinition — an
-    # entry declaring one is drift the loader refuses, and the model never
-    # sees the tool until the entry is fixed AND the pod restarted. Only
-    # DISCOVERED MCP entries carry `kind` (the deployment's declaration).
+    # The tool catalog's DECLARATION discipline (issue #2353, live venue
+    # 2026-12-06; issue #2454, the egress and text-field classes): a
+    # STATIC source's kind and text fields are its own ToolDefinition's —
+    # an entry declaring one is drift the loader refuses, and the model
+    # never sees the tool until the entry is fixed AND the pod restarted.
+    # Only DISCOVERED entries (the ones that name the server AND the
+    # tool they are addressed by - the loader's own rule) carry `kind`
+    # (the deployment's declaration) and `text_fields` (where their
+    # scannable text lives).
+    # The `egress` class is REQUIRED and three-class, and `external` is
+    # refused until a pack declares it.
     # The render-time refusal in agent-service.yaml catches whatever the
     # render merges; THIS pin holds the shipped file and the sub-tier's
     # web entry to the same rule, so the drift dies in CI before any
@@ -5922,22 +5957,69 @@ chart:lint:
 
       catalog = json.load(open('charts/genieai-assets/files/agent-tool-catalog.json'))
       bad = []
+      if catalog.get('version') != 2:
+          bad.append(f"the catalog declares version {catalog.get('version')!r}, not 2")
       for entry in catalog.get('tools', []):
-          src = entry.get('source', '')
-          has_kind = 'kind' in entry
-          if src != 'mcp' and has_kind:
-              bad.append(f"non-mcp entry {entry.get('name')!r} (source {src!r}) declares kind {entry['kind']!r}")
-          if src == 'mcp' and not has_kind:
-              bad.append(f"mcp entry {entry.get('name')!r} declares no kind")
+          name = entry.get('name')
+          # A DISCOVERED entry is one that names the server AND the tool
+          # it is addressed by - the LOADER's rule (components/agent-service/
+          # tool_catalog.py). The pin classifies the entries the same way,
+          # so the pair of gates (this pin and the chart's render) holds the
+          # shipped file to the DECLARATION rules (the document's version,
+          # the kind, the text fields, the egress class) before any pod
+          # boots. The LOADER stays the authority for everything else -
+          # an ENTRY it refuses costs the ENTRY (the tool is absent, a
+          # loud startup ERROR, the catalog's other tools keep serving);
+          # only the whole-file defects (a duplicate name, an unreadable
+          # file, a wrong shape) refuse the catalog and answer 503
+          # naming it.
+          server = entry.get('server')
+          tool = entry.get('tool')
+          discovered = server is not None or tool is not None
+          if discovered and (server is None or tool is None):
+              bad.append(f"discovered entry {name!r} names only one of the pair (server {server!r}, tool {tool!r})")
+          if discovered and server is not None and not re.fullmatch(r'[A-Za-z0-9_]+', str(server)):
+              # server is not None here (the half-pair check above already
+              # reported the None half), so the name check reports the
+              # entry's ONE defect, not two.
+              bad.append(f"discovered entry {name!r} names server {server!r}, whose characters are outside [A-Za-z0-9_]")
+          # The loader reads an ABSENT field and a NULL field the same way
+          # (both are None), so the pin does too.
+          has_kind = entry.get('kind') is not None
+          if not discovered and has_kind:
+              bad.append(f"static entry {name!r} declares kind {entry['kind']!r}")
+          if discovered and not has_kind:
+              bad.append(f"discovered entry {name!r} (server {server!r}, tool {tool!r}) declares no kind")
+          if has_kind and entry['kind'] not in ('retrieval', 'fact', 'scratch'):
+              # The loader types the kind (agent/registry.py: ToolKind);
+              # a kind it does not know refuses the catalog WHOLE.
+              bad.append(f"entry {name!r} declares the unknown kind {entry['kind']!r}")
+          has_text = entry.get('text_fields') is not None
+          if not discovered and has_text:
+              bad.append(f"static entry {name!r} declares text_fields {entry['text_fields']!r}")
+          if discovered and not has_text:
+              bad.append(f"discovered entry {name!r} (server {server!r}, tool {tool!r}) declares no text_fields")
+          if has_text and (not isinstance(entry['text_fields'], list)
+                           or not all(isinstance(f, str) for f in entry['text_fields'])):
+              # The loader types the declared fields (a tuple of names);
+              # a shape it does not know refuses the catalog WHOLE.
+              bad.append(f"entry {name!r} declares text_fields {entry['text_fields']!r}, which is not a list of names")
+          egress = entry.get('egress')
+          if egress is None:
+              bad.append(f"entry {name!r} declares no egress class")
+          elif egress not in ('internal', 'open_web', 'external'):
+              bad.append(f"entry {name!r} declares the unknown egress class {egress!r}")
+          elif egress == 'external':
+              bad.append(f"entry {name!r} declares the external egress class: no pack declares it yet")
       if bad:
-          sys.exit('tool-catalog kind discipline violated: ' + '; '.join(bad))
+          sys.exit('tool-catalog declaration discipline violated: ' + '; '.join(bad))
 
       template = open('charts/genieai-umbrella/templates/services/agent-service.yaml').read()
       ws = re.search(r'\$wsEntry := dict ([^\n]+)', template)
-      if not ws or 'kind' in ws.group(1):
-          sys.exit('the web_search catalog entry the template merges must stay kind-less '
-                   '(a static source never declares kind)')
-      print('tool-catalog kind discipline:', len(catalog.get('tools', [])), 'entries + the web_search merge, all clean')
+      if not ws or 'kind' in ws.group(1) or 'text_fields' in ws.group(1):
+          sys.exit('the web_search catalog entry the template merges must stay kind-less and '
+                   'text-field-less (a static source declares neither)')
+      print('tool-catalog declaration discipline:', len(catalog.get('tools', [])), 'entries + the web_search merge, all clean')
       PY
     # Full-surface render (render-only, no install cost): with defaults
     # opea.enabled / observability.metrics / traces / grafana are all OFF,

@@ -16,7 +16,12 @@ The rules (the design's §4.4):
 * a catalogued tool a source does not serve is a startup warning and an
   absent tool;
 * a server-scoped entry that declares no kind, and a static entry that
-  declares one, are per-entry refusals (the kind rules below).
+  declares one, are per-entry refusals (the kind rules below);
+* a server-scoped entry that declares no ``text_fields``, and a static
+  entry that declares one, are per-entry refusals (the text-field rules
+  below) — the same discipline the kind rules carry, for the same
+  reason: only the deployment knows where a DISCOVERED tool's scannable
+  text lives, and a static tool's field set is its definition's.
 
 Everything the catalog declares that this deployment cannot HONOUR is
 refused at startup rather than ignored: a required scope (the
@@ -24,12 +29,20 @@ enforcement lands with the identity slice), a write without an approval
 (the approval pause is the only write path — ADR agentic-006 §3), an
 approval entry on a source that does not DECLARE the approval fact (the
 route exists only on the sources that declare it — an entry elsewhere
-would register unmarked and dispatch unapproved), and
+would register unmarked and dispatch unapproved), an egress class the
+entry's source does not DECLARE (a source declares the classes it
+implements — an entry asking for a class nobody implements is an egress
+nobody honours), and
 an open-web egress whose source does not DECLARE the PII egress path
 (the query must pass the pii-service or the call fails closed — a
 source that declares no such path cannot honour it). A catalog that
 declared one of those and was silently unenforced would be a lie the
 deployment believes.
+
+The ``external`` egress class is refused OUTRIGHT: no pack declares it
+yet (ADR agentic-018 T7), so an entry naming it costs the entry — and
+an external entry that names no destination is refused the same way,
+because an external exit nobody named is an exit nobody can police.
 """
 
 import json
@@ -43,15 +56,19 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from agent.registry import ToolDefinition, ToolExecutor, ToolKind
-from agent.sources import ToolSource, ToolSourceContext
+from agent.sources import (
+    EGRESS_EXTERNAL,
+    EGRESS_INTERNAL,
+    EGRESS_OPEN_WEB,
+    ToolSource,
+    ToolSourceContext,
+)
 from capabilities.contract import OperationBudget
 
 logger = logging.getLogger(__name__)
 
 RISK_READ = "read"
 RISK_WRITE = "write"
-EGRESS_INTERNAL = "internal"
-EGRESS_OPEN_WEB = "open_web"
 
 
 class CatalogError(ValueError):
@@ -101,6 +118,25 @@ class CatalogEntry(BaseModel):
     here — a second declaration is a copy that can drift. A server-scoped
     entry that declares no kind is refused (the loader's rule below): the
     tool is absent rather than served with a kind nobody said.
+
+    ``egress`` is where the tool's call LEAVES the deployment, and it has
+    NO default: an entry that declares none is refused (the loader's rule
+    below). The three classes are ``internal``, ``open_web`` and
+    ``external``; the class an entry may declare is the one its SOURCE
+    declares it implements — a source declares the classes it implements,
+    and an entry asking for a class nobody implements is an egress nobody
+    honours. ``external`` is refused outright until a pack declares it,
+    and an external entry names its ``destination`` — the peer the call
+    leaves for — because an external exit nobody named is an exit nobody
+    can police.
+
+    ``text_fields`` names where the tool's result carries its scannable
+    text — the deployment's declaration for a DISCOVERED tool (only the
+    deployment knows the shape of a server's answer). A static tool's
+    field set is its DEFINITION's and is not restated here (the same
+    discipline the kind carries). A server-scoped entry that declares
+    none is refused: an empty list is the honest declaration ("this tool
+    yields no scannable text"), and silence is not.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -112,10 +148,12 @@ class CatalogEntry(BaseModel):
     allow: bool = True
     risk: Literal["read", "write"] = RISK_READ
     requires_approval: bool = False
-    egress: Literal["internal", "open_web"] = EGRESS_INTERNAL
+    egress: Literal[EGRESS_INTERNAL, EGRESS_OPEN_WEB, EGRESS_EXTERNAL] | None = None
+    destination: str | None = None
     scopes: tuple[str, ...] = ()
     budget: OperationBudget | None = None
     kind: ToolKind | None = None
+    text_fields: tuple[str, ...] | None = None
 
 
 class CatalogDocument(BaseModel):
@@ -133,7 +171,13 @@ class CatalogDocument(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    version: Literal[1] = 1
+    version: Literal[2] = 2
+    """The document version (2 since ADR agentic-018 step 1b): the entry's
+    ``egress`` is required and three-class, and the entry may carry
+    ``text_fields`` and a ``destination``. A file that declares version 1
+    is REFUSED whole — its shape is not this loader's shape, and a file
+    whose entries omit ``egress`` would load as a catalog of tools whose
+    egress nobody declared."""
 
 
 @dataclass(frozen=True)
@@ -154,10 +198,12 @@ class DeclaredSource:
     The source is built per request because the budget, the preparation
     leg and the sinks are the run's.
 
-    ``honours_open_web_egress`` is the source's own DECLARATION that it
-    implements the PII egress path: an open-web entry is carried only
-    when the source it names declares that path (the query passes the
-    pii-service, or the call fails closed).
+    ``egress_classes`` is the source's own DECLARATION of the egress
+    classes it implements: an entry is carried only when the source it
+    names declares that class (an ``open_web`` source's query passes the
+    pii-service, or the call fails closed). The classes ride the row the
+    way the served names do — the source CLASS owns the fact, the row is
+    the host's record of it.
     """
 
     source_id: str
@@ -167,7 +213,7 @@ class DeclaredSource:
     # positional annotation would describe a call the source's keyword-only
     # signature refuses.
     build: Callable[..., ToolSource]
-    honours_open_web_egress: bool = False
+    egress_classes: frozenset[str] = frozenset()
 
 
 class ToolCatalog:
@@ -202,7 +248,7 @@ def load_catalog(
     *,
     served_names: Mapping[str, frozenset[str]],
     ceiling: OperationBudget,
-    egress_capable_sources: frozenset[str] = frozenset(),
+    egress_classes: Mapping[str, frozenset[str]] | None = None,
     server_scoped_sources: frozenset[str] = frozenset(),
     approval_capable_sources: frozenset[str] = frozenset(),
 ) -> ToolCatalog:
@@ -211,8 +257,13 @@ def load_catalog(
     ``served_names`` maps every declared source's id to the names it
     serves — the host's declaration. ``ceiling`` is the deployment's
     budget ceiling: an entry's budget may TIGHTEN it, never widen it.
-    ``egress_capable_sources`` names the sources that DECLARE the PII
-    egress path — an open-web entry on any other source is refused.
+    ``egress_classes`` maps every declared source's id to the egress
+    classes it DECLARES it implements — an entry naming a class its
+    source does not declare is refused (the egress nobody implements is
+    an egress nobody honours). The empty default declares NO class on any
+    source: a caller that forgets the declaration cannot serve an entry
+    at all, which is the honest reading of "egress is required and has
+    no default".
     ``server_scoped_sources`` names the sources that DECLARE server-scoped
     discovery — the MCP source, whose served names ARE its startup
     discovery. ``approval_capable_sources`` names the sources that DECLARE
@@ -231,11 +282,15 @@ def load_catalog(
     undeclared source, a server-scoped tool on a source that declares no
     discovery, a server-scoped tool startup discovery did not serve, a
     server-scoped entry that declares no kind, a static entry that
-    declares one, a required scope, a write without an approval, an
-    approval entry on a source that carries no approval fact, an open-web
-    egress whose source declares no PII egress path, and a budget that
-    would WIDEN the ceiling — a loud startup ERROR names each and the
-    tool is absent.
+    declares one, a server-scoped entry that declares no text field, a
+    static entry that declares one, a required scope, a write without an
+    approval, an approval entry on a source that carries no approval
+    fact, an entry that declares no egress class, an egress class its
+    source does not declare, an ``external`` entry (refused outright
+    until a pack declares it) and an external entry that names no
+    destination, an open-web egress whose source declares no PII egress
+    path, and a budget that would WIDEN the ceiling — a loud startup
+    ERROR names each and the tool is absent.
     The catalog still loads, and the deployment's other tools keep
     working.
 
@@ -258,6 +313,7 @@ def load_catalog(
 
     seen: set[str] = set()
     usable: list[CatalogEntry] = []
+    declared_classes = egress_classes if egress_classes is not None else {}
     for entry in document.tools:
         if entry.name in seen:
             raise CatalogError(
@@ -268,7 +324,7 @@ def load_catalog(
         refusal = _refusal(
             entry,
             served_names,
-            egress_capable_sources,
+            declared_classes,
             server_scoped_sources,
             approval_capable_sources,
         )
@@ -302,7 +358,7 @@ def load_catalog(
 def _refusal(
     entry: CatalogEntry,
     served_names: Mapping[str, frozenset[str]],
-    egress_capable_sources: frozenset[str],
+    egress_classes: Mapping[str, frozenset[str]],
     server_scoped_sources: frozenset[str],
     approval_capable_sources: frozenset[str],
 ) -> str | None:
@@ -321,9 +377,18 @@ def _refusal(
     kind (a discovered tool's kind is the deployment's declaration — an
     unclassified tool settles no fact), a static entry that declares one
     (a static tool's kind is its definition's declaration — a second
-    declaration is a copy that can drift), an approval entry on a source
-    that declares no approval fact (the route exists only on the sources
-    that declare it — elsewhere the entry would register UNMARKED), and
+    declaration is a copy that can drift), a server-scoped entry that
+    declares no text field (a discovered tool's scannable text is the
+    deployment's declaration — an unscanned tool is a silent pass), a
+    static entry that declares one (a static tool's text fields are its
+    definition's declaration — the same copy that can drift), an approval
+    entry on a source that declares no approval fact (the route exists
+    only on the sources that declare it — elsewhere the entry would
+    register UNMARKED), an entry that declares no egress class (egress is
+    required and has no default), an egress class the entry's source does
+    not declare (a source declares the classes it implements), an
+    ``external`` entry (no pack declares that class yet) and an external
+    entry that names no destination, and
     an open-web egress whose source does not DECLARE the PII egress path. The tool is ABSENT
     rather than served unenforced. A server-scoped entry is honoured only
     on a source that declares the discovery AND only for a tool that
@@ -364,11 +429,22 @@ def _refusal(
                 "it declares no kind: a discovered tool's kind is the deployment's declaration "
                 "('retrieval' or 'fact'), and a tool nobody classified settles no fact"
             )
-    elif entry.kind is not None:
-        return (
-            "it declares a kind: a static tool's kind is its definition's declaration, and a "
-            "second declaration is a copy that can drift"
-        )
+        if entry.text_fields is None:
+            return (
+                "it declares no text field: a discovered tool's scannable text is the deployment's "
+                "declaration (an empty list says it yields none), and a tool nobody read is a silent pass"
+            )
+    else:
+        if entry.kind is not None:
+            return (
+                "it declares a kind: a static tool's kind is its definition's declaration, and a "
+                "second declaration is a copy that can drift"
+            )
+        if entry.text_fields is not None:
+            return (
+                "it declares text fields: a static tool's scannable text is its definition's "
+                "declaration, and a second declaration is a copy that can drift"
+            )
     if entry.scopes:
         return (
             f"it requires scopes ({', '.join(entry.scopes)}): the identity slice that enforces them "
@@ -382,10 +458,57 @@ def _refusal(
             "only on the sources that declare it, and an approval entry elsewhere would register "
             "unmarked and dispatch unapproved"
         )
-    if entry.egress == EGRESS_OPEN_WEB and entry.source not in egress_capable_sources:
+    egress_refusal = _egress_refusal(entry, egress_classes)
+    if egress_refusal is not None:
+        return egress_refusal
+    return None
+
+
+def _egress_refusal(entry: CatalogEntry, egress_classes: Mapping[str, frozenset[str]]) -> str | None:
+    """The egress rules: where this entry's call may leave, and whether
+    this deployment can HONOUR that.
+
+    Three rules, in the order their specificity deserves:
+
+    * the class is REQUIRED and has NO default — an entry that declares
+      none is refused (there is no "internal unless said otherwise": an
+      undeclared egress is an egress nobody policed);
+    * an ``external`` entry names its destination, and the class is
+      refused OUTRIGHT until a pack declares it (no pack does today, and
+      none is built for one — ADR agentic-018 T7). The destination rule
+      comes FIRST so the more specific refusal is the one that names the
+      defect;
+    * the class the entry declares is one its SOURCE declares — a source
+      declares the classes it implements, and an entry asking for a class
+      nobody implements is an egress nobody honours.
+
+    The open-web class keeps its own wording: an ``open_web`` source's
+    query passes the pii-service before it leaves (the Server-Side Tools
+    rule), so a source that declares no such path cannot honour it.
+    """
+    if entry.egress is None:
         return (
-            "it has an open-web egress and its source declares no PII egress path: "
-            "the deployment cannot honour the Server-Side Tools rule for it"
+            "it declares no egress class: egress is required (internal | open_web | external) and has "
+            "no default — an undeclared egress is an egress nobody policed"
+        )
+    if entry.egress == EGRESS_EXTERNAL:
+        if not entry.destination or not entry.destination.strip():
+            return (
+                "it declares the external egress class and names no destination: an external entry "
+                "must say where it reaches, or the exit is one nobody can police"
+            )
+        return "it declares the external egress class: no pack declares that class yet, so the deployment refuses it"
+    declared = egress_classes.get(entry.source, frozenset())
+    if entry.egress not in declared:
+        if entry.egress == EGRESS_OPEN_WEB:
+            return (
+                "it has an open-web egress and its source declares no PII egress path: "
+                "the deployment cannot honour the Server-Side Tools rule for it"
+            )
+        return (
+            f"it declares the {entry.egress} egress class and its source {entry.source!r} declares "
+            f"({', '.join(sorted(declared)) or 'none'}): a source declares the classes it implements, "
+            "and an egress nobody implements is an egress nobody honours"
         )
     return None
 

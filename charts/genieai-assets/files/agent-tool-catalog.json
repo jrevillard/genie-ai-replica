@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "tools": [
     {
       "name": "search_knowledge",
@@ -33,7 +33,8 @@
       "requires_approval": false,
       "egress": "internal",
       "scopes": [],
-      "kind": "fact"
+      "kind": "fact",
+      "text_fields": []
     },
     {
       "name": "get_appointment",
@@ -45,7 +46,8 @@
       "requires_approval": false,
       "egress": "internal",
       "scopes": [],
-      "kind": "fact"
+      "kind": "fact",
+      "text_fields": []
     },
     {
       "name": "book_slot",
@@ -57,7 +59,8 @@
       "requires_approval": true,
       "egress": "internal",
       "scopes": [],
-      "kind": "fact"
+      "kind": "fact",
+      "text_fields": []
     }
   ]
 }

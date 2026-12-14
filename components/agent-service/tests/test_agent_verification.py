@@ -25,6 +25,11 @@ import pytest
 from conftest import FakeConceptSource, FakeMetadataSource, ScriptedLoopModel, run_budget
 
 from agent.budget import RunBudgetMonitor
+from agent.sources import (
+    READ_SOURCE_DEFINITION,
+    SEARCH_KNOWLEDGE_DEFINITION,
+    WEB_SEARCH_DEFINITION,
+)
 from agent.verification import (
     JUDGE_OUTCOME_BUDGET_EXHAUSTED,
     JUDGE_OUTCOME_COMPLETED,
@@ -46,6 +51,21 @@ from agent.verification import (
 )
 from capabilities.citations import provenance_identity
 from capabilities.model import ModelTurn
+
+# The deployment's DECLARATION of where each tool's scannable text lives
+# (ADR agentic-018 step 1b): the ledger and the taint scan read the
+# declaration, never the tool's name. The fixture is the registry's
+# declaration, the same shape the run surface threads.
+DECLARED_TEXT_FIELDS = {
+    "search_knowledge": SEARCH_KNOWLEDGE_DEFINITION.text_fields,
+    "read_source": READ_SOURCE_DEFINITION.text_fields,
+    "web_search": WEB_SEARCH_DEFINITION.text_fields,
+}
+
+
+def _text_fields_of(name):
+    return DECLARED_TEXT_FIELDS.get(name, ())
+
 
 LEGACY_HIT = {
     "provenance": {"file_id": "f-1"},
@@ -74,7 +94,7 @@ def _search_payload(hits):
 
 
 def test_the_ledger_cites_success_results_only():
-    ledger = RetrievalLedger()
+    ledger = RetrievalLedger(text_fields_of=_text_fields_of)
     ledger.record("search_knowledge", _search_payload([LEGACY_HIT]))
     ledger.record("read_source", READ_SUCCESS)
 
@@ -84,21 +104,21 @@ def test_the_ledger_cites_success_results_only():
 
 
 def test_the_ledger_records_an_error_envelope_as_citing_nothing():
-    ledger = RetrievalLedger()
+    ledger = RetrievalLedger(text_fields_of=_text_fields_of)
     ledger.record("search_knowledge", SEARCH_ERROR)
 
     assert ledger.entries == []
 
 
 def test_an_insufficiency_result_cites_nothing():
-    ledger = RetrievalLedger()
+    ledger = RetrievalLedger(text_fields_of=_text_fields_of)
     ledger.record("search_knowledge", SEARCH_INSUFFICIENT)
 
     assert ledger.entries == []
 
 
 def test_the_ledger_ignores_unregistered_tool_names_and_malformed_hits():
-    ledger = RetrievalLedger()
+    ledger = RetrievalLedger(text_fields_of=_text_fields_of)
     ledger.record("registry_admin", {"result": {"anything": True}})
     ledger.record("search_knowledge", _search_payload([{"provenance": {"file_id": "f-1"}}]))  # no text
     ledger.record("search_knowledge", _search_payload([{"text": "no identity"}]))
@@ -111,7 +131,7 @@ def test_a_success_that_contributed_no_citable_entry_is_not_a_successful_retriev
     outcome string claimed: a read whose content is empty/whitespace cites
     nothing, so counting it as served evidence would let the drafted text
     ship instead of the insufficiency response."""
-    ledger = RetrievalLedger()
+    ledger = RetrievalLedger(text_fields_of=_text_fields_of)
     ledger.record("read_source", {"result": {"outcome": "success", "provenance": {"file_id": "f-1"}, "content": "   "}})
     ledger.record("read_source", {"result": {"outcome": "success", "provenance": {"file_id": "f-1"}, "content": None}})
 
@@ -138,7 +158,7 @@ def test_an_executed_write_tool_is_a_settled_fact_that_discharges_no_retrieval()
     the simple-resume axis). The draft still verifies honestly: no citable
     entries were served, so the verdict stays ``unverified`` — the fact
     discharges the REPLACEMENT, never the grounding."""
-    ledger = RetrievalLedger(kind_of=_kind_authority(book_slot="fact"))
+    ledger = RetrievalLedger(text_fields_of=_text_fields_of, kind_of=_kind_authority(book_slot="fact"))
     ledger.record("book_slot", WRITE_SUCCESS)
     assert ledger.entries == []
     assert ledger.successful_retrievals == 0
@@ -157,7 +177,7 @@ def test_a_degraded_retrieval_still_fires_beside_a_settled_fact():
     """A degraded run never delivers a confident answer — the settled tool
     fact discharges only the no-retrieval reason, never the degradation
     one (degraded beats grounded, and degraded beats settled)."""
-    ledger = RetrievalLedger(kind_of=_kind_authority(book_slot="fact"))
+    ledger = RetrievalLedger(text_fields_of=_text_fields_of, kind_of=_kind_authority(book_slot="fact"))
     ledger.record("book_slot", WRITE_SUCCESS)
     ledger.record("search_knowledge", {"result": {"outcome": "degraded_availability", "hits": [LEGACY_HIT]}})
 
@@ -177,7 +197,7 @@ def test_a_refused_write_settles_nothing():
     nothing, the call's outcome is unsettled, and the gate keeps owning
     the drafted answer (the settled-fact discharge is for EXECUTED
     dispatches)."""
-    ledger = RetrievalLedger(kind_of=_kind_authority(book_slot="fact"))
+    ledger = RetrievalLedger(text_fields_of=_text_fields_of, kind_of=_kind_authority(book_slot="fact"))
     ledger.record("book_slot", SEARCH_ERROR)
     assert ledger.successful_retrievals == 0
     assert ledger.settled_facts == 0
@@ -211,7 +231,7 @@ def test_the_ledger_counts_every_dispatch():
     recorded result is a dispatch, whatever its outcome — the counter is
     the fact ``a turn that never dispatched a tool`` reads off the
     ledger."""
-    ledger = RetrievalLedger()
+    ledger = RetrievalLedger(text_fields_of=_text_fields_of)
     assert ledger.dispatch_count == 0
     ledger.record("search_knowledge", SEARCH_INSUFFICIENT)
     ledger.record("search_knowledge", SEARCH_ERROR)
@@ -232,7 +252,7 @@ def test_a_dispatch_that_found_nothing_is_still_an_insufficiency():
 
 
 def test_all_duplicate_hits_do_not_count_as_a_successful_retrieval():
-    ledger = RetrievalLedger()
+    ledger = RetrievalLedger(text_fields_of=_text_fields_of)
     ledger.record("search_knowledge", _search_payload([LEGACY_HIT]))
     ledger.record("search_knowledge", _search_payload([dict(LEGACY_HIT, text="duplicate of the first")]))
 
@@ -240,14 +260,14 @@ def test_all_duplicate_hits_do_not_count_as_a_successful_retrieval():
 
 
 def test_the_ledger_dedups_by_the_stable_identity():
-    ledger = RetrievalLedger()
+    ledger = RetrievalLedger(text_fields_of=_text_fields_of)
     ledger.record("search_knowledge", _search_payload([OKF_HIT, dict(OKF_HIT, text="the same concept again")]))
 
     assert [provenance_identity(entry["provenance"]) for entry in ledger.entries] == [("r-1", "c-1")]
 
 
 def test_a_read_without_resolved_provenance_cites_nothing():
-    ledger = RetrievalLedger()
+    ledger = RetrievalLedger(text_fields_of=_text_fields_of)
     ledger.record("read_source", {"result": {"outcome": "success", "provenance": None, "content": None}})
 
     assert ledger.entries == []
@@ -561,6 +581,7 @@ def _pipeline(
         metadata_source=metadata_source if metadata_source is not None else FakeMetadataSource(),
         concept_source=concept_source if concept_source is not None else FakeConceptSource(),
         kind_of=kind_of,
+        text_fields_of=_text_fields_of,
     )
     return pipeline, monitor
 
@@ -738,6 +759,7 @@ def test_a_judge_exception_verifies_unverified_never_raises():
         authorized_repos=(),
         metadata_source=FakeMetadataSource(),
         concept_source=FakeConceptSource(),
+        text_fields_of=_text_fields_of,
     )
     pipeline.record_tool_result("search_knowledge", SEARCH_SUCCESS)
     verdict = asyncio.run(pipeline.finalize("the answer"))
@@ -898,6 +920,7 @@ def test_the_pipeline_converts_the_judge_timeout_knob_to_seconds():
         authorized_repos=(),
         metadata_source=FakeMetadataSource(),
         concept_source=FakeConceptSource(),
+        text_fields_of=_text_fields_of,
     )
     pipeline.record_tool_result("search_knowledge", SEARCH_SUCCESS)
 
@@ -928,6 +951,7 @@ def test_a_cancelled_judge_propagates_the_cancellation_never_a_verdict():
         authorized_repos=(),
         metadata_source=FakeMetadataSource(),
         concept_source=FakeConceptSource(),
+        text_fields_of=_text_fields_of,
     )
     pipeline.record_tool_result("search_knowledge", SEARCH_SUCCESS)
 
@@ -1020,7 +1044,7 @@ def test_a_declared_retrieval_tool_settles_nothing():
     currency, and its emptiness is exactly what the no_successful_retrieval
     reason reads. This is the case the name list could not express: a
     DISCOVERED tool whose name nobody knows."""
-    ledger = RetrievalLedger(kind_of=lambda _name: "retrieval")
+    ledger = RetrievalLedger(text_fields_of=_text_fields_of, kind_of=lambda _name: "retrieval")
     ledger.record("mcp_search_documents", {"result": {"outcome": "success", "hits": []}})
     assert ledger.settled_facts == 0
 
@@ -1031,11 +1055,98 @@ def test_a_ledger_without_a_kind_authority_settles_nothing():
     tool — a discovered tool above all — can never discharge the
     insufficiency reason by accident. There is no default that presumes a
     fact."""
-    ledger = RetrievalLedger()
+    ledger = RetrievalLedger(text_fields_of=_text_fields_of)
     ledger.record("book_slot", WRITE_SUCCESS)
     assert ledger.settled_facts == 0
     # An explicit authority that declares none behaves the same way: the
     # contract is the DECLARATION, not the construction form.
-    explicit = RetrievalLedger(kind_of=lambda _name: None)
+    explicit = RetrievalLedger(text_fields_of=_text_fields_of, kind_of=lambda _name: None)
     explicit.record("mcp_anything", WRITE_SUCCESS)
     assert explicit.settled_facts == 0
+
+
+# ---------------------------------------------------------------------
+# The declared text: a tool that declared where its scannable text
+# lives and served none is a RECORDED finding, never a silent pass
+# ---------------------------------------------------------------------
+
+
+def test_a_tool_that_declared_scannable_text_and_did_not_carry_it_is_recorded():
+    """The contract finding: the declaration says where the text was to
+    be, and a result that does not carry the field is a result nobody
+    read and nobody scanned. The ledger RECORDS it (the verdict carries
+    it) instead of passing quietly."""
+    ledger = RetrievalLedger(text_fields_of=lambda _name: ("hits",))
+    ledger.record("search_knowledge", {"result": {"outcome": "success", "truncated": False}})
+
+    assert [finding["kind"] for finding in ledger.findings] == ["declared_text_missing"]
+    assert ledger.findings[0]["tool"] == "search_knowledge"
+    assert ledger.findings[0]["fields"] == ["hits"]
+
+
+def test_a_declared_field_that_came_back_empty_is_not_a_contract_finding():
+    """An EMPTY declared field is the tool's honest answer (a search that
+    found nothing), not a broken contract: a finding on it would fire on
+    every empty result the corpus serves."""
+    ledger = RetrievalLedger(text_fields_of=lambda _name: ("hits",))
+    ledger.record("search_knowledge", {"result": {"outcome": "success", "hits": [], "truncated": False}})
+
+    assert ledger.findings == []
+
+
+def test_a_declared_field_that_is_missing_fires_even_when_another_one_served():
+    """The finding rides the MISSING field, not the absence of text: a
+    tool that declares two fields and serves one of them keeps its broken
+    declaration visible — the other field's text does not make the
+    missing one less missing."""
+    ledger = RetrievalLedger(text_fields_of=lambda _name: ("hits", "summary"))
+    ledger.record(
+        "search_knowledge",
+        {"result": {"outcome": "success", "hits": [{"text": "the passage", "provenance": {"file_id": "f-1"}}]}},
+    )
+
+    assert [finding["kind"] for finding in ledger.findings] == ["declared_text_missing"]
+    assert ledger.findings[0]["fields"] == ["summary"]
+
+
+def test_a_contract_finding_is_counted_apart_from_the_injection_findings():
+    """The finding is not only recorded: it is COUNTED, apart from the
+    taint scan's injection findings, so the run's usage record carries it
+    and a broken declaration reaches the operator instead of riding
+    inside the injection count."""
+    monitor = RunBudgetMonitor(run_budget(max_total_tokens=5000))
+    ledger = RetrievalLedger(text_fields_of=lambda _name: ("hits",), monitor=monitor)
+    ledger.record("search_knowledge", {"result": {"outcome": "success"}})
+
+    assert monitor.contract_findings == 1
+    assert monitor.injection_findings == 0
+
+
+def test_an_insufficiency_is_not_a_contract_finding():
+    """The corpus's honest "nothing served" is not a silent pass: the
+    insufficiency outcome IS the record (the ledger's own currency), so
+    no contract finding is raised on top of it."""
+    ledger = RetrievalLedger(text_fields_of=lambda _name: ("hits",))
+    ledger.record("search_knowledge", {"result": {"outcome": "insufficient_evidence", "hits": []}})
+
+    assert ledger.findings == []
+
+
+def test_an_error_envelope_is_not_a_contract_finding():
+    """A refusal is a refusal: nothing was served, so nothing passed
+    silently."""
+    ledger = RetrievalLedger(text_fields_of=lambda _name: ("hits",))
+    ledger.record("search_knowledge", {"error": {"code": "transient_failure", "message": "down"}})
+
+    assert ledger.findings == []
+
+
+def test_a_discovered_tool_that_serves_no_declared_text_is_recorded():
+    """A discovered tool's answer carries no outcome vocabulary (the MCP
+    servers speak their own shape): a declared field it does not carry
+    is exactly the silent pass the contract finding exists for."""
+    ledger = RetrievalLedger(text_fields_of=lambda _name: ("answer",))
+    ledger.record("list_slots", {"result": {"slots": [{"id": "s-1"}]}})
+
+    assert [finding["kind"] for finding in ledger.findings] == ["declared_text_missing"]
+    assert ledger.findings[0]["tool"] == "list_slots"

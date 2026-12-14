@@ -68,6 +68,7 @@ from assembly import (
     build_stateless_adapters,
     build_web_search_port,
     mcp_server_url_knob,
+    refuse_external_egress,
 )
 from auth import (
     IdentityProviderUnavailable,
@@ -279,6 +280,8 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
                 source_id=DocumentToolSource.source_id,
                 served_tool_names=DocumentToolSource.served_tool_names,
                 build=partial(DocumentToolSource.from_bundle, factory),
+                # The corpus reads stay inside the deployment.
+                egress_classes=DocumentToolSource.egress_classes,
             ),
         )
         if web_port is not None:
@@ -287,11 +290,11 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
                     source_id=WebSearchToolSource.source_id,
                     served_tool_names=WebSearchToolSource.served_tool_names,
                     build=partial(WebSearchToolSource.from_bundle, lambda context, bearer: web_port),
-                    # The source DECLARES the PII egress path it implements
-                    # (the query passes the pii-service, or the call fails
-                    # closed) — the catalog carries an open-web entry only
-                    # for a source that declares it.
-                    honours_open_web_egress=WebSearchToolSource.honours_open_web_egress,
+                    # The open-web class carries the PII egress path with
+                    # it (the query passes the pii-service, or the call
+                    # fails closed); the catalog carries an open-web entry
+                    # only for a source that declares it.
+                    egress_classes=WebSearchToolSource.egress_classes,
                 ),
             )
         # The run filesystem: the deployment's INTENT declares the source
@@ -303,6 +306,8 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
                     source_id=RunFilesystemToolSource.source_id,
                     served_tool_names=RunFilesystemToolSource.served_tool_names,
                     build=RunFilesystemToolSource.from_bundle,
+                    # The run's own scratch surface stays inside.
+                    egress_classes=RunFilesystemToolSource.egress_classes,
                 ),
             )
         if deployed_skills:
@@ -311,6 +316,8 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
                     source_id=SkillToolSource.source_id,
                     served_tool_names=SkillToolSource.served_tool_names,
                     build=partial(SkillToolSource.from_bundle, skills=deployed_skills, catalogue_text=skill_catalogue),
+                    # The deployed skill's own content stays inside.
+                    egress_classes=SkillToolSource.egress_classes,
                 ),
             )
         return sources
@@ -327,7 +334,12 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
         served_names={source.source_id: source.served_tool_names for source in sources}
         | {McpToolSource.source_id: mcp_served},
         ceiling=orchestrator_config.operation_budget,
-        egress_capable_sources=frozenset(source.source_id for source in sources if source.honours_open_web_egress),
+        egress_classes={source.source_id: source.egress_classes for source in sources}
+        # The MCP source is declared on every deployment, but its ROW is
+        # built AFTER the loader's verdict (its served names ARE the
+        # startup discovery) — so its classes reach the loader from the
+        # CLASS, the one place that owns them.
+        | {McpToolSource.source_id: McpToolSource.egress_classes},
         # The MCP source is the one source that DECLARES server-scoped
         # discovery; it is declared on every deployment, so an entry
         # naming it with an un-discovered tool costs the ENTRY (the loud
@@ -357,8 +369,17 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
             source_id=McpToolSource.source_id,
             served_tool_names=frozenset(binding.definition.name for binding in bindings),
             build=partial(McpToolSource.from_bundle, lambda: bindings),
+            # The MCP source's classes, read off its CLASS (the loader
+            # read them the same way — the row is built after the
+            # loader's verdict).
+            egress_classes=McpToolSource.egress_classes,
         ),
     )
+    # The deployment's egress gate (the assembly's): a served source that
+    # DECLARES the external class is refused here, on every deployment
+    # path — the chart's render refusal holds only where the chart
+    # deploys.
+    refuse_external_egress(sources)
     tool_source_factory = build_tool_source_factory(catalog=catalog, declared_sources=sources)
     # The approval fact, threaded from the sources' bindings as ONE map:
     # the names whose REGISTRATION carries it → the binding's DECLARED
@@ -591,6 +612,11 @@ def _mcp_bindings(env, discovery: dict[str, dict[str, dict]], catalog) -> tuple[
                     # server's search means (a retrieval). The loader
                     # refused an entry that declares none.
                     kind=entry.kind,
+                    # The DISCOVERED tool's scannable text, the same way:
+                    # only the deployment knows the shape of a server's
+                    # answer. The loader refused an entry that declares
+                    # none (an empty list says it yields none).
+                    text_fields=tuple(entry.text_fields or ()),
                 ),
                 tool=entry.tool,
                 adapter=adapter,

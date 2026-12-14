@@ -97,13 +97,12 @@ declaration): the tool settles nothing — the classifier fails closed. The
 catalog's entry model imports this, so a deployment's declaration and the
 registry's reading cannot drift.
 
-Honest scope note (2026-12-01): the kind currently has ONE reader — the
-settled-fact classifier. ``retrieval`` therefore means "settles nothing"
-today; the CITATION extraction still dispatches on the native tools' NAMES
-(their payload shapes: the hits triple, the read's provenance+content), so
-a discovered tool declared ``retrieval`` settles nothing and contributes no
-citations until the extraction learns the discovered tools' result shapes —
-a separate contract, not this slice's."""
+Honest scope note (2026-12-14): the kind still has ONE reader — the
+settled-fact classifier. The CITATION extraction reads the DECLARED text
+fields (``ToolDefinition.text_fields``) since ADR agentic-018 step 1b: a
+discovered tool whose catalog entry declares where its scannable text
+lives contributes citations and is scanned, and one that declares none
+says so explicitly."""
 
 
 @dataclass(frozen=True)
@@ -123,12 +122,22 @@ class ToolDefinition:
     declaration (the catalog entry carries it — only the deployment knows
     what a discovered tool means). An undeclared kind (``None``) settles
     no fact: the classifier fails closed.
+
+    ``text_fields`` names the result fields that carry the tool's
+    SCANNABLE text — where the retrieved content lives, declared rather
+    than inferred from the tool's name. It is not part of the
+    model-facing shape either: the retrieval channel reads it (the
+    ledger's citation candidates and the taint scan), the model never
+    sees it. A static tool's fields are its definition's; a DISCOVERED
+    tool's are the catalog entry's (only the deployment knows the shape
+    of a server's answer).
     """
 
     name: str
     description: str
     parameters: dict[str, Any]
     kind: ToolKind | None = None
+    text_fields: tuple[str, ...] = ()
 
 
 class ToolExecutor(Protocol):
@@ -227,6 +236,20 @@ class ToolRegistry:
         # view shares the same _RegisteredTool objects, so it carries the
         # declaration mechanically.
         return tool.definition.kind if tool is not None else None
+
+    def text_fields_of(self, name: str) -> tuple[str, ...]:
+        """The DECLARED text fields this name's registration carries.
+
+        The names of the result fields that carry the tool's scannable
+        text — the retrieval channel's surface (the ledger's citation
+        candidates AND the taint scan read it, so the two cannot drift).
+        The declaration rides the DEFINITION, like the kind: a static
+        tool's fields are its definition's, a discovered tool's are the
+        catalog entry's. A name the registry does not carry answers an
+        EMPTY tuple — no declaration, no scannable text.
+        """
+        tool = self._tools.get(name)
+        return tool.definition.text_fields if tool is not None else ()
 
     def definitions(self) -> tuple[dict, ...]:
         """The model-facing definitions, in the OpenAI function-tool shape.

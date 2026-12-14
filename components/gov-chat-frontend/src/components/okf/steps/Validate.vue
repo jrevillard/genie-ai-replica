@@ -25,8 +25,17 @@
         ).replace('{v}', frozenAt)
       }}
     </p>
-    <div class="okf-step-validate__health">
-      <DsHealthRing :score="healthScore" :size="'lg'" :show-label="true" :aria-label="healthAria" />
+    <!-- #2566 — the health block states the REPORT's verdict. A report
+      that never loaded states no verdict at all: the block disappears
+      and the error box below says why. -->
+    <div v-if="report" class="okf-step-validate__health">
+      <DsHealthRing
+        :score="healthRingScore"
+        :state="healthState"
+        :size="'lg'"
+        :show-label="healthVerdict"
+        :aria-label="healthAria"
+      />
       <p class="okf-step-validate__headline">{{ headline }}</p>
       <p class="okf-step-validate__count">{{ summaryLine }}</p>
     </div>
@@ -170,7 +179,17 @@
       >
         {{ loadPartialNotice }}
       </p>
-      <p v-if="validationIssues.length === 0 && !nearDupPartial && !loadPartial" class="okf-step-validate__all-clear">
+      <!-- #2586 — the load's own EVIDENCE GRADE: how much of the
+        repository the report covered. The notice above says the load was
+        partial; this says how much of it was covered. Both numbers come
+        from the report — the panel never estimates them. -->
+      <p v-if="loadGrade" class="okf-step-validate__load-grade" data-test-id="okf-validate-load-grade">
+        {{ loadGrade }}
+      </p>
+      <!-- #2566 — the all-clear is a verdict about a REPORT. A panel with
+        no report (the report never loaded, or the step has no repository
+        to read) has established nothing and states nothing. -->
+      <p v-if="report && !partialReport && validationIssues.length === 0" class="okf-step-validate__all-clear">
         {{ translate('okf.validation.headline.ok', 'Looks good. Nothing to fix.') }}
       </p>
       <ul class="okf-step-validate__issue-list">
@@ -539,6 +558,12 @@ export default {
   data() {
     return {
       report: null,
+      // The repository's whole-corpus metrics (the health score's first
+      // source). It lives in data() because the health verdict READS it:
+      // a plain instance property is not reactive, and a computed with no
+      // reactive dependency is evaluated once and cached forever — the
+      // verdict would then be frozen at the first load.
+      repoMetrics: null,
       indexFailed: [],
       frozenAt: null,
       piiConcepts: [],
@@ -697,10 +722,19 @@ export default {
       const rank = { blocker: 0, warning: 1, info: 2 };
       return issues.sort((a, b) => (rank[a.severity] ?? 1) - (rank[b.severity] ?? 1));
     },
+    // #2566 — the health score has TWO sources, and only one of them
+    // inherits the report's partiality. The server's metrics measure the
+    // WHOLE corpus (conformance + stale over the repository's concept
+    // count): neither a capped near-duplicate scan nor a partial walk
+    // changes that number, so a score read from there keeps its verdict.
+    healthFromMetrics() {
+      const m = this.repoMetrics;
+      return !!(m && typeof m.concept_count === 'number' && m.concept_count > 0);
+    },
     healthScore() {
       // Prefer server metrics when the fetch succeeded; else derive from issues.
-      const m = this._metrics;
-      if (m && typeof m.concept_count === 'number' && m.concept_count > 0) {
+      const m = this.repoMetrics;
+      if (this.healthFromMetrics) {
         const issues = (m.conformance_issue_count || 0) + (m.stale_concept_count || 0);
         return Math.max(0, Math.min(100, Math.round(100 * (1 - issues / Math.max(m.concept_count, 1)))));
       }
@@ -708,11 +742,83 @@ export default {
       const concepts = (this.draft && this.draft.concept_count) || 1;
       return Math.max(0, Math.min(100, Math.round(100 * (1 - total / Math.max(concepts, 5)))));
     },
+    // #2566 — the panel states a verdict only when the score it shows is
+    // one the report's partiality cannot weaken:
+    //  - no report at all: nothing was examined, so nothing is established
+    //    (the health block is not rendered at all);
+    //  - a score read from the server's whole-corpus metrics: the partial
+    //    report does not touch that measure, so the verdict stands;
+    //  - a score derived from the REPORT's own issue list: a partial
+    //    report makes that number an upper bound, so it carries no verdict.
+    healthVerdict() {
+      if (!this.report) return false;
+      if (this.healthFromMetrics) return true;
+      return !this.partialReport;
+    },
     healthAria() {
       // Translated (round 18, #80492) — aria labels are user-facing text.
+      // #2566 — a score with no verdict states that instead of a
+      // percentage the report does not support.
+      if (!this.healthVerdict) {
+        return this.translate('okf.validation.healthPartial', 'Health: not established — {clause}').replace(
+          '{clause}',
+          this.partialClause
+        );
+      }
+      // #2566 — a score that stands (the whole-corpus metrics) beside a
+      // PARTIAL report's issue count: the percentage measures the whole
+      // corpus, the count is what the report FOUND. The label carries the
+      // caveat with the count so the two are not read as one verdict.
+      if (this.partialReport) {
+        return this.translate('okf.validation.healthAriaPartial', 'Health: {pct} percent, {n} issue(s) — {clause}')
+          .replace('{pct}', String(this.healthScore))
+          .replace('{n}', String(this.validationIssues.length))
+          .replace('{clause}', this.partialClause);
+      }
       return this.translate('okf.validation.healthAria', 'Health: {pct} percent, {n} issue(s)')
         .replace('{pct}', String(this.healthScore))
         .replace('{n}', String(this.validationIssues.length));
+    },
+    // #2566 — a score with no verdict shows no state instead of a
+    // confident one.
+    healthState() {
+      return this.healthVerdict ? null : 'muted';
+    },
+    // #2566 — while the score carries no verdict the ring draws no fill,
+    // so no channel presents it as the repository's health.
+    healthRingScore() {
+      return this.healthVerdict ? this.healthScore : 0;
+    },
+    // #2566 — the panel carries no verdict while the report is partial.
+    // Two partialities, one rule: a capped near-dup scan and a partial
+    // load both mean "the report did not examine everything".
+    partialReport() {
+      return this.nearDupPartial || this.loadPartial;
+    },
+    // #2566 — WHY the counts are provisional. Both causes are named when
+    // both hold: the load changed the base the counts are taken over, and
+    // the capped scan may have missed near-duplicate issues.
+    partialClause() {
+      const load = this.loadPartial
+        ? this.translate(
+            'okf.validation.partialCauseLoad',
+            "the report read only some of the repository's rows, so the counts cover those rows only"
+          )
+        : '';
+      const nearDup = this.nearDupPartial
+        ? this.translate(
+            'okf.validation.partialCauseNearDup',
+            'the near-duplicate check was partial, so near-duplicate issues may be missing'
+          )
+        : '';
+      if (load && nearDup) {
+        // The join between the two clauses is text too: it is translated
+        // with them, not hardcoded in the component.
+        return this.translate('okf.validation.partialClauseBoth', '{load}, and {nearDup}')
+          .replace('{load}', load)
+          .replace('{nearDup}', nearDup);
+      }
+      return load || nearDup;
     },
     headline() {
       const blockers = this.validationIssues.filter((i) => i.severity === 'blocker').length;
@@ -743,18 +849,62 @@ export default {
       // the rows the report actually read — the draft's concept count
       // would count every unread row as clean. A server that does not say
       // how many rows it read yields 0 clean: an unknown number of rows
-      // is not a number of CLEAN rows.
+      // is not a number of CLEAN rows. #2716 — and it is not a number of
+      // IMPOSSIBLE rows either: the base is the covered count (the same
+      // number the evidence grade states), so the count can never exceed
+      // what the repository holds.
       let concepts = (this.draft && this.draft.concept_count) || 0;
       if (this.loadPartial) {
-        concepts = Number.isInteger(this.report?.rows_loaded) ? this.report.rows_loaded : 0;
+        concepts = this.rowsCovered;
       }
       const blockers = this.validationIssues.filter((i) => i.severity === 'blocker').length;
       const warnings = this.validationIssues.length - blockers;
       const clean = Math.max(0, concepts - blockers - warnings);
-      return this.translate('okf.validation.summary', '{clean} clean · {warnings} needs review · {blockers} blocking')
-        .replace('{clean}', clean)
-        .replace('{warnings}', warnings)
-        .replace('{blockers}', blockers);
+      // #2566 — a CAPPED near-dup scan can have MISSED near-duplicate
+      // issues, and a PARTIAL load leaves rows the report never read: the
+      // counts are then what the report FOUND, not what the repository
+      // holds. The line says so instead of passing the count off as the
+      // repository's verdict.
+      const line = this.partialReport
+        ? this.translate(
+            'okf.validation.summaryPartial',
+            '{clean} clean · {warnings} needs review · {blockers} blocking — {clause}'
+          ).replace('{clause}', this.partialClause)
+        : this.translate('okf.validation.summary', '{clean} clean · {warnings} needs review · {blockers} blocking');
+      return line.replace('{clean}', clean).replace('{warnings}', warnings).replace('{blockers}', blockers);
+    },
+    // #2586/#2716 — how many of the repository's ELIGIBLE rows the report
+    // covered. Two counts of different things meet here: rows_missed is
+    // the ELIGIBLE IDS the walk never read (the identity half of the
+    // server's verdict), and eligible - loaded is the ROW gap the
+    // 'duplicate_ids' case leaves (every id read, one copy of a pair
+    // dropped at a page boundary). The gap is the larger of the two. The
+    // covered count never exceeds what the repository holds — and it is
+    // the ONE number both consumers state: the evidence grade and the
+    // summary line's clean-count base, so the two can never disagree.
+    // A report that does not carry the numbers covers nothing known: 0,
+    // not an estimate.
+    rowsCovered() {
+      const loaded = this.report?.rows_loaded;
+      const eligible = this.report?.rows_eligible;
+      const missed = this.report?.rows_missed;
+      if (!Number.isInteger(loaded) || !Number.isInteger(eligible) || !Number.isInteger(missed)) return 0;
+      const gap = Math.max(missed, eligible - loaded);
+      return Math.max(0, eligible - gap);
+    },
+    // #2586 — the LOAD's evidence grade: how much of the repository the
+    // report covered. The notice says the load was partial; this says how
+    // much of it was covered. A report that does not carry the numbers
+    // states no grade — the panel never estimates.
+    loadGrade() {
+      if (!this.loadPartial) return '';
+      const eligible = this.report?.rows_eligible;
+      const missed = this.report?.rows_missed;
+      const loaded = this.report?.rows_loaded;
+      if (!Number.isInteger(loaded) || !Number.isInteger(eligible) || !Number.isInteger(missed)) return '';
+      return this.translate('okf.validation.loadGrade', 'It covered {covered} of {eligible} row(s).')
+        .replace('{covered}', String(this.rowsCovered))
+        .replace('{eligible}', String(eligible));
     },
     // The error rows from the last repo-wide re-scan — the concepts that are
     // STILL refusing the hand-off after it. Server-side pii_scan_error rides
@@ -788,7 +938,11 @@ export default {
     async refresh() {
       this.loading = true;
       this.loadError = null;
-      this._metrics = null;
+      // The metrics are NOT cleared here: the report keeps its old value
+      // until the new one arrives, and the verdict reads the same field —
+      // clearing it mid-refresh would transiently collapse a verdict the
+      // panel is about to re-establish. The assignment below covers both
+      // outcomes (the new metrics, or null on a failed fetch).
       const repoId = this.draft && this.draft.repo_id;
       if (!repoId) {
         this.loading = false;
@@ -835,7 +989,7 @@ export default {
       }
       // 3. Metrics envelope (A10): unwrap tolerantly.
       const mRaw = metrics.status === 'fulfilled' ? metrics.value : null;
-      this._metrics = (mRaw && mRaw.metrics) || mRaw || null;
+      this.repoMetrics = (mRaw && mRaw.metrics) || mRaw || null;
       this.loading = false;
       this.$emit('gate', true); // validation never blocks the hand-off (D4)
       // Review round (#2432): the rescan follow gates its settle on THIS
@@ -1790,6 +1944,13 @@ export default {
   margin: var(--space-sm) 0 0;
   color: var(--muted);
   font-size: var(--text-sm);
+}
+/* #2586 — the load's evidence grade reads as the supporting fact under
+   the partial-load notice, not as a second notice. */
+.okf-step-validate__load-grade {
+  margin: var(--space-xs) 0 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
 }
 .okf-step-validate__dedup-exact {
   display: flex;

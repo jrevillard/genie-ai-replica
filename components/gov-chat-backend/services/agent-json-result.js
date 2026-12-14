@@ -13,6 +13,7 @@ const {
   createAgentRunAttribution,
   readUpstreamBody,
   passthroughBody,
+  runRefusal503LogEvent,
   agentHttpAgent,
   agentHttpsAgent
 } = require('./agent-run-contract');
@@ -308,25 +309,11 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   if (refusal) {
     const { parsed } = await readUpstreamBody(response.data, status);
     clearDeadline();
-    // The typed 503s share the row: an unconfigured run surface, an
-    // identity-provider outage (a routine Keycloak fault, not a missing
-    // budget knob), a lane lock-path defect, and a scope that could not be
-    // derived. The log names which one the body carries — the same
-    // body-conditional split the streaming path makes. Any other body
-    // (including one that did not parse) keeps the catch-all run-surface
-    // name; the true error still rides in the logged `body`.
-    let event = refusal.event;
-    if (status === 503) {
-      const error503 = parsed?.error;
-      event =
-        error503 === 'scope_unavailable'
-          ? 'AgentJsonResult.scope_unavailable'
-          : error503 === 'identity_provider_unavailable'
-            ? 'AgentJsonResult.identity_provider_unavailable'
-            : error503 === 'lane_configuration_error'
-              ? 'AgentJsonResult.lane_configuration_error'
-              : refusal.event;
-    }
+    // The typed 503s keep their own log events, the catch-all covers the
+    // rest — the shared home's split (agent-run-contract.js), the same
+    // body-conditional classification the streaming path makes. When the
+    // body parsed, the true error rides in the logged `body`.
+    const event = status === 503 ? runRefusal503LogEvent('AgentJsonResult', refusal.event, parsed) : refusal.event;
     logger.warn(event, { queryId, body: parsed });
     const headersOut = {};
     if (status === 429 && response.headers?.['retry-after'] !== undefined) {

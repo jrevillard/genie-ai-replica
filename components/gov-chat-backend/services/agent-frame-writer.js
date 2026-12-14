@@ -14,6 +14,7 @@ const {
   createAgentRunAttribution,
   readUpstreamBody,
   passthroughBody,
+  runRefusal503LogEvent,
   agentHttpAgent,
   agentHttpsAgent,
   _internals: contractInternals
@@ -500,23 +501,11 @@ async function proxyAgentRun({
     if (parsed === CLIENT_GONE) {
       return;
     }
-    // The typed 503s: an unconfigured run surface, an identity-provider
-    // outage (a routine Keycloak fault, not a missing budget knob), a lane
-    // lock-path defect, and a scope that could not be derived. The log
-    // names which one the body carries — decided on the body's `error`
-    // field, never a second status code. Any other body (including one
-    // that did not parse) keeps the catch-all run-surface name; the true
-    // error still rides in the logged `body`.
-    const error503 = parsed?.error;
-    const event503 =
-      error503 === 'scope_unavailable'
-        ? 'AgentFrameWriter.scope_unavailable'
-        : error503 === 'identity_provider_unavailable'
-          ? 'AgentFrameWriter.identity_provider_unavailable'
-          : error503 === 'lane_configuration_error'
-            ? 'AgentFrameWriter.lane_configuration_error'
-            : 'AgentFrameWriter.run_surface_unconfigured';
-    logger.warn(event503, {
+    // The typed 503s keep their own log events, the catch-all covers the
+    // rest — ONE home for the split (agent-run-contract.js), so the same
+    // body classifies the same way on both consumers. When the body parsed,
+    // the true error rides in the logged `body`.
+    logger.warn(runRefusal503LogEvent('AgentFrameWriter', 'AgentFrameWriter.run_surface_unconfigured', parsed), {
       queryId,
       body: parsed
     });

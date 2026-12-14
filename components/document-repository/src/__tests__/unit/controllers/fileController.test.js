@@ -720,6 +720,103 @@ describe('fileController', () => {
       expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: false, error: 'Validation error' }));
       expect(spy).not.toHaveBeenCalled();
     });
+
+    // --- #1019: a busy dataprep (429) is TRANSIENT — the batch absorbs it ---
+    describe('busy-dataprep retry (#1019)', () => {
+      const busy429 = () => {
+        const e = new Error('Request failed with status code 429');
+        e.response = { status: 429 };
+        return e;
+      };
+
+      beforeEach(() => {
+        process.env.DOC_REPO_INGEST_BUSY_RETRIES = '3';
+        process.env.DOC_REPO_INGEST_BUSY_BASE_MS = '2000';
+        jest.spyOn(fileController, '_sleep').mockResolvedValue();
+      });
+
+      it('absorbs a busy dataprep: the file is retried and succeeds once a slot frees', async () => {
+        const impl = jest
+          .spyOn(fileController, '_ingestFileById')
+          .mockRejectedValueOnce(busy429())
+          .mockResolvedValue({ success: true });
+
+        await fileController.ingestMultipleFiles(req, res);
+
+        // f1: 429 + retry, f2: first try — 3 attempts across the batch
+        expect(impl).toHaveBeenCalledTimes(3);
+        expect(res.status).toHaveBeenCalledWith(207);
+        expect(res.json).toHaveBeenCalledWith(
+          expect.objectContaining({
+            success: true,
+            successCount: 2,
+            results: expect.arrayContaining([expect.objectContaining({ fileId: 'f1', success: true, busyRetries: 1 })])
+          })
+        );
+      });
+
+      it('gives up after the bounded attempts: the row fails, the file stays Pending', async () => {
+        // f1 is busy for every attempt; f2 succeeds first try
+        const impl = jest.spyOn(fileController, '_ingestFileById').mockImplementation(async (id) => {
+          if (id === 'f1') throw busy429();
+          return { success: true };
+        });
+
+        await fileController.ingestMultipleFiles(req, res);
+
+        // f1: initial attempt + 3 retries, f2: first try — 5 across the batch
+        expect(impl).toHaveBeenCalledTimes(5);
+        expect(res.json).toHaveBeenCalledWith(
+          expect.objectContaining({
+            success: true, // f2 still succeeds
+            successCount: 1,
+            failureCount: 1,
+            results: expect.arrayContaining([
+              expect.objectContaining({
+                fileId: 'f1',
+                success: false,
+                busyRetries: 3,
+                error: expect.stringMatching(/429|busy/i)
+              })
+            ])
+          })
+        );
+        expect(fileController._sleep).toHaveBeenCalledTimes(3);
+      });
+
+      it('never retries a non-busy failure', async () => {
+        // f1 fails with a 500 (not transient), f2 succeeds — f1 must not be retried
+        const impl = jest.spyOn(fileController, '_ingestFileById').mockImplementation(async (id) => {
+          if (id === 'f1') {
+            throw Object.assign(new Error('boom'), { response: { status: 500 } });
+          }
+          return { success: true };
+        });
+
+        await fileController.ingestMultipleFiles(req, res);
+
+        expect(impl).toHaveBeenCalledTimes(2); // f1 once, f2 once
+        expect(fileController._sleep).not.toHaveBeenCalled();
+        expect(res.json).toHaveBeenCalledWith(
+          expect.objectContaining({
+            results: expect.arrayContaining([expect.objectContaining({ fileId: 'f1', success: false, error: 'boom' })])
+          })
+        );
+      });
+
+      it('backs off exponentially: 2s then 4s', async () => {
+        jest
+          .spyOn(fileController, '_ingestFileById')
+          .mockRejectedValueOnce(busy429())
+          .mockRejectedValueOnce(busy429())
+          .mockResolvedValue({ success: true });
+
+        await fileController.ingestMultipleFiles(req, res);
+
+        expect(fileController._sleep).toHaveBeenNthCalledWith(1, 2000);
+        expect(fileController._sleep).toHaveBeenNthCalledWith(2, 4000);
+      });
+    });
   });
 
   describe('retractMultipleFiles (batch HTTP handler)', () => {

@@ -177,6 +177,14 @@ max_cosine, proposal}` — where `max_cosine` is always MEASURED (the run's reco
 - **THIRD_PARTY.md states the real licence posture**: ArangoDB's BSL 1.1 + Community License terms, the Redis re-licence, the previously undocumented Grafana (AGPL-3.0, unmodified upstream container), VictoriaMetrics stack and OTel collector (Apache-2.0), busybox (GPL-2.0-only) and certbot (MPL-2.0) containers, the fat-lock-only html2text (GPL-3.0), gensim (LGPL-2.1-only) and NVIDIA CUDA wheels (proprietary), and the PyMuPDF removal; the stale MongoDB and Konga entries are gone.
 
 ### Fixed
+- **A batch ingest no longer reports failures just because dataprep was busy** (#1019). Submitting
+  several files at once while an ingest was running used to fail every file after the first with a
+  dataprep 429 — the files were healthy, the machine was busy. The batch handler now retries a busy
+  submission with exponential backoff (2s doubling, 30s cap, 5 attempts by default — both tunable
+  via `DOC_REPO_INGEST_BUSY_RETRIES` / `DOC_REPO_INGEST_BUSY_BASE_MS`), logs each retry to the
+  ingestion log, and reports the retry count per row (`busyRetries`). A row still busy after the
+  last attempt reports the 429 with its count; the file stays Pending either way. Single-file
+  ingest keeps its immediate-429 contract.
 - **The sidebar folders panel's conversation rows can no longer inherit a retired row's state** (#382).
   The rows rendered with no key at all, so when the filtered list changed composition (a search
   narrowing, a delete) Flutter could reuse the previous row's Element for a DIFFERENT conversation

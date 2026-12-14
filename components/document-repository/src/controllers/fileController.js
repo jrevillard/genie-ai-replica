@@ -1468,6 +1468,58 @@ class FileController {
     }
   }
 
+  // --- #1019: a busy dataprep (429) is TRANSIENT — the batch absorbs it ---
+  // The ingest slot gate answers 429 only when every slot is busy. Inside a
+  // BATCH submission that is not a file failure: the file is healthy, the
+  // machine is just busy. The batch retries with exponential backoff so a
+  // tight burst no longer reports failureCount N-1 — the delay bounds keep a
+  // pathological venue from hanging the request forever, and a row that is
+  // STILL busy after the last attempt reports the 429 with its retry count.
+  // Single-file ingest keeps its immediate-429 contract (the UI tells the
+  // operator to wait; a one-file submit should not hang on a long holdout).
+  _ingestBusyAttempts() {
+    const n = parseInt(process.env.DOC_REPO_INGEST_BUSY_RETRIES, 10);
+    return Number.isInteger(n) && n >= 0 ? n : 5;
+  }
+
+  _ingestBusyBaseMs() {
+    const n = parseInt(process.env.DOC_REPO_INGEST_BUSY_BASE_MS, 10);
+    return Number.isInteger(n) && n >= 0 ? n : 2000;
+  }
+
+  /** Injectable sleep — tests stub this; production waits the real delay. */
+  _sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  async _ingestFileByIdWithBusyRetry(fileId, chunkOverlap) {
+    const maxRetries = this._ingestBusyAttempts();
+    const baseMs = this._ingestBusyBaseMs();
+    let attempt = 0;
+    for (;;) {
+      try {
+        const result = await this._ingestFileById(fileId, chunkOverlap);
+        return attempt > 0 ? { ...result, busyRetries: attempt } : result;
+      } catch (err) {
+        const busy = err && err.response && err.response.status === 429;
+        if (!busy || attempt >= maxRetries) {
+          if (busy && attempt > 0) err.busyRetries = attempt;
+          throw err;
+        }
+        const delay = Math.min(baseMs * Math.pow(2, attempt), 30000);
+        attempt += 1;
+        logger.warn(
+          `[FILE-CONTROLLER] dataprep busy (429) for ${fileId} — retry ${attempt}/${maxRetries} in ${delay}ms (#1019)`
+        );
+        await this._writeIngestionLog(
+          fileId,
+          'INFO',
+          `dataprep busy (429) — retry ${attempt}/${maxRetries} in ${delay}ms`
+        );
+        await this._sleep(delay);
+      }
+    }
+  }
   /** Transition a file to 'Ingestion Error' + write an ingestion-log entry (state machine). */
   async _markIngestFailure(fileId, file, detail) {
     try {
@@ -1763,7 +1815,7 @@ class FileController {
       const results = [];
       for (const fileId of fileIds) {
         try {
-          const result = await this._ingestFileById(fileId, batchOverlap);
+          const result = await this._ingestFileByIdWithBusyRetry(fileId, batchOverlap);
           results.push({ fileId, ...result });
         } catch (error) {
           // A duplicate (dataprep's 409 idempotency guard) is not an ingest
@@ -1774,7 +1826,12 @@ class FileController {
           results.push(
             error.ingestAlreadyRunning
               ? { fileId, success: true, duplicate: true, message: 'An ingest for this file is already running.' }
-              : { fileId, success: false, error: error.message }
+              : {
+                  fileId,
+                  success: false,
+                  error: error.message,
+                  ...(error.busyRetries != null ? { busyRetries: error.busyRetries } : {})
+                }
           );
         }
       }

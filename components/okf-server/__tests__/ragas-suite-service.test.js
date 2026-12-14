@@ -50,7 +50,28 @@ const repositoryService = require('../services/repository-service');
 const headTestService = require('../services/head-test-service');
 const { __mockDb } = require('../shared-lib/db-connection-service');
 const runLease = require('../lib/run-lease');
-const { canonicalPredicate, candidateFilter, requireProjection } = require('./mocks/lease-predicate');
+const { canonicalClauseSet, wholeFilter, legLocator, requireProjection } = require('./mocks/lease-predicate');
+
+// The sweep legs are identified by WHAT they select, not by how the
+// statement spells it: one locator for the run leg, one for the explain
+// leg, used by the mock's dispatcher and by the pins.
+//
+// The locator names the kind AND the RUNNING status — the sweep's own
+// shape — and reads the CLAUSES the statement states them in. A locator
+// that named only the kind would also match the run listing (status
+// 'done'), the explain lookup (payload.run_key) and the delete cascade
+// (single-quoted kind), and the mock would answer those with the sweep's
+// rows.
+//
+// The clause is what keeps the locator and the comparator in step: the
+// canonical form treats a conjunction re-split across two FILTER clauses
+// as the SAME predicate, so the locator must find that statement too,
+// and a mention that is not a clause at all (inside a RETURN projection)
+// is not a leg. The connective and the conjunct order carry no meaning
+// either: a behaviour-preserving rewrite of the production read must not
+// turn the suite red.
+const RUN_LEG = legLocator('ragas_run');
+const EXPLAIN_LEG = legLocator('ragas_explain');
 
 function llmResponse(obj) {
   return { data: { choices: [{ message: { content: JSON.stringify(obj) } }] } };
@@ -85,6 +106,27 @@ function sidecarDown() {
   const err = new Error('connect ECONNREFUSED');
   err.cause = new Error('connect ECONNREFUSED');
   return Promise.reject(err);
+}
+
+/**
+ * Program the boot sweep's two reads BY THE KIND they select. The order
+ * in which the two reads are issued is not part of the contract (the legs
+ * are independent), so a mock keyed on the call order would refuse a
+ * legitimate reorder.
+ *
+ * @param {object[]} runRows the rows the RUN read returns
+ * @param {object[]} explainRows the rows the EXPLAIN read returns
+ */
+function programSweepReads(runRows, explainRows) {
+  const previous = __mockDb.query.getMockImplementation();
+  __mockDb.query.mockImplementation(async (aql, bind) => {
+    const text = String(aql);
+    if (RUN_LEG.test(text)) return { all: async () => runRows };
+    if (EXPLAIN_LEG.test(text)) return { all: async () => explainRows };
+    // A statement this mock does not model is the DEFAULT dispatcher's
+    // business: answering [] would model a sweep that reads nothing else.
+    return previous ? previous(aql, bind) : { all: async () => [] };
+  });
 }
 
 beforeEach(() => {
@@ -149,6 +191,15 @@ beforeEach(() => {
           }
         })
       );
+    if (u.includes('/jobs/j-sweep-live'))
+      return Promise.resolve(okJson({ job_id: 'j-sweep-live', kind: 'evaluate', status: 'running' }));
+    if (u.includes('/jobs/j-sweep-gone')) {
+      // The sidecar ANSWERS: it does not have this job. The production path
+      // treats every failure alike — an unreachable sidecar and an unknown
+      // job both read as "not live" — so this branch cannot be told apart
+      // from a rejection here (#2689 tracks that).
+      return Promise.resolve({ ok: false, status: 404, json: async () => ({ detail: 'job not found' }) });
+    }
     if (u.includes('/xlsx/')) return Promise.resolve(okJson({}));
     return Promise.reject(new Error(`unexpected fetch ${u}`));
   });
@@ -1466,19 +1517,72 @@ describe('explain', () => {
     // The sweep's READ decides which docs the lease judgement applies to:
     // a read that also returned the terminal ones would let the sweep
     // overwrite a finished run or explain.
+    //
+    // Each read is located by the KIND it selects: the ORDER in which the
+    // two reads are issued is not part of the contract (the legs are
+    // independent), so a pin on it would refuse a legitimate reorder.
+    // WHICH read each leg issues IS part of the contract — the effect test
+    // below pins it.
     __mockDb.query.mockResolvedValue({ all: async () => [] });
     await svc.sweepInterruptedRuns();
     const statements = __mockDb.query.mock.calls.map((call) => String(call[0]));
-    const runRead = statements.find((text) => text.includes('"ragas_run"'));
-    const explainRead = statements.find((text) => text.includes('"ragas_explain"'));
+    // The LOCATOR is quote-agnostic (the statement's semantics do not depend on
+    // ' vs "); the pinned predicate below is compared CANONICALLY, so its
+    // clause order and AND vs && carry no meaning. Its QUOTE style does: the
+    // canonical form compares every atom verbatim, so a requoted clause reads
+    // as a different contract (#2673 tracks the quote normalisation).
+    const runRead = statements.find((text) => RUN_LEG.test(text));
+    const explainRead = statements.find((text) => EXPLAIN_LEG.test(text));
     expect(runRead).toBeDefined();
     expect(explainRead).toBeDefined();
-    expect(canonicalPredicate(candidateFilter(runRead))).toBe(
-      canonicalPredicate('FILTER d.kind == "ragas_run" AND d.status == "running"')
+    expect(wholeFilter(runRead)).toBe(canonicalClauseSet('FILTER d.kind == "ragas_run" AND d.status == "running"'));
+    expect(wholeFilter(explainRead)).toBe(
+      canonicalClauseSet('FILTER d.kind == "ragas_explain" AND d.status == "running"')
     );
-    expect(canonicalPredicate(candidateFilter(explainRead))).toBe(
-      canonicalPredicate('FILTER d.kind == "ragas_explain" AND d.status == "running"')
-    );
+  });
+
+  it('#2482 — the boot sweep feeds each leg its OWN rows (each row is reaped by the leg that owns it)', async () => {
+    // The two legs are DIFFERENT loops: the run leg alone consults the
+    // sidecar job's liveness. The mock answers the question each
+    // statement asks — the run leg's read returns the run docs, the
+    // explain leg's read the explain docs — so the doc each leg REAPS
+    // says which leg consumed which rows. A pin located by the
+    // statements' TEXT cannot say that: swapping the two statements left
+    // every pin green, and the run leg's liveness check became vacuous.
+    await __mockDb.collection('okf_head_test_runs').save({
+      _key: 'rr-leg',
+      repo_id: 'me',
+      suite_key: 's1',
+      kind: 'ragas_run',
+      status: 'running',
+      created_at: new Date().toISOString(),
+      payload: {}
+    });
+    await __mockDb.collection('okf_head_test_runs').save({
+      _key: 'rx-leg',
+      repo_id: 'me',
+      suite_key: 's1',
+      kind: 'ragas_explain',
+      status: 'running',
+      created_at: new Date().toISOString(),
+      payload: { run_key: 'rr-leg' }
+    });
+    // The run row carries NO live sidecar job, so the run leg REAPS it:
+    // a row the sidecar still reports as running is SPARED — that is the
+    // sidecar's branch, and the test below owns it. Sparing it here would
+    // leave the run leg's half of this test with nothing to detect: a run
+    // leg that consumed nothing at all would leave the row untouched.
+    programSweepReads([{ _key: 'rr-leg', suite_key: 's1' }], [{ _key: 'rx-leg', suite_key: 's1' }]);
+    await svc.sweepInterruptedRuns();
+    // The RUN leg consumed the run row and reaped it — and the error
+    // vocabulary names the leg that reaped it.
+    const run = __mockDb._stores['okf_head_test_runs']['rr-leg'];
+    expect(run.status).toBe('failed');
+    expect(run.error && run.error.code).toBe('RUN_INTERRUPTED');
+    // The EXPLAIN leg consumed the explain row and reaped it.
+    const explain = __mockDb._stores['okf_head_test_runs']['rx-leg'];
+    expect(explain.status).toBe('failed');
+    expect(explain.error && explain.error.code).toBe('EXPLAIN_INTERRUPTED');
   });
 
   it('the boot SWEEP repairs an orphaned running explain doc — storage heals once at restart', async () => {
@@ -1495,8 +1599,7 @@ describe('explain', () => {
     // The sweep asks two queries (ragas_run orphans, then ragas_explain
     // orphans); the mock answers filtered queries with [] by default, so
     // both are programmed: no run orphans, one explain orphan.
-    __mockDb.query.mockResolvedValueOnce({ all: async () => [] });
-    __mockDb.query.mockResolvedValueOnce({ all: async () => [{ _key: 'rx-orphan-1', suite_key }] });
+    programSweepReads([], [{ _key: 'rx-orphan-1', suite_key }]);
     await svc.sweepInterruptedRuns();
     const healed = await __mockDb.collection('okf_head_test_runs').document('rx-orphan-1');
     expect(healed.status).toBe('failed');
@@ -1529,10 +1632,7 @@ describe('explain', () => {
         liveness: FRESH_FOREIGN(),
         payload: {}
       });
-      __mockDb.query.mockResolvedValueOnce({
-        all: async () => [{ _key: 'rr-peer-live', suite_key: 's1', liveness: FRESH_FOREIGN() }]
-      });
-      __mockDb.query.mockResolvedValueOnce({ all: async () => [] });
+      programSweepReads([{ _key: 'rr-peer-live', suite_key: 's1', liveness: FRESH_FOREIGN() }], []);
       await svc.sweepInterruptedRuns();
       // The doc was never rewritten — the sweep left the peer's run alone.
       expect(__mockDb._stores['okf_head_test_runs']['rr-peer-live'].status).toBe('running');
@@ -1549,10 +1649,7 @@ describe('explain', () => {
         liveness: FRESH_FOREIGN(),
         payload: { run_key: 'rr-peer-live' }
       });
-      __mockDb.query.mockResolvedValueOnce({ all: async () => [] });
-      __mockDb.query.mockResolvedValueOnce({
-        all: async () => [{ _key: 'rx-peer-live', suite_key: 's1', liveness: FRESH_FOREIGN() }]
-      });
+      programSweepReads([], [{ _key: 'rx-peer-live', suite_key: 's1', liveness: FRESH_FOREIGN() }]);
       await svc.sweepInterruptedRuns();
       expect(__mockDb._stores['okf_head_test_runs']['rx-peer-live'].status).toBe('running');
     });
@@ -1568,14 +1665,54 @@ describe('explain', () => {
         liveness: STALE_FOREIGN(),
         payload: {}
       });
-      __mockDb.query.mockResolvedValueOnce({
-        all: async () => [{ _key: 'rr-peer-dead', suite_key: 's1', liveness: STALE_FOREIGN() }]
-      });
-      __mockDb.query.mockResolvedValueOnce({ all: async () => [] });
+      programSweepReads([{ _key: 'rr-peer-dead', suite_key: 's1', liveness: STALE_FOREIGN() }], []);
       await svc.sweepInterruptedRuns();
       expect(__mockDb._stores['okf_head_test_runs']['rr-peer-dead'].status).toBe('failed');
       // A terminal doc carries NO lease (#2482).
       expect(__mockDb._stores['okf_head_test_runs']['rr-peer-dead'].liveness).toBeNull();
+    });
+
+    it('#2482 — the boot sweep SKIPS a run whose SIDECAR job is still running (the sidecar is the authority)', async () => {
+      // The lease is okf-server's; the SIDE-CAR job is the worker's. A run
+      // whose sidecar job is still running must survive the sweep: its
+      // judge leg keeps paying the GPU, and failing the doc would report a
+      // LIVE run as interrupted. The doc carries NO lease — the sidecar
+      // probe is the only thing that can spare it.
+      await __mockDb.collection('okf_head_test_runs').save({
+        _key: 'rr-sidecar-live',
+        repo_id: 'me',
+        suite_key: 's1',
+        kind: 'ragas_run',
+        status: 'running',
+        created_at: new Date().toISOString(),
+        sidecar_job_id: 'j-sweep-live',
+        payload: {}
+      });
+      // The positive control: a run whose sidecar job is GONE (the
+      // sidecar does not know it) must be reaped. Without it, a sweep
+      // that aborted before it reached the rows would leave the live run
+      // 'running' and this test would pass.
+      await __mockDb.collection('okf_head_test_runs').save({
+        _key: 'rr-sidecar-gone',
+        repo_id: 'me',
+        suite_key: 's1',
+        kind: 'ragas_run',
+        status: 'running',
+        created_at: new Date().toISOString(),
+        sidecar_job_id: 'j-sweep-gone',
+        payload: {}
+      });
+      programSweepReads(
+        [
+          { _key: 'rr-sidecar-live', suite_key: 's1', sidecar_job_id: 'j-sweep-live' },
+          { _key: 'rr-sidecar-gone', suite_key: 's1', sidecar_job_id: 'j-sweep-gone' }
+        ],
+        []
+      );
+      await svc.sweepInterruptedRuns();
+      expect(__mockDb._stores['okf_head_test_runs']['rr-sidecar-live'].status).toBe('running');
+      // The sweep RAN and reached the rows.
+      expect(__mockDb._stores['okf_head_test_runs']['rr-sidecar-gone'].status).toBe('failed');
     });
 
     it('#2482 — the run STAMPS the lease (a peer can see this replica holds it)', async () => {
@@ -1618,8 +1755,12 @@ describe('explain', () => {
       } finally {
         __mockDb.query.mockImplementation(prev || (() => Promise.resolve({ all: async () => [] })));
       }
-      const runSweep = calls.find((c) => c.includes('d.kind == "ragas_run"'));
-      const explainSweep = calls.find((c) => c.includes('d.kind == "ragas_explain"'));
+      // Each sweep read is located by the KIND it selects — the read
+      // order is not part of the contract.
+      const runSweep = calls.find((c) => RUN_LEG.test(c));
+      const explainSweep = calls.find((c) => EXPLAIN_LEG.test(c));
+      expect(runSweep).toBeDefined();
+      expect(explainSweep).toBeDefined();
       // The projection is the sweep's ONLY way to see the lease (it has no
       // re-read guard, unlike the head-suite's): a projected field that is
       // RENAMED is a field the sweep does not see, and every peer-held run

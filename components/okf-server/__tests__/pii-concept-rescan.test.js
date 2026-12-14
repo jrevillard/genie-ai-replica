@@ -404,16 +404,31 @@ describe('repo-wide CONCEPT PII rescan (the pii_state=error unblock)', () => {
     // mock cannot evaluate AQL), and it REFUSES a statement that lost the
     // lease predicate — so the sweep's own error handling cannot hide a
     // regression behind a green count.
+    /**
+     * The sweep's own shape: the statement that filters the running scans
+     * and updates them. The lease heartbeat's statements touch the same
+     * collection, and the failure vocabulary is outside the contract.
+     */
+    function isSweepStatement(text) {
+      return text.includes('d.status') && text.includes('UPDATE');
+    }
+
     function programLeaseAwareSweep() {
       mockDb.query.mockImplementation(async (q, bind) => {
         const text = typeof q === 'string' ? q : q && q.query ? String(q.query) : '';
-        if (!text.includes('PII_SCAN_INTERRUPTED')) return { all: async () => [] };
+        // The sweep is keyed on its SHAPE: the statement that filters the
+        // running scans AND updates them. Not on the collection (the lease
+        // heartbeat's statements touch the same one) and not on the error
+        // vocabulary (a renamed failure code is outside the pinned
+        // contract, and keying on it would silently stop the contract
+        // check).
+        if (!isSweepStatement(text)) return { all: async () => [] };
         // The statement's contract: the records it may touch, the lease
         // predicate that exempts the ones a live holder still owns, and
         // the payload it writes. A clause that is present but inert
         // (negated), reconnected (|| -> &&) or added changes what the
         // sweep reaps — and a needle check is satisfied by all of them.
-        requireCandidateFilter(text, "FILTER d.status == 'running'", 'boot sweep');
+        requireCandidateFilter(text, "FILTER d.status == 'running'", 'boot sweep', 'd.liveness');
         requireLeasePredicate(
           text,
           'd.liveness',
@@ -469,19 +484,21 @@ describe('repo-wide CONCEPT PII rescan (the pii_state=error unblock)', () => {
       expect(mockDb._stores.okf_pii_scan_runs.orphan.liveness).toBeNull();
     });
 
-    it('#2482 — the sweep statement carries the lease predicate and a past cutoff', async () => {
+    it('#2482 — the sweep binds a cutoff that is already in the PAST', async () => {
+      // The lease-aware mock: the statement's contract is checked
+      // CANONICALLY here (the clause set it states), not by needles.
+      programLeaseAwareSweep();
       await piiService.sweepInterruptedScans();
-      const [statement, params] = mockDb.query.mock.calls.find((call) =>
-        String(call[0]).includes('PII_SCAN_INTERRUPTED')
-      );
-      expect(String(statement)).toContain('d.liveness');
-      expect(String(statement)).toContain('@staleBefore');
-      // The rule is the AGE, not whose the lease looks: a container
-      // restarted in the same pod has the same hostname:pid, so an
-      // own-instance clause would protect its predecessor's strand.
-      expect(String(statement)).toContain('d.liveness.at <= @staleBefore');
-      expect(String(statement)).not.toContain('d.liveness.instance != @instance');
-      // The cutoff is a real instant, in the past.
+      const call = mockDb.query.mock.calls.find((c) => isSweepStatement(String(c[0])));
+      expect(call).toBeDefined();
+      const [, params] = call;
+      // The cutoff is a real instant, in the past: a cutoff in the future
+      // would spare every stale scan.
+      //
+      // The statement's CONTRACT is checked here — the lease-aware mock
+      // refuses a statement whose candidate filter, lease predicate or
+      // lease payload moved. What the contract never covered is the BIND:
+      // the value the cutoff carries.
       expect(Date.parse(params.staleBefore)).toBeLessThan(Date.now());
     });
   });

@@ -395,9 +395,11 @@ def test_empty_internal_url_env_behaves_like_unset(monkeypatch):
 
     from chatqna import keycloak_token_validator as v
 
-    # reload() re-executes the module: snapshot what the rest of the suite
-    # imported and put the module back under the ambient env before leaving,
-    # so tests collected after this one see the same module object state.
+    # reload() re-executes the module: snapshot the env-derived global and
+    # put the module back under the ambient env before leaving. The reload
+    # rebuilds the module's objects (the exception class among them); every
+    # reference in the suite resolves at run time, so only the env-derived
+    # global needs restoring.
     saved = v.KEYCLOAK_INTERNAL_URL
     try:
         monkeypatch.setenv("KEYCLOAK_INTERNAL_URL", "")

@@ -84,16 +84,16 @@ _QUERY_PARAMETERS = {
     "required": ["query"],
 }
 
+# The egress classes a source may DECLARE it implements (ADR
+# agentic-018 T7): where a tool's call leaves the deployment. ``internal``
+# stays inside, ``open_web`` leaves through the web (the query passes the
+# pii-service first — the Server-Side Tools rule), ``external`` leaves for
+# a named third party — a class no pack declares yet, so the loader
+# refuses it outright. ONE home: the sources declare their classes here
+# and the host's loader reads the same vocabulary.
 EGRESS_INTERNAL = "internal"
 EGRESS_OPEN_WEB = "open_web"
 EGRESS_EXTERNAL = "external"
-"""The egress classes a source may DECLARE it implements (ADR
-agentic-018 T7): where a tool's call leaves the deployment. ``internal``
-stays inside, ``open_web`` leaves through the web (the query passes the
-pii-service first — the Server-Side Tools rule), ``external`` leaves for
-a named third party — a class no pack declares yet, so the loader
-refuses it outright. ONE home: the sources declare their classes here
-and the host's loader reads the same vocabulary."""
 
 
 SEARCH_KNOWLEDGE_DEFINITION = ToolDefinition(

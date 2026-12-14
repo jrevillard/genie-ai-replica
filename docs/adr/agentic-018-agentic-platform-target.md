@@ -471,6 +471,30 @@ shared vocabulary owns is the FLOOR — a window is never shorter than two of it
 whatever the numbers say. The knobs are read from the environment, but no deployment surface
 exposes them yet (the same state as the head-suite's pair); the plumbing is filed as #2630.
 
+*State (2026-12-14, issue #2629).* The unbounded surface the #2486 exemption left is bounded
+again — by a budget of the derivation's OWN, not by the surface's, and NOT by a second
+IP-keyed bucket (that is the shape that died in #2486). okf-server counts
+`GET /api/okf/authz/graphs` against a dedicated limiter mounted on the route AFTER the
+authentication (`middleware/derivation-rate-limit.js`; `OKF_AUTHZ_RATE_LIMIT_MAX`, default
+20000 requests per CALLER per 15 minutes per POD — the store is one process's memory, so N
+replicas allow N x the number; any value that reduces numerically to 0 disables
+it — compose carries the passthrough, the Ansible `env.j2` emits it). It counts only
+AUTHENTICATED spend — a tokenless (or unverifiable-bearer) request is a plain 401 with no
+crypto and never spends anything — and keys on the VERIFIED SUBJECT, so each caller carries
+its own ceiling and the fleet's aggregate allowance scales with its callers: one abusive
+consumer is capped alone, its peers untouched, and no caller can spend another's budget.
+Two residuals are NAMED, not solved, both the #2486 exemption's own pre-existing exposure:
+the derivation-shaped requests the auth gate refuses WITH a bearer present still pay a JWT
+verification each, and that work stays unbounded here (counting refused spend would hand a
+tokenless flood the starvation lever back); and the write surfaces' own per-IP budget stays
+per-pod, not fleet-wide. The default is orders of magnitude above once-per-run derivation
+traffic and an order of magnitude below what one caller can drive sustained — a ceiling
+against abuse, never a shaper of a legitimate run. The MEASURED ceiling stays the venue
+run's to take: the probe must run with the budget disabled (`OKF_AUTHZ_RATE_LIMIT_MAX=0`),
+or its census measures the budget instead of the resolver. On the chart path the knob is
+not wired yet — the raw-capacity measurement on a chart venue needs the chart to carry the
+variable (#2726).
+
 **T18 — The scope default stays `open` (ruling R4).** `OKF_SCOPE_MODE` defaults to `open` — a
 recorded product decision (`components/okf-server/services/scope-authz-service.js:19`) — and
 stays there: self-registration is on by default (`values.yaml:518`), a self-registering user

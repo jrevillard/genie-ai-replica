@@ -49,8 +49,18 @@ test.describe('narrow-viewport drawers (#2233)', () => {
           { timeout: 5000 }
         )
         .toBeGreaterThan(200); // the SHEET (min(100%, 480px)), not the peek strip
-      const leftBox = await leftPanel.boundingBox();
-      expect(leftBox.x).toBeGreaterThanOrEqual(0);
+      // The width is constant through the slide, so it settles first: the
+      // position is what must still converge (the 0.3s transform). Poll it
+      // rather than reading once mid-transition.
+      await expect
+        .poll(
+          async () => {
+            const box = await leftPanel.boundingBox();
+            return box ? Math.round(box.x) : -999;
+          },
+          { timeout: 5000 }
+        )
+        .toBeGreaterThanOrEqual(0);
 
       // ...and closes back to the peek.
       await leftButton.click();
@@ -75,9 +85,19 @@ test.describe('narrow-viewport drawers (#2233)', () => {
           { timeout: 5000 }
         )
         .toBeGreaterThan(200);
+      // Same convergence: the sheet's right edge must settle inside the
+      // viewport (it starts one width past it and slides in over 0.3s).
+      await expect
+        .poll(
+          async () => {
+            const box = await rightPanel.boundingBox();
+            return box ? Math.round(box.x + box.width) : 9999;
+          },
+          { timeout: 5000 }
+        )
+        .toBeLessThanOrEqual(NARROW.width);
       const rightBox = await rightPanel.boundingBox();
       expect(rightBox.x).toBeLessThan(NARROW.width);
-      expect(rightBox.x + rightBox.width).toBeLessThanOrEqual(NARROW.width);
 
       // ...and closes back to its peek.
       await rightButton.click();

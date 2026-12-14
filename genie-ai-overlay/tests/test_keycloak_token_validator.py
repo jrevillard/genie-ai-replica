@@ -769,12 +769,12 @@ async def test_a_present_but_unusable_answer_never_replaces_the_cached_set():
 
 
 @pytest.mark.asyncio
-async def test_an_unusable_answer_keeps_the_set_unconfirmed_through_a_later_transport_failure():
+async def test_an_unusable_answer_keeps_the_set_unconfirmed_past_the_failure_window():
     """#2704, the bookkeeping: an answer carrying no usable key must NOT
     read as a confirmation the way a usable commit does — after it, the
     stale set is UNCONFIRMED, and a kid miss stays the typed outage even
-    once the failure window lapses. Neither the unusable answer nor a later
-    transport failure made the realm's current key set known."""
+    once the failure window lapses. The realm's current key set stays
+    unknown: nothing answered usable, so nothing confirmed the set."""
     import chatqna.keycloak_token_validator as v
 
     keys = [{"kid": "abc", "kty": "RSA"}]

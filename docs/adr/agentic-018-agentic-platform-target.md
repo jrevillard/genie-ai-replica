@@ -164,7 +164,7 @@ published.* CI continues to promote all three variants; no lane changes.
 **R7 — Inbound PII** (T9). *Accepted risk, or a fail-soft scan on web results?*
 **Accepted risk, with its review trigger replaced.** The review is due at the first activation
 of `AGENT_WEB_SEARCH_ENABLED` or `AGENT_MEMORY_ENABLED` — memory already stores the question
-verbatim (`agent/memory.py:155-158`) — not at "the first pack that stores third-party content".
+verbatim (`agent/memory.py:161-166`) — not at "the first pack that stores third-party content".
 The risk is written on the switches that cause it: incoming results are not scanned, the
 outbound scan is English-only (`components/pii-service/app.py:333`), and `url` and `title` stay
 in the conversation. No inbound scan runs on the answer's hot path while the sidecar is

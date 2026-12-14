@@ -806,6 +806,26 @@ describe('fileController', () => {
         );
       });
 
+      it('a garbage DOC_REPO_INGEST_BUSY_RETRIES falls back to the default 5, both ways', async () => {
+        process.env.DOC_REPO_INGEST_BUSY_RETRIES = 'not-a-number';
+        let calls = 0;
+        jest.spyOn(fileController, '_ingestFileById').mockImplementation(async (id) => {
+          calls += 1;
+          if (id === 'f1') throw busy429();
+          return { success: true };
+        });
+
+        await fileController.ingestMultipleFiles(req, res);
+
+        // default 5: f1 initial + 5 retries, f2 initial — 7 across the batch
+        expect(calls).toBe(7);
+
+        process.env.DOC_REPO_INGEST_BUSY_RETRIES = '999999'; // clamped to the default too
+        calls = 0;
+        await fileController.ingestMultipleFiles(req, res);
+        expect(calls).toBe(7);
+      });
+
       it('stops retrying once the BATCH budget is spent: the gateway cut is never hit', async () => {
         // REAL sleeps — the budget reads the wall clock, so a stubbed sleep
         // would never advance it. 50ms base, 60ms budget (margins far wider

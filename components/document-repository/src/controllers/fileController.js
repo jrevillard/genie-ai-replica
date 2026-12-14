@@ -1429,7 +1429,7 @@ class FileController {
       // EXCEPT after a degraded clear: that path already retracted the file's
       // chunks and zeroed its count BEFORE this POST, so the file is damaged
       // whatever dataprep answers — the failure path is the honest report.
-      const busy = err && err.response && err.response.status === 429;
+      const busy = this._isDataprepBusy(err);
       const alreadyRunning = !clearedPreviously && isIngestAlreadyRunning(err, file.file_id);
       if (alreadyRunning) {
         await this._writeIngestionLog(
@@ -1477,10 +1477,16 @@ class FileController {
   // STILL busy after the last attempt reports the 429 with its retry count.
   // Single-file ingest keeps its immediate-429 contract (the UI tells the
   // operator to wait; a one-file submit should not hang on a long holdout).
+  _isDataprepBusy(err) {
+    return !!(err && err.response && err.response.status === 429);
+  }
+
   _ingestBusyAttempts() {
-    // Clamped BOTH ways: a typo'd 999999 in .env would otherwise turn the
-    // batch handler into an unbounded retry stream (the 30s delay cap bounds
-    // each wait, not the count). 20 retries ≈ 8.5 min worst case per file.
+    // Bounded BOTH ways: outside 0..20 (a typo'd 999999 in .env, say) the
+    // value is REJECTED to the default 5 — an unbounded retry count would
+    // turn the batch handler into an unbounded retry stream (the 30s delay
+    // cap bounds each wait, not the count). 20 retries ≈ 8.5 min worst case
+    // per file.
     const n = parseInt(process.env.DOC_REPO_INGEST_BUSY_RETRIES, 10);
     return Number.isInteger(n) && n >= 0 && n <= 20 ? n : 5;
   }
@@ -1514,7 +1520,7 @@ class FileController {
         const result = await this._ingestFileById(fileId, chunkOverlap);
         return attempt > 0 ? { ...result, busyRetries: attempt } : result;
       } catch (err) {
-        const busy = err && err.response && err.response.status === 429;
+        const busy = this._isDataprepBusy(err);
         // Provenance even at 0 retries: a busy row must stay distinguishable
         // from any other failure row when the deployer pins retries to 0.
         if (busy) err.busyRetries = attempt;
@@ -1804,7 +1810,7 @@ class FileController {
       logger.error('Ingest file error:', error);
 
       // --- FIXED: Check for 429 Busy status from Dataprep ---
-      if (error.response && error.response.status === 429) {
+      if (this._isDataprepBusy(error)) {
         return res.status(429).json({
           success: false,
           error: 'Too Many Requests',

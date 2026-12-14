@@ -646,6 +646,9 @@ describe('fileController', () => {
 
     afterEach(() => {
       jest.restoreAllMocks();
+      delete process.env.DOC_REPO_INGEST_BUSY_RETRIES;
+      delete process.env.DOC_REPO_INGEST_BUSY_BASE_MS;
+      delete process.env.DOC_REPO_INGEST_BUSY_BUDGET_MS;
     });
 
     it('returns 207 with per-file results when all files ingest successfully', async () => {
@@ -757,7 +760,6 @@ describe('fileController', () => {
       });
 
       it('gives up after the bounded attempts: the row fails, the file stays Pending', async () => {
-        // f1 is busy for every attempt; f2 succeeds first try
         const impl = jest.spyOn(fileController, '_ingestFileById').mockImplementation(async (id) => {
           if (id === 'f1') throw busy429();
           return { success: true };
@@ -786,7 +788,6 @@ describe('fileController', () => {
       });
 
       it('never retries a non-busy failure', async () => {
-        // f1 fails with a 500 (not transient), f2 succeeds — f1 must not be retried
         const impl = jest.spyOn(fileController, '_ingestFileById').mockImplementation(async (id) => {
           if (id === 'f1') {
             throw Object.assign(new Error('boom'), { response: { status: 500 } });

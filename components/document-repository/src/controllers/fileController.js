@@ -1519,7 +1519,7 @@ class FileController {
         // from any other failure row when the deployer pins retries to 0.
         if (busy) err.busyRetries = attempt;
         const delay = Math.min(baseMs * Math.pow(2, attempt), 30000);
-        const overBudget = busyState && Date.now() - busyState.start + delay > busyState.budgetMs;
+        const overBudget = Date.now() + delay > busyState.deadline;
         if (!busy || attempt >= maxRetries || overBudget) {
           if (busy && overBudget && attempt > 0) err.busyBudgetExhausted = true;
           throw err;
@@ -1833,7 +1833,7 @@ class FileController {
       // ONE budget clock for the whole batch (#1019 / Kong 60s read cut): the
       // handler sends nothing until every row resolves, so the budget bounds
       // the total busy-wait, not just a single file's.
-      const busyState = { start: Date.now(), budgetMs: this._ingestBusyBudgetMs() };
+      const busyState = { deadline: Date.now() + this._ingestBusyBudgetMs() };
       for (const fileId of fileIds) {
         try {
           const result = await this._ingestFileByIdWithBusyRetry(fileId, batchOverlap, busyState);

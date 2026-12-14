@@ -56,11 +56,98 @@ def normalize_name(raw: str, *, subject: str = "name") -> str:
     return cleaned
 
 
+def _character_class(members: str, *, negated: bool) -> str:
+    """The regex for one bracket expression's members.
+
+    A ``-`` BETWEEN two members is a range; every other ``-`` is a
+    literal member. An inverted range (``[z-a]``) is not a range at all
+    — it is three literal members, never a pattern that refuses to
+    compile. The class never matches a separator: a bracket expression
+    names ONE character of ONE segment.
+    """
+    parts = []
+    for position, char in enumerate(members):
+        if char == "-":
+            previous = members[position - 1] if position > 0 else ""
+            following = members[position + 1] if position + 1 < len(members) else ""
+            if previous and following and previous <= following:
+                parts.append("-")
+            else:
+                parts.append(r"\-")
+        elif char in "\\[]":
+            parts.append("\\" + char)
+        else:
+            parts.append(char)
+    content = "".join(parts)
+    # The leading lookahead keeps the class off the separator: `[^abc]`
+    # would otherwise match a `/` and walk out of its segment.
+    return r"(?![/])" + ("[^" if negated else "[") + content + "]"
+
+
+def _bracket_regex(segment: str, start: int) -> tuple[str | None, int]:
+    """The regex for the bracket expression opening at ``segment[start]``.
+
+    ``None`` means the ``[`` opens nothing: an unclosed bracket is a
+    literal ``[``, as in every shell.
+    """
+    length = len(segment)
+    index = start + 1
+    negated = False
+    if index < length and segment[index] in "!^":
+        # `!` is POSIX's negation, `^` the other spelling every shell
+        # also takes.
+        negated = True
+        index += 1
+    if index < length and segment[index] == "]":
+        # A `]` in the FIRST member position is a member, not the closer
+        # (`[]]` is the class of `]`).
+        closer = segment.find("]", index + 1)
+        if closer == -1:
+            return None, start + 1
+        members = "]" + segment[index + 1 : closer]
+    else:
+        closer = segment.find("]", index)
+        if closer == -1:
+            return None, start + 1
+        members = segment[index:closer]
+    if not members:
+        return None, start + 1
+    return _character_class(members, negated=negated), closer + 1
+
+
+def _segment_regex(segment: str) -> str:
+    """One path segment translated to its regex.
+
+    ``*`` and ``?`` stay inside the segment, a bracket expression names
+    a SET of characters, and everything else is literal.
+    """
+    parts = []
+    index = 0
+    length = len(segment)
+    while index < length:
+        char = segment[index]
+        if char == "*":
+            parts.append("[^/]*")
+            index += 1
+        elif char == "?":
+            parts.append("[^/]")
+            index += 1
+        elif char == "[":
+            expression, index = _bracket_regex(segment, index)
+            parts.append(expression if expression is not None else re.escape("["))
+        else:
+            parts.append(re.escape(char))
+            index += 1
+    return "".join(parts)
+
+
 def _glob_regex(pattern: str) -> re.Pattern:
     """The glob pattern compiled with TRUE POSIX semantics: ``*`` and
     ``?`` stay inside one path segment (fnmatch's ``*`` would cross
-    separators and make ``notes/*.md`` match ``notes/a/b.md``); ``**``
-    as a whole segment walks the tree, like every shell's globstar."""
+    separators and make ``notes/*.md`` match ``notes/a/b.md``); a bracket
+    expression (``[ab]``, ``[a-z]``, ``[!a]``) names a SET of characters;
+    ``**`` as a whole segment walks the tree, like every shell's
+    globstar."""
     parts = []
     segments = pattern.split("/")
     for index, segment in enumerate(segments):
@@ -71,8 +158,7 @@ def _glob_regex(pattern: str) -> re.Pattern:
             # none here.
             parts.append(r"(?:[^/]+/)*")
         else:
-            escaped = re.escape(segment).replace(r"\*", r"[^/]*").replace(r"\?", r"[^/]")
-            parts.append(escaped)
+            parts.append(_segment_regex(segment))
             if index < len(segments) - 1:
                 parts.append("/")
     return re.compile("^" + "".join(parts) + "$")

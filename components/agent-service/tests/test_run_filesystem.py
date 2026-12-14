@@ -44,6 +44,58 @@ def test_glob_matches_names_only():
     assert sorted(fs.glob("*.md")) == ["report.md"]
 
 
+def test_glob_matches_a_bracket_expression_against_one_character():
+    """#2587: a bracket expression names a SET of characters — `[ab].md`
+    matches `a.md` and `b.md` and never `c.md`. The pattern used to be
+    escaped whole, so it matched the literal text `[ab].md`."""
+    fs = RunFilesystem()
+    fs.write("a.md", "x")
+    fs.write("b.md", "y")
+    fs.write("c.md", "z")
+    assert fs.glob("[ab].md") == ["a.md", "b.md"]
+
+
+def test_glob_bracket_expression_takes_a_range_and_a_negation():
+    """The range and the negation are the two spellings a model reaches
+    for; both name ONE character of the segment."""
+    fs = RunFilesystem()
+    fs.write("a.md", "x")
+    fs.write("b.md", "y")
+    fs.write("c.md", "z")
+    fs.write("d.md", "w")
+    assert fs.glob("[a-c].md") == ["a.md", "b.md", "c.md"]
+    assert fs.glob("[!a].md") == ["b.md", "c.md", "d.md"]
+    assert fs.glob("[^a].md") == ["b.md", "c.md", "d.md"]
+
+
+def test_glob_bracket_expression_never_crosses_a_separator():
+    """A bracket expression names ONE character of ONE segment: the `/`
+    inside it is not a member — the class must not match a separator."""
+    fs = RunFilesystem()
+    fs.write("notes/a/b.md", "x")
+    fs.write("notes/a.md", "y")
+    assert fs.glob("notes/[a/b].md") == []
+
+
+def test_glob_wildcards_inside_a_bracket_expression_are_literal():
+    """`*` and `?` are literal INSIDE a bracket expression — the set names
+    the characters, it does not re-enter the wildcard grammar."""
+    fs = RunFilesystem()
+    fs.write("?.md", "x")
+    fs.write("x.md", "y")
+    assert fs.glob("[?].md") == ["?.md"]
+    assert fs.glob("[*].md") == []
+
+
+def test_glob_treats_an_unclosed_bracket_as_a_literal():
+    """An unclosed `[` opens nothing: it is a literal `[`, as in every
+    shell (and the pattern must not raise)."""
+    fs = RunFilesystem()
+    fs.write("[ab.md", "x")
+    fs.write("a.md", "y")
+    assert fs.glob("[ab.md") == ["[ab.md"]
+
+
 def test_grep_returns_matching_names_and_lines():
     fs = RunFilesystem()
     fs.write("one.md", "the budget line\nthe other line")

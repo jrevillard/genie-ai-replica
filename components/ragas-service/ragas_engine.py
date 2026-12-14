@@ -157,6 +157,78 @@ def judge_configured() -> bool:
     return bool(_judge_base_url() and os.getenv("RAGAS_JUDGE_MODEL"))
 
 
+# Served-model discovery (#1217 — the !640 policy mirrored to Python): the
+# compose default no longer inherits VLLM_LLM_MODEL_ID into RAGAS_JUDGE_MODEL,
+# so an unnamed judge model is DISCOVERED from the endpoint's own listing.
+# The window the endpoint serves is the truth, not a config echo.
+_discovered_models: dict[str, tuple[float, str]] = {}
+_discovery_lock = threading.Lock()
+_DISCOVERY_TTL_DEFAULT_S = 60
+
+
+def _discovery_ttl() -> float:
+    raw = (os.getenv("RAGAS_MODEL_DISCOVERY_TTL") or "").strip()
+    try:
+        return float(raw) if raw else float(_DISCOVERY_TTL_DEFAULT_S)
+    except ValueError:
+        logger.warning(
+            "RAGAS_MODEL_DISCOVERY_TTL=%r is not a number — using the default %ss",
+            raw,
+            _DISCOVERY_TTL_DEFAULT_S,
+        )
+        return float(_DISCOVERY_TTL_DEFAULT_S)
+
+
+def _discover_served_model(base: str) -> str | None:
+    """GET {base}/models and return the first served model id (#1217).
+
+    OpenAI shape {"data": [{"id": ...}]} or a bare JSON list, TTL-cached per
+    base (RAGAS_MODEL_DISCOVERY_TTL, default 60s). The listing bearer is the
+    SAME scoped credential the judge calls use (_scoped_judge_key, #1209) —
+    a deployment-bound bearer never travels to a foreign base. Returns None
+    (and logs why) when the base cannot be listed; the caller's error then
+    names the base and the remedy instead of a bare "not configured"."""
+    import httpx
+
+    now = time.monotonic()
+    with _discovery_lock:
+        cached = _discovered_models.get(base)
+    if cached and now - cached[0] < _discovery_ttl():
+        return cached[1]
+    url = f"{base}/models"
+    headers: dict[str, str] = {}
+    key = _scoped_judge_key(base)
+    if key and key != "sk-no-key":
+        headers["Authorization"] = f"Bearer {key}"
+    try:
+        resp = httpx.get(url, headers=headers, timeout=10.0, verify=_tls_verify_enabled())
+        resp.raise_for_status()
+        payload = resp.json()
+    except Exception as exc:  # noqa: BLE001 — any listing failure is the same "cannot list" outcome
+        logger.warning("RAGAS model discovery failed on %s: %s", url, exc)
+        return None
+    model: str | None = None
+    if isinstance(payload, dict):
+        data = payload.get("data")
+        if isinstance(data, list) and data and isinstance(data[0], dict) and data[0].get("id"):
+            model = str(data[0]["id"])
+    elif isinstance(payload, list) and payload:
+        first = payload[0]
+        model = str(first.get("id") if isinstance(first, dict) else first)
+    if not model:
+        logger.warning("RAGAS model discovery on %s returned no model ids", url)
+        return None
+    logger.info(
+        "RAGAS judge model discovered on %s -> %s (RAGAS_MODEL_DISCOVERY_TTL=%ss)",
+        base,
+        model,
+        _discovery_ttl(),
+    )
+    with _discovery_lock:
+        _discovered_models[base] = (time.monotonic(), model)
+    return model
+
+
 def _doc_char_cap() -> int:
     """Per-concept KG-input cap in chars (0 = disabled). 'auto' derives from
     the judge's context window so the transform prompts — including the
@@ -946,9 +1018,19 @@ def build_llm(
     else:
         base = _judge_base_url()
         model = os.getenv("RAGAS_JUDGE_MODEL")
+        if not model and base:
+            # #1217 — explicit-only compose default: unset, discover what the
+            # endpoint actually serves (TTL-cached; model_tag stays None so the
+            # disk cache key is unchanged whichever id the listing answers).
+            model = _discover_served_model(base)
         api_key = _scoped_judge_key(base)  # #1209 — the injected bearer stays bound to the deployment endpoint
         if not base or not model:
-            raise RuntimeError("judge endpoint not configured (RAGAS_JUDGE_BASE_URL / RAGAS_JUDGE_MODEL)")
+            detail = (
+                f"GET {base}/models listed no model — set RAGAS_JUDGE_MODEL explicitly"
+                if base
+                else "RAGAS_JUDGE_BASE_URL is unset"
+            )
+            raise RuntimeError(f"judge endpoint not configured (RAGAS_JUDGE_BASE_URL / RAGAS_JUDGE_MODEL): {detail}")
         model_tag = None  # env tag — keeps the existing disk cache valid
 
     if provider == "anthropic":

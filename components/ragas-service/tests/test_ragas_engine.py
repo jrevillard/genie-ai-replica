@@ -2269,3 +2269,113 @@ def test_openai_embedder_disables_tiktoken_ctx_check(mode, monkeypatch, engine_e
         emb = ragas_engine.build_embeddings()
     client = getattr(emb, "embeddings", emb)
     assert getattr(client, "check_embedding_ctx_length", None) is False
+
+
+# --------------------------------------------------------------------------
+# #1217 — served-model discovery (!640 policy mirrored to Python)
+# --------------------------------------------------------------------------
+
+
+class TestServedModelDiscovery:
+    """RAGAS_JUDGE_MODEL unset → the SERVED model is discovered on the judge
+    base (GET {base}/models, TTL-cached per base) instead of a hard
+    "not configured" RuntimeError, and the compose default stops inheriting
+    VLLM_LLM_MODEL_ID (the deployment's model name must never be sent to a
+    judge base that serves another model). A base that cannot be listed is
+    NAMED by the error the build raises."""
+
+    @pytest.fixture()
+    def discovery_env(self, monkeypatch):
+        monkeypatch.setenv("RAGAS_JUDGE_BASE_URL", "http://vllm:8000/v1")
+        monkeypatch.delenv("RAGAS_JUDGE_MODEL", raising=False)
+        monkeypatch.setenv("RAGAS_EMBED_MODEL", "test-embed")
+        monkeypatch.delenv("RAGAS_VERIFY_SSL", raising=False)
+        monkeypatch.delenv("RAGAS_MODEL_DISCOVERY_TTL", raising=False)
+        monkeypatch.delenv("RAGAS_JUDGE_API_KEY", raising=False)
+        monkeypatch.delenv("VLLM_API_KEY", raising=False)
+        monkeypatch.delenv("VLLM_ENDPOINT", raising=False)
+        # a fresh TTL cache per test (created on the module in GREEN)
+        monkeypatch.setattr(ragas_engine, "_discovered_models", {}, raising=False)
+        return monkeypatch
+
+    @staticmethod
+    def _fake_listing(monkeypatch, payload, calls):
+        import httpx
+
+        class _Resp:
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return payload
+
+        def fake_get(url, headers=None, timeout=None, verify=None):
+            calls.append({"url": str(url), "headers": dict(headers or {}), "verify": verify, "timeout": timeout})
+            return _Resp()
+
+        monkeypatch.setattr(httpx, "get", fake_get)
+
+    @staticmethod
+    def _capture_chatopenai(monkeypatch, captured):
+        class _FakeChatOpenAI:
+            def __init__(self, **kwargs):
+                captured.update(kwargs)
+
+        import langchain_openai as lco
+
+        monkeypatch.setattr(lco, "ChatOpenAI", _FakeChatOpenAI)
+
+    def test_discovers_the_served_model_when_unnamed(self, discovery_env, monkeypatch):
+        calls, captured = [], {}
+        self._fake_listing(monkeypatch, {"data": [{"id": "served-judge"}, {"id": "other"}]}, calls)
+        self._capture_chatopenai(monkeypatch, captured)
+        ragas_engine.build_llm(temperature=0.0)
+        assert captured["model"] == "served-judge"  # the first listed id wins
+        assert calls[0]["url"] == "http://vllm:8000/v1/models"
+        assert calls[0]["timeout"] is not None and calls[0]["timeout"] <= 30
+        assert calls[0]["verify"] is False  # RAGAS_VERIFY_SSL unset — the sovereign default
+        assert calls[0]["headers"].get("Authorization") is None  # no junk bearer on the listing
+
+    def test_discovery_is_ttl_cached_per_base(self, discovery_env, monkeypatch):
+        calls, captured = [], {}
+        self._fake_listing(monkeypatch, {"data": [{"id": "served-judge"}]}, calls)
+        self._capture_chatopenai(monkeypatch, captured)
+        ragas_engine.build_llm(temperature=0.0)
+        ragas_engine.build_llm(temperature=0.0)
+        assert len(calls) == 1  # the second build reused the TTL cache
+
+    def test_ttl_zero_refetches_every_build(self, discovery_env, monkeypatch):
+        monkeypatch.setenv("RAGAS_MODEL_DISCOVERY_TTL", "0")
+        calls, captured = [], {}
+        self._fake_listing(monkeypatch, {"data": [{"id": "served-judge"}]}, calls)
+        self._capture_chatopenai(monkeypatch, captured)
+        ragas_engine.build_llm(temperature=0.0)
+        ragas_engine.build_llm(temperature=0.0)
+        assert len(calls) == 2
+
+    def test_bare_list_shape_and_scoped_bearer(self, discovery_env, monkeypatch):
+        monkeypatch.setenv("RAGAS_JUDGE_API_KEY", "gpu-bearer")
+        calls, captured = [], {}
+        self._fake_listing(monkeypatch, ["bare-judge"], calls)
+        self._capture_chatopenai(monkeypatch, captured)
+        ragas_engine.build_llm(temperature=0.0)
+        assert captured["model"] == "bare-judge"
+        assert calls[0]["headers"].get("Authorization") == "Bearer gpu-bearer"
+
+    @pytest.mark.parametrize("mode", ["transport-error", "empty-listing"])
+    def test_unlistable_base_is_named_by_the_error(self, mode, discovery_env, monkeypatch):
+        import httpx
+
+        if mode == "transport-error":
+
+            def failing_get(url, **kwargs):
+                raise httpx.ConnectError("connection refused")
+
+            monkeypatch.setattr(httpx, "get", failing_get)
+        else:
+            self._fake_listing(monkeypatch, {"data": []}, [])
+        self._capture_chatopenai(monkeypatch, {})
+        with pytest.raises(RuntimeError, match=r"http://vllm:8000/v1"):
+            ragas_engine.build_llm(temperature=0.0)
+        with pytest.raises(RuntimeError, match="RAGAS_JUDGE_MODEL"):
+            ragas_engine.build_llm(temperature=0.0)

@@ -177,6 +177,14 @@ max_cosine, proposal}` — where `max_cosine` is always MEASURED (the run's reco
 - **THIRD_PARTY.md states the real licence posture**: ArangoDB's BSL 1.1 + Community License terms, the Redis re-licence, the previously undocumented Grafana (AGPL-3.0, unmodified upstream container), VictoriaMetrics stack and OTel collector (Apache-2.0), busybox (GPL-2.0-only) and certbot (MPL-2.0) containers, the fat-lock-only html2text (GPL-3.0), gensim (LGPL-2.1-only) and NVIDIA CUDA wheels (proprietary), and the PyMuPDF removal; the stale MongoDB and Konga entries are gone.
 
 ### Fixed
+- **The ragas sidecar discovers the served judge model instead of failing "not configured"** (#1217).
+  The compose default inherited `VLLM_LLM_MODEL_ID` into `RAGAS_JUDGE_MODEL` — a judge base
+  serving a different model than the deployment pins received the deployment's model NAME,
+  404ing every judge call. The default is now explicit-only (the !640 policy mirrored to
+  Python): unset, `build_llm` lists the judge base (`GET {base}/models` — OpenAI shape or a
+  bare JSON list, the same scoped bearer the judge calls use, TTL-cached per base for 60s via
+  `RAGAS_MODEL_DISCOVERY_TTL`) and judges with the first served id; a base that cannot be
+  listed is NAMED by the benchmark leg's error instead of a bare "not configured".
 - **Re-splitting a legacy crawl file now yields the SAME concept identities the original
   conversion produced** (#1172). The dataprep re-ingest path (mode B) split "## Source:" blocks
   with its own private path/title derivations that had drifted from the crawl-to-OKF author side:

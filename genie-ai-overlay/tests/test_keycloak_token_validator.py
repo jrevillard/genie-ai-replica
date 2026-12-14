@@ -27,6 +27,11 @@ def _reset_jwks_module_state():
         v._jwks_forced_at = 0.0
         v._jwks_unreachable = False
         v._jwks_failure = ""
+        # The single-flight locks are keyed by ``id(loop)``: a lock left
+        # bound to a closed event loop would be handed to a later test whose
+        # loop reuses that address, and awaiting it raises. Each test gets
+        # its own locks.
+        v._jwks_locks.clear()
 
     _reset()
     yield
@@ -388,6 +393,12 @@ def test_empty_internal_url_env_behaves_like_unset(monkeypatch):
     # imported and put the module back under the ambient env before leaving,
     # so tests collected after this one see the same module object state.
     saved = v.KEYCLOAK_INTERNAL_URL
+    # A reload rebuilds the exception CLASS too, and the chat route binds it
+    # at ITS import time (`from keycloak_token_validator import
+    # JwksUnavailableError`): a rebuilt class is no longer the one the route
+    # catches, so a validator outage would answer 401 instead of 503 for
+    # every test collected after this one. Keep the original class.
+    saved_error = v.JwksUnavailableError
     try:
         monkeypatch.setenv("KEYCLOAK_INTERNAL_URL", "")
         importlib.reload(v)
@@ -403,6 +414,7 @@ def test_empty_internal_url_env_behaves_like_unset(monkeypatch):
     finally:
         monkeypatch.undo()
         importlib.reload(v)
+        v.JwksUnavailableError = saved_error
         assert saved == v.KEYCLOAK_INTERNAL_URL
 
 
@@ -578,7 +590,48 @@ async def test_the_warm_set_keeps_serving_across_an_outage():
 
     assert payload == {"sub": "user"}, "the warm set keeps serving the keys it carries"
     assert v._jwks_keys == keys, "the cached set survived the failed refresh"
-    assert attempts == 1, "one GET — the normal path's failed refresh is not retried per request"
+    assert attempts == 1, "one GET — this request's failed refresh was not retried"
+
+
+@pytest.mark.asyncio
+async def test_a_recovered_realm_clears_the_outage_marker():
+    """The outage marker must not outlive the outage: once the realm answers
+    again, an unknown kid is the honest 401 again — not a permanent 503 for
+    every kid miss, forever."""
+    import httpx
+
+    from chatqna import keycloak_token_validator as v
+
+    keys = [{"kid": "abc", "kty": "RSA"}]
+    _seed_fresh_cache(v, keys)
+
+    state = {"reachable": False}
+
+    async def flaky_get(self, url):
+        if not state["reachable"]:
+            raise httpx.ConnectError("keycloak unreachable")
+        return _FakeJwksResp(keys)
+
+    with (
+        patch(
+            "chatqna.keycloak_token_validator.jwt.get_unverified_header",
+            return_value={"kid": "unknown", "alg": "RS256"},
+        ),
+        patch("httpx.AsyncClient.get", new=flaky_get),
+    ):
+        # The realm is down: the forced refetch raises the typed outage.
+        with pytest.raises(v.JwksUnavailableError):
+            await v.validate_token("any-token")
+        assert v._jwks_unreachable, "the failed fetch left the key set unconfirmed"
+
+        # The realm answers again. The failed attempt consumed the cooldown
+        # window, so let it lapse — inside the window a miss is the typed
+        # outage WITHOUT probing the realm, which is the point of the window.
+        state["reachable"] = True
+        v._jwks_forced_at = 0.0
+
+        assert await v.validate_token("any-token") is None, "a recovered realm answers the honest 401 again"
+        assert not v._jwks_unreachable, "a successful fetch clears the outage marker"
 
 
 @pytest.mark.asyncio

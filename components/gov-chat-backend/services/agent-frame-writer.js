@@ -500,18 +500,22 @@ async function proxyAgentRun({
     if (parsed === CLIENT_GONE) {
       return;
     }
-    // Three 503s: an unconfigured run surface, an identity-provider outage
-    // (the typed refusal of #2508/#2528 — a routine Keycloak fault, not a
-    // missing budget knob), and a scope that could not be derived. The log
+    // The typed 503s: an unconfigured run surface, an identity-provider
+    // outage (a routine Keycloak fault, not a missing budget knob), a lane
+    // lock-path defect, and a scope that could not be derived. The log
     // names which one the body carries — decided on the body's `error`
-    // field, never a second status code.
+    // field, never a second status code. Any other body (including one
+    // that did not parse) keeps the catch-all run-surface name; the true
+    // error still rides in the logged `body`.
     const error503 = parsed?.error;
     const event503 =
       error503 === 'scope_unavailable'
         ? 'AgentFrameWriter.scope_unavailable'
         : error503 === 'identity_provider_unavailable'
           ? 'AgentFrameWriter.identity_provider_unavailable'
-          : 'AgentFrameWriter.run_surface_unconfigured';
+          : error503 === 'lane_configuration_error'
+            ? 'AgentFrameWriter.lane_configuration_error'
+            : 'AgentFrameWriter.run_surface_unconfigured';
     logger.warn(event503, {
       queryId,
       body: parsed

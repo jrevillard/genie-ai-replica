@@ -762,6 +762,40 @@ describe('POST /api/queries/stream — pre-stream refusals (JSON, before any SSE
     expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
   });
 
+  it('a lane-configuration 503 passes through with its own name', async () => {
+    // The typed lane lock-path refusal is a lane store defect, not a missing
+    // budget knob: logged as run_surface_unconfigured it sends the operator
+    // to the AGENT_RUN_* knobs while the real fault is the lane's lock path.
+    // The split is body-conditional — collapsing it reds this.
+    setupAgentQuery();
+    axios.post.mockResolvedValue({
+      status: 503,
+      headers: {},
+      data: dataStream('{"error":"lane_configuration_error","message":"the lane lock path is broken","knob":null}')
+    });
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'hello' }]
+    });
+
+    expect(response.status).toBe(503);
+    expect(response.body).toEqual({
+      error: 'lane_configuration_error',
+      message: 'the lane lock path is broken',
+      knob: null
+    });
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.warn).toHaveBeenCalledWith(
+      'AgentFrameWriter.lane_configuration_error',
+      expect.objectContaining({
+        queryId: expect.any(String),
+        body: expect.objectContaining({ error: 'lane_configuration_error' })
+      })
+    );
+    expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
+  });
+
   it('an unparseable 429 body still answers the documented error name', async () => {
     setupAgentQuery();
     axios.post.mockResolvedValue({ status: 429, headers: {}, data: dataStream('gateway timeout') });

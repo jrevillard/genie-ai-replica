@@ -134,11 +134,12 @@ function filterConjuncts(text) {
  * heal is then dead on every read: the strands wait for the sweep and
  * nothing says why.
  *
- * The OPERANDS are pinned, not only the set of names: the loop the close
- * scans, the collection it writes and the variable it updates must BE
- * the modelled collection — a bind, a digit or a subquery in either
- * position is not the collection, and a close that names the right
- * collection somewhere else is not a close over it.
+ * The OPERANDS are pinned, not only the set of names: the collection the
+ * close LOOPS OVER and the collection it WRITES must BE the modelled
+ * one — a bind, a digit or a subquery in either position is not the
+ * collection, and a close that names the right collection somewhere else
+ * is not a close over it — and the variable the UPDATE targets must be
+ * the LOOP variable.
  *
  * @param {string} text the AQL statement
  * @param {string} collection the collection the close must scan and write
@@ -154,6 +155,9 @@ function requireCollection(text, collection, what) {
   }
   const others = [...new Set(parsed.collections)].filter((name) => name !== collection);
   if (others.length) problems.push(`names ${others.join(', ')}`);
+  // The close is a FLAT statement: a nested FOR or UPDATE is a second
+  // statement riding along, and the contract models one close.
+  if (parsed.nested) problems.push('states a nested FOR or UPDATE');
   if (problems.length) {
     throw new Error(
       `mock: the ${what} no longer writes the collection it models\n` +
@@ -189,7 +193,7 @@ function describeOperand(operand) {
  */
 function parseStatement(text) {
   const src = String(text);
-  const out = { scanVar: null, scanOperand: null, writeOperand: null, updateVar: null, collections: [] };
+  const out = { scanVar: null, scanOperand: null, writeOperand: null, updateVar: null, collections: [], nested: false };
   let i = 0;
   let depth = 0;
   let pendingFor = false; // a FOR was read: its IN carries the scan operand
@@ -250,8 +254,12 @@ function parseStatement(text) {
         variable += src[i];
         i += 1;
       }
-      pendingFor = true;
+      // The scan role belongs to the TOP-LEVEL loop: a nested FOR's IN
+      // names a collection of the subquery's own, and it must not claim
+      // the close's scan.
+      pendingFor = depth === 0;
       if (depth === 0 && !out.scanVar) out.scanVar = variable;
+      else out.nested = true;
       continue;
     }
     if (word === 'UPDATE') {
@@ -261,8 +269,13 @@ function parseStatement(text) {
         variable += src[i];
         i += 1;
       }
-      out.updateVar = variable;
-      inUpdate = true;
+      // The write role, like the scan role, belongs to the top level.
+      if (depth === 0) {
+        out.updateVar = variable;
+        inUpdate = true;
+      } else {
+        out.nested = true;
+      }
       continue;
     }
     if (word !== 'IN' && word !== 'INTO' && word !== 'FROM') continue;
@@ -271,14 +284,20 @@ function parseStatement(text) {
     if (src[i] === '(') {
       operand = '(a subquery)';
     } else if (src[i] === '@') {
+      // A bind: `@@name` is a COLLECTION bind, `@name` a value bind. Both
+      // are read whole, so the message names what it found.
       let bind = '@';
       i += 1;
+      if (src[i] === '@') {
+        bind += '@';
+        i += 1;
+      }
       while (i < src.length && isWordChar(src[i])) {
         bind += src[i];
         i += 1;
       }
       operand = bind;
-    } else if (isWordChar(src[i])) {
+    } else if (/[A-Za-z_]/.test(src[i] || '')) {
       let name = '';
       while (i < src.length && isWordChar(src[i])) {
         name += src[i];
@@ -290,6 +309,8 @@ function parseStatement(text) {
       // identifier.
       out.collections.push(name);
     } else if (/[0-9]/.test(src[i] || '')) {
+      // A digit is an operand (AQL's parallel-thread form), never a
+      // collection name.
       let digits = '';
       while (i < src.length && /[0-9]/.test(src[i])) {
         digits += src[i];
@@ -300,7 +321,7 @@ function parseStatement(text) {
     if (pendingFor) {
       out.scanOperand = operand;
       pendingFor = false;
-    } else if (inUpdate && word === 'IN') {
+    } else if (inUpdate && word === 'IN' && depth === 0) {
       out.writeOperand = operand;
     }
   }

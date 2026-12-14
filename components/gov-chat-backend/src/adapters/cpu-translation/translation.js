@@ -1,3 +1,9 @@
+// #2593 — the preserve requirement does NOT ride this backend: NLLB is a
+// seq2seq translation model with no instruction surface — it translates
+// whatever it is handed and cannot be told to copy non-source passages
+// through verbatim. On the CPU fallback, a foreign-language passage in a
+// document may come back translated. Best-effort only (David, 2026-12-12);
+// the GPU path is the production backend and carries the instruction.
 const { logger } = require('../../../shared-lib');
 const { Worker } = require('worker_threads');
 const path = require('path');

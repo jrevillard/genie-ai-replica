@@ -9,8 +9,8 @@
 //   least one session STARTED inside the window (a session still open but
 //   started before it does not count);
 // - countActiveUsersInLastDay is the admin dashboard's other definition: a
-//   distinct user with a session started in the last day OR still marked
-//   active.
+//   distinct user with a session STARTED in the last day (a session still
+//   marked active but started before the window does not count).
 // @property {(startDate: string, endDate?: string|null) => Promise<number>} countUniqueActiveUsers
 //   Distinct users with a session starting at or after startDate (ISO string),
 //   and before endDate when it is given. An omitted endDate leaves the upper
@@ -19,5 +19,5 @@
 // Implemented by the arangodb connector; injected by the host.
 // @property {() => Promise<number>} countActiveUsersInLastDay
 //   The admin dashboard's other definition: a distinct user with a session
-//   started in the last day OR a session still marked active.
+//   STARTED in the last day.
 module.exports = {};

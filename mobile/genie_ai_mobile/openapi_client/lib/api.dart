@@ -89,6 +89,8 @@ part 'model/api_database_optimize_post200_response.dart';
 part 'model/api_database_optimize_post200_response_results_inner.dart';
 part 'model/api_me_delete_post200_response.dart';
 part 'model/api_me_reset_data_post200_response.dart';
+part 'model/api_okf_concepts_resolve_repos_post_request.dart';
+part 'model/api_okf_concepts_resolve_repos_post_request_pairs_inner.dart';
 part 'model/api_queries_get200_response.dart';
 part 'model/api_queries_get200_response_pagination.dart';
 part 'model/api_queries_get200_response_queries_inner.dart';
@@ -156,7 +158,6 @@ part 'model/session.dart';
 part 'model/session_device_info.dart';
 part 'model/user.dart';
 
-
 /// An [ApiClient] instance that uses the default values obtained from
 /// the OpenAPI specification file.
 var defaultApiClient = ApiClient();
@@ -169,4 +170,5 @@ final _regList = RegExp(r'^List<(.*)>$');
 final _regSet = RegExp(r'^Set<(.*)>$');
 final _regMap = RegExp(r'^Map<String,(.*)>$');
 
-bool _isEpochMarker(String? pattern) => pattern == _dateEpochMarker || pattern == '/$_dateEpochMarker/';
+bool _isEpochMarker(String? pattern) =>
+    pattern == _dateEpochMarker || pattern == '/$_dateEpochMarker/';

@@ -56,6 +56,7 @@ const { withSpan } = require('../shared-lib/tracing');
 // spied on in the tests, and a destructured copy would freeze the original
 // function before the spy is installed.
 const nodeCrypto = require('node:crypto');
+const os = require('os');
 const dbService = require('../shared-lib/db-connection-service');
 const { AsyncJobGate } = require('./async-job-gate');
 // ONE query-normalization helper (review !622 round 9, #78698): see
@@ -64,6 +65,9 @@ const { norm } = require('./ragas-attribution-service');
 const normText = norm; // legacy name at the collapse-order call sites
 
 const frontmatterService = require('./frontmatter-service');
+// #2476 — the call-budget home: the generation grant is 5x the EFFECTIVE
+// default (env-tunable), read from the same module the call resolves through.
+const modelCache = require('./vllm-model-cache');
 const { slugify } = require('./slug');
 const repositoryService = require('./repository-service');
 const headTestService = require('./head-test-service');
@@ -93,6 +97,37 @@ const HEAD_TEST_RUNS_COLLECTION = 'okf_head_test_runs';
 // these bound the DOC, not the model output.
 const CLASS_MAX = { positive: 1000, negative: 500, random: 500, meta: 500, nearMiss: 500, abstention: 500 };
 const GEN_BATCH = 30;
+// #2476 — the generation call's budget: 5x the EFFECTIVE default call
+// budget (60000 -> 300000 unless OKF_LLM_CALL_BUDGET_MS tunes it). A large
+// ask batches ~50 rows into ONE guided-JSON call (~2,000+ completion
+// tokens), which a shared/loaded endpoint can hold past the 60s default —
+// and withVllmRetry's phase budget equals the same number, so a first
+// attempt that burns it leaves NO room for a retry: the exception used to
+// reach the catch, which proceeded to a positives-free suite stamped
+// success. The multiplier rides the deployment's tuned default, never a
+// hardcoded 300000; a bigger ask spans several calls, EACH of which gets
+// the full grant.
+const SUITE_GEN_CALL_BUDGET_MULTIPLIER = 5;
+// #2476 — the instructive guidance an aborted generation carries: what to
+// do (retry under less load; check endpoint health if it repeats; smaller
+// asks under constrained capacity) and what NOT to do (no tight retry
+// loops; a fallback-only suite is not scored coverage; never raise lane
+// counts to "speed up" a shared endpoint — it is call-count-bound and more
+// concurrency slows every caller).
+const SUITE_ABORT_GUIDANCE =
+  "Retry generation once the model endpoint is less loaded; if it fails repeatedly, check the endpoint's health first. A smaller per-generation ask keeps more of the suite on deterministic footing while capacity is constrained. Do NOT retry in a tight loop — the endpoint stays equally loaded; do NOT treat a fallback-only suite as scored coverage (its negatives are deterministic fillers and its positives are absent); do NOT raise lane counts to speed up a shared endpoint — it is call-count-bound and more concurrency slows every caller.";
+// #2476 — the error CLASS the abort record names (timeout / connection /
+// http_<status>), so a failed generation's doc says WHAT died without
+// grepping logs. axios timeouts surface as ECONNABORTED + "timeout of Nms".
+function classifyLlmFailure(e) {
+  const msg = String((e && e.message) || e || '');
+  const code = (e && e.code) || '';
+  if (code === 'ECONNABORTED' || /timeout of \d+ms|timed?\s?out/i.test(msg)) return 'timeout';
+  if (['ECONNREFUSED', 'ENOTFOUND', 'ECONNRESET', 'EAI_AGAIN'].includes(code)) return 'connection';
+  const status = e && e.response && e.response.status;
+  if (status) return 'http_' + status;
+  return 'error';
+}
 // Story 1-8d — the advisor predicts the production gate LOCALLY (embed +
 // cosine), so it can simulate tag-set changes before recommending them.
 // #2061 phase 1b: the thresholds come from the ONE shared loader
@@ -118,6 +153,66 @@ const ADVISOR_MIN_NEGATIVE_GAIN = Math.max(1, intEnv(process.env.OKF_ADVISOR_MIN
 // in-carrier pairs cost model calls.
 const ADVISOR_MAX_RIVAL_PAIRS = Math.max(1, intEnv(process.env.OKF_ADVISOR_MAX_RIVAL_PAIRS, 2));
 const ADVISOR_MAX_ADDS = Math.max(1, intEnv(process.env.OKF_ADVISOR_MAX_ADDS, 3));
+
+// #2373 — the liveness LEASE on run/explain placeholders. The in-flight
+// maps are per-process: a second replica (or a blue-green swap) answering a
+// poll holds an empty map and would reap the first replica live generation.
+// The lease is doc-borne (liveness: {instance, at}) — the topic-links lease
+// trio (TAKE/REFRESH/RELEASE, ownership predicates, DATE_TIMESTAMP
+// staleness; the DATE_PARSE trap is documented there and respected here).
+// The reap rule everywhere below: reap iff the lease is ABSENT (legacy
+// docs), OURS-but-not-in-flight (the post-restart ghost — the #2358 map
+// consult keeps same-process precision), or STALE (holder dead). SKIP iff a
+// FRESH FOREIGN lease — another replica holds the generation.
+const LEASE_INSTANCE = os.hostname() + ':' + process.pid;
+const LEASE_HEARTBEAT_MS = Math.max(1, intEnv(process.env.OKF_HEAD_TEST_HEARTBEAT_MS, 10000));
+// The fresh window floors at two beats: a lease that expires BETWEEN two
+// refreshes makes the cross-process protection silently a no-op (the
+// topic-links invariant, verbatim).
+const LEASE_FRESH_MS = Math.max(
+  2 * LEASE_HEARTBEAT_MS,
+  intEnv(process.env.OKF_HEAD_TEST_LEASE_FRESH_MS, 6 * LEASE_HEARTBEAT_MS)
+);
+
+function isLeaseFresh(doc) {
+  const l = doc && doc.liveness;
+  if (!l || !l.instance || l.instance === LEASE_INSTANCE) return false;
+  const at = Date.parse(l.at);
+  if (Number.isNaN(at)) return false; // fail-safe toward cleanup
+  return Date.now() - at < LEASE_FRESH_MS;
+}
+
+// REFRESH/RELEASE with the own-instance predicate: a finishing generation
+// must not erase the lease of the replica that took over from it, and a
+// stalled generation must not stamp a foreign holder.
+const LEASE_REFRESH_AQL =
+  'FOR d IN ' +
+  HEAD_TEST_RUNS_COLLECTION +
+  ' FILTER d._key == @key && d.liveness != null && d.liveness.instance == @instance ' +
+  'UPDATE d WITH { liveness: { instance: @instance, at: @at } } IN ' +
+  HEAD_TEST_RUNS_COLLECTION;
+const LEASE_RELEASE_AQL =
+  'FOR d IN ' +
+  HEAD_TEST_RUNS_COLLECTION +
+  ' FILTER d._key == @key && d.liveness != null && d.liveness.instance == @instance ' +
+  'UPDATE d WITH { liveness: null } IN ' +
+  HEAD_TEST_RUNS_COLLECTION;
+
+// One unref-ed interval per in-flight generation. Unreachable DB: the
+// refresh is fire-and-forget — the staleness window, not the transport,
+// decides liveness.
+function startLeaseHeartbeat(db, runKey) {
+  const hb = setInterval(() => {
+    db.query(LEASE_REFRESH_AQL, { key: runKey, instance: LEASE_INSTANCE, at: new Date().toISOString() }).catch(
+      () => {}
+    );
+  }, LEASE_HEARTBEAT_MS);
+  hb.unref();
+  return () => {
+    clearInterval(hb);
+    db.query(LEASE_RELEASE_AQL, { key: runKey, instance: LEASE_INSTANCE }).catch(() => {});
+  };
+}
 // Sibling context for the LLM prompt (matches the lab's sibling bound).
 const SIBLING_CONTEXT_LIMIT = 20;
 // Deterministic forbidden-negative templates: {tag} is substituted.
@@ -196,14 +291,35 @@ async function ensureCollection(db) {
 
 // ---------- internals ----------
 
-function parseJsonObject(text) {
-  const m = text && text.match(/\{[\s\S]*\}/);
-  if (!m) return null;
-  try {
-    return JSON.parse(m[0]);
-  } catch {
-    return null;
+// #2620 — the sibling parse: the generation loop's #2619 two-step (parse
+// normally; repair only when the parse failed AND the call was cut), shared
+// by the six sibling legs — the tag argument names the leg
+// (explain.scope_suggest, rival.forbidden_suggest, rival.removals,
+// rival.scope, rival.claim_terms, advisor.adds) — so a finish_reason
+// "length" cut is salvaged instead of losing the whole response. The
+// salvage is loud — the operator sees what the budget cut. Returns
+// { parsed, repaired, finishReason }.
+function parseChoiceLlm(resp, tag, fields = {}) {
+  const choice = resp && resp.data && resp.data.choices && resp.data.choices[0];
+  // a malformed envelope used to throw into each leg's catch (warn +
+  // manual-review fallback); keep that diagnostic on the warn path —
+  // absorb the shape into parsed-null, but never silently.
+  if (!choice || !choice.message || typeof choice.message.content !== 'string') {
+    logger.warn('head-suite.sibling.malformed_envelope', { tag, ...fields });
   }
+  const finishReason = (choice && choice.finish_reason) || null;
+  const message = choice && choice.message;
+  const contentText = message && typeof message.content === 'string' ? message.content : '';
+  const { parsed, repaired } = frontmatterService.parseLlmJson(contentText, finishReason);
+  if (repaired) {
+    logger.info('head-suite.sibling.truncation_repaired', {
+      tag,
+      ...fields,
+      finish_reason: finishReason,
+      content_length: contentText.length
+    });
+  }
+  return { parsed, repaired, finishReason };
 }
 
 /**
@@ -271,7 +387,7 @@ function suitePrompt(
   // the extension tail as one object — positional params stopped scaling
   ext = { outSiblings: [], carrierMapText: '' }
 ) {
-  const { outSiblings = [], carrierMapText = '' } = ext;
+  const { outSiblings = [], carrierMapText = '', positivePivots = [] } = ext;
   const siblingText = siblings.length
     ? siblings.map((s) => `- "${s.name}"\n  ${String(s.text || '').slice(0, 400)}`).join('\n')
     : '(no other repository currently has a vectorized head)';
@@ -339,7 +455,7 @@ ${outSiblingsText}${carrierMapBlock}
 Generate:
 - ${nPositive} POSITIVE queries a real user would type when they want
   THIS repository's content. Use its topic/entity vocabulary. Vary the
-  phrasing (question, keyword list, sentence). 5-15 words each.
+  phrasing (question, keyword list, sentence). 5-15 words each.${positivePivots.length ? '\n  FACET ANCHORS for THIS batch — spread the positives across these (each query a DIFFERENT facet): ' + positivePivots.join(' | ') : ''}
 - ${nConfusable} NEGATIVE queries that a user might MISTAKE for this
   repository's domain but actually belong to a COMPETING repository
   above. Set "expected_repo" to the EXACT competing repository name
@@ -606,12 +722,70 @@ function suiteBoundaryRows(suiteDoc) {
   return (p && (p.boundary || p.out_set)) || [];
 }
 
+// ---------- #2478: per-call POSITIVE diversity pivots ----------
+// The per-call diversity seed fed only off_domain; the positive ask was
+// byte-identical across calls, the model echoed itself on narrow-topic
+// heads, and the FIRST no-progress call ended generation at ~half the ask.
+// The positive class gets its own rotating seed: the repository's OWN
+// material (frontmatter topics + entities) plus the keywords EARLIER CALLS
+// produced (the model's own 5-8 KEYWORDS output, collected in
+// llm.keywords), passed as explicit facet anchors in the prompt.
+const POSITIVE_PIVOTS_PER_CALL = 6;
+
+// The largest common divisor — the pivot stride is chosen so it is
+// COPRIME with the pool length (see takePositivePivots).
+function gcd(a, b) {
+  while (b) {
+    const t = a % b;
+    a = b;
+    b = t;
+  }
+  return a;
+}
+
+function positivePivotPool(fm, producedKeywords) {
+  const seen = new Set();
+  const pool = [];
+  for (const t of [
+    ...(Array.isArray(fm.topic) ? fm.topic : []),
+    ...(Array.isArray(fm.entity) ? fm.entity : []),
+    ...(Array.isArray(producedKeywords) ? producedKeywords : [])
+  ]) {
+    const k = String(t || '').trim();
+    // norm() is the canonical query-normalization this file already
+    // imports for every other dedup key — a hand-rolled toLowerCase()
+    // let whitespace variants through as distinct anchors
+    const key = norm(k);
+    if (!k || seen.has(key)) continue;
+    seen.add(key);
+    pool.push(k);
+  }
+  return pool;
+}
+
+function takePositivePivots(pool, call, per) {
+  if (!pool.length || per <= 0) return [];
+  const n = Math.min(per, pool.length);
+  // The stride must be COPRIME with the pool length, or start revisits
+  // the same positions forever: per=6 vs a pool of 1/2/3/6 pins start
+  // at 0 — byte-identical anchors on every call. The primary stride
+  // (per+1) misses every pool sharing a factor with it (7, 14, ...);
+  // pool.length - 1 is always coprime with the length, so the fallback
+  // covers all of them.
+  const primary = per + 1;
+  const stride = gcd(primary, pool.length) === 1 ? primary : pool.length - 1;
+  const start = (call * stride) % pool.length;
+  const out = [];
+  for (let i = 0; i < n; i += 1) out.push(pool[(start + i) % pool.length]);
+  return out;
+}
+
 // ---------- public: generate ----------
 
 async function generateSuite(repoId, payload = {}, opts = {}) {
   return withSpan('okf.headsuite.generate', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
-    const repo = await repositoryService.getById(repoId, { authz: opts.authz });
+    const repo = await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const fm = await frontmatterService.readFrontmatterFromRepoDoc(repoId);
     if (!fm) {
       const err = new Error('repo has no stored frontmatter — save tags before generating a suite');
@@ -704,6 +878,59 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
     // A suite spans many calls: a TTL expiry (or a model change) mid-suite
     // means two models produced it, and the label must say so.
     const genModels = new Set();
+    // #2173 — hoisted so the tally below the try reads them: the
+    // invalid-row discards, the stall flag, the LLM call count.
+    const discarded = [];
+    let genStalled = false;
+    // #2478 — consecutive no-progress rounds tolerated before the stall is
+    // declared (each retry runs on FRESH positive anchors).
+    let stallRounds = 0;
+    const STALL_GRACE_ROUNDS = 2;
+    let genCalls = 0;
+    // #2476 — the ABORT state: an exception in the LLM leg (timeout /
+    // connection / HTTP status) must never read as a clean stall — the old
+    // catch left stalled:false and a fallback-only suite stamped success.
+    let genAborted = false;
+    let genError = null;
+    // #2589 — the TRUNCATION story, hoisted like the rest of the tally: how
+    // many calls the token budget cut (finish_reason "length"), how many
+    // responses were unparseable, and how many requested rows died whole
+    // with them. The old loop dropped all three on the floor.
+    let genTruncatedCalls = 0;
+    let genParseFailures = 0;
+    let genRowsDiscarded = 0;
+    // #2619 — the repair arm of the same story: how many cut calls the
+    // salvage actually recovered (a TALLY, not just a log line).
+    let genRepairedCalls = 0;
+    // #2589 — ONE builder for the stall story, shared by the grace path and
+    // the cap-exit path (#2589 review): a truncation whose JSON still parsed
+    // must not claim rows were "written and discarded" — the arms split on
+    // whether anything was actually lost.
+    const stallWhy = () => {
+      if (genTruncatedCalls) {
+        // the shared prefix covers every truncation arm; the tail splits on
+        // whether the parse failures actually cost rows
+        const prefix =
+          'response truncated at the token budget (finish_reason "length") on ' +
+          genTruncatedCalls +
+          ' of ' +
+          genCalls +
+          ' call(s)';
+        return genParseFailures
+          ? prefix + '; up to ' + genRowsDiscarded + ' rows were written and discarded'
+          : prefix + ' — the truncated responses parsed or were repaired, nothing was discarded';
+      }
+      if (genParseFailures) {
+        return genParseFailures + ' of ' + genCalls + ' call(s) returned unparseable JSON and were discarded whole';
+      }
+      return null;
+    };
+    // #2589 review — one bind for both warn sites (the builder is a pure
+    // closure over stable counters; call once, spread once)
+    const bindStallWhy = () => {
+      const why = stallWhy();
+      return why ? { why } : {};
+    };
     try {
       // temperature 0.7 (not the extraction default 0.0) — adversarial
       // negatives must VARY generation to generation. Story 1-8f: the ask
@@ -748,7 +975,6 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
       //
       // Without a binding there is no context to apply: the suite is the
       // deployment's, and the behaviour is unchanged.
-      const discarded = [];
       const carrierNames = new Set(
         siblings.map((s) =>
           String((s && s.name) || '')
@@ -806,13 +1032,33 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
         ];
       };
       const MAX_CALLS = 60;
+      // ONE spelling of the per-class ask: the loop's needs, the stall
+      // warn's want and the cap-exit unmet all derive from it — a seventh
+      // class or a changed negative rule edits one place, not three.
+      const ask = {
+        p: nPositive,
+        n: siblings.length ? nNegative : 0,
+        nm: nNearMiss,
+        m: nMeta,
+        r: nRandom,
+        a: nAbstention
+      };
+      const have = () => ({
+        p: llm.positive.length,
+        n: llm.negative.length,
+        nm: llm.near_miss.length,
+        m: llm.meta.length,
+        r: llm.off_domain.length,
+        a: llm.abstention.length
+      });
       for (let call = 0; call < MAX_CALLS; call += 1) {
-        const needP = nPositive - llm.positive.length;
-        const needN = siblings.length ? nNegative - llm.negative.length : 0;
-        const needNm = nNearMiss - llm.near_miss.length;
-        const needM = nMeta - llm.meta.length;
-        const needR = nRandom - llm.off_domain.length;
-        const needA = nAbstention - llm.abstention.length;
+        const h = have();
+        const needP = ask.p - h.p;
+        const needN = ask.n - h.n;
+        const needNm = ask.nm - h.nm;
+        const needM = ask.m - h.m;
+        const needR = ask.r - h.r;
+        const needA = ask.a - h.a;
         if (needP <= 0 && needN <= 0 && needNm <= 0 && needM <= 0 && needR <= 0 && needA <= 0) break;
         const cP = Math.max(0, Math.min(needP, GEN_BATCH));
         const cN = Math.max(0, Math.min(needN, GEN_BATCH));
@@ -820,21 +1066,77 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
         const cM = Math.max(0, Math.min(needM, GEN_BATCH));
         const cA = Math.max(0, Math.min(needA, GEN_BATCH));
         const callTopics = takeTopics(sampleTopics(Math.max(needR, 0)));
+        // #2478 — the positive class gets the per-call seed too (see positivePivotPool).
+        const positivePivotsForCall =
+          needP > 0 ? takePositivePivots(positivePivotPool(fm, llm.keywords), call, POSITIVE_PIVOTS_PER_CALL) : [];
         const rowsInCall = cP + cN + cNm + cM + cA + callTopics.length;
         if (!rowsInCall) break;
+        // #2173 — count only the calls that actually reach the LLM (a
+        // satisfied iteration breaks above this line and counts zero).
+        genCalls += 1;
         const callPrompt = suitePrompt(repo, fm, siblings, cP, cN, callTopics, cNm, cM, cA, {
           outSiblings,
-          carrierMapText
+          carrierMapText,
+          positivePivots: positivePivotsForCall
         });
         const resp = await frontmatterService.vllmChatCompletions([{ role: 'user', content: callPrompt }], {
-          // ~34 tokens per row + JSON overhead, scaled to the chunk — a
-          // fixed budget truncated large asks mid-JSON.
-          maxTokens: Math.min(6000, 500 + 34 * rowsInCall),
-          temperature: 0.7
+          // #2619 — ~50 MEASURED tokens/row on this prompt family
+          // (granite-4.1-8b: 1894 completion tokens for 41 rows; sibling
+          // repositories ran ~44 and squeaked under the old 34/row
+          // line). 50 closes the JSON on the normal path and repair
+          // stays the safety net for model variance.
+          maxTokens: Math.min(6000, 500 + 50 * rowsInCall),
+          temperature: 0.7,
+          // #2476 — 5x the effective default call budget (see
+          // SUITE_GEN_CALL_BUDGET_MULTIPLIER): the phase budget rides the
+          // same number, so the whole attempt+retry window holds 5 minutes
+          // of wall time instead of dying at 60s on a loaded endpoint.
+          timeoutMs: SUITE_GEN_CALL_BUDGET_MULTIPLIER * modelCache.defaultCallBudget()
         });
         if (resp.model) genModels.add(resp.model);
-        const content = resp.data && resp.data.choices && resp.data.choices[0] && resp.data.choices[0].message;
-        const parsed = parseJsonObject(content && content.content);
+        // #2589 — inspect the CHOICE, not just the message: finish_reason
+        // "length" means the token budget cut the JSON mid-row (which, before
+        // #2619, the parse below discarded whole). Every rejection logs the
+        // reason, the content size and the batch it took with it.
+        const choice = resp.data && resp.data.choices && resp.data.choices[0];
+        const content = choice && choice.message;
+        const finishReason = (choice && choice.finish_reason) || null;
+        const contentText = content && typeof content.content === 'string' ? content.content : '';
+        const truncated = finishReason === 'length';
+        if (truncated) genTruncatedCalls += 1;
+        // #2619 — a truncation is no longer a whole-call loss: parseLlmJson
+        // salvages a cut response (the salvage cuts back to the last
+        // complete string literal and closes the brackets; nothing is
+        // invented). rows_discarded counts only what repair could NOT
+        // recover — a salvaged call is a used response, not a failure —
+        // and `repaired` says when the salvage actually engaged.
+        const { parsed, repaired } = frontmatterService.parseLlmJson(contentText, finishReason);
+        if (!parsed) {
+          genParseFailures += 1;
+          genRowsDiscarded += rowsInCall;
+          logger.warn('head-suite.generate.call_rejected', {
+            repo_id: repoId,
+            call,
+            finish_reason: finishReason,
+            content_length: contentText.length,
+            rows_expected: rowsInCall,
+            outcome: truncated
+              ? 'truncated at the token budget — repair could not salvage the partial JSON'
+              : 'unparseable — the whole response was discarded'
+          });
+        } else if (repaired) {
+          genRepairedCalls += 1;
+          // #2619 — the salvage is loud too: the operator sees what the
+          // budget cut and what repair handed back (rows_expected is the
+          // ASK, not the recovered count — the dedupe decides that).
+          logger.info('head-suite.generate.truncation_repaired', {
+            repo_id: repoId,
+            call,
+            finish_reason: finishReason,
+            content_length: contentText.length,
+            rows_expected: rowsInCall
+          });
+        }
         const before =
           llm.positive.length +
           llm.negative.length +
@@ -863,35 +1165,70 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
           llm.off_domain.length +
           llm.abstention.length;
         if (after === before) {
-          // No progress this call (LLM repeated/exhausted) — stop; the
-          // per-class deterministic fallbacks fill the remainder honestly.
-          logger.warn('head-suite.generate.no_progress', {
+          // #2478 — no-progress rounds retry on FRESH positive anchors
+          // before the stall is declared (see the pivots block); the
+          // cap-exit check below closes the grace's blind spot.
+          stallRounds += 1;
+          if (stallRounds > STALL_GRACE_ROUNDS) {
+            genStalled = true;
+            // No progress this call (LLM repeated/exhausted) — stop; the
+            // per-class deterministic fallbacks fill the remainder honestly.
+            logger.warn('head-suite.generate.no_progress', {
+              repo_id: repoId,
+              call,
+              stall_rounds: stallRounds,
+              have: have(),
+              want: ask,
+              // #2589 — the stall must say WHY: "the model repeated itself"
+              // and "the budget cut the JSON mid-row" are different failures
+              // with different remedies, and the counters alone could not
+              // tell them apart.
+              ...bindStallWhy()
+            });
+            break;
+          }
+          logger.warn('head-suite.generate.no_progress_retry', {
             repo_id: repoId,
             call,
-            have: {
-              p: llm.positive.length,
-              n: llm.negative.length,
-              nm: llm.near_miss.length,
-              m: llm.meta.length,
-              r: llm.off_domain.length,
-              a: llm.abstention.length
-            },
-            want: {
-              p: nPositive,
-              n: siblings.length ? nNegative : 0,
-              nm: nNearMiss,
-              m: nMeta,
-              r: nRandom,
-              a: nAbstention
-            }
+            stall_rounds: stallRounds
           });
-          break;
+          continue;
+        }
+        stallRounds = 0;
+      }
+      // #2478 review — the grace declares only CONSECUTIVE no-progress
+      // rounds, so an interleaved pattern (one new row, echo, echo,
+      // repeat) drains MAX_CALLS without ever declaring and the loop
+      // exits "normally" with the ask unmet — the silent-shortfall shape
+      // a cap exit must not produce. A cap exit with unmet need IS a
+      // stall of the ask: declare it. (The early `!rowsInCall` break is
+      // NOT folded in — it predates the grace, and its tally already
+      // carries kept-vs-requested.)
+      if (!genStalled && genCalls >= MAX_CALLS) {
+        const atCap = have();
+        const unmet = Object.fromEntries(Object.entries(ask).map(([k, v]) => [k, Math.max(0, v - atCap[k])]));
+        if (Object.values(unmet).some((v) => v > 0)) {
+          genStalled = true;
+          // #2589 review — the cap-exit stall says WHY too: the interleaved
+          // shape (one new row, echo, repeat) lands here, not on the grace
+          // path, and the budget-cut reason must survive the detour.
+          logger.warn('head-suite.generate.call_cap_unmet', {
+            repo_id: repoId,
+            calls: genCalls,
+            unmet,
+            ...bindStallWhy()
+          });
         }
       }
     } catch (e) {
-      // The forbidden-derived + fallback negatives + curator additions
-      // still make a usable suite; record the failure honestly.
-      logger.warn('head-suite.generate.llm_failed', { repo_id: repoId, error: e.message });
+      // #2476 — an exception ABORTS the loop (it is not the model repeating
+      // itself): the tally records aborted:true with the error class named,
+      // so no surface can mistake this for a clean stall. The forbidden-
+      // derived + fallback negatives still make a usable suite WHEN
+      // positives survived earlier calls; a hollow one is gated below.
+      genAborted = true;
+      genError = classifyLlmFailure(e) + ': ' + String((e && e.message) || e || 'unknown').slice(0, 200);
+      logger.warn('head-suite.generate.llm_failed', { repo_id: repoId, error: genError });
     }
 
     // ONE cap, unconditional: the gate partitions the SCORED ask —
@@ -1073,6 +1410,63 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
       seenNeg.add(k);
       return true;
     });
+    // #2173 — the GENERATION TALLY (the RAGAS grounding-tally mirror,
+    // !1078): a 24-of-25 generation must be visible in the record —
+    // requested vs kept per class, the invalid-row discards, whether the
+    // loop stalled and how many LLM calls it made. Positives have NO
+    // deterministic fallback, so a silent shortfall overstates the suite's
+    // own coverage; the panel reads this field and says so.
+    // #2476 — the HOLLOW-SUITE gate: the LLM leg aborted outright AND zero
+    // positives survived. The negatives are deterministic fillers; the
+    // positives — the rows the run scores — are absent. The doc persists
+    // (the record is worth keeping) but reads as FAILED everywhere it
+    // renders, so no Saved-suites list can offer it as valid coverage.
+    // #2590 — the gate widens to the HOLLOW condition itself: ZERO positives
+    // kept, regardless of how the LLM leg ended. A STALL (no exception — the
+    // model never produced a usable positive across the grace and the cap)
+    // mints exactly the same empty coverage an abort does, and the doc must
+    // read as FAILED either way. An explicit negatives-only ask
+    // (n_positive: 0) is not hollow — zero was the delivery. error/guidance
+    // stay abort-only: a stall has no exception to name.
+    const hollow = nPositive > 0 && dedupedPositives.length === 0;
+    const generation = {
+      requested: {
+        positive: nPositive,
+        negative: siblings.length ? nNegative : 0,
+        near_miss: nNearMiss,
+        meta: nMeta,
+        off_domain: nRandom,
+        ...(nAbstention ? { abstention: nAbstention } : {})
+      },
+      kept: {
+        positive: dedupedPositives.length,
+        // NOT comparable to requested.negative: requested budgets the
+        // confusable/forbidden ask only, while kept is the FINAL deduped
+        // array (all six classes after the deterministic fillers landed).
+        // The panel reads positives only — the shortfall question lives
+        // there, where no fallback exists.
+        negative: dedupedNegatives.length,
+        boundary_migrated: boundaryRows.length
+      },
+      discarded_invalid: discarded.length,
+      // #2589 — the truncation counters (see the hoisted block): a suite
+      // whose every call was cut at the token budget says so in its record.
+      truncated_calls: genTruncatedCalls,
+      parse_failures: genParseFailures,
+      rows_discarded: genRowsDiscarded,
+      // #2619 — the repair arm of the same story: how many cut calls the
+      // salvage actually recovered.
+      repaired_calls: genRepairedCalls,
+      stalled: genStalled,
+      // #2476/#2590 — abort != stall: stalled says the model stopped making
+      // progress; aborted says the CALL THREW. The error (class + message)
+      // and the guidance ride the tally only on an abort; status:'failed'
+      // stamps the HOLLOW gate (zero positives vs the ask — abort OR stall).
+      aborted: genAborted,
+      ...(genAborted ? { error: genError, guidance: SUITE_ABORT_GUIDANCE } : {}),
+      ...(hollow ? { status: 'failed' } : {}),
+      calls: genCalls
+    };
     const suiteDoc = {
       _key: suiteKey,
       repo_id: repoId,
@@ -1093,6 +1487,8 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
         // stamp: the suite then holds the deterministic fallback rows, and
         // naming any model there would be a lie.
         generator: genModels.size ? [...genModels].map((m) => `llm:${m}`).join(',') : 'none',
+        // #2173 — the requested-vs-kept tally (see above).
+        generation,
         sibling_names: siblings.map((s) => s.name),
         off_domain_topics: randomTopics,
         // Story 1-8d — the forbidden list this suite was generated against.
@@ -1179,7 +1575,7 @@ async function bindSuite(repoId, suiteKey, contextId, opts = {}) {
   return withSpan('okf.headsuite.bind', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
     span.setAttribute('okf.suite_key', suiteKey);
-    await repositoryService.getById(repoId, { authz: opts.authz });
+    await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const db = await dbService.getConnection();
     await ensureCollection(db);
     const suite = await loadSuiteDoc(db, repoId, suiteKey);
@@ -1324,7 +1720,7 @@ async function beginSuiteGeneration(repoId, payload = {}, opts = {}) {
   // operator sees), not in the detached worker where it would surface as a
   // failed poll.
   if (opts.binding) {
-    const repoName = (await repositoryService.getById(repoId, { authz: opts.authz }))?.name || repoId;
+    const repoName = (await repositoryService.getById(repoId, { authz: opts.authz, lean: true }))?.name || repoId;
     assertUnderTestInCarrier(repoId, repoName, opts.binding);
   }
   const suiteKey = `s${Date.now()}-${crypto.randomUUID().slice(0, 6)}`;
@@ -1355,7 +1751,7 @@ async function beginSuiteGeneration(repoId, payload = {}, opts = {}) {
 async function addQueries(repoId, suiteKey, payload = {}, opts = {}) {
   return withSpan('okf.headsuite.add_queries', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
-    await repositoryService.getById(repoId, { authz: opts.authz });
+    await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const queries = Array.isArray(payload.queries) ? payload.queries : [];
     const clean = queries
       .filter(
@@ -1437,7 +1833,7 @@ const SUITE_ROW_CAPS = {
 async function getSuite(repoId, suiteKey, opts = {}) {
   return withSpan('okf.headsuite.get', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
-    await repositoryService.getById(repoId, { authz: opts.authz });
+    await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const db = await dbService.getConnection();
     await ensureCollection(db);
     if (suiteGenerationInFlight(repoId, suiteKey)) {
@@ -1466,7 +1862,7 @@ async function getSuite(repoId, suiteKey, opts = {}) {
 async function updateSuiteRows(repoId, suiteKey, payload = {}, opts = {}) {
   return withSpan('okf.headsuite.update_rows', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
-    await repositoryService.getById(repoId, { authz: opts.authz });
+    await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const updates = Array.isArray(payload.updates) ? payload.updates : [];
     const removes = Array.isArray(payload.removes) ? payload.removes : [];
     const validRow = (q) =>
@@ -1678,7 +2074,7 @@ async function updateSuiteRows(repoId, suiteKey, payload = {}, opts = {}) {
 async function renameSuite(repoId, suiteKey, payload = {}, opts = {}) {
   return withSpan('okf.headsuite.rename', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
-    await repositoryService.getById(repoId, { authz: opts.authz });
+    await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const name = typeof payload.name === 'string' ? payload.name.trim().slice(0, 80) : '';
     if (!name) {
       const err = new Error('name (1-80 chars) is required');
@@ -1710,7 +2106,7 @@ async function renameSuite(repoId, suiteKey, payload = {}, opts = {}) {
 async function deleteSuite(repoId, suiteKey, opts = {}) {
   return withSpan('okf.headsuite.delete', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
-    await repositoryService.getById(repoId, { authz: opts.authz });
+    await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const db = await dbService.getConnection();
     await ensureCollection(db);
     if (suiteGenerationInFlight(repoId, suiteKey)) {
@@ -1956,7 +2352,7 @@ async function probeSuiteQuery(repoId, suiteKey, payload = {}, opts = {}) {
       err.status = 400;
       throw err;
     }
-    const repo = await repositoryService.getById(repoId, { authz: opts.authz });
+    const repo = await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const db = await dbService.getConnection();
     await ensureCollection(db);
     const suite = await loadSuiteDoc(db, repoId, suiteKey);
@@ -2220,7 +2616,7 @@ function pairingRefusal(pairingResult, suiteContext, runContext) {
 async function runSuite(repoId, suiteKey, opts = {}) {
   return withSpan('okf.headsuite.run', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
-    const repo = await repositoryService.getById(repoId, { authz: opts.authz });
+    const repo = await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const db = await dbService.getConnection();
     await ensureCollection(db);
     const suite = await loadSuiteDoc(db, repoId, suiteKey);
@@ -2233,7 +2629,8 @@ async function runSuite(repoId, suiteKey, opts = {}) {
 
     // Review !622 round 9, #78665: prefetch the static per-row context ONCE
     // (after the suite check, so a 404 does not pay for it). routingTest
-    // re-fetches the repo (getById → metrics + doc-repo refs) and re-scans
+    // re-fetches the repo (the authz-gated getById — lean since #2340 —
+    // plus its own doc-field reads) and re-scans
     // the sibling list per call, and Run-All executes it once per suite row.
     // Both objects are read-only inside routingTest, so the 4-way worker
     // pool shares them safely. Single-test endpoints pass no prefetch.
@@ -2587,7 +2984,7 @@ function suiteRunRunning(suiteKey, runKey) {
 async function beginRunSuite(repoId, suiteKey, opts = {}) {
   // #2332 review round — the family pre-flight: the begin paths minted
   // work for soft-deleted/out-of-authz repos the readers already 404'd.
-  await repositoryService.getById(repoId, { authz: opts.authz });
+  await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   const db = await dbService.getConnection();
   await ensureCollection(db);
   // validate the suite BEFORE minting (sync 404/409 — no phantom keys)
@@ -2627,6 +3024,7 @@ async function beginRunSuite(repoId, suiteKey, opts = {}) {
     suite_key: suiteKey,
     created_at: new Date().toISOString(),
     created_by: (opts.actor && opts.actor.user_id) || 'system',
+    liveness: { instance: LEASE_INSTANCE, at: new Date().toISOString() },
     payload: {}
   };
   try {
@@ -2638,6 +3036,7 @@ async function beginRunSuite(repoId, suiteKey, opts = {}) {
     suiteRunInFlight.delete(suiteKey);
     throw e;
   }
+  const releaseLease = startLeaseHeartbeat(db, runKey);
   logger.info('head-suite.run_started', {
     repo_id: repoId,
     suite_key: suiteKey,
@@ -2672,6 +3071,10 @@ async function beginRunSuite(repoId, suiteKey, opts = {}) {
       const code = typeof e.code === 'string' && e.code ? e.code : 'RUN_FAILED';
       const failDoc = {
         ...placeholder,
+        // #2373 — RELEASE: the terminal doc must not carry a lease (a
+        // terminal doc is never reaped, but a dead holder stamp is noise
+        // the next reader would have to reason about)
+        liveness: null,
         status: 'failed',
         error: { code, message: e.message }
       };
@@ -2690,7 +3093,10 @@ async function beginRunSuite(repoId, suiteKey, opts = {}) {
         });
       throw e;
     })
-    .finally(() => suiteRunInFlight.delete(suiteKey));
+    .finally(() => {
+      suiteRunInFlight.delete(suiteKey);
+      releaseLease();
+    });
   done.catch((e) =>
     logger.error('head-suite.run.async_failed', {
       repo_id: repoId,
@@ -2706,7 +3112,7 @@ async function getRunSuite(repoId, suiteKey, runKey, opts = {}) {
   // #2332 baseline round — the family pre-flight: getById throws the
   // canonical REPO_NOT_FOUND 404 for missing/soft-deleted/out-of-authz
   // repos. The controller already passed readOpts here; it was ignored.
-  await repositoryService.getById(repoId, { authz: opts.authz });
+  await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   const db = await dbService.getConnection();
   await ensureCollection(db);
   if (suiteRunRunning(suiteKey, runKey)) {
@@ -2728,6 +3134,29 @@ async function getRunSuite(repoId, suiteKey, runKey, opts = {}) {
     // died without writing its terminal state (crash, or the failure
     // replace itself failed). Reap lazily so the poll TERMINATES with the
     // truth instead of spinning forever on a ghost.
+    // #2358 — the orphan test consults BOTH liveness signals: the RUN lock
+    // above covers run docs; an EXPLAIN mid-generation carries no run lock
+    // — its liveness is explainInFlight. The run poll serves BOTH kinds
+    // (the #2332 round), and without this consult it reaped an in-flight
+    // explain as a false RUN_INTERRUPTED. The envelope comes from the Map
+    // (getExplainFailures' shape) so the earliest poll reads nothing stale
+    // from the doc. After a restart the Map is empty — a running explain
+    // doc from a dead process IS an orphan and reaps exactly as before.
+    if (doc.kind === 'explain' && explainInFlight.get(suiteKey) === runKey) {
+      return { run_key: runKey, kind: 'explain', status: 'running', payload: {} };
+    }
+    // #2373 — the third signal, cross-process: a FRESH FOREIGN lease means
+    // another replica holds the generation. Skip (the poll keeps waiting);
+    // only an ABSENT, OWN-but-not-in-flight, or STALE lease reaps.
+    if (isLeaseFresh(doc)) {
+      return {
+        run_key: runKey,
+        kind: doc.kind,
+        suite_key: suiteKey,
+        status: 'running',
+        progress: doc.progress || null
+      };
+    }
     const failDoc = {
       ...doc,
       status: 'failed',
@@ -2773,19 +3202,63 @@ async function getRunSuite(repoId, suiteKey, runKey, opts = {}) {
 async function sweepInterruptedRuns() {
   const db = await dbService.getConnection();
   await ensureCollection(db);
-  const cursor = await db.query(
-    `FOR d IN ${HEAD_TEST_RUNS_COLLECTION} FILTER d.kind == 'run' && d.status == 'running' UPDATE d WITH ` +
-      `{ status: 'failed', error: { code: 'RUN_INTERRUPTED', message: 'the server restarted while this run was executing — start a new run' } } ` +
-      `IN ${HEAD_TEST_RUNS_COLLECTION} RETURN OLD`
-  );
-  const reaped = await cursor.all();
-  if (reaped.length) {
-    logger.warn('head-suite.run.sweep_interrupted', {
-      reaped: reaped.length,
-      run_keys: reaped.map((d) => d._key)
-    });
-  }
-  return reaped.length;
+  // #2373 — BOTH kinds sweep through the SAME lease-aware loop: query the
+  // candidates, then per doc skip (this process holds it in flight | a
+  // FRESH FOREIGN lease — another replica holds the generation), re-read
+  // (the completion race must not widen), and reap with the honest
+  // terminal failure. The replace pins ignoreRevs:false on the re-read
+  // snapshot — a doc that terminalizes inside the re-read window KEEPS its
+  // terminal state (the conflict is swallowed; the completer wins). The
+  // swept doc releases its lease stamp (liveness: null).
+  const sweepKind = async (kind, inFlight) => {
+    const rows = await (
+      await db.query(
+        `FOR d IN ${HEAD_TEST_RUNS_COLLECTION} FILTER d.kind == '${kind}' && d.status == 'running' RETURN d`
+      )
+    ).all();
+    const runKeys = [];
+    for (const d of rows) {
+      if (inFlight.get(suiteKeyOf(d)) === d._key) continue;
+      if (isLeaseFresh(d)) continue;
+      const fresh = await db
+        .collection(HEAD_TEST_RUNS_COLLECTION)
+        .document(d._key)
+        .catch(() => null);
+      if (!fresh || fresh.status !== 'running' || isLeaseFresh(fresh)) continue;
+      await db
+        .collection(HEAD_TEST_RUNS_COLLECTION)
+        .replace(
+          d._key,
+          {
+            ...fresh,
+            liveness: null,
+            status: 'failed',
+            error: {
+              code: 'RUN_INTERRUPTED',
+              message: 'the run was interrupted (worker died or the server restarted) — start a new run'
+            }
+          },
+          { ignoreRevs: false }
+        )
+        .catch(() => {});
+      runKeys.push(d._key);
+    }
+    if (runKeys.length) {
+      logger.warn('head-suite.' + (kind === 'run' ? 'run' : 'explain') + '.sweep_interrupted', {
+        reaped: runKeys.length,
+        kind,
+        run_keys: runKeys
+      });
+    }
+    return runKeys;
+  };
+  const runKeys = await sweepKind('run', suiteRunInFlight);
+  const explainKeys = await sweepKind('explain', explainInFlight);
+  return runKeys.length + explainKeys.length;
+}
+
+function suiteKeyOf(doc) {
+  return doc && doc.suite_key;
 }
 
 /**
@@ -3181,7 +3654,7 @@ function summarizeRun(results, ctx = {}) {
 
 async function listRuns(repoId, payload = {}, opts = {}) {
   // #2332 baseline round — the family pre-flight.
-  await repositoryService.getById(repoId, { authz: opts.authz });
+  await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   const limit = clampCount(payload.limit, 20, 100);
   const kind = ['run', 'suite', 'all'].includes(payload.kind) ? payload.kind : 'run';
   const db = await dbService.getConnection();
@@ -3206,6 +3679,11 @@ async function listRuns(repoId, payload = {}, opts = {}) {
       // summary — derive done for it, and only for run-kind docs.
       '{ status: d.status ? d.status : (d.kind == "run" && HAS(d.payload, "summary") ? "done" : null), ' +
       'error: HAS(d, "error") ? d.error : null, ' +
+      // #2476 review round: the generation's own status rides the row so the
+      // Saved-suites list can badge a FAILED generation — the hollow
+      // 0-positive suite must not read as a valid one. Null for runs (they
+      // carry no generation block) and for legacy suites.
+      'generation_status: HAS(d.payload, "generation") ? d.payload.generation.status : null, ' +
       'summary: HAS(d.payload, "summary") ? d.payload.summary : null, ' +
       'positives: HAS(d.payload, "positive") ? LENGTH(d.payload.positive) : null, ' +
       'negatives: HAS(d.payload, "negative") ? LENGTH(d.payload.negative) : null })',
@@ -3243,7 +3721,7 @@ const explainInFlight = new Map();
  */
 async function beginExplainFailures(repoId, suiteKey, opts = {}) {
   // #2332 review round — the family pre-flight (same as the readers).
-  await repositoryService.getById(repoId, { authz: opts.authz });
+  await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   const db = await dbService.getConnection();
   await ensureCollection(db);
   const suite = await loadSuiteDoc(db, repoId, suiteKey);
@@ -3286,6 +3764,7 @@ async function beginExplainFailures(repoId, suiteKey, opts = {}) {
     suite_key: suiteKey,
     created_at: new Date().toISOString(),
     created_by: (opts.actor && opts.actor.user_id) || 'system',
+    liveness: { instance: LEASE_INSTANCE, at: new Date().toISOString() },
     payload: {}
   };
   try {
@@ -3296,6 +3775,7 @@ async function beginExplainFailures(repoId, suiteKey, opts = {}) {
     explainInFlight.delete(suiteKey);
     throw e;
   }
+  const releaseLease = startLeaseHeartbeat(db, runKey);
   logger.info('head-suite.explain_started', { repo_id: repoId, suite_key: suiteKey, run_key: runKey });
   const done = explainSuiteFailures(repoId, suiteKey, { ...opts, runKey })
     .catch(async (e) => {
@@ -3310,6 +3790,7 @@ async function beginExplainFailures(repoId, suiteKey, opts = {}) {
         .update(runKey, {
           status: 'failed',
           error: { code, message: e.message },
+          liveness: null,
           updated_at: new Date().toISOString()
         })
         .catch((dbErr) => {
@@ -3322,7 +3803,10 @@ async function beginExplainFailures(repoId, suiteKey, opts = {}) {
         });
       throw e;
     })
-    .finally(() => explainInFlight.delete(suiteKey));
+    .finally(() => {
+      explainInFlight.delete(suiteKey);
+      releaseLease();
+    });
   done.catch((e) =>
     logger.error('head-suite.explain.async_failed', {
       repo_id: repoId,
@@ -3354,7 +3838,7 @@ async function redactPairAdvice(payload, opts = {}) {
     for (const [pairIndex, pair] of payload.pair_advice.entries()) {
       if (pair && pair.by_repo) {
         try {
-          await repositoryService.getById(pair.by_repo, { authz: opts.authz });
+          await repositoryService.getById(pair.by_repo, { authz: opts.authz, lean: true });
           redacted.push(pair);
           if (pairIndex === 0) dominantTraversable = true;
           continue;
@@ -3442,7 +3926,7 @@ function redactSharpening(payload, dominantTraversable) {
 async function getExplainFailures(repoId, suiteKey, runKey, opts = {}) {
   // #2332 baseline round — the family pre-flight (soft-deleted repos
   // must 404 here like everywhere else).
-  await repositoryService.getById(repoId, { authz: opts.authz });
+  await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   const db = await dbService.getConnection();
   await ensureCollection(db);
   if (explainInFlight.get(suiteKey) === runKey) {
@@ -3580,7 +4064,7 @@ async function forbiddenCollisionCards(repoId, opts = {}) {
   // REPO_NOT_FOUND 404 for missing/soft-deleted/out-of-authz repos (no
   // null path exists), and the caller's authz rides the read like every
   // sibling.
-  await repositoryService.getById(repoId, { authz: opts.authz });
+  await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   // #2332 /simplify — REAL concurrency: the run query RIDES the
   // Promise.all now (the old form awaited it before the Promise.all
   // started, so the two reads never actually overlapped).
@@ -3639,7 +4123,7 @@ async function stealMatrix(repoId, opts = {}) {
   await ensureCollection(db);
   // the family pre-flight: getById throws the canonical REPO_NOT_FOUND 404
   // (missing/soft-deleted/out-of-authz); the caller's authz rides the read.
-  await repositoryService.getById(repoId, { authz: opts.authz });
+  await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   const run = await loadFamilyRun(db, repoId, opts.runKey, 'steal');
   if (!run) {
     return {
@@ -3906,8 +4390,7 @@ subject tags over query-specific ones. Respond with ONLY a JSON object:
           maxTokens: 800,
           temperature: 0.2
         });
-        const content = resp.data && resp.data.choices && resp.data.choices[0] && resp.data.choices[0].message;
-        const parsed = parseJsonObject(content && content.content);
+        const { parsed } = parseChoiceLlm(resp, 'explain.scope_suggest', { repo_id: repoId, suite_key: suiteKey });
         suggestionTags = ((parsed && parsed.tags) || [])
           .filter((t) => typeof t === 'string' && t.trim())
           .map((t) => t.trim().toLowerCase().replace(/\s+/g, '-'))
@@ -4021,9 +4504,7 @@ Propose UP TO 5 NEW forbidden tags for THE WINNING REPOSITORY (lowercase kebab-c
             maxTokens: 800,
             temperature: 0.2
           });
-          const content =
-            resp && resp.data && resp.data.choices && resp.data.choices[0] && resp.data.choices[0].message;
-          const parsed = parseJsonObject(content && content.content);
+          const { parsed } = parseChoiceLlm(resp, 'rival.forbidden_suggest', { repo_id: repoId, suite_key: suiteKey });
           const tags = ((parsed && parsed.tags) || [])
             .filter((t) => typeof t === 'string' && t.trim())
             .map((t) => t.trim().toLowerCase().replace(/\s+/g, '-'))
@@ -4101,9 +4582,7 @@ Propose UP TO 5 NEW forbidden tags for THE WINNING REPOSITORY (lowercase kebab-c
             maxTokens: 800,
             temperature: 0.2
           });
-          const rContent =
-            rResp && rResp.data && rResp.data.choices && rResp.data.choices[0] && rResp.data.choices[0].message;
-          const rParsed = parseJsonObject(rContent && rContent.content);
+          const { parsed: rParsed } = parseChoiceLlm(rResp, 'rival.removals', { repo_id: repoId, suite_key: suiteKey });
           rNote = rParsed && typeof rParsed.notes === 'string' ? rParsed.notes : '';
           const rawRemovals = ((rParsed && rParsed.removals) || [])
             .filter((r) => r && typeof r.field === 'string' && typeof r.value === 'string' && r.value.trim())
@@ -4170,9 +4649,7 @@ Propose UP TO 5 NEW forbidden tags for THE WINNING REPOSITORY (lowercase kebab-c
             maxTokens: 400,
             temperature: 0.2
           });
-          const sContent =
-            sResp && sResp.data && sResp.data.choices && sResp.data.choices[0] && sResp.data.choices[0].message;
-          const sParsed = parseJsonObject(sContent && sContent.content);
+          const { parsed: sParsed } = parseChoiceLlm(sResp, 'rival.scope', { repo_id: repoId, suite_key: suiteKey });
           const sScope = sParsed && typeof sParsed.scope === 'string' ? sParsed.scope.trim() : '';
           const sNotes = sParsed && typeof sParsed.notes === 'string' ? sParsed.notes.trim() : '';
           let scopeReason = null;
@@ -4239,9 +4716,7 @@ Propose UP TO 4 claim-row tags (topic/entity/keyword VALUES that name this repos
             maxTokens: 800,
             temperature: 0.2
           });
-          const content =
-            resp && resp.data && resp.data.choices && resp.data.choices[0] && resp.data.choices[0].message;
-          const parsed = parseJsonObject(content && content.content);
+          const { parsed } = parseChoiceLlm(resp, 'rival.claim_terms', { repo_id: repoId, suite_key: suiteKey });
           const kebab = (t) => String(t).trim().toLowerCase().replace(/\s+/g, '-');
           const claimTags = ((parsed && parsed.claim_tags) || [])
             .filter((t) => typeof t === 'string' && t.trim())
@@ -4392,7 +4867,7 @@ async function recommendTagSet(repoId, payload = {}, opts = {}) {
     const runLimit = Math.max(1, Math.min(parseInt(payload.run_limit, 10) || 5, 20));
     const db = await dbService.getConnection();
     await ensureCollection(db);
-    const repo = await repositoryService.getById(repoId, { authz: opts.authz });
+    const repo = await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const fm = await frontmatterService.readFrontmatterFromRepoDoc(repoId);
     const head = repo.head;
     if (!head || !Array.isArray(head.vector)) {
@@ -4580,8 +5055,7 @@ Respond with ONLY: {"add": ["...", "..."]}`;
         maxTokens: 800,
         temperature: 0.2
       });
-      const content = resp.data && resp.data.choices && resp.data.choices[0] && resp.data.choices[0].message;
-      const parsed = parseJsonObject(content && content.content);
+      const { parsed } = parseChoiceLlm(resp, 'advisor.adds', { repo_id: repoId });
       llmAdds = ((parsed && parsed.add) || [])
         .filter((t) => typeof t === 'string' && t.trim())
         .map((t) => t.trim().toLowerCase().replace(/\s+/g, '-'))
@@ -4820,7 +5294,7 @@ async function beginRecommendTagSet(repoId, payload = {}, opts = {}) {
   await ensureCollection(db);
   // Synchronous pre-flight so the instant mistakes (no head, no runs)
   // stay 404/409 instead of becoming a 202 that fails on the first poll.
-  const repo = await repositoryService.getById(repoId, { authz: opts.authz });
+  const repo = await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   if (!repo.head || !Array.isArray(repo.head.vector)) {
     const err = new Error('repo has no vectorized head — rebuild it before asking for advice');
     err.code = 'NO_HEAD';
@@ -4911,7 +5385,7 @@ async function beginRecommendTagSet(repoId, payload = {}, opts = {}) {
  * {status:'failed', error}, or the finished advice in `payload`. */
 async function getRecommendJob(repoId, jobKey, opts = {}) {
   // #2332 baseline round — the family pre-flight.
-  await repositoryService.getById(repoId, { authz: opts.authz });
+  await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   const db = await dbService.getConnection();
   await ensureCollection(db);
   if (recommendInFlight.get(repoId) === jobKey) {
@@ -4975,7 +5449,7 @@ const XLSX_CLASS_CAPS = {
 async function exportSuiteXlsx(repoId, suiteKey, opts = {}) {
   return withSpan('okf.headsuite.export_xlsx', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
-    await repositoryService.getById(repoId, { authz: opts.authz });
+    await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const db = await dbService.getConnection();
     await ensureCollection(db);
     const suite = await loadSuiteDoc(db, repoId, suiteKey);
@@ -5040,7 +5514,7 @@ async function importSuiteXlsx(repoId, bytes, opts = {}) {
     span.setAttribute('okf.repo_id', repoId);
     // captured: the same doc stamps the suite's repo/head versions below —
     // one getById per import, not two (review round)
-    const repo = await repositoryService.getById(repoId, { authz: opts.authz });
+    const repo = await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const resp = await sidecar('/xlsx/import-suite', { body: bytes, contentType: 'application/octet-stream' });
     const parsed = await resp.json();
     const entries = Array.isArray(parsed.entries) ? parsed.entries : [];

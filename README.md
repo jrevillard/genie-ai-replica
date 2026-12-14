@@ -58,13 +58,13 @@ The full documentation lives on the **[GENIE.AI Docs site](https://international
 | Managing the knowledge base | [Knowledge base](https://international-telecommunications-union.gitlab.io/genie-ai/docs/knowledge-base/) |
 | Developing / integrating | [Architecture](https://international-telecommunications-union.gitlab.io/genie-ai/docs/architecture/) + [RAG pipeline](https://international-telecommunications-union.gitlab.io/genie-ai/docs/rag/) |
 
-In this repository: [CONTRIBUTING.md](CONTRIBUTING.md) · [STANDARDS.md](STANDARDS.md) · [CLA.md](CLA.md) · [THIRD_PARTY.md](THIRD_PARTY.md) · [Code Management Process](UNICC-ITU-Genie-AI%20Code%20Management%20Process.md) · [`site/`](./site) (docs source) · [`docs/`](./docs) (internal engineering docs).
+In this repository: [CONTRIBUTING.md](CONTRIBUTING.md) · [STANDARDS.md](STANDARDS.md) · [CLA.md](CLA.md) · [THIRD_PARTY.md](THIRD_PARTY.md) · [Code Management Process](ITU-Genie-AI%20Code%20Management%20Process.md) · [`site/`](./site) (docs source) · [`docs/`](./docs) (internal engineering docs).
 
 ---
 
 ## Contributing
 
-Contributions are welcome. Before contributing, read and accept the [CLA](CLA.md), follow [CONTRIBUTING.md](CONTRIBUTING.md) and [STANDARDS.md](STANDARDS.md), and respect the [Code Management Process](UNICC-ITU-Genie-AI%20Code%20Management%20Process.md). Comply with [THIRD_PARTY.md](THIRD_PARTY.md) for dependencies.
+Contributions are welcome. Before contributing, read and accept the [CLA](CLA.md), follow [CONTRIBUTING.md](CONTRIBUTING.md) and [STANDARDS.md](STANDARDS.md), and respect the [Code Management Process](ITU-Genie-AI%20Code%20Management%20Process.md). Comply with [THIRD_PARTY.md](THIRD_PARTY.md) for dependencies.
 
 ## License
 

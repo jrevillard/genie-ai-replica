@@ -10,7 +10,6 @@
 
 part of openapi.api;
 
-
 class OkfApi {
   OkfApi([ApiClient? apiClient]) : apiClient = apiClient ?? defaultApiClient;
 
@@ -26,7 +25,9 @@ class OkfApi {
   ///
   /// * [String] conceptId (required):
   ///   The concept id to resolve.
-  Future<Response> apiOkfConceptsResolveRepoGetWithHttpInfo(String conceptId,) async {
+  Future<Response> apiOkfConceptsResolveRepoGetWithHttpInfo(
+    String conceptId,
+  ) async {
     // ignore: prefer_const_declarations
     final path = r'/api/okf/concepts/resolve-repo';
 
@@ -37,10 +38,9 @@ class OkfApi {
     final headerParams = <String, String>{};
     final formParams = <String, String>{};
 
-      queryParams.addAll(_queryParams('', 'concept_id', conceptId));
+    queryParams.addAll(_queryParams('', 'concept_id', conceptId));
 
     const contentTypes = <String>[];
-
 
     return apiClient.invokeAPI(
       path,
@@ -61,19 +61,79 @@ class OkfApi {
   ///
   /// * [String] conceptId (required):
   ///   The concept id to resolve.
-  Future<ResolveRepoResponse?> apiOkfConceptsResolveRepoGet(String conceptId,) async {
-    final response = await apiOkfConceptsResolveRepoGetWithHttpInfo(conceptId,);
+  Future<ResolveRepoResponse?> apiOkfConceptsResolveRepoGet(
+    String conceptId,
+  ) async {
+    final response = await apiOkfConceptsResolveRepoGetWithHttpInfo(
+      conceptId,
+    );
     if (response.statusCode >= HttpStatus.badRequest) {
       throw ApiException(response.statusCode, await _decodeBodyBytes(response));
     }
     // When a remote server returns no body with a status of 204, we shall not decode it.
     // At the time of writing this, `dart:convert` will throw an "Unexpected end of input"
     // FormatException when trying to decode an empty string.
-    if (response.body.isNotEmpty && response.statusCode != HttpStatus.noContent) {
-      return await apiClient.deserializeAsync(await _decodeBodyBytes(response), 'ResolveRepoResponse',) as ResolveRepoResponse;
-    
+    if (response.body.isNotEmpty &&
+        response.statusCode != HttpStatus.noContent) {
+      return await apiClient.deserializeAsync(
+        await _decodeBodyBytes(response),
+        'ResolveRepoResponse',
+      ) as ResolveRepoResponse;
     }
     return null;
+  }
+
+  /// Batch-resolve the serving repositories holding concepts
+  ///
+  /// The batched cross-repo identity resolution (ADR-017 D12): 1..500 (graph_name, concept_id) pairs in, the identity rows out, ORDER- ALIGNED with the request. Each row passes the SAME per-row gate stack the unitary resolver runs (read authz, the 6-1c restricted fence, the publication gate, meta-row existence, the graph filter); a pair no visible serving repo holds under the named graph answers {resolved: false} — foreign, fenced, non-serving and unknown are indistinguishable. User bearers and the deployment service credential are both callers here; neither widens the row set.
+  ///
+  /// Note: This method returns the HTTP [Response].
+  ///
+  /// Parameters:
+  ///
+  /// * [ApiOkfConceptsResolveReposPostRequest] apiOkfConceptsResolveReposPostRequest (required):
+  Future<Response> apiOkfConceptsResolveReposPostWithHttpInfo(
+    ApiOkfConceptsResolveReposPostRequest apiOkfConceptsResolveReposPostRequest,
+  ) async {
+    // ignore: prefer_const_declarations
+    final path = r'/api/okf/concepts/resolve-repos';
+
+    // ignore: prefer_final_locals
+    Object? postBody = apiOkfConceptsResolveReposPostRequest;
+
+    final queryParams = <QueryParam>[];
+    final headerParams = <String, String>{};
+    final formParams = <String, String>{};
+
+    const contentTypes = <String>['application/json'];
+
+    return apiClient.invokeAPI(
+      path,
+      'POST',
+      queryParams,
+      postBody,
+      headerParams,
+      formParams,
+      contentTypes.isEmpty ? null : contentTypes.first,
+    );
+  }
+
+  /// Batch-resolve the serving repositories holding concepts
+  ///
+  /// The batched cross-repo identity resolution (ADR-017 D12): 1..500 (graph_name, concept_id) pairs in, the identity rows out, ORDER- ALIGNED with the request. Each row passes the SAME per-row gate stack the unitary resolver runs (read authz, the 6-1c restricted fence, the publication gate, meta-row existence, the graph filter); a pair no visible serving repo holds under the named graph answers {resolved: false} — foreign, fenced, non-serving and unknown are indistinguishable. User bearers and the deployment service credential are both callers here; neither widens the row set.
+  ///
+  /// Parameters:
+  ///
+  /// * [ApiOkfConceptsResolveReposPostRequest] apiOkfConceptsResolveReposPostRequest (required):
+  Future<void> apiOkfConceptsResolveReposPost(
+    ApiOkfConceptsResolveReposPostRequest apiOkfConceptsResolveReposPostRequest,
+  ) async {
+    final response = await apiOkfConceptsResolveReposPostWithHttpInfo(
+      apiOkfConceptsResolveReposPostRequest,
+    );
+    if (response.statusCode >= HttpStatus.badRequest) {
+      throw ApiException(response.statusCode, await _decodeBodyBytes(response));
+    }
   }
 
   /// Browse the repository's paginated concept-tree index
@@ -92,10 +152,14 @@ class OkfApi {
   ///
   /// * [int] limit:
   ///   Page size (clamped to 1..500).
-  Future<Response> apiOkfReposRepoIdConceptTreeGetWithHttpInfo(String repoId, { int? offset, int? limit, }) async {
+  Future<Response> apiOkfReposRepoIdConceptTreeGetWithHttpInfo(
+    String repoId, {
+    int? offset,
+    int? limit,
+  }) async {
     // ignore: prefer_const_declarations
     final path = r'/api/okf/repos/{repo_id}/concept-tree'
-      .replaceAll('{repo_id}', repoId);
+        .replaceAll('{repo_id}', repoId);
 
     // ignore: prefer_final_locals
     Object? postBody;
@@ -113,7 +177,6 @@ class OkfApi {
 
     const contentTypes = <String>[];
 
-
     return apiClient.invokeAPI(
       path,
       'GET',
@@ -139,17 +202,28 @@ class OkfApi {
   ///
   /// * [int] limit:
   ///   Page size (clamped to 1..500).
-  Future<ConceptTreePage?> apiOkfReposRepoIdConceptTreeGet(String repoId, { int? offset, int? limit, }) async {
-    final response = await apiOkfReposRepoIdConceptTreeGetWithHttpInfo(repoId,  offset: offset, limit: limit, );
+  Future<ConceptTreePage?> apiOkfReposRepoIdConceptTreeGet(
+    String repoId, {
+    int? offset,
+    int? limit,
+  }) async {
+    final response = await apiOkfReposRepoIdConceptTreeGetWithHttpInfo(
+      repoId,
+      offset: offset,
+      limit: limit,
+    );
     if (response.statusCode >= HttpStatus.badRequest) {
       throw ApiException(response.statusCode, await _decodeBodyBytes(response));
     }
     // When a remote server returns no body with a status of 204, we shall not decode it.
     // At the time of writing this, `dart:convert` will throw an "Unexpected end of input"
     // FormatException when trying to decode an empty string.
-    if (response.body.isNotEmpty && response.statusCode != HttpStatus.noContent) {
-      return await apiClient.deserializeAsync(await _decodeBodyBytes(response), 'ConceptTreePage',) as ConceptTreePage;
-    
+    if (response.body.isNotEmpty &&
+        response.statusCode != HttpStatus.noContent) {
+      return await apiClient.deserializeAsync(
+        await _decodeBodyBytes(response),
+        'ConceptTreePage',
+      ) as ConceptTreePage;
     }
     return null;
   }
@@ -167,11 +241,14 @@ class OkfApi {
   ///
   /// * [String] conceptId (required):
   ///   Concept id.
-  Future<Response> apiOkfReposRepoIdConceptsConceptIdGetWithHttpInfo(String repoId, String conceptId,) async {
+  Future<Response> apiOkfReposRepoIdConceptsConceptIdGetWithHttpInfo(
+    String repoId,
+    String conceptId,
+  ) async {
     // ignore: prefer_const_declarations
     final path = r'/api/okf/repos/{repo_id}/concepts/{concept_id}'
-      .replaceAll('{repo_id}', repoId)
-      .replaceAll('{concept_id}', conceptId);
+        .replaceAll('{repo_id}', repoId)
+        .replaceAll('{concept_id}', conceptId);
 
     // ignore: prefer_final_locals
     Object? postBody;
@@ -181,7 +258,6 @@ class OkfApi {
     final formParams = <String, String>{};
 
     const contentTypes = <String>[];
-
 
     return apiClient.invokeAPI(
       path,
@@ -205,17 +281,26 @@ class OkfApi {
   ///
   /// * [String] conceptId (required):
   ///   Concept id.
-  Future<ConceptCard?> apiOkfReposRepoIdConceptsConceptIdGet(String repoId, String conceptId,) async {
-    final response = await apiOkfReposRepoIdConceptsConceptIdGetWithHttpInfo(repoId, conceptId,);
+  Future<ConceptCard?> apiOkfReposRepoIdConceptsConceptIdGet(
+    String repoId,
+    String conceptId,
+  ) async {
+    final response = await apiOkfReposRepoIdConceptsConceptIdGetWithHttpInfo(
+      repoId,
+      conceptId,
+    );
     if (response.statusCode >= HttpStatus.badRequest) {
       throw ApiException(response.statusCode, await _decodeBodyBytes(response));
     }
     // When a remote server returns no body with a status of 204, we shall not decode it.
     // At the time of writing this, `dart:convert` will throw an "Unexpected end of input"
     // FormatException when trying to decode an empty string.
-    if (response.body.isNotEmpty && response.statusCode != HttpStatus.noContent) {
-      return await apiClient.deserializeAsync(await _decodeBodyBytes(response), 'ConceptCard',) as ConceptCard;
-    
+    if (response.body.isNotEmpty &&
+        response.statusCode != HttpStatus.noContent) {
+      return await apiClient.deserializeAsync(
+        await _decodeBodyBytes(response),
+        'ConceptCard',
+      ) as ConceptCard;
     }
     return null;
   }

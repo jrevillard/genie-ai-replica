@@ -79,6 +79,23 @@ describe('callerMayTraverseRepo (unit matrix)', () => {
     expect(callerMayTraverseRepo(REPO, ['okf:t:island-tourism:read'], false)).toBe(false);
   });
 
+  test('#2124: a READ wildcard satisfies NO required_scope — the hand-set path cannot re-open the fence', () => {
+    // a steward PATCHes a read-level stamp onto the restricted repo; the
+    // wildcard holder still has no privilege to cross
+    const READ_STAMPED = {
+      repo_id: 'r1',
+      name: 'R',
+      acl: { restricted: true, required_scopes: ['okf:t:dom:read', 'okf:zz:dom-a:read'] }
+    };
+    expect(callerMayTraverseRepo(READ_STAMPED, ['okf:itu:*:read'], false)).toBe(false);
+    // an ADMIN wildcard satisfies a read-level stamp (admin implies read) —
+    // though it short-circuits at privileged in practice, the predicate holds
+    expect(callerMayTraverseRepo(READ_STAMPED, ['okf:itu:*:admin'], false)).toBe(true);
+    // an exact-repo grant rides a read-level stamp as before (level-blind at
+    // the repo level — the documented ruling)
+    expect(callerMayTraverseRepo(READ_STAMPED, ['okf:t:dom:read'], false)).toBe(true);
+  });
+
   test('restricted + malformed-only scopes → denied (restriction intended)', () => {
     expect(callerMayTraverseRepo(REPO, ['okf:only-three', 'okf:t:r-bali:write'], false)).toBe(false);
   });
@@ -86,6 +103,10 @@ describe('callerMayTraverseRepo (unit matrix)', () => {
   test('scopeSatisfies: wildcard covers any target at a satisfying level', () => {
     expect(scopeSatisfies({ repo: '*', level: 'admin' }, { repo: 'x', level: 'admin' })).toBe(true);
     expect(scopeSatisfies({ repo: '*', level: 'read' }, { repo: 'x', level: 'admin' })).toBe(false);
+    // #2124: a READ wildcard satisfies no requirement, at any level — the
+    // wildcard's privilege must be admin for the hand-set path to accept it
+    expect(scopeSatisfies({ repo: '*', level: 'read' }, { repo: 'x', level: 'read' })).toBe(false);
+    expect(scopeSatisfies({ repo: '*', level: 'admin' }, { repo: 'x', level: 'read' })).toBe(true);
   });
 });
 

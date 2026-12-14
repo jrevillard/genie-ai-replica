@@ -6,6 +6,16 @@ const { assertPort } = require('../../domain/port-check');
 
 const USER_DIRECTORY_METHODS = ['countUsers', 'countNewUsersInLastMonth', 'listRecentlyUpdatedUsers', 'searchUsers'];
 
+// #1151: ONE fleet list for every VL service.name filter — verified against
+// docker-compose.yaml’s service BLOCK names (what the fluentd label forwards
+// when no OTel SDK sets service.name, ENABLE_OBSERVABILITY=0) plus the
+// SDK-side names (genieai-*). Prefix wildcards ONLY where the block names
+// carry the prefix (chatqna-xeon-*, dataprep-arango-*, vllm-*); bare block
+// names otherwise (embedding and textgen are exact — “embedding-*” matches
+// nothing). One-shots (*-init, *-config, certbot) deliberately excluded.
+const VL_FLEET_SERVICES =
+  'backend OR document-repository OR genieai-* OR reranker OR chatqna-* OR dataprep-* OR retriever-* OR frontend OR okf-server OR pii-service OR ragas-service OR clamav OR arango-vector-db OR redis-cache OR embedding OR textgen OR tei OR tei_reranker OR vllm-* OR translation OR guardrail OR keycloak OR kong OR postgres OR nginx OR otel-collector OR victoriametrics OR victorialogs OR victoriatraces OR tempo-proxy OR grafana';
+
 class AdminDashboardService {
   constructor({
     collectionUsage = null,
@@ -161,25 +171,13 @@ class AdminDashboardService {
       // outage leaves errorRate null (the admin panel shows a dash) and never
       // 503s the whole /api/admin/system-health payload.
       const readErrorRate = async () => {
-        // Real OTel `service.name` stamps (see components/*/tracing.js + setup_tracing() calls):
-        // backend, document-repository, genieai-chatqna, genieai-dataprep,
-        // genieai-retriever, reranker. The `genie-*` prefix this used to match
-        // zeroed out the error-rate tile because no production service starts
-        // with `genie-`.
         try {
           const counts = await (
             await this._getVlClient()
           ).hits({
-            // Real OTel `service.name` stamps (see components/*/tracing.js +
-            // setup_tracing() calls): backend, document-repository, genieai-*
-            // (chatqna/dataprep/retriever/reranker when OTel SDK init runs),
-            // reranker. Under ENABLE_OBSERVABILITY=0 the OTel SDK short-
-            // circuits and the Compose block name lands on `service.name`
-            // (e.g. chatqna-xeon-backend-server, dataprep-arango-service,
-            // retriever-arango-service) — that mode would have zeroed out
-            // this tile entirely. OR-join both naming conventions so the
-            // operator sees one unified count regardless of mode.
-            q: 'service.name:(backend OR document-repository OR genieai-* OR reranker OR chatqna-* OR dataprep-* OR retriever-* OR embedding-* OR textgen-* OR nginx OR kong OR postgres OR keycloak OR redis OR otel-collector OR victoriametrics OR victoriatraces OR tempo-proxy)',
+            // ONE fleet list (#1151): every VL service.name filter shares
+            // VL_FLEET_SERVICES, so this tile and the log reader agree.
+            q: `service.name:(${VL_FLEET_SERVICES})`,
             field: 'severity_text',
             start: yesterdayStartIso,
             end: yesterdayEndIso
@@ -193,8 +191,8 @@ class AdminDashboardService {
           return rate;
         } catch (vlErr) {
           // errorRate stays null. The caller still gets a well-formed
-          // response — this tile is one derived metric and must not 503 the
-          // whole /api/admin/system-health payload — but the value is
+          // response - this tile is one derived metric and must not 503 the
+          // whole /api/admin/system-health payload - but the value is
           // reported as unavailable rather than as a clean 0.00%. The warn
           // line is the operator's signal; the null is what the operator's
           // screen shows.
@@ -471,9 +469,20 @@ class AdminDashboardService {
       const userCount = await this.userDirectory.countUsers();
       logger.debug(`Total users: ${userCount}`);
 
-      logger.debug('Fetching active users in the last day');
+      // #146 - "currently active" means a session STARTED today; the count
+      // never grows on abandoned sessions (the active-users port owns the AQL).
+      logger.debug('Fetching currently active users (sessions started in the last day)');
       const activeUsers = await this.activeUsers.countActiveUsersInLastDay();
-      logger.debug(`Active users: ${activeUsers}`);
+      logger.debug(`Currently active users: ${activeUsers}`);
+
+      // #146 - the Users-Tab tile is labelled MAU: give it the SAME 30-day
+      // distinct-user contract the system-health MAU tile uses, instead of
+      // letting a daily number wear a monthly label.
+      logger.debug('Fetching unique monthly active users (last 30 days)');
+      const monthlyActiveUsers = await this.activeUsers.countUniqueActiveUsers(
+        new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString()
+      );
+      logger.debug(`Unique Monthly Active Users (MAUs): ${monthlyActiveUsers}`);
 
       logger.debug('Fetching new users in the last month');
       const newUsers = await this.userDirectory.countNewUsersInLastMonth();
@@ -485,6 +494,7 @@ class AdminDashboardService {
       const response = {
         totalUsers: userCount,
         activeUsers,
+        monthlyActiveUsers,
         newUsers,
         users
       };
@@ -558,7 +568,7 @@ class AdminDashboardService {
       results = await (
         await this._getVlClient()
       ).query({
-        q: 'severity_text:(DEBUG OR ERROR) service.name:(backend OR document-repository OR genieai-* OR reranker)',
+        q: `severity_text:(DEBUG OR ERROR) service.name:(${VL_FLEET_SERVICES})`,
         start,
         end,
         limit: 1000
@@ -594,7 +604,10 @@ class AdminDashboardService {
       };
     });
 
-    const response = { logs, total: logs.length };
+    // VL returns newest-first and caps at `limit` — a full page means the day
+    // very likely holds more rows than this answer shows. Say so, or a wall of
+    // morning DEBUG chatter reads as a complete quiet day (#1151).
+    const response = { logs, total: logs.length, truncated: logs.length >= 1000 };
     logger.debug(`Debug logs response: ${JSON.stringify(response)}`);
     return response;
   }

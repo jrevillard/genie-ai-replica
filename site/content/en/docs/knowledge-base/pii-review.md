@@ -45,14 +45,19 @@ or identifiable natural person*:
 | `CREDIT_CARD`, `IBAN_CODE` | Identification number (financial) | deterministic |
 | `DATE_TIME` | Identification data | birth dates and other dates; the scanner flags the date, the reviewer judges whether it identifies someone |
 | `NRP` | Nationality / race / ethnicity | Art 9-adjacent — see [special categories](#special-categories-article-9) |
-| `*_NATIONAL_ID` | National identification number | per-jurisdiction **config** (`OKF_PII_NATIONAL_ID_PATTERNS`); shipped patterns are conservative placeholders a deployment validates |
+| `*_NATIONAL_ID` | National identification number | per-jurisdiction **config** (`OKF_PII_NATIONAL_ID_PATTERNS`); shipped patterns are **context-gated placeholders** a deployment validates and activates |
+| `ONLINE_HANDLE` | Online identifier | pseudonymous handles — `@name` and `user:`/`username:`/`login:` forms; context-gated placeholder tier (a bare @mention in prose stays silent) [#2253](https://gitlab.com/international-telecommunications-union/genie-ai/-/issues/2253) |
 
 Two structural properties hold no matter how the list evolves:
 
-- **Scores below the threshold never fire silently.** Every shipped
-  recognizer's score is at or above the scan threshold — a recognizer that
-  fell below it would false-negative the authoritative gate, and the test
-  suite asserts this invariant.
+- **No recognizer can fall below the threshold silently.** A recognizer
+  whose *effective* score cannot cross the scan threshold would never fire —
+  a false-negative on the authoritative gate. The shipped placeholders are
+  deliberately below it but **context-gated** (#2252): their base score plus
+  presidio's context bonus crosses the threshold only under identity context,
+  which keeps bare numbers (crawl job ids, statistics) out of the findings.
+  The invariant is asserted by the test suite, and the sidecar alarms at
+  startup on any entry that cannot cross.
 - **The entity set is the sidecar's contract, not the caller's.** okf-server
   sends text, never an entity whitelist, so a deployment cannot accidentally
   narrow what is screened by configuring the wrong client flag.
@@ -127,15 +132,20 @@ asks for.
 - Every scan error carries `pii_scan_error` on the concept — the admin
   ingestion log and the panel both surface why a scan failed.
 - **Jurisdiction identification numbers are config, not code**: the shipped
-  `*_NATIONAL_ID` patterns cover three placeholder jurisdictions (LS, BD, GM).
-  A deployment serving another country's corpus MUST add its national ID
-  formats via `OKF_PII_NATIONAL_ID_PATTERNS` — an unconfigured jurisdiction is
-  a coverage hole the scanner cannot warn about. Track the follow-up in the
-  issue tracker (activation checklist per deployment).
-- **Pseudonymous handles** (screen names, @handles, user IDs in free text) are
-  personal data under Article 4(1) when they pick out a person, and the current
-  detector set has no dedicated recognizer for them — they surface today only
-  when they ride a URL (now scanned) or a name-like string. Evaluating a
-  low-score handle recognizer is a tracked follow-up.
+  `*_NATIONAL_ID` patterns cover three placeholder jurisdictions (LS, BD, GM)
+  as context-gated placeholders. A deployment serving a country's corpus
+  SHOULD **activate** the jurisdiction — validated format, score at or above
+  the threshold, no context needed. The full procedure: the
+  [activation checklist](/docs/knowledge-base/pii-national-id-activation/).
+  An unconfigured jurisdiction is a coverage hole the scanner cannot warn
+  about.
+- **Pseudonymous handles** (screen names, @handles, user IDs in free text)
+  are personal data under Article 4(1) when they pick out a person. The
+  `ONLINE_HANDLE` recognizer ships as a **context-gated placeholder**
+  (#2253): it fires under identity context ("username:", "member"), and a
+  bare @mention in prose deliberately stays silent — flagging every mention
+  was the false-positive flood that desensitises this review. The **residual**
+  — a handle with no identity context around it — is a **steward-review
+  duty**, the same split as everything else in this section.
 - `PII_WEB_CONCURRENCY` sizes the sidecar's scan lanes; see
   [Ingestion](/docs/knowledge-base/ingestion/) for the pairing rule.

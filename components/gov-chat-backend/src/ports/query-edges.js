@@ -6,9 +6,9 @@
 // a failure is fatal).
 //
 // @typedef {Object} QueryEdges
-// @property {(sessionId: string) => Promise<Array<string>>} findStickyGraphs
+// @property {(sessionId: string, userId?: string|null) => Promise<Array<string>>} findStickyGraphs
 //   The routed-graph set persisted on the most recent query of the session
-//   that carries one. An EMPTY set counts: it is how routing moves on and
+//   AND user that carries one. An EMPTY set counts: it is how routing moves on and
 //   resets the session's stickiness. Empty when the conversation has none.
 // @property {(queryId: string, categoryId: string) => Promise<{created: boolean}>} upsertCategoryEdge
 //   Links the query to the category: creates the edge, or repoints the one

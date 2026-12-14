@@ -210,11 +210,23 @@ describe('D4 serve-path refusal for okf_restricted files', () => {
       expect(res.status).not.toBe(403);
     });
 
-    it('admits a WILDCARD okf scope holder', async () => {
+    it('admits an ADMIN wildcard okf scope holder', async () => {
       asCaller(['user'], ['okf:t:*:admin']);
       metadataService.getMetadataById.mockResolvedValue(restrictedRecord());
       const res = await request(app).get('/api/files/f-1/download');
       expect(res.status).not.toBe(403);
+    });
+
+    // #2124: a READ-level wildcard does NOT cross the fence — okf-server's
+    // per-repo gate refuses a read wildcard on a restricted repo, and this
+    // local copy must not become the side door around that gate. The admin
+    // wildcard above still admits.
+    it('refuses a READ-level wildcard (the fence copy follows the gate, #2124)', async () => {
+      asCaller(['user'], ['okf:t:*:read']);
+      metadataService.getMetadataById.mockResolvedValue(restrictedRecord());
+      const res = await request(app).get('/api/files/f-1/download');
+      expect(res.status).toBe(403);
+      expect(res.body.error).toBe('OKF_RESTRICTED');
     });
 
     it('refuses a caller scoped to a DIFFERENT repo', async () => {

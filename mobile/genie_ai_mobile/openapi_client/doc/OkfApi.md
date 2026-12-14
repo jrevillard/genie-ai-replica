@@ -10,6 +10,7 @@ All URIs are relative to *https://localhost*
 Method | HTTP request | Description
 ------------- | ------------- | -------------
 [**apiOkfConceptsResolveRepoGet**](OkfApi.md#apiokfconceptsresolverepoget) | **GET** /api/okf/concepts/resolve-repo | Resolve the serving repository holding a concept
+[**apiOkfConceptsResolveReposPost**](OkfApi.md#apiokfconceptsresolverepospost) | **POST** /api/okf/concepts/resolve-repos | Batch-resolve the serving repositories holding concepts
 [**apiOkfReposRepoIdConceptTreeGet**](OkfApi.md#apiokfreposrepoidconcepttreeget) | **GET** /api/okf/repos/{repo_id}/concept-tree | Browse the repository's paginated concept-tree index
 [**apiOkfReposRepoIdConceptsConceptIdGet**](OkfApi.md#apiokfreposrepoidconceptsconceptidget) | **GET** /api/okf/repos/{repo_id}/concepts/{concept_id} | Fetch a concept's citizen card
 
@@ -54,6 +55,48 @@ No authorization required
 
  - **Content-Type**: Not defined
  - **Accept**: application/json
+
+[[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
+
+# **apiOkfConceptsResolveReposPost**
+> apiOkfConceptsResolveReposPost(apiOkfConceptsResolveReposPostRequest)
+
+Batch-resolve the serving repositories holding concepts
+
+The batched cross-repo identity resolution (ADR-017 D12): 1..500 (graph_name, concept_id) pairs in, the identity rows out, ORDER- ALIGNED with the request. Each row passes the SAME per-row gate stack the unitary resolver runs (read authz, the 6-1c restricted fence, the publication gate, meta-row existence, the graph filter); a pair no visible serving repo holds under the named graph answers {resolved: false} — foreign, fenced, non-serving and unknown are indistinguishable. User bearers and the deployment service credential are both callers here; neither widens the row set.
+
+### Example
+```dart
+import 'package:openapi/api.dart';
+
+final api_instance = OkfApi();
+final apiOkfConceptsResolveReposPostRequest = ApiOkfConceptsResolveReposPostRequest(); // ApiOkfConceptsResolveReposPostRequest | 
+
+try {
+    api_instance.apiOkfConceptsResolveReposPost(apiOkfConceptsResolveReposPostRequest);
+} catch (e) {
+    print('Exception when calling OkfApi->apiOkfConceptsResolveReposPost: $e\n');
+}
+```
+
+### Parameters
+
+Name | Type | Description  | Notes
+------------- | ------------- | ------------- | -------------
+ **apiOkfConceptsResolveReposPostRequest** | [**ApiOkfConceptsResolveReposPostRequest**](ApiOkfConceptsResolveReposPostRequest.md)|  | 
+
+### Return type
+
+void (empty response body)
+
+### Authorization
+
+No authorization required
+
+### HTTP request headers
+
+ - **Content-Type**: application/json
+ - **Accept**: Not defined
 
 [[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
 

@@ -33,13 +33,15 @@ describe('adapters/arangodb query-edges', () => {
     expect(stickyQuery).toContain('FOR q IN queries');
     expect(stickyQuery).toContain('SORT q.timestamp DESC');
     expect(stickyQuery).toContain('LIMIT 1');
-    expect(stickyBinds).toEqual({ sessionId: 'session-1' });
+    expect(stickyBinds).toEqual({ sessionId: 'session-1', userId: null });
 
     const [text, bindVars] = query.mock.calls[0];
     // A literal collection name, not a bind value.
     expect(text).toContain('FOR q IN queries');
     expect(text).toContain('q.okfRoutedGraphs != null');
-    expect(bindVars).toEqual({ sessionId: 'session-1' });
+    // A client-supplied sessionId is not an identity: the user is bound too.
+    expect(text).toContain('q.userId == @userId');
+    expect(bindVars).toEqual({ sessionId: 'session-1', userId: null });
   });
 
   it('answers an empty set when no query carries one', async () => {

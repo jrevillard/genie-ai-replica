@@ -38,8 +38,9 @@ describe('QueryService query-edges port', () => {
     const edges = fakeEdges({ findStickyGraphs: jest.fn().mockResolvedValue(['OKF_a']) });
     service.queryEdges = edges;
 
-    await expect(service._loadStickyGraphs('session-1', 'query-1')).resolves.toEqual(['OKF_a']);
-    expect(edges.findStickyGraphs).toHaveBeenCalledWith('session-1');
+    await expect(service._loadStickyGraphs('session-1', 'user-1', 'query-1')).resolves.toEqual(['OKF_a']);
+    // A client-supplied sessionId is not an identity: the user travels too.
+    expect(edges.findStickyGraphs).toHaveBeenCalledWith('session-1', 'user-1');
   });
 
   it('removes the document, then its edges', async () => {

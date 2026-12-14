@@ -179,6 +179,7 @@
 </template>
 
 <script>
+import okfTranslationService from '../services/okfTranslationService';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import { formatFileSize } from '../utils/fileUtils.js';
@@ -350,20 +351,16 @@ export default {
     },
 
     /**
-     * Translate the FAQ into the interface language.
-     *
-     * @returns {Promise<string|null>} the translated markdown, or null when the
-     *   translation could not be produced. null is not an error to swallow:
-     *   the caller shows the English original and says so.
+     * Translate the FAQ into the interface language — through the ONE
+     * translation owner (#2597): the transport, the auth header, the 60s
+     * budget and the in-session memo all live in okfTranslationService.
+     * This adapter only maps the service contract ({ok, text}) onto the
+     * component's (markdown | null): null is not an error to swallow —
+     * the caller shows the English original and says so.
      */
     async translateMarkdown(markdown) {
-      const authToken = this.getAuthToken();
-      if (!authToken) {
-        console.error('No auth token found, cannot translate FAQ.');
-        return null;
-      }
-
-      return faqService.translateMarkdown(markdown, this.currentLocale, authToken);
+      const { ok, text } = await okfTranslationService.translateFaq(markdown, this.currentLocale);
+      return ok ? text : null;
     },
 
     toggleSidebar() {

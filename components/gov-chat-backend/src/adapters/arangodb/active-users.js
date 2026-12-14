@@ -20,6 +20,9 @@ const COUNT_UNIQUE_ACTIVE_USERS_AQL = `
 function createActiveUsers({ getDb }) {
   return {
     async countActiveUsersInLastDay() {
+      // #146 - a session counts when it STARTED in the window: sessions only
+      // flip inactive on an explicit logout, so an `OR s.active` arm counts
+      // every abandoned session and the number grows without bound.
       // A plain JS template: the name is resolved before AQL sees it.
       const [total] = await drain(
         getDb(),
@@ -27,7 +30,7 @@ function createActiveUsers({ getDb }) {
         LET oneDayAgo = DATE_SUBTRACT(DATE_NOW(), 1, "day")
         RETURN LENGTH(
           FOR s IN ${SESSIONS_COLLECTION}
-            FILTER s.startTime >= oneDayAgo OR s.active == true
+            FILTER s.startTime >= oneDayAgo
             COLLECT userId = s.userId
             RETURN 1
         )

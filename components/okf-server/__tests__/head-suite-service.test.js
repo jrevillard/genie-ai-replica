@@ -20,6 +20,7 @@ jest.mock('../shared-lib/db-connection-service', () => {
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
 jest.mock('../services/frontmatter-service', () => ({
+  ...jest.requireActual('../services/frontmatter-service'),
   readFrontmatterFromRepoDoc: jest.fn(),
   vllmChatCompletions: jest.fn(),
   teiEmbed: jest.fn()
@@ -79,6 +80,13 @@ const FM = {
 function llmResponse(obj) {
   return { data: { choices: [{ message: { content: JSON.stringify(obj) } }] } };
 }
+
+// Shared truncation fixtures (the #2589/#2590 and #2619 blocks): the
+// choice-aware envelope and the minimal ask shape.
+const choiceResponse = (finishReason, content) => ({
+  data: { choices: [{ finish_reason: finishReason, message: { content, model: 'test-model' } }] }
+});
+const minimalAsk = { n_positive: 3, n_negative: 0, n_negative_random: 0, n_meta: 0, n_near_miss: 0 };
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -222,12 +230,19 @@ describe('generateSuite', () => {
       expect(off12.length).toBe(new Set(off12.map((q) => q.query.trim().toLowerCase())).size);
       expect(off12.length).toBeLessThan(99);
       expect(sDefault.payload.negative.filter((q) => q.cls === 'off-domain')).toHaveLength(4); // default
-      // the prompt lists the sampled topics + asks for the adversarial
-      // off-domain class; the call passes adversarial temperature
-      const prompt = frontmatterService.vllmChatCompletions.mock.calls[2][0][0].content;
-      expect(prompt).toContain('geography, sports, cooking, music');
+      // The prompt lists the sampled topics + asks for the adversarial
+      // off-domain class; the call passes adversarial temperature.
+      // #2478: under the stall grace an empty-LLM generation makes several
+      // calls and only a generation's FIRST prompt still carries the sampled
+      // topics (later ones are consumed by topicSeen) — select the call by
+      // its content, not by index.
+      const sampledCall = frontmatterService.vllmChatCompletions.mock.calls.findIndex((c) =>
+        c[0][0].content.includes('geography, sports, cooking, music')
+      );
+      expect(sampledCall).toBeGreaterThanOrEqual(0);
+      const prompt = frontmatterService.vllmChatCompletions.mock.calls[sampledCall][0][0].content;
       expect(prompt).toContain('completely UNRELATED');
-      expect(frontmatterService.vllmChatCompletions.mock.calls[2][1]).toMatchObject({ temperature: 0.7 });
+      expect(frontmatterService.vllmChatCompletions.mock.calls[sampledCall][1]).toMatchObject({ temperature: 0.7 });
     } finally {
       randSpy.mockRestore();
     }
@@ -1036,6 +1051,17 @@ describe('listRuns', () => {
     expect(aql).not.toContain('@kind');
     expect(bindVars).not.toHaveProperty('kind');
   });
+
+  it('#2476 review — the projection carries the generation status (a hollow aborted suite cannot read clean in the list)', async () => {
+    __mockDb.query.mockResolvedValue({ all: async () => [] });
+    await svc.listRuns('me', { kind: 'all' });
+    const aql = __mockDb.query.mock.calls[0][0];
+    // The Saved-suites list must be able to badge a FAILED generation —
+    // the hollow suite (0 positives, the model call threw) used to ride
+    // the same row shape as a clean one.
+    expect(aql).toContain('generation_status');
+    expect(aql).toContain('HAS(d.payload, "generation")');
+  });
 });
 
 // ---------- #2338 WI-7: explain carries the six-class failure grouping ----------
@@ -1821,6 +1847,46 @@ describe('1-8g b/c/d/h — advisor parity, blocked removals, add-LLM class filte
       predicted_positive_gain: 1,
       predicted_negative_loss: 0
     });
+  });
+
+  it('#2620: a truncated add-LLM call is salvaged — the narrow pair still surfaces', async () => {
+    // The sibling legs parsed with the raw greedy regex: a finish_reason
+    // "length" cut lost the WHOLE response (parseJsonObject needs a closing
+    // brace that never arrives). The shared two-step (parse normally;
+    // repair only when the parse failed AND the call was cut) salvages the
+    // partial JSON instead — the same contract the generation loop got in
+    // #2619, now on every sibling parse.
+    seedBlocked();
+    frontmatterService.vllmChatCompletions.mockResolvedValue(choiceResponse('length', '{"add": ["tag-t2"'));
+    repositoryService.getById.mockResolvedValue({
+      _key: 'me',
+      version: 1,
+      frontmatter: { forbidden: ['tag-t'] },
+      frontmatter_history: [],
+      head: { version: 9, vector: HEAD_VEC, per_field: { topic: [HEAD_VEC], forbidden_vectors: [] } }
+    });
+    frontmatterService.readFrontmatterFromRepoDoc.mockResolvedValue({
+      topic: ['x'],
+      entity: [],
+      scope: '',
+      forbidden: ['tag-t'],
+      summary: '',
+      keyword: []
+    });
+    const out = await svc.recommendTagSet('me', {});
+    const pair = out.narrow_options.find((p) => p.remove === 'tag-t');
+    expect(pair).toMatchObject({ add: 'tag-t2' });
+  });
+
+  it('#2620: a malformed envelope stays fail-soft — the advisor completes empty', async () => {
+    // a shape-violating resolve used to throw into the leg's catch; the
+    // helper absorbs it into parsed-null (with a malformed_envelope warn)
+    // and every flow must still complete well-formed.
+    seedBlocked();
+    frontmatterService.vllmChatCompletions.mockResolvedValue(undefined);
+    const out = await svc.recommendTagSet('me', {});
+    expect(out.changes.add).toEqual([]);
+    expect(Array.isArray(out.narrow_options)).toBe(true);
   });
 
   it('d: the add-LLM prompt carries only veto-leg classes — confusable and meta never seed tags', async () => {
@@ -2706,6 +2772,71 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
     expect(stored.error.message).toContain('final save failed');
   });
 
+  it('#2358 — an in-flight explain is NOT reaped by the run poll: the flight map is the liveness the run reader was missing', async () => {
+    const suite = await seedSuite({ positive: 1 });
+    const handle = runHandle();
+    // beginExplainFailures refuses without a prior run — seed one
+    await handle.save({
+      _key: 'rPrior',
+      repo_id: 'me',
+      kind: 'run',
+      status: 'done',
+      suite_key: suite._key,
+      created_at: '2026-10-11T00:00:00.000Z',
+      payload: { results: [] }
+    });
+    // PEND the explain WORK at its first query (the aql ends "RETURN r"
+    // without _key — begin's own runs query ends "RETURN r._key" and
+    // resolves normally). The flight map stays SET while the work parks.
+    const prevImpl = __mockDb.query.getMockImplementation();
+    // BRANCH ORDER IS LOAD-BEARING: begin's aql ("LIMIT 1 RETURN r._key")
+    // is a SUPERSTRING of the work's ("LIMIT 1 RETURN r") — the _key test
+    // must come first, or begin's own query pends and the test hangs.
+    __mockDb.query.mockImplementation(async (aql, vars) => {
+      if (aql.includes('RETURN r._key')) {
+        return { all: async () => [{ _key: 'rPrior' }] };
+      }
+      if (aql.includes('LIMIT 1 RETURN r')) {
+        return new Promise(() => {}); // the generation is minutes of GPU work
+      }
+      return prevImpl ? prevImpl(aql, vars) : { all: async () => [] };
+    });
+    try {
+      const { run_key } = await svc.beginExplainFailures('me', suite._key, {});
+      // the curator polls the RUN endpoint while the explain generates
+      const out = await svc.getRunSuite('me', suite._key, run_key);
+      expect(out.status).toBe('running');
+      // the envelope is the flight-map shape (getExplainFailures' own):
+      // NO doc payload rides the keep-waiting answer
+      expect(out.kind).toBe('explain');
+      expect(out.payload).toEqual({});
+      const stored = __mockDb._stores.okf_head_test_runs[run_key];
+      expect(stored.status).toBe('running');
+      expect(stored.error).toBeUndefined();
+    } finally {
+      __mockDb.query.mockImplementation(prevImpl || (() => Promise.resolve({ all: async () => [] })));
+    }
+  });
+
+  it('#2358 — a genuinely orphaned explain doc (empty flight map: the server restarted) STILL reaps', async () => {
+    const suite = await seedSuite({ positive: 1 });
+    const handle = runHandle();
+    await handle.save({
+      _key: 'xGhost',
+      repo_id: 'me',
+      kind: 'explain',
+      status: 'running',
+      suite_key: suite._key,
+      created_at: '2026-10-11T00:00:00.000Z',
+      payload: {}
+    });
+    const out = await svc.getRunSuite('me', suite._key, 'xGhost');
+    expect(out.status).toBe('failed');
+    expect(out.error.code).toBe('RUN_INTERRUPTED');
+    const stored = __mockDb._stores.okf_head_test_runs.xGhost;
+    expect(stored.status).toBe('failed');
+  });
+
   it('an orphaned running doc (no live lock) is reaped lazily on read — the poll terminates', async () => {
     const suite = await seedSuite({ positive: 1 });
     const handle = runHandle();
@@ -2726,22 +2857,162 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
     expect(stored.error.message).toContain('interrupted');
   });
 
+  // #2373 — the liveness lease: the boot sweep and the lazy reap consult a
+  // doc-borne lease (liveness: {instance, at}) instead of the per-process
+  // maps alone, so a second replica cannot reap the first replica live
+  // generation. Lease states under test: ABSENT (legacy), FRESH FOREIGN
+  // (skip — another replica holds it), STALE FOREIGN (reap — holder dead).
+  const LEASE_AT_NOW = () => new Date().toISOString();
+  const LEASE_AT_STALE = () => new Date(Date.now() - 10 * 60 * 1000).toISOString();
+
+  async function seed2373Doc(key, liveness) {
+    const handle = runHandle();
+    const doc = {
+      _key: key,
+      repo_id: 'me',
+      kind: 'explain',
+      status: 'running',
+      suite_key: 's1',
+      created_at: liveness ? LEASE_AT_STALE() : '2026-10-11T00:00:00.000Z',
+      payload: {}
+    };
+    if (liveness) doc.liveness = liveness;
+    await handle.save(doc);
+    return doc;
+  }
+
+  function sweep2373Query(keys) {
+    // the run-kind query resolves empty; the explain-kind query (added by
+    // #2373) returns the seeded candidates
+    const prev = __mockDb.query.getMockImplementation();
+    __mockDb.query.mockImplementation(async (aql) => {
+      if (aql.includes("d.kind == 'run'")) return { all: async () => [] };
+      if (aql.includes("d.kind == 'explain'")) return { all: async () => keys.map((k) => ({ _key: k })) };
+      return prev ? prev(aql) : { all: async () => [] };
+    });
+  }
+
+  it('#2373 — the boot sweep SKIPS a running RUN whose lease is FRESH and FOREIGN (the same cross-replica fix, run kind)', async () => {
+    const handle = runHandle();
+    await handle.save({
+      _key: 'rForeignLive',
+      repo_id: 'me',
+      kind: 'run',
+      status: 'running',
+      suite_key: 's1',
+      created_at: new Date().toISOString(),
+      liveness: { instance: 'other-replica-host', at: new Date().toISOString() },
+      payload: {}
+    });
+    // the run-kind query fires first in the sweep; the mock returns the
+    // candidate row and the JS loop + lease test decide
+    const prev = __mockDb.query.getMockImplementation();
+    __mockDb.query.mockImplementation(async (aql) => {
+      if (aql.includes("d.kind == 'run'")) return { all: async () => [{ _key: 'rForeignLive' }] };
+      if (aql.includes("d.kind == 'explain'")) return { all: async () => [] };
+      return prev ? prev(aql) : { all: async () => [] };
+    });
+    try {
+      await svc.sweepInterruptedRuns();
+      const stored = __mockDb._stores.okf_head_test_runs.rForeignLive;
+      expect(stored.status).toBe('running');
+    } finally {
+      __mockDb.query.mockImplementation(prev || (() => Promise.resolve({ all: async () => [] })));
+    }
+  });
+
+  it('#2373 — the boot sweep repairs an orphaned running EXPLAIN (no lease: the holder is gone)', async () => {
+    await seed2373Doc('xOrphan', null);
+    sweep2373Query(['xOrphan']);
+    await svc.sweepInterruptedRuns();
+    const stored = __mockDb._stores.okf_head_test_runs.xOrphan;
+    expect(stored.status).toBe('failed');
+    expect(stored.error.code).toBe('RUN_INTERRUPTED');
+  });
+
+  it('#2373 — the boot sweep SKIPS a running explain whose lease is FRESH and FOREIGN (another replica holds it)', async () => {
+    await seed2373Doc('xForeignLive', { instance: 'other-replica-host', at: LEASE_AT_NOW() });
+    sweep2373Query(['xForeignLive']);
+    await svc.sweepInterruptedRuns();
+    const stored = __mockDb._stores.okf_head_test_runs.xForeignLive;
+    expect(stored.status).toBe('running');
+  });
+
+  it('#2373 — the boot sweep reaps a running explain whose foreign lease is STALE (holder died)', async () => {
+    await seed2373Doc('xStaleBoot', { instance: 'dead-replica-host', at: LEASE_AT_STALE() });
+    sweep2373Query(['xStaleBoot']);
+    await svc.sweepInterruptedRuns();
+    const stored = __mockDb._stores.okf_head_test_runs.xStaleBoot;
+    expect(stored.status).toBe('failed');
+    expect(stored.error.code).toBe('RUN_INTERRUPTED');
+  });
+
+  it('#2373 — the run-poll lazy reap SKIPS a fresh-foreign-lease explain (the cross-replica fix on the read path)', async () => {
+    const suite = await seedSuite({ positive: 1 });
+    await seed2373Doc('xFreshForeign', { instance: 'other-replica-host', at: LEASE_AT_NOW() });
+    __mockDb._stores.okf_head_test_runs.xFreshForeign.suite_key = suite._key;
+    const out = await svc.getRunSuite('me', suite._key, 'xFreshForeign');
+    expect(out.status).toBe('running');
+    const stored = __mockDb._stores.okf_head_test_runs.xFreshForeign;
+    expect(stored.status).toBe('running');
+  });
+
+  it('#2373 — the run-poll lazy reap still reaps a STALE-lease explain (baseline: absent-lease docs reap too)', async () => {
+    const suite = await seedSuite({ positive: 1 });
+    await seed2373Doc('xStalePoll', { instance: 'dead-replica-host', at: LEASE_AT_STALE() });
+    __mockDb._stores.okf_head_test_runs.xStalePoll.suite_key = suite._key;
+    const out = await svc.getRunSuite('me', suite._key, 'xStalePoll');
+    expect(out.status).toBe('failed');
+  });
+
+  it('#2373 — the run path takes the lease at begin and releases it at completion', async () => {
+    const suite = await seedSuite({ positive: 1 });
+    headTestService.routingTest.mockResolvedValue(fakeResult(true, 0.5, 0));
+    const { run_key, done } = await svc.beginRunSuite('me', suite._key, {});
+    const inFlight = __mockDb._stores.okf_head_test_runs[run_key];
+    expect(inFlight.liveness).toBeDefined();
+    expect(inFlight.liveness.instance).toContain(require('os').hostname());
+    await done;
+    const landed = __mockDb._stores.okf_head_test_runs[run_key];
+    expect(landed.liveness).toBeFalsy();
+  });
+
   it('the boot sweep marks every running doc failed (sweepInterruptedRuns)', async () => {
-    await seedSuite({ positive: 1 });
-    __mockDb.query.mockResolvedValueOnce({ all: async () => [{ _key: 'rGhost1' }, { _key: 'rGhost2' }] });
-    const n = await svc.sweepInterruptedRuns();
-    expect(n).toBe(2);
-    const sweepCall = __mockDb.query.mock.calls.find((c) => c[0] && c[0].includes('RUN_INTERRUPTED'));
-    expect(sweepCall).toBeTruthy();
-    const [aql] = sweepCall;
-    expect(aql).toContain("d.kind == 'run'");
-    expect(aql).toContain("d.status == 'running'");
-    expect(aql).toContain('UPDATE d WITH');
-    expect(aql).toContain('RUN_INTERRUPTED');
-    expect(logger.warn).toHaveBeenCalledWith(
-      'head-suite.run.sweep_interrupted',
-      expect.objectContaining({ reaped: 2, run_keys: ['rGhost1', 'rGhost2'] })
-    );
+    const suite = await seedSuite({ positive: 1 });
+    const handle = runHandle();
+    for (const k of ['rGhost1', 'rGhost2']) {
+      await handle.save({
+        _key: k,
+        repo_id: 'me',
+        kind: 'run',
+        status: 'running',
+        suite_key: suite._key,
+        created_at: '2026-10-11T00:00:00.000Z',
+        payload: {}
+      });
+    }
+    const prev = __mockDb.query.getMockImplementation();
+    __mockDb.query.mockImplementation(async (aql) => {
+      if (aql.includes("d.kind == 'run'")) return { all: async () => [{ _key: 'rGhost1' }, { _key: 'rGhost2' }] };
+      if (aql.includes("d.kind == 'explain'")) return { all: async () => [] };
+      return prev ? prev(aql) : { all: async () => [] };
+    });
+    try {
+      // the sweep loop replaces through the mock store — the reaped verdict
+      // is store-verified, not just counted
+      const n = await svc.sweepInterruptedRuns();
+      expect(n).toBe(2);
+      expect(__mockDb._stores.okf_head_test_runs.rGhost1.status).toBe('failed');
+      expect(__mockDb._stores.okf_head_test_runs.rGhost2.status).toBe('failed');
+      expect(__mockDb._stores.okf_head_test_runs.rGhost1.error.code).toBe('RUN_INTERRUPTED');
+      expect(__mockDb._stores.okf_head_test_runs.rGhost1.liveness).toBeNull();
+      expect(logger.warn).toHaveBeenCalledWith(
+        'head-suite.run.sweep_interrupted',
+        expect.objectContaining({ reaped: 2, run_keys: ['rGhost1', 'rGhost2'] })
+      );
+    } finally {
+      __mockDb.query.mockImplementation(prev || (() => Promise.resolve({ all: async () => [] })));
+    }
   });
 
   it('deleteSuite refuses while a run is executing, and succeeds once it lands', async () => {
@@ -3840,7 +4111,7 @@ describe('forbiddenCollisionCards (#2334 fix round — the repo pre-flight)', ()
     __mockDb.query.mockImplementation(async () => ({ all: async () => [] }));
     const authz = { scopes: ['okf:t:r:read'], isSuperAdmin: false };
     await svc.forbiddenCollisionCards('me', { authz });
-    expect(repositoryService.getById).toHaveBeenCalledWith('me', { authz });
+    expect(repositoryService.getById).toHaveBeenCalledWith('me', { authz, lean: true });
   });
 });
 
@@ -4024,7 +4295,7 @@ describe('stealMatrix (#2332 WI-1 — who stole what, carrier-wide)', () => {
     );
     const authz = { scopes: ['okf:t:me:read'], isSuperAdmin: false };
     await expect(svc.stealMatrix('ghost', { authz })).rejects.toMatchObject({ code: 'REPO_NOT_FOUND' });
-    expect(repositoryService.getById).toHaveBeenCalledWith('ghost', { authz });
+    expect(repositoryService.getById).toHaveBeenCalledWith('ghost', { authz, lean: true });
   });
 });
 
@@ -4039,7 +4310,7 @@ describe('#2332 baseline round — pre-flights + read-time rival redaction', () 
     await expect(svc.getExplainFailures('me', 's1', 'x1', {})).rejects.toMatchObject({ code: 'REPO_NOT_FOUND' });
     await expect(svc.listRuns('me', {}, {})).rejects.toMatchObject({ code: 'REPO_NOT_FOUND' });
     await expect(svc.getRecommendJob('me', 'jk', {})).rejects.toMatchObject({ code: 'REPO_NOT_FOUND' });
-    expect(repositoryService.getById).toHaveBeenCalledWith('me', { authz: undefined });
+    expect(repositoryService.getById).toHaveBeenCalledWith('me', { authz: undefined, lean: true });
   });
 
   const PAIRS = [
@@ -4210,7 +4481,7 @@ describe('#2332 fix round — run-poll redaction, drift producer, begin pre-flig
     );
     await expect(svc.beginRunSuite('me', 's1', {})).rejects.toMatchObject({ code: 'REPO_NOT_FOUND' });
     await expect(svc.beginExplainFailures('me', 's1', {})).rejects.toMatchObject({ code: 'REPO_NOT_FOUND' });
-    expect(repositoryService.getById).toHaveBeenCalledWith('me', { authz: undefined });
+    expect(repositoryService.getById).toHaveBeenCalledWith('me', { authz: undefined, lean: true });
   });
 
   it('the redaction logs its redactions (verbose logging law) — a locked rival leaves a warn line naming it', async () => {
@@ -4330,7 +4601,7 @@ describe('#2344 — the sharpening block rides the caller-facing redaction', () 
     repositoryService.getById.mockResolvedValue({ _key: 'rival-locked' });
     seedSharp('x13');
     const out = await svc.getRunSuite('me', 's1', 'x13', {});
-    expect(repositoryService.getById).toHaveBeenCalledWith('rival-locked', { authz: undefined });
+    expect(repositoryService.getById).toHaveBeenCalledWith('rival-locked', { authz: undefined, lean: true });
     expect(out.payload.sharpening.claim_tags).toEqual(['settlement-workflow']);
   });
 
@@ -4722,5 +4993,318 @@ describe('#2333 WI-2 — the rival removal + scope legs', () => {
     // identity + the victim's own queries survive (the accepted posture)
     expect(row.count).toBe(1);
     expect(row.queries).toEqual(['s1']);
+  });
+});
+
+describe('#2173 — the generation tally', () => {
+  it('a stalled generation carries requested/kept/stalled/calls in the suite record', async () => {
+    const randSpy = jest.spyOn(nodeCrypto, 'randomInt').mockReturnValue(0);
+    try {
+      // Call 1: 2 of the requested 3 positives (progress). Call 2+: THE SAME
+      // rows — dedupe kills them, no progress. #2478: the loop no longer
+      // stops on the FIRST no-progress call — it spends the bounded grace
+      // (2 freshly-seeded retries) and only then declares the stall. The
+      // suite record must say 2-of-3, stalled, 4 calls — the
+      // silent-shortfall bug (live 2026-11-25: 24 of 25, no signal).
+      const two = llmResponse({
+        positive: [
+          { query: 'breast cancer screening age recommendations', reason: 'a' },
+          { query: 'cervical cancer screening interval guidance', reason: 'b' }
+        ]
+      });
+      frontmatterService.vllmChatCompletions.mockResolvedValueOnce(two).mockResolvedValue(two);
+      __mockDb.query.mockImplementation(async () => ({ all: async () => [] }));
+      const suite = await svc.generateSuite(
+        'me',
+        { n_positive: 3, n_negative: 0, n_negative_random: 0, n_meta: 0, n_near_miss: 0 },
+        { actor: actorFrom({ sub: 'u1' }) }
+      );
+      const g = suite.payload.generation;
+      expect(g).toBeTruthy();
+      expect(g.requested).toMatchObject({ positive: 3, negative: 0 });
+      expect(g.kept.positive).toBe(2);
+      expect(g.stalled).toBe(true);
+      // #2478: 1 productive call + 2 freshly-seeded retries + the declaring
+      // call — the grace is BOUNDED, the tally stays honest.
+      expect(g.calls).toBe(4);
+    } finally {
+      randSpy.mockRestore();
+    }
+  });
+
+  it('a satisfied generation carries stalled false, one call, and kept == requested', async () => {
+    const randSpy = jest.spyOn(nodeCrypto, 'randomInt').mockReturnValue(0);
+    try {
+      frontmatterService.vllmChatCompletions.mockResolvedValueOnce(
+        llmResponse({
+          positive: [
+            { query: 'breast cancer screening age recommendations', reason: 'a' },
+            { query: 'cervical cancer screening interval guidance', reason: 'b' },
+            { query: 'prostate cancer referral pathway criteria', reason: 'c' }
+          ],
+          off_domain: [{ topic: 'cooking', query: 'How do I make sourdough bread at home?' }]
+        })
+      );
+      __mockDb.query.mockImplementation(async () => ({ all: async () => [] }));
+      const suite = await svc.generateSuite(
+        'me',
+        { n_positive: 3, n_negative: 0, n_negative_random: 1, n_meta: 0, n_near_miss: 0 },
+        { actor: actorFrom({ sub: 'u1' }) }
+      );
+      const g = suite.payload.generation;
+      expect(g).toBeTruthy();
+      expect(g.requested).toMatchObject({ positive: 3, off_domain: 1 });
+      expect(g.kept.positive).toBe(3);
+      expect(g.stalled).toBe(false);
+      expect(g.calls).toBe(1);
+    } finally {
+      randSpy.mockRestore();
+    }
+  });
+});
+
+// ===========================================================================
+// #2589 / #2590 — the silent truncation and the hollow stall.
+//
+// LIVE (2026-12-12, suite s1797076871213-ffaa8d): every generation call came
+// back truncated at the token budget (finish_reason "length"); the parse
+// returned null; nothing was logged; the suite minted ZERO positives with
+// deterministic-fallback negatives and read everywhere as a valid suite.
+//
+// #2589 — the failure must be LOUD: per-call rejection log (finish_reason,
+// content length, outcome) + tally counters (truncated_calls / parse_failures
+// / rows_discarded) + the stall warn naming the budget cut.
+// #2590 — the hollow gate widens: ZERO positives stamps generation.status
+// "failed" regardless of abort vs stall (the ask must want positives);
+// error/guidance stay abort-only.
+describe('#2589/#2590 — the truncation was silent and the hollow stall read as success', () => {
+  const { logger } = require('../shared-lib/logger');
+  // a REAL truncation shape: finish_reason "length", JSON cut mid-row
+  const truncatedResponse = () => choiceResponse('length', '{"positive": [{"query": "breast cancer scree');
+
+  beforeEach(() => {
+    __mockDb.query.mockResolvedValue({ all: async () => [] });
+  });
+
+  it('a token-budget truncation is LOUD: per-call rejection log with finish_reason + content length, tally counters on the doc', async () => {
+    frontmatterService.vllmChatCompletions.mockImplementation(async () => truncatedResponse());
+    const suite = await svc.generateSuite('me', minimalAsk, {});
+    const rej = logger.warn.mock.calls.filter((c) => c[0] === 'head-suite.generate.call_rejected').map((c) => c[1]);
+    expect(rej.length).toBeGreaterThan(0);
+    expect(rej[0]).toMatchObject({ finish_reason: 'length' });
+    expect(rej[0].content_length).toBeGreaterThan(0);
+    const g = suite.payload.generation;
+    expect(g.calls).toBeGreaterThan(0);
+    expect(g.truncated_calls).toBe(g.calls);
+    expect(g.parse_failures).toBe(g.calls);
+    expect(g.rows_discarded).toBeGreaterThan(0);
+  });
+
+  it('the stall warn names the budget cut — a reader can tell "model echoed duplicates" from "budget cut the JSON mid-row" (#2589)', async () => {
+    frontmatterService.vllmChatCompletions.mockImplementation(async () => truncatedResponse());
+    await svc.generateSuite('me', minimalAsk, {});
+    const stall = logger.warn.mock.calls.filter((c) => c[0] === 'head-suite.generate.no_progress').map((c) => c[1]);
+    expect(stall.length).toBeGreaterThan(0);
+    expect(stall[0].why).toContain('token budget');
+    expect(stall[0].why).toContain('discarded');
+  });
+
+  it('a STALLED zero-positive suite stamps generation.status "failed" — abort or stall, never a silent success (#2590)', async () => {
+    frontmatterService.vllmChatCompletions.mockImplementation(async () => truncatedResponse());
+    const suite = await svc.generateSuite('me', minimalAsk, {});
+    expect(suite.payload.generation.status).toBe('failed');
+    expect(suite.payload.generation.stalled).toBe(true);
+    expect(suite.payload.generation.aborted).toBe(false);
+    // a STALL has no exception to name — error/guidance stay abort-only
+    expect(suite.payload.generation.error).toBeUndefined();
+    expect(suite.payload.generation.guidance).toBeUndefined();
+  });
+
+  it('an ABORTED zero-positive suite is also status "failed", with the error and guidance named (abort-only stamping)', async () => {
+    frontmatterService.vllmChatCompletions.mockRejectedValue(new Error('vllm down'));
+    const suite = await svc.generateSuite('me', minimalAsk, {});
+    const g = suite.payload.generation;
+    expect(g.status).toBe('failed');
+    expect(g.aborted).toBe(true);
+    expect(g.error).toContain('vllm down');
+    expect(g.guidance).toBeTruthy();
+  });
+
+  it('a healthy suite carries NO failed status and clean counters (regression guard)', async () => {
+    frontmatterService.vllmChatCompletions.mockResolvedValue(
+      llmResponse({
+        positive: [{ query: 'maternal health check schedule', reason: 'topic' }],
+        negative: [],
+        keywords: []
+      })
+    );
+    const suite = await svc.generateSuite('me', { n_positive: 1 }, {});
+    const g = suite.payload.generation;
+    expect(g.status).toBeUndefined();
+    expect(g.truncated_calls).toBe(0);
+    expect(g.parse_failures).toBe(0);
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  it('a parse failure WITHOUT truncation (finish_reason "stop") names the unparseable outcome — the why has two arms', async () => {
+    frontmatterService.vllmChatCompletions.mockResolvedValue(
+      choiceResponse('stop', 'I cannot help with that request.')
+    );
+    const suite = await svc.generateSuite('me', minimalAsk, {});
+    const rej = logger.warn.mock.calls.filter((c) => c[0] === 'head-suite.generate.call_rejected').map((c) => c[1]);
+    expect(rej.length).toBeGreaterThan(0);
+    expect(rej[0]).toMatchObject({ finish_reason: 'stop' });
+    expect(rej[0].outcome).toContain('unparseable');
+    const stall = logger.warn.mock.calls.filter((c) => c[0] === 'head-suite.generate.no_progress').map((c) => c[1]);
+    expect(stall[0].why).toContain('unparseable JSON');
+    expect(suite.payload.generation.parse_failures).toBeGreaterThan(0);
+    expect(suite.payload.generation.truncated_calls).toBe(0);
+  });
+
+  it('the CAP-EXIT stall path names the budget cut too — the interleaved shape must not go mute (#2589 review)', async () => {
+    let call = 0;
+    frontmatterService.vllmChatCompletions.mockImplementation(async () => {
+      call += 1;
+      // every call makes progress (one fresh row) but says finish_reason
+      // "length" — the cap exit (60 calls, 60 of the requested 100) lands
+      // on the interleaved shape the grace never sees.
+      return choiceResponse(
+        'length',
+        JSON.stringify({ positive: [{ query: 'unique positive ' + call, reason: 'one per call' }] })
+      );
+    });
+    const suite = await svc.generateSuite('me', { n_positive: 100 }, {});
+    const cap = logger.warn.mock.calls.filter((c) => c[0] === 'head-suite.generate.call_cap_unmet').map((c) => c[1]);
+    expect(cap.length).toBeGreaterThan(0);
+    expect(cap[0].why).toContain('token budget');
+    expect(suite.payload.generation.stalled).toBe(true);
+    expect(suite.payload.generation.truncated_calls).toBe(60);
+    expect(suite.payload.generation.parse_failures).toBe(0);
+  });
+
+  it('an ABORTED NEGATIVES-ONLY suite is not failed — the #2476 stamp narrowed with the gate (pin)', async () => {
+    frontmatterService.vllmChatCompletions.mockRejectedValue(new Error('vllm down'));
+    const suite = await svc.generateSuite('me', { n_positive: 0, n_negative: 2 }, {});
+    const g = suite.payload.generation;
+    expect(g.status).toBeUndefined();
+    expect(g.aborted).toBe(true);
+    expect(g.error).toContain('vllm down');
+    expect(g.guidance).toBeTruthy();
+    expect(suite.payload.negative.length).toBeGreaterThan(0);
+  });
+
+  it('a truncation whose JSON still parsed does not claim rows were "written and discarded" (#2589 review)', async () => {
+    frontmatterService.vllmChatCompletions.mockImplementation(async () =>
+      choiceResponse('length', '{"positive": [{"query": "the only positive", "reason": "sole"}]}')
+    );
+    const suite = await svc.generateSuite('me', minimalAsk, {});
+    const stall = logger.warn.mock.calls.filter((c) => c[0] === 'head-suite.generate.no_progress').map((c) => c[1]);
+    expect(stall.length).toBeGreaterThan(0);
+    expect(stall[0].why).toContain('truncated');
+    expect(stall[0].why).not.toContain('up to 0 rows');
+    expect(suite.payload.generation.truncated_calls).toBeGreaterThan(0);
+    expect(suite.payload.generation.parse_failures).toBe(0);
+    expect(suite.payload.generation.rows_discarded).toBe(0);
+    // 1 of 3 positives kept — STALLED, not hollow: the failed stamp is for
+    // ZERO positives; the shortfall lives in requested-vs-kept + stalled.
+    expect(suite.payload.generation.stalled).toBe(true);
+    expect(suite.payload.generation.status).toBeUndefined();
+  });
+
+  it('a negatives-only ask (n_positive: 0) that delivers zero positives is NOT hollow — the gate respects the ask', async () => {
+    frontmatterService.vllmChatCompletions.mockResolvedValue(llmResponse({ positive: [], negative: [], keywords: [] }));
+    const suite = await svc.generateSuite('me', { n_positive: 0, n_negative: 2 }, {});
+    expect(suite.payload.generation.status).toBeUndefined();
+    expect(suite.payload.positive).toHaveLength(0);
+  });
+});
+
+// ===========================================================================
+// #2619 — a truncation is no longer a whole-call loss.
+//
+// !1435 made the truncation LOUD; the rows still died: the budget formula
+// (34 tokens/row) cut every generation call mid-JSON and the raw parse
+// threw the whole response away. Two levers, per the issue: the suite loop
+// adopts the repair path (the suggest/validate callers already pass repair
+// on finish_reason "length" — the salvage cuts back to the last complete
+// string literal and closes the brackets; nothing is invented) and the
+// per-row estimate rises 34 -> 50 so the normal path closes its JSON.
+// rows_discarded counts only what repair could NOT recover.
+describe('#2619 — the truncation is repaired, the budget closes its JSON', () => {
+  const { logger } = require('../shared-lib/logger');
+
+  beforeEach(() => {
+    __mockDb.query.mockResolvedValue({ all: async () => [] });
+  });
+
+  it('a truncation cut after a complete row is REPAIRED: finished rows are minted, not discarded', async () => {
+    // the live shape minus the salvage: JSON cut mid-object after the row's
+    // last complete string literal — the closing braces never arrived
+    frontmatterService.vllmChatCompletions.mockImplementation(async () =>
+      choiceResponse('length', '{"positive": [{"query": "breast cancer screening", "reason": "hit"')
+    );
+    const suite = await svc.generateSuite('me', minimalAsk, {});
+    const g = suite.payload.generation;
+    expect(suite.payload.positive).toHaveLength(1);
+    expect(suite.payload.positive[0].query).toBe('breast cancer screening');
+    // the response was USED — not a parse failure, nothing discarded
+    expect(g.parse_failures).toBe(0);
+    expect(g.rows_discarded).toBe(0);
+    expect(g.truncated_calls).toBeGreaterThan(0);
+    expect(g.status).toBeUndefined();
+    // loud on both arms: no rejection warn, an info line for every salvage
+    expect(logger.warn.mock.calls.filter((c) => c[0] === 'head-suite.generate.call_rejected')).toHaveLength(0);
+    const rep = logger.info.mock.calls
+      .filter((c) => c[0] === 'head-suite.generate.truncation_repaired')
+      .map((c) => c[1]);
+    expect(rep.length).toBeGreaterThan(0);
+    expect(rep[0]).toMatchObject({ finish_reason: 'length', rows_expected: 3 });
+    // the repair arm is a TALLY, not just a log line: the suite record
+    // answers "how often did repair engage" without a log grep
+    expect(g.repaired_calls).toBeGreaterThan(0);
+    const stall = logger.warn.mock.calls.filter((c) => c[0] === 'head-suite.generate.no_progress').map((c) => c[1]);
+    expect(stall[0].why).toContain('repaired');
+  });
+
+  it('a repair-null truncation (cut mid-string) still loses the rows honestly — repair invents nothing', async () => {
+    frontmatterService.vllmChatCompletions.mockImplementation(async () =>
+      choiceResponse('length', '{"positive": [{"query": "breast cancer scree')
+    );
+    const suite = await svc.generateSuite('me', minimalAsk, {});
+    const g = suite.payload.generation;
+    expect(suite.payload.positive).toHaveLength(0);
+    expect(g.parse_failures).toBeGreaterThan(0);
+    expect(g.rows_discarded).toBeGreaterThan(0);
+    expect(g.status).toBe('failed');
+  });
+
+  it('a truncated call whose JSON closed COMPLETE parses without repair — no salvage claimed (#2619 review)', async () => {
+    // the cut landed after the closing brace: the greedy regex parses it
+    // on the normal path. The salvage must not take the credit — the
+    // truncation_repaired line names a recovery that never engaged.
+    frontmatterService.vllmChatCompletions.mockImplementation(async () =>
+      choiceResponse('length', '{"positive": [{"query": "the only positive", "reason": "sole"}]}')
+    );
+    const suite = await svc.generateSuite('me', minimalAsk, {});
+    const g = suite.payload.generation;
+    expect(suite.payload.positive).toHaveLength(1);
+    expect(g.truncated_calls).toBeGreaterThan(0);
+    expect(g.parse_failures).toBe(0);
+    expect(g.rows_discarded).toBe(0);
+    expect(logger.info.mock.calls.filter((c) => c[0] === 'head-suite.generate.truncation_repaired')).toHaveLength(0);
+    expect(g.repaired_calls).toBe(0);
+  });
+
+  it('the per-row budget estimate leaves room for the JSON to close: 50 tokens/row', async () => {
+    frontmatterService.vllmChatCompletions.mockResolvedValue(
+      choiceResponse('stop', '{"positive": [], "keywords": []}')
+    );
+    await svc.generateSuite(
+      'me',
+      { n_positive: 20, n_negative: 0, n_negative_random: 0, n_meta: 0, n_near_miss: 0 },
+      {}
+    );
+    const opts = frontmatterService.vllmChatCompletions.mock.calls[0][1];
+    expect(opts.maxTokens).toBe(500 + 50 * 20); // 1500 — was 1180 at 34/row
   });
 });

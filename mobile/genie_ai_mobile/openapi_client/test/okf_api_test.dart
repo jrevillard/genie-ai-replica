@@ -11,7 +11,6 @@
 import 'package:openapi/api.dart';
 import 'package:test/test.dart';
 
-
 /// tests for OkfApi
 void main() {
   // final instance = OkfApi();
@@ -23,6 +22,15 @@ void main() {
     //
     //Future<ResolveRepoResponse> apiOkfConceptsResolveRepoGet(String conceptId) async
     test('test apiOkfConceptsResolveRepoGet', () async {
+      // TODO
+    });
+
+    // Batch-resolve the serving repositories holding concepts
+    //
+    // The batched cross-repo identity resolution (ADR-017 D12): 1..500 (graph_name, concept_id) pairs in, the identity rows out, ORDER- ALIGNED with the request. Each row passes the SAME per-row gate stack the unitary resolver runs (read authz, the 6-1c restricted fence, the publication gate, meta-row existence, the graph filter); a pair no visible serving repo holds under the named graph answers {resolved: false} — foreign, fenced, non-serving and unknown are indistinguishable. User bearers and the deployment service credential are both callers here; neither widens the row set.
+    //
+    //Future apiOkfConceptsResolveReposPost(ApiOkfConceptsResolveReposPostRequest apiOkfConceptsResolveReposPostRequest) async
+    test('test apiOkfConceptsResolveReposPost', () async {
       // TODO
     });
 
@@ -43,6 +51,5 @@ void main() {
     test('test apiOkfReposRepoIdConceptsConceptIdGet', () async {
       // TODO
     });
-
   });
 }

@@ -13,17 +13,20 @@ const { drain } = require('./cursor');
  */
 function createQueryEdges({ getDb }) {
   return {
-    async findStickyGraphs(sessionId) {
+    async findStickyGraphs(sessionId, userId) {
       // The most recent query that has PERSISTED a routed set -- an EMPTY set
       // counts, so routing that moves on resets the session's stickiness.
+      // The userId condition is bound as `userId || null` (anonymous callers
+      // have none); the compound index serves the equality filter AND the
+      // timestamp DESC sort (#2434).
       const rows = await drain(
         getDb(),
         `FOR q IN queries
-           FILTER q.sessionId == @sessionId AND q.okfRoutedGraphs != null
+           FILTER q.sessionId == @sessionId AND q.userId == @userId AND q.okfRoutedGraphs != null
            SORT q.timestamp DESC
            LIMIT 1
            RETURN q.okfRoutedGraphs`,
-        { sessionId }
+        { sessionId, userId: userId || null }
       );
       return Array.isArray(rows[0]) ? rows[0] : [];
     },

@@ -1384,6 +1384,7 @@ export default {
     okfOriginalSource: 'Chanzo asili',
     okfBrowseRepo: 'Vinjari ghala',
     okfBrowser: {
+      translationFallback: 'Baadhi ya maudhui hayakuweza kutafsiriwa — toleo la asili linaonyeshwa.',
       title: 'Vinjari ghala',
       currentNotice: 'Inaonyesha kilichopangwa kwa faharasa sasa — si lazima liwe toleo lililotajwa.',
       filter: 'Chuja dhana…',
@@ -2992,6 +2993,10 @@ export default {
         versionSummary: 'Matoleo {n} · jipya zaidi v{latest}'
       },
       publish: {
+        labReadOnlyLead:
+          'Kusoma tu kwenye wizard — marekebisho ya kichwa yako kwenye Testing Lab iliyofunguliwa kutoka kwa mwonekano wa Mhariri.',
+        labReadOnlyHint:
+          'Testing Lab ya wizard hii ni ya kusoma tu — endesha suite kwa uhuru; zana za marekebisho (kujenga kichwa upya, kufafanua makosa, kufafanua na kupendekeza, mapendekezo ya Advisor, kuhariri lebo zilizozuiwa) ziko kwenye Testing Lab iliyofunguliwa kutoka kwa mwonekano wa Mhariri.',
         frontmatterPending: 'Lebo za frontmatter hazijaandaliwa',
         frontmatterPartial: 'Lebo za frontmatter — inahitaji kupitiwa',
         frontmatterOk: 'Lebo za frontmatter zimeidhinishwa',
@@ -3498,6 +3503,9 @@ export default {
       }
     },
     testingLab: {
+      readOnlyBadge: 'kusoma tu',
+      readOnlyHint:
+        'Kusoma tu — kidhibiti hiki ni kipengele cha kuhariri; fungua Testing Lab kutoka kwa mwonekano wa Mhariri ili kikitumia.',
       guide: {
         open: 'Jinsi Lab ya Majaribio inavyofanya kazi'
       },
@@ -3700,6 +3708,8 @@ export default {
         version: 'Head version',
         computedAt: 'Computed',
         staleNote: 'Lebo zimebadilika baada ya kichwa hiki kujengwa — jenga kichwa upya kabla ya kuziamini vipimo.',
+        missingNoteReadOnly:
+          'Bado hakuna kichwa cha vektari — kinaundwa wakati wa kuchapisha. Kitendo cha kujenga upya kiko kwenye Testing Lab iliyofunguliwa kutoka kwa mwonekano wa Mhariri.',
         missingNote:
           'Bado hakuna kichwa cha vektari. Kinaundwa wakati wa kuchapisha; kama huduma ya embedding haikuwepo wakati huo, jenga kichwa upya sasa kutoka kwenye lebo zilizohifadhiwa.',
         rebuild: 'Rebuild head',
@@ -3894,6 +3904,13 @@ export default {
         removeTip: 'Ondoa "{tag}" — imevetoa jaribio(zo) {n} chanya',
         tripwire: 'Mzunguko huu umevunja majaribio {n} chanya — lebo zilizoongezwa zinazuia kupita kiasi. Rejesha?',
         tripwireRevert: 'Chaguo za kurejesha',
+        generationShortfall:
+          'Zimetengenezwa {got} kati ya {want} chanya — kizazi kimepungwa. Tengeneza tena ikiwa utambulisho ni muhimu.',
+        generationShortfallStalled:
+          'Zimetengenezwa {got} kati ya {want} chanya — kizazi kimesimama katikati. Tengeneza tena ikiwa utambulisho ni muhimu.',
+        generationFailed: 'Utengenezaji UMEFELI — mwito wa modeli haukukamilika ({error}).',
+        readOnlyHandoff:
+          'Lab ya kusoma tu — unaweza kuendesha suite hapa; marekebisho mengine ya kichwa (kujenga kichwa upya, kufafanua makosa, kufafanua na kupendekeza, mapendekezo ya Advisor, kuhariri lebo zilizozuiwa) hufanyika kwenye Testing Lab iliyofunguliwa kutoka kwa mwonekano wa Mhariri.',
         staleSnapshot: 'Lebo zimebadilika tangu suite hii itengenezwe — tengeneza upya kwa safu mpya za zuio.',
         ledger: {
           title: 'Rekodi ya marekebisho',

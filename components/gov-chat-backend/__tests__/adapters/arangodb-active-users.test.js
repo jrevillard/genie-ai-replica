@@ -35,14 +35,16 @@ describe('adapters/arangodb active-users', () => {
     }
   });
 
-  it('counts the open-session-aware active users of the last day', async () => {
+  it('counts the users whose session STARTED in the last day (abandoned sessions excluded, #146)', async () => {
     const db = fakeDb(5);
 
     await expect(createActiveUsers({ getDb: () => db }).countActiveUsersInLastDay()).resolves.toBe(5);
 
     const [query] = db.query.mock.calls[0];
-    // The second definition is explicit in the query.
-    expect(query).toContain('s.startTime >= oneDayAgo OR s.active == true');
+    // #146 - the window is the ONLY arm: sessions flip inactive only on an
+    // explicit logout, so an `OR s.active` arm counts abandoned sessions.
+    expect(query).toContain('s.startTime >= oneDayAgo');
+    expect(query).not.toContain('s.active');
     expect(query).toContain('FOR s IN sessions');
   });
 

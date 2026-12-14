@@ -70,12 +70,33 @@
          the curator what exists, and the Lab (view/test only here — the
          wizard never mutates, D4) runs the same routing simulation as the
          dashboard/editor entry points. -->
+    <!-- #2663 — the notice is its OWN full-width block ABOVE the CTA row:
+         the #2628 inline flex span rendered one word per line in the narrow
+         wizard panel. Red, because it is a warning; the visible lead stays
+         short and the enumeration rides the CTA's info tip. -->
+    <div v-if="repo" class="okf-step__lab-ro-notice">
+      {{
+        translate(
+          'okf.steps.publish.labReadOnlyLead',
+          'Read-only in the wizard — head adjustments live in the Testing Lab launched from the Editor view.'
+        )
+      }}
+    </div>
     <div v-if="repo" class="okf-step__head-card">
       <span :class="['okf-step__head-dot', 'okf-step__head-dot--' + headStatus]" />
-      <span>{{ headCardText }}</span>
+      <span class="okf-step__head-text">{{ headCardText }}</span>
       <DsButton variant="secondary" small @click="headTestOpen = true">
         {{ translate('okf.testingLab.cta', 'Testing Lab') }}
       </DsButton>
+      <!-- #2628 — the launch point says the Lab is a viewer: badge at the
+           CTA, the handoff sentence naming where the fix affordances
+           live. The wizard mount is read-only by contract (D4). -->
+      <DsPill variant="info" class="okf-step__lab-ro-badge">
+        {{ translate('okf.testingLab.readOnlyBadge', 'read-only') }}
+      </DsPill>
+      <!-- #2663 — the long enumeration is reference material, not a
+           headline: it lives in the tip, out of the visible flow. -->
+      <DsInfoTip :text="labRoTip" />
       <OkfTestingLabDialog
         :visible="headTestOpen"
         :repo="repo"
@@ -109,6 +130,7 @@
 <script>
 import DsButton from '../../ds/Button.vue';
 import DsInfoTip from '../../ds/InfoTip.vue';
+import DsPill from '../../ds/Pill.vue';
 import DsStatusTag from '../../ds/StatusTag.vue';
 import OkfTestingLabDialog from '../editor/TestingLabDialog.vue';
 import OkfAccessPanel from '../editor/AccessPanel.vue';
@@ -118,7 +140,7 @@ import { getFrontmatter, isFrontmatterPublishReady } from '../../../services/fro
 
 export default {
   name: 'OkfStepPublish',
-  components: { DsButton, DsInfoTip, DsStatusTag, OkfTestingLabDialog, OkfAccessPanel },
+  components: { DsButton, DsInfoTip, DsPill, DsStatusTag, OkfTestingLabDialog, OkfAccessPanel },
   mixins: [translateMixin],
   props: { draft: { type: Object, default: null }, expert: { type: Boolean, default: false } },
   emits: ['gate', 'dashboard'],
@@ -159,6 +181,13 @@ export default {
     // The hand-off tooltip names the same four steps, same labels — a tip
     // that listed three of them (or hand-translated ones) contradicted the
     // ritual right above it.
+    labRoTip() {
+      // #2663 — the read-only enumeration, carried by the CTA info tip.
+      return this.translate(
+        'okf.steps.publish.labReadOnlyHint',
+        'The Testing Lab in this wizard is read-only — run suites freely; fix affordances (head rebuild, Explain failures, Explain & suggest, Advisor recommendations, forbidden-tag edits) live in the Testing Lab launched from the Editor view.'
+      );
+    },
     handoffTip() {
       return this.translate(
         'okf.glossary.handoff',
@@ -360,13 +389,34 @@ export default {
 /* Story 1-8: read-only head card. */
 .okf-step__head-card {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-sm);
   align-items: center;
+  min-width: 0;
   padding: var(--space-sm) var(--space-md);
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   font-size: var(--text-sm);
+}
+/* #2663 — the row's real overflow floor: the head text span's
+   min-content (a long status sentence). min-width:0 + overflow-wrap lets
+   it shrink and wrap inside the narrow wizard center column instead of
+   pushing the row wider than the panel (the horizontal scrollbar class). */
+.okf-step__head-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* #2663 — the notice is its own full-width row ABOVE the CTA (the #2628
+   inline flex span rendered one word per line in the narrow panel). Red:
+   it is a warning. overflow-wrap lets the sentence break inside the long
+   kebab tags without ever overflowing the panel. */
+.okf-step__lab-ro-notice {
+  display: block;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--danger);
+  overflow-wrap: anywhere;
 }
 .okf-step__head-dot {
   width: 8px;

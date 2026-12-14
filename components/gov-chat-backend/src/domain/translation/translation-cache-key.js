@@ -49,7 +49,12 @@
 // alike share one entry. The change went through interim version numbers on
 // its branch, but none of them shipped: a released deployment's entries live
 // in Redis forever, so the number a release uses keeps one meaning.
-const TRANSLATION_LOGIC_VERSION = '3';
+// 4 = the preserve instruction (#2593): the prompt now tells the model to
+// translate ONLY the source language and copy non-source passages through
+// verbatim — translations produced before it may have translated quoted
+// foreign passages the document carried on purpose, so every whole-text
+// entry of version 3 must never be served again.
+const TRANSLATION_LOGIC_VERSION = '4';
 
 function translationCacheKey(docHash, sourceLang, targetLang, modelId) {
   return `translation:${docHash}:${sourceLang}:${targetLang}:${modelId || 'unknown'}:${TRANSLATION_LOGIC_VERSION}`;

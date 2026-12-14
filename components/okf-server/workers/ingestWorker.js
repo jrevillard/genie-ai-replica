@@ -31,6 +31,7 @@ const conceptMetaService = require('../services/concept-meta-service');
 const config = require('../config');
 const graphLifecycle = require('../services/graph-lifecycle-service');
 const { isArangoConflict, isConnectionError } = require('../services/arango-errors');
+const { withKeyedGate } = require('../services/keyed-gate'); // #2537 — the claim mutex rides the one keyed gate
 
 const DEFAULT_INTERVAL_MS = 15000;
 const DEFAULT_SWEEP_INTERVAL_MS = 3600000;
@@ -1779,13 +1780,13 @@ function laneCount() {
  * pick the same row. One okf-server container is assumed (multi-process
  * deployments would need a DB-side atomic claim — the `fair` strategy's fused
  * statement IS that claim; the mutex stays as a cheap belt-and-braces that
- * also keeps `fifo` single-container-safe). */
-let _claimChain = Promise.resolve();
+ * also keeps `fifo` single-container-safe). The mechanism is the ONE keyed
+ * gate (services/keyed-gate.js) — this block was the idiom's FOURTH private
+ * copy, consolidated in #2537. */
+const _claimGates = new Map();
 function claimNextSerialized(db) {
-  const run = _claimChain.then(() => (claimStrategy() === 'fair' ? claimNextJobFair(db) : claimNextJob(db)));
-  _claimChain = run.then(
-    () => undefined,
-    () => undefined
+  const run = withKeyedGate(_claimGates, 'ingest-claim', () =>
+    claimStrategy() === 'fair' ? claimNextJobFair(db) : claimNextJob(db)
   );
   // #2223 D3 — the idle cadence reads the claim's outcome. One place, both
   // strategies: a claim resets the poll cadence; an idle claim backs it off.

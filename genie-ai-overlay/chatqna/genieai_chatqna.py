@@ -24,7 +24,7 @@ from metrics import (
 
 from core.embedding_backend import embeddings_backend_active, resolved_embed_model
 from core.embedding_query_prefix import TEI_EMBED_MODEL, get_query_instruction
-from core.label_contract import build_filter_labels, encode_filter_labels
+from core.label_contract import build_filter_labels, carrier_max_graphs, encode_filter_labels
 from core.model_cache import (
     MAX_SANE_MODEL_WINDOW_TOKENS,
     ModelDiscoveryError,
@@ -84,6 +84,18 @@ from keycloak_token_validator import JwksUnavailableError, validate_token
 from langdetect import detect
 
 logger = CustomLogger("GENIE.AI_CHATQNA")
+
+
+def _clamp_carrier(graphs, limit, what):
+    if len(graphs) > limit:
+        logger.warning(
+            f"{what} clamped to {limit} graphs (was {len(graphs)}) — "
+            "raise OKF_CARRIER_MAX_GRAPHS if the deployment is larger by design"
+        )
+        return graphs[:limit]
+    return graphs
+
+
 setup_trace_logging("GENIE.AI_CHATQNA")
 setup_json_logging("GENIE.AI_CHATQNA")
 install_uvicorn_access_logging()
@@ -770,6 +782,42 @@ def _translation_payload(prompt: str, translategemma: bool, model_id: str | None
         "stream": False,
     }
     return payload, TRANSLATION_LLM_URL, {"messages": payload["messages"]}
+
+
+def _preserve_instruction(source_lang_name: str | None) -> str:
+    """The preserve sentence for the translation prompts (#2627).
+
+    David, 2026-12-12: text in a document or answer that is NOT in the
+    predominant language is there ON PURPOSE — quoted statutes,
+    foreign-language names, terms of art — and must pass through
+    verbatim, unchanged, in its original script. The canonical wording
+    lives in the Node translation service
+    (components/gov-chat-backend/services/translation/
+    preserve-instruction.js); this helper mirrors it so both prompt
+    families tell the model the same thing. A source the language map
+    does not name falls back to the generic wording: the instruction
+    must ride every prompt, and "the source language" still bounds it.
+    """
+    if source_lang_name:
+        # the canonical shape (the JS module) — grammatical with a bare
+        # language name
+        return (
+            f"Any passage that is not in {source_lang_name} is in the text on purpose "
+            f"(quoted statutes, foreign-language names, terms of art). "
+            f"Translate ONLY the {source_lang_name} text; copy every passage in another language through "
+            f"verbatim, unchanged, in its original script."
+        )
+    # the fallback arm: the canonical template would read "the the source
+    # language" with a fallback name, so the unnamed-source case carries
+    # its own grammatical wording — the Python-side adaptation of the same
+    # requirement (the docstring's mirror claim covers the named arm,
+    # which is what every mapped language ships).
+    return (
+        "Any passage that is not in the predominant language of this text is in the text on purpose "
+        "(quoted statutes, foreign-language names, terms of art). "
+        "Translate ONLY the predominant-language text; copy every passage in another language through "
+        "verbatim, unchanged, in its original script."
+    )
 
 
 async def _translate_prompt(prompt: str, translategemma: bool, model_id: str | None) -> str:
@@ -2642,6 +2690,11 @@ def align_inputs(self, inputs, cur_node, runtime_graph, llm_parameters_dict, **k
         # first query of a conversation / feature absent → segment omitted and
         # the mocked pre-1.3 encode never sees the kwarg.
         _sticky_graph_names = (_ctx.get("sticky_graph_names") or []) or (_gp(kwargs, "sticky_graph_names", []) or [])
+        # #2081 F5b — clamp both carrier lists (env OKF_CARRIER_MAX_GRAPHS,
+        # default 4096): an oversized carrier must not reach the wire.
+        _carrier_limit = carrier_max_graphs()
+        _graph_names = _clamp_carrier(_graph_names, _carrier_limit, "Authorized carrier")
+        _sticky_graph_names = _clamp_carrier(_sticky_graph_names, _carrier_limit, "Sticky set")
         if _exclude_legacy:
             logger.info("Carrier carries the okf_only signal (::no_legacy:) — the legacy free-form corpus is excluded")
         if _sticky_graph_names:
@@ -3734,7 +3787,8 @@ class ChatQnAService:
                     if prov.get("repo_id"):
                         okf_source["repo_id"] = prov["repo_id"]
                     # CAP-1: bundle_version rides the same provenance envelope
-                    # (retriever okf_concepts_meta enrichment) — additive key
+                    # (retriever identity-join enrichment via the okf-server resolve-repos
+                    # endpoint) — additive key
                     # only; every field above is byte-identical when absent.
                     # `is not None` (not truthiness) so a version of 0 rides —
                     # the same idiom align_outputs uses one envelope up.
@@ -4154,7 +4208,10 @@ class ChatQnAService:
             f"sensitivities.\n"
             f"CRITICAL: You MUST output ONLY in {target_name} ({target_code}). "
             f"{not_output} "
-            f"{script_clause}\n"
+            f"{_preserve_instruction(source_name)} "
+            f"{script_clause}"
+            f"(That verbatim passthrough is the only exception to the "
+            f"output-language and script rules above.)\n"
             f"Produce only the {target_name} translation, without any additional "
             f"explanations or commentary. {request}:\n\n\n{text}"
             f"<end_of_turn>\n<start_of_turn>model\n"
@@ -4298,9 +4355,14 @@ class ChatQnAService:
                 target_lang_code=canonical_target,
             )
         else:
+            # #2627 — the preserve sentence rides the history prompt too: a
+            # quoted statute or foreign name inside a past turn is there on
+            # purpose and passes through verbatim.
+            history_source_name = language_codes.get(str(source_lang_code).strip().lower())
             prompt = (
                 f"Translate the following chat history to {target_name}. "
-                f"Preserve the role markers (e.g., 'USER:', 'ASSISTANT:')."
+                f"Preserve the role markers (e.g., 'USER:', 'ASSISTANT:'). "
+                f"{_preserve_instruction(history_source_name)}"
                 f"\n\nHISTORY:\n{flattened_history_string}"
             )
 
@@ -4506,10 +4568,17 @@ class ChatQnAService:
                 "Mandinka": "NOTE: Mandinka is spoken in West Africa (Gambia, Senegal, Mali).",
             }
             note = language_notes.get(target_lang, "")
+            # #2627 — the preserve sentence rides the chunk prompt: the
+            # streamed answer path is where a quoted statute would
+            # otherwise be whole-text translated.
+            chunk_source_name = language_codes_map().get(str(source_lang_code).strip().lower())
             prompt = (
                 f"Translate the following text to {target_lang} "
                 f"(ISO 639-1 code: {canonical_code}). {note} "
-                f"Only output the translated text, nothing else."
+                f"Only output the translated text, nothing else. "
+                f"{_preserve_instruction(chunk_source_name)} "
+                f"(That verbatim passthrough is the only exception to the "
+                f"output-only rule above.)"
                 f"\n\nText: {text}\n\nTranslation:"
             )
         translated = await _translate_prompt(prompt, translategemma, translation_model_id)

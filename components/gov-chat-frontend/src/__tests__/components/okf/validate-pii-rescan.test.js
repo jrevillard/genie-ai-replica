@@ -58,18 +58,27 @@ function mountStep(concepts, overrides = {}) {
   });
   store.dispatch = (type, payload) => {
     dispatched.push({ type, payload });
+    // Overrides win: a test that names one of the base types below is
+    // deliberately replacing it (the gated re-read in the settle-contract
+    // round) — the base answers are the fallback, not the law.
+    if (overrides[type]) return Promise.resolve(overrides[type](payload));
     if (type === 'okf/fetchConcepts') return Promise.resolve({ ok: true, concepts });
     if (type === 'okf/fetchRepoMetrics') return Promise.resolve({ ok: true, metrics: null });
     if (type === 'okf/fetchValidation')
       return Promise.resolve({ ok: true, report: { issues: [], summary: { total: 0 } } });
-    if (overrides[type]) return Promise.resolve(overrides[type](payload));
     return Promise.resolve({ ok: false });
+  };
+  const commits = [];
+  const realCommit = store.commit.bind(store);
+  store.commit = (type, payload) => {
+    commits.push([type, payload]);
+    return realCommit(type, payload);
   };
   const w = mount(Validate, {
     props: { draft: { repo_id: 'r1', concept_count: concepts.length }, expert: false },
     global: { plugins: [store] }
   });
-  return { w, dispatched };
+  return { w, dispatched, commits };
 }
 
 // The terminal run document, in the server's own field names.
@@ -373,5 +382,77 @@ describe('OkfStepValidate — repo-wide PII re-scan (2026-10-12)', () => {
 
     expect(w.vm.piiRescanTally).toMatchObject({ scanned: 1, clean: 0, hit: 0, error: 0, missing: 0 });
     expect(w.text()).not.toContain('undefined');
+  });
+});
+
+// ─── #2432 — the follow settles the store's in-flight flag ─────────────────
+describe('OkfStepValidate — the follow settles the store run flag (#2432)', () => {
+  it('a DONE run settles the flag', async () => {
+    const { w, commits } = mountStep([{ concept_id: 'c3', title: 'Three', pii_state: 'error' }], {
+      'okf/startRepoPiiScan': () => ({ ok: true, result: { repo_id: 'r1', scan_key: 'sk1', status: 'running' } }),
+      'okf/getRepoPiiScan': () => ({ ok: true, result: RUN_DONE })
+    });
+    await settle(w);
+    await w.vm.onRescanAllPii();
+    await settle(w);
+    expect(commits).toContainEqual(['okf/repoPiiScanSettled', { repoId: 'r1', scanKey: 'sk1' }]);
+  });
+
+  it('a FAILED run settles the flag', async () => {
+    const { w, commits } = mountStep([{ concept_id: 'c3', title: 'Three', pii_state: 'error' }], {
+      'okf/startRepoPiiScan': () => ({ ok: true, result: { repo_id: 'r1', scan_key: 'sk1', status: 'running' } }),
+      'okf/getRepoPiiScan': () => ({
+        ok: true,
+        result: { status: 'failed', error: { code: 'PII_SCAN_NOTHING_SCANNED', message: 'examined no concepts' } }
+      })
+    });
+    await settle(w);
+    await w.vm.onRescanAllPii();
+    await settle(w);
+    expect(commits).toContainEqual(['okf/repoPiiScanSettled', { repoId: 'r1', scanKey: 'sk1' }]);
+  });
+
+  it('a poll that did NOT reach terminal (404) does NOT settle — fail closed until the horizon', async () => {
+    const { w, commits } = mountStep([{ concept_id: 'c3', title: 'Three', pii_state: 'error' }], {
+      'okf/startRepoPiiScan': () => ({ ok: true, result: { repo_id: 'r1', scan_key: 'sk1', status: 'running' } }),
+      'okf/getRepoPiiScan': () => ({ ok: false, status: 404, code: 'PII_SCAN_NOT_FOUND', error: 'run not found' })
+    });
+    await settle(w);
+    await w.vm.onRescanAllPii();
+    await settle(w);
+    expect(w.vm.piiRescanBusy).toBe(false);
+    expect(commits.filter((c) => c[0] === 'okf/repoPiiScanSettled')).toHaveLength(0);
+  });
+});
+
+// ─── review round — the settle contract is tighter than the first cut ──────
+describe('OkfStepValidate — the settle contract (review round, #2432)', () => {
+  it('settles only AFTER the fresh rows are readable — no settle while the re-read is in flight', async () => {
+    let releaseFetch;
+    const { w, commits } = mountStep([{ concept_id: 'c3', title: 'Three', pii_state: 'error' }], {
+      'okf/startRepoPiiScan': () => ({ ok: true, result: { repo_id: 'r1', scan_key: 'sk1', status: 'running' } }),
+      'okf/getRepoPiiScan': () => ({ ok: true, result: RUN_DONE }),
+      'okf/fetchConcepts': () => new Promise((res) => (releaseFetch = res))
+    });
+    await settle(w);
+    await w.vm.onRescanAllPii();
+    await settle(w); // the run reached 'done'; the re-read is gated in flight
+    expect(commits.filter((c) => c[0] === 'okf/repoPiiScanSettled')).toHaveLength(0);
+
+    releaseFetch({ ok: true, concepts: [] });
+    await settle(w);
+    expect(commits).toContainEqual(['okf/repoPiiScanSettled', { repoId: 'r1', scanKey: 'sk1' }]);
+  });
+
+  it('a MALFORMED terminal doc (no status) releases the button but does NOT settle', async () => {
+    const { w, commits } = mountStep([{ concept_id: 'c3', title: 'Three', pii_state: 'error' }], {
+      'okf/startRepoPiiScan': () => ({ ok: true, result: { repo_id: 'r1', scan_key: 'sk1', status: 'running' } }),
+      'okf/getRepoPiiScan': () => ({ ok: true, result: null })
+    });
+    await settle(w);
+    await w.vm.onRescanAllPii();
+    await settle(w);
+    expect(w.vm.piiRescanBusy).toBe(false);
+    expect(commits.filter((c) => c[0] === 'okf/repoPiiScanSettled')).toHaveLength(0);
   });
 });

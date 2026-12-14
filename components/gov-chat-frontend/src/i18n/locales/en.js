@@ -1377,6 +1377,7 @@ export default {
     okfOriginalSource: 'Original source',
     okfBrowseRepo: 'Browse repository',
     okfBrowser: {
+      translationFallback: 'Some content could not be translated — showing the original.',
       title: 'Browse repository',
       currentNotice: 'Showing what is indexed now — not necessarily the version that was cited.',
       filter: 'Filter concepts…',
@@ -1970,6 +1971,9 @@ export default {
       }
     },
     testingLab: {
+      readOnlyBadge: 'read-only',
+      readOnlyHint:
+        'Read-only — this control is an edit affordance; launch the Testing Lab from the Editor view to use it.',
       guide: {
         open: 'How the Testing Lab works'
       },
@@ -2173,6 +2177,8 @@ export default {
         version: 'Head version',
         computedAt: 'Computed',
         staleNote: 'Tags changed after this head was built — rebuild before trusting the tests.',
+        missingNoteReadOnly:
+          'No vectorized head yet — it is built at publish. The Rebuild action lives in the Testing Lab launched from the Editor view.',
         missingNote:
           'No vectorized head yet. It is built at publish; if the embed service was unavailable then, rebuild it now from the stored tags.',
         rebuild: 'Rebuild head',
@@ -2367,6 +2373,13 @@ export default {
         removeTip: 'Remove "{tag}" — it vetoed {n} positive test(s)',
         tripwire: 'This cycle broke {n} positive tests — the added tags over-suppress. Revert?',
         tripwireRevert: 'View revert options',
+        generationShortfall:
+          'Generated {got} of {want} positives — the generator came up short. Regenerate if the coverage matters.',
+        generationShortfallStalled:
+          'Generated {got} of {want} positives — the generator stalled mid-generation. Regenerate if the coverage matters.',
+        generationFailed: 'Generation FAILED — the model call did not complete ({error}).',
+        readOnlyHandoff:
+          'Read-only Lab — you can run suites here; further head adjustments (head rebuild, Explain failures, Explain & suggest, Advisor recommendations, forbidden-tag edits) happen in the Testing Lab launched from the Editor view.',
         staleSnapshot: 'Tags changed since this suite was generated — regenerate for fresh forbidden rows.',
         ledger: {
           title: 'Applied-edit ledger',
@@ -4272,6 +4285,10 @@ export default {
         versionSummary: '{n} version(s) · latest v{latest}'
       },
       publish: {
+        labReadOnlyLead:
+          'Read-only in the wizard — head adjustments live in the Testing Lab launched from the Editor view.',
+        labReadOnlyHint:
+          'The Testing Lab in this wizard is read-only — run suites freely; fix affordances (head rebuild, Explain failures, Explain & suggest, Advisor recommendations, forbidden-tag edits) live in the Testing Lab launched from the Editor view.',
         frontmatterPending: 'Frontmatter tags not drafted',
         frontmatterPartial: 'Frontmatter tags — needs review',
         frontmatterOk: 'Frontmatter tags approved',

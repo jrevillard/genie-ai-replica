@@ -16,6 +16,7 @@
 import { UserManager, User } from 'oidc-client-ts';
 import { jwtDecode } from 'jwt-decode';
 import oidcConfig from '@/config/oidcConfig';
+import operationWait from './operationWaitService';
 
 let userManager = null;
 let currentUser = null;
@@ -377,17 +378,28 @@ async function runRawGrantAndPublish(manager) {
       /* best-effort */
     }
   };
+  // #2194 — the grant is an OPERATION, not a silent stall: it registers in
+  // the operation-wait registry (#2195, Vue-free) so the Studio overlay
+  // shows a slow renewal while it runs. A failed grant FAILS the op (the
+  // overlay's lastFailure surfaces) and rethrows — the 401 fallback path
+  // is unchanged. The adopt path (another tab's publication) registers
+  // nothing: it is instantaneous, no network round-trip.
+  const op = operationWait.begin('session-refresh', { label: 'Refreshing the session' });
   try {
     const user = await (manager.__rawSigninSilent || manager.signinSilent.bind(manager))();
     // A grant that resolves WITHOUT a user publishes nothing and consumed
     // nothing observable — the withdrawn publication goes back (#1521 review).
-    if (!user) restoreSavedPublication();
-    else {
+    if (!user) {
+      restoreSavedPublication();
+      op.complete();
+    } else {
       currentUser = user;
       publishRenewedUser(user);
+      op.complete();
     }
     return user;
   } catch (error) {
+    op.fail('session refresh failed — the next API call re-authenticates on 401');
     restoreSavedPublication();
     throw error;
   }

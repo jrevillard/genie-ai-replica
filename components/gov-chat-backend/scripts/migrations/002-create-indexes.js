@@ -33,6 +33,25 @@ module.exports = {
       // migration. Keep exactly one definition — ensureIndex-by-name silently
       // keeps a mismatched definition if the two ever drift.
 
+      // queries — the sticky lookup (#2434): equality on (sessionId, userId)
+      // + SORT timestamp DESC; the compound index serves BOTH (EXPLAIN on a
+      // 412-row collection: cost 4097 unindexed vs 14, no SortNode). NOT
+      // sparse — the AQL binds `userId || null` (see the erased_key note
+      // above: a sparse index may be skipped where the bound's null-ness is
+      // unprovable). ALSO ensured at boot by QueryService.init() and declared
+      // in new-schema-scripts/arango-schema.json — the THREE surfaces must
+      // carry exactly the same five keys, or ensureIndex-by-name silently
+      // keeps whichever definition arrived first.
+      {
+        collection: 'queries',
+        type: 'persistent',
+        fields: ['sessionId', 'userId', 'timestamp'],
+        unique: false,
+        sparse: false,
+        deduplicate: false,
+        name: 'idx_queries_sessionId_userId_timestamp'
+      },
+
       // sessions
       {
         collection: 'sessions',
@@ -123,6 +142,11 @@ module.exports = {
           fields: idx.fields,
           unique: idx.unique || false,
           sparse: idx.sparse || false,
+          // #2434 review round — forwarded ONLY when an entry declares it:
+          // the pre-existing entries above never set it, and changing their
+          // effective value (server default true for persistent) would make
+          // ensureIndex-by-name keep-or-fight definitions that were fine.
+          ...(idx.deduplicate !== undefined ? { deduplicate: idx.deduplicate } : {}),
           name: idx.name
         });
         console.log(`  Ensured index: ${idx.collection}.${idx.name}`);

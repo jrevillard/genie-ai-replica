@@ -374,3 +374,55 @@ describe('pii remediation', () => {
     expect(mockSidecarPost).not.toHaveBeenCalled();
   });
 });
+
+// ─── #2431 — the acceptance surfaces converge on repo.pii_ack ────────────────
+// A per-occurrence accept IS the steward's reviewed decision. When it resolves
+// the repo's LAST currently-flagged row, the repo-level acknowledgement is
+// stamped — same shape + audited action the explicit endpoint writes. A repo
+// with hits remaining is never stamped (the review is not finished).
+describe('#2431 — acceptance converges on repo.pii_ack', () => {
+  const ackDoc = () => mockDb._stores.okf_repositories && mockDb._stores.okf_repositories.repoA;
+  const SEL = { where: 'body', type: 'EMAIL_ADDRESS', start: 6, end: 19, hit: 'alice@itu.int' };
+
+  async function seedRepoWithHits(n) {
+    await mockDb.collection('okf_repositories').save({ _key: 'repoA', repo_id: 'repoA', pii_scan_status: 'complete' });
+    for (let i = 1; i <= n; i++) {
+      await mockDb.collection('okf_concepts_meta').save({
+        _key: 'repoA-c' + i,
+        repo_id: 'repoA',
+        concept_id: 'c' + i,
+        frontmatter: {},
+        body: 'reach alice@itu.int here ' + i,
+        pii_state: 'hit',
+        pii_hits_summary: { EMAIL_ADDRESS: 1 },
+        pii_scanned_at: '2026-12-08T00:00:00Z'
+      });
+    }
+    // The count query the convergence helper reads (the mock refuses FILTER
+    // queries — program it from the stores, like every FILTER-driven test).
+    mockDb.query.mockImplementation(async (q) => {
+      const text = String(typeof q === 'string' ? q : (q && q.query) || '');
+      if (text.includes('pii_state == "hit"')) {
+        const n2 = Object.values(mockDb._stores.okf_concepts_meta).filter(
+          (d) => d.repo_id === 'repoA' && d.pii_state === 'hit'
+        ).length;
+        return { all: async () => [n2] };
+      }
+      return { all: async () => [] };
+    });
+  }
+
+  test('accepting one of two flagged concepts does NOT stamp the repo ack', async () => {
+    await seedRepoWithHits(2);
+    const out = await piiService.acceptPii('repoA', 'c1', SEL, ACTOR);
+    expect(out.pii_state).toBe('clean'); // the concept resolved
+    expect(ackDoc().pii_ack).toBeFalsy(); // ...but the repo review is not finished
+  });
+
+  test('the accept that resolves the LAST flagged concept stamps the repo ack', async () => {
+    await seedRepoWithHits(1);
+    const out = await piiService.acceptPii('repoA', 'c1', SEL, ACTOR);
+    expect(out.pii_state).toBe('clean');
+    expect(ackDoc().pii_ack).toMatchObject({ by: 'steward-1', flagged_concepts: 0 });
+  });
+});

@@ -1184,6 +1184,8 @@ const Map<String, dynamic> stLocale = {
   },
   'welcomeMessage': 'Welcome! Ho jo ka u thusa joang kajeno?',
   "okfBrowser": {
+    "translationFallback":
+        "Dikahare tse ling ha di a fetoloa — tsa pele li bontšoa.",
     "title": "Sheba polokelo",
     "currentNotice":
         "E bontša se ngolotsoeng kaharano hona joale — e se mofuta o ntseng o boleloa.",

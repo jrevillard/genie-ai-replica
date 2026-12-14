@@ -182,7 +182,7 @@ Image precedence (highest wins):
 2. `global.imageRegistry` — prefixes the `genie-ai-*` factory images and
    the db-migrations image (charts render `global.imageRegistry`
    first, then the top-level `imageRegistry`, which defaults to
-   `registry.opensource.unicc.org/un/itu/genie-ai`). The clamav, redis
+   `registry.gitlab.com/international-telecommunications-union/genie-ai`). The clamav, redis
    and OPEA model images are upstream names that stay unprefixed —
    they do not exist in the ITU registry.
 3. Chart default — `genie-ai-<svc>:main` per service.

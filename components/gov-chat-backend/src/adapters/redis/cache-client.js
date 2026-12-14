@@ -38,7 +38,7 @@ function resolveRedisCacheSettings() {
  *
  * - the invalidation subscriber, whose subscribe buffers until Redis answers
  *   so a cold start still delivers broadcasts;
- * - one-off operator scripts (see services/translation/CLAUDE.md), which
+ * - one-off operator scripts (see src/domain/translation/CLAUDE.md), which
  *   buffer so they wait for a Redis that is still coming up.
  *
  * The endpoint is resolved here and nowhere else: a caller cannot point its

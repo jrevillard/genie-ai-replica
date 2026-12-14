@@ -28,7 +28,7 @@ This document provides a non-exhaustive list of third-party artefacts (software,
 
 ### OPEA (Open Platform for Enterprise AI)
 **Component Type:** Core RAG Pipeline Framework
-**Version:** v1.3
+**Version:** v1.5 services (Docker images: opea/*:1.5; translation opea/translation:1.3)
 **Repository:** https://github.com/opea-project
 **License:** Apache 2.0
 **License URL:** https://github.com/opea-project/blob/main/LICENSE
@@ -48,7 +48,7 @@ OPEA provides microservices for:
 
 ### vLLM
 **Component Type:** LLM Inference Server
-**Version:** latest (Docker image: vllm/vllm-openai:latest)
+**Version:** v0.29.0, pinned (Docker image: vllm/vllm-openai:v0.29.0)
 **Repository:** https://github.com/vllm-project/vllm
 **License:** Apache 2.0
 **License URL:** https://github.com/vllm-project/vllm/blob/main/LICENSE
@@ -151,14 +151,13 @@ OPEA provides microservices for:
 
 ### PostgreSQL
 **Component Type:** Relational Database
-**Version:** 13 (Kong database), 15 (Keycloak database)
+**Version:** 16, pinned (Docker image: postgres:16)
 **Repository:** https://www.postgresql.org/
 **License:** PostgreSQL License (similar to MIT/BSD)
 **License URL:** https://www.postgresql.org/about/licence/
 
 **Usage:**
-- PostgreSQL 13: Backend database for Kong API Gateway
-- PostgreSQL 15: Backend database for Keycloak authentication server
+- PostgreSQL 16: Backend database for the Kong API Gateway and the Keycloak authentication server
 
 ---
 
@@ -404,7 +403,7 @@ linkage to this project's code, so the AGPL network-interaction obligation
 
 ### ClamAV
 **Component Type:** Anti-Virus Scanner
-**Version:** latest (Docker image: clamav/clamav)
+**Version:** stable-debian (Docker image: clamav/clamav:stable-debian)
 **Repository:** https://www.clamav.net/
 **License:** GPL 2.0
 **License URL:** https://github.com/Cisco-Talos/clamav/blob/main/COPYING

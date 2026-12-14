@@ -1168,6 +1168,7 @@ const Map<String, dynamic> arLocale = {
   },
   'welcomeMessage': 'مرحباً! كيف يمكنني مساعدتك اليوم؟',
   "okfBrowser": {
+    "translationFallback": "تعذّرت ترجمة بعض المحتوى — يتم عرض النص الأصلي.",
     "title": "استعراض المستودع",
     "currentNotice":
         "يعرض ما هو مفهرس الآن — وليس بالضرورة النسخة التي تم الاستشهاد بها.",

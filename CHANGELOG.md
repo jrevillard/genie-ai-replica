@@ -9,6 +9,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The mobile OKF browser translates to the selected UI locale** (#2595). The Flutter
+  concept browser mirrors the web parity (!1437): tree titles and concept card title/body
+  translate through the EXISTING translation endpoints via the generated client, the
+  English original kept on any failure and the sticky notice saying so; a locale switch
+  mid-session re-opens the repository fresh. When the UI locale is English the browser is
+  byte-identical to before.
+- **The OKF browser translates to the selected UI locale** (#2594). The web concept
+  browser (Vue 3) translates repository concept titles and bodies through the EXISTING
+  translation endpoints — the same call shape the FAQ surface ships, with the English
+  original kept on any failure and a notice saying so (the `translationFailed` flag);
+  reading a concept never blocks on the translator. A per-session memo (backed by the
+  service's permanent Redis cache) keeps back/forward navigation and revisited pages
+  free of round trips. When the UI locale is English the browser is byte-identical to
+  before.
+- **Added** the identity-join credential wiring to the Kubernetes surface (#2435): the
+  genieai-umbrella chart's retriever now carries OKF_IDENTITY_JOIN_URL / OKF_IDENTITY_CLIENT_ID /
+  OKF_KEYCLOAK_TOKEN_URL (values, unset by default) and OKF_IDENTITY_CLIENT_SECRET through the
+  optional `okf-identity-secret` Secret — the fail-soft opt-in compose had since !1314. A K8s
+  deployment without the values runs exactly as before (enrichment skipped, one warn). Overlays
+  that enable the enrichment set the three values and materialize the Secret as a SealedSecret.
+  Chart 0.2.191; every overlay's version label re-pointed to it (the old 0.2.205 labels named
+  versions that never existed on the chart's main — the label is informational for a
+  GitRepository source, the branch tip is what installs).
+
+- **Pseudonymous handles are screened for personal data** (#2253). The PII scanner gained an
+  `ONLINE_HANDLE` recognizer: `@name` mentions and the `user:` / `username:` / `login:` colon
+  forms are flagged as online identifiers — but only under identity context. A bare @mention in
+  prose (credits, citations) deliberately stays silent: flagging every mention was the
+  false-positive flood that teaches a reviewer to stop reading findings. The residual — a handle
+  with no identity context around it — stays a documented steward-review duty.
+- **Jurisdiction PII recognizers can be activated by name** (#2252). A new
+  `OKF_PII_EXTRA_ENTITIES` setting turns on presidio's built-in jurisdiction recognizers
+  (`US_SSN`, `ES_NIF`, ...) for a deployment, without a code change. Malformed names are dropped
+  loudly; a well-formed name presidio does not know alarms at model load — a silently ignored
+  entity would be a coverage hole. The per-deployment activation procedure (confirm the official
+  ID format, validate against the corpus harness, override, verify live) now has a page:
+  `site/content/en/docs/knowledge-base/pii-national-id-activation.md`.
 - **The Testing Lab finds the thieves: a carrier-wide Steal Matrix** (#2332).
   Explain Failures is per-repository; with dozens of siblings nobody finds which rival won
   the stolen positives. One endpoint — `GET /okf/repos/:id/routing-steal-matrix?run_key=`
@@ -28,7 +65,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   vocabulary the repo should win (shape: forbidden cosine ~0.58 on queries that should pass),
   and until now the advisor only saw the veto AFTER the kill. A deterministic, no-LLM detector
   now mints one card per colliding forbidden tag — `{forbidden_tag, colliding_queries[],
-  max_cosine, proposal}` — where `max_cosine` is always MEASURED (the run's recorded
+max_cosine, proposal}` — where `max_cosine` is always MEASURED (the run's recorded
   `forbidden_cosine`) and `proposal` is a fixed-dictionary reword (noun-variant swap) or an
   explicit flag-for-human. The cards ride every Explain Failures payload (computed before the
   empty-run early return, so a clean run with a latent collision still warns) and are served
@@ -66,13 +103,255 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Translation preserves non-source text: quoted statutes, foreign-language names and
+  terms of art in a document pass through verbatim instead of being translated** (#2593,
+  requirement: text that is not in the predominant document language is there on purpose).
+  The GPU translation prompt now instructs the model to translate ONLY the source language
+  and copy every other passage through unchanged, in its original script; the CPU NLLB
+  fallback (a seq2seq model with no instruction surface) is documented best-effort; the
+  TranslateGemma model format has no instruction slot either (a base translation model — it
+  keeps translating whole-text). The chatqna Python translation prompts (the streamed
+  chat-answer path) carry the same preserve sentence too (#2627), mirroring the canonical
+  wording this MR established.
+  `TRANSLATION_LOGIC_VERSION` bumps 3 → 4 — cached translations from the old whole-text
+  prompt are never served again (the backend's permanent translation cache keys on it — the
+  streamed chat path keeps no such cache; version-3 entries are
+  orphaned, not deleted, per the cache policy).
+
+- **The CAP-1 identity join reads through okf-server** (#2412, ADR-017 D12). The
+  retriever's raw `okf_concepts_meta` AQL join — which ran on the database ROOT
+  credential by default — is replaced by the new batched cross-repo identity
+  endpoint (`POST /api/okf/concepts/resolve-repos`): 1..500 (graph_name,
+  concept_id) pairs in, order-aligned identity rows out, every row through the
+  same per-row gate stack the concept-card path runs (read authz, the 6-1c
+  restricted fence, the publication gate). A pair the caller cannot read
+  contributes no row and no distinguishable signal. The retriever lane
+  authenticates with a dedicated Keycloak service client (`OKF_IDENTITY_JOIN_URL`
+  - `OKF_IDENTITY_CLIENT_ID`/`OKF_IDENTITY_CLIENT_SECRET`/`OKF_KEYCLOAK_TOKEN_URL`;
+    all four unset = the enrichment skips with one warn, retrieval itself
+    unaffected) whose service account carries the okf read scope — never issuable
+    to a user. okf-server is now the only reader of its control plane in the
+    system; the unitary #1817 resolver and the batch endpoint share one
+    candidate-loop implementation. Chunk-citation behavior is unchanged once the
+    credential is wired. Kubernetes chart wiring follows in a separate change;
+    compose and ansible ship the knobs.
+- **The PII concept rescan refuses a pathological tally instead of attesting compliance** (#2430): a completed repo-wide rescan that flags more than half the scanned concepts (`PII_SCAN_HIT_RATIO_CLAMP`, default 0.5, applied past a 20-concept floor `PII_SCAN_CLAMP_MIN_SCANNED` — wired into compose, the env template and the Ansible env template, both unset = the code defaults) fails the pass with `PII_SCAN_FAILED` — the run doc lands `failed` carrying the tally (the poll surface shows the code and counts), the repository is NOT stamped `pii_scan_status: complete`, and the publish gate stays on its prior marker. The per-concept verdicts stay on the rows; the guard questions the pass, not the scanner. A normal mixed-verdict pass and a small repository (below the floor) are never refused.
+- **The OKF fan-out carrier is hardened at three layers** (#2081). The sticky
+  conversation-continuity set is scoped to the session AND the user (a session id is
+  client-supplied; a set persisted by another user can no longer route this caller's
+  query). The carrier handed to chatqna is capped at `OKF_CARRIER_MAX_GRAPHS` graphs —
+  default 4096, env-tunable, one structured warning per query when the cap bites —
+  enforced at the BFF, chatqna and the retriever (the retriever bounds its sticky span
+  echo to a count + head and names the COUNT of server-side graphs on a missing-graph
+  error instead of the full inventory). And in `okf_only` mode the legacy
+  graph can no longer ride the sticky set: the retriever searches sticky graphs
+  unconditionally, so a sticky legacy name would defeat the mode's own
+  `exclude_legacy` signal.
+- **okf-server's OpenTelemetry stack is aligned with its siblings** (#2082):
+  `sdk-node` ^0.222.0, `auto-instrumentations-node` ^0.80.0,
+  `exporter-trace-otlp-http` ^0.222.0, `propagator-jaeger` 2.11.0 (pinned exactly —
+  the nested 2.7.1 copy is gone), core/sdk-metrics/resources ^2.11.0,
+  semantic-conventions ^1.43.0. Dependency-only: no source change; the nested
+  `sdk-node` copy no longer survives dedupe.
+- **A read-level wildcard scope no longer confers privilege** (#2124). `okf:*:*:read` still grants
+  unrestricted reading of every unrestricted repository, but it no longer behaves as the admin
+  wildcard: restricted repositories refuse it, draft repositories' content is not served to it, the
+  management surface lists nothing for it, and it is not a steward. The admin wildcard
+  (`okf:*:*:admin`) is unchanged, and exact per-repository grants are unchanged. Nothing shipped
+  mints read-level wildcards (the Access panel grants per repository; the realm provisions only
+  `okf:*:*:admin`), so a deployment that never hand-set an `okf_scopes` attribute sees no
+  difference; a deployment that DID hand-set one must move those users to per-repo grants or the
+  admin wildcard.
+- **The shipped national-ID PII placeholders fire only under identity context** (#2252). The
+  Lesotho/Bangladesh/Gambia placeholder patterns were bare digit-count regexes that flagged every
+  8/9/10/13/17-digit number — crawl job ids, survey references, statistics — which is precisely the
+  false-positive noise that desensitises reviewers. They now require identity context words nearby
+  ("identity", "passport", "national", "nid", "voter"): a bare number is no longer flagged, a
+  number under identity context still is. **Activating a jurisdiction is unchanged and now the
+  supported path**: an `OKF_PII_NATIONAL_ID_PATTERNS` override at score >= 0.35 needs no context
+  and fires bare. A pattern that cannot reach the scan threshold (with or without its context
+  bonus) raises a CRITICAL alarm at sidecar startup instead of failing silently.
 - **Redis is pinned to `redis:7.2-alpine`** (was the floating `redis:7-alpine`) in the compose file, the chart's template default and the chart values. The floating tag now resolves to 7.4.x, whose licence changed to RSALv2/SSPLv1 (source-available, not OSI-approved) — the pin restores the BSD-3-Clause line (7.2.17) the deployment always assumed. No data migration: same server, older line.
 - **ArangoDB runs the maintained Docker Official Image `library/arangodb:3.12.14`** (was `arangodb/arangodb:3.12.4`, unpatched since April 2025). Deployers must also know: ArangoDB 3.12+ ships under **BSL 1.1 + the ArangoDB Community License** — a **< 100 GB aggregated dataset** cap in production, internal-business-purposes-only use, and no redistribution or embedding of the image (the terms are now documented in THIRD_PARTY.md). A deployment that may exceed the 100 GB cap needs the ArangoDB Enterprise edition — evaluate before scaling, not after.
 - **PyMuPDF (AGPL-3.0) no longer ships in the dataprep or retriever images** — the PDF extraction path runs on pypdf (BSD-3-Clause). Ingestion behaviour is preserved; a scanned PDF whose embedded images cannot be decoded (CCITT/JBIG2 raw streams, which PyMuPDF used to re-encode transparently) now skips that image's OCR with a warning instead of failing the whole document.
 - **THIRD_PARTY.md states the real licence posture**: ArangoDB's BSL 1.1 + Community License terms, the Redis re-licence, the previously undocumented Grafana (AGPL-3.0, unmodified upstream container), VictoriaMetrics stack and OTel collector (Apache-2.0), busybox (GPL-2.0-only) and certbot (MPL-2.0) containers, the fat-lock-only html2text (GPL-3.0), gensim (LGPL-2.1-only) and NVIDIA CUDA wheels (proprietary), and the PyMuPDF removal; the stale MongoDB and Konga entries are gone.
 
 ### Fixed
+- **Re-splitting a legacy crawl file now yields the SAME concept identities the original
+  conversion produced** (#1172). The dataprep re-ingest path (mode B) split "## Source:" blocks
+  with its own private path/title derivations that had drifted from the crawl-to-OKF author side:
+  no-URL pages fell back to `crawl-<fileId>-N.md` instead of `crawl-page-N.md`, and titles were
+  the raw markdown heading or the raw URL instead of the cleaned, link-unwrapped, unslugified
+  names — so a re-split deduped against nothing and minted duplicate concepts. The reader now
+  derives identity with the author service's own helpers (one grammar, one export), and a
+  marker-regex bug that swallowed the next line into the URL whenever a source marker carried no
+  URL is fixed alongside. **Identity note for existing content**: legacy crawl documents
+  re-ingested through mode B after this change get NEW concept ids/titles (converging with the
+  author side). A mode-B re-split WIPES the repo’s concepts first (`clearRepoConceptsAndGraph`),
+  so the old-identity rows are deleted — not left to dedupe — and the rebuilt set carries the
+  author-side identities. The
+  modern crawl-to-OKF import path never re-splits and is unaffected.
+- **The admin debug-yesterday view sees the whole fleet again** (#1151). The debug query listed only
+  the OTel-SDK service names (backend, document-repository, genieai-*, reranker) — under
+  `ENABLE_OBSERVABILITY=0` no SDK runs, the fluentd label forwards the COMPOSE block name instead
+  (chatqna-xeon-backend-server, dataprep-arango-service, retriever-arango-service, ...), and the
+  Python services' debug/error rows were invisible exactly when diagnosing an OPEA-side failure.
+  The query now shares ONE fleet list with the error-rate tile — the roster verified against the
+  docker-compose service block names (embedding and textgen are bare block names; the compose redis
+  block is redis-cache), so both surfaces see the same services. The debug view also reports
+  `truncated: true` when its 1000-row page cap is hit — VL returns newest-first, so a full page
+  means older rows were cut and `total` alone no longer reads as a complete quiet day.
+- **A batch ingest no longer reports failures just because dataprep was busy** (#1019). Submitting
+  several files at once while an ingest was running used to fail every file after the first with a
+  dataprep 429 — the files were healthy, the machine was busy. The batch handler now retries a busy
+  submission with exponential backoff (2s doubling, 30s cap, 5 attempts by default — tunable via
+  `DOC_REPO_INGEST_BUSY_RETRIES` / `DOC_REPO_INGEST_BUSY_BASE_MS`, under a whole-batch 45s busy-wait
+  budget — `DOC_REPO_INGEST_BUSY_BUDGET_MS` — that keeps the request inside the gateway's read
+  timeout), logs each retry to the
+  ingestion log, and reports the retry count per row (`busyRetries`). A row still busy after the
+  last attempt reports the 429 with its count; the file stays Pending (a degraded file whose clear
+  already retracted it ends Retracted, as before). Single-file
+  ingest keeps its immediate-429 contract.
+- **The sidebar folders panel's conversation rows can no longer inherit a retired row's state** (#382).
+  The rows rendered with no key at all, so when the filtered list changed composition (a search
+  narrowing, a delete) Flutter could reuse the previous row's Element for a DIFFERENT conversation
+  — the row's internal state (an open popup menu, a mid-ripple) landing on the wrong conversation.
+  Every row now carries a ValueKey derived from its own
+  conversation id (position fallback when the server served no id), the same contract the chat
+  message bubbles already carried. The row's surface color moved onto the ListTile itself: a
+  colored DecoratedBox between the tile and its Material hid the ink splash and tripped the
+  framework's invisible-ink assertion in debug builds — the panel's rows were unmountable by any
+  widget test because of it.
+- **The mobile app can no longer hang forever on an unresponsive backend** (#380). Every
+  HTTP call through the authenticated API chain — the generated client's calls and the
+  chat SSE send alike — and every Keycloak-transport call (token refresh, session
+  logout, endpoint discovery) now carries a 30-second bound on time-to-response-headers,
+  wired once per transport instead of per call site (the generated client carries no
+  timeout of its own). A streamed body is never cut by the bound: an SSE chat response
+  that streams for minutes is safe under a 30-second header bound. A timeout surfaces
+  as `TimeoutException` on raw sends; the generated client re-wraps it as an
+  `ApiException` (400 code, inner error) as it does any exception.
 
+- **The admin Users tab shows a true Monthly Active Users count** (#146). The tile was labelled MAU but the number behind it counted a 1-DAY window with an `OR s.active == true` arm — and sessions only flip inactive on an explicit logout, so every session abandoned in a closed tab counted forever and the number grew with no relation to any month. The Users tab now carries the same 30-day distinct-user contract the dashboard MAU card uses (`monthlyActiveUsers`), and the currently-active count keeps its day window WITHOUT the stale-session arm — a session abandoned in a closed tab is not a currently-active user.
+
+- **The wizard step-10 read-only notice renders as a readable red warning, not a clipped
+  sliver** (#2663, follow-up to #2628). The handoff sentence shipped INLINE in the
+  head-badge flex row with `flex: 1; min-width: 0` — in the wizard's narrow step panel
+  that was one word per line, clipped behind the panel edge, with a horizontal scrollbar,
+  in muted gray. The notice is now its own full-width block row ABOVE the Testing Lab
+  CTA in `var(--danger)` with a short visible lead ("Read-only in the wizard — head
+  adjustments live in the Testing Lab launched from the Editor view.", new
+  `labReadOnlyLead` key ×14 locales), and the 250-character enumeration moved into the
+  CTA's `DsInfoTip`. The dialog's read-only hints (`okf-headtest__ro-hint`,
+  `okf-headtest__ro-handoff`) get the same treatment — warning red, block, wrapping
+  inside the pane with `overflow-wrap: anywhere`. The head-card row's own overflow
+  floor is fixed too: the status text span can now shrink and wrap
+  (`min-width: 0; overflow-wrap: anywhere`) instead of pushing the no-wrap row wider
+  than the narrow wizard panel — the horizontal scrollbar the issue reported is gone at
+  1024/1280/1440. Editor-view Labs unchanged (the hints only render on
+  read-only mounts).
+- **The Testing Lab's sibling LLM parses salvage a truncated call instead of losing it**
+  (#2620, follow-up to #2619). The suite generation loop had the repair parse (a
+  `finish_reason: "length"` cut is salvaged back to the last complete string literal and
+  closed — nothing is invented), but six sibling legs still parsed with the raw greedy
+  regex and never inspected `finish_reason`: the explain scope suggestion, the rival
+  forbidden suggestion, the removal proposals, the scope-tightening proposal, the claim
+  terms, and the advisor's add leg. A truncated call there lost the entire response
+  silently. All six now share one helper over the same two-step (normal parse first;
+  repair only when the parse failed AND the call was cut), the salvage logs loudly, and
+  the dead raw helper is gone.
+- **The wizard's Testing Lab says it is read-only** (#2628, seen live 2026-12-13: a curator
+  ran suites from wizard step 10, both legs failed, and the fix affordances — Explain
+  failures, Advisor — were silently absent with no hint why). Step 10's launch point now
+  carries a read-only badge and a handoff sentence (fix affordances live in the Testing Lab
+  launched from the Editor view), the dialog wears the badge and repeats the handoff in its
+  Suites & analytics pane, and every control `readOnly` suppresses (head rebuild, Explain
+  failures, Advisor recommendations, forbidden-tag edits) renders a muted hint line instead
+  of vanishing — the `suiteForbiddenStale` "say it, don't hide it" pattern. Suite
+  generation is NOT suppressed — the wizard generates and runs suites freely. Editable-surface Labs unchanged.
+  Copy ships in all 14 locales.
+
+- **The Testing Lab suite generation recovers truncated rows instead of discarding them**
+  (#2619, follow-up to #2589). The token-budget formula undercounted (~34 tokens/row measured
+  ~44-50 on the served model), so every large generation call came back cut mid-JSON and the
+  whole response was thrown away — suites kept returning zero positives. The generation loop
+  now parses through the shared salvage path (`extractJson` with `repair` on
+  `finish_reason: length` — the same one the tag-suggest and validate callers already use,
+  which cuts back to the last complete string literal and closes the brackets; nothing is
+  invented), the per-row estimate rises to 50 tokens, and `rows_discarded` counts only rows
+  the salvage could NOT recover. Recovered truncations log `truncation_repaired` per call.
+
+- **The Testing Lab says why a suite came back empty (#2589, #2590, live 2026-12-12 — suite
+  s1797076871213-ffaa8d minted 0 positives, silently)**: a generation whose every LLM call was
+  cut at the token budget (`finish_reason: "length"`) discarded each response whole — no log,
+  no tally entry, the stall warn read like the model echoing duplicates — and the zero-positive
+  suite persisted without a failed marker, offered by the Saved-suites list like any other suite.
+  Now: every rejected call logs `finish_reason`, content length and the outcome at generation
+  time (`head-suite.generate.call_rejected`); the generation tally carries `truncated_calls` /
+  `parse_failures` / `rows_discarded`; the stall warning names the budget cut ("response
+  truncated at the token budget; up to N rows were written and discarded"); and the hollow-suite
+  gate widens to the stall path — `generation.status: "failed"` whenever ZERO positives were
+  kept and the ask wanted positives, abort OR stall (the #2476 gate fired on abort only).
+  `error`/`guidance` stay abort-only; a negatives-only ask (`n_positive: 0`) is untouched — and no longer
+  badges FAILED on an LLM abort either (the #2476 stamp narrowed with the gate: the ask was met from
+  deterministic fillers, and the tally still records `aborted` + `error` + `guidance` for the outage).
+- **The #2536 residuals are closed — nothing deferred (#2537)**: (1) the direct version-mint endpoint (`POST /api/okf/repos/:repo_id/versions`, trigger manual/crawl) now runs under the SAME per-repo transition gate as publish/retract — a mint racing a publish serializes behind it instead of double-versioning through the self-heal (the wrap lives in the repository controller, never inside `mintVersion`: publish calls it while holding the gate); (2) a structural **hold bound** on repo transitions: past `OKF_TRANSITION_HOLD_BOUND_MS` (default 600000 ms; `0` disables) a wedged transition's CALLER is answered **503 `TRANSITION_HOLD_BOUND`** while the in-flight work continues and the gate stays held until the work actually settles — a timed-out hold can never let a second transition overlap a running one, and a late completion is logged; (3) the ingest worker's private claim mutex consolidated onto the one keyed gate (`services/keyed-gate.js`) — the idiom's last private copy (the backend `query-routes` translation chain was examined and is NOT a keyed-gate candidate: it is a per-request-local sequencer inside one SSE response).
+- **Fixed** the double-publish race: two concurrent publishes of one repository both minted a version and the loser
+  answered a raw 500 (#2536, live 2026-12-11 on a 4,342-concept repo — one steward action produced `okf:v1` AND
+  `okf:v2`, an orphaned version row and bundle zip, then an unhandled `ArangoError: timeout waiting to lock key`).
+  The lifecycle transition now serializes per repository (a keyed in-process mutex acquired before any state is
+  read): the loser WAITS, re-reads the registry, and answers through the existing gates — a completed first publish
+  refuses the second with the existing 409 `PUBLISH_NO_CHANGES` fingerprint guard (no second mint, no 500), and a
+  first publish that failed mid-flow leaves the interrupted-publish retry path intact. Defense in depth: the
+  ArangoDB document-lock-timeout class now answers 409 `TRANSITION_CONFLICT` with a retry hint instead of the raw 500. Single-process by design (one container per deployment); a multi-replica topology would additionally need
+  a DB-level claim, deliberately not built. The direct version-mint endpoint (trigger `manual`/`crawl`) is not
+  under this gate — a mint racing a publish can still double-version through the self-heal (bounded: the second
+  collision answers 409 `MINT_RACE`); pre-existing.
+
+- **Fixed** the head-suite generation stalling at roughly half the requested positives
+  (#2478, seen live: ask 50 → kept 20). The per-call diversity seed fed only the off_domain
+  class — the positive ask was byte-identical across calls, so on a narrow-topic head the
+  model echoed its own earlier output, the dedup dropped every echo, and the FIRST
+  no-progress call ended generation. The positive section now carries per-call FACET ANCHORS
+  — a rotating slice of the repository's own topics/entities, growing with the keywords
+  earlier calls produced — and a no-progress call spends a bounded grace (2 freshly-seeded
+  retries) before the stall is declared; the kept-vs-requested tally stays honest — and an interleaved pattern that exhausts the
+  call cap with the ask unmet is flagged stalled too (`call_cap_unmet`), so a cap exit cannot
+  read as a clean success.
+- **Fixed** the repo-wide PII rescan refusing every repository whose whole-concept accepts predate
+  #2245 (#2516): the tally guard read the rescan as an implausible tally and refused the pass
+  (`PII_SCAN_FAILED`) — and its clamp-tuning advice could not unblock the repository, since a
+  completed pass leaves the rows `hit` and the publish gate closed. A pre-pin accept (no
+  `accepted_sig`) suppresses nothing by construction, so the rescan re-flagging its concepts is a
+  deterministic ledger transition, not a degraded scanner: `scanConcept` now names the reason on
+  each hit row (`accept_void: legacy` vs `edited` — content moved under a reviewed pin), the
+  tally carries the breakdown (`legacy_voided` / `edited_voided` — the run doc and the poll
+  response get it verbatim), and the guard clamps only the hits no legacy accept explains. The
+  pre-pin case then completes as before the guard existed: pass stamped, the publish gate stays
+  blocked on the rows, the steward re-accepts (one click, now durable). The void log line for a
+  pre-pin entry says it suppresses nothing — not "content changed since acceptance". Edited
+  voids still count toward the clamp.
+
+- **Fixed** the sticky graph lookup full-scanning the `queries` collection on every engaged chat
+  query (#2434, found by the !1313 efficiency review). The lookup had no supporting index and
+  nothing prunes `queries`, so the scan grew with the collection forever. A compound persistent
+  index on `(sessionId, userId, timestamp)` now ships on three surfaces — ensured at boot by the
+  QueryService (existing deployments pick it up with no ops step; a failed ensure warns and
+  degrades, never crashes the boot), in the `002-create-indexes` migration, and in the schema
+  snapshot for fresh databases; all three carry the identical definition (ensureIndex-by-name
+  silently keeps a mismatch otherwise). EXPLAIN on a 412-row collection: estimated cost 4097
+  unindexed vs 14 indexed, with no SortNode on the indexed plan — the index serves the equality
+  filter AND the timestamp sort. Deliberately NOT sparse: the lookup binds `userId || null`, and
+  a sparse index can be skipped where the optimizer cannot prove the bound non-null. The
+  collection-growth half (nothing prunes `queries`) is a separate retention decision, filed as
+  its own issue.
+- **Fixed** the OKF publish banner reading a RUNNING repo-wide PII rescan as its opposite (#2432).
+  While a concept scan is in flight the banner now renders **Checking…**: the scan's mid-flight rows
+  were being read as a verdict — 'Not scanned' on a first scan, and on a rescan of a
+  previously-clean repository a false 'scanned — nothing found'. The store arms an in-flight flag
+  where every scan starter passes through, settles it when the run reaches a terminal state (or the
+  row's completion lands) and expires it at the same 15-minute horizon the pollers use, so a wedged
+  run cannot hold the banner at Checking… forever.
 - **Fixed** the OKF Studio frontmatter tags vanishing between surfaces (#2240).
 - **Fixed** a whole-concept "Accept all" permanently suppressing personal data ADDED AFTER the acceptance
   (#2245). The blanket acceptance is now **content-pinned**: it suppresses every finding of the content
@@ -90,7 +369,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The unscoped head-suite generation no longer fails with a 500** (#2225, seen live 2026-11-30: every test-suite generation that runs WITHOUT an evaluation context answered `ArangoError: bind parameter 'ids' was not declared in the query`, and the generation aborted). The sibling scan builds its AQL conditionally — the `@ids` filter is in the text only for a scoped scan — and bound the `ids` variable unconditionally; ArangoDB refuses a bound variable the query never declares. The variable is now bound exactly when the filter is there, so the unscoped path (a suite minted straight from a repository) generates again. The scoped path is unchanged.
 
 - **Fixed** a silent data-loss defect in the admin hierarchy: saving a category or service with a partial translations array deleted every stored language the payload did not carry (2026-11-30: the knowledge hierarchy dropped from 14 languages to 2 on every node). Writes now MERGE by default — a partial save can no longer reduce language coverage; the rows the payload does not carry are removed only when the payload explicitly asks with `replaceTranslations: true`, which the hierarchy editor sends only when a curator actually deleted a loaded language.
-- **The unscoped head-suite generation no longer fails with a 500** (#2225, seen live 2026-11-30: every test-suite generation that runs WITHOUT an evaluation context answered `ArangoError: bind parameter 'ids' was not declared in the query`, and the generation aborted). The sibling scan builds its AQL conditionally — the `@ids` filter is in the text only for a scoped scan — and bound the `ids` variable unconditionally; ArangoDB refuses a bound variable the query never declares. The variable is now bound exactly when the filter is there, so the unscoped path (a suite minted straight from a repository) generates again. The scoped path is unchanged.
 - **The publish dialog’s personal-data verdict no longer goes stale when a scan completes** (#2227, seen on a
   REAL publish 2026-11-30: 107 pages, the server had already scanned them clean, and the banner still said
   "Not scanned — 107 page(s) never scanned"). The banner computed its verdict from a concept list read
@@ -138,6 +416,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The editor's concept-list crawl runs in parallel windows and can actually be cancelled** (#2188, measured 2026-11-26 on a 10,001-concept repo: ~50 sequential `?limit=200&offset=` requests at 400–700 ms apiece — every one a 304 cache hit, so the ~18 s wait was pure client round-trips and re-renders). The store's crawl was sequential "by design — each offset needs the previous count", a false premise: only page 1's `total` is needed. Pages 2..N now fetch in windows of five concurrent requests, commit ONCE per wave instead of once per page (the per-page full-accumulator commit was the O(n²) render work that saturated the main thread), and pin each wave's offsets from the rows loaded so far; a page that comes back short — the collection mutated mid-crawl — is followed by a sequential refill of the exact hole, so no row is skipped and none duplicated. The renderer yields between waves so the progress bar keeps painting. The #2195 promise closes: the concept-list operation is CANCELLABLE — the overlay's Cancel drives a real `AbortController` threaded through every page request; a deliberate cancel keeps the rows already loaded and raises no error — surfaces that judge data completeness (the PII review's fail-closed verdict) still honestly report a cancelled read as partial. No new i18n strings (the overlay's keys shipped with #2195).
 
 - **The Studio's concept rail renders a window, not the whole collection** (#2189, measured 2026-11-26 on the 6,352-concept repo: after #2188 the network crawl took 1.1 s but the mount still pinned the main thread for tens of seconds — the rail v-for'd every concept, so each of the ~7 wave commits re-diffused the full list). ConceptList now mounts an initial window and extends it as the curator scrolls near its bottom — through the rail's own scrollbar (the editor) or any ancestor scroll container (the wizard workbench and the concept browser scroll around the rail) — with a tail spacer standing in for the unrendered rows so the scrollbar reflects the whole collection, sized from a measured row height rather than a hardcoded estimate. A deep jump (End key, scrollbar fling) keeps filling past the scroll event that triggered it — extension swaps rendered rows for spacer height, so no follow-up scroll event ever arrives — and a collapsed rail does not extend into its hidden children. Collections at or under 300 concepts render exactly as before: the common repo's DOM is byte-identical to the pre-#2189 component, and the filter's small result always renders fully.
+
+### Security
+
+- **The per-repository restriction fence can no longer be crossed by a read-level wildcard through
+  the hand-set path** (#2124). The fence's `required_scopes` satisfaction checked a wildcard holder
+  only against the REQUIRED scope's level, so a read wildcard satisfied a read-level required entry
+  and traversed a RESTRICTED repository — re-opening the fence the direct wildcard bypass gate had
+  closed, reachable by a steward PATCHing a read-level (or `*`) entry onto a restricted repo's
+  `acl.required_scopes`. Wildcard holders now cross that path at admin level only; exact-repo
+  grants keep their documented level-blind reading. The document-repository
+  fence copy carries the same gate, and the access-panel reads (a restricted
+  repository's posture and holder lists) go through the same
+  `callerMayTraverseRepo` verdict as the serving reads, so every fence
+  answers identically.
+
+### Changed
+
+- **The FAQ translation rides the one translation owner** (#2597, follow-up to the
+  !1437 altitude review). `RightSideBarComponent` carried its own raw `fetch` to
+  `/api/translate/markdown` — a manual auth header, no timeout, its own empty-response
+  check, and no memoization: a parallel implementation of the exact contract
+  `okfTranslationService` already owns, one that would drift from it on the next
+  auth/envelope fix. The sidebar now delegates to the new `translateFaq` arm (same
+  endpoint, same `source_lang: 'en'` call shape, the service bearer interceptor + 60s
+  budget + in-session per-locale memo), and the component-local fetch is deleted — its
+  language contract (English kept + announced when no translation is produced) is
+  pinned by a delegation test; the transport arms live in the service suite.
 
 ## [3.1.2] - 2026-11-26
 

@@ -360,7 +360,7 @@ async function rebuildHead(repoId, opts = {}) {
     span.setAttribute('okf.repo_id', repoId);
     // Authorization + existence go through the same pre-gate every
     // admin repo action uses (404 for foreign repos — anti-enumeration).
-    await repositoryService.getById(repoId, { authz: opts.authz });
+    await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const fm = await frontmatterService.readFrontmatterFromRepoDoc(repoId);
     if (!fm) {
       const err = new Error('repo has no stored frontmatter — save tags before rebuilding the head');
@@ -434,11 +434,13 @@ async function routingTest(repoId, payload = {}, opts = {}) {
     // 1. The repo under test (authz pre-gate like every admin action).
     // Review !622 round 9, #78665: batch callers (head-suite runSuite)
     // prefetch this static context ONCE and pass it via opts.prefetched —
-    // getById also computes repo metrics + doc-repo refs per call and
-    // loadSiblings re-scans okf_repositories per row. A prefetcher has
-    // already run the same authz-gated getById this branch would have.
+    // each getById pays the doc read (plus the enrichment in full mode;
+    // #2340 made the pre-flights lean) and loadSiblings re-scans
+    // okf_repositories per row. A prefetcher has already run the same
+    // authz-gated getById this branch would have.
     const prefetched = opts.prefetched || {};
-    const underTest = prefetched.underTest || (await repositoryService.getById(repoId, { authz: opts.authz }));
+    const underTest =
+      prefetched.underTest || (await repositoryService.getById(repoId, { authz: opts.authz, lean: true }));
     // 2. Embed with production fidelity.
     const emb = await embedQuery(query);
     span.setAttribute('okf.headtest.query_chars', query.length);
@@ -894,7 +896,7 @@ async function guardSuggestions(repoId, candidates, opts = {}) {
   const knobs = opts.knobs || routeKnobs();
   if (!list.length) return { accepted: [], rejected: [] };
   const repositoryService = require('./repository-service');
-  const repo = await repositoryService.getById(repoId, { authz: opts.authz });
+  const repo = await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   const head = repo && repo.head;
   const ownVectors = [];
   if (head && head.per_field) {
@@ -1076,7 +1078,7 @@ async function guardRemovals(repoId, removals, opts = {}) {
   }
   if (!wanted.length) return { accepted, rejected };
   // the same authz pre-gate every admin repo action uses (anti-enumeration)
-  const repo = await repositoryService.getById(repoId, { authz: opts.authz });
+  const repo = await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   const head = repo && repo.head;
   // a rival without a usable head (never rebuilt, or a corrupt older one)
   // cannot be simulated against: an undefined dim would shrink the

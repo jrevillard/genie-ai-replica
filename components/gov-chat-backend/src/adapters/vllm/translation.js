@@ -3,6 +3,7 @@ const http = require('http');
 const https = require('https');
 const { languageForLog } = require('../../domain/translation/language-log');
 const { ownLanguageCode, hasOwnLanguage, supportedLanguages } = require('../../domain/translation/language-map-lookup');
+const { preserveInstruction } = require('../../domain/translation/preserve-instruction');
 
 // API key for remote GPU node authentication (standard OpenAI Bearer token)
 const VLLM_API_KEY = process.env.VLLM_API_KEY || '';
@@ -392,7 +393,12 @@ class GpuTranslateBackend {
    * @returns {Object} Formatted request body
    */
   formatRequest(modelId, sourceCode, targetCode, text) {
-    // TranslateGemma format (structured chat with language codes)
+    // TranslateGemma format (structured chat with language codes).
+    // #2593 — this model format has NO free-text instruction surface: the
+    // content is a structured field array for a base translation model
+    // that takes no prompt instructions. The preserve requirement rides
+    // the prompt-based shapes below; the test suite pins the limitation
+    // so a reader does not look for an instruction that cannot exist here.
     if (modelId.includes('translategemma')) {
       return this._capMaxTokens({
         model: modelId,
@@ -419,7 +425,7 @@ class GpuTranslateBackend {
       const targetLangName = this._languageName(targetCode);
       const prompt = this.languageMap.promptTemplate
         ? this.languageMap.promptTemplate(sourceCode, targetCode, sourceLangName, targetLangName, text)
-        : `Translate the following text from ${sourceLangName} to ${targetLangName}. Only return the translation, no explanation.\n\nText: ${text}`;
+        : `Translate the following text from ${sourceLangName} to ${targetLangName}. Only return the translation, no explanation. ${preserveInstruction(sourceLangName)}\n\nText: ${text}`;
 
       return this._capMaxTokens({
         model: modelId,
@@ -433,13 +439,16 @@ class GpuTranslateBackend {
       });
     }
 
-    // Default/fallback format (OpenAI-compatible)
+    // Default/fallback format (OpenAI-compatible). #2593 — the preserve
+    // instruction rides this shape too, naming the source language through
+    // the map: an unconditioned prompt would translate foreign passages
+    // the document carries on purpose.
     return this._capMaxTokens({
       model: modelId,
       messages: [
         {
           role: 'user',
-          content: `Translate from ${sourceCode} to ${targetCode}: ${text}`
+          content: `Translate from ${sourceCode} to ${targetCode}. ${preserveInstruction(this._languageName(sourceCode))}\n\nText: ${text}`
         }
       ],
       temperature: 0.3

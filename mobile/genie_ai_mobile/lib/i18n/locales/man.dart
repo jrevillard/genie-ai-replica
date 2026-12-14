@@ -1164,6 +1164,8 @@ const Map<String, dynamic> manLocale = {
   },
   'welcomeMessage': 'Welcome! How can I assist you today?',
   "okfBrowser": {
+    "translationFallback":
+        "Jipañ bar kein rej jañin kajjeḷọk — ren kōṃṃane kōn kōṇake anan.",
     "title": "Browse y repository",
     "currentNotice":
         "Ta shoh fockley magh cre ta goll er oltchiaragley nish — cha nee yn wershoon va cit shickyr.",

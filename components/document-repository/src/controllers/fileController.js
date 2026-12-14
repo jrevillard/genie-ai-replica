@@ -125,9 +125,12 @@ const mayServeOkfRestricted = (req, file) => {
     return true;
   }
   // D4's own letter: refused WITHOUT the okf scope — a caller holding the
-  // repo's scope (exact repo, read or admin level) or a wildcard is INSIDE
-  // the fence's exception. Same grammar as okf-server's deriveScopeAuthz,
-  // parsed locally (doc-repo has no scope-authz dependency).
+  // repo's scope (exact repo, read or admin level) or an ADMIN wildcard is
+  // INSIDE the fence's exception. Same grammar as okf-server's
+  // deriveScopeAuthz, parsed locally (doc-repo has no scope-authz
+  // dependency). #2124: a READ-level wildcard does NOT cross the fence —
+  // okf-server's fence gates the `*` on the admin level, this copy must
+  // not become the side door around that gate.
   const repoId = file && file.okf_repo_id;
   if (!repoId) return false; // fail-closed: no repo id, no scope to match
   const scopes = req.user && Array.isArray(req.user.okfScopes) ? req.user.okfScopes : [];
@@ -138,7 +141,7 @@ const mayServeOkfRestricted = (req, file) => {
       parts.length === 4 &&
       parts[0] === 'okf' &&
       (parts[3] === 'read' || parts[3] === 'admin') &&
-      (parts[2] === '*' || parts[2] === repoId)
+      ((parts[2] === '*' && parts[3] === 'admin') || parts[2] === repoId)
     );
   });
 };
@@ -1426,7 +1429,7 @@ class FileController {
       // EXCEPT after a degraded clear: that path already retracted the file's
       // chunks and zeroed its count BEFORE this POST, so the file is damaged
       // whatever dataprep answers — the failure path is the honest report.
-      const busy = err && err.response && err.response.status === 429;
+      const busy = this._isDataprepBusy(err);
       const alreadyRunning = !clearedPreviously && isIngestAlreadyRunning(err, file.file_id);
       if (alreadyRunning) {
         await this._writeIngestionLog(
@@ -1465,6 +1468,81 @@ class FileController {
     }
   }
 
+  // --- #1019: a busy dataprep (429) is TRANSIENT — the batch absorbs it ---
+  // The ingest slot gate answers 429 only when every slot is busy. Inside a
+  // BATCH submission that is not a file failure: the file is healthy, the
+  // machine is just busy. The batch retries with exponential backoff so a
+  // tight burst no longer reports failureCount N-1 — the delay bounds keep a
+  // pathological venue from hanging the request forever, and a row that is
+  // STILL busy after the last attempt reports the 429 with its retry count.
+  // Single-file ingest keeps its immediate-429 contract (the UI tells the
+  // operator to wait; a one-file submit should not hang on a long holdout).
+  _isDataprepBusy(err) {
+    return !!(err && err.response && err.response.status === 429);
+  }
+
+  _ingestBusyAttempts() {
+    // Bounded BOTH ways: outside 0..20 (a typo'd 999999 in .env, say) the
+    // value is REJECTED to the default 5 — an unbounded retry count would
+    // turn the batch handler into an unbounded retry stream (the 30s delay
+    // cap bounds each wait, not the count). 20 retries ≈ 8.5 min worst case
+    // per file.
+    const n = parseInt(process.env.DOC_REPO_INGEST_BUSY_RETRIES, 10);
+    return Number.isInteger(n) && n >= 0 && n <= 20 ? n : 5;
+  }
+
+  _ingestBusyBaseMs() {
+    const n = parseInt(process.env.DOC_REPO_INGEST_BUSY_BASE_MS, 10);
+    return Number.isInteger(n) && n >= 0 ? n : 2000;
+  }
+
+  _ingestBusyBudgetMs() {
+    // The batch's TOTAL busy-wait budget (all files, one clock). The Kong
+    // files-route read timeout is 60s and the handler sends nothing until the
+    // whole batch resolves — so the budget (45s default) is what keeps the
+    // worst-case batch inside the gateway window instead of surfacing a Kong
+    // 504 that erases every row's result (#1944's okf-import lesson).
+    const n = parseInt(process.env.DOC_REPO_INGEST_BUSY_BUDGET_MS, 10);
+    return Number.isInteger(n) && n >= 0 ? n : 45000;
+  }
+
+  /** Injectable sleep — tests stub this; production waits the real delay. */
+  _sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  async _ingestFileByIdWithBusyRetry(fileId, chunkOverlap, busyState) {
+    const maxRetries = this._ingestBusyAttempts();
+    const baseMs = this._ingestBusyBaseMs();
+    let attempt = 0;
+    for (;;) {
+      try {
+        const result = await this._ingestFileById(fileId, chunkOverlap);
+        return attempt > 0 ? { ...result, busyRetries: attempt } : result;
+      } catch (err) {
+        const busy = this._isDataprepBusy(err);
+        // Provenance even at 0 retries: a busy row must stay distinguishable
+        // from any other failure row when the deployer pins retries to 0.
+        if (busy) err.busyRetries = attempt;
+        const delay = Math.min(baseMs * Math.pow(2, attempt), 30000);
+        const overBudget = Date.now() + delay > busyState.deadline;
+        if (!busy || attempt >= maxRetries || overBudget) {
+          if (busy && overBudget && attempt > 0) err.busyBudgetExhausted = true;
+          throw err;
+        }
+        attempt += 1;
+        logger.warn(
+          `[FILE-CONTROLLER] dataprep busy (429) for ${fileId} — retry ${attempt}/${maxRetries} in ${delay}ms (#1019)`
+        );
+        await this._writeIngestionLog(
+          fileId,
+          'INFO',
+          `dataprep busy (429) — retry ${attempt}/${maxRetries} in ${delay}ms`
+        );
+        await this._sleep(delay);
+      }
+    }
+  }
   /** Transition a file to 'Ingestion Error' + write an ingestion-log entry (state machine). */
   async _markIngestFailure(fileId, file, detail) {
     try {
@@ -1732,7 +1810,7 @@ class FileController {
       logger.error('Ingest file error:', error);
 
       // --- FIXED: Check for 429 Busy status from Dataprep ---
-      if (error.response && error.response.status === 429) {
+      if (this._isDataprepBusy(error)) {
         return res.status(429).json({
           success: false,
           error: 'Too Many Requests',
@@ -1758,9 +1836,13 @@ class FileController {
       // that-cannot-coerce. Reading from req.body bypassed that contract.
       const batchOverlap = Number.isInteger(validatedOverlap) ? validatedOverlap : undefined;
       const results = [];
+      // ONE budget clock for the whole batch (#1019 / Kong 60s read cut): the
+      // handler sends nothing until every row resolves, so the budget bounds
+      // the total busy-wait, not just a single file's.
+      const busyState = { deadline: Date.now() + this._ingestBusyBudgetMs() };
       for (const fileId of fileIds) {
         try {
-          const result = await this._ingestFileById(fileId, batchOverlap);
+          const result = await this._ingestFileByIdWithBusyRetry(fileId, batchOverlap, busyState);
           results.push({ fileId, ...result });
         } catch (error) {
           // A duplicate (dataprep's 409 idempotency guard) is not an ingest
@@ -1771,7 +1853,13 @@ class FileController {
           results.push(
             error.ingestAlreadyRunning
               ? { fileId, success: true, duplicate: true, message: 'An ingest for this file is already running.' }
-              : { fileId, success: false, error: error.message }
+              : {
+                  fileId,
+                  success: false,
+                  error: error.message,
+                  ...(error.busyRetries != null ? { busyRetries: error.busyRetries } : {}),
+                  ...(error.busyBudgetExhausted ? { busyBudgetExhausted: true } : {})
+                }
           );
         }
       }

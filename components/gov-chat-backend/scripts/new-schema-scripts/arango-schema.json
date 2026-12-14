@@ -1780,6 +1780,23 @@
           "cacheEnabled": false,
           "storedValues": [],
           "inBackground": false
+        },
+        {
+          "type": "persistent",
+          "fields": [
+            "sessionId",
+            "userId",
+            "timestamp"
+          ],
+          "unique": false,
+          "sparse": false,
+          "deduplicate": false,
+          "name": "idx_queries_sessionId_userId_timestamp",
+          "geoJson": false,
+          "constraint": false,
+          "cacheEnabled": false,
+          "storedValues": [],
+          "inBackground": false
         }
       ]
     },

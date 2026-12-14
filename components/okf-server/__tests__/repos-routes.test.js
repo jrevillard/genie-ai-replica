@@ -1377,6 +1377,68 @@ describe('GET /api/okf/repos/:repo_id/concept-tree (W9 serving-read registration
   // split: registration here, fence composition there.
 });
 
+describe('POST /api/okf/concepts/resolve-repos (#2412 resolve-repos registration)', () => {
+  const conceptMetaService = require('../services/concept-meta-service');
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    authzAwareServiceMock();
+  });
+
+  test('scopeless caller in OPEN mode resolves a pair through servingReads (200, order-aligned)', async () => {
+    authScoped([]);
+    repoService.getById.mockResolvedValue({
+      repo_id: 'repoA',
+      name: 'A',
+      lifecycle_state: 'publish',
+      ingested_at: '2026-11-04T00:00:00Z'
+    });
+    conceptMetaService.listReposForConcept.mockResolvedValue(['repoA']);
+    conceptMetaService.getConceptMeta.mockResolvedValue({
+      concept_id: 'c1',
+      repo_id: 'repoA',
+      graph_name: 'OKF_repoA_v1',
+      bundle_version: 4,
+      title: 'Tax'
+    });
+    const res = await request(createApp())
+      .post('/api/okf/concepts/resolve-repos')
+      .set('Authorization', TOKEN)
+      .send({ pairs: [{ graph_name: 'OKF_repoA_v1', concept_id: 'c1' }] });
+    expect(res.status).toBe(200);
+    expect(res.body.results).toEqual([
+      { graph_name: 'OKF_repoA_v1', concept_id: 'c1', resolved: true, repo_id: 'repoA', bundle_version: 4, name: 'Tax' }
+    ]);
+  });
+
+  test('empty pairs → 400 CONCEPT_PAIRS_REQUIRED at the route', async () => {
+    authScoped([]);
+    const res = await request(createApp())
+      .post('/api/okf/concepts/resolve-repos')
+      .set('Authorization', TOKEN)
+      .send({ pairs: [] });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('CONCEPT_PAIRS_REQUIRED');
+  });
+
+  test('scopeless caller in CLOSED mode is 403 at the scope gate (open-mode-only posture)', async () => {
+    const prev = process.env.OKF_SCOPE_MODE;
+    process.env.OKF_SCOPE_MODE = 'closed';
+    try {
+      authScoped([]);
+      const res = await request(createApp())
+        .post('/api/okf/concepts/resolve-repos')
+        .set('Authorization', TOKEN)
+        .send({ pairs: [{ graph_name: 'OKF_repoA_v1', concept_id: 'c1' }] });
+      expect(res.status).toBe(403);
+      expect(res.body.error).toBe('FORBIDDEN_SCOPE');
+    } finally {
+      if (prev === undefined) delete process.env.OKF_SCOPE_MODE;
+      else process.env.OKF_SCOPE_MODE = prev;
+    }
+  });
+});
+
 describe('POST /api/okf/repos/:repo_id/resplit (Story #978)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -1531,7 +1593,8 @@ describe('GET /api/okf/repos/:repo_id/concepts/:concept_id/split-preview (#1577 
           { concept_id: 'c1-part-2', path: 'docs/c1-part-2.md', title: 'C1 — part 2', chars: 90 }
         ],
         ceiling: 250000,
-        body_chars: 210
+        body_chars: 210,
+        absorbed: ['c1-part-2']
       }
     });
     const res = await request(createApp())
@@ -1549,7 +1612,8 @@ describe('GET /api/okf/repos/:repo_id/concepts/:concept_id/split-preview (#1577 
         { concept_id: 'c1-part-2', path: 'docs/c1-part-2.md', title: 'C1 — part 2', chars: 90 }
       ],
       ceiling: 250000,
-      body_chars: 210
+      body_chars: 210,
+      absorbed: ['c1-part-2']
     });
     expect(res.body.bodies).toBeUndefined();
     expect(res.body._meta).toBeUndefined();
@@ -2703,5 +2767,71 @@ describe('POST /api/okf/repos/:repo_id/concepts/dedup/prune (#2232)', () => {
       .send({ group: ['k', 'd1'], keeper: 'k', prune: ['d1'] });
     expect(res.status).toBe(403);
     expect(dedupService.pruneDuplicates).not.toHaveBeenCalled();
+  });
+});
+
+// #2537 — the direct version-mint endpoint runs under the SAME per-repo
+// transition gate as publish/retract: a manual mint racing an in-flight one
+// WAITS instead of double-versioning through the self-heal. (version-service is
+// already auto-mocked + required at line 433 — this describe only drives it.)
+
+describe('POST /:repo_id/versions — the mint under the repo transition gate (#2537)', () => {
+  test('a second manual mint WAITS for the in-flight one — mints never overlap on one repo', async () => {
+    authScoped(['okf:t1:r1:admin']);
+    repoService.getById.mockResolvedValue({ repo_id: 'r1' });
+    const order = [];
+    const resolvers = []; // per-call, idempotent — a shared `release` binding
+    // would be overwritten by the second mint at RED, dangling the first
+    // mint's promise forever (the suite can then never exit).
+    let s1 = null;
+    let s2 = null;
+    versionService.mintVersion.mockImplementation(() => {
+      order.push('mint-start');
+      return new Promise((r) => {
+        let done = false;
+        resolvers.push(() => {
+          if (done) return;
+          done = true;
+          order.push('mint-end');
+          r({ bundle_version: 1, okf_tag: 'okf:v1' });
+        });
+      });
+    });
+    const app = createApp();
+    try {
+      const p1 = request(app).post('/api/okf/repos/r1/versions').set('Authorization', TOKEN).send({});
+      const p2 = request(app).post('/api/okf/repos/r1/versions').set('Authorization', TOKEN).send({});
+      p1.then(
+        (r) => (s1 = r.status),
+        () => (s1 = 'ERR')
+      );
+      p2.then(
+        (r) => (s2 = r.status),
+        () => (s2 = 'ERR')
+      );
+      // mint1 reached the mock — wait-for-condition, hard bound (the request
+      // pipeline can take more than a fixed sleep on a cold app).
+      for (let i = 0; i < 100 && order.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
+      // THE pin: a full settling window for p2 (its pipeline may lag p1's) —
+      // under the gate mint2 still has NOT started; without the gate it has.
+      await new Promise((r) => setTimeout(r, 150));
+      if (order.length !== 1) console.log('DIAG mint statuses:', { s1, s2, order });
+      expect(order).toEqual(['mint-start']);
+      // Release mint1: the GATE (not this test) decides when mint2 starts —
+      // only after mint1's work settles — so the start-order above is the
+      // serialization witness.
+      resolvers[0]();
+      // wait until mint2's mintVersion has been CALLED (the gate let it through)
+      for (let i = 0; i < 100 && order.length < 3; i++) await new Promise((r) => setTimeout(r, 10));
+      resolvers[1]();
+      const [r1, r2] = await Promise.all([p1, p2]);
+      expect(order).toEqual(['mint-start', 'mint-end', 'mint-start', 'mint-end']);
+      expect(r1.status).toBe(201);
+      expect(r2.status).toBe(201);
+    } finally {
+      // a mid-test failure must not leave deferred mints pending — the suite
+      // would never exit (the supertest requests would never settle).
+      resolvers.forEach((f) => f());
+    }
   });
 });

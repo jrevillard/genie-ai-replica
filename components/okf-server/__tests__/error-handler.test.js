@@ -95,3 +95,32 @@ describe('errorHandler — the pairing refusal verdict (#2275)', () => {
     expect(logger.error).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('#2173 — the designed client refusal is quiet', () => {
+  afterEach(() => jest.clearAllMocks());
+
+  test('a 4xx structured service error logs WARN with fields — no stack, no error level', () => {
+    const err = new Error('suite s1 not found in repo r1');
+    err.code = 'SUITE_NOT_FOUND';
+    err.status = 404;
+    const { res } = run(err);
+    expect(res.status).toHaveBeenCalledWith(404);
+    expect(res.json).toHaveBeenCalledWith({ error: 'SUITE_NOT_FOUND', message: 'suite s1 not found in repo r1' });
+    expect(logger.error).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    const [msg, fields] = logger.warn.mock.calls[0];
+    expect(msg).not.toMatch(/stack|at /); // the warn carries fields, not a stack
+    expect(fields).toMatchObject({ code: 'SUITE_NOT_FOUND', status: 404, path: '/api/okf/repos/r1/routing-testsuite' });
+    expect(JSON.stringify(logger.warn.mock.calls[0])).not.toContain('Error'); // no stack trace inside
+  });
+
+  test('a 5xx keeps the error-level stack (the root-cause hunt this file serves)', () => {
+    const err = new Error('db.query(...).all is not a function');
+    err.status = 500;
+    const { res } = run(err);
+    expect(res.status).toHaveBeenCalledWith(500);
+    expect(logger.error).toHaveBeenCalledTimes(1);
+    expect(logger.error.mock.calls[0][0]).toContain('db.query');
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+});

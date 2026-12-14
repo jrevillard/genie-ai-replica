@@ -270,6 +270,7 @@ describe('AdminDashboardService', () => {
       mockDb.query
         .mockResolvedValueOnce(createMockCursor([50]))
         .mockResolvedValueOnce(createMockCursor([10]))
+        .mockResolvedValueOnce(createMockCursor([8]))
         .mockResolvedValueOnce(createMockCursor([5]))
         .mockResolvedValueOnce(
           createMockCursor([
@@ -280,8 +281,34 @@ describe('AdminDashboardService', () => {
       const result = await adminDashboardService.getUserStats();
       expect(result.totalUsers).toBe(50);
       expect(result.activeUsers).toBe(10);
+      expect(result.monthlyActiveUsers).toBe(8);
       expect(result.newUsers).toBe(5);
       expect(result.users).toHaveLength(1);
+    });
+
+    it('#146: the MAU tile is the true 30-day count — never the stale-session arm', async () => {
+      // The Users-Tab tile is labelled "Monthly Active Users (MAU)" but the
+      // old query counted a 1-DAY window with an `OR s.active == true` arm
+      // that swept in every session abandoned without logout — sessions
+      // only flip inactive on an explicit endSession, so the count grew
+      // without bound and the tile showed a number no month ever had.
+      // The MAU contract is the getSystemHealth one: distinct users with a
+      // session in the last 30 days, through the SAME active-users port.
+      mockDb.query.mockResolvedValue(createMockCursor([8]));
+      await adminDashboardService.getUserStats();
+
+      const calls = mockDb.query.mock.calls;
+      const texts = calls.map((c) => c[0]);
+      // No arm counts an abandoned session, in either definition.
+      expect(texts.some((q) => q.includes('active == true'))).toBe(false);
+      // CAU keeps its 1-day window, on the session's own start time.
+      expect(texts.some((q) => q.includes('DATE_SUBTRACT(DATE_NOW(), 1, "day")'))).toBe(true);
+      // MAU is a rolling 30-day window bound as a parameter.
+      const mauCall = calls.find((c) => c[1] && c[1].startDate);
+      expect(mauCall).toBeTruthy();
+      const ageDays = (Date.now() - new Date(mauCall[1].startDate).getTime()) / 86400000;
+      expect(ageDays).toBeGreaterThan(29.9);
+      expect(ageDays).toBeLessThan(30.1);
     });
 
     it('should throw when not initialized', async () => {
@@ -658,6 +685,51 @@ describe('AdminDashboardService', () => {
           limit: 1000
         })
       );
+    });
+
+    it('queries the FULL fleet — the Compose-label names Python services carry under ENABLE_OBSERVABILITY=0 (#1151)', async () => {
+      // With the OTel SDK off, no service.name is set at source and the
+      // fluentd label forwards the COMPOSE BLOCK NAME (chatqna-xeon-
+      // backend-server, dataprep-arango-service, retriever-arango-service).
+      // A debug query listing only backend/genieai-* misses ~60% of the
+      // fleet exactly when diagnosing an OPEA-side failure.
+      await adminDashboardService.debugYesterdayLogs();
+      const q = mockVlClient.query.mock.calls[0][0].q;
+      // Per-family pins use the names the pipeline ACTUALLY stamps — the
+      // Compose BLOCK names under ENABLE_OBSERVABILITY=0 (verified against
+      // docker-compose.yaml): prefix-wildcards only where the block names
+      // carry the prefix (chatqna-xeon-*, dataprep-arango-*), EXACT names
+      // where they do not (embedding and textgen are bare block names —
+      // 'embedding-*' matches nothing).
+      expect(q).toContain('chatqna-*');
+      expect(q).toContain('dataprep-*');
+      expect(q).toContain('retriever-*');
+      expect(q).toContain(' embedding');
+      expect(q).toContain(' textgen');
+      expect(q).toContain('redis-cache');
+      expect(q).toContain('clamav');
+      expect(q).toContain('arango-vector-db');
+      expect(q).toContain('okf-server');
+      expect(q).not.toContain('embedding-*');
+      expect(q).not.toContain('textgen-*');
+    });
+
+    it('marks the answer truncated when the response hits the limit cap (#1151)', async () => {
+      const row = (n) => ({
+        timestamp: '2026-05-25T10:00:00.000Z',
+        date: '2026-05-25',
+        time: '10:00:00',
+        message: 'm' + n,
+        level: 'DEBUG',
+        service: 'genie-backend',
+        fields: { severity_text: 'DEBUG', 'service.name': 'genie-backend' }
+      });
+      // VL returns at most  rows newest-first; a full page means the
+      // day likely holds more rows than the answer shows.
+      mockVlClient.query.mockResolvedValueOnce(Array.from({ length: 1000 }, (_, n) => row(n)));
+      const result = await adminDashboardService.debugYesterdayLogs();
+      expect(result.total).toBe(1000);
+      expect(result.truncated).toBe(true);
     });
 
     it('wraps VL outage as VlUnavailableError (503, body vl_unreachable)', async () => {

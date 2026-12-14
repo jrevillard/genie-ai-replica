@@ -802,8 +802,8 @@ let lastHealAt = 0;
  *     per record: a live run here is never reaped;
  *   - the lease names a holder that STOPPED RENEWING it: the lease is
  *     present and older than the freshness window;
- *   - the slot's lease was still being renewed when the record's own run
- *     STARTED: the lease's instant is not older than the record's
+ *   - the lease's LAST RENEWAL is not older than the record's own run
+ *     start: the lease's instant is not older than the record's
  *     `started_at`. A lease frozen BEFORE that belongs to an EARLIER
  *     period of the slot — the run that owns the record took the record
  *     after it, so the lease it would be judged by is not its own — and
@@ -839,8 +839,11 @@ async function healStrandedConversions() {
   const now = Date.now();
   if (lastHealAt && now - lastHealAt < LEASE_FRESH_MS) return;
   lastHealAt = now;
-  const db = await getDb();
   try {
+    // The connection is taken INSIDE the guard's try: a database that
+    // cannot be reached must release the window too, or the heal would
+    // stay silent for a whole window over a transient outage.
+    const db = await getDb();
     await db.query(
       `
       FOR r IN ${COLLECTION}

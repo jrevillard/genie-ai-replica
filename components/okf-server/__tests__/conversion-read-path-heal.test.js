@@ -122,6 +122,32 @@ function filterConjuncts(text) {
 }
 
 /**
+ * Refuse a close that no longer writes the collection it models — the
+ * repositories. A statement that names another collection fails in
+ * production ("collection not found"), the failure is swallowed as
+ * non-fatal, and the heal is then dead on every read: the strands wait
+ * for the sweep and nothing says why.
+ *
+ * @param {string} text the AQL statement
+ * @param {string} collection the collection the close must scan and write
+ * @param {string} what what the statement is (the error names it)
+ */
+function requireCollection(text, collection, what) {
+  const flat = String(text).replace(/\s+/g, ' ').trim();
+  const scan = /FOR\s+r\s+IN\s+([A-Za-z0-9_]+)/.exec(flat);
+  const update = /UPDATE\s+r\s+WITH\b.*?\bIN\s+([A-Za-z0-9_]+)\b/.exec(flat);
+  const scanned = scan ? scan[1] : null;
+  const written = update ? update[1] : null;
+  if (scanned !== collection || written !== collection) {
+    throw new Error(
+      `mock: the ${what} no longer writes the collection it models\n` +
+        `  modelled: ${collection}\n` +
+        `  stated:   scans ${scanned}, writes ${written}`
+    );
+  }
+}
+
+/**
  * Refuse a close that no longer states the records it may touch: the
  * candidate clauses (a record that is NOT finished) and the repositories
  * this process holds (which it never reaps). A clause that is dropped,
@@ -159,11 +185,14 @@ function programQuery(mockDb) {
     const repos = (mockDb._stores && mockDb._stores[REPOS]) || {};
 
     // The HEAL: the strand close, over the repositories it may touch. It
-    // is dispatched on its own PAYLOAD — the sweep's statement carries a
-    // different lease rule, and a close that drifted from the payload it
-    // states must be REFUSED, not silently ignored.
-    if (/MERGE\(r\.conversion, @failure\)/.test(text)) {
+    // is dispatched on its own MARKER — the filter that keeps a live run
+    // here from being reaped, which the sweep's statement does not carry.
+    // (The two statements share their UPDATE clause byte for byte: the
+    // sweep's lease rule is the difference, and a sweep statement that
+    // reached this branch would be REFUSED, not modelled.)
+    if (/NOT IN @held/.test(text)) {
       try {
+        requireCollection(text, REPOS, 'read-path close');
         requireCandidateClauses(text, CANDIDATE_CLAUSES, 'read-path close');
         requireLeasePredicate(text, 'conversion_liveness', LEASE_CLAUSES, 'read-path close');
         const update = statementUpdate(text).trim();
@@ -188,8 +217,8 @@ function programQuery(mockDb) {
         // instant is aged.
         if (!lease || lease.instance == null || lease.at == null) continue;
         if (!(lease.at <= bind.staleBefore)) continue;
-        // The slot's lease was still being renewed when the record's own
-        // run started.
+        // The lease's last renewal is not older than the record's own
+        // run start.
         if (!(lease.at >= conv.started_at)) continue;
         // This pod does not convert it.
         if ((bind.held || []).includes(repo._key)) continue;
@@ -393,6 +422,39 @@ describe('the read-path self-heal (#2554)', () => {
     await fresh.healStrandedConversions();
 
     expect(mockDb.query.mock.calls.length).toBe(passes);
+  });
+
+  it('a failed pass releases the window, so the next read runs a pass again', async () => {
+    // The pass is bounded to one per freshness window. A pass that failed —
+    // the database unreachable, the write refused — must NOT burn the
+    // window: the strand would then wait a whole window for the next
+    // attempt, and the sweep is the only other thing that closes it.
+    const { fresh, mockDb } = await withServer();
+    seedRepo(mockDb, 'r1', { status: 'queued', started_at: runStartedAt() }, staleLease());
+    mockDb.query.mockRejectedValueOnce(new Error('the database is unreachable'));
+
+    await fresh.healStrandedConversions();
+
+    const before = mockDb.query.mock.calls.length;
+    await fresh.healStrandedConversions();
+    expect(mockDb.query.mock.calls.length).toBeGreaterThan(before);
+    expect(mockDb._stores[REPOS].r1.conversion.status).toBe('failed');
+  });
+
+  it('an unreachable database does not fail the read, and does not burn the window', async () => {
+    const { fresh, mockDb } = await withServer();
+    seedRepo(mockDb, 'r1', { status: 'queued', started_at: runStartedAt() }, staleLease());
+    const dbService = require('../shared-lib/db-connection-service');
+    // The service resolves the connection per call (getConnection), not a
+    // cached handle: that is the call that must not fail the read.
+    dbService.getConnection.mockRejectedValueOnce(new Error('No connection found for default'));
+
+    await expect(fresh.healStrandedConversions()).resolves.toBeUndefined();
+
+    const before = mockDb.query.mock.calls.length;
+    await fresh.healStrandedConversions();
+    expect(mockDb.query.mock.calls.length).toBeGreaterThan(before);
+    expect(mockDb._stores[REPOS].r1.conversion.status).toBe('failed');
   });
 
   it('the self-heal cannot fail the read (the GET answers the repository it fetched)', async () => {

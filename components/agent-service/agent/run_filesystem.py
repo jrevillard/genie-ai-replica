@@ -184,6 +184,9 @@ def _character_class(members: str, *, negated: bool) -> str:
                     built.append((None, fragment))
                 index = end
                 continue
+        # The members never hold an unclosed class: `_bracket_parse`
+        # refuses the whole bracket when `_find_closer` cannot close it,
+        # so the recognizer's -1 cannot arrive here.
         if char == "-" and built and built[-1][0] is not None and index + 1 < length:
             start = built[-1][0]
             end_char = members[index + 1]

@@ -183,6 +183,10 @@ def test_glob_treats_an_unclosed_posix_class_as_an_unclosed_bracket():
     fs.write("[a:b]", "y")
     fs.write("b]", "z")
     assert fs.glob("[a[:]b]") == ["[a:b]"]
+    # the search ends at the unclosed class, not at the pattern: a
+    # well-formed bracket after it still parses as a class
+    fs.write("[a:]b", "w")
+    assert fs.glob("[a[:]][b]") == ["[a:]b"]
 
 
 def test_glob_trailing_globstar_matches_the_whole_subtree():

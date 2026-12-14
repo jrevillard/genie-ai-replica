@@ -13,7 +13,8 @@ const TRANSLATION_TIMEOUT_MS = parsePositiveInt(process.env.TRANSLATION_TIMEOUT_
   min: 1,
   // Node clamps a setTimeout delay above 2^31-1 to 1 ms; saturate there
   // instead of letting an "effectively unbounded" value refuse every
-  // translation ~1 ms after it starts.
+  // translation ~1 ms after it starts (all that announces it is a per-call
+  // TimeoutOverflowWarning on stderr).
   max: 2147483647
 });
 

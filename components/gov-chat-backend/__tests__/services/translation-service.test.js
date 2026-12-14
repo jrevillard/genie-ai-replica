@@ -192,7 +192,8 @@ describe('TranslationService', () => {
     it('pins TRANSLATION_TIMEOUT_MS above the setTimeout ceiling to the ceiling', () => {
       // Node clamps a setTimeout delay above 2147483647 to 1 ms, so an
       // "effectively unbounded" value would refuse every translation ~1 ms
-      // after it starts, silently. The knob saturates at the ceiling
+      // after it starts (all that announces it is a per-call stderr
+      // TimeoutOverflowWarning). The knob saturates at the ceiling
       // instead — the largest bound setTimeout can actually arm.
       setEnv('TRANSLATION_TIMEOUT_MS', '5000000000');
       jest.isolateModules(() => {

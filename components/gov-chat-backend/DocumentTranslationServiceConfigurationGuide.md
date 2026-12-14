@@ -126,7 +126,8 @@ TRANSLATION_PROBE_TIMEOUT_SECONDS=30
 # Outer bound for one translation, in milliseconds. Default: 3600000 (1 hour,
 # sized for large documents). Lower it when callers carry a tighter HTTP
 # deadline (a proxy timeout, an agent run budget) — it bounds both the
-# service-level race and the CPU backend's per-call wait (#2666).
+# service-level race and the CPU backend's per-call wait (#2666). Values
+# above 2147483647 saturate there (Node's setTimeout ceiling).
 TRANSLATION_TIMEOUT_MS=3600000
 ```
 

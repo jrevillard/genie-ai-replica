@@ -1,5 +1,8 @@
 // src/services/userProfileService.js - Connect UserProfileComponent to backend
-import httpService from './httpService';
+import { assertApiClient } from '../ports/api-client';
+import httpApiClient from '../adapters/http';
+
+const apiClient = assertApiClient(httpApiClient, ['read', 'replace']);
 
 /**
  * Service for managing detailed user profiles
@@ -11,7 +14,7 @@ class UserProfileService {
    */
   async getProfile() {
     try {
-      const response = await httpService.get('me');
+      const response = await apiClient.read('me');
       return response.data;
     } catch (error) {
       console.error('Error fetching user profile:', error);
@@ -34,14 +37,14 @@ class UserProfileService {
         // Handle file uploads and form data
         const formData = this.prepareFormData(profileData);
 
-        response = await httpService.put('me', formData, {
+        response = await apiClient.replace('me', formData, {
           headers: {
             'Content-Type': 'multipart/form-data'
           }
         });
       } else {
         // No files, send as JSON
-        response = await httpService.put('me', profileData);
+        response = await apiClient.replace('me', profileData);
       }
 
       return response.data;

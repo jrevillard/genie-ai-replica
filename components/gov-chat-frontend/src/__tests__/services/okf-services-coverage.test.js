@@ -4,21 +4,12 @@
  * services shipped with MR2's Testing Lab / RAGAS panel work and had
  * near-zero direct coverage (headTestService 1.5%, ragasService 10%,
  * frontmatterService 11%, modelConfigService 13%) — every method is driven
- * here against a mocked httpService, asserting verb + URL + payload and
+ * here against a mocked apiClient, asserting verb + URL + payload and
  * the response-mapping branches (null-safety, array guards, poll paths).
  */
-jest.mock('../../services/httpService', () => ({
-  __esModule: true,
-  default: {
-    get: jest.fn(),
-    post: jest.fn(),
-    put: jest.fn(),
-    patch: jest.fn(),
-    delete: jest.fn()
-  }
-}));
+jest.mock('../../adapters/http', () => require('@/__tests__/helpers/httpAdapterMock').createHttpAdapterMock());
 
-import httpService from '../../services/httpService';
+import apiClient from '../../adapters/http';
 import headTestService from '../../services/headTestService';
 import ragasService from '../../services/ragasService';
 import modelConfigService from '../../services/modelConfigService';
@@ -37,90 +28,90 @@ beforeEach(() => {
 // ─── headTestService ────────────────────────────────────────────────────────
 describe('headTestService — the Testing Lab client', () => {
   it('rebuildHead POSTs and unwraps data', async () => {
-    httpService.post.mockResolvedValue(ok({ head: {} }));
+    apiClient.create.mockResolvedValue(ok({ head: {} }));
     const out = await headTestService.rebuildHead('r1');
-    expect(httpService.post).toHaveBeenCalledWith('/okf/repos/r1/head/rebuild');
+    expect(apiClient.create).toHaveBeenCalledWith('/okf/repos/r1/head/rebuild');
     expect(out).toEqual({ head: {} });
   });
 
   it('routingTest / explainRouting POST the query body', async () => {
-    httpService.post.mockResolvedValue(ok({ verdict: {} }));
+    apiClient.create.mockResolvedValue(ok({ verdict: {} }));
     await headTestService.routingTest('r1', { query: 'q' });
-    expect(httpService.post).toHaveBeenCalledWith('/okf/repos/r1/routing-test', { query: 'q' });
+    expect(apiClient.create).toHaveBeenCalledWith('/okf/repos/r1/routing-test', { query: 'q' });
     await headTestService.explainRouting('r1', 'why');
-    expect(httpService.post).toHaveBeenCalledWith('/okf/repos/r1/routing-explain', { query: 'why' });
+    expect(apiClient.create).toHaveBeenCalledWith('/okf/repos/r1/routing-explain', { query: 'why' });
   });
 
   it('suite CRUD: generate / addQueries / get / rename / delete / rows / probe / run', async () => {
-    httpService.post.mockResolvedValue(ok({ suite_key: 's1' }));
-    httpService.get.mockResolvedValue(ok({}));
-    httpService.delete.mockResolvedValue(ok({ ok: true }));
+    apiClient.create.mockResolvedValue(ok({ suite_key: 's1' }));
+    apiClient.read.mockResolvedValue(ok({}));
+    apiClient.remove.mockResolvedValue(ok({ ok: true }));
     await headTestService.generateSuite('r1', { n: 5 });
-    expect(httpService.post).toHaveBeenCalledWith('/okf/repos/r1/routing-testsuite', { n: 5 });
+    expect(apiClient.create).toHaveBeenCalledWith('/okf/repos/r1/routing-testsuite', { n: 5 });
     await headTestService.addSuiteQueries('r1', 's1', [{ query: 'q', kind: 'positive' }]);
-    expect(httpService.post).toHaveBeenCalledWith('/okf/repos/r1/routing-testsuite/s1/queries', {
+    expect(apiClient.create).toHaveBeenCalledWith('/okf/repos/r1/routing-testsuite/s1/queries', {
       queries: [{ query: 'q', kind: 'positive' }]
     });
     await headTestService.getSuite('r1', 's1');
-    expect(httpService.get).toHaveBeenCalledWith('/okf/repos/r1/routing-testsuite/s1');
+    expect(apiClient.read).toHaveBeenCalledWith('/okf/repos/r1/routing-testsuite/s1');
     await headTestService.renameSuite('r1', 's1', 'better');
-    expect(httpService.post).toHaveBeenCalledWith('/okf/repos/r1/routing-testsuite/s1/rename', { name: 'better' });
+    expect(apiClient.create).toHaveBeenCalledWith('/okf/repos/r1/routing-testsuite/s1/rename', { name: 'better' });
     await headTestService.deleteSuite('r1', 's1');
-    expect(httpService.delete).toHaveBeenCalledWith('/okf/repos/r1/routing-testsuite/s1');
+    expect(apiClient.remove).toHaveBeenCalledWith('/okf/repos/r1/routing-testsuite/s1');
     await headTestService.updateSuiteRows('r1', 's1', { removes: [] });
-    expect(httpService.post).toHaveBeenCalledWith('/okf/repos/r1/routing-testsuite/s1/rows', { removes: [] });
+    expect(apiClient.create).toHaveBeenCalledWith('/okf/repos/r1/routing-testsuite/s1/rows', { removes: [] });
     await headTestService.probeSuiteQuery('r1', 's1', 'q');
-    expect(httpService.post).toHaveBeenCalledWith('/okf/repos/r1/routing-testsuite/s1/probe', { query: 'q' });
+    expect(apiClient.create).toHaveBeenCalledWith('/okf/repos/r1/routing-testsuite/s1/probe', { query: 'q' });
     await headTestService.runSuite('r1', 's1');
-    expect(httpService.post).toHaveBeenCalledWith('/okf/repos/r1/routing-testsuite/s1/run', {});
+    expect(apiClient.create).toHaveBeenCalledWith('/okf/repos/r1/routing-testsuite/s1/run', {});
     await headTestService.runSuite('r1', 's1', 'ec-1');
-    expect(httpService.post).toHaveBeenCalledWith('/okf/repos/r1/routing-testsuite/s1/run', { context_id: 'ec-1' });
+    expect(apiClient.create).toHaveBeenCalledWith('/okf/repos/r1/routing-testsuite/s1/run', { context_id: 'ec-1' });
   });
 
   it('run + explain polls GET the keyed endpoints', async () => {
-    httpService.get.mockResolvedValue(ok({ status: 'done' }));
+    apiClient.read.mockResolvedValue(ok({ status: 'done' }));
     await headTestService.getRun('r1', 's1', 'run-9');
-    expect(httpService.get).toHaveBeenCalledWith('/okf/repos/r1/routing-testsuite/s1/runs/run-9');
+    expect(apiClient.read).toHaveBeenCalledWith('/okf/repos/r1/routing-testsuite/s1/runs/run-9');
     await headTestService.getExplainFailures('r1', 's1', 'run-9');
-    expect(httpService.get).toHaveBeenCalledWith('/okf/repos/r1/routing-testsuite/s1/explain/run-9');
+    expect(apiClient.read).toHaveBeenCalledWith('/okf/repos/r1/routing-testsuite/s1/explain/run-9');
     await headTestService.explainSuiteFailures('r1', 's1');
-    expect(httpService.post).toHaveBeenCalledWith('/okf/repos/r1/routing-testsuite/s1/explain');
+    expect(apiClient.create).toHaveBeenCalledWith('/okf/repos/r1/routing-testsuite/s1/explain');
     await headTestService.getRecommendJob('r1', 'job-2');
-    expect(httpService.get).toHaveBeenCalledWith('/okf/repos/r1/routing-advisor/jobs/job-2');
+    expect(apiClient.read).toHaveBeenCalledWith('/okf/repos/r1/routing-advisor/jobs/job-2');
   });
 
   it('listRuns maps body.runs and degrades to [] on a non-array body', async () => {
-    httpService.get.mockResolvedValueOnce(ok({ runs: [{}, {}] }));
+    apiClient.read.mockResolvedValueOnce(ok({ runs: [{}, {}] }));
     expect(await headTestService.listRuns('r1', { limit: 5, kind: 'run' })).toHaveLength(2);
-    expect(httpService.get).toHaveBeenCalledWith('/okf/repos/r1/routing-testsuite/runs?limit=5&kind=run');
-    httpService.get.mockResolvedValueOnce(ok({ runs: null }));
+    expect(apiClient.read).toHaveBeenCalledWith('/okf/repos/r1/routing-testsuite/runs?limit=5&kind=run');
+    apiClient.read.mockResolvedValueOnce(ok({ runs: null }));
     expect(await headTestService.listRuns('r1')).toEqual([]);
-    expect(httpService.get).toHaveBeenLastCalledWith('/okf/repos/r1/routing-testsuite/runs');
+    expect(apiClient.read).toHaveBeenLastCalledWith('/okf/repos/r1/routing-testsuite/runs');
   });
 
   it('frontmatterHistory maps entries; revertFrontmatter POSTs saved_at', async () => {
-    httpService.get.mockResolvedValueOnce(ok({ entries: [{}] }));
+    apiClient.read.mockResolvedValueOnce(ok({ entries: [{}] }));
     expect(await headTestService.frontmatterHistory('r1')).toHaveLength(1);
-    httpService.get.mockResolvedValueOnce(ok(null));
+    apiClient.read.mockResolvedValueOnce(ok(null));
     expect(await headTestService.frontmatterHistory('r1')).toEqual([]);
-    httpService.post.mockResolvedValue(ok({ reverted_to: 'x' }));
+    apiClient.create.mockResolvedValue(ok({ reverted_to: 'x' }));
     await headTestService.revertFrontmatter('r1', 'T1');
-    expect(httpService.post).toHaveBeenCalledWith('/okf/repos/r1/frontmatter/revert', { saved_at: 'T1' });
+    expect(apiClient.create).toHaveBeenCalledWith('/okf/repos/r1/frontmatter/revert', { saved_at: 'T1' });
   });
 
   describe('recommendTags — the async advisor poll', () => {
     afterEach(() => jest.useRealTimers());
 
     it('a synchronous server answer (no job_key) returns as-is', async () => {
-      httpService.post.mockResolvedValueOnce(ok({ changes: { add: [] } }));
+      apiClient.create.mockResolvedValueOnce(ok({ changes: { add: [] } }));
       const out = await headTestService.recommendTags('r1', {});
       expect(out).toEqual({ changes: { add: [] } });
     });
 
     it('polls until done and returns the payload', async () => {
       jest.useFakeTimers();
-      httpService.post.mockResolvedValueOnce(ok({ job_key: 'j1' }));
-      httpService.get
+      apiClient.create.mockResolvedValueOnce(ok({ job_key: 'j1' }));
+      apiClient.read
         .mockResolvedValueOnce(ok({ status: 'running' }))
         .mockResolvedValueOnce(ok({ status: 'done', payload: { note: 'advice' } }));
       const p = headTestService.recommendTags('r1');
@@ -131,8 +122,8 @@ describe('headTestService — the Testing Lab client', () => {
 
     it('a failed job throws with the server code', async () => {
       jest.useFakeTimers();
-      httpService.post.mockResolvedValueOnce(ok({ job_key: 'j1' }));
-      httpService.get.mockResolvedValueOnce(ok({ status: 'failed', error: { message: 'LLM down', code: 'E_LLM' } }));
+      apiClient.create.mockResolvedValueOnce(ok({ job_key: 'j1' }));
+      apiClient.read.mockResolvedValueOnce(ok({ status: 'failed', error: { message: 'LLM down', code: 'E_LLM' } }));
       const p = headTestService.recommendTags('r1');
       // Attach the rejection handler BEFORE advancing so the poll's throw is
       // never an unhandled rejection for a tick.
@@ -151,8 +142,8 @@ describe('headTestService — the Testing Lab client', () => {
     // instead of surfacing a bogus 'advisor failed'.
     it('a single transient GET failure is tolerated and the poll continues', async () => {
       jest.useFakeTimers();
-      httpService.post.mockResolvedValueOnce(ok({ job_key: 'j1' }));
-      httpService.get
+      apiClient.create.mockResolvedValueOnce(ok({ job_key: 'j1' }));
+      apiClient.read
         .mockRejectedValueOnce(new Error('502 Bad Gateway'))
         .mockResolvedValueOnce(ok({ status: 'running' }))
         .mockResolvedValueOnce(ok({ status: 'done', payload: { note: 'recovered' } }));
@@ -168,8 +159,8 @@ describe('headTestService — the Testing Lab client', () => {
     // it (dropping the e.code assignment left the whole suite green).
     it('a job still running past the 15-minute deadline throws ADVISOR_TIMEOUT', async () => {
       jest.useFakeTimers();
-      httpService.post.mockResolvedValueOnce(ok({ job_key: 'j1' }));
-      httpService.get.mockResolvedValue(ok({ status: 'running' }));
+      apiClient.create.mockResolvedValueOnce(ok({ job_key: 'j1' }));
+      apiClient.read.mockResolvedValue(ok({ status: 'running' }));
       const p = headTestService.recommendTags('r1');
       const assertion = expect(p).rejects.toMatchObject({ code: 'ADVISOR_TIMEOUT' });
       await jest.advanceTimersByTimeAsync(2000); // poll 1: running
@@ -183,82 +174,82 @@ describe('headTestService — the Testing Lab client', () => {
 // ─── ragasService ───────────────────────────────────────────────────────────
 describe('ragasService — the benchmark client', () => {
   it('generate / get / cancels / rows / queries / rename / delete / run / rescore', async () => {
-    httpService.post.mockResolvedValue(ok({ suite_key: 'k' }));
-    httpService.get.mockResolvedValue(ok({}));
-    httpService.delete.mockResolvedValue(ok({ ok: true }));
+    apiClient.create.mockResolvedValue(ok({ suite_key: 'k' }));
+    apiClient.read.mockResolvedValue(ok({}));
+    apiClient.remove.mockResolvedValue(ok({ ok: true }));
     await ragasService.generateSuite('r1', { testset_size: 10 });
-    expect(httpService.post).toHaveBeenCalledWith('/okf/repos/r1/ragas-testsuite', { testset_size: 10 });
+    expect(apiClient.create).toHaveBeenCalledWith('/okf/repos/r1/ragas-testsuite', { testset_size: 10 });
     await ragasService.getSuite('r1', 'k');
-    expect(httpService.get).toHaveBeenCalledWith('/okf/repos/r1/ragas-testsuite/k');
+    expect(apiClient.read).toHaveBeenCalledWith('/okf/repos/r1/ragas-testsuite/k');
     await ragasService.cancelSuiteGeneration('r1', 'k');
-    expect(httpService.post).toHaveBeenCalledWith('/okf/repos/r1/ragas-testsuite/k/cancel');
+    expect(apiClient.create).toHaveBeenCalledWith('/okf/repos/r1/ragas-testsuite/k/cancel');
     await ragasService.cancelRun('r1', 'k', 'run-1');
-    expect(httpService.post).toHaveBeenCalledWith('/okf/repos/r1/ragas-testsuite/k/runs/run-1/cancel');
+    expect(apiClient.create).toHaveBeenCalledWith('/okf/repos/r1/ragas-testsuite/k/runs/run-1/cancel');
     await ragasService.updateSuiteRows('r1', 'k', { modifications: [] });
-    expect(httpService.post).toHaveBeenCalledWith('/okf/repos/r1/ragas-testsuite/k/rows', { modifications: [] });
+    expect(apiClient.create).toHaveBeenCalledWith('/okf/repos/r1/ragas-testsuite/k/rows', { modifications: [] });
     await ragasService.addQueries('r1', 'k', [{ query: 'q' }]);
-    expect(httpService.post).toHaveBeenCalledWith('/okf/repos/r1/ragas-testsuite/k/queries', {
+    expect(apiClient.create).toHaveBeenCalledWith('/okf/repos/r1/ragas-testsuite/k/queries', {
       queries: [{ query: 'q' }]
     });
     await ragasService.renameSuite('r1', 'k', 'n');
-    expect(httpService.post).toHaveBeenCalledWith('/okf/repos/r1/ragas-testsuite/k/rename', { name: 'n' });
+    expect(apiClient.create).toHaveBeenCalledWith('/okf/repos/r1/ragas-testsuite/k/rename', { name: 'n' });
     await ragasService.deleteSuite('r1', 'k');
-    expect(httpService.delete).toHaveBeenCalledWith('/okf/repos/r1/ragas-testsuite/k');
+    expect(apiClient.remove).toHaveBeenCalledWith('/okf/repos/r1/ragas-testsuite/k');
     await ragasService.runSuite('r1', 'k', { metrics: ['faithfulness'] });
-    expect(httpService.post).toHaveBeenCalledWith('/okf/repos/r1/ragas-testsuite/k/run', { metrics: ['faithfulness'] });
+    expect(apiClient.create).toHaveBeenCalledWith('/okf/repos/r1/ragas-testsuite/k/run', { metrics: ['faithfulness'] });
     await ragasService.getRun('r1', 'k', 'run-1');
-    expect(httpService.get).toHaveBeenCalledWith('/okf/repos/r1/ragas-testsuite/k/runs/run-1');
+    expect(apiClient.read).toHaveBeenCalledWith('/okf/repos/r1/ragas-testsuite/k/runs/run-1');
     await ragasService.deleteRun('r1', 'k', 'run-1');
-    expect(httpService.delete).toHaveBeenCalledWith('/okf/repos/r1/ragas-testsuite/k/runs/run-1');
+    expect(apiClient.remove).toHaveBeenCalledWith('/okf/repos/r1/ragas-testsuite/k/runs/run-1');
     await ragasService.rescoreRun('r1', 'k', 'run-1', { judge_model: 'm' });
-    expect(httpService.post).toHaveBeenCalledWith('/okf/repos/r1/ragas-testsuite/k/runs/run-1/rescore', {
+    expect(apiClient.create).toHaveBeenCalledWith('/okf/repos/r1/ragas-testsuite/k/runs/run-1/rescore', {
       judge_model: 'm'
     });
     await ragasService.probeEntry('r1', 'k', 'e1');
-    expect(httpService.post).toHaveBeenCalledWith('/okf/repos/r1/ragas-testsuite/k/probe', { id: 'e1' });
+    expect(apiClient.create).toHaveBeenCalledWith('/okf/repos/r1/ragas-testsuite/k/probe', { id: 'e1' });
     await ragasService.explainFailures('r1', 'k', { run_key: 'run-1' });
-    expect(httpService.post).toHaveBeenCalledWith('/okf/repos/r1/ragas-testsuite/k/explain', { run_key: 'run-1' });
+    expect(apiClient.create).toHaveBeenCalledWith('/okf/repos/r1/ragas-testsuite/k/explain', { run_key: 'run-1' });
   });
 
   it('listRuns builds the query string and guards the body shape', async () => {
-    httpService.get.mockResolvedValueOnce(ok({ runs: [{}] }));
+    apiClient.read.mockResolvedValueOnce(ok({ runs: [{}] }));
     expect(await ragasService.listRuns('r1', { kind: 'ragas_run' })).toHaveLength(1);
-    expect(httpService.get).toHaveBeenCalledWith('/okf/repos/r1/ragas-testsuite/runs?kind=ragas_run');
-    httpService.get.mockResolvedValueOnce(ok({}));
+    expect(apiClient.read).toHaveBeenCalledWith('/okf/repos/r1/ragas-testsuite/runs?kind=ragas_run');
+    apiClient.read.mockResolvedValueOnce(ok({}));
     expect(await ragasService.listRuns('r1')).toEqual([]);
   });
 
   it('getExplain: the silent flag is an axios OPTION, never a query param', async () => {
-    httpService.get.mockResolvedValue(ok({}));
+    apiClient.read.mockResolvedValue(ok({}));
     await ragasService.getExplain('r1', 'k', 'run-1', { silent: true });
-    expect(httpService.get).toHaveBeenCalledWith('/okf/repos/r1/ragas-testsuite/k/explain/run-1', {}, { silent: true });
+    expect(apiClient.read).toHaveBeenCalledWith('/okf/repos/r1/ragas-testsuite/k/explain/run-1', {}, { silent: true });
     await ragasService.getExplain('r1', 'k', 'run-1');
-    expect(httpService.get).toHaveBeenLastCalledWith('/okf/repos/r1/ragas-testsuite/k/explain/run-1', {}, undefined);
+    expect(apiClient.read).toHaveBeenLastCalledWith('/okf/repos/r1/ragas-testsuite/k/explain/run-1', {}, undefined);
   });
 
   it('xlsx import/export ride the right options', async () => {
-    httpService.get.mockResolvedValue(ok(new ArrayBuffer(8)));
-    httpService.post.mockResolvedValue(ok({ suite: {} }));
+    apiClient.read.mockResolvedValue(ok(new ArrayBuffer(8)));
+    apiClient.create.mockResolvedValue(ok({ suite: {} }));
     await ragasService.exportSuite('r1', 'k');
-    expect(httpService.get).toHaveBeenCalledWith(
+    expect(apiClient.read).toHaveBeenCalledWith(
       '/okf/repos/r1/ragas-testsuite/k/export',
       {},
       { responseType: 'arraybuffer' }
     );
     const buf = new ArrayBuffer(4);
     await ragasService.importSuite('r1', buf);
-    expect(httpService.post).toHaveBeenCalledWith('/okf/repos/r1/ragas-testsuite/import', buf, {
+    expect(apiClient.create).toHaveBeenCalledWith('/okf/repos/r1/ragas-testsuite/import', buf, {
       headers: { 'Content-Type': 'application/octet-stream' }
     });
     await ragasService.exportResults('r1', { suite_key: 'k', run_keys: ['run-1'] });
-    expect(httpService.post).toHaveBeenCalledWith(
+    expect(apiClient.create).toHaveBeenCalledWith(
       '/okf/repos/r1/ragas-testsuite/k/results-export',
       { suite_key: 'k', run_keys: ['run-1'] },
       { responseType: 'arraybuffer' }
     );
     // #2322 — the fill-in template rides the read-scope template route
     await ragasService.downloadTemplate('r1');
-    expect(httpService.get).toHaveBeenCalledWith(
+    expect(apiClient.read).toHaveBeenCalledWith(
       '/okf/repos/r1/ragas-testsuite/template',
       {},
       { responseType: 'arraybuffer' }
@@ -269,21 +260,21 @@ describe('ragasService — the benchmark client', () => {
 // ─── #2322 — the headTestService xlsx wrappers ──────────────────────────────
 describe('headTestService — the suite xlsx wrappers (#2322)', () => {
   it('export/import/template ride the routing-testsuite routes with the same options as their ragas siblings', async () => {
-    httpService.get.mockResolvedValue(ok(new ArrayBuffer(8)));
-    httpService.post.mockResolvedValue(ok({ suite_key: 's9', unbound: true }));
+    apiClient.read.mockResolvedValue(ok(new ArrayBuffer(8)));
+    apiClient.create.mockResolvedValue(ok({ suite_key: 's9', unbound: true }));
     await headTestService.exportSuiteXlsx('r1', 's1');
-    expect(httpService.get).toHaveBeenCalledWith(
+    expect(apiClient.read).toHaveBeenCalledWith(
       '/okf/repos/r1/routing-testsuite/s1/export',
       {},
       { responseType: 'arraybuffer' }
     );
     const buf = new ArrayBuffer(4);
     await headTestService.importSuiteXlsx('r1', buf);
-    expect(httpService.post).toHaveBeenCalledWith('/okf/repos/r1/routing-testsuite/import', buf, {
+    expect(apiClient.create).toHaveBeenCalledWith('/okf/repos/r1/routing-testsuite/import', buf, {
       headers: { 'Content-Type': 'application/octet-stream' }
     });
     await headTestService.downloadSuiteTemplate('r1');
-    expect(httpService.get).toHaveBeenCalledWith(
+    expect(apiClient.read).toHaveBeenCalledWith(
       '/okf/repos/r1/routing-testsuite/template',
       {},
       { responseType: 'arraybuffer' }
@@ -294,7 +285,7 @@ describe('headTestService — the suite xlsx wrappers (#2322)', () => {
 // ─── frontmatterService ─────────────────────────────────────────────────────
 describe('frontmatterService — the publish-gate data source', () => {
   it('getFrontmatter expands the doc field into rows with approval stamps', async () => {
-    httpService.get.mockResolvedValue(
+    apiClient.read.mockResolvedValue(
       ok({
         data: {
           frontmatter: {
@@ -317,14 +308,14 @@ describe('frontmatterService — the publish-gate data source', () => {
   });
 
   it('getFrontmatter without a frontmatter field degrades to empty rows', async () => {
-    httpService.get.mockResolvedValue(ok({ data: {} }));
+    apiClient.read.mockResolvedValue(ok({ data: {} }));
     expect(await getFrontmatter('r1')).toEqual({ repo_id: 'r1', frontmatter: [] });
   });
 
   it('patchFrontmatter PATCHes the doc field', async () => {
-    httpService.patch.mockResolvedValue(ok({ ok: true }));
+    apiClient.amend.mockResolvedValue(ok({ ok: true }));
     expect(await patchFrontmatter('r1', { topic: ['a'] })).toEqual({ ok: true });
-    expect(httpService.patch).toHaveBeenCalledWith('/okf/repos/r1', { frontmatter: { topic: ['a'] } });
+    expect(apiClient.amend).toHaveBeenCalledWith('/okf/repos/r1', { frontmatter: { topic: ['a'] } });
   });
 
   it('isFrontmatterPublishReady: ≥3 topics AND ≥1 forbidden', () => {
@@ -342,27 +333,27 @@ describe('frontmatterService — the publish-gate data source', () => {
     afterEach(() => jest.useRealTimers());
 
     it('a synchronous server answer returns directly', async () => {
-      httpService.post.mockResolvedValueOnce(ok({ suggested: { topic: [] } }));
+      apiClient.create.mockResolvedValueOnce(ok({ suggested: { topic: [] } }));
       expect(await suggestFrontmatter('r1')).toEqual({ suggested: { topic: [] } });
     });
 
     it('polls the job until done', async () => {
       jest.useFakeTimers();
-      httpService.post.mockResolvedValueOnce(ok({ job_id: 'j9' }));
-      httpService.get
+      apiClient.create.mockResolvedValueOnce(ok({ job_id: 'j9' }));
+      apiClient.read
         .mockResolvedValueOnce(ok({ status: 'running' }))
         .mockResolvedValueOnce(ok({ status: 'done', suggested: {} }));
       const p = suggestFrontmatter('r1');
       await jest.advanceTimersByTimeAsync(2000);
       await jest.advanceTimersByTimeAsync(2000);
       await expect(p).resolves.toMatchObject({ status: 'done' });
-      expect(httpService.get).toHaveBeenCalledWith('/okf/repos/r1/frontmatter/suggest/jobs/j9');
+      expect(apiClient.read).toHaveBeenCalledWith('/okf/repos/r1/frontmatter/suggest/jobs/j9');
     });
 
     it('a failed job throws the server message', async () => {
       jest.useFakeTimers();
-      httpService.post.mockResolvedValueOnce(ok({ job_id: 'j9' }));
-      httpService.get.mockResolvedValueOnce(ok({ status: 'failed', error: 'no frontmatter' }));
+      apiClient.create.mockResolvedValueOnce(ok({ job_id: 'j9' }));
+      apiClient.read.mockResolvedValueOnce(ok({ status: 'failed', error: 'no frontmatter' }));
       const p = suggestFrontmatter('r1');
       const assertion = expect(p).rejects.toThrow('no frontmatter');
       await jest.advanceTimersByTimeAsync(2000).then(
@@ -377,7 +368,7 @@ describe('frontmatterService — the publish-gate data source', () => {
 // ─── modelConfigService ─────────────────────────────────────────────────────
 describe('modelConfigService — the 8-7 judge configuration client', () => {
   it('list normalizes the envelope (arrays stay arrays, junk degrades)', async () => {
-    httpService.get.mockResolvedValueOnce(
+    apiClient.read.mockResolvedValueOnce(
       ok({ configs: [{ key: 'a' }], env_judge: { model: 'g' }, env_pick: { config_key: 'a' } })
     );
     expect(await modelConfigService.list()).toEqual({
@@ -386,7 +377,7 @@ describe('modelConfigService — the 8-7 judge configuration client', () => {
       env_pick: { config_key: 'a' },
       deployment_opt_in: null
     });
-    httpService.get.mockResolvedValueOnce(ok({ configs: 'garbage' }));
+    apiClient.read.mockResolvedValueOnce(ok({ configs: 'garbage' }));
     expect(await modelConfigService.list()).toEqual({
       configs: [],
       env_judge: null,
@@ -396,38 +387,38 @@ describe('modelConfigService — the 8-7 judge configuration client', () => {
   });
 
   it('CRUD verbs hit the keyed endpoints', async () => {
-    httpService.post.mockResolvedValue(ok({}));
-    httpService.patch.mockResolvedValue(ok({}));
-    httpService.delete.mockResolvedValue(ok({}));
+    apiClient.create.mockResolvedValue(ok({}));
+    apiClient.amend.mockResolvedValue(ok({}));
+    apiClient.remove.mockResolvedValue(ok({}));
     await modelConfigService.create({ provider: 'z' });
-    expect(httpService.post).toHaveBeenCalledWith('/okf/model-configs', { provider: 'z' });
+    expect(apiClient.create).toHaveBeenCalledWith('/okf/model-configs', { provider: 'z' });
     await modelConfigService.update('k1', { api_key: 'x' });
-    expect(httpService.patch).toHaveBeenCalledWith('/okf/model-configs/k1', { api_key: 'x' });
+    expect(apiClient.amend).toHaveBeenCalledWith('/okf/model-configs/k1', { api_key: 'x' });
     await modelConfigService.copy('k1');
-    expect(httpService.post).toHaveBeenCalledWith('/okf/model-configs/k1/copy');
+    expect(apiClient.create).toHaveBeenCalledWith('/okf/model-configs/k1/copy');
     await modelConfigService.activate('k1');
-    expect(httpService.post).toHaveBeenCalledWith('/okf/model-configs/k1/activate');
+    expect(apiClient.create).toHaveBeenCalledWith('/okf/model-configs/k1/activate');
     await modelConfigService.deactivate('k1');
-    expect(httpService.post).toHaveBeenCalledWith('/okf/model-configs/k1/deactivate');
+    expect(apiClient.create).toHaveBeenCalledWith('/okf/model-configs/k1/deactivate');
     await modelConfigService.remove('k1');
-    expect(httpService.delete).toHaveBeenCalledWith('/okf/model-configs/k1');
+    expect(apiClient.remove).toHaveBeenCalledWith('/okf/model-configs/k1');
   });
 
   it('model listings and the connection test ride silent options', async () => {
-    httpService.get.mockResolvedValueOnce(ok({ models: ['m1'] }));
+    apiClient.read.mockResolvedValueOnce(ok({ models: ['m1'] }));
     expect(await modelConfigService.models('k1')).toEqual(['m1']);
-    expect(httpService.get).toHaveBeenCalledWith('/okf/model-configs/k1/models', {}, { silent: true });
-    httpService.get.mockResolvedValueOnce(ok({ models: null }));
+    expect(apiClient.read).toHaveBeenCalledWith('/okf/model-configs/k1/models', {}, { silent: true });
+    apiClient.read.mockResolvedValueOnce(ok({ models: null }));
     expect(await modelConfigService.models('k1')).toEqual([]);
-    httpService.post.mockResolvedValue(ok({ models: ['m2'] }));
+    apiClient.create.mockResolvedValue(ok({ models: ['m2'] }));
     expect(await modelConfigService.modelsPreview({ base_url: 'u' })).toEqual(['m2']);
-    expect(httpService.post).toHaveBeenCalledWith(
+    expect(apiClient.create).toHaveBeenCalledWith(
       '/okf/model-configs/models-preview',
       { base_url: 'u' },
       { silent: true }
     );
-    httpService.post.mockResolvedValueOnce(ok({ ok: false, error: 'auth' }));
+    apiClient.create.mockResolvedValueOnce(ok({ ok: false, error: 'auth' }));
     expect(await modelConfigService.test({ provider: 'z' })).toMatchObject({ ok: false });
-    expect(httpService.post).toHaveBeenCalledWith('/okf/model-configs/test', { provider: 'z' }, { silent: true });
+    expect(apiClient.create).toHaveBeenCalledWith('/okf/model-configs/test', { provider: 'z' }, { silent: true });
   });
 });

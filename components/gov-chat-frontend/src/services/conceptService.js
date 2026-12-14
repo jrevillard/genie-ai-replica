@@ -5,7 +5,10 @@
  * 4.2b ship. listForRepo + get work against the existing meta-row API.
  */
 
-import httpService from './httpService';
+import { assertApiClient } from '../ports/api-client';
+import httpApiClient from '../adapters/http';
+
+const apiClient = assertApiClient(httpApiClient, ['amend', 'read']);
 
 function notReady(reason) {
   const err = new Error('NOT_READY');
@@ -26,9 +29,9 @@ const conceptService = {
     const qs = params.length ? `?${params.join('&')}` : '';
     try {
       // #2188: opts.signal threads a caller-owned AbortSignal through
-      // httpService's options spread — no httpService change; the abort
-      // decision stays with the caller (the operation-wait overlay's Cancel).
-      const res = await httpService.get(
+      // the api client's options spread; the abort decision stays with the
+      // caller (the operation-wait overlay's Cancel).
+      const res = await apiClient.read(
         `/okf/repos/${encodeURIComponent(repoId)}/concepts${qs}`,
         {},
         { signal: opts.signal }
@@ -48,8 +51,9 @@ const conceptService = {
     // states), so the interceptor's global error toast must stay off (the
     // interceptor's own rule: silent for probe-style lookups).
     try {
-      const res = await httpService.get(
+      const res = await apiClient.read(
         `/okf/repos/${encodeURIComponent(repoId)}/concepts/${encodeURIComponent(conceptId)}`,
+        {},
         { silent: true }
       );
       return res && res.data ? res.data : null;
@@ -77,9 +81,13 @@ const conceptService = {
       // silent: true (review r0) — the 404 anti-enumeration refusal is an
       // expected, handled outcome (the browser renders an honest "cannot be
       // browsed"), never a global error toast.
-      const res = await httpService.get(`/okf/repos/${encodeURIComponent(repoId)}/concept-tree${qs}`, {
-        silent: true
-      });
+      const res = await apiClient.read(
+        `/okf/repos/${encodeURIComponent(repoId)}/concept-tree${qs}`,
+        {},
+        {
+          silent: true
+        }
+      );
       return res && res.data ? res.data : { total: 0, offset: 0, limit: 200, concepts: [] };
     } catch (err) {
       if (err && (err.status === 404 || err.status === 501)) return null;
@@ -98,7 +106,7 @@ const conceptService = {
    * Returns { ok, content_hash, index_status }.
    */
   async update(repoId, conceptId, patch = {}) {
-    const res = await httpService.patch(
+    const res = await apiClient.amend(
       `/okf/repos/${encodeURIComponent(repoId)}/concepts/${encodeURIComponent(conceptId)}`,
       { frontmatter: patch }
     );
@@ -118,7 +126,7 @@ const conceptService = {
     try {
       // silent: true — the 404 refusal is an expected, handled outcome (the
       // restored row renders "unavailable"), never a global error toast.
-      const res = await httpService.get('/okf/concepts/resolve-repo', {
+      const res = await apiClient.read('/okf/concepts/resolve-repo', {
         params: { concept_id: conceptId },
         silent: true
       });

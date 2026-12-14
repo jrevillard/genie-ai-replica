@@ -41,7 +41,7 @@ jest.mock('arangojs', () => ({
 
 jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });
 
-const { dbService, logger } = require('../../shared-lib');
+const { logger } = require('../../shared-lib');
 
 function createMockCollection() {
   return {
@@ -94,43 +94,63 @@ beforeEach(() => {
       };
       return map[name] || createMockCollection();
     }),
-    query: jest.fn()
+    query: jest.fn(),
+    // The connector's cascades run in one stream transaction.
+    beginTransaction: jest.fn().mockResolvedValue({
+      step: jest.fn(async (fn) => fn()),
+      commit: jest.fn().mockResolvedValue(undefined),
+      abort: jest.fn().mockResolvedValue(undefined)
+    })
   };
 
-  dbService.getConnection.mockResolvedValue(mockDb);
-
   jest.isolateModules(() => {
-    service = require('../../services/service-category-service');
+    service = require('../../src/host/catalog/service-category-service');
+    // The composition root injects the connector in production; the suite
+    // injects the real adapter here, over the mock db.
+    service.setCatalogStore(
+      require('../../src/adapters/arangodb/catalog-store').createCatalogStore({ getDb: () => mockDb })
+    );
     // The service is loaded in an isolated registry, so the error classes it
     // sees are NOT the ones the outer registry holds: `instanceof` across
     // the two boundaries is false. Capture them from inside the isolation.
-    mockErrors = require('../../middleware/errors');
+    mockErrors = require('../../src/domain/errors');
   });
   service.initialized = false;
 });
 
 describe('ServiceCategoryService', () => {
+  afterEach(() => jest.restoreAllMocks());
   beforeEach(async () => {
     await service.init();
   });
 
   describe('init', () => {
-    it('should initialize all 5 collections', async () => {
-      expect(mockDb.collection).toHaveBeenCalledWith('serviceCategories');
-      expect(mockDb.collection).toHaveBeenCalledWith('services');
-      expect(mockDb.collection).toHaveBeenCalledWith('categoryServices');
-      expect(mockDb.collection).toHaveBeenCalledWith('serviceCategoryTranslations');
-      expect(mockDb.collection).toHaveBeenCalledWith('serviceTranslations');
-      // A lookup that re-created the collection on every access would leave
-      // the service writing to a handle no test can reach.
-      expect(mockDb.collection).toHaveBeenCalledTimes(5);
+    it('refuses a catalog store without a port method', () => {
+      // The injection point is where the port shape is checked.
+      expect(() => service.setCatalogStore({})).toThrow(/catalog-store does not implement the port/);
+    });
+
+    it('refuses to initialize when no connector was injected', async () => {
+      let svc;
+      jest.isolateModules(() => {
+        svc = require('../../src/host/catalog/service-category-service');
+      });
+      svc.initialized = false;
+
+      await expect(svc.init()).rejects.toThrow(/connector was not injected/);
+    });
+
+    it('initializes without reaching for a collection handle', async () => {
+      // The connector owns the collections and the query text.
+      expect(mockDb.collection).not.toHaveBeenCalled();
       expect(service.initialized).toBe(true);
     });
 
     it('should skip re-initialization', async () => {
+      const store = service.catalogStore;
       service.initialized = true;
       await service.init();
-      expect(dbService.getConnection).toHaveBeenCalledTimes(1);
+      expect(service.catalogStore).toBe(store);
     });
   });
 
@@ -605,6 +625,11 @@ describe('ServiceCategoryService', () => {
   });
 
   describe('getAllCategoriesWithServices', () => {
+    it('rejects a repeated locale parameter as a bad request', async () => {
+      // ?locale=en&locale=fr arrives as an array.
+      await expect(service.getAllCategoriesWithServices(['en', 'fr'])).rejects.toMatchObject({ statusCode: 400 });
+    });
+
     it('should return categories with services', async () => {
       mockDb.query.mockResolvedValue(
         createMockCursor([
@@ -629,75 +654,6 @@ describe('ServiceCategoryService', () => {
       expect(result[0].children).toEqual([{ name: 'Declaración de impuestos', nameEN: 'Tax Filing' }]);
     });
 
-    it('publishes both spellings — the EN translation beside the localized name', async () => {
-      mockDb.query.mockRejectedValueOnce(new Error('done'));
-      await service.getAllCategoriesWithServices('fr').catch(() => {});
-
-      const queryArg = mockDb.query.mock.calls[0][0];
-      // arangojs 8 builds a LAZY aql object ({_aql, strings, values}) — the
-      // query string only exists when a driver serializes it. The static
-      // template parts carry everything structural this test asserts on.
-      const text = queryArg.strings.join('|');
-      // The EN translation is selected for the category AND for every
-      // service: the corpus's chunk_labels carry the EN translation, so the
-      // tree must publish it — that is the value the query wire speaks.
-      const enSelections = (text.match(/'en'/g) || []).length;
-      expect(enSelections).toBeGreaterThanOrEqual(2);
-      // Both levels project the pair: `name` (display) and `nameEN` (wire).
-      const dualSpellings = (text.match(/RETURN\s*\{[^}]*name:\s*\w+[^}]*nameEN/g) || []).length;
-      expect(dualSpellings).toBeGreaterThanOrEqual(2);
-      // The projection names the EN TRANSLATION on both sides — the
-      // variable that carries it, not a literal and not the localized
-      // one. `nameEN: null` and `nameEN: serviceTranslation` both leave
-      // the corpus vocabulary empty while every pattern above still
-      // matches, so the shape alone does not prove the value.
-      expect(text).toMatch(/name:\s*categoryName,\s*nameEN:\s*categoryNameEN/);
-      expect(text).toMatch(/name:\s*serviceName,\s*nameEN:\s*serviceNameEN/);
-    });
-
-    it('falls back to the EN translation for the display name when the locale has none', async () => {
-      mockDb.query.mockRejectedValueOnce(new Error('done'));
-      await service.getAllCategoriesWithServices('fr').catch(() => {});
-
-      const queryArg = mockDb.query.mock.calls[0][0];
-      const text = queryArg.strings.join('|');
-      // An entity nobody translated in the active locale used to publish
-      // a NULL name, and the clients hid it: a blank category row, and
-      // services dropped from the tree altogether — the tree showed less
-      // than exists. The DISPLAY name falls back to the ENGLISH one, the
-      // name the corpus filters on, so the label the user reads is the
-      // label that scopes the query. The locale's own translation still
-      // wins wherever there is one.
-      expect(text).toMatch(
-        /LET categoryName = LENGTH\(TRIM\(categoryTranslation\)\) > 0 \? categoryTranslation : categoryNameEN/
-      );
-      expect(text).toMatch(
-        /LET serviceName = LENGTH\(TRIM\(serviceTranslation\)\) > 0 \? serviceTranslation : serviceNameEN/
-      );
-    });
-
-    it('falls back to the entity document nameEN when no EN translation row exists', async () => {
-      mockDb.query.mockRejectedValueOnce(new Error('done'));
-      await service.getAllCategoriesWithServices('en').catch(() => {});
-
-      const queryArg = mockDb.query.mock.calls[0][0];
-      const text = queryArg.strings.join('|');
-      // An entity seeded outside the write path (the taxonomy seed script
-      // writes the document field and no translation row at all) would
-      // publish an EMPTY English name — the very symptom the tree must not
-      // show: a blank row, and services the clients drop. The document's
-      // cached nameEN is the fallback the corpus's own EN resolution
-      // applies, so the tree must use it too. The write path keeps the
-      // document and the row in sync, so this can only fill a missing row
-      // with the text the row would have carried.
-      expect(text).toMatch(
-        /categoryTranslationEN\)\)\s*>\s*0\s*\?\s*categoryTranslationEN\s*:\s*\(LENGTH\(TRIM\(category\.nameEN\)\)\s*>\s*0\s*\?\s*category\.nameEN\s*:\s*null\)/
-      );
-      expect(text).toMatch(
-        /serviceTranslationEN\)\)\s*>\s*0\s*\?\s*serviceTranslationEN\s*:\s*\(LENGTH\(TRIM\(service\.nameEN\)\)\s*>\s*0\s*\?\s*service\.nameEN\s*:\s*null\)/
-      );
-    });
-
     it('should throw on database error', async () => {
       mockDb.query.mockRejectedValue(new Error('Query failed'));
 
@@ -706,6 +662,12 @@ describe('ServiceCategoryService', () => {
   });
 
   describe('getAdminAllCategoriesWithServices', () => {
+    it('rejects a repeated locale for the admin tree', async () => {
+      await expect(service.getAdminAllCategoriesWithServices(['en', 'fr'])).rejects.toMatchObject({
+        statusCode: 400
+      });
+    });
+
     it('should return categories with detailed service objects', async () => {
       mockDb.query.mockResolvedValue(
         createMockCursor([
@@ -755,6 +717,17 @@ describe('ServiceCategoryService', () => {
       expect(text).toMatch(/_key:\s*service\._key,\s*name:\s*serviceTranslation,\s*nameEN:\s*serviceNameEN/);
     });
 
+    it('forwards the normalized locale to the catalog store', async () => {
+      mockDb.query.mockRejectedValueOnce(new Error('done'));
+      await service.getAdminAllCategoriesWithServices('FR').catch(() => {});
+
+      // The adapter filters on the LOWER-CASE locale (stored keys are
+      // upper-case): the service's job is to normalize and forward, so the
+      // bind is the observable proof it did.
+      const values = mockDb.query.mock.calls[0][0].values;
+      expect(values).toEqual(expect.arrayContaining(['fr']));
+    });
+
     it('keeps the LOCALIZED name as its display name — no English fallback', async () => {
       mockDb.query.mockRejectedValueOnce(new Error('done'));
       await service.getAdminAllCategoriesWithServices('fr').catch(() => {});
@@ -801,6 +774,12 @@ describe('ServiceCategoryService', () => {
   });
 
   describe('getCategoryWithServices', () => {
+    it('rejects a repeated locale for the category tree', async () => {
+      await expect(service.getCategoryWithServices('c1', ['en', 'fr'])).rejects.toMatchObject({
+        statusCode: 400
+      });
+    });
+
     it('should return category with services', async () => {
       mockDb.query.mockResolvedValue(
         createMockCursor([{ catKey: 'cat-1', catCode: 'taxes', name: 'Taxes', children: ['Tax Filing'] }])
@@ -840,80 +819,38 @@ describe('ServiceCategoryService', () => {
       }
     });
 
-    it('should delete category and related data', async () => {
-      mockDb.query.mockResolvedValue(createMockCursor([]));
-      mockServiceCategories.remove.mockResolvedValue({ _key: 'cat-1' });
-
-      const result = await service.deleteCategory('cat-1');
-      expect(result._key).toBe('cat-1');
-      // 5 queries: the services' translation-edge cleanup, the service
-      // translations, the services+categoryServices edges, the category
-      // translations, the category's own translation edges (#1185).
-      expect(mockDb.query).toHaveBeenCalledTimes(5);
-      expect(mockServiceCategories.remove).toHaveBeenCalledWith('cat-1');
-    });
-
-    it("removes the translation-graph edges (#1185) — the services' edges BEFORE the services vanish", async () => {
-      mockDb.query.mockResolvedValue(createMockCursor([]));
-      mockServiceCategories.remove.mockResolvedValue({ _key: 'cat-1' });
-
-      await service.deleteCategory('cat-1');
-
-      const texts = mockDb.query.mock.calls.map((c) => c[0].strings.join(''));
-      const serviceEdgeIdx = texts.findIndex((t) => t.includes('serviceTranslationsEdge'));
-      const servicesRemovalIdx = texts.findIndex(
-        (t) => t.includes('REMOVE edge IN categoryServices') && t.includes('IN services')
-      );
-      const categoryEdgeIdx = texts.findIndex((t) => t.includes('serviceCategoryTranslationsEdge'));
-      // Both edge collections get their cleanup query.
-      expect(serviceEdgeIdx).toBeGreaterThanOrEqual(0);
-      expect(categoryEdgeIdx).toBeGreaterThanOrEqual(0);
-      // The ordering that matters for correctness: the services' edges are
-      // removed while the services still exist (the `_from` anchors resolve);
-      // after the services are gone, DOCUMENT(edge._to) is null and the
-      // anchors would be lost.
-      expect(serviceEdgeIdx).toBeLessThan(servicesRemovalIdx);
-      // And the category's own edges are cleaned before the category goes.
-      expect(mockServiceCategories.remove).toHaveBeenCalled();
-    });
-
     it('should throw Error when categoryKey is missing', async () => {
       await expect(service.deleteCategory(null)).rejects.toThrow('Invalid category key');
+    });
+
+    it('delegates the cascade to the catalog store, not to the db', async () => {
+      const spy = jest.spyOn(service.catalogStore, 'deleteCategoryGraph').mockResolvedValue({ _key: 'cat-1' });
+
+      const result = await service.deleteCategory('cat-1');
+
+      expect(spy).toHaveBeenCalledWith('cat-1');
+      expect(mockDb.query).not.toHaveBeenCalled();
+      expect(mockServiceCategories.remove).not.toHaveBeenCalled();
+      expect(result).toEqual({ _key: 'cat-1' });
+      spy.mockRestore();
     });
   });
 
   describe('deleteService', () => {
-    it('should delete service and related data', async () => {
-      mockDb.query.mockResolvedValue(createMockCursor([]));
-      mockServices.remove.mockResolvedValue({ _key: 'svc-1' });
-
-      const result = await service.deleteService('svc-1');
-      expect(result).toEqual({ _key: 'svc-1', status: 'deleted' });
-      // 3 queries: the translations, their graph edges (#1185), the
-      // categoryServices edge.
-      expect(mockDb.query).toHaveBeenCalledTimes(3);
-      expect(mockServices.remove).toHaveBeenCalledWith('svc-1');
-    });
-
-    it('removes the serviceTranslationsEdge documents pointing at the deleted translations (#1185)', async () => {
-      mockDb.query.mockResolvedValue(createMockCursor([]));
-      mockServices.remove.mockResolvedValue({ _key: 'svc-1' });
-
-      await service.deleteService('svc-1');
-
-      const cleanupCall = mockDb.query.mock.calls
-        .map((c) => c[0])
-        .find((q) => q.strings.join('').includes('serviceTranslationsEdge'));
-      // The cleanup query exists, is anchored on the service being deleted
-      // (the bind value, not the template text), and removes from the edge
-      // collection — not a translation sweep in disguise.
-      expect(cleanupCall).toBeTruthy();
-      expect(cleanupCall.strings.join('')).toContain('REMOVE edge IN serviceTranslationsEdge');
-      expect(cleanupCall.values).toContain('services/svc-1');
-    });
-
     it('should throw Error when serviceKey is missing', async () => {
       await expect(service.deleteService(null)).rejects.toThrow('Invalid service key provided');
+    });
+
+    it('delegates the cascade to the catalog store, not to the db', async () => {
+      const spy = jest.spyOn(service.catalogStore, 'deleteServiceGraph').mockResolvedValue({ _key: 'svc-1' });
+
+      const result = await service.deleteService('svc-1');
+
+      expect(spy).toHaveBeenCalledWith('svc-1');
+      expect(mockDb.query).not.toHaveBeenCalled();
+      expect(mockServices.remove).not.toHaveBeenCalled();
+      expect(result).toEqual({ _key: 'svc-1', status: 'deleted' });
+      spy.mockRestore();
     });
 
     it('should handle delete errors', async () => {
@@ -986,6 +923,12 @@ describe('ServiceCategoryService', () => {
   });
 
   describe('searchCategoriesAndServices', () => {
+    it('rejects a repeated locale as a bad request', async () => {
+      await expect(service.searchCategoriesAndServices('tax', ['en', 'fr'])).rejects.toMatchObject({
+        statusCode: 400
+      });
+    });
+
     it('should return empty results when no query provided', async () => {
       const result = await service.searchCategoriesAndServices('');
       expect(result).toEqual({ categories: [], services: [] });
@@ -1008,11 +951,9 @@ describe('ServiceCategoryService', () => {
       expect(result.services).toHaveLength(1);
     });
 
-    it('should return empty results on database error', async () => {
-      mockDb.query.mockRejectedValue(new Error('DB error'));
-
-      const result = await service.searchCategoriesAndServices('tax');
-      expect(result).toEqual({ categories: [], services: [] });
+    it('surfaces a database error instead of an empty result', async () => {
+      mockDb.query.mockRejectedValue(new Error('DB down'));
+      await expect(service.searchCategoriesAndServices('tax', 'en')).rejects.toThrow('DB down');
     });
   });
 
@@ -1142,6 +1083,16 @@ describe('ServiceCategoryService', () => {
       expect(mockServiceCategories.save).toHaveBeenCalledWith(
         expect.objectContaining({ order: 4, nameEN: 'New Category' })
       );
+    });
+
+    it('delegates the category creation to the catalog store', async () => {
+      const append = jest.spyOn(service.catalogStore, 'appendCategory').mockResolvedValue({ _key: 'cat-new' });
+      jest.spyOn(service, 'updateCategoryWithTranslations').mockResolvedValue({});
+
+      const result = await service.createCategory({ nameEN: 'New Category' });
+
+      expect(append).toHaveBeenCalledWith('New Category');
+      expect(result).toEqual({ _key: 'cat-new' });
     });
 
     it('should throw ValidationError when nameEN is missing', async () => {

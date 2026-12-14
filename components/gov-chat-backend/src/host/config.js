@@ -1,0 +1,32 @@
+// config.js — simple configuration with just API endpoints
+const config = {
+  // API configuration
+  api: {
+    baseUrl: process.env.API_BASE_URL || 'http://localhost:3000/api',
+    healthEndpoint: '/health',
+    endpoints: [
+      '/api/me',
+      '/api/queries',
+      '/api/logs',
+      '/api/admin/system-health',
+      '/api/admin/logs',
+      '/api/admin/security-metrics',
+      '/api/analytics/dashboard'
+    ]
+  },
+
+  // Keycloak configuration
+  keycloak: {
+    url: process.env.KEYCLOAK_URL,
+    realm: process.env.KEYCLOAK_REALM,
+    additionalRealms: (() => {
+      try {
+        return JSON.parse(process.env.KEYCLOAK_ADDITIONAL_REALMS || '[]');
+      } catch {
+        return [];
+      }
+    })()
+  }
+};
+
+module.exports = config;

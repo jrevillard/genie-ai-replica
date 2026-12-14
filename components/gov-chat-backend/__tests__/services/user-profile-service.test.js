@@ -18,6 +18,7 @@ jest.mock('fs', () => ({
   existsSync: jest.fn().mockImplementation(() => mockFsTracker.existsResults),
   readdirSync: jest.fn().mockReturnValue([]),
   promises: {
+    mkdir: jest.fn().mockResolvedValue(undefined),
     writeFile: jest.fn().mockResolvedValue(undefined),
     readFile: jest.fn().mockResolvedValue(Buffer.from('filecontent')),
     rm: jest.fn().mockImplementation((...args) => {
@@ -25,12 +26,17 @@ jest.mock('fs', () => ({
       if (mockFsTracker.rmImplementation) {
         return mockFsTracker.rmImplementation(...args);
       }
+      // Like the real fs without force: a missing path rejects ENOENT.
+      if (!mockFsTracker.existsResults) {
+        return Promise.reject(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }));
+      }
       return Promise.resolve();
     })
   }
 }));
 
 jest.mock('path', () => ({
+  ...jest.requireActual('path'),
   join: jest.fn((...parts) => parts.join('/')),
   extname: jest.fn((name) => {
     const dot = name.lastIndexOf('.');
@@ -56,16 +62,7 @@ jest.mock('arangojs', () => ({
   aql: (strings, ...values) => ({ _aql: true, strings, values })
 }));
 
-jest.mock('../../middleware/errors', () => ({
-  NotFoundError: class NotFoundError extends Error {
-    constructor(msg) {
-      super(msg);
-      this.name = 'NotFoundError';
-    }
-  }
-}));
-
-jest.mock('../../services/path-sanitizer', () => ({
+jest.mock('../../src/domain/security/path-sanitizer', () => ({
   sanitizePath: jest.fn((base, name) => `${base}/${name}`)
 }));
 
@@ -114,7 +111,18 @@ beforeEach(() => {
   dbService.getConnection.mockResolvedValue(mockDb);
 
   jest.isolateModules(() => {
-    userProfileService = require('../../services/user-profile-service');
+    userProfileService = require('../../src/host/identity/user-profile-service');
+    // The composition root injects the connectors in production; the suite
+    // injects the real adapters here, over the mock db.
+    userProfileService.setConnectors({
+      fileStore: require('../../src/adapters/local-fs/file-store').createFileStore({
+        uploadDir: userProfileService.uploadDir,
+        logger: require('../../shared-lib').logger
+      }),
+      profileStore: require('../../src/adapters/arangodb/user-profile-store').createUserProfileStore({
+        getDb: () => mockDb
+      })
+    });
   });
   userProfileService.initialized = false;
 });
@@ -141,7 +149,7 @@ describe('UserProfileService', () => {
       const { dbService: ds } = require('../../shared-lib');
       ds.getConnection.mockRejectedValueOnce(new Error('DB down'));
       jest.isolateModules(() => {
-        userProfileService = require('../../services/user-profile-service');
+        userProfileService = require('../../src/host/identity/user-profile-service');
       });
       userProfileService.initialized = false;
       await expect(userProfileService.init()).rejects.toThrow('DB down');
@@ -272,13 +280,21 @@ describe('UserProfileService', () => {
       await userProfileService.deleteUserFiles('user-1');
       expect(mockFsTracker.rmCalls.length).toBe(1);
       expect(mockFsTracker.rmCalls[0][0]).toContain('Uploads/user-1');
-      expect(mockFsTracker.rmCalls[0][1]).toEqual({ recursive: true, force: true });
+      expect(mockFsTracker.rmCalls[0][1]).toEqual({ recursive: true });
     });
 
     it('should do nothing when directory does not exist', async () => {
+      mockFsTracker.rmCalls.length = 0;
       mockFsTracker.existsResults = false;
       await userProfileService.deleteUserFiles('user-1');
-      expect(mockFsTracker.rmCalls.length).toBe(0);
+      // Without force, the rm is attempted once and answers ENOENT: the port
+      // reports removed:false and the service logs no deletion.
+      expect(mockFsTracker.rmCalls.length).toBe(1);
+      // The positive fact: the no-directory branch is taken (a negative-only
+      // assertion would pass vacuously on a renamed event).
+      const { debug, info } = require('../../shared-lib').logger;
+      expect(debug).toHaveBeenCalledWith('UserProfileService.no_user_directory_found', { userKey: 'user-1' });
+      expect(info).not.toHaveBeenCalledWith('UserProfileService.user_directory_deleted', expect.anything());
     });
   });
 
@@ -416,6 +432,18 @@ describe('UserProfileService', () => {
 
       expect(logger.error).not.toHaveBeenCalled();
       expect(logger.warn).toHaveBeenCalled();
+    });
+
+    it('grades a real reset failure as an error with its stack', async () => {
+      const { logger } = require('../../shared-lib');
+      mockDb.query.mockRejectedValueOnce(new Error('connection lost'));
+
+      await expect(userProfileService.resetUserData('u1')).rejects.toThrow('connection lost');
+
+      expect(logger.error).toHaveBeenCalledWith(
+        'UserProfileService.reset_user_data_failed',
+        expect.objectContaining({ error: 'connection lost', stack: expect.any(String) })
+      );
     });
 
     it('should not delete user files and rethrow when the reset query fails', async () => {

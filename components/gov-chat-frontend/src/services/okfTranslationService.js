@@ -19,10 +19,13 @@
  * absorbed by the backend's permanent Redis cache.
  */
 
-import httpService from './httpService';
+import { assertApiClient } from '../ports/api-client';
+import httpApiClient from '../adapters/http';
 
 /** The FAQ constant — see the module doc. */
 export const SOURCE_LANG = 'en';
+
+const apiClient = assertApiClient(httpApiClient, ['create']);
 
 /**
  * Bounded wait per translation call. Concept bodies run two orders larger
@@ -87,7 +90,7 @@ export async function translateConceptBody(repoId, conceptId, markdown, locale) 
   }
   let result;
   try {
-    const res = await httpService.post(
+    const res = await apiClient.create(
       'translate/markdown',
       { markdown, source_lang: SOURCE_LANG, target_lang: locale },
       CALL_OPTIONS
@@ -131,7 +134,7 @@ export async function translateFaq(markdown, locale) {
   if (hit) return { ...hit };
   let result;
   try {
-    const res = await httpService.post(
+    const res = await apiClient.create(
       'translate/markdown',
       { markdown, source_lang: SOURCE_LANG, target_lang: locale },
       CALL_OPTIONS
@@ -178,7 +181,7 @@ export async function translateTitles(titles, locale) {
   if (pending.length > 0) {
     let translated = null;
     try {
-      const res = await httpService.post(
+      const res = await apiClient.create(
         'translate',
         { texts: pending, source_lang: SOURCE_LANG, target_lang: locale },
         CALL_OPTIONS

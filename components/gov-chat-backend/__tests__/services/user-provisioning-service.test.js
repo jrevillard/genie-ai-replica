@@ -1,5 +1,12 @@
 'use strict';
 
+// The CACHE and CONCURRENCY contract: cache hits and revalidation, TTL/epoch
+// behaviour, erasure racing an in-flight provision, the post-UPSERT re-check,
+// and the Keycloak reactivation gate. The base UPSERT/claims-mapping contract
+// lives in the sibling suite __tests__/user-provisioning-service.test.js (a
+// different, lighter harness). Add a case to the suite whose harness can
+// express it; do not replay it in both.
+
 require('../setup-env');
 
 jest.mock('dotenv', () => ({ config: jest.fn() }));
@@ -25,7 +32,7 @@ jest.mock('arangojs', () => ({
 
 // #1438: the reactivation gate consults Keycloak through this helper
 const mockCheckUserStatusInKeycloak = jest.fn();
-jest.mock('../../services/keycloak-auth-service', () => ({
+jest.mock('../../../shared/lib/keycloak-auth-service', () => ({
   checkUserStatusInKeycloak: (...args) => mockCheckUserStatusInKeycloak(...args)
 }));
 
@@ -63,7 +70,15 @@ beforeEach(() => {
   dbService.getConnection.mockResolvedValue(mockDb);
 
   jest.isolateModules(() => {
-    userProvisioningService = require('../../services/user-provisioning-service');
+    userProvisioningService = require('../../src/host/identity/user-provisioning-service');
+    // The composition root injects the connector factories in production;
+    // the suite injects the real adapters here.
+    userProvisioningService.setAdapterFactories({
+      createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
+      createUserDeletionStore: require('../../src/adapters/arangodb/user-deletion-store').createUserDeletionStore,
+      createUserProvisioningStore: require('../../src/adapters/arangodb/user-provisioning-store')
+        .createUserProvisioningStore
+    });
   });
   userProvisioningService._reset();
 });
@@ -1277,7 +1292,13 @@ describe('UserProvisioningService', () => {
 
     it('should not crash initialization when the subscriber cannot be created', async () => {
       jest.isolateModules(() => {
-        userProvisioningService = require('../../services/user-provisioning-service');
+        userProvisioningService = require('../../src/host/identity/user-provisioning-service');
+        userProvisioningService.setAdapterFactories({
+          createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
+          createUserDeletionStore: require('../../src/adapters/arangodb/user-deletion-store').createUserDeletionStore,
+          createUserProvisioningStore: require('../../src/adapters/arangodb/user-provisioning-store')
+            .createUserProvisioningStore
+        });
       });
       userProvisioningService._reset();
       const MockRedisBroken = require('ioredis');

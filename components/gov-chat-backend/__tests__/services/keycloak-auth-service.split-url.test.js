@@ -49,7 +49,7 @@ function loadService(publicUrl) {
     delete process.env.KEYCLOAK_PUBLIC_URL;
   }
   global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => DISCOVERY });
-  return require('../../services/keycloak-auth-service');
+  return require('../../../shared/lib/keycloak-auth-service');
 }
 
 describe('keycloak-auth-service — KEYCLOAK_PUBLIC_URL split-URL alias', () => {

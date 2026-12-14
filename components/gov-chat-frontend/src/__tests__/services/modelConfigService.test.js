@@ -17,12 +17,9 @@
 // produced. The seam has to be pinned where the defect was.
 
 import modelConfigService from '@/services/modelConfigService';
-import httpService from '@/services/httpService';
+import apiClient from '@/adapters/http';
 
-jest.mock('@/services/httpService', () => ({
-  __esModule: true,
-  default: { get: jest.fn(), post: jest.fn(), patch: jest.fn(), delete: jest.fn() }
-}));
+jest.mock('@/adapters/http', () => require('@/__tests__/helpers/httpAdapterMock').createHttpAdapterMock());
 
 const ENVELOPE = {
   configs: [
@@ -35,7 +32,7 @@ const ENVELOPE = {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  httpService.get.mockResolvedValue({ data: ENVELOPE });
+  apiClient.read.mockResolvedValue({ data: ENVELOPE });
 });
 
 describe('modelConfigService.list', () => {
@@ -47,21 +44,21 @@ describe('modelConfigService.list', () => {
   });
 
   it('never loses the env judge when the configuration list is empty', async () => {
-    httpService.get.mockResolvedValue({ data: { configs: [], env_judge: ENVELOPE.env_judge, env_pick: '__env__' } });
+    apiClient.read.mockResolvedValue({ data: { configs: [], env_judge: ENVELOPE.env_judge, env_pick: '__env__' } });
     const out = await modelConfigService.list();
     expect(out.configs).toEqual([]);
     expect(out.env_judge.model).toBe('ibm-granite/granite-4.1-8b');
   });
 
   it('carries the deployment opt-in through — the panel warns on it', async () => {
-    httpService.get.mockResolvedValue({ data: { ...ENVELOPE, deployment_opt_in: false } });
+    apiClient.read.mockResolvedValue({ data: { ...ENVELOPE, deployment_opt_in: false } });
     expect((await modelConfigService.list()).deployment_opt_in).toBe(false);
-    httpService.get.mockResolvedValue({ data: { ...ENVELOPE, deployment_opt_in: true } });
+    apiClient.read.mockResolvedValue({ data: { ...ENVELOPE, deployment_opt_in: true } });
     expect((await modelConfigService.list()).deployment_opt_in).toBe(true);
   });
 
   it('degrades to an empty envelope, never to undefined fields', async () => {
-    httpService.get.mockResolvedValue({});
+    apiClient.read.mockResolvedValue({});
     const out = await modelConfigService.list();
     expect(out).toEqual({ configs: [], env_judge: null, env_pick: null, deployment_opt_in: null });
   });

@@ -542,7 +542,7 @@ const testSuite = [
     expectedSql: `SELECT msg._key AS _key, msg.conversationId AS conversationId FROM messages LET msg = @this WHERE msg._key == :messageId`
   },
 
-  // --- from service-category-service.js (8 tests) ---
+  // --- from src/adapters/arangodb/catalog-store.js (8 tests) ---
   {
     description: '[SCS-1] getCategoryTranslations',
     aql: `FOR trans IN serviceCategoryTranslations FILTER trans.serviceCategoryId == @categoryKey RETURN { lang: LOWER(trans.languageCode), text: trans.translation }`,

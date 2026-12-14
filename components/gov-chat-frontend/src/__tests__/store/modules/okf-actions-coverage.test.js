@@ -1161,7 +1161,7 @@ describe('failure envelopes sweep', () => {
   //
   // Why this is load-bearing: the house HTTP envelope rejects
   // {status, statusText, data, message} with the server's error code at
-  // `data.error` (httpService.handleResponseError). A 409 CONCEPT_TOO_LARGE
+  // `data.error` (apiClient.handleResponseError). A 409 CONCEPT_TOO_LARGE
   // arrives carrying the size, the ceiling and the remedy. Flattened to
   // PATCH_FAILED, that message is lost and the editor can only say "retry" —
   // advice that cannot work, because retrying an over-ceiling save fails

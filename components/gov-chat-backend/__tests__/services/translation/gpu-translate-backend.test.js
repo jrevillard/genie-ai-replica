@@ -15,7 +15,7 @@ jest.mock(
 
 const http = require('http');
 const https = require('https');
-const GpuTranslateBackend = require('../../../services/translation/gpu-translate-backend');
+const GpuTranslateBackend = require('../../../src/adapters/vllm/translation');
 
 describe('GpuTranslateBackend translation', () => {
   let backend;
@@ -306,7 +306,7 @@ describe('GpuTranslateBackend startup probe', () => {
     });
     let instance;
     jest.isolateModules(() => {
-      instance = new (require('../../../services/translation/gpu-translate-backend'))();
+      instance = new (require('../../../src/adapters/vllm/translation'))();
     });
     return instance;
   };
@@ -408,7 +408,7 @@ describe('GpuTranslateBackend endpoint addressing', () => {
     let instance;
     jest.isolateModules(() => {
       process.env.VLLM_API_KEY = 'test-key-123';
-      instance = new (require('../../../services/translation/gpu-translate-backend'))();
+      instance = new (require('../../../src/adapters/vllm/translation'))();
     });
     return instance;
   };

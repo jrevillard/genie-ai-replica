@@ -1,6 +1,9 @@
 // src/services/chatbotService.js - Chatbot Service
-import httpService from './httpService';
+import { assertApiClient } from '../ports/api-client';
+import httpApiClient from '../adapters/http';
 import keycloakAuthService from './keycloakAuthService';
+
+const apiClient = assertApiClient(httpApiClient, ['amend', 'create', 'urlFor']);
 
 // The one thumb→rating mapping. The dialog's thumbs and the answer card's
 // inline thumbs are the same gesture and must reach analytics as the same
@@ -17,7 +20,7 @@ export default {
     try {
       const startTime = Date.now();
 
-      const response = await httpService.post('queries', {
+      const response = await apiClient.create('queries', {
         ...queryData,
         timestamp: new Date().toISOString()
       });
@@ -55,7 +58,7 @@ export default {
    */
   submitQueryStream(queryData, callbacks) {
     const controller = new AbortController();
-    const baseUrl = window.APP_CONFIG?.apiUrl || process.env.VUE_APP_API_URL || 'http://localhost:3000/api';
+    const baseUrl = apiClient.urlFor('');
     const token = keycloakAuthService.getAccessToken();
     const url = `${baseUrl}/queries/stream`;
 
@@ -89,7 +92,7 @@ export default {
     };
 
     // #1820 (dead SSO session on the chat surface): the stream rides native
-    // fetch, not the axios instance — its 401s never reach httpService's
+    // fetch, not the axios instance — its 401s never reach the http adapter's
     // 401→refresh→escalate interceptor, so a session past its wall surfaced
     // as endless processing errors with no login bounce. The same contract,
     // applied here: ONE silent refresh on a 401, one retried stream, then
@@ -247,7 +250,7 @@ export default {
    */
   async updateQueryResponseTime(queryId, responseTime) {
     try {
-      const response = await httpService.patch(`queries/${queryId}/responsetime`, {
+      const response = await apiClient.amend(`queries/${queryId}/responsetime`, {
         responseTime
       });
       return response.data;
@@ -265,7 +268,7 @@ export default {
    */
   async markQueryAsAnswered(queryId, responseTime) {
     try {
-      const response = await httpService.patch(`queries/${queryId}/answered`, {
+      const response = await apiClient.amend(`queries/${queryId}/answered`, {
         responseTime
       });
       return response.data;
@@ -283,7 +286,7 @@ export default {
    */
   async submitFeedback(queryId, feedback) {
     try {
-      const response = await httpService.post(`queries/${queryId}/feedback`, feedback);
+      const response = await apiClient.create(`queries/${queryId}/feedback`, feedback);
       return response.data;
     } catch (error) {
       console.error('Error submitting feedback:', error);

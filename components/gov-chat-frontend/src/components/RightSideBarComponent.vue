@@ -192,6 +192,7 @@ import {
 } from '../utils/document-opener.js';
 import { isOkfConceptSource, okfConceptBadge, canBrowseSource } from '../utils/okfCitation.js';
 import notificationService from '../services/notificationService';
+import faqService from '../services/faqService';
 import DsStateDisplay from './ds/StateDisplay.vue';
 import { Files, FileText, HelpCircle, ChevronUp, ChevronDown, Languages, ExternalLink, Library } from '@lucide/vue';
 import DsCard from './ds/Card.vue';
@@ -301,11 +302,7 @@ export default {
       this.faqTranslationFailed = false;
 
       try {
-        const response = await fetch('/FAQ.md');
-        if (!response.ok) {
-          throw new Error('FAQ.md not found');
-        }
-        let markdown = await response.text();
+        let markdown = await faqService.loadFaqMarkdown();
 
         if (this.currentLocale !== 'en') {
           const translated = await this.translateMarkdown(markdown);

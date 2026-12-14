@@ -22,7 +22,7 @@ jest.mock('arangojs', () => ({
   aql: (strings, ...values) => ({ _aql: true, strings, values })
 }));
 
-jest.mock('../../services/service-category-service', () => ({
+jest.mock('../../src/host/catalog/service-category-service', () => ({
   init: jest.fn().mockResolvedValue(undefined),
   getAllCategoriesWithServices: jest.fn().mockResolvedValue([]),
   getCategoryTranslations: jest.fn().mockResolvedValue([])
@@ -83,7 +83,12 @@ beforeEach(() => {
   dbService.getConnection.mockResolvedValue(mockDb);
 
   jest.isolateModules(() => {
-    analyticsService = require('../../services/analytics-service');
+    analyticsService = require('../../src/host/admin/analytics-service');
+    // The composition root injects the connectors in production; the suite
+    // injects the real adapters here, over the mock db.
+    analyticsService.setAnalyticsStore(
+      require('../../src/adapters/arangodb/analytics-store').createAnalyticsStore({ getDb: () => mockDb })
+    );
   });
   analyticsService.initialized = false;
 });
@@ -94,13 +99,9 @@ describe('AnalyticsService', () => {
   });
 
   describe('init', () => {
-    it('should initialize all collections', async () => {
+    it('should initialize the collections it reads', async () => {
       expect(mockDb.collection).toHaveBeenCalledWith('analytics');
       expect(mockDb.collection).toHaveBeenCalledWith('events');
-      expect(mockDb.collection).toHaveBeenCalledWith('queries');
-      expect(mockDb.collection).toHaveBeenCalledWith('users');
-      expect(mockDb.collection).toHaveBeenCalledWith('sessions');
-      expect(mockDb.collection).toHaveBeenCalledWith('serviceCategories');
       expect(analyticsService.initialized).toBe(true);
     });
 
@@ -115,7 +116,7 @@ describe('AnalyticsService', () => {
       const { dbService: ds } = require('../../shared-lib');
       ds.getConnection.mockRejectedValueOnce(new Error('DB down'));
       jest.isolateModules(() => {
-        analyticsService = require('../../services/analytics-service');
+        analyticsService = require('../../src/host/admin/analytics-service');
       });
       analyticsService.initialized = false;
       await expect(analyticsService.init()).rejects.toThrow('DB down');

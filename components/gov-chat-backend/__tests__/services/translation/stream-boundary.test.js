@@ -1,4 +1,4 @@
-const { extractCommittableUnit, lastBoundaryEnd } = require('../../../services/translation/stream-boundary');
+const { extractCommittableUnit, lastBoundaryEnd } = require('../../../src/domain/translation/stream-boundary');
 
 describe('stream-boundary', () => {
   describe('lastBoundaryEnd', () => {

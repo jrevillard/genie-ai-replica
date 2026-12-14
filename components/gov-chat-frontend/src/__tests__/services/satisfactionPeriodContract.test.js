@@ -12,7 +12,7 @@ const path = require('path');
 const { SATISFACTION_PERIOD_KEYS } = require('../../utils/satisfactionPeriods.js');
 const {
   SATISFACTION_PERIOD_KEYS: BACKEND_PERIOD_KEYS
-} = require('../../../../gov-chat-backend/constants/satisfaction-periods.js');
+} = require('../../../../gov-chat-backend/src/domain/analytics/satisfaction-periods.js');
 
 const localesDir = path.resolve(__dirname, '../../i18n/locales');
 

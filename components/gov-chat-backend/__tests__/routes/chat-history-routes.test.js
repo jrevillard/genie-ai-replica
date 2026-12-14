@@ -5,28 +5,35 @@ require('../setup-env');
 jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });
 jest.mock('../../shared-lib/validation-utils', () => require('../mocks/shared-lib'), { virtual: true });
 
-jest.mock('../../services/keycloak-auth-service', () => ({
-  verifyToken: jest.fn(),
-  checkUserStatusInKeycloak: jest.fn()
-}));
+// Mock the token-verifier connector (used by the auth middleware)
+jest.mock('../../src/adapters/keycloak/token-verifier', () => {
+  const verifier = {
+    verify: jest.fn(),
+    acceptedIssuers: jest.fn().mockReturnValue([]),
+    checkAccountStatus: jest.fn()
+  };
+  return { createTokenVerifier: () => verifier };
+});
 
-jest.mock('../../services/user-provisioning-service', () => ({
+jest.mock('../../src/host/identity/user-provisioning-service', () => ({
   provisionUser: jest.fn(),
   initialize: jest.fn(),
   markUserAsDeleted: jest.fn()
 }));
 
-jest.mock('../../services/session-service', () => ({
+jest.mock('../../src/host/identity/session-service', () => ({
   getUserSessions: jest.fn(),
   endSession: jest.fn(),
   createSession: jest.fn()
 }));
 
-jest.mock('../../services/chat-history-service', () => {
+jest.mock('../../src/host/chat/history/chat-history-service', () => {
   return {
     getUserConversations: jest.fn(),
     createConversation: jest.fn(),
     getConversation: jest.fn(),
+    assertConversationAccess: jest.fn(),
+    assertFolderAccess: jest.fn(),
     updateConversation: jest.fn(),
     deleteConversation: jest.fn(),
     getConversationMessages: jest.fn(),
@@ -40,6 +47,7 @@ jest.mock('../../services/chat-history-service', () => {
     getRecentConversations: jest.fn(),
     getUserConversationStats: jest.fn(),
     getUserFolders: jest.fn(),
+    countUserFolders: jest.fn(),
     createFolder: jest.fn(),
     getFolder: jest.fn(),
     updateFolder: jest.fn(),
@@ -55,7 +63,7 @@ jest.mock('../../services/chat-history-service', () => {
   };
 });
 
-jest.mock('../../services/query-service', () => ({}));
+jest.mock('../../src/host/chat/query-service', () => ({}));
 
 jest.mock(
   'swagger-jsdoc',
@@ -77,18 +85,18 @@ jest.mock(
   { virtual: true }
 );
 
-jest.mock('../../services/user-profile-service', () => ({}));
-jest.mock('../../services/admin-dashboard-service', () => ({}));
-jest.mock('../../services/analytics-service', () => ({}));
-jest.mock('../../services/service-category-service', () => ({}));
-jest.mock('../../services/logs-service', () => ({}));
-jest.mock('../../services/database-operations-service', () => ({}));
-jest.mock('../../services/weather-service', () => ({}));
-jest.mock('../../services/security-scan-service', () => ({}));
-jest.mock('../../services/translation-service', () => ({}));
+jest.mock('../../src/host/identity/user-profile-service', () => ({}));
+jest.mock('../../src/host/admin/analytics-service', () => ({}));
+jest.mock('../../src/host/catalog/service-category-service', () => ({}));
+jest.mock('../../src/host/admin/logs-service', () => ({}));
+jest.mock('../../src/host/weather/weather-service', () => ({}));
+jest.mock('../../src/host/admin/admin-dashboard-service', () => ({}));
+jest.mock('../../src/host/admin/database-operations-service', () => ({}));
+jest.mock('../../src/host/chat/translation-service', () => ({}));
+jest.mock('../../src/host/admin/security-scan-service', () => ({}));
 
 jest.mock(
-  '../../controllers/analyticsController',
+  '../../src/host/http/controllers/analyticsController',
   () =>
     function () {
       return {};
@@ -103,14 +111,15 @@ afterAll(() => {
   process.exit = originalExit;
 });
 
-const { createApp } = require('../../index');
+const { createApp } = require('../../src/host/main');
 const request = require('supertest');
 const { createValidToken } = require('../fixtures/tokens');
 const { createMockUser } = require('../fixtures/users');
 
-const keycloakAuthService = require('../../services/keycloak-auth-service');
-const userProvisioningService = require('../../services/user-provisioning-service');
-const chatHistoryService = require('../../services/chat-history-service');
+const tokenVerifier = require('../../src/adapters/keycloak/token-verifier').createTokenVerifier();
+require('../../src/host/http/middleware/keycloak-auth-middleware').setTokenVerifier(tokenVerifier);
+const userProvisioningService = require('../../src/host/identity/user-provisioning-service');
+const chatHistoryService = require('../../src/host/chat/history/chat-history-service');
 
 const mockUser = createMockUser();
 const validToken = createValidToken();
@@ -122,13 +131,13 @@ beforeAll(() => {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  keycloakAuthService.verifyToken.mockResolvedValue({
+  tokenVerifier.verify.mockResolvedValue({
     sub: 'user-123',
     iss: 'http://localhost:8080/realms/genie',
     iss_sub: 'http://localhost:8080/realms/genie#user-123',
     realm_access: { roles: ['user'] }
   });
-  keycloakAuthService.checkUserStatusInKeycloak.mockResolvedValue(null);
+  tokenVerifier.checkAccountStatus.mockResolvedValue(null);
   userProvisioningService.provisionUser.mockResolvedValue(mockUser);
 });
 
@@ -159,6 +168,36 @@ describe('Auth guard (DW-119)', () => {
     expect(response.status).toBe(401);
   });
 
+  it('should return the created conversation document on POST /api/chat/conversations', async () => {
+    chatHistoryService.createConversation.mockResolvedValue({
+      _key: 'c-1',
+      title: 'Test',
+      messageCount: 0,
+      created: '2026-01-01T00:00:00.000Z'
+    });
+
+    const response = await authPost('/api/chat/conversations', { title: 'Test' });
+
+    expect(response.status).toBe(201);
+    // The frontend renders the created chat from this body: metadata only
+    // would blank it.
+    expect(response.body).toMatchObject({ _key: 'c-1', title: 'Test', messageCount: 0 });
+  });
+
+  it('should count the initial message in the created conversation', async () => {
+    chatHistoryService.createConversation.mockResolvedValue({ _key: 'c-1', title: 'Test', messageCount: 0 });
+    chatHistoryService.addMessage.mockResolvedValue({ _key: 'm-1' });
+
+    const response = await authPost('/api/chat/conversations', { title: 'Test', initialMessage: 'hello' });
+
+    expect(response.status).toBe(201);
+    expect(chatHistoryService.addMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'c-1', content: 'hello', sender: 'user' })
+    );
+    // The client renders this body: a stored message must not read as empty.
+    expect(response.body.messageCount).toBe(1);
+  });
+
   it('should return 401 on GET /api/chat/folders without token', async () => {
     const response = await request(app).get('/api/chat/folders');
     expect(response.status).toBe(401);
@@ -174,6 +213,73 @@ describe('Auth guard (DW-119)', () => {
   it('should return 401 on DELETE /api/chat/folders/:folderId without token', async () => {
     const response = await request(app).delete('/api/chat/folders/folder-1');
     expect(response.status).toBe(401);
+  });
+});
+
+// ============================================================
+// GET /api/chat/conversations/:conversationId
+// ============================================================
+describe('GET /api/chat/conversations/:conversationId', () => {
+  it('should pass the caller key to the ownership-checked read', async () => {
+    chatHistoryService.getConversation.mockResolvedValue({ _key: 'conv-1', messages: [] });
+
+    const response = await authGet('/api/chat/conversations/conv-1');
+
+    expect(response.status).toBe(200);
+    expect(chatHistoryService.getConversation).toHaveBeenCalledWith('conv-1', mockUser._key);
+  });
+
+  it('should answer 404 when the conversation does not exist', async () => {
+    const { NotFoundError } = require('../../src/domain/errors');
+    chatHistoryService.getConversation.mockRejectedValue(new NotFoundError('Conversation missing not found'));
+
+    const response = await authGet('/api/chat/conversations/missing');
+
+    expect(response.status).toBe(404);
+  });
+});
+
+// ============================================================
+// GET /api/chat/conversations/:conversationId/messages
+// ============================================================
+describe('GET /api/chat/conversations/:conversationId/messages', () => {
+  it('should pass the caller key to the ownership-checked read', async () => {
+    chatHistoryService.getConversationMessages.mockResolvedValue({ messages: [], pagination: {} });
+
+    const response = await authGet('/api/chat/conversations/conv-1/messages');
+
+    expect(response.status).toBe(200);
+    expect(chatHistoryService.getConversationMessages).toHaveBeenCalledWith(
+      'conv-1',
+      expect.any(Object),
+      mockUser._key
+    );
+  });
+});
+
+// ============================================================
+// POST /api/chat/conversations/:conversationId/messages
+// ============================================================
+describe('POST /api/chat/conversations/:conversationId/messages', () => {
+  it('should append a message for a caller with an edge on the conversation', async () => {
+    chatHistoryService.assertConversationAccess.mockResolvedValue(undefined);
+    chatHistoryService.addMessage.mockResolvedValue({ _key: 'm-1' });
+
+    const response = await authPost('/api/chat/conversations/conv-1/messages', { content: 'hi', sender: 'user' });
+
+    expect(response.status).toBe(201);
+    expect(chatHistoryService.assertConversationAccess).toHaveBeenCalledWith('conv-1', mockUser._key);
+    expect(chatHistoryService.addMessage).toHaveBeenCalled();
+  });
+
+  it('should answer 404 and not append when the caller has no edge', async () => {
+    const { NotFoundError } = require('../../src/domain/errors');
+    chatHistoryService.assertConversationAccess.mockRejectedValue(new NotFoundError('Conversation conv-1 not found'));
+
+    const response = await authPost('/api/chat/conversations/conv-1/messages', { content: 'hi', sender: 'user' });
+
+    expect(response.status).toBe(404);
+    expect(chatHistoryService.addMessage).not.toHaveBeenCalled();
   });
 });
 
@@ -210,6 +316,16 @@ describe('PATCH /api/chat/conversations/:conversationId', () => {
 
     const response = await authPatch('/api/chat/conversations/conv-1', { title: 'X' });
     expect(response.status).toBe(500);
+  });
+
+  it('should answer 400 for a patch with no accepted field', async () => {
+    const { ValidationError } = require('../../src/domain/errors');
+    chatHistoryService.updateConversation.mockRejectedValue(new ValidationError('No valid fields to update'));
+
+    const response = await authPatch('/api/chat/conversations/conv-1', {});
+
+    expect(response.status).toBe(400);
+    expect(response.body.message).toContain('No valid fields');
   });
 });
 
@@ -296,7 +412,7 @@ describe('GET /api/chat/folders', () => {
 // ============================================================
 describe('POST /api/chat/folders', () => {
   it('should create folder and return 201', async () => {
-    chatHistoryService.getUserFolders.mockResolvedValue([]);
+    chatHistoryService.countUserFolders.mockResolvedValue(0);
     chatHistoryService.createFolder.mockResolvedValue({ _key: 'f-1', name: 'New Folder' });
 
     const response = await authPost('/api/chat/folders', { name: 'New Folder' });
@@ -308,6 +424,20 @@ describe('POST /api/chat/folders', () => {
         name: 'New Folder'
       })
     );
+  });
+
+  it('derives the next order from a count, not the whole folder list', async () => {
+    chatHistoryService.countUserFolders.mockResolvedValue(3);
+    chatHistoryService.createFolder.mockResolvedValue({ _key: 'f-4' });
+
+    await authPost('/api/chat/folders', { name: 'Fourth' });
+
+    expect(chatHistoryService.countUserFolders).toHaveBeenCalledWith(
+      mockUser.iss_sub,
+      expect.objectContaining({ parentFolderId: null, userKey: mockUser._key })
+    );
+    expect(chatHistoryService.getUserFolders).not.toHaveBeenCalled();
+    expect(chatHistoryService.createFolder).toHaveBeenCalledWith(expect.objectContaining({ order: 3 }));
   });
 
   it('should return 400 when name is missing', async () => {
@@ -364,6 +494,7 @@ describe('GET /api/chat/folders/:folderId', () => {
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ _key: 'f-1', name: 'Docs' });
+    expect(chatHistoryService.getFolder).toHaveBeenCalledWith('f-1', mockUser._key);
   });
 
   it('should return 404 when folder not found', async () => {
@@ -387,7 +518,8 @@ describe('PATCH /api/chat/folders/:folderId', () => {
     expect(response.status).toBe(200);
     expect(chatHistoryService.updateFolder).toHaveBeenCalledWith(
       'f-1',
-      expect.objectContaining({ name: 'Updated', userId: mockUser.iss_sub })
+      expect.objectContaining({ name: 'Updated', userId: mockUser.iss_sub }),
+      mockUser._key
     );
   });
 

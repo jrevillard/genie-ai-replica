@@ -20,7 +20,7 @@ jest.mock(
 );
 
 // Mock keycloak middleware (imported by index.js)
-jest.mock('../middleware/keycloak-auth-middleware', () => ({
+jest.mock('../src/host/http/middleware/keycloak-auth-middleware', () => ({
   keycloakAuthMiddleware: { authenticate: (req, res, next) => next() }
 }));
 
@@ -50,21 +50,21 @@ const createMockServices = () => ({
   translationService: {}
 });
 
-jest.mock('../services/user-profile-service', () => ({}));
-jest.mock('../services/admin-dashboard-service', () => ({}));
-jest.mock('../services/analytics-service', () => ({}));
-jest.mock('../services/query-service', () => ({}));
-jest.mock('../services/chat-history-service', () => ({}));
-jest.mock('../services/service-category-service', () => ({}));
-jest.mock('../services/logs-service', () => ({}));
-jest.mock('../services/database-operations-service', () => ({}));
-jest.mock('../services/weather-service', () => ({}));
-jest.mock('../services/security-scan-service', () => ({}));
-jest.mock('../services/translation-service', () => ({}));
-jest.mock('../services/user-provisioning-service', () => ({ initialize: jest.fn() }));
+jest.mock('../src/host/identity/user-profile-service', () => ({}));
+jest.mock('../src/host/admin/analytics-service', () => ({}));
+jest.mock('../src/host/admin/admin-dashboard-service', () => ({}));
+jest.mock('../src/host/chat/query-service', () => ({}));
+jest.mock('../src/host/catalog/service-category-service', () => ({}));
+jest.mock('../src/host/admin/logs-service', () => ({}));
+jest.mock('../src/host/weather/weather-service', () => ({}));
+jest.mock('../src/host/admin/database-operations-service', () => ({}));
+jest.mock('../src/host/chat/translation-service', () => ({}));
+jest.mock('../src/host/identity/user-provisioning-service', () => ({ initialize: jest.fn() }));
+jest.mock('../src/host/admin/security-scan-service', () => ({}));
+jest.mock('../src/host/chat/history/chat-history-service', () => ({}));
 
 // Mock analytics controller (required by analytics-routes factory)
-jest.mock('../controllers/analyticsController', () => {
+jest.mock('../src/host/http/controllers/analyticsController', () => {
   return function () {
     return {};
   };
@@ -79,7 +79,7 @@ afterAll(() => {
   process.exit = originalExit;
 });
 
-const { createApp } = require('../index');
+const { createApp } = require('../src/host/main');
 const request = require('supertest');
 
 describe('createApp', () => {
@@ -169,7 +169,7 @@ describe('createApp', () => {
 
   describe('AC5f: import does not start server', () => {
     it('should not call app.listen() when index.js is imported', () => {
-      // If require('../index') had started the server, Jest would hang or crash.
+      // If require('../src/host/main') had started the server, Jest would hang or crash.
       // The fact that this test suite runs at all proves no server was started
       // during import (require.main === module guard prevents auto-start).
       expect(typeof createApp).toBe('function');

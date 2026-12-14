@@ -16,7 +16,7 @@ jest.mock(
   { virtual: true }
 );
 
-const TranslationService = require('../../../services/translation-service');
+const TranslationService = require('../../../src/host/chat/translation-service');
 
 // The service is a singleton: the tests put their own backend on it and
 // restore it afterwards.

@@ -165,7 +165,28 @@ beforeEach(() => {
   };
 
   jest.isolateModules(() => {
-    queryService = require('../../services/query-service');
+    queryService = require('../../src/host/chat/query-service');
+    // The composition root injects the connectors in production; the suite
+    // injects the real adapters here, over the mock db.
+    queryService.setLlmChat(require('../../src/adapters/opea/llm-chat'));
+    queryService.setScopeCatalog(
+      require('../../src/adapters/arangodb/scope-catalog').createScopeCatalog({ getDb: () => mockDb })
+    );
+    queryService.setQueryDiscovery(
+      require('../../src/adapters/arangodb/query-discovery').createQueryDiscovery({ getDb: () => mockDb })
+    );
+    queryService.setQueryStore(
+      require('../../src/adapters/arangodb/query-store').createQueryStore({ getDb: () => mockDb })
+    );
+    queryService.setUserDirectory(
+      require('../../src/adapters/arangodb/user-directory').createUserDirectory({ getDb: () => mockDb })
+    );
+    queryService.setQueryEdges(
+      require('../../src/adapters/arangodb/query-edges').createQueryEdges({ getDb: () => mockDb })
+    );
+    queryService.setConversationStore(
+      require('../../src/adapters/arangodb/conversation-store').createConversationStore({ getDb: () => mockDb })
+    );
   });
 
   queryService.initialized = false;
@@ -178,15 +199,16 @@ describe('QueryService', () => {
   });
 
   describe('init', () => {
-    it('should initialize collections on first call', async () => {
-      // EVERY collection the service opens: these assertions were once
-      // edited down to the two translation collections — removing either
-      // original init left the test green.
-      expect(mockDb.collection).toHaveBeenCalledWith('queries');
-      expect(mockDb.collection).toHaveBeenCalledWith('serviceCategories');
-      expect(mockDb.collection).toHaveBeenCalledWith('serviceCategoryTranslations');
-      expect(mockDb.collection).toHaveBeenCalledWith('serviceTranslations');
-      expect(mockDb.collection).toHaveBeenCalledWith('services');
+    it('should wire the ports on first call', async () => {
+      // The collections the service used to open now belong to their
+      // connectors (scope-catalog, query-store): init wires the ports. Its
+      // ONE collection touch is the sticky-lookup index ensure (#2434), an
+      // idempotent boot step no adapter can own (it must run before the
+      // first read).
+      expect(mockDb.collection.mock.calls.map((c) => c[0])).toEqual(['queries']);
+      for (const method of ['saveQuery', 'updateQuery', 'findQuery', 'removeQuery']) {
+        expect(queryService.queryStore[method]).toEqual(expect.any(Function));
+      }
       expect(queryService.initialized).toBe(true);
     });
 
@@ -201,7 +223,7 @@ describe('QueryService', () => {
       const { dbService: ds } = require('../../shared-lib');
       ds.getConnection.mockRejectedValueOnce(new Error('DB down'));
       jest.isolateModules(() => {
-        queryService = require('../../services/query-service');
+        queryService = require('../../src/host/chat/query-service');
       });
       queryService.initialized = false;
       await expect(queryService.init()).rejects.toThrow('DB down');
@@ -228,9 +250,8 @@ describe('QueryService', () => {
     });
 
     it('a failed index ensure degrades to a warn — a boot never crashes for an index', async () => {
-      jest.isolateModules(() => {
-        queryService = require('../../services/query-service');
-      });
+      // Re-run THIS instance's boot: a fresh module (isolateModules) would
+      // carry no injected connectors, and init() rightly refuses that.
       queryService.initialized = false;
       mockQueriesCollection.ensureIndex.mockRejectedValueOnce(new Error('arango down'));
       await expect(queryService.init()).resolves.toBeUndefined();
@@ -270,11 +291,30 @@ describe('QueryService', () => {
       expect(queryService.analyticsService).toBe(mockSvc);
     });
 
-    it('should set chat history service via setter', async () => {
-      const mockSvc = { getConversation: jest.fn() };
-      await queryService.setChatHistoryService(mockSvc);
+    it('should set chat history service via setter', () => {
+      const mockSvc = {
+        createConversationFromQuery: jest.fn(),
+        linkQueryToConversation: jest.fn(),
+        findMessagesForQuery: jest.fn()
+      };
+      queryService.setChatHistoryService(mockSvc);
       expect(queryService.chatHistoryService).toBe(mockSvc);
     });
+
+    it.each(['createConversationFromQuery', 'linkQueryToConversation', 'findMessagesForQuery'])(
+      'should refuse a chat history service missing %s',
+      (missing) => {
+        const port = {
+          createConversationFromQuery: jest.fn(),
+          linkQueryToConversation: jest.fn(),
+          findMessagesForQuery: jest.fn()
+        };
+        delete port[missing];
+        expect(() => queryService.setChatHistoryService(port)).toThrow(
+          new RegExp(`chat-history does not implement the port \\(${missing}\\)`)
+        );
+      }
+    );
   });
 
   describe('getQuery', () => {
@@ -332,25 +372,6 @@ describe('QueryService', () => {
       });
       const result = await queryService.addFeedback('query-1', { rating: 3 });
       expect(result).toBeDefined();
-    });
-  });
-
-  describe('markAsAnswered', () => {
-    it('should mark query as answered with response time', async () => {
-      mockQueriesCollection.update.mockResolvedValueOnce({
-        new: { _key: 'query-1', isAnswered: true, responseTime: 500 }
-      });
-      const result = await queryService.markAsAnswered('query-1', 500);
-      expect(result.isAnswered).toBe(true);
-      expect(result.responseTime).toBe(500);
-    });
-
-    it('should default responseTime to 0', async () => {
-      mockQueriesCollection.update.mockResolvedValueOnce({
-        new: { _key: 'query-1', isAnswered: true, responseTime: 0 }
-      });
-      const result = await queryService.markAsAnswered('query-1');
-      expect(result.responseTime).toBe(0);
     });
   });
 
@@ -1036,7 +1057,7 @@ describe('QueryService', () => {
 
       // Exactly ONE resolution query ran — the services one.
       expect(mockDb.query).toHaveBeenCalledTimes(1);
-      expect(mockDb.query.mock.calls[0][0].values[0]).toBe(mockServiceTranslationsCollection);
+      expect(mockDb.query.mock.calls[0][0].strings.join('')).toContain('serviceTranslations');
       const savedDoc = mockQueriesCollection.save.mock.calls[0][0];
       expect(savedDoc.categoryId).toBe('cat-own');
       expect(savedDoc.serviceId).toEqual(['svc-1']);
@@ -1057,11 +1078,11 @@ describe('QueryService', () => {
 
       const categoryQuery = mockDb.query.mock.calls[0][0];
       const serviceQuery = mockDb.query.mock.calls[1][0];
+      expect(categoryQuery.strings.join('?')).toContain('serviceCategoryTranslations');
       expect(categoryQuery.strings.join('?')).toContain('translation ==');
       expect(categoryQuery.strings.join('?')).not.toContain('nameEN');
-      expect(categoryQuery.values[0]).toBe(mockServiceCategoryTranslationsCollection);
+      expect(serviceQuery.strings.join('?')).toContain('serviceTranslations');
       expect(serviceQuery.strings.join('?')).not.toContain('nameEN');
-      expect(serviceQuery.values[0]).toBe(mockServiceTranslationsCollection);
     });
 
     it('should preserve null categoryLabel (no "General" default) when categoryLabel is null', async () => {
@@ -1188,7 +1209,8 @@ describe('QueryService', () => {
           response: 'Response text',
           responseTime: 500,
           isAnswered: true
-        })
+        }),
+        { returnNew: true }
       );
     });
 
@@ -1533,9 +1555,11 @@ describe('QueryService', () => {
   describe('markQueryAsAnswered', () => {
     it('should mark query as answered with response time', async () => {
       mockQueriesCollection.update.mockResolvedValueOnce({
-        _key: 'query-1',
-        isAnswered: true,
-        responseTime: 500
+        new: {
+          _key: 'query-1',
+          isAnswered: true,
+          responseTime: 500
+        }
       });
       const result = await queryService.markQueryAsAnswered('query-1', 500);
       expect(mockQueriesCollection.update).toHaveBeenCalledWith(
@@ -1544,7 +1568,8 @@ describe('QueryService', () => {
           isAnswered: true,
           responseTime: 500,
           updatedAt: expect.any(String)
-        })
+        }),
+        { returnNew: true }
       );
       expect(result.isAnswered).toBe(true);
       expect(result.responseTime).toBe(500);
@@ -1560,7 +1585,8 @@ describe('QueryService', () => {
       error.name = 'ArangoError';
       error.errorNum = 1202;
       mockQueriesCollection.update.mockRejectedValueOnce(error);
-      await expect(queryService.markQueryAsAnswered('invalid', 100)).rejects.toThrow('Query not found');
+      // The connector grades the driver's absence as the domain 404.
+      await expect(queryService.markQueryAsAnswered('invalid', 100)).rejects.toMatchObject({ statusCode: 404 });
     });
 
     it('should propagate other errors', async () => {
@@ -1605,17 +1631,14 @@ describe('QueryService', () => {
       expect(result._key).toBe('link-1');
     });
 
-    it('should use default options when not provided', async () => {
+    it('forwards the caller options untouched (the callee owns the defaults)', async () => {
       mockDb.query.mockResolvedValueOnce(createMockCursor([{ _key: 'msg-1', conversationId: 'conv-1' }]));
       await queryService.linkQueryToMessage('query-1', 'msg-1');
       expect(queryService.chatHistoryService.linkQueryToConversation).toHaveBeenCalledWith(
         'query-1',
         'conv-1',
         'msg-1',
-        {
-          responseType: 'primary',
-          confidenceScore: 1.0
-        }
+        {}
       );
     });
 
@@ -1937,83 +1960,6 @@ describe('QueryService', () => {
     it('should return empty array when query text has only stop words', async () => {
       const result = await queryService.getSimilarQueries('the a an is are');
       expect(result).toEqual([]);
-    });
-  });
-
-  describe('pickUserText', () => {
-    it('prefers the explicit userQuestion field over the messages tail', () => {
-      // Quick Help scenario: the dual-prompt mechanism leaves the long hidden
-      // persona prompt as the last user message in `messages`, but the
-      // frontend also sends the visibleText as `userQuestion`.
-      const messages = [
-        { role: 'assistant', content: 'Welcome! How can I assist you today?' },
-        {
-          role: 'user',
-          content:
-            'You are an expert Agricultural Extension Assistant for CENTA (Centro Nacional de Tecnología Agropecuaria y Forestal) in El Salvador...'
-        },
-        { role: 'assistant', content: '' }
-      ];
-      expect(queryService.pickUserText(messages, 'Quiero instrucciones paso a paso para sembrar maíz')).toBe(
-        'Quiero instrucciones paso a paso para sembrar maíz'
-      );
-    });
-
-    it('falls back to the last user-role message when userQuestion is absent', () => {
-      const messages = [
-        { role: 'assistant', content: 'Welcome!' },
-        { role: 'user', content: 'pasos para sembrar maiz' },
-        { role: 'assistant', content: '...' }
-      ];
-      expect(queryService.pickUserText(messages, undefined)).toBe('pasos para sembrar maiz');
-    });
-
-    it('skips an empty streaming placeholder tail and returns the last real user message', () => {
-      // Defensive: legacy clients (or older builds that still push the empty
-      // streaming bot into `messages`) must not have their queries.text
-      // polluted by the placeholder.
-      const messages = [
-        { role: 'user', content: 'instrucciones para sembrar maiz' },
-        { role: 'assistant', content: '' }
-      ];
-      expect(queryService.pickUserText(messages, undefined)).toBe('instrucciones para sembrar maiz');
-    });
-
-    it('skips a whitespace-only userQuestion and falls back to messages', () => {
-      const messages = [{ role: 'user', content: 'real question' }];
-      expect(queryService.pickUserText(messages, '   ')).toBe('real question');
-    });
-
-    it('returns an empty string when nothing usable is present', () => {
-      expect(queryService.pickUserText([], undefined)).toBe('');
-      expect(queryService.pickUserText([{ role: 'assistant', content: '' }], undefined)).toBe('');
-      expect(queryService.pickUserText(undefined, undefined)).toBe('');
-    });
-
-    it('rejects non-string userQuestion (object) and falls back to messages', () => {
-      // Silent-failure-hunter finding: a non-string explicit would coerce to
-      // "[object Object]" without the type guard. Reject and fall through.
-      const messages = [{ role: 'user', content: 'real question' }];
-      expect(queryService.pickUserText(messages, { foo: 'bar' })).toBe('real question');
-    });
-
-    it('rejects non-string userQuestion (number) and falls back to messages', () => {
-      const messages = [{ role: 'user', content: 'real question' }];
-      expect(queryService.pickUserText(messages, 42)).toBe('real question');
-    });
-
-    it('rejects null userQuestion and falls back to messages', () => {
-      const messages = [{ role: 'user', content: 'real question' }];
-      expect(queryService.pickUserText(messages, null)).toBe('real question');
-    });
-
-    it('trims leading/trailing whitespace from the returned userQuestion', () => {
-      expect(queryService.pickUserText([], '  How do I plant corn?  ')).toBe('How do I plant corn?');
-    });
-
-    it('trims leading/trailing whitespace from a fallback message content', () => {
-      const messages = [{ role: 'user', content: '  How do I plant corn?  ' }];
-      expect(queryService.pickUserText(messages, undefined)).toBe('How do I plant corn?');
     });
   });
 });

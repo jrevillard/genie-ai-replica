@@ -61,7 +61,7 @@ jest.mock('os', () => ({
   release: jest.fn().mockReturnValue('5.15.0')
 }));
 
-jest.mock('../../services/path-sanitizer', () => ({
+jest.mock('../../src/domain/security/path-sanitizer', () => ({
   isValidDateStr: jest.fn()
 }));
 
@@ -111,11 +111,35 @@ beforeEach(() => {
   dbService.getConnection.mockResolvedValue(mockDb);
 
   jest.isolateModules(() => {
-    adminDashboardService = require('../../services/admin-dashboard-service');
+    adminDashboardService = require('../../src/host/admin/admin-dashboard-service');
+    // The composition root injects the connectors in production; the suite
+    // injects the real adapters here, over the mock db.
+    adminDashboardService.setConnectors({
+      collectionUsage: require('../../src/adapters/arangodb/collection-usage').createCollectionUsage({
+        getDb: () => mockDb
+      }),
+      activeUsers: require('../../src/adapters/arangodb/active-users').createActiveUsers({ getDb: () => mockDb }),
+      userDirectory: require('../../src/adapters/arangodb/user-directory').createUserDirectory({ getDb: () => mockDb }),
+      analyticsStore: require('../../src/adapters/arangodb/analytics-store').createAnalyticsStore({
+        getDb: () => mockDb
+      }),
+      logReader: require('../../src/adapters/victorialogs/log-reader')
+    });
   });
   adminDashboardService.initialized = false;
 });
 
+it('gives two polls of one period the same identity', () => {
+  const first = adminDashboardService._periodStart(new Date('2026-03-05T10:00:00Z'), 'monthly');
+  const second = adminDashboardService._periodStart(new Date('2026-03-20T23:00:00Z'), 'monthly');
+  const nextMonth = adminDashboardService._periodStart(new Date('2026-04-01T00:00:00Z'), 'monthly');
+
+  expect(first).toBe(second);
+  expect(nextMonth).not.toBe(first);
+  expect(adminDashboardService._periodStart(new Date('2026-03-05T10:00:00Z'), 'daily')).toBe(
+    '2026-03-05T00:00:00.000Z'
+  );
+});
 describe('AdminDashboardService', () => {
   describe('init', () => {
     it('should initialize database connection', async () => {
@@ -135,7 +159,7 @@ describe('AdminDashboardService', () => {
       const { dbService } = require('../../shared-lib');
       dbService.getConnection.mockRejectedValueOnce(new Error('DB down'));
       jest.isolateModules(() => {
-        adminDashboardService = require('../../services/admin-dashboard-service');
+        adminDashboardService = require('../../src/host/admin/admin-dashboard-service');
       });
       adminDashboardService.initialized = false;
       await expect(adminDashboardService.init()).rejects.toThrow('DB down');
@@ -269,25 +293,22 @@ describe('AdminDashboardService', () => {
       // only flip inactive on an explicit endSession, so the count grew
       // without bound and the tile showed a number no month ever had.
       // The MAU contract is the getSystemHealth one: distinct users with a
-      // session in the last 30 days. Nothing else.
-      mockDb.query
-        .mockResolvedValueOnce(createMockCursor([50]))
-        .mockResolvedValueOnce(createMockCursor([10]))
-        .mockResolvedValueOnce(createMockCursor([8]))
-        .mockResolvedValueOnce(createMockCursor([5]))
-        .mockResolvedValueOnce(createMockCursor([[]]));
+      // session in the last 30 days, through the SAME active-users port.
+      mockDb.query.mockResolvedValue(createMockCursor([8]));
       await adminDashboardService.getUserStats();
 
-      const mauQuery = mockDb.query.mock.calls[2][0];
-      expect(mauQuery).not.toContain('active == true');
-      expect(mauQuery).toContain('30, "day"');
-      expect(mauQuery).toContain('s.startTime >= oneMonthAgo');
-
-      // the CAU keeps its 1-day window but ALSO loses the stale arm — a
-      // session abandoned in a closed tab is not a currently-active user
-      const cauQuery = mockDb.query.mock.calls[1][0];
-      expect(cauQuery).not.toContain('active == true');
-      expect(cauQuery).toContain('1, "day"');
+      const calls = mockDb.query.mock.calls;
+      const texts = calls.map((c) => c[0]);
+      // No arm counts an abandoned session, in either definition.
+      expect(texts.some((q) => q.includes('active == true'))).toBe(false);
+      // CAU keeps its 1-day window, on the session's own start time.
+      expect(texts.some((q) => q.includes('DATE_SUBTRACT(DATE_NOW(), 1, "day")'))).toBe(true);
+      // MAU is a rolling 30-day window bound as a parameter.
+      const mauCall = calls.find((c) => c[1] && c[1].startDate);
+      expect(mauCall).toBeTruthy();
+      const ageDays = (Date.now() - new Date(mauCall[1].startDate).getTime()) / 86400000;
+      expect(ageDays).toBeGreaterThan(29.9);
+      expect(ageDays).toBeLessThan(30.1);
     });
 
     it('should throw when not initialized', async () => {
@@ -542,7 +563,7 @@ describe('AdminDashboardService', () => {
     });
 
     it('should handle custom dateRange with valid dates', async () => {
-      const { isValidDateStr } = require('../../services/path-sanitizer');
+      const { isValidDateStr } = require('../../src/domain/security/path-sanitizer');
       isValidDateStr.mockReturnValue(true);
       const result = await adminDashboardService.getLogs({
         dateRange: 'custom',
@@ -942,26 +963,27 @@ describe('AdminDashboardService', () => {
       await adminDashboardService.init();
     });
 
-    it('should insert new analytics record', async () => {
-      mockDb.query.mockResolvedValueOnce(createMockCursor([])).mockResolvedValueOnce(createMockCursor([]));
+    it('writes an identified record in one atomic statement', async () => {
+      mockDb.query.mockResolvedValueOnce(createMockCursor([{ updated: true, key: 'existing-1' }]));
 
       await adminDashboardService.storeAnalyticsData({
         period: 'daily',
         startDate: '2026-05-26T00:00:00Z'
       });
-      expect(mockDb.query).toHaveBeenCalledTimes(2);
+
+      expect(mockDb.query).toHaveBeenCalledTimes(1);
+      const [query, binds] = mockDb.query.mock.calls[0];
+      expect(query).toContain('UPSERT { period: @period, startDate: @startDate }');
+      expect(binds).toMatchObject({ period: 'daily', startDate: '2026-05-26T00:00:00Z' });
     });
 
-    it('should update existing analytics record', async () => {
-      mockDb.query
-        .mockResolvedValueOnce(createMockCursor([{ _key: 'existing-1' }]))
-        .mockResolvedValueOnce(createMockCursor([]));
+    it('appends a record with no identity', async () => {
+      mockDb.query.mockResolvedValueOnce(createMockCursor([]));
 
-      await adminDashboardService.storeAnalyticsData({
-        period: 'daily',
-        startDate: '2026-05-26T00:00:00Z'
-      });
-      expect(mockDb.query).toHaveBeenCalledTimes(2);
+      await adminDashboardService.storeAnalyticsData({ event: 'optimize', timestamp: 't' });
+
+      expect(mockDb.query).toHaveBeenCalledTimes(1);
+      expect(mockDb.query.mock.calls[0][0]).toContain('INSERT @data');
     });
 
     it('should handle errors silently', async () => {
@@ -1058,16 +1080,16 @@ describe('AdminDashboardService', () => {
       const logContent = '[INFO] normal log\n[ERROR] error log\n';
       mockFs.readFile.mockResolvedValueOnce(logContent);
 
+      // Query order: the parallel reads (MAU now, monthly snapshot, previous
+      // MAU, query stats, last month's query stats) then the two upserts.
       mockDb.query
-        .mockResolvedValueOnce(createMockCursor(['user1', 'user2']))
-        .mockResolvedValueOnce(createMockCursor([{ uptime: 99.5 }]))
-        .mockResolvedValueOnce(createMockCursor([]))
-        .mockResolvedValueOnce(createMockCursor(['user1']))
+        .mockResolvedValueOnce(createMockCursor([2]))
+        .mockResolvedValueOnce(createMockCursor([{ uptime: 99.5, errorRate: 2.5 }]))
+        .mockResolvedValueOnce(createMockCursor([1]))
         .mockResolvedValueOnce(createMockCursor([{ avgTime: 150, count: 10 }]))
-        .mockResolvedValueOnce(createMockCursor([100]))
-        .mockResolvedValueOnce(createMockCursor([2.5]))
-        .mockResolvedValueOnce(createMockCursor([]))
-        .mockResolvedValueOnce(createMockCursor([]));
+        .mockResolvedValueOnce(createMockCursor([{ avgTime: 100, count: 5 }]))
+        .mockResolvedValueOnce(createMockCursor([{ updated: true, key: 'm1' }]))
+        .mockResolvedValueOnce(createMockCursor([{ updated: true, key: 'd1' }]));
 
       mockFs.statfs.mockResolvedValueOnce({
         blocks: 1000000,
@@ -1078,25 +1100,78 @@ describe('AdminDashboardService', () => {
       const result = await adminDashboardService.getSystemHealth();
       expect(result.metrics).toBeDefined();
       expect(result.metrics.systemUptime).toBeDefined();
+      expect(result.metrics.avgResponseTime).toBe(150);
       expect(result.metrics.monthlyActiveUsers).toBe(2);
       expect(result.trends).toBeDefined();
+      expect(result.trends.activeUsers).toBe(100);
+      // ((150 - 100) / 100) * 100, both windows read in milliseconds.
+      expect(result.trends.responseTime).toBe(50);
+      expect(result.trends.errorRate).toBe(-2.5);
       expect(result.resourceUsage).toBeDefined();
       expect(result.healthServices).toHaveLength(6);
+    });
+
+    it('reads the previous month once for both the uptime and error-rate trends', async () => {
+      // Per query, a plausible cursor: a number for the MAU aggregates, the
+      // snapshot for the monthly read, an upsert answer for the writes.
+      mockDb.query.mockImplementation((query) => {
+        if (query.includes("a.period == 'monthly'")) {
+          return Promise.resolve(createMockCursor([{ uptime: 99.5, errorRate: 2.5 }]));
+        }
+        if (query.includes('UPSERT')) return Promise.resolve(createMockCursor([{ updated: true, key: 'k' }]));
+        return Promise.resolve(createMockCursor([1]));
+      });
+      mockFs.statfs.mockResolvedValueOnce({ blocks: 1000000, bsize: 4096, bavail: 500000 });
+
+      const result = await adminDashboardService.getSystemHealth();
+
+      // One monthly-snapshot read, not the old pair of identical queries.
+      const snapshotQueries = mockDb.query.mock.calls.filter(([query]) => query.includes("a.period == 'monthly'"));
+      expect(snapshotQueries).toHaveLength(1);
+      // And the numbers are real, not NaN from an object fed to a MAU read.
+      expect(Number.isNaN(result.trends.activeUsers)).toBe(false);
+    });
+
+    it('computes the MAU trend from the previous 30-day window', async () => {
+      mockDb.query
+        .mockResolvedValueOnce(createMockCursor([4])) // MAU now: the aggregate's number
+        .mockResolvedValueOnce(createMockCursor([{ uptime: 99, errorRate: 1 }])) // monthly snapshot
+        .mockResolvedValueOnce(createMockCursor([2])) // MAU previous window
+        .mockResolvedValueOnce(createMockCursor([{ avgTime: 100, count: 5 }]))
+        .mockResolvedValueOnce(createMockCursor([{ avgTime: 100, count: 5 }]))
+        .mockResolvedValueOnce(createMockCursor([{ updated: true, key: 'm1' }])) // monthly upsert
+        .mockResolvedValueOnce(createMockCursor([{ updated: true, key: 'd1' }])); // daily upsert
+
+      mockFs.statfs.mockResolvedValueOnce({
+        blocks: 1000000,
+        bsize: 4096,
+        bavail: 500000
+      });
+
+      const result = await adminDashboardService.getSystemHealth();
+      expect(result.metrics.monthlyActiveUsers).toBe(4);
+      expect(result.trends.activeUsers).toBe(100);
+
+      // The windows are chained, not swapped: the current one starts where the
+      // previous one ends, and the current one has an open upper bound.
+      const [, current] = mockDb.query.mock.calls[0];
+      const [, previous] = mockDb.query.mock.calls[2];
+      expect(current.endDate).toBeNull();
+      expect(current.startDate).toBe(previous.endDate);
+      expect(previous.startDate < current.startDate).toBe(true);
     });
 
     it('should handle log file read errors', async () => {
       mockFs.readFile.mockRejectedValueOnce(new Error('ENOENT'));
 
       mockDb.query
-        .mockResolvedValueOnce(createMockCursor([]))
-        .mockResolvedValueOnce(createMockCursor([]))
-        .mockResolvedValueOnce(createMockCursor([]))
-        .mockResolvedValueOnce(createMockCursor([]))
-        .mockResolvedValueOnce(createMockCursor([{ avgTime: 0, count: 0 }]))
-        .mockResolvedValueOnce(createMockCursor([]))
-        .mockResolvedValueOnce(createMockCursor([]))
-        .mockResolvedValueOnce(createMockCursor([]))
-        .mockResolvedValueOnce(createMockCursor([]));
+        .mockResolvedValueOnce(createMockCursor([])) // MAU now
+        .mockResolvedValueOnce(createMockCursor([])) // monthly snapshot
+        .mockResolvedValueOnce(createMockCursor([])) // MAU previous
+        .mockResolvedValueOnce(createMockCursor([{ avgTime: 0, count: 0 }])) // query stats
+        .mockResolvedValueOnce(createMockCursor([])) // last month's query stats
+        .mockResolvedValueOnce(createMockCursor([])) // the monthly upsert
+        .mockResolvedValueOnce(createMockCursor([])); // the daily upsert
 
       mockFs.statfs.mockResolvedValueOnce({
         blocks: 1000000,
@@ -1344,7 +1419,7 @@ describe('AdminDashboardService', () => {
 // This is host-timezone sensitive — production containers run UTC and hide
 // the split, so the assertion here is the only guard for a UTC+2 dev box.
 describe('_yesterdayRange agrees with the LogsService window', () => {
-  const logsService = require('../../services/logs-service');
+  const logsService = require('../../src/host/admin/logs-service');
 
   it('resolves yesterday to the local calendar day, like the log list', () => {
     const { start, end } = adminDashboardService._yesterdayRange();

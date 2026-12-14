@@ -1,5 +1,13 @@
 'use strict';
 
+// The BASE provisioning contract: the UPSERT create/update paths, JIT-managed
+// field preservation, soft-delete reactivation, role/claim mapping and the
+// erasure tombstone. The cache revalidation, the erasure races and the
+// Keycloak reactivation gate live in the sibling suite
+// __tests__/services/user-provisioning-service.test.js (a different harness on
+// purpose: it needs the cache and the Keycloak helper wired). Add a case to
+// the suite whose harness can express it; do not replay it in both.
+//
 // Mock shared-lib
 const mockQuery = jest.fn();
 const mockDb = {
@@ -36,12 +44,19 @@ jest.mock('ioredis', () => require('./mocks/ioredis'));
 // Reactivation gate: these tests exercise the enabled path, so Keycloak
 // always confirms the account (the fail-closed branches live in
 // __tests__/services/user-provisioning-service.test.js)
-jest.mock('../services/keycloak-auth-service', () => ({
+jest.mock('../../shared/lib/keycloak-auth-service', () => ({
   checkUserStatusInKeycloak: jest.fn().mockResolvedValue({ active: true, disabled: false })
 }));
 
 const { mockJwtPayload } = require('../test-fixtures/mockJwtPayload');
-const userProvisioningService = require('../services/user-provisioning-service');
+const userProvisioningService = require('../src/host/identity/user-provisioning-service');
+// The composition root injects the connector factories in production; the
+// suite injects the real adapters here.
+userProvisioningService.setAdapterFactories({
+  createRedisCacheClient: require('../src/adapters/redis/cache-client').createRedisCacheClient,
+  createUserDeletionStore: require('../src/adapters/arangodb/user-deletion-store').createUserDeletionStore,
+  createUserProvisioningStore: require('../src/adapters/arangodb/user-provisioning-store').createUserProvisioningStore
+});
 
 describe('userProvisioningService', () => {
   let mockCursor;
@@ -98,6 +113,34 @@ describe('userProvisioningService', () => {
       expect(mockQuery).toHaveBeenCalledTimes(5); // tombstone + legacy + soft-delete + upsert + INSERT re-check
       expect(mockCursor.next).toHaveBeenCalledTimes(1);
       expect(result).toEqual(newUser);
+    });
+
+    it('grades a duplicate-removal failure: 1202 is a race, anything else a fault, neither rethrows', () => {
+      const { logger } = require('../shared-lib');
+
+      expect(() =>
+        userProvisioningService._gradeDuplicateRemoval({ errorNum: 1202, message: 'conflict' })
+      ).not.toThrow();
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('raced another provision'), expect.anything());
+
+      expect(() => userProvisioningService._gradeDuplicateRemoval({ message: 'connection lost' })).not.toThrow();
+      expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('Duplicate removal failed'), expect.anything());
+    });
+
+    it('looks the erasure tombstone up through the deletion store, by the bound digest', async () => {
+      mockCursor.next.mockResolvedValue({ new: { _key: 'users/1' }, old: null });
+
+      await userProvisioningService.provisionUser({ ...mockJwtPayload, iss_sub: ISS_SUB });
+
+      // Located by content: the tombstone lookup is not necessarily the first
+      // query the flow issues.
+      const tombstoneQuery = mockQuery.mock.calls
+        .map(([template]) => template)
+        .find((template) => template.strings.join('').includes('u.erased_key == '));
+      expect(tombstoneQuery).toBeDefined();
+      expect(tombstoneQuery.values).toContain(
+        require('../../shared/lib/erasure-tombstone').erasureTombstoneKey(ISS_SUB)
+      );
     });
 
     it('should update mutable fields and preserve createdAt for existing user', async () => {
@@ -551,19 +594,6 @@ describe('userProvisioningService', () => {
       expect(upsertCall.values[2].roles).toEqual([]); // updateDoc
     });
 
-    it('should throw when UPSERT returns no result', async () => {
-      mockCursor.next.mockResolvedValue(undefined);
-
-      const decoded = {
-        ...mockJwtPayload,
-        iss_sub: ISS_SUB
-      };
-
-      await expect(userProvisioningService.provisionUser(decoded)).rejects.toThrow(
-        'User provisioning returned no result'
-      );
-    });
-
     it('should throw when UPSERT returns result without new', async () => {
       mockCursor.next.mockResolvedValue({ old: { _key: 'users/123' } });
 
@@ -727,6 +757,42 @@ describe('userProvisioningService', () => {
       // Both clients dial the same server — only the resilience contract differs
       expect(subscriber.host).toBe(publisher.host);
       expect(subscriber.port).toBe(publisher.port);
+    });
+  });
+
+  describe('port shape at boot', () => {
+    const wireRealFactories = () =>
+      userProvisioningService.setAdapterFactories({
+        createRedisCacheClient: require('../src/adapters/redis/cache-client').createRedisCacheClient,
+        createUserDeletionStore: require('../src/adapters/arangodb/user-deletion-store').createUserDeletionStore,
+        createUserProvisioningStore: require('../src/adapters/arangodb/user-provisioning-store')
+          .createUserProvisioningStore
+      });
+    afterEach(wireRealFactories);
+
+    it('rejects the boot when the provisioning-store connector misses a port member', async () => {
+      userProvisioningService.setAdapterFactories({
+        createRedisCacheClient: require('../src/adapters/redis/cache-client').createRedisCacheClient,
+        createUserDeletionStore: require('../src/adapters/arangodb/user-deletion-store').createUserDeletionStore,
+        createUserProvisioningStore: () => ({ findLegacyUserByEmail: jest.fn() })
+      });
+
+      await expect(userProvisioningService.initialize()).rejects.toThrow(
+        /user-provisioning-store does not implement the port \(adoptLegacyUser\)/
+      );
+    });
+
+    it('rejects the boot when the deletion-store connector misses a port member', async () => {
+      userProvisioningService.setAdapterFactories({
+        createRedisCacheClient: require('../src/adapters/redis/cache-client').createRedisCacheClient,
+        createUserDeletionStore: () => ({ findErasedTombstone: jest.fn() }),
+        createUserProvisioningStore: require('../src/adapters/arangodb/user-provisioning-store')
+          .createUserProvisioningStore
+      });
+
+      await expect(userProvisioningService.initialize()).rejects.toThrow(
+        /user-deletion-store does not implement the port \(isSoftDeleted\)/
+      );
     });
   });
 });

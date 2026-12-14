@@ -5922,17 +5922,24 @@ chart:lint:
           # A DISCOVERED entry is one that names the server AND the tool
           # it is addressed by - the LOADER's rule (components/agent-service/
           # tool_catalog.py). The pin classifies the entries the same way,
-          # so a catalog that renders green cannot be refused at the first
-          # run.
+          # so the pair of gates (this pin and the chart's render) holds the
+          # shipped file to the loader's rule: a catalog that renders green
+          # is not refused at the first run.
           server = entry.get('server')
           tool = entry.get('tool')
           discovered = server is not None or tool is not None
-          has_kind = 'kind' in entry
+          if discovered and (server is None or tool is None):
+              bad.append(f"discovered entry {name!r} names only one of the pair (server {server!r}, tool {tool!r})")
+          if discovered and not re.fullmatch(r'[A-Za-z0-9_]+', str(server or '')):
+              bad.append(f"discovered entry {name!r} names server {server!r}, whose characters are outside [A-Za-z0-9_]")
+          # The loader reads an ABSENT field and a NULL field the same way
+          # (both are None), so the pin does too.
+          has_kind = entry.get('kind') is not None
           if not discovered and has_kind:
               bad.append(f"static entry {name!r} declares kind {entry['kind']!r}")
           if discovered and not has_kind:
               bad.append(f"discovered entry {name!r} (server {server!r}, tool {tool!r}) declares no kind")
-          has_text = 'text_fields' in entry
+          has_text = entry.get('text_fields') is not None
           if not discovered and has_text:
               bad.append(f"static entry {name!r} declares text_fields {entry['text_fields']!r}")
           if discovered and not has_text:

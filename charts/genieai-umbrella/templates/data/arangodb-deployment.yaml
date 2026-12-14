@@ -67,11 +67,13 @@ spec:
   # No `spec.labels` here (issue #2454): the data tier's NetworkPolicy
   # rows name the peer by the label the OPERATOR stamps on every member
   # pod (`app: arangodb`), so the rule selects the data tier instead of
-  # admitting every destination on the port. The operator's own label is
-  # the one that survives an upgrade — a label this CR propagates
-  # reaches the pods only when they are created, and `labelsMode` takes
-  # the operator's lowercase vocabulary (`disabled|append|replace`), so a
-  # spelling the CRD does not know refuses the whole ArangoDeployment.
+  # admitting every destination on the port. The operator's own stamp is
+  # the one that keeps matching — and it is the only one that could:
+  # `labelsMode` speaks the operator's lowercase vocabulary
+  # (`disabled|append|replace`), and a spelling it does not know is
+  # SILENTLY IGNORED (its patch switch has no default case), so a label
+  # this CR propagates can reach no pod at all — and a NetworkPolicy
+  # that selects nothing admits nothing.
   mode: Single
   # Hardcoded `library/arangodb:3.12.14` (no registry prefix) — neither
   # registry mirror carries this image (the legacy UNICC mirror nor the

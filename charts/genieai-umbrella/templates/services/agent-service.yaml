@@ -212,17 +212,26 @@
   the source's NAME let an `mcp` entry that names no pair through the
   render, and the loader then refused it as a static entry at the first
   run — a green deployment whose tool never registered. */ -}}
-{{- $server := toString ($entry.server | default "") -}}
-{{- $tool := toString ($entry.tool | default "") -}}
-{{- $discovered := or (ne $server "") (ne $tool "") -}}
-{{- if and $discovered (or (eq $server "") (eq $tool "")) -}}
-{{- fail (printf "catalog entry %q names only one of the pair a discovered tool is addressed by (server=%q, tool=%q): a server-scoped entry declares its server AND its tool — the discovery binds the pair, not either half" $entry.name $server $tool) -}}
+{{- $server := $entry.server | default nil -}}
+{{- $tool := $entry.tool | default nil -}}
+{{- /* The loader reads an absent field and a NULL field the same way (both
+  are None), so this render must too: `hasKey` would call a null
+  `kind` DECLARED while the loader calls it absent, and the shape that
+  passes here would be refused at the first run. */ -}}
+{{- $hasServer := not (kindIs "invalid" $server) -}}
+{{- $hasTool := not (kindIs "invalid" $tool) -}}
+{{- $discovered := or $hasServer $hasTool -}}
+{{- if and $discovered (ne $hasServer $hasTool) -}}
+{{- fail (printf "catalog entry %q names only one of the pair a discovered tool is addressed by (server=%q, tool=%q): a server-scoped entry declares its server AND its tool — the discovery binds the pair, not either half" $entry.name (toString $server) (toString $tool)) -}}
 {{- end -}}
-{{- if and (not $discovered) (hasKey $entry "kind") -}}
+{{- if and $discovered (not (regexMatch "^[A-Za-z0-9_]+$" (toString $server))) -}}
+{{- fail (printf "catalog entry %q names server %q, whose characters are outside [A-Za-z0-9_]: the URL knob derivation AGENT_MCP_SERVER_<SERVER>_URL cannot express it" $entry.name (toString $server)) -}}
+{{- end -}}
+{{- if and (not $discovered) (not (kindIs "invalid" $entry.kind)) -}}
 {{- fail (printf "catalog entry %q declares kind %q but it is a STATIC entry: a static tool's kind is its own ToolDefinition's declaration — drop the kind from the entry (the loader refuses the second declaration and the model never sees the tool)" $entry.name (toString $entry.kind)) -}}
 {{- end -}}
-{{- if and $discovered (not (hasKey $entry "kind")) -}}
-{{- fail (printf "catalog entry %q is a DISCOVERED entry (it names server %q / tool %q) but declares no kind: a discovered tool's kind is the deployment's declaration — the classifier fails closed on an undeclared kind" $entry.name $server $tool) -}}
+{{- if and $discovered (kindIs "invalid" $entry.kind) -}}
+{{- fail (printf "catalog entry %q is a DISCOVERED entry (it names server %q / tool %q) but declares no kind: a discovered tool's kind is the deployment's declaration — the classifier fails closed on an undeclared kind" $entry.name (toString $server) (toString $tool)) -}}
 {{- end -}}
 {{- /* The catalog `text_fields` rule (issue #2454, the same discipline
   as the kind rule): a STATIC source's scannable text is its own
@@ -230,11 +239,11 @@
   and a DISCOVERED entry declares it, because only the deployment knows
   the shape of a server's answer (an empty list says the tool yields no
   scannable text; silence would be a tool nobody read). */ -}}
-{{- if and (not $discovered) (hasKey $entry "text_fields") -}}
+{{- if and (not $discovered) (not (kindIs "invalid" $entry.text_fields)) -}}
 {{- fail (printf "catalog entry %q declares text_fields but it is a STATIC entry: a static tool's scannable text is its own ToolDefinition's declaration — drop the field from the entry (the loader refuses the second declaration and the tool never serves)" $entry.name) -}}
 {{- end -}}
-{{- if and $discovered (not (hasKey $entry "text_fields")) -}}
-{{- fail (printf "catalog entry %q is a DISCOVERED entry (it names server %q / tool %q) but declares no text_fields: a discovered tool's scannable text is the deployment's declaration (an empty list says it yields none)" $entry.name $server $tool) -}}
+{{- if and $discovered (kindIs "invalid" $entry.text_fields) -}}
+{{- fail (printf "catalog entry %q is a DISCOVERED entry (it names server %q / tool %q) but declares no text_fields: a discovered tool's scannable text is the deployment's declaration (an empty list says it yields none)" $entry.name (toString $server) (toString $tool)) -}}
 {{- end -}}
 {{- /* The catalog `egress` rule (issue #2454): the class is REQUIRED and
   has no default, and the `external` class is refused outright until a
@@ -652,13 +661,17 @@ spec:
     {{- end }}
     # Keycloak (8080): the realm's JWKS fetch the run ingress's
     # validation makes on a cold cache. The peer is the Keycloak pods the
-    # operator stamps `app: keycloak` on (the keycloak-operator's own
-    # label on the pods its Keycloak CR renders) — named instead of a
-    # blanket grant on a port searxng also serves.
+    # chart's own keycloak policy selects (the operator stamps those
+    # labels on the pods its Keycloak CR renders) — the egress half
+    # mirrors its ingress half instead of a blanket grant on a port
+    # searxng also serves. The ingress half is the keycloak policy's
+    # agent-service consumer row: one half without the other drops the
+    # fetch.
     - to:
         - podSelector:
             matchLabels:
-              app: keycloak
+              app.kubernetes.io/instance: keycloak
+              app.kubernetes.io/managed-by: keycloak-operator
       ports:
         - protocol: TCP
           port: 8080

@@ -1094,6 +1094,21 @@ def test_a_declared_field_that_came_back_empty_is_not_a_contract_finding():
     assert ledger.findings == []
 
 
+def test_a_declared_field_that_is_missing_fires_even_when_another_one_served():
+    """The finding rides the MISSING field, not the absence of text: a
+    tool that declares two fields and serves one of them keeps its broken
+    declaration visible — the other field's text does not make the
+    missing one less missing."""
+    ledger = RetrievalLedger(text_fields_of=lambda _name: ("hits", "summary"))
+    ledger.record(
+        "search_knowledge",
+        {"result": {"outcome": "success", "hits": [{"text": "the passage", "provenance": {"file_id": "f-1"}}]}},
+    )
+
+    assert [finding["kind"] for finding in ledger.findings] == ["declared_text_missing"]
+    assert ledger.findings[0]["fields"] == ["summary"]
+
+
 def test_a_contract_finding_is_counted_apart_from_the_injection_findings():
     """The finding is not only recorded: it is COUNTED, apart from the
     taint scan's injection findings, so the run's usage record carries it

@@ -334,7 +334,11 @@ class RetrievalLedger:
             # what it discharges, what it never satisfies) lives on
             # _is_settled_fact.
             self._settled_facts += 1
-        if fields and not triples and _served_success(payload):
+        if fields and _served_success(payload):
+            # The finding rides the MISSING field, not the absence of
+            # text: a tool that declares two fields and serves one of them
+            # keeps its broken declaration visible (the other field's
+            # text does not make the missing one less missing).
             missing = _missing_declared_fields(fields, payload)
             if missing:
                 if self._monitor is not None:

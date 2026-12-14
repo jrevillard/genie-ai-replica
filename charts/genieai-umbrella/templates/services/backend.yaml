@@ -249,9 +249,9 @@ spec:
 # Every data-tier egress row names its peer by the pod labels that peer
 # actually carries (issue #2454): the kube-arangodb operator stamps
 # `app: arangodb` on its member pods, CNPG stamps `cnpg.io/cluster` with
-# the cluster's name, the keycloak-operator stamps `app: keycloak` on the
-# pods its Keycloak CR renders, and the Redis cache is this chart's own
-# Deployment. No row admits every destination on its port any more.
+# the cluster's name, the keycloak-operator stamps the labels the chart's
+# own keycloak policy selects on the pods its Keycloak CR renders, and the
+# Redis cache is this chart's own Deployment. No row admits every destination on its port any more.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -338,8 +338,9 @@ spec:
     # Each peer is selected by the labels it actually carries:
     # the kube-arangodb operator stamps `app: arangodb` on its member
     # pods, CNPG stamps its instance pods with the cluster's name, the
-    # keycloak-operator stamps `app: keycloak` on the pods its Keycloak
-    # CR renders, and the Redis cache is this chart's own Deployment.
+    # keycloak-operator stamps the labels the chart's own keycloak policy
+    # selects on the pods its Keycloak CR renders, and the Redis cache is
+    # this chart's own Deployment.
     # No row admits every destination on its port any more.
     {{- if $dataArangodb.enabled }}
     - to:
@@ -363,7 +364,8 @@ spec:
     - to:
         - podSelector:
             matchLabels:
-              app: keycloak
+              app.kubernetes.io/instance: keycloak
+              app.kubernetes.io/managed-by: keycloak-operator
       ports:
         - protocol: TCP
           port: 8080

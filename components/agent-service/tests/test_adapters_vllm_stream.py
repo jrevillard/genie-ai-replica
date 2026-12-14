@@ -704,6 +704,19 @@ def test_a_run_of_exactly_the_windows_width_is_one_lost_event():
     assert "unread events: 1; " in str(exc.value)
 
 
+def test_a_run_one_wider_than_the_window_is_counted_body_by_body():
+    """A run whose joined value is one character wider than the window is
+    not read at all, so its two bodies are counted one by one — the
+    window's width is the count's contract to the character, and a window
+    one character wider would read this run as one lost event."""
+    transport = _FakeStreamTransport(_sse([_merged('{"a":"' + "x" * 32761, '"}')]))
+
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(transport, lambda t: None))
+
+    assert "unread events: 2; " in str(exc.value)
+
+
 def test_a_run_past_the_window_is_counted_body_by_body():
     """A run whose value reaches past the window is not read at all, so
     its bodies are counted one by one: the count over-reports there —

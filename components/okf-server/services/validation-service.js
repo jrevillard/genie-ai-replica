@@ -379,7 +379,8 @@ async function computeReport(rows) {
  * (400 rows per pass) and yields between pages: a 10k-concept corpus is
  * ~240 MB of JSON the driver would otherwise materialise in one pass the
  * event loop could not yield through — the load phase was the one stage a
- * big validation still blocked.
+ * big validation still blocked. (The rows are accumulated — the paging
+ * bounds the DRIVER's materialisation, not the process's memory.)
  *
  * The pages walk the concept_id KEYSET, through the ONE pager the corpus
  * has (#2579 — the dedup loader walked the same rows by OFFSET; the keyset

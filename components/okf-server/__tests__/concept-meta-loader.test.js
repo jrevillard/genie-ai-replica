@@ -3,7 +3,7 @@
 jest.mock('../shared-lib/db-connection-service', () => ({ getConnection: jest.fn() }));
 
 const dbService = require('../shared-lib/db-connection-service');
-const { loadConceptMeta } = require('../lib/concept-meta-loader');
+const { loadConceptMeta, PAGE } = require('../lib/concept-meta-loader');
 const { returnMembers } = require('./helpers/return-members');
 
 // The pager's OWN contract (#2579): it is shared code now, so the rules it
@@ -13,7 +13,6 @@ const { returnMembers } = require('./helpers/return-members');
 // validation-service) pin the shape their own callers depend on.
 
 const COLUMNS = { title: 'm.title' };
-const PAGE = 400; // the pager's page size — its contract, asserted below
 
 function rows(n, prefix = 'c') {
   return Array.from({ length: n }, (_, i) => ({

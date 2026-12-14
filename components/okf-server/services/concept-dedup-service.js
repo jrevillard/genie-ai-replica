@@ -23,6 +23,10 @@
  * logging bug came from. (The rows are accumulated — the paging bounds the
  * DRIVER's materialisation, not the process's memory.)
  *
+ * The pager FAILS LOUDLY on a row whose concept_id is not a string (a row
+ * the keyset cannot order): the analysis errors out instead of proposing a
+ * group built on a concept it cannot name.
+ *
  * Results cache per repo + a version stamp (count + max updated_at): any
  * concept change moves the stamp, so a stale panel can never render.
  */

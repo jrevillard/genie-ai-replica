@@ -30,8 +30,9 @@
  * calls it whole.
  *
  * THE OTHER READERS of this collection with this filter (a census as of
- * #2579 — each of them writes the same filter out, so the list goes stale
- * the moment one of them changes):
+ * #2579 — it is exhaustive, and re-derivable: grep
+ * `index_status != "rejected"`; each of them writes the same filter out, so
+ * the list goes stale the moment one of them changes):
  *   - listEligibleIds (validation) — one pass, one column per eligible row.
  *     It is DELIBERATELY unpaged: it must SEE the rows the walk cannot read
  *     (that is the report's completeness conjunct).
@@ -75,7 +76,12 @@ const yieldNow = () => new Promise((resolve) => setImmediate(resolve));
  * @returns {Promise<object[]>} the rows, in the database's order
  */
 async function loadConceptMeta(repo_id, columns, { onPage } = {}) {
-  if (!columns || typeof columns !== 'object' || Array.isArray(columns)) {
+  if (Array.isArray(columns)) {
+    // The list form is the shape this pager replaced: it would build
+    // `0: title: m.title` and fail in the database, not here.
+    throw new Error('loadConceptMeta requires `columns` to be a MAP of alias -> AQL expression, not a list');
+  }
+  if (!columns || typeof columns !== 'object') {
     throw new Error('loadConceptMeta requires `columns`: the RETURN members to project, as alias -> AQL expression');
   }
   const aliases = Object.keys(columns);
@@ -132,4 +138,4 @@ async function loadConceptMeta(repo_id, columns, { onPage } = {}) {
   }
 }
 
-module.exports = { loadConceptMeta, yieldNow, BODY_HEAD_CHARS };
+module.exports = { loadConceptMeta, yieldNow, BODY_HEAD_CHARS, PAGE };

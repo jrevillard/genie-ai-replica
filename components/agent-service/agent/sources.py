@@ -702,8 +702,9 @@ _RUNFS_GLOB_DEFINITION = ToolDefinition(
         "List the scratch files whose path matches a glob pattern. `*` and `?` stay inside one path "
         "segment (`*.md` matches the workspace root's files only — it does not walk the tree); a "
         "bracket expression (`[ab]`, `[a-z]`, `[!a]`, `[:alpha:]`) names a set of characters, never "
-        "a `/`, and a literal `[` is written `[[]`; an inverted range (`[z-a]`) is dropped; `**` "
-        "as a whole segment walks the tree (`notes/**` is every file below `notes`)."
+        "a `/`, and a literal `[` is written `[[]`; an inverted range (`[z-a]`) is dropped "
+        "(`[z-a]` names no character, `[!z-a]` excludes none); `**` as a whole segment walks "
+        "the tree (`notes/**` is every file below `notes`)."
     ),
     parameters={
         "type": "object",

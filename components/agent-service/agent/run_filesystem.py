@@ -82,16 +82,19 @@ _POSIX_CLASSES = {
 }
 
 
-def _posix_class_end(text: str, index: int) -> int:
+def _posix_class_end(text: str, index: int) -> int | None:
     """The index just past the ``:]`` of the POSIX character class that
-    opens at ``text[index]``, or ``-1`` when there is none.
+    opens at ``text[index]``, ``None`` when no class opens there, and
+    ``-1`` when one opens and never closes.
 
     The ONE recognizer for the ``[:name:]`` syntax: the closer scan and
     the member translation both step over a class through it, so the two
-    cannot disagree about where a class ends.
+    cannot disagree about where a class ends. A class that never closes
+    makes the WHOLE bracket unclosed — the scan must not keep looking
+    past it.
     """
     if text[index + 1 : index + 2] != ":":
-        return -1
+        return None
     end = text.find(":]", index + 2)
     return end + 2 if end != -1 else -1
 
@@ -101,13 +104,16 @@ def _find_closer(text: str, index: int) -> int:
     start at ``index``, or ``-1`` when it never closes.
 
     A POSIX character class (``[:alpha:]``) holds a ``]`` of its own, so
-    the scan steps over it.
+    the scan steps over it — and one that never closes ends the search:
+    the bracket is unclosed, no later ``]`` may close it.
     """
     length = len(text)
     while index < length:
         if text[index] == "[":
             end = _posix_class_end(text, index)
-            if end != -1:
+            if end == -1:
+                return -1
+            if end is not None:
                 index = end
                 continue
         if text[index] == "]":
@@ -170,7 +176,7 @@ def _character_class(members: str, *, negated: bool) -> str:
         char = members[index]
         if char == "[":
             end = _posix_class_end(members, index)
-            if end != -1:
+            if end is not None and end != -1:
                 # An unknown class name names nothing: it contributes no
                 # member.
                 fragment = _POSIX_CLASSES.get(members[index + 2 : end - 2])
@@ -181,7 +187,7 @@ def _character_class(members: str, *, negated: bool) -> str:
         if char == "-" and built and built[-1][0] is not None and index + 1 < length:
             start = built[-1][0]
             end_char = members[index + 1]
-            if end_char == "[" and _posix_class_end(members, index + 1) != -1:
+            if end_char == "[" and _posix_class_end(members, index + 1) is not None:
                 # A character class is not a range's end: the dash is a
                 # literal member.
                 built.append((char, re.escape(char)))
@@ -194,7 +200,9 @@ def _character_class(members: str, *, negated: bool) -> str:
                 # literal member, not a range's start.
                 _start, fragment = built[-1]
                 if start != end_char:
-                    fragment += "-" + end_char
+                    # The range's end is escaped too: a raw `-` there would
+                    # leave the class reading as a set difference.
+                    fragment += "-" + re.escape(end_char)
                 built[-1] = (None, fragment)
                 index += 2
                 continue

@@ -174,6 +174,17 @@ def test_glob_treats_an_unclosed_bracket_as_a_literal():
     assert fs.glob("[ab.md") == ["[ab.md"]
 
 
+def test_glob_treats_an_unclosed_posix_class_as_an_unclosed_bracket():
+    """A POSIX class that never closes makes the WHOLE first bracket
+    unclosed — no later `]` closes it, and the `[` stays a literal while
+    the pattern's tail keeps parsing on its own."""
+    fs = RunFilesystem()
+    fs.write("[a[:]b]", "x")
+    fs.write("[a:b]", "y")
+    fs.write("b]", "z")
+    assert fs.glob("[a[:]b]") == ["[a:b]"]
+
+
 def test_glob_trailing_globstar_matches_the_whole_subtree():
     """#2588: a globstar in the LAST position walks the tree AND the tail
     itself — `notes/**` is every file below `notes`, `**` every file of

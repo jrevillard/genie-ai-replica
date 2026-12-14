@@ -67,42 +67,24 @@ const headTestService = require('../services/head-test-service');
 const { actorFrom } = require('../controllers/actor-from');
 const { __mockDb } = require('../shared-lib/db-connection-service');
 const runLease = require('../lib/run-lease');
-const { canonicalClauseSet, wholeFilter } = require('./mocks/lease-predicate');
+const { canonicalClauseSet, wholeFilter, legLocator } = require('./mocks/lease-predicate');
 
 // The sweep legs are identified by WHAT they select, not by how the
 // statement spells it.
 //
 // The locator names the kind AND the RUNNING status — the sweep's own
-// shape. A locator that named only the kind would also match the delete
-// cascade (single-quoted kind, no status), and the mock would answer it
-// with the sweep's rows instead of deleting the docs.
+// shape — and reads the CLAUSES the statement states them in. A locator
+// that named only the kind would also match the delete cascade
+// (single-quoted kind, no status), and the mock would answer it with the
+// sweep's rows instead of deleting the docs.
 //
-// The two conjuncts are checked SEPARATELY, so neither the connective
-// (`AND` / `&&`) nor the order in which they are stated carries a
-// meaning: a behaviour-preserving rewrite of the production read must
-// not turn the suite red.
-//
-// They must still belong to the SAME clause: the text between them is a
-// CONNECTIVE and nothing else. A statement that names the kind in one
-// clause and the running status in another is not the sweep's read.
-const CONNECTIVE_GAP = /^[\s()]*(?:AND|&&)[\s()]*$/i;
-
-function legLocator(kind) {
-  const kindClause = new RegExp(`d\\.kind\\s*==\\s*['"]${kind}['"]`);
-  const runningClause = /d\.status\s*==\s*['"]running['"]/;
-  return {
-    test: (text) => {
-      const source = String(text);
-      const kind = kindClause.exec(source);
-      const running = runningClause.exec(source);
-      if (!kind || !running) return false;
-      const earlier = kind.index <= running.index ? kind : running;
-      const later = kind.index <= running.index ? running : kind;
-      return CONNECTIVE_GAP.test(source.slice(earlier.index + earlier[0].length, later.index));
-    }
-  };
-}
-
+// The clause is what keeps the locator and the comparator in step: the
+// canonical form treats a conjunction re-split across two FILTER clauses
+// as the SAME predicate, so the locator must find that statement too,
+// and a mention that is not a clause at all (inside a RETURN projection)
+// is not a leg. The connective and the conjunct order carry no meaning
+// either: a behaviour-preserving rewrite of the production read must not
+// turn the suite red.
 const RUN_LEG = legLocator('run');
 const EXPLAIN_LEG = legLocator('explain');
 

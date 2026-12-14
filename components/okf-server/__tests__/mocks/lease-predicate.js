@@ -172,6 +172,35 @@ function filterClauses(text) {
 }
 
 /**
+ * The locator of a sweep LEG: the statement that selects one leg's rows.
+ *
+ * A leg is identified by WHAT it selects — the kind it names AND the
+ * running status — and by the CLAUSES it states them in. The clause
+ * matters: the canonical form treats a conjunction re-split across two
+ * FILTER clauses as the SAME predicate, so the locator must find that
+ * statement too; and a mention that is not a clause at all (inside a
+ * RETURN projection) is not a leg, whatever else the statement says.
+ *
+ * The locator therefore reads the same clauses the comparator compares.
+ * A locator stricter than its comparator would refuse a reform the
+ * comparator calls the same contract — a false red — and a locator looser
+ * than it would accept a statement the comparator refuses.
+ *
+ * @param {string} kind the kind the leg selects (e.g. 'ragas_run')
+ * @returns {{test: (text: string) => boolean}} the locator
+ */
+function legLocator(kind) {
+  const kindClause = new RegExp(`d\\.kind\\s*==\\s*['"]${kind}['"]`);
+  const runningClause = /d\.status\s*==\s*['"]running['"]/;
+  return {
+    test: (text) => {
+      const clauses = filterClauses(text);
+      return clauses.some((clause) => kindClause.test(clause)) && clauses.some((clause) => runningClause.test(clause));
+    }
+  };
+}
+
+/**
  * The statement with its runs of whitespace collapsed to one space —
  * OUTSIDE quoted literals only. A literal is TEXT: 'a  b' and 'a b' are
  * two different literals, and a comparison that cannot tell them apart
@@ -597,6 +626,7 @@ function requireProjection(text, expected, what) {
 module.exports = {
   canonicalClauseSet,
   canonicalValue,
+  legLocator,
   leasePredicate,
   payloadValue,
   scannedCollection,

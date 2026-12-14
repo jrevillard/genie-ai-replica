@@ -8,6 +8,16 @@ const path = require('path');
 function escapeLikePattern(value) {
   return value.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_');
 }
+// #1151: ONE fleet list for every VL service.name filter — verified against
+// docker-compose.yaml’s service BLOCK names (what the fluentd label forwards
+// when no OTel SDK sets service.name, ENABLE_OBSERVABILITY=0) plus the
+// SDK-side names (genieai-*). Prefix wildcards ONLY where the block names
+// carry the prefix (chatqna-xeon-*, dataprep-arango-*, vllm-*); bare block
+// names otherwise (embedding and textgen are exact — “embedding-*” matches
+// nothing). One-shots (*-init, *-config, certbot) deliberately excluded.
+const VL_FLEET_SERVICES =
+  'backend OR document-repository OR genieai-* OR reranker OR chatqna-* OR dataprep-* OR retriever-* OR frontend OR okf-server OR pii-service OR ragas-service OR clamav OR arango-vector-db OR redis-cache OR embedding OR textgen OR tei OR tei_reranker OR vllm-* OR translation OR guardrail OR keycloak OR kong OR postgres OR nginx OR otel-collector OR victoriametrics OR victorialogs OR victoriatraces OR tempo-proxy OR grafana';
+
 class AdminDashboardService {
   constructor() {
     this.db = null;
@@ -137,7 +147,7 @@ class AdminDashboardService {
           // retriever-arango-service) — that mode would have zeroed out
           // this tile entirely. OR-join both naming conventions so the
           // operator sees one unified count regardless of mode.
-          q: 'service.name:(backend OR document-repository OR genieai-* OR reranker OR chatqna-* OR dataprep-* OR retriever-* OR embedding-* OR textgen-* OR nginx OR kong OR postgres OR keycloak OR redis OR otel-collector OR victoriametrics OR victoriatraces OR tempo-proxy)',
+          q: `service.name:(${VL_FLEET_SERVICES})`,
           field: 'severity_text',
           start: yesterdayStartIso,
           end: yesterdayEndIso
@@ -603,7 +613,7 @@ class AdminDashboardService {
       results = await (
         await this._getVlClient()
       ).query({
-        q: 'severity_text:(DEBUG OR ERROR) service.name:(backend OR document-repository OR genieai-* OR reranker)',
+        q: `severity_text:(DEBUG OR ERROR) service.name:(${VL_FLEET_SERVICES})`,
         start,
         end,
         limit: 1000
@@ -639,7 +649,10 @@ class AdminDashboardService {
       };
     });
 
-    const response = { logs, total: logs.length };
+    // VL returns newest-first and caps at `limit` — a full page means the day
+    // very likely holds more rows than this answer shows. Say so, or a wall of
+    // morning DEBUG chatter reads as a complete quiet day (#1151).
+    const response = { logs, total: logs.length, truncated: logs.length >= 1000 };
     logger.debug(`Debug logs response: ${JSON.stringify(response)}`);
     return response;
   }

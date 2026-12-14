@@ -14,6 +14,13 @@ run's memory budget past what the deployment reserved.
 The state dies with the run (the source that owns it is built per run);
 a durable scratchpad is a separate decision, never an accident of this
 class.
+
+The glob the ``runfs_glob`` tool serves is translated in tree on
+purpose: the one glob engine the dependency tree carries (wcmatch) is
+variant-only — the base image's requirements do not include it — and its
+dialect differs at the edges (it hides dotfiles and refuses a class
+that names the separator), so this module owns the pattern grammar and
+the tests pin it against bash.
 """
 
 import posixpath
@@ -75,6 +82,20 @@ _POSIX_CLASSES = {
 }
 
 
+def _posix_class_end(text: str, index: int) -> int:
+    """The index just past the ``:]`` of the POSIX character class that
+    opens at ``text[index]``, or ``-1`` when there is none.
+
+    The ONE recognizer for the ``[:name:]`` syntax: the closer scan and
+    the member translation both step over a class through it, so the two
+    cannot disagree about where a class ends.
+    """
+    if text[index + 1 : index + 2] != ":":
+        return -1
+    end = text.find(":]", index + 2)
+    return end + 2 if end != -1 else -1
+
+
 def _find_closer(text: str, index: int) -> int:
     """The index of the ``]`` that closes a bracket expression whose members
     start at ``index``, or ``-1`` when it never closes.
@@ -84,12 +105,11 @@ def _find_closer(text: str, index: int) -> int:
     """
     length = len(text)
     while index < length:
-        if text[index] == "[" and text[index + 1 : index + 2] == ":":
-            end = text.find(":]", index + 2)
-            if end == -1:
-                return -1
-            index = end + 2
-            continue
+        if text[index] == "[":
+            end = _posix_class_end(text, index)
+            if end != -1:
+                index = end
+                continue
         if text[index] == "]":
             return index
         index += 1
@@ -126,18 +146,6 @@ def _bracket_parse(text: str, start: int) -> tuple[str, bool, int] | None:
     return members, negated, closer + 1
 
 
-def _class_member(char: str) -> str:
-    """One member of a bracket expression, escaped for a regex class.
-
-    The set operators (``&``, ``|``, ``~``) are escaped too: a regex
-    reads them as an intersection, a union or a difference, and a glob
-    means them as plain members.
-    """
-    if char in ("]", "[", "-", "^", "&", "|", "~"):
-        return "\\" + char
-    return char
-
-
 def _character_class(members: str, *, negated: bool) -> str:
     """The regex for one bracket expression's members.
 
@@ -147,64 +155,65 @@ def _character_class(members: str, *, negated: bool) -> str:
     A POSIX character class (``[:alpha:]``) stands for its own set of
     characters.
 
-    The class never matches a separator: the guard refuses the ``/`` the
-    class would otherwise take, whether it is a member or a range's
-    inside.
+    The class never matches a separator: a negated class refuses it
+    outright, and a positive one carries the guard that refuses the
+    ``/`` a range could otherwise take in its stride.
     """
     # A `\` never arrives here: the pattern is normalized before it is
-    # compiled, and the normalization rewrites it to a separator.
-    parts: list[str] = []
-    singles: list[str | None] = []
+    # compiled, and the normalization rewrites it to a separator. One
+    # entry per member: the character it contributes (None when the
+    # member cannot open a range) and the regex fragment it renders to.
+    built: list[tuple[str | None, str]] = []
     index = 0
     length = len(members)
     while index < length:
         char = members[index]
-        if char == "[" and members[index + 1 : index + 2] == ":":
-            end = members.find(":]", index + 2)
-            name = members[index + 2 : end] if end != -1 else ""
-            fragment = _POSIX_CLASSES.get(name)
-            if fragment is not None:
-                parts.append(fragment)
-                singles.append(None)
-            # An unknown class name names nothing: it contributes no member.
-            index = end + 2 if end != -1 else index + 1
-            continue
-        if char == "-" and singles and singles[-1] is not None and index + 1 < length:
-            start = singles[-1]
+        if char == "[":
+            end = _posix_class_end(members, index)
+            if end != -1:
+                # An unknown class name names nothing: it contributes no
+                # member.
+                fragment = _POSIX_CLASSES.get(members[index + 2 : end - 2])
+                if fragment is not None:
+                    built.append((None, fragment))
+                index = end
+                continue
+        if char == "-" and built and built[-1][0] is not None and index + 1 < length:
+            start = built[-1][0]
             end_char = members[index + 1]
-            if end_char == "[" and members[index + 2 : index + 3] == ":":
+            if end_char == "[" and _posix_class_end(members, index + 1) != -1:
                 # A character class is not a range's end: the dash is a
                 # literal member.
-                parts.append(r"\-")
-                singles.append("-")
+                built.append((char, re.escape(char)))
                 index += 1
                 continue
             if start <= end_char:
                 # A valid range: the start is already emitted, the dash and
-                # the end complete it.
+                # the end complete it. A degenerate range (the start IS the
+                # end) completes the range too: the dash that follows is a
+                # literal member, not a range's start.
+                _start, fragment = built[-1]
                 if start != end_char:
-                    parts[-1] = parts[-1] + "-" + end_char
-                # A degenerate range (the start IS the end) completes the
-                # range too: the dash that follows is a literal member, not
-                # a range's start.
-                singles[-1] = None
+                    fragment += "-" + end_char
+                built[-1] = (None, fragment)
                 index += 2
                 continue
             # An inverted range is dropped: the whole range (start, dash,
             # end) contributes nothing.
-            parts.pop()
-            singles.pop()
+            built.pop()
             index += 2
             continue
-        parts.append(_class_member(char))
-        singles.append(char)
+        built.append((char, re.escape(char)))
         index += 1
-    body = "".join(parts)
+    body = "".join(fragment for _char, fragment in built)
+    if negated:
+        # The negated class refuses the separator outright: the separator
+        # joins the excluded set.
+        return "[^" + body + "/]"
     if not body:
-        # An empty class names no character; an empty NEGATED class excludes
-        # none, so it names every character but the separator.
-        return r"(?![/])[^/]" if negated else r"(?![/])[^\s\S]"
-    return r"(?![/])" + ("[^" if negated else "[") + body + "]"
+        # An empty class names no character.
+        return r"[^\s\S]"
+    return "(?![/])[" + body + "]"
 
 
 def _split_segments(pattern: str) -> list[str]:
@@ -298,7 +307,7 @@ def _glob_regex(pattern: str) -> re.Pattern:
                 parts.append("[^/]*")
         else:
             parts.append(_segment_regex(segment))
-            if index < len(segments) - 1:
+            if index < last:
                 parts.append("/")
     return re.compile("^" + "".join(parts) + "$")
 

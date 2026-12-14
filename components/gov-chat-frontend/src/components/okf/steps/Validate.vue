@@ -189,10 +189,7 @@
       <!-- #2566 — the all-clear is a verdict about a REPORT. A panel with
         no report (the report never loaded, or the step has no repository
         to read) has established nothing and states nothing. -->
-      <p
-        v-if="report && validationIssues.length === 0 && !nearDupPartial && !loadPartial"
-        class="okf-step-validate__all-clear"
-      >
+      <p v-if="report && !partialReport && validationIssues.length === 0" class="okf-step-validate__all-clear">
         {{ translate('okf.validation.headline.ok', 'Looks good. Nothing to fix.') }}
       </p>
       <ul class="okf-step-validate__issue-list">
@@ -737,7 +734,7 @@ export default {
     healthScore() {
       // Prefer server metrics when the fetch succeeded; else derive from issues.
       const m = this.repoMetrics;
-      if (m && this.healthFromMetrics) {
+      if (this.healthFromMetrics) {
         const issues = (m.conformance_issue_count || 0) + (m.stale_concept_count || 0);
         return Math.max(0, Math.min(100, Math.round(100 * (1 - issues / Math.max(m.concept_count, 1)))));
       }
@@ -852,10 +849,13 @@ export default {
       // the rows the report actually read — the draft's concept count
       // would count every unread row as clean. A server that does not say
       // how many rows it read yields 0 clean: an unknown number of rows
-      // is not a number of CLEAN rows.
+      // is not a number of CLEAN rows. #2716 — and it is not a number of
+      // IMPOSSIBLE rows either: the base is the covered count (the same
+      // number the evidence grade states), so the count can never exceed
+      // what the repository holds.
       let concepts = (this.draft && this.draft.concept_count) || 0;
       if (this.loadPartial) {
-        concepts = Number.isInteger(this.report?.rows_loaded) ? this.report.rows_loaded : 0;
+        concepts = this.rowsCovered;
       }
       const blockers = this.validationIssues.filter((i) => i.severity === 'blocker').length;
       const warnings = this.validationIssues.length - blockers;
@@ -873,31 +873,37 @@ export default {
         : this.translate('okf.validation.summary', '{clean} clean · {warnings} needs review · {blockers} blocking');
       return line.replace('{clean}', clean).replace('{warnings}', warnings).replace('{blockers}', blockers);
     },
+    // #2586/#2716 — how many of the repository's ELIGIBLE rows the report
+    // covered. Two counts of different things meet here: rows_missed is
+    // the ELIGIBLE IDS the walk never read (the identity half of the
+    // server's verdict), and eligible - loaded is the ROW gap the
+    // 'duplicate_ids' case leaves (every id read, one copy of a pair
+    // dropped at a page boundary). The gap is the larger of the two. The
+    // covered count never exceeds what the repository holds — and it is
+    // the ONE number both consumers state: the evidence grade and the
+    // summary line's clean-count base, so the two can never disagree.
+    // A report that does not carry the numbers covers nothing known: 0,
+    // not an estimate.
+    rowsCovered() {
+      const loaded = this.report?.rows_loaded;
+      const eligible = this.report?.rows_eligible;
+      const missed = this.report?.rows_missed;
+      if (!Number.isInteger(loaded) || !Number.isInteger(eligible) || !Number.isInteger(missed)) return 0;
+      const gap = Math.max(missed, eligible - loaded);
+      return Math.max(0, eligible - gap);
+    },
     // #2586 — the LOAD's evidence grade: how much of the repository the
     // report covered. The notice says the load was partial; this says how
     // much of it was covered. A report that does not carry the numbers
     // states no grade — the panel never estimates.
     loadGrade() {
       if (!this.loadPartial) return '';
-      const loaded = this.report?.rows_loaded;
       const eligible = this.report?.rows_eligible;
       const missed = this.report?.rows_missed;
+      const loaded = this.report?.rows_loaded;
       if (!Number.isInteger(loaded) || !Number.isInteger(eligible) || !Number.isInteger(missed)) return '';
-      // The rows the report does NOT cover. Two counts of different things
-      // meet here: rows_missed is the ELIGIBLE IDS the walk never read (the
-      // identity half of the server's verdict), and eligible - loaded is
-      // the ROW gap the 'duplicate_ids' case leaves (every id read, one
-      // copy of a pair dropped at a page boundary). The grade states the
-      // larger one.
-      const gap = Math.max(missed, eligible - loaded);
-      // The grade states COVERAGE over the eligible rows, not the rows the
-      // walk read: rows_loaded counts ROWS and can exceed rows_eligible
-      // (the walk reads rows that are no longer eligible, and a row
-      // deleted after the walk leaves a stale superset), so the two counts
-      // cannot be added. Covered never exceeds what the repository holds.
-      const covered = Math.max(0, eligible - gap);
       return this.translate('okf.validation.loadGrade', 'It covered {covered} of {eligible} row(s).')
-        .replace('{covered}', String(covered))
+        .replace('{covered}', String(this.rowsCovered))
         .replace('{eligible}', String(eligible));
     },
     // The error rows from the last repo-wide re-scan — the concepts that are

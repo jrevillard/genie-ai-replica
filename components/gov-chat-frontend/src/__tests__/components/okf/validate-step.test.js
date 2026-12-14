@@ -181,15 +181,11 @@ describe('OkfStepValidate — the partial load (#2203)', () => {
     expect(w.text()).toContain('did not cover every row of the repository');
     expect(w.find('[data-test-id="okf-validate-near-dup-partial"]').exists()).toBe(true);
     expect(w.find('[data-test-id="okf-validate-load-partial"]').exists()).toBe(false);
-    // The summary line names BOTH causes: the load changed the count's
-    // BASE (the counts are taken over the rows the report read) and the
-    // capped scan may have MISSED near-duplicate issues. A line that
-    // named only one would let a reader take the other for a clean check.
-    expect(w.text()).toContain(
-      "the report read only some of the repository's rows, so the counts cover those rows only"
-    );
-    expect(w.text()).toContain('the near-duplicate check was partial, so near-duplicate issues may be missing');
-    // the two clauses are joined by TRANSLATED text, not by a hardcoded separator
+    // The summary line names BOTH causes, joined by TRANSLATED text: the
+    // load changed the count's BASE (the counts are taken over the rows
+    // the report read) and the capped scan may have MISSED near-duplicate
+    // issues. A line that named only one would let a reader take the
+    // other for a clean check; a hardcoded separator would not translate.
     expect(w.text()).toContain(
       "the report read only some of the repository's rows, so the counts cover those rows only, and the near-duplicate check was partial, so near-duplicate issues may be missing"
     );
@@ -233,13 +229,19 @@ describe('OkfStepValidate — the partial load (#2203)', () => {
   });
 
   it('does not count the rows it never read as clean', async () => {
-    // The draft says the repository holds 10 concepts; the report read 4
-    // of them. The other 6 are UNEXAMINED — calling them clean is the same
-    // lie the all-clear was.
+    // The draft says the repository holds 10 concepts; the report covered
+    // 4 of them. The other 6 are UNEXAMINED — calling them clean is the
+    // same lie the all-clear was.
     const { w } = mountValidate({
       'okf/fetchValidation': () => ({
         ok: true,
-        report: { ...reportWith([]), load_complete: false, rows_loaded: 4, rows_eligible: 10 }
+        report: {
+          ...reportWith([]),
+          load_complete: false,
+          rows_loaded: 4,
+          rows_eligible: 10,
+          rows_missed: 6
+        }
       })
     });
     await settle(w);
@@ -530,6 +532,10 @@ describe('OkfStepValidate — the load’s evidence grade (#2586)', () => {
     expect(grade.exists()).toBe(true);
     expect(grade.text()).toContain('It covered 8 of 9 row(s).');
     expect(grade.text()).not.toContain('10 row(s)');
+    // and the clean count beside it states the SAME number, not the stale
+    // superset: one panel, one coverage, neither count above the repository
+    expect(w.text()).toContain('8 clean');
+    expect(w.text()).not.toContain('10 clean');
   });
 
   it('states no grade when the load covered the whole repository', async () => {

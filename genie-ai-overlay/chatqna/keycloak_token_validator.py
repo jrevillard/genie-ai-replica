@@ -26,10 +26,22 @@ class JwksUnavailableError(Exception):
     surface IdP outages as 503 Service Unavailable rather than masking them
     as client 401s.
 
-    Raised in two cases: the fetch failed and no cached key set exists at
-    all (nothing can be served), and the FORCED refetch a kid miss needs
-    failed — there the cached set EXISTS but cannot answer the question it
-    was asked, because the realm it would speak for could not be reached.
+    Raised wherever a kid-miss verdict or the whole validation cannot be
+    answered by what the deployment holds:
+
+    - the fetch FAILED and no cached key set exists (nothing can be
+      served);
+    - the fetch failed and the failure window answers a cold request
+      without a fetch (``_warm_set_or_outage``);
+    - the FORCED refetch a kid miss needs failed, or the window holds —
+      the cached set EXISTS but cannot answer the question it was asked,
+      because the realm it would speak for could not be reached (or last
+      answered with nothing usable);
+    - the realm ANSWERED with no usable key and no cached set exists —
+      the identity source is what is broken (#2704);
+    - a kid the marked-unreadable set does not carry (``validate_token``):
+      the last answer carried no usable key, so a stale set cannot claim
+      the realm does not serve the bearer's key (#2704).
     """
 
 
@@ -147,7 +159,7 @@ def _warm_set_or_outage() -> list:
     raise JwksUnavailableError(_jwks_failure)
 
 
-def _mark_unreadable_and_keep_serving(message: str) -> list:
+def _mark_unreadable_and_keep_serving(failure: str) -> list:
     """An unusable ANSWER with a warm cache (#2704): the realm answered,
     and no key could be read from what it answered — so its CURRENT key set
     is unknown. The set is marked unreadable (a kid it does not carry may
@@ -157,13 +169,15 @@ def _mark_unreadable_and_keep_serving(message: str) -> list:
     stale-set verdict can stand and a realm that recovered is picked up at
     the next attempt.
 
-    The message is ALSO the failure the window names: a kid miss inside the
-    window is answered with it, so it must not be empty."""
+    The failure text names WHAT was unusable and becomes the outage the
+    window raises — it must be honest for a REFUSED request, so the
+    helper's own log line (not the failure text) carries what the fetcher
+    does with the set."""
     global _jwks_failed_at, _jwks_failure, _jwks_unreadable
     _jwks_failed_at = datetime.now(UTC).timestamp()
-    _jwks_failure = message
+    _jwks_failure = failure
     _jwks_unreadable = True
-    logger.warning(message)
+    logger.warning(f"{failure}; the cached set keeps serving")
     return _jwks_keys
 
 
@@ -300,9 +314,7 @@ async def _fetch_jwks(force: bool = False):
             # confirmation either: the realm's current key set is unknown,
             # so the set is marked unreadable and a kid it does not carry
             # is the typed outage.
-            return _mark_unreadable_and_keep_serving(
-                f"JWKS refresh from {jwks_uri} carried no key; keeping the cached set"
-            )
+            return _mark_unreadable_and_keep_serving("the realm answered with no usable key")
         # Parse each key now, and commit only when at least one is usable
         # (#2704): a document whose every key fails to parse must not
         # freeze the known-good set out for a TTL. The fleet stores the
@@ -323,14 +335,16 @@ async def _fetch_jwks(force: bool = False):
             usable_keys.append(key_data)
         if not usable_keys:
             if _jwks_keys:
-                return _mark_unreadable_and_keep_serving(
-                    f"JWKS refresh from {jwks_uri} carried no usable key; keeping the cached set"
-                )
+                return _mark_unreadable_and_keep_serving("the realm answered with no usable key")
             # No cached set to fall back on: the identity source is what is
             # broken, not the caller's token (#2704). The typed outage (503
             # at the route layer), never a bad-token 401. The failure window
-            # is NOT armed: the realm ANSWERED, so the next request retries
-            # the fetch and picks a recovered realm up at once.
+            # is NOT armed (pinned by test): the realm ANSWERED, so the next
+            # request retries the fetch and picks a recovered realm up at
+            # once. The cost is accepted: a realm that answers is REACHABLE,
+            # so each retry is a cheap, fast-failing GET — the per-request
+            # amplification the window exists to prevent (#2705) is the 10 s
+            # timeout wait on a DEAD realm, not this shape.
             message = "JWKS answered but no usable key, and no cached key set exists"
             logger.error(message)
             raise JwksUnavailableError(message)

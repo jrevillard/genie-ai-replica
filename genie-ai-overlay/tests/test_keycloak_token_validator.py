@@ -806,6 +806,38 @@ async def test_an_unusable_answer_keeps_the_set_unconfirmed_through_a_later_tran
     assert v._jwks_keys == keys, "the cached set survived every unusable answer"
 
 
+@pytest.mark.asyncio
+async def test_a_cold_unusable_answer_retries_the_next_request_at_once():
+    """The cold unusable answer deliberately arms NO failure window: the
+    realm ANSWERED, so the next request retries at once and picks a
+    recovered realm up without waiting a window out. The accepted cost —
+    one cheap GET per request against a realm that is REACHABLE but broken
+    — is pinned here so a later change cannot silently silence the retry
+    (the amplification #2705 prevents is the 10 s timeout wait on a DEAD
+    realm, a different leg)."""
+    import chatqna.keycloak_token_validator as v
+
+    fetches = 0
+
+    async def counting_empty_get(self, url):
+        nonlocal fetches
+        fetches += 1
+        return _FakeJwksResp([])
+
+    with (
+        patch(
+            "chatqna.keycloak_token_validator.jwt.get_unverified_header",
+            return_value={"kid": "abc", "alg": "RS256"},
+        ),
+        patch("httpx.AsyncClient.get", new=counting_empty_get),
+    ):
+        with pytest.raises(v.JwksUnavailableError):
+            await v.validate_token("t")
+        with pytest.raises(v.JwksUnavailableError):
+            await v.validate_token("t")
+    assert fetches == 2, "each request retries at once — the window stays unarmed for an answering realm"
+
+
 # ── #2705: the failure window (one attempt per window, never one per request) ─
 
 

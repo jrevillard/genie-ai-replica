@@ -382,6 +382,10 @@ def _governed_loop(
     # ``with_verifier=False`` wires the run WITHOUT the verification
     # pipeline: the ledger is optional in the runtime, and a suite that
     # drives the run without one must not rebuild the wiring to do it.
+    # The registry is the DECLARATION authority (the kind, the approval
+    # fact and the text fields): it is built BEFORE the pipeline so the
+    # ledger reads the same declaration the dispatcher scans with.
+    registry = document_registry(port, GOVERNED_CONTEXT, PROBE_OPERATION_BUDGET)
     verifier = (
         VerificationPipeline(
             policy="verdict-marked",
@@ -394,6 +398,7 @@ def _governed_loop(
             metadata_source=metadata_source if metadata_source is not None else FakeMetadataSource(),
             concept_source=concept_source if concept_source is not None else FakeConceptSource(),
             bearer=bearer,
+            text_fields_of=registry.text_fields_of,
         )
         if with_verifier
         else None
@@ -408,7 +413,7 @@ def _governed_loop(
     runner = LoopRunner(
         runtime if runtime is not None else AgentLoop(),
         model=model,
-        registry=document_registry(port, GOVERNED_CONTEXT, PROBE_OPERATION_BUDGET),
+        registry=registry,
         monitor=monitor,
         token=token,
         emitter=emitter,

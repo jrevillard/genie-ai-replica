@@ -30,7 +30,7 @@ from agent.config import NoAgentConfig
 from agent.events import AgentEvent
 from agent.orchestrator import AgentRunRequest, RequestOrchestrator
 from agent.prompt import PRODUCTION_SYSTEM_PROMPT
-from agent.sources import DocumentToolSource
+from agent.sources import DocumentToolSource, McpToolSource
 from agent.version_record import (
     IMPLEMENTATION_VERSION,
     PROMPT_OVERRIDE_VERSION,
@@ -229,6 +229,7 @@ def _orchestrator_with(model, port, tmp_path):
         SHIPPED_CATALOG,
         served_names={DocumentToolSource.source_id: DocumentToolSource.served_tool_names},
         ceiling=orchestrator_config().operation_budget,
+        egress_classes={"document": DocumentToolSource.egress_classes, "mcp": McpToolSource.egress_classes},
     )
     return RequestOrchestrator(
         config=orchestrator_config(),

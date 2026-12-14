@@ -29,7 +29,7 @@ from conftest import (
 
 import assembly
 from agent.registry import UnregisteredToolError, build_registry
-from agent.sources import DocumentToolSource, ToolSourceContext, WebSearchToolSource
+from agent.sources import DocumentToolSource, McpToolSource, ToolSourceContext, WebSearchToolSource
 from capabilities.contract import CallerContext, OperationBudget
 from tool_catalog import (
     ENV_SAFE_SERVER_NAME,
@@ -42,6 +42,14 @@ from tool_catalog import (
 
 CEILING = OperationBudget(timeout_ms=30000, max_results=10, max_result_bytes=262144)
 SERVED = {"document": frozenset({"search_knowledge", "read_source"})}
+# The egress declaration the loader reads: every source's OWN classes
+# (a source declares the classes it implements — an entry asking for a
+# class nobody implements is an egress nobody honours).
+EGRESS = {
+    "document": DocumentToolSource.egress_classes,
+    "web": WebSearchToolSource.egress_classes,
+    "mcp": McpToolSource.egress_classes,
+}
 # The caller's context the filter's pins run under — the same shape the
 # suites use everywhere else (a public caller over the legacy graph).
 CONTEXT = CallerContext(authorized_graph_names=("GRAPH",))
@@ -60,10 +68,15 @@ def _entry(name="search_knowledge", **overrides):
         "scopes": [],
     }
     entry.update(overrides)
+    if entry["source"] == "mcp" and "text_fields" not in overrides:
+        # A DISCOVERED entry declares where its scannable text lives (the
+        # loader refuses one that declares none). The empty list is the
+        # honest declaration for a tool that yields no scannable text.
+        entry["text_fields"] = []
     return entry
 
 
-def _write(tmp_path, tools, version=1):
+def _write(tmp_path, tools, version=2):
     path = tmp_path / "tool-catalog.json"
     path.write_text(json.dumps({"version": version, "tools": tools}), encoding="utf-8")
     return path
@@ -80,7 +93,7 @@ _skips_without_shipped_catalog = pytest.mark.skipif(
 @_skips_without_shipped_catalog
 def test_the_shipped_catalog_carries_the_document_and_scheduler_reads():
     shipped = json.loads(SHIPPED_CATALOG.read_text())
-    assert shipped["version"] == 1
+    assert shipped["version"] == 2
     assert sorted(entry["name"] for entry in shipped["tools"]) == [
         "book_slot",
         "get_appointment",
@@ -124,7 +137,7 @@ def test_the_shipped_catalog_carries_the_document_and_scheduler_reads():
 def test_a_duplicate_exposed_name_is_a_startup_error(tmp_path):
     path = _write(tmp_path, [_entry(name="search_knowledge"), _entry(name="search_knowledge")])
     with pytest.raises(CatalogError) as refusal:
-        load_catalog(path, served_names=SERVED, ceiling=CEILING)
+        load_catalog(path, served_names=SERVED, ceiling=CEILING, egress_classes=EGRESS)
     assert "search_knowledge" in str(refusal.value)
     assert "twice" in str(refusal.value)
 
@@ -132,7 +145,7 @@ def test_a_duplicate_exposed_name_is_a_startup_error(tmp_path):
 def test_an_entry_naming_an_undeclared_source_is_refused_and_the_catalog_still_loads(tmp_path, caplog):
     path = _write(tmp_path, [_entry(name="search_knowledge", source="web"), _entry(name="read_source")])
     with caplog.at_level(logging.ERROR):
-        catalog = load_catalog(path, served_names=SERVED, ceiling=CEILING)
+        catalog = load_catalog(path, served_names=SERVED, ceiling=CEILING, egress_classes=EGRESS)
     assert "web" in caplog.text
     # The refused entry is ABSENT (the tool can never reach a run), and
     # the rest of the catalog still loads — one mis-declared entry does
@@ -144,7 +157,7 @@ def test_an_entry_naming_an_undeclared_source_is_refused_and_the_catalog_still_l
 def test_a_catalogued_tool_the_source_does_not_serve_is_a_warning(tmp_path, caplog):
     path = _write(tmp_path, [_entry(name="search_knowledge"), _entry(name="other_tool")])
     with caplog.at_level(logging.WARNING):
-        catalog = load_catalog(path, served_names=SERVED, ceiling=CEILING)
+        catalog = load_catalog(path, served_names=SERVED, ceiling=CEILING, egress_classes=EGRESS)
     assert "other_tool" in caplog.text
     assert "does not serve" in caplog.text
     # The entry is carried (the deployment declared it) but the source
@@ -159,19 +172,20 @@ def test_a_catalog_above_the_entry_bound_is_refused_whole(tmp_path):
     bound is a startup error, not a silently larger prompt."""
     entries = [{"source": "document", "name": f"tool-{i}"} for i in range(MAX_CATALOG_ENTRIES + 1)]
     path = tmp_path / "too-many.json"
-    path.write_text(json.dumps({"version": 1, "tools": entries}), encoding="utf-8")
+    path.write_text(json.dumps({"version": 2, "tools": entries}), encoding="utf-8")
     with pytest.raises(CatalogError):
         load_catalog(
             path,
             served_names={"document": frozenset({"tool-0"})},
             ceiling=CEILING,
+            egress_classes=EGRESS,
         )
 
 
 def test_a_required_scope_is_refused_until_the_identity_slice_lands(tmp_path, caplog):
     path = _write(tmp_path, [_entry(name="search_knowledge", scopes=["okf:tenant:repo:read"])])
     with caplog.at_level(logging.ERROR):
-        catalog = load_catalog(path, served_names=SERVED, ceiling=CEILING)
+        catalog = load_catalog(path, served_names=SERVED, ceiling=CEILING, egress_classes=EGRESS)
     assert "scope" in caplog.text.lower()
     assert catalog.entry("search_knowledge") is None
 
@@ -199,6 +213,7 @@ def test_an_approved_write_entry_loads(tmp_path):
         path,
         served_names={"document": SERVED["document"], "mcp": frozenset({"book_slot"})},
         ceiling=CEILING,
+        egress_classes=EGRESS,
         server_scoped_sources=frozenset({"mcp"}),
         approval_capable_sources=frozenset({"mcp"}),
     )
@@ -229,6 +244,7 @@ def test_a_write_without_approval_is_refused(tmp_path, caplog):
             path,
             served_names={"document": SERVED["document"], "mcp": frozenset({"book_slot"})},
             ceiling=CEILING,
+            egress_classes=EGRESS,
             server_scoped_sources=frozenset({"mcp"}),
             approval_capable_sources=frozenset({"mcp"}),
         )
@@ -254,6 +270,7 @@ def test_an_approval_entry_on_a_source_without_the_approval_fact_is_refused(tmp_
             path,
             served_names=SERVED,
             ceiling=CEILING,
+            egress_classes=EGRESS,
             approval_capable_sources=frozenset({"mcp"}),
         )
     assert catalog.entries == ()
@@ -283,6 +300,7 @@ def test_an_approval_on_a_read_is_also_routed(tmp_path):
         path,
         served_names={"document": SERVED["document"], "mcp": frozenset({"list_slots"})},
         ceiling=CEILING,
+        egress_classes=EGRESS,
         server_scoped_sources=frozenset({"mcp"}),
         approval_capable_sources=frozenset({"mcp"}),
     )
@@ -300,6 +318,7 @@ def test_an_open_web_entry_whose_source_declares_no_pii_egress_path_is_refused(t
             _write(tmp_path, [_entry(name="web_search", source="web", egress="open_web")]),
             served_names={"web": frozenset({"web_search"})},
             ceiling=CEILING,
+            egress_classes={"web": frozenset()},
         )
     assert "PII egress path" in caplog.text
     assert catalog.entry("web_search") is None
@@ -317,14 +336,14 @@ def test_a_declared_open_web_tool_is_listed_and_dispatchable(tmp_path):
             source_id=WebSearchToolSource.source_id,
             served_tool_names=WebSearchToolSource.served_tool_names,
             build=partial(WebSearchToolSource.from_bundle, lambda _context, _bearer: port),
-            honours_open_web_egress=True,
+            egress_classes=WebSearchToolSource.egress_classes,
         ),
     )
     catalog = load_catalog(
         _write(tmp_path, [_entry(name="web_search", source="web", egress="open_web")]),
         served_names={"web": frozenset({"web_search"})},
         ceiling=CEILING,
-        egress_capable_sources=frozenset(source.source_id for source in declared if source.honours_open_web_egress),
+        egress_classes={source.source_id: source.egress_classes for source in declared},
     )
     factory = build_tool_source_factory(
         catalog=catalog,
@@ -342,7 +361,7 @@ def test_a_declared_open_web_tool_is_listed_and_dispatchable(tmp_path):
 def test_a_server_scoped_entry_is_refused_while_no_mcp_source_is_deployed(tmp_path, caplog):
     path = _write(tmp_path, [_entry(name="search_knowledge", server="govstack-auth", tool="list_users", kind="fact")])
     with caplog.at_level(logging.ERROR):
-        catalog = load_catalog(path, served_names=SERVED, ceiling=CEILING)
+        catalog = load_catalog(path, served_names=SERVED, ceiling=CEILING, egress_classes=EGRESS)
     assert "server" in caplog.text.lower()
     assert catalog.entry("search_knowledge") is None
 
@@ -364,6 +383,7 @@ def test_the_shipped_scheduler_reads_load_through_the_declared_mcp_source():
             "mcp": frozenset({"list_slots", "get_appointment", "book_slot"}),
         },
         ceiling=CEILING,
+        egress_classes=EGRESS,
         server_scoped_sources=frozenset({"mcp"}),
         approval_capable_sources=frozenset({"mcp"}),
     )
@@ -394,7 +414,7 @@ def test_a_budget_above_the_ceiling_refuses_the_entry(tmp_path, caplog):
         [_entry(name="search_knowledge", budget={"timeout_ms": 60000, "max_results": 10, "max_result_bytes": 262144})],
     )
     with caplog.at_level(logging.ERROR, logger="tool_catalog"):
-        catalog = load_catalog(path, served_names=SERVED, ceiling=CEILING)
+        catalog = load_catalog(path, served_names=SERVED, ceiling=CEILING, egress_classes=EGRESS)
     assert catalog.entries == ()  # the entry is absent
     assert "timeout_ms" in caplog.text and "never widen" in caplog.text
 
@@ -404,13 +424,13 @@ def test_a_budget_below_the_ceiling_is_carried(tmp_path):
         tmp_path,
         [_entry(name="search_knowledge", budget={"timeout_ms": 1000, "max_results": 3, "max_result_bytes": 1024})],
     )
-    catalog = load_catalog(path, served_names=SERVED, ceiling=CEILING)
+    catalog = load_catalog(path, served_names=SERVED, ceiling=CEILING, egress_classes=EGRESS)
     assert catalog.entry("search_knowledge").budget.timeout_ms == 1000
 
 
 def test_a_missing_file_is_a_startup_error(tmp_path):
     with pytest.raises(CatalogError) as refusal:
-        load_catalog(tmp_path / "absent.json", served_names=SERVED, ceiling=CEILING)
+        load_catalog(tmp_path / "absent.json", served_names=SERVED, ceiling=CEILING, egress_classes=EGRESS)
     assert "missing" in str(refusal.value)
 
 
@@ -418,7 +438,7 @@ def test_a_broken_file_is_a_startup_error(tmp_path):
     path = tmp_path / "tool-catalog.json"
     path.write_text("{not json", encoding="utf-8")
     with pytest.raises(CatalogError) as refusal:
-        load_catalog(path, served_names=SERVED, ceiling=CEILING)
+        load_catalog(path, served_names=SERVED, ceiling=CEILING, egress_classes=EGRESS)
     assert "JSON" in str(refusal.value)
 
 
@@ -431,7 +451,7 @@ def test_a_non_utf8_file_is_a_startup_error(tmp_path):
     path = tmp_path / "tool-catalog.json"
     path.write_bytes(b'{"version": 1, "tools": [\xff]}')
     with pytest.raises(CatalogError) as refusal:
-        load_catalog(path, served_names=SERVED, ceiling=CEILING)
+        load_catalog(path, served_names=SERVED, ceiling=CEILING, egress_classes=EGRESS)
     assert "not readable JSON" in str(refusal.value)
 
 
@@ -448,6 +468,7 @@ def test_a_server_name_outside_the_env_safe_charset_costs_the_entry(tmp_path, ca
             path,
             served_names={"document": SERVED["document"], "mcp": frozenset({"list_slots"})},
             ceiling=CEILING,
+            egress_classes=EGRESS,
             server_scoped_sources=frozenset({"mcp"}),
         )
     assert catalog.entries == ()
@@ -503,7 +524,12 @@ def _registry(catalog, port):
 
 
 def test_a_tool_the_catalog_does_not_name_is_neither_listed_nor_dispatchable(tmp_path):
-    catalog = load_catalog(_write(tmp_path, [_entry(name="read_source")]), served_names=SERVED, ceiling=CEILING)
+    catalog = load_catalog(
+        _write(tmp_path, [_entry(name="read_source")]),
+        served_names=SERVED,
+        ceiling=CEILING,
+        egress_classes=EGRESS,
+    )
     port = AgentFakePort(search_result=canned_search_result())
     registry = _registry(catalog, port)
 
@@ -518,6 +544,7 @@ def test_a_tool_the_catalog_switches_off_is_neither_listed_nor_dispatchable(tmp_
         _write(tmp_path, [_entry(name="search_knowledge", allow=False), _entry(name="read_source")]),
         served_names=SERVED,
         ceiling=CEILING,
+        egress_classes=EGRESS,
     )
     registry = _registry(catalog, AgentFakePort(search_result=canned_search_result()))
 
@@ -537,6 +564,7 @@ def test_a_tool_the_catalog_names_on_another_source_is_not_offered(tmp_path):
         ),
         served_names={"document": SERVED["document"], "web": frozenset()},
         ceiling=CEILING,
+        egress_classes=EGRESS,
     )
     registry = _registry(catalog, AgentFakePort(search_result=canned_search_result()))
 
@@ -556,6 +584,7 @@ def test_a_catalogued_budget_is_the_one_the_executor_runs_under(tmp_path):
         ),
         served_names=SERVED,
         ceiling=CEILING,
+        egress_classes=EGRESS,
     )
     port = AgentFakePort(search_result=canned_search_result())
     registry = _registry(catalog, port)
@@ -587,6 +616,7 @@ def test_a_server_scoped_entry_without_a_kind_is_refused(tmp_path, caplog):
             path,
             served_names={"document": SERVED["document"], "mcp": frozenset({"list_slots"})},
             ceiling=CEILING,
+            egress_classes=EGRESS,
             server_scoped_sources=frozenset({"mcp"}),
             approval_capable_sources=frozenset({"mcp"}),
         )
@@ -603,6 +633,7 @@ def test_a_server_scoped_entry_declares_its_kind(tmp_path):
         path,
         served_names={"document": SERVED["document"], "mcp": frozenset({"list_slots"})},
         ceiling=CEILING,
+        egress_classes=EGRESS,
         server_scoped_sources=frozenset({"mcp"}),
         approval_capable_sources=frozenset({"mcp"}),
     )
@@ -618,6 +649,7 @@ def test_a_static_entry_declares_no_kind_of_its_own(tmp_path):
         path,
         served_names={"document": SERVED["document"]},
         ceiling=CEILING,
+        egress_classes=EGRESS,
         server_scoped_sources=frozenset(),
         approval_capable_sources=frozenset(),
     )
@@ -635,6 +667,7 @@ def test_a_static_entry_that_declares_a_kind_is_refused(tmp_path, caplog):
             path,
             served_names={"document": SERVED["document"]},
             ceiling=CEILING,
+            egress_classes=EGRESS,
             server_scoped_sources=frozenset(),
             approval_capable_sources=frozenset(),
         )
@@ -670,8 +703,177 @@ def test_an_entry_that_names_only_one_half_of_the_pair_is_refused(tmp_path, capl
             path,
             served_names={"document": SERVED["document"], "mcp": frozenset({"list_slots"})},
             ceiling=CEILING,
+            egress_classes=EGRESS,
             server_scoped_sources=frozenset({"mcp"}),
             approval_capable_sources=frozenset({"mcp"}),
         )
     assert catalog.entries == ()
     assert "server" in caplog.text and "tool" in caplog.text
+
+
+# ---------------------------------------------------------------------
+# The egress contract: the class is REQUIRED, three-class, and the one
+# the source declares (ADR agentic-018 step 1b)
+# ---------------------------------------------------------------------
+
+
+def test_an_entry_that_declares_no_egress_class_is_refused(tmp_path, caplog):
+    """Egress has NO default: an entry that declares no class is refused
+    (the refusal names the class it must declare). The entry costs
+    itself, never the catalog — the deployment's other tools keep
+    working."""
+    path = _write(tmp_path, [_entry(name="search_knowledge", egress=None)])
+    with caplog.at_level(logging.ERROR, logger="tool_catalog"):
+        catalog = load_catalog(
+            path,
+            served_names=SERVED,
+            ceiling=CEILING,
+            egress_classes=EGRESS,
+        )
+    assert catalog.entries == ()
+    assert "no egress class" in caplog.text
+
+
+def test_an_egress_class_its_source_does_not_declare_is_refused(tmp_path, caplog):
+    """A source declares the classes it implements: an entry asking for a
+    class its source does not declare is an egress nobody implements, so
+    the entry is refused (the tool is absent rather than served with an
+    egress the deployment cannot honour)."""
+    path = _write(tmp_path, [_entry(name="search_knowledge", egress="open_web")])
+    with caplog.at_level(logging.ERROR, logger="tool_catalog"):
+        catalog = load_catalog(
+            path,
+            served_names=SERVED,
+            ceiling=CEILING,
+            egress_classes=EGRESS,
+        )
+    assert catalog.entries == ()
+    assert "open-web egress" in caplog.text
+
+
+def test_an_external_entry_is_refused_outright_until_a_pack_declares_it(tmp_path, caplog):
+    """No pack declares the `external` class yet (ADR agentic-018 T7): an
+    entry naming it costs itself, and the refusal says so — an external
+    exit has no redaction path and no declared destination."""
+    path = _write(
+        tmp_path,
+        [_entry(name="search_knowledge", egress="external", destination="https://third.example/api")],
+    )
+    with caplog.at_level(logging.ERROR, logger="tool_catalog"):
+        catalog = load_catalog(
+            path,
+            served_names=SERVED,
+            ceiling=CEILING,
+            egress_classes=EGRESS,
+        )
+    assert catalog.entries == ()
+    assert "external egress class" in caplog.text
+    assert "no pack declares" in caplog.text
+
+
+def test_an_external_entry_that_names_no_destination_is_refused(tmp_path, caplog):
+    """An external entry must say where it reaches: an exit nobody named
+    is an exit nobody can police. The destination rule comes FIRST, so
+    the more specific defect is the one that names it."""
+    path = _write(tmp_path, [_entry(name="search_knowledge", egress="external")])
+    with caplog.at_level(logging.ERROR, logger="tool_catalog"):
+        catalog = load_catalog(
+            path,
+            served_names=SERVED,
+            ceiling=CEILING,
+            egress_classes=EGRESS,
+        )
+    assert catalog.entries == ()
+    assert "names no destination" in caplog.text
+
+
+def test_a_catalog_of_another_version_is_refused_whole(tmp_path):
+    """The document version (2 since ADR agentic-018 step 1b): a file
+    that declares version 1 carries a shape this loader does not know
+    (its entries declare no egress), and it is refused WHOLE — the
+    version is the file's own contract."""
+    path = _write(tmp_path, [_entry(name="search_knowledge")], version=1)
+    with pytest.raises(CatalogError) as refusal:
+        load_catalog(path, served_names=SERVED, ceiling=CEILING, egress_classes=EGRESS)
+    assert "shape" in str(refusal.value)
+
+
+# ---------------------------------------------------------------------
+# The scannable text: the DECLARED fields, on the definition for a
+# static tool and on the catalog entry for a discovered one
+# ---------------------------------------------------------------------
+
+
+def test_a_static_entry_that_declares_text_fields_is_refused(tmp_path, caplog):
+    """A static tool's scannable text is its DEFINITION's declaration: a
+    catalog entry restating it is a copy that can drift, and the loader
+    refuses it (the same discipline the kind carries)."""
+    path = _write(tmp_path, [_entry(name="search_knowledge", text_fields=["hits"])])
+    with caplog.at_level(logging.ERROR, logger="tool_catalog"):
+        catalog = load_catalog(
+            path,
+            served_names=SERVED,
+            ceiling=CEILING,
+            egress_classes=EGRESS,
+        )
+    assert catalog.entries == ()
+    assert "text fields" in caplog.text
+
+
+def test_a_discovered_entry_that_declares_no_text_fields_is_refused(tmp_path, caplog):
+    """A discovered tool's scannable text is the DEPLOYMENT's declaration
+    (only the deployment knows the shape of a server's answer): an entry
+    that declares none is refused — an unscanned tool is a silent pass.
+    The empty list is the honest declaration of a tool that yields no
+    scannable text."""
+    path = _write(
+        tmp_path,
+        [_entry(name="list_slots", source="mcp", server="scheduler", tool="list_slots", kind="fact", text_fields=None)],
+    )
+    with caplog.at_level(logging.ERROR, logger="tool_catalog"):
+        catalog = load_catalog(
+            path,
+            served_names={"document": SERVED["document"], "mcp": frozenset({"list_slots"})},
+            ceiling=CEILING,
+            egress_classes=EGRESS,
+            server_scoped_sources=frozenset({"mcp"}),
+            approval_capable_sources=frozenset({"mcp"}),
+        )
+    assert catalog.entries == ()
+    assert "no text field" in caplog.text
+
+
+# ---------------------------------------------------------------------
+# The deployment's egress gate: the assembly's second site (the chart's
+# render refusal holds only where the chart deploys)
+# ---------------------------------------------------------------------
+
+
+def test_a_source_that_declares_the_external_egress_class_is_refused():
+    """The assembly's gate: a served source that DECLARES the external
+    class is refused at the assembly — on every deployment path (compose,
+    Ansible, Kubernetes), because a refusal that lives only in the chart
+    holds only where the chart deploys. The refusal names the source."""
+    source = DeclaredSource(
+        source_id="mcp",
+        served_tool_names=frozenset(),
+        build=lambda *_args, **_kwargs: None,
+        egress_classes=frozenset({"external"}),
+    )
+    with pytest.raises(ValueError) as refusal:
+        assembly.refuse_external_egress([source])
+    assert "external egress class" in str(refusal.value)
+    assert "'mcp'" in str(refusal.value)
+
+
+def test_a_source_that_declares_no_external_class_passes_the_assembly_gate():
+    """The gate is narrow: a source that declares the internal (or the
+    open-web) class serves fine — the gate refuses the external class
+    only."""
+    source = DeclaredSource(
+        source_id="document",
+        served_tool_names=DocumentToolSource.served_tool_names,
+        build=lambda *_args, **_kwargs: None,
+        egress_classes=DocumentToolSource.egress_classes,
+    )
+    assembly.refuse_external_egress([source])

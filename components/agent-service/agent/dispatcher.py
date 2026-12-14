@@ -136,10 +136,15 @@ class ToolDispatcher:
         # STILL passes as data: the same payload feeds the model's role-tool
         # message either way, no behavior change from content.
         #
+        # The scan reads the tool's DECLARED text fields (the registry's
+        # declaration: the definition's, or the catalog entry's for a
+        # discovered tool) — the same surface the ledger's citation
+        # candidates read, so the two cannot drift.
+        #
         # The scan does NOT wait for a ledger: a safety scan that only runs
         # when something is there to record its findings is a scan that
         # silently does not run.
-        findings = scan_tool_result(request.name, result_payload)
+        findings = scan_tool_result(request.name, result_payload, self._registry.text_fields_of(request.name))
         if findings:
             self._monitor.record_injection_findings(len(findings))
         if self._verifier is not None:

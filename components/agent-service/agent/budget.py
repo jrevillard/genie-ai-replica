@@ -96,6 +96,7 @@ class RunBudgetMonitor:
         self._tool_calls = 0
         self._evidence_bytes = 0
         self._injection_findings = 0
+        self._contract_findings = 0
         self._prompt_tokens: int | None = None
         self._completion_tokens: int | None = None
         # Set the first time a usage record arrives incomplete: from then on
@@ -275,6 +276,19 @@ class RunBudgetMonitor:
     def record_injection_findings(self, count: int) -> None:
         """Add the taint scan's finding count for one dispatched tool result."""
         self._injection_findings += count
+
+    @property
+    def contract_findings(self) -> int:
+        """How many CONTRACT findings the run recorded — a tool that
+        declared scannable text and served a result that does not carry
+        the declared field. Counted apart from the injection findings: a
+        broken declaration is not an injection attempt, and the usage
+        record must not hide one inside the other."""
+        return self._contract_findings
+
+    def record_contract_findings(self, count: int) -> None:
+        """Add the contract findings raised for one dispatched tool result."""
+        self._contract_findings += count
 
     def remaining_output_tokens(self) -> int | None:
         """The output allowance the next model call may carry as ``max_tokens``.

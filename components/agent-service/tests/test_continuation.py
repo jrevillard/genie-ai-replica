@@ -79,7 +79,7 @@ def test_a_corrupt_payload_parses_to_none():
     """A truncated or forged continuation parses to None — never a crash,
     and never a payload through whose version the core does not speak."""
     assert parse_continuation("not json") is None
-    assert parse_continuation('{"version": 2, "pipeline": "errand"}') is None
+    assert parse_continuation('{"version": 1, "pipeline": "errand"}') is None
 
 
 def test_a_signed_continuation_round_trips_and_an_unsigned_one_refuses():

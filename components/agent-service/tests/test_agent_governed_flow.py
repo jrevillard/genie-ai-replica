@@ -288,6 +288,7 @@ def test_the_ledger_reads_the_degraded_outcome_from_the_wire_shape():
         authorized_repos=(),
         metadata_source=FakeMetadataSource(),
         concept_source=FakeConceptSource(),
+        text_fields_of=lambda _name: ("hits",),
     )
     verifier.record_tool_result("search_knowledge", payload)
 

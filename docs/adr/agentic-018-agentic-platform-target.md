@@ -30,8 +30,8 @@
   - ADR agentic-017 **D11** and **D12**: the service corpus reads move behind is the new in-house
     retrieval-service, which also settles D11's deferred embedding question (T5 — the operator's
     ruling of 2026-12-08).
-  - **Not amended**: ADR agentic-017 **D7** and **D8**. T11 sits inside what D8 supports and is
-    blocked on D7's slice (#2406).
+  - **Not amended**: ADR agentic-017 **D7** and **D8**. T11 sits inside what D8 supports and sat
+    blocked on D7's slice (#2406, landed).
 
 *Paths: `agent/`, `capabilities/`, `tests/` and the bare host modules (`app.py`, `assembly.py`,
 `lane.py`, `tool_catalog.py`) are relative to `components/agent-service/`; `values.yaml`,
@@ -367,12 +367,14 @@ model-call rate`, measured on the venue in the deployment's languages: the defau
 turn holds its slot about three times as long as an English one. Replicas are fixed at 2 with a
 PodDisruptionBudget, each replica able to carry the whole bound alone, so a pod loss or a
 rolling update costs no capacity — and a rollout lets the current turn finish. That last clause
-is not true today: the lifespan drains memory persists only (`lifespan`, `app.py`), the chart sets
-no stop grace, and a French turn holds its slot 47 s against Kubernetes's 30 s default. D7's
-slice (#2406) has landed: the lane is the store-backed global bound, and the chart refuses a
+is the posture #2406 landed: the lifespan drains memory persists and releases the lane's claims
+(the SIGTERM belt, `lifespan`, `app.py`), and the chart sets a 90 s stop grace
+(`terminationGracePeriodSeconds`, `agent-service.yaml`) — room for the ~47 s a French turn can
+hold its slot. The lane is the store-backed global bound, and the chart refuses a
 single replica (the HA-posture guard of `agent-service.yaml`). The PDB has landed in the agent
 tier's own template (`templates/agent/pod-disruption-budget.yaml`, which derives
-`minAvailable = replicas − 1`; the bundler generator still covers only `.Values.services.*` —
+`minAvailable = replicas − 1` and is asserted by the render guards,
+`scripts/ci/render-guards-check.sh`; the bundler generator still covers only `.Values.services.*` —
 `genieai-umbrella.pdbForService`, `templates/_lib/_pdb-generator.tpl`). HPA is
 deferred behind four prerequisites, none of which exists: a `/metrics` endpoint (the agent
 exposes `/health`, `/ready` and `/v1/runs` only), a `serviceScrapeSelector` on VMSingle

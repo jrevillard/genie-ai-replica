@@ -242,6 +242,54 @@ from that zero. The delta is now published as not-measurable (`null`), and
 the earlier zero carried no information a reader could act on. Re-run the E02
 report to read it under the new vocabulary.
 
+### An agent run whose retrieval posture cannot be read is refused
+
+On a deployment that serves the agent (`AGENT_ENABLED=1`), a run whose
+retrieval posture could not be read — the okf-server unreachable, a garbled
+answer — is now REFUSED instead of being answered from the legacy corpus.
+The agent answers the wire contract's own vocabulary for it: the scope could
+not be derived (`503 scope_unavailable`) because the request names no
+corpus, or `403 scope_refused` over a caller who holds no scope at all.
+The refusal is the fail-closed direction: a scope that could not be read is
+never a wider one.
+
+The refusal lasts as long as the posture stays unreadable, with one
+exception: for the five minutes the backend still trusts its last-known-good
+copy (the mode the deployment published at its last successful read), a
+`legacy` or `hybrid` deployment keeps answering from its legacy corpus.
+
+No manual step: the refusal is the safe direction (the deployment's own
+posture could not be read), and the chat path answers from the legacy corpus
+as it always did. A deployment that WANTS the agent to answer through an
+okf-server outage has no knob for it — the refusal lasts as long as the
+posture stays unreadable.
+
+The chat path is unchanged: the legacy retriever still answers from the
+legacy corpus, as it always did. The agentic branch is dark by default
+(`AGENT_ENABLED=0`), so a deployment that does not serve the agent sees no
+change at all.
+
+### The backend's custom metrics carry the backend's service name
+
+The backend emitted its custom instruments under the meter scope
+`genie-backend`, while every trace it emitted carried the resource's
+`service.name: backend` — two names for one service, so the instruments
+and the traces of the backend could never be correlated. The scope now
+carries `backend`, like the resource (both read one constant now, so they
+cannot drift apart again).
+
+**Manual step required** for a deployment that selects the backend's
+instruments by scope:
+
+- **VictoriaMetrics / Grafana**: a query or a panel filtered on
+  `otel_scope_name="genie-backend"` now matches nothing. Query
+  `otel_scope_name="backend"` instead. The resource's `service.name` was
+  already `backend`, so a panel filtering on THAT attribute is unaffected.
+
+No other surface changes: the traces, the logs (the fluentd driver's
+Compose label) and the dashboards shipped in this repository already named
+the backend `backend`.
+
 ## v3.1.1 → v3.1.2
 
 v3.1.2 fixes two deployment-blocking defects found live on 2026-11-26. No breaking change, no manual step.

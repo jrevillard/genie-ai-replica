@@ -23,6 +23,7 @@ jest.mock('../shared-lib/logger', () => ({
   logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }
 }));
 
+const { returnMembers } = require('./helpers/return-members');
 const db = require('../shared-lib/db-connection-service').__mockDb;
 const conceptMeta = require('../services/concept-meta-service');
 const ingestService = require('../services/ingest-service');
@@ -333,6 +334,55 @@ describe('#2203 — the near-dup scan at scale', () => {
       expect(report.rows_loaded).toBe(401);
       expect(report.rows_eligible).toBe(401);
       expect(report.rows_missed).toBe(0);
+    } finally {
+      db.query.mockImplementation(prev);
+    }
+  });
+
+  test('the validation load projects its OWN columns — the 24k head and the length', async () => {
+    // #2579 — the load now walks the shared pager, which builds the RETURN
+    // clause from the columns the caller names. The caller names them: drop
+    // one and the report loses it (the dedup scan reads the FULL body; this
+    // one reads a 24k head). The mock has no AQL engine, so the projection
+    // is pinned as the query's SHAPE.
+    const calls = [];
+    const prev = db.query.getMockImplementation();
+    db.query.mockImplementation(async (text, binds) => {
+      calls.push({ text: String(text), binds });
+      if (String(text).includes('eligible_id')) {
+        return { all: async () => [{ eligible_id: 'c1' }] };
+      }
+      return {
+        all: async () => [
+          {
+            concept_id: 'c1',
+            title: 'T',
+            is_index: false,
+            links: [],
+            issues: [],
+            sources: null,
+            body_head: 'x',
+            body_len: 10
+          }
+        ]
+      };
+    });
+    try {
+      await validationService.getValidationReport('repo-1');
+
+      const load = calls.find((c) => c.text.includes('okf_concepts_meta') && !c.text.includes('eligible_id'));
+      expect(returnMembers(load.text).sort()).toEqual([
+        'body_head',
+        'body_len',
+        'concept_id',
+        'is_index',
+        'issues',
+        'links',
+        'sources',
+        'title'
+      ]);
+      expect(load.text).toContain('body_head: SUBSTRING(m.body, 0, 24000)');
+      expect(load.text).toContain('body_len: LENGTH(m.body)');
     } finally {
       db.query.mockImplementation(prev);
     }

@@ -46,7 +46,8 @@ function repoDoc(overrides) {
   );
 }
 
-/** Seed a non-empty store (the mock treats non-empty as "exists"). */
+/** Seed the member collections (the mock models the server: a collection
+ * EXISTS from its creation — empty or not, #2616). */
 function seedGraph(graph) {
   for (const s of SUFFIXES) {
     mockDb.collection(graph + s).save({ _key: 'x1' });
@@ -121,12 +122,30 @@ describe('graph-lifecycle-service (versioned serving graph)', () => {
   });
 
   test('promoteGraph with NO graph content creates NO definition (born at ingest — David 2026-09-09)', async () => {
-    // No seeding: sources never materialized with data — the mock treats
-    // empty/absent as not-exists. Nothing moves, nothing is created: the
-    // graph is born at drain time (dataprep ensure-graph), never before.
+    // No seeding: the member collections were never CREATED — the mock
+    // models the server, where a collection exists from its creation (empty
+    // or not, #2616), so an absent collection is absent. Nothing moves,
+    // nothing is created: the graph is born at drain time (dataprep
+    // ensure-graph), never before.
     const out = await promoteGraph(repoDoc({ lifecycle_state: 'retracted' }));
     expect(out).toBe('OKF_kenya-government-services_v2');
     expect(mockDb.createGraph).not.toHaveBeenCalled();
+  });
+
+  test('an EMPTY created graph still gets a definition — the content test asks about EXISTENCE (#2664)', async () => {
+    // The member collections were CREATED but hold no document: dataprep's
+    // ensure-graph creates them at the FIRST kick, and the drain can fail
+    // right after. The production content test asks whether the collections
+    // EXIST, so it answers "the repo has content" — and the definition is
+    // recreated for a graph with zero documents. That is the bare shell the
+    // "born at ingest" comment forbids; tracked as #2664. This pins the
+    // behaviour AS IT STANDS: when #2664 is fixed this assertion turns RED
+    // (createGraph no longer called) and must be INVERTED, not deleted.
+    const DRAFT = 'OKF_kenya-government-services_v3';
+    for (const s of SUFFIXES) mockDb.createCollection(DRAFT + s);
+    const out = await promoteGraph(repoDoc({ lifecycle_state: 'retracted' }));
+    expect(out).toBe('OKF_kenya-government-services_v2');
+    expect(mockDb.createGraph).toHaveBeenCalled();
   });
 
   test('promoteGraph tolerates the edge rewrite hitting MISSING collections (1203 — the settle wedge, 2026-11-03)', async () => {

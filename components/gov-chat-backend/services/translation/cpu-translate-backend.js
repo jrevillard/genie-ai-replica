@@ -4,6 +4,11 @@ const path = require('path');
 const { languageForLog } = require('./language-log');
 const { ownLanguageCode, hasOwnLanguage, supportedLanguages } = require('./language-map-lookup');
 
+// How long one translation may stay pending before it is refused (1 hour
+// for large documents). The timer rejects the PENDING translation — it
+// never touches another one (#2610).
+const TRANSLATION_TIMEOUT_MS = 3600000;
+
 /**
  * CPU Translation Backend
  *
@@ -274,26 +279,35 @@ class CpuTranslateBackend {
     try {
       const startTime = Date.now();
 
-      // Generate unique message ID
-      this.messageId++;
+      // Generate unique message ID — CAPTURED: the timeout below fires an
+      // hour later, by which time `this.messageId` names a LATER request
+      // (#2610).
+      const messageId = ++this.messageId;
 
-      // Set timeout for this translation (1 hour for large documents)
+      // Set timeout for this translation (1 hour for large documents).
+      // The timeout REJECTS the pending translation: dropping the queue
+      // entry alone left the promise pending forever, so a caller waited on
+      // a translation that could never arrive — and a LATER translation's
+      // entry was the one the stale timer removed (#2610).
       const timeout = setTimeout(() => {
-        if (this.messageQueue.has(this.messageId)) {
-          this.messageQueue.delete(this.messageId);
-        }
-      }, 3600000);
+        // The entry may be gone — the worker answered before the timer fired
+        // (the promise settled, and its `finally` cleared the timer): there
+        // is nothing to refuse then.
+        const pending = this.messageQueue.get(messageId);
+        this.messageQueue.delete(messageId);
+        pending?.reject(new Error(`[CPU-BACKEND] Translation timed out after ${TRANSLATION_TIMEOUT_MS}ms`));
+      }, TRANSLATION_TIMEOUT_MS);
 
       // Create a promise for this translation request
       const translationPromise = new Promise((resolve, reject) => {
         // Store the promise callbacks
-        this.messageQueue.set(this.messageId, { resolve, reject });
+        this.messageQueue.set(messageId, { resolve, reject });
 
         // Send translation request to worker (include messageId for response matching)
         this.worker.postMessage({
           type: 'translate',
           data: {
-            messageId: this.messageId,
+            messageId,
             texts,
             sourceCode,
             targetCode
@@ -367,3 +381,5 @@ class CpuTranslateBackend {
 }
 
 module.exports = CpuTranslateBackend;
+// Exposed for the tests that pin them — production code reads nothing here.
+module.exports._internals = { TRANSLATION_TIMEOUT_MS };

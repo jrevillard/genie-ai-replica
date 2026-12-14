@@ -20,14 +20,439 @@ nothing else notices: the chart still lints, still installs, still passes
 kubeconform. This script is the guard — it fails the build when the two
 lists drift apart in either direction.
 
+The string half
+---------------
+The `boolEnvValue` helper maps a values entry onto the STRING a service
+reads ("true" / "false"), so a knob it serves accepts both spellings: the
+YAML boolean and the quoted string compose spells it with. The schema
+types the boolean half; a schema typed `"boolean"` ALONE refuses the string
+half at render time, and the operator's `"true"` is rejected with
+
+    at '/data/keycloak/verifyEmail': got string, want boolean
+
+which is the symptom the widened `["boolean", "string"]` types exist to
+prevent (#2433). The invariant is a CLASS contract — every knob the helper
+serves — so it is enforced here: the served knobs are discovered from the
+templates, not from a hand-written list that would drift. A root the
+resolver cannot name is a loud failure: a knob the gate cannot check is a
+knob the gate does not protect.
+
 Usage:
   values-schema-bools-check.py VALUES.yaml VALUES.schema.json
+
+The chart's templates are read from the values file's sibling directory
+(`<chart>/templates`), which is where the helper's call sites live.
 """
 
 import json
+import re
 import sys
+from pathlib import Path
 
 import yaml
+
+TEMPLATE_SUFFIXES = (".yaml", ".yml", ".tpl")
+
+# The helper's call sites: `include "genieai-umbrella.boolEnvValue" (dict
+# "value" $root.leaf "default" true)`.
+#
+# The MENTION is matched loosely — any `boolEnvValue"` — so a spelling
+# the scan cannot read is still SEEN. A call site the scan silently does
+# not recognise is a knob the gate does not check, and a knob the gate
+# does not check is a knob the gate does not protect. The mention is
+# then read for the knob: the "value" argument of the dict call that
+# follows it, whatever the dict's other arguments are and in whatever
+# order they come.
+#
+# The lowercase `boolEnvValue` is deliberate: `strictBoolEnvValue` — the
+# helper that REJECTS a non-boolean — must not match.
+BOOL_ENV_MENTION = re.compile(r'boolEnvValue"')
+# The dict call's arguments: the scan is parenthesis-aware, so an
+# argument that is ITSELF a call — `(index $x "y")` — is read whole. A
+# scan that stopped at the first closing parenthesis read a truncated
+# expression and refused a spelling Helm renders fine.
+# The dict call the helper's arguments live in. Its ARGS are read by a
+# scanner, not by a pattern: an argument may itself be a call —
+# `(index $x "y")` — and a quoted string may hold a closing parenthesis
+# — `"a) b"`. A pattern that stopped at the first closing parenthesis
+# read a truncated expression and refused a spelling Helm renders fine.
+DICT_CALL = re.compile(r"\s*\(\s*dict\b")
+
+# The three binding forms the chart's templates use to name a values path:
+# an absolute `.Values` chain, a chain of another variable, and an `index`
+# call over a variable (`index $opea "retriever"` is `$opea.retriever`).
+BIND_VALUES = re.compile(r"^\.Values((?:\.[A-Za-z][A-Za-z0-9_-]*)*)")
+BIND_VAR = re.compile(r"^\$(\w+)((?:\.[A-Za-z][A-Za-z0-9_-]*)*)")
+BIND_INDEX = re.compile(
+    r'^index\s+\(?\s*\$(\w+)(?:\s*\|\s*default\s+dict\s*)?\)?\s*"([^"]+)"'
+)
+
+BINDING = re.compile(r"\$(\w+)\s*:=\s*")
+
+# The blocks a template variable is scoped to. A variable declared inside
+# an `{{if}}` (or `{{range}}`, `{{with}}`, `{{define}}`) is out of scope
+# once that block ends — Go resolves the OUTER binding there, and a gate
+# that resolved the inner one would check a values path the template
+# does not read.
+BLOCK_OPEN = re.compile(r"\{\{-?\s*(?:if|range|with|define|block)\b")
+BLOCK_END = re.compile(r"\{\{-?\s*end\b")
+
+# Go template comments are documentation, not reads — the same rule
+# scripts/ci/values-surface-check.py applies.
+GO_COMMENT = re.compile(r"\{\{-?\s*/\*.*?\*/\s*-?\}\}", re.S)
+
+
+def strip_go_comments(text):
+    return GO_COMMENT.sub("", text)
+
+
+def _block_ends(text):
+    """(start, end) of every block in a template: the actions that open
+    one and the `{{end}}` that closes it."""
+    stack = []
+    blocks = []
+    for match in re.finditer(r"\{\{-?.*?-?\}\}", text, re.S):
+        action = match.group(0)
+        if BLOCK_OPEN.match(action):
+            stack.append(match.start())
+        elif BLOCK_END.match(action) and stack:
+            blocks.append((stack.pop(), match.start()))
+    for start in stack:  # an unclosed block runs to the end of the file
+        blocks.append((start, len(text)))
+    return blocks
+
+
+def _scope_end(blocks, position):
+    """Where the block a binding sits in ends (None = the file's end).
+
+    The scope of a declaration is the block it was DECLARED in — the
+    innermost enclosing one, whose `{{end}}` comes first. A rebinding
+    inside a nested block goes out of scope at THAT block's end, not
+    at the outer one's: Go resolves the outer binding after the inner
+    block closes, and a gate that resolved the shadowed one would check
+    a values path the template does not read.
+    """
+    ends = [end for start, end in blocks if start < position < end]
+    return min(ends) if ends else None
+
+
+def _bindings(text, blocks):
+    """Every `{{- $x := <expr>` in a file.
+
+    Each entry carries the position, the end of the scope it lives in,
+    and the expression. The scope matters: Go templates rebind, and the
+    binding in scope at a read is the last one before it that is still
+    in scope.
+    """
+    found = {}
+    for match in BINDING.finditer(text):
+        stop = text.find("}}", match.end())
+        newline = text.find("\n", match.end())
+        if stop == -1 or (newline != -1 and newline < stop):
+            stop = newline
+        expression = text[match.end() : stop if stop != -1 else len(text)].strip()
+        found.setdefault(match.group(1), []).append(
+            (match.start(), _scope_end(blocks, match.start()), expression)
+        )
+    return found
+
+
+def _skip_quoted(text, start):
+    """The index just after the quoted string that starts at `start`.
+
+    Both Go string forms: an interpreted `"..."` (with escapes) and a
+    raw backtick string (no escapes).
+    """
+    delimiter = text[start]
+    index = start + 1
+    while index < len(text):
+        if delimiter == '"' and text[index] == "\\":
+            index += 2
+            continue
+        if text[index] == delimiter:
+            return index + 1
+        index += 1
+    return len(text)
+
+
+def _match_paren(text, opening):
+    """The index of the parenthesis that closes the one at `opening`.
+
+    Parenthesis- and quote-aware: a quoted string may hold a closing
+    parenthesis and a nested call adds its own, so the match is the
+    first `)` at depth zero outside a string. None when it never closes.
+    """
+    depth = 0
+    index = opening
+    while index < len(text):
+        char = text[index]
+        if char in '"`':
+            index = _skip_quoted(text, index)
+            continue
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
+    return None
+
+
+def _dict_call_args(text, start):
+    """The argument text of the `(dict ...)` call that follows `start`.
+
+    None when there is no such call. The arguments are what the call's
+    own parentheses hold after the `dict` keyword.
+    """
+    match = DICT_CALL.match(text, start)
+    if match is None:
+        return None
+    opening = text.rindex("(", start, match.end())
+    closing = _match_paren(text, opening)
+    return None if closing is None else text[match.end() : closing]
+
+
+def _split_arguments(args):
+    """The elements of a call's argument text.
+
+    An element is a quoted string (without its quotes), a parenthesised
+    expression (with its parentheses) or a bare word.
+    """
+    elements = []
+    index = 0
+    length = len(args)
+    while index < length:
+        char = args[index]
+        if char.isspace() or char == ",":
+            index += 1
+            continue
+        if char in '\"`':
+            end = _skip_quoted(args, index)
+            elements.append(args[index + 1 : end - 1])
+            index = end
+            continue
+        if char == "(":
+            end = _match_paren(args, index)
+            if end is None:
+                end = length - 1
+            elements.append(args[index : end + 1])
+            index = end + 1
+            continue
+        end = index
+        while end < length and not args[end].isspace() and args[end] not in ",()":
+            end += 1
+        elements.append(args[index:end])
+        index = end
+    return elements
+
+
+def _dict_value(args):
+    """The text of a dict call's "value" argument, or None.
+
+    The arguments are `"key" value` pairs, and a value may be a quoted
+    string, a parenthesised expression or a bare word.
+    """
+    elements = _split_arguments(args)
+    for index in range(0, len(elements) - 1, 2):
+        if elements[index] == "value":
+            return elements[index + 1]
+    return None
+
+
+def _values_path(expression, resolve):
+    """The values path a binding's right-hand side names, or None.
+
+    `resolve` maps a variable name to its own values path; it returns
+    None when that path cannot be resolved, and this call then cannot be
+    resolved either. An EMPTY path is the whole values tree — a root
+    bound to `.Values` itself — and the leaf chain carries the rest.
+    """
+    text = expression.strip()
+    if text.startswith("(") and text.endswith(")"):
+        # A parenthesised expression: how a value argument spells a call
+        # (`(index $x "y")`) or a pipeline (`($x | default true)`). The
+        # parentheses are the expression's, not a different expression.
+        text = text[1:-1].strip()
+    index = BIND_INDEX.match(text)
+    if index:
+        base = resolve(index.group(1))
+        return None if base is None else f"{base}.{index.group(2)}"
+    absolute = BIND_VALUES.match(text)
+    if absolute:
+        return absolute.group(1).lstrip(".")
+    chain = BIND_VAR.match(text)
+    if chain:
+        base = resolve(chain.group(1))
+        return None if base is None else f"{base}{chain.group(2)}"
+    return None
+
+
+def _resolve(name, before, bindings, memo):
+    """The values path a variable names at a point in the file.
+
+    Go templates rebind: the binding in scope at a read is the last one
+    before it that is still in scope — a rebinding inside a closed block
+    does not count, and the outer binding is the one Go would use.
+    """
+    key = (name, before)
+    if key in memo:
+        return memo[key]
+    memo[key] = None
+    entries = [
+        entry
+        for entry in bindings.get(name, [])
+        if entry[0] < before and (entry[1] is None or before < entry[1])
+    ]
+    if not entries:
+        return None
+    position, _, expression = entries[-1]
+    path = _values_path(
+        expression, lambda other: _resolve(other, position, bindings, memo)
+    )
+    memo[key] = path
+    return path
+
+
+def _is_definition(text, position):
+    """True when the mention is the helper's own `define` name.
+
+    The whole ACTION is read, not the line: a `define` whose name sits
+    on the next line is still a definition, and reading it as a call
+    site would fail the gate on a legal spelling.
+    """
+    start = text.rfind("{{", 0, position)
+    action = text[start:position] if start != -1 else text[:position]
+    return "define" in action
+
+
+def served_bool_knobs(templates_dir):
+    """(paths, unresolved) — the values paths the boolEnvValue helper serves.
+
+    `unresolved` carries the call sites the scan could not read: a
+    spelling it does not know, or a root it cannot resolve to a values
+    path. The caller fails on them rather than skipping them: a knob the
+    gate cannot name is a knob the gate cannot check.
+    """
+    paths = set()
+    unresolved = []
+    for path in sorted(templates_dir.rglob("*")):
+        if path.suffix not in TEMPLATE_SUFFIXES or not path.is_file():
+            continue
+        relative = path.relative_to(templates_dir)
+        text = strip_go_comments(path.read_text(encoding="utf-8", errors="replace"))
+        blocks = _block_ends(text)
+        bindings = _bindings(text, blocks)
+        memo = {}
+        for mention in BOOL_ENV_MENTION.finditer(text):
+            if _is_definition(text, mention.start()):
+                continue
+            args = _dict_call_args(text, mention.end())
+            expression = _dict_value(args) if args is not None else None
+            if expression is None:
+                unresolved.append(f"{relative}: a boolEnvValue call the scan cannot read")
+                continue
+            path = _values_path(
+                expression,
+                lambda other: _resolve(other, mention.start(), bindings, memo),
+            )
+            if path is None:
+                unresolved.append(
+                    f"{relative}: a boolEnvValue call whose value the scan cannot name"
+                )
+                continue
+            paths.add(path.lstrip("."))
+    return paths, unresolved
+
+
+def schema_node(schema, path):
+    """(node, refused) for a dotted values path.
+
+    `node` is the schema node the path names, or None when the schema
+    says nothing about it. `refused` is True when the schema REFUSES
+    the value outright: the path is absent and an ancestor forbids
+    additional properties. The two are different things — Helm accepts
+    any spelling where the schema says nothing, and refuses every
+    spelling where the schema forbids extra properties — so a gate that
+    called both "untyped" certified a knob Helm would not even render.
+    """
+    node = schema
+    for part in path.split("."):
+        if not isinstance(node, dict):
+            return None, False
+        properties = node.get("properties") or {}
+        if part in properties:
+            node = properties[part]
+            continue
+        extra = node.get("additionalProperties")
+        if isinstance(extra, dict):
+            node = extra
+            continue
+        if extra is False:
+            return None, True
+        return None, False
+    return node, False
+
+
+def resolve_ref(schema, node, depth=0):
+    """The node a schema node really is, with its `$ref` resolved.
+
+    Helm resolves a reference before it validates, so a knob typed
+    through a `$ref` to a boolean-only definition refuses the quoted
+    spelling exactly as a directly typed one does. A reference the
+    schema does not resolve is returned unchanged: the gate then judges
+    the node it can see.
+    """
+    while isinstance(node, dict) and isinstance(node.get("$ref"), str) and depth < 10:
+        ref = node["$ref"]
+        depth += 1
+        if not ref.startswith("#/"):
+            return node
+        target = schema
+        for part in ref[2:].split("/"):
+            part = part.replace("~1", "/").replace("~0", "~")
+            if not isinstance(target, dict):
+                return node
+            if not isinstance(target.get(part), dict):
+                return node
+            target = target[part]
+        node = target
+    return node
+
+
+def declares_type(node):
+    """Whether a schema node declares a type.
+
+    A node that carries only a description says nothing about the value
+    it holds: Helm accepts any spelling there, and calling that "typed
+    by the schema" would claim a check the schema never did.
+    """
+    return isinstance(node, dict) and node.get("type") is not None
+
+
+def admits_string(node):
+    """Whether a schema node accepts the string half ("true" / "false").
+
+    An untyped node accepts it (nothing refuses it). A typed node accepts
+    it only when "string" is one of its types. An enum is the tighter
+    constraint of the two: a node typed "string" whose enum holds other
+    strings still refuses the quoted "true" / "false" the helper
+    produces, so the enum has to hold that spelling.
+    """
+    if not isinstance(node, dict):
+        return True
+    declared = node.get("type")
+    if declared is not None:
+        types = declared if isinstance(declared, list) else [declared]
+        if "string" not in types:
+            return False
+    enum = node.get("enum")
+    if isinstance(enum, list):
+        if not any(
+            isinstance(item, str) and item in ("true", "false") for item in enum
+        ):
+            return False
+    return True
 
 
 def boolean_leaves(values, prefix=""):
@@ -50,10 +475,11 @@ def boolean_leaves(values, prefix=""):
                 found |= boolean_leaves(value, path)
     elif isinstance(values, list):
         for index, value in enumerate(values):
+            path = f"{prefix}[{index}]"
             if isinstance(value, bool):
-                found.add(f"{prefix}[{index}]")
+                found.add(path)
             else:
-                found |= boolean_leaves(value, f"{prefix}[{index}]")
+                found |= boolean_leaves(value, path)
     return found
 
 
@@ -139,17 +565,70 @@ def main(argv):
         for path in indexed:
             print(f"  - {path}")
 
-    if missing or extra:
+    # The string half: every knob the boolEnvValue helper serves must
+    # admit the quoted "true" / "false" spelling the compose parity
+    # uses. A knob typed `"boolean"` alone refuses it at render time.
+    templates_dir = Path(values_path).resolve().parent / "templates"
+    if not templates_dir.is_dir():
+        print(f"{templates_dir} is missing — the served-knob check cannot run")
+        return 1
+    served, unresolved = served_bool_knobs(templates_dir)
+    narrowed = []
+    refused = []
+    untyped = []
+    for knob in sorted(served):
+        node, forbidden = schema_node(schema, knob)
+        if node is not None:
+            node = resolve_ref(schema, node)
+        if forbidden:
+            # The schema forbids additional properties somewhere above
+            # this knob: Helm refuses the value outright, so the knob
+            # admits NEITHER spelling — the contract is broken, and no
+            # string half would help.
+            refused.append(knob)
+            continue
+        if not admits_string(node):
+            narrowed.append((knob, node.get("type") if isinstance(node, dict) else None))
+            continue
+        if not declares_type(node):
+            # The schema says nothing about this knob — it does not type
+            # it, or it types it through a reference that declares no
+            # type: Helm accepts any spelling there, so the string half
+            # is admitted — but the schema did not VERIFY it, and the
+            # count says so.
+            untyped.append(knob)
+
+    if unresolved:
+        print("boolEnvValue call sites whose values path could not be resolved:")
+        for site in unresolved:
+            print(f"  - {site}")
+    if narrowed:
+        print("boolEnvValue-served knobs whose schema type refuses the string half:")
+        for knob, declared in narrowed:
+            print(f"  - {knob} (type: {declared})")
+    if refused:
+        print("boolEnvValue-served knobs the schema refuses outright:")
+        for knob in refused:
+            print(f"  - {knob} (an ancestor forbids additional properties)")
+
+    if missing or extra or unresolved or narrowed or refused:
         print(
-            f"\n{len(missing)} missing, {len(extra)} stale — Helm aborts the render "
-            "on a wrongly-typed\nboolean with a message naming a template instead "
-            "of the value. Add\nthe constraint (or drop it) so the error points at "
-            "the operator's\nactual mistake."
+            f"\n{len(missing)} missing, {len(extra)} stale, {len(unresolved)} unresolved, "
+            f"{len(narrowed)} narrowed, {len(refused)} refused — Helm aborts the render\non a wrongly-typed "
+            "boolean with a message naming a template instead of\nthe value. Add the "
+            "constraint (or drop it) so the error points at the\noperator's actual "
+            "mistake."
         )
         return 1
 
     print(
         f"values.schema.json types all {len(dotted)} boolean leaves of values.yaml"
+    )
+    print(
+        f"every boolEnvValue-served knob admits the string half "
+        f"({len(served)} knobs: {len(served) - len(untyped)} typed by the schema, "
+        f"{len(untyped)} not typed — a schema that says nothing admits any "
+        f"spelling there)"
     )
     return 0
 

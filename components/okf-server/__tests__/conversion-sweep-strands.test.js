@@ -372,13 +372,15 @@ describe('the conversion strands', () => {
       const { fresh, mockDb } = await withServer(faults);
       seedRepo(mockDb, 'r1', { status: 'queued', started_at: 'T1' });
       seedRepo(mockDb, 'r2', { status: 'queued', started_at: 'T2' });
-      // The same hostname:pid as this process — a container restarted in the
-      // same pod has the same identity. TWO leases, ONE holder, two ages:
-      // the stale one is reaped, the fresh one is spared. A sweep that
-      // judged by the HOLDER would treat both the same — sparing this
+      seedRepo(mockDb, 'r3', { status: 'queued', started_at: 'T3' });
+      // THREE leases, two holders, two ages: this instance's stale lease
+      // (r1) is reaped, this instance's fresh lease (r2) is spared, and a
+      // PEER's stale lease (r3 — the holder is gone) is reaped too. The
+      // rule is the AGE: a sweep that judged by the HOLDER — sparing this
       // instance's leases leaves the stale one standing, reaping them
-      // takes the fresh one too — so one of the two assertions fails; one
-      // that judged by nothing would reap both.
+      // takes the fresh one too — fails one of the three assertions; one
+      // that spared every stale lease (the dead holder's strand) fails
+      // the third.
       mockDb._stores[REPOS].r1.conversion_liveness = {
         instance: runLease.LEASE_INSTANCE,
         at: new Date(Date.now() - 10 * 60 * 1000).toISOString()
@@ -387,11 +389,16 @@ describe('the conversion strands', () => {
         instance: runLease.LEASE_INSTANCE,
         at: new Date().toISOString()
       };
+      mockDb._stores[REPOS].r3.conversion_liveness = {
+        instance: 'other-replica-host',
+        at: new Date(Date.now() - 10 * 60 * 1000).toISOString()
+      };
 
       await fresh.sweepInterruptedOnce();
 
       expect(readRepo(mockDb, 'r1').conversion.status).toBe('failed');
       expect(readRepo(mockDb, 'r2').conversion.status).toBe('queued');
+      expect(readRepo(mockDb, 'r3').conversion.status).toBe('failed');
     });
 
     it('#2482 — the strands are swept AGAIN after the freshness window (a holder that dies)', async () => {

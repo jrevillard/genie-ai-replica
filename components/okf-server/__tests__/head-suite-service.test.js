@@ -71,8 +71,13 @@ const { canonicalClauseSet, wholeFilter } = require('./mocks/lease-predicate');
 
 // The sweep legs are identified by WHAT they select, not by how the
 // statement spells it.
-const RUN_LEG = /d\.kind\s*==\s*['"]run['"]/;
-const EXPLAIN_LEG = /d\.kind\s*==\s*['"]explain['"]/;
+//
+// The locator names the kind AND the RUNNING status — the sweep's own
+// shape. A locator that named only the kind would also match the delete
+// cascade (single-quoted kind, no status), and the mock would answer it
+// with the sweep's rows instead of deleting the docs.
+const RUN_LEG = /d\.kind\s*==\s*['"]run['"]\s*&&\s*d\.status\s*==\s*['"]running['"]/;
+const EXPLAIN_LEG = /d\.kind\s*==\s*['"]explain['"]\s*&&\s*d\.status\s*==\s*['"]running['"]/;
 
 const FM = {
   topic: ['cancer-screening', 'cardiovascular-disease'],

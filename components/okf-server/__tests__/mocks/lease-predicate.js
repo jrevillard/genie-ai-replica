@@ -95,6 +95,35 @@ function splitClauses(text, operator) {
 }
 
 /**
+ * The AQL keywords that END a FILTER clause: the clause runs until the
+ * next clause keyword. A statement that puts a LET (or a SORT, a LIMIT,
+ * a COLLECT) between two FILTER clauses states the SAME predicate — the
+ * intervening clause is not part of either filter — so the clause text
+ * must stop there instead of carrying the neighbour's text.
+ *
+ * @param {string} flat the whitespace-normalised statement
+ * @param {number} i the position to test
+ * @returns {boolean} true when a clause keyword starts at i
+ */
+function endsClause(flat, i) {
+  const keywords = [
+    'UPDATE ',
+    'UPSERT ',
+    'INSERT ',
+    'REMOVE ',
+    'REPLACE ',
+    'RETURN ',
+    'LET ',
+    'SORT ',
+    'LIMIT ',
+    'COLLECT '
+  ];
+  if (!keywords.some((keyword) => flat.startsWith(keyword, i))) return false;
+  // A whole identifier: `MY_UPDATE ` is a field, not the UPDATE keyword.
+  return i === 0 || !/[A-Za-z0-9_]/.test(flat[i - 1]);
+}
+
+/**
  * The top-level FILTER clauses a statement states, in the order it states
  * them. AQL conjoins successive FILTER clauses, so a statement that
  * states the same clauses in another order states the SAME predicate: a
@@ -107,7 +136,7 @@ function splitClauses(text, operator) {
  * @returns {string[]} the clause texts, each including its FILTER keyword
  */
 function filterClauses(text) {
-  const flat = String(text).replace(/\s+/g, ' ');
+  const flat = normaliseSpaces(text);
   const clauses = [];
   let quote = null;
   let start = -1;
@@ -127,19 +156,58 @@ function filterClauses(text) {
       i += 'FILTER '.length - 1;
       continue;
     }
-    if (
-      flat.startsWith('UPDATE ', i) ||
-      flat.startsWith('RETURN ', i) ||
-      flat.startsWith('REMOVE ', i) ||
-      flat.startsWith('INSERT ', i)
-    ) {
-      if (start >= 0) clauses.push(flat.slice(start, i).trim());
-      start = -1;
-      break;
+    if (endsClause(flat, i)) {
+      // The clause ENDS here — and the scan continues: a LET between two
+      // FILTER clauses states the same predicate, so the FILTER after it
+      // is a clause of its own.
+      if (start >= 0) {
+        clauses.push(flat.slice(start, i).trim());
+        start = -1;
+      }
+      continue;
     }
   }
   if (start >= 0) clauses.push(flat.slice(start).trim());
   return clauses;
+}
+
+/**
+ * The statement with its runs of whitespace collapsed to one space —
+ * OUTSIDE quoted literals only. A literal is TEXT: 'a  b' and 'a b' are
+ * two different literals, and a comparison that cannot tell them apart
+ * would accept a statement whose literal moved.
+ *
+ * @param {string} text the AQL statement
+ * @returns {string} the statement with normalised whitespace
+ */
+function normaliseSpaces(text) {
+  const source = String(text);
+  let out = '';
+  let quote = null;
+  let i = 0;
+  while (i < source.length) {
+    const ch = source[i];
+    if (quote) {
+      out += ch;
+      if (ch === quote) quote = null;
+      i += 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      out += ch;
+      quote = ch;
+      i += 1;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      while (i < source.length && /\s/.test(source[i])) i += 1;
+      if (i < source.length) out += ' ';
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
 }
 
 /**

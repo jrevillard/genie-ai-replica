@@ -55,8 +55,14 @@ const { canonicalClauseSet, wholeFilter, requireProjection } = require('./mocks/
 // The sweep legs are identified by WHAT they select, not by how the
 // statement spells it: one locator for the run leg, one for the explain
 // leg, used by the mock's dispatcher and by the pins.
-const RUN_LEG = /d\.kind\s*==\s*['"]ragas_run['"]/;
-const EXPLAIN_LEG = /d\.kind\s*==\s*['"]ragas_explain['"]/;
+//
+// The locator names the kind AND the RUNNING status — the sweep's own
+// shape. A locator that named only the kind would also match the run
+// listing (status 'done'), the explain lookup (payload.run_key) and the
+// delete cascade (single-quoted kind), and the mock would answer those
+// with the sweep's rows.
+const RUN_LEG = /d\.kind\s*==\s*['"]ragas_run['"]\s+AND\s+d\.status\s*==\s*['"]running['"]/;
+const EXPLAIN_LEG = /d\.kind\s*==\s*['"]ragas_explain['"]\s+AND\s+d\.status\s*==\s*['"]running['"]/;
 
 function llmResponse(obj) {
   return { data: { choices: [{ message: { content: JSON.stringify(obj) } }] } };

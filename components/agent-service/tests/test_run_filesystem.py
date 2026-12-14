@@ -344,6 +344,7 @@ def test_glob_question_mark_stays_inside_one_segment():
     fs.write("notes/a.md", "x")
     fs.write("notes/deep/b.md", "y")
     assert fs.glob("notes/?.md") == ["notes/a.md"]
+    assert fs.glob("notes/deep?b.md") == []
 
 
 def test_glob_treats_a_first_member_bracket_as_a_member():
@@ -361,6 +362,7 @@ def test_glob_unknown_posix_class_names_nothing_but_keeps_the_bracket():
     fs = RunFilesystem()
     fs.write("x.md", "x")
     fs.write("a.md", "y")
+    fs.write("f.md", "z")
     assert fs.glob("[[:foo:]x].md") == ["x.md"]
 
 

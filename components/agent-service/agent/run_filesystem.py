@@ -22,7 +22,7 @@ dialect differs at the edges (it hides dotfiles and refuses a class
 that names the separator), so this module owns the pattern grammar and
 the tests pin it — against bash where bash can express the shape, and
 against the POSIX reading where it cannot (a bracket holding a
-separator, an unknown class name).
+separator, a `^` negation, a trailing slash on a globstar).
 """
 
 import posixpath

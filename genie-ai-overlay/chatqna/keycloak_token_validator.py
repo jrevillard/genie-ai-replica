@@ -134,6 +134,9 @@ async def _fetch_jwks(force: bool = False):
 
     now = datetime.now(UTC).timestamp()
     # Fast path: cached and still fresh → return without taking the lock.
+    # The outage marker is untouched here: the warm set keeps serving the
+    # keys it carries, and the marker is read only where a kid miss asks
+    # the realm (the forced path).
     if not force and _jwks_keys and (now - _jwks_fetched_at) < _JWKS_CACHE_TTL:
         return _jwks_keys
 
@@ -172,9 +175,14 @@ async def _fetch_jwks(force: bool = False):
                 response.raise_for_status()
                 keys = response.json().get("keys", [])
                 # The realm ANSWERED: it is reachable, so the transport is
-                # fine again — whatever it says about the keys it serves can
-                # be believed. (An answer carrying no usable key is another
-                # matter; the cached set keeps serving below.)
+                # fine again and the outage marker is cleared — only a
+                # successful FETCH clears it, never the freshness fast path
+                # (which serves the cached set without asking the realm).
+                # What the answer says about the KEYS is another matter: an
+                # answer carrying no usable key leaves the realm's current
+                # key set unknown, and the fleet does not track that shape
+                # yet (#2704) — the cached set keeps serving below, exactly
+                # as before this change.
                 _jwks_unreachable = False
                 _jwks_failure = ""
                 if not keys:

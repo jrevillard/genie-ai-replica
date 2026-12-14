@@ -13,6 +13,26 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _reset_jwks_module_state():
+    """The validator keeps its cached key set, its forced-refetch timestamp and
+    its outage marker in module globals. A test that leaves them set hands its
+    outage to the next one — and to the other suites that import the same
+    module — so every test starts from, and leaves behind, a clean state."""
+    import chatqna.keycloak_token_validator as v
+
+    def _reset():
+        v._jwks_keys = None
+        v._jwks_fetched_at = 0.0
+        v._jwks_forced_at = 0.0
+        v._jwks_unreachable = False
+        v._jwks_failure = ""
+
+    _reset()
+    yield
+    _reset()
+
+
 def test_find_key_returns_match():
     """_find_key returns the key whose kid matches."""
     from chatqna.keycloak_token_validator import _find_key
@@ -576,7 +596,11 @@ async def test_a_kid_the_warm_set_lacks_during_an_outage_is_the_typed_outage():
     # the realm is unreachable, and the warm set answers with the OLD key.
     _seed_fresh_cache(v, keys, fetched_age=v._JWKS_CACHE_TTL + 1)
 
+    attempts = 0
+
     async def dead_get(self, url):
+        nonlocal attempts
+        attempts += 1
         raise httpx.ConnectError("keycloak unreachable")
 
     with (
@@ -588,6 +612,8 @@ async def test_a_kid_the_warm_set_lacks_during_an_outage_is_the_typed_outage():
         pytest.raises(v.JwksUnavailableError),
     ):
         await v.validate_token("any-token")
+
+    assert attempts == 2, "one normal refresh + one forced refetch — the dead realm is not retried per request"
 
 
 @pytest.mark.asyncio

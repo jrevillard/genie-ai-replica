@@ -689,7 +689,8 @@ function warnForeignClose(repoId, path, outcome) {
  * vocabulary (failedConversionRecord): status, stage, error, code and
  * `summary: null` — a failed record carries no result, so the previous
  * run's counts must not survive beside the failure. The sweep is ONE AQL
- * statement and cannot call the helper, so its fields are spelled out here.
+ * statement, so it carries that vocabulary as a BOUND payload (@failure —
+ * `interruptedRecord`) instead of spelling the fields out in the statement.
  */
 async function sweepInterruptedOnce() {
   await closeArmedStrands();
@@ -728,17 +729,40 @@ async function sweepInterruptedOnce() {
  * collection) and the read-path self-heal (the record a read found). They
  * say the same thing about the same event, so they say it in ONE place.
  *
+ * The record is the file's OWN failed-record vocabulary (failedConversionRecord)
+ * with the interruption as its cause: the same fields, so a failure the
+ * sweep writes and a failure the heal writes are one shape — a field
+ * added to the vocabulary reaches both.
+ *
  * @returns {object} the failure record
  */
 function interruptedRecord() {
-  return {
-    status: 'failed',
-    stage: 'failed',
-    error: 'interrupted — the holder stopped renewing its lease (a restart or a crash) — start the conversion again',
-    code: 'CONVERSION_FAILED',
-    summary: null,
-    finished_at: new Date().toISOString()
-  };
+  return failedConversionRecord(
+    new Error('interrupted — the holder stopped renewing its lease (a restart or a crash) — start the conversion again')
+  );
+}
+
+/**
+ * The STRANDED-close statement — the AQL that closes a conversion record
+ * whose holder is gone. ONE statement, TWO lease rules: the sweep reaps
+ * on the broader rule (a lease NOBODY holds) and the read-path self-heal
+ * on its own (a lease that names a holder and an instant, aged). The
+ * records they may touch and the payload they write are the same, so they
+ * are stated ONCE and only the lease rule differs.
+ *
+ * @param {string[]} leaseClauses - the FILTER lines that state the lease
+ *   rule (the sweep's own, or the read path's)
+ * @returns {string} the AQL
+ */
+function closeStrandedAql(leaseClauses) {
+  return `
+      FOR r IN ${COLLECTION}
+        FILTER r.conversion != null
+          && r.conversion.status != null
+          && r.conversion.status NOT IN @terminal
+        ${leaseClauses.join('\n        ')}
+        UPDATE r WITH { conversion: MERGE(r.conversion, @failure) } IN ${COLLECTION}
+    `;
 }
 
 /**
@@ -748,21 +772,11 @@ function interruptedRecord() {
  */
 async function sweepStrands() {
   const db = await getDb();
-  await db.query(
-    `
-      FOR r IN ${COLLECTION}
-        FILTER r.conversion != null
-          && r.conversion.status != null
-          && r.conversion.status NOT IN @terminal
-        FILTER ${runLease.leaseReapPredicate('r', CONVERSION_LEASE_FIELD)}
-        UPDATE r WITH { conversion: MERGE(r.conversion, @failure) } IN ${COLLECTION}
-    `,
-    {
-      terminal: TERMINAL_STATES,
-      staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS),
-      failure: interruptedRecord()
-    }
-  );
+  await db.query(closeStrandedAql([`FILTER ${runLease.leaseReapPredicate('r', CONVERSION_LEASE_FIELD)}`]), {
+    terminal: TERMINAL_STATES,
+    staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS),
+    failure: interruptedRecord()
+  });
 }
 
 /**
@@ -847,15 +861,10 @@ async function healStrandedConversions() {
     // stay silent for a whole window over a transient outage.
     const db = await getDb();
     await db.query(
-      `
-      FOR r IN ${COLLECTION}
-        FILTER r.conversion != null
-          && r.conversion.status != null
-          && r.conversion.status NOT IN @terminal
-        FILTER r._key NOT IN @held
-        FILTER ${runLease.leaseStalePredicate('r', CONVERSION_LEASE_FIELD)} && r.conversion_liveness.at >= r.conversion.started_at
-        UPDATE r WITH { conversion: MERGE(r.conversion, @failure) } IN ${COLLECTION}
-    `,
+      closeStrandedAql([
+        'FILTER r._key NOT IN @held',
+        `FILTER ${runLease.leaseStalePredicate('r', CONVERSION_LEASE_FIELD)} && r.${CONVERSION_LEASE_FIELD}.at >= r.conversion.started_at`
+      ]),
       {
         terminal: TERMINAL_STATES,
         staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS),

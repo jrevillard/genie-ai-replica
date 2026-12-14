@@ -269,11 +269,43 @@ const { drive } = createDriver({
 });
 
 describe('repository-controller — the read-path self-heal (#2554)', () => {
-  it('listRepos heals the stranded conversions BEFORE the conditional comparison', async () => {
+  it('listRepos heals the stranded conversions BEFORE the catalogue marker is computed', async () => {
     // A stranded conversion record changes nothing, so the catalogue's
     // marker stays fresh and the dashboard's poll answers 304 — with the
     // Building card still spinning on a conversion that no worker owns. The
-    // heal runs before the comparison, so the strand closes on the poll.
+    // heal must therefore run BEFORE the marker is computed, and the ORDER
+    // is what this pins: the heal MOVES the marker the route will read, so
+    // a route that read the marker first still compares 'marker-1' (304)
+    // while a route that healed first compares 'marker-2' (200). A test
+    // that only asserted "the heal was called" would pass a route that
+    // healed AFTER the 304 — the very defect #2554 fixes.
+    repoService.catalogueVersion.mockImplementation(async () => ({ catalogue_version: 'marker-1' }));
+    repoService.healStrandedConversions.mockImplementationOnce(async () => {
+      repoService.catalogueVersion.mockImplementation(async () => ({ catalogue_version: 'marker-2' }));
+    });
+
+    try {
+      const { res, next } = await drive(controller.listRepos, {
+        query: { catalogue_version: '1' },
+        headers: { 'if-none-match': 'W/"marker-1"' }
+      });
+
+      expect(repoService.healStrandedConversions).toHaveBeenCalled();
+      // The marker the poll compared was read AFTER the heal: it is
+      // 'marker-2', so the caller's 'marker-1' no longer matches and the
+      // poll answers 200 instead of 304 over the strand.
+      expect(res.statusCode).toBe(200);
+      expect(next).not.toHaveBeenCalled();
+    } finally {
+      // This file has no global beforeEach — the defaults are restored here.
+      repoService.catalogueVersion.mockImplementation(async () => ({ catalogue_version: 'marker-1' }));
+      repoService.healStrandedConversions.mockImplementation(async () => undefined);
+    }
+  });
+
+  it('listRepos answers 304 when the catalogue did not change', async () => {
+    // The poll's own contract, unchanged by the heal: an unchanged
+    // catalogue answers 304 and the body is never produced.
     repoService.catalogueVersion.mockResolvedValueOnce({ catalogue_version: 'marker-1' });
 
     const { res, next } = await drive(controller.listRepos, {

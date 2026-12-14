@@ -148,6 +148,32 @@ function leaseStaleBefore(freshMs) {
 }
 
 /**
+ * The key-addressed statement skeleton — the AQL that addresses ONE
+ * document by its key (@key) and writes the lease's payload under the
+ * own-instance rule. The refresh and the release are that statement with
+ * a different payload.
+ *
+ * @param {string} collection - the collection the leased doc lives in
+ * @param {string} field - the field the lease rides on
+ * @param {string} payload - what the field is written as
+ * @returns {string} the AQL
+ */
+function leaseKeyedAql(collection, field, payload) {
+  return (
+    'FOR d IN ' +
+    collection +
+    ' FILTER d._key == @key && ' +
+    leaseOwnPredicate('d', field) +
+    ' UPDATE d WITH { ' +
+    field +
+    ': ' +
+    payload +
+    ' } IN ' +
+    collection
+  );
+}
+
+/**
  * The AQL that REFRESHES a doc-borne lease, with the own-instance
  * predicate: a finishing run must not erase the lease of the replica that
  * took over from it, and a stalled run must not stamp a foreign holder.
@@ -156,16 +182,7 @@ function leaseStaleBefore(freshMs) {
  * @param {string} [field] - the field the lease rides on
  */
 function leaseRefreshAql(collection, field = LEASE_FIELD.RUN) {
-  return (
-    'FOR d IN ' +
-    collection +
-    ' FILTER d._key == @key && ' +
-    leaseOwnPredicate('d', field) +
-    ' UPDATE d WITH { ' +
-    field +
-    ': { instance: @instance, at: @at } } IN ' +
-    collection
-  );
+  return leaseKeyedAql(collection, field, '{ instance: @instance, at: @at }');
 }
 
 /**
@@ -176,16 +193,22 @@ function leaseRefreshAql(collection, field = LEASE_FIELD.RUN) {
  * @param {string} [field] - the field the lease rides on
  */
 function leaseReleaseAql(collection, field = LEASE_FIELD.RUN) {
-  return (
-    'FOR d IN ' +
-    collection +
-    ' FILTER d._key == @key && ' +
-    leaseOwnPredicate('d', field) +
-    ' UPDATE d WITH { ' +
-    field +
-    ': null } IN ' +
-    collection
-  );
+  return leaseKeyedAql(collection, field, 'null');
+}
+
+/**
+ * The "NOBODY HOLDS IT" prefix — the lease is absent or incomplete (no
+ * holder, no instant). The take-over rule and the reap rule both start
+ * with it: they differ only in what they add (the take-over adds THIS
+ * process's own lease, the reap adds nothing).
+ *
+ * @param {string} docVar - the AQL variable the document is bound to
+ * @param {string} field - the field the lease rides on
+ * @returns {string} the predicate, WITHOUT the FILTER keyword
+ */
+function leaseUnheldPredicate(docVar, field) {
+  const p = `${docVar}.${field}`;
+  return `${p} == null || ${p}.at == null || ${p}.instance == null`;
 }
 
 /**
@@ -199,11 +222,8 @@ function leaseReleaseAql(collection, field = LEASE_FIELD.RUN) {
  * @returns {string} the predicate, WITHOUT the FILTER keyword
  */
 function leaseTakeoverPredicate(docVar, field) {
-  return (
-    `${docVar}.${field} == null || ${docVar}.${field}.at == null || ` +
-    `${docVar}.${field}.instance == null || ${docVar}.${field}.instance == @instance || ` +
-    `${docVar}.${field}.at <= @staleBefore`
-  );
+  const p = `${docVar}.${field}`;
+  return `${leaseUnheldPredicate(docVar, field)} || ${p}.instance == @instance || ${p}.at <= @staleBefore`;
 }
 
 /**
@@ -216,10 +236,8 @@ function leaseTakeoverPredicate(docVar, field) {
  * @returns {string} the predicate, WITHOUT the FILTER keyword
  */
 function leaseReapPredicate(docVar, field) {
-  return (
-    `${docVar}.${field} == null || ${docVar}.${field}.at == null || ` +
-    `${docVar}.${field}.instance == null || ${docVar}.${field}.at <= @staleBefore`
-  );
+  const p = `${docVar}.${field}`;
+  return `${leaseUnheldPredicate(docVar, field)} || ${p}.at <= @staleBefore`;
 }
 
 /**
@@ -231,7 +249,8 @@ function leaseReapPredicate(docVar, field) {
  * @returns {string} the predicate, WITHOUT the FILTER keyword
  */
 function leaseOwnPredicate(docVar, field) {
-  return `${docVar}.${field} != null && ${docVar}.${field}.instance == @instance`;
+  const p = `${docVar}.${field}`;
+  return `${p} != null && ${p}.instance == @instance`;
 }
 
 /**
@@ -246,9 +265,38 @@ function leaseOwnPredicate(docVar, field) {
  * @returns {string} the predicate, WITHOUT the FILTER keyword
  */
 function leaseStalePredicate(docVar, field) {
+  const p = `${docVar}.${field}`;
+  return `${p} != null && ${p}.instance != null && ${p}.at != null && ${p}.at <= @staleBefore`;
+}
+
+/**
+ * The doc-addressed statement skeleton — the AQL that addresses ONE
+ * document by its id (`@repo_id` — the repository document's key IS its
+ * repo_id), filters it on a lease rule and writes the lease's payload.
+ * The claim and the release are that statement with a different rule and
+ * a different payload.
+ *
+ * @param {string} collection - the collection the leased doc lives in
+ * @param {string} field - the field the lease rides on
+ * @param {string} predicate - the lease rule, WITHOUT the FILTER keyword
+ * @param {string} payload - what the field is written as
+ * @returns {string} the AQL
+ */
+function leaseDocAql(collection, field, predicate, payload) {
   return (
-    `${docVar}.${field} != null && ${docVar}.${field}.instance != null && ` +
-    `${docVar}.${field}.at != null && ${docVar}.${field}.at <= @staleBefore`
+    'LET doc = DOCUMENT(' +
+    collection +
+    ', @repo_id)\n' +
+    'FILTER doc != null\n' +
+    'FILTER ' +
+    predicate +
+    '\n' +
+    'UPDATE doc WITH { ' +
+    field +
+    ': ' +
+    payload +
+    ' } IN ' +
+    collection
   );
 }
 
@@ -264,19 +312,7 @@ function leaseStalePredicate(docVar, field) {
  * @param {string} field - the field the lease rides on
  */
 function leaseClaimAql(collection, field) {
-  return (
-    'LET doc = DOCUMENT(' +
-    collection +
-    ', @repo_id)\n' +
-    'FILTER doc != null\n' +
-    'FILTER ' +
-    leaseTakeoverPredicate('doc', field) +
-    '\n' +
-    'UPDATE doc WITH { ' +
-    field +
-    ': { instance: @instance, at: @at } } IN ' +
-    collection
-  );
+  return leaseDocAql(collection, field, leaseTakeoverPredicate('doc', field), '{ instance: @instance, at: @at }');
 }
 
 /**
@@ -311,19 +347,7 @@ function leaseRenewAql(collection, field) {
  * @param {string} field - the field the lease rides on
  */
 function leaseDocReleaseAql(collection, field) {
-  return (
-    'LET doc = DOCUMENT(' +
-    collection +
-    ', @repo_id)\n' +
-    'FILTER doc != null\n' +
-    'FILTER ' +
-    leaseOwnPredicate('doc', field) +
-    '\n' +
-    'UPDATE doc WITH { ' +
-    field +
-    ': null } IN ' +
-    collection
-  );
+  return leaseDocAql(collection, field, leaseOwnPredicate('doc', field), 'null');
 }
 
 /**

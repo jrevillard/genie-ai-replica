@@ -122,37 +122,18 @@ describe('the conversion lease in the shared vocabulary (#2625)', () => {
       expect(stripped.liveness).toBeDefined();
       expect(doc.conversion_liveness).toBeDefined(); // the source is untouched
     });
-
-    it('a document without that lease passes through unchanged', () => {
-      const doc = { _key: 'r1', status: 'running' };
-      expect(runLease.stripLease(doc, FIELD)).toEqual(doc);
-      expect(runLease.stripLease(null, FIELD)).toBeNull();
-    });
+    // The strip on a document WITHOUT that lease, and on a null document,
+    // is the run-lease suite's case (the guard is the same code path for
+    // every carrier) — run-lease.test.js owns it.
   });
 
-  describe("the staleness rule (the statement's rule)", () => {
-    // The read path's rule is stated by the STATEMENT: the close's AQL
-    // carries `leaseStalePredicate`, and the suite that exercises that
-    // close derives its expected clauses from this very generator — so a
-    // statement that drifts away from the vocabulary fails the suite
-    // (the pin lives with the statement, not here).
-    it('the predicate names a holder and an instant, and ages the instant', () => {
-      const predicate = runLease.leaseStalePredicate('r', 'conversion_liveness');
-      expect(predicate).toContain('r.conversion_liveness != null');
-      expect(predicate).toContain('r.conversion_liveness.instance != null');
-      expect(predicate).toContain('r.conversion_liveness.at != null');
-      expect(predicate).toContain('r.conversion_liveness.at <= @staleBefore');
-    });
-
-    it('an ABSENT lease is NOT stale — the predicate has no disjunction', () => {
-      // A missing lease says nothing about a holder's fate (#2605): the
-      // predicate states a CONJUNCTION, so an absent lease matches none of
-      // its clauses. A disjunction here would make the read path reap the
-      // records the sweep owns.
-      const predicate = runLease.leaseStalePredicate('r', 'conversion_liveness');
-      expect(predicate).not.toContain('||');
-    });
-
+  describe('the cutoff (the statements compare the stamps as STRINGS)', () => {
+    // The stale predicate's SHAPE is pinned above, as a clause SET: a
+    // needle check is satisfied by a clause that is present but inert — a
+    // disjunction there would make the read path reap the records the
+    // sweep owns. The heal suite derives its expected clauses from this
+    // very generator, so a statement that drifts away from the vocabulary
+    // fails there too: the two pins sit on the two ends of the same rule.
     it('the cutoff is an ISO stamp, comparable as a string', () => {
       const cutoff = runLease.leaseStaleBefore(60000);
       expect(cutoff).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);

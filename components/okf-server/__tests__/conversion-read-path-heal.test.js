@@ -101,9 +101,13 @@ function refuse(mockDb, message) {
  * The top-level FILTER clauses a statement states, in order, and the
  * conjuncts of each.
  *
- * The check is this suite's OWN — it does not lean on the shared mock's
- * helpers, whose contract the sibling seat is rewriting: the close's
- * clauses are pinned here, on the production's own vocabulary.
+ * The CLAUSE check is this suite's OWN — the close's clauses are pinned
+ * here, on the production's own vocabulary. The shared mock's helpers
+ * still carry the lease-predicate and UPDATE comparisons (their contract
+ * the sibling seat is rewriting): the lease comparison reads from the
+ * field's FIRST mention to the UPDATE, so it is what catches a clause
+ * inserted BEFORE the lease filter — a clause this split alone would
+ * drop.
  *
  * @param {string} text the AQL statement
  * @returns {string[][]} the conjuncts of each filter clause
@@ -625,7 +629,7 @@ describe('the read-path self-heal (#2554)', () => {
     expect(mockDb._stores[REPOS].r1.conversion.status).toBe('failed');
   });
 
-  it('an unreachable database does not fail the read, and does not burn the window', async () => {
+  it('an unreachable database does not fail the heal, and does not burn the window', async () => {
     const { fresh, mockDb } = await withServer();
     seedRepo(mockDb, 'r1', { status: 'queued', started_at: runStartedAt() }, staleLease());
     const dbService = require('../shared-lib/db-connection-service');

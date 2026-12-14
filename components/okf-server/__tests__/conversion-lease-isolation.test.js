@@ -34,6 +34,23 @@ jest.mock('../shared-lib/tracing', () => ({
 
 const REPOS = 'okf_repositories';
 
+/** The release of the hung write (set while the write waits). */
+let releaseHungWrite = null;
+
+/**
+ * The take-over rule, as the mock states it: a FRESH FOREIGN lease is NOT
+ * taken over — it belongs to a live peer (the sweep's model, verbatim).
+ *
+ * @param {object} lease - the lease the document carries
+ * @param {object} bind - the statement's bind values
+ * @returns {boolean} true when this process may take the lease over
+ */
+function canTakeOver(lease, bind) {
+  if (!lease || !lease.at || !lease.instance) return true;
+  if (lease.instance === bind.instance) return true;
+  return lease.at <= bind.staleBefore;
+}
+
 /**
  * Program the mock's query dispatch — the lease statements are DISPATCHED ON
  * and their effects applied.
@@ -43,9 +60,6 @@ const REPOS = 'okf_repositories';
  * @param {string|null} [opts.hangRepoId] - the repository whose stamp never
  *   lands (the hung write)
  */
-/** The release of the hung write (set while the write waits). */
-let releaseHungWrite = null;
-
 function programQuery(mockDb, { hangRepoId = null } = {}) {
   mockDb.query.mockImplementation(async (aql, bind) => {
     const text = String(aql || '');
@@ -68,12 +82,9 @@ function programQuery(mockDb, { hangRepoId = null } = {}) {
       for (const repoId of bind.repos || []) {
         const repo = repos[repoId];
         if (!repo) continue;
-        // The take-over predicate: a FRESH FOREIGN lease is NOT renewed —
-        // it belongs to a live peer (the sweep's model, verbatim).
-        const lease = repo.conversion_liveness;
-        const freshForeign =
-          lease && lease.at && lease.instance && lease.instance !== bind.instance && !(lease.at <= bind.staleBefore);
-        if (!freshForeign) repo.conversion_liveness = { instance: bind.instance, at: bind.at };
+        if (canTakeOver(repo.conversion_liveness, bind)) {
+          repo.conversion_liveness = { instance: bind.instance, at: bind.at };
+        }
       }
       return { all: async () => [] };
     }
@@ -88,11 +99,8 @@ function programQuery(mockDb, { hangRepoId = null } = {}) {
         });
       }
       const repo = repos[bind.repo_id];
-      if (repo) {
-        const lease = repo.conversion_liveness;
-        const freshForeign =
-          lease && lease.at && lease.instance && lease.instance !== bind.instance && !(lease.at <= bind.staleBefore);
-        if (!freshForeign) repo.conversion_liveness = { instance: bind.instance, at: bind.at };
+      if (repo && canTakeOver(repo.conversion_liveness, bind)) {
+        repo.conversion_liveness = { instance: bind.instance, at: bind.at };
       }
       return { all: async () => [1] };
     }
@@ -258,9 +266,11 @@ describe('the lease write chains, per repository (#2633)', () => {
     }
   });
 
-  it('the renewal is issued PER REPOSITORY, not as one statement over all of them', async () => {
-    // One statement over every held repository could not be ordered behind
-    // ONE repository's release — the ordering the chain exists for.
+  it('the beat renews EVERY held repository, not only one of them', async () => {
+    // The heartbeat walks the held repositories, and each of their leases
+    // must advance. The STATEMENT's shape — one statement per repository —
+    // is the mechanism behind the isolation the first test proves; the
+    // behaviour pinned here is that no held repository is left behind.
     jest.useFakeTimers();
     try {
       const { fresh, mockDb } = await withServer({});
@@ -270,13 +280,14 @@ describe('the lease write chains, per repository (#2633)', () => {
       fresh.reserveConversion('r1');
       fresh.reserveConversion('r2');
       await jest.advanceTimersByTimeAsync(0);
+      const stampedAt = { r1: readLease(mockDb, 'r1').at, r2: readLease(mockDb, 'r2').at };
+
       await jest.advanceTimersByTimeAsync(11 * 1000);
       await jest.advanceTimersByTimeAsync(0);
 
-      expect(renewals(mockDb)).toEqual(expect.arrayContaining([['r1'], ['r2']]));
-      for (const repos of renewals(mockDb)) {
-        expect(repos).toHaveLength(1);
-      }
+      // BOTH leases advanced.
+      expect(readLease(mockDb, 'r1').at).not.toBe(stampedAt.r1);
+      expect(readLease(mockDb, 'r2').at).not.toBe(stampedAt.r2);
     } finally {
       jest.useRealTimers();
     }

@@ -228,8 +228,9 @@ function toSummary(doc) {
   }
   // The CONVERSION lease is internal and never leaves the server (the same
   // rule toResponse applies to the full document). The projection does not
-  // carry it any more; the delete is the belt to that braces.
-  delete out.conversion_liveness;
+  // carry it any more; the delete is the belt to that braces. The field's
+  // name comes from the vocabulary, so the belt and the braces cannot drift.
+  delete out[runLease.LEASE_FIELD.CONVERSION];
   if (out.head) {
     // #2191 (live-measured on the first deploy): `head` carried the whole
     // computed head — per_field alone is ~143 KB and the embedding vector

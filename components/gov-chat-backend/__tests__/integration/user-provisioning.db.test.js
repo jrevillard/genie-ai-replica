@@ -13,6 +13,11 @@
  * duplicate legacy pair, a duplicate soft-deleted pair, and a clean
  * provision that executes every statement of the path once.
  *
+ * The duplicate pairs are seeded in DESCENDING `_key` order, so the case
+ * fails when the fix is reverted: an index-less collection answers a
+ * FILTERED scan in insertion order, and the first match would then be the
+ * highest-keyed document of the pair.
+ *
  * It is SKIPPED unless ARANGO_TEST_URL points at a database
  * (ARANGO_TEST_USER / ARANGO_TEST_PASSWORD for an authenticated one):
  *
@@ -164,9 +169,18 @@ describeWithDatabase('the provisioning lookups (against a real ArangoDB)', () =>
     // Two legacy documents — no `iss_sub` — sharing one email. The
     // sparse index on `iss_sub` does not cover them, so both match the
     // lookup and the pick must be the same document on every run.
+    //
+    // The pair is seeded in DESCENDING `_key` order on purpose. The
+    // collection carries no index here (the production unique index on
+    // `iss_sub` is what makes the duplicate pair impossible in the first
+    // place), and ArangoDB answers a FILTERED scan of an index-less
+    // collection in INSERTION order. Seeded the other way round, the
+    // first match and the lowest `_key` would be the same document, and
+    // the case would pass with the fix reverted — proving nothing. This
+    // way, only the ORDER the fix installs can produce 'legacy-a'.
     await seed([
-      { _key: 'legacy-a', email: 'legacy@example.org', iss_sub: null, deleted: false, name: 'A' },
-      { _key: 'legacy-b', email: 'legacy@example.org', iss_sub: null, deleted: false, name: 'B' }
+      { _key: 'legacy-b', email: 'legacy@example.org', iss_sub: null, deleted: false, name: 'B' },
+      { _key: 'legacy-a', email: 'legacy@example.org', iss_sub: null, deleted: false, name: 'A' }
     ]);
 
     const provisioned = await userProvisioningService.provisionUser(token(LEGACY_ISS_SUB));
@@ -183,9 +197,11 @@ describeWithDatabase('the provisioning lookups (against a real ArangoDB)', () =>
     // on `iss_sub` exists only on the migrated tier, so a deployment
     // without it can hold the pair — and the gate must then decide on a
     // NAMED document, not on whichever one the store returns first.
+    // Seeded in descending `_key` order, for the reason the case above
+    // states.
     await seed([
-      { _key: 'deleted-a', iss_sub: DELETED_ISS_SUB, email: 'gone@example.org', deleted: true },
-      { _key: 'deleted-b', iss_sub: DELETED_ISS_SUB, email: 'gone@example.org', deleted: true }
+      { _key: 'deleted-b', iss_sub: DELETED_ISS_SUB, email: 'gone@example.org', deleted: true },
+      { _key: 'deleted-a', iss_sub: DELETED_ISS_SUB, email: 'gone@example.org', deleted: true }
     ]);
 
     // No email in the token: the legacy migration is skipped, so the

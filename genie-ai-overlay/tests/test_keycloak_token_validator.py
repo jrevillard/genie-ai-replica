@@ -403,6 +403,10 @@ def _seed_fresh_cache(v, keys, fetched_age=30.0):
     v._jwks_keys = list(keys)
     v._jwks_fetched_at = datetime.now(UTC).timestamp() - fetched_age
     v._jwks_forced_at = 0.0
+    # The realm answered for this cache: its current key set is confirmed,
+    # so a kid it does not carry is the honest 401.
+    v._jwks_unreachable = False
+    v._jwks_failure = ""
 
 
 class _FakeJwksResp:
@@ -481,13 +485,16 @@ async def test_random_kids_cannot_storm_the_idp():
 
 
 @pytest.mark.asyncio
-async def test_forced_refetch_failure_fails_closed():
-    """The IdP failing during the FORCED refetch must not mint an
-    acceptance: the cached keys answer, the kid still misses, the token is
-    refused — and the FAILED attempt consumes the cooldown window, so the
-    dead IdP is not retried per request. (When there are no cached keys at
-    all the typed JwksUnavailableError still propagates — pinned by
-    test_validate_token_jwks_unavailable_raises.)"""
+async def test_forced_refetch_failure_raises_the_typed_outage():
+    """#2565: the IdP failing during the FORCED refetch is an IdP OUTAGE, not
+    a bad token. The forced refetch exists to ANSWER a kid miss, and an
+    unreachable realm cannot answer it — the cached set cannot say whether
+    it carries the kid, so the typed JwksUnavailableError is raised (503 at
+    the route layer), never the 401 a kid miss would produce.
+
+    The FAILED attempt consumes the cooldown window, so the dead IdP is not
+    retried per request — and the misses that follow inside that window are
+    the typed outage too, not a 401 read off an unconfirmed set."""
     import httpx
 
     from chatqna import keycloak_token_validator as v
@@ -510,9 +517,77 @@ async def test_forced_refetch_failure_fails_closed():
         patch("httpx.AsyncClient.get", new=dead_get),
     ):
         for _ in range(3):
-            assert await v.validate_token("any-token") is None
+            with pytest.raises(v.JwksUnavailableError):
+                await v.validate_token("any-token")
     assert attempts == 1, "one failed forced refetch per cooldown window — later misses must not retry"
     assert v._jwks_keys == keys, "the cached set survived the failed forced refetch"
+
+
+@pytest.mark.asyncio
+async def test_the_warm_set_keeps_serving_across_an_outage():
+    """The other half of #2565: the outage must not cost the callers whose
+    key the CACHED set DOES carry. The normal path serves the warm set
+    across an unreachable realm — only the kid the set cannot speak for is
+    the typed outage."""
+    import httpx
+
+    from chatqna import keycloak_token_validator as v
+
+    keys = [{"kid": "abc", "kty": "RSA"}]
+    # A cache whose TTL has LAPSED: the normal path goes to the realm, the
+    # realm is unreachable, and the warm set answers anyway.
+    _seed_fresh_cache(v, keys, fetched_age=v._JWKS_CACHE_TTL + 1)
+
+    attempts = 0
+
+    async def dead_get(self, url):
+        nonlocal attempts
+        attempts += 1
+        raise httpx.ConnectError("keycloak unreachable")
+
+    with (
+        patch(
+            "chatqna.keycloak_token_validator.jwt.get_unverified_header",
+            return_value={"kid": "abc", "alg": "RS256"},
+        ),
+        patch("httpx.AsyncClient.get", new=dead_get),
+        patch("jose.jwk.construct", return_value="fake-public-key"),
+        patch("chatqna.keycloak_token_validator.jwt.decode", return_value={"sub": "user"}),
+    ):
+        payload = await v.validate_token("any-token")
+
+    assert payload == {"sub": "user"}, "the warm set keeps serving the keys it carries"
+    assert v._jwks_keys == keys, "the cached set survived the failed refresh"
+    assert attempts == 1, "one GET — the normal path's failed refresh is not retried per request"
+
+
+@pytest.mark.asyncio
+async def test_a_kid_the_warm_set_lacks_during_an_outage_is_the_typed_outage():
+    """The rotation window: the realm rotated its key and went down before
+    the fleet could learn the new one. The cached set cannot carry the new
+    kid, and the realm cannot be asked — so the answer is the typed outage
+    (503), never the 401 that logs the user out (#2565)."""
+    import httpx
+
+    from chatqna import keycloak_token_validator as v
+
+    keys = [{"kid": "abc", "kty": "RSA"}]
+    # A cache whose TTL has LAPSED: the normal path reaches for the realm,
+    # the realm is unreachable, and the warm set answers with the OLD key.
+    _seed_fresh_cache(v, keys, fetched_age=v._JWKS_CACHE_TTL + 1)
+
+    async def dead_get(self, url):
+        raise httpx.ConnectError("keycloak unreachable")
+
+    with (
+        patch(
+            "chatqna.keycloak_token_validator.jwt.get_unverified_header",
+            return_value={"kid": "rotated", "alg": "RS256"},
+        ),
+        patch("httpx.AsyncClient.get", new=dead_get),
+        pytest.raises(v.JwksUnavailableError),
+    ):
+        await v.validate_token("any-token")
 
 
 @pytest.mark.asyncio

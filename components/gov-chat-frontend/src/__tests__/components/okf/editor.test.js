@@ -24,10 +24,6 @@ jest.mock('@/services/notificationService', () => ({
 // Subject Areas load from the Knowledge Hierarchy via okfRepoOps — the
 // dashboard's domain-filter regression test pins that contract with a
 // canned tree (no network in jsdom).
-// The REAL module is spread in (#1523): the pure predicates (isBuilding,
-// isRedraining, isLabelsStale, friendlyLifecycleError) run for real — no
-// hand mirror to drift — and only the I/O exports the mounted stack
-// reaches are overridden.
 const mockLoadSubjectAreaOptions = jest.fn().mockResolvedValue([
   { value: 'Water Supply', label: 'Water Supply' },
   { value: 'Health Services', label: 'Health Services' },

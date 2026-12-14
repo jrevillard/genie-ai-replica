@@ -29,23 +29,20 @@ jest.mock('@/services/repoOkfService', () => ({
   }
 }));
 
-const mockExportRepoZip = jest.fn().mockResolvedValue('demo-v1.zip');
 const mockOpsLifecycle = jest.fn().mockResolvedValue({ ok: true });
-const mockOpsDelete = jest.fn().mockResolvedValue({ status: 'deleted' });
 const mockOpsVersions = jest
   .fn()
   .mockResolvedValue([{ bundle_version: 1, okf_tag: 'okf:v1', trigger: 'publish', concept_count: 2 }]);
-const mockLoadSubjectAreaOptions = jest.fn().mockResolvedValue([{ value: 'Water Supply', label: 'Water Supply' }]);
 
 jest.mock('@/services/okfRepoOps', () =>
   require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps({
-    exportRepoZip: mockExportRepoZip,
+    exportRepoZip: jest.fn().mockResolvedValue('demo-v1.zip'),
     lifecycle: mockOpsLifecycle,
-    deleteRepo: mockOpsDelete,
+    deleteRepo: jest.fn().mockResolvedValue({ status: 'deleted' }),
     listVersions: mockOpsVersions,
     // Subject Areas load from the Knowledge Hierarchy — canned for the
     // dashboard mount (no network in jsdom).
-    loadSubjectAreaOptions: mockLoadSubjectAreaOptions
+    loadSubjectAreaOptions: jest.fn().mockResolvedValue([{ value: 'Water Supply', label: 'Water Supply' }])
   })
 );
 

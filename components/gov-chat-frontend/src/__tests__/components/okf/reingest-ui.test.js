@@ -28,17 +28,12 @@ jest.mock('@/services/repoOkfService', () => ({
   }
 }));
 
-const mockExportRepoZip = jest.fn();
-const mockLifecycle = jest.fn();
-const mockDeleteRepo = jest.fn();
-const mockListVersions = jest.fn();
-
 jest.mock('@/services/okfRepoOps', () =>
   require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps({
-    exportRepoZip: mockExportRepoZip,
-    lifecycle: mockLifecycle,
-    deleteRepo: mockDeleteRepo,
-    listVersions: mockListVersions
+    exportRepoZip: jest.fn(),
+    lifecycle: jest.fn(),
+    deleteRepo: jest.fn(),
+    listVersions: jest.fn()
   })
 );
 

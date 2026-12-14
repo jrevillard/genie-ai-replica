@@ -16,19 +16,13 @@
 const { mount } = require('@vue/test-utils');
 const Vuex = require('vuex');
 
-const mockLoadSubjectAreaOptions = jest.fn().mockResolvedValue([]);
-const mockLifecycle = jest.fn().mockResolvedValue({ ok: true });
-const mockDeleteRepo = jest.fn().mockResolvedValue({ status: 'deleted' });
-const mockListVersions = jest.fn().mockResolvedValue([]);
-const mockExportRepoZip = jest.fn().mockResolvedValue('x.zip');
-
 jest.mock('@/services/okfRepoOps', () =>
   require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps({
-    loadSubjectAreaOptions: mockLoadSubjectAreaOptions,
-    lifecycle: mockLifecycle,
-    deleteRepo: mockDeleteRepo,
-    listVersions: mockListVersions,
-    exportRepoZip: mockExportRepoZip
+    loadSubjectAreaOptions: jest.fn().mockResolvedValue([]),
+    lifecycle: jest.fn().mockResolvedValue({ ok: true }),
+    deleteRepo: jest.fn().mockResolvedValue({ status: 'deleted' }),
+    listVersions: jest.fn().mockResolvedValue([]),
+    exportRepoZip: jest.fn().mockResolvedValue('x.zip')
   })
 );
 jest.mock('@/services/repoOkfService', () => ({

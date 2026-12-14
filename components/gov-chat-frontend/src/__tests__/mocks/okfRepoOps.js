@@ -20,7 +20,8 @@ const actual = jest.requireActual('@/services/okfRepoOps');
  *    `default: impl` would silently put the REAL module back as `.default`.
  *
  * Usage — call INSIDE the jest.mock factory body (the factory resolves the
- * `@/` alias at execution time); overrides must be hoisted `mock*` vars:
+ * `@/` alias at execution time); hoist an override to a `mock*` var only
+ * when a test body asserts on that handle:
  *
  *   const mockLifecycle = jest.fn().mockResolvedValue({ ok: true });
  *   jest.mock('@/services/okfRepoOps', () =>
@@ -44,8 +45,7 @@ function mockOkfRepoOps(overrides = {}) {
   }
   const impl = { ...actual, ...overrides };
   delete impl.default; // the namespace's own bundle — impl IS the default now
-  // default LAST — see rule 2 above: a trailing `...impl` would put the
-  // REAL module (the actual's own `default` key) back as `.default`.
+  // default LAST — rule 2.
   return { __esModule: true, ...impl, default: impl };
 }
 

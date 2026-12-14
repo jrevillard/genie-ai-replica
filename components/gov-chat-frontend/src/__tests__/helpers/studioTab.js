@@ -81,8 +81,7 @@ jest.mock('@/services/crawlerToOkfService', () => ({
   default: { convertCrawlToOkf: jest.fn() }
 }));
 // BOTH surfaces: components import .default; the store requires the
-// NAMESPACE (no .default) — the factory serves named exports and .default
-// alike, with the REAL predicates (no hand mirror to drift).
+// NAMESPACE (no .default).
 jest.mock('@/services/okfRepoOps', () =>
   require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps({
     loadSubjectAreaOptions: mockLoad,

@@ -64,15 +64,11 @@ jest.mock('@/services/crawlerToOkfService', () => ({
   __esModule: true,
   default: { convertCrawlToOkf: jest.fn() }
 }));
-const mockLoadSubjectAreaOptions = jest.fn().mockResolvedValue([]);
-const mockCreateRepo = jest.fn();
-const mockImportZipIntoRepo = jest.fn();
-
 jest.mock('@/services/okfRepoOps', () =>
   require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps({
-    loadSubjectAreaOptions: mockLoadSubjectAreaOptions,
-    createRepo: mockCreateRepo,
-    importZipIntoRepo: mockImportZipIntoRepo
+    loadSubjectAreaOptions: jest.fn().mockResolvedValue([]),
+    createRepo: jest.fn(),
+    importZipIntoRepo: jest.fn()
   })
 );
 

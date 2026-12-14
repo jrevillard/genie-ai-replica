@@ -38,19 +38,13 @@ jest.mock('@/services/repoOkfService', () => ({
   }
 }));
 
-const mockExportRepoZip = jest.fn();
-const mockLifecycle = jest.fn().mockResolvedValue({ ok: true });
-const mockDeleteRepo = jest.fn().mockResolvedValue({ ok: true });
-const mockListVersions = jest.fn().mockResolvedValue([]);
-const mockLoadSubjectAreaOptions = jest.fn().mockResolvedValue([{ value: 'Water Supply', label: 'Water Supply' }]);
-
 jest.mock('@/services/okfRepoOps', () =>
   require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps({
-    exportRepoZip: mockExportRepoZip,
-    lifecycle: mockLifecycle,
-    deleteRepo: mockDeleteRepo,
-    listVersions: mockListVersions,
-    loadSubjectAreaOptions: mockLoadSubjectAreaOptions
+    exportRepoZip: jest.fn(),
+    lifecycle: jest.fn().mockResolvedValue({ ok: true }),
+    deleteRepo: jest.fn().mockResolvedValue({ ok: true }),
+    listVersions: jest.fn().mockResolvedValue([]),
+    loadSubjectAreaOptions: jest.fn().mockResolvedValue([{ value: 'Water Supply', label: 'Water Supply' }])
   })
 );
 

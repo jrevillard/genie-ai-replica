@@ -576,6 +576,36 @@ def test_the_count_is_the_number_of_events_not_of_bodies(payload, expected):
     assert f"unread events: {expected}; " in str(exc.value)
 
 
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        pytest.param(
+            _merged("1e", "5", "01"),
+            2,
+            id="a_number_run_and_the_piece_that_follows_it",
+        ),
+        pytest.param(
+            _merged("1e", "01"),
+            1,
+            id="a_number_run_reading_as_one_value",
+        ),
+    ],
+)
+def test_the_count_of_a_run_that_reads_as_a_number(payload, expected):
+    """A number is the only value another value can extend — ``12`` is both
+    a number and the first half of ``123`` — so the pieces of a number are
+    ONE lost event, and the run that counts is the shortest run that reads
+    as one value. The pieces "1e" and "5" read as the number "1e5" (one
+    lost event) and the "01" that follows reads as nothing (one more);
+    "1e" and "01" read as the number "1e01" (one lost event, not two)."""
+    transport = _FakeStreamTransport(_sse([payload]))
+
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(transport, lambda t: None))
+
+    assert f"unread events: {expected}; " in str(exc.value)
+
+
 def test_a_non_object_piece_beside_an_unreadable_body_is_not_counted(caplog):
     """A body that PARSES into something that is not an object is no event:
     it is not counted, not even beside an unreadable one. Only the
@@ -741,23 +771,34 @@ def test_an_empty_body_is_a_keepalive_and_is_not_counted():
     assert "unread events" not in str(exc.value)
 
 
-def test_a_payload_of_thousands_of_unreadable_bodies_does_not_stall_the_loop():
+@pytest.mark.parametrize(
+    ("bodies", "bound"),
+    [
+        pytest.param(["not-json"] * 2000, 5, id="bodies_that_fail_at_their_first_character"),
+        pytest.param(['{"a": "' + "x" * 90] * 2000, 2, id="bodies_that_open_a_value_the_payload_never_closes"),
+    ],
+)
+def test_a_payload_of_thousands_of_unreadable_bodies_does_not_stall_the_loop(bodies, bound):
     """The count of the events the stream could not read must not cost the
     event loop seconds. The probe used to try every candidate run of the
     payload, so a payload of two thousand unreadable bodies spent
     twenty-three seconds in the count alone — on the thread that serves
     every other run. The count is still exact, and the read stays inside
-    the second an operator can wait for."""
-    bodies = 2000
-    transport = _FakeStreamTransport([_merged(*(["not-json"] * bodies))])
+    the second an operator can wait for.
+
+    The second shape is the one the first does not reach: a body that
+    opens a value the payload never closes makes its own parse scan the
+    rest of the payload, so the cost there is bounded by the payload's
+    size — a bound, not seconds."""
+    transport = _FakeStreamTransport([_merged(*bodies)])
 
     started = time.perf_counter()
     with pytest.raises(VllmTransientError) as exc:
         asyncio.run(_collect(transport, lambda t: None))
     elapsed = time.perf_counter() - started
 
-    assert f"unread events: {bodies}" in str(exc.value)
-    assert elapsed < 5
+    assert f"unread events: {len(bodies)}" in str(exc.value)
+    assert elapsed < bound
 
 
 def test_a_failure_without_an_unreadable_body_keeps_its_plain_message():

@@ -138,9 +138,11 @@ def _lost_events(pool: list[str]) -> int:
     itself a valid JSON object is served as an event of its own, so the
     event it was a piece of is counted as several lost ones.
 
-    The probe is ONE pass over the payload, not one parse per candidate
-    run: a payload of thousands of bodies must not cost the event loop
-    seconds (#2706).
+    The probe is one parse per body, not one per candidate run: a payload
+    of thousands of bodies must not cost the event loop seconds (#2706). A
+    body that opens a value the payload never closes makes its own parse
+    scan the rest of the payload — that cost is bounded by the payload's
+    size.
     """
     text = "".join(pool)
     # Where each body ends in the joined text: a run of bodies is the
@@ -179,7 +181,7 @@ def _reads_on_its_own(body: str) -> bool:
 
 
 def _reconstructing_run(text: str, ends: list[int], index: int) -> int | None:
-    """The index the run of bodies that reconstructs one value ends at.
+    """The index AFTER the run of bodies that reconstructs one value.
 
     The bodies of ONE event concatenate into it, so the run is the
     SHORTEST slice of the text that reads as one value. A number is the

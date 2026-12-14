@@ -16,25 +16,21 @@
 const { mount } = require('@vue/test-utils');
 const Vuex = require('vuex');
 
-jest.mock('@/services/okfRepoOps', () => {
-  // BOTH spellings: components import .default; others use the named exports.
-  // The REAL module is spread in (#1523): the pure predicates (isBuilding,
-  // isRedraining, isLabelsStale, friendlyLifecycleError) run for real — no
-  // stub to drift — and only the I/O exports the mounted stack reaches are
-  // overridden.
-  const impl = {
-    ...jest.requireActual('@/services/okfRepoOps'),
-    loadSubjectAreaOptions: jest.fn().mockResolvedValue([]),
-    lifecycle: jest.fn().mockResolvedValue({ ok: true }),
-    deleteRepo: jest.fn().mockResolvedValue({ status: 'deleted' }),
-    listVersions: jest.fn().mockResolvedValue([]),
-    exportRepoZip: jest.fn().mockResolvedValue('x.zip')
-  };
-  delete impl.default; // the namespace's own bundle — impl IS the default now
-  // default LAST: impl carries the actual's own `default` key from the
-  // spread, and a trailing `...impl` would put the REAL module back.
-  return { __esModule: true, ...impl, default: impl };
-});
+const mockLoadSubjectAreaOptions = jest.fn().mockResolvedValue([]);
+const mockLifecycle = jest.fn().mockResolvedValue({ ok: true });
+const mockDeleteRepo = jest.fn().mockResolvedValue({ status: 'deleted' });
+const mockListVersions = jest.fn().mockResolvedValue([]);
+const mockExportRepoZip = jest.fn().mockResolvedValue('x.zip');
+
+jest.mock('@/services/okfRepoOps', () =>
+  require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps({
+    loadSubjectAreaOptions: mockLoadSubjectAreaOptions,
+    lifecycle: mockLifecycle,
+    deleteRepo: mockDeleteRepo,
+    listVersions: mockListVersions,
+    exportRepoZip: mockExportRepoZip
+  })
+);
 jest.mock('@/services/repoOkfService', () => ({
   __esModule: true,
   default: {

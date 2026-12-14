@@ -48,12 +48,14 @@ jest.mock('@/services/conceptService', () => ({
     update: jest.fn()
   }
 }));
-jest.mock('@/services/okfRepoOps', () => ({
-  __esModule: true,
-  // the panel imports isLabelsStale as a NAMED export
-  isLabelsStale: jest.fn(() => false),
-  default: new Proxy({}, { get: () => jest.fn().mockResolvedValue({}) })
-}));
+const mockIsLabelsStale = jest.fn(() => false);
+
+jest.mock('@/services/okfRepoOps', () =>
+  require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps({
+    // the panel imports isLabelsStale as a NAMED export
+    isLabelsStale: mockIsLabelsStale
+  })
+);
 jest.mock('@/services/headTestService', () => ({
   __esModule: true,
   default: new Proxy({}, { get: () => jest.fn().mockResolvedValue({}) })

@@ -60,12 +60,10 @@ const mockLoadSubjectAreaOptions = jest.fn().mockResolvedValue([
   { value: 'Health Services', label: 'Health Services' }
 ]);
 
-jest.mock(
-  '@/services/okfRepoOps',
-  () =>
-    require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps({
-      loadSubjectAreaOptions: mockLoadSubjectAreaOptions
-    })
+jest.mock('@/services/okfRepoOps', () =>
+  require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps({
+    loadSubjectAreaOptions: mockLoadSubjectAreaOptions
+  })
 );
 
 const mockNotificationSuccess = jest.fn();

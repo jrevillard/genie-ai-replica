@@ -34,12 +34,10 @@ const mockLoadSubjectAreaOptions = jest.fn().mockResolvedValue([
   { value: 'transport', label: 'transport (legacy)' }
 ]);
 
-jest.mock(
-  '@/services/okfRepoOps',
-  () =>
-    require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps({
-      loadSubjectAreaOptions: mockLoadSubjectAreaOptions
-    })
+jest.mock('@/services/okfRepoOps', () =>
+  require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps({
+    loadSubjectAreaOptions: mockLoadSubjectAreaOptions
+  })
 );
 
 function fakeStore() {

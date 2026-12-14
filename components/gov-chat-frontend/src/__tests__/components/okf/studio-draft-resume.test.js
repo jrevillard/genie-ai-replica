@@ -68,14 +68,12 @@ const mockLoadSubjectAreaOptions = jest.fn().mockResolvedValue([]);
 const mockCreateRepo = jest.fn();
 const mockImportZipIntoRepo = jest.fn();
 
-jest.mock(
-  '@/services/okfRepoOps',
-  () =>
-    require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps({
-      loadSubjectAreaOptions: mockLoadSubjectAreaOptions,
-      createRepo: mockCreateRepo,
-      importZipIntoRepo: mockImportZipIntoRepo
-    })
+jest.mock('@/services/okfRepoOps', () =>
+  require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps({
+    loadSubjectAreaOptions: mockLoadSubjectAreaOptions,
+    createRepo: mockCreateRepo,
+    importZipIntoRepo: mockImportZipIntoRepo
+  })
 );
 
 const Vuex = require('vuex');

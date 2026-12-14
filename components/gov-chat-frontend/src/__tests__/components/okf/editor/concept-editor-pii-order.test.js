@@ -40,10 +40,7 @@ jest.mock('@/services/conceptService', () => ({
     update: jest.fn()
   }
 }));
-jest.mock(
-  '@/services/okfRepoOps',
-  () => require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps()
-);
+jest.mock('@/services/okfRepoOps', () => require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps());
 jest.mock('@/services/headTestService', () => ({
   __esModule: true,
   default: new Proxy({}, { get: () => jest.fn().mockResolvedValue({}) })

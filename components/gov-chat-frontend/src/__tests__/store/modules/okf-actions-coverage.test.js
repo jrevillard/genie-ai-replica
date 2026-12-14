@@ -75,19 +75,27 @@ jest.mock('@/services/crawlerToOkfService', () => ({
   default: { convertCrawlToOkf: jest.fn() }
 }));
 // The store binds okfRepoOps as the RAW module (ensureServices does
-// require('@/services/okfRepoOps') with no .default) — the fns must sit at
-// the top level of the factory, not under default.
-jest.mock('@/services/okfRepoOps', () => ({
-  __esModule: true,
-  default: { createRepo: jest.fn(), addConcept: jest.fn(), deleteConcept: jest.fn() },
-  createRepo: jest.fn(),
-  addConcept: jest.fn(),
-  deleteConcept: jest.fn(),
-  lifecycle: jest.fn(),
-  deleteRepo: jest.fn(),
-  importRepoZip: jest.fn(),
-  listVersions: jest.fn()
-}));
+// require('@/services/okfRepoOps') with no .default) — the factory's named
+// exports are what the actions reach.
+const mockCreateRepo = jest.fn();
+const mockAddConcept = jest.fn();
+const mockDeleteConcept = jest.fn();
+const mockLifecycle = jest.fn();
+const mockDeleteRepo = jest.fn();
+const mockImportRepoZip = jest.fn();
+const mockListVersions = jest.fn();
+
+jest.mock('@/services/okfRepoOps', () =>
+  require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps({
+    createRepo: mockCreateRepo,
+    addConcept: mockAddConcept,
+    deleteConcept: mockDeleteConcept,
+    lifecycle: mockLifecycle,
+    deleteRepo: mockDeleteRepo,
+    importRepoZip: mockImportRepoZip,
+    listVersions: mockListVersions
+  })
+);
 jest.mock('@/services/studioService', () => ({
   __esModule: true,
   default: { saveDraft: jest.fn(), getDraft: jest.fn() }

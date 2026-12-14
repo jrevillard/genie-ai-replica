@@ -12,12 +12,10 @@
 
 const mockLoad = jest.fn();
 
-jest.mock(
-  '@/services/okfRepoOps',
-  () =>
-    require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps({
-      loadSubjectAreaOptions: mockLoad
-    })
+jest.mock('@/services/okfRepoOps', () =>
+  require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps({
+    loadSubjectAreaOptions: mockLoad
+  })
 );
 
 const { mount } = require('@vue/test-utils');

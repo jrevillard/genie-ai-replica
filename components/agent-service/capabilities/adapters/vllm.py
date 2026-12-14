@@ -66,13 +66,10 @@ def _read_event(payload: str) -> tuple[list[dict], int, bool]:
     wait for a stream that is over — until the read timeout, throwing the
     whole answer away.
 
-    A body that is not JSON is an event we could not read: it is counted,
-    never guessed at. The count is what tells the operator the framing is
-    broken rather than the delivery truncated — an unread body used to
-    vanish without a trace (issue #2395). Bodies that reconstruct ONE event
-    — the framing rules join an event's data lines with a newline the JSON
-    never carried, so a body cut inside a JSON string is ONE lost event —
-    are counted as one.
+    A body that is not JSON is an event the stream could not read: it is
+    counted, never guessed at. The count is what tells the operator the
+    framing is broken rather than the delivery truncated — an unread body
+    used to vanish without a trace (issue #2395).
 
     A body that is empty, or that is JSON but not an object, is no event
     at all: a keepalive, or a shape the stream skips. Neither is a loss.
@@ -84,7 +81,7 @@ def _read_event(payload: str) -> tuple[list[dict], int, bool]:
     else:
         return ([chunk] if isinstance(chunk, dict) else []), 0, False
     chunks: list[dict] = []
-    unread_bodies: list[str] = []
+    unread: list[str] = []
     done = False
     for raw in payload.split("\n"):
         body = raw.strip()
@@ -96,23 +93,38 @@ def _read_event(payload: str) -> tuple[list[dict], int, bool]:
         try:
             piece = json.loads(body)
         except ValueError:
-            unread_bodies.append(body)
+            unread.append(body)
             continue
         if isinstance(piece, dict):
             chunks.append(piece)
-    unread = len(unread_bodies)
-    if unread > 1:
-        # The bodies may be ONE event cut across the framing's newline —
-        # the rules join an event's data lines with a newline the JSON
-        # never carried.
-        try:
-            joined = json.loads("".join(unread_bodies))
-        except ValueError:
-            pass
-        else:
+    return chunks, _lost_events(unread), done
+
+
+def _lost_events(unread: list[str]) -> int:
+    """The events the unread bodies carried.
+
+    The framing rules join an event's data lines with a newline the JSON
+    never carried, so the bodies of ONE event concatenate into one object
+    — and the shortest run that parses IS that event (a JSON object
+    cannot be a prefix of another one). A body that reconstructs nothing
+    is one event of its own: two events merged into one payload and lost
+    are two lost events, not one."""
+    lost = 0
+    index = 0
+    while index < len(unread):
+        for end in range(index + 1, len(unread) + 1):
+            try:
+                joined = json.loads("".join(unread[index:end]))
+            except ValueError:
+                continue
             if isinstance(joined, dict):
-                unread = 1
-    return chunks, unread, done
+                lost += 1
+                index = end
+                break
+        else:
+            lost += 1
+            index += 1
+    return lost
 
 
 def _unread_note(count: int) -> str:
@@ -439,9 +451,11 @@ class VllmModelClient:
                     except StopAsyncIteration:
                         break
                     except TransportStreamStatusError as failure:
+                        # The transport raises the status error BEFORE the
+                        # first event, so no event was lost here: the note
+                        # would always be empty.
                         raise VllmTransientError(
                             f"the generation endpoint answered {failure.status}: {failure.body[:200]}"
-                            f"{_unread_note(unread_events)}"
                         ) from failure
                     except Exception as failure:  # noqa: BLE001 — every transport failure is transient
                         raise VllmTransientError(

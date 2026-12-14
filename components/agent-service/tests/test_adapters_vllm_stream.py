@@ -518,6 +518,28 @@ def test_a_body_cut_inside_a_json_string_is_one_lost_event():
     assert "unread events: 2" not in str(exc.value)
 
 
+def test_two_cut_events_are_two_lost_events():
+    """Two events merged into one payload, each cut inside its JSON string.
+    The count is the number of EVENTS the stream lost, so it says two: the
+    bodies of ONE event reconstruct that event — the shortest run that
+    parses — so the four bodies are two events, not four."""
+    cut = (
+        '{"choices": [{"delta": {"content": "a'
+        + chr(10)
+        + 'b"}}]}'
+        + chr(10)
+        + '{"choices": [{"delta": {"content": "c'
+        + chr(10)
+        + 'd"}}]}'
+    )
+    transport = _FakeStreamTransport(_sse([cut]))
+
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(transport, lambda t: None))
+
+    assert "unread events: 2" in str(exc.value)
+
+
 def test_a_body_that_is_json_but_not_an_object_is_not_a_lost_event(caplog):
     """A body that is JSON but not an object carries no event: nothing was
     lost, so it is not counted. The count is the number of EVENTS the
@@ -531,7 +553,7 @@ def test_a_body_that_is_json_but_not_an_object_is_not_a_lost_event(caplog):
     assert not [record for record in caplog.records if "unread events" in record.getMessage()]
 
 
-def test_the_unread_count_rides_a_transport_failure():
+def test_the_unread_count_rides_a_transport_failure(caplog):
     """The transport can die mid-stream, and the failure it raises must
     carry the count too: a stream that lost events and then lost its
     connection is a framing defect the failure would otherwise hide."""
@@ -550,11 +572,17 @@ def test_the_unread_count_rides_a_transport_failure():
 
     transport = _DyingTransport()
 
-    with pytest.raises(VllmTransientError) as exc:
+    with (
+        caplog.at_level(logging.INFO, logger="capabilities.adapters.vllm"),
+        pytest.raises(VllmTransientError) as exc,
+    ):
         asyncio.run(_collect(transport, lambda t: None))
 
     assert "ReadError" in str(exc.value)
     assert "unread events: 1" in str(exc.value)
+    # the trace fires even when the loop raised: the loss is what the
+    # operator needs, and the failure is not the only place it can show.
+    assert any("unread events: 1" in record.getMessage() for record in caplog.records)
     assert transport.closed
 
 

@@ -24,12 +24,7 @@ const typeInference = require('./type-inference-service');
 // and titles with the same helpers keeps re-ingested legacy content's
 // concept ids/titles convergent with the original conversion instead of
 // drifting (dedup misses, duplicate concepts).
-const {
-  conceptPathForUrl,
-  deriveTitleFromUrl,
-  deriveTitleFromBody,
-  cleanTitle
-} = require('./crawl-conversion-service');
+const { conceptPathForUrl, deriveTitleFromUrl, deriveTitleFromBody, cleanTitle } = require('./crawl-identity');
 const { slugify: slugSSOT } = require('./slug');
 const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
@@ -1358,7 +1353,7 @@ function splitBySourceMarkers(raw, fileId) {
   // The URL capture stays ON the marker line ([ \t], never \s): a greedy
   // \s* after the colon crossed the newline and swallowed the NEXT LINE into
   // the URL whenever a source marker carried no URL (#1172 identity drift).
-  const re = /^## Source:[ \t]*([^\n]*?)[ \t]*\r?\n([\s\S]*?)(?=^## Source:|$)/gm;
+  const re = /^## Source:[ \t]*([^\n]*?)[ \t]*\r?\n([\s\S]*?)(?=^## Source:|$(?![\s\S]))/gm;
   const concepts = [];
   let m;
   while ((m = re.exec(raw)) !== null) {

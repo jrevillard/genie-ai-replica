@@ -187,8 +187,9 @@ max_cosine, proposal}` — where `max_cosine` is always MEASURED (the run's reco
   marker-regex bug that swallowed the next line into the URL whenever a source marker carried no
   URL is fixed alongside. **Identity note for existing content**: legacy crawl documents
   re-ingested through mode B after this change get NEW concept ids/titles (converging with the
-  author side); anything re-ingested before carries the old identities and re-ingesting again now
-  re-splits to the author-side forms — the old rows dedupe away on the next publish cycle. The
+  author side). A mode-B re-split WIPES the repo’s concepts first (`clearRepoConceptsAndGraph`),
+  so the old-identity rows are deleted — not left to dedupe — and the rebuilt set carries the
+  author-side identities. The
   modern crawl-to-OKF import path never re-splits and is unaffected.
 - **The admin debug-yesterday view sees the whole fleet again** (#1151). The debug query listed only
   the OTel-SDK service names (backend, document-repository, genieai-*, reranker) — under

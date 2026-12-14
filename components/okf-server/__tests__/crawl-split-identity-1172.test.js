@@ -19,20 +19,27 @@ const FILE = 'file-abc-123';
 // writes, with the title shapes the drift list names (markdown links in
 // headings, slugged URL segments, root URLs, no-URL pages, messy headings).
 const RAW = [
+  // The shape the REAL producers write (crawlWorker.js / fileService.js):
+  // '## Source: <url>' then a BLANK line, then MULTI-LINE markdown.
   '## Source: https://en.wikipedia.org/wiki/100_metres_hurdles',
+  '',
   '## [Russo-Ukrainian War](https://example.com/war) \u2014 overview',
   '',
   'Body text one.',
+  'Body line two.',
   '',
   '## Source: https://example.com/',
+  '',
   '## Root Page: A Guide',
   '',
   'Body text two.',
   '',
   '## Source: ',
+  '',
   '## The #### messy _heading_ [with a link](https://x.y) end',
   '',
-  'Body text three.'
+  'Body text three.',
+  'Body line two.'
 ].join('\n');
 
 describe('#1172 the crawl re-split identity contract (reader === author)', () => {
@@ -43,10 +50,15 @@ describe('#1172 the crawl re-split identity contract (reader === author)', () =>
     concepts.forEach((c, i) => {
       expect(c.path).toBe(conceptPathForUrl(urls[i], i + 1));
     });
-    // and the no-URL page falls back to the author's crawl-page-N form,
-    // never the reader's legacy crawl-<fileId>-N form
+    // and the no-URL page falls back to the author’s crawl-page-N form,
+    // never the reader’s legacy crawl-<fileId>-N form
     expect(concepts[2].path).toBe('crawl-page-3.md');
     expect(concepts[2].path).not.toContain(FILE);
+    // MULTI-LINE bodies survive the split (a truncating terminator would
+    // cut every page to its first line or empty it entirely)
+    expect(concepts[0].body).toContain('Body line two.');
+    expect(concepts[2].body).toContain('Body line two.');
+    expect(concepts[2].body).toContain('## The');
   });
 
   it('derives each concept title with the author-side chain (url segment, then heading, then path slug — all cleaned)', () => {

@@ -17,10 +17,11 @@
  *    silent partial result.
  *
  * The analysis runs as a registry job (job-registry, the extracted
- * 202+poll pattern) with the full-body load PAGED (400 rows/pass) so a
- * 10k-concept repo never holds every body in memory at once and the event
- * loop breathes between pages — the fix family the validation scan's
- * per-pair logging bug came from.
+ * 202+poll pattern) with the full-body load PAGED (400 rows/pass) so the
+ * driver never materialises the whole corpus in one pass, and the event loop
+ * breathes between pages — the fix family the validation scan's per-pair
+ * logging bug came from. (The rows are accumulated — the paging bounds the
+ * DRIVER's materialisation, not the process's memory.)
  *
  * Results cache per repo + a version stamp (count + max updated_at): any
  * concept change moves the stamp, so a stale panel can never render.

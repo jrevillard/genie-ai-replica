@@ -275,8 +275,11 @@ describe('the dedup load walks the concept_id keyset, not an offset (#2579)', ()
     expect(Object.keys(pages[1].binds).sort()).toEqual(['page', 'r', cursorBind].sort());
     // the columns the dedup scan needs: the FULL body (the validation report
     // reads a 24k head), the links, the title the panel renders, and the
-    // stamp.
+    // stamp. The EXPRESSION matters as much as the name: `body: m.body` is
+    // the whole body, and a head would silently change the panel's groups.
     expect(returnMembers(pages[0].text).sort()).toEqual(['body', 'concept_id', 'links', 'title', 'updated_at']);
+    expect(pages[0].text).toContain('body: m.body');
+    expect(pages[0].text).not.toContain('SUBSTRING');
     expect(snap.result.concept_count).toBe(401);
   });
 });

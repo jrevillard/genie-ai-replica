@@ -86,10 +86,27 @@ describe('loadConceptMeta — the ONE paged reader of okf_concepts_meta with thi
     // the MEMBER SET, not the string: the row is the same whatever order the
     // RETURN clause lists its members in.
     expect(returnMembers(calls[0].text).sort()).toEqual(['body', 'concept_id', 'title']);
+    // and the EXPRESSION travels verbatim — a member set alone would not see
+    // a projection that changed what it reads.
+    expect(calls[0].text).toContain('body: m.body');
+    expect(calls[0].text).toContain('title: m.title');
   });
 
   test('a caller with no columns is refused before any query', async () => {
     await expect(read('r1', {}, [[]])).rejects.toThrow(/columns/);
+    expect(dbService.getConnection).not.toHaveBeenCalled();
+  });
+
+  test('a caller that passes a LIST of columns is refused before any query', async () => {
+    // The seam is alias -> expression: a list (the shape this pager replaced)
+    // would build `0: title: m.title` and fail in the database, not here.
+    await expect(read('r1', ['title: m.title'], [[]])).rejects.toThrow(/columns/);
+    expect(dbService.getConnection).not.toHaveBeenCalled();
+  });
+
+  test('a caller whose alias is not an identifier is refused before any query', async () => {
+    // The alias IS the member's name in the RETURN clause.
+    await expect(read('r1', { 'title: m.title': 'm.title' }, [[]])).rejects.toThrow(/identifier/);
     expect(dbService.getConnection).not.toHaveBeenCalled();
   });
 

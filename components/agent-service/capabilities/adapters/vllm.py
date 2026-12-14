@@ -458,9 +458,10 @@ class VllmModelClient:
         no choice" — the same typed transient.
 
         The count of the unread events rides EVERY failure this method
-        raises — the transport's own, the engine's, and the two honesty
-        checks below: a failure that names the delivery where the defect
-        is the framing sends the operator after the wrong thing.
+        raises — the transport's own, the engine's, the malformed tool
+        arguments', and the two honesty checks below: a failure that names
+        the delivery where the defect is the framing sends the operator
+        after the wrong thing.
         """
         payload["stream"] = True
         payload["stream_options"] = {"include_usage": True}
@@ -529,9 +530,17 @@ class VllmModelClient:
                 f"{_unread_note(unread_events)}the generation stream ended without a finish reason; "
                 "the delivery is incomplete"
             )
+        try:
+            tool_calls = assembler.tool_calls()
+        except VllmTransientError as failure:
+            # The malformed tool arguments are the MODEL's own defect, but
+            # the stream may also have lost events before them: the count
+            # rides this failure too, or the operator reads a framing
+            # defect as a model defect.
+            raise VllmTransientError(f"{_unread_note(unread_events)}{failure}") from failure
         return ModelTurn(
             content=assembler.text,
-            tool_calls=assembler.tool_calls(),
+            tool_calls=tool_calls,
             finish_reason=assembler.finish_reason,
             # The usage chunk IS the usage block (not a whole body carrying
             # one), so the shared sane coercion applies to its fields

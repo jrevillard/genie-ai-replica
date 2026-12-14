@@ -676,6 +676,24 @@ def test_the_unread_count_rides_the_engine_error():
     assert message[:MESSAGE_TRUNCATION].startswith("unread events: 1; ")
 
 
+def test_the_unread_count_rides_the_tool_call_failure():
+    """The model's malformed tool arguments are a failure of their own, but
+    the stream may ALSO have lost events before them: the count rides that
+    failure too, or the operator reads a framing defect as a model defect.
+    The failure is the last thing the call raises, after the stream is
+    read."""
+    transport = _FakeStreamTransport(
+        _sse(["not-json", _tool_chunk(name="search", arguments="NOT_JSON", index=0, finish_reason="stop")])
+    )
+
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(transport, lambda t: None))
+
+    message = str(exc.value)
+    assert "not valid JSON" in message
+    assert message.startswith("unread events: 1; ")
+
+
 def test_an_unreadable_body_is_counted_in_the_failure():
     """A body that is not JSON is lost — but it no longer vanishes
     silently: the terminal failure names the count, so the operator

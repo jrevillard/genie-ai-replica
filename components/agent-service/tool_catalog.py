@@ -496,10 +496,7 @@ def _egress_refusal(entry: CatalogEntry, egress_classes: Mapping[str, frozenset[
                 "it declares the external egress class and names no destination: an external entry "
                 "must say where it reaches, or the exit is one nobody can police"
             )
-        return (
-            "it declares the external egress class: no pack declares that class yet, so the "
-            "deployment refuses it"
-        )
+        return "it declares the external egress class: no pack declares that class yet, so the deployment refuses it"
     declared = egress_classes.get(entry.source, frozenset())
     if entry.egress == EGRESS_OPEN_WEB and EGRESS_OPEN_WEB not in declared:
         return (

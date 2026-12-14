@@ -233,7 +233,7 @@
 {{- fail (printf "catalog entry %q declares no egress class: egress is required (internal | open_web | external) and has no default — an undeclared egress is an egress nobody policed" $entry.name) -}}
 {{- end -}}
 {{- if eq ($entry.egress | default "") "external" -}}
-{{- if not (hasKey $entry "destination") -}}
+{{- if or (not (hasKey $entry "destination")) (not (trim (toString ($entry.destination | default "")))) -}}
 {{- fail (printf "catalog entry %q declares the external egress class and names no destination: an external entry must say where it reaches, or the exit is one nobody can police" $entry.name) -}}
 {{- end -}}
 {{- fail (printf "catalog entry %q declares the external egress class: no pack declares that class yet, so the deployment refuses it" $entry.name) -}}

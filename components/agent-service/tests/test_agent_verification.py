@@ -66,6 +66,7 @@ DECLARED_TEXT_FIELDS = {
 def _text_fields_of(name):
     return DECLARED_TEXT_FIELDS.get(name, ())
 
+
 LEGACY_HIT = {
     "provenance": {"file_id": "f-1"},
     "text": "the grievance passage",

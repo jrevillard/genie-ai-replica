@@ -87,7 +87,6 @@ _QUERY_PARAMETERS = {
 EGRESS_INTERNAL = "internal"
 EGRESS_OPEN_WEB = "open_web"
 EGRESS_EXTERNAL = "external"
-EGRESS_CLASSES = (EGRESS_INTERNAL, EGRESS_OPEN_WEB, EGRESS_EXTERNAL)
 """The egress classes a source may DECLARE it implements (ADR
 agentic-018 T7): where a tool's call leaves the deployment. ``internal``
 stays inside, ``open_web`` leaves through the web (the query passes the

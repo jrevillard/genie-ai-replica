@@ -3199,6 +3199,7 @@ export default {
     },
     validation: {
       healthAria: 'Santé : {pct} pour cent, {n} problème(s)',
+      healthPartial: 'Santé : non établie — {clause}',
       frozen:
         'Contenu figé à la version {v} — aperçu en lecture seule. Exécutez retract sur la version serving pour apporter des modifications.',
       none: 'Aucun',
@@ -3210,8 +3211,9 @@ export default {
         ok: 'Tout est correct. Rien à corriger.'
       },
       summary: '{clean} sans erreur · {warnings} à vérifier · {blockers} bloquant(s)',
-      summaryPartial:
-        "{clean} sans erreur · {warnings} à vérifier · {blockers} bloquant(s) — l'analyse des doublons proches a été partielle, le nombre de lignes sans erreur peut donc être trop élevé",
+      summaryPartial: '{clean} sans erreur · {warnings} à vérifier · {blockers} bloquant(s) — {clause}',
+      partialNearDup: "l'analyse des doublons proches a été partielle, des doublons proches peuvent donc manquer",
+      partialLoad: "le rapport n'a lu que certaines lignes du dépôt, les comptes ne portent donc que sur ces lignes",
       formatter: {
         notReady: "L'outil de formatage arrive dans la Story 4.2b."
       },
@@ -3223,7 +3225,7 @@ export default {
       loadFailed: 'Impossible de charger le rapport de validation.',
       loadPartial:
         "Le rapport de validation n'a pas couvert chaque ligne du dépôt — certaines lignes n'ont jamais été vérifiées.",
-      loadGrade: 'Le rapport a vérifié {loaded} lignes ; le dépôt en compte {eligible} lignes éligibles.',
+      loadGrade: "Il a lu {loaded} ligne(s) ; {gap} ligne(s) n'ont jamais été lues.",
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

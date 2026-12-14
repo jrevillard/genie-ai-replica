@@ -265,7 +265,7 @@ describe('OkfStepValidate — the capped near-dup scan is not a clean whole (#25
       })
     });
     await settle(w);
-    expect(w.text()).toContain('the near-duplicate check was partial, so the clean count may be too high');
+    expect(w.text()).toContain('the near-duplicate check was partial, so near-duplicate issues may be missing');
     expect(w.text()).toContain('10 clean');
   });
 
@@ -290,9 +290,12 @@ describe('OkfStepValidate — the capped near-dup scan is not a clean whole (#25
     });
     await settle(w);
     expect(w.find('.ds-health-ring__bar--muted').exists()).toBe(true);
+    // the score carries no verdict, so no percentage is shown
+    expect(w.find('.ds-health-ring__label').exists()).toBe(false);
     // the screen-reader text says WHY the score carries no verdict
+    expect(w.find('.ds-health-ring').attributes('aria-label')).toContain('Health: not established');
     expect(w.find('.ds-health-ring').attributes('aria-label')).toContain(
-      'The near-duplicate scan hit its comparison cap'
+      'the near-duplicate check was partial, so near-duplicate issues may be missing'
     );
   });
 
@@ -305,31 +308,82 @@ describe('OkfStepValidate — the capped near-dup scan is not a clean whole (#25
     });
     await settle(w);
     expect(w.find('.ds-health-ring__bar--muted').exists()).toBe(false);
+    expect(w.find('.ds-health-ring__label').exists()).toBe(true);
+    expect(w.find('.ds-health-ring').attributes('aria-label')).toContain('Health:');
+  });
+});
+
+describe('OkfStepValidate — a partial load is not a clean whole either (#2566)', () => {
+  it('qualifies the clean count when the load was partial', async () => {
+    // The count is taken over the rows the report read, so the line has to
+    // say so: "58 clean" alone reads as the repository's verdict while 40
+    // rows were never examined.
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), load_complete: false, rows_loaded: 6, rows_eligible: 10, rows_missed: 4 }
+      })
+    });
+    await settle(w);
+    expect(w.text()).toContain(
+      "the report read only some of the repository's rows, so the counts cover those rows only"
+    );
+    expect(w.text()).toContain('6 clean');
+  });
+
+  it('shows no health verdict when the load was partial', async () => {
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), load_complete: false, rows_loaded: 6, rows_eligible: 10, rows_missed: 4 }
+      })
+    });
+    await settle(w);
+    expect(w.find('.ds-health-ring__bar--muted').exists()).toBe(true);
+    expect(w.find('.ds-health-ring__label').exists()).toBe(false);
+    expect(w.find('.ds-health-ring').attributes('aria-label')).toContain('Health: not established');
   });
 });
 
 describe('OkfStepValidate — the load’s evidence grade (#2586)', () => {
-  it('shows the rows the report read and the rows the repository holds', async () => {
+  it('states the rows the report read and the rows it never read', async () => {
     // The notice says the load was partial; the grade says how much of it
-    // was covered. Both numbers come from the report.
+    // was covered. rows_loaded and rows_eligible alone cannot tell a
+    // covered row from a superseded one: the count the verdict rests on is
+    // rows_missed (the eligible ids the walk never read).
     const { w } = mountValidate({
       'okf/fetchValidation': () => ({
         ok: true,
-        report: { ...reportWith([]), load_complete: false, rows_loaded: 4, rows_eligible: 10 }
+        report: { ...reportWith([]), load_complete: false, rows_loaded: 10, rows_eligible: 10, rows_missed: 1 }
       })
     });
     await settle(w);
     const grade = w.find('[data-test-id="okf-validate-load-grade"]');
     expect(grade.exists()).toBe(true);
-    expect(grade.text()).toContain('4');
-    expect(grade.text()).toContain('10');
+    expect(grade.text()).toContain('It read 10 row(s); 1 row(s) were never read.');
+  });
+
+  it('states the row gap when every eligible id was read', async () => {
+    // The 'duplicate_ids' case: every id was read, but one copy of a pair
+    // straddling a page boundary was dropped — the gap is in rows, and
+    // rows_missed is 0.
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), load_complete: false, rows_loaded: 49, rows_eligible: 50, rows_missed: 0 }
+      })
+    });
+    await settle(w);
+    const grade = w.find('[data-test-id="okf-validate-load-grade"]');
+    expect(grade.exists()).toBe(true);
+    expect(grade.text()).toContain('It read 49 row(s); 1 row(s) were never read.');
   });
 
   it('states no grade when the load covered the whole repository', async () => {
     const { w } = mountValidate({
       'okf/fetchValidation': () => ({
         ok: true,
-        report: { ...reportWith([]), load_complete: true, rows_loaded: 10, rows_eligible: 10 }
+        report: { ...reportWith([]), load_complete: true, rows_loaded: 10, rows_eligible: 10, rows_missed: 0 }
       })
     });
     await settle(w);

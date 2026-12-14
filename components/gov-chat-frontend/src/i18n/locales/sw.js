@@ -3164,6 +3164,7 @@ export default {
     },
     validation: {
       healthAria: 'Afya: asilimia {pct}, matatizo {n}',
+      healthPartial: 'Afya: haijaamithilishwa — {clause}',
       frozen:
         'Maudhui yamesitishwa kwenye toleo la {v} — hakikisho la kusoma tu. Lifanyie toleo la serving hatua ya retract ili kufanya mabadiliko.',
       none: 'Hakuna',
@@ -3175,8 +3176,11 @@ export default {
         ok: 'Inaonekana vizuri. Hakuna cha kurekebisha.'
       },
       summary: '{clean} ziko safi · {warnings} zinahitaji ukaguzi · {blockers} zinazuia',
-      summaryPartial:
-        '{clean} ziko safi · {warnings} zinahitaji ukaguzi · {blockers} zinazuia — ukaguzi wa nakala zinazofanana hauku kamili, kwa hivyo idadi ya mistari safi inaweza kuwa kubwa mno',
+      summaryPartial: '{clean} ziko safi · {warnings} zinahitaji ukaguzi · {blockers} zinazuia — {clause}',
+      partialNearDup:
+        'ukaguzi wa nakala zinazofanana hauku kamili, kwa hivyo baadhi ya nakala zinazofanana zinaweza kukosekana',
+      partialLoad:
+        'ripoti imesoma baadhi ya mistari ya kumbukumbu pekee, kwa hivyo hesabu zinahusisha mistari hizo pekee',
       formatter: {
         notReady: 'Kipangilio kitaletwa katika Kisa cha 4.2b.'
       },
@@ -3188,7 +3192,7 @@ export default {
       loadFailed: 'Haikuweza kupakia ripoti ya uthibitishaji.',
       loadPartial:
         'Ripoti ya uthibitishaji haikufikilia kila mstari wa kumbukumbu — baadhi ya mistari hawakughaguliwa kamwe.',
-      loadGrade: 'Ripoti imekagua mistari {loaded}; kumbukumbu ina mistari {eligible} inayostahili kukaguliwa.',
+      loadGrade: 'Imesoma mistari {loaded}; mistari {gap} hawakusomwa kamwe.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

@@ -3058,6 +3058,7 @@ export default {
     },
     validation: {
       healthAria: '健康度：{pct}%，{n} 个问题',
+      healthPartial: '健康状态：未确定 —— {clause}',
       frozen: '内容已冻结于 {v} — 仅供只读预览。如需更改，请先对 serving 版本执行 retract。',
       none: '无',
       expertHint: '切换至专家模式可查看原始校验 JSON、按严重级别过滤并覆盖检查项。',
@@ -3067,8 +3068,9 @@ export default {
         ok: '一切就绪。没有需要修复的问题。'
       },
       summary: '{clean} 项正常 · {warnings} 项需复核 · {blockers} 项阻断',
-      summaryPartial:
-        '{clean} 项正常 · {warnings} 项需复核 · {blockers} 项阻断 —— 近似重复扫描不完整，正常项数量可能偏多',
+      summaryPartial: '{clean} 项正常 · {warnings} 项需复核 · {blockers} 项阻断 —— {clause}',
+      partialNearDup: '近似重复检查不完整，可能遗漏近似重复项',
+      partialLoad: '报告只读取了仓库中的部分条目，因此计数仅涵盖这些条目',
       formatter: {
         notReady: '格式化工具将在故事 4.2b 中落地。'
       },
@@ -3079,7 +3081,7 @@ export default {
       loading: '正在检查知识库…',
       loadFailed: '无法加载校验报告。',
       loadPartial: '校验报告未覆盖仓库中的全部条目——部分条目从未被检查。',
-      loadGrade: '报告检查了 {loaded} 条；仓库中有 {eligible} 条符合条件的条目。',
+      loadGrade: '读取了 {loaded} 条；{gap} 条从未被读取。',
       retry: '重试',
       issuesTitle: '待复核问题',
       howToFix: '如何修复',

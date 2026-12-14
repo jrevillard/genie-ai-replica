@@ -3183,6 +3183,7 @@ export default {
     },
     validation: {
       healthAria: 'Saúde: {pct} por cento, {n} problema(s)',
+      healthPartial: 'Saúde: não determinada — {clause}',
       frozen:
         'Conteúdo congelado em {v} — visualização somente leitura. Execute retract na versão em serving para fazer alterações.',
       none: 'Nenhum',
@@ -3194,8 +3195,10 @@ export default {
         ok: 'Tudo certo. Nada a corrigir.'
       },
       summary: '{clean} limpo(s) · {warnings} precisa(m) de revisão · {blockers} impeditivo(s)',
-      summaryPartial:
-        '{clean} limpo(s) · {warnings} precisa(m) de revisão · {blockers} impeditivo(s) — a análise de duplicados próximos foi parcial, por isso o número de linhas limpas pode ser demasiado alto',
+      summaryPartial: '{clean} limpo(s) · {warnings} precisa(m) de revisão · {blockers} impeditivo(s) — {clause}',
+      partialNearDup: 'a análise de duplicados próximos foi parcial, por isso podem faltar duplicados próximos',
+      partialLoad:
+        'o relatório leu apenas algumas linhas do repositório, por isso as contagens cobrem apenas essas linhas',
       formatter: {
         notReady: 'O formatador virá na História 4.2b.'
       },
@@ -3207,7 +3210,7 @@ export default {
       loadFailed: 'Não foi possível carregar o relatório de validação.',
       loadPartial:
         'O relatório de validação não cobriu todas as linhas do repositório — algumas linhas nunca foram verificadas.',
-      loadGrade: 'O relatório verificou {loaded} linhas; o repositório tem {eligible} linhas elegíveis.',
+      loadGrade: 'Leu {loaded} linha(s); {gap} linha(s) nunca foram lidas.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

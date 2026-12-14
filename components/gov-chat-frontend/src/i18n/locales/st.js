@@ -3183,6 +3183,7 @@ export default {
     },
     validation: {
       healthAria: 'Bophelo: {pct} lekholo, bothata {n}',
+      healthPartial: 'Boitheko: haeba letho — {clause}',
       frozen:
         'Litaba li emisitsoe ho {v} — pono ea ho bala feela. Etsa retract mofuteng o sebetsang ho serving ho etsa liphetoho.',
       none: 'Ha e eo',
@@ -3194,8 +3195,10 @@ export default {
         ok: 'E shebahala e le ntle. Ha ho letho le lokelang ho lokisoa.'
       },
       summary: '{clean} e hloekileng · {warnings} e hloka tlhahlobo · {blockers} e thibelang',
-      summaryPartial:
-        '{clean} e hloekileng · {warnings} e hloka tlhahlobo · {blockers} e thibelang — sekolo sa tšoanang ka ho bona se ne ka se sa phetha, ka koo idadi ya lintlha tše di hloekileng e ka ba khale',
+      summaryPartial: '{clean} e hloekileng · {warnings} e hloka tlhahlobo · {blockers} e thibelang — {clause}',
+      partialNearDup:
+        'sekolo sa tšoanang ka ho bona se ne ka se sa phetha, ka koo tšoanang ka ho bona tse ding tsa ka lahleheloa',
+      partialLoad: 'TLaleho e ile ha lintlha tse ding tsa polokelo, kahoo balekane li akasa feela lintlha tseo feela',
       formatter: {
         notReady: 'Sehlophisi se tla fihla ho Pale ea 4.2b.'
       },
@@ -3207,7 +3210,7 @@ export default {
       loadFailed: 'Ha e kgone ho jarolla tlaleho ea netefatso.',
       loadPartial:
         'TLaleho ea netefatso e se ha nthoeng lintlha tsa polokelo tsohle — lintlha tse ling tsa polokelo ha li a hlahloa ka sebokeng.',
-      loadGrade: 'TLaleho e lekile lintlha {loaded}; polokelong ho na le lintlha {eligible} tse neng tsa lekoloa.',
+      loadGrade: 'E ile lintlha {loaded}; lintlha {gap} ha li a bale ka bile.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

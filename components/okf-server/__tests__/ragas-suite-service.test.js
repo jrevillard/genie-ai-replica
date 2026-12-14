@@ -61,8 +61,19 @@ const { canonicalClauseSet, wholeFilter, requireProjection } = require('./mocks/
 // listing (status 'done'), the explain lookup (payload.run_key) and the
 // delete cascade (single-quoted kind), and the mock would answer those
 // with the sweep's rows.
-const RUN_LEG = /d\.kind\s*==\s*['"]ragas_run['"]\s+AND\s+d\.status\s*==\s*['"]running['"]/;
-const EXPLAIN_LEG = /d\.kind\s*==\s*['"]ragas_explain['"]\s+AND\s+d\.status\s*==\s*['"]running['"]/;
+//
+// The two conjuncts are checked SEPARATELY, so neither the connective
+// (`AND` / `&&`) nor the order in which they are stated carries a
+// meaning: a behaviour-preserving rewrite of the production read must
+// not turn the suite red.
+function legLocator(kind) {
+  const kindClause = new RegExp(`d\\.kind\\s*==\\s*['"]${kind}['"]`);
+  const runningClause = /d\.status\s*==\s*['"]running['"]/;
+  return { test: (text) => kindClause.test(text) && runningClause.test(text) };
+}
+
+const RUN_LEG = legLocator('ragas_run');
+const EXPLAIN_LEG = legLocator('ragas_explain');
 
 function llmResponse(obj) {
   return { data: { choices: [{ message: { content: JSON.stringify(obj) } }] } };

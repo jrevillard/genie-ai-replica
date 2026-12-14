@@ -498,7 +498,7 @@ function canonicalModelled(expected) {
 function requireCandidateFilter(text, expected, what, leaseField) {
   if (!leaseField) {
     throw new Error(
-      `mock: the ${what} states a lease, so the candidate filter must be checked against it: name the lease field`
+      `mock: the ${what} cannot be checked for a candidate filter without the lease field: name it, so the lease clause can be excluded`
     );
   }
   // The CANDIDATE clauses: the top-level FILTER clauses that do NOT name the

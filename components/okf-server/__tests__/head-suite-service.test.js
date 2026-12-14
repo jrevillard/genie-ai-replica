@@ -76,8 +76,19 @@ const { canonicalClauseSet, wholeFilter } = require('./mocks/lease-predicate');
 // shape. A locator that named only the kind would also match the delete
 // cascade (single-quoted kind, no status), and the mock would answer it
 // with the sweep's rows instead of deleting the docs.
-const RUN_LEG = /d\.kind\s*==\s*['"]run['"]\s*&&\s*d\.status\s*==\s*['"]running['"]/;
-const EXPLAIN_LEG = /d\.kind\s*==\s*['"]explain['"]\s*&&\s*d\.status\s*==\s*['"]running['"]/;
+//
+// The two conjuncts are checked SEPARATELY, so neither the connective
+// (`AND` / `&&`) nor the order in which they are stated carries a
+// meaning: a behaviour-preserving rewrite of the production read must
+// not turn the suite red.
+function legLocator(kind) {
+  const kindClause = new RegExp(`d\\.kind\\s*==\\s*['"]${kind}['"]`);
+  const runningClause = /d\.status\s*==\s*['"]running['"]/;
+  return { test: (text) => kindClause.test(text) && runningClause.test(text) };
+}
+
+const RUN_LEG = legLocator('run');
+const EXPLAIN_LEG = legLocator('explain');
 
 const FM = {
   topic: ['cancer-screening', 'cardiovascular-disease'],

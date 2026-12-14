@@ -507,10 +507,16 @@ const userProvisioningService = {
     // update it with iss_sub so the UPSERT below finds and updates it
     // instead of inserting a duplicate.
     if (profile.email) {
+      // The legacy documents are the ones WITHOUT iss_sub: the sparse
+      // index on iss_sub skips them, so several of them may share one
+      // email. The pick must name the same document on every run — the
+      // lowest _key (#2603).
       const legacyCursor = await db.query(
         aql`
           FOR u IN users
             FILTER u.email == ${profile.email} AND u.iss_sub == null
+            SORT u._key
+            LIMIT 1
             RETURN u
         `
       );
@@ -553,10 +559,25 @@ const userProvisioningService = {
     }
 
     // Check if user exists and is soft-deleted before upserting
+    // The gate below decides on the soft-deleted document, and the UPSERT
+    // after it updates the document the iss_sub lookup finds — the ArangoDB
+    // documentation is explicit that with more than one match it is
+    // UNDEFINED which document is updated. The read must therefore name the
+    // same document on every run, not whichever one the store happens to
+    // return first (#2603).
+    //
+    // What makes the two agree: users.iss_sub carries a UNIQUE and SPARSE
+    // index (idx_users_iss_sub_unique, created by migration 002), so at
+    // most one document carries a given NON-NULL iss_sub — the guarantee
+    // the documentation recommends ("make sure by other means ... that at
+    // most one document matches"). Without that index the read stays
+    // deterministic, but the write's target does not.
     const checkCursor = await db.query(
       aql`
         FOR u IN users
           FILTER u.iss_sub == ${issSub} AND u.deleted == true
+          SORT u._key
+          LIMIT 1
           RETURN u
       `
     );

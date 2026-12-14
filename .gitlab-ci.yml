@@ -5235,11 +5235,14 @@ test:backend-arango:
     # script section explicitly instead of depending on that.
     - cd "$CI_PROJECT_DIR/components/gov-chat-backend"
     - mkdir -p reports
-    # The whole integration directory: the husk gate AND the sibling tree
-    # suite, which shares the lifecycle scaffolding (helpers/arango.js) and
-    # therefore the same wait-for-server safety — at zero extra services.
+    # The whole integration directory: the husk gate, the sibling tree suite,
+    # the dashboard aggregate suite and the provisioning lookups suite — they
+    # share the lifecycle scaffolding (helpers/arango.js) and therefore the
+    # same wait-for-server safety — at zero extra services.
     # Capped like every other jest invocation (the worker-memory contract):
-    # two files never exceed the two workers the cap allows anyway.
+    # four files run in the two workers the cap allows — a worker whose
+    # heap crosses --workerIdleMemoryLimit is recycled, so the file count
+    # does not raise the cap.
     - npx jest __tests__/integration --maxWorkers=2 --workerIdleMemoryLimit=500MB --json --outputFile=reports/jest-integration-arango.json
     # The suites SKIP themselves when ARANGO_TEST_URL is unset: a job that
     # lost the variable would go green having run nothing. LOAD-BEARING
@@ -5253,13 +5256,23 @@ test:backend-arango:
     reports:
       junit: components/gov-chat-backend/reports/jest-integration-arango.xml
   rules:
-    # MR pipelines: the gate matters when the script, its suite, the driver
-    # version, the engine pin or the job itself changes — nothing else can
-    # move the AQL's semantics, so other backend MRs skip it.
+    # MR pipelines: the gate matters when the script, its suites, the driver
+    # version, the engine pin or the job itself changes — and when the
+    # service whose queries a suite proves changes: the dashboard suite
+    # reads analytics-service.js's AQL, the provisioning suite reads
+    # user-provisioning-service.js's AQL and the tree suite reads
+    # service-category-service.js's AQL, so an edit to any of those files must
+    # run the gate. The suites' own stubs count too: they carry the shape the
+    # suites assert, so an edit to one of them must run the gate as well.
+    # MRs touching none of these skip it.
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
         - "components/gov-chat-backend/scripts/report-husk-user-docs.js"
         - "components/gov-chat-backend/__tests__/integration/**/*"
+        - "components/gov-chat-backend/services/analytics-service.js"
+        - "components/gov-chat-backend/services/user-provisioning-service.js"
+        - "components/gov-chat-backend/services/service-category-service.js"
+        - "components/gov-chat-backend/__tests__/mocks/**/*"
         - "components/gov-chat-backend/package.json"
         - "components/gov-chat-backend/package-lock.json"
         - "docker-compose.yaml"

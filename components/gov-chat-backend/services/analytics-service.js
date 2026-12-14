@@ -239,6 +239,18 @@ class AnalyticsService {
         return this.getEmptyDashboardData();
       }
 
+      // The dashboard aggregate. Two shape rules hold it together:
+      // - a LET whose subquery yields ONE row is unwrapped with `[0]`. The
+      //   feedback stats and the user stats are then OBJECTS — the shape
+      //   getEmptyDashboardData() returns and the shape the clients read
+      //   (a subquery yields an ARRAY; without the unwrap the live response
+      //   and the empty response disagree, #2601). The counters stay
+      //   scalars, unwrapped the same way; the two lists — the categories
+      //   and the top queries — stay arrays.
+      // - every loop that reads the analytics collection carries the same
+      //   window, including the inner top-query loop: a query's average
+      //   response time computed over ALL history does not answer the
+      //   question the window asks (#2602).
       const analyticsQuery = `
         LET totalQueriesCount = (
           FOR a IN analytics
@@ -313,8 +325,8 @@ class AnalyticsService {
             positivePercentage: totalFeedbackCount > 0 ? (positiveFeedbackCount / totalFeedbackCount) * 100 : 0,
             negativePercentage: totalFeedbackCount > 0 ? (negativeFeedbackCount / totalFeedbackCount) * 100 : 0
           }
-        )
-        
+        )[0]
+
         LET userStatsData = (
           LET activeUsersData = (
             FOR a IN analytics
@@ -330,7 +342,7 @@ class AnalyticsService {
           RETURN {
             activeCount: LENGTH(activeUsersData)
           }
-        )
+        )[0]
         
         LET topQueriesData = (
           FOR a IN analytics
@@ -342,6 +354,7 @@ class AnalyticsService {
               FOR q IN analytics
                 FILTER q.type == 'query'
                 FILTER q.data.text == queryText
+                FILTER q.timestamp >= @startDate AND q.timestamp <= @endDate
                 FILTER q.data.responseTime > 0
                 RETURN q.data.responseTime
             )

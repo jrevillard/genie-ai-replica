@@ -619,6 +619,51 @@ describe('userProvisioningService', () => {
     });
   });
 
+  describe('provisionUser - the user lookups are deterministic (#2603)', () => {
+    // Two documents can share one iss_sub (a racing provision) or one
+    // email (the legacy documents, whose iss_sub is null and therefore
+    // outside the sparse unique index). A lookup that returns them all
+    // and takes "the first" picks an arbitrary one, and the reactivation
+    // gate then decides on a document that is not the one the UPSERT
+    // updates. Both lookups must name ONE document, in a stable order.
+    //
+    // These queries live inside the service method, behind Redis and
+    // Keycloak, so no database-level owner can prove them: this pin is
+    // the guard. It reads the contract attributes (iss_sub, email,
+    // deleted) and the document key, under the collection's loop alias.
+    let queries;
+
+    const provisionQueries = async () => {
+      if (queries !== undefined) return queries;
+      mockCursor.next.mockResolvedValue({ new: { _key: 'users/1', iss_sub: ISS_SUB, deleted: false }, old: null });
+      await userProvisioningService.provisionUser({ ...mockJwtPayload, iss_sub: ISS_SUB });
+      queries = mockQuery.mock.calls.map((call) => (call[0] && call[0].strings ? call[0].strings.join(' ') : ''));
+      return queries;
+    };
+
+    it.each([
+      [
+        'soft-deleted',
+        // The deleted-check is told apart by its own filters: it names
+        // the SUBJECT's iss_sub and the deleted flag. The tombstone
+        // lookup carries the deleted flag too (it is excluded by the
+        // tombstone's own filter), and the cache-revalidation query
+        // carries the deleted flag as well — but it filters on the
+        // document key and on `iss_sub != null`, so it cannot match the
+        // subject's iss_sub. Without that, the pin could latch onto the
+        // revalidation statement and pass on the wrong query.
+        (text) => /\w+\.iss_sub ==/.test(text) && /\w+\.deleted == true/.test(text) && !/\w+\.erased_key/.test(text)
+      ],
+      ['legacy', (text) => /\w+\.email ==/.test(text) && /\w+\.iss_sub == null/.test(text)]
+    ])('reads one %s document, in _key order', async (_label, matches) => {
+      const texts = await provisionQueries();
+      const query = texts.find(matches);
+      if (!query) throw new Error('the provisioning did not issue the expected lookup');
+      expect(query).toMatch(/SORT \w+\._key/);
+      expect(query).toMatch(/\bLIMIT 1\b/);
+    });
+  });
+
   describe('markUserAsDeleted', () => {
     let loggerMock;
 

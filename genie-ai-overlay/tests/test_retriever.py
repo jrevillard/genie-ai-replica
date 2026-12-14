@@ -16,6 +16,7 @@ from core import embedding_query_prefix as core_query_prefix
 from core.label_contract import encode_filter_labels
 from retriever.genieai_retriever_arangodb import (
     ARANGO_GRAPH_NAME,
+    ARANGO_TEXT_FIELD,
     ARANGO_TRAVERSAL_QUERY,
     HYBRID_BM25_ANALYZER,
     GenieaiArangoRetriever,
@@ -1216,34 +1217,34 @@ class TestCheckBm25View:
         mock_logger.warning.assert_called_once()
         assert "text" in mock_logger.warning.call_args[0][0]
 
-    def test_per_field_analyzer_override_is_drift_even_with_include_all_fields(self):
+    @pytest.mark.parametrize(
+        "override_field",
+        [ARANGO_TEXT_FIELD, "chunk_labels"],
+        ids=["first_looped_field", "second_looped_field"],
+    )
+    def test_per_field_analyzer_override_is_drift_even_with_include_all_fields(self, override_field):
         # #2475 — an EXPLICIT field entry wins over the link's analyzers even
         # under includeAllFields: the shortcut covers only ABSENT entries, so
         # {includeAllFields: true, fields: {text: {analyzers: [text_fr]}}}
         # still zeroes BM25 rows while passing the link-level check — the
-        # same silent-zero-rows shape the check must make observable.
+        # same silent-zero-rows shape the check must make observable. Both
+        # looped fields are covered: the second-leg case makes the loop walk
+        # past a clean first field (a loop that stops early would leave the
+        # second field unchecked behind a green first-field pass).
         db = _bm25_view_db(
-            _linked_properties(fields={"text": {"analyzers": ["text_fr"]}, "chunk_labels": {}}, include_all_fields=True)
+            _linked_properties(
+                fields={
+                    f: ({} if f != override_field else {"analyzers": ["text_fr"]})
+                    for f in (ARANGO_TEXT_FIELD, "chunk_labels")
+                },
+                include_all_fields=True,
+            )
         )
         retriever = create_retriever(db_mock=db)
         with patch("retriever.genieai_retriever_arangodb.logger") as mock_logger:
             assert retriever._check_bm25_view("GRAPH") is False
         mock_logger.warning.assert_called_once()
-        assert "text" in mock_logger.warning.call_args[0][0]
-
-    def test_chunk_labels_override_is_drift_even_with_include_all_fields(self):
-        # #2475 review — the same shortcut gap on the SECOND looped field:
-        # the loop must keep walking past a clean first field and still flag
-        # a wrong override on chunk_labels (a loop that stops early would
-        # leave it unchecked behind a green first-field pass).
-        db = _bm25_view_db(
-            _linked_properties(fields={"text": {}, "chunk_labels": {"analyzers": ["text_fr"]}}, include_all_fields=True)
-        )
-        retriever = create_retriever(db_mock=db)
-        with patch("retriever.genieai_retriever_arangodb.logger") as mock_logger:
-            assert retriever._check_bm25_view("GRAPH") is False
-        mock_logger.warning.assert_called_once()
-        assert "chunk_labels" in mock_logger.warning.call_args[0][0]
+        assert override_field in mock_logger.warning.call_args[0][0]
 
     def test_availability_check_failure_not_cached_so_retries(self):
         # A transient check failure must NOT be cached (otherwise the channel

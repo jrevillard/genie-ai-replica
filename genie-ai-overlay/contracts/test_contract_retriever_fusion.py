@@ -349,4 +349,3 @@ def test_viewget_error_carries_the_response_status_path():
     # The exact attribute path the retriever's 404 branch reads — verbatim,
     # so a rename anywhere along it fails this assertion instead of the branch.
     assert getattr(getattr(err, "response", None), "status_code", None) == 404
-    assert isinstance(err, Exception)

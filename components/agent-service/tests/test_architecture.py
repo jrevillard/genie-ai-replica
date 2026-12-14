@@ -638,9 +638,7 @@ def test_an_adapter_imports_no_other_technology(internal: EvaluableArchitecture)
         for other in TECHNOLOGY_DIRECTORIES
         if other != technology and other != TRANSPORT_SEAM
         if _violated(
-            _imports_no_module(
-                SERVICE.name, f"capabilities.adapters.{technology}", f"capabilities.adapters.{other}"
-            ),
+            _imports_no_module(SERVICE.name, f"capabilities.adapters.{technology}", f"capabilities.adapters.{other}"),
             internal,
         )
     }

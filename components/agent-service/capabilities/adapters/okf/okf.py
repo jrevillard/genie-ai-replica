@@ -21,7 +21,7 @@ import asyncio
 from typing import Any
 from urllib.parse import quote
 
-from capabilities.adapters.http import HttpTransport, RequestsTransport, TransportError
+from capabilities.adapters.http.http import HttpTransport, RequestsTransport, TransportError
 from capabilities.contract import OperationName, TransientError
 
 

@@ -248,6 +248,28 @@ KNOWN_MEASUREMENT_EDGES = {
     ("measurement.noagent.pipeline", "tracing"),
 }
 
+# The adapters' one axis: TECHNOLOGY (the fleet convention — one directory per
+# technology, the BFF's ``src/adapters/<tool>/`` shape). Every adapter module
+# lives in the directory of the technology it reaches; the per-role layout
+# (one file per satisfied port on the adapters root) is refused.
+TECHNOLOGY_DIRECTORIES = (
+    "arangodb",
+    "okf",
+    "vllm",
+    "docrepo",
+    "retrieval_service",
+    "web_search",
+    "mcp",
+    "http",
+    "env",
+)
+# The declared seam: the transport seam ``http/`` (its protocol module and the
+# ``httpx`` driver) is the one technology the other adapters ride — okf, docrepo,
+# vllm and web_search speak HTTP through it. Every OTHER cross-technology
+# import is refused (C3, the BFF's gate: an adapter never imports another
+# technology's directory).
+TRANSPORT_SEAM = "http"
+
 # R4 — the platform vocabulary the core's TEXT carries.
 #
 # R1–R3 and L1/L2 police the IMPORTS: a core module may hold a platform's
@@ -551,6 +573,102 @@ def test_only_the_listed_modules_import_the_leaf_adapters(internal: EvaluableArc
         if _internal_violations(SERVICE.name, [module], (SERVICE_LAYOUT.leaf_adapters,), internal)
     }
     assert importers == KNOWN_ADAPTER_IMPORTERS
+
+
+def _root_adapter_offenders(adapters: Path, technologies: tuple[str, ...]) -> list[str]:
+    """The adapter modules that do not live in a technology directory.
+
+    Two offenders: a module directly on the adapters root (the old per-role
+    layout), and a module under a directory the technology list does not
+    name. ``__init__.py`` is the package's own marker, never an adapter.
+    """
+
+    offenders = [path.name for path in sorted(adapters.glob("*.py")) if path.name != "__init__.py"]
+    offenders += [
+        f"{directory.name}/{path.name}"
+        for directory in sorted(adapters.iterdir())
+        if directory.is_dir()
+        for path in sorted(directory.glob("*.py"))
+        if directory.name not in technologies
+    ]
+    return offenders
+
+
+def test_every_adapter_module_lives_in_a_technology_directory() -> None:
+    """The adapters' one axis is technology: every module under
+    ``capabilities/adapters/`` sits in the directory of the technology it
+    reaches (the fleet convention, the BFF's ``src/adapters/<tool>/``). An
+    adapter module planted at the old root is the per-role layout and is
+    refused."""
+
+    assert _root_adapter_offenders(SERVICE / "capabilities" / "adapters", TECHNOLOGY_DIRECTORIES) == []
+
+
+def test_the_adapter_shape_rule_refuses_a_planted_root_module(tmp_path: Path) -> None:
+    """The shape rule must be ABLE to fail — the rule's own capability, proven
+    on a synthetic tree: the old per-role layout (a module on the adapters
+    root) and an undeclared directory are both named."""
+
+    adapters = tmp_path / "capabilities" / "adapters"
+    _plant(tmp_path, "capabilities/adapters/__init__.py", "")
+    _plant(tmp_path, "capabilities/adapters/lane.py", "")
+    _plant(tmp_path, "capabilities/adapters/arangodb/lane.py", "")
+    _plant(tmp_path, "capabilities/adapters/mystery/x.py", "")
+    assert _root_adapter_offenders(adapters, TECHNOLOGY_DIRECTORIES) == ["lane.py", "mystery/x.py"]
+
+
+def test_an_adapter_imports_no_other_technology(internal: EvaluableArchitecture) -> None:
+    """C3 — an adapter never imports another technology's directory.
+
+    The BFF's gate (gate C3): an adapter imports the ports, its own
+    technology directory and its technology's own libraries — never another
+    tool's directory. The one declared exception is the transport seam: the
+    ``http/`` directory is the seam the other adapters ride (okf, docrepo,
+    vllm and web_search speak HTTP through it), so a technology may import
+    the seam, and the seam imports no other technology. The rule below is
+    the pairwise complement: for every technology, importing any other
+    technology's directory (the seam excepted) is a violation. The ports and
+    the host's own modules are outside the rule — L1 and R2 already hold
+    those edges.
+    """
+
+    violations = {
+        (technology, other)
+        for technology in TECHNOLOGY_DIRECTORIES
+        for other in TECHNOLOGY_DIRECTORIES
+        if other != technology and other != TRANSPORT_SEAM
+        if _violated(
+            _imports_no_module(
+                SERVICE.name, f"capabilities.adapters.{technology}", f"capabilities.adapters.{other}"
+            ),
+            internal,
+        )
+    }
+    assert violations == set()
+
+
+def test_the_confinement_rule_refuses_a_planted_cross_technology_import(tmp_path: Path) -> None:
+    """C3 must be ABLE to fail — the planted refusal the issue names: an
+    ``arangodb/`` module importing from ``okf/`` is reported, and the same
+    import inside ONE technology directory is clean."""
+
+    package = tmp_path / "fakepkg"
+    root = package.name
+    _plant(package, "__init__.py", "import fakepkg.adapters.arangodb.sneak\nimport fakepkg.adapters.okf.known\n")
+    _plant(package, "adapters/__init__.py", "")
+    _plant(package, "adapters/arangodb/__init__.py", "")
+    _plant(package, "adapters/arangodb/sneak.py", "from fakepkg.adapters.okf.known import Thing\n")
+    _plant(package, "adapters/okf/__init__.py", "")
+    _plant(package, "adapters/okf/known.py", "")
+    graph = _graph(package, with_libraries=False)
+    assert _violated(_imports_no_module(root, "adapters.arangodb", "adapters.okf"), graph)
+
+    # The repair proves the report came from the cross-technology import: the
+    # same subject importing its OWN technology's module is clean.
+    _plant(package, "adapters/arangodb/sneak.py", "from fakepkg.adapters.arangodb.lane import Thing\n")
+    _plant(package, "adapters/arangodb/lane.py", "")
+    graph = _graph(package, with_libraries=False)
+    assert not _violated(_imports_no_module(root, "adapters.arangodb", "adapters.okf"), graph)
 
 
 def test_the_measurement_layers_edges_are_declared(internal: EvaluableArchitecture) -> None:

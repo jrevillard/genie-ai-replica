@@ -18,7 +18,7 @@ import json
 import httpx
 import pytest
 
-from capabilities.adapters.vllm import VllmModelClient, VllmTransientError
+from capabilities.adapters.vllm.vllm import VllmModelClient, VllmTransientError
 from capabilities.model import TransportStreamStatusError, VllmModelConfig
 
 

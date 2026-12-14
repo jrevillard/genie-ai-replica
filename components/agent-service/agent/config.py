@@ -15,7 +15,7 @@ silent int/float reads come from the preparation module's own surface
 Not every knob here has one reader. The bearer and the TLS skip are read
 here, by the preparation module's own env surface (:mod:`preparation.config`)
 and by the search adapters' env surface
-(:mod:`capabilities.adapters.env_config`); the translation and the probe
+(:mod:`capabilities.adapters.env.env_config`); the translation and the probe
 knobs the two paths share are read here AND by :mod:`preparation.config`.
 Those duplications pre-date this class (#2499 tracks all four rows) —
 the one-reader rule holds for the model, window and lane knobs this class

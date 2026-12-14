@@ -23,20 +23,20 @@ from agent.scope import (
     union_deployment_corpus,
 )
 from agent.sources import EGRESS_EXTERNAL
-from capabilities.adapters.docrepo import DocRepoAdapter
-from capabilities.adapters.env_config import (
+from capabilities.adapters.arangodb.lane import ArangoAdmissionLane
+from capabilities.adapters.arangodb.memory import ArangoMemoryStore
+from capabilities.adapters.docrepo.docrepo import DocRepoAdapter
+from capabilities.adapters.env.env_config import (
     ArangoConfig,
     ModelEndpointConfig,
     RetrievalServiceConfig,
 )
-from capabilities.adapters.httpx import HttpxTransport
-from capabilities.adapters.lane import ArangoAdmissionLane
-from capabilities.adapters.mcp import McpServerAdapter
-from capabilities.adapters.memory import ArangoMemoryStore
-from capabilities.adapters.okf import OkfAdapter
-from capabilities.adapters.okf_scope import OkfScopeResolver
-from capabilities.adapters.retrieval_service import RetrievalServiceAdapter
-from capabilities.adapters.web_search import WebSearchAdapter
+from capabilities.adapters.http.httpx import HttpxTransport
+from capabilities.adapters.mcp.mcp import McpServerAdapter
+from capabilities.adapters.okf.okf import OkfAdapter
+from capabilities.adapters.okf.okf_scope import OkfScopeResolver
+from capabilities.adapters.retrieval_service.retrieval_service import RetrievalServiceAdapter
+from capabilities.adapters.web_search.web_search import WebSearchAdapter
 from capabilities.contract import CallerContext, DocumentCapabilityPort, OperationName, TransientError, WebSearchPort
 from capabilities.executor import AuthorizedExecutor
 from capabilities.retrieval import RetrievalServiceSource

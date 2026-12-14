@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from agent.scope import DerivedScope, ScopeKey, ScopeMode, ScopeRefused, ScopeUnavailable
-from capabilities.adapters.http import HttpTransport, RequestsTransport, TransportError
+from capabilities.adapters.http.http import HttpTransport, RequestsTransport, TransportError
 from capabilities.contract import AuthorizedRepo
 
 # The scope cache's window — the authority's own serving-set skew bound

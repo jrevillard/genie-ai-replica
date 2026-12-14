@@ -108,7 +108,7 @@ def test_ports_import_stdlib_only():
 
 
 def test_adapters_never_import_the_host():
-    for path in _COMPONENT_ROOT.glob("retrieval_service/adapters/*.py"):
+    for path in _COMPONENT_ROOT.glob("retrieval_service/adapters/**/*.py"):
         module = _module_name(path)
         for node, name in _iter_imports(path):
             top = _top_level(name)
@@ -116,6 +116,147 @@ def test_adapters_never_import_the_host():
                 f"{module}:{node.lineno}: an adapter imports the host ({name!r}) — "
                 "the host injects the connectors, never the reverse"
             )
+
+
+# The adapters' one axis: TECHNOLOGY (the fleet convention — one directory
+# per technology, the BFF's ``src/adapters/<tool>/`` shape). Every adapter
+# module lives in the directory of the technology it reaches.
+TECHNOLOGY_DIRECTORIES = ("arangodb", "tei", "okf")
+
+ADAPTERS_ROOT = _COMPONENT_ROOT / "retrieval_service" / "adapters"
+
+
+def _root_adapter_offenders(adapters: pathlib.Path, technologies: tuple[str, ...]) -> list[str]:
+    """The adapter modules that do not live in a technology directory.
+
+    Two offenders: a module directly on the adapters root (the old per-role
+    layout), and a module under a directory the technology list does not
+    name. ``__init__.py`` is the package's own marker, never an adapter.
+    """
+
+    offenders = [path.name for path in sorted(adapters.glob("*.py")) if path.name != "__init__.py"]
+    offenders += [
+        f"{directory.name}/{path.name}"
+        for directory in sorted(adapters.iterdir())
+        if directory.is_dir()
+        for path in sorted(directory.glob("*.py"))
+        if directory.name not in technologies
+    ]
+    return offenders
+
+
+def test_every_adapter_module_lives_in_a_technology_directory():
+    """The adapters' one axis is technology: every module under
+    ``retrieval_service/adapters/`` sits in the directory of the technology
+    it reaches (the fleet convention, the BFF's ``src/adapters/<tool>/``).
+    An adapter module planted at the old root is the per-role layout and is
+    refused."""
+
+    assert _root_adapter_offenders(ADAPTERS_ROOT, TECHNOLOGY_DIRECTORIES) == []
+
+
+def test_the_adapter_shape_rule_refuses_a_planted_root_module(tmp_path):
+    """The shape rule must be ABLE to fail — the rule's own capability, proven
+    on a synthetic tree: the old per-role layout (a module on the adapters
+    root) and an undeclared directory are both named."""
+
+    adapters = tmp_path / "adapters"
+    (adapters / "arangodb").mkdir(parents=True)
+    (adapters / "__init__.py").write_text("")
+    (adapters / "arango_corpus.py").write_text("")
+    (adapters / "mystery").mkdir()
+    (adapters / "mystery" / "x.py").write_text("")
+    assert _root_adapter_offenders(adapters, TECHNOLOGY_DIRECTORIES) == ["arango_corpus.py", "mystery/x.py"]
+
+
+def _absolute_import_target(module: str, node) -> str:
+    """The import a ``from``-statement names, with a relative import resolved.
+
+    ``_iter_imports`` yields the alias name for a bare ``from . import x``
+    and drops the dots of ``from ..x import y`` — both would mis-resolve
+    against the technology directories. Relative imports resolve from the
+    importing module's own package: one level is the package itself, each
+    further level climbs one parent. A level-0 ``from`` is already absolute.
+    """
+
+    if not node.level:
+        return node.module
+    package = module.split(".")[:-1]
+    for _ in range(node.level - 1):
+        package = package[:-1]
+    return ".".join([*package, node.module]) if node.module else ".".join(package)
+
+
+def _adapter_technology(module: str, technologies: tuple[str, ...]) -> str | None:
+    """The technology directory an adapter module lives in, or ``None``."""
+
+    parts = module.split(".")
+    if len(parts) >= 3 and parts[:2] == ["retrieval_service", "adapters"]:
+        return parts[2] if parts[2] in technologies else None
+    return None
+
+
+def _cross_technology_imports(
+    adapters: pathlib.Path, package_root: pathlib.Path, technologies: tuple[str, ...]
+) -> list[str]:
+    """The C3 findings: adapter modules importing another technology's directory.
+
+    The BFF's gate (gate C3): an adapter imports the ports, its own
+    technology directory and its technology's own libraries — never another
+    tool's directory. The service's own inner surface (``ports``,
+    ``config``, ``core``) is outside the technology axis and is not
+    restricted here — the ports are the contract, and the config and the
+    pure core's helpers are what the deployment hands the adapters.
+    """
+
+    findings = []
+    for path in sorted(adapters.rglob("*.py")):
+        parts = list(path.relative_to(package_root).with_suffix("").parts)
+        if parts[-1] == "__init__":
+            parts = parts[:-1]
+        module = ".".join(parts)
+        technology = _adapter_technology(module, technologies)
+        if technology is None:
+            continue
+        for node, name in _iter_imports(path):
+            target = _absolute_import_target(module, node) if isinstance(node, ast.ImportFrom) else name
+            other = _adapter_technology(target, technologies)
+            if other is not None and other != technology:
+                findings.append(f"{module}:{node.lineno}: imports {name!r} — another technology's directory")
+    return findings
+
+
+def test_an_adapter_imports_no_other_technology():
+    """C3 — an adapter never imports another technology's directory."""
+
+    assert _cross_technology_imports(ADAPTERS_ROOT, _COMPONENT_ROOT, TECHNOLOGY_DIRECTORIES) == []
+
+
+def test_the_confinement_rule_refuses_a_planted_cross_technology_import(tmp_path):
+    """C3 must be ABLE to fail — the planted refusal the issue names: an
+    ``arangodb/`` module importing from ``okf/`` is reported, and the same
+    import inside ONE technology directory is clean."""
+
+    adapters = tmp_path / "retrieval_service" / "adapters"
+    (adapters / "arangodb").mkdir(parents=True)
+    (adapters / "okf").mkdir()
+    (adapters / "__init__.py").write_text("")
+    (adapters / "arangodb" / "__init__.py").write_text("")
+    (adapters / "arangodb" / "sneak.py").write_text(
+        "from retrieval_service.adapters.okf.known import OkfIdentityAdapter\n"
+    )
+    (adapters / "okf" / "__init__.py").write_text("")
+    (adapters / "okf" / "known.py").write_text("")
+    findings = _cross_technology_imports(adapters, tmp_path, TECHNOLOGY_DIRECTORIES)
+    assert len(findings) == 1 and "arangodb.sneak" in findings[0]
+
+    # The repair proves the report came from the cross-technology import: the
+    # same module importing its OWN technology's directory is clean.
+    (adapters / "arangodb" / "sneak.py").write_text(
+        "from retrieval_service.adapters.arangodb.corpus import ArangoCorpusAdapter\n"
+    )
+    (adapters / "arangodb" / "corpus.py").write_text("")
+    assert _cross_technology_imports(adapters, tmp_path, TECHNOLOGY_DIRECTORIES) == []
 
 
 def test_shipped_modules_do_not_read_the_legacy_config_surface():

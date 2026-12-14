@@ -34,14 +34,25 @@ decides" apart from "the code that reaches".
 
 ## `adapters/` in one line each
 
-`env_config.py` (the env-knob surface: the store, the model transport and
-the retrieval-service client), `retrieval_service.py` (THE corpus door:
-retrieval-service's `POST /v1/retrieve` and `POST /v1/read`, ADR agentic-018
-T5), `vllm.py` (model endpoint), `docrepo.py`
-(document repository), `okf.py` (OKF),
-`mcp.py` (MCP servers), `web_search.py` (SearxNG), `memory.py` (memory
-store), `lane.py` (the admission lane over the store), `http.py` / `httpx.py`
-(the transport).
+One directory per TECHNOLOGY (the fleet convention — the BFF's
+`src/adapters/<tool>/` shape); the modules inside keep their names:
+
+| Directory | Modules | Technology |
+|---|---|---|
+| `adapters/arangodb/` | `lane.py` (the admission lane over the store), `memory.py` (memory store) | ArangoDB |
+| `adapters/okf/` | `okf.py` (OKF), `okf_scope.py` (scope resolution) | okf-server |
+| `adapters/vllm/` | `vllm.py` (model endpoint) | vLLM |
+| `adapters/docrepo/` | `docrepo.py` (document repository) | document-repository |
+| `adapters/retrieval_service/` | `retrieval_service.py` (THE corpus door: retrieval-service's `POST /v1/retrieve` and `POST /v1/read`, ADR agentic-018 T5) | retrieval-service |
+| `adapters/web_search/` | `web_search.py` (SearxNG) | SearxNG + PII sidecar |
+| `adapters/mcp/` | `mcp.py` (MCP servers) | MCP |
+| `adapters/http/` | `http.py` (the `HttpTransport` protocol), `httpx.py` (driver) — the transport seam the other adapters ride | HTTP transport |
+| `adapters/env/` | `env_config.py` (the env-knob surface: the store, the model transport and the retrieval-service client) | process environment |
+
+The architecture test adds the confinement gate (C3, the BFF's shape): an
+adapter imports the ports, its own technology directory and the declared
+`http/` seam — never another technology's directory; an adapter module on
+the adapters root is refused.
 
 ## Conventions
 

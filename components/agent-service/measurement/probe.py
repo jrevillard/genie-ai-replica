@@ -66,8 +66,8 @@ from agent.scope import DeclaredScope, ScopeMode, ScopeRefused, ScopeUnavailable
 from agent.sources import DocumentToolSource
 from assembly import build_stateless_adapters
 from auth import caller_tenant_from_claims
-from capabilities.adapters.httpx import HttpxTransport
-from capabilities.adapters.vllm import VllmModelClient
+from capabilities.adapters.http.httpx import HttpxTransport
+from capabilities.adapters.vllm.vllm import VllmModelClient
 from capabilities.contract import CallerContext, DocumentCapabilityPort, OperationBudget
 from capabilities.model import (
     LoopModelClient,
@@ -232,7 +232,7 @@ class ProbeConfig:
     """The probe's env knobs — the port assembly's side.
 
     The model leg travels with the client that reads it
-    (``capabilities.adapters.vllm.VllmModelConfig``); what stays here is
+    (``capabilities.adapters.vllm.vllm.VllmModelConfig``); what stays here is
     what the probe's own assembly reads: the declared graphs and repos,
     and the caller's bearer. The corpus endpoints are the assembly's
     business — the host reads them from the environment.

@@ -130,7 +130,7 @@ def build_execution_version_record(
     names :data:`PROMPT_VERSION`, any override names ``override`` — both are
     identified by the hash of the EFFECTIVE text). ``model_id`` /
     ``model_source`` / ``model_note`` carry the resolved model identity (see
-    ``capabilities.adapters.vllm.VllmModelClient.model_identity`` — override, discovery,
+    ``capabilities.adapters.vllm.vllm.VllmModelClient.model_identity`` — override, discovery,
     or the fail-soft unresolved entry the I/O matrix requires). ``runtime_id``
     names the runtime that served the run — the fifth axis: a run is
     attributable to the runtime that drove it, exactly as it is attributable

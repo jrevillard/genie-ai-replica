@@ -327,7 +327,7 @@ def test_retrieve_uses_the_real_tei_adapter_end_to_end():
 
     import httpx as _httpx
 
-    from retrieval_service.adapters.tei_embedding import TeiEmbeddingAdapter
+    from retrieval_service.adapters.tei.tei_embedding import TeiEmbeddingAdapter
 
     def handler(request: _httpx.Request) -> _httpx.Response:
         assert _json.loads(request.content)["inputs"]  # a prefixed query arrived
@@ -365,7 +365,7 @@ def test_rerank_with_empty_candidates_skips_tei_and_answers_200():
     empty input would misread as input-too-long)."""
     import httpx as _httpx
 
-    from retrieval_service.adapters.tei_reranking import TeiRerankingAdapter
+    from retrieval_service.adapters.tei.tei_reranking import TeiRerankingAdapter
     from retrieval_service.config import AdaptiveConfig, RerankingConfig
 
     calls = []
@@ -395,7 +395,7 @@ def test_reranker_input_too_long_maps_to_a_named_422():
     undifferentiated 500 — the error class exists to be legible."""
     import httpx as _httpx
 
-    from retrieval_service.adapters.tei_reranking import TeiRerankingAdapter
+    from retrieval_service.adapters.tei.tei_reranking import TeiRerankingAdapter
     from retrieval_service.config import AdaptiveConfig, RerankingConfig
 
     def handler(request: _httpx.Request) -> _httpx.Response:

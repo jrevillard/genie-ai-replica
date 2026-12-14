@@ -40,7 +40,7 @@ from agent.version_record import (
     configuration_values,
     short_sha256,
 )
-from capabilities.adapters.vllm import VllmModelClient, VllmTransientError
+from capabilities.adapters.vllm.vllm import VllmModelClient, VllmTransientError
 from capabilities.model import ModelTurn
 from tool_catalog import DeclaredSource, build_tool_source_factory, load_catalog
 

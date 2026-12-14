@@ -40,7 +40,7 @@ truncates one hit's text (the read path's per-result byte cut).
 
 from urllib.parse import quote
 
-from capabilities.adapters.httpx import HttpxTransport, TransportTimeoutError
+from capabilities.adapters.http.httpx import HttpxTransport, TransportTimeoutError
 from capabilities.contract import WEB_SEARCH_SOURCE, OperationBudget, OutcomeCode, TransientError, byte_truncate
 
 # The scan request's language: the sidecar's only supported one. A constant,

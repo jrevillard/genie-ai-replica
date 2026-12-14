@@ -84,10 +84,9 @@ def _read_event(payload: str) -> tuple[list[dict], int, bool]:
     else:
         return ([chunk] if isinstance(chunk, dict) else []), 0, False
     chunks: list[dict] = []
-    # The bodies that carried no event, with whether each one parsed on
-    # its own: a piece that did not is a piece of a delivery that could
-    # not be read, and that delivery is a lost event.
-    pool: list[tuple[str, bool]] = []
+    # The bodies that carried no event of their own: a piece of an event
+    # whose other pieces are unreadable, or a shape the stream skips.
+    pool: list[str] = []
     done = False
     for raw in payload.split("\n"):
         body = raw.strip()
@@ -99,7 +98,7 @@ def _read_event(payload: str) -> tuple[list[dict], int, bool]:
         try:
             piece = json.loads(body)
         except ValueError:
-            pool.append((body, False))
+            pool.append(body)
             continue
         if isinstance(piece, dict):
             chunks.append(piece)
@@ -107,11 +106,11 @@ def _read_event(payload: str) -> tuple[list[dict], int, bool]:
             # Not an event, so not served and not counted on its own — but
             # it may be one piece of an event whose other pieces are
             # unreadable, and then it is counted with them.
-            pool.append((body, True))
+            pool.append(body)
     return chunks, _lost_events(pool), done
 
 
-def _lost_events(pool: list[tuple[str, bool]]) -> int:
+def _lost_events(pool: list[str]) -> int:
     """The events the bodies of one payload carried that we could not read.
 
     The framing rules join an event's data lines with a newline the JSON
@@ -121,10 +120,12 @@ def _lost_events(pool: list[tuple[str, bool]]) -> int:
     is one event of its own: two events merged into one payload and lost
     are two lost events, not one.
 
-    A run that parses into something that is not an object carries no
-    event — UNLESS one of its pieces did not parse on its own: then the
-    delivery could not be read at all, and an event payload that fails to
-    parse must leave a trace (issue #2395).
+    A run of MORE THAN ONE body is one lost event: its FIRST body did not
+    parse on its own — else the run would have stopped there — so the
+    delivery could not be read, whatever the run reconstructs into. A lone
+    body that parses carries no event and no loss; a lone body that does
+    not parse is one lost event. An event payload that fails to parse
+    must leave a trace (issue #2395).
 
     The count is the number of events the stream could not read. It never
     falls below that number, and it can exceed it: a fragment that is
@@ -135,10 +136,13 @@ def _lost_events(pool: list[tuple[str, bool]]) -> int:
     while index < len(pool):
         for end in range(index + 1, len(pool) + 1):
             try:
-                joined = json.loads("".join(body for body, _ in pool[index:end]))
+                # The parse is the PROBE: does this run reconstruct into a
+                # value? What it reconstructs into does not decide the count
+                # — the run's length does.
+                json.loads("".join(pool[index:end]))
             except ValueError:
                 continue
-            if isinstance(joined, dict) or not all(readable for _, readable in pool[index:end]):
+            if end - index > 1:
                 lost += 1
             index = end
             break
@@ -149,9 +153,14 @@ def _lost_events(pool: list[tuple[str, bool]]) -> int:
 
 
 def _unread_note(count: int) -> str:
-    """The count of the events the stream could not read — the suffix a
-    failure carries when the framing cost the stream events."""
-    return f"; unread events: {count}" if count else ""
+    """The count of the events the stream could not read — the note a
+    failure carries when the framing cost the stream events.
+
+    The note rides at the FRONT of the message: the core clamps a failure
+    message to 200 characters (agent/events.py), and a note at the tail is
+    cut by that clamp — the count is exactly what the operator must not
+    lose."""
+    return f"unread events: {count}; " if count else ""
 
 
 def _tool_request(call_id, name, raw_arguments: str) -> ToolCallRequest:
@@ -480,11 +489,9 @@ class VllmModelClient:
                         ) from failure
                     except Exception as failure:  # noqa: BLE001 — every transport failure is transient
                         raise VllmTransientError(
-                            f"the generation call failed: {type(failure).__name__}: {str(failure)[:200]}"
-                            f"{_unread_note(unread_events)}"
+                            f"{_unread_note(unread_events)}the generation call failed: "
+                            f"{type(failure).__name__}: {str(failure)[:200]}"
                         ) from failure
-                    if data == "[DONE]":
-                        break
                     chunks, unread, done = _read_event(data)
                     unread_events += unread
                     for chunk in chunks:
@@ -513,14 +520,14 @@ class VllmModelClient:
         # lost exactly like the whole-body path's failed call.
         if assembler.error is not None:
             raise VllmTransientError(
-                f"the generation stream carried an error: {assembler.error[:200]}{_unread_note(unread_events)}"
+                f"{_unread_note(unread_events)}the generation stream carried an error: {assembler.error[:200]}"
             )
         if not assembler.saw_choice:
-            raise VllmTransientError(f"the generation response carries no choice{_unread_note(unread_events)}")
+            raise VllmTransientError(f"{_unread_note(unread_events)}the generation response carries no choice")
         if assembler.finish_reason is None:
             raise VllmTransientError(
-                "the generation stream ended without a finish reason; the delivery is incomplete"
-                f"{_unread_note(unread_events)}"
+                f"{_unread_note(unread_events)}the generation stream ended without a finish reason; "
+                "the delivery is incomplete"
             )
         return ModelTurn(
             content=assembler.text,

@@ -19,6 +19,7 @@ import logging
 import httpx
 import pytest
 
+from agent.events import MESSAGE_TRUNCATION
 from capabilities.adapters.vllm import VllmModelClient, VllmTransientError
 from capabilities.model import TransportStreamStatusError, VllmModelConfig
 
@@ -63,6 +64,22 @@ class _FakeStreamTransport:
         try:
             for event in self._events:
                 yield event
+        finally:
+            self.closed = True
+
+
+class _DyingStreamTransport:
+    """The transport that dies mid-stream: one unreadable body, then the
+    connection fails under the caller."""
+
+    def __init__(self, failure):
+        self._failure = failure
+        self.closed = False
+
+    async def post_stream(self, url, headers, payload, timeout_s):
+        try:
+            yield "not-json"
+            raise self._failure
         finally:
             self.closed = True
 
@@ -425,12 +442,20 @@ def test_streamed_transport_failures_classify_like_the_whole_body_path(failure):
 # ---------------------------------------------------------------------
 
 
+_VLLM_LOGGER = "capabilities.adapters.vllm"
+
+
 def _merged(*bodies) -> str:
     """The payload a separator-less endpoint delivers: ONE event whose body
     carries several bodies, joined the way the transport joins an event's
     ``data:`` lines (``\\n`` — see the framing tests in
     ``test_adapters_httpx.py``)."""
     return "\n".join(bodies)
+
+
+def _unread_traces(caplog) -> list:
+    """The traces that name the events the stream could not read."""
+    return [record for record in caplog.records if "unread events" in record.getMessage()]
 
 
 def test_two_events_merged_by_a_separatorless_endpoint_are_both_served():
@@ -459,13 +484,14 @@ def test_two_events_merged_by_a_separatorless_endpoint_are_both_served():
     assert turn.finish_reason == "stop"
 
 
-def test_a_merged_done_sentinel_closes_the_stream():
+def test_a_merged_done_sentinel_closes_the_stream(caplog):
     """The ``[DONE]`` sentinel rides the same stream: an endpoint that omits
     the separator merges it with the last body. It is recognised among the
-    bodies — not read as an unreadable one — the last body is still served,
-    and the stream CLOSES there: a client that went on reading would wait
-    for an event that never comes, until the read timeout threw the whole
-    answer away. The bodies after the sentinel are not events."""
+    bodies — not read as an unreadable one, so it is not COUNTED either —
+    the last body is still served, and the stream CLOSES there: a client
+    that went on reading would wait for an event that never comes, until
+    the read timeout threw the whole answer away. The bodies after the
+    sentinel are not events."""
     transport = _FakeStreamTransport(
         [
             _merged(
@@ -477,95 +503,67 @@ def test_a_merged_done_sentinel_closes_the_stream():
     )
     seen = []
 
-    turn, _ = asyncio.run(_collect(transport, seen.append))
+    with caplog.at_level(logging.INFO, logger=_VLLM_LOGGER):
+        turn, _ = asyncio.run(_collect(transport, seen.append))
 
     assert seen == ["last"]
     assert turn.content == "last"
     assert turn.finish_reason == "stop"
+    assert not _unread_traces(caplog)
 
 
-def test_a_merged_done_sentinel_is_not_counted(caplog):
-    """The sentinel is not an event the stream lost: it closes the stream,
-    so it is neither served nor counted."""
-    transport = _FakeStreamTransport(
-        [
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        pytest.param(
+            _merged('{"choices": [{"delta": {"content": "hel', 'lo"}}]}'),
+            1,
+            id="one_event_cut_in_two",
+        ),
+        pytest.param(
             _merged(
-                json.dumps(_content_chunk("last", finish_reason="stop")),
-                "[DONE]",
-            )
-        ]
-    )
+                '{"choices": [{"delta": {"content": "a',
+                'b"}}]}',
+                '{"choices": [{"delta": {"content": "c',
+                'd"}}]}',
+            ),
+            2,
+            id="two_events_each_cut",
+        ),
+        pytest.param(
+            _merged('{"choices": [{"delta": {"content": "a', "b", 'c"}}]}'),
+            1,
+            id="one_event_cut_in_three",
+        ),
+        pytest.param(
+            _merged('{"choices": [{"delta": {"content": "', 't3x", "i":', " 3", "}}]}"),
+            1,
+            id="a_non_object_piece_inside_its_event",
+        ),
+        pytest.param(
+            _merged("nul", "l"),
+            1,
+            id="a_delivery_reconstructing_into_a_non_object",
+        ),
+    ],
+)
+def test_the_count_is_the_number_of_events_not_of_bodies(payload, expected):
+    """The count is the number of EVENTS the stream could not read, never
+    the number of bodies: the bodies of ONE event concatenate into that
+    event — the shortest run that parses — so a count on the bodies would
+    report one lost event twice (an event cut in two), three times (the
+    same event cut in three) or four times (two events, each cut).
 
-    with caplog.at_level(logging.INFO, logger="capabilities.adapters.vllm"):
-        turn, _ = asyncio.run(_collect(transport, lambda t: None))
-
-    assert turn.content == "last"
-    assert not [record for record in caplog.records if "unread events" in record.getMessage()]
-
-
-def test_a_body_cut_inside_a_json_string_is_one_lost_event():
-    """The framing rules join an event's data lines with a newline the JSON
-    never carried, so a body cut INSIDE a JSON string cannot be read back.
-    The two halves are ONE event, and the count says so: a count of bodies
-    would report the loss of an event twice."""
-    cut = '{"choices": [{"delta": {"content": "hel\nlo"}}]}'
-    transport = _FakeStreamTransport(_sse([cut]))
-
-    with pytest.raises(VllmTransientError) as exc:
-        asyncio.run(_collect(transport, lambda t: None))
-
-    assert "unread events: 1" in str(exc.value)
-    assert "unread events: 2" not in str(exc.value)
-
-
-def test_two_cut_events_are_two_lost_events():
-    """Two events merged into one payload, each cut inside its JSON string.
-    The count is the number of EVENTS the stream lost, so it says two: the
-    bodies of ONE event reconstruct that event — the shortest run that
-    parses — so the four bodies are two events, not four."""
-    cut = (
-        '{"choices": [{"delta": {"content": "a'
-        + chr(10)
-        + 'b"}}]}'
-        + chr(10)
-        + '{"choices": [{"delta": {"content": "c'
-        + chr(10)
-        + 'd"}}]}'
-    )
-    transport = _FakeStreamTransport(_sse([cut]))
+    A delivery whose pieces reconstruct into a value that is NOT an object
+    is still one lost event: it could not be read, and a count of zero
+    would send the operator after the delivery instead of the framing
+    (issue #2395)."""
+    transport = _FakeStreamTransport(_sse([payload]))
 
     with pytest.raises(VllmTransientError) as exc:
         asyncio.run(_collect(transport, lambda t: None))
 
-    assert "unread events: 2" in str(exc.value)
-
-
-def test_an_event_cut_into_three_pieces_is_one_lost_event():
-    """The count is the number of EVENTS, and an event can be cut into any
-    number of pieces: three pieces are ONE lost event, not two. A formula
-    on the number of bodies would say two here."""
-    cut = '{"choices": [{"delta": {"content": "a' + chr(10) + "b" + chr(10) + 'c"}}]}'
-    transport = _FakeStreamTransport(_sse([cut]))
-
-    with pytest.raises(VllmTransientError) as exc:
-        asyncio.run(_collect(transport, lambda t: None))
-
-    assert "unread events: 1" in str(exc.value)
-    assert "unread events: 2" not in str(exc.value)
-
-
-def test_a_piece_that_parses_as_a_non_object_belongs_to_its_event():
-    """A piece of an event that parses into a bare number is not an event
-    of its own — it is one piece of the event around it. The count must
-    not split one lost event into several."""
-    cut = '{"choices": [{"delta": {"content": "' + chr(10) + 't3x", "i":' + chr(10) + " 3" + chr(10) + "}}]}"
-    transport = _FakeStreamTransport(_sse([cut]))
-
-    with pytest.raises(VllmTransientError) as exc:
-        asyncio.run(_collect(transport, lambda t: None))
-
-    assert "unread events: 1" in str(exc.value)
-    assert "unread events: 3" not in str(exc.value)
+    assert f"unread events: {expected}; " in str(exc.value)
 
 
 def test_a_non_object_piece_beside_an_unreadable_body_is_not_counted(caplog):
@@ -573,49 +571,16 @@ def test_a_non_object_piece_beside_an_unreadable_body_is_not_counted(caplog):
     it is not counted, not even beside an unreadable one. Only the
     unreadable body is a lost event."""
     transport = _FakeStreamTransport(
-        _sse(["[]" + chr(10) + "not-json", _content_chunk("a", finish_reason="stop"), "[DONE]"])
+        _sse([_merged("[]", "not-json"), _content_chunk("a", finish_reason="stop"), "[DONE]"])
     )
 
-    with caplog.at_level(logging.INFO, logger="capabilities.adapters.vllm"):
+    with caplog.at_level(logging.INFO, logger=_VLLM_LOGGER):
         turn, _ = asyncio.run(_collect(transport, lambda t: None))
 
     assert turn.content == "a"
-    traces = [record for record in caplog.records if "unread events" in record.getMessage()]
+    traces = _unread_traces(caplog)
     assert len(traces) == 1
     assert "unread events: 1" in traces[0].getMessage()
-
-
-def test_a_delivery_that_reconstructs_into_a_non_object_is_still_a_lost_event():
-    """The delivery could not be read: its pieces do not parse on their
-    own, and together they reconstruct a value that is not an object. It
-    is still one lost event: an event payload that fails to parse must
-    leave a trace (issue #2395) — a count of zero would send the operator
-    after the delivery."""
-    transport = _FakeStreamTransport(_sse(["nul" + chr(10) + "l"]))
-
-    with pytest.raises(VllmTransientError) as exc:
-        asyncio.run(_collect(transport, lambda t: None))
-
-    assert "unread events: 1" in str(exc.value)
-
-
-def test_only_the_unreadable_bodies_are_counted(caplog):
-    """Two unreadable bodies beside a non-object one: the count is the two
-    unreadable ones. A count that included the non-object body would say
-    three."""
-    transport = _FakeStreamTransport(
-        _sse(
-            ["[]" + chr(10) + "not-json" + chr(10) + "not-json-2", _content_chunk("a", finish_reason="stop"), "[DONE]"]
-        )
-    )
-
-    with caplog.at_level(logging.INFO, logger="capabilities.adapters.vllm"):
-        turn, _ = asyncio.run(_collect(transport, lambda t: None))
-
-    assert turn.content == "a"
-    traces = [record for record in caplog.records if "unread events" in record.getMessage()]
-    assert len(traces) == 1
-    assert "unread events: 2" in traces[0].getMessage()
 
 
 def test_the_trace_is_one_line_per_stream(caplog):
@@ -625,11 +590,11 @@ def test_the_trace_is_one_line_per_stream(caplog):
         _sse(["not-json", "not-json", _content_chunk("a", finish_reason="stop"), "[DONE]"])
     )
 
-    with caplog.at_level(logging.INFO, logger="capabilities.adapters.vllm"):
+    with caplog.at_level(logging.INFO, logger=_VLLM_LOGGER):
         turn, _ = asyncio.run(_collect(transport, lambda t: None))
 
     assert turn.content == "a"
-    traces = [record for record in caplog.records if "unread events" in record.getMessage()]
+    traces = _unread_traces(caplog)
     assert len(traces) == 1
     assert "unread events: 2" in traces[0].getMessage()
 
@@ -640,11 +605,11 @@ def test_a_body_that_is_json_but_not_an_object_is_not_a_lost_event(caplog):
     stream could not read."""
     transport = _FakeStreamTransport(_sse(["[]", _content_chunk("a", finish_reason="stop"), "[DONE]"]))
 
-    with caplog.at_level(logging.INFO, logger="capabilities.adapters.vllm"):
+    with caplog.at_level(logging.INFO, logger=_VLLM_LOGGER):
         turn, _ = asyncio.run(_collect(transport, lambda t: None))
 
     assert turn.content == "a"
-    assert not [record for record in caplog.records if "unread events" in record.getMessage()]
+    assert not _unread_traces(caplog)
 
 
 def test_the_unread_count_rides_a_transport_failure(caplog):
@@ -652,22 +617,10 @@ def test_the_unread_count_rides_a_transport_failure(caplog):
     carry the count too: a stream that lost events and then lost its
     connection is a framing defect the failure would otherwise hide."""
     failure = httpx.ReadError("connection reset mid-stream")
-
-    class _DyingTransport:
-        def __init__(self):
-            self.closed = False
-
-        async def post_stream(self, url, headers, payload, timeout_s):
-            try:
-                yield "not-json"
-                raise failure
-            finally:
-                self.closed = True
-
-    transport = _DyingTransport()
+    transport = _DyingStreamTransport(failure)
 
     with (
-        caplog.at_level(logging.INFO, logger="capabilities.adapters.vllm"),
+        caplog.at_level(logging.INFO, logger=_VLLM_LOGGER),
         pytest.raises(VllmTransientError) as exc,
     ):
         asyncio.run(_collect(transport, lambda t: None))
@@ -676,8 +629,24 @@ def test_the_unread_count_rides_a_transport_failure(caplog):
     assert "unread events: 1" in str(exc.value)
     # the trace fires even when the loop raised: the loss is what the
     # operator needs, and the failure is not the only place it can show.
-    assert any("unread events: 1" in record.getMessage() for record in caplog.records)
+    assert any("unread events: 1" in record.getMessage() for record in _unread_traces(caplog))
     assert transport.closed
+
+
+def test_the_count_rides_a_long_failure_in_front_of_the_clamp():
+    """The core clamps a failure message to 200 characters, and the count
+    is exactly what the operator must not lose: a note at the TAIL of a
+    long message would be cut by that clamp, and the failure would name
+    the delivery where the defect is the framing. The note rides at the
+    front, so it survives the clamp whatever the message's length."""
+    failure = httpx.ReadError("x" * 300)
+
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(_DyingStreamTransport(failure), lambda t: None))
+
+    message = str(exc.value)
+    assert len(message) > MESSAGE_TRUNCATION
+    assert message.startswith("unread events: 1; ")
 
 
 def test_the_unread_count_rides_the_engine_error():
@@ -713,11 +682,11 @@ def test_an_unreadable_body_in_a_healthy_stream_leaves_a_trace(caplog):
     carry personal data)."""
     transport = _FakeStreamTransport(_sse(["not-json", _content_chunk("a", finish_reason="stop"), "[DONE]"]))
 
-    with caplog.at_level(logging.INFO, logger="capabilities.adapters.vllm"):
+    with caplog.at_level(logging.INFO, logger=_VLLM_LOGGER):
         turn, _ = asyncio.run(_collect(transport, lambda t: None))
 
     assert turn.content == "a"
-    traces = [record for record in caplog.records if "unread events: 1" in record.getMessage()]
+    traces = [record for record in _unread_traces(caplog) if "unread events: 1" in record.getMessage()]
     assert traces
     # INFO, not WARNING: an endpoint that keeps its framing must not raise
     # a warning on every call.

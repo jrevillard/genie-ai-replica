@@ -122,6 +122,12 @@ TRANSLATION_BACKEND=auto   # Probe once at startup, GPU if it answers, else CPU
 # Budget for that startup probe. Must cover a cold TLS handshake to a remote
 # GPU node — a budget that expires on a healthy endpoint stops the service.
 TRANSLATION_PROBE_TIMEOUT_SECONDS=30
+
+# Outer bound for one translation, in milliseconds. Default: 3600000 (1 hour,
+# sized for large documents). Lower it when callers carry a tighter HTTP
+# deadline (a proxy timeout, an agent run budget) — it bounds both the
+# service-level race and the CPU backend's per-call wait (#2666).
+TRANSLATION_TIMEOUT_MS=3600000
 ```
 
 #### CPU Backend Configuration

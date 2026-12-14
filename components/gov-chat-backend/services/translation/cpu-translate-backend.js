@@ -1,13 +1,15 @@
-const { logger } = require('../../shared-lib');
+const { logger, parsePositiveInt } = require('../../shared-lib');
 const { Worker } = require('worker_threads');
 const path = require('path');
 const { languageForLog } = require('./language-log');
 const { ownLanguageCode, hasOwnLanguage, supportedLanguages } = require('./language-map-lookup');
 
-// How long one translation may stay pending before it is refused (1 hour
-// for large documents). The timer rejects the PENDING translation — it
-// never touches another one (#2610).
-const TRANSLATION_TIMEOUT_MS = 3600000;
+// How long one translation may stay pending before it is refused (default
+// 1 hour for large documents; TRANSLATION_TIMEOUT_MS shortens it for a
+// deployment whose callers carry a tighter HTTP deadline — #2666). The
+// timer rejects the PENDING translation — it never touches another one
+// (#2610).
+const TRANSLATION_TIMEOUT_MS = parsePositiveInt(process.env.TRANSLATION_TIMEOUT_MS, 3600000, { min: 1 });
 
 /**
  * CPU Translation Backend

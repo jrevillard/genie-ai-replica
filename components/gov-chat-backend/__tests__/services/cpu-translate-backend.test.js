@@ -7,6 +7,9 @@ jest.mock('dotenv', () => ({ config: jest.fn() }));
 jest.mock(
   '../../shared-lib',
   () => ({
+    // parsePositiveInt comes from the shared mock (the real pure function):
+    // the backend destructures it from the barrel for the #2666 knob.
+    ...require('../mocks/shared-lib'),
     logger: {
       info: jest.fn(),
       error: jest.fn(),
@@ -371,6 +374,41 @@ describe('CpuTranslateBackend', () => {
         // this very constant — so the VALUE has to be pinned here, or the
         // bound could drift unnoticed.
         expect(TRANSLATION_TIMEOUT_MS).toBe(3600000);
+      });
+
+      it('honors TRANSLATION_TIMEOUT_MS from the environment (#2666)', () => {
+        // #2666 — the operator knob: a deployment whose callers carry a
+        // tighter deadline than the shipped hour must be able to shorten
+        // the bound without a code change. The value is read at module
+        // load, so the test re-requires the module under isolation.
+        process.env.TRANSLATION_TIMEOUT_MS = '5000';
+        try {
+          let WithOverride;
+          jest.isolateModules(() => {
+            WithOverride = require('../../services/translation/cpu-translate-backend');
+          });
+          expect(WithOverride._internals.TRANSLATION_TIMEOUT_MS).toBe(5000);
+        } finally {
+          delete process.env.TRANSLATION_TIMEOUT_MS;
+        }
+      });
+
+      it('falls back to the default when TRANSLATION_TIMEOUT_MS is not a positive integer', () => {
+        // Garbage, zero and negatives must not reach setTimeout: a NaN or a
+        // sub-millisecond bound would fire immediately and refuse every
+        // translation.
+        for (const bad of ['abc', '0', '-5']) {
+          process.env.TRANSLATION_TIMEOUT_MS = bad;
+          try {
+            let WithBad;
+            jest.isolateModules(() => {
+              WithBad = require('../../services/translation/cpu-translate-backend');
+            });
+            expect(WithBad._internals.TRANSLATION_TIMEOUT_MS).toBe(3600000);
+          } finally {
+            delete process.env.TRANSLATION_TIMEOUT_MS;
+          }
+        }
       });
 
       it('rejects the pending translation when its timeout fires', async () => {

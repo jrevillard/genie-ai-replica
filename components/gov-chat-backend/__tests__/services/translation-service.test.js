@@ -30,6 +30,9 @@ jest.mock('crypto', () => ({
 jest.mock(
   '../../shared-lib',
   () => ({
+    // parsePositiveInt comes from the shared mock (the real pure function):
+    // the service destructures it from the barrel for the #2666 knob.
+    ...require('../mocks/shared-lib'),
     logger: {
       info: jest.fn(),
       error: jest.fn(),
@@ -147,6 +150,43 @@ describe('TranslationService', () => {
       expect(translationService.backend).toBeNull();
       expect(translationService.initialized).toBe(false);
       expect(translationService.inFlightTranslations).toBeInstanceOf(Map);
+    });
+  });
+
+  describe('translation timeout bound (#2666)', () => {
+    // The outer race that bounds one translation reads its bound at module
+    // load; the suite re-requires the module under isolation to see it.
+    // translateMarkdown itself is not drivable here (the unified/remark
+    // dynamic imports cannot be intercepted — see the TODO at the top), so
+    // the bound's value is pinned at the module boundary, like the backend
+    // bound is pinned through `_internals`.
+    it('defaults to one hour when TRANSLATION_TIMEOUT_MS is unset', () => {
+      setEnv('TRANSLATION_TIMEOUT_MS', undefined);
+      jest.isolateModules(() => {
+        translationService = require('../../services/translation-service');
+      });
+      expect(translationService._internals?.TRANSLATION_TIMEOUT_MS).toBe(3600000);
+    });
+
+    it('honors TRANSLATION_TIMEOUT_MS from the environment', () => {
+      setEnv('TRANSLATION_TIMEOUT_MS', '7000');
+      jest.isolateModules(() => {
+        translationService = require('../../services/translation-service');
+      });
+      expect(translationService._internals?.TRANSLATION_TIMEOUT_MS).toBe(7000);
+    });
+
+    it('falls back to the default when TRANSLATION_TIMEOUT_MS is not a positive integer', () => {
+      // Garbage, zero and negatives must not reach setTimeout: a NaN or a
+      // sub-millisecond bound would fire immediately and refuse every
+      // translation.
+      for (const bad of ['abc', '0', '-5']) {
+        setEnv('TRANSLATION_TIMEOUT_MS', bad);
+        jest.isolateModules(() => {
+          translationService = require('../../services/translation-service');
+        });
+        expect(translationService._internals?.TRANSLATION_TIMEOUT_MS).toBe(3600000);
+      }
     });
   });
 

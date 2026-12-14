@@ -589,7 +589,7 @@ def test_the_count_is_the_number_of_events_not_of_bodies(payload, expected):
     that reads as a number; the number test states that rule): a value
     that ends inside a body belongs to no run, so the bodies before it
     are counted one by one (the pieces '"', '{' and '"s"' read as the
-    string '"{', which ends inside the third body — the first two bodies
+    string '{', which ends inside the third body — the first two bodies
     are lost events, the third reads on its own and carries no loss —
     two lost events), while a value that ends exactly on a boundary is
     one event (the pieces '"' and '"' read as the string '""' — one lost
@@ -758,6 +758,23 @@ def test_the_unread_count_rides_the_tool_call_failure():
     assert message.startswith("unread events: 1; ")
 
 
+def test_tool_call_arguments_nested_past_the_decoders_depth_guard_are_counted_not_raised():
+    """The model's tool arguments are read by the same decoder as the
+    stream's bodies: arguments nested past its depth guard must raise the
+    TYPED failure — the one that carries the count — not a raw
+    RecursionError that leaves the run without the count it owes."""
+    transport = _FakeStreamTransport(
+        _sse(["not-json", _tool_chunk(name="search", arguments='{"a":' * 20000, index=0, finish_reason="stop")])
+    )
+
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(transport, lambda t: None))
+
+    message = str(exc.value)
+    assert "not valid JSON" in message
+    assert message.startswith("unread events: 1; ")
+
+
 def test_an_unreadable_body_is_counted_in_the_failure():
     """A body that is not JSON is lost — but it no longer vanishes
     silently: the terminal failure names the count, so the operator
@@ -809,6 +826,7 @@ def test_an_empty_body_is_a_keepalive_and_is_not_counted():
     [
         pytest.param(["not-json"] * 2000, 5, id="bodies_that_fail_at_their_first_character"),
         pytest.param(['{"a":' + " " * 93] * 2000, 5, id="bodies_that_open_a_value_the_payload_never_closes"),
+        pytest.param(["1" * 1000 + "x"] * 2000, 5, id="bodies_that_start_a_number_the_payload_never_ends"),
     ],
 )
 def test_a_payload_of_thousands_of_unreadable_bodies_does_not_stall_the_loop(bodies, bound):
@@ -823,9 +841,13 @@ def test_a_payload_of_thousands_of_unreadable_bodies_does_not_stall_the_loop(bod
     payload never closes, so its decode fails at the END of the payload.
     Every failed decode builds its message over the text that precedes
     the failure, so the cost grows with the number of bodies times the
-    payload's size. The constant is machine-specific, so the gate
-    asserts a bound (five seconds) rather than a measurement: both
-    shapes finish well under a second here."""
+    payload's size. The third shape is the one the numeric branch
+    searches: a body that opens a number the payload never ends, so the
+    search for the run that reads as one value runs on until that number
+    ends — a bound stops it there, and without that bound the search
+    walks the rest of the payload. The constant is machine-specific, so
+    the gate asserts a bound (five seconds) rather than a measurement:
+    all three shapes finish well under a second here."""
     transport = _FakeStreamTransport([_merged(*bodies)])
 
     started = time.perf_counter()

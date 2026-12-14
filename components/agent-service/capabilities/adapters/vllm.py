@@ -258,7 +258,7 @@ def _tool_request(call_id, name, raw_arguments: str) -> ToolCallRequest:
     the defect instead of disguising it."""
     try:
         arguments = json.loads(raw_arguments or "{}")
-    except (TypeError, ValueError) as error:
+    except (TypeError, ValueError, RecursionError) as error:
         raise VllmTransientError(f"the tool-call arguments are not valid JSON: {error}") from error
     if not isinstance(arguments, dict):
         raise VllmTransientError("the tool-call arguments are not a JSON object")

@@ -3178,6 +3178,8 @@ export default {
         ok: 'Terlihat bagus. Tidak ada yang perlu diperbaiki.'
       },
       summary: '{clean} bersih · {warnings} perlu peninjauan · {blockers} memblokir',
+      summaryPartial:
+        '{clean} bersih · {warnings} perlu peninjauan · {blockers} memblokir — pemeriksaan duplikat mirip hanya sebagian, jadi jumlah baris bersih bisa terlalu banyak',
       formatter: {
         notReady: 'Pemformat hadir di Story 4.2b.'
       },
@@ -3188,6 +3190,7 @@ export default {
       loading: 'Checking the repository…',
       loadFailed: 'Tidak dapat memuat laporan validasi.',
       loadPartial: 'Laporan validasi tidak mencakup setiap baris repositori — sebagian baris tidak pernah diperiksa.',
+      loadGrade: 'Laporan memeriksa {loaded} baris; repositori memiliki {eligible} baris yang memenuhi syarat.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

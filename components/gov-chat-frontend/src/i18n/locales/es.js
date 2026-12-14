@@ -3199,6 +3199,8 @@ export default {
         ok: 'Todo correcto. Nada que corregir.'
       },
       summary: '{clean} sin errores · {warnings} requieren revisión · {blockers} bloqueantes',
+      summaryPartial:
+        '{clean} sin errores · {warnings} requieren revisión · {blockers} bloqueantes — el escaneo de duplicados cercanos fue parcial, por lo que el número de filas sin errores puede ser demasiado alto',
       formatter: {
         notReady: 'El formateador estará disponible en la historia 4.2b.'
       },
@@ -3210,6 +3212,7 @@ export default {
       loadFailed: 'No se pudo cargar el informe de validación.',
       loadPartial:
         'El informe de validación no cubrió todas las filas del repositorio: algunas filas nunca se comprobaron.',
+      loadGrade: 'El informe comprobó {loaded} filas; el repositorio tiene {eligible} filas elegibles.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

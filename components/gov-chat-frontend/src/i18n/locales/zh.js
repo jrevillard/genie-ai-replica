@@ -3067,6 +3067,8 @@ export default {
         ok: '一切就绪。没有需要修复的问题。'
       },
       summary: '{clean} 项正常 · {warnings} 项需复核 · {blockers} 项阻断',
+      summaryPartial:
+        '{clean} 项正常 · {warnings} 项需复核 · {blockers} 项阻断 —— 近似重复扫描不完整，正常项数量可能偏多',
       formatter: {
         notReady: '格式化工具将在故事 4.2b 中落地。'
       },
@@ -3077,6 +3079,7 @@ export default {
       loading: '正在检查知识库…',
       loadFailed: '无法加载校验报告。',
       loadPartial: '校验报告未覆盖仓库中的全部条目——部分条目从未被检查。',
+      loadGrade: '报告检查了 {loaded} 条；仓库中有 {eligible} 条符合条件的条目。',
       retry: '重试',
       issuesTitle: '待复核问题',
       howToFix: '如何修复',

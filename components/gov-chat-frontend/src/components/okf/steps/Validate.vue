@@ -26,7 +26,13 @@
       }}
     </p>
     <div class="okf-step-validate__health">
-      <DsHealthRing :score="healthScore" :size="'lg'" :show-label="true" :aria-label="healthAria" />
+      <DsHealthRing
+        :score="healthScore"
+        :state="healthState"
+        :size="'lg'"
+        :show-label="true"
+        :aria-label="healthAria"
+      />
       <p class="okf-step-validate__headline">{{ headline }}</p>
       <p class="okf-step-validate__count">{{ summaryLine }}</p>
     </div>
@@ -169,6 +175,13 @@
         data-test-id="okf-validate-load-partial"
       >
         {{ loadPartialNotice }}
+      </p>
+      <!-- #2586 — the load's own EVIDENCE GRADE: the rows the report read
+        and the rows the repository holds. The notice above says the load
+        was partial; this says how much of it was covered. Both numbers
+        come from the report — the panel never estimates them. -->
+      <p v-if="loadGrade" class="okf-step-validate__load-grade" data-test-id="okf-validate-load-grade">
+        {{ loadGrade }}
       </p>
       <p v-if="validationIssues.length === 0 && !nearDupPartial && !loadPartial" class="okf-step-validate__all-clear">
         {{ translate('okf.validation.headline.ok', 'Looks good. Nothing to fix.') }}
@@ -710,9 +723,20 @@ export default {
     },
     healthAria() {
       // Translated (round 18, #80492) — aria labels are user-facing text.
-      return this.translate('okf.validation.healthAria', 'Health: {pct} percent, {n} issue(s)')
+      const base = this.translate('okf.validation.healthAria', 'Health: {pct} percent, {n} issue(s)')
         .replace('{pct}', String(this.healthScore))
         .replace('{n}', String(this.validationIssues.length));
+      // #2566 — the ring carries no verdict on a capped near-dup scan, so
+      // the screen-reader text says why: the score counts the issues the
+      // report FOUND, and a capped scan may have missed some.
+      return this.nearDupPartial ? `${base} ${this.partialNotice}` : base;
+    },
+    // #2566 — the score counts the issues the report FOUND. A capped
+    // near-dup scan can have MISSED near-duplicate issues, so the score is
+    // an upper bound rather than a verdict: the ring shows no state
+    // instead of a confident one.
+    healthState() {
+      return this.nearDupPartial ? 'muted' : null;
     },
     headline() {
       const blockers = this.validationIssues.filter((i) => i.severity === 'blocker').length;
@@ -751,10 +775,34 @@ export default {
       const blockers = this.validationIssues.filter((i) => i.severity === 'blocker').length;
       const warnings = this.validationIssues.length - blockers;
       const clean = Math.max(0, concepts - blockers - warnings);
-      return this.translate('okf.validation.summary', '{clean} clean · {warnings} needs review · {blockers} blocking')
-        .replace('{clean}', clean)
-        .replace('{warnings}', warnings)
-        .replace('{blockers}', blockers);
+      // #2566 — a CAPPED near-dup scan can have MISSED near-duplicate
+      // issues: the counts are then what the report FOUND, not what the
+      // repository holds. The line says so instead of passing the count off
+      // as the repository's verdict.
+      const partial = this.nearDupPartial;
+      const line = this.translate(
+        partial ? 'okf.validation.summaryPartial' : 'okf.validation.summary',
+        partial
+          ? '{clean} clean · {warnings} needs review · {blockers} blocking — the near-duplicate check was partial, so the clean count may be too high'
+          : '{clean} clean · {warnings} needs review · {blockers} blocking'
+      );
+      return line.replace('{clean}', clean).replace('{warnings}', warnings).replace('{blockers}', blockers);
+    },
+    // #2586 — the LOAD's evidence grade: the rows the report read and the
+    // eligible rows the repository holds. The notice says the load was
+    // partial; this says how much of it was covered. A report that does
+    // not carry both numbers states no grade — the panel never estimates.
+    loadGrade() {
+      if (!this.loadPartial) return '';
+      const loaded = this.report?.rows_loaded;
+      const eligible = this.report?.rows_eligible;
+      if (!Number.isInteger(loaded) || !Number.isInteger(eligible)) return '';
+      return this.translate(
+        'okf.validation.loadGrade',
+        'The report checked {loaded} rows; the repository holds {eligible} eligible rows.'
+      )
+        .replace('{loaded}', String(loaded))
+        .replace('{eligible}', String(eligible));
     },
     // The error rows from the last repo-wide re-scan — the concepts that are
     // STILL refusing the hand-off after it. Server-side pii_scan_error rides
@@ -1790,6 +1838,13 @@ export default {
   margin: var(--space-sm) 0 0;
   color: var(--muted);
   font-size: var(--text-sm);
+}
+/* #2586 — the load's evidence grade reads as the supporting fact under
+   the partial-load notice, not as a second notice. */
+.okf-step-validate__load-grade {
+  margin: var(--space-xs) 0 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
 }
 .okf-step-validate__dedup-exact {
   display: flex;

@@ -3210,6 +3210,8 @@ export default {
         ok: 'Tout est correct. Rien à corriger.'
       },
       summary: '{clean} sans erreur · {warnings} à vérifier · {blockers} bloquant(s)',
+      summaryPartial:
+        "{clean} sans erreur · {warnings} à vérifier · {blockers} bloquant(s) — l'analyse des doublons proches a été partielle, le nombre de lignes sans erreur peut donc être trop élevé",
       formatter: {
         notReady: "L'outil de formatage arrive dans la Story 4.2b."
       },
@@ -3221,6 +3223,7 @@ export default {
       loadFailed: 'Impossible de charger le rapport de validation.',
       loadPartial:
         "Le rapport de validation n'a pas couvert chaque ligne du dépôt — certaines lignes n'ont jamais été vérifiées.",
+      loadGrade: 'Le rapport a vérifié {loaded} lignes ; le dépôt en compte {eligible} lignes éligibles.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

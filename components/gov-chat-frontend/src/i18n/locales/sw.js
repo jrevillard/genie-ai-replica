@@ -3175,6 +3175,8 @@ export default {
         ok: 'Inaonekana vizuri. Hakuna cha kurekebisha.'
       },
       summary: '{clean} ziko safi · {warnings} zinahitaji ukaguzi · {blockers} zinazuia',
+      summaryPartial:
+        '{clean} ziko safi · {warnings} zinahitaji ukaguzi · {blockers} zinazuia — ukaguzi wa nakala zinazofanana hauku kamili, kwa hivyo idadi ya mistari safi inaweza kuwa kubwa mno',
       formatter: {
         notReady: 'Kipangilio kitaletwa katika Kisa cha 4.2b.'
       },
@@ -3186,6 +3188,7 @@ export default {
       loadFailed: 'Haikuweza kupakia ripoti ya uthibitishaji.',
       loadPartial:
         'Ripoti ya uthibitishaji haikufikilia kila mstari wa kumbukumbu — baadhi ya mistari hawakughaguliwa kamwe.',
+      loadGrade: 'Ripoti imekagua mistari {loaded}; kumbukumbu ina mistari {eligible} inayostahili kukaguliwa.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

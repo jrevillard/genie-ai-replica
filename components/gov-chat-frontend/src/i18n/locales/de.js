@@ -3214,6 +3214,8 @@ export default {
         ok: 'Sieht gut aus. Nichts zu beheben.'
       },
       summary: '{clean} fehlerfrei · {warnings} erfordert Prüfung · {blockers} blockierend',
+      summaryPartial:
+        '{clean} fehlerfrei · {warnings} erfordert Prüfung · {blockers} blockierend — der Vergleich auf nahe Dubletten war unvollständig, die Zahl der fehlerfreien Zeilen kann daher zu hoch sein',
       formatter: {
         notReady: 'Formatierer folgt in Story 4.2b.'
       },
@@ -3225,6 +3227,7 @@ export default {
       loadFailed: 'Der Validierungsbericht konnte nicht geladen werden.',
       loadPartial:
         'Der Validierungsbericht hat nicht jede Zeile des Repositorys abgedeckt — einige Zeilen wurden nie geprüft.',
+      loadGrade: 'Der Bericht hat {loaded} Zeilen geprüft; das Repository enthält {eligible} zu prüfende Zeilen.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

@@ -3130,6 +3130,8 @@ export default {
         ok: 'Em̦m̦an aolep men. Ejjel̦o̦k men in kōm̦m̦ane.'
       },
       summary: '{clean} erreo · {warnings} aikuj etale · {blockers} kabōjrak',
+      summaryPartial:
+        '{clean} erreo · {warnings} aikuj etale · {blockers} kabōjrak — zeera kaŋ ga nda šiŋmaa cha beg a veich, gy shohán naa page mie a goll dy oi ny poss',
       formatter: {
         notReady: 'Ri-kōm̦m̦an enaj itok ilo Bwebwenato 4.2b.'
       },
@@ -3140,6 +3142,7 @@ export default {
       loading: 'Checking the repository…',
       loadFailed: 'Validation reportoo ti looti.',
       loadPartial: 'Validation reportoo ti goll ny aolep page ko — woo ga boori.',
+      loadGrade: 'Validation reportoo ttuk page {loaded}; ta solley {eligible} page dy goll myr.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

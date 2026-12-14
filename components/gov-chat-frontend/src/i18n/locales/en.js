@@ -4458,6 +4458,8 @@ export default {
         ok: 'Looks good. Nothing to fix.'
       },
       summary: '{clean} clean · {warnings} needs review · {blockers} blocking',
+      summaryPartial:
+        '{clean} clean · {warnings} needs review · {blockers} blocking — the near-duplicate check was partial, so the clean count may be too high',
       formatter: {
         notReady: 'Formatter lands in Story 4.2b.'
       },
@@ -4468,6 +4470,7 @@ export default {
       loading: 'Checking the repository…',
       loadFailed: 'Could not load the validation report.',
       loadPartial: 'The validation report did not cover every row of the repository — some rows were never checked.',
+      loadGrade: 'The report checked {loaded} rows; the repository holds {eligible} eligible rows.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

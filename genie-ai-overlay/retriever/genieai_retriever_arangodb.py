@@ -1063,13 +1063,14 @@ class GenieaiArangoRetriever(OpeaComponent):
                 # reach. The OVERRIDE half runs ALWAYS (#2475): an EXPLICIT
                 # field entry wins over the link's analyzers even under
                 # includeAllFields — the shortcut covers only ABSENT entries
-                # — so a wrong override zeroes BM25 rows just the same. The
-                # MISSING-ENTRY half stays behind the includeAllFields gate:
-                # the shortcut genuinely covers absent entries. An EMPTY dict
-                # entry ({}) links the field with the link's analyzers — the
-                # exact shape dataprep writes; a missing entry (without the
-                # flag) inherits the link's analyzers only when it is linked,
-                # which is what the membership check already covers.
+                # — so a wrong override zeroes BM25 rows just the same. An
+                # entry carrying no analyzers of its own (an EMPTY dict {},
+                # the exact shape dataprep writes) links the field with the
+                # link's analyzers — kept safe by the membership check above.
+                # The MISSING-ENTRY half stays behind the includeAllFields
+                # gate: behind the flag the shortcut genuinely covers absent
+                # entries; without it an absent entry leaves the field
+                # UNINDEXED — zero BM25 rows — and is drift.
                 for _field in (ARANGO_TEXT_FIELD, "chunk_labels"):
                     _entry = (link.get("fields") or {}).get(_field)
                     if _entry is None:

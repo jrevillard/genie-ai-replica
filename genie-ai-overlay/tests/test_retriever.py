@@ -1231,6 +1231,20 @@ class TestCheckBm25View:
         mock_logger.warning.assert_called_once()
         assert "text" in mock_logger.warning.call_args[0][0]
 
+    def test_chunk_labels_override_is_drift_even_with_include_all_fields(self):
+        # #2475 review — the same shortcut gap on the SECOND looped field:
+        # the loop must keep walking past a clean first field and still flag
+        # a wrong override on chunk_labels (a loop that stops early would
+        # leave it unchecked behind a green first-field pass).
+        db = _bm25_view_db(
+            _linked_properties(fields={"text": {}, "chunk_labels": {"analyzers": ["text_fr"]}}, include_all_fields=True)
+        )
+        retriever = create_retriever(db_mock=db)
+        with patch("retriever.genieai_retriever_arangodb.logger") as mock_logger:
+            assert retriever._check_bm25_view("GRAPH") is False
+        mock_logger.warning.assert_called_once()
+        assert "chunk_labels" in mock_logger.warning.call_args[0][0]
+
     def test_availability_check_failure_not_cached_so_retries(self):
         # A transient check failure must NOT be cached (otherwise the channel
         # dies silently forever) — but its ERROR is reported once per graph

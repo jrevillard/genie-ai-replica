@@ -340,7 +340,8 @@ def test_viewget_error_carries_the_response_status_path():
         status_text="Not Found",
         raw_body='{"error": true, "errorNum": 32, "errorMessage": "view or graph not found"}',
     )
-    # The HTTP executor populates these from the error body before raising:
+    # arango/connection.py parses the error body and populates these on the
+    # response before the exception is raised:
     resp.error_code = 32
     resp.error_message = "view or graph not found"
     err = exceptions.ViewGetError(resp, Request(method="get", endpoint="/_api/view/missing_graph_BM25_VIEW"))

@@ -3213,7 +3213,7 @@ export default {
       loadFailed: 'Ha e kgone ho jarolla tlaleho ea netefatso.',
       loadPartial:
         'TLaleho ea netefatso e se ha nthoeng lintlha tsa polokelo tsohle — lintlha tse ling tsa polokelo ha li a hlahloa ka sebokeng.',
-      loadGrade: 'E ka {covered} ea {eligible} lintlha.',
+      loadGrade: 'E akaretsa {covered} ea {eligible} lintlha.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

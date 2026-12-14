@@ -3194,7 +3194,7 @@ export default {
       loadFailed: 'Haikuweza kupakia ripoti ya uthibitishaji.',
       loadPartial:
         'Ripoti ya uthibitishaji haikufikilia kila mstari wa kumbukumbu — baadhi ya mistari hawakughaguliwa kamwe.',
-      loadGrade: 'Imesoma mistari {covered} kati ya {eligible}.',
+      loadGrade: 'Imefunika mistari {covered} kati ya {eligible}.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

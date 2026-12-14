@@ -449,6 +449,35 @@ describe('OkfStepValidate — the health verdict follows the score’s source (#
     expect(w.findComponent({ name: 'DsHealthRing' }).props('score')).toBe(100);
     expect(w.find('.ds-health-ring').attributes('aria-label')).toContain('Health: 100 percent');
   });
+
+  it('keeps the verdict across a refresh (the metrics are not cleared mid-flight)', async () => {
+    // The refresh keeps the old report until the new one arrives, and the
+    // verdict reads the same field: clearing the metrics at the start of a
+    // refresh would transiently collapse a verdict the panel is about to
+    // re-establish — after every repair click, every prune, every rescan.
+    const metrics = { concept_count: 10, conformance_issue_count: 0, stale_concept_count: 0 };
+    let gate = null;
+    const { w } = mountValidate({
+      'okf/fetchRepoMetrics': () => ({ ok: true, metrics }),
+      'okf/fetchValidation': () =>
+        gate
+          ? new Promise((resolve) => gate.push(resolve))
+          : Promise.resolve({ ok: true, report: { ...reportWith([]), near_dup_complete: false } })
+    });
+    await settle(w);
+    // the metrics carry the score: a partial report does not mute them
+    expect(w.find('.ds-health-ring__bar--muted').exists()).toBe(false);
+    // a second refresh that has not answered yet must not collapse the verdict
+    gate = [];
+    const pending = w.vm.refresh();
+    await w.vm.$nextTick();
+    expect(w.find('.ds-health-ring__bar--muted').exists()).toBe(false);
+    expect(w.findComponent({ name: 'DsHealthRing' }).props('score')).toBe(100);
+    gate.forEach((resolve) => resolve({ ok: true, report: { ...reportWith([]), near_dup_complete: false } }));
+    await pending;
+    await settle(w);
+    expect(w.find('.ds-health-ring__bar--muted').exists()).toBe(false);
+  });
 });
 
 describe('OkfStepValidate — the load’s evidence grade (#2586)', () => {

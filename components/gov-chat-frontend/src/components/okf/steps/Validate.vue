@@ -932,7 +932,11 @@ export default {
     async refresh() {
       this.loading = true;
       this.loadError = null;
-      this.repoMetrics = null;
+      // The metrics are NOT cleared here: the report keeps its old value
+      // until the new one arrives, and the verdict reads the same field —
+      // clearing it mid-refresh would transiently collapse a verdict the
+      // panel is about to re-establish. The assignment below covers both
+      // outcomes (the new metrics, or null on a failed fetch).
       const repoId = this.draft && this.draft.repo_id;
       if (!repoId) {
         this.loading = false;

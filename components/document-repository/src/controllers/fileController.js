@@ -1478,8 +1478,11 @@ class FileController {
   // Single-file ingest keeps its immediate-429 contract (the UI tells the
   // operator to wait; a one-file submit should not hang on a long holdout).
   _ingestBusyAttempts() {
+    // Clamped BOTH ways: a typo'd 999999 in .env would otherwise turn the
+    // batch handler into an unbounded retry stream (the 30s delay cap bounds
+    // each wait, not the count). 20 retries ≈ 8.5 min worst case per file.
     const n = parseInt(process.env.DOC_REPO_INGEST_BUSY_RETRIES, 10);
-    return Number.isInteger(n) && n >= 0 ? n : 5;
+    return Number.isInteger(n) && n >= 0 && n <= 20 ? n : 5;
   }
 
   _ingestBusyBaseMs() {
@@ -1487,12 +1490,22 @@ class FileController {
     return Number.isInteger(n) && n >= 0 ? n : 2000;
   }
 
+  _ingestBusyBudgetMs() {
+    // The batch's TOTAL busy-wait budget (all files, one clock). The Kong
+    // files-route read timeout is 60s and the handler sends nothing until the
+    // whole batch resolves — so the budget (45s default) is what keeps the
+    // worst-case batch inside the gateway window instead of surfacing a Kong
+    // 504 that erases every row's result (#1944's okf-import lesson).
+    const n = parseInt(process.env.DOC_REPO_INGEST_BUSY_BUDGET_MS, 10);
+    return Number.isInteger(n) && n >= 0 ? n : 45000;
+  }
+
   /** Injectable sleep — tests stub this; production waits the real delay. */
   _sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
-  async _ingestFileByIdWithBusyRetry(fileId, chunkOverlap) {
+  async _ingestFileByIdWithBusyRetry(fileId, chunkOverlap, busyState) {
     const maxRetries = this._ingestBusyAttempts();
     const baseMs = this._ingestBusyBaseMs();
     let attempt = 0;
@@ -1502,11 +1515,15 @@ class FileController {
         return attempt > 0 ? { ...result, busyRetries: attempt } : result;
       } catch (err) {
         const busy = err && err.response && err.response.status === 429;
-        if (!busy || attempt >= maxRetries) {
-          if (busy && attempt > 0) err.busyRetries = attempt;
+        // Provenance even at 0 retries: a busy row must stay distinguishable
+        // from any other failure row when the deployer pins retries to 0.
+        if (busy) err.busyRetries = attempt;
+        const delay = Math.min(baseMs * Math.pow(2, attempt), 30000);
+        const overBudget = busyState && Date.now() - busyState.start + delay > busyState.budgetMs;
+        if (!busy || attempt >= maxRetries || overBudget) {
+          if (busy && overBudget && attempt > 0) err.busyBudgetExhausted = true;
           throw err;
         }
-        const delay = Math.min(baseMs * Math.pow(2, attempt), 30000);
         attempt += 1;
         logger.warn(
           `[FILE-CONTROLLER] dataprep busy (429) for ${fileId} — retry ${attempt}/${maxRetries} in ${delay}ms (#1019)`
@@ -1813,9 +1830,13 @@ class FileController {
       // that-cannot-coerce. Reading from req.body bypassed that contract.
       const batchOverlap = Number.isInteger(validatedOverlap) ? validatedOverlap : undefined;
       const results = [];
+      // ONE budget clock for the whole batch (#1019 / Kong 60s read cut): the
+      // handler sends nothing until every row resolves, so the budget bounds
+      // the total busy-wait, not just a single file's.
+      const busyState = { start: Date.now(), budgetMs: this._ingestBusyBudgetMs() };
       for (const fileId of fileIds) {
         try {
-          const result = await this._ingestFileByIdWithBusyRetry(fileId, batchOverlap);
+          const result = await this._ingestFileByIdWithBusyRetry(fileId, batchOverlap, busyState);
           results.push({ fileId, ...result });
         } catch (error) {
           // A duplicate (dataprep's 409 idempotency guard) is not an ingest
@@ -1830,7 +1851,8 @@ class FileController {
                   fileId,
                   success: false,
                   error: error.message,
-                  ...(error.busyRetries != null ? { busyRetries: error.busyRetries } : {})
+                  ...(error.busyRetries != null ? { busyRetries: error.busyRetries } : {}),
+                  ...(error.busyBudgetExhausted ? { busyBudgetExhausted: true } : {})
                 }
           );
         }

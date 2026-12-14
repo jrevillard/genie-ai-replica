@@ -180,10 +180,13 @@ max_cosine, proposal}` — where `max_cosine` is always MEASURED (the run's reco
 - **A batch ingest no longer reports failures just because dataprep was busy** (#1019). Submitting
   several files at once while an ingest was running used to fail every file after the first with a
   dataprep 429 — the files were healthy, the machine was busy. The batch handler now retries a busy
-  submission with exponential backoff (2s doubling, 30s cap, 5 attempts by default — both tunable
-  via `DOC_REPO_INGEST_BUSY_RETRIES` / `DOC_REPO_INGEST_BUSY_BASE_MS`), logs each retry to the
+  submission with exponential backoff (2s doubling, 30s cap, 5 attempts by default — tunable via
+  `DOC_REPO_INGEST_BUSY_RETRIES` / `DOC_REPO_INGEST_BUSY_BASE_MS`, under a whole-batch 45s busy-wait
+  budget — `DOC_REPO_INGEST_BUSY_BUDGET_MS` — that keeps the request inside the gateway's read
+  timeout), logs each retry to the
   ingestion log, and reports the retry count per row (`busyRetries`). A row still busy after the
-  last attempt reports the 429 with its count; the file stays Pending either way. Single-file
+  last attempt reports the 429 with its count; the file stays Pending (a degraded file whose clear
+  already retracted it ends Retracted, as before). Single-file
   ingest keeps its immediate-429 contract.
 - **The sidebar folders panel's conversation rows can no longer inherit a retired row's state** (#382).
   The rows rendered with no key at all, so when the filtered list changed composition (a search

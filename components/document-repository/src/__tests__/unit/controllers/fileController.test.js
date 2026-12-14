@@ -732,6 +732,7 @@ describe('fileController', () => {
       beforeEach(() => {
         process.env.DOC_REPO_INGEST_BUSY_RETRIES = '3';
         process.env.DOC_REPO_INGEST_BUSY_BASE_MS = '2000';
+        delete process.env.DOC_REPO_INGEST_BUSY_BUDGET_MS;
         jest.spyOn(fileController, '_sleep').mockResolvedValue();
       });
 
@@ -800,6 +801,44 @@ describe('fileController', () => {
         expect(res.json).toHaveBeenCalledWith(
           expect.objectContaining({
             results: expect.arrayContaining([expect.objectContaining({ fileId: 'f1', success: false, error: 'boom' })])
+          })
+        );
+      });
+
+      it('stops retrying once the BATCH budget is spent: the gateway cut is never hit', async () => {
+        // REAL sleeps — the budget reads the wall clock, so a stubbed sleep
+        // would never advance it. 50ms base, 60ms budget (margins far wider
+        // than any scheduler jitter): f1's first retry (~50ms in) still fits,
+        // its second wait (~150ms cumulative) does not; f2 starts with the
+        // budget spent and gets no retry at all.
+        process.env.DOC_REPO_INGEST_BUSY_BUDGET_MS = '60';
+        process.env.DOC_REPO_INGEST_BUSY_BASE_MS = '50';
+        fileController._sleep.mockImplementation((ms) => new Promise((r) => setTimeout(r, ms)));
+        let calls = 0;
+        jest.spyOn(fileController, '_ingestFileById').mockImplementation(async () => {
+          calls += 1;
+          throw busy429();
+        });
+
+        await fileController.ingestMultipleFiles(req, res);
+
+        // f1: initial + 1 retry; f2: initial only (budget spent by f1)
+        expect(calls).toBe(3);
+        expect(res.json).toHaveBeenCalledWith(
+          expect.objectContaining({
+            results: expect.arrayContaining([
+              expect.objectContaining({
+                fileId: 'f1',
+                success: false,
+                busyRetries: 1,
+                busyBudgetExhausted: true
+              }),
+              expect.objectContaining({
+                fileId: 'f2',
+                success: false,
+                busyRetries: 0
+              })
+            ])
           })
         );
       });

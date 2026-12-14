@@ -19,22 +19,20 @@ class ApiOkfConceptsResolveReposPostRequest {
   List<ApiOkfConceptsResolveReposPostRequestPairsInner> pairs;
 
   @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is ApiOkfConceptsResolveReposPostRequest &&
-          _deepEquality.equals(other.pairs, pairs);
+  bool operator ==(Object other) => identical(this, other) || other is ApiOkfConceptsResolveReposPostRequest &&
+    _deepEquality.equals(other.pairs, pairs);
 
   @override
   int get hashCode =>
-      // ignore: unnecessary_parenthesis
-      (pairs.hashCode);
+    // ignore: unnecessary_parenthesis
+    (pairs.hashCode);
 
   @override
   String toString() => 'ApiOkfConceptsResolveReposPostRequest[pairs=$pairs]';
 
   Map<String, dynamic> toJson() {
     final json = <String, dynamic>{};
-    json[r'pairs'] = this.pairs;
+      json[r'pairs'] = this.pairs;
     return json;
   }
 
@@ -49,25 +47,19 @@ class ApiOkfConceptsResolveReposPostRequest {
       // Note 1: the values aren't checked for validity beyond being non-null.
       // Note 2: this code is stripped in release mode!
       assert(() {
-        assert(json.containsKey(r'pairs'),
-            'Required key "ApiOkfConceptsResolveReposPostRequest[pairs]" is missing from JSON.');
-        assert(json[r'pairs'] != null,
-            'Required key "ApiOkfConceptsResolveReposPostRequest[pairs]" has a null value in JSON.');
+        assert(json.containsKey(r'pairs'), 'Required key "ApiOkfConceptsResolveReposPostRequest[pairs]" is missing from JSON.');
+        assert(json[r'pairs'] != null, 'Required key "ApiOkfConceptsResolveReposPostRequest[pairs]" has a null value in JSON.');
         return true;
       }());
 
       return ApiOkfConceptsResolveReposPostRequest(
-        pairs: ApiOkfConceptsResolveReposPostRequestPairsInner.listFromJson(
-            json[r'pairs']),
+        pairs: ApiOkfConceptsResolveReposPostRequestPairsInner.listFromJson(json[r'pairs']),
       );
     }
     return null;
   }
 
-  static List<ApiOkfConceptsResolveReposPostRequest> listFromJson(
-    dynamic json, {
-    bool growable = false,
-  }) {
+  static List<ApiOkfConceptsResolveReposPostRequest> listFromJson(dynamic json, {bool growable = false,}) {
     final result = <ApiOkfConceptsResolveReposPostRequest>[];
     if (json is List && json.isNotEmpty) {
       for (final row in json) {
@@ -80,14 +72,12 @@ class ApiOkfConceptsResolveReposPostRequest {
     return result.toList(growable: growable);
   }
 
-  static Map<String, ApiOkfConceptsResolveReposPostRequest> mapFromJson(
-      dynamic json) {
+  static Map<String, ApiOkfConceptsResolveReposPostRequest> mapFromJson(dynamic json) {
     final map = <String, ApiOkfConceptsResolveReposPostRequest>{};
     if (json is Map && json.isNotEmpty) {
       json = json.cast<String, dynamic>(); // ignore: parameter_assignments
       for (final entry in json.entries) {
-        final value =
-            ApiOkfConceptsResolveReposPostRequest.fromJson(entry.value);
+        final value = ApiOkfConceptsResolveReposPostRequest.fromJson(entry.value);
         if (value != null) {
           map[entry.key] = value;
         }
@@ -97,20 +87,13 @@ class ApiOkfConceptsResolveReposPostRequest {
   }
 
   // maps a json object with a list of ApiOkfConceptsResolveReposPostRequest-objects as value to a dart map
-  static Map<String, List<ApiOkfConceptsResolveReposPostRequest>>
-      mapListFromJson(
-    dynamic json, {
-    bool growable = false,
-  }) {
+  static Map<String, List<ApiOkfConceptsResolveReposPostRequest>> mapListFromJson(dynamic json, {bool growable = false,}) {
     final map = <String, List<ApiOkfConceptsResolveReposPostRequest>>{};
     if (json is Map && json.isNotEmpty) {
       // ignore: parameter_assignments
       json = json.cast<String, dynamic>();
       for (final entry in json.entries) {
-        map[entry.key] = ApiOkfConceptsResolveReposPostRequest.listFromJson(
-          entry.value,
-          growable: growable,
-        );
+        map[entry.key] = ApiOkfConceptsResolveReposPostRequest.listFromJson(entry.value, growable: growable,);
       }
     }
     return map;
@@ -121,3 +104,4 @@ class ApiOkfConceptsResolveReposPostRequest {
     'pairs',
   };
 }
+

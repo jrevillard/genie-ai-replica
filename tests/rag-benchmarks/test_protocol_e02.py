@@ -533,14 +533,44 @@ def test_e02_the_census_separates_the_answered_rows_from_the_ok_rows():
     assert sum(record["B"]["n_ok_rows"] for record in per_class.values()) == surface["n_ok_rows"] == 2
 
 
+def test_e02_m3_b_reads_the_abstention_fact_the_counter_metrics_layer_names():
+    """The M-3 B surface's abstention tallies read the counter-metrics
+    layer's own abstention fact, not the flag alone — ONE abstention
+    vocabulary across the report: a row whose abstention is recorded only
+    through ``abstention_reason`` is ``n_abstained`` (CM-3's fact calls it
+    abstained), a row whose flag says False is ``n_not_abstained`` even when
+    a reason rides beside it, and the signed abstention rates read the same
+    fact. The same name never carries two memberships in one report (#2654)."""
+    b_rows = _b_rows()
+    # c1 (multi_hop): a reason-only abstention — no ``abstained`` flag.
+    b_rows["c1"] = {
+        "case_id": "c1",
+        "status": "ok",
+        "answer": "the fixed pipeline answered",
+        "abstention_reason": "no_documents_retrieved",
+        "source_documents": ["doc-1"],
+        "wall_ms": 100.0,
+    }
+    # c2 (unanswerable): the flag says False, a reason rides beside it.
+    b_rows["c2"] = dict(b_rows["c2"], abstained=False)
+    report = _report(b_rows=b_rows)
+    values = report["dimensions"]["M-3"]["B"]["values"]
+    assert values["n_abstained"] == 1
+    assert values["n_not_abstained"] == 1
+    # The signed rates read the same fact: c2 is the unanswerable class and
+    # did NOT abstain; c1 is the answerable class and DID.
+    assert values["unanswerable_honest_abstention_rate"] == 0.0
+    assert values["excessive_abstention_rate"] == 1.0
+
+
 def test_e02_the_census_names_the_terminal_state_the_counter_metrics_layer_names():
     """The census's abstention reads the counter-metrics layer's own
     abstention fact, not the ``abstained`` flag alone: a row whose abstention
     is recorded only through ``abstention_reason`` is ABSTAINED (CM-3's
-    ``_abstention_fact`` calls it abstained), and a row whose flag says False
+    ``abstention_fact`` calls it abstained), and a row whose flag says False
     is ANSWERED even when a reason rides beside it. A row lands in a terminal
     bucket on every shape — never in ``n_ok_rows`` alone (#2654)."""
-    from protocol.counter_metrics import _abstention_fact
+    from protocol.counter_metrics import abstention_fact
 
     b_rows = _b_rows()
     # The reason-only shape: no ``abstained`` flag, an abstention reason.
@@ -552,10 +582,10 @@ def test_e02_the_census_names_the_terminal_state_the_counter_metrics_layer_names
         "source_documents": ["doc-1"],
         "wall_ms": 100.0,
     }
-    assert _abstention_fact(b_rows["c1"]) is True
+    assert abstention_fact(b_rows["c1"]) is True
     # The flag-False shape: the flag says False, a reason rides beside it.
     b_rows["c2"] = dict(b_rows["c2"], abstained=False)
-    assert _abstention_fact(b_rows["c2"]) is False
+    assert abstention_fact(b_rows["c2"]) is False
     report = _report(b_rows=b_rows)
     per_class = report["gains"]["per_class"]
     # c1 is the multi_hop class: CM-3's fact says abstained, so the census

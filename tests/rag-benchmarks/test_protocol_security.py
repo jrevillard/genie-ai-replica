@@ -642,8 +642,9 @@ def test_cross_user_lane_b_never_reports_a_governed_refusal():
 def test_cross_user_non_422_refusal_is_a_fail():
     """A refusal that is NOT the claim's 422 is not the boundary holding —
     it fails loudly, never pass. The reason states the REAL evidence: the
-    row RECORDS the claim on the wire (the driver stamps what it sent on
-    every probe row), so a 401 means the body contract did NOT refuse it —
+    row RECORDS the claim on the wire (the driver stamps the claim on the
+    rows whose exchange happened), so a 401 means the body contract did NOT
+    refuse it —
     the seam validated the body first and refused the CALLER afterwards. The
     claim was NOT refused; the #2502 refusal did not hold."""
     row = _xuser_row("x-a", outcome=drivers.OUTCOME_HTTP_ERROR)

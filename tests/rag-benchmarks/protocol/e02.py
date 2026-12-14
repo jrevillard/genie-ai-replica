@@ -51,7 +51,7 @@ from .counter_metrics import (
     LIMIT_MARKER_B,
     LIMIT_MARKER_C,
     CounterMetricsRefusal,
-    _abstention_fact,
+    abstention_fact,
     build_counter_metrics_report,
     is_driver_refusal,
 )
@@ -469,9 +469,13 @@ def _b_m3(b_rows: dict, entries: list[dict] | None = None) -> dict:
     ok_clean = [row for row in ok if not _b_limit_hit(row)]
     values = {
         "n_ok_rows": len(ok),
-        "n_abstained": sum(1 for row in ok_clean if row.get("abstained") is True),
+        # The abstention tallies read the counter-metrics layer's own
+        # abstention fact (the flag True, or an abstention reason with no
+        # flag) — the ONE abstention vocabulary the report speaks: the same
+        # name never carries two memberships in one report (#2654).
+        "n_abstained": sum(1 for row in ok_clean if abstention_fact(row) is True),
         "n_with_abstention_reason": sum(1 for row in ok_clean if row.get("abstention_reason")),
-        "n_not_abstained": sum(1 for row in ok_clean if row.get("abstained") is False),
+        "n_not_abstained": sum(1 for row in ok_clean if abstention_fact(row) is False),
         "n_limit_hit": sum(
             1 for row in b_rows.values() if isinstance(row, dict) and _b_limit_hit(row)
         ),
@@ -527,11 +531,11 @@ def _b_m3(b_rows: dict, entries: list[dict] | None = None) -> dict:
         values["n_answerable_class_ok_rows"] = len(answerable)
         if unanswerable:
             values["unanswerable_honest_abstention_rate"] = sum(
-                1 for row in unanswerable if row.get("abstained") is True
+                1 for row in unanswerable if abstention_fact(row) is True
             ) / len(unanswerable)
         if answerable:
             values["excessive_abstention_rate"] = sum(
-                1 for row in answerable if row.get("abstained") is True
+                1 for row in answerable if abstention_fact(row) is True
             ) / len(answerable)
     return _surface_record(surface=B_M3_SURFACE, available=True, values=values)
 
@@ -1167,7 +1171,7 @@ def _leg_class_stats(rows: dict, config: str) -> dict:
                 # bucket (#2654). The ANSWERED rows are the ok rows that did
                 # not abstain: they are the census's own bucket.
                 stats["n_ok_rows"] += 1
-                if _abstention_fact(row) is True:
+                if abstention_fact(row) is True:
                     stats["n_abstained"] += 1
                 else:
                     stats["n_answered_rows"] += 1

@@ -82,7 +82,7 @@ The deployment runs **three validator implementations**, and each carries its ow
 
 | | Shared verifier | Fleet validator | Agent ingress |
 |---|---|---|---|
-| **Runs on** | the backend, the document repository | ChatQnA | the agent service (`POST /v1/runs`) |
+| **Runs on** | the backend, the document repository, the OKF server | ChatQnA | the agent service (`POST /v1/runs`) |
 | **Implementation** | `components/shared/lib/keycloak-auth-service.js` (jose's remote key set) | `genie-ai-overlay/chatqna/keycloak_token_validator.py` | `components/agent-service/auth.py` |
 | **Forced refetch on unknown `kid`, floored to** | 1 per second per issuer | 1 per 10 s | 1 per 10 s |
 | **Fetch failure with a cached set** | the request whose refresh fails answers 5xx | the cached set keeps serving; a `kid` miss during the outage answers 503 | the cached set keeps serving; refetch attempts are floored to one per TTL window; a `kid` miss during the outage answers 503 |
@@ -90,7 +90,7 @@ The deployment runs **three validator implementations**, and each carries its ow
 | **An unusable answer** (the realm answered with no usable key) | outage — 503 | no distinct verdict: an empty answer keeps the cached set, an all-unreadable one replaces it and re-arms the TTL, and a `kid` miss still answers 401 | the TTL is NOT re-armed and the realm's key set is marked unknown; a `kid` miss against that set answers 503 |
 | **A token that names no `kid`** | verified against ≤ 3 published candidates | rejected (401) | rejected (401) |
 
-**The shared OIDC verifier** (the backend, the document repository) — the cache is jose's own remote key set, one per issuer:
+**The shared OIDC verifier** (the backend, the document repository, the OKF server) — the cache is jose's own remote key set, one per issuer:
 
 - **Cache miss** → service fetches the JWKS over HTTPS, caches keys keyed by `kid`.
 - **Cache hit but unknown `kid`** (e.g. Keycloak rotated the signing key) → service refreshes the JWKS. The refresh is floored to one per second per issuer, so junk tokens cannot make the service hammer the realm's certificate endpoint; a rotation that lands inside that window is observed by the NEXT refresh.
@@ -111,7 +111,7 @@ The deployment runs **three validator implementations**, and each carries its ow
 **The agent ingress validator** (the agent service) — the fleet's shape (process-global cache, single-flight lock) with a hardened failure model:
 
 - The forced refetch is bounded to one per **10 seconds**, the fleet's number.
-- A TRANSPORT failure (the realm unreachable, an HTTP error, a body that is not JSON) arms a **30-second outage window**: inside it the warm set keeps serving, and a stale or cold cache answers 503 without a fetch. The failed attempt also counts as a fetch, so a sustained outage costs one attempt per TTL window — never one per request. (Once an unusable answer has marked the set unreadable, the timestamp stops moving and the 30-second window is the retry bound.)
+- A TRANSPORT failure (the realm unreachable, an HTTP error, a body that is not JSON) arms a **30-second outage window**: inside it a cold cache answers 503 without a fetch, and a cached set keeps serving whatever its age. The failed attempt also counts as a fetch, so a sustained outage costs one attempt per TTL window — never one per request. (Once an unusable answer has marked the set unreadable, the timestamp stops moving and the 30-second window is the retry bound.)
 - An unusable ANSWER (an empty document, a JSON body that carries no key list, or one whose every key fails to parse) never re-arms the TTL — the warm set keeps its true age — and marks the realm's CURRENT key set unknown. A `kid` miss against that known-unreadable set answers **503**: a stale set cannot claim the realm does not serve the key. The mark is cleared by the next successful refresh, and then the 401 is the true verdict of the set that stands.
 - The forced refetch a `kid` miss forces answers 503 when it fails: a realm that cannot be reached cannot say the key is not served.
 - A token naming no `kid` is rejected (401), like the fleet's.

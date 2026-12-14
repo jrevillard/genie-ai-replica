@@ -16,27 +16,11 @@ const healthRoutes = require('./routes/health-routes');
 const okfRoutes = require('./routes/okf-routes');
 const internalRoutes = require('./routes/internal-routes');
 const errorHandler = require('./middleware/error-handler');
-
-/** The authorization derivation — the path the surface limit exempts. */
-const DERIVATION_PATH = '/api/okf/authz/graphs';
-
-/**
- * Is this request the authorization derivation?
- *
- * The exemption is narrow on purpose. The JSON body reader is mounted
- * BEFORE the authentication, so a body on an unbounded path costs a full
- * read and parse before the 401 — an unbounded path that accepts a body is
- * a free denial of service. The derivation is a bodyless GET, so the
- * exemption covers exactly that: never a request that carries a body, and
- * never another method.
- */
-function isDerivationRequest(req) {
-  if (req.method !== 'GET') return false;
-  if (req.path !== DERIVATION_PATH && req.path !== `${DERIVATION_PATH}/`) return false;
-  if (req.headers['transfer-encoding']) return false;
-  const length = Number(req.headers['content-length'] || 0);
-  return !(length > 0);
-}
+// The derivation's own budget (#2629) lives in its middleware module — it
+// is mounted on the ROUTE (after the authentication, keyed on the verified
+// subject), and this file only needs its exemption predicate for the
+// surface limit's skip below.
+const { isDerivationRequest } = require('./middleware/derivation-rate-limit');
 
 /**
  * Create an isolated Express app (createApp pattern for testability).
@@ -69,8 +53,10 @@ function createApp() {
   // once per agent run, and in-cluster every caller shares ONE bucket
   // (the proxy's address), so a global budget turned a fleet-scale run
   // into REFUSED RUNS — the consumer fails closed. The derivation is a
-  // memoized read: it carries no budget of its own, and the ceiling it
-  // sustains is what the ADR's acceptance probe measures (see
+  // memoized read: the budget it answers to is its OWN dedicated one
+  // (#2629, middleware/derivation-rate-limit.js — mounted on the route,
+  // after the authentication, keyed on the verified subject), and the
+  // ceiling it sustains is what the ADR's acceptance probe measures (see
   // scripts/acceptance/probe_okf_authz_qps.py — its numbers are ONE
   // pod's, not the deployment's).
   app.use(

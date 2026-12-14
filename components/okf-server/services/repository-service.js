@@ -27,6 +27,9 @@ const { workingGraphName } = require('./graph-lifecycle-service');
 // #2202 — the availability verdict the repository card carries, so the
 // panel renders the server's own answer instead of re-deriving one.
 const availabilityService = require('./ragas-availability-service');
+// #2625 — the shared lease vocabulary: the CONVERSION lease is stripped
+// with the same rule every other lease-bearing surface uses.
+const runLease = require('../lib/run-lease');
 // The naming SSOT (issue #1774): intentName is THE rule for "is this a
 // name?" — a string of only spaces is no name. The convert endpoints already
 // apply it; the write boundary applies it to every repository name.
@@ -145,7 +148,11 @@ class RepoError extends Error {
 /** Strip Arango internals; repo_id already carries identity (it IS _key). */
 function toResponse(doc) {
   if (!doc) return null;
-  const out = { ...doc };
+  // #2625 — the CONVERSION lease is stripped by the SHARED vocabulary (the
+  // same rule every other lease-bearing surface uses): the lease is
+  // internal — it names the instance that holds the conversion, and the
+  // instance id has no business leaving the host.
+  const out = runLease.stripLease({ ...doc }, runLease.LEASE_FIELD.CONVERSION);
   delete out._id;
   delete out._rev;
   delete out._key;
@@ -161,11 +168,8 @@ function toResponse(doc) {
   // run (the container id). It is the service's own liveness signal, not the
   // caller's business, and the instance id has no business leaving the host.
   delete out.topic_links_heartbeat;
-  // #2482 — the CONVERSION lease is internal too (the same rule: the
-  // instance id has no business leaving the host), and so is the ACCESS
-  // VERSION — the server-side cache stamp that tells the replicas the
-  // access state moved. Neither is the caller's business.
-  delete out.conversion_liveness;
+  // #2482 — so is the ACCESS VERSION — the server-side cache stamp that
+  // tells the replicas the access state moved. Not the caller's business.
   delete out.access_version;
   return out;
 }
@@ -193,6 +197,9 @@ const SUMMARY_FIELDS = [
   'ingested_graph_name',
   'studio_step',
   'conversion',
+  // The CONVERSION lease is NOT projected: the read path's self-heal is
+  // self-sufficient (it judges the records with its own statement, not
+  // with the documents the read returned), so no list row needs the lease.
   'rag_ingestion',
   'rag_drain_active',
   // #2438: the publish banner's repository inputs. PiiReviewSummary reads
@@ -219,6 +226,11 @@ function toSummary(doc) {
   for (const k of SUMMARY_FIELDS) {
     if (doc[k] !== undefined) out[k] = doc[k];
   }
+  // The CONVERSION lease is internal and never leaves the server (the same
+  // rule toResponse applies to the full document). The projection does not
+  // carry it any more; the delete is the belt to that braces. The field's
+  // name comes from the vocabulary, so the belt and the braces cannot drift.
+  delete out[runLease.LEASE_FIELD.CONVERSION];
   if (out.head) {
     // #2191 (live-measured on the first deploy): `head` carried the whole
     // computed head — per_field alone is ~143 KB and the embedding vector
@@ -243,6 +255,30 @@ function toSummary(doc) {
 
 function encodeCursor(created_at, repo_id) {
   return Buffer.from(JSON.stringify({ ts: created_at, id: repo_id })).toString('base64url');
+}
+
+/**
+ * The READ-PATH self-heal (#2554) — close the conversion records whose
+ * holder is gone, on the read that finds them.
+ *
+ * The conversion service owns the lease and the close (it owns the record's
+ * vocabulary and the lease's rules), so the read path asks it to heal. The
+ * import is LAZY: the conversion service imports the ingestion service,
+ * which imports THIS one (the documents path writes the same conversion
+ * record), and a module-load cycle would leave one of the two holding an
+ * unfinished export.
+ *
+ * FAIL-SOFT: a read must not fail because the self-heal could not run —
+ * the repository is already fetched, and the strand is closed by the next
+ * read or by the sweep either way.
+ */
+async function healStrandedConversions() {
+  try {
+    const crawlConversion = require('./crawl-conversion-service');
+    await crawlConversion.healStrandedConversions();
+  } catch (err) {
+    logger.warn('Conversion self-heal failed (non-fatal) — the next read retries it', { error: err.message });
+  }
 }
 
 /**
@@ -717,6 +753,12 @@ async function list({ domain, authz, cursor, limit, projection } = {}) {
     // pattern (internal-controller KEEP, ingestWorker CLAIM_KEEP_FIELDS)
     // projects in AQL. One allowlist serves both the RETURN and the
     // Node-side toSummary (the enrichers run after either shape).
+    // #2554 — the READ-PATH self-heal, BEFORE the page is fetched: the
+    // row the caller receives then carries the closed record. The heal is
+    // bounded (one pass per freshness window per process) and fail-soft,
+    // so a list is never delayed by it for long and never fails because
+    // of it.
+    await healStrandedConversions();
     const returnClause = projection === 'summary' ? aql`RETURN KEEP(d, ${SUMMARY_FIELDS})` : aql`RETURN d`;
     const query = aql`
       FOR d IN ${db.collection(COLLECTION)}
@@ -856,6 +898,12 @@ async function getById(repo_id, { domain, authz, lean = false } = {}) {
     span.setAttribute('okf.repo_id', repo_id);
     span.setAttribute('okf.lean', lean);
     assertAuthzSet(authz);
+    // #2554 — the READ-PATH self-heal: a conversion record whose holder is
+    // gone is closed on the read that finds it (the read that shows the
+    // card), so the strand does not wait for the next sweep. It runs
+    // BEFORE the document is fetched, so the response carries the closed
+    // record.
+    await healStrandedConversions();
     const db = await getDb();
     let doc;
     try {
@@ -1567,6 +1615,10 @@ module.exports = {
   remove,
   frontmatterHistory,
   revertFrontmatter,
+  // #2554 — the READ-PATH self-heal: the list route calls it BEFORE the
+  // catalogue's marker is computed, so a stranded conversion closes on the
+  // poll that would otherwise answer 304 with the card still spinning.
+  healStrandedConversions,
   RepoError,
   LIFECYCLE_STATES
 };

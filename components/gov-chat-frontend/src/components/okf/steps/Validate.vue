@@ -27,7 +27,7 @@
     </p>
     <div class="okf-step-validate__health">
       <DsHealthRing
-        :score="healthScore"
+        :score="healthRingScore"
         :state="healthState"
         :size="'lg'"
         :show-label="!partialReport"
@@ -744,6 +744,12 @@ export default {
     // a confident one.
     healthState() {
       return this.partialReport ? 'muted' : null;
+    },
+    // #2566 — while the report is partial the score is an upper bound, not
+    // a measurement: the ring draws no fill, so no channel presents it as
+    // the repository's health.
+    healthRingScore() {
+      return this.partialReport ? 0 : this.healthScore;
     },
     // #2566 — the panel carries no verdict while the report is partial.
     // Two partialities, one rule: a capped near-dup scan and a partial

@@ -181,6 +181,13 @@ describe('OkfStepValidate — the partial load (#2203)', () => {
     expect(w.text()).toContain('did not cover every row of the repository');
     expect(w.find('[data-test-id="okf-validate-near-dup-partial"]').exists()).toBe(true);
     expect(w.find('[data-test-id="okf-validate-load-partial"]').exists()).toBe(false);
+    // The summary line names the cause that changed the count's BASE: with
+    // both partialities true the clean count is taken over the rows the
+    // report read, so the load is the cause the line must name.
+    expect(w.text()).toContain(
+      "the report read only some of the repository's rows, so the counts cover those rows only"
+    );
+    expect(w.text()).not.toContain('the near-duplicate check was partial, so near-duplicate issues may be missing');
   });
 
   it('shows the partial notice beside the issues when there are some', async () => {
@@ -292,6 +299,8 @@ describe('OkfStepValidate — the capped near-dup scan is not a clean whole (#25
     expect(w.find('.ds-health-ring__bar--muted').exists()).toBe(true);
     // the score carries no verdict, so no percentage is shown
     expect(w.find('.ds-health-ring__label').exists()).toBe(false);
+    // and no channel draws it: the ring is empty, not "almost full"
+    expect(w.findComponent({ name: 'DsHealthRing' }).props('score')).toBe(0);
     // the screen-reader text says WHY the score carries no verdict
     expect(w.find('.ds-health-ring').attributes('aria-label')).toContain('Health: not established');
     expect(w.find('.ds-health-ring').attributes('aria-label')).toContain(

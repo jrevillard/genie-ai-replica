@@ -315,15 +315,14 @@ class CpuTranslateBackend {
             }
           });
         } catch (err) {
-          // The hand-off CAN throw: a worker that died so hard its port
-          // closed before this process's exit handler ran (the exit event
-          // lands on a later turn, so the readiness check above still
-          // passes), or a payload the structured clone refuses. When it
-          // does, the promise rejects and the `finally` clears the timer —
-          // the one path that would otherwise have purged this entry — so
-          // the failed hand-off deletes the entry it captured (#2696), the
-          // same discipline the timeout has (it deletes the entry it
-          // refuses).
+          // The hand-off CAN throw: a payload the structured clone refuses
+          // is the one synchronous throw this call makes — a worker that
+          // died discards the message silently instead (the undrained
+          // callers that leaves are #2739). When it throws, the promise
+          // rejects and the `finally` clears the timer — the one path that
+          // would otherwise have purged this entry — so the failed hand-off
+          // deletes the entry it captured (#2696), the same discipline the
+          // timeout has (it deletes the entry it refuses).
           this.messageQueue.delete(messageId);
           throw err;
         }

@@ -328,14 +328,14 @@ describe('CpuTranslateBackend', () => {
     });
 
     it('a failed hand-off leaves no queue entry behind (#2696)', async () => {
-      // The postMessage hand-off can throw — a worker that died so hard its
-      // port closed before the exit handler ran, or a payload the structured
-      // clone refuses. When it does, the promise rejects and the finally
-      // clears the timer — the one path that would otherwise have purged the
-      // entry written just before the call. A failed hand-off must delete
-      // the entry it captured, or the queue grows for the life of the
-      // process. The mock simulates the throw itself: whatever its cause,
-      // the hand-off owns the entry it captured.
+      // The postMessage hand-off can throw — today only a payload the
+      // structured clone refuses (a dead worker discards the message
+      // silently instead, #2739). When it does, the promise rejects and the
+      // finally clears the timer — the one path that would otherwise have
+      // purged the entry written just before the call. A failed hand-off
+      // must delete the entry it captured, or the queue grows for the life
+      // of the process. The mock simulates the throw itself: whatever its
+      // cause, the hand-off owns the entry it captured.
       mockWorker.postMessage.mockImplementationOnce(() => {
         throw new TypeError('object could not be cloned');
       });

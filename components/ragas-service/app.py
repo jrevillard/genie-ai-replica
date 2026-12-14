@@ -345,18 +345,18 @@ class GenerateRequest(BaseModel):
     embed: ModelOverride | None = None
 
 
+_JUDGE_NOT_CONFIGURED_DETAIL = (
+    "judge endpoint not configured (RAGAS_JUDGE_BASE_URL) — set it; "
+    "without a RAGAS_JUDGE_MODEL pin the served model is discovered on the base (#1217)"
+)
+
+
 @app.post("/generate-testset", status_code=202)
 async def generate_testset(req: GenerateRequest):
     if not req.documents:
         raise HTTPException(status_code=400, detail="documents must not be empty")
     if not req.judge and not ragas_engine.judge_configured():
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                "judge endpoint not configured (RAGAS_JUDGE_BASE_URL) — set it; "
-                "without a RAGAS_JUDGE_MODEL pin the served model is discovered on the base (#1217)"
-            ),
-        )
+        raise HTTPException(status_code=503, detail=_JUDGE_NOT_CONFIGURED_DETAIL)
     job_id = await _start_job("generate-testset")
     _spawn_job(
         job_id,
@@ -394,13 +394,7 @@ async def evaluate(req: EvaluateRequest):
     if not req.samples:
         raise HTTPException(status_code=400, detail="samples must not be empty")
     if not req.judge and not ragas_engine.judge_configured():
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                "judge endpoint not configured (RAGAS_JUDGE_BASE_URL) — set it; "
-                "without a RAGAS_JUDGE_MODEL pin the served model is discovered on the base (#1217)"
-            ),
-        )
+        raise HTTPException(status_code=503, detail=_JUDGE_NOT_CONFIGURED_DETAIL)
     job_id = await _start_job("evaluate")
     _spawn_job(
         job_id,

@@ -80,6 +80,16 @@ def _judge_base_url() -> str:
     return (os.getenv("RAGAS_JUDGE_BASE_URL") or "").rstrip("/")
 
 
+def _with_version_segment(base: str) -> str:
+    """The version-segment rule (2026-10-21 review F15, okf-server's
+    llm-url.js): ChatOpenAI appends only /chat/completions, so a version-less
+    base dials a URL missing /v1 — the ping and the answer legs worked while
+    every call 404'd. A bare host gets /v1; a versioned base keeps its
+    segment. ONE rule for every consumer of the judge base (the client, the
+    discovery listing) — two copies drifted once already."""
+    return base if re.search(r"/v\d+$", base) else f"{base}/v1"
+
+
 def _deployment_vllm_base() -> str:
     """The deployment vLLM endpoint — the ONLY base the deployment bearer may
     be aimed at (credential scoping, !640 / #1209)."""
@@ -168,20 +178,20 @@ def judge_configured() -> bool:
 # The window the endpoint serves is the truth, not a config echo.
 _discovered_models: dict[str, tuple[float, str]] = {}
 _discovery_lock = threading.Lock()
-_DISCOVERY_TTL_DEFAULT_S = 60
+_DISCOVERY_TTL_DEFAULT_S = 60.0
 
 
 def _discovery_ttl() -> float:
     raw = (os.getenv("RAGAS_MODEL_DISCOVERY_TTL") or "").strip()
     try:
-        return float(raw) if raw else float(_DISCOVERY_TTL_DEFAULT_S)
+        return float(raw) if raw else _DISCOVERY_TTL_DEFAULT_S
     except ValueError:
         logger.warning(
             "RAGAS_MODEL_DISCOVERY_TTL=%r is not a number — using the default %ss",
             raw,
             _DISCOVERY_TTL_DEFAULT_S,
         )
-        return float(_DISCOVERY_TTL_DEFAULT_S)
+        return _DISCOVERY_TTL_DEFAULT_S
 
 
 def _discover_served_model(base: str) -> str | None:
@@ -195,16 +205,16 @@ def _discover_served_model(base: str) -> str | None:
     names the base and the remedy instead of a bare "not configured"."""
     import httpx
 
+    ttl = _discovery_ttl()  # hoisted: the log line must report the TTL that governed the check
     now = time.monotonic()
     with _discovery_lock:
         cached = _discovered_models.get(base)
-    if cached and now - cached[0] < _discovery_ttl():
+    if cached and now - cached[0] < ttl:
         return cached[1]
-    # The SAME version-segment rule the judge calls apply (2026-10-21 review
-    # F15): a version-less base lists at {base}/v1/models — the bare /models
-    # 404s on every OpenAI-compatible server.
-    listing_base = base if re.search(r"/v\d+$", base) else f"{base}/v1"
-    url = f"{listing_base}/models"
+    # The SAME version-segment rule the judge calls apply (F15): a version-less
+    # base lists at {base}/v1/models — the bare /models 404s on every
+    # OpenAI-compatible server.
+    url = f"{_with_version_segment(base)}/models"
     headers: dict[str, str] = {}
     key = _scoped_judge_key(base)
     if key and key != "sk-no-key":
@@ -216,13 +226,10 @@ def _discover_served_model(base: str) -> str | None:
     except Exception as exc:  # noqa: BLE001 — any listing failure is the same "cannot list" outcome
         logger.warning("RAGAS model discovery failed on %s: %s", url, exc)
         return None
+    entries = payload.get("data") if isinstance(payload, dict) else payload
     model: str | None = None
-    if isinstance(payload, dict):
-        data = payload.get("data")
-        if isinstance(data, list) and data and isinstance(data[0], dict) and data[0].get("id"):
-            model = str(data[0]["id"])
-    elif isinstance(payload, list) and payload:
-        first = payload[0]
+    if isinstance(entries, list) and entries:
+        first = entries[0]
         mid = first.get("id") if isinstance(first, dict) else first
         model = str(mid) if mid else None  # an idless entry is NOT the name "None"
     if not model:
@@ -232,29 +239,11 @@ def _discover_served_model(base: str) -> str | None:
         "RAGAS judge model discovered on %s -> %s (RAGAS_MODEL_DISCOVERY_TTL=%ss)",
         base,
         model,
-        _discovery_ttl(),
+        ttl,
     )
     with _discovery_lock:
         _discovered_models[base] = (time.monotonic(), model)
     return model
-
-
-def effective_judge_model() -> str | None:
-    """The judge model a run on the env path will ACTUALLY use (#1217): the
-    explicit pin when set, else the id discovery last resolved for the
-    configured base, else None. The run records (generator.model, the
-    evaluate summary) read this so the provenance names the model that
-    judged — not an env echo the compose default no longer fills."""
-    pinned = os.getenv("RAGAS_JUDGE_MODEL")
-    if pinned:
-        return pinned
-    base = _judge_base_url()
-    if base:
-        with _discovery_lock:
-            cached = _discovered_models.get(base)
-        if cached:
-            return cached[1]
-    return None
 
 
 def _doc_char_cap() -> int:
@@ -759,7 +748,7 @@ async def _async_call_with_retry(call):
 
 
 def _make_caching_wrapper(  # noqa: N802 — factory, like _make_fanout_class
-    LangchainLLMWrapper, model_tag=None, cancel_event=None, tolerate_failures=False, stats=None
+    LangchainLLMWrapper, model_tag=None, cancel_event=None, tolerate_failures=False, stats=None, judge_model=None
 ):
     """Disk-backed response cache around the judge client (2026-10-18).
 
@@ -795,6 +784,11 @@ def _make_caching_wrapper(  # noqa: N802 — factory, like _make_fanout_class
             self._model_tag = (
                 model_tag if model_tag is not None else f"env:{_judge_base_url()}:{os.getenv('RAGAS_JUDGE_MODEL')}"
             )
+            # The model THIS build resolved (#1217): the run records read it off
+            # the wrapper, so a record names what THAT run judged — not what
+            # the last build's listing cached (a TTL expiry mid-run with a
+            # server-side model swap would otherwise misattribute).
+            self._judge_model = judge_model
             # The LEGACY tag (the model alone) — the env path's key before
             # 2026-10-21. The endpoint entered the key to stop a repointed
             # judge from replaying another endpoint's answers; the price is a
@@ -1080,12 +1074,11 @@ def build_llm(
         base = base.removesuffix("/v1")
     else:
         cls = ChatOpenAI
-        # The SAME version-segment rule as okf-server's llm-url.js (2026-10-21
-        # review F15): ChatOpenAI appends only /chat/completions, so a
-        # version-LESS base (http://vllm:8000) judged against a URL missing
-        # /v1 — the ping and the answer legs worked, every judge call 404'd.
-        if not re.search(r"/v\d+$", base):
-            base = f"{base}/v1"
+        # The version-segment rule (2026-10-21 review F15, okf-server's
+        # llm-url.js): a version-LESS base (http://vllm:8000) judged against a
+        # URL missing /v1 — the ping and the answer legs worked, every judge
+        # call 404'd. Shared with the discovery listing (_with_version_segment).
+        base = _with_version_segment(base)
 
     # Sovereign vLLM fronts nginx with a self-signed cert — bypass SSL
     # verify on BOTH sync and async clients (ragas uses the async path
@@ -1116,7 +1109,9 @@ def build_llm(
         timeout=300,
         **kwargs,
     )
-    return _make_caching_wrapper(LangchainLLMWrapper, model_tag, cancel_event, tolerate_failures, stats)(inner)
+    return _make_caching_wrapper(
+        LangchainLLMWrapper, model_tag, cancel_event, tolerate_failures, stats, judge_model=model
+    )(inner)
 
 
 class _TeiEmbeddings:
@@ -2039,7 +2034,7 @@ async def generate_testset(
     # field still reported RAGAS_JUDGE_MODEL — a suite generated under GLM
     # was recorded under the granite default's name (2026-10-21 review F9,
     # the sibling of the evaluate-path fix).
-    generator_model = str(judge.get("model")) if judge and judge.get("model") else effective_judge_model()
+    generator_model = str(judge.get("model")) if judge and judge.get("model") else getattr(llm, "_judge_model", None)
     generator_embed = str(embed.get("model")) if embed and embed.get("model") else os.getenv("RAGAS_EMBED_MODEL")
     return {
         "samples": samples,
@@ -2262,7 +2257,7 @@ async def evaluate_samples(
     # model configs) replaces the env default for every call, but this field
     # still reported RAGAS_JUDGE_MODEL — a live GLM-judged run was recorded
     # with the granite default's name (2026-10-21).
-    effective_model = str(judge.get("model")) if judge and judge.get("model") else effective_judge_model()
+    effective_model = str(judge.get("model")) if judge and judge.get("model") else getattr(llm, "_judge_model", None)
     return {
         "aggregate": aggregate,
         "coverage": coverage,

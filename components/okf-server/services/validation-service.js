@@ -36,6 +36,7 @@
 const { withSpan } = require('../shared-lib/tracing');
 const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
+const { loadConceptMeta, yieldNow, BODY_HEAD_CHARS } = require('../lib/concept-meta-loader');
 
 const norm = (id) => String(id || '').replace(/^concepts\//, '');
 
@@ -94,9 +95,6 @@ const DUP_MAX_COMPARISONS = 20000; // runaway guard for pathological repos
 // DUP_YIELD_CHECK-sized batch of comparisons in the comparison phase.
 const DUP_YIELD_MS = 25;
 const DUP_YIELD_CHECK = 50;
-
-/** One turn of the event loop — the scan is CPU-bound and must breathe. */
-const yieldNow = () => new Promise((resolve) => setImmediate(resolve));
 
 /**
  * The length window of one candidate pair — the ONE definition the scan
@@ -375,57 +373,33 @@ async function computeReport(rows) {
   };
 }
 
-const ROWS_PAGE = 400; // rows per load pass — the same page size the dedup loader uses
-
 /**
  * One meta query feeds every check. Body is bounded to a 24K head — enough
  * for the shingle fingerprint, cheap even on big bundles. The load is PAGED
  * (400 rows per pass) and yields between pages: a 10k-concept corpus is
  * ~240 MB of JSON the driver would otherwise materialise in one pass the
  * event loop could not yield through — the load phase was the one stage a
- * big validation still blocked. The pages walk the concept_id KEYSET (not
- * an OFFSET): a concept written or removed while the report loads shifts
- * every OFFSET page but leaves a keyset window where it is. The ORDERING is
- * the database's (the predicate is evaluated by the engine) — nothing here
- * re-derives it, because AQL compares strings with ICU collation and
- * JavaScript with code units: the two disagree on any corpus mixing case,
- * and a walk that stops on that disagreement truncates a healthy report.
+ * big validation still blocked. (The rows are accumulated — the paging
+ * bounds the DRIVER's materialisation, not the process's memory.)
  *
- * THE KEYSET'S INVARIANT: a meta row's concept_id is a non-empty string,
- * unique per repository — enforced by the unique index on (repo_id,
- * concept_id). That index is NOT sparse (ArangoDB's default for a
- * persistent index: a document whose indexed attribute is missing is
- * indexed as null and uniqueness-checked like any other value), so at
- * most ONE row with a missing concept_id can exist per repository while
- * the index is there. The index is provisioned by the deployment's
- * migrate tier and DEMANDED at boot (the server refuses to listen
- * without it), so a running server holds it — a row that predates it is
- * the only way one gets in. Either way, NULL never satisfies the walk's
- * `concept_id > @last` comparison, so the walk cannot read such a row at
- * all. listEligibleIds below sees it as eligible, and the report says
- * the corpus is partial instead of hiding the gap.
+ * The pages walk the concept_id KEYSET, through the ONE pager the corpus
+ * has (#2579 — the dedup loader walked the same rows by OFFSET; the keyset
+ * guarantee and the reasoning behind it — the invariant, the ordering —
+ * now live with the pager, in lib/concept-meta-loader.js). listEligibleIds
+ * below sees a row the walk cannot read (its concept_id is missing) as
+ * eligible, and the report says the corpus is partial instead of hiding
+ * the gap.
  */
 async function loadRows(repo_id) {
-  const db = await dbService.getConnection('default');
-  const out = [];
-  let lastId = '';
-  for (;;) {
-    const page = await (
-      await db.query(
-        'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" ' +
-          'AND m.concept_id > @last SORT m.concept_id LIMIT @page ' +
-          'RETURN { concept_id: m.concept_id, title: m.title, is_index: m.is_index == true, links: m.links, ' +
-          'issues: m.conformance_issues, sources: m.frontmatter.sources, body_head: SUBSTRING(m.body, 0, 24000), ' +
-          'body_len: LENGTH(m.body) }',
-        { r: repo_id, last: lastId, page: ROWS_PAGE }
-      )
-    ).all();
-    out.push(...page);
-    await yieldNow();
-    if (page.length < ROWS_PAGE) break;
-    lastId = page[page.length - 1].concept_id;
-  }
-  return out;
+  return loadConceptMeta(repo_id, {
+    title: 'm.title',
+    is_index: 'm.is_index == true',
+    links: 'm.links',
+    issues: 'm.conformance_issues',
+    sources: 'm.frontmatter.sources',
+    body_head: `SUBSTRING(m.body, 0, ${BODY_HEAD_CHARS})`,
+    body_len: 'LENGTH(m.body)'
+  });
 }
 
 /**
@@ -688,8 +662,5 @@ module.exports = {
   findOrphans,
   findNearDuplicateGroups,
   findNearDuplicateGroupsDetailed,
-  citationState,
-  // the event-loop turn the CPU-bound passes of this module share with the
-  // dedup service (which consumes this module one-way)
-  yieldNow
+  citationState
 };

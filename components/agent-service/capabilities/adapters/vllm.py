@@ -191,8 +191,13 @@ def _lost_events(pool: list[str]) -> int:
     its own are not window-bounded (two thousand bodies of four thousand
     three hundred one digits: thirty-four seconds before the window, half
     a second after it; twenty thousand bodies: ten seconds before the
-    budget, under one second after it). The count stays inside the five
-    seconds an operator can wait for whatever the payload carries.
+    budget, under one second after it). The window-bounded part of the
+    count stays inside the five seconds an operator can wait for whatever
+    the payload carries; the read of each body on its own is not bounded,
+    and a body whose parse builds containers before it fails — an array
+    the payload never closes — costs seconds per hundred megabytes of
+    payload, a cost the payload's size drives and this probe does not
+    bound.
 
     Past the JSON decoder's depth guard the probe stops reading the run:
     a payload of ten thousand nested bodies trips the guard, and the

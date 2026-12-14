@@ -663,6 +663,20 @@ def test_the_probe_spends_its_budget_and_counts_the_rest_without_probing():
     assert "unread events: 66; " in str(exc.value)
 
 
+def test_the_budget_counts_the_body_that_just_fits():
+    """The probe's budget is exactly sixty-four window reads: the
+    sixty-fourth unreadable body is still probed, so one event cut in two
+    that starts there is ONE lost event — sixty-three bodies that
+    reconstruct nothing, then one event cut in two, are sixty-four lost
+    events. A budget one narrower counts sixty-five."""
+    transport = _FakeStreamTransport(_sse([_merged(*(["not-json"] * 63), '{"a":', "1}")]))
+
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(transport, lambda t: None))
+
+    assert "unread events: 64; " in str(exc.value)
+
+
 def test_a_run_the_window_can_read_is_one_lost_event():
     """A run of bodies whose joined value is bigger than one body but
     still inside the window the probe reads in is ONE lost event: the
@@ -936,7 +950,7 @@ def test_a_payload_of_thousands_of_unreadable_bodies_does_not_stall_the_loop(bod
     and then refuses the conversion, so the window the probe reads in is
     what keeps the cost off the payload's size. The constant is
     machine-specific, so the gate asserts a bound (five seconds) rather
-    than a measurement: all four shapes finish well under a second
+    than a measurement: all five shapes finish well under a second
     here."""
     transport = _FakeStreamTransport([_merged(*bodies)])
 

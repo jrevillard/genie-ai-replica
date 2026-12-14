@@ -38,22 +38,15 @@ jest.mock('@/services/repoOkfService', () => ({
   }
 }));
 
-jest.mock('@/services/okfRepoOps', () => {
-  const impl = {
+jest.mock('@/services/okfRepoOps', () =>
+  require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps({
     exportRepoZip: jest.fn(),
-    publish: jest.fn(),
-    ingest: jest.fn(),
-    retract: jest.fn(),
     lifecycle: jest.fn().mockResolvedValue({ ok: true }),
     deleteRepo: jest.fn().mockResolvedValue({ ok: true }),
     listVersions: jest.fn().mockResolvedValue([]),
-    isBuilding: () => false,
-    isRedraining: () => false,
-    isLabelsStale: () => false,
     loadSubjectAreaOptions: jest.fn().mockResolvedValue([{ value: 'Water Supply', label: 'Water Supply' }])
-  };
-  return { __esModule: true, default: impl, ...impl };
-});
+  })
+);
 
 const Vuex = require('vuex');
 const okfModule = require('@/store/modules/okf').default;

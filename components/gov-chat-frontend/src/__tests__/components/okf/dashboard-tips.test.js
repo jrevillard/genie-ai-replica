@@ -37,22 +37,15 @@ jest.mock('@/services/repoOkfService', () => ({
   }
 }));
 
-jest.mock('@/services/okfRepoOps', () => {
-  const impl = {
+jest.mock('@/services/okfRepoOps', () =>
+  require('@/__tests__/mocks/okfRepoOps').mockOkfRepoOps({
     exportRepoZip: jest.fn().mockResolvedValue('demo-v1.zip'),
-    publish: jest.fn(),
-    ingest: jest.fn(),
-    retract: jest.fn(),
     lifecycle: jest.fn().mockResolvedValue({ ok: true }),
     deleteRepo: jest.fn().mockResolvedValue({ status: 'deleted' }),
     listVersions: jest.fn().mockResolvedValue([]),
-    isBuilding: () => false,
-    isRedraining: () => false,
-    isLabelsStale: jest.requireActual('@/services/okfRepoOps').isLabelsStale,
     loadSubjectAreaOptions: jest.fn().mockResolvedValue([])
-  };
-  return { __esModule: true, default: impl, ...impl };
-});
+  })
+);
 
 const repoOkfService = require('@/services/repoOkfService').default;
 

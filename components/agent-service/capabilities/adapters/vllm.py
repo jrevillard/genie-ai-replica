@@ -138,10 +138,11 @@ def _lost_events(pool: list[str]) -> int:
     itself a valid JSON object is served as an event of its own, so the
     event it was a piece of is counted as several lost ones.
 
-    The probe decodes the text once per body — the body itself and the
-    joined text at it — instead of once per candidate run: a payload of
-    two thousand unreadable bodies cost twenty-three seconds in the
-    candidate search and now costs a fraction of a second (#2706).
+    The probe decodes the joined text once per body — the body itself and
+    the text at it — plus a bounded search inside a numeric run, instead
+    of decoding every candidate run: a payload of two thousand unreadable
+    bodies cost twenty-three seconds in the candidate search and now costs
+    a fraction of a second (#2706).
 
     The worst shape is a payload whose bodies each open a value the
     payload never closes: every failed decode builds its message over the

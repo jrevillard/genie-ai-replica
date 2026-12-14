@@ -551,6 +551,16 @@ def test_a_merged_done_sentinel_closes_the_stream(caplog):
             2,
             id="two_bodies_that_reconstruct_nothing",
         ),
+        pytest.param(
+            _merged('"', "{", '"s"'),
+            2,
+            id="a_value_that_does_not_end_on_a_body_boundary",
+        ),
+        pytest.param(
+            _merged('"', '"'),
+            1,
+            id="a_value_that_ends_on_a_body_boundary",
+        ),
     ],
 )
 def test_the_count_is_the_number_of_events_not_of_bodies(payload, expected):
@@ -567,7 +577,14 @@ def test_the_count_is_the_number_of_events_not_of_bodies(payload, expected):
     A delivery whose pieces reconstruct into a value that is NOT an object
     is still one lost event: it could not be read, and a count of zero
     would send the operator after the delivery instead of the framing
-    (issue #2395)."""
+    (issue #2395).
+
+    The run that counts is the one whose value ENDS on a body boundary:
+    a value that ends inside a body belongs to no run, so its bodies are
+    counted one by one (the pieces '"', '{' and '"s"' read as the string
+    '"{', which ends inside the third body — two lost events), while a
+    value that ends exactly on a boundary is one event (the pieces '"'
+    and '"' read as the string '""' — one lost event)."""
     transport = _FakeStreamTransport(_sse([payload]))
 
     with pytest.raises(VllmTransientError) as exc:
@@ -782,7 +799,7 @@ def test_an_empty_body_is_a_keepalive_and_is_not_counted():
     ("bodies", "bound"),
     [
         pytest.param(["not-json"] * 2000, 5, id="bodies_that_fail_at_their_first_character"),
-        pytest.param(['{"a": "' + "x" * 90] * 2000, 5, id="bodies_that_open_a_value_the_payload_never_closes"),
+        pytest.param(['{"a":' + " " * 93] * 2000, 5, id="bodies_that_open_a_value_the_payload_never_closes"),
     ],
 )
 def test_a_payload_of_thousands_of_unreadable_bodies_does_not_stall_the_loop(bodies, bound):
@@ -791,12 +808,14 @@ def test_a_payload_of_thousands_of_unreadable_bodies_does_not_stall_the_loop(bod
     payload, so a payload of two thousand unreadable bodies spent
     twenty-three seconds in the count alone — on the thread that serves
     every other run. The count is still exact, and the read stays inside
-    the second an operator can wait for.
+    the five seconds an operator can wait for.
 
-    The second shape is the one the first does not reach: a body that
-    opens a value the payload never closes. Every failed decode builds its
-    message over the text that precedes it, so there the cost grows with
-    the payload's size as well as with the number of bodies."""
+    The second shape is the expensive one: a body that opens a value the
+    payload never closes, so its decode fails at the END of the payload.
+    Every failed decode builds its message over the text that precedes
+    the failure, so the cost grows with the number of bodies times the
+    payload's size — 0.66 s here against the 0.02 s of the first
+    shape."""
     transport = _FakeStreamTransport([_merged(*bodies)])
 
     started = time.perf_counter()

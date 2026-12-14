@@ -34,9 +34,12 @@
 //
 // THE MOCK IS A CONTRACT: it models the EFFECT of the statements it
 // recognises, and it REFUSES a statement it does not recognise. The
-// expected clauses are derived from the VOCABULARY (the generation the
-// production uses), never hand-written — so a statement that drifts away
-// from `leaseStalePredicate` fails the suite instead of passing it.
+// LEASE clauses it expects are derived from the VOCABULARY (the
+// generation the production uses), never hand-written — so a statement
+// that drifts away from `leaseStalePredicate` fails the suite instead of
+// passing it. The candidate clauses are pinned by hand: they are the
+// records the close may touch, and they are stated in the mock's own
+// words.
 
 jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
@@ -131,86 +134,177 @@ function filterConjuncts(text) {
  * heal is then dead on every read: the strands wait for the sweep and
  * nothing says why.
  *
+ * The OPERANDS are pinned, not only the set of names: the loop the close
+ * scans, the collection it writes and the variable it updates must BE
+ * the modelled collection — a bind, a digit or a subquery in either
+ * position is not the collection, and a close that names the right
+ * collection somewhere else is not a close over it.
+ *
  * @param {string} text the AQL statement
  * @param {string} collection the collection the close must scan and write
  * @param {string} what what the statement is (the error names it)
  */
 function requireCollection(text, collection, what) {
-  const named = namedCollections(text);
-  // EVERY collection the statement names must be the modelled one — a
-  // nested subquery's collection is the statement's business too: a close
-  // that scans another collection closes nothing, and the heal dies
-  // silently on every read. The top level is checked as well: a statement
-  // that names the right collection only in a subquery scans another one.
-  if (named.all.length !== 1 || named.all[0] !== collection || named.top.length !== 1 || named.top[0] !== collection) {
+  const parsed = parseStatement(text);
+  const problems = [];
+  if (parsed.scanOperand !== collection) problems.push(`scans ${describeOperand(parsed.scanOperand)}`);
+  if (parsed.writeOperand !== collection) problems.push(`writes ${describeOperand(parsed.writeOperand)}`);
+  if (parsed.scanVar && parsed.updateVar && parsed.scanVar !== parsed.updateVar) {
+    problems.push(`updates ${parsed.updateVar} but loops over ${parsed.scanVar}`);
+  }
+  const others = [...new Set(parsed.collections)].filter((name) => name !== collection);
+  if (others.length) problems.push(`names ${others.join(', ')}`);
+  if (problems.length) {
     throw new Error(
       `mock: the ${what} no longer writes the collection it models\n` +
         `  modelled: ${collection}\n` +
-        `  stated:   names ${named.all.join(', ') || 'no collection'}; at the top level ${named.top.join(', ') || 'none'}`
+        `  stated:   ${problems.join('; ')}`
     );
   }
 }
 
 /**
- * The collections a statement names — every one of them, and the ones it
- * names at the TOP LEVEL. A nested subquery sits inside parentheses, so
- * its collection is not the statement's own; the depth is what tells the
- * two apart (a textual match on the first `FOR … IN` would be answered by
- * a shadowing subquery).
+ * How an operand reads in an error message.
+ *
+ * @param {string|null} operand the operand's text
+ * @returns {string} the operand, or what it is when it has no name
+ */
+function describeOperand(operand) {
+  if (operand === null || operand === undefined) return 'no collection';
+  return operand;
+}
+
+/**
+ * Parse a statement for the contract: the variable it loops over, the
+ * operand of that loop, the operand of the top-level UPDATE's IN, the
+ * variable the UPDATE targets, and every collection the statement names.
+ *
+ * ONE pass, and it consumes what it walks over: a quoted literal (with
+ * its escapes), a comment and a parenthesised subquery are read as
+ * text, so a name inside a literal or a comment is never read as a
+ * collection, and a subquery's own names are read as the statement's.
  *
  * @param {string} text the AQL statement
- * @returns {{all: string[], top: string[]}} the collections, sorted
+ * @returns {{scanVar: string|null, scanOperand: string|null, writeOperand: string|null, updateVar: string|null, collections: string[]}} the parsed contract
  */
-function namedCollections(text) {
-  const all = new Set();
-  const top = new Set();
-  // The whitespace is flattened FIRST: a collection name is a name, and
-  // `IN\n   okf_other` names it as much as `IN okf_other` does. The
-  // comments are stripped for the same reason — a comment that mentions a
-  // collection does not make the statement touch it.
-  const flat = String(text)
-    .replace(/\/\*[\s\S]*?\*\//g, ' ')
-    .replace(/\/\/[^\n]*/g, ' ')
-    .replace(/\s+/g, ' ');
+function parseStatement(text) {
+  const src = String(text);
+  const out = { scanVar: null, scanOperand: null, writeOperand: null, updateVar: null, collections: [] };
+  let i = 0;
   let depth = 0;
-  let quote = null;
-  for (let i = 0; i < flat.length; i += 1) {
-    const ch = flat[i];
-    if (quote) {
-      if (ch === quote) quote = null;
+  let pendingFor = false; // a FOR was read: its IN carries the scan operand
+  let inUpdate = false; // an UPDATE was read: its IN carries the write operand
+  const isWordChar = (ch) => ch !== undefined && /[A-Za-z0-9_]/.test(ch);
+
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === '/' && src[i + 1] === '/') {
+      while (i < src.length && src[i] !== '\n') i += 1;
+      continue;
+    }
+    if (ch === '/' && src[i + 1] === '*') {
+      i += 2;
+      while (i < src.length && !(src[i] === '*' && src[i + 1] === '/')) i += 1;
+      i += 2;
       continue;
     }
     if (ch === "'" || ch === '"') {
-      quote = ch;
+      const quote = ch;
+      i += 1;
+      while (i < src.length) {
+        if (src[i] === '\\') {
+          i += 2;
+          continue;
+        }
+        if (src[i] === quote) {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
       continue;
     }
     if (ch === '(') {
       depth += 1;
+      i += 1;
       continue;
     }
     if (ch === ')') {
       depth -= 1;
+      i += 1;
       continue;
     }
-    if (!flat.startsWith('IN ', i)) continue;
-    // A value bind (`IN @held`) is not a collection. A COLLECTION bind
-    // (`IN @@repos`) is: the statement touches a collection this mock does
-    // not model, so it is named — and the guard refuses it.
-    const name = /^(@@)?[A-Za-z0-9_]+/.exec(flat.slice(i + 3));
-    if (!name) continue;
-    const named = name[0];
-    if (named.startsWith('@')) {
-      if (!named.startsWith('@@')) continue; // a value bind
-      all.add(named);
-      if (depth === 0) top.add(named);
-      i += 2 + named.length;
+    if (!/[A-Za-z_]/.test(ch)) {
+      i += 1;
       continue;
     }
-    all.add(named);
-    if (depth === 0) top.add(named);
-    i += 2 + named.length;
+    let word = '';
+    while (i < src.length && isWordChar(src[i])) {
+      word += src[i];
+      i += 1;
+    }
+    if (word === 'FOR') {
+      while (i < src.length && /\s/.test(src[i])) i += 1;
+      let variable = '';
+      while (i < src.length && isWordChar(src[i])) {
+        variable += src[i];
+        i += 1;
+      }
+      pendingFor = true;
+      if (depth === 0 && !out.scanVar) out.scanVar = variable;
+      continue;
+    }
+    if (word === 'UPDATE') {
+      while (i < src.length && /\s/.test(src[i])) i += 1;
+      let variable = '';
+      while (i < src.length && isWordChar(src[i])) {
+        variable += src[i];
+        i += 1;
+      }
+      out.updateVar = variable;
+      inUpdate = true;
+      continue;
+    }
+    if (word !== 'IN' && word !== 'INTO' && word !== 'FROM') continue;
+    while (i < src.length && /\s/.test(src[i])) i += 1;
+    let operand = null;
+    if (src[i] === '(') {
+      operand = '(a subquery)';
+    } else if (src[i] === '@') {
+      let bind = '@';
+      i += 1;
+      while (i < src.length && isWordChar(src[i])) {
+        bind += src[i];
+        i += 1;
+      }
+      operand = bind;
+    } else if (isWordChar(src[i])) {
+      let name = '';
+      while (i < src.length && isWordChar(src[i])) {
+        name += src[i];
+        i += 1;
+      }
+      operand = name;
+      // A NAME after IN/INTO/FROM is a collection: a value test names its
+      // values with a bind (`IN @held`) or a literal array, never with an
+      // identifier.
+      out.collections.push(name);
+    } else if (/[0-9]/.test(src[i] || '')) {
+      let digits = '';
+      while (i < src.length && /[0-9]/.test(src[i])) {
+        digits += src[i];
+        i += 1;
+      }
+      operand = digits;
+    }
+    if (pendingFor) {
+      out.scanOperand = operand;
+      pendingFor = false;
+    } else if (inUpdate && word === 'IN') {
+      out.writeOperand = operand;
+    }
   }
-  return { all: [...all].sort(), top: [...top].sort() };
+  return out;
 }
 
 /**

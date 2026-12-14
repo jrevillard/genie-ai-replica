@@ -177,9 +177,9 @@
         {{ loadPartialNotice }}
       </p>
       <!-- #2586 — the load's own EVIDENCE GRADE: the rows the report read
-        and the rows the repository holds. The notice above says the load
-        was partial; this says how much of it was covered. Both numbers
-        come from the report — the panel never estimates them. -->
+        and the rows it never read. The notice above says the load was
+        partial; this says how much of it was covered. Both numbers come
+        from the report — the panel never estimates them. -->
       <p v-if="loadGrade" class="okf-step-validate__load-grade" data-test-id="okf-validate-load-grade">
         {{ loadGrade }}
       </p>

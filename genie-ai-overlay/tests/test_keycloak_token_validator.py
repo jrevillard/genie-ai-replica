@@ -582,7 +582,7 @@ async def test_the_warm_set_keeps_serving_across_an_outage():
 
 @pytest.mark.asyncio
 async def test_a_recovered_realm_clears_the_outage_marker():
-    """The outage marker must not outlive the outage: once the realm answers
+    """The failure marker must not outlive the outage: once the realm answers
     again, an unknown kid is the honest 401 again — not a permanent 503 for
     every kid miss, forever."""
     import httpx

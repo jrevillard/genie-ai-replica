@@ -1012,8 +1012,9 @@ class GenieaiArangoRetriever(OpeaComponent):
         the view is available. Never raises.
 
         Availability is the LINK SPEC, not just the name (#2420): a view
-        linked without the configured analyzer, missing fields (unless
-        ``includeAllFields`` indexes them all with the link's analyzers), or
+        linked without the configured analyzer, missing fields (absent entries
+        are covered by ``includeAllFields``, but an EXPLICIT per-field entry
+        overrides even then), or
         standing WITHOUT its link (the debris a dropped <graph>_SOURCE leaves
         behind) answers _bm25_search with zero rows — indistinguishable from
         "no lexical hits" when only the name is checked. The spec verified
@@ -1057,22 +1058,26 @@ class GenieaiArangoRetriever(OpeaComponent):
                 # order) still answer every query with the required one —
                 # drift is the analyzer's ABSENCE, like the fields below.
                 drift = f"required analyzer '{HYBRID_BM25_ANALYZER}' not in analyzers {link.get('analyzers')}"
-            elif not link.get("includeAllFields"):
-                # With includeAllFields the link indexes EVERY field with the
-                # link's analyzers — the two named fields are covered without
-                # explicit entries. Without it, the queries need them linked —
-                # and a field entry carrying its OWN analyzers tokenizes with
-                # those at index time: a wrong per-field override zeroes BM25
-                # rows, the same silent shape (a missing entry inherits the
-                # link's analyzers, which the membership check already covers).
+            else:
+                # One loop over the queried fields, two halves of different
+                # reach. The OVERRIDE half runs ALWAYS (#2475): an EXPLICIT
+                # field entry wins over the link's analyzers even under
+                # includeAllFields — the shortcut covers only ABSENT entries
+                # — so a wrong override zeroes BM25 rows just the same. An
+                # entry carrying no analyzers of its own (an EMPTY dict {},
+                # the exact shape dataprep writes) links the field with the
+                # link's analyzers — kept safe by the membership check above.
+                # The MISSING-ENTRY half stays behind the includeAllFields
+                # gate: behind the flag the shortcut genuinely covers absent
+                # entries; without it an absent entry leaves the field
+                # UNINDEXED — zero BM25 rows — and is drift.
                 for _field in (ARANGO_TEXT_FIELD, "chunk_labels"):
                     _entry = (link.get("fields") or {}).get(_field)
                     if _entry is None:
-                        # An absent entry is drift; an EMPTY dict entry ({})
-                        # links the field with the link's analyzers — the
-                        # exact shape dataprep writes.
-                        drift = f"missing fields [{_field}]"
-                        break
+                        if not link.get("includeAllFields"):
+                            drift = f"missing fields [{_field}]"
+                            break
+                        continue
                     _override = _entry.get("analyzers") if isinstance(_entry, dict) else None
                     if _override and HYBRID_BM25_ANALYZER not in _override:
                         drift = f"field '{_field}' overrides its analyzers to {_override}"

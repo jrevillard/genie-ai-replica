@@ -113,6 +113,74 @@ def test_the_vendored_graph_transformer_reads_vllm_timeout(comps):
     )
 
 
+def _chatopenai_max_retries_kwargs(module):
+    """Every explicit ``max_retries=`` value on a ``ChatOpenAI(...)`` call in *module*.
+
+    Parsed, not substring-matched, for the same reason
+    ``_vllm_timeout_is_a_client_timeout`` is: a mention in a comment or
+    docstring is not a constructor argument.
+    """
+    tree = ast.parse(inspect.getsource(module))
+    found = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        names = set()
+        func = node.func
+        while isinstance(func, ast.Attribute):
+            names.add(func.attr)
+            func = func.value
+        if isinstance(func, ast.Name):
+            names.add(func.id)
+        if "ChatOpenAI" not in names:
+            continue
+        for kw in node.keywords:
+            if kw.arg == "max_retries":
+                try:
+                    found.append(ast.literal_eval(kw.value))
+                except (ValueError, TypeError):
+                    found.append(f"<non-literal: {ast.unparse(kw.value)}>")
+    return found
+
+
+def test_the_vendored_chatopenai_carries_no_explicit_retry_ladder(comps):
+    """The graph call's retry ladder is the openai SDK's default, mirrored above.
+
+    ``genieai_dataprep_arangodb`` derives the graph phase's worst case from
+    ``(1 + DEFAULT_MAX_RETRIES) x VLLM_TIMEOUT`` — comps' hardcoded 600 s per
+    attempt multiplied by the retry count the client ends up with. comps v1.5
+    builds its ``ChatOpenAI`` with NO ``max_retries`` kwarg, langchain-openai
+    passes nothing to the client when the field is ``None``, and the openai
+    SDK then applies its own ``DEFAULT_MAX_RETRIES = 2`` (which retries
+    timeouts and connection errors — the dead-GPU case the derivation exists
+    for). If an OPEA bump adds an explicit ladder, or the SDK's default
+    moves, the derived 45,000 s default no longer describes the phase —
+    this file is where that surfaces, because the mocked suite cannot see
+    vendored comps.
+    """
+    module = importlib.import_module("comps.dataprep.src.integrations.arangodb")
+    explicit = _chatopenai_max_retries_kwargs(module)
+    assert not explicit, (
+        f"the vendored comps dataprep now sets an explicit ChatOpenAI retry ladder "
+        f"({explicit}) — the graph phase's worst-case derivation in "
+        "genieai_dataprep_arangodb.py mirrors the openai SDK DEFAULT (2 retries x "
+        "the 600 s VLLM_TIMEOUT) and must be re-derived against what comps now passes"
+    )
+    try:
+        import openai
+
+        default_retries = openai.DEFAULT_MAX_RETRIES
+    except ImportError:
+        import pytest
+
+        pytest.skip("the openai SDK is not installed in this venue — the default-ladder half runs in-image")
+    assert default_retries == 2, (
+        f"the openai SDK's DEFAULT_MAX_RETRIES moved to {default_retries} — the graph phase's "
+        "worst-case derivation assumes 2 retries on top of comps' 600 s attempt, and the "
+        "derived default moves with it"
+    )
+
+
 def _overlay_dataprep_source() -> str:
     """The dataprep entry point, whether or not a repo tree is mounted.
 

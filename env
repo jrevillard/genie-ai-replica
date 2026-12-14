@@ -700,18 +700,22 @@ HUGGING_FACE_HUB_TOKEN=
 #                                 #   the phase's worst case at the deployment
 #                                 #  's own knobs (260 chunks / 10 per graph
 #                                 #   batch / batch gate 20 = 2 waves x 10
-#                                 #   chunks x the graph call's 600 s ceiling
-#                                 #   = 12,000 s at the shipped knobs, then
-#                                 #   x1.25 headroom = 15,000 s — the vendored
-#                                 #   transformer keeps its own 600 s per
-#                                 #   call, one attempt; MODEL_LLM budgets do
-#                                 #   not reach it). Set a positive value to
-#                                 #   pin it. There is NO fallback: an expiry
-#                                 #   FAILS the ingest and retracts the
-#                                 #   partial graph — the file needs a manual
-#                                 #   re-kick. Raise it for larger documents
-#                                 #   (the ceiling does not scale with size),
-#                                 #   or raise DATAPREP_MAX_CONCURRENT_BATCHES
+#                                 #   chunks x the graph call's (1 + 2
+#                                 #   retries) x 600 s ladder = 36,000 s at
+#                                 #   the shipped knobs, then x1.25 headroom =
+#                                 #   45,000 s — the vendored transformer
+#                                 #   keeps its own 600 s per attempt on the
+#                                 #   openai SDK's retry ladder (comps passes
+#                                 #   no max_retries, so the SDK applies its
+#                                 #   DEFAULT_MAX_RETRIES=2); MODEL_LLM
+#                                 #   budgets do not reach it). Set a
+#                                 #   positive value to pin it. There is
+#                                 #   NO fallback: an expiry FAILS the ingest
+#                                 #   and retracts the partial graph — the
+#                                 #   file needs a manual re-kick. Raise it
+#                                 #   for larger documents (the ceiling does
+#                                 #   not scale with size), or raise
+#                                 #   DATAPREP_MAX_CONCURRENT_BATCHES
 #                                 #   to shorten the wave count. dataprep
 #                                 #   warns at startup when the budget does
 #                                 #   not exceed the reference document's

@@ -460,17 +460,19 @@ keycloak_theme: genie
 #                                         #   DERIVE: dataprep derives it from
 #                                         #   the phase's worst case at the
 #                                         #   deployment's own knobs (2 waves x
-#                                         #   10 chunks x the graph call's 600 s
-#                                         #   ceiling = 12,000 s at the shipped
-#                                         #   knobs, then x1.25 = 15,000 s — the
+#                                         #   10 chunks x the graph call's
+#                                         #   (1 + 2 retries) x 600 s ladder =
+#                                         #   36,000 s at the shipped knobs,
+#                                         #   then x1.25 = 45,000 s — the
 #                                         #   vendored transformer keeps its own
-#                                         #   600 s per call, one attempt;
-#                                         #   MODEL_LLM budgets do not reach
-#                                         #   it). NO fallback: an expiry FAILS
-#                                         #   the ingest and retracts the
-#                                         #   partial graph. Set a positive
-#                                         #   value to pin it; raise it for
-#                                         #   larger documents, or raise
+#                                         #   600 s per attempt on the openai
+#                                         #   SDK's retry ladder; MODEL_LLM
+#                                         #   budgets do not reach it). NO
+#                                         #   fallback: an expiry FAILS the
+#                                         #   ingest and retracts the partial
+#                                         #   graph. Set a positive value to
+#                                         #   pin it; raise it for larger
+#                                         #   documents, or raise
 #                                         #   dataprep_max_concurrent_batches
 #                                         #   to shorten the wave count.
 #   dataprep_llm_progress_interval_seconds: 60  # how often a phase reports to the

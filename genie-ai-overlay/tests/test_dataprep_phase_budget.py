@@ -1148,19 +1148,27 @@ class TestThePhaseCeilingMustOutliveTheRetryLadder:
 
         A chunk-unit estimate (chunks / gate) under-counts by the batch size, so a
         budget between the two numbers passes the startup warning and still fails
-        the ingest. The per-chunk unit is the graph call's OWN ceiling — the
-        vendored transformer's hardcoded 600 s, one attempt, no retry ladder; the
+        the ingest. The per-chunk unit is the graph call's OWN ladder — the
+        vendored transformer's hardcoded 600 s per attempt on the openai SDK's
+        retry ladder (comps passes no max_retries, langchain-openai passes
+        nothing when it is None, openai applies DEFAULT_MAX_RETRIES=2); the
         MODEL_LLM budgets do not reach it (OVERRIDES.yaml).
         """
-        batch_size = max(1, int(os.getenv("DATAPREP_GRAPH_BATCH_SIZE", "10")))
-        per_chunk = dataprep._GRAPH_CALL_CEILING_SECONDS
-        batches = -(-dataprep._PHASE_REFERENCE_CHUNKS // batch_size)
-        waves = -(-batches // max(1, dataprep.MAX_CONCURRENT_BATCHES))
-        assert dataprep._graph_phase_worst_case_seconds() == waves * batch_size * per_chunk
-        assert (
-            dataprep._graph_phase_worst_case_seconds()
-            > (-(-dataprep._PHASE_REFERENCE_CHUNKS // dataprep.MAX_CONCURRENT_BATCHES)) * per_chunk
+        batch_size, batches, waves, total = dataprep._graph_reference_arithmetic()
+        assert batch_size == max(1, int(os.getenv("DATAPREP_GRAPH_BATCH_SIZE", "10")))
+        assert batches == -(-dataprep._PHASE_REFERENCE_CHUNKS // batch_size)
+        assert waves == -(-batches // max(1, dataprep.MAX_CONCURRENT_BATCHES))
+        per_chunk_ladder = dataprep._GRAPH_CALL_CEILING_SECONDS
+        assert dataprep._graph_phase_worst_case_seconds() == total == waves * batch_size * per_chunk_ladder
+        assert dataprep._GRAPH_CALL_ATTEMPTS == 3.0 and dataprep._GRAPH_CALL_ATTEMPT_SECONDS == 600.0, (
+            "the vendored ladder moved: comps' ChatOpenAI timeout or the openai SDK's "
+            "retry default is no longer what the derivation mirrors — re-verify against "
+            "the pinned versions and update this constant with them"
         )
+        chunk_unit_estimate = (
+            -(-dataprep._PHASE_REFERENCE_CHUNKS // dataprep.MAX_CONCURRENT_BATCHES)
+        ) * dataprep._GRAPH_CALL_ATTEMPT_SECONDS
+        assert dataprep._graph_phase_worst_case_seconds() > chunk_unit_estimate
 
     def test_the_wave_count_is_what_binds_at_the_defaults(self):
         """The single-call constraint is necessary and NOT sufficient.
@@ -1222,16 +1230,18 @@ class TestThePhaseCeilingMustOutliveTheRetryLadder:
         """The shipped graph default must outlast the shipped worst case (#2522).
 
         The default was a hardcoded 1800 s while the reference document's graph
-        worst case at the shipped knobs is 12,000 s (the vendored transformer's
-        own 600 s per chunk call, one attempt, no retry ladder — the MODEL_LLM
-        budgets do not reach it): the startup warning fired on EVERY stock
-        deployment, and a contended GPU abandoned the phase at the ceiling — a
-        FAILED ingest with the partial graph retracted, for a document the
-        shipped knobs claim to serve. The default is DERIVED from the same
-        arithmetic the warning checks, carrying the same headroom the labelling
-        default carries over its own worst case (900 s over 720 s). The surfaces
-        that reach the container ship the 0-derive sentinel rather than a
-        competing static, so the derivation keeps adapting to retuned knobs.
+        worst case at the shipped knobs is 36,000 s (the vendored transformer's
+        600 s per chunk call attempt on the openai SDK's retry ladder — comps
+        passes no max_retries, so the SDK applies its own DEFAULT_MAX_RETRIES=2;
+        the MODEL_LLM budgets do not reach it): the startup warning fired on
+        EVERY stock deployment, and a contended GPU abandoned the phase at the
+        ceiling — a FAILED ingest with the partial graph retracted, for a
+        document the shipped knobs claim to serve. The default is DERIVED from
+        the same arithmetic the warning checks, carrying the same headroom the
+        labelling default carries over its own worst case (900 s over 720 s).
+        The surfaces that reach the container ship the 0-derive sentinel rather
+        than a competing static, so the derivation keeps adapting to retuned
+        knobs.
         """
         needed = dataprep._graph_phase_worst_case_seconds()
         assert needed < dataprep._GRAPH_PHASE_DEFAULT_SECONDS, (
@@ -1244,7 +1254,7 @@ class TestThePhaseCeilingMustOutliveTheRetryLadder:
             "labelling default's ratio over its own worst case), not from a second "
             "hand-maintained number that can drift from the warning"
         )
-        assert round(1.25 * needed) == 15000, (
+        assert round(1.25 * needed) == 45000, (
             "the derivation no longer lands on the number the env / Ansible docs name — "
             "update those docs together with it"
         )

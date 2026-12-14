@@ -449,8 +449,10 @@ _VLLM_LOGGER = "capabilities.adapters.vllm"
 # CPython refuses to convert an integer literal of more than this many
 # digits (3.11 and later: sys.get_int_max_str_digits(), 4 300 by
 # default), so a body of one digit more is a number the decoder reads to
-# the end of the payload and then refuses.
-_DIGITS = (getattr(sys, "get_int_max_str_digits", lambda: 4300)() or 4300) + 1
+# the end of the payload and then refuses. An interpreter that converts
+# integers of any length has no such shape.
+_DIGIT_LIMIT = getattr(sys, "get_int_max_str_digits", lambda: 0)()
+_DIGITS = _DIGIT_LIMIT + 1 if _DIGIT_LIMIT else 0
 
 
 def _merged(*bodies) -> str:
@@ -650,8 +652,22 @@ def test_a_run_the_window_can_read_is_one_lost_event():
     """A run of bodies whose joined value is bigger than one body but
     still inside the window the probe reads in is ONE lost event: the
     window bounds the cost of the count, it does not change the unit the
-    count is in."""
-    transport = _FakeStreamTransport(_sse([_merged('{"a":"' + "x" * 5000, '"}')]))
+    count is in. A run of ten kilobytes is inside the window, and a run
+    of exactly the window's width is the last one inside it — the width
+    is the count's contract, so it is pinned on both sides."""
+    transport = _FakeStreamTransport(_sse([_merged('{"a":"' + "x" * 10000, '"}')]))
+
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(transport, lambda t: None))
+
+    assert "unread events: 1; " in str(exc.value)
+
+
+def test_a_run_of_exactly_the_windows_width_is_one_lost_event():
+    """A run whose joined value is exactly as wide as the window the
+    probe reads in is still read, and it is ONE lost event: a window one
+    character narrower would cut it, and the count would double."""
+    transport = _FakeStreamTransport(_sse([_merged('{"a":"' + "x" * 32760, '"}')]))
 
     with pytest.raises(VllmTransientError) as exc:
         asyncio.run(_collect(transport, lambda t: None))
@@ -663,8 +679,10 @@ def test_a_run_past_the_window_is_counted_body_by_body():
     """A run whose value reaches past the window is not read at all, so
     its bodies are counted one by one: the count over-reports there —
     the run was one event — but it reports instead of losing the event
-    without a trace."""
-    transport = _FakeStreamTransport(_sse([_merged('{"a":"' + "x" * 100000, '"}')]))
+    without a trace. A run of forty kilobytes is past the window, and a
+    window twice that wide would read it — so the width is pinned from
+    that side too."""
+    transport = _FakeStreamTransport(_sse([_merged('{"a":"' + "x" * 40000, '"}')]))
 
     with pytest.raises(VllmTransientError) as exc:
         asyncio.run(_collect(transport, lambda t: None))
@@ -869,7 +887,12 @@ def test_a_body_with_no_value_is_a_keepalive_and_is_not_counted(body):
         pytest.param(["not-json"] * 2000, 5, id="bodies_that_fail_at_their_first_character"),
         pytest.param(['{"a":' + " " * 93] * 2000, 5, id="bodies_that_open_a_value_the_payload_never_closes"),
         pytest.param(["1" * 1000 + "x"] * 2000, 5, id="bodies_that_start_a_number_the_payload_never_ends"),
-        pytest.param(["1" * _DIGITS] * 2000, 5, id="bodies_that_are_a_number_the_payload_never_ends"),
+        pytest.param(
+            ["1" * _DIGITS] * 2000,
+            5,
+            id="bodies_that_are_a_number_the_payload_never_ends",
+            marks=pytest.mark.skipif(not _DIGITS, reason="this interpreter converts integers of any length"),
+        ),
     ],
 )
 def test_a_payload_of_thousands_of_unreadable_bodies_does_not_stall_the_loop(bodies, bound):
@@ -906,15 +929,25 @@ def test_a_payload_of_thousands_of_unreadable_bodies_does_not_stall_the_loop(bod
     assert elapsed < bound
 
 
-def test_a_payload_nested_past_the_decoders_depth_guard_is_counted_not_raised():
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param('{"a":' * 20000, id="a_body_that_nests_objects"),
+        pytest.param("[" * 11000, id="a_body_that_nests_arrays"),
+    ],
+)
+def test_a_payload_nested_past_the_decoders_depth_guard_is_counted_not_raised(body):
     """A payload nested deeper than the JSON decoder's depth guard must be
     COUNTED, not raised: the guard refuses the value, and a refusal that
     escapes the read takes the whole answer with it — the count the
     failure carries is what tells the operator the framing is broken
     rather than the delivery truncated (issue #2395).
 
-    The body is one unreadable piece, so the count is one."""
-    transport = _FakeStreamTransport(['{"a":' * 20000])
+    The body is one unreadable piece, so the count is one. The second
+    shape trips the guard inside the window the probe reads in — the
+    first trips it on the body itself — so both of the probe's reads are
+    pinned against it."""
+    transport = _FakeStreamTransport([body])
 
     with pytest.raises(VllmTransientError) as exc:
         asyncio.run(_collect(transport, lambda t: None))

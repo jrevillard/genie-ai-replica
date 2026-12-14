@@ -304,15 +304,26 @@ class CpuTranslateBackend {
         this.messageQueue.set(messageId, { resolve, reject });
 
         // Send translation request to worker (include messageId for response matching)
-        this.worker.postMessage({
-          type: 'translate',
-          data: {
-            messageId,
-            texts,
-            sourceCode,
-            targetCode
-          }
-        });
+        try {
+          this.worker.postMessage({
+            type: 'translate',
+            data: {
+              messageId,
+              texts,
+              sourceCode,
+              targetCode
+            }
+          });
+        } catch (err) {
+          // The worker can die between the readiness check and this hand-off
+          // (the exit handler nulls `this.worker`): the call throws, the
+          // promise rejects, and the `finally` clears the timer — so neither
+          // the timer nor a worker response can ever remove the entry. The
+          // failed hand-off deletes the entry it captured (#2696), the same
+          // discipline the timeout has (it deletes the entry it refuses).
+          this.messageQueue.delete(messageId);
+          throw err;
+        }
       });
 
       // Wait for worker to complete translation (main thread is free!)

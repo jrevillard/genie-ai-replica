@@ -327,6 +327,23 @@ describe('CpuTranslateBackend', () => {
       await expect(translatePromise).rejects.toThrow('[CPU-BACKEND] Failed to perform translation.');
     });
 
+    it('a failed hand-off leaves no queue entry behind (#2696)', async () => {
+      // The worker can die between the readiness check and the postMessage
+      // hand-off (the exit handler nulls this.worker): the call then throws,
+      // the promise rejects, and the finally clears the timer — so neither
+      // the timer nor a worker response can ever remove the entry written
+      // just before the call. A failed hand-off must delete the entry it
+      // captured, or the queue grows for the life of the process.
+      mockWorker.postMessage.mockImplementationOnce(() => {
+        throw new TypeError("Cannot read properties of null (reading 'postMessage')");
+      });
+
+      await expect(backend.translate(['Hello'], 'en', 'fr')).rejects.toThrow(
+        '[CPU-BACKEND] Failed to perform translation.'
+      );
+      expect(backend.messageQueue.size).toBe(0);
+    });
+
     it('should increment messageId for each translation', async () => {
       const promise1 = backend.translate(['text1'], 'en', 'fr');
       setTimeout(() => {

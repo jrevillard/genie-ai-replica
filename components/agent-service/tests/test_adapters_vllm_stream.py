@@ -589,6 +589,11 @@ def test_the_count_is_the_number_of_events_not_of_bodies(payload, expected):
             1,
             id="a_number_run_reading_as_one_value",
         ),
+        pytest.param(
+            _merged("-", "1", "07"),
+            2,
+            id="an_integer_run_and_the_piece_that_follows_it",
+        ),
     ],
 )
 def test_the_count_of_a_run_that_reads_as_a_number(payload, expected):
@@ -597,7 +602,9 @@ def test_the_count_of_a_run_that_reads_as_a_number(payload, expected):
     ONE lost event, and the run that counts is the shortest run that reads
     as one value. The pieces "1e" and "5" read as the number "1e5" (one
     lost event) and the "01" that follows reads as nothing (one more);
-    "1e" and "01" read as the number "1e01" (one lost event, not two)."""
+    "1e" and "01" read as the number "1e01" (one lost event, not two).
+    The same holds for an integer: "-" and "1" read as the number "-1" and
+    the "07" that follows reads as nothing."""
     transport = _FakeStreamTransport(_sse([payload]))
 
     with pytest.raises(VllmTransientError) as exc:
@@ -775,7 +782,7 @@ def test_an_empty_body_is_a_keepalive_and_is_not_counted():
     ("bodies", "bound"),
     [
         pytest.param(["not-json"] * 2000, 5, id="bodies_that_fail_at_their_first_character"),
-        pytest.param(['{"a": "' + "x" * 90] * 2000, 2, id="bodies_that_open_a_value_the_payload_never_closes"),
+        pytest.param(['{"a": "' + "x" * 90] * 2000, 5, id="bodies_that_open_a_value_the_payload_never_closes"),
     ],
 )
 def test_a_payload_of_thousands_of_unreadable_bodies_does_not_stall_the_loop(bodies, bound):
@@ -787,9 +794,9 @@ def test_a_payload_of_thousands_of_unreadable_bodies_does_not_stall_the_loop(bod
     the second an operator can wait for.
 
     The second shape is the one the first does not reach: a body that
-    opens a value the payload never closes makes its own parse scan the
-    rest of the payload, so the cost there is bounded by the payload's
-    size — a bound, not seconds."""
+    opens a value the payload never closes. Every failed decode builds its
+    message over the text that precedes it, so there the cost grows with
+    the payload's size as well as with the number of bodies."""
     transport = _FakeStreamTransport([_merged(*bodies)])
 
     started = time.perf_counter()

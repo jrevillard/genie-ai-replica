@@ -267,11 +267,12 @@ describe('the dedup load walks the concept_id keyset, not an offset (#2579)', ()
     expect(pages.length).toBe(2);
     // the guarantee: the next page starts AFTER the last id of the previous
     // one — the predicate, the cursor it carries, and the ABSENCE of an
-    // offset bind (the shape an OFFSET pager would carry).
-    expect(pages[1].text).toContain('m.concept_id > @last');
+    // offset bind (the shape an OFFSET pager would carry). The cursor's BIND
+    // NAME is read from the query, so the assertion survives a rename of it.
+    const cursorBind = /m\.concept_id > @(\w+)/.exec(pages[1].text)[1];
     expect(pages[1].text).not.toContain('@offset');
-    expect(pages[1].binds.last).toBe('c0399'); // the last id of page 1
-    expect(Object.keys(pages[1].binds).sort()).toEqual(['last', 'page', 'r']);
+    expect(pages[1].binds[cursorBind]).toBe('c0399'); // the last id of page 1
+    expect(Object.keys(pages[1].binds).sort()).toEqual(['page', 'r', cursorBind].sort());
     // the columns the dedup scan needs: the FULL body (the validation report
     // reads a 24k head), the links, the title the panel renders, and the
     // stamp.

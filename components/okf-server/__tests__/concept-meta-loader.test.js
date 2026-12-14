@@ -42,9 +42,11 @@ beforeEach(() => {
 describe('loadConceptMeta — the ONE paged reader of okf_concepts_meta with this filter', () => {
   test('the walk is a KEYSET, not an offset', async () => {
     // The pager's central rule, pinned in the pager's own suite: the next
-    // page starts AFTER the last id of the previous one.
+    // page starts AFTER the last id of the previous one. The cursor's BIND
+    // NAME is read from the query, so the assertion survives a rename of it.
     const { calls } = await read('r1', COLUMNS, [[]]);
-    expect(calls[0].text).toContain('m.concept_id > @last');
+    const cursorBind = /m\.concept_id > @(\w+)/.exec(calls[0].text)[1];
+    expect(calls[0].binds[cursorBind]).toBe('');
     expect(calls[0].text).not.toContain('@offset');
   });
 
@@ -73,9 +75,10 @@ describe('loadConceptMeta — the ONE paged reader of okf_concepts_meta with thi
   test('the cursor is the last id of the previous page', async () => {
     const { calls } = await read('r1', COLUMNS, [rows(PAGE, 'a'), rows(PAGE, 'b'), []]);
     expect(calls.length).toBe(3);
-    expect(calls[0].binds.last).toBe('');
-    expect(calls[1].binds.last).toBe(`a${String(PAGE - 1).padStart(4, '0')}`);
-    expect(calls[2].binds.last).toBe(`b${String(PAGE - 1).padStart(4, '0')}`);
+    const cursorBind = /m\.concept_id > @(\w+)/.exec(calls[0].text)[1];
+    expect(calls[0].binds[cursorBind]).toBe('');
+    expect(calls[1].binds[cursorBind]).toBe(`a${String(PAGE - 1).padStart(4, '0')}`);
+    expect(calls[2].binds[cursorBind]).toBe(`b${String(PAGE - 1).padStart(4, '0')}`);
   });
 
   test("the projection is the caller's columns plus concept_id", async () => {

@@ -60,7 +60,10 @@ _DECODER = json.JSONDecoder()
 # bodies times the window — twenty thousand bodies cost three seconds —
 # and a window of thirty-two kilobytes leaves a legitimate run of ten
 # kilobytes readable. The join and the read of each body on its own are
-# not window-bounded: they are paid once over the payload.
+# not window-bounded: they are paid once over the payload. The law
+# assumes the interpreter's integer-conversion limit is on: an
+# interpreter that converts integers of any length makes a body of many
+# digits the expensive one.
 _WINDOW = 32768
 
 
@@ -173,10 +176,10 @@ def _lost_events(pool: list[str]) -> int:
     window-bounded (two thousand bodies of four thousand three hundred
     one digits: thirty-four seconds before the window, half a second
     after it; two thousand bodies of a quarter of a megabyte: two and a
-    half seconds in the count alone, and the join and the per-body reads
-    are on top of that). The count alone stays inside the five seconds
-    an operator can wait for up to bodies of roughly a quarter of a
-    megabyte.
+    half seconds for the count, of which the join and the per-body reads
+    are two seconds — the window-bounded part is a quarter of a second).
+    The count alone stays inside the five seconds an operator can wait
+    for up to bodies of roughly a quarter of a megabyte.
 
     Past the JSON decoder's depth guard the probe stops reading the run:
     a payload of ten thousand nested bodies trips the guard, and the

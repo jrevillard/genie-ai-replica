@@ -78,14 +78,14 @@ _JWKS_CACHE_TTL = 300  # 5 minutes
 # Keycloak GET — a fetch storm against the identity provider.
 _JWKS_FORCE_REFETCH_COOLDOWN = 10.0  # seconds
 _jwks_forced_at: float = 0.0
-# Whether the realm's CURRENT key set is UNCONFIRMED: the last fetch
-# attempt failed (the realm could not be reached), so nothing it would say
-# about a kid can be trusted. The cached set keeps serving the requests
-# whose key it DOES carry — but a kid it does NOT carry cannot be refused
-# on its word: the question went to an identity provider that could not
-# answer it, and an IdP outage is never a bad token (#2565).
-_jwks_unreachable: bool = False
-# The failure that left the set unconfirmed, named by the typed outage.
+# The failure that left the realm's CURRENT key set UNCONFIRMED: the last
+# fetch attempt failed — the realm unreachable, an HTTP error, or a body
+# that is not JSON — so nothing it would say about a kid can be trusted.
+# The cached set keeps serving the requests whose key it DOES carry — but a
+# kid it does NOT carry cannot be refused on its word: the question went to
+# an identity provider that could not answer it, and an IdP outage is never
+# a bad token (#2565). EMPTY means no failure stands: the last attempt
+# succeeded, so the realm confirmed its key set.
 _jwks_failure: str = ""
 # One lock per running event loop. ``asyncio.Lock`` binds to whichever loop
 # created it; pytest-asyncio spawns a fresh loop per test, so a module-level
@@ -130,11 +130,11 @@ async def _fetch_jwks(force: bool = False):
     across the outage: the requests whose key it DOES carry keep
     validating.
     """
-    global _jwks_keys, _jwks_fetched_at, _jwks_forced_at, _jwks_unreachable, _jwks_failure
+    global _jwks_keys, _jwks_fetched_at, _jwks_forced_at, _jwks_failure
 
     now = datetime.now(UTC).timestamp()
     # Fast path: cached and still fresh → return without taking the lock.
-    # The outage marker is untouched here: the warm set keeps serving the
+    # The failure marker is untouched here: the warm set keeps serving the
     # keys it carries, and the marker is read only where a kid miss asks
     # the realm (the forced path).
     if not force and _jwks_keys and (now - _jwks_fetched_at) < _JWKS_CACHE_TTL:
@@ -155,7 +155,7 @@ async def _fetch_jwks(force: bool = False):
                 # answers from the cache and the kid miss stands. Barring a
                 # rotation INSIDE the window: the miss then stands until
                 # the window lapses — still bounded.
-                if _jwks_unreachable:
+                if _jwks_failure:
                     # The fetch inside the window FAILED: the realm could
                     # not be reached, so the cached set is UNCONFIRMED and
                     # cannot say whether it carries the kid this miss asks
@@ -175,7 +175,7 @@ async def _fetch_jwks(force: bool = False):
                 response.raise_for_status()
                 keys = response.json().get("keys", [])
                 # The realm ANSWERED: it is reachable, so the transport is
-                # fine again and the outage marker is cleared — only a
+                # fine again and the failure marker is cleared — only a
                 # successful FETCH clears it, never the freshness fast path
                 # (which serves the cached set without asking the realm).
                 # What the answer says about the KEYS is another matter: an
@@ -185,7 +185,6 @@ async def _fetch_jwks(force: bool = False):
                 # as before this change. (An answer whose keys are present
                 # but unusable replaces the cached set and re-arms its TTL —
                 # pre-existing behaviour, and #2704's business too.)
-                _jwks_unreachable = False
                 _jwks_failure = ""
                 if not keys:
                     # An empty answer is NOT a refresh: it must not replace
@@ -201,11 +200,11 @@ async def _fetch_jwks(force: bool = False):
                 logger.info(f"JWKS refreshed from {jwks_uri} ({len(_jwks_keys)} keys)")
                 return _jwks_keys
         except Exception as e:
-            # The realm could not be reached: its CURRENT key set is unknown.
-            # The cached set keeps serving the requests whose key it DOES
-            # carry — but it cannot answer a kid miss, because the question
-            # went to an identity provider that could not answer it.
-            _jwks_unreachable = True
+            # The realm could not be reached (or could not answer): its
+            # CURRENT key set is unknown. The cached set keeps serving the
+            # requests whose key it DOES carry — but it cannot answer a kid
+            # miss, because the question went to an identity provider that
+            # could not answer it.
             _jwks_failure = str(e) or type(e).__name__
             if force:
                 # The FORCED refetch exists to ANSWER a kid miss, and an

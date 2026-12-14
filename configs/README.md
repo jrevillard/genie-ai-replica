@@ -77,6 +77,20 @@ deployment:
    empty list says the tool yields none). A copy that still declares
    version 1 is refused whole at startup (#2454).
 
+   **The shape a declared text field must have.** ONE extractor reads
+   the declared field, and the ledger's citation candidates and the taint
+   scan read it together (one extraction, two readers). It reads two
+   shapes: the field's value is a STRING (the text itself, with the
+   result's own `provenance` beside it), or a LIST of records, each
+   carrying a `text` (with its own `provenance` and `score`). A field
+   that is PRESENT but empty is the tool's honest answer — a search that
+   found nothing — and is not a contract breach; a field that is ABSENT
+   from a served result is: the declaration names where the text was to
+   be and the result no longer carries it. That is recorded as a
+   contract finding and counted in the run's usage record
+   (`contract_findings`), so a broken declaration is visible instead of
+   silent.
+
 2. **Set the flag AND the pair in `.env`** — three settings, and the flag
    comes FIRST: `AGENT_WEB_SEARCH_ENABLED=1` is the deployment's own INTENT
    (the run surface declares no web source without it — the pii-service

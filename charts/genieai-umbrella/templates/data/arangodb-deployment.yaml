@@ -64,15 +64,14 @@ metadata:
     {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "data-arangodb") | nindent 4 }}
     genieai.io/data-tier: arangodb
 spec:
-  # The peer labels the data tier's NetworkPolicy rows select (issue
-  # #2454): the kube-arangodb operator copies the deployment's
-  # `spec.labels` onto every member's POD, so the egress rule can name
-  # the peer (the data tier) instead of admitting every destination on
-  # the port. The mode is APPEND: the operator adds the label and never
-  # removes the labels it stamps itself.
-  labels:
-    genieai.io/component: data-arangodb
-  labelsMode: Append
+  # No `spec.labels` here (issue #2454): the data tier's NetworkPolicy
+  # rows name the peer by the label the OPERATOR stamps on every member
+  # pod (`app: arangodb`), so the rule selects the data tier instead of
+  # admitting every destination on the port. The operator's own label is
+  # the one that survives an upgrade — a label this CR propagates
+  # reaches the pods only when they are created, and `labelsMode` takes
+  # the operator's lowercase vocabulary (`disabled|append|replace`), so a
+  # spelling the CRD does not know refuses the whole ArangoDeployment.
   mode: Single
   # Hardcoded `library/arangodb:3.12.14` (no registry prefix) — neither
   # registry mirror carries this image (the legacy UNICC mirror nor the
@@ -144,9 +143,6 @@ metadata:
 spec:
   # The peer labels the data tier's NetworkPolicy rows select (issue
   # #2454) — see the Single branch above.
-  labels:
-    genieai.io/component: data-arangodb
-  labelsMode: Append
   mode: Cluster
   # Hardcoded `library/arangodb:3.12.14` (no registry prefix) — see
   # the `Single` branch above for the mirror-coverage rationale.

@@ -1071,17 +1071,40 @@ def test_a_ledger_without_a_kind_authority_settles_nothing():
 # ---------------------------------------------------------------------
 
 
-def test_a_tool_that_declared_scannable_text_and_served_none_is_recorded():
+def test_a_tool_that_declared_scannable_text_and_did_not_carry_it_is_recorded():
     """The contract finding: the declaration says where the text was to
-    be, and a result without it is a result nobody read and nobody
-    scanned. The ledger RECORDS it (the verdict carries it) instead of
-    passing quietly."""
+    be, and a result that does not carry the field is a result nobody
+    read and nobody scanned. The ledger RECORDS it (the verdict carries
+    it) instead of passing quietly."""
     ledger = RetrievalLedger(text_fields_of=lambda _name: ("hits",))
-    ledger.record("search_knowledge", {"result": {"outcome": "success", "hits": [], "truncated": False}})
+    ledger.record("search_knowledge", {"result": {"outcome": "success", "truncated": False}})
 
     assert [finding["kind"] for finding in ledger.findings] == ["declared_text_missing"]
     assert ledger.findings[0]["tool"] == "search_knowledge"
     assert ledger.findings[0]["fields"] == ["hits"]
+
+
+def test_a_declared_field_that_came_back_empty_is_not_a_contract_finding():
+    """An EMPTY declared field is the tool's honest answer (a search that
+    found nothing), not a broken contract: a finding on it would fire on
+    every empty result the corpus serves."""
+    ledger = RetrievalLedger(text_fields_of=lambda _name: ("hits",))
+    ledger.record("search_knowledge", {"result": {"outcome": "success", "hits": [], "truncated": False}})
+
+    assert ledger.findings == []
+
+
+def test_a_contract_finding_is_counted_apart_from_the_injection_findings():
+    """The finding is not only recorded: it is COUNTED, apart from the
+    taint scan's injection findings, so the run's usage record carries it
+    and a broken declaration reaches the operator instead of riding
+    inside the injection count."""
+    monitor = RunBudgetMonitor(run_budget(max_total_tokens=5000))
+    ledger = RetrievalLedger(text_fields_of=lambda _name: ("hits",), monitor=monitor)
+    ledger.record("search_knowledge", {"result": {"outcome": "success"}})
+
+    assert monitor.contract_findings == 1
+    assert monitor.injection_findings == 0
 
 
 def test_an_insufficiency_is_not_a_contract_finding():

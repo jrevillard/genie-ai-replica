@@ -246,12 +246,12 @@ spec:
     {{- include "genieai-common.serviceSelector" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "backend") | nindent 4 }}
 ---
 # Default-deny with ingress allowlist and egress scoped to the data tier.
-# Egress uses port-scoped ipBlock rules because the operator-managed peers
-# (kube-arangodb, CloudNative-PG, Keycloak operator) expose their real pod
-# labels only at runtime; guessed labels silently block traffic. A
-# follow-up that inspects live pod labels can tighten these to
-# namespaceSelector / podSelector peers when the operator label shape
-# is known.
+# Every data-tier egress row names its peer by the pod labels that peer
+# actually carries (issue #2454): the kube-arangodb operator stamps
+# `app: arangodb` on its member pods, CNPG stamps `cnpg.io/cluster` with
+# the cluster's name, the keycloak-operator stamps `app: keycloak` on the
+# pods its Keycloak CR renders, and the Redis cache is this chart's own
+# Deployment. No row admits every destination on its port any more.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -336,17 +336,16 @@ spec:
     # Redis cache (services.redisCache.port, default 6379 — the same knob
     # the Service and the backend's TRANSLATION_CACHE_PORT derive from).
     # Each peer is selected by the labels it actually carries:
-    # the chart labels the kube-arangodb member pods (the CR's
-    # `spec.labels`), CNPG stamps its instance pods with the cluster's
-    # name, the keycloak-operator stamps the realm's pods (the same
-    # labels the chart's own keycloak policy selects), and the Redis
-    # cache is this chart's own Deployment. No row admits every
-    # destination on its port any more.
+    # the kube-arangodb operator stamps `app: arangodb` on its member
+    # pods, CNPG stamps its instance pods with the cluster's name, the
+    # keycloak-operator stamps `app: keycloak` on the pods its Keycloak
+    # CR renders, and the Redis cache is this chart's own Deployment.
+    # No row admits every destination on its port any more.
     {{- if $dataArangodb.enabled }}
     - to:
         - podSelector:
             matchLabels:
-              genieai.io/component: data-arangodb
+              app: arangodb
       ports:
         - protocol: TCP
           port: 8529
@@ -364,8 +363,7 @@ spec:
     - to:
         - podSelector:
             matchLabels:
-              app.kubernetes.io/instance: keycloak
-              app.kubernetes.io/managed-by: keycloak-operator
+              app: keycloak
       ports:
         - protocol: TCP
           port: 8080

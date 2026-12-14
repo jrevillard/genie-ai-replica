@@ -552,6 +552,7 @@ def test_the_stream_carries_the_seam_envelope_then_the_usage_record(tmp_path, mo
         "preparation_status",
         "abstention_reason",
         "injection_findings",
+        "contract_findings",
         "pipeline_id",
     }
     assert usage["outcome"] == "answered"

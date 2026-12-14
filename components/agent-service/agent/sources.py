@@ -415,9 +415,11 @@ class McpToolSource:
 
     source_id = "mcp"
     # The egress classes this source implements: the MCP servers a
-    # deployment runs sit inside it (a server OUTSIDE the deployment is
-    # an ``external`` exit — no pack declares that class yet, so the
-    # loader refuses it).
+    # deployment runs sit inside it. The class is STATIC — the source
+    # cannot see the server's URL, so it cannot tell an inside server
+    # from an outside one; what the loader refuses is an ``external``
+    # DECLARATION, and no deployment declares it (no pack declares that
+    # class yet).
     egress_classes = frozenset({EGRESS_INTERNAL})
 
     def __init__(

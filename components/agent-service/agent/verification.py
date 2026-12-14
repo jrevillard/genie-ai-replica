@@ -231,6 +231,7 @@ class RetrievalLedger:
         *,
         kind_of: Callable[[str], str | None] | None = None,
         text_fields_of: Callable[[str], tuple[str, ...]] | None = None,
+        monitor: RunBudgetMonitor | None = None,
     ) -> None:
         self._entries: list[dict] = []
         self._seen: set[tuple] = set()
@@ -249,6 +250,12 @@ class RetrievalLedger:
         # The default declares NO field: a tool nobody declared a field
         # for has no scannable text and no contract to miss.
         self._text_fields_of = text_fields_of if text_fields_of is not None else (lambda _name: ())
+        # The run's monitor: the CONTRACT findings are counted there, the
+        # same place the taint scan's injection findings are counted, so
+        # the usage record reports the two apart and a broken declaration
+        # is visible to the operator instead of riding inside the
+        # injection count.
+        self._monitor = monitor
 
     @property
     def entries(self) -> list[dict]:
@@ -282,7 +289,7 @@ class RetrievalLedger:
     def findings(self) -> list[dict]:
         """The recorded findings: the taint scan's injection attempts and
         the contract findings the ledger raises (a tool that declared
-        scannable text and served none)."""
+        scannable text and did not carry it)."""
         return list(self._findings)
 
     def record(self, name: str, payload: dict) -> None:
@@ -303,10 +310,12 @@ class RetrievalLedger:
         a degradation (the retrieved content still cites — a degraded result
         may carry hits).
 
-        A tool that DECLARED scannable text and served NONE is a contract
-        finding, never a silent pass: the declared field is where the text
-        was to be, and a result without it is a result nobody read and
-        nobody scanned.
+        A tool that DECLARED scannable text and served a result that does
+        not CARRY the declared field is a contract finding, never a silent
+        pass: the declared field is where the text was to be, and a result
+        without it is a result nobody read and nobody scanned. A field
+        that is PRESENT but empty is the tool's honest answer (a search
+        that found nothing) and is not a contract miss.
         """
         result = payload.get("result")
         fields = self._text_fields_of(name)
@@ -326,7 +335,11 @@ class RetrievalLedger:
             # _is_settled_fact.
             self._settled_facts += 1
         if fields and not triples and _served_success(payload):
-            self._findings.append(declared_text_missing_finding(name, fields))
+            missing = _missing_declared_fields(fields, payload)
+            if missing:
+                if self._monitor is not None:
+                    self._monitor.record_contract_findings(1)
+                self._findings.append(declared_text_missing_finding(name, missing))
 
     def record_finding(self, finding: dict) -> None:
         """Record one injection attempt (the taint scan's structured finding)."""
@@ -371,14 +384,30 @@ def _served_success(payload: dict) -> bool:
 
 def declared_text_missing_finding(tool: str, fields: Sequence[str]) -> dict:
     """The contract finding: a tool that DECLARED scannable text and
-    served none.
+    served a result that does not carry the declared field.
 
     Its own shape, apart from the taint scan's injection findings: the
     injection attempt carries the matched markers, this one carries the
-    declared fields that came back empty. The ``kind`` key is what tells
-    the two apart.
+    declared fields the result did not carry. The ``kind`` key is what
+    tells the two apart.
     """
     return {"kind": "declared_text_missing", "tool": tool, "fields": list(fields)}
+
+
+def _missing_declared_fields(text_fields: Sequence[str], payload: dict) -> list[str]:
+    """The declared fields the served result does not carry AT ALL.
+
+    A field that is present and empty is the tool's honest answer — a
+    search that found nothing — and a contract finding on it would fire
+    on every empty result the corpus serves. A field that is ABSENT is
+    the contract broken: the declaration names where the text was to be
+    and the result's shape no longer carries it, so the text is a result
+    nobody read and nobody scanned.
+    """
+    result = payload.get("result")
+    if not isinstance(result, dict):
+        return []
+    return [field for field in text_fields if field not in result]
 
 
 def _is_settled_fact(name: str, payload: dict, kind_of: Callable[[str], str | None]) -> bool:
@@ -781,7 +810,7 @@ class VerificationPipeline:
         # authority on what a tool IS (the classifier fails closed without
         # it — see RetrievalLedger). The same registry carries the text
         # fields: where the tool's scannable text lives.
-        self.ledger = RetrievalLedger(kind_of=kind_of, text_fields_of=text_fields_of)
+        self.ledger = RetrievalLedger(kind_of=kind_of, text_fields_of=text_fields_of, monitor=monitor)
         self._authorized_repos = authorized_repo_ids(authorized_repos)
         # The document repository and the OKF server, through their OWN
         # ports, and the caller's token: the citation cards carry each

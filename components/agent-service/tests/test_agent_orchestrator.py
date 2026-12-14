@@ -467,6 +467,7 @@ def test_a_completed_run_answers_the_usage_record_of_the_shared_counters(tmp_pat
         "preparation_status",
         "abstention_reason",
         "injection_findings",
+        "contract_findings",
         "pipeline_id",
     }
     assert [event.kind.value for event in events][-1] == "run_finished"

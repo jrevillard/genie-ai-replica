@@ -570,7 +570,12 @@ class RunUsageRecord:
     through it;
     ``injection_findings`` — how many injection attempts the run's taint
     scan recorded (an attempt is a counted finding, the content
-    still passed as data); ``pipeline_id`` — the plan the request named
+    still passed as data); ``contract_findings`` — how many contract
+    findings the run recorded (a tool that declared scannable text and
+    served a result that does not carry the declared field: a broken
+    declaration, counted apart from the injection attempts so it is
+    visible instead of hidden inside that count); ``pipeline_id`` — the
+    plan the request named
     (``None`` for a simple run, the request's raw string on a build
     failure).
     """
@@ -590,6 +595,7 @@ class RunUsageRecord:
     preparation_status: str | None = None
     abstention_reason: str | None = None
     injection_findings: int = 0
+    contract_findings: int = 0
     pipeline_id: str | None = None
 
     def as_dict(self) -> dict:
@@ -1341,6 +1347,7 @@ class RequestOrchestrator:
             preparation_status=preparation_statuses[0] if preparation_statuses else None,
             abstention_reason=abstention_reasons[0] if abstention_reasons else None,
             injection_findings=monitor.injection_findings,
+            contract_findings=monitor.contract_findings,
             pipeline_id=request.plan,
         )
 

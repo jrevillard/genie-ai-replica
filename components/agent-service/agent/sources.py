@@ -84,6 +84,19 @@ _QUERY_PARAMETERS = {
     "required": ["query"],
 }
 
+EGRESS_INTERNAL = "internal"
+EGRESS_OPEN_WEB = "open_web"
+EGRESS_EXTERNAL = "external"
+EGRESS_CLASSES = (EGRESS_INTERNAL, EGRESS_OPEN_WEB, EGRESS_EXTERNAL)
+"""The egress classes a source may DECLARE it implements (ADR
+agentic-018 T7): where a tool's call leaves the deployment. ``internal``
+stays inside, ``open_web`` leaves through the web (the query passes the
+pii-service first — the Server-Side Tools rule), ``external`` leaves for
+a named third party — a class no pack declares yet, so the loader
+refuses it outright. ONE home: the sources declare their classes here
+and the host's loader reads the same vocabulary."""
+
+
 SEARCH_KNOWLEDGE_DEFINITION = ToolDefinition(
     name="search_knowledge",
     description=(
@@ -92,6 +105,10 @@ SEARCH_KNOWLEDGE_DEFINITION = ToolDefinition(
     ),
     parameters=_QUERY_PARAMETERS,
     kind="retrieval",
+    # Where the result's scannable text lives: the hits' passage texts
+    # (the retrieval channel reads the declared field, never the tool's
+    # name).
+    text_fields=("hits",),
 )
 
 READ_SOURCE_DEFINITION = ToolDefinition(
@@ -112,6 +129,9 @@ READ_SOURCE_DEFINITION = ToolDefinition(
         "required": ["target"],
     },
     kind="retrieval",
+    # The resolved source's content — the read's own text, beside the
+    # resolved provenance.
+    text_fields=("content",),
 )
 
 # The read target, validated the same way on every request: the adapter is
@@ -127,6 +147,9 @@ WEB_SEARCH_DEFINITION = ToolDefinition(
     ),
     parameters=_QUERY_PARAMETERS,
     kind="retrieval",
+    # The web results' snippets — the same hits shape the corpus search
+    # serves, and the same retrieval channel.
+    text_fields=("hits",),
 )
 
 
@@ -189,6 +212,9 @@ class DocumentToolSource:
 
     source_id = "document"
     served_tool_names = frozenset({"search_knowledge", "read_source"})
+    # The egress classes this source implements: the corpus reads stay
+    # inside the deployment.
+    egress_classes = frozenset({EGRESS_INTERNAL})
 
     def __init__(
         self,
@@ -273,10 +299,12 @@ class WebSearchToolSource:
 
     source_id = WEB_SEARCH_SOURCE
     served_tool_names = frozenset({"web_search"})
-    # The source DECLARES the PII egress path it implements: the query
-    # passes the pii-service, or the call fails closed. The catalog
-    # carries an open-web entry only for a source that declares it.
-    honours_open_web_egress = True
+    # The source DECLARES the egress classes it implements — here the
+    # open-web one, and with it the PII egress path that class carries:
+    # the query passes the pii-service, or the call fails closed. The
+    # catalog carries an open-web entry only for a source that declares
+    # it.
+    egress_classes = frozenset({EGRESS_OPEN_WEB})
 
     def __init__(
         self,
@@ -387,6 +415,11 @@ class McpToolSource:
     """
 
     source_id = "mcp"
+    # The egress classes this source implements: the MCP servers a
+    # deployment runs sit inside it (a server OUTSIDE the deployment is
+    # an ``external`` exit — no pack declares that class yet, so the
+    # loader refuses it).
+    egress_classes = frozenset({EGRESS_INTERNAL})
 
     def __init__(
         self,
@@ -808,6 +841,8 @@ class RunFilesystemToolSource:
     """
 
     source_id = "run_fs"
+    # The run's own scratch surface stays inside the deployment.
+    egress_classes = frozenset({EGRESS_INTERNAL})
     served_tool_names = frozenset(
         {
             "runfs_write",

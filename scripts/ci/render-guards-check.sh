@@ -1084,6 +1084,18 @@ expect_render_contains "the agent tier's PDB reads the replica arithmetic" \
   "minAvailable: 1" \
   $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
   $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
+# 34b. The agent's GPU peer must be NAMEABLE (issue #2454): a
+#      NetworkPolicy cannot express a hostname, so a DNS node host with
+#      no allowed CIDRs would render a rule admitting EVERY destination
+#      on the port - the agent's policy refuses the render instead. The
+#      OPEA tier's own rules keep the shared helper's approximation, so
+#      the case drops the CI fixture's allowed CIDRs to reach the
+#      agent's guard.
+expect_fail "the agent's GPU peer that cannot be named" \
+  "cannot be named as a CIDR" \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.guard.example.org:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v allowedCIDRs)
+
 expect_fail "the agent tier pinned below the two-replica floor" \
   "minimum: got 1, want 2" \
   $(valid_flags) --set agent.enabled=true --set agent.server.replicas=1 \

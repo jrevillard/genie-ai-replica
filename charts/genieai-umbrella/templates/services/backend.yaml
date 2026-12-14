@@ -331,26 +331,54 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    # Data tier: ArangoDB (8529), CNPG keycloak-db (5432), Keycloak (8080),
+    # Data tier, one NAMED peer per row (issue #2454 — the agent's twin
+    # row): ArangoDB (8529), CNPG keycloak-db (5432), Keycloak (8080),
     # Redis cache (services.redisCache.port, default 6379 — the same knob
     # the Service and the backend's TRANSLATION_CACHE_PORT derive from).
-    # Port-scoped any-destination pending verified
-    # peer labels — see header note above. Operators tightening to
-    # specific peers should override this rule via the pluggable
-    # `networkPolicy.peers` surface (Plan 6) rather than editing the
-    # rendered NetworkPolicy in place.
+    # Each peer is selected by the labels it actually carries:
+    # the chart labels the kube-arangodb member pods (the CR's
+    # `spec.labels`), CNPG stamps its instance pods with the cluster's
+    # name, the keycloak-operator stamps the realm's pods (the same
+    # labels the chart's own keycloak policy selects), and the Redis
+    # cache is this chart's own Deployment. No row admits every
+    # destination on its port any more.
+    {{- if $dataArangodb.enabled }}
     - to:
-        - ipBlock:
-            cidr: 0.0.0.0/0
+        - podSelector:
+            matchLabels:
+              genieai.io/component: data-arangodb
       ports:
         - protocol: TCP
           port: 8529
+    {{- end }}
+    {{- if ($data.postgres | default dict).enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: {{ $dataKeycloak.cnpgServiceName | default "keycloak-db" }}
+      ports:
         - protocol: TCP
           port: 5432
+    {{- end }}
+    {{- if $dataKeycloak.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: keycloak
+              app.kubernetes.io/managed-by: keycloak-operator
+      ports:
         - protocol: TCP
           port: 8080
+    {{- end }}
+    {{- if $servicesRedisCache.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              genieai.io/component: redis-cache
+      ports:
         - protocol: TCP
           port: {{ $servicesRedisCache.port | default 6379 }}
+    {{- end }}
     {{- /* External HTTPS API egress: the backend dials public APIs
     directly (weather: api.open-meteo.com — WeatherService). NetworkPolicy
     peers cannot express a domain, and the upstream sits behind a DNS

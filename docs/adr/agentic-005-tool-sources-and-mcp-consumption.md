@@ -64,8 +64,8 @@ the request.**
    (`docs/baselines/v02-opea-query-path-contract.md`) are untouched. `McpToolSource`
    serves the catalog's MCP servers. `WebSearchToolSource` serves SearXNG.
 3. **The catalog** is a static deployment file, one entry per tool: exposed name, source,
-   server, tool, `allow`, `risk` (`read` or `write`), `requires_approval`, `egress`
-   (`internal` or `open_web`), required `scopes`, and an operation budget (`timeout_ms`,
+   server, tool, `allow`, `risk` (`read` or `write`), `requires_approval`, `egress`,
+   required `scopes`, and an operation budget (`timeout_ms`,
    `max_results`, `max_result_bytes`). A tool absent from the catalog is neither listed to
    the model nor dispatchable. A duplicate exposed name is a startup error. MCP tools are
    discovered at startup and filtered by the catalog.
@@ -80,6 +80,21 @@ the request.**
    reads it through the run's registry, so an unclassified tool settles NO fact (the
    classifier fails closed) and a retrieval-shaped discovered tool can never discharge the
    `no_successful_retrieval` insufficiency reason.
+   **Amended (2026-12-14, ADR agentic-018 step 1b) — the entry declares the tool's
+   `egress` and where its scannable text lives.** The `egress` class is `internal`,
+   `open_web` or `external`, it is REQUIRED (there is no default), and the class an entry
+   may declare is the one its SOURCE declares it implements — a source declares the
+   classes it implements, and an egress nobody implements is an egress nobody honours.
+   The `external` class is refused outright until a pack declares it, and an external
+   entry names its destination. The entry may also carry `text_fields`, the result fields
+   that carry the tool's scannable text; it is REQUIRED for a server-scoped (discovered)
+   entry (only the deployment knows the shape of a server's answer) and NOT restated for
+   a static one (the definition constant declares it, the same copy-that-can-drift rule
+   the kind carries). The retrieval channel reads the DECLARED fields rather than the
+   tool's name, so both of its readers — the ledger's citation candidates and the taint
+   scan — cover the same surface, and a tool that declared text and served none is a
+   recorded finding rather than a silent pass. The catalog document's version moves from
+   1 to 2.
 4. **The call path** is the dispatcher's, identical for every source: budget and token
    checks; `tool_call_started`; execution bounded by the operation budget; a structured
    result, an upstream error becoming an error envelope; evidence ledger and injection

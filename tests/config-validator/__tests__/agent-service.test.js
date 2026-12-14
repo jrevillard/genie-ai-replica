@@ -562,7 +562,7 @@ describe('the web-search egress is deployed behind the pii service', () => {
     // branch, exercised here against the real files so it is a live gate
     // and not one that never ran.
     requireInfrastructureFor({
-      version: 1,
+      version: 2,
       tools: [
         { name: 'search_knowledge', source: 'document', egress: 'internal' },
         { name: 'web_search', source: 'web', egress: 'open_web' }

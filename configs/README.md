@@ -70,6 +70,13 @@ deployment:
    built. The chart's render refuses a merged catalog that breaks this
    rule (#2353).
 
+   **The catalog document's version is 2** (`"version": 2`): every entry
+   declares its `egress` class — `internal`, `open_web` or `external`,
+   with no default — and a DISCOVERED MCP entry also declares its
+   `text_fields`, the result fields that carry its scannable text (an
+   empty list says the tool yields none). A copy that still declares
+   version 1 is refused whole at startup (#2454).
+
 2. **Set the flag AND the pair in `.env`** — three settings, and the flag
    comes FIRST: `AGENT_WEB_SEARCH_ENABLED=1` is the deployment's own INTENT
    (the run surface declares no web source without it — the pii-service

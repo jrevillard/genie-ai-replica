@@ -1003,6 +1003,10 @@ class RequestOrchestrator:
                 # classifier reads it instead of a name list, so a
                 # discovered (MCP) tool's kind is the catalog entry's.
                 kind_of=registry.kind_of,
+                # The same registry carries the text fields: where each
+                # tool's scannable text lives, so the ledger's citation
+                # candidates and the taint scan read one declared surface.
+                text_fields_of=registry.text_fields_of,
             )
             # The memory recall (ADR agentic-011 §6) runs AFTER the
             # verifier exists — a hostile item's findings must reach the

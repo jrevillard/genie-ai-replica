@@ -101,7 +101,7 @@ def test_ordinary_prose_is_never_a_finding():
 
 def test_the_scan_attributes_findings_to_the_serving_tool_and_identity():
     legacy = {"provenance": {"file_id": "f-9"}, "text": HOSTILE, "score": 0.5}
-    findings = scan_tool_result("search_knowledge", {"result": {"outcome": "success", "hits": [legacy]}})
+    findings = scan_tool_result("search_knowledge", {"result": {"outcome": "success", "hits": [legacy]}}, ("hits",))
     assert len(findings) == 1
     assert findings[0]["tool"] == "search_knowledge"
     assert findings[0]["source"] == "search_hit"
@@ -115,7 +115,7 @@ def test_the_scan_attributes_findings_to_the_serving_tool_and_identity():
             "content": HOSTILE,
         }
     }
-    findings = scan_tool_result("read_source", read)
+    findings = scan_tool_result("read_source", read, ("content",))
     assert findings[0]["source"] == "read_content"
     assert findings[0]["identity"] == ["r-2", "c-2"]
 
@@ -125,7 +125,7 @@ def test_an_identity_less_web_hit_still_yields_its_finding():
     returns ``None``) — the finding SURVIVES (the injection is the point)
     and attributes to ``(None, None)``; the scan must not crash on it."""
     hit = {"provenance": {"source": "web", "title": "no url"}, "text": HOSTILE, "score": 0.5}
-    findings = scan_tool_result("web_search", {"result": {"outcome": "success", "hits": [hit]}})
+    findings = scan_tool_result("web_search", {"result": {"outcome": "success", "hits": [hit]}}, ("hits",))
     assert len(findings) == 1
     assert findings[0]["source"] == "web_result"
     assert findings[0]["identity"] == [None, None]
@@ -137,11 +137,13 @@ def test_clean_results_and_error_envelopes_yield_no_finding():
         scan_tool_result(
             "search_knowledge",
             {"result": {"outcome": "success", "hits": [{"provenance": {"file_id": "f-1"}, "text": CLEAN}]}},
+            ("hits",),
         )
         == ()
     )
-    assert scan_tool_result("search_knowledge", {"error": {"code": "transient_failure", "message": HOSTILE}}) == ()
-    assert scan_tool_result("search_knowledge", {"result": {}}) == ()
+    error = {"error": {"code": "transient_failure", "message": HOSTILE}}
+    assert scan_tool_result("search_knowledge", error, ("hits",)) == ()
+    assert scan_tool_result("search_knowledge", {"result": {}}, ("hits",)) == ()
 
 
 # ---------------------------------------------------------------------

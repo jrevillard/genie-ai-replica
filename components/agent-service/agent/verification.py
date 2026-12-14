@@ -48,7 +48,9 @@ Two checks, one pipeline, in a fixed order:
 * **Injection findings.** The ledger also records the taint scan's
   findings (:mod:`agent.taint` — an instruction pattern in retrieved
   content is an attempt, recorded, with the content still passing as
-  data); the verdict payload projects them under ``findings``.
+  data) and the CONTRACT findings it raises itself (a tool that declared
+  scannable text and served none — a silent pass, recorded rather than
+  passed); the verdict payload projects them under ``findings``.
 
 The mechanical outcome decides before the judge: when NO citable evidence
 reached the model — an insufficiency outcome, an error envelope, a malformed
@@ -83,7 +85,7 @@ wiring is the integration slice's.
 import asyncio
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 import tracing
@@ -219,10 +221,17 @@ class RetrievalLedger:
       a retrieval settles nothing, and a tool nobody classified settles
       nothing (the classifier fails closed);
     * ``findings`` — the taint scan's injection attempts
-      (:mod:`agent.taint`), recorded, content untouched.
+      (:mod:`agent.taint`), recorded, content untouched, and the
+      contract findings the ledger raises (a tool that declared
+      scannable text and served none).
     """
 
-    def __init__(self, *, kind_of: Callable[[str], str | None] | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        kind_of: Callable[[str], str | None] | None = None,
+        text_fields_of: Callable[[str], tuple[str, ...]] | None = None,
+    ) -> None:
         self._entries: list[dict] = []
         self._seen: set[tuple] = set()
         self._dispatch_count = 0
@@ -235,6 +244,11 @@ class RetrievalLedger:
         # there is no default that presumes a fact (the classifier fails
         # closed — an unclassified tool settles nothing).
         self._kind_of = kind_of if kind_of is not None else (lambda _name: None)
+        # The text-field authority, the same registry and the same ride:
+        # the declared fields are where the tool's scannable text lives.
+        # The default declares NO field: a tool nobody declared a field
+        # for has no scannable text and no contract to miss.
+        self._text_fields_of = text_fields_of if text_fields_of is not None else (lambda _name: ())
 
     @property
     def entries(self) -> list[dict]:
@@ -266,7 +280,9 @@ class RetrievalLedger:
 
     @property
     def findings(self) -> list[dict]:
-        """The recorded injection attempts (the taint scan's findings)."""
+        """The recorded findings: the taint scan's injection attempts and
+        the contract findings the ledger raises (a tool that declared
+        scannable text and served none)."""
         return list(self._findings)
 
     def record(self, name: str, payload: dict) -> None:
@@ -275,19 +291,29 @@ class RetrievalLedger:
         ``payload`` is the loop's result envelope — ``{"result": {...}}`` on
         success, ``{"error": {...}}`` when the declared error surface fired.
         Both shapes are recorded; only the retrieved texts contribute
-        citation candidates (blank text cites nothing). A dispatch counts as
-        a SUCCESSFUL retrieval only when it actually GREW the citable
-        entries: a success that contributed nothing citable (a read whose
-        content is blank, hits that are all duplicates) is retrieval that
-        yielded nothing — the insufficiency decision must not mistake it for
-        served evidence. ``degraded_availability`` records a degradation
-        (the retrieved content still cites — a degraded result may carry
-        hits).
+        citation candidates (blank text cites nothing). The texts come from
+        the tool's DECLARED text fields, so the citation candidates and the
+        taint scan read the same surface (one extraction, two readers).
+
+        A dispatch counts as a SUCCESSFUL retrieval only when it actually
+        GREW the citable entries: a success that contributed nothing citable
+        (a read whose content is blank, hits that are all duplicates) is
+        retrieval that yielded nothing — the insufficiency decision must
+        not mistake it for served evidence. ``degraded_availability`` records
+        a degradation (the retrieved content still cites — a degraded result
+        may carry hits).
+
+        A tool that DECLARED scannable text and served NONE is a contract
+        finding, never a silent pass: the declared field is where the text
+        was to be, and a result without it is a result nobody read and
+        nobody scanned.
         """
         result = payload.get("result")
+        fields = self._text_fields_of(name)
+        triples = retrieved_texts(fields, payload)
         self._dispatch_count += 1
         before = len(self._entries)
-        for text, provenance, score in retrieved_texts(name, payload):
+        for text, provenance, score in triples:
             if text.strip():
                 self._add({"provenance": provenance, "text": text, "score": score})
         if isinstance(result, dict) and result.get("outcome") == "degraded_availability":
@@ -299,6 +325,8 @@ class RetrievalLedger:
             # what it discharges, what it never satisfies) lives on
             # _is_settled_fact.
             self._settled_facts += 1
+        if fields and not triples and _served_success(payload):
+            self._findings.append(declared_text_missing_finding(name, fields))
 
     def record_finding(self, finding: dict) -> None:
         """Record one injection attempt (the taint scan's structured finding)."""
@@ -318,21 +346,39 @@ class RetrievalLedger:
         self._entries.append(entry)
 
 
-def _hit_triples(result: dict) -> list[tuple[str, dict, float | None]]:
-    """The ``(text, provenance, score)`` triples of one hits-shaped result —
-    the shape BOTH retrieval sources serve (the document search's hits and
-    the web search's hits): a hit without a provenance dict or with a
-    non-string text contributes nothing."""
-    triples = []
-    for hit in result.get("hits") or []:
-        provenance = hit.get("provenance") if isinstance(hit, dict) else None
-        text = hit.get("text") if isinstance(hit, dict) else None
-        if isinstance(provenance, dict) and isinstance(text, str):
-            triples.append((text, provenance, readable_score(hit.get("score"))))
-    return triples
+def _served_success(payload: dict) -> bool:
+    """Whether this result is a SERVED SUCCESS — the only case where a
+    tool that declared scannable text and served none is a contract
+    miss.
+
+    An error envelope is a refusal (the tool failed; nothing was served
+    to pass silently), an insufficiency outcome is the corpus's honest
+    "nothing served" (the ledger's own currency — the insufficiency
+    decision reads it), and a degradation is the capability's own signal.
+    A result with NO outcome is a DISCOVERED tool's answer (the MCP
+    servers speak their own shape): it is a success, and a declared
+    field it does not carry is exactly the silent pass the contract
+    finding exists for.
+    """
+    if "error" in payload:
+        return False
+    result = payload.get("result")
+    if not isinstance(result, dict):
+        return False
+    outcome = result.get("outcome")
+    return outcome is None or outcome == "success"
 
 
-_HIT_TOOLS = frozenset({"search_knowledge", "web_search"})
+def declared_text_missing_finding(tool: str, fields: Sequence[str]) -> dict:
+    """The contract finding: a tool that DECLARED scannable text and
+    served none.
+
+    Its own shape, apart from the taint scan's injection findings: the
+    injection attempt carries the matched markers, this one carries the
+    declared fields that came back empty. The ``kind`` key is what tells
+    the two apart.
+    """
+    return {"kind": "declared_text_missing", "tool": tool, "fields": list(fields)}
 
 
 def _is_settled_fact(name: str, payload: dict, kind_of: Callable[[str], str | None]) -> bool:
@@ -357,33 +403,56 @@ def _is_settled_fact(name: str, payload: dict, kind_of: Callable[[str], str | No
     return isinstance(result, dict) and "error" not in payload and result.get("outcome") != "degraded_availability"
 
 
-def retrieved_texts(name: str, payload: dict) -> list[tuple[str, dict, float | None]]:
+def retrieved_texts(text_fields: Sequence[str], payload: dict) -> list[tuple[str, dict | None, float | None]]:
     """The retrieved-content channel of one dispatched tool result: the
     ``(text, provenance, score)`` triples its served texts carry.
 
     The ONE extraction both readers share (the ledger's citation
-    candidates, the taint scan's scan surface): the ``search_knowledge``
-    hits' passage texts and the ``read_source`` resolved content. An error
-    envelope, a malformed result, an unregistered tool name, a hit without
-    a provenance dict, or a non-string text contributes nothing — the
-    channel carries only what the capability actually served as text.
+    candidates, the taint scan's scan surface). The surface is the tool's
+    DECLARED text fields — the definition's, or the catalog entry's for a
+    discovered tool — never the tool's NAME: a name-keyed channel reads
+    only the tools someone hardcoded, and everything else is a silent
+    pass (a discovered tool's text nobody read, nobody scanned).
+
+    Two shapes, read off the declared field's own value:
+
+    * a STRING is the text itself, and the result's ``provenance`` is its
+      provenance (the read's own shape: the content beside the resolved
+      provenance);
+    * a LIST of records contributes each record's ``text``, with that
+      record's ``provenance`` and ``score`` (the hits' own shape, which
+      both retrieval sources serve).
+
+    An error envelope, a malformed result, a declared field the result
+    does not carry, a record without a text, and a non-string text
+    contribute nothing — the channel carries only what the tool actually
+    served as text.
     """
     result = payload.get("result")
     if not isinstance(result, dict):
         return []
-    if name in _HIT_TOOLS:
-        # The web results enter the SAME channel: the ledger's citation
-        # candidates AND the taint scan's surface — one extraction, two
-        # readers (the design's §4.5 identity: the ledger and the scan do
-        # not drift).
-        return _hit_triples(result)
-    if name == "read_source":
-        provenance = result.get("provenance")
-        content = result.get("content")
-        if isinstance(provenance, dict) and isinstance(content, str):
-            return [(content, provenance, None)]
-        return []
-    return []
+    triples: list[tuple[str, dict | None, float | None]] = []
+    for declared in text_fields:
+        value = result.get(declared)
+        if isinstance(value, str):
+            triples.append((value, _provenance(result.get("provenance")), None))
+            continue
+        if not isinstance(value, (list, tuple)):
+            continue
+        for record in value:
+            if not isinstance(record, dict):
+                continue
+            text = record.get("text")
+            if isinstance(text, str):
+                triples.append((text, _provenance(record.get("provenance")), readable_score(record.get("score"))))
+    return triples
+
+
+def _provenance(value) -> dict | None:
+    """A provenance dict, or ``None`` when the field carries none — the
+    text still reaches the readers (an injection attempt is the point),
+    and a provenance-less entry cites nothing (the ledger's own rule)."""
+    return value if isinstance(value, dict) else None
 
 
 @dataclass(frozen=True)
@@ -704,13 +773,15 @@ class VerificationPipeline:
         concept_source,
         bearer: str | None = None,
         kind_of: Callable[[str], str | None] | None = None,
+        text_fields_of: Callable[[str], tuple[str, ...]] | None = None,
     ) -> None:
         self.policy = policy
         # The ledger's kind authority: the run's registry carries the
         # deployment's declaration per tool, and the registry is the only
         # authority on what a tool IS (the classifier fails closed without
-        # it — see RetrievalLedger).
-        self.ledger = RetrievalLedger(kind_of=kind_of)
+        # it — see RetrievalLedger). The same registry carries the text
+        # fields: where the tool's scannable text lives.
+        self.ledger = RetrievalLedger(kind_of=kind_of, text_fields_of=text_fields_of)
         self._authorized_repos = authorized_repo_ids(authorized_repos)
         # The document repository and the OKF server, through their OWN
         # ports, and the caller's token: the citation cards carry each

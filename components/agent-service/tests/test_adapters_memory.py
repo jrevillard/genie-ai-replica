@@ -463,7 +463,7 @@ def test_the_composition_root_wires_the_store_into_the_orchestrator(monkeypatch,
     for knob in REQUIRED_KNOBS:
         monkeypatch.setenv(knob, "5000")
     catalog = {
-        "version": 1,
+        "version": 2,
         "tools": [
             {
                 "name": "search_knowledge",

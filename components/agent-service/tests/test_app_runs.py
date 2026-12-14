@@ -91,6 +91,7 @@ def _runtime(model, tmp_path, lane=None, memory_store=None, legacy_graph_name=""
         SHIPPED_CATALOG,
         served_names={DocumentToolSource.source_id: DocumentToolSource.served_tool_names},
         ceiling=orchestrator_config().operation_budget,
+        egress_classes={"document": DocumentToolSource.egress_classes, "mcp": McpToolSource.egress_classes},
     )
     return RequestOrchestrator(
         config=orchestrator_config(),
@@ -695,6 +696,7 @@ def test_a_budget_hit_ends_the_stream_honestly_with_no_answer_text(tmp_path, mon
         SHIPPED_CATALOG,
         served_names={DocumentToolSource.source_id: DocumentToolSource.served_tool_names},
         ceiling=exhausted.operation_budget,
+        egress_classes={"document": DocumentToolSource.egress_classes, "mcp": McpToolSource.egress_classes},
     )
     monkeypatch.setattr(
         app_module,
@@ -1156,7 +1158,7 @@ def _assembled_app(monkeypatch, tmp_path, *, web_pair=False):
         catalog_path.write_text(
             json.dumps(
                 {
-                    "version": 1,
+                    "version": 2,
                     "tools": [
                         _catalog_entry("search_knowledge", "document", "internal"),
                         _catalog_entry("read_source", "document", "internal"),

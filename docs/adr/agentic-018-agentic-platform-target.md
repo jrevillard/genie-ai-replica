@@ -368,11 +368,12 @@ turn holds its slot about three times as long as an English one. Replicas are fi
 PodDisruptionBudget, each replica able to carry the whole bound alone, so a pod loss or a
 rolling update costs no capacity — and a rollout lets the current turn finish. That last clause
 is not true today: the lifespan drains memory persists only (`lifespan`, `app.py`), the chart sets
-no stop grace, and a French turn holds its slot 47 s against Kubernetes's 30 s default. It is
-blocked on D7's slice (#2406): the chart still refuses any other value
-(the HA-posture guard of `agent-service.yaml`) while the lane is a flock pool in the container. The PDB is new
-chart work — the existing generator covers only `.Values.services.*`
-(`genieai-umbrella.pdbForService`, `templates/_lib/_pdb-generator.tpl`) — with a render gate reading the arithmetic. HPA is
+no stop grace, and a French turn holds its slot 47 s against Kubernetes's 30 s default. D7's
+slice (#2406) has landed: the lane is the store-backed global bound, and the chart refuses a
+single replica (the HA-posture guard of `agent-service.yaml`). The PDB has landed in the agent
+tier's own template (`templates/agent/pod-disruption-budget.yaml`, which derives
+`minAvailable = replicas − 1`; the bundler generator still covers only `.Values.services.*` —
+`genieai-umbrella.pdbForService`, `templates/_lib/_pdb-generator.tpl`). HPA is
 deferred behind four prerequisites, none of which exists: a `/metrics` endpoint (the agent
 exposes `/health`, `/ready` and `/v1/runs` only), a `serviceScrapeSelector` on VMSingle
 (the `spec.serviceScrapeSelector` the VMSingle CR omits, `templates/observability/vmsingle.yaml`), a `VMServiceScrape` for the agent, and the

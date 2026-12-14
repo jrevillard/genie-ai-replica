@@ -280,8 +280,7 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
                 source_id=DocumentToolSource.source_id,
                 served_tool_names=DocumentToolSource.served_tool_names,
                 build=partial(DocumentToolSource.from_bundle, factory),
-                # The source DECLARES the egress classes it implements:
-                # the corpus reads stay inside the deployment.
+                # The corpus reads stay inside the deployment.
                 egress_classes=DocumentToolSource.egress_classes,
             ),
         )
@@ -291,12 +290,10 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
                     source_id=WebSearchToolSource.source_id,
                     served_tool_names=WebSearchToolSource.served_tool_names,
                     build=partial(WebSearchToolSource.from_bundle, lambda context, bearer: web_port),
-                    # The source DECLARES the egress classes it implements
-                    # — here the open-web one, and with it the PII egress
-                    # path that class carries (the query passes the
-                    # pii-service, or the call fails closed). The catalog
-                    # carries an open-web entry only for a source that
-                    # declares it.
+                    # The open-web class carries the PII egress path with
+                    # it (the query passes the pii-service, or the call
+                    # fails closed); the catalog carries an open-web entry
+                    # only for a source that declares it.
                     egress_classes=WebSearchToolSource.egress_classes,
                 ),
             )

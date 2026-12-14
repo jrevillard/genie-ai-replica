@@ -334,12 +334,12 @@ class RetrievalLedger:
             # what it discharges, what it never satisfies) lives on
             # _is_settled_fact.
             self._settled_facts += 1
-        if fields and _served_success(payload):
+        if fields and _served_success(payload, result):
             # The finding rides the MISSING field, not the absence of
             # text: a tool that declares two fields and serves one of them
             # keeps its broken declaration visible (the other field's
             # text does not make the missing one less missing).
-            missing = _missing_declared_fields(fields, payload)
+            missing = _missing_declared_fields(fields, result)
             if missing:
                 if self._monitor is not None:
                     self._monitor.record_contract_findings(1)
@@ -363,7 +363,7 @@ class RetrievalLedger:
         self._entries.append(entry)
 
 
-def _served_success(payload: dict) -> bool:
+def _served_success(payload: dict, result: object) -> bool:
     """Whether this result is a SERVED SUCCESS — the only case where a
     tool that declared scannable text and served none is a contract
     miss.
@@ -375,11 +375,11 @@ def _served_success(payload: dict) -> bool:
     A result with NO outcome is a DISCOVERED tool's answer (the MCP
     servers speak their own shape): it is a success, and a declared
     field it does not carry is exactly the silent pass the contract
-    finding exists for.
+    finding exists for. ``result`` is the envelope's ``result`` member,
+    already read by the caller.
     """
     if "error" in payload:
         return False
-    result = payload.get("result")
     if not isinstance(result, dict):
         return False
     outcome = result.get("outcome")
@@ -398,7 +398,7 @@ def declared_text_missing_finding(tool: str, fields: Sequence[str]) -> dict:
     return {"kind": "declared_text_missing", "tool": tool, "fields": list(fields)}
 
 
-def _missing_declared_fields(text_fields: Sequence[str], payload: dict) -> list[str]:
+def _missing_declared_fields(text_fields: Sequence[str], result: object) -> list[str]:
     """The declared fields the served result does not carry AT ALL.
 
     A field that is present and empty is the tool's honest answer — a
@@ -406,9 +406,9 @@ def _missing_declared_fields(text_fields: Sequence[str], payload: dict) -> list[
     on every empty result the corpus serves. A field that is ABSENT is
     the contract broken: the declaration names where the text was to be
     and the result's shape no longer carries it, so the text is a result
-    nobody read and nobody scanned.
+    nobody read and nobody scanned. ``result`` is the envelope's
+    ``result`` member, already read by the caller.
     """
-    result = payload.get("result")
     if not isinstance(result, dict):
         return []
     return [field for field in text_fields if field not in result]

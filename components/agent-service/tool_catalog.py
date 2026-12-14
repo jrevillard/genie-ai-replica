@@ -58,6 +58,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from agent.registry import ToolDefinition, ToolExecutor, ToolKind
 from agent.sources import (
     EGRESS_EXTERNAL,
+    EGRESS_INTERNAL,
     EGRESS_OPEN_WEB,
     ToolSource,
     ToolSourceContext,
@@ -147,7 +148,7 @@ class CatalogEntry(BaseModel):
     allow: bool = True
     risk: Literal["read", "write"] = RISK_READ
     requires_approval: bool = False
-    egress: Literal["internal", "open_web", "external"] | None = None
+    egress: Literal[EGRESS_INTERNAL, EGRESS_OPEN_WEB, EGRESS_EXTERNAL] | None = None
     destination: str | None = None
     scopes: tuple[str, ...] = ()
     budget: OperationBudget | None = None
@@ -498,12 +499,12 @@ def _egress_refusal(entry: CatalogEntry, egress_classes: Mapping[str, frozenset[
             )
         return "it declares the external egress class: no pack declares that class yet, so the deployment refuses it"
     declared = egress_classes.get(entry.source, frozenset())
-    if entry.egress == EGRESS_OPEN_WEB and EGRESS_OPEN_WEB not in declared:
-        return (
-            "it has an open-web egress and its source declares no PII egress path: "
-            "the deployment cannot honour the Server-Side Tools rule for it"
-        )
     if entry.egress not in declared:
+        if entry.egress == EGRESS_OPEN_WEB:
+            return (
+                "it has an open-web egress and its source declares no PII egress path: "
+                "the deployment cannot honour the Server-Side Tools rule for it"
+            )
         return (
             f"it declares the {entry.egress} egress class and its source {entry.source!r} declares "
             f"({', '.join(sorted(declared)) or 'none'}): a source declares the classes it implements, "

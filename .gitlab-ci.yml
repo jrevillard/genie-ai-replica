@@ -5936,7 +5936,10 @@ chart:lint:
           discovered = server is not None or tool is not None
           if discovered and (server is None or tool is None):
               bad.append(f"discovered entry {name!r} names only one of the pair (server {server!r}, tool {tool!r})")
-          if discovered and not re.fullmatch(r'[A-Za-z0-9_]+', str(server or '')):
+          if discovered and server is not None and not re.fullmatch(r'[A-Za-z0-9_]+', str(server)):
+              # server is not None here (the half-pair check above already
+              # reported the None half), so the name check reports the
+              # entry's ONE defect, not two.
               bad.append(f"discovered entry {name!r} names server {server!r}, whose characters are outside [A-Za-z0-9_]")
           # The loader reads an ABSENT field and a NULL field the same way
           # (both are None), so the pin does too.

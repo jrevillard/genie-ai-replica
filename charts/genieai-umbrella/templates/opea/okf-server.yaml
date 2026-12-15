@@ -76,11 +76,13 @@ OWN pin when one is set (services/frontmatter-service.js), else the served
 model DISCOVERED on the base (services/vllm-model-cache.js — the foreign
 path deliberately ignores the deployment pin: there the served model is the
 only authority), loudly when the base cannot be listed. The discovery
-needs the base LISTED and reachable WITHOUT a credential: this container
-carries no judge credential (RAGAS_JUDGE_API_KEY is empty here, exactly as
-in Compose) and its credential rule sends the deployment bearer only to the
-deployment endpoint. A PROTECTED judge base needs an explicit
-RAGAS_JUDGE_API_KEY in okf.server.env.
+needs the base LISTED — and on a FOREIGN judge base, the case this chart
+ships (the OPEA GPU endpoint is not this container's own deployment
+endpoint), reachable WITHOUT a credential: this container carries no judge
+credential (RAGAS_JUDGE_API_KEY is empty here, exactly as in Compose) and
+its credential rule sends the deployment bearer only to the deployment
+endpoint. A PROTECTED judge base needs an explicit RAGAS_JUDGE_API_KEY in
+okf.server.env.
 
 A deliberate model pin goes through the env map of BOTH containers
 (okf.server.env AND okf.ragas.env): the two read different maps, so a pin

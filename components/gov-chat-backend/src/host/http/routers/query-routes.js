@@ -405,6 +405,10 @@ module.exports = (queryService) => {
         : await axios.post(opeaUrl, opeaPayload, opeaRequestOptions); // nosemgrep: nodejs_scan.javascript-ssrf-rule-node_ssrf
 
       const stream = opeaResponse.data;
+      // Decode across chunk boundaries: a raw chunk coerced on its own
+      // splits multi-byte characters into U+FFFD in the forwarded answer
+      // (#2781).
+      stream.setEncoding('utf8');
       let fullResponseText = '';
       let buffer = '';
       const doneState = { handled: false };

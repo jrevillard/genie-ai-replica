@@ -229,6 +229,14 @@ class GpuTranslateBackend {
           res.on('data', (chunk) => {
             data += chunk;
           });
+          // An error on the response (reset mid-body, or the timeout
+          // destroying the request after headers) is unhandled otherwise and
+          // takes the process down (#2782). This call decides nothing about
+          // the service, so it degrades to the default.
+          res.on('error', (error) => {
+            logger.warn(`[GPU-BACKEND] Model info response failed: ${error.message}`);
+            resolve();
+          });
           res.on('end', () => {
             try {
               const parsed = JSON.parse(data);
@@ -486,6 +494,13 @@ class GpuTranslateBackend {
 
         res.on('data', (chunk) => {
           data += chunk;
+        });
+
+        // An error on the response (reset mid-body, or the timeout
+        // destroying the request after headers) is unhandled otherwise and
+        // takes the process down (#2782).
+        res.on('error', (error) => {
+          reject(new Error(`vLLM service response failed: ${error.message}`));
         });
 
         res.on('end', () => {

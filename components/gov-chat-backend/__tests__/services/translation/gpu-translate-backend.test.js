@@ -121,6 +121,28 @@ describe('GpuTranslateBackend translation', () => {
       });
     };
 
+    it('rejects when the response errors mid-body instead of crashing', async () => {
+      // #2782: an unhandled 'error' on the IncomingMessage takes the process
+      // down; the request must fail visibly instead.
+      const res = new EventEmitter();
+      res.statusCode = 200;
+      res.setEncoding = () => {};
+      http.request.mockImplementation((opts, cb) => {
+        const req = new EventEmitter();
+        req.write = () => {};
+        req.end = () => {};
+        process.nextTick(() => {
+          cb(res);
+          res.emit('error', new Error('socket hang up'));
+        });
+        return req;
+      });
+
+      await expect(
+        backend.callVllmService({ model: 'm', messages: [{ role: 'user', content: 'hi' }] })
+      ).rejects.toThrow(/socket hang up/);
+    });
+
     it('rejects a non-streaming translation that stopped at max_tokens', async () => {
       // A budget is a ceiling: without this the caller cannot tell a short text
       // from a cut-off one, and the shortened answer reaches the cache.
@@ -253,6 +275,37 @@ describe('GpuTranslateBackend translation', () => {
       await backend.init();
       expect(backend.initialized).toBe(true);
       expect(backend.maxModelLen).toBe(4096);
+    });
+
+    it('init survives an error on the model-info response', async () => {
+      // #2782: the model-info read decides nothing about the service, so a
+      // response error degrades to the default budget instead of crashing.
+      backend.initialized = false;
+      const res1 = new EventEmitter();
+      const res2 = new EventEmitter();
+      res1.setEncoding = () => {};
+      res2.setEncoding = () => {};
+      let callCount = 0;
+      http.request.mockImplementation((opts, cb) => {
+        callCount++;
+        const req = new EventEmitter();
+        req.write = () => {};
+        req.end = () => {};
+        process.nextTick(() => {
+          const r = callCount === 1 ? res1 : res2;
+          r.statusCode = 200;
+          cb(r);
+          if (callCount === 1) {
+            r.emit('end');
+          } else {
+            r.emit('error', new Error('reset'));
+          }
+        });
+        return req;
+      });
+
+      await expect(backend.init()).resolves.toBeUndefined();
+      expect(backend.initialized).toBe(true);
     });
 
     it('translate catch propagates error on callVllmService failure', async () => {

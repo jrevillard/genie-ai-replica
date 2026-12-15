@@ -479,10 +479,10 @@ describe('okf store — editor actions (Story #978)', () => {
 
   describe('dedupAnalyze — a 404 poll is transient (#2712)', () => {
     it('keeps polling while the job document is not visible yet', async () => {
-      // The job document is mirrored to the shared store on a debounce, so a
-      // poll that lands on a replica that has not seen it yet answers 404
-      // while the job is running. The scan keeps polling instead of ending
-      // on the answer.
+      // The job document is written to the shared store once at create (and
+      // again at the terminal settle), so a poll that lands on a replica that
+      // has not seen it yet answers 404 while the job is running. The scan
+      // keeps polling instead of ending on the answer.
       mockDedupAnalyze.mockResolvedValue({ job_id: 'dd4', status: 'running' });
       mockDedupPoll
         .mockRejectedValueOnce({

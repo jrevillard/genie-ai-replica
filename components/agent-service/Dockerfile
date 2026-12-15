@@ -35,8 +35,10 @@ RUN CACHE_BUST=$CACHE_BUST apt-get update -y -o Acquire::Retries=5 && \
 # the fixed single-pass pipeline. (The host-side flock lane.py is GONE —
 # the admission lane is the store adapter inside capabilities/adapters/,
 # carried by the capabilities/ COPY; ADR-017 D7.)
-COPY app.py auth.py tracing.py assembly.py tool_catalog.py skills_catalog.py ./
+COPY app.py auth.py tracing.py assembly.py tool_catalog.py skills_catalog.py pipeline_registry.py ./
 COPY capabilities/ ./capabilities/
+# The pack layer: the capabilities that ship outside the kernel.
+COPY packs/ ./packs/
 COPY preparation/ ./preparation/
 COPY agent/ ./agent/
 COPY pipelines/ ./pipelines/

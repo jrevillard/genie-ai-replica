@@ -76,6 +76,7 @@ from agent.version_record import RUNTIME_UNRESOLVED
 from capabilities.contract import CallerContext, OperationBudget, OutcomeCode, ReadSourceResult
 from capabilities.model import ModelTurn, ToolCallRequest
 from measurement.probe import PROBE_SYSTEM_PROMPT
+from pipeline_registry import DECLARED_PIPELINES
 
 CONTEXT = CallerContext(authorized_graph_names=("GRAPH",))
 
@@ -106,6 +107,7 @@ def _orchestrator(model, port, lane_dir, *, config=None, slots=1, approval=None)
             metadata_source=FakeMetadataSource(),
             concept_source=FakeConceptSource(),
             approval=approval,
+            pipelines=DECLARED_PIPELINES,
         ),
         port_calls,
         lane,

@@ -10,12 +10,14 @@ permissions are the caller's context over the registered toolset; nothing
 unregistered is callable, by construction.
 
 The model-facing definitions are registry-owned too: the JSON-schema
-parameter contracts the model sees are declared here, beside the executor
-that runs the tool. WHAT ENFORCES them is the contract's own typed input
-(``capabilities.contract``) — the executor validates the model's arguments
-against that model, not against the JSON schema; the schema is the
-DECLARATION the model is told, and the typed input is the ENFORCEMENT. The
-two are kept in step by the equivalence suite, not by one code path.
+parameter contracts the model sees are declared by the tool's
+definition (:class:`agent.kernel_contracts.ToolDefinition`,
+re-exported below) beside the executor that runs the tool. WHAT ENFORCES
+them is the contract's own typed input (``capabilities.contract``) — the
+executor validates the model's arguments against that model, not against
+the JSON schema; the schema is the DECLARATION the model is told, and
+the typed input is the ENFORCEMENT. The two are kept in step by the
+equivalence suite, not by one code path.
 
 The approval fact is a REGISTRATION fact: a tool whose call requires
 approval carries it on its ``_RegisteredTool``, so a scoped view — which
@@ -28,122 +30,24 @@ off the run's registry.
 import copy
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
-from typing import Any, Literal, Protocol
 
+from .kernel_contracts import (
+    ApprovalRequired,
+    ToolDefinition,
+    ToolExecutor,
+    ToolKind,
+    UnregisteredToolError,
+)
 
-class UnregisteredToolError(RuntimeError):
-    """Dispatch refused a name the registry does not carry.
-
-    An authorization refusal, raised before any resolution: the executor is
-    never consulted, and nothing about the registered set is leaked beyond
-    the plain fact that THIS name is not on it.
-    """
-
-    def __init__(self, name: str) -> None:
-        super().__init__(f"tool {name!r} is not registered; dispatch refused before any resolution")
-        self.name = name
-
-
-class ApprovalRequired(BaseException):
-    """The dispatcher intercepted an approved tool: the call never started.
-
-    Raised by :meth:`ToolDispatcher.dispatch` AFTER the budget and token
-    checks and BEFORE the ``tool_call_started`` event — the audit never
-    reads a started without its finished. It is a ``BaseException``, like
-    ``CancelledError``: it must traverse the executor's declared-error
-    handling untouched, because an approval-required call is a run outcome
-    (the pause), never a structured tool result the model reacts to.
-
-    ``name`` is the intercepted tool's registered name; ``arguments`` is
-    the model's call as written — the pending call the pause records.
-
-    This is the ONE trigger shape a pause travels on: the dispatcher's
-    interception is an approval, and a pipeline's declared input pause
-    (``pipelines.steps.run_pause_step``) raises the same exception
-    carrying the input metadata — the kind, the evaluated options, the
-    one template slot the decision fills, the display label — beside the
-    call as written. One trigger, one runner conversion, one mint.
-    """
-
-    def __init__(
-        self,
-        name: str,
-        arguments: dict,
-        *,
-        kind: str = "approval",
-        options: tuple[str, ...] = (),
-        template_slot: str | None = None,
-        label: str | None = None,
-    ) -> None:
-        super().__init__(f"tool {name!r} requires approval; the dispatcher intercepted the call before it started")
-        self.name = name
-        self.arguments = arguments
-        self.kind = kind
-        self.options = tuple(options)
-        self.template_slot = template_slot
-        self.label = label
-
-
-ToolKind = Literal["retrieval", "fact", "scratch"]
-"""The declared kind's vocabulary — ONE home. ``retrieval``: the tool's
-dispatch is the verification ledger's own currency (its result is citable
-content shaped like the native hits/read contracts). ``fact``: the tool's
-clean success settles a fact and discharges the ``no_successful_retrieval``
-insufficiency reason. ``scratch``: the tool works the RUN'S OWN STATE (the
-run filesystem) — it settles nothing and cites nothing; the verification
-ledger ignores it by construction (its reader dispatches on ``fact`` and
-the ledger's currency, and a scratch result is neither). ``None`` (no
-declaration): the tool settles nothing — the classifier fails closed. The
-catalog's entry model imports this, so a deployment's declaration and the
-registry's reading cannot drift.
-
-Honest scope note (2026-12-14): the kind still has ONE reader — the
-settled-fact classifier. The CITATION extraction reads the DECLARED text
-fields (``ToolDefinition.text_fields``) since ADR agentic-018 step 1b: a
-discovered tool whose catalog entry declares where its scannable text
-lives contributes citations and is scanned, and one that declares none
-says so explicitly."""
-
-
-@dataclass(frozen=True)
-class ToolDefinition:
-    """One tool's model-facing contract: name, description, parameters.
-
-    ``parameters`` is the JSON schema the model is told to satisfy; the
-    executor behind it validates the arguments it actually receives (a
-    model that ignores the schema gets a structured error back, not a
-    crash — the loop feeds that error to the model as the tool result).
-
-    ``kind`` is the tool's DECLARED kind — ``retrieval`` or ``fact`` —
-    and it is NOT part of the model-facing shape: :meth:`ToolRegistry.definitions`
-    spells the OpenAI shape field by field, so the kind never reaches the
-    model. A static tool's kind is intrinsic to its source (the definition
-    constant declares it); a DISCOVERED tool's kind is the deployment's
-    declaration (the catalog entry carries it — only the deployment knows
-    what a discovered tool means). An undeclared kind (``None``) settles
-    no fact: the classifier fails closed.
-
-    ``text_fields`` names the result fields that carry the tool's
-    SCANNABLE text — where the retrieved content lives, declared rather
-    than inferred from the tool's name. It is not part of the
-    model-facing shape either: the retrieval channel reads it (the
-    ledger's citation candidates and the taint scan), the model never
-    sees it. A static tool's fields are its definition's; a DISCOVERED
-    tool's are the catalog entry's (only the deployment knows the shape
-    of a server's answer).
-    """
-
-    name: str
-    description: str
-    parameters: dict[str, Any]
-    kind: ToolKind | None = None
-    text_fields: tuple[str, ...] = ()
-
-
-class ToolExecutor(Protocol):
-    """One registered tool's server-side execution."""
-
-    async def __call__(self, arguments: dict) -> dict: ...
+__all__ = [
+    "ApprovalRequired",
+    "ToolDefinition",
+    "ToolExecutor",
+    "ToolKind",
+    "ToolRegistry",
+    "UnregisteredToolError",
+    "build_registry",
+]
 
 
 @dataclass(frozen=True)

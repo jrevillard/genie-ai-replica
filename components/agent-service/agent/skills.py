@@ -76,6 +76,10 @@ class SkillToolSource:
     served_tool_names = frozenset({"activate_skill", "read_skill_resource"})
     # The deployed skill's own content stays inside the deployment.
     egress_classes = frozenset({EGRESS_INTERNAL})
+    # The two facts beside it: no server-scoped discovery (the names are
+    # declared) and no approval fact (a skill reaches no write).
+    server_scoped = False
+    approval_capable = False
 
     def __init__(
         self,

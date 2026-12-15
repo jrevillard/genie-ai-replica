@@ -51,7 +51,7 @@ from dataclasses import asdict, dataclass
 
 from capabilities.contract import CallerContext, OperationBudget, RequestedScope
 from capabilities.model import LoopModelClient
-from pipelines.base import PAUSE_STEP_KIND, RESUME_PENDING_CALLS, SEGMENT_STEP_RESERVE
+from pipelines.base import PAUSE_STEP_KIND, RESUME_PENDING_CALLS, SEGMENT_STEP_RESERVE, PipelineSpec
 from pipelines.driver import PipelineDriver, PipelineResume, build_executors, resolve_pipeline
 from preparation.config import PreparationConfig
 from preparation.prepare import QueryPreparer
@@ -693,8 +693,14 @@ class RequestOrchestrator:
         memory_store=None,
         legacy_graph_name: str = "",
         scope_resolver=None,
+        pipelines: Mapping[str, PipelineSpec] | None = None,
     ) -> None:
         self._config = config
+        # The HOST's declared plans: the mapping the deployment runs, handed
+        # over by the host. The core resolves a plan through it and names no
+        # plan of its own — a capability that ships one adds a row to the
+        # host's registry, never a kernel edit.
+        self._pipelines = dict(pipelines) if pipelines else {}
         self._lane = lane
         self._model_client = model_client
         # The SOURCES: the deployment's declared tool sources, built per
@@ -920,7 +926,7 @@ class RequestOrchestrator:
             # build failure like any other — the honest terminal below, no
             # stream side door (ADR agentic-006 §2). ``None`` is a simple
             # run.
-            pipeline = resolve_pipeline(request.plan)
+            pipeline = resolve_pipeline(request.plan, self._pipelines)
             if pipeline is not None:
                 # ADR agentic-006 §6 read from the deployment side: the
                 # declared per-step caps must FIT the segment budget the

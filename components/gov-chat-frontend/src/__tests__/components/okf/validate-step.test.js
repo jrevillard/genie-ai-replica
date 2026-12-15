@@ -19,14 +19,14 @@ jest.mock('@/components/okf/editor/PiiOccurrences.vue', () => ({
 
 const OkfStepValidate = require('@/components/okf/steps/Validate.vue').default;
 
-function mountValidate(dispatchOverrides) {
+function mountValidate(dispatchOverrides, repo = { repo_id: 'r1', lifecycle_state: 'draft' }) {
   const dispatched = [];
   const store = new Vuex.Store({
     modules: {
       okf: {
         namespaced: true,
         getters: {
-          repoById: () => () => ({ repo_id: 'r1', lifecycle_state: 'draft' }),
+          repoById: () => () => repo,
           isExpert: () => false
         }
       }
@@ -1154,5 +1154,318 @@ describe('OkfStepValidate — near-duplicate preview (#1039)', () => {
     await settle(w);
     await settle(w);
     expect(fetched).toHaveLength(5);
+  });
+});
+
+describe('OkfStepValidate — the all-clear states it once (#2735)', () => {
+  it('states the all-clear sentence exactly once on a clean repository', async () => {
+    // The health block's headline and the paragraph under the issue list
+    // both rendered translate('okf.validation.headline.ok') on a clean,
+    // fully-scanned repository — the same translated sentence twice, one
+    // screen apart. The headline carries it; nothing repeats it. split()
+    // counts occurrences: one occurrence yields 2 parts.
+    const { w } = mountValidate({ 'okf/fetchValidation': () => ({ ok: true, report: reportWith([]) }) });
+    await settle(w);
+    expect(w.text().split('Looks good. Nothing to fix.')).toHaveLength(2);
+  });
+});
+
+describe('OkfStepValidate — a repository switch under the step (#2733)', () => {
+  const r1Issue = {
+    type: 'orphan',
+    severity: 'warning',
+    concept_id: 'lonely-r1',
+    title: 'Page One',
+    message: 'No page links to this concept.',
+    remedy: 'Accept link suggestions.'
+  };
+
+  it('re-reads the report when the draft switches repository', async () => {
+    // The wizard keys the step on the step index, so a draft that switches
+    // repository keeps this step mounted: the panel must re-read everything
+    // for the new repository instead of keeping the previous report.
+    const reports = { r1: reportWith([r1Issue]), r2: reportWith([]) };
+    const { w, dispatched } = mountValidate({
+      'okf/fetchValidation': (repoId) => ({ ok: true, report: reports[repoId] })
+    });
+    await settle(w);
+    expect(w.text()).toContain('Page One');
+    await w.setProps({ draft: { repo_id: 'r2', concept_count: 10 } });
+    await settle(w);
+    expect(dispatched.some((d) => d.type === 'okf/fetchValidation' && d.payload === 'r2')).toBe(true);
+    expect(w.text()).not.toContain('Page One');
+    expect(w.text()).toContain('Looks good. Nothing to fix.');
+  });
+
+  it('renders no verdict of the previous repository while the new report loads', async () => {
+    // The report and metrics are cleared BEFORE the new refresh starts, so
+    // the health block cannot carry the previous repository's verdict across
+    // the switch — not even for the moment the new report is in flight.
+    let release;
+    const gated = new Promise((r) => (release = r));
+    const { w } = mountValidate({
+      'okf/fetchValidation': (repoId) =>
+        repoId === 'r2'
+          ? gated.then(() => ({ ok: true, report: reportWith([]) }))
+          : { ok: true, report: reportWith([r1Issue]) }
+    });
+    await settle(w);
+    expect(w.find('.okf-step-validate__health').exists()).toBe(true);
+    await w.setProps({ draft: { repo_id: 'r2', concept_count: 10 } });
+    await w.vm.$nextTick();
+    expect(w.find('.okf-step-validate__health').exists()).toBe(false);
+    release();
+    await gated;
+    await settle(w);
+    expect(w.find('.okf-step-validate__health').exists()).toBe(true);
+    expect(w.text()).toContain('Looks good. Nothing to fix.');
+  });
+
+  it('clears the per-repo panels the previous repository left mounted', async () => {
+    // The PII panel and the bulk-dedup card render OUTSIDE the issue list's
+    // loading gate: a switch that clears only the report leaves the previous
+    // repository's flagged pages standing under the new one.
+    const { w } = mountValidate({
+      'okf/fetchConcepts': () => ({
+        ok: true,
+        concepts: [{ concept_id: 'hit-1', title: 'Flagged Page', pii_state: 'hit', index_status: 'parsed' }]
+      }),
+      'okf/fetchValidation': () => ({ ok: true, report: reportWith([]) })
+    });
+    await settle(w);
+    expect(w.find('.okf-step-validate__pii').exists()).toBe(true);
+    await w.setProps({ draft: { repo_id: 'r2', concept_count: 10 } });
+    await w.vm.$nextTick();
+    expect(w.find('.okf-step-validate__pii').exists()).toBe(false);
+    expect(w.text()).not.toContain('Flagged Page');
+  });
+
+  it('renders no previous-repository index-failed row when the draft loses its repository', async () => {
+    // Edge of the same defect: with no repo_id the refresh has nothing to
+    // fetch and releases the loading flag immediately — the issue list then
+    // renders from the STALE indexFailed of the previous repository.
+    const { w } = mountValidate({
+      'okf/fetchConcepts': () => ({
+        ok: true,
+        concepts: [{ concept_id: 'broken-1', title: 'Broken Page', pii_state: 'clean', index_status: 'failed' }]
+      }),
+      'okf/fetchValidation': () => ({ ok: true, report: reportWith([]) })
+    });
+    await settle(w);
+    expect(w.text()).toContain('Re-index failed');
+    await w.setProps({ draft: { concept_count: 10 } });
+    await settle(w);
+    expect(w.text()).not.toContain('Re-index failed');
+    expect(w.text()).not.toContain('broken-1');
+  });
+
+  it('drops the previous repository proposal panel on a switch', async () => {
+    // The proposal panel lives OUTSIDE the cleared issue list and survives
+    // refresh(): a switch that does not clear it leaves r1's proposals under
+    // r2 — and accepting one dispatches r2's repo id with r1's concept ids.
+    const reports = {
+      r1: reportWith([r1Issue]),
+      r2: reportWith([])
+    };
+    const { w } = mountValidate({
+      'okf/fetchValidation': (repoId) => ({ ok: true, report: reports[repoId] }),
+      'okf/suggestLinks': () => ({
+        ok: true,
+        result: { concept_id: 'lonely-r1', proposals: [{ to_concept_id: 'who-pen', label: 'PEN package' }] }
+      })
+    });
+    await settle(w);
+    await w.find('.okf-step-validate__issue-actions button').trigger('click');
+    await settle(w);
+    expect(w.text()).toContain('PEN package');
+    await w.setProps({ draft: { repo_id: 'r2', concept_count: 10 } });
+    await settle(w);
+    expect(w.text()).not.toContain('PEN package');
+    expect(w.vm.suggestion).toBe(null);
+  });
+
+  it('a suggestLinks result that lands after a switch writes nothing', async () => {
+    let releaseSuggest;
+    const gatedSuggest = new Promise((r) => (releaseSuggest = r));
+    const reports = {
+      r1: reportWith([r1Issue]),
+      r2: reportWith([])
+    };
+    const { w } = mountValidate({
+      'okf/fetchValidation': (repoId) => ({ ok: true, report: reports[repoId] }),
+      'okf/suggestLinks': () =>
+        gatedSuggest.then(() => ({
+          ok: true,
+          result: { concept_id: 'lonely-r1', proposals: [{ to_concept_id: 'who-pen', label: 'PEN package' }] }
+        }))
+    });
+    await settle(w);
+    const pending = w.vm.onSuggestLinks('lonely-r1');
+    await w.vm.$nextTick();
+    await w.setProps({ draft: { repo_id: 'r2', concept_count: 10 } });
+    releaseSuggest();
+    await gatedSuggest;
+    await pending;
+    await settle(w);
+    expect(w.vm.suggestion).toBe(null);
+    expect(w.vm.suggestBusy).toBe(false);
+    expect(w.text()).not.toContain('PEN package');
+  });
+
+  it('a wireCitations result that lands after a switch leaves no note', async () => {
+    let releaseWire;
+    const gatedWire = new Promise((r) => (releaseWire = r));
+    const { w } = mountValidate({
+      'okf/fetchValidation': () =>
+        Promise.resolve({
+          ok: true,
+          report: reportWith([
+            {
+              type: 'citation',
+              severity: 'warning',
+              concept_id: null,
+              title: 'Citations not linked',
+              message: '3 page(s) cite documents.',
+              remedy: 'Wire the Sources page.',
+              citing_count: 3,
+              hub_concept_id: null
+            }
+          ])
+        }),
+      'okf/wireCitations': () =>
+        gatedWire.then(() => ({ ok: true, result: { wired: 3, hub_concept_id: 'sources', hub_created: true } }))
+    });
+    await settle(w);
+    const wireBtn = w.findAll('button').find((b) => b.text().includes('Create the Sources page'));
+    await wireBtn.trigger('click');
+    await w.vm.$nextTick();
+    await w.setProps({ draft: { repo_id: 'r2', concept_count: 10 } });
+    releaseWire();
+    await gatedWire;
+    await settle(w);
+    expect(w.vm.wireNote).toBe('');
+    expect(w.vm.wireBusy).toBe(false);
+    expect(w.text()).not.toContain('Created the Sources page');
+  });
+
+  it('a preview that loads after a switch never renders another repository pages', async () => {
+    // The narrow race: the old repository's preview load is still in flight,
+    // the curator switches, and opens the new repository's own preview — the
+    // old flow's late previewMembers write must not park the OLD page bodies
+    // under the NEW repository's preview panes.
+    let releaseOld;
+    const gatedOld = new Promise((r) => (releaseOld = r));
+    let conceptCalls = 0;
+    const dupIssue = (members) => ({
+      type: 'near_duplicate',
+      severity: 'warning',
+      concept_id: null,
+      title: 'near pages',
+      members,
+      message: 'near-identical content',
+      remedy: 'Keep one copy and delete the rest.'
+    });
+    const reports = {
+      r1: reportWith([dupIssue(['dup-a', 'dup-b'])]),
+      r2: reportWith([dupIssue(['other-1', 'other-2'])])
+    };
+    const { w } = mountValidate({
+      'okf/fetchValidation': (repoId) => ({ ok: true, report: reports[repoId] }),
+      'okf/getConcept': () => {
+        conceptCalls += 1;
+        if (conceptCalls <= 2)
+          return gatedOld.then(() => ({
+            ok: true,
+            concept: { concept_id: 'dup-a', title: 'dup-a', body: 'OLD-REPO-BODY' }
+          }));
+        return { ok: true, concept: { concept_id: 'other-1', title: 'other-1', body: 'NEW-REPO-BODY' } };
+      }
+    });
+    await settle(w);
+    const oldBtn = w.findAll('button').find((b) => b.text() === 'Preview duplicates');
+    await oldBtn.trigger('click');
+    await w.vm.$nextTick();
+    await w.setProps({ draft: { repo_id: 'r2', concept_count: 10 } });
+    await settle(w);
+    const newBtn = w.findAll('button').find((b) => b.text() === 'Preview duplicates');
+    await newBtn.trigger('click');
+    await settle(w);
+    await settle(w);
+    expect(w.text()).toContain('NEW-REPO-BODY');
+    // the old load then lands — it must not overwrite the new preview
+    releaseOld();
+    await gatedOld;
+    await settle(w);
+    expect(w.text()).not.toContain('OLD-REPO-BODY');
+    expect(w.text()).toContain('NEW-REPO-BODY');
+  });
+
+  it('a switch that empties the draft clears the frozen banner', async () => {
+    // A draft that loses its repo_id makes refresh() return before it
+    // recomputes frozenAt: the previous repository's frozen banner (and the
+    // action panels it suppresses) would survive the switch permanently.
+    const { w } = mountValidate(
+      { 'okf/fetchValidation': () => ({ ok: true, report: reportWith([]) }) },
+      { repo_id: 'r1', lifecycle_state: 'publish', version: 3 }
+    );
+    await settle(w);
+    expect(w.find('.okf-step-validate__frozen').exists()).toBe(true);
+    await w.setProps({ draft: { concept_count: 10 } });
+    await settle(w);
+    expect(w.find('.okf-step-validate__frozen').exists()).toBe(false);
+  });
+});
+
+describe('OkfStepValidate — refresh ordering (#2734)', () => {
+  const staleIssue = {
+    type: 'orphan',
+    severity: 'warning',
+    concept_id: 'stale',
+    title: 'Stale Page',
+    message: 'No page links to this concept.',
+    remedy: 'Accept link suggestions.'
+  };
+
+  it('drops a superseded refresh that resolves after a newer one', async () => {
+    // The mounted refresh is still in flight when a newer refresh fires (the
+    // same unawaited call a remedy handler makes) and completes first with
+    // the cured report. When the earlier refresh then resolves, its writes
+    // must be dropped: the panel keeps the cured report instead of flashing
+    // the pre-cure issues back.
+    let releaseStale;
+    const stale = new Promise((r) => (releaseStale = r));
+    let calls = 0;
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => {
+        calls += 1;
+        if (calls === 1) return stale.then(() => ({ ok: true, report: reportWith([staleIssue]) }));
+        return Promise.resolve({ ok: true, report: reportWith([]) });
+      }
+    });
+    await settle(w);
+    expect(w.find('.okf-step-validate__health').exists()).toBe(false);
+    const second = w.vm.refresh();
+    await second;
+    await settle(w);
+    expect(w.text()).not.toContain('Stale Page');
+    releaseStale();
+    await stale;
+    await settle(w);
+    expect(w.text()).not.toContain('Stale Page');
+    expect(w.text()).toContain('Looks good. Nothing to fix.');
+  });
+
+  it('a refresh that resolves after unmount writes nothing', async () => {
+    let release;
+    const gated = new Promise((r) => (release = r));
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => gated.then(() => ({ ok: true, report: reportWith([staleIssue]) }))
+    });
+    w.unmount();
+    release();
+    await gated;
+    await w.vm.$nextTick();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(w.vm.report).toBe(null);
   });
 });

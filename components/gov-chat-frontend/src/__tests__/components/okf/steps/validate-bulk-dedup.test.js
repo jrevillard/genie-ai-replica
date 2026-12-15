@@ -212,4 +212,92 @@ describe('OkfStepValidate — the bulk de-duplication control (#2258)', () => {
     await settle(w);
     expect(card(w).exists()).toBe(false);
   });
+
+  // ── #2733 — a repository switch under the mounted step ──────────────────
+  it('a switch under the step clears the previous repository groups', async () => {
+    const { w } = mountStep({ 'okf/dedupAnalyze': () => ENVELOPE });
+    await settle(w);
+    await w.vm.onBulkDedupScan();
+    await settle(w);
+    expect(w.vm.exactPrunableCount).toBe(3);
+    await w.setProps({ draft: { repo_id: 'r2', concept_count: 5 } });
+    await settle(w);
+    expect(w.vm.dedupGroups).toEqual([]);
+    expect(w.vm.exactPrunableCount).toBe(0);
+    expect(w.vm.dedupScanned).toBe(false);
+  });
+
+  it('a scan that lands after a switch does not repopulate the panel', async () => {
+    let releaseScan;
+    const gatedScan = new Promise((r) => (releaseScan = r));
+    const { w } = mountStep({ 'okf/dedupAnalyze': () => gatedScan.then(() => ENVELOPE) });
+    await settle(w);
+    const scan = w.vm.onBulkDedupScan();
+    await w.vm.$nextTick();
+    await w.setProps({ draft: { repo_id: 'r2', concept_count: 5 } });
+    releaseScan();
+    await scan;
+    await settle(w);
+    expect(w.vm.dedupGroups).toEqual([]);
+    expect(w.vm.dedupScanning).toBe(false);
+  });
+
+  it('a prune loop aborts when the repository switches mid-prune', async () => {
+    const prunes = [];
+    let releaseFirst;
+    const gatedFirst = new Promise((r) => (releaseFirst = r));
+    const { w, dispatched } = mountStep({
+      'okf/dedupAnalyze': () => ENVELOPE,
+      'okf/dedupPrune': (p) => {
+        prunes.push(p);
+        return p.keeper === 'a'
+          ? gatedFirst.then(() => ({ ok: true, pruned: p.prune }))
+          : { ok: true, pruned: p.prune };
+      }
+    });
+    await settle(w);
+    await w.vm.onBulkDedupScan();
+    await settle(w);
+    await w.vm.onBulkDedupPrune(); // arm
+    const prune = w.vm.onBulkDedupPrune(); // run — gated on the first group
+    await w.vm.$nextTick();
+    await w.setProps({ draft: { repo_id: 'r2', concept_count: 5 } });
+    releaseFirst();
+    await prune;
+    await settle(w);
+    // the second group is r1 state — it must never be dispatched against r2
+    expect(prunes).toHaveLength(1);
+    expect(w.vm.dedupPruning).toBe(false);
+    // and no uninvited re-scan of the NEW repository either
+    expect(dispatched.filter((d) => d.type === 'okf/dedupAnalyze')).toHaveLength(1);
+  });
+
+  it('a prune failure after a switch writes no error on the new repository', async () => {
+    const prunes = [];
+    let releaseFirst;
+    const gatedFirst = new Promise((r) => (releaseFirst = r));
+    const { w } = mountStep({
+      'okf/dedupAnalyze': () => ENVELOPE,
+      'okf/dedupPrune': (p) => {
+        prunes.push(p);
+        return p.keeper === 'a'
+          ? gatedFirst.then(() => ({ ok: false, message: 'denied' }))
+          : { ok: true, pruned: p.prune };
+      }
+    });
+    await settle(w);
+    await w.vm.onBulkDedupScan();
+    await settle(w);
+    await w.vm.onBulkDedupPrune(); // arm
+    const prune = w.vm.onBulkDedupPrune(); // run — gated on the first group
+    await w.vm.$nextTick();
+    await w.setProps({ draft: { repo_id: 'r2', concept_count: 5 } });
+    releaseFirst();
+    await prune;
+    await settle(w);
+    // the loop stopped at the failed group — no further dispatch
+    expect(prunes).toHaveLength(1);
+    expect(w.vm.dedupError).toBe('');
+    expect(w.vm.dedupPruning).toBe(false);
+  });
 });

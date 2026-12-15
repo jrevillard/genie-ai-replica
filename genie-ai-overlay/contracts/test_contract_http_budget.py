@@ -230,7 +230,7 @@ def _exotic_alias_bindings(tree: ast.Module, aliases: set[str]) -> list[str]:
                 markers.append(f"{prefix}def {node.name}(...): a parameter default binds the constructor")
         elif isinstance(node, ast.NamedExpr) and (_callee_names(node.value) & aliases):
             markers.append(f"{ast.unparse(node.target)} := ... binds the constructor")
-        elif isinstance(node, ast.For) and (_referenced_names(node.iter) & aliases):
+        elif isinstance(node, (ast.For, ast.AsyncFor)) and (_referenced_names(node.iter) & aliases):
             markers.append(f"for ... in {ast.unparse(node.iter)}: binds the constructor")
         elif isinstance(node, ast.Assign) and any(isinstance(t, ast.Subscript) for t in node.targets):
             if _referenced_names(node.value) & aliases:
@@ -377,6 +377,10 @@ def _mapping_retry_values(expr, label: str) -> tuple[list, list]:
 # TypeError during construction, so it is not certified here.
 _PREBUILT_CLIENT_KWARGS = ("client", "root_client", "async_client", "root_async_client")
 _MAPPING_KWARGS = ("model_kwargs",)
+# Runnable methods that wrap a client in an application-level retry ladder on
+# top of the SDK's own — langchain composes them, so the phase's true worst
+# case is the product of the two.
+_RETRY_WRAPPER_METHODS = {"with_retry", "with_fallbacks"}
 # Fields a ChatOpenAI subclass can set that give its constructions a ladder
 # the call site never mentions.
 _RETRY_FIELD_NAMES = ("max_retries", "model_kwargs") + _PREBUILT_CLIENT_KWARGS
@@ -425,7 +429,8 @@ def _chatopenai_retry_ladder(source: str) -> _RetryLadder:
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
-        if not (_callee_names(node.func) & aliases):
+        methods = _callee_names(node.func)
+        if not (methods & aliases):
             # Not a construction — but a call that PASSES the constructor
             # (``functools.partial(ChatOpenAI, max_retries=5)``, a factory
             # taking the class) carries its retry settings somewhere this
@@ -438,8 +443,15 @@ def _chatopenai_retry_ladder(source: str) -> _RetryLadder:
                 argument_names |= _referenced_names(arg)
             for kw in node.keywords:
                 argument_names |= _referenced_names(kw.value)
-            if argument_names & aliases and not (_callee_names(node.func) & {"isinstance", "issubclass"}):
+            if argument_names & aliases and not (methods & {"isinstance", "issubclass"}):
                 opaque.append(f"{ast.unparse(node.func)}(...) passes the constructor")
+            # A chained RETRY wrapper on a construction —
+            # ``ChatOpenAI(...).with_retry(stop_after_attempt=3)`` — is an
+            # application-level ladder on top of the client's own, and
+            # langchain composes them. ``with_config``/``bind`` only re-wrap
+            # the call, so they stay clean.
+            elif methods & _RETRY_WRAPPER_METHODS and _referenced_names(node.func) & aliases:
+                opaque.append(f"{ast.unparse(node.func)}(...) wraps the construction in a retry ladder")
             continue
         if _carries_vllm_timeout(node):
             graph_constructions += 1
@@ -488,10 +500,12 @@ def test_the_vendored_chatopenai_carries_no_explicit_retry_ladder(comps):
     module = importlib.import_module("comps.dataprep.src.integrations.arangodb")
     scan = _chatopenai_retry_ladder(inspect.getsource(module))
     assert scan.graph_constructions, (
-        "the graph phase's ChatOpenAI — the one built with timeout=VLLM_TIMEOUT — is no longer in "
-        "comps.dataprep.src.integrations.arangodb, so 'no ladder found' now means 'no ladder read'. "
-        "Re-point the scan at the module that builds it: the graph phase's worst-case derivation "
-        "mirrors the ladder of a client this test never looked at"
+        "the graph phase's ChatOpenAI — the one built with timeout=VLLM_TIMEOUT — is no longer "
+        "recognisable in comps.dataprep.src.integrations.arangodb: either the construction moved to "
+        "another module (re-point the scan at the module that builds it) or its timeout now travels "
+        "in an argument form this scan cannot read (check for positional or starred arguments) — "
+        "either way 'no ladder found' now means 'no ladder read', and the graph phase's worst-case "
+        "derivation mirrors the ladder of a client this test never looked at"
     )
     assert not scan.values, (
         f"the vendored comps dataprep now sets an explicit ChatOpenAI retry ladder "
@@ -791,6 +805,24 @@ def test_the_retry_ladder_scan_reads_the_spread_forms_too():
             "def build(cls=ChatOpenAI):\n    return cls(max_retries=5)",
             [],
             ["def build(...): a parameter default binds the constructor"],
+        ),
+        (
+            "a constructor bound as an async function's parameter default",
+            "async def build(cls=ChatOpenAI):\n    return cls(max_retries=5)",
+            [],
+            ["async def build(...): a parameter default binds the constructor"],
+        ),
+        (
+            "a constructor bound by an async for target",
+            "async for cls in (ChatOpenAI,):\n    pass",
+            [],
+            ["for ... in (ChatOpenAI,): binds the constructor"],
+        ),
+        (
+            "a chained retry wrapper on a construction",
+            "ChatOpenAI(model='m', timeout=VLLM_TIMEOUT).with_retry(stop_after_attempt=3)",
+            [],
+            ["ChatOpenAI(model='m', timeout=VLLM_TIMEOUT).with_retry(...) wraps the construction in a retry ladder"],
         ),
         (
             "a constructor bound by a walrus",

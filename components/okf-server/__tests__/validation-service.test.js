@@ -11,6 +11,10 @@ jest.mock('../shared-lib/db-connection-service', () => {
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
 jest.mock('../services/concept-meta-service', () => ({
+  // The real ELIGIBLE_ROW text — the shared pager composes the filter from
+  // it; a mock without it would build queries reading `FILTER undefined`,
+  // and every shape assertion would stay green over a dead query.
+  ELIGIBLE_ROW: 'm.repo_id == @r AND m.index_status != "rejected"',
   patchConceptFields: jest.fn(async () => ({}))
 }));
 jest.mock('../services/ingest-service', () => ({
@@ -1094,6 +1098,13 @@ describe('#2695 — wireCitationHub reads through the pager', () => {
     expect(walkPages.length).toBeGreaterThanOrEqual(2); // the corpus was walked in pages
     expect(walkPages[1].text).toContain('m.concept_id > @last');
     expect(walkPages[1].text).not.toContain('@offset');
+    // The eligibility filter is COMPOSED, not a literal here: an undefined
+    // ELIGIBLE_ROW would render `FILTER undefined` and still satisfy every
+    // shape assertion above (the mocks must carry the real text).
+    for (const c of walkPages) {
+      expect(c.text).toContain('m.repo_id == @r AND m.index_status != "rejected"');
+      expect(c.text).not.toContain('undefined');
+    }
   });
 
   test("the projection is the wire's own columns — the wire never reads bodies", () => {

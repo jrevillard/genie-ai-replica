@@ -81,6 +81,14 @@
             )
           }}
         </p>
+        <p v-if="!dedupLoadComplete" data-test-id="okf-dedup-load-partial" class="okf-step-validate__dedup-partial">
+          {{
+            translate(
+              'okf.editor.dedup.loadPartial',
+              'The scan did not cover every row of the repository — some rows were never checked.'
+            )
+          }}
+        </p>
         <p v-if="!dedupGroups.length" class="okf-step-validate__dedup-empty">
           {{ translate('okf.editor.dedup.empty', 'No duplicate groups found.') }}
         </p>
@@ -627,6 +635,10 @@ export default {
       dedupPruning: false,
       dedupArmed: false,
       dedupComplete: true,
+      // #2694 — the scan says whether it covered the WHOLE repository. A
+      // partial load is a partial LIST: the rows the walk never read can
+      // hold a duplicate the card claims does not exist.
+      dedupLoadComplete: true,
       dedupGroups: [],
       dedupError: '',
       dedupNote: ''
@@ -1044,6 +1056,7 @@ export default {
       this.dedupPruning = false;
       this.dedupArmed = false;
       this.dedupComplete = true;
+      this.dedupLoadComplete = true;
       this.dedupGroups = [];
       this.dedupError = '';
       this.dedupNote = '';
@@ -1216,6 +1229,7 @@ export default {
       }
       this.dedupGroups = res.groups || [];
       this.dedupComplete = res.near_dup_complete !== false;
+      this.dedupLoadComplete = res.load_complete !== false;
     },
     // TWO-STEP CONFIRM (#2258): first click arms, the second runs. One
     // dispatch per exact group; the keeper is the server's suggestion (most

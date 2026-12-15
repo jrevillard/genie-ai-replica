@@ -48,7 +48,23 @@
 'use strict';
 
 const dbService = require('../shared-lib/db-connection-service');
-const { ELIGIBLE_ROW } = require('../services/concept-meta-service');
+
+// The eligible-row predicate lives in the services layer (#2698's owner),
+// and this file is a lib leaf: the require is taken INSIDE the walk, at
+// call time — the house style for the lib->services edge (a top-level
+// require here would drag concept-meta-service's whole graph into every
+// loader consumer and make the cycle structurally possible the day that
+// hub reaches back for a shared read helper).
+let eligibleRow = null;
+const ELIGIBLE_ROW = () => {
+  if (eligibleRow === null) {
+    ({ ELIGIBLE_ROW: eligibleRow } = require('../services/concept-meta-service'));
+    if (typeof eligibleRow !== 'string' || eligibleRow.length === 0) {
+      throw new Error('concept-meta-service exported no ELIGIBLE_ROW — the pager cannot compose its filter');
+    }
+  }
+  return eligibleRow;
+};
 
 const PAGE = 400; // rows per load pass
 // The body prefix the near-dup scan reads — the CONSUMERS' bound (the loader
@@ -113,7 +129,7 @@ async function loadConceptMeta(repo_id, columns, { onPage } = {}) {
   for (;;) {
     const page = await (
       await db.query(
-        `FOR m IN okf_concepts_meta FILTER ${ELIGIBLE_ROW} ` +
+        `FOR m IN okf_concepts_meta FILTER ${ELIGIBLE_ROW()} ` +
           'AND m.concept_id > @last SORT m.concept_id LIMIT @page RETURN { ' +
           projection +
           ' }',

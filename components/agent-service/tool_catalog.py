@@ -98,7 +98,10 @@ generous for the tools a run surface declares today (two); the point is
 the CEILING's existence, not the number — a slice that adds tools raises
 it in the same commit that measures the budget impact. The bound is
 per DOCUMENT: a pack ships its own document beside the deployment's, and
-the deployment's ceiling does not shrink when a pack ships."""
+the deployment's ceiling does not shrink when a pack ships. The merged
+list is therefore bounded by MAX_CATALOG_ENTRIES times the number of
+documents, and the number of documents is the host's declared rows — a
+reviewed code change, never a deployment's catalog."""
 
 
 ENV_SAFE_SERVER_NAME = re.compile(r"[A-Za-z0-9_]+")

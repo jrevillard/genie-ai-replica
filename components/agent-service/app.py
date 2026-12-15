@@ -403,7 +403,9 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
         # discovery, and whether it carries the approval fact.
         declarations=declarations_of(sources),
         # A pack's own catalog entries, read beside the deployment's file:
-        # the documents merge into ONE list, one duplicate rule, one bound.
+        # the documents merge into ONE list, with one refusal pass. The
+        # duplicate rule and the entry bound are per document, and the
+        # deployment's entry decides a name a pack also declares.
         extra_documents=[source.catalog_path for source in sources if source.catalog_path is not None],
     )
     # The MCP source's bindings, resolved AFTER the loader's verdict: they

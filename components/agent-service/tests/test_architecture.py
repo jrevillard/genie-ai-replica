@@ -94,7 +94,9 @@ class Layout(NamedTuple):
     layer names PACKAGE roots here — the leaf-adapter and capability
     layers name one module each, a pack names every package root it
     ships under. The default is empty: a layout that declares no pack
-    has no pack layer, and the rules that police it read nothing.
+    has no pack layer. The service's own layout declares one (``packs``),
+    and the rule that polices it asserts its subject list is non-empty —
+    a rule that inspects nothing is green by looking at nothing.
     """
 
 
@@ -1279,8 +1281,8 @@ def _pack_import_violations(
     rule that named the kernel's PACKAGES would name the seam too (the
     seam lives inside the kernel's package), and a rule that flags the
     seam can never be satisfied. The target is the module the import
-    names — the seam, the pack's own files, and nothing else in the
-    service.
+    names — the seam, the pack layer's own files, and nothing else in
+    the service.
     """
 
     permitted = {_named(root, name) for name in allowed} | {_named(root, module) for module in subjects}

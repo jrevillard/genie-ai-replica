@@ -72,6 +72,24 @@ function opensRegex(text, i) {
 }
 
 /**
+ * Does the text at `from` open a SUBQUERY? An AQL subquery is a parenthesised
+ * STATEMENT: it opens with a statement keyword, not with an expression. The
+ * distinction matters wherever a scan crosses a nested region: a mere GROUP
+ * states the same scope as the text around it, while a subquery has a scope
+ * of its own (its FILTER clauses, its field mentions and its operators belong
+ * to it). A keyword must be a whole word: `FOR_each` is a field.
+ *
+ * @param {string} text the scanned text
+ * @param {number} from the position to read from
+ * @returns {boolean} true when a subquery starts at from
+ */
+function isSubqueryStart(text, from) {
+  let i = from;
+  while (i < text.length && /\s/.test(text[i])) i += 1;
+  return /^(FOR|LET|RETURN|COLLECT)\b/.test(text.slice(i));
+}
+
+/**
  * Does an expression state an AQL ternary (`a ? b : c`)? The ternary binds
  * looser than the boolean operators, so its operands are neither conjuncts
  * nor disjuncts: splitting the text at `&&` or `||` would reorder terms
@@ -291,13 +309,17 @@ function topOperator(text) {
 
 /**
  * Split a clause list on an operator, OUTSIDE a quoted literal and OUTSIDE
- * a parenthesised group: inside a literal the word is text, not an operator
- * (`d.note == 'a || b'` is ONE clause), and inside a group the operator
- * belongs to the group, not to the clause list (`a && (b || c)` is ONE
- * conjunction). A split that ignores the quotes or the parentheses
- * canonicalises a clause set the production statement does not state — and
- * the contract check would then pass a different statement than the one in
- * the code.
+ * a nested region: inside a literal the word is text, not an operator
+ * (`d.note == 'a || b'` is ONE clause), and inside a region the operator
+ * belongs to the region, not to the clause list (`a && (b || c)` is ONE
+ * conjunction, and so is `a && b[c || d]`). A split that ignores the
+ * quotes or the nesting canonicalises a clause set the production
+ * statement does not state — and the contract check would then pass a
+ * different statement than the one in the code.
+ *
+ * The regions are every delimiter an AQL expression nests with: the
+ * parentheses of a group or a subquery, and the brackets and braces of an
+ * array or an object literal.
  *
  * @param {string} text the clause list
  * @param {string} operator the operator to split on ('||' or '&&')
@@ -342,8 +364,8 @@ function splitClauses(text, operator) {
       current += ch;
       continue;
     }
-    if (ch === '(') depth += 1;
-    if (ch === ')' && depth > 0) depth -= 1;
+    if (ch === '(' || ch === '[' || ch === '{') depth += 1;
+    if ((ch === ')' || ch === ']' || ch === '}') && depth > 0) depth -= 1;
     if (depth === 0 && text.startsWith(operator, i)) {
       parts.push(current);
       current = '';
@@ -433,11 +455,11 @@ function filterClauses(text) {
       quote = ch;
       continue;
     }
-    if (ch === '(') {
+    if (ch === '(' || ch === '[' || ch === '{') {
       depth += 1;
       continue;
     }
-    if (ch === ')') {
+    if (ch === ')' || ch === ']' || ch === '}') {
       if (depth > 0) depth -= 1;
       continue;
     }
@@ -481,7 +503,11 @@ function filterClauses(text) {
  * @returns {{test: (text: string) => boolean}} the locator
  */
 function legLocator(kind) {
-  const kindClause = new RegExp(`d\\.kind\\s*==\\s*['"]${kind}['"]`);
+  // The kind is a VALUE: escaped, so a metacharacter in it matches itself
+  // only. Unescaped, the locator is looser than the comparator it must
+  // agree with, and it points the read at another leg's statement.
+  const escapedKind = String(kind).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const kindClause = new RegExp(`d\\.kind\\s*==\\s*['"]${escapedKind}['"]`);
   const runningClause = /d\.status\s*==\s*['"]running['"]/;
   return {
     test: (text) => {
@@ -587,36 +613,58 @@ function canonicalClauseSet(clauses) {
 }
 
 /**
- * The LEASE clauses a statement states: the top-level FILTER clauses that
- * name the lease field. Every clause naming it belongs to the lease
- * predicate — an ADDED one is a different predicate, and the contract
- * check must refuse it.
+ * The GUARD CONJUNCTS of a statement: each top-level FILTER clause split at
+ * its top-level `&&`, the FILTER keyword dropped. A clause states a
+ * conjunction, and each conjunct is one guard: a clause stating the
+ * candidate guard AND the lease guard holds BOTH, and routing the clause as
+ * a whole would attribute each guard to the other's bucket.
+ *
+ * @param {string} text the AQL statement
+ * @returns {string[]} the guard texts
+ */
+function guardConjuncts(text) {
+  return filterClauses(text)
+    .flatMap((clause) => splitClauses(clause.replace(/^FILTER\s+/, ''), '&&'))
+    .map((guard) => guard.trim())
+    .filter(Boolean);
+}
+
+/**
+ * The LEASE clauses a statement states: the guard conjuncts that name the
+ * lease field. Every one naming it belongs to the lease predicate — an
+ * ADDED one is a different predicate, and the contract check must refuse
+ * it.
  *
  * @param {string} text the AQL statement
  * @param {string} field the lease field the predicate names (e.g. 'd.liveness')
  * @returns {string[]} the lease clauses
  */
 function leaseClauses(text, field) {
-  return filterClauses(text).filter((clause) => namesField(clause, field));
+  return guardConjuncts(text).filter((guard) => namesField(guard, field));
 }
 
 /**
- * Does a clause NAME a field? The field must be a WHOLE identifier: 'liveness'
- * does not name 'lease_liveness', and 'd.liveness' does not name
- * 'd.liveness_owner'. A raw substring would route a clause that merely
- * STARTS with the field's name into the wrong bucket — and a clause routed
- * into the lease bucket is not verified as the candidate the statement
- * states.
+ * Does a clause NAME a field at its own scope? The field must be a WHOLE
+ * identifier: 'liveness' does not name 'lease_liveness', and 'd.liveness'
+ * does not name 'd.liveness_owner'. A raw substring would route a clause
+ * that merely STARTS with the field's name into the wrong bucket.
+ *
+ * A mention inside a SUBQUERY belongs to the subquery's scope: the clause
+ * carries the subquery, it does not name the field itself. A mere GROUP
+ * states the same scope as the text around it, so a mention inside one
+ * still counts.
  *
  * @param {string} clause the clause text
  * @param {string} field the field name
- * @returns {boolean} true when the clause names the field
+ * @returns {boolean} true when the clause names the field at its own scope
  */
 function namesField(clause, field) {
   let quote = null;
   let regex = false;
   let backtick = false;
   let backtickStart = -1;
+  const scopes = [];
+  const inOwnScope = () => !scopes.some(Boolean);
   for (let i = 0; i < clause.length; i += 1) {
     const ch = clause[i];
     if (quote) {
@@ -642,7 +690,7 @@ function namesField(clause, field) {
       }
       if (ch === '`') {
         backtick = false;
-        if (clause.slice(backtickStart, i).trim() === field) return true;
+        if (clause.slice(backtickStart, i).trim() === field && inOwnScope()) return true;
       }
       continue;
     }
@@ -660,10 +708,18 @@ function namesField(clause, field) {
       quote = ch;
       continue;
     }
+    if (ch === '(') {
+      scopes.push(isSubqueryStart(clause, i + 1));
+      continue;
+    }
+    if (ch === ')') {
+      if (scopes.length) scopes.pop();
+      continue;
+    }
     if (!clause.startsWith(field, i)) continue;
     const before = i === 0 ? '' : clause[i - 1];
     const after = clause[i + field.length] || '';
-    if (!/[A-Za-z0-9_]/.test(before) && !/[A-Za-z0-9_]/.test(after)) return true;
+    if (inOwnScope() && !/[A-Za-z0-9_]/.test(before) && !/[A-Za-z0-9_]/.test(after)) return true;
     i += field.length - 1;
   }
   return false;
@@ -908,12 +964,13 @@ function requireCandidateFilter(text, expected, what, leaseField) {
       `mock: the ${what} cannot be checked for a candidate filter without the lease field: name it, so the lease clause can be excluded`
     );
   }
-  // The CANDIDATE clauses: the top-level FILTER clauses that do NOT name the
-  // lease field. The lease clause is identified by the field it names, never
-  // by its position — and the lease field is REQUIRED here, because without
-  // it there is nothing to exclude and the candidate would BE the whole
-  // filter (which wholeFilter states).
-  const clauses = filterClauses(text).filter((clause) => !namesField(clause, leaseField));
+  // The CANDIDATE guards: the guard conjuncts that do NOT name the lease
+  // field. A guard is identified by the field it names, never by its
+  // position, and a clause that states both guards contributes only its
+  // candidate guard here — the lease guard is the lease predicate's. The
+  // lease field is REQUIRED, because without it there is nothing to exclude
+  // and the candidate would BE the whole filter (which wholeFilter states).
+  const clauses = guardConjuncts(text).filter((guard) => !namesField(guard, leaseField));
   const actual = clauses.length ? canonicalClauseSet(clauses) : null;
   const wanted = canonicalModelled(expected);
   if (actual !== wanted) {

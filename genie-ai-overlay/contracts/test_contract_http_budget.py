@@ -107,7 +107,7 @@ def _carries_vllm_timeout(call: ast.Call) -> bool:
 
 
 def _vllm_timeout_is_a_client_timeout(module) -> bool:
-    """True if ``VLLM_TIMEOUT`` reaches a client ``timeout=`` in *module*.
+    """True if ``VLLM_TIMEOUT`` reaches a client's ``timeout=``/``request_timeout=``.
 
     Parsed rather than substring-matched so a mention in a docstring or a
     comment cannot satisfy it — that mistake would read as "the budget applies"
@@ -683,6 +683,7 @@ def test_the_retry_ladder_scan_counts_the_constructions_it_saw():
         ("no construction", "x = 1\n", 0),
         ("a construction without the graph timeout", "ChatOpenAI(model='m')", 0),
         ("a construction with another timeout", "ChatOpenAI(model='m', timeout=600)", 0),
+        ("a construction with another request_timeout", "ChatOpenAI(model='m', request_timeout=600)", 0),
         ("the graph construction", "ChatOpenAI(model='m', timeout=VLLM_TIMEOUT)", 1),
         (
             "the graph construction through langchain's own field name",

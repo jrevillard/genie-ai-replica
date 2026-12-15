@@ -98,7 +98,13 @@ expect_fail() {
     fails=$((fails + 1))
     return
   fi
-  if ! printf '%s' "${output}" | grep -qF "${expected}"; then
+  # In-process substring test, NOT `printf | grep -qF`: this matcher
+  # misjudged a match as a miss TWICE in CI (runner-agnostic, expected
+  # bytes verbatim in the captured output, never reproducible locally
+  # with either GNU or busybox grep in isolation) — the pipe + early-exit
+  # `-q` + `pipefail` class is the only judge that can produce that
+  # verdict, so the test runs in the shell with no pipe and no grep.
+  if [[ "${output}" != *"${expected}"* ]]; then
     echo "FAIL: ${label} — the render failed, but not with the expected message:"
     printf '%s\n' "${output}" | head -6
     fails=$((fails + 1))
@@ -143,7 +149,8 @@ expect_kube_version_rejected() {
     fails=$((fails + 1))
     return
   fi
-  if ! printf '%s' "${output}" | grep -qF "kubeVersion"; then
+  # Same in-process matcher as expect_fail (no pipe, no external grep).
+  if [[ "${output}" != *"kubeVersion"* ]]; then
     echo "FAIL: ${label} — the render failed on Kubernetes ${version}, but not on the kubeVersion constraint:"
     printf '%s\n' "${output}" | head -4
     fails=$((fails + 1))
@@ -236,7 +243,8 @@ expect_route_match() {
   # The path value must be there, and the rule that carries it must be an
   # Exact one: a PathPrefix on the same value would NOT cover the
   # element, so the type is part of the assertion, not decoration.
-  if ! printf '%s' "${block}" | grep -qF "value: ${value}"; then
+  # Same in-process matcher as expect_fail (no pipe, no external grep).
+  if [[ "${block}" != *"value: ${value}"* ]]; then
     echo "FAIL: ${label} — the backend route rule does not route ${value}:"
     printf '%s\n' "${block}" | head -12
     fails=$((fails + 1))

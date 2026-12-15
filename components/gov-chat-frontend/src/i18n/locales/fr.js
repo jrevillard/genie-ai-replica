@@ -3199,6 +3199,8 @@ export default {
     },
     validation: {
       healthAria: 'Santé : {pct} pour cent, {n} problème(s)',
+      healthAriaPartial: 'Santé : {pct} pour cent, {n} problème(s) — {clause}',
+      healthPartial: 'Santé : non établie — {clause}',
       frozen:
         'Contenu figé à la version {v} — aperçu en lecture seule. Exécutez retract sur la version serving pour apporter des modifications.',
       none: 'Aucun',
@@ -3210,6 +3212,11 @@ export default {
         ok: 'Tout est correct. Rien à corriger.'
       },
       summary: '{clean} sans erreur · {warnings} à vérifier · {blockers} bloquant(s)',
+      summaryPartial: '{clean} sans erreur · {warnings} à vérifier · {blockers} bloquant(s) — {clause}',
+      partialCauseNearDup: "l'analyse des doublons proches a été partielle, des doublons proches peuvent donc manquer",
+      partialCauseLoad:
+        "le rapport n'a lu que certaines lignes du dépôt, les comptes ne portent donc que sur ces lignes",
+      partialClauseBoth: '{load} ; {nearDup}',
       formatter: {
         notReady: "L'outil de formatage arrive dans la Story 4.2b."
       },
@@ -3221,6 +3228,11 @@ export default {
       loadFailed: 'Impossible de charger le rapport de validation.',
       loadPartial:
         "Le rapport de validation n'a pas couvert chaque ligne du dépôt — certaines lignes n'ont jamais été vérifiées.",
+      loadGrade: 'Il couvre {covered} ligne(s) sur les {eligible}.',
+      loadCauseRowsMissing:
+        "Certaines lignes éligibles n'ont jamais été lues — une ligne apparue pendant l'exécution du rapport sera couverte par un rapport ultérieur, mais une ligne dont l'identifiant de concept manque reste non couverte jusqu'à ce qu'il lui en soit attribué un.",
+      loadCauseDuplicateIds:
+        'Le dépôt contient plus de lignes que la lecture en a parcouru — deux lignes partagent le même identifiant de concept, et seul un curateur peut supprimer le doublon.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

@@ -3203,6 +3203,8 @@ export default {
     },
     validation: {
       healthAria: 'Zustand: {pct} Prozent, {n} Problem(e)',
+      healthAriaPartial: 'Zustand: {pct} Prozent, {n} Problem(e) — {clause}',
+      healthPartial: 'Zustand: nicht ermittelt — {clause}',
       frozen:
         'Inhalt bei {v} eingefroren — schreibgeschützte Vorschau. Retract für die serving-Version ausführen, um Änderungen vorzunehmen.',
       none: 'Keine',
@@ -3214,6 +3216,11 @@ export default {
         ok: 'Sieht gut aus. Nichts zu beheben.'
       },
       summary: '{clean} fehlerfrei · {warnings} erfordert Prüfung · {blockers} blockierend',
+      summaryPartial: '{clean} fehlerfrei · {warnings} erfordert Prüfung · {blockers} blockierend — {clause}',
+      partialCauseNearDup: 'der Vergleich auf nahe Dubletten war unvollständig, es können nahe Dubletten fehlen',
+      partialCauseLoad:
+        'der Bericht hat nur einige Zeilen des Repositorys gelesen, die Zählungen decken daher nur diese Zeilen ab',
+      partialClauseBoth: '{load}; {nearDup}',
       formatter: {
         notReady: 'Formatierer folgt in Story 4.2b.'
       },
@@ -3225,6 +3232,11 @@ export default {
       loadFailed: 'Der Validierungsbericht konnte nicht geladen werden.',
       loadPartial:
         'Der Validierungsbericht hat nicht jede Zeile des Repositorys abgedeckt — einige Zeilen wurden nie geprüft.',
+      loadGrade: 'Es deckt {covered} von {eligible} Zeile(n) ab.',
+      loadCauseRowsMissing:
+        'Einige zulässige Zeilen wurden nie gelesen — eine Zeile, die während des Berichts erschienen ist, wird von einem späteren Bericht abgedeckt; eine Zeile ohne Konzept-ID bleibt unabgedeckt, bis ihr eine zugewiesen wird.',
+      loadCauseDuplicateIds:
+        'Das Repository enthält mehr Zeilen als der Durchlauf gelesen hat — zwei Zeilen teilen sich dieselbe Konzept-ID, und nur der Kurator kann das Duplikat entfernen.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

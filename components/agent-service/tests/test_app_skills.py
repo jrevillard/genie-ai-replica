@@ -68,7 +68,7 @@ def _write_catalog(tmp_path, extra):
         *extra,
     ]
     path = tmp_path / "tool-catalog-skills.json"
-    path.write_text(json.dumps({"version": 1, "tools": entries}), encoding="utf-8")
+    path.write_text(json.dumps({"version": 2, "tools": entries}), encoding="utf-8")
     return path
 
 

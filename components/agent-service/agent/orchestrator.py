@@ -51,7 +51,7 @@ from dataclasses import asdict, dataclass
 
 from capabilities.contract import CallerContext, OperationBudget, RequestedScope
 from capabilities.model import LoopModelClient
-from pipelines.base import PAUSE_STEP_KIND, RESUME_PENDING_CALLS, SEGMENT_STEP_RESERVE
+from pipelines.base import PAUSE_STEP_KIND, RESUME_PENDING_CALLS, SEGMENT_STEP_RESERVE, PipelineSpec
 from pipelines.driver import PipelineDriver, PipelineResume, build_executors, resolve_pipeline
 from preparation.config import PreparationConfig
 from preparation.prepare import QueryPreparer
@@ -570,7 +570,12 @@ class RunUsageRecord:
     through it;
     ``injection_findings`` — how many injection attempts the run's taint
     scan recorded (an attempt is a counted finding, the content
-    still passed as data); ``pipeline_id`` — the plan the request named
+    still passed as data); ``contract_findings`` — how many contract
+    findings the run recorded (a tool that declared scannable text and
+    served a result that does not carry the declared field: a broken
+    declaration, counted apart from the injection attempts so it is
+    visible instead of hidden inside that count); ``pipeline_id`` — the
+    plan the request named
     (``None`` for a simple run, the request's raw string on a build
     failure).
     """
@@ -590,6 +595,7 @@ class RunUsageRecord:
     preparation_status: str | None = None
     abstention_reason: str | None = None
     injection_findings: int = 0
+    contract_findings: int = 0
     pipeline_id: str | None = None
 
     def as_dict(self) -> dict:
@@ -687,8 +693,14 @@ class RequestOrchestrator:
         memory_store=None,
         legacy_graph_name: str = "",
         scope_resolver=None,
+        pipelines: Mapping[str, PipelineSpec] | None = None,
     ) -> None:
         self._config = config
+        # The HOST's declared plans: the mapping the deployment runs, handed
+        # over by the host. The core resolves a plan through it and names no
+        # plan of its own — a capability that ships one adds a row to the
+        # host's registry, never a kernel edit.
+        self._pipelines = dict(pipelines) if pipelines else {}
         self._lane = lane
         self._model_client = model_client
         # The SOURCES: the deployment's declared tool sources, built per
@@ -914,7 +926,7 @@ class RequestOrchestrator:
             # build failure like any other — the honest terminal below, no
             # stream side door (ADR agentic-006 §2). ``None`` is a simple
             # run.
-            pipeline = resolve_pipeline(request.plan)
+            pipeline = resolve_pipeline(request.plan, self._pipelines)
             if pipeline is not None:
                 # ADR agentic-006 §6 read from the deployment side: the
                 # declared per-step caps must FIT the segment budget the
@@ -1003,6 +1015,10 @@ class RequestOrchestrator:
                 # classifier reads it instead of a name list, so a
                 # discovered (MCP) tool's kind is the catalog entry's.
                 kind_of=registry.kind_of,
+                # The same registry carries the text fields: where each
+                # tool's scannable text lives, so the ledger's citation
+                # candidates and the taint scan read one declared surface.
+                text_fields_of=registry.text_fields_of,
             )
             # The memory recall (ADR agentic-011 §6) runs AFTER the
             # verifier exists — a hostile item's findings must reach the
@@ -1337,6 +1353,7 @@ class RequestOrchestrator:
             preparation_status=preparation_statuses[0] if preparation_statuses else None,
             abstention_reason=abstention_reasons[0] if abstention_reasons else None,
             injection_findings=monitor.injection_findings,
+            contract_findings=monitor.contract_findings,
             pipeline_id=request.plan,
         )
 

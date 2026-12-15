@@ -35,10 +35,11 @@ from conftest import (
     fake_port,
     multihop_turns,
     orchestrator_config,
+    run_budget,
 )
 from fixtures.local_lane import LocalLane
 
-from agent.budget import RunBudget
+from agent.budget import RunBudget, RunBudgetMonitor
 from agent.continuation import (
     Continuation,
     PauseDecision,
@@ -75,6 +76,7 @@ from agent.version_record import RUNTIME_UNRESOLVED
 from capabilities.contract import CallerContext, OperationBudget, OutcomeCode, ReadSourceResult
 from capabilities.model import ModelTurn, ToolCallRequest
 from measurement.probe import PROBE_SYSTEM_PROMPT
+from pipeline_registry import DECLARED_PIPELINES
 
 CONTEXT = CallerContext(authorized_graph_names=("GRAPH",))
 
@@ -105,6 +107,7 @@ def _orchestrator(model, port, lane_dir, *, config=None, slots=1, approval=None)
             metadata_source=FakeMetadataSource(),
             concept_source=FakeConceptSource(),
             approval=approval,
+            pipelines=DECLARED_PIPELINES,
         ),
         port_calls,
         lane,
@@ -467,6 +470,7 @@ def test_a_completed_run_answers_the_usage_record_of_the_shared_counters(tmp_pat
         "preparation_status",
         "abstention_reason",
         "injection_findings",
+        "contract_findings",
         "pipeline_id",
     }
     assert [event.kind.value for event in events][-1] == "run_finished"
@@ -479,6 +483,28 @@ def test_a_completed_run_answers_the_usage_record_of_the_shared_counters(tmp_pat
     for event in events:
         assert event.run_id == record.run_id
         assert event.kind.value not in BFF_FRAME_NAMES
+
+
+def test_the_usage_record_carries_the_contract_findings_the_monitor_counted(tmp_path):
+    """The monitor is the source of every counter, so a contract finding
+    counted on it reaches the run's usage record — the number a broken
+    tool declaration is visible by (the ledger counts, this carries)."""
+    orchestrator, _, _ = _orchestrator(ScriptedLoopModel(()), fake_port(), tmp_path)
+    monitor = RunBudgetMonitor(run_budget(max_total_tokens=5000))
+    monitor.record_contract_findings(2)
+
+    record = orchestrator._record(
+        "run-1",
+        OUTCOME_ANSWERED,
+        monitor,
+        error=None,
+        request=_request(),
+        preparation_statuses=[],
+        abstention_reasons=[],
+    )
+
+    assert record.contract_findings == 2
+    assert record.as_dict()["contract_findings"] == 2
 
 
 class _StreamingScripted(ScriptedLoopModel):

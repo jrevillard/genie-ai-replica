@@ -6,7 +6,7 @@ Every ``RETRIEVER_*`` / ``RERANKING_*`` / ``TEI_*`` / ``ARANGO_*`` /
 ``OKF_IDENTITY_*`` knob the ported stages read is read here under the SAME
 name with the SAME code default the legacy retriever reads
 (``genie-ai-overlay/retriever/config.py``, and the recorded port of the
-agent lane, ``components/agent-service/capabilities/adapters/env_config.py``).
+agent lane, ``components/agent-service/capabilities/adapters/env/env_config.py``).
 The values recorded as deployed are the ones the record measured; the values
 recorded as code defaults apply when the env does not set the knob.
 

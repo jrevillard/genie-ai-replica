@@ -4449,6 +4449,8 @@ export default {
     },
     validation: {
       healthAria: 'Health: {pct} percent, {n} issue(s)',
+      healthAriaPartial: 'Health: {pct} percent, {n} issue(s) — {clause}',
+      healthPartial: 'Health: not established — {clause}',
       frozen: 'Content frozen at {v} — read-only preview. Retract the serving version to make changes.',
       none: 'None',
       expertHint: 'Switch to Expert mode to see raw validation JSON, filter by severity, and override checks.',
@@ -4458,6 +4460,10 @@ export default {
         ok: 'Looks good. Nothing to fix.'
       },
       summary: '{clean} clean · {warnings} needs review · {blockers} blocking',
+      summaryPartial: '{clean} clean · {warnings} needs review · {blockers} blocking — {clause}',
+      partialCauseNearDup: 'the near-duplicate check was partial, so near-duplicate issues may be missing',
+      partialCauseLoad: "the report read only some of the repository's rows, so the counts cover those rows only",
+      partialClauseBoth: '{load}, and {nearDup}',
       formatter: {
         notReady: 'Formatter lands in Story 4.2b.'
       },
@@ -4468,6 +4474,11 @@ export default {
       loading: 'Checking the repository…',
       loadFailed: 'Could not load the validation report.',
       loadPartial: 'The validation report did not cover every row of the repository — some rows were never checked.',
+      loadGrade: 'It covered {covered} of {eligible} row(s).',
+      loadCauseRowsMissing:
+        'Some eligible rows were never read — a row that appeared while the report was running is covered by a later report, but a row whose concept id is missing stays uncovered until it is given one.',
+      loadCauseDuplicateIds:
+        'The repository holds more rows than the walk read — two rows share one concept id, and only a curator can clear the duplicate.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

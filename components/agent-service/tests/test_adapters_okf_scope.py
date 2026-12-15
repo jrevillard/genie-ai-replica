@@ -20,8 +20,8 @@ import asyncio
 import pytest
 
 from agent.scope import ScopeKey, ScopeRefused, ScopeUnavailable
-from capabilities.adapters.http import TransportError
-from capabilities.adapters.okf_scope import SCOPE_CACHE_TTL_MS, OkfScopeResolver
+from capabilities.adapters.http.http import TransportError
+from capabilities.adapters.okf.okf_scope import SCOPE_CACHE_TTL_MS, OkfScopeResolver
 
 
 class FakeTransport:

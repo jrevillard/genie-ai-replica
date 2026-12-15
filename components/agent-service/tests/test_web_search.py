@@ -20,8 +20,8 @@ from agent.registry import build_registry
 from agent.sources import WEB_SEARCH_DEFINITION, ToolSourceContext, WebSearchToolSource
 from agent.taint import scan_tool_result
 from agent.verification import RetrievalLedger, retrieved_texts
-from capabilities.adapters.httpx import TransportTimeoutError
-from capabilities.adapters.web_search import WebSearchAdapter
+from capabilities.adapters.http.httpx import TransportTimeoutError
+from capabilities.adapters.web_search.web_search import WebSearchAdapter
 from capabilities.contract import (
     WEB_SEARCH_SOURCE,
     CallerContext,
@@ -324,13 +324,13 @@ def canned_web_result_payload():
 
 
 def test_the_ledgers_extraction_carries_web_hits():
-    triples = retrieved_texts("web_search", canned_web_result_payload())
+    triples = retrieved_texts(("hits",), canned_web_result_payload())
     assert [text for text, _provenance, _score in triples] == ["the first snippet", "the second snippet"]
     assert triples[1][2] is None  # a score the adapter could not read stays None
 
 
 def test_web_entries_dedup_by_url_first_served_wins():
-    ledger = RetrievalLedger()
+    ledger = RetrievalLedger(text_fields_of=lambda _name: ("hits",))
     ledger.record("web_search", canned_web_result_payload())
     duplicate = {
         "result": {
@@ -369,7 +369,7 @@ def test_the_injection_scan_applies_to_web_content_and_labels_its_source():
             "truncated": False,
         }
     }
-    findings = scan_tool_result("web_search", payload)
+    findings = scan_tool_result("web_search", payload, ("hits",))
     assert len(findings) == 1
     assert findings[0]["tool"] == "web_search"
     assert findings[0]["source"] == "web_result"

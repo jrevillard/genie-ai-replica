@@ -3120,6 +3120,8 @@ export default {
     },
     validation: {
       healthAria: 'Menin: {pct} percent, {n} issue',
+      healthAriaPartial: 'Menin: {pct} percent, {n} issue — {clause}',
+      healthPartial: 'Menin: bo goll — {clause}',
       frozen: 'Kobban em̦ōj kabōjrak ilo {v} — riiti wōt. Retract wāween eo ej serving bwe kwōn kōm̦m̦an oktak.',
       none: 'Ejjel̦o̦k',
       expertHint:
@@ -3130,6 +3132,10 @@ export default {
         ok: 'Em̦m̦an aolep men. Ejjel̦o̦k men in kōm̦m̦ane.'
       },
       summary: '{clean} erreo · {warnings} aikuj etale · {blockers} kabōjrak',
+      summaryPartial: '{clean} erreo · {warnings} aikuj etale · {blockers} kabōjrak — {clause}',
+      partialCauseNearDup: 'zeera kaŋ šiŋmaa ga duu kalkam žen — woo ga boori',
+      partialCauseLoad: 'validation reportoo ti lale row woo ga boori, ny ny goll ny row lale koo',
+      partialClauseBoth: '{load} as {nearDup}',
       formatter: {
         notReady: 'Ri-kōm̦m̦an enaj itok ilo Bwebwenato 4.2b.'
       },
@@ -3139,7 +3145,12 @@ export default {
       piiTitle: 'Personal data — concept flagta kiling etale',
       loading: 'Checking the repository…',
       loadFailed: 'Validation reportoo ti looti.',
-      loadPartial: 'Validation reportoo ti goll ny aolep page ko — woo ga boori.',
+      loadPartial: 'Validation reportoo ti goll ny aolep row ko — woo ga boori.',
+      loadGrade: 'Ti goll {covered} row jeh {eligible} row.',
+      loadCauseRowsMissing:
+        'Row ailleer a shellagh — row ne haink er sy report vees gollit liorish report ny shenley, agh row gyn concept id vees faagit gyn goll derrey te currit da.',
+      loadCauseDuplicateIds:
+        "Ny repository taym ny row ne va shellagh — taa row gollayn daa concept id, as juubelaa y'ee gollagh y duplicity.",
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

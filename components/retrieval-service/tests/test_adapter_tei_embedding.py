@@ -9,8 +9,8 @@ import json
 import httpx
 import pytest
 
-from retrieval_service.adapters.query_instruction import get_query_instruction
-from retrieval_service.adapters.tei_embedding import TeiEmbeddingAdapter
+from retrieval_service.adapters.tei.query_instruction import get_query_instruction
+from retrieval_service.adapters.tei.tei_embedding import TeiEmbeddingAdapter
 
 
 @pytest.fixture(autouse=True)

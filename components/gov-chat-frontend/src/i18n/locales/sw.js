@@ -3164,6 +3164,8 @@ export default {
     },
     validation: {
       healthAria: 'Afya: asilimia {pct}, matatizo {n}',
+      healthAriaPartial: 'Afya: asilimia {pct}, matatizo {n} — {clause}',
+      healthPartial: 'Afya: haijaamithilishwa — {clause}',
       frozen:
         'Maudhui yamesitishwa kwenye toleo la {v} — hakikisho la kusoma tu. Lifanyie toleo la serving hatua ya retract ili kufanya mabadiliko.',
       none: 'Hakuna',
@@ -3175,6 +3177,12 @@ export default {
         ok: 'Inaonekana vizuri. Hakuna cha kurekebisha.'
       },
       summary: '{clean} ziko safi · {warnings} zinahitaji ukaguzi · {blockers} zinazuia',
+      summaryPartial: '{clean} ziko safi · {warnings} zinahitaji ukaguzi · {blockers} zinazuia — {clause}',
+      partialCauseNearDup:
+        'ukaguzi wa nakala zinazofanana hauku kamili, kwa hivyo baadhi ya nakala zinazofanana zinaweza kukosekana',
+      partialCauseLoad:
+        'ripoti imesoma baadhi ya mistari ya kumbukumbu pekee, kwa hivyo hesabu zinahusisha mistari hizo pekee',
+      partialClauseBoth: '{load}; {nearDup}',
       formatter: {
         notReady: 'Kipangilio kitaletwa katika Kisa cha 4.2b.'
       },
@@ -3186,6 +3194,11 @@ export default {
       loadFailed: 'Haikuweza kupakia ripoti ya uthibitishaji.',
       loadPartial:
         'Ripoti ya uthibitishaji haikufikilia kila mstari wa kumbukumbu — baadhi ya mistari hawakughaguliwa kamwe.',
+      loadGrade: 'Imefunika mistari {covered} kati ya {eligible}.',
+      loadCauseRowsMissing:
+        'Baadhi ya mistari inayostahili haikusiliwi — mstari uliojitokeza wakati ripoti ilikuwa ikiendeshwa utafunikwa na ripoti inayofuata, lakini mstari usio na kitambulisho cha kihusu unabaki bila kufunikwa hadi utakapopewa kimoja.',
+      loadCauseDuplicateIds:
+        'Hazibaada ina mistari zaidi kuliko zile zilizosomewa — mistari miwili inashiriki kitambulisho kimoja cha kihusu, na msimamizi pewa ndiye anayeweza kuondoa nakala rudufu.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

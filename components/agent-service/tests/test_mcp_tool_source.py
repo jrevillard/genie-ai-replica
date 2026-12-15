@@ -35,10 +35,10 @@ import pytest
 from agent.continuation import canonical_json
 from agent.registry import ToolDefinition, build_registry
 from agent.sources import McpToolBinding, McpToolSource, ToolSourceContext
-from capabilities.adapters import mcp as mcp_adapter_module
-from capabilities.adapters.mcp import McpServerAdapter
+from capabilities.adapters.mcp import mcp as mcp_adapter_module
+from capabilities.adapters.mcp.mcp import McpServerAdapter
 from capabilities.contract import CallerContext, OperationBudget, TransientError
-from tool_catalog import load_catalog
+from tool_catalog import SourceDeclaration, load_catalog
 
 CONTEXT = CallerContext(authorized_graph_names=("GRAPH",))
 CEILING = OperationBudget(timeout_ms=30000, max_results=10, max_result_bytes=262144)
@@ -311,12 +311,14 @@ def _catalog_entry(name, source="mcp", server="scheduler", tool=None):
         "scopes": [],
         # A DISCOVERED tool's kind is the deployment's declaration.
         "kind": "fact",
+        # ... and so is where its scannable text lives.
+        "text_fields": [],
     }
 
 
 def _write(tmp_path, tools):
     path = tmp_path / "tool-catalog.json"
-    path.write_text(json.dumps({"version": 1, "tools": tools}), encoding="utf-8")
+    path.write_text(json.dumps({"version": 2, "tools": tools}), encoding="utf-8")
     return path
 
 
@@ -328,7 +330,13 @@ def test_a_discovered_server_scoped_entry_is_accepted(tmp_path):
         path,
         served_names={"mcp": frozenset({"list_slots"})},
         ceiling=CEILING,
-        server_scoped_sources=frozenset({"mcp"}),
+        declarations={
+            "mcp": SourceDeclaration(
+                egress_classes=McpToolSource.egress_classes,
+                server_scoped=McpToolSource.server_scoped,
+                approval_capable=McpToolSource.approval_capable,
+            )
+        },
     )
     assert catalog.entry("list_slots") is not None
 
@@ -342,7 +350,13 @@ def test_an_undiscovered_server_scoped_tool_costs_the_entry(tmp_path, caplog):
             path,
             served_names={"mcp": frozenset()},
             ceiling=CEILING,
-            server_scoped_sources=frozenset({"mcp"}),
+            declarations={
+                "mcp": SourceDeclaration(
+                    egress_classes=McpToolSource.egress_classes,
+                    server_scoped=McpToolSource.server_scoped,
+                    approval_capable=McpToolSource.approval_capable,
+                )
+            },
         )
     assert catalog.entries == ()
     assert "scheduler" in caplog.text and "find_patient" in caplog.text

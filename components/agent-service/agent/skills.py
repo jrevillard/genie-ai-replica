@@ -35,6 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from agent.registry import ToolDefinition, ToolExecutor
+from agent.sources import EGRESS_INTERNAL
 from capabilities.contract import OperationBudget, byte_truncate
 
 _SKILL_TAG_OPEN = '<skill name="{name}" directory="{directory}">'
@@ -73,6 +74,12 @@ class SkillToolSource:
 
     source_id = "skills"
     served_tool_names = frozenset({"activate_skill", "read_skill_resource"})
+    # The deployed skill's own content stays inside the deployment.
+    egress_classes = frozenset({EGRESS_INTERNAL})
+    # The two facts beside it: no server-scoped discovery (the names are
+    # declared) and no approval fact (a skill reaches no write).
+    server_scoped = False
+    approval_capable = False
 
     def __init__(
         self,

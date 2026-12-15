@@ -330,6 +330,23 @@ describe('CpuTranslateBackend', () => {
       await expect(translatePromise).rejects.toThrow('[CPU-BACKEND] Failed to perform translation.');
     });
 
+    it('a failed hand-off leaves no queue entry behind (#2696)', async () => {
+      // The mechanism (why the hand-off can throw, and why the timer cannot
+      // purge the entry afterwards) is documented at the catch site in
+      // cpu-translate-backend.js. This test pins the CONTRACT: the mock
+      // simulates the throw itself — whatever its cause, the hand-off owns
+      // the entry it captured, and a failed hand-off must leave the queue
+      // empty.
+      mockWorker.postMessage.mockImplementationOnce(() => {
+        throw new TypeError('object could not be cloned');
+      });
+
+      await expect(backend.translate(['Hello'], 'en', 'fr')).rejects.toThrow(
+        '[CPU-BACKEND] Failed to perform translation.'
+      );
+      expect(backend.messageQueue.size).toBe(0);
+    });
+
     it('should increment messageId for each translation', async () => {
       const promise1 = backend.translate(['text1'], 'en', 'fr');
       setTimeout(() => {

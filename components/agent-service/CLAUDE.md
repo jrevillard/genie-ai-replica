@@ -17,24 +17,29 @@ to the external services (ArangoDB, TEI, vLLM, doc-repo, OKF, MCP).
 ## The layers (enforced, not prose)
 
 `tests/test_architecture.py` classifies every module into a layer (host,
-core, capability, leaf adapters, plus the measurement surfaces) and fails
-the suite on a violation. Read it before adding a module. R1/R2 are a
-ratchet: the known violations are asserted equal to a listed set, so a new
-leak goes red and closing a leak goes red until the list shrinks with it.
+core, capability, leaf adapters, the measurement surfaces, plus the packs)
+and fails the suite on a violation. Read it before adding a module. R1/R2
+are a ratchet: the known violations are asserted equal to a listed set, so
+a new leak goes red and closing a leak goes red until the list shrinks with
+it.
 
 | Layer | What it is | Where |
 |---|---|---|
-| **HOST** | composition root + telemetry wiring | `app.py`, `auth.py`, `assembly.py`, `lane.py`, `tracing.py`, `tool_catalog.py`, `skills_catalog.py`, `repo_layout.py` |
+| **HOST** | composition root + telemetry wiring | `app.py`, `auth.py`, `assembly.py`, `lane.py`, `tracing.py`, `tool_catalog.py`, `skills_catalog.py`, `pipeline_registry.py`, `repo_layout.py` |
 | **CORE** | decides | `agent/`, `pipelines/`, `preparation/`, and the contract modules of `capabilities/` |
 | **CAPABILITY** | the search capability | `capabilities/search_knowledge.py` |
 | **LEAF ADAPTERS** | reach the outside | `capabilities/adapters/` |
 | **MEASUREMENT** | verifies a deployment | `measurement/` — the probe, the harnesses, the config-B pipeline |
+| **PACKS** | the capabilities that ship outside the kernel | `packs/` — a port, an adapter, a tool source and the pack's own catalog entries |
 
-The import rules (R1–R6, T, L1, L2): core imports no I/O library and no
+The import rules (R1–R8, T, L1, L2): core imports no I/O library and no
 other layer; the telemetry SDK is imported by `tracing` only; a leaf
 adapter accesses only the ports it implements and the capability accesses
 only the ports. The code that DECIDES never imports the code that REACHES
-(ADR agentic-009, F2) — the host injects the connectors.
+(ADR agentic-009, F2) — the host injects the connectors. A kernel module
+imports no pack, and a pack imports the kernel through the seam
+(`agent/kernel_contracts.py`) only — the extension contract is a seam,
+and the seam is enforced (ADR agentic-018 T3).
 
 ## Directory map
 
@@ -42,15 +47,17 @@ only the ports. The code that DECIDES never imports the code that REACHES
 |---|---|
 | `agent/` | the agentic core: loop, orchestrator, dispatcher, governance, budget, cancellation, pause/resume, memory, the SEAM event surface (`events.py`), and `runtimes/` (the harness registry). See `agent/CLAUDE.md`. |
 | `capabilities/` | the hexagon's boundary: driven ports as Protocols, the search capability, and the adapters. See `capabilities/CLAUDE.md`. |
-| `capabilities/adapters/` | one adapter per external system, plus `env_config.py` — the single env-knob surface of the search adapters. |
+| `capabilities/adapters/` | one directory per technology (the fleet convention), plus `env/env_config.py` — the single env-knob surface of the search adapters. |
 | `pipelines/` | pipeline-as-runtime: `driver.py` implements the runtime port, `errand.py`/`extended_research.py` are the pipeline shapes, steps run through `runner.py`. Runtime-agnostic by construction (ADR agentic-006). |
 | `preparation/` | query preparation: language resolution, detection, translation, bounds, config. |
+| `packs/` | the capabilities that ship OUTSIDE the kernel: a pack carries its own port, its own adapter, its own tool source and its own catalog entries, and imports the kernel through the seam (`agent/kernel_contracts.py`) only. The host declares one with a single `DeclaredSource` row. The pilot pack is `packs/pii/` (the redaction service). |
 | `measurement/` | the bounded smoke probe, the comparison harnesses and the config-B pipeline (evidence producers, not production paths). The architecture test names these surfaces as their own layer: a harness that assembles its own runtime to verify a deployment is NOT core. Config B — preparation → search_knowledge → prompt → one generation → verdict — lives in `measurement/noagent/`: it has no serving caller, so the core may not import it. |
 | `tests/` | pytest suite mirroring the module names. |
 | `app.py` | FastAPI surface: admission, stream, cancellation. Lazy per-process assembly. |
 | `auth.py` | the run ingress's authentication: the caller's own Keycloak bearer, validated against the realm's JWKS (cached, single-flight). |
 | `assembly.py` | the port assembly: builds the adapters and binds a caller's context to them. |
 | `tool_catalog.py` / `skills_catalog.py` | the deployment-owned catalogs the HOST loads and validates. |
+| `pipeline_registry.py` | the deployment's declared plan -> pipeline mapping: the host declares the plans it runs, and the core resolves a plan through the mapping it is handed. |
 | `repo_layout.py` | one walk-up rule that lets tests/harnesses resolve peers outside this component (#2309). |
 
 ## Naming and code conventions
@@ -69,11 +76,15 @@ only the ports. The code that DECIDES never imports the code that REACHES
 - **Ports** are named by the datum they expose: `retrieval.py`, `model.py`,
   `memory.py`, `sources.py`, `contract.py`, `identifiers.py`,
   `citations.py`, `executor.py`.
-- **Adapters** are named by the system they reach: `retrieval_service.py`
-  (THE corpus door - the agent reads behind retrieval-service, ADR
-  agentic-018 T5), `vllm.py`, `docrepo.py`, `okf.py`,
-  `mcp.py`, `web_search.py`, `memory.py`, `lane.py`, `http.py`/`httpx.py`.
-- **Environment knobs**: `capabilities/adapters/env_config.py` is the
+- **Adapters** are grouped by TECHNOLOGY, one directory per external system
+  (the fleet convention, the BFF's `src/adapters/<tool>/` shape); the module
+  inside keeps its name: `arangodb/` (`lane.py`, `memory.py`), `okf/`
+  (`okf.py`, `okf_scope.py`), `vllm/vllm.py`, `docrepo/docrepo.py`,
+  `retrieval_service/retrieval_service.py` (THE corpus door - the agent reads
+  behind retrieval-service, ADR agentic-018 T5), `web_search/web_search.py`,
+  `mcp/mcp.py`, `http/` (`http.py`, `httpx.py` — the transport seam),
+  `env/env_config.py`.
+- **Environment knobs**: `capabilities/adapters/env/env_config.py` is the
   agent's env surface (the store, the model transport, the
   retrieval-service client). The `RETRIEVER_*`/`RERANKING_*` family is
   retrieval-service's deployment configuration since the corpus split
@@ -98,7 +109,7 @@ only the ports. The code that DECIDES never imports the code that REACHES
   (ADR-017 D7 — the conditional-write slot pool in the agent's own
   `agentLaneSlots` collection, lazy reclaim, heartbeat renewal, no
   reaper); the chart serves TWO replicas behind a PodDisruptionBudget and
-  `capabilities/adapters/lane.py` is the leaf adapter implementing the
+  `capabilities/adapters/arangodb/lane.py` is the leaf adapter implementing the
   port (`agent/lane.py`).
 - **Runtime selection**: `AGENT_RUNTIME_ID` names the driver in
   `agent/runtimes/` and is REQUIRED — an unset (or blank) value refuses,

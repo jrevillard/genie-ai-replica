@@ -3183,6 +3183,8 @@ export default {
     },
     validation: {
       healthAria: 'Saúde: {pct} por cento, {n} problema(s)',
+      healthAriaPartial: 'Saúde: {pct} por cento, {n} problema(s) — {clause}',
+      healthPartial: 'Saúde: não determinada — {clause}',
       frozen:
         'Conteúdo congelado em {v} — visualização somente leitura. Execute retract na versão em serving para fazer alterações.',
       none: 'Nenhum',
@@ -3194,6 +3196,11 @@ export default {
         ok: 'Tudo certo. Nada a corrigir.'
       },
       summary: '{clean} limpo(s) · {warnings} precisa(m) de revisão · {blockers} impeditivo(s)',
+      summaryPartial: '{clean} limpo(s) · {warnings} precisa(m) de revisão · {blockers} impeditivo(s) — {clause}',
+      partialCauseNearDup: 'a análise de duplicados próximos foi parcial, por isso podem faltar duplicados próximos',
+      partialCauseLoad:
+        'o relatório leu apenas algumas linhas do repositório, por isso as contagens cobrem apenas essas linhas',
+      partialClauseBoth: '{load}; {nearDup}',
       formatter: {
         notReady: 'O formatador virá na História 4.2b.'
       },
@@ -3205,6 +3212,11 @@ export default {
       loadFailed: 'Não foi possível carregar o relatório de validação.',
       loadPartial:
         'O relatório de validação não cobriu todas as linhas do repositório — algumas linhas nunca foram verificadas.',
+      loadGrade: 'Cobre {covered} das {eligible} linha(s).',
+      loadCauseRowsMissing:
+        'Algumas linhas elegíveis nunca foram lidas — uma linha que apareceu durante o relatório será coberta por um relatório posterior, mas uma linha sem id de conceito fica descoberta até receber um.',
+      loadCauseDuplicateIds:
+        'O repositório tem mais linhas do que a leitura percorreu — duas linhas compartilham o mesmo id de conceito e só um curador pode remover a duplicata.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

@@ -1051,19 +1051,66 @@ const actions = {
     });
     try {
       const start = await repoOkfService.dedupAnalyze(repoId);
-      if (!start || !start.job_id) return { ok: false, code: 'DEDUP_FAILED', message: 'no job id' };
+      if (!start || !start.job_id) {
+        wait.fail('no job id');
+        return { ok: false, code: 'DEDUP_FAILED', message: 'no job id' };
+      }
       let job = start;
-      for (let i = 0; i < 150; i += 1) {
+      // #2712 — the poll's 404 is TRANSIENT, not a failure: the job document
+      // lives in the shared store behind a registry, and the scan polls it
+      // across replicas. The dedup job mirrors its document ONCE at create
+      // (an unawaited write with no retry) and again only at the terminal
+      // settle — there is no running-state mirror — so a poll that lands on
+      // another replica answers "no such job" until that document exists,
+      // which can be the whole run when the create write was lost and the
+      // terminal one has not landed yet. The scan therefore keeps polling
+      // for its own budget (150 polls at the 400 ms cadence) instead of
+      // ending on the answer; a job that never becomes visible ends the
+      // scan with the loop's own timeout, and the terminal document (which
+      // the owner settles for every replica) is picked up as soon as it
+      // lands. A rejection that is not the controller's typed
+      // DEDUP_JOB_NOT_FOUND 404 still ends the scan.
+      // The budget counts POLLS and the status check sits at the top of each
+      // pass: the pass after the last poll still examines it, so a job that
+      // finishes on poll #150 is read as done (or as its terminal failure)
+      // instead of falling through to the timeout.
+      // This loop is deliberately NOT the shared pollJob loop
+      // (services/pollJob.js): pollJob tolerates ANY error for a miss
+      // budget, while this scan must rethrow every rejection except the
+      // controller's typed job-not-found 404, and its budget counts polls
+      // rather than wall clock.
+      for (let i = 0; ; i += 1) {
         if (job.status === 'done') {
           wait.complete();
           return { ok: true, ...(job.result || {}), cached: !!job.cached };
         }
-        if (job.status === 'error') {
-          wait.fail(job.error || 'dedup analysis failed');
-          return { ok: false, code: 'DEDUP_FAILED', message: job.error };
+        // 'failed' is the shared registry's terminal verdict for a job whose
+        // owner replica died (the lease went stale) — the same terminal state
+        // as the service's own 'error'. The registry reaches that verdict
+        // only after the dead owner's lease has gone stale (60 s), so the
+        // loop's own timeout usually wins the race; when a poll does read
+        // the verdict, the scan ends on it like 'error'.
+        if (job.status === 'error' || job.status === 'failed') {
+          const error = job.error || 'dedup analysis failed';
+          wait.fail(error);
+          return { ok: false, code: 'DEDUP_FAILED', message: error };
         }
+        if (i >= 150) break;
         await new Promise((r) => setTimeout(r, 400));
-        job = await repoOkfService.dedupPoll(repoId, start.job_id);
+        try {
+          job = await repoOkfService.dedupPoll(repoId, start.job_id);
+        } catch (err) {
+          // Only the controller's own "no such job yet" answer is the
+          // transient "not visible yet" case: the typed DEDUP_JOB_NOT_FOUND
+          // 404. Any other failure — a 404 for a missing route or a
+          // misroute, a 500 — ends the scan at once. Both error shapes are
+          // read: the httpService envelope (`status` / `data`) and axios's
+          // own error (`response.status` / `response.data`).
+          const status = err?.status || err?.response?.status;
+          const body = err?.data || err?.response?.data;
+          if (status !== 404 || !body || body.error !== 'DEDUP_JOB_NOT_FOUND') throw err;
+          continue;
+        }
         if (!job) {
           wait.fail('dedup job vanished');
           return { ok: false, code: 'DEDUP_FAILED', message: 'job vanished' };
@@ -1072,9 +1119,10 @@ const actions = {
       wait.fail('dedup analysis timed out');
       return { ok: false, code: 'DEDUP_TIMEOUT', message: 'the analysis is still running' };
     } catch (err) {
-      commit('setError', err.message || 'dedupAnalyze failed');
-      wait.fail(err.message || 'dedupAnalyze failed');
-      return { ok: false, code: 'DEDUP_FAILED', message: err && err.message };
+      const message = (err && err.message) || 'dedupAnalyze failed';
+      commit('setError', message);
+      wait.fail(message);
+      return { ok: false, code: 'DEDUP_FAILED', message };
     }
   },
 

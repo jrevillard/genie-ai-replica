@@ -3,9 +3,10 @@
 """The taint discipline's detection half: retrieved content is data,
 never instructions.
 
-One explicit, mechanical scan over a dispatched tool result's TEXT fields —
-the retrieved-content channel (a search hit's passage text, a read source's
-content) — matching a curated list of instruction-pattern markers. A match
+One explicit, mechanical scan over a dispatched tool result's DECLARED
+text fields — the retrieved-content channel (a search hit's passage text, a
+read source's content, whatever a discovered tool's catalog entry declares)
+— matching a curated list of instruction-pattern markers. A match
 is an ATTEMPTED injection, and an attempt is a recorded finding: the loop
 feeds it into the verification ledger, the verdict payload carries it, and
 the run's usage record counts it. The scan NEVER changes how the content is
@@ -23,6 +24,7 @@ infrastructure messaging, not retrieved content.
 """
 
 import re
+from collections.abc import Sequence
 
 from capabilities.citations import provenance_identity
 
@@ -105,20 +107,22 @@ def content_finding(tool: str, text: str, source: str, identity) -> dict | None:
     return {"tool": tool, "markers": list(markers), "source": source, "identity": list(identity)}
 
 
-def scan_tool_result(name: str, payload: dict) -> tuple[dict, ...]:
-    """Scan one dispatched tool result's retrieved-text fields; return the
+def scan_tool_result(name: str, payload: dict, text_fields: Sequence[str]) -> tuple[dict, ...]:
+    """Scan one dispatched tool result's declared text fields; return the
     structured findings (empty when the result is clean or cites no text).
 
     The retrieved texts come from the ledger's shared extraction
     (:func:`agent.verification.retrieved_texts` — one definition of the
-    channel, two readers). Each finding names the tool, the matched
-    markers, the field the text came from and the source's stable identity
+    channel, two readers), read off the tool's DECLARED fields rather
+    than its name: a tool nobody declared a field for has no scannable
+    text to scan. Each finding names the tool, the matched markers, the
+    field the text came from and the source's stable identity
     (``[repo_id, concept_id]`` for an OKF concept, ``[None, file_id]`` for
     a legacy file) — attribution to the document that carried the attempt,
     never a copy of its content.
     """
     findings: list[dict] = []
-    for text, provenance, _score in retrieved_texts(name, payload):
+    for text, provenance, _score in retrieved_texts(text_fields, payload):
         finding = content_finding(
             name,
             text,

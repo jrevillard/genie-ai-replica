@@ -672,7 +672,7 @@ def test_a_pause_step_pipeline_pauses_through_the_core_home(tmp_path, monkeypatc
 
     from agent import orchestrator as orchestrator_module
 
-    monkeypatch.setattr(orchestrator_module, "resolve_pipeline", lambda plan: pipeline)
+    monkeypatch.setattr(orchestrator_module, "resolve_pipeline", lambda plan, registry=None: pipeline)
 
     def port_factory(context, bearer):
         return fake_port()
@@ -805,7 +805,7 @@ def test_an_agent_step_approval_pause_reaches_the_pause_pair(tmp_path, monkeypat
 
         from agent import orchestrator as orchestrator_module
 
-        monkeypatch.setattr(orchestrator_module, "resolve_pipeline", lambda plan: pipeline)
+        monkeypatch.setattr(orchestrator_module, "resolve_pipeline", lambda plan, registry=None: pipeline)
 
         def tool_source_factory(bundle):
             binding = McpToolBinding(
@@ -958,7 +958,7 @@ def test_a_second_consecutive_pause_step_pauses_again_on_the_resume(tmp_path, mo
 
         from agent import orchestrator as orchestrator_module
 
-        monkeypatch.setattr(orchestrator_module, "resolve_pipeline", lambda plan: pipeline)
+        monkeypatch.setattr(orchestrator_module, "resolve_pipeline", lambda plan, registry=None: pipeline)
         orchestrator = RequestOrchestrator(
             config=orchestrator_config(),
             lane=LocalLane(1),

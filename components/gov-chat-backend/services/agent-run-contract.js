@@ -463,6 +463,28 @@ function createAgentRunAttribution({ queryService, queryId, logPrefix, gate }) {
  */
 const passthroughBody = (parsed) => (parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null);
 
+// The typed 503 refusal bodies the agent service answers, each keeping a log
+// event of its own — the ONE home for the split, so the two consumers cannot
+// classify the same upstream refusal under different event names (the
+// misattribution this closes: an identity-provider outage read as a missing
+// budget knob). Any other body — the budget knob's own refusal, and one that
+// did not parse — keeps the consumers' catch-all run-surface name; when the
+// body parsed, the true error rides in the logged `body`.
+const TYPED_503_EVENT_SUFFIXES = ['scope_unavailable', 'identity_provider_unavailable', 'lane_configuration_error'];
+
+/**
+ * The log event for one 503 refusal body: a typed body error keeps
+ * `<logPrefix>.<error>`, everything else the caller's catch-all name.
+ * @param {string} logPrefix - The consumer's log prefix (`AgentFrameWriter` / `AgentJsonResult`).
+ * @param {string} fallbackEvent - The catch-all run-surface event name.
+ * @param {Object|null} parsed - The parsed upstream 503 body.
+ * @returns {string}
+ */
+const runRefusal503LogEvent = (logPrefix, fallbackEvent, parsed) => {
+  const error = parsed?.error;
+  return TYPED_503_EVENT_SUFFIXES.includes(error) ? `${logPrefix}.${error}` : fallbackEvent;
+};
+
 /**
  * Read an upstream non-2xx body (a stream under `responseType: 'stream'`) and
  * parse it as JSON, best-effort — the 429/503 answers are passed through to
@@ -552,6 +574,7 @@ module.exports = {
   createAgentRunAttribution,
   passthroughBody,
   readUpstreamBody,
+  runRefusal503LogEvent,
   // The shared keepAlive pair — BOTH run-body call sites dial with these.
   agentHttpAgent,
   agentHttpsAgent,

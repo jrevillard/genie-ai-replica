@@ -100,6 +100,7 @@ def _verifying_loop(model, judge_turns=(), budget=None, token=None):
     collector: list[AgentEvent] = []
     token = token if token is not None else CancellationToken()
     monitor = RunBudgetMonitor(budget or DEFAULT_BUDGET)
+    registry = document_registry(_port(), PROBE_CONTEXT, PROBE_OPERATION_BUDGET)
     verifier = VerificationPipeline(
         policy="verdict-marked",
         judge_timeout_ms=5000,
@@ -108,11 +109,12 @@ def _verifying_loop(model, judge_turns=(), budget=None, token=None):
         authorized_repos=PROBE_CONTEXT.authorized_repos,
         metadata_source=FakeMetadataSource(),
         concept_source=FakeConceptSource(),
+        text_fields_of=registry.text_fields_of,
     )
     runner = LoopRunner(
         AgentLoop(),
         model=model,
-        registry=document_registry(_port(), PROBE_CONTEXT, PROBE_OPERATION_BUDGET),
+        registry=registry,
         monitor=monitor,
         token=token,
         emitter=EventEmitter(run_id="run-1", sink=collector.append),
@@ -757,6 +759,7 @@ def test_the_judge_runs_after_the_text_events_never_before_the_first_chunk():
             return ModelTurn(content='{"verdict": "grounded"}')
 
     monitor = RunBudgetMonitor(DEFAULT_BUDGET)
+    registry = document_registry(_port(), PROBE_CONTEXT, PROBE_OPERATION_BUDGET)
     verifier = VerificationPipeline(
         policy="verdict-marked",
         judge_timeout_ms=5000,
@@ -765,11 +768,12 @@ def test_the_judge_runs_after_the_text_events_never_before_the_first_chunk():
         authorized_repos=PROBE_CONTEXT.authorized_repos,
         metadata_source=FakeMetadataSource(),
         concept_source=FakeConceptSource(),
+        text_fields_of=registry.text_fields_of,
     )
     runner = LoopRunner(
         AgentLoop(),
         model=ScriptedLoopModel(MULTI_HOP_TURNS),
-        registry=document_registry(_port(), PROBE_CONTEXT, PROBE_OPERATION_BUDGET),
+        registry=registry,
         monitor=monitor,
         token=CancellationToken(),
         emitter=EventEmitter(run_id="run-1", sink=lambda event: sequence.append(event.kind.value)),

@@ -462,12 +462,13 @@ describe('the web-search egress is deployed behind the pii service', () => {
     // The profiles widen (okf keeps the OKF posture, agent adds the web-search
     // one) and the replicas gate is the DERIVED variable — no longer OKF_ENABLED
     // directly (the raw-compose OKF deployment contract changes with this).
-    // The gate is NESTED: the derived knob wins, and OKF_ENABLED is the
-    // fallback, so a raw-compose deployment that only sets OKF_ENABLED=1 (the
-    // contract that existed before this slice) keeps its sidecar instead of
-    // parking it and failing every OKF publish closed.
+    // The gate is NESTED: the derived knob wins, then the OKF pillar, then the
+    // agent's web search (the query is redacted through the pii-service, so a
+    // web-search deployment runs it), so a raw-compose deployment that sets
+    // OKF_ENABLED=1 or AGENT_WEB_SEARCH_ENABLED=1 keeps its sidecar instead of
+    // parking it and failing every OKF publish or web redaction closed.
     expect(piiContract.profiles).toEqual(['okf', 'agent']);
-    expect(piiContract.replicas).toBe('${PII_SERVICE_ENABLED:-${OKF_ENABLED:-0}}');
+    expect(piiContract.replicas).toBe('${PII_SERVICE_ENABLED:-${OKF_ENABLED:-${AGENT_WEB_SEARCH_ENABLED:-0}}}');
   });
 
   test('the env template documents the knob pair and the two activation flags', () => {
@@ -562,7 +563,7 @@ describe('the web-search egress is deployed behind the pii service', () => {
     // branch, exercised here against the real files so it is a live gate
     // and not one that never ran.
     requireInfrastructureFor({
-      version: 1,
+      version: 2,
       tools: [
         { name: 'search_knowledge', source: 'document', egress: 'internal' },
         { name: 'web_search', source: 'web', egress: 'open_web' }

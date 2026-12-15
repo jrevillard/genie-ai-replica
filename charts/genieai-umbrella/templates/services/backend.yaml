@@ -259,12 +259,13 @@ spec:
     {{- include "genieai-common.serviceSelector" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "backend") | nindent 4 }}
 ---
 # Default-deny with ingress allowlist and egress scoped to the data tier.
-# Egress uses port-scoped ipBlock rules because the operator-managed peers
-# (kube-arangodb, CloudNative-PG, Keycloak operator) expose their real pod
-# labels only at runtime; guessed labels silently block traffic. A
-# follow-up that inspects live pod labels can tighten these to
-# namespaceSelector / podSelector peers when the operator label shape
-# is known.
+# Every data-tier egress row names its peer by the pod labels that peer
+# actually carries (issue #2454): the kube-arangodb operator stamps
+# `app: arangodb` on its member pods, CNPG stamps `cnpg.io/cluster` with
+# the cluster's name, the keycloak-operator stamps the labels the chart's
+# own keycloak policy selects on the pods its Keycloak CR renders, and the
+# Redis cache is this chart's own Deployment. No row admits every
+# destination on its port any more.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -344,26 +345,48 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    # Data tier: ArangoDB (8529), CNPG keycloak-db (5432), Keycloak (8080),
-    # Redis cache (services.redisCache.port, default 6379 — the same knob
-    # the Service and the backend's TRANSLATION_CACHE_PORT derive from).
-    # Port-scoped any-destination pending verified
-    # peer labels — see header note above. Operators tightening to
-    # specific peers should override this rule via the pluggable
-    # `networkPolicy.peers` surface (Plan 6) rather than editing the
-    # rendered NetworkPolicy in place.
+    # Data tier, one NAMED peer per row (issue #2454 — the agent's twin
+    # row; each peer's label is the one named in this policy's header):
+    # ArangoDB (8529), CNPG keycloak-db (5432), Keycloak (8080), Redis
+    # cache (services.redisCache.port, default 6379 — the same knob the
+    # Service and the backend's TRANSLATION_CACHE_PORT derive from).
+    {{- if $dataArangodb.enabled }}
     - to:
-        - ipBlock:
-            cidr: 0.0.0.0/0
+        - podSelector:
+            matchLabels:
+              app: arangodb
       ports:
         - protocol: TCP
           port: 8529
+    {{- end }}
+    {{- if ($data.postgres | default dict).enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: {{ $dataKeycloak.cnpgServiceName | default "keycloak-db" }}
+      ports:
         - protocol: TCP
           port: 5432
+    {{- end }}
+    {{- if $dataKeycloak.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: keycloak
+              app.kubernetes.io/managed-by: keycloak-operator
+      ports:
         - protocol: TCP
           port: 8080
+    {{- end }}
+    {{- if $servicesRedisCache.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              genieai.io/component: redis-cache
+      ports:
         - protocol: TCP
           port: {{ $servicesRedisCache.port | default 6379 }}
+    {{- end }}
     {{- /* External HTTPS API egress: the backend dials public APIs
     directly (weather: api.open-meteo.com — WeatherService). NetworkPolicy
     peers cannot express a domain, and the upstream sits behind a DNS

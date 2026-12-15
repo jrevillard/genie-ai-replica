@@ -20,10 +20,10 @@ from dataclasses import dataclass, field
 
 from arango import ArangoClient
 
-from retrieval_service.adapters.arango_corpus import ArangoCorpusAdapter
-from retrieval_service.adapters.okf_identity import OkfIdentityAdapter
-from retrieval_service.adapters.tei_embedding import TeiEmbeddingAdapter
-from retrieval_service.adapters.tei_reranking import TeiRerankingAdapter
+from retrieval_service.adapters.arangodb.arango_corpus import ArangoCorpusAdapter
+from retrieval_service.adapters.okf.okf_identity import OkfIdentityAdapter
+from retrieval_service.adapters.tei.tei_embedding import TeiEmbeddingAdapter
+from retrieval_service.adapters.tei.tei_reranking import TeiRerankingAdapter
 from retrieval_service.config import (
     AdaptiveConfig,
     ArangoConfig,

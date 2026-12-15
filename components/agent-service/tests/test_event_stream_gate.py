@@ -56,9 +56,9 @@ from fixtures.local_lane import LocalLane
 
 from agent.events import AgentEvent
 from agent.orchestrator import AgentRunRequest, RequestOrchestrator
-from agent.sources import DocumentToolSource
+from agent.sources import DocumentToolSource, McpToolSource
 from capabilities.contract import CallerContext
-from tool_catalog import DeclaredSource, build_tool_source_factory, load_catalog
+from tool_catalog import DeclaredSource, SourceDeclaration, build_tool_source_factory, load_catalog
 
 FIXTURE = Path(__file__).parent / "fixtures" / "event_stream" / "orchestrated_run.json"
 # The PRE-PORT recording: the bytes the port's migration had to leave
@@ -79,16 +79,25 @@ def _capture(lane_dir: Path) -> list[dict]:
     catalog_path = lane_dir / "tool-catalog.json"
     catalog_path.parent.mkdir(parents=True, exist_ok=True)  # the lane creates its dir later
     catalog_document = {
+        "version": 2,
         "tools": [
-            {"source": "document", "name": "search_knowledge"},
-            {"source": "document", "name": "read_source"},
-        ]
+            {"source": "document", "name": "search_knowledge", "egress": "internal"},
+            {"source": "document", "name": "read_source", "egress": "internal"},
+        ],
     }
     catalog_path.write_text(json.dumps(catalog_document), encoding="utf-8")
     catalog = load_catalog(
         catalog_path,
         served_names={"document": frozenset({"search_knowledge", "read_source"})},
         ceiling=orchestrator_config().operation_budget,
+        declarations={
+            "document": SourceDeclaration(egress_classes=DocumentToolSource.egress_classes),
+            "mcp": SourceDeclaration(
+                egress_classes=McpToolSource.egress_classes,
+                server_scoped=McpToolSource.server_scoped,
+                approval_capable=McpToolSource.approval_capable,
+            ),
+        },
     )
     orchestrator = RequestOrchestrator(
         config=orchestrator_config(),

@@ -22,20 +22,21 @@ from agent.scope import (
     ScopeResolver,
     union_deployment_corpus,
 )
-from capabilities.adapters.docrepo import DocRepoAdapter
-from capabilities.adapters.env_config import (
+from agent.sources import EGRESS_EXTERNAL
+from capabilities.adapters.arangodb.lane import ArangoAdmissionLane
+from capabilities.adapters.arangodb.memory import ArangoMemoryStore
+from capabilities.adapters.docrepo.docrepo import DocRepoAdapter
+from capabilities.adapters.env.env_config import (
     ArangoConfig,
     ModelEndpointConfig,
     RetrievalServiceConfig,
 )
-from capabilities.adapters.httpx import HttpxTransport
-from capabilities.adapters.lane import ArangoAdmissionLane
-from capabilities.adapters.mcp import McpServerAdapter
-from capabilities.adapters.memory import ArangoMemoryStore
-from capabilities.adapters.okf import OkfAdapter
-from capabilities.adapters.okf_scope import OkfScopeResolver
-from capabilities.adapters.retrieval_service import RetrievalServiceAdapter
-from capabilities.adapters.web_search import WebSearchAdapter
+from capabilities.adapters.http.httpx import HttpxTransport
+from capabilities.adapters.mcp.mcp import McpServerAdapter
+from capabilities.adapters.okf.okf import OkfAdapter
+from capabilities.adapters.okf.okf_scope import OkfScopeResolver
+from capabilities.adapters.retrieval_service.retrieval_service import RetrievalServiceAdapter
+from capabilities.adapters.web_search.web_search import WebSearchAdapter
 from capabilities.contract import CallerContext, DocumentCapabilityPort, OperationName, TransientError, WebSearchPort
 from capabilities.executor import AuthorizedExecutor
 from capabilities.retrieval import RetrievalServiceSource
@@ -129,6 +130,34 @@ def _arango_db_factory(arango_config: ArangoConfig, *, request_timeout=None):
         )
 
     return db_factory
+
+
+def refuse_external_egress(sources) -> None:
+    """The deployment's egress gate: no served source may perform an
+    EXTERNAL egress.
+
+    The catalog's rules are enforced at two levels already — the CHART
+    refuses an external entry at render, and the LOADER refuses the entry
+    at load — but a refusal that lives only in the chart holds only where
+    the chart deploys: the compose and Ansible paths (the paths
+    ``release/el-salvador`` deploys through) never render it. The gate
+    therefore lives HERE, in the assembly every path that serves the
+    agent passes: a deployment whose source DECLARES the external class
+    is refused, and the refusal names the source.
+
+    The class is refused because no pack declares it yet (ADR
+    agentic-018 T7): an external exit has no redaction path and no
+    declared destination, so a deployment that served one would open a
+    door nobody named. The first pack that declares the class lifts the
+    gate here, in the loader and in the chart — three levels, three
+    owners.
+    """
+    for source in sources:
+        if EGRESS_EXTERNAL in source.egress_classes:
+            raise ValueError(
+                f"the source {source.source_id!r} declares the external egress class: no pack declares "
+                "that class yet, so the deployment refuses it"
+            )
 
 
 def build_metadata_source(env=None) -> DocRepoAdapter:

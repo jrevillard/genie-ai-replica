@@ -4,7 +4,7 @@
 store protocol and the read-time scope predicate.
 
 The store is owned by the agent-service and reached through THIS port; the
-implementation lives in the leaves (``capabilities.adapters.memory``). The
+implementation lives in the leaves (``capabilities.adapters.arangodb.memory``). The
 core imports no storage client — the architecture test binds it unchanged.
 
 The write and read disciplines are the ADR's §5 and §6; this module

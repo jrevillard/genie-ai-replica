@@ -30,7 +30,7 @@ from agent.config import NoAgentConfig
 from agent.events import AgentEvent
 from agent.orchestrator import AgentRunRequest, RequestOrchestrator
 from agent.prompt import PRODUCTION_SYSTEM_PROMPT
-from agent.sources import DocumentToolSource
+from agent.sources import DocumentToolSource, McpToolSource
 from agent.version_record import (
     IMPLEMENTATION_VERSION,
     PROMPT_OVERRIDE_VERSION,
@@ -40,9 +40,9 @@ from agent.version_record import (
     configuration_values,
     short_sha256,
 )
-from capabilities.adapters.vllm import VllmModelClient, VllmTransientError
+from capabilities.adapters.vllm.vllm import VllmModelClient, VllmTransientError
 from capabilities.model import ModelTurn
-from tool_catalog import DeclaredSource, build_tool_source_factory, load_catalog
+from tool_catalog import DeclaredSource, SourceDeclaration, build_tool_source_factory, load_catalog
 
 # ---------------------------------------------------------------------
 # The builder: fields, hash stability, the no-secrets invariant
@@ -229,6 +229,14 @@ def _orchestrator_with(model, port, tmp_path):
         SHIPPED_CATALOG,
         served_names={DocumentToolSource.source_id: DocumentToolSource.served_tool_names},
         ceiling=orchestrator_config().operation_budget,
+        declarations={
+            "document": SourceDeclaration(egress_classes=DocumentToolSource.egress_classes),
+            "mcp": SourceDeclaration(
+                egress_classes=McpToolSource.egress_classes,
+                server_scoped=McpToolSource.server_scoped,
+                approval_capable=McpToolSource.approval_capable,
+            ),
+        },
     )
     return RequestOrchestrator(
         config=orchestrator_config(),

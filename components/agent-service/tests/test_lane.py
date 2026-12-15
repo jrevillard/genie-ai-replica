@@ -22,8 +22,8 @@ from conftest import assert_module_aql_fakes_faithful
 from fixtures.store_fake import FakeStoreDb
 
 from agent.lane import LaneBusyError, LaneConfigError
-from capabilities.adapters import lane as lane_module
-from capabilities.adapters.lane import ArangoAdmissionLane
+from capabilities.adapters.arangodb import lane as lane_module
+from capabilities.adapters.arangodb.lane import ArangoAdmissionLane
 
 assert_module_aql_fakes_faithful(Path(__file__))
 
@@ -414,7 +414,7 @@ def test_the_belt_names_the_slot_it_lost(caplog):
             return original(query, count, batch_size, ttl, bind_vars)
 
         db.execute = execute
-        with caplog.at_level(logging.WARNING, logger="capabilities.adapters.lane"):
+        with caplog.at_level(logging.WARNING, logger="capabilities.adapters.arangodb.lane"):
             await lane.release_all()
         # The belt's OWN warning, not any other line that happens to name
         # the slot (the failed release and the give-up name it too).

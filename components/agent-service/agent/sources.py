@@ -15,13 +15,14 @@ with a source is ONE method:
 
 The deployment's facts about a source are DECLARED ON THE CORE'S CLASS
 (``source_id``, ``served_tool_names`` — below), because this source is
-the core's own product and its identity is stable; the PORT (the
-protocol below) carries neither — a second source (``web_search``,
-S3-plan-2) declares its own facts on its own class, and the port stays
-source-agnostic. The HOST reads them off the concrete class when it
-fills ``tool_catalog.DeclaredSource`` (§4.4): one WRITER of the facts
-(the class that owns them), one READER (the host's record) — not two
-homes that can disagree.
+the core's own product and its identity is stable; the PORT
+(:class:`agent.kernel_contracts.ToolSource`, re-exported below) carries
+neither — a second source (``web_search``, S3-plan-2) declares its own
+facts on its own class, and the port stays source-agnostic. The HOST
+reads them off the concrete class when it fills
+``tool_catalog.DeclaredSource`` (§4.4): one WRITER of the facts (the
+class that owns them), one READER (the host's record) — not two homes
+that can disagree.
 
 The identity travels with the CALL, never with the construction: the
 source is built per request (the budget, the preparation leg and the
@@ -54,15 +55,42 @@ from capabilities.contract import (
     SourceRef,
     TransientError,
     WebSearchPort,
-    byte_truncate,
+    truncated_result,
 )
 from preparation.detection import detect_language
 from preparation.prepare import QueryPreparer
 from preparation.translation import TranslationInputTooLongError
 
 from .continuation import canonical_json
-from .registry import ToolDefinition, ToolExecutor
+from .kernel_contracts import (
+    EGRESS_EXTERNAL,
+    EGRESS_INTERNAL,
+    EGRESS_OPEN_WEB,
+    ToolDefinition,
+    ToolExecutor,
+    ToolSource,
+    ToolSourceContext,
+)
 from .run_filesystem import RunFilesystem
+
+__all__ = [
+    "EGRESS_EXTERNAL",
+    "EGRESS_INTERNAL",
+    "EGRESS_OPEN_WEB",
+    "READ_SOURCE_DEFINITION",
+    "SEARCH_KNOWLEDGE_DEFINITION",
+    "WEB_SEARCH_DEFINITION",
+    "DocumentToolSource",
+    "McpToolAdapter",
+    "McpToolBinding",
+    "McpToolSource",
+    "RunFilesystemToolSource",
+    "ToolDefinition",
+    "ToolExecutor",
+    "ToolSource",
+    "ToolSourceContext",
+    "WebSearchToolSource",
+]
 
 # The search query argument, validated on BOTH executor paths (probe and
 # prepared): a missing, non-string or blank query is an argument the
@@ -92,6 +120,10 @@ SEARCH_KNOWLEDGE_DEFINITION = ToolDefinition(
     ),
     parameters=_QUERY_PARAMETERS,
     kind="retrieval",
+    # Where the result's scannable text lives: the hits' passage texts
+    # (the retrieval channel reads the declared field, never the tool's
+    # name).
+    text_fields=("hits",),
 )
 
 READ_SOURCE_DEFINITION = ToolDefinition(
@@ -112,6 +144,9 @@ READ_SOURCE_DEFINITION = ToolDefinition(
         "required": ["target"],
     },
     kind="retrieval",
+    # The resolved source's content — the read's own text, beside the
+    # resolved provenance.
+    text_fields=("content",),
 )
 
 # The read target, validated the same way on every request: the adapter is
@@ -127,47 +162,10 @@ WEB_SEARCH_DEFINITION = ToolDefinition(
     ),
     parameters=_QUERY_PARAMETERS,
     kind="retrieval",
+    # The web results' snippets — the same hits shape the corpus search
+    # serves, and the same retrieval channel.
+    text_fields=("hits",),
 )
-
-
-@dataclass(frozen=True)
-class ToolSourceContext:
-    """What one request hands the sources it builds.
-
-    The core owns the bundle: the caller's identity, the operation
-    budget, the run's preparation entry and the run's two sinks (the
-    preparation status and the insufficiency reason) are all the core's.
-    The host builds the sources FROM the bundle — the host declares
-    WHICH sources and HOW, the core owns WHAT one request carries.
-
-    ``idempotency_keys`` is the resume's carry (ADR agentic-006 §5): per
-    call, not per tool name (#2288), and per sibling — the keys LISTED
-    per dispatch identity in pending order (#2307). The shape, and the
-    resolution at the executor binding, live on
-    ``ResumedSegment.idempotency_keys`` (agent.orchestrator). Unset on
-    every non-resume run.
-    """
-
-    context: CallerContext
-    bearer: str | None
-    operation_budget: OperationBudget
-    preparer: QueryPreparer | None = None
-    on_preparation_status: Callable[[str], None] | None = None
-    abstention_sink: list[str] | None = None
-    idempotency_keys: dict[str, dict[str, list[str]]] | None = None
-
-
-class ToolSource(Protocol):
-    """One declared source of tools.
-
-    The design's §4.3 protocol, verbatim: ONE method, and the core reads
-    only that method. The deployment's facts about a source — the id the
-    catalog names it by, the tools it serves — are the HOST's (the host
-    holds the catalog, and the host discovers a source's tools at
-    startup), so the port does not declare them.
-    """
-
-    def tools(self, context: CallerContext, bearer: str | None) -> Sequence[tuple[ToolDefinition, ToolExecutor]]: ...
 
 
 class DocumentToolSource:
@@ -189,6 +187,14 @@ class DocumentToolSource:
 
     source_id = "document"
     served_tool_names = frozenset({"search_knowledge", "read_source"})
+    # The egress classes this source implements: the corpus reads stay
+    # inside the deployment.
+    egress_classes = frozenset({EGRESS_INTERNAL})
+    # The two facts beside it: this source declares no server-scoped
+    # discovery (its names are declared, not discovered) and carries no
+    # approval fact (no write of its own reaches a tool).
+    server_scoped = False
+    approval_capable = False
 
     def __init__(
         self,
@@ -263,7 +269,7 @@ class WebSearchToolSource:
     (the id the catalog names it by, the one tool it serves), the port
     built per request by the injected factory, the per-tool budget
     override map. What differs is what the port does — the LEAF adapter
-    (``capabilities/adapters/web_search.py``) runs the outbound pass and
+    (``capabilities/adapters/web_search/web_search.py``) runs the outbound pass and
     the search, and this source does no I/O of its own (R1: the core
     names the port, the adapter reaches). There is no preparation leg
     here: the schema asks the model for an English query, and the text
@@ -273,10 +279,16 @@ class WebSearchToolSource:
 
     source_id = WEB_SEARCH_SOURCE
     served_tool_names = frozenset({"web_search"})
-    # The source DECLARES the PII egress path it implements: the query
-    # passes the pii-service, or the call fails closed. The catalog
-    # carries an open-web entry only for a source that declares it.
-    honours_open_web_egress = True
+    # The source DECLARES the egress classes it implements — here the
+    # open-web one, and with it the PII egress path that class carries:
+    # the query passes the pii-service, or the call fails closed. The
+    # catalog carries an open-web entry only for a source that declares
+    # it.
+    egress_classes = frozenset({EGRESS_OPEN_WEB})
+    # The two facts beside it: no server-scoped discovery (the web source's
+    # name is declared) and no approval fact (a search reaches no write).
+    server_scoped = False
+    approval_capable = False
 
     def __init__(
         self,
@@ -332,7 +344,7 @@ def _make_web_search_executor(port: WebSearchPort, budget: OperationBudget):
 class McpToolAdapter(Protocol):
     """The face of the leaf adapter a binding holds.
 
-    The MCP adapter (``capabilities/adapters/mcp.py``) is the leaf that
+    The MCP adapter (``capabilities/adapters/mcp/mcp.py``) is the leaf that
     imports the ``mcp`` SDK; this protocol is what the source sees of it —
     one call, the served tool's name, the model's arguments and the bound
     in seconds. ``meta`` is the request's ``_meta`` pass-through (the
@@ -387,6 +399,19 @@ class McpToolSource:
     """
 
     source_id = "mcp"
+    # The egress classes this source implements: the MCP servers a
+    # deployment runs sit inside it. The class is STATIC — the source
+    # cannot see the server's URL, so it cannot tell an inside server
+    # from an outside one; what the loader refuses is an ``external``
+    # DECLARATION, and no deployment declares it (no pack declares that
+    # class yet).
+    egress_classes = frozenset({EGRESS_INTERNAL})
+    # The two facts beside it: this source DECLARES server-scoped
+    # discovery (its served names ARE the startup discovery) and carries
+    # the approval fact (its bindings are the approval route the host's
+    # approval map derives from).
+    server_scoped = True
+    approval_capable = True
 
     def __init__(
         self,
@@ -516,15 +541,15 @@ def _make_mcp_executor(
                     # payload is parsed JSON — so the consume happens at
                     # the one success point this call has.)
                     del siblings[0]
-        # The clamp rides ``contract.byte_truncate`` — the same
-        # bytes-in-message discipline as the web adapter (the loop puts
+        # The clamp rides the contract's truncation envelope — the same
+        # bytes-in-message discipline as every executor (the loop puts
         # ``json.dumps(result)`` into the tool message verbatim, so an
         # unclamped payload would ride past the evidence budget the run
         # reserved). The envelope flip marks the truncation honestly.
         serialized = json.dumps(payload)
         if len(serialized.encode("utf-8")) <= budget.max_result_bytes:
             return payload
-        return {"payload": byte_truncate(serialized, budget.max_result_bytes), "truncated": True}
+        return truncated_result(serialized, budget)
 
     return execute
 
@@ -794,7 +819,7 @@ def _make_runfs_executor(operation, budget: OperationBudget):
         if len(encoded.encode("utf-8")) > budget.max_result_bytes:
             # The MCP executor's exact clamp shape — one truncation
             # envelope across the sources, never a second one.
-            return {"payload": byte_truncate(encoded, budget.max_result_bytes), "truncated": True}
+            return truncated_result(encoded, budget)
         return result
 
     return execute
@@ -812,6 +837,13 @@ class RunFilesystemToolSource:
     """
 
     source_id = "run_fs"
+    # The run's own scratch surface stays inside the deployment.
+    egress_classes = frozenset({EGRESS_INTERNAL})
+    # The two facts beside it: no server-scoped discovery (the seven names
+    # are declared) and the approval fact — the write family DECLARES it
+    # per entry, so a write entry without it is the loader's refusal.
+    server_scoped = False
+    approval_capable = True
     served_tool_names = frozenset(
         {
             "runfs_write",

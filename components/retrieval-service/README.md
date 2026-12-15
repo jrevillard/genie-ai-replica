@@ -10,7 +10,7 @@ nothing from `genie-ai-overlay` (the architecture test refuses a planted
 violation). The retrieval logic is PORTED from
 `genie-ai-overlay/retriever/genieai_retriever_arangodb.py`; the TEI
 embedding/reranking contracts and the selection policies are ported from the
-recorded query path (`components/agent-service/capabilities/adapters/`). The
+recorded query path (`components/retrieval-service/retrieval_service/adapters/` and `components/agent-service/capabilities/adapters/`). The
 legacy retriever keeps serving the legacy line; the agent-service reads the
 corpus behind this service (#2464, the corpus split) through the versioned
 contract below.

@@ -68,6 +68,7 @@ from assembly import (
     build_stateless_adapters,
     build_web_search_port,
     mcp_server_url_knob,
+    refuse_external_egress,
 )
 from auth import (
     IdentityProviderUnavailable,
@@ -76,11 +77,13 @@ from auth import (
     caller_tenant_from_claims,
     require_run_caller,
 )
-from capabilities.adapters.httpx import HttpxTransport
-from capabilities.adapters.vllm import VllmModelClient
+from capabilities.adapters.http.httpx import HttpxTransport
+from capabilities.adapters.vllm.vllm import VllmModelClient
 from capabilities.contract import CallerContext, RequestedScope
+from packs.pii.source import PiiToolSource
+from pipeline_registry import DECLARED_PIPELINES
 from skills_catalog import load_skills, skills_catalogue_text
-from tool_catalog import DeclaredSource, build_tool_source_factory, load_catalog, read_catalog_json
+from tool_catalog import DeclaredSource, build_tool_source_factory, declarations_of, load_catalog, read_catalog_json
 from tracing import setup_tracing
 
 SERVICE_NAME = "agent-service"
@@ -252,6 +255,35 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
     # declares NO source (the ADR's empty-catalogue rule: no catalogue and
     # no tool). The catalogue text rides the activation tool's description
     # (tier 1); the served skills join the core's source (tier 2/3).
+    # The redaction service's URL: the pack's own knob read here, in the
+    # host — the pack reads no environment. The URL alone is NOT the
+    # pack's signal: the ansible path renders it for the OKF pillar on
+    # EVERY deployment, so a URL without the sidecar would offer a tool
+    # whose service is not there. The sidecar's own gate is what declares
+    # the pack, mirrored from the deployment's derivation: Compose runs
+    # the sidecar with ${PII_SERVICE_ENABLED:-${OKF_ENABLED:-${AGENT_WEB_SEARCH_ENABLED:-0}}} (an
+    # EXPLICIT 0 parks it even beside an OKF pillar), the ansible path
+    # derives the flag as the union of its two consumers (the OKF pillar
+    # and the agent's web search), and the chart names the service to the
+    # agent only with the web-search sub-tier (#2772 carries the OKF-pillar
+    # half there). The sidecar's flag wins when it is SET — that is the
+    # operator's word about whether the service is THERE, against every
+    # other signal. The flag arrives on the Compose and Ansible surfaces;
+    # the chart renders no such row, so the fallback (the two consumer
+    # flags) is the chart's own reading until #2772 lands.
+    pii_url = str(env.get("PII_SERVICE_URL", "")).strip()
+    sidecar_enabled = str(env.get("PII_SERVICE_ENABLED", "")).strip()
+    if sidecar_enabled:
+        # The operator's word about whether the service is THERE: an
+        # explicit gate decides, even against the web-search tier — a
+        # deployment that parked the sidecar is not handed a tool whose
+        # every call fails.
+        pii_deployed = sidecar_enabled == "1"
+    else:
+        pii_deployed = (
+            str(env.get("OKF_ENABLED", "")).strip() == "1"
+            or str(env.get("AGENT_WEB_SEARCH_ENABLED", "")).strip() == "1"
+        )
     skills_dir = str(env.get("AGENT_SKILLS_DIR", "")).strip()
     deployed_skills = load_skills(Path(skills_dir)) if skills_dir else ()
     skill_catalogue = skills_catalogue_text(deployed_skills)
@@ -279,6 +311,10 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
                 source_id=DocumentToolSource.source_id,
                 served_tool_names=DocumentToolSource.served_tool_names,
                 build=partial(DocumentToolSource.from_bundle, factory),
+                # The corpus reads stay inside the deployment.
+                egress_classes=DocumentToolSource.egress_classes,
+                server_scoped=DocumentToolSource.server_scoped,
+                approval_capable=DocumentToolSource.approval_capable,
             ),
         )
         if web_port is not None:
@@ -287,11 +323,13 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
                     source_id=WebSearchToolSource.source_id,
                     served_tool_names=WebSearchToolSource.served_tool_names,
                     build=partial(WebSearchToolSource.from_bundle, lambda context, bearer: web_port),
-                    # The source DECLARES the PII egress path it implements
-                    # (the query passes the pii-service, or the call fails
-                    # closed) — the catalog carries an open-web entry only
-                    # for a source that declares it.
-                    honours_open_web_egress=WebSearchToolSource.honours_open_web_egress,
+                    # The open-web class carries the PII egress path with
+                    # it (the query passes the pii-service, or the call
+                    # fails closed); the catalog carries an open-web entry
+                    # only for a source that declares it.
+                    egress_classes=WebSearchToolSource.egress_classes,
+                    server_scoped=WebSearchToolSource.server_scoped,
+                    approval_capable=WebSearchToolSource.approval_capable,
                 ),
             )
         # The run filesystem: the deployment's INTENT declares the source
@@ -303,6 +341,35 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
                     source_id=RunFilesystemToolSource.source_id,
                     served_tool_names=RunFilesystemToolSource.served_tool_names,
                     build=RunFilesystemToolSource.from_bundle,
+                    # The run's own scratch surface stays inside.
+                    egress_classes=RunFilesystemToolSource.egress_classes,
+                    server_scoped=RunFilesystemToolSource.server_scoped,
+                    approval_capable=RunFilesystemToolSource.approval_capable,
+                ),
+            )
+        # The pilot pack: the redaction service, reached as a pack. The
+        # deployment declares it with this ONE row — the pack carries its
+        # own port, adapter, source and catalog entries, so nothing else
+        # outside the pack changes. The row exists only when the
+        # deployment names the service: without the URL there is no
+        # service to reach, and a declared pack with no service would
+        # offer a tool nobody can call.
+        if pii_url and pii_deployed:
+            sources = sources + (
+                DeclaredSource(
+                    source_id=PiiToolSource.source_id,
+                    served_tool_names=PiiToolSource.served_tool_names,
+                    # The deployment's TLS knob rides the row: the pack
+                    # brings its own client, and the setting that governs
+                    # every outbound call of the deployment governs the
+                    # pack's call too.
+                    build=partial(PiiToolSource.from_bundle, pii_url, verify=model_config.tls_verify),
+                    egress_classes=PiiToolSource.egress_classes,
+                    server_scoped=PiiToolSource.server_scoped,
+                    approval_capable=PiiToolSource.approval_capable,
+                    # The pack's own catalog entries, in the document that
+                    # travels with it.
+                    catalog_path=PiiToolSource.catalog_path,
                 ),
             )
         if deployed_skills:
@@ -311,6 +378,10 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
                     source_id=SkillToolSource.source_id,
                     served_tool_names=SkillToolSource.served_tool_names,
                     build=partial(SkillToolSource.from_bundle, skills=deployed_skills, catalogue_text=skill_catalogue),
+                    # The deployed skill's own content stays inside.
+                    egress_classes=SkillToolSource.egress_classes,
+                    server_scoped=SkillToolSource.server_scoped,
+                    approval_capable=SkillToolSource.approval_capable,
                 ),
             )
         return sources
@@ -322,43 +393,53 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
     # — no discovery run — resolves nothing, and every server-scoped entry
     # costs itself).
     mcp_served = _mcp_discovered_names(env, _MCP_DISCOVERY)
-    catalog = load_catalog(
-        catalog_path,
-        served_names={source.source_id: source.served_tool_names for source in sources}
-        | {McpToolSource.source_id: mcp_served},
-        ceiling=orchestrator_config.operation_budget,
-        egress_capable_sources=frozenset(source.source_id for source in sources if source.honours_open_web_egress),
-        # The MCP source is the one source that DECLARES server-scoped
-        # discovery; it is declared on every deployment, so an entry
-        # naming it with an un-discovered tool costs the ENTRY (the loud
-        # ERROR naming the knob/server/tool), never the undeclared-source
-        # refusal.
-        server_scoped_sources=frozenset({McpToolSource.source_id}),
-        # The same declaration pattern for the approval fact: the MCP
-        # source's bindings are the approval ROUTE (the binding carries
-        # requires_approval onto the registration, the host's approval map
-        # below derives from them), and the run filesystem's catalog
-        # entries are the other one — its write family DECLARes the
-        # approval fact per entry (a run_fs write entry without it is the
-        # loader's refusal, same as an MCP binding's), so an approval
-        # entry on any other source — document, web — would register
-        # UNMARKED and dispatch UNAPPROVED; the loader refuses it.
-        approval_capable_sources=frozenset({McpToolSource.source_id})
-        | (frozenset({RunFilesystemToolSource.source_id}) if run_fs_enabled else frozenset()),
-    )
-    # The MCP source's record, built AFTER the loader's verdict: its
-    # bindings resolve the USABLE server-scoped entries against the
-    # discovery, so an entry the loader refused (a write without an
-    # approval, an un-discovered tool) never becomes a binding — the
-    # loader is the one filter.
-    bindings = _mcp_bindings(env, _MCP_DISCOVERY, catalog)
+    # The MCP source's ROW, built before the loader's verdict too: its
+    # served names ARE the startup discovery the loader validates the
+    # server-scoped entries against, and its BINDINGS follow the verdict
+    # (the builder reads them when the source is built, so an entry the
+    # loader refused never becomes a binding). Every row therefore exists
+    # before the loader, and the loader reads ONE declaration per source —
+    # the facts ride the class they are declared on, and no source needs
+    # a special case to reach the loader.
     sources = sources + (
         DeclaredSource(
             source_id=McpToolSource.source_id,
-            served_tool_names=frozenset(binding.definition.name for binding in bindings),
+            served_tool_names=mcp_served,
             build=partial(McpToolSource.from_bundle, lambda: bindings),
+            egress_classes=McpToolSource.egress_classes,
+            server_scoped=McpToolSource.server_scoped,
+            approval_capable=McpToolSource.approval_capable,
         ),
     )
+    catalog = load_catalog(
+        catalog_path,
+        served_names={source.source_id: source.served_tool_names for source in sources},
+        ceiling=orchestrator_config.operation_budget,
+        # One declaration per source, read off the rows: the egress
+        # classes the source implements, whether it declares server-scoped
+        # discovery, and whether it carries the approval fact.
+        declarations=declarations_of(sources),
+        # A pack's own catalog entries, read beside the deployment's file:
+        # the documents merge into ONE list, with one refusal pass. The
+        # duplicate rule and the entry bound are per document, and the
+        # deployment's entry decides a name a pack also declares. Each
+        # document is paired with the source id of its row: the pack
+        # ships the entries of its OWN tool only.
+        extra_documents=[
+            (source.source_id, source.catalog_path) for source in sources if source.catalog_path is not None
+        ],
+    )
+    # The MCP source's bindings, resolved AFTER the loader's verdict: they
+    # resolve the USABLE server-scoped entries against the discovery, so
+    # an entry the loader refused (a write without an approval, an
+    # un-discovered tool) never becomes a binding — the loader is the one
+    # filter.
+    bindings = _mcp_bindings(env, _MCP_DISCOVERY, catalog)
+    # The deployment's egress gate (the assembly's): a served source that
+    # DECLARES the external class is refused here, on every deployment
+    # path — the chart's render refusal holds only where the chart
+    # deploys.
+    refuse_external_egress(sources)
     tool_source_factory = build_tool_source_factory(catalog=catalog, declared_sources=sources)
     # The approval fact, threaded from the sources' bindings as ONE map:
     # the names whose REGISTRATION carries it → the binding's DECLARED
@@ -403,6 +484,8 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
         # is not lazy — the lifespan resolves it at startup and /ready
         # refuses the deployment that names no runtime.
         runtime_factory=runtime_factory_from_env(env),
+        # The HOST's declared plans: the deployment's own mapping.
+        pipelines=DECLARED_PIPELINES,
     )
 
 
@@ -591,6 +674,11 @@ def _mcp_bindings(env, discovery: dict[str, dict[str, dict]], catalog) -> tuple[
                     # server's search means (a retrieval). The loader
                     # refused an entry that declares none.
                     kind=entry.kind,
+                    # The DISCOVERED tool's scannable text, the same way:
+                    # only the deployment knows the shape of a server's
+                    # answer. The loader refused an entry that declares
+                    # none (an empty list says it yields none).
+                    text_fields=tuple(entry.text_fields or ()),
                 ),
                 tool=entry.tool,
                 adapter=adapter,

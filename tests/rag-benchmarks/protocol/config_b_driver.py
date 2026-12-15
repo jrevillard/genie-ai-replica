@@ -297,7 +297,7 @@ def build_pipeline():
     sys.path.insert(0, AGENT_SERVICE_HOME)
     from agent.orchestrator import OrchestratorConfig
     from assembly import build_admission_lane, build_stateless_adapters
-    from capabilities.adapters.httpx import HttpxTransport
+    from capabilities.adapters.http.httpx import HttpxTransport
     from agent.config import NoAgentConfig
     from measurement.noagent.pipeline import NoAgentPipeline
 

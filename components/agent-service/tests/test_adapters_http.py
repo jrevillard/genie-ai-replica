@@ -15,7 +15,7 @@ import json
 import socketserver
 import threading
 
-from capabilities.adapters.http import RequestsTransport
+from capabilities.adapters.http.http import RequestsTransport
 
 
 def test_each_transport_instance_owns_its_session():

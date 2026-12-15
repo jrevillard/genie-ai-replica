@@ -13,8 +13,12 @@ Every module of the service belongs to one of five layers:
 * MEASUREMENT — ``measurement/``: the surfaces that verify a deployment
   (the probe, the harnesses, the config-B pipeline). They reach the core
   and the host; the core never reaches them.
+* PACKS — ``packs/``: the capabilities that ship OUTSIDE the kernel. A
+  pack carries its own port, adapter, tool source and catalog entries,
+  and imports the kernel through the seam (``agent.kernel_contracts``)
+  only. The kernel never imports a pack.
 
-Seven rules keep the layers apart:
+Nine rules keep the layers apart:
 
 * **C** — every module is classified. A module outside the layers would have
   no rule looking at it.
@@ -27,6 +31,10 @@ Seven rules keep the layers apart:
   capability accesses only the ports. The host injects the connectors the
   capability drives (ADR agentic-009, F2), so the code that decides never
   imports the code that reaches.
+* **R7**, **R8** — a kernel module imports no pack; a pack imports the
+  kernel through the seam only. The extension contract is a seam, and
+  the seam is enforced here: a capability plugs in through the host's
+  declared row, never through an import (ADR agentic-018 T3).
 
 Three more rules read the code's TEXT rather than its imports: **R4** (the
 deciding modules carry no platform vocabulary), **R5** (the identifier guards
@@ -59,6 +67,7 @@ from typing import NamedTuple
 
 import pytest
 from pytestarch import EvaluableArchitecture, LayeredArchitecture, LayerRule, Rule, get_evaluable_architecture
+from pytestarch.eval_structure.evaluable_architecture import ModuleNameFilter
 
 SERVICE = Path(__file__).resolve().parents[1]
 
@@ -78,10 +87,21 @@ class Layout(NamedTuple):
     leaf_adapters: str
     capability: str
     measurement: tuple[str, ...]
+    packs: tuple[str, ...] = ()
+    """The pack layer: the capabilities that ship OUTSIDE the kernel.
+
+    A pack is a package of its own (a directory of modules), so the
+    layer names PACKAGE roots here — the leaf-adapter and capability
+    layers name one module each, a pack names every package root it
+    ships under. The default is empty: a layout that declares no pack
+    has no pack layer. The service's own layout declares one (``packs``),
+    and the rule that polices it asserts its subject list is non-empty —
+    a rule that inspects nothing is green by looking at nothing.
+    """
 
 
 SERVICE_LAYOUT = Layout(
-    host=("app", "auth", "tracing", "assembly", "tool_catalog", "repo_layout", "skills_catalog"),
+    host=("app", "auth", "tracing", "assembly", "tool_catalog", "repo_layout", "skills_catalog", "pipeline_registry"),
     # "pipelines" — core code above the runtime port (ADR agentic-006):
     # imports agent.*; the ONE agent.* module that imports pipelines is
     # agent.orchestrator (the plan-resolution edge, sanctioned by
@@ -105,6 +125,10 @@ SERVICE_LAYOUT = Layout(
     leaf_adapters="capabilities.adapters",
     capability="capabilities.search_knowledge",
     measurement=("measurement",),
+    # The pack layer: the pilot pack (the redaction service) ships under
+    # the packs/ root. A pack imports the kernel through the seam only,
+    # and the kernel never imports a pack.
+    packs=("packs",),
 )
 
 # The telemetry facade: the one module of the host the core may import, and
@@ -243,10 +267,36 @@ KNOWN_MEASUREMENT_EDGES = {
     ("measurement.s05_pipeline_comparison", "assembly"),
     ("measurement.s05_pipeline_comparison", "capabilities.adapters"),
     ("measurement.s05_pipeline_comparison", "repo_layout"),
+    # The harness resolves a plan through the HOST's declared registry —
+    # the measurement surface drives the deployment, and the registry is
+    # the deployment's own declaration.
+    ("measurement.s05_pipeline_comparison", "pipeline_registry"),
     # The config-B pipeline (a measurement surface) traces its own spans
     # through the telemetry facade — the same facade the core may use.
     ("measurement.noagent.pipeline", "tracing"),
 }
+
+# The adapters' one axis: TECHNOLOGY (the fleet convention — one directory per
+# technology, the BFF's ``src/adapters/<tool>/`` shape). Every adapter module
+# lives in the directory of the technology it reaches; the per-role layout
+# (one file per satisfied port on the adapters root) is refused.
+TECHNOLOGY_DIRECTORIES = (
+    "arangodb",
+    "okf",
+    "vllm",
+    "docrepo",
+    "retrieval_service",
+    "web_search",
+    "mcp",
+    "http",
+    "env",
+)
+# The declared seam: the transport seam ``http/`` (its protocol module and the
+# ``httpx`` driver) is the one technology the other adapters ride — okf, docrepo,
+# vllm and web_search speak HTTP through it. Every OTHER cross-technology
+# import is refused (C3, the BFF's gate: an adapter never imports another
+# technology's directory).
+TRANSPORT_SEAM = "http"
 
 # R4 — the platform vocabulary the core's TEXT carries.
 #
@@ -387,6 +437,8 @@ def _layer_of(module: str, layout: Layout) -> str | None:
         return "leaf adapters"
     if module == layout.capability:
         return "capability"
+    if any(_within(module, package) for package in layout.packs):
+        return "packs"
     if module in layout.core_modules or any(_within(module, package) for package in layout.core_packages):
         return "core"
     return None
@@ -400,19 +452,24 @@ def _in_layers(modules: list[str], layers: tuple[str, ...], layout: Layout) -> l
 
 def _other_layers(layout: Layout) -> list[str]:
     """The roots of what a core module may not import: the host, the adapters,
-    the capability — and the MEASUREMENT layer.
+    the capability, the MEASUREMENT layer — and the PACKS.
 
     The measurement layer is a measurement surface, not core: it reaches the
     corpus through the adapters and the core's own modules, so a core module
     importing it would make the core depend on an evidence surface (the
     probe ships in the image and reaches the adapters). The direction is
     one-way: the measurement layer may use the core, never the reverse.
+    The packs are a capability OUTSIDE the kernel: a core module that
+    reaches one would make the kernel depend on what ships beside it (the
+    same direction R7 polices, named here so this rule's own path sees the
+    layer too).
     """
 
     return [module for module in layout.host if module != TELEMETRY_FACADE] + [
         layout.leaf_adapters,
         layout.capability,
         layout.measurement[0],
+        *layout.packs,
     ]
 
 
@@ -551,6 +608,133 @@ def test_only_the_listed_modules_import_the_leaf_adapters(internal: EvaluableArc
         if _internal_violations(SERVICE.name, [module], (SERVICE_LAYOUT.leaf_adapters,), internal)
     }
     assert importers == KNOWN_ADAPTER_IMPORTERS
+
+
+def _root_adapter_offenders(adapters: Path, technologies: tuple[str, ...]) -> list[str]:
+    """The adapter modules that do not live in a technology directory.
+
+    Two offenders: a module directly on the adapters root (the old per-role
+    layout), and a module under a directory the technology list does not
+    name. ``__init__.py`` is the package's own marker, never an adapter.
+
+    The retrieval service's ``tests/test_architecture.py`` carries the TWIN
+    of this helper (same shape rule, one directory per technology there
+    too) — change both together.
+    """
+
+    offenders = [path.name for path in sorted(adapters.glob("*.py")) if path.name != "__init__.py"]
+    offenders += [
+        f"{directory.name}/{path.name}"
+        for directory in sorted(adapters.iterdir())
+        if directory.is_dir()
+        for path in sorted(directory.glob("*.py"))
+        if directory.name not in technologies
+    ]
+    return offenders
+
+
+def test_every_adapter_module_lives_in_a_technology_directory() -> None:
+    """The adapters' one axis is technology: every module under
+    ``capabilities/adapters/`` sits in the directory of the technology it
+    reaches (the fleet convention, the BFF's ``src/adapters/<tool>/``). An
+    adapter module planted at the old root is the per-role layout and is
+    refused. The check runs in BOTH directions: the tree carries no module
+    outside a declared technology directory, and the declaration names no
+    directory the tree has lost."""
+
+    adapters = SERVICE / "capabilities" / "adapters"
+    assert _root_adapter_offenders(adapters, TECHNOLOGY_DIRECTORIES) == []
+    assert _missing_technology_directories(adapters, TECHNOLOGY_DIRECTORIES) == []
+
+
+def _missing_technology_directories(adapters: Path, technologies: tuple[str, ...]) -> list[str]:
+    """The declared technologies the tree has lost (the list→tree direction).
+
+    A technology directory that is renamed or deleted leaves a phantom
+    declaration: the shape rule then finds no offenders, and the C3
+    pairwise rule over the phantom package holds vacuously. Each declared
+    technology must be a real package (its ``__init__.py`` present).
+    """
+
+    return [tech for tech in technologies if not (adapters / tech / "__init__.py").is_file()]
+
+
+def test_the_missing_technology_rule_refuses_a_phantom_declaration(tmp_path: Path) -> None:
+    """The list→tree direction must be ABLE to fail — a declared technology
+    whose package is gone is named."""
+
+    adapters = tmp_path / "adapters"
+    for tech in TECHNOLOGY_DIRECTORIES:
+        if tech == "vllm":
+            continue  # the declared technology whose package the tree "lost"
+        (adapters / tech).mkdir(parents=True)
+        (adapters / tech / "__init__.py").write_text("")
+    assert _missing_technology_directories(adapters, TECHNOLOGY_DIRECTORIES) == ["vllm"]
+
+
+def test_the_adapter_shape_rule_refuses_a_planted_root_module(tmp_path: Path) -> None:
+    """The shape rule must be ABLE to fail — the rule's own capability, proven
+    on a synthetic tree: the old per-role layout (a module on the adapters
+    root) and an undeclared directory are both named."""
+
+    adapters = tmp_path / "capabilities" / "adapters"
+    _plant(tmp_path, "capabilities/adapters/__init__.py", "")
+    _plant(tmp_path, "capabilities/adapters/lane.py", "")
+    _plant(tmp_path, "capabilities/adapters/arangodb/lane.py", "")
+    _plant(tmp_path, "capabilities/adapters/mystery/x.py", "")
+    assert _root_adapter_offenders(adapters, TECHNOLOGY_DIRECTORIES) == ["lane.py", "mystery/x.py"]
+
+
+def test_an_adapter_imports_no_other_technology(internal: EvaluableArchitecture) -> None:
+    """C3 — an adapter never imports another technology's directory.
+
+    The BFF's gate (gate C3): an adapter imports the ports, its own
+    technology directory and its technology's own libraries — never another
+    tool's directory. The one declared exception is the transport seam: the
+    ``http/`` directory is the seam the other adapters ride (okf, docrepo,
+    vllm and web_search speak HTTP through it), so a technology may import
+    the seam, and the seam imports no other technology. The rule below is
+    the pairwise complement: for every technology, importing any other
+    technology's directory (the seam excepted) is a violation. The ports and
+    the host's own modules are outside the rule — L1 and R2 already hold
+    those edges.
+    """
+
+    violations = {
+        (technology, other)
+        for technology in TECHNOLOGY_DIRECTORIES
+        for other in TECHNOLOGY_DIRECTORIES
+        if other != technology and other != TRANSPORT_SEAM
+        if _violated(
+            _imports_no_module(SERVICE.name, f"capabilities.adapters.{technology}", f"capabilities.adapters.{other}"),
+            internal,
+        )
+    }
+    assert violations == set()
+
+
+def test_the_confinement_rule_refuses_a_planted_cross_technology_import(tmp_path: Path) -> None:
+    """C3 must be ABLE to fail — the planted refusal the issue names: an
+    ``arangodb/`` module importing from ``okf/`` is reported, and the same
+    import inside ONE technology directory is clean."""
+
+    package = tmp_path / "fakepkg"
+    root = package.name
+    _plant(package, "__init__.py", "import fakepkg.adapters.arangodb.sneak\nimport fakepkg.adapters.okf.known\n")
+    _plant(package, "adapters/__init__.py", "")
+    _plant(package, "adapters/arangodb/__init__.py", "")
+    _plant(package, "adapters/arangodb/sneak.py", "from fakepkg.adapters.okf.known import Thing\n")
+    _plant(package, "adapters/okf/__init__.py", "")
+    _plant(package, "adapters/okf/known.py", "")
+    graph = _graph(package, with_libraries=False)
+    assert _violated(_imports_no_module(root, "adapters.arangodb", "adapters.okf"), graph)
+
+    # The repair proves the report came from the cross-technology import: the
+    # same subject importing its OWN technology's module is clean.
+    _plant(package, "adapters/arangodb/sneak.py", "from fakepkg.adapters.arangodb.lane import Thing\n")
+    _plant(package, "adapters/arangodb/lane.py", "")
+    graph = _graph(package, with_libraries=False)
+    assert not _violated(_imports_no_module(root, "adapters.arangodb", "adapters.okf"), graph)
 
 
 def test_the_measurement_layers_edges_are_declared(internal: EvaluableArchitecture) -> None:
@@ -1068,6 +1252,88 @@ def _takes_operation(guard) -> bool:
     return "operation" in inspect.signature(guard).parameters
 
 
+# The ONE module a pack may import from the kernel: the seam, where the
+# types a tool source exchanges with the kernel live. A pack that reaches
+# another kernel module imports the kernel's internals — the seam is what
+# keeps a pack a capability rather than a second kernel.
+_PACK_ALLOWED = ("agent.kernel_contracts",)
+
+
+def _modules_under(roots: tuple[str, ...], graph: EvaluableArchitecture, root: str) -> list[str]:
+    """The modules under the given package roots, relative to the tree's root.
+
+    The roots are PACKAGE names (``packs``), and the graph's nodes carry the
+    tree's own root in front of them (``agent-service.packs.pii.source``):
+    the modules are therefore read off the tree's root and kept when they
+    sit under one of the roots. Reading them under the package root
+    directly finds nothing — the graph knows no node that starts with
+    ``packs.`` — and a rule with no subject is green by looking at nothing.
+    """
+
+    return [module for module in _modules(graph, root) if any(_within(module, name) for name in roots)]
+
+
+def _pack_import_violations(
+    root: str,
+    subjects: list[str],
+    graph: EvaluableArchitecture,
+    allowed: tuple[str, ...],
+) -> set[tuple[str, str]]:
+    """The (pack module, forbidden module) pairs — a pack reaches the
+    kernel through the seam only.
+
+    The rule reads the pack's import TARGETS: what the pack reaches. A
+    rule that named the kernel's PACKAGES would name the seam too (the
+    seam lives inside the kernel's package), and a rule that flags the
+    seam can never be satisfied. The target is the module the import
+    names — the seam, the pack layer's own files, and nothing else in
+    the service.
+    """
+
+    permitted = {_named(root, name) for name in allowed} | {_named(root, module) for module in subjects}
+    dependencies = graph.get_dependencies(
+        dependents=[ModuleNameFilter(name=_named(root, module)) for module in subjects],
+        dependent_upons=[ModuleNameFilter(name=root)],
+    )
+    return {
+        (importer.identifier, importee.identifier)
+        for pairs in dependencies.values()
+        for importer, importee in pairs
+        if importee.identifier not in permitted
+    }
+
+
+def test_a_kernel_module_imports_no_pack(internal: EvaluableArchitecture) -> None:
+    """R7 — a kernel module imports no pack.
+
+    A capability plugs in through the host's declared row, never through
+    an import: a kernel module that reaches a pack would make the kernel
+    depend on a capability it does not own, and the pack's own seam would
+    stop being the only door.
+    """
+
+    kernel = _in_layers(_modules(internal, SERVICE.name), ("core", "capability", "leaf adapters"), SERVICE_LAYOUT)
+    violations = _internal_violations(SERVICE.name, kernel, SERVICE_LAYOUT.packs, internal)
+    assert violations == set()
+
+
+def test_a_pack_imports_the_kernel_through_the_seam_only(internal: EvaluableArchitecture) -> None:
+    """R8 — a pack imports the kernel through the seam only.
+
+    The rule reads every module the pack REACHES: the host, the core,
+    the capability, the adapters, the measurement surfaces — everything
+    but the seam module and the pack's own files. A pack that reaches a
+    kernel module imports the kernel's internals, and the seam stops
+    being the contract.
+    """
+
+    pack_modules = _modules_under(SERVICE_LAYOUT.packs, internal, SERVICE.name)
+    # The rule must INSPECT the packs: an empty subject list would make
+    # it green by looking at nothing.
+    assert pack_modules
+    assert _pack_import_violations(SERVICE.name, pack_modules, internal, _PACK_ALLOWED) == set()
+
+
 def test_leaf_adapters_access_only_the_ports(internal: EvaluableArchitecture) -> None:
     _accesses_only(SERVICE.name, "leaf adapters", ["ports"], LAYERS).assert_applies(internal)
 
@@ -1184,6 +1450,34 @@ def test_the_rules_go_red_on_a_planted_violation(tmp_path: Path) -> None:
         _accesses_only(root, "capability", ["ports", "leaf adapters"], layers).assert_applies(
             _graph(package, with_libraries=False)
         )
+
+    # The pack layer: a pack reaches the kernel through the seam, and the
+    # kernel reaches no pack. Both rules are checked on the synthetic tree:
+    # a clean pack, then one that imports a kernel module, then a core
+    # module that imports the pack.
+    _plant(package, "kernel_contracts.py", "")
+    _plant(package, "packs/__init__.py", "")
+    _plant(package, "packs/demo/__init__.py", "")
+    _plant(package, "packs/demo/clean.py", "import fakepkg.kernel_contracts\n")
+    packed_layout = layout._replace(packs=("packs",))
+    packed_graph = _graph(package, with_libraries=False)
+    pack_modules = _modules_under(packed_layout.packs, packed_graph, root)
+    assert pack_modules
+    assert _pack_import_violations(root, pack_modules, packed_graph, ("kernel_contracts",)) == set()
+    # The planted violation: a pack that reaches a kernel module. The
+    # graph is read again — the planted file is a NEW module, and the
+    # subject list is read off that graph (a rule that kept the list it
+    # had would look at nothing).
+    _plant(package, "packs/demo/leaky.py", "import fakepkg.core.clean\n")
+    packed_graph = _graph(package, with_libraries=False)
+    pack_modules = _modules_under(packed_layout.packs, packed_graph, root)
+    assert _pack_import_violations(root, pack_modules, packed_graph, ("kernel_contracts",)) == {
+        ("fakepkg.packs.demo.leaky", "fakepkg.core.clean")
+    }
+    # And the other direction: a kernel module that reaches the pack.
+    _plant(package, "core/clean.py", "import fakepkg.packs.demo.clean\n")
+    packed_graph = _graph(package, with_libraries=False)
+    assert _internal_violations(root, core_modules(), packed_layout.packs, packed_graph) == {("core.clean", "packs")}
 
     # The ratchet releases: a repaired tree reports no violation at all.
     _plant(package, "core/leaky.py", clean["core/clean.py"])

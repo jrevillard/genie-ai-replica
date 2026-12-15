@@ -68,6 +68,7 @@ function isQuote(ch) {
 function statesTernary(text) {
   let quote = null;
   let depth = 0;
+  let question = false;
   for (let i = 0; i < text.length; i += 1) {
     const ch = text[i];
     if (quote) {
@@ -90,7 +91,11 @@ function statesTernary(text) {
       if (depth > 0) depth -= 1;
       continue;
     }
-    if (ch === '?' && depth === 0) return true;
+    if (ch === '?' && depth === 0) {
+      question = true;
+      continue;
+    }
+    if (ch === ':' && depth === 0 && question) return true;
   }
   return false;
 }
@@ -160,17 +165,9 @@ function canonicalConjuncts(text) {
 function canonicalDisjuncts(text) {
   const disjuncts = [];
   for (const part of splitClauses(text, '||')) {
-    if (statesTernary(part)) {
-      disjuncts.push(`(${part.trim()})`);
-      continue;
-    }
     const body = groupBody(part);
     if (body === null) {
       disjuncts.push(canonicalConjuncts(part).sort().join(' && '));
-      continue;
-    }
-    if (statesTernary(body)) {
-      disjuncts.push(`(${body.trim()})`);
       continue;
     }
     if (topOperator(body) === '||') {

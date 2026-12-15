@@ -143,4 +143,8 @@ describe('the canonical form of a lease-bearing clause set', () => {
       '(d.a == 1 ? true : false) && d.x == 1'
     );
   });
+  test('a ? inside a regex literal is not a ternary', () => {
+    expect(wholeFilter('FILTER d.name =~ /a?b/ && d.x == 1')).toBe(wholeFilter('FILTER d.x == 1 && d.name =~ /a?b/'));
+    expect(wholeFilter('FILTER d.name =~ /a?b/ || d.x == 1')).toBe(wholeFilter('FILTER d.x == 1 || d.name =~ /a?b/'));
+  });
 });

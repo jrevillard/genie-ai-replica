@@ -84,8 +84,10 @@ function escapeRegExp(value) {
 }
 
 /**
- * The first position at or after `from` that is not whitespace and not an
- * AQL comment (`//` to the end of the line, `/* ... *\/`).
+ * The first position at or after `from` that is not whitespace and not a
+ * block comment (`/* ... *\/`). A line comment (`// ...`) is not read: the
+ * clause text is already whitespace-flattened, so a line has no end left to
+ * stop at.
  *
  * @param {string} text the scanned text
  * @param {number} from the position to read from
@@ -95,17 +97,9 @@ function skipTrivia(text, from) {
   let i = from;
   for (;;) {
     while (i < text.length && /\s/.test(text[i])) i += 1;
-    if (text.startsWith('/*', i)) {
-      const end = text.indexOf('*/', i + 2);
-      i = end < 0 ? text.length : end + 2;
-      continue;
-    }
-    if (text.startsWith('//', i)) {
-      const end = text.indexOf('\n', i + 2);
-      i = end < 0 ? text.length : end + 1;
-      continue;
-    }
-    return i;
+    if (!text.startsWith('/*', i)) return i;
+    const end = text.indexOf('*/', i + 2);
+    i = end < 0 ? text.length : end + 2;
   }
 }
 
@@ -129,7 +123,7 @@ function skipTrivia(text, from) {
 function opensOwnScope(text, opener, from) {
   const rest = text.slice(skipTrivia(text, from));
   if (opener === '(') return /^(FOR|LET|RETURN|COLLECT|WITH)\b/i.test(rest);
-  if (opener === '[') return /^[?*]{0,2}\s*(FILTER|FOR|LET|RETURN|COLLECT|WITH)\b/i.test(rest);
+  if (opener === '[') return /^(?:\*{1,2}|\?)?\s*(FILTER|FOR|LET|RETURN|COLLECT|WITH)\b/i.test(rest);
   return false;
 }
 

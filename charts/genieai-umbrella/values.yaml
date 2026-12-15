@@ -1183,9 +1183,12 @@ okf:
   #     listing IS the judge identity — so the judge base must expose a
   #     listable /models endpoint. A base that does not list its models
   #     needs an explicit pin (the discovery fails loudly and names it).
-  #     Until the sidecar first answers, the server has NO name to offer:
-  #     the panel and the in-flight records show no judge model, where the
-  #     old chart showed the declared id (a wrong name, but a name).
+  #     Until the sidecar first answers, the server has no TRUSTWORTHY name
+  #     to offer: with no pin set — the default — the panel and the
+  #     in-flight records show no judge model at all (the old chart showed
+  #     the declared id: a wrong name, but a name); with a pin set they show
+  #     the pin, which is the model that judged only when the judge base IS
+  #     the deployment endpoint.
   #   * a deliberate pin must be set in BOTH maps — okf.server.env AND
   #     okf.ragas.env. The two containers read different maps, so a pin in
   #     one leaves them disagreeing: each container's own calls follow ITS

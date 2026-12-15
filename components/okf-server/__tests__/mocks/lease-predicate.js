@@ -619,6 +619,8 @@ function leaseClauses(text, field) {
 function namesField(clause, field) {
   let quote = null;
   let regex = false;
+  let backtick = false;
+  let backtickStart = -1;
   for (let i = 0; i < clause.length; i += 1) {
     const ch = clause[i];
     if (quote) {
@@ -635,6 +637,22 @@ function namesField(clause, field) {
         continue;
       }
       if (ch === '/') regex = false;
+      continue;
+    }
+    if (backtick) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === '`') {
+        backtick = false;
+        if (clause.slice(backtickStart, i).trim() === field) return true;
+      }
+      continue;
+    }
+    if (ch === '`') {
+      backtick = true;
+      backtickStart = i + 1;
       continue;
     }
     if (ch === '/' && opensRegex(clause, i)) {

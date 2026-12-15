@@ -159,5 +159,9 @@ describe('the canonical form of a lease-bearing clause set', () => {
   test('a field written as a backtick-quoted identifier names the field', () => {
     expect(leasePredicate('FILTER r.`d.liveness` == null', 'd.liveness')).not.toBe(null);
     expect(leasePredicate("FILTER d.note == 'd.liveness'", 'd.liveness')).toBe(null);
+    expect(leasePredicate('FILTER d.name =~ /d.liveness/', 'd.liveness')).toBe(null);
+    expect(leasePredicate("FILTER r.`a'b` == 1 && d.liveness == null", 'd.liveness')).not.toBe(null);
+    expect(leasePredicate('FILTER r.`foo-d.liveness` == null', 'd.liveness')).toBe(null);
+    expect(leasePredicate('FILTER r.`x\\`y` == 1 && d.liveness == null', 'd.liveness')).not.toBe(null);
   });
 });

@@ -3121,7 +3121,7 @@ export default {
     validation: {
       healthAria: 'Menin: {pct} percent, {n} issue',
       healthAriaPartial: 'Menin: {pct} percent, {n} issue — {clause}',
-      healthPartial: 'Menin: bo goll — {clause}',
+      healthPartial: 'Menin: ejjan̄in kam̦ool — {clause}',
       frozen: 'Kobban em̦ōj kabōjrak ilo {v} — riiti wōt. Retract wāween eo ej serving bwe kwōn kōm̦m̦an oktak.',
       none: 'Ejjel̦o̦k',
       expertHint:
@@ -3134,125 +3134,128 @@ export default {
       summary: '{clean} erreo · {warnings} aikuj etale · {blockers} kabōjrak',
       summaryPartial: '{clean} erreo · {warnings} aikuj etale · {blockers} kabōjrak — {clause}',
       summaryIndexFailed: ' · {n} peij ejjab maron in index',
-      partialCauseNearDup: 'zeera kaŋ šiŋmaa ga duu kalkam žen — woo ga boori',
-      partialCauseLoad: 'validation reportoo ti lale row woo ga boori, ny ny goll ny row lale koo',
-      partialClauseBoth: '{load} as {nearDup}',
+      partialCauseNearDup: 'near-identical etale eo ejjan̄in m̦ōj, kōn men in issue ko maron̦ ejjel̦o̦k',
+      partialCauseLoad:
+        'ripot eo ear riiti wōt jet row ko an jikin kakwōn eo, kōn men in nōmba ko rej lale wōt row ko kein',
+      partialClauseBoth: '{load}, im {nearDup}',
       formatter: {
-        notReady: 'Ri-kōm̦m̦an enaj itok ilo Bwebwenato 4.2b.'
+        notReady: 'Formatter enaj itok ilo Bwebwenato 4.2b.'
       },
       run: {
         notReady: 'Kam̦ool enaj itok ilo bwebwenato ko tok ālik.'
       },
-      piiTitle: 'Personal data — concept flagta kiling etale',
-      loading: 'Checking the repository…',
-      loadFailed: 'Validation reportoo ti looti.',
-      loadPartial: 'Validation reportoo ti goll ny aolep row ko — woo ga boori.',
-      loadGrade: 'Ti goll {covered} row jeh {eligible} row.',
+      piiTitle: 'PII — etale kajojo kōm̦m̦an eo ewōr kakōl̦l̦e ie',
+      loading: 'Ej etale jikin kakwōn eo…',
+      loadFailed: 'Ban bōktok ripot in etale eo.',
+      loadPartial: 'Ripot in etale eo ejjan̄in lale aolep row ko an jikin kakwōn eo — jet row ko ejjan̄in etale.',
+      loadGrade: 'Ear lale {covered} jān {eligible} row ko.',
       loadCauseRowsMissing:
-        'Row ailleer a shellagh — row ne haink er sy report vees gollit liorish report ny shenley, agh row gyn concept id vees faagit gyn goll derrey te currit da.',
+        'Jet row ko ear aikuj riiti ejjan̄in riiti — row eo ear itok iien eo ripot eo ej jerbal enaj lale ripot eo tok ālik, ak row eo ejjel̦o̦k concept id an enaj pād ejjan̄in lale m̦ae iien ewōr juon an.',
       loadCauseDuplicateIds:
-        "Ny repository taym ny row ne va shellagh — taa row gollayn daa concept id, as juubelaa y'ee gollagh y duplicity.",
-      retry: 'Retry',
-      issuesTitle: 'Issues to review',
-      howToFix: 'How to fix',
-      indexFailed: 'Re-index filita — page dada wala a farra.',
+        'Jikin kakwōn eo ewōr el̦ap l̦o̦k row ko jān ear riiti eo — ruo row rej koba juon concept id, im ri-karōk eo wōt emaron̦ jol̦o̦k duplicate eo.',
+      retry: 'Bar kajjieon̦',
+      issuesTitle: 'Issue ko ñan etale',
+      howToFix: 'Wāween kōm̦m̦ane',
+      indexFailed: 'Re-index ear l̦apier — ukōt ak bar ajeje peij eo.',
       dedup: {
-        title: 'Šiŋmaa zeera bôyeyan',
-        tip: 'Zeero tanaofanana (boru tanaofanana) šiŋmaa ga tee ka bôye — hanse kulu ra zeero foo ga tee. Zeero kaŋ ga nda šiŋmaa (boru kaŋ ga nda šiŋmaa) šiŋmaa ga bôyeyan — hanfuna kulu ka füllaneyan ka bôye yeeti.',
-        scan: 'Konsepti zeera šiŋ',
-        scanning: 'Ga šiŋ…',
-        bulkAction: 'Zeera izni {n} bôye — hanse tanaofanana kulu ra zeero foo ga tee',
-        bulkConfirm: 'Afû — izni {n} bôye',
+        title: 'Jol̦o̦k duplicate ko ilo juon wōt iien',
+        tip: 'Duplicate ko rej juon (jeje eo juon) maron̦ jol̦o̦k ilo juon wōt kōm̦m̦an — juon kopi an kajojo enaj pād. Near-identical ko (jeje eo āinwōt) enaj jab jol̦o̦k ilo juon iien: etale kajojo im jol̦o̦k juon juon.',
+        scan: 'Ñining duplicate kōm̦m̦an ko',
+        scanning: 'Ej ñining…',
+        bulkAction: 'Jol̦o̦k {n} kopi duplicate ko — juon kopi an kajojo eo juon enaj pād',
+        bulkConfirm: 'Kam̦ool — jol̦o̦k {n} kopi ko',
         nearSummary:
-          'Hanse zeero kaŋ ga nda šiŋmaa: {groups} — fondaa ga hirey nda šiŋmaa; zeero kaŋ ga nda šiŋmaa šiŋmaa ga bôyeyan.',
-        done: 'Zeera izni {n} bôyeyan.'
+          'Near-identical: {groups} — etale kajojo juon ijin ilal̦ ak ilo editor eo; near-identical ko enaj jab jol̦o̦k ilo juon iien.',
+        done: 'Em̦ōj jol̦o̦k {n} kopi duplicate ko.'
       },
-      indexFailedRemedy: 'Pageoo editor kono yeeli ka mara (mara re-index ke), wala repository source kono farra.',
+      indexFailedRemedy:
+        'Kipel̦o̦k peij eo ilo editor eo im kōjparok (kōjparok eo ej bar index), ak bar ajeje jikin kakwōn eo jān source eo an.',
       severity: {
-        blocker: 'Blocking',
-        warning: 'Needs review',
+        blocker: 'Kabōjrak',
+        warning: 'Aikuj etale',
         info: 'Info'
       },
       type: {
         conformance: 'Frontmatter',
-        orphan: 'Not linked',
+        orphan: 'Ejjel̦o̦k link',
         near_duplicate: 'Near-duplicate',
         citation: 'Citations',
         index_failed: 'Index'
       },
       topicLinks: {
-        title: 'Cross-link topics',
-        tip: 'Repository kono page bee dada ani page beewula minnu kiling maa dileru link write — import wizard processing kiling la. A re-run a baa: linku beewulu marata, kura waa kafu.',
-        progress: 'Cross-link… batchu {done} to {total}',
-        progressIdle: 'Cross-link… repository a looti',
-        done: 'Linku {n} page {c} kono kafuta.',
-        failed: 'Cross-link filita: {msg}',
-        tally: 'Batchu {f} di tigã — {u} hakɛ ɓe diɲɛ naas fɔlɔ linku.',
-        resumed: 'A seliɲi — batchu {done} to {total} a fura.',
-        reasked: 'Batchu {n} bɛ kɔnɔ kɛmɛ — ɲuɲɛ ɲɔgɔma bɛ fɔlɔ.'
+        title: 'Cross-link un ko',
+        tip: 'Ej riiti kajojo peij ilo jikin kakwōn in im ej jeje link ko ippān doon an peij ko rej jim̦we pād ippān doon — jerbal eo juon wizard import eo ej kōm̦m̦ane. Ej em̦m̦an bar kōm̦m̦ane: link ko pād, im wōt ekāāl ko enaj koba.',
+        progress: 'Ej cross-link… {done} jān {total} batch ko',
+        progressIdle: 'Ej cross-link… ej riiti jikin kakwōn eo',
+        done: 'Ear koba {n} link ko ilo {c} peij ko.',
+        failed: 'Cross-link ear l̦apier: {msg}',
+        tally: '{f} batch ko rej l̦apier — {u} kōm̦m̦an ko ejjel̦o̦k link jān iien in.',
+        resumed: 'Bar jino — {done} jān {total} batch ko em̦ōj kōm̦m̦ane.',
+        reasked: '{n} batch ko ear kajjitōk bar — jikin kakwōn eo ear oktak iien eo ej jerbal.'
       },
       action: {
-        suggestLinks: 'Suggest links',
-        accept: 'Accept',
-        delete: 'Delete',
-        working: 'Working…',
-        wireCreate: 'Sources page dada ani page {n} link',
-        wireExisting: 'Page {n} «{hub}» la link',
-        preview: 'Preview duplicates',
-        hidePreview: 'Hide preview'
+        suggestLinks: 'Kajjitōk link nimalu',
+        accept: 'Bōk',
+        delete: 'Jol̦o̦k',
+        working: 'Ej jerbal…',
+        wireCreate: 'Kōm̦m̦an peij Jikin ko eo im link {n} peij ko',
+        wireExisting: 'Link {n} peij ko ñan "{hub}"',
+        preview: 'Lale m̦okta duplicate ko',
+        hidePreview: 'Nooje preview eo'
       },
       actionDone: {
-        done: 'Done'
+        done: 'Em̦ōj'
       },
       suggest: {
-        working: 'Assistantoo link nimalu lafiya saaying…',
-        empty: 'Nimalu ti je — editor kono manual link ke.'
+        working: 'Ej kajjitōk link nimalu jān assistant eo…',
+        empty: 'Ejjel̦o̦k nimalu — link eo make ilo editor eo.'
       },
       nearDup: {
-        keepHint: 'Kopi kiling mara — foro bee fiti.'
+        keepHint: 'Pād juon kopi — jol̦o̦k ko jet.'
       },
-      wireDone: 'Page {n} «{hub}» la link benta.',
-      wireAlias: 'A ka linkoo "{hub}" le a ka Sources ye — {n} linkoo daa...',
-      wireNothing: 'linkoo bula — bota bota linkoo "{hub}" le...',
-      wireCreated: 'Sources page dadata ani page {n} link benta.',
-      mergedPages: '{n} pages',
+      wireDone: 'Ear link {n} peij ko ñan "{hub}".',
+      wireAlias: 'Ear kōjerbal peij eo epād "{hub}" āinwōt peij Jikin ko eo — ear link {n} peij ko bar.',
+      wireNothing: 'Ejjel̦o̦k men in link — aolep peij ko rej cite em̦ōj aer link ñan "{hub}".',
+      wireCreated: 'Ear kōm̦m̦an peij Jikin ko eo im link {n} peij ko.',
+      mergedPages: '{n} peij ko',
       preview: {
-        loading: 'Loading page contents…',
-        truncated: 'Karakteru folo {n} — page faa editor kono aade.'
+        loading: 'Ej bōktok kobban peij ko…',
+        truncated: 'M̦oktata {n} karakteru ko — kipel̦o̦k editor eo ñan aolep peij eo.'
       },
       tip: {
         conformance:
-          'Page frontmatteroo OKF spec miss (type, freshness lung, sourcelu…). Step 8 Autocorrect u mechanical fix; i la kono dada haya ti yailama.',
+          'Frontmatter eo an peij eo ejjel̦o̦k OKF spec (type, freshness date, sources…). Autocorrect ilo Buñtōn 8 ej kōm̦m̦ane men kein; ejjel̦o̦k oktak ilo jeje eo am.',
         orphan:
-          'Page ti jang link ani page nyingu ti foro link. Graph retrieval link dileru koo relate, o la page unlinked waa topic match exact kono wuli. Fix: link nimalu accept wala editor kono link kafu.',
+          'Ejjel̦o̦k peij ej link ijin im peij in ejjel̦o̦k link. Graph retrieval ej walk link ko ñan koba content, kōn men in peij eo ejjel̦o̦k link an ej kwal̦o̦k wōt iien eo topic eo juon ej errā. Kōm̦m̦ane: bōk link nimalu ko ak koba link ko ilo editor eo.',
         near_duplicate:
-          'Pageu ninyu kumalu near-identical. Ingest kono kiling chunk dingo ke ye, o la ñiningo kili material kiling kuru jaabi be run. Fix: preview, kopi kumba mara, foro bee fiti.',
+          'Peij kein ewōr jeje āinwōt. Ilo ingest kajojo ej erom chunk ko an make, kōn men in juon kajjitōk emaron̦ bar uwaak men eo juon el̦ap alen. Kōm̦m̦ane: lale m̦okta, kōjparok kopi eo em̦m̦antata, jol̦o̦k ko jet.',
         citation:
-          'Pageu metadata kono dokuuma cite nga haya ti link Sources page la — citation graph ti du ani jaabi waatoo kono walk wala cite ti be run. Fix: klik kiling citing page bee wire.',
+          'Peij ko rej cite peba ko ilo metadata eo aer ak ejjel̦o̦k ej link ippān peij Jikin ko eo — kōn men in citation ko ejjel̦o̦k aer pād ilo graph eo im ban walk ak cite iien eo an uwaak. Kōm̦m̦ane: juon klik ej link aolep peij ko rej cite.',
         index_failed:
-          'Page import benta nga a search-index build filita — re-index kaben a retrieval ti be run. Editor kono page mara a build retry.'
+          'Peij eo ear import ak index build eo an ear l̦apier — ban bōktok m̦ae iien ej bar index. Kōjparok peij eo ilo editor eo ej bar kōm̦m̦ane build eo.'
       },
-      piiRescan: 'Re-scan all pages',
-      piiRescanWorking: 'Re-scanning every page…',
-      piiRescanDone: 'Re-scanned {n} page(s).',
+      piiRescan: 'Bar scan aolep peij ko',
+      piiRescanWorking: 'Ej bar scan aolep peij ko…',
+      piiRescanDone: 'Ear bar scan {n} peij ko.',
       piiRescanPartial:
-        'Page {n} re-scan benta. {e} fila saaying — u scan verdict ti yailama, o la publish u kono block saaying.',
+        'Ear bar scan {n} peij ko. {e} ejjan̄in m̦ōj — verdict scan eo aer ear jab oktak, kōn men in publish eo ej kabōjrak ñan er.',
       piiRescanMissing:
-        'Re-scan server ninyu kono ti je (404). Haya ti yailama — page scan failu be publish block saaying.',
-      piiRescanFrozen: 'Re-scan bulu: repositoryoo be publish saaying (409). Haya ti yailama.',
-      piiRescanFailed: 'Re-scan filita. Haya ti yailama — page scan failu be publish block saaying.',
-      piiRescanProgress: 'Re-scan… page {done} to {total}',
-      piiRescanProgressIdle: 'Re-scan… repository a looti',
+        'Re-scan ejjel̦o̦k ilo server in (404). Ejjel̦o̦k men in oktak — peij ko ear l̦apier scan eo aer rej kabōjrak publish eo.',
+      piiRescanFrozen: 'Re-scan ear jab bōk: jikin kakwōn eo ej publish (409). Ejjel̦o̦k men in oktak.',
+      piiRescanFailed:
+        'Re-scan ear l̦apier. Ejjel̦o̦k men in oktak — peij ko ear l̦apier scan eo aer rej kabōjrak publish eo.',
+      piiRescanProgress: 'Ej bar scan… {done} jān {total} peij ko',
+      piiRescanProgressIdle: 'Ej bar scan… ej riiti jikin kakwōn eo',
       piiRescanNoKey:
-        'Serveroo re-scan accept nga run id ti jaabi, o la a progress track ti be run. Haya ti report ke.',
-      piiStateError: 'Scan error',
+        'Server eo ear bōk re-scan eo ak ear jab uwaak run id, kōn men in ban lale wōnm̦aanl̦o̦k an. Ejjel̦o̦k men ear report.',
+      piiStateError: 'Scan ear l̦apier',
       piiTally: {
-        missing: 'vanished',
-        scanned: '{n} page(s) re-scanned',
-        clean: 'clear',
-        hit: 'flagged',
-        error: 'scan error',
-        stillBlocking: 'Still blocking'
+        missing: 'Ejjan̄in pād',
+        scanned: 'Ear bar scan {n} peij ko',
+        clean: 'Em̦m̦an',
+        hit: 'Ewōr kakōl̦l̦e ie',
+        error: 'Scan ear l̦apier',
+        stillBlocking: 'Ej kabōjrak wōt'
       }
     },
     pii: {

@@ -587,6 +587,12 @@ export default {
       // resolve after a later one — its writes would then overwrite the
       // newer answer. Same idiom as piiRescanEpoch above.
       refreshEpoch: 0,
+      // REPO-CONTEXT GUARD (#2733): bumped when the repository under the
+      // mounted step changes. Every async flow that writes per-repository
+      // UI state (proposals, wire notes, dedup groups) captures this at
+      // entry and drops its writes when it has moved — the switch's own
+      // reset must stick against a flow still in flight.
+      repoEpoch: 0,
       loading: false,
       loadError: null,
       // action states
@@ -960,15 +966,52 @@ export default {
   watch: {
     // #2733 — the step mounts once per wizard session (StudioWizard keys the
     // step on the step index), so a draft that switches repository under a
-    // mounted step must re-read everything: the report, the metrics and the
-    // health verdict on screen describe the PREVIOUS repository. Clear the
-    // verdict carriers first so no cross-repo verdict flashes while the new
-    // report loads; the refresh's own epoch guard (#2734) drops the
-    // superseded in-flight read of the old repository.
+    // mounted step must re-read everything. Everything on this panel
+    // describes ONE repository — the report, the metrics, the issue list,
+    // the remedy panels and the in-flight flows — so all of it is
+    // previous-repository state now: clear it before the new refresh, and
+    // cancel the flows keyed to the old repository (their late writes would
+    // otherwise repopulate the cleared panels; the refresh's own epoch guard
+    // (#2734) covers refresh, the repoEpoch captures cover the handlers).
+    // The topic-link poll is stopped outright: it re-reads this.repoId every
+    // tick with no guard and would silently adopt the NEW repository's run.
     'draft.repo_id'() {
+      this.repoEpoch += 1;
       this.report = null;
       this.repoMetrics = null;
       this.loadError = null;
+      this.indexFailed = [];
+      this._conceptRows = [];
+      this.piiConcepts = [];
+      this.selectedPiiConcept = '';
+      // remedy panels and notes (keyed to previous-repository issues)
+      this.suggestFor = null;
+      this.suggestion = null;
+      this.wireNote = '';
+      this.wireFor = null;
+      this.previewFor = null;
+      this.previewBusy = null;
+      this.previewMembers = null;
+      this.dedupScanning = false;
+      this.dedupScanned = false;
+      this.dedupPruning = false;
+      this.dedupArmed = false;
+      this.dedupComplete = true;
+      this.dedupGroups = [];
+      this.dedupError = '';
+      this.dedupNote = '';
+      // per-repository async flows
+      this.piiRescanEpoch += 1;
+      this.piiRescanBusy = false;
+      this.piiRescanNote = '';
+      this.piiRescanError = '';
+      this.piiRescanTally = null;
+      this._stopPiiRescanPolling();
+      this._stopTopicLinkPolling();
+      this.topicLinksBusy = false;
+      this.topicLinksNote = '';
+      this.topicLinksDone = 0;
+      this.topicLinksTotal = 0;
       this.refresh();
     }
   },
@@ -1068,11 +1111,15 @@ export default {
         this.suggestion = null;
         return;
       }
+      // #2733 — the panel this result will populate belongs to the
+      // repository it was fetched for: a switch in flight drops the result.
+      const repoGeneration = this.repoEpoch;
       this.suggestFor = conceptId;
       this.suggestion = null;
       this.suggestBusy = true;
       const res = await this.$store.dispatch('okf/suggestLinks', { repoId: this.repoId, conceptId });
       this.suggestBusy = false;
+      if (repoGeneration !== this.repoEpoch) return;
       this.suggestion = (res && res.ok ? res.result : null) || {
         proposals: [],
         error: (res && res.error) || 'unavailable'
@@ -1105,12 +1152,16 @@ export default {
     // completion via the same store action the editor's DedupPanel uses.
     async onBulkDedupScan() {
       if (this.dedupScanning || !this.repoId) return;
+      // #2733 — the groups this scan will render describe the repository it
+      // was asked for: a switch in flight drops the result.
+      const repoGeneration = this.repoEpoch;
       this.dedupScanning = true;
       this.dedupScanned = true;
       this.dedupError = '';
       this.dedupArmed = false;
       const res = await this.$store.dispatch('okf/dedupAnalyze', { repoId: this.repoId });
       this.dedupScanning = false;
+      if (repoGeneration !== this.repoEpoch) return;
       if (!res || !res.ok) {
         this.dedupError =
           (res && res.message) || this.translate('okf.editor.dedup.failed', 'The scan failed — try again.');
@@ -1133,7 +1184,13 @@ export default {
       this.dedupPruning = true;
       this.dedupError = '';
       let pruned = 0;
+      // #2733 — the loop iterates the scanned groups; a switch mid-loop
+      // stops the dispatches AND the re-scan at the end (the remaining
+      // groups describe the previous repository, and the new one never
+      // asked for a scan).
+      const repoGeneration = this.repoEpoch;
       for (const g of this.exactGroups) {
+        if (repoGeneration !== this.repoEpoch) return;
         const prune = g.members.filter((m) => m.concept_id !== g.keeper).map((m) => m.concept_id);
         if (!prune.length) continue;
         const res = await this.$store.dispatch('okf/dedupPrune', {
@@ -1153,6 +1210,7 @@ export default {
       }
       this.dedupPruning = false;
       this.dedupArmed = false;
+      if (repoGeneration !== this.repoEpoch) return;
       this.dedupNote = this.translate('okf.validation.dedup.done', 'Removed {n} duplicate copies.').replace(
         '{n}',
         String(pruned)
@@ -1223,6 +1281,8 @@ export default {
     // wires the Sources page.
     async onWireCitations(issue) {
       if (this.wireBusy) return;
+      // #2733 — the note describes the previous repository's wiring result.
+      const repoGeneration = this.repoEpoch;
       this.wireBusy = true;
       this.wireNote = '';
       this.wireFor = this.wireKey(issue);
@@ -1231,6 +1291,7 @@ export default {
         hubConceptId: issue.hub_concept_id || undefined
       });
       this.wireBusy = false;
+      if (repoGeneration !== this.repoEpoch) return;
       if (res && res.ok && res.result) {
         const r = res.result;
         const n = String(r.wired != null ? r.wired : 0);

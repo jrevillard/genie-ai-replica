@@ -14,7 +14,7 @@ a test that cannot redden proves nothing.
 
 import inspect
 
-from capabilities.adapters.vllm import VllmModelClient
+from capabilities.adapters.vllm.vllm import VllmModelClient
 from capabilities.model import (
     RECORDED_SAMPLING_PARAMS,
     LoopModelClient,

@@ -35,8 +35,8 @@ from agent.scope import DerivedScope, ScopeMode
 from agent.sources import DocumentToolSource
 from agent.stream_sink import answer_stream_sink
 from agent.verification import VerificationPipeline
-from capabilities.adapters.http import TransportError
-from capabilities.adapters.vllm import VllmModelConfig
+from capabilities.adapters.http.http import TransportError
+from capabilities.adapters.vllm.vllm import VllmModelConfig
 from capabilities.contract import (
     WEB_SEARCH_SOURCE,
     CallerContext,

@@ -35,8 +35,8 @@ import pytest
 from agent.continuation import canonical_json
 from agent.registry import ToolDefinition, build_registry
 from agent.sources import McpToolBinding, McpToolSource, ToolSourceContext
-from capabilities.adapters import mcp as mcp_adapter_module
-from capabilities.adapters.mcp import McpServerAdapter
+from capabilities.adapters.mcp import mcp as mcp_adapter_module
+from capabilities.adapters.mcp.mcp import McpServerAdapter
 from capabilities.contract import CallerContext, OperationBudget, TransientError
 from tool_catalog import load_catalog
 

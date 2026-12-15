@@ -10,7 +10,7 @@
 // chart does, at repository-config time.
 //
 // The ACCEPTED SETS are not restated here: they are parsed from the
-// adapter's own source (capabilities/adapters/env_config.py — the
+// adapter's own source (capabilities/adapters/env/env_config.py — the
 // authority the parity manifest names as these knobs' `source`), the
 // same parse-the-constant discipline the parity validator's gate (b)
 // applies to the same file. When the adapter widens a set, this gate

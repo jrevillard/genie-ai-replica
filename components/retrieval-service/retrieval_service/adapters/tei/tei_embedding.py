@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """The TEI embedding adapter: embeds the query, honoring the instruction contract.
 
-Ported from the recorded query path (the agent lane's
-``capabilities/adapters/tei_embedding.py``, itself the recorded TEI contract).
+Ported from the recorded query path (the agent lane's TEI embedding leg,
+itself the recorded TEI contract).
 
 The recorded contract: the query side carries the model's instruction prefix
 and the RAW text stays with the caller, so the BM25 leg tokenizes the bare
@@ -17,7 +17,7 @@ import logging
 
 import httpx
 
-from retrieval_service.adapters._model_http import auth_headers
+from retrieval_service.adapters.tei._model_http import auth_headers
 from retrieval_service.ports import EmbeddedQuery
 
 logger = logging.getLogger(__name__)
@@ -56,7 +56,7 @@ class TeiEmbeddingAdapter:
         unexpected response raises — the retrieval fails honestly, never with
         an empty embedding.
         """
-        from retrieval_service.adapters.query_instruction import get_query_instruction, resolve_embed_model
+        from retrieval_service.adapters.tei.query_instruction import get_query_instruction, resolve_embed_model
 
         instruction = get_query_instruction(resolve_embed_model())
         prefixed = f"{instruction}{text}" if instruction else text

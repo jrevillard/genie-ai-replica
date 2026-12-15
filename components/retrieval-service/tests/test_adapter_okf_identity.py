@@ -9,7 +9,7 @@ import json
 import httpx
 import pytest
 
-from retrieval_service.adapters.okf_identity import OkfIdentityAdapter
+from retrieval_service.adapters.okf.okf_identity import OkfIdentityAdapter
 from tests.conftest import resolved_identity
 
 _QUAD = {

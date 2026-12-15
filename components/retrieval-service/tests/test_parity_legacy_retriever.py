@@ -403,8 +403,8 @@ def _service_retrieve(db, graph, query, k, labels, filter_strategy):
     same model-specific prefix the legacy ladder resolves — the comparison
     below would be meaningless without it: the prefix changes the query
     vector, and with it the ranking)."""
-    from retrieval_service.adapters.arango_corpus import ArangoCorpusAdapter
-    from retrieval_service.adapters.query_instruction import get_query_instruction
+    from retrieval_service.adapters.arangodb.arango_corpus import ArangoCorpusAdapter
+    from retrieval_service.adapters.tei.query_instruction import get_query_instruction
 
     instruction = get_query_instruction("BAAI/bge-large-en-v1.5")
     query_embedding = pure_embed(f"{instruction}{query}" if instruction else query)

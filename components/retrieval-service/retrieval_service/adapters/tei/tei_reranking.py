@@ -31,7 +31,7 @@ import httpx
 import numpy as np
 from kneed import KneeLocator
 
-from retrieval_service.adapters._model_http import auth_headers
+from retrieval_service.adapters.tei._model_http import auth_headers
 from retrieval_service.config import AdaptiveConfig, RerankingConfig
 from retrieval_service.ports import ScoredCandidate
 

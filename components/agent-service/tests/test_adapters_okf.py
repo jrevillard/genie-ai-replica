@@ -18,7 +18,7 @@ import urllib.parse
 import pytest
 from conftest import FakeTransport
 
-from capabilities.adapters.okf import OkfAdapter
+from capabilities.adapters.okf.okf import OkfAdapter
 from capabilities.contract import TransientError
 
 

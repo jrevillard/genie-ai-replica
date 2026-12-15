@@ -336,25 +336,24 @@ describe('#2481 — the doc-backed job registry', () => {
     jest.useFakeTimers();
     try {
       const db = fakeDb();
-      db._state.saveFails = true;
       const registry = createJobRegistry({ prefix: 'dd', db });
       const collection = db.collection('okf_async_jobs');
       const job = registry.create({ repo_id: 'r1' });
-      await jest.advanceTimersByTimeAsync(0);
+      await jest.advanceTimersByTimeAsync(0); // the create write lands
       job.status = 'done';
-      await registry.settle(job, { immediate: true }); // terminal write fails too
+      // A beat with nothing running disarms the heartbeat: the settle below
+      // then depends on its OWN renewLeases (and its re-arm), not on an
+      // interval that happened to stay armed.
+      await jest.advanceTimersByTimeAsync(LEASE_HEARTBEAT_MS);
+      expect(jest.getTimerCount()).toBe(0);
+      db._state.saveFails = true; // the store goes down: the terminal write fails
       const before = collection.save.mock.calls.length;
-      // The settle retries NOW (its own renewLeases), not at the next beat:
-      // flush microtasks without advancing the clock and the retry attempted.
-      await jest.advanceTimersByTimeAsync(0);
-      expect(collection.save.mock.calls.length).toBeGreaterThan(before);
-      // One beat past the terminal bound: an unbounded create retry still held
-      // here would keep the heartbeat armed for the process lifetime.
+      await registry.settle(job, { immediate: true });
       const bound = Math.ceil(LEASE_FRESH_MS / LEASE_HEARTBEAT_MS);
       await jest.advanceTimersByTimeAsync((bound + 1) * LEASE_HEARTBEAT_MS);
-      // The bound was SPENT by actual beats, not merely armed and abandoned:
-      // a heartbeat that never re-armed (or a failed settle that skipped its
-      // renewLeases) would leave the retry unconsumed and the doc running.
+      // The bounded retry was ATTEMPTED across the beats and then ended: an
+      // unbounded create retry still held here would keep the heartbeat armed
+      // for the process lifetime.
       expect(collection.save.mock.calls.length - before).toBeGreaterThanOrEqual(bound);
       expect(jest.getTimerCount()).toBe(0);
     } finally {

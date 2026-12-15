@@ -657,8 +657,10 @@ function guardConjuncts(text) {
 }
 
 /**
- * The guards of one clause body: its conjuncts, descending into a group that
- * is itself a conjunction.
+ * The guards of one clause body: its conjuncts, descending into a group.
+ * A group holding a disjunction descends too: the recursion reads it as the
+ * disjunction it is and returns it whole, and the canonical form re-groups
+ * it, so the parentheses carry no meaning here.
  *
  * @param {string} text the clause body
  * @returns {string[]} the guard texts
@@ -668,9 +670,7 @@ function conjunctGuards(text) {
   if (!body || topOperator(body) === '||') return [body];
   return splitClauses(body, '&&').flatMap((part) => {
     const inner = groupBody(part);
-    if (inner === null) return [part.trim()];
-    if (topOperator(inner) === '||') return [`(${inner.trim()})`];
-    return conjunctGuards(inner);
+    return inner === null ? [part.trim()] : conjunctGuards(inner);
   });
 }
 

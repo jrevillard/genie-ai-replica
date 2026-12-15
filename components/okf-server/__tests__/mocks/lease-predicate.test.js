@@ -202,6 +202,16 @@ describe('the canonical form of a lease-bearing clause set', () => {
     expect(leasePredicate('FILTER d.a == 1 && (d.liveness == null && d.c == 3)', 'd.liveness')).toBe(
       'd.liveness == null'
     );
+    // The refusing direction of the same descent: the lease guard is not a
+    // candidate, so a group routed as a whole would wrongly accept it.
+    expect(
+      candidate(`FOR d IN c FILTER (d.status == 'running' && d.liveness == null) RETURN d`, 'FILTER d.liveness == null')
+    ).toThrow(/no longer states the candidate filter/);
+    // A disjunctive group stays one atom: its conjunction is not an
+    // independent guard (`A && B || C` does not state A on the C branch).
+    expect(leasePredicate('FILTER (d.liveness == null && d.a == 1 || d.b == 2)', 'd.liveness')).toBe(
+      '(d.a == 1 && d.liveness == null || d.b == 2)'
+    );
   });
 
   // The AND keyword spells the same conjunction as `&&`, in either case.

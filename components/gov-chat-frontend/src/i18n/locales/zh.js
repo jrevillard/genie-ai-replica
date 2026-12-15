@@ -3083,7 +3083,7 @@ export default {
       loading: '正在检查知识库…',
       loadFailed: '无法加载校验报告。',
       loadPartial: '校验报告未覆盖仓库中的全部条目——部分条目从未被检查。',
-      loadGrade: '覆盖了 {eligible} 条中的 {covered} 条。{cause}',
+      loadGrade: '覆盖了 {eligible} 条中的 {covered} 条。',
       loadCauseRowsMissing:
         '部分符合条件的条目从未被读取——报告运行期间出现的条目会被后续报告覆盖，但缺少概念 ID 的条目在获得 ID 之前不会被覆盖。',
       loadCauseDuplicateIds:

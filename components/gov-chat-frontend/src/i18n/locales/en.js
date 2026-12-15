@@ -4474,7 +4474,7 @@ export default {
       loading: 'Checking the repository…',
       loadFailed: 'Could not load the validation report.',
       loadPartial: 'The validation report did not cover every row of the repository — some rows were never checked.',
-      loadGrade: 'It covered {covered} of {eligible} row(s). {cause}',
+      loadGrade: 'It covered {covered} of {eligible} row(s).',
       loadCauseRowsMissing:
         'Some eligible rows were never read — a row that appeared while the report was running is covered by a later report, but a row whose concept id is missing stays uncovered until it is given one.',
       loadCauseDuplicateIds:

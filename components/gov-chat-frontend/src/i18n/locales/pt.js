@@ -3212,7 +3212,7 @@ export default {
       loadFailed: 'Não foi possível carregar o relatório de validação.',
       loadPartial:
         'O relatório de validação não cobriu todas as linhas do repositório — algumas linhas nunca foram verificadas.',
-      loadGrade: 'Cobre {covered} das {eligible} linha(s). {cause}',
+      loadGrade: 'Cobre {covered} das {eligible} linha(s).',
       loadCauseRowsMissing:
         'Algumas linhas elegíveis nunca foram lidas — uma linha que apareceu durante o relatório será coberta por um relatório posterior, mas uma linha sem id de conceito fica descoberta até receber um.',
       loadCauseDuplicateIds:

@@ -3196,7 +3196,7 @@ export default {
       loading: 'Checking the repository…',
       loadFailed: 'Tidak dapat memuat laporan validasi.',
       loadPartial: 'Laporan validasi tidak mencakup setiap baris repositori — sebagian baris tidak pernah diperiksa.',
-      loadGrade: 'Menutupi {covered} dari {eligible} baris. {cause}',
+      loadGrade: 'Menutupi {covered} dari {eligible} baris.',
       loadCauseRowsMissing:
         'Sebagian baris yang layak tidak pernah dibaca — baris yang muncul saat laporan sedang berjalan akan dicakup laporan berikutnya, tetapi baris tanpa id konsep tetap tidak tercakup sampai diberi satu.',
       loadCauseDuplicateIds:

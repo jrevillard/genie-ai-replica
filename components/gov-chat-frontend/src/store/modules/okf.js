@@ -1074,6 +1074,11 @@ const actions = {
       // pass: the pass after the last poll still examines it, so a job that
       // finishes on poll #150 is read as done (or as its terminal failure)
       // instead of falling through to the timeout.
+      // This loop is deliberately NOT the shared pollJob loop
+      // (services/pollJob.js): pollJob tolerates ANY error for a miss
+      // budget, while this scan must rethrow every rejection except the
+      // controller's typed job-not-found 404, and its budget counts polls
+      // rather than wall clock.
       for (let i = 0; ; i += 1) {
         if (job.status === 'done') {
           wait.complete();
@@ -1092,9 +1097,8 @@ const actions = {
         }
         if (i >= 150) break;
         await new Promise((r) => setTimeout(r, 400));
-        let polled = null;
         try {
-          polled = await repoOkfService.dedupPoll(repoId, start.job_id);
+          job = await repoOkfService.dedupPoll(repoId, start.job_id);
         } catch (err) {
           // Only the controller's own "no such job yet" answer is the
           // transient "not visible yet" case: the typed DEDUP_JOB_NOT_FOUND
@@ -1102,12 +1106,11 @@ const actions = {
           // misroute, a 500 — ends the scan at once. Both error shapes are
           // read: the httpService envelope (`status` / `data`) and axios's
           // own error (`response.status` / `response.data`).
-          const status = err && (err.status || (err.response && err.response.status));
-          const body = err && (err.data || (err.response && err.response.data));
+          const status = err?.status || err?.response?.status;
+          const body = err?.data || err?.response?.data;
           if (status !== 404 || !body || body.error !== 'DEDUP_JOB_NOT_FOUND') throw err;
           continue;
         }
-        job = polled;
         if (!job) {
           wait.fail('dedup job vanished');
           return { ok: false, code: 'DEDUP_FAILED', message: 'job vanished' };

@@ -902,14 +902,16 @@ export default {
       const eligible = this.report?.rows_eligible;
       const missed = this.report?.rows_missed;
       const loaded = this.report?.rows_loaded;
-      if (!Number.isInteger(loaded) || !Number.isInteger(eligible) || !Number.isInteger(missed)) {
-        return this.loadPartialCause;
-      }
-      return this.translate('okf.validation.loadGrade', 'It covered {covered} of {eligible} row(s). {cause}')
-        .replace('{covered}', String(this.rowsCovered))
-        .replace('{eligible}', String(eligible))
-        .replace('{cause}', this.loadPartialCause)
-        .trim();
+      const coverage =
+        Number.isInteger(loaded) && Number.isInteger(eligible) && Number.isInteger(missed)
+          ? this.translate('okf.validation.loadGrade', 'It covered {covered} of {eligible} row(s).')
+              .replace('{covered}', String(this.rowsCovered))
+              .replace('{eligible}', String(eligible))
+          : '';
+      // The cause is its own sentence, joined only when both halves exist:
+      // no locale carries the join, and none is left with a dangling
+      // separator when the report states no cause.
+      return [coverage, this.loadPartialCause].filter(Boolean).join(' ');
     },
     // #2713 — WHY the load was partial. The server names the cause
     // ('rows_missing' — an eligible row the walk never read: one that

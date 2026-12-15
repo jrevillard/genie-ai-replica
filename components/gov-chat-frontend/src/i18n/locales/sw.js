@@ -3194,7 +3194,7 @@ export default {
       loadFailed: 'Haikuweza kupakia ripoti ya uthibitishaji.',
       loadPartial:
         'Ripoti ya uthibitishaji haikufikilia kila mstari wa kumbukumbu — baadhi ya mistari hawakughaguliwa kamwe.',
-      loadGrade: 'Imefunika mistari {covered} kati ya {eligible}. {cause}',
+      loadGrade: 'Imefunika mistari {covered} kati ya {eligible}.',
       loadCauseRowsMissing:
         'Baadhi ya mistari inayostahili haikusiliwi — mstari uliojitokeza wakati ripoti ilikuwa ikiendeshwa utafunikwa na ripoti inayofuata, lakini mstari usio na kitambulisho cha kihusu unabaki bila kufunikwa hadi utakapopewa kimoja.',
       loadCauseDuplicateIds:

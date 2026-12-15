@@ -3218,7 +3218,7 @@ export default {
       loadFailed: 'No se pudo cargar el informe de validación.',
       loadPartial:
         'El informe de validación no cubrió todas las filas del repositorio: algunas filas nunca se comprobaron.',
-      loadGrade: 'Cubrió {covered} de las {eligible} fila(s). {cause}',
+      loadGrade: 'Cubrió {covered} de las {eligible} fila(s).',
       loadCauseRowsMissing:
         'Algunas filas elegibles nunca se leyeron — una fila que apareció durante el informe la cubrirá un informe posterior, pero una fila sin id de concepto sigue sin cubrir hasta que se le asigne uno.',
       loadCauseDuplicateIds:

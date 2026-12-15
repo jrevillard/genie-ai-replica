@@ -3228,7 +3228,7 @@ export default {
       loadFailed: 'Impossible de charger le rapport de validation.',
       loadPartial:
         "Le rapport de validation n'a pas couvert chaque ligne du dépôt — certaines lignes n'ont jamais été vérifiées.",
-      loadGrade: 'Il couvre {covered} ligne(s) sur les {eligible}. {cause}',
+      loadGrade: 'Il couvre {covered} ligne(s) sur les {eligible}.',
       loadCauseRowsMissing:
         "Certaines lignes éligibles n'ont jamais été lues — une ligne apparue pendant l'exécution du rapport sera couverte par un rapport ultérieur, mais une ligne dont l'identifiant de concept manque reste non couverte jusqu'à ce qu'il lui en soit attribué un.",
       loadCauseDuplicateIds:

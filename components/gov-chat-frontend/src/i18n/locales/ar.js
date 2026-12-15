@@ -3143,7 +3143,7 @@ export default {
       loading: 'جارٍ فحص المستودع…',
       loadFailed: 'تعذر تحميل تقرير التحقق.',
       loadPartial: 'لم يغطي تقرير التحقق كل صفوف المستودع — بعض الصفوف لم تُفحص قط.',
-      loadGrade: 'غطّى {covered} صفًا من أصل {eligible} صفًا. {cause}',
+      loadGrade: 'غطّى {covered} صفًا من أصل {eligible} صفًا.',
       loadCauseRowsMissing:
         'لم تُقرأ بعض الصفوف المؤهلة إطلاقًا — الصف الذي ظهر أثناء تشغيل التقرير يغطيه تقرير لاحق، أما الصف الذي ينقصه معرّف المفهوم فيبقى غير مغطى حتى يُمنح معرّفًا.',
       loadCauseDuplicateIds:

@@ -55,7 +55,7 @@ from capabilities.contract import (
     SourceRef,
     TransientError,
     WebSearchPort,
-    byte_truncate,
+    truncated_result,
 )
 from preparation.detection import detect_language
 from preparation.prepare import QueryPreparer
@@ -541,15 +541,15 @@ def _make_mcp_executor(
                     # payload is parsed JSON — so the consume happens at
                     # the one success point this call has.)
                     del siblings[0]
-        # The clamp rides ``contract.byte_truncate`` — the same
-        # bytes-in-message discipline as the web adapter (the loop puts
+        # The clamp rides the contract's truncation envelope — the same
+        # bytes-in-message discipline as every executor (the loop puts
         # ``json.dumps(result)`` into the tool message verbatim, so an
         # unclamped payload would ride past the evidence budget the run
         # reserved). The envelope flip marks the truncation honestly.
         serialized = json.dumps(payload)
         if len(serialized.encode("utf-8")) <= budget.max_result_bytes:
             return payload
-        return {"payload": byte_truncate(serialized, budget.max_result_bytes), "truncated": True}
+        return truncated_result(serialized, budget)
 
     return execute
 
@@ -819,7 +819,7 @@ def _make_runfs_executor(operation, budget: OperationBudget):
         if len(encoded.encode("utf-8")) > budget.max_result_bytes:
             # The MCP executor's exact clamp shape — one truncation
             # envelope across the sources, never a second one.
-            return {"payload": byte_truncate(encoded, budget.max_result_bytes), "truncated": True}
+            return truncated_result(encoded, budget)
         return result
 
     return execute

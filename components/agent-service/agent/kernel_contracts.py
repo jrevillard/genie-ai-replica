@@ -27,6 +27,7 @@ from capabilities.contract import (
     OperationBudget,
     TransientError,
     byte_truncate,
+    truncated_result,
 )
 from preparation.prepare import QueryPreparer
 
@@ -217,4 +218,5 @@ __all__ = [
     "TransientError",
     "UnregisteredToolError",
     "byte_truncate",
+    "truncated_result",
 ]

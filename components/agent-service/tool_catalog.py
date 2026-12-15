@@ -377,20 +377,20 @@ def load_catalog(
     # absence, never a pack's entry serving it in its place). A name
     # declared TWICE IN ONE document is the startup error it always was:
     # a duplicate exposed name is an ambiguity the model would see.
-    for entry_location, document, _owner in documents:
-        names = [entry.name for entry in document.tools]
-        duplicated = sorted({name for name in names if names.count(name) > 1})
-        if duplicated:
-            raise CatalogError(
-                f"the tool catalog {entry_location} declares {duplicated[0]!r} twice: "
-                f"a duplicate exposed name is a startup error"
-            )
-
     seen: dict[str, Path] = {}
     usable: list[CatalogEntry] = []
     declared = declarations if declarations is not None else {}
     for entry_location, document, owner in documents:
+        doc_seen: set[str] = set()
         for entry in document.tools:
+            if entry.name in doc_seen:
+                # The name twice in ONE document: an ambiguity the model
+                # would see.
+                raise CatalogError(
+                    f"the tool catalog {entry_location} declares {entry.name!r} twice: "
+                    f"a duplicate exposed name is a startup error"
+                )
+            doc_seen.add(entry.name)
             if entry.name in seen:
                 # The name is already declared: the declaration read
                 # FIRST decides it (the deployment's document is read

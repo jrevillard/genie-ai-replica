@@ -21,7 +21,7 @@ from agent.kernel_contracts import (
     ToolDefinition,
     ToolExecutor,
     ToolSourceContext,
-    byte_truncate,
+    truncated_result,
 )
 
 from .pii_scan import PiiScanPort
@@ -133,9 +133,9 @@ class PiiToolSource:
             result = {"redacted_text": redacted[0]}
             encoded = json.dumps(result, ensure_ascii=False)
             if len(encoded.encode("utf-8")) > self._budget.max_result_bytes:
-                # The MCP executor's exact clamp shape — one truncation
-                # envelope across the sources, never a second one.
-                return {"payload": byte_truncate(encoded, self._budget.max_result_bytes), "truncated": True}
+                # The siblings' exact clamp shape — ONE truncation envelope
+                # across the sources, never a second one.
+                return truncated_result(encoded, self._budget)
             return result
 
         return execute

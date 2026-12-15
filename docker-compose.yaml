@@ -1829,13 +1829,14 @@ services:
       - AGENT_WEB_SEARCH_ENABLED=${AGENT_WEB_SEARCH_ENABLED:-}
       - AGENT_SEARXNG_URL=${AGENT_SEARXNG_URL:-}
       - PII_SERVICE_URL=${PII_SERVICE_URL:-}
-      # The sidecar's own replica gate, mirrored to the agent: the pack's
-      # tool reads it (the pii-service above runs with the same chain the
-      # agent's gate mirrors), so an EXPLICIT
-      # PII_SERVICE_ENABLED=0 parks the sidecar and the agent's redaction
-      # pack with it — the URL alone can never declare a service that is
-      # not there.
-      - PII_SERVICE_ENABLED=${PII_SERVICE_ENABLED:-}
+      # The sidecar's own replica gate, forwarded RESOLVED to the agent:
+      # the pack's tool reads the same word the pii-service above runs on,
+      # so the two can never disagree about whether the service is there.
+      # An EXPLICIT PII_SERVICE_ENABLED=0 parks the sidecar and the
+      # agent's redaction pack with it — the URL alone can never declare a
+      # service that is not there. The chart renders no such row (#2772):
+      # there the agent's gate falls back to the two consumer flags.
+      - PII_SERVICE_ENABLED=${PII_SERVICE_ENABLED:-${OKF_ENABLED:-${AGENT_WEB_SEARCH_ENABLED:-0}}}
       # The MCP server knobs — ONE per server the catalog's mcp entries
       # name, derived from the entry's `server` field
       # (AGENT_MCP_SERVER_<SERVER>_URL). Unset or blank = the server is not

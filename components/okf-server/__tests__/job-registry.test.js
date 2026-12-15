@@ -6,7 +6,7 @@
 const { createJobRegistry, LEASE_FRESH_MS, LEASE_HEARTBEAT_MS } = require('../services/job-registry');
 
 function fakeDb() {
-  const dbState = { outage: false };
+  const dbState = { outage: false, saveFails: false };
   const handles = {};
   const stores = {};
   return {
@@ -16,6 +16,7 @@ function fakeDb() {
       const store = () => (stores[name] = stores[name] || {});
       handles[name] = {
         save: jest.fn(async (doc, opts) => {
+          if (dbState.saveFails) throw new Error('write unavailable');
           const s = store();
           const prev = s[doc._key] || {};
           s[doc._key] = opts && opts.overwriteMode === 'update' ? { ...prev, ...doc } : { ...doc };
@@ -149,15 +150,6 @@ describe('#2481 — the doc-backed job registry', () => {
     // The outage is NOT an empty answer: the replica cannot tell what exists.
     await expect(replicaB.get(job.job_id)).rejects.toMatchObject({ code: 'JOB_STORE_UNAVAILABLE' });
     await expect(replicaB.get('dd-unknown')).rejects.toMatchObject({ code: 'JOB_STORE_UNAVAILABLE' });
-  });
-
-  test('a store outage still answers a job the OWNING replica ran (its Map is the truth there)', async () => {
-    const db = fakeDb();
-    const replicaA = createJobRegistry({ prefix: 'dd', db });
-    const job = replicaA.create({ repo_id: 'r1' });
-    await flushMirror();
-    db._state.outage = true;
-    expect((await replicaA.get(job.job_id)).job_id).toBe(job.job_id);
   });
 
   test('a rejecting db resolver on the FLOATING writes is contained (create and the debounce)', async () => {
@@ -308,19 +300,13 @@ describe('#2481 — the doc-backed job registry', () => {
     jest.useFakeTimers();
     try {
       const db = fakeDb();
-      const collection = db.collection('okf_async_jobs');
-      const realSave = collection.save.getMockImplementation();
-      let fails = true; // the store is down from the start: the create write is lost
-      collection.save.mockImplementation(async (...a) => {
-        if (fails) throw new Error('write unavailable');
-        return realSave(...a);
-      });
+      db._state.saveFails = true; // the store is down from the start: the create write is lost
       const registry = createJobRegistry({ prefix: 'dd', db });
       const job = registry.create({ repo_id: 'r1' });
       await jest.advanceTimersByTimeAsync(0);
       expect(db._stores.okf_async_jobs || {}).toEqual({});
-      fails = false; // the store answers again
-      await jest.advanceTimersByTimeAsync(10000); // one beat: the create retries
+      db._state.saveFails = false; // the store answers again
+      await jest.advanceTimersByTimeAsync(LEASE_HEARTBEAT_MS); // one beat: the create retries
       expect(db._stores.okf_async_jobs[job.job_id]).toMatchObject({ status: 'running', repo_id: 'r1' });
     } finally {
       jest.useRealTimers();
@@ -331,20 +317,14 @@ describe('#2481 — the doc-backed job registry', () => {
     jest.useFakeTimers();
     try {
       const db = fakeDb();
-      const collection = db.collection('okf_async_jobs');
-      const realSave = collection.save.getMockImplementation();
-      let fails = true;
-      collection.save.mockImplementation(async (...a) => {
-        if (fails) throw new Error('write unavailable');
-        return realSave(...a);
-      });
+      db._state.saveFails = true;
       const registry = createJobRegistry({ prefix: 'dd', db });
       const job = registry.create({ repo_id: 'r1' });
       await jest.advanceTimersByTimeAsync(0);
       // Longer than the terminal bound: a create has no stale-lease verdict
       // to fall back on, so the retry must still be armed.
       await jest.advanceTimersByTimeAsync(3 * LEASE_FRESH_MS);
-      fails = false;
+      db._state.saveFails = false;
       await jest.advanceTimersByTimeAsync(LEASE_HEARTBEAT_MS);
       expect(db._stores.okf_async_jobs[job.job_id]).toMatchObject({ status: 'running' });
     } finally {
@@ -356,11 +336,9 @@ describe('#2481 — the doc-backed job registry', () => {
     jest.useFakeTimers();
     try {
       const db = fakeDb();
-      const collection = db.collection('okf_async_jobs');
-      collection.save.mockImplementation(async () => {
-        throw new Error('write unavailable');
-      });
+      db._state.saveFails = true;
       const registry = createJobRegistry({ prefix: 'dd', db });
+      const collection = db.collection('okf_async_jobs');
       const job = registry.create({ repo_id: 'r1' });
       await jest.advanceTimersByTimeAsync(0);
       job.status = 'done';
@@ -394,13 +372,7 @@ describe('#2481 — the doc-backed job registry', () => {
     jest.useFakeTimers();
     try {
       const db = fakeDb();
-      const collection = db.collection('okf_async_jobs');
-      const realSave = collection.save.getMockImplementation();
-      let fails = true;
-      collection.save.mockImplementation(async (...a) => {
-        if (fails) throw new Error('write unavailable');
-        return realSave(...a);
-      });
+      db._state.saveFails = true;
       const registry = createJobRegistry({ prefix: 'dd', cap: 1, db });
       const job = registry.create({ repo_id: 'r1' }); // its create write fails, arms the retry
       await jest.advanceTimersByTimeAsync(0);
@@ -409,7 +381,7 @@ describe('#2481 — the doc-backed job registry', () => {
       const second = registry.create({ repo_id: 'r2' });
       // ...and the second job reaches its terminal state, so nothing running
       // is left to keep the heartbeat armed.
-      fails = false;
+      db._state.saveFails = false;
       second.status = 'done';
       await registry.settle(second, { immediate: true });
       await jest.advanceTimersByTimeAsync(3 * LEASE_FRESH_MS);

@@ -148,10 +148,7 @@ function createJobRegistry({ prefix, cap = 100, db = null }) {
     // stale-lease verdict would report a successfully finished job as failed.
     // A retry counts as a beat spent whatever this beat's outcome: the bound is
     // on ATTEMPTS, so a run of failures cannot extend the lease past it.
-    // Infinity is a deliberate bound of its own: a job whose doc never landed
-    // has no lease that can go stale, so its create write is retried while the
-    // job is still running (#2789) rather than abandoned at the lease-window
-    // count, which would restore the invisible-job window for any longer outage.
+    // Infinity (a create's bound, see create()) never runs out.
     for (const [id, left] of unmirrored) {
       const job = jobs.get(id);
       // The cap pruned the job: nothing is left to mirror, and an entry kept

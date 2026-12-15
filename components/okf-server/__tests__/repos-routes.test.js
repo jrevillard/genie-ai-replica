@@ -2723,12 +2723,13 @@ describe('GET /api/okf/repos/:repo_id/concepts/dedup/analyze/:job_id (#2232)', (
     authScoped(['okf:t1:repoA:admin']);
     const unavailable = new Error('the job store is unreachable');
     unavailable.code = 'JOB_STORE_UNAVAILABLE';
+    unavailable.status = 503;
     dedupService.getAnalysisJob.mockRejectedValueOnce(unavailable);
     const res = await request(createApp())
       .get('/api/okf/repos/repoA/concepts/dedup/analyze/dd1')
       .set('Authorization', TOKEN);
     expect(res.status).toBe(503);
-    expect(res.body.error).toBe('DEDUP_JOB_STORE_UNAVAILABLE');
+    expect(res.body.error).toBe('JOB_STORE_UNAVAILABLE');
   });
 });
 

@@ -535,6 +535,32 @@ describe('okf store — editor actions (Story #978)', () => {
       expect(mockDedupPoll).toHaveBeenCalledTimes(1);
     });
 
+    it('ends the scan at once on a 404 that is not the controller job-not-found code', async () => {
+      // A 404 is "not visible yet" only when the controller answered its
+      // typed DEDUP_JOB_NOT_FOUND; a 404 for a missing route or a misroute
+      // is a real failure and must end the scan at once.
+      mockDedupAnalyze.mockResolvedValue({ job_id: 'dd9', status: 'running' });
+      mockDedupPoll.mockRejectedValueOnce({ status: 404, data: { message: 'Not Found' }, message: 'Not Found' });
+      const store = buildStore();
+      const result = await store.dispatch('okf/dedupAnalyze', { repoId: 'r-1' });
+      expect(result).toMatchObject({ ok: false, code: 'DEDUP_FAILED', message: 'Not Found' });
+      expect(mockDedupPoll).toHaveBeenCalledTimes(1);
+    });
+
+    it('reads the axios-shaped 404 and its typed code as not ready', async () => {
+      mockDedupAnalyze.mockResolvedValue({ job_id: 'dd10', status: 'running' });
+      mockDedupPoll
+        .mockRejectedValueOnce({
+          response: { status: 404, data: { error: 'DEDUP_JOB_NOT_FOUND' } },
+          message: 'Request failed with status code 404'
+        })
+        .mockResolvedValueOnce({ job_id: 'dd10', status: 'done', result: { groups: [] } });
+      const store = buildStore();
+      const result = await store.dispatch('okf/dedupAnalyze', { repoId: 'r-1' });
+      expect(result).toMatchObject({ ok: true });
+      expect(mockDedupPoll).toHaveBeenCalledTimes(2);
+    });
+
     it('falls back to a generic message when a failed job carries no error', async () => {
       mockDedupAnalyze.mockResolvedValue({ job_id: 'dd8', status: 'running' });
       mockDedupPoll.mockResolvedValueOnce({ job_id: 'dd8', status: 'failed' });

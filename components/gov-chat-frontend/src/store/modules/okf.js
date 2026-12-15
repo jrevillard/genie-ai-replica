@@ -1076,7 +1076,10 @@ const actions = {
         }
         // 'failed' is the shared registry's terminal verdict for a job whose
         // owner replica died (the lease went stale) — the same terminal state
-        // as the service's own 'error'.
+        // as the service's own 'error'. The registry reaches that verdict
+        // only after the dead owner's lease has gone stale (60 s), so the
+        // loop's own timeout usually wins the race; when a poll does read
+        // the verdict, the scan ends on it like 'error'.
         if (job.status === 'error' || job.status === 'failed') {
           const error = job.error || 'dedup analysis failed';
           wait.fail(error);
@@ -1087,7 +1090,15 @@ const actions = {
         try {
           polled = await repoOkfService.dedupPoll(repoId, start.job_id);
         } catch (err) {
-          if (!err || err.status !== 404) throw err;
+          // Only the controller's own "no such job yet" answer is the
+          // transient "not visible yet" case: the typed DEDUP_JOB_NOT_FOUND
+          // 404. Any other failure — a 404 for a missing route or a
+          // misroute, a 500 — ends the scan at once. Both error shapes are
+          // read: the httpService envelope (`status` / `data`) and axios's
+          // own error (`response.status` / `response.data`).
+          const status = err && (err.status || (err.response && err.response.status));
+          const body = err && (err.data || (err.response && err.response.data));
+          if (status !== 404 || !body || body.error !== 'DEDUP_JOB_NOT_FOUND') throw err;
           continue;
         }
         job = polled;

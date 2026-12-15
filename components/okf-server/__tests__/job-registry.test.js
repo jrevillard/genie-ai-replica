@@ -332,22 +332,21 @@ describe('#2481 — the doc-backed job registry', () => {
     }
   });
 
-  test('the create retry stops once the job reaches its terminal state (#2789)', async () => {
+  test('the terminal settle replaces the create retry with its bounded one: the heartbeat disarms once it is spent (#2789)', async () => {
     jest.useFakeTimers();
     try {
       const db = fakeDb();
       db._state.saveFails = true;
       const registry = createJobRegistry({ prefix: 'dd', db });
-      const collection = db.collection('okf_async_jobs');
       const job = registry.create({ repo_id: 'r1' });
       await jest.advanceTimersByTimeAsync(0);
       job.status = 'done';
-      await registry.settle(job, { immediate: true }); // terminal write also fails, arms its own retry
-      const before = collection.save.mock.calls.length;
-      // Both retries are still armed while the store is down; they end when
-      // the terminal bound is spent, never earlier.
-      await jest.advanceTimersByTimeAsync(10 * LEASE_HEARTBEAT_MS);
-      expect(collection.save.mock.calls.length).toBeGreaterThan(before);
+      await registry.settle(job, { immediate: true }); // terminal write fails too
+      // One beat past the terminal bound: an unbounded create retry still held
+      // here would keep the heartbeat armed for the process lifetime.
+      const bound = Math.ceil(LEASE_FRESH_MS / LEASE_HEARTBEAT_MS);
+      await jest.advanceTimersByTimeAsync((bound + 1) * LEASE_HEARTBEAT_MS);
+      expect(jest.getTimerCount()).toBe(0);
     } finally {
       jest.useRealTimers();
     }

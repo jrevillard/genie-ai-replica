@@ -13,7 +13,13 @@
 // These tests pin both directions: the forms that must agree, and the forms
 // that must differ.
 
-const { canonicalClauseSet, leasePredicate, wholeFilter } = require('./lease-predicate');
+const {
+  canonicalClauseSet,
+  legLocator,
+  leasePredicate,
+  requireCandidateFilter,
+  wholeFilter
+} = require('./lease-predicate');
 
 describe('the canonical form of a lease-bearing clause set', () => {
   test('a parenthesised disjunction states the same form as a bare one', () => {
@@ -168,5 +174,166 @@ describe('the canonical form of a lease-bearing clause set', () => {
     expect(leasePredicate("FILTER r.`a'b` == 1 && d.liveness == null", 'd.liveness')).not.toBe(null);
     expect(leasePredicate('FILTER r.`foo-d.liveness` == null', 'd.liveness')).toBe(null);
     expect(leasePredicate('FILTER r.`x\\`y` == 1 && d.liveness == null', 'd.liveness')).not.toBe(null);
+  });
+
+  // #2764: the lease guard is routed per GUARD OCCURRENCE, not per clause.
+  // A clause that states the candidate guard AND the lease guard is one
+  // clause; excluding it as a whole drops the candidate guard too, and the
+  // candidate comparison then refuses a statement that states the contract.
+  test('a clause stating both the candidate and the lease guard is routed per guard', () => {
+    const candidate = (statement, expected) => () =>
+      requireCandidateFilter(statement, expected, 'boot sweep', 'd.liveness');
+    const both = "FOR d IN c FILTER d.status == 'running' && d.liveness == null RETURN d";
+    expect(candidate(both, "FILTER d.status == 'running'")).not.toThrow();
+    expect(candidate(both, 'FILTER d.liveness == null')).toThrow(/no longer states the candidate filter/);
+    // The lease guard inside the mixed clause still belongs to the lease
+    // predicate: it is exempted from the candidate AND pinned as lease.
+    expect(leasePredicate("FILTER d.status == 'running' && d.liveness == null", 'd.liveness')).toBe(
+      'd.liveness == null'
+    );
+    // A group holding no disjunction is a conjunction like any other: its
+    // guards are routed, not the group as a whole.
+    expect(
+      candidate(
+        `FOR d IN c FILTER (d.status == 'running' && d.liveness == null) RETURN d`,
+        "FILTER d.status == 'running'"
+      )
+    ).not.toThrow();
+    expect(leasePredicate('FILTER d.a == 1 && (d.liveness == null && d.c == 3)', 'd.liveness')).toBe(
+      'd.liveness == null'
+    );
+    // The refusing direction of the same descent: the lease guard is not a
+    // candidate, so a group routed as a whole would wrongly accept it.
+    expect(
+      candidate(`FOR d IN c FILTER (d.status == 'running' && d.liveness == null) RETURN d`, 'FILTER d.liveness == null')
+    ).toThrow(/no longer states the candidate filter/);
+    // A disjunctive group stays one atom: its conjunction is not an
+    // independent guard (`A && B || C` does not state A on the C branch).
+    expect(leasePredicate('FILTER (d.liveness == null && d.a == 1 || d.b == 2)', 'd.liveness')).toBe(
+      '(d.a == 1 && d.liveness == null || d.b == 2)'
+    );
+  });
+
+  // The AND keyword spells the same conjunction as `&&`, in either case.
+  test.each(['AND', 'and'])('the %s keyword states the same conjunction', (operator) => {
+    expect(() =>
+      requireCandidateFilter(
+        `FOR d IN c FILTER d.status == 'running' ${operator} d.liveness == null RETURN d`,
+        "FILTER d.status == 'running'",
+        'boot sweep',
+        'd.liveness'
+      )
+    ).not.toThrow();
+    // The lease side is routed too: a keyword read as a disjunction would
+    // keep the two guards in one atom.
+    expect(leasePredicate(`FILTER d.status == 'running' ${operator} d.liveness == null`, 'd.liveness')).toBe(
+      'd.liveness == null'
+    );
+  });
+
+  // The per-guard routing must not accept a MIXED statement: `&&` binds
+  // tighter than `||`, so `A && B || C` does not state A on the C branch,
+  // and a clause holding a top-level disjunction is routed whole.
+  test('a clause mixing conjunction and disjunction is not split into independent guards', () => {
+    const mixed = "FOR d IN c FILTER d.status == 'running' && d.liveness == null || d.liveness.at <= @s RETURN d";
+    expect(() => requireCandidateFilter(mixed, "FILTER d.status == 'running'", 'boot sweep', 'd.liveness')).toThrow(
+      /no longer states the candidate filter/
+    );
+    // Routed whole: the status guard stays attached to the lease guard, so
+    // the lease predicate is the WHOLE clause, not the lease disjunct alone.
+    expect(leasePredicate(mixed, 'd.liveness')).toBe(
+      "(d.liveness == null && d.status == 'running' || d.liveness.at <= @s)"
+    );
+  });
+
+  // #2765: the kind is a VALUE interpolated into a regular expression; a
+  // kind holding a metacharacter must match itself only, not be a pattern.
+  test('the leg locator matches the kind literally', () => {
+    const locator = legLocator('ragas.run');
+    expect(locator.test("FOR d IN c FILTER d.kind == 'ragas.run' && d.status == 'running' RETURN d")).toBe(true);
+    expect(locator.test("FOR d IN c FILTER d.kind == 'ragasXrun' && d.status == 'running' RETURN d")).toBe(false);
+    const plus = legLocator('a+b');
+    expect(plus.test("FILTER d.kind == 'a+b' && d.status == 'running'")).toBe(true);
+    expect(plus.test("FILTER d.kind == 'aab' && d.status == 'running'")).toBe(false);
+  });
+
+  // #2780 defect 1: the clause scanners read a nested region (brackets,
+  // braces, an AQL inline filter) as top level when they track only
+  // parentheses.
+  test('a nested bracket or brace region is not top level', () => {
+    expect(wholeFilter('FOR d IN c FILTER d.items[* FILTER CURRENT.x == 1] RETURN d')).toBe(
+      'd.items[* FILTER CURRENT.x == 1]'
+    );
+    expect(wholeFilter('FILTER d.obj == { a: 1 || b: 2 } && d.x == 1')).toBe('d.obj == { a: 1 || b: 2 } && d.x == 1');
+    expect(wholeFilter('FILTER d.arr[0 || 1] == 1 && d.x == 1')).toBe('d.arr[0 || 1] == 1 && d.x == 1');
+  });
+
+  // #2780 defect 2: a lease-field mention inside a subquery belongs to the
+  // subquery's scope, not to the clause that carries it.
+  test('a lease field named inside a subquery does not make the clause a lease clause', () => {
+    expect(
+      leasePredicate(
+        'FILTER LENGTH(FOR m IN y FILTER m.conversion_liveness != null RETURN m) == 0',
+        'conversion_liveness'
+      )
+    ).toBe(null);
+    expect(
+      leasePredicate(
+        'FILTER d.liveness == null && LENGTH(FOR m IN y FILTER m.liveness != null RETURN m) == 0',
+        'liveness'
+      )
+    ).toBe('d.liveness == null');
+    // AQL keywords are case-insensitive, and an inline filter's bracket
+    // region has a scope of its own too.
+    expect(leasePredicate('FILTER LENGTH((for m in y FILTER m.liveness != null RETURN m)) == 0', 'liveness')).toBe(
+      null
+    );
+    expect(leasePredicate('FILTER LENGTH(d.items[* FILTER CURRENT.liveness != null]) == 0', 'liveness')).toBe(null);
+    expect(
+      leasePredicate('FILTER LENGTH((WITH y FOR m IN y FILTER m.liveness != null RETURN m)) == 0', 'liveness')
+    ).toBe(null);
+    expect(leasePredicate('FILTER LENGTH([FOR m IN y FILTER m.liveness != null RETURN m]) == 0', 'liveness')).toBe(
+      null
+    );
+    expect(leasePredicate('FILTER LENGTH(d.items[** FILTER CURRENT.liveness != null]) == 0', 'liveness')).toBe(null);
+    expect(leasePredicate('FILTER LENGTH([LET m = 1 RETURN m.liveness]) == 0', 'liveness')).toBe(null);
+    expect(
+      leasePredicate('FILTER LENGTH([WITH y FOR m IN y FILTER m.liveness != null RETURN m]) == 0', 'liveness')
+    ).toBe(null);
+    // The optional expansion (`?`) and a leading comment are read too.
+    expect(leasePredicate('FILTER LENGTH(d.items[? FILTER CURRENT.liveness != null]) == 0', 'liveness')).toBe(null);
+    expect(
+      leasePredicate('FILTER LENGTH((/* q */ FOR m IN y FILTER m.liveness != null RETURN m)) == 0', 'liveness')
+    ).toBe(null);
+    // A subquery that is a bare conjunct keeps its scope: peeling its
+    // parentheses would read its mention as the clause's own.
+    expect(
+      leasePredicate(
+        'FOR d IN c FILTER d.liveness == null && (FOR m IN y FILTER m.liveness != null RETURN m) RETURN d',
+        'liveness'
+      )
+    ).toBe('d.liveness == null');
+    // The layers are peeled one at a time: a redundant pair around the
+    // subquery does not hide its scope.
+    expect(
+      leasePredicate(
+        'FOR d IN c FILTER d.liveness == null && ((FOR m IN y FILTER m.liveness != null RETURN m)) RETURN d',
+        'liveness'
+      )
+    ).toBe('d.liveness == null');
+    // An atom that merely ENDS with a parenthesis is not a group: its own
+    // field mention is the clause's.
+    expect(leasePredicate('FOR d IN c FILTER d.liveness == TO_STRING(x) RETURN d', 'd.liveness')).toBe(
+      'd.liveness == TO_STRING(x)'
+    );
+  });
+
+  // The other side of the scope rule: a mere GROUP, an array index and an
+  // object literal state the same scope as the text around them, so a
+  // mention inside one still names the field.
+  test('a lease field named inside a mere group or literal still counts', () => {
+    expect(leasePredicate('FILTER (d.liveness == null)', 'd.liveness')).toBe('d.liveness == null');
+    expect(leasePredicate('FILTER { k: d.liveness } == 1', 'd.liveness')).toBe('{ k: d.liveness } == 1');
+    expect(leasePredicate('FILTER d.arr[d.liveness] == 1', 'd.liveness')).toBe('d.arr[d.liveness] == 1');
   });
 });

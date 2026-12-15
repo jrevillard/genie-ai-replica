@@ -1523,7 +1523,14 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
         // restore source; judge is the resolved judge that actually
         // generated the suite (the fidelity record).
         judge_pick: { config_key: opts.judge_config_key || null, model: opts.judge_model || null },
-        judge: modelConfigService.judgeFidelity(effectiveJudge),
+        // The judge that ACTUALLY generated the suite: the sidecar's own
+        // answer, read back from its run record (#2710) — when the sidecar
+        // judged with a DISCOVERED model, the deployment's spelling is not
+        // the model that judged.
+        judge: modelConfigService.judgeFidelity(
+          effectiveJudge,
+          firstGen && firstGen.generator ? firstGen.generator.model : null
+        ),
         repos: repos.map((r) => ({ id: r.repo_id || r._key, name: r.name })),
         // #2061 phase 3 (E-7): the CONTEXT SNAPSHOT this suite was minted
         // for — the snapshot, never a reference alone. Absent on a suite
@@ -2120,7 +2127,9 @@ async function rescoreRun(repoId, suiteKey, runKey, opts = {}, ctx = {}) {
   });
   const done = (async () => {
     try {
-      await runJudgePhase({
+      // The sidecar's answer comes back with the evaluation: it names the
+      // judge that actually re-scored (#2710).
+      const { evaluation } = await runJudgePhase({
         db,
         repoId,
         suiteKey,
@@ -2153,7 +2162,7 @@ async function rescoreRun(repoId, suiteKey, runKey, opts = {}, ctx = {}) {
       const measuredRows = Object.keys(summary.coverage || {}).length
         ? Math.max(0, ...Object.values(summary.coverage).map((c) => Number(c && c.scored) || 0))
         : 0;
-      const judgeFid = modelConfigService.judgeFidelity(effectiveJudge);
+      const judgeFid = modelConfigService.judgeFidelity(effectiveJudge, evaluation && evaluation.model);
       const newDoc = {
         _key: newRunKey,
         repo_id: repoId,
@@ -3151,7 +3160,10 @@ async function runSuite(repoId, suiteKey, opts = {}) {
                 source: process.env.CHATQNA_SYSTEM_PROMPT ? 'CHATQNA_SYSTEM_PROMPT' : 'builtin-default'
               },
           judge: {
-            ...modelConfigService.judgeFidelity(effectiveJudge),
+            // The sidecar's own answer names the judge that scored THIS
+            // run (#2710): under discovery the deployment's spelling is not
+            // the model that judged, and the record said otherwise.
+            ...modelConfigService.judgeFidelity(effectiveJudge, evaluation.model || null),
             sidecar_reported_model: evaluation.model || null,
             embed_model: null,
             // The selection AS MADE in the Run dialog (nulls = deployment

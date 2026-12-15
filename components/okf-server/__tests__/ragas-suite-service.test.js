@@ -969,6 +969,42 @@ describe('run', () => {
     });
   });
 
+  // #2710: the judge model is DISCOVERED on the judge base, so the
+  // deployment's spelling is not the model that judged — the sidecar's own
+  // answer is, and the record must carry it.
+  it('the fidelity names the model the sidecar ACTUALLY judged with', async () => {
+    const prevBase = process.env.RAGAS_JUDGE_BASE_URL;
+    const prevModel = process.env.RAGAS_JUDGE_MODEL;
+    const prevPin = process.env.VLLM_LLM_MODEL_ID;
+    process.env.RAGAS_JUDGE_BASE_URL = 'https://judge-gpu.example/v1';
+    delete process.env.RAGAS_JUDGE_MODEL;
+    // The deployment's spelling — the PRE-ANSWER guess, and the name of a
+    // model the judge base does not serve.
+    process.env.VLLM_LLM_MODEL_ID = 'ibm-granite/granite-4.1-8b';
+    try {
+      const sk = await makeSuite();
+      // The SUITE record: the judge that generated it — the sidecar's own
+      // answer ('m' in the mocked generate result).
+      const suite = await svc.getSuite('me', sk);
+      expect(suite.payload.judge.source).toBe('env');
+      expect(suite.payload.judge.model).toBe('m');
+      const begun = await svc.beginRunSuite('me', sk, { mode: 'whatif' }, {});
+      await begun.done;
+      const doc = await svc.getRunSuite('me', sk, begun.run_key);
+      expect(doc.status).toBe('done');
+      expect(doc.payload.fidelity.judge.source).toBe('env');
+      expect(doc.payload.fidelity.judge.model).toBe('m');
+      expect(doc.payload.fidelity.judge.sidecar_reported_model).toBe('m');
+    } finally {
+      if (prevBase === undefined) delete process.env.RAGAS_JUDGE_BASE_URL;
+      else process.env.RAGAS_JUDGE_BASE_URL = prevBase;
+      if (prevModel === undefined) delete process.env.RAGAS_JUDGE_MODEL;
+      else process.env.RAGAS_JUDGE_MODEL = prevModel;
+      if (prevPin === undefined) delete process.env.VLLM_LLM_MODEL_ID;
+      else process.env.VLLM_LLM_MODEL_ID = prevPin;
+    }
+  });
+
   it('a pinned CHATQNA_SYSTEM_PROMPT overrides the built-in chat default', async () => {
     process.env.CHATQNA_SYSTEM_PROMPT = 'PINNED CHAT CONTRACT';
     try {

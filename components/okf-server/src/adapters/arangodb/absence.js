@@ -1,19 +1,19 @@
+'use strict';
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
-// The STRICT ArangoDB absence classifier, as an ADAPTER-LOCAL twin (MR 4c,
-// the hexagonal carry-over #2711). C3 forbids an adapter importing anything
-// beyond ports/, domain/ and its own tool directory — so the classifier the
-// legacy module took from okf-server/services/arango-errors.js (which
-// delegates the errorNum'd verdict to shared/lib/arango-absence.js) travels
-// here VERBATIM: both delegated predicates inlined unchanged, the no-errorNum
-// status fallback composed exactly as the control-flow owner composes it.
+// ArangoDB error-class twins for the adapter tool dir (MR 4c founded this
+// file with the STRICT absence classifier; MR 4e adds the conflict class).
+// C3 forbids an adapter importing anything beyond ports/, domain/ and its
+// own tool directory — so the classifiers the legacy modules took from
+// okf-server/services/arango-errors.js (which delegates to
+// shared/lib/arango-absence.js) travel here VERBATIM.
 //
 // TWIN RULE (lockstep edit): shared/lib/arango-absence.js is canonical;
 // okf-server/services/arango-errors.js is the control-flow owner; THIS file
 // is the adapter-local copy for src/adapters/arangodb/*. A semantic change
 // to any of them must be found-and-fixed in all three — the same lockstep
 // rule repository-store.js documents for its LAX twin (ARANGO_NOT_FOUND).
-// The #1350 unification item absorbs this copy when the adapters grow a
+// The #1350 unification item absorbs these copies when the adapters grow a
 // shared tool layer.
 
 function isExpectedAbsence(error) {
@@ -57,4 +57,14 @@ function isArangoNotFound(err) {
   return hasNotFoundStatus(err);
 }
 
-module.exports = { isArangoNotFound };
+/**
+ * Concurrent-modification conflict (errorNum 1200, HTTP 409) — the
+ * optimistic-concurrency (`ignoreRevs: false`) precondition guard. ONLY to be
+ * tested against driver errors from collection writes, never app-level 409s.
+ * Verbatim twin of services/arango-errors.js isArangoConflict.
+ */
+function isArangoConflict(err) {
+  return !!(err && (err.errorNum === 1200 || err.code === 409 || err.statusCode === 409));
+}
+
+module.exports = { isArangoNotFound, isArangoConflict };

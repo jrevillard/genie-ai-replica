@@ -23,6 +23,23 @@ that names the separator), so this module owns the pattern grammar and
 the tests pin it — against bash where bash can express the shape, and
 against the POSIX reading where it cannot (a bracket holding a
 separator, a `^` negation, a trailing slash on a globstar).
+
+DIALECT DECISION (the issue that asked was decided here, not deferred):
+the run filesystem keeps its own POSIX-shell dialect, and the in-tree
+translator stays. wcmatch was measured against the contract this module
+pins and cannot express it: in pathname mode a separator inside a
+bracket expression splits the pattern (`[a/b]` matches neither ``a``
+nor ``b``, and ``[^/]*`` matches NOTHING) where POSIX reads it as one
+member set that never names a separator, and in fnmatch mode ``*``
+crosses separators (``notes/*.md`` would match ``notes/a/b.md``) where
+the contract keeps it inside one segment. Its dotfile hiding and its
+literal reading of a class that names the separator are further deltas.
+Adoption would also mean a direct requirements row for a base image
+that must install without deepagents, and it would give the service
+two glob dialects instead of one. The cost of keeping the grammar is
+paid where it is visible: the grammar is small and the tests pin it,
+and the engine's own complexity is the translator's to bound (see
+`_glob_matches`).
 """
 
 import posixpath
@@ -264,65 +281,201 @@ def _split_segments(pattern: str) -> list[str]:
     return segments
 
 
-def _segment_regex(segment: str) -> str:
-    """One path segment translated to its regex.
+# One pattern token: a literal character, `?`, `*`, or a bracket
+# expression already reduced to its character-class regex. A GLOBSTAR
+# token stands for a whole `**` segment.
+_GLOBSTAR = "globstar"
+_LITERAL = "literal"
+_ANY = "any"
+_STAR = "star"
+_CLASS = "class"
 
-    ``*`` and ``?`` stay inside the segment, a bracket expression names
-    a SET of characters, and everything else is literal.
+# A token is (kind, body): for a class token the body is its member
+# character-class regex, compiled at tokenization (once per glob call) so
+# scanning a name for its member positions does not rebuild the pattern.
+Token = tuple[str, str | re.Pattern]
+
+
+def _segment_tokens(segment: str) -> list[Token]:
+    """One path segment as its tokens: ``*`` and ``?`` stay inside the
+    segment, a bracket expression is one token naming a SET of
+    characters, and everything else is a literal.
     """
-    parts = []
+    tokens: list[Token] = []
     index = 0
     length = len(segment)
     while index < length:
         char = segment[index]
         if char == "*":
-            parts.append("[^/]*")
+            tokens.append((_STAR, ""))
             index += 1
         elif char == "?":
-            parts.append("[^/]")
+            tokens.append((_ANY, ""))
             index += 1
         elif char == "[":
             parsed = _bracket_parse(segment, index)
             if parsed is None:
-                parts.append(re.escape("["))
+                tokens.append((_LITERAL, "["))
                 index += 1
                 continue
             members, negated, index = parsed
-            parts.append(_character_class(members, negated=negated))
+            tokens.append((_CLASS, re.compile(_character_class(members, negated=negated))))
         else:
-            parts.append(re.escape(char))
+            tokens.append((_LITERAL, char))
             index += 1
-    return "".join(parts)
+    return tokens
 
 
-def _glob_regex(pattern: str) -> re.Pattern:
-    """The glob pattern compiled with the semantics every shell gives it:
-    ``*`` and ``?`` stay inside one path segment (fnmatch's ``*`` would
-    cross separators and make ``notes/*.md`` match ``notes/a/b.md``); a
-    bracket expression (``[ab]``, ``[a-z]``, ``[!a]``, ``[:alpha:]``)
-    names a SET of characters and never a separator; ``**`` as a whole
-    segment walks the tree, like every shell's globstar."""
-    parts = []
+def _pattern_tokens(pattern: str) -> list[Token]:
+    """The whole pattern as one token stream: each segment's tokens, the
+    separators between segments as literal tokens, and a ``**`` segment
+    as one globstar token.
+
+    A globstar segment contributes NO separator of its own: its match
+    carries the slash after every segment it swallows, so ``notes/**/*.md``
+    is ``notes/`` + whole segments + ``*.md`` (``notes/top.md`` included).
+    A TRAILING globstar also names the tail itself (``notes/**`` is every
+    file below ``notes``): it is followed by a star token, the matcher's
+    ``(?:[^/]+/)*[^/]*`` composition, and ``*/*/**`` stays ``a/b/c`` only,
+    as the shell reads it.
+
+    Adjacent globstars are folded into one here: `**/**` names exactly
+    what `**` does.
+    """
+    tokens: list[Token] = []
     segments = _split_segments(pattern)
     last = len(segments) - 1
     for index, segment in enumerate(segments):
         if segment == "**":
-            # The globstar matches ZERO or more whole segments — `notes/**/*.md`
-            # is `notes`'s markdown anywhere below it, `notes/top.md` included.
-            # Its part carries its own trailing slash, so the assembly adds
-            # none here.
-            parts.append(r"(?:[^/]+/)*")
+            if not tokens or tokens[-1][0] != _GLOBSTAR:
+                tokens.append((_GLOBSTAR, ""))
             if index == last:
-                # A TRAILING globstar walks the tree AND the tail itself:
-                # `notes/**` is every file below `notes`, `**` every file of
-                # the workspace. Without the tail the pattern could only
-                # match a name ending with a slash — and no stored name does.
-                parts.append("[^/]*")
+                # The tail itself: without it the pattern could only
+                # match a name ending with a slash, and no stored name
+                # does (normalization strips it).
+                tokens.append((_STAR, ""))
+            continue
+        tokens.extend(_segment_tokens(segment))
+        if index < last:
+            tokens.append((_LITERAL, "/"))
+    return tokens
+
+
+def _bits(start: int, end: int) -> int:
+    """The positions in ``[start, end)``, as a bitmask."""
+    return ((1 << end) - 1) ^ ((1 << start) - 1)
+
+
+def _segment_runs(name: str) -> list[tuple[int, int]]:
+    """The name's segments as (start, end) pairs: ``end`` is the index of
+    the separator that closes the segment (the name's length for the last).
+    """
+    runs = []
+    start = 0
+    for position, char in enumerate(name):
+        if char == "/":
+            runs.append((start, position))
+            start = position + 1
+    runs.append((start, len(name)))
+    return runs
+
+
+def _glob_matches(tokens: list[Token], name: str) -> bool:
+    """Whether ``name`` matches the token stream, in polynomial time.
+
+    The semantics are the shell's: ``*`` and ``?`` stay inside one path
+    segment, a bracket expression names a SET of characters and never a
+    separator, and ``**`` as a whole segment walks the tree.
+
+    This is a dynamic programme over (pattern position, name position),
+    not a regex: a regex engine backtracks, and a pattern of repeated
+    wildcards or adjacent globstars gives it exponentially many ways to
+    split the same text (measured: tens of seconds against one long
+    name). Each position is decided once per token, so the work is
+    bounded by tokens x name length whatever the pattern, and the walk
+    gives up as soon as nothing is reachable.
+
+    The reachable set is a BITMASK over name positions (bit i = position
+    i), so a token is a few integer operations instead of a Python loop
+    per position, and a literal's candidate positions are found with
+    ``str.find`` (C speed) rather than compared one by one.
+
+    ``*`` and the globstar are the only tokens that consume zero
+    characters, so the zero-width closure is exactly "a star may match
+    nothing, a globstar may match nothing" plus "a globstar may swallow
+    one whole segment" (its characters and the separator after them).
+    """
+    length = len(name)
+    kinds = {kind for kind, _body in tokens}
+    # A literal-only pattern needs none of the wildcard setup: the runs
+    # and the separator mask are paid only when a token reads them.
+    runs: list[tuple[int, int]] = []
+    nonseparators = 0
+    if kinds & {_STAR, _GLOBSTAR, _ANY}:
+        runs = _segment_runs(name)
+        nonseparators = (1 << (length + 1)) - 1
+        for _start, end in runs:
+            if end < length:
+                nonseparators ^= 1 << end
+    masks: dict[str | re.Pattern, int] = {}
+
+    def mask_of(body: str | re.Pattern) -> int:
+        """Where in ``name`` this token's character may stand: a literal is
+        found with ``str.find`` (C speed), a class is scanned once by its
+        compiled regex, and either result is cached per token."""
+        mask = masks.get(body)
+        if mask is None:
+            mask = 0
+            if isinstance(body, str):
+                position = name.find(body)
+                while position != -1:
+                    mask |= 1 << position
+                    position = name.find(body, position + 1)
+            else:
+                for match in body.finditer(name):
+                    mask |= 1 << match.start()
+            masks[body] = mask
+        return mask
+
+    def fill_star(mask: int) -> int:
+        """Any run of non-separators: within each segment, fill from the
+        lowest reachable position to the segment's end."""
+        for start, end in runs:
+            run_mask = _bits(start, end + 1)
+            overlap = mask & run_mask
+            if overlap:
+                lowest = (overlap & -overlap).bit_length() - 1
+                mask |= run_mask & ~((1 << lowest) - 1)
+        return mask
+
+    reachable = 1
+    for kind, body in tokens:
+        if not reachable:
+            return False
+        if kind == _STAR:
+            reachable = fill_star(reachable)
+        elif kind == _GLOBSTAR:
+            # A whole segment: a non-empty run of non-separators and the
+            # separator after it, repeating (a swallowed segment can start
+            # where an earlier one ended), so the runs are walked once in
+            # order. A run is swallowed when it holds a reachable position
+            # or the previous run was swallowed; the only position that
+            # adds is one past the separator (the regex's iterations end
+            # exactly there). The carry reads the positions reachable
+            # BEFORE this token only: what this token swallows must not
+            # feed itself.
+            next_reachable = reachable
+            swallowed = False
+            for start, end in runs:
+                swallowed = end < length and (swallowed or bool(reachable & _bits(start, end)))
+                if swallowed:
+                    next_reachable |= 1 << (end + 1)
+            reachable = next_reachable
+        elif kind == _ANY:
+            reachable = (reachable & nonseparators) << 1
         else:
-            parts.append(_segment_regex(segment))
-            if index < last:
-                parts.append("/")
-    return re.compile("^" + "".join(parts) + "$")
+            reachable = (reachable & mask_of(body)) << 1
+    return bool(reachable >> length & 1)
 
 
 class RunFilesystem:
@@ -374,9 +527,10 @@ class RunFilesystem:
 
     def glob(self, pattern: str) -> list[str]:
         # A PATTERN is not a file name: the refusal says so, and the model
-        # is not told it named a file when it named a glob.
-        matcher = _glob_regex(normalize_name(pattern, subject="pattern"))
-        return sorted(name for name in self._files if matcher.match(name))
+        # is not told it named a file when it named a glob. It is parsed
+        # ONCE for the whole state, not once per stored name.
+        tokens = _pattern_tokens(normalize_name(pattern, subject="pattern"))
+        return sorted(name for name in self._files if _glob_matches(tokens, name))
 
     def grep(self, needle: str) -> list[tuple[str, str]]:
         if not needle:

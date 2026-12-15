@@ -4,6 +4,8 @@
 fail-closed by limits — no disk, no traversal, no path escapes (there is
 no filesystem to escape into: every name is a key in the run's state)."""
 
+import time
+
 import pytest
 
 from agent.run_filesystem import RunFilesystem, normalize_name
@@ -82,11 +84,13 @@ def test_glob_bracket_expression_never_matches_a_separator():
 
 def test_glob_bracket_expression_names_the_root_with_the_posix_negated_separator():
     """`[^/]*` is the root's names: the separator is refused, so the
-    pattern never reaches into the tree."""
+    pattern never reaches into the tree - and a dotfile is an ordinary
+    name to a bracket class, as it is to `*`."""
     fs = RunFilesystem()
     fs.write("a.md", "x")
+    fs.write(".hidden.md", "x")
     fs.write("notes/b.md", "y")
-    assert fs.glob("[^/]*") == ["a.md"]
+    assert fs.glob("[^/]*") == [".hidden.md", "a.md"]
 
 
 def test_glob_drops_an_invalid_range():
@@ -201,6 +205,63 @@ def test_glob_trailing_globstar_matches_the_whole_subtree():
     fs.write("notes/deep/two.md", "z")
     assert fs.glob("notes/**") == ["notes/deep/two.md", "notes/one.md"]
     assert fs.glob("**") == ["notes/deep/two.md", "notes/one.md", "top.md"]
+
+
+def test_glob_never_matches_a_name_through_a_trailing_newline():
+    """#2720: the anchoring is `\\Z`, not `$` — `$` also matches just
+    before a FINAL NEWLINE, so `glob("x")` answered `x\\n` with no `x`
+    stored at all, and `glob("a?")` answered the three-character `ab\\n`.
+    The newline stays an ordinary character `?` may name (the two-char
+    `a\\n` is what `a?` names), but it is never skipped past."""
+    fs = RunFilesystem()
+    for name in ("a", "a\n", "ab\n", "x\n"):
+        fs.write(name, "c")
+    assert fs.glob("a") == ["a"]
+    assert fs.glob("x") == []
+    assert fs.glob("a?") == ["a\n"]
+
+
+def test_glob_stays_polynomial_on_adversarial_patterns():
+    """#2703: the matcher is a dynamic programme, not a backtracking
+    regex. Both shapes below are exponential for a backtracking engine:
+    adjacent globstars (two `(?:[^/]+/)*` parts splitting the same text
+    many ways) and repeated stars inside one segment. Measured on the
+    regex: 32.9 s for the eight globstars, 2.6 s for the eight stars.
+    The bound asserted is generous (a second) and still far under the
+    measured regex cost (33x for the globstars, 2.6x for the stars - the
+    stars case is the thinner margin, and the extra star rows below widen
+    it), so it fails on a regression to backtracking and never flakes on
+    a slow machine."""
+    fs = RunFilesystem()
+    fs.write("/".join(f"s{i}" for i in range(41)) + "/notes.txt", "x")
+    fs.write("a" * 40 + ".txt", "x")
+    started = time.perf_counter()
+    assert fs.glob("**/" * 7 + "**/x.md") == []
+    assert fs.glob("**/" * 7 + "**/*.md") == []
+    assert fs.glob("*a" * 8 + "b") == []
+    assert fs.glob("*a" * 16 + "b") == []
+    assert time.perf_counter() - started < 1.0
+
+
+def test_glob_keeps_the_documented_posix_dialect():
+    """The dialect decision: the run filesystem reads patterns the POSIX
+    shell way, and this test pins the reading a general-purpose glob
+    engine answers differently - dotfiles are ordinary names, a leading
+    `.` is not hidden (wcmatch hides them in every mode).
+
+    The rest of the dialect is pinned by the tests that own it: the
+    separator inside a bracket expression by
+    `test_glob_bracket_expression_never_matches_a_separator`, the negated
+    `[^/]` class by
+    `test_glob_bracket_expression_names_the_root_with_the_posix_negated_separator`,
+    and `*`-inside-a-segment vs `**`-walking by
+    `test_glob_star_does_not_cross_directory_separators`.
+    """
+    fs = RunFilesystem()
+    for name in ("a.md", ".hidden.md", "notes/.dot.md"):
+        fs.write(name, "x")
+    assert fs.glob("*.md") == [".hidden.md", "a.md"]
+    assert fs.glob("notes/*.md") == ["notes/.dot.md"]
 
 
 def test_grep_returns_matching_names_and_lines():

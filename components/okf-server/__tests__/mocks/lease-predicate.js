@@ -55,6 +55,23 @@ function isQuote(ch) {
 }
 
 /**
+ * Does a `/` open a regex literal? An AQL regular expression is written
+ * `/.../` and stands as the right-hand operand of the match operators `=~`
+ * and `!~`; a `/` anywhere else is division. The literal's text is a VALUE:
+ * an operator, a parenthesis or a run of whitespace inside it is text.
+ *
+ * @param {string} text the scanned text
+ * @param {number} i the position of the `/`
+ * @returns {boolean} true when a regex literal opens at i
+ */
+function opensRegex(text, i) {
+  let j = i - 1;
+  while (j >= 0 && /\s/.test(text[j])) j -= 1;
+  if (j < 1 || text[j] !== '~') return false;
+  return text[j - 1] === '=' || text[j - 1] === '!';
+}
+
+/**
  * Does an expression state an AQL ternary (`a ? b : c`)? The ternary binds
  * looser than the boolean operators, so its operands are neither conjuncts
  * nor disjuncts: splitting the text at `&&` or `||` would reorder terms
@@ -67,6 +84,7 @@ function isQuote(ch) {
  */
 function statesTernary(text) {
   let quote = null;
+  let regex = false;
   let depth = 0;
   let question = false;
   for (let i = 0; i < text.length; i += 1) {
@@ -77,6 +95,18 @@ function statesTernary(text) {
         continue;
       }
       if (ch === quote) quote = null;
+      continue;
+    }
+    if (regex) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === '/') regex = false;
+      continue;
+    }
+    if (ch === '/' && opensRegex(text, i)) {
+      regex = true;
       continue;
     }
     if (isQuote(ch)) {
@@ -211,6 +241,7 @@ function groupBody(text) {
  */
 function enclosed(text) {
   let quote = null;
+  let regex = false;
   let depth = 0;
   for (let i = 0; i < text.length; i += 1) {
     const ch = text[i];
@@ -220,6 +251,18 @@ function enclosed(text) {
         continue;
       }
       if (ch === quote) quote = null;
+      continue;
+    }
+    if (regex) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === '/') regex = false;
+      continue;
+    }
+    if (ch === '/' && opensRegex(text, i)) {
+      regex = true;
       continue;
     }
     if (isQuote(ch)) {
@@ -269,6 +312,7 @@ function splitClauses(text, operator) {
   const parts = [];
   let current = '';
   let quote = null;
+  let regex = false;
   let depth = 0;
   for (let i = 0; i < text.length; i += 1) {
     const ch = text[i];
@@ -280,6 +324,21 @@ function splitClauses(text, operator) {
         continue;
       }
       if (ch === quote) quote = null;
+      continue;
+    }
+    if (regex) {
+      current += ch;
+      if (ch === '\\' && i + 1 < text.length) {
+        i += 1;
+        current += text[i];
+        continue;
+      }
+      if (ch === '/') regex = false;
+      continue;
+    }
+    if (ch === '/' && opensRegex(text, i)) {
+      regex = true;
+      current += ch;
       continue;
     }
     if (isQuote(ch)) {
@@ -349,6 +408,7 @@ function filterClauses(text) {
   const flat = normaliseSpaces(text);
   const clauses = [];
   let quote = null;
+  let regex = false;
   let start = -1;
   let depth = 0;
   for (let i = 0; i < flat.length; i += 1) {
@@ -359,6 +419,18 @@ function filterClauses(text) {
         continue;
       }
       if (ch === quote) quote = null;
+      continue;
+    }
+    if (regex) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === '/') regex = false;
+      continue;
+    }
+    if (ch === '/' && opensRegex(flat, i)) {
+      regex = true;
       continue;
     }
     if (isQuote(ch)) {
@@ -436,6 +508,7 @@ function normaliseSpaces(text) {
   const source = String(text);
   let out = '';
   let quote = null;
+  let regex = false;
   let i = 0;
   while (i < source.length) {
     const ch = source[i];
@@ -447,6 +520,23 @@ function normaliseSpaces(text) {
         continue;
       }
       if (ch === quote) quote = null;
+      i += 1;
+      continue;
+    }
+    if (regex) {
+      out += ch;
+      if (ch === '\\' && i + 1 < source.length) {
+        out += source[i + 1];
+        i += 2;
+        continue;
+      }
+      if (ch === '/') regex = false;
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && opensRegex(source, i)) {
+      regex = true;
+      out += ch;
       i += 1;
       continue;
     }
@@ -528,6 +618,7 @@ function leaseClauses(text, field) {
  */
 function namesField(clause, field) {
   let quote = null;
+  let regex = false;
   for (let i = 0; i < clause.length; i += 1) {
     const ch = clause[i];
     if (quote) {
@@ -538,7 +629,20 @@ function namesField(clause, field) {
       if (ch === quote) quote = null;
       continue;
     }
-    if (isQuote(ch)) {
+    if (regex) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === '/') regex = false;
+      continue;
+    }
+    if (ch === '/' && opensRegex(clause, i)) {
+      regex = true;
+      continue;
+    }
+    // A string literal is a VALUE; a backtick-quoted identifier IS a name.
+    if (ch === "'" || ch === '"') {
       quote = ch;
       continue;
     }
@@ -681,6 +785,7 @@ function updatedCollection(text) {
 function normaliseOperators(text) {
   let out = '';
   let quote = null;
+  let regex = false;
   for (let i = 0; i < text.length; i += 1) {
     const ch = text[i];
     if (quote) {
@@ -691,6 +796,21 @@ function normaliseOperators(text) {
         continue;
       }
       if (ch === quote) quote = null;
+      continue;
+    }
+    if (regex) {
+      out += ch;
+      if (ch === '\\' && i + 1 < text.length) {
+        i += 1;
+        out += text[i];
+        continue;
+      }
+      if (ch === '/') regex = false;
+      continue;
+    }
+    if (ch === '/' && opensRegex(text, i)) {
+      regex = true;
+      out += ch;
       continue;
     }
     if (isQuote(ch)) {

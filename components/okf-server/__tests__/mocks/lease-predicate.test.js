@@ -147,4 +147,17 @@ describe('the canonical form of a lease-bearing clause set', () => {
     expect(wholeFilter('FILTER d.name =~ /a?b/ && d.x == 1')).toBe(wholeFilter('FILTER d.x == 1 && d.name =~ /a?b/'));
     expect(wholeFilter('FILTER d.name =~ /a?b/ || d.x == 1')).toBe(wholeFilter('FILTER d.x == 1 || d.name =~ /a?b/'));
   });
+  test('a regex literal is text — its operators and parentheses are not the clause', () => {
+    expect(wholeFilter('FILTER d.name =~ /a OR b/')).toBe('d.name =~ /a OR b/');
+    expect(wholeFilter('FILTER d.name =~ /a OR b/')).not.toBe(wholeFilter('FILTER d.name =~ /a || b/'));
+    expect(wholeFilter('FILTER d.name =~ /a\\(b/ FILTER d.x == 1')).toBe('d.name =~ /a\\(b/ && d.x == 1');
+    expect(wholeFilter('FILTER d.name =~ /https?:\\/\\// && d.x == 1')).toBe(
+      wholeFilter('FILTER d.x == 1 && d.name =~ /https?:\\/\\//')
+    );
+  });
+
+  test('a field written as a backtick-quoted identifier names the field', () => {
+    expect(leasePredicate('FILTER r.`d.liveness` == null', 'd.liveness')).not.toBe(null);
+    expect(leasePredicate("FILTER d.note == 'd.liveness'", 'd.liveness')).toBe(null);
+  });
 });

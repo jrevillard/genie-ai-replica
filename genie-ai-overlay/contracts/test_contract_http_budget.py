@@ -550,11 +550,11 @@ def _overlay_dataprep_source() -> str:
     In-image the suite is copied to ``/contracts`` and the service lands at
     ``/app/comps/dataprep/src/integrations/``; repo-side it is the source tree.
     Returns "" when neither is there, and what a caller does with that is its
-    own business: the compose assertions skip, while the composed-ladder
-    assertion FAILS LOUDLY, because a comparison it cannot make is a
-    comparison it must not silently drop. The compose assertions above
-    already establish that no `environment:` entry carries VLLM_TIMEOUT, so
-    this cannot rescue a regression on its own, but the file must not raise
+    own business: ``test_the_overlay_runs_that_module_in_process`` skips, while
+    the composed-ladder assertion FAILS LOUDLY, because a comparison it cannot
+    make is a comparison it must not silently drop. The compose assertions
+    above already establish that no `environment:` entry carries VLLM_TIMEOUT,
+    so this cannot rescue a regression on its own, but the file must not raise
     FileNotFoundError in a venue it was not written for.
     """
     candidates = [

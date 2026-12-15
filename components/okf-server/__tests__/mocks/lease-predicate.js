@@ -488,21 +488,6 @@ function clauseKeywordAt(text, i) {
 }
 
 /**
- * The AQL keywords that END a FILTER clause: the clause runs until the
- * next clause keyword. A statement that puts a LET (or a SORT, a LIMIT,
- * a COLLECT, a FOR loop) between two FILTER clauses states the SAME
- * predicate — the intervening clause is not part of either filter — so the
- * clause text must stop there instead of carrying the neighbour's text.
- *
- * @param {string} flat the whitespace-normalised statement
- * @param {number} i the position to test
- * @returns {boolean} true when a clause keyword starts at i
- */
-function endsClause(flat, i) {
-  return clauseKeywordAt(flat, i) !== null;
-}
-
-/**
  * The top-level FILTER clauses a statement states, in the order it states
  * them. AQL conjoins successive FILTER clauses, so a statement that
  * states the same clauses in another order states the SAME predicate: a
@@ -558,16 +543,17 @@ function filterClauses(text) {
       if (depth > 0) depth -= 1;
       continue;
     }
-    if (depth === 0 && clauseKeywordAt(flat, i) === 'FILTER') {
+    const keyword = depth === 0 ? clauseKeywordAt(flat, i) : null;
+    if (keyword === 'FILTER') {
       if (start >= 0) clauses.push(flat.slice(start, i).trim());
       start = i;
       i += 'FILTER'.length - 1;
       continue;
     }
-    if (depth === 0 && endsClause(flat, i)) {
-      // The clause ENDS here — and the scan continues: a LET between two
-      // FILTER clauses states the same predicate, so the FILTER after it
-      // is a clause of its own.
+    if (keyword) {
+      // The clause ENDS here on any other clause keyword — and the scan
+      // continues: a LET between two FILTER clauses states the same
+      // predicate, so the FILTER after it is a clause of its own.
       if (start >= 0) {
         clauses.push(flat.slice(start, i).trim());
         start = -1;
@@ -830,7 +816,7 @@ function leasePredicate(text, field) {
  * @returns {string} the normalized UPDATE clause, or '' when there is none
  */
 function statementUpdate(text) {
-  const flat = String(text).replace(/\s+/g, ' ');
+  const flat = normaliseSpaces(text);
   let quote = null;
   let regex = false;
   for (let i = 0; i < flat.length; i += 1) {
@@ -873,12 +859,19 @@ function statementUpdate(text) {
  *   states none
  */
 function scannedCollection(text) {
-  const flat = String(text).replace(/\s+/g, ' ');
+  const flat = normaliseSpaces(text);
   const at = /FOR\s+\S+\s+IN\s+/i.exec(flat);
   if (!at) return null;
   const rest = flat.slice(at.index + at[0].length);
-  const end = rest.search(/ (FILTER|UPDATE|RETURN|LET|INSERT|REMOVE) /i);
-  const name = (end < 0 ? rest : rest.slice(0, end)).trim();
+  // The name ends at the next clause keyword, whatever it is.
+  let end = rest.length;
+  for (let i = 0; i < rest.length; i += 1) {
+    if (clauseKeywordAt(rest, i)) {
+      end = i;
+      break;
+    }
+  }
+  const name = rest.slice(0, end).trim();
   return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : null;
 }
 
@@ -922,8 +915,11 @@ function updatedCollection(text) {
     }
     // IN is read here and nowhere else: it is not a clause TERMINATOR, so it
     // stays out of CLAUSE_KEYWORDS (a FILTER that states `d.a IN [1, 2]` must
-    // keep its clause whole).
-    const inKeyword = update.slice(i + 1, i + 3).toUpperCase() === 'IN' && !/[A-Za-z0-9_]/.test(update[i + 3] || '');
+    // keep its clause whole). The word is read with the same rule, both sides.
+    const inKeyword =
+      update[i] === ' ' &&
+      update.slice(i + 1, i + 3).toUpperCase() === 'IN' &&
+      !/[A-Za-z0-9_]/.test(update[i + 3] || '');
     if (depth !== 0 || !inKeyword) continue;
     const rest = update.slice(i + ' IN '.length);
     const end = rest.search(/ (RETURN|LET|FILTER|WITH) /i);

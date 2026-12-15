@@ -267,6 +267,10 @@ describe('the canonical form of a lease-bearing clause set', () => {
       expect(a).toBe(canonicalClauseSet(`FILTER d.n == "a${character}b"`));
       // The same VALUE in the other quote style states the same form.
       expect(canonicalClauseSet(`FILTER d.n == 'a${named}b'`)).toBe(a);
+      // A literal holding a real backslash round-trips: the re-emit table
+      // and the parse table agree on every escape they share.
+      const escaped = canonicalClauseSet(`FILTER d.n == "x\\\\${named}"`);
+      expect(canonicalClauseSet(escaped)).toBe(escaped);
       // And the form is idempotent.
       expect(canonicalClauseSet(a)).toBe(a);
       expect(canonicalClauseSet(b)).toBe(b);

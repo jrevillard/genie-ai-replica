@@ -33,7 +33,7 @@ const {
 } = require('../validators/repository-validator');
 const lifecycleService = require('../services/lifecycle-service');
 const { intentName, nameFromSource, slugFor } = require('../services/slug');
-const { assertWritable } = lifecycleService;
+const { assertWritable, withRepoTransition } = lifecycleService; // #2537 — the direct-mint wrap
 const bundleExportService = require('../services/bundle-export-service');
 const conformanceService = require('../services/conformance-service');
 const docRepoClient = require('../services/doc-repo-client');
@@ -805,7 +805,15 @@ async function mintRepoVersion(req, res, next) {
     const { repo_id } = req.params;
     const { trigger, source_ref } = req.body || {};
     await repoService.getById(repo_id, { authz: authzForService(req) });
-    const minted = await versionService.mintVersion(repo_id, { trigger, source_ref }, actorFrom(req));
+    // #2537 — the direct mint runs under the SAME per-repo transition gate
+    // as publish/retract (lifecycle-service): a mint racing a publish (or
+    // another mint) waits, then mints on the settled state — no
+    // double-version through the self-heal. The wrap lives HERE, never
+    // inside mintVersion: the publish transition calls mintVersion while
+    // holding the gate (an inner wrap would self-deadlock).
+    const minted = await withRepoTransition(repo_id, () =>
+      versionService.mintVersion(repo_id, { trigger, source_ref }, actorFrom(req))
+    );
     res.status(201).json(minted);
   } catch (err) {
     next(err);

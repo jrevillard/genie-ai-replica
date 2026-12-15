@@ -231,7 +231,7 @@ import DsProgress from '../../ds/Progress.vue';
 import DsSpinner from '../../ds/Spinner.vue';
 import OkfPiiRepoRescan from './PiiRepoRescan.vue';
 import repoOkfService from '../../../services/repoOkfService';
-import { httpErrorStatus, httpErrorBody } from '../../../services/httpService';
+import { httpErrorStatus, httpErrorBody } from '../../../adapters/http/axios-instance';
 
 export default {
   name: 'OkfPiiOccurrences',

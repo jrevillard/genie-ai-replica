@@ -6,32 +6,38 @@ require('../setup-env');
 jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });
 jest.mock('../../shared-lib/validation-utils', () => require('../mocks/shared-lib'), { virtual: true });
 
-// Mock keycloak-auth-service (used by middleware)
-jest.mock('../../services/keycloak-auth-service', () => ({
-  verifyToken: jest.fn(),
-  checkUserStatusInKeycloak: jest.fn()
-}));
+// Mock the token-verifier connector (used by the auth middleware)
+jest.mock('../../src/adapters/keycloak/token-verifier', () => {
+  const verifier = {
+    verify: jest.fn(),
+    acceptedIssuers: jest.fn().mockReturnValue([]),
+    checkAccountStatus: jest.fn()
+  };
+  return { createTokenVerifier: () => verifier };
+});
 
 // Mock user-provisioning-service (used by middleware)
-jest.mock('../../services/user-provisioning-service', () => ({
+jest.mock('../../src/host/identity/user-provisioning-service', () => ({
   provisionUser: jest.fn(),
   initialize: jest.fn(),
   markUserAsDeleted: jest.fn()
 }));
 
 // Mock session-service singleton (loaded by index.js)
-jest.mock('../../services/session-service', () => ({
+jest.mock('../../src/host/identity/session-service', () => ({
   getUserSessions: jest.fn(),
   endSession: jest.fn(),
   createSession: jest.fn()
 }));
 
 // Mock chat-history-service — the core service under test
-jest.mock('../../services/chat-history-service', () => {
+jest.mock('../../src/host/chat/history/chat-history-service', () => {
   return {
     getUserConversations: jest.fn(),
     createConversation: jest.fn(),
     getConversation: jest.fn(),
+    assertConversationAccess: jest.fn(),
+    assertFolderAccess: jest.fn(),
     updateConversation: jest.fn(),
     deleteConversation: jest.fn(),
     getConversationMessages: jest.fn(),
@@ -63,7 +69,7 @@ jest.mock('../../services/chat-history-service', () => {
 });
 
 // Mock query-service (loaded for route registration alongside chat-history-service)
-jest.mock('../../services/query-service', () => ({}));
+jest.mock('../../src/host/chat/query-service', () => ({}));
 
 // Mock swagger dependencies
 jest.mock(
@@ -86,18 +92,18 @@ jest.mock(
 );
 
 // Mock all other services loaded by index.js
-jest.mock('../../services/user-profile-service', () => ({}));
-jest.mock('../../services/admin-dashboard-service', () => ({}));
-jest.mock('../../services/analytics-service', () => ({}));
-jest.mock('../../services/service-category-service', () => ({}));
-jest.mock('../../services/logs-service', () => ({}));
-jest.mock('../../services/database-operations-service', () => ({}));
-jest.mock('../../services/weather-service', () => ({}));
-jest.mock('../../services/security-scan-service', () => ({}));
-jest.mock('../../services/translation-service', () => ({}));
+jest.mock('../../src/host/identity/user-profile-service', () => ({}));
+jest.mock('../../src/host/admin/analytics-service', () => ({}));
+jest.mock('../../src/host/catalog/service-category-service', () => ({}));
+jest.mock('../../src/host/admin/logs-service', () => ({}));
+jest.mock('../../src/host/weather/weather-service', () => ({}));
+jest.mock('../../src/host/admin/admin-dashboard-service', () => ({}));
+jest.mock('../../src/host/admin/database-operations-service', () => ({}));
+jest.mock('../../src/host/chat/translation-service', () => ({}));
+jest.mock('../../src/host/admin/security-scan-service', () => ({}));
 
 // Mock analytics controller (required by analytics-routes factory)
-jest.mock('../../controllers/analyticsController', () => {
+jest.mock('../../src/host/http/controllers/analyticsController', () => {
   return function () {
     return {};
   };
@@ -112,15 +118,16 @@ afterAll(() => {
   process.exit = originalExit;
 });
 
-const { createApp } = require('../../index');
+const { createApp } = require('../../src/host/main');
 const request = require('supertest');
 const { createValidToken } = require('../fixtures/tokens');
 const { createMockUser } = require('../fixtures/users');
 
 // Get references to mocked modules
-const keycloakAuthService = require('../../services/keycloak-auth-service');
-const userProvisioningService = require('../../services/user-provisioning-service');
-const chatHistoryService = require('../../services/chat-history-service');
+const tokenVerifier = require('../../src/adapters/keycloak/token-verifier').createTokenVerifier();
+require('../../src/host/http/middleware/keycloak-auth-middleware').setTokenVerifier(tokenVerifier);
+const userProvisioningService = require('../../src/host/identity/user-provisioning-service');
+const chatHistoryService = require('../../src/host/chat/history/chat-history-service');
 
 const mockUser = createMockUser();
 const validToken = createValidToken();
@@ -163,13 +170,13 @@ beforeEach(() => {
   chatHistoryService.getOwnedFolder.mockResolvedValue({ _key: 'f-1' });
 
   // Default: middleware passes through with valid user
-  keycloakAuthService.verifyToken.mockResolvedValue({
+  tokenVerifier.verify.mockResolvedValue({
     sub: 'user-123',
     iss: 'http://localhost:8080/realms/genie',
     iss_sub: 'http://localhost:8080/realms/genie#user-123',
     realm_access: { roles: ['user'] }
   });
-  keycloakAuthService.checkUserStatusInKeycloak.mockResolvedValue(null);
+  tokenVerifier.checkAccountStatus.mockResolvedValue(null);
   userProvisioningService.provisionUser.mockResolvedValue(mockUser);
 });
 
@@ -310,7 +317,7 @@ describe('GET /api/chat/conversations/:conversationId (AC4, AC5)', () => {
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual(convDetail);
-    expect(chatHistoryService.getConversation).toHaveBeenCalledWith('conv-1');
+    expect(chatHistoryService.getConversation).toHaveBeenCalledWith('conv-1', mockUser._key);
   });
 
   it('should return 404 when conversation not found', async () => {
@@ -344,7 +351,8 @@ describe('GET /api/chat/conversations/:conversationId/messages (AC6)', () => {
         limit: 10,
         offset: 0,
         newestFirst: true
-      })
+      }),
+      mockUser._key
     );
   });
 });
@@ -377,8 +385,6 @@ describe('POST /api/chat/conversations/:conversationId/messages (AC7, AC8)', () 
     const assistantMsg = { ...sampleMessage, sender: 'assistant', _key: 'msg-2' };
     chatHistoryService.addMessage.mockResolvedValue(assistantMsg);
 
-    const mockDoc = jest.fn().mockResolvedValue({ _id: 'queries/q-1' });
-    chatHistoryService.db.collection.mockReturnValue({ document: mockDoc });
     chatHistoryService.linkQueryToConversation.mockResolvedValue({});
 
     const response = await authPost('/api/chat/conversations/conv-1/messages', {
@@ -388,8 +394,7 @@ describe('POST /api/chat/conversations/:conversationId/messages (AC7, AC8)', () 
     });
 
     expect(response.status).toBe(201);
-    expect(chatHistoryService.db.collection).toHaveBeenCalledWith('queries');
-    expect(mockDoc).toHaveBeenCalledWith('q-1');
+    // The route resolves the query through the service, not the db.
     expect(chatHistoryService.linkQueryToConversation).toHaveBeenCalledWith('q-1', 'conv-1', 'msg-2', {
       responseType: 'primary'
     });
@@ -399,8 +404,7 @@ describe('POST /api/chat/conversations/:conversationId/messages (AC7, AC8)', () 
     const assistantMsg = { ...sampleMessage, sender: 'assistant', _key: 'msg-3' };
     chatHistoryService.addMessage.mockResolvedValue(assistantMsg);
 
-    const mockDoc = jest.fn().mockRejectedValue(new Error('Not found'));
-    chatHistoryService.db.collection.mockReturnValue({ document: mockDoc });
+    chatHistoryService.linkQueryToConversation.mockRejectedValueOnce(new Error('Query not found'));
 
     const response = await authPost('/api/chat/conversations/conv-1/messages', {
       content: 'Response',
@@ -408,8 +412,9 @@ describe('POST /api/chat/conversations/:conversationId/messages (AC7, AC8)', () 
       queryId: 'invalid-query'
     });
 
+    // The message is stored; the failed link is only warned about.
     expect(response.status).toBe(201);
-    expect(chatHistoryService.linkQueryToConversation).not.toHaveBeenCalled();
+    expect(chatHistoryService.linkQueryToConversation).toHaveBeenCalledTimes(1);
   });
 
   it('should return 400 when request body is missing', async () => {

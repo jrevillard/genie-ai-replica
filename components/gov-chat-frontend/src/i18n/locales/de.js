@@ -1396,6 +1396,7 @@ export default {
     okfOriginalSource: 'Originalquelle',
     okfBrowseRepo: 'Repository durchsuchen',
     okfBrowser: {
+      translationFallback: 'Einige Inhalte konnten nicht übersetzt werden — der Originaltext wird angezeigt.',
       title: 'Repository durchsuchen',
       currentNotice: 'Zeigt, was aktuell indexiert ist — nicht notwendigerweise die zitierte Version.',
       versionDrift:
@@ -3064,6 +3065,9 @@ export default {
         versionSummary: '{n} Version(en) · neueste v{latest}'
       },
       publish: {
+        labReadOnlyLead: 'Im Assistenten schreibgeschützt — Head-Anpassungen leben im Testing Lab der Editor-Ansicht.',
+        labReadOnlyHint:
+          'Das Testing Lab in diesem Assistenten ist schreibgeschützt — führen Sie Suiten frei aus; Korrektur-Werkzeuge (Head neu aufbauen, Fehler erklären, Erklären & Vorschlagen, Advisor-Empfehlungen, verbotene Tags bearbeiten) leben im Testing Lab der Editor-Ansicht.',
         frontmatterPending: 'Frontmatter-Tags nicht entworfen',
         frontmatterPartial: 'Frontmatter-Tags — Überprüfung nötig',
         frontmatterOk: 'Frontmatter-Tags genehmigt',
@@ -3592,6 +3596,9 @@ export default {
       }
     },
     testingLab: {
+      readOnlyBadge: 'schreibgeschützt',
+      readOnlyHint:
+        'Schreibgeschützt — dieses Element ist eine Bearbeitungsfunktion; öffnen Sie das Testing Lab aus der Editor-Ansicht, um es zu nutzen.',
       guide: {
         open: 'So funktioniert das Testlabor'
       },
@@ -3799,6 +3806,8 @@ export default {
         computedAt: 'Computed',
         staleNote:
           'Die Tags wurden geändert, nachdem dieser Head gebaut wurde — bauen Sie ihn neu, bevor Sie den Tests vertrauen.',
+        missingNoteReadOnly:
+          'Noch kein vektorisierter Head — er wird beim Publish gebaut. Die Aktion „Head neu aufbauen“ lebt im Testing Lab der Editor-Ansicht.',
         missingNote:
           'Noch kein vektorisierter Head. Er wird beim Publish gebaut; war der Embed-Dienst damals nicht verfügbar, bauen Sie ihn jetzt aus den gespeicherten Tags neu.',
         rebuild: 'Rebuild head',
@@ -4004,6 +4013,9 @@ export default {
           '{got} von {want} Positiven erzeugt — der Generator hat das Ziel verfehlt. Neu erzeugen, wenn die Abdeckung zählt.',
         generationShortfallStalled:
           '{got} von {want} Positiven erzeugt — der Generator ist mittendrin stecken geblieben. Neu erzeugen, wenn die Abdeckung zählt.',
+        generationFailed: 'Generierung FEHLGESCHLAGEN — der Modellaufruf wurde nicht abgeschlossen ({error}).',
+        readOnlyHandoff:
+          'Schreibgeschütztes Lab — Suiten können Sie hier ausführen; weitere Head-Anpassungen (Head neu aufbauen, Fehler erklären, Erklären & Vorschlagen, Advisor-Empfehlungen, verbotene Tags bearbeiten) geschehen im Testing Lab der Editor-Ansicht.',
         staleSnapshot:
           'Die Tags wurden seit der Erzeugung dieser Suite geändert — für aktuelle verbotene Zeilen neu erzeugen.',
         ledger: {

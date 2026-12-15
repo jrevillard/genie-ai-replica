@@ -1218,6 +1218,8 @@ const Map<String, dynamic> swLocale = {
   },
   'welcomeMessage': 'Karibu! Ninawezaje kusaidia leo?',
   "okfBrowser": {
+    "translationFallback":
+        "Baadhi ya maudhui hayakuweza kutafsiriwa — toleo la asili linaonyeshwa.",
     "title": "Vinjari ghala",
     "currentNotice":
         "Inaonyesha kilichopangwa kwa faharasa sasa — si lazima liwe toleo lililotajwa.",

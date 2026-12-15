@@ -28,6 +28,7 @@ jest.mock('../shared-lib/db-connection-service', () => {
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
 jest.mock('../services/frontmatter-service', () => ({
+  ...jest.requireActual('../services/frontmatter-service'),
   readFrontmatterFromRepoDoc: jest.fn(),
   vllmChatCompletions: jest.fn(),
   teiEmbed: jest.fn()

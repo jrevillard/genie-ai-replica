@@ -1,6 +1,6 @@
 'use strict';
 
-// Mock shared-lib (middleware requires it as '../shared-lib' from its location)
+// Mock shared-lib (the middleware requires it as '../../../../shared-lib' from src/host/http/middleware/)
 jest.mock(
   '../shared-lib',
   () => ({
@@ -14,29 +14,40 @@ jest.mock(
   { virtual: true }
 );
 
-// Mock keycloak-auth-service
+// Mock the token-verifier connector the middleware wires by default
 const mockVerifyToken = jest.fn();
 const mockCheckUserStatusInKeycloak = jest.fn();
 const mockConfiguredIssuers = jest.fn().mockReturnValue(['http://localhost:8080/realms/genie']);
-jest.mock('../services/keycloak-auth-service', () => ({
-  // The verifier's exported marker key (#1766): the stub carries the
-  // module's public surface, so the middleware reads the marker's name
-  // from the same place the producer sets it.
-  SIGNATURE_VERIFIED_DETAIL: 'signatureVerified',
-  verifyToken: (...args) => mockVerifyToken(...args),
-  checkUserStatusInKeycloak: (...args) => mockCheckUserStatusInKeycloak(...args),
-  getConfiguredIssuers: (...args) => mockConfiguredIssuers(...args)
+jest.mock('../src/adapters/keycloak/token-verifier', () => ({
+  createTokenVerifier: () => ({
+    verify: (...args) => mockVerifyToken(...args),
+    checkAccountStatus: (...args) => mockCheckUserStatusInKeycloak(...args),
+    acceptedIssuers: (...args) => mockConfiguredIssuers(...args)
+  })
 }));
 
 // Mock user-provisioning-service
 const mockProvisionUser = jest.fn();
 const mockMarkUserAsDeleted = jest.fn();
-jest.mock('../services/user-provisioning-service', () => ({
+jest.mock('../src/host/identity/user-provisioning-service', () => ({
   provisionUser: (...args) => mockProvisionUser(...args),
   markUserAsDeleted: (...args) => mockMarkUserAsDeleted(...args)
 }));
 
-const { keycloakAuthMiddleware, isPublicRoute, PUBLIC_PATHS } = require('../middleware/keycloak-auth-middleware');
+const {
+  keycloakAuthMiddleware,
+  setTokenVerifier,
+  isPublicRoute,
+  PUBLIC_PATHS
+} = require('../src/host/http/middleware/keycloak-auth-middleware');
+
+// The composition root injects the connector in production; the suite
+// injects its mock here.
+setTokenVerifier({
+  verify: (...args) => mockVerifyToken(...args),
+  checkAccountStatus: (...args) => mockCheckUserStatusInKeycloak(...args),
+  acceptedIssuers: (...args) => mockConfiguredIssuers(...args)
+});
 
 describe('isPublicRoute', () => {
   it('should identify /health as public', () => {
@@ -699,6 +710,35 @@ describe('keycloakAuthMiddleware.authenticate', () => {
     expect(req.claims.iss).toBe('http://localhost:8080/realms/genie');
     expect(req.claims.sub).toBe('12345678');
     expect(req.claims.realm_access).toEqual({ roles: ['user', 'admin'] });
+  });
+});
+
+describe('setTokenVerifier', () => {
+  it('rejects a connector that token-verifier does not implement the port', () => {
+    expect(() => setTokenVerifier({ verify: jest.fn() })).toThrow(
+      new TypeError('token-verifier does not implement the port (acceptedIssuers)')
+    );
+  });
+
+  it('returns a handle that restores the previous verifier', async () => {
+    const verifier = {
+      verify: jest
+        .fn()
+        .mockResolvedValue({ iss_sub: 'iss#sub', sub: 'sub', iss: 'http://localhost:8080/realms/genie' }),
+      acceptedIssuers: jest.fn().mockReturnValue([]),
+      checkAccountStatus: jest.fn()
+    };
+    const req = { path: '/api/chat', originalUrl: '/api/chat', headers: { authorization: 'Bearer a-token' } };
+    const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+    const next = jest.fn();
+
+    const restore = setTokenVerifier(verifier);
+    await keycloakAuthMiddleware.authenticate(req, res, next);
+    expect(verifier.verify).toHaveBeenCalledWith('a-token');
+
+    restore();
+    await keycloakAuthMiddleware.authenticate(req, res, next);
+    expect(mockVerifyToken).toHaveBeenCalledWith('a-token');
   });
 });
 

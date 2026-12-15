@@ -695,9 +695,10 @@ judge base.
 **Migration**: a judge endpoint whose `/v1/models` is unreadable (an
 ACL'd proxy) must be pinned explicitly — set `RAGAS_JUDGE_MODEL` (or
 `ragas_judge_model` in Ansible) to a name that endpoint serves. The ragas
-sidecar keeps its own default (its judge base is the deployment vLLM) and
-has no discovery: with neither `RAGAS_JUDGE_MODEL` nor `VLLM_LLM_MODEL_ID`
-set, its judge is "not configured" and the benchmark leg answers 503.
+sidecar carries the same contract since #1217: its compose default is
+explicit-only too, and unset it discovers the served model on its judge
+base (`RAGAS_MODEL_DISCOVERY_TTL`, 60s) — only a base that cannot be
+listed needs the pin.
 
 #### The suite `generator` field is a list
 

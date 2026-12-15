@@ -302,7 +302,7 @@ const getSortStatementTests = () => [
       }
     ]
   },
-  // --- from service-category-service.js ---
+  // --- from src/adapters/arangodb/catalog-store.js ---
   {
     description: '[SCS-3] getAllCategoriesWithServices',
     aql: `FOR category IN serviceCategories SORT category.order ASC`,

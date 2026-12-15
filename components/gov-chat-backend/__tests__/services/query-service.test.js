@@ -181,10 +181,31 @@ beforeEach(() => {
   };
 
   jest.isolateModules(() => {
-    queryService = require('../../services/query-service');
+    queryService = require('../../src/host/chat/query-service');
+    // The composition root injects the connectors in production; the suite
+    // injects the real adapters here, over the mock db.
+    queryService.setLlmChat(require('../../src/adapters/opea/llm-chat'));
+    queryService.setScopeCatalog(
+      require('../../src/adapters/arangodb/scope-catalog').createScopeCatalog({ getDb: () => mockDb })
+    );
+    queryService.setQueryDiscovery(
+      require('../../src/adapters/arangodb/query-discovery').createQueryDiscovery({ getDb: () => mockDb })
+    );
+    queryService.setQueryStore(
+      require('../../src/adapters/arangodb/query-store').createQueryStore({ getDb: () => mockDb })
+    );
+    queryService.setUserDirectory(
+      require('../../src/adapters/arangodb/user-directory').createUserDirectory({ getDb: () => mockDb })
+    );
+    queryService.setQueryEdges(
+      require('../../src/adapters/arangodb/query-edges').createQueryEdges({ getDb: () => mockDb })
+    );
+    queryService.setConversationStore(
+      require('../../src/adapters/arangodb/conversation-store').createConversationStore({ getDb: () => mockDb })
+    );
     // The SAME isolated registry: the client instance query-service holds
     // is the one a test can spy on (the producer side of the posture).
-    retrievalConfigClient = require('../../services/retrieval-config-client');
+    retrievalConfigClient = require('../../src/host/chat/retrieval-config-client');
   });
 
   queryService.initialized = false;
@@ -197,15 +218,14 @@ describe('QueryService', () => {
   });
 
   describe('init', () => {
-    it('should initialize collections on first call', async () => {
-      // EVERY collection the service opens: these assertions were once
-      // edited down to the two translation collections — removing either
-      // original init left the test green.
-      expect(mockDb.collection).toHaveBeenCalledWith('queries');
-      expect(mockDb.collection).toHaveBeenCalledWith('serviceCategories');
-      expect(mockDb.collection).toHaveBeenCalledWith('serviceCategoryTranslations');
-      expect(mockDb.collection).toHaveBeenCalledWith('serviceTranslations');
-      expect(mockDb.collection).toHaveBeenCalledWith('services');
+    it('should wire the ports on first call', async () => {
+      // The collections the service used to open now belong to their
+      // connectors (scope-catalog, query-store): init wires the ports and
+      // touches no collection (the sticky-lookup index is the migrate
+      // tier's, #2457).
+      for (const method of ['saveQuery', 'updateQuery', 'findQuery', 'removeQuery']) {
+        expect(queryService.queryStore[method]).toEqual(expect.any(Function));
+      }
       expect(queryService.initialized).toBe(true);
     });
 
@@ -220,7 +240,7 @@ describe('QueryService', () => {
       const { dbService: ds } = require('../../shared-lib');
       ds.getConnection.mockRejectedValueOnce(new Error('DB down'));
       jest.isolateModules(() => {
-        queryService = require('../../services/query-service');
+        queryService = require('../../src/host/chat/query-service');
       });
       queryService.initialized = false;
       await expect(queryService.init()).rejects.toThrow('DB down');
@@ -254,6 +274,29 @@ describe('QueryService', () => {
     });
   });
 
+  describe('getOwnedQuery', () => {
+    it('reads through the store and compares the owner on the returned doc', async () => {
+      // The id rule and the 404 grading are the store's; the ownership
+      // comparison is the service's. A foreign doc answers the SAME null
+      // as a missing one (existence never revealed).
+      mockQueriesCollection.document.mockResolvedValueOnce({ _key: 'q1', userId: 'user-1' });
+
+      const result = await queryService.getOwnedQuery('q1', 'user-1');
+
+      expect(result).toEqual({ _key: 'q1', userId: 'user-1' });
+      expect(mockQueriesCollection.document).toHaveBeenCalledWith('q1');
+
+      mockQueriesCollection.document.mockResolvedValueOnce({ _key: 'q2', userId: 'someone-else' });
+      await expect(queryService.getOwnedQuery('q2', 'user-1')).resolves.toBeNull();
+    });
+
+    it('propagates a transport-class failure unchanged — an outage is not a not-found', async () => {
+      mockQueriesCollection.document.mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
+
+      await expect(queryService.getOwnedQuery('q1', 'user-1')).rejects.toThrow('connect ECONNREFUSED');
+    });
+  });
+
   describe('dependency injection', () => {
     it('should set analytics service via setter', () => {
       const mockSvc = { recordQuery: jest.fn() };
@@ -261,11 +304,30 @@ describe('QueryService', () => {
       expect(queryService.analyticsService).toBe(mockSvc);
     });
 
-    it('should set chat history service via setter', async () => {
-      const mockSvc = { getConversation: jest.fn() };
-      await queryService.setChatHistoryService(mockSvc);
+    it('should set chat history service via setter', () => {
+      const mockSvc = {
+        createConversationFromQuery: jest.fn(),
+        linkQueryToConversation: jest.fn(),
+        findMessagesForQuery: jest.fn()
+      };
+      queryService.setChatHistoryService(mockSvc);
       expect(queryService.chatHistoryService).toBe(mockSvc);
     });
+
+    it.each(['createConversationFromQuery', 'linkQueryToConversation', 'findMessagesForQuery'])(
+      'should refuse a chat history service missing %s',
+      (missing) => {
+        const port = {
+          createConversationFromQuery: jest.fn(),
+          linkQueryToConversation: jest.fn(),
+          findMessagesForQuery: jest.fn()
+        };
+        delete port[missing];
+        expect(() => queryService.setChatHistoryService(port)).toThrow(
+          new RegExp(`chat-history does not implement the port \\(${missing}\\)`)
+        );
+      }
+    );
   });
 
   describe('deleteQuery', () => {
@@ -336,56 +398,6 @@ describe('QueryService', () => {
     it('propagates other write errors unchanged', async () => {
       mockQueriesCollection.update.mockRejectedValueOnce(new Error('DB error'));
       await expect(queryService.addFeedback('query-1', { rating: 3 })).rejects.toThrow('DB error');
-    });
-  });
-
-  describe('markAsAnswered', () => {
-    it('should mark query as answered with response time', async () => {
-      mockQueriesCollection.update.mockResolvedValueOnce({
-        new: { _key: 'query-1', isAnswered: true, responseTime: 500 }
-      });
-      const result = await queryService.markAsAnswered('query-1', 500);
-      expect(result.isAnswered).toBe(true);
-      expect(result.responseTime).toBe(500);
-    });
-
-    it('should default responseTime to 0', async () => {
-      mockQueriesCollection.update.mockResolvedValueOnce({
-        new: { _key: 'query-1', isAnswered: true, responseTime: 0 }
-      });
-      const result = await queryService.markAsAnswered('query-1');
-      expect(result.responseTime).toBe(0);
-    });
-  });
-
-  // The ownership-filtered read (#2423): the comparison happens INSIDE the
-  // database, so a foreign doc and a missing one are the SAME empty answer
-  // and the work behind the two 404 paths is the same.
-  describe('getOwnedQuery', () => {
-    it("asks the database for the CALLER'S OWN doc — the owner is in the query, not in a comparison afterwards", async () => {
-      mockDb.query.mockResolvedValueOnce(createMockCursor([{ _key: 'q1', userId: 'user-1' }]));
-
-      const result = await queryService.getOwnedQuery('q1', 'user-1');
-
-      expect(result).toEqual({ _key: 'q1', userId: 'user-1' });
-      expect(mockDb.query).toHaveBeenCalledTimes(1);
-      const [statement, params] = mockDb.query.mock.calls[0];
-      // ONE filter clause, the owner among its predicates: the database
-      // refuses a foreign doc, the service never sees it.
-      expect(statement).toContain('q._key == @queryId AND q.userId == @userId');
-      expect(params).toEqual({ queryId: 'q1', userId: 'user-1' });
-    });
-
-    it('answers the SAME empty result for a foreign doc and for a missing one', async () => {
-      mockDb.query.mockResolvedValueOnce(createMockCursor([]));
-
-      await expect(queryService.getOwnedQuery('q1', 'user-1')).resolves.toBeNull();
-    });
-
-    it('propagates a transport-class failure unchanged — an outage is not a not-found', async () => {
-      mockDb.query.mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
-
-      await expect(queryService.getOwnedQuery('q1', 'user-1')).rejects.toThrow('connect ECONNREFUSED');
     });
   });
 
@@ -894,7 +906,8 @@ describe('QueryService', () => {
           responseTime: expect.any(Number),
           isAnswered: true,
           metadata: expect.objectContaining({ source_documents: expect.any(Array) })
-        })
+        }),
+        { returnNew: true }
       );
       expect(mockAnalyticsService.recordQuery).toHaveBeenCalledTimes(1);
       delete process.env.CONTEXT_OPTION;
@@ -1183,7 +1196,7 @@ describe('QueryService', () => {
 
       // Exactly ONE resolution query ran — the services one.
       expect(mockDb.query).toHaveBeenCalledTimes(1);
-      expect(mockDb.query.mock.calls[0][0].values[0]).toBe(mockServiceTranslationsCollection);
+      expect(mockDb.query.mock.calls[0][0].strings.join('')).toContain('serviceTranslations');
       const savedDoc = mockQueriesCollection.save.mock.calls[0][0];
       expect(savedDoc.categoryId).toBe('cat-own');
       expect(savedDoc.serviceId).toEqual(['svc-1']);
@@ -1204,11 +1217,11 @@ describe('QueryService', () => {
 
       const categoryQuery = mockDb.query.mock.calls[0][0];
       const serviceQuery = mockDb.query.mock.calls[1][0];
+      expect(categoryQuery.strings.join('?')).toContain('serviceCategoryTranslations');
       expect(categoryQuery.strings.join('?')).toContain('translation ==');
       expect(categoryQuery.strings.join('?')).not.toContain('nameEN');
-      expect(categoryQuery.values[0]).toBe(mockServiceCategoryTranslationsCollection);
+      expect(serviceQuery.strings.join('?')).toContain('serviceTranslations');
       expect(serviceQuery.strings.join('?')).not.toContain('nameEN');
-      expect(serviceQuery.values[0]).toBe(mockServiceTranslationsCollection);
     });
 
     it('should preserve null categoryLabel (no "General" default) when categoryLabel is null', async () => {
@@ -1335,7 +1348,8 @@ describe('QueryService', () => {
           response: 'Response text',
           responseTime: 500,
           isAnswered: true
-        })
+        }),
+        { returnNew: true }
       );
     });
 
@@ -1361,7 +1375,7 @@ describe('QueryService', () => {
       expect(mockQueriesCollection.update).toHaveBeenCalledWith(
         'q1',
         expect.objectContaining({ response: '', isAnswered: false })
-      );
+      , { returnNew: true });
     });
 
     it('a turn without a pause block keeps the answered flag (the legacy shape unchanged)', async () => {
@@ -1371,7 +1385,7 @@ describe('QueryService', () => {
       expect(mockQueriesCollection.update).toHaveBeenCalledWith(
         'q1',
         expect.objectContaining({ response: 'text', isAnswered: true })
-      );
+      , { returnNew: true });
     });
 
     it('an agentic answer leaves the session sticky set untouched (no okfRoutedGraphs on the update)', async () => {
@@ -1395,7 +1409,7 @@ describe('QueryService', () => {
       expect(mockQueriesCollection.update).toHaveBeenCalledWith(
         'q1',
         expect.objectContaining({ response: 'answer', isAnswered: true })
-      );
+      , { returnNew: true });
       expect(mockQueriesCollection.update.mock.calls[0][1]).not.toHaveProperty('okfRoutedGraphs');
     });
   });
@@ -1615,7 +1629,7 @@ describe('QueryService', () => {
     it('should create conversation from query and forward the CALLER id to the gate', async () => {
       // The ownership-filtered read: the database answers with the caller's
       // OWN doc, or with nothing (#2423).
-      mockDb.query.mockResolvedValueOnce(createMockCursor([{ _key: 'query-1', text: 'test query', userId: 'user-1' }]));
+      mockQueriesCollection.document.mockResolvedValueOnce({ _key: 'query-1', text: 'test query', userId: 'caller-1' });
       const result = await queryService.createConversationFromQuery(
         'query-1',
         {
@@ -1638,7 +1652,7 @@ describe('QueryService', () => {
     });
 
     it('should use query text as default title', async () => {
-      mockDb.query.mockResolvedValueOnce(createMockCursor([{ _key: 'query-1', text: 'test query', userId: 'user-1' }]));
+      mockQueriesCollection.document.mockResolvedValueOnce({ _key: 'query-1', text: 'test query', userId: 'caller-1' });
       await queryService.createConversationFromQuery('query-1', {}, 'caller-1');
       expect(queryService.chatHistoryService.createConversationFromQuery).toHaveBeenCalledWith(
         'query-1',
@@ -1751,9 +1765,11 @@ describe('QueryService', () => {
   describe('markQueryAsAnswered', () => {
     it('should mark query as answered with response time', async () => {
       mockQueriesCollection.update.mockResolvedValueOnce({
-        _key: 'query-1',
-        isAnswered: true,
-        responseTime: 500
+        new: {
+          _key: 'query-1',
+          isAnswered: true,
+          responseTime: 500
+        }
       });
       const result = await queryService.markQueryAsAnswered('query-1', 500);
       expect(mockQueriesCollection.update).toHaveBeenCalledWith(
@@ -1762,7 +1778,8 @@ describe('QueryService', () => {
           isAnswered: true,
           responseTime: 500,
           updatedAt: expect.any(String)
-        })
+        }),
+        { returnNew: true }
       );
       expect(result.isAnswered).toBe(true);
       expect(result.responseTime).toBe(500);
@@ -1778,7 +1795,8 @@ describe('QueryService', () => {
       error.name = 'ArangoError';
       error.errorNum = 1202;
       mockQueriesCollection.update.mockRejectedValueOnce(error);
-      await expect(queryService.markQueryAsAnswered('invalid', 100)).rejects.toThrow('Query not found');
+      // The connector grades the driver's absence as the domain 404.
+      await expect(queryService.markQueryAsAnswered('invalid', 100)).rejects.toMatchObject({ statusCode: 404 });
     });
 
     it('should propagate other errors', async () => {
@@ -1830,14 +1848,13 @@ describe('QueryService', () => {
         .mockResolvedValueOnce(createMockCursor([{ _key: 'msg-1', conversationId: 'conv-1' }]))
         .mockResolvedValueOnce(createMockCursor([1]));
       await queryService.linkQueryToMessage('query-1', 'msg-1');
+      // The BFF fills the two documented defaults; everything else is the
+      // callee's.
       expect(queryService.chatHistoryService.linkQueryToConversation).toHaveBeenCalledWith(
         'query-1',
         'conv-1',
         'msg-1',
-        {
-          responseType: 'primary',
-          confidenceScore: 1.0
-        }
+        { responseType: 'primary', confidenceScore: 1 }
       );
     });
 
@@ -1861,10 +1878,14 @@ describe('QueryService', () => {
         .mockResolvedValueOnce(createMockCursor([{ _key: 'msg-1', conversationId: 'conv-1' }]))
         .mockResolvedValueOnce(createMockCursor([1]));
       await queryService.linkQueryToMessage('query-1', 'msg-1', {}, 'owner-key');
-      const [ownerAql, ownerBindVars] = mockDb.query.mock.calls[1];
-      expect(String(ownerAql)).toContain('FOR edge IN userConversations');
-      expect(String(ownerAql)).toContain("edge.role == 'owner'");
-      expect(ownerBindVars).toEqual({ conversationId: 'conversations/conv-1', userFrom: 'users/owner-key' });
+      // The owner edge is read through the connector's own access check: the
+      // second driver read is its userConversations query, addressed by the
+      // conversation key and the caller's user key.
+      // The connector's owner-edge read: an aql template carries its text in
+      // `strings` and its bound values positionally in `values`.
+      const ownerAql = mockDb.query.mock.calls[1][0];
+      expect(ownerAql.strings.join('?')).toContain('FOR edge IN userConversations');
+      expect(ownerAql.values).toEqual(['conversations/conv-1', 'users/owner-key']);
     });
 
     it('should refuse a message whose conversation has no owner edge for the caller', async () => {
@@ -2187,6 +2208,7 @@ describe('QueryService', () => {
   });
 
   describe('pickUserText', () => {
+    const logger = require('../../shared-lib').logger;
     it('prefers the explicit userQuestion field over the messages tail', () => {
       // Quick Help scenario: the dual-prompt mechanism leaves the long hidden
       // persona prompt as the last user message in `messages`, but the
@@ -2227,7 +2249,7 @@ describe('QueryService', () => {
 
     it('skips a whitespace-only userQuestion and falls back to messages', () => {
       const messages = [{ role: 'user', content: 'real question' }];
-      expect(queryService.pickUserText(messages, '   ')).toBe('real question');
+      expect(queryService.pickUserText(messages, '   ', logger)).toBe('real question');
     });
 
     it('returns an empty string when nothing usable is present', () => {
@@ -2240,12 +2262,12 @@ describe('QueryService', () => {
       // Silent-failure-hunter finding: a non-string explicit would coerce to
       // "[object Object]" without the type guard. Reject and fall through.
       const messages = [{ role: 'user', content: 'real question' }];
-      expect(queryService.pickUserText(messages, { foo: 'bar' })).toBe('real question');
+      expect(queryService.pickUserText(messages, { foo: 'bar' }, logger)).toBe('real question');
     });
 
     it('rejects non-string userQuestion (number) and falls back to messages', () => {
       const messages = [{ role: 'user', content: 'real question' }];
-      expect(queryService.pickUserText(messages, 42)).toBe('real question');
+      expect(queryService.pickUserText(messages, 42, logger)).toBe('real question');
     });
 
     it('rejects null userQuestion and falls back to messages', () => {
@@ -2504,7 +2526,7 @@ describe('query routing — one flag, both entries', () => {
         response: 'legacy answer',
         okfRoutedGraphs: []
       })
-    );
+    , { returnNew: true });
     expect(mockAnalyticsService.recordQuery).toHaveBeenCalledTimes(1);
   });
 
@@ -2561,7 +2583,7 @@ describe('query routing — one flag, both entries', () => {
       expect(mockQueriesCollection.update).toHaveBeenCalledWith(
         'query-1',
         expect.objectContaining({ isAnswered: true, response: 'Hello world.' })
-      );
+      , { returnNew: true });
     } finally {
       workerSpy.mockRestore();
     }
@@ -2578,7 +2600,7 @@ describe('query routing — one flag, both entries', () => {
       expect(result.response).toContain('mock response');
       expect(axios.post).not.toHaveBeenCalled();
     });
-    expect(mockQueriesCollection.update).toHaveBeenCalledWith('query-1', expect.objectContaining({ isAnswered: true }));
+    expect(mockQueriesCollection.update).toHaveBeenCalledWith('query-1', expect.objectContaining({ isAnswered: true }), { returnNew: true });
   });
 });
 // ============================================================

@@ -59,7 +59,7 @@ jest.mock('ioredis', () => require('../mocks/ioredis'));
 // where the gate REFUSES: Keycloak does not confirm the account, so the
 // document the lookup PICKED is what the service answers with. (The
 // fail-closed branches of the gate are covered by the unit suite.)
-jest.mock('../../services/keycloak-auth-service', () => ({
+jest.mock('../../src/adapters/keycloak/token-verifier', () => ({
   checkUserStatusInKeycloak: jest.fn().mockResolvedValue({ active: false, disabled: true })
 }));
 
@@ -119,7 +119,7 @@ describeWithDatabase('the provisioning lookups (against a real ArangoDB)', () =>
     // not open a connection, and the driver keeps one open until it is
     // closed.
     const { Database } = require('arangojs');
-    userProvisioningService = require('../../services/user-provisioning-service');
+    userProvisioningService = require('../../src/host/identity/user-provisioning-service');
     // The database is created over the HTTP API (arangojs 8's Database
     // binds to an existing one) and dropped in afterAll: a database
     // left behind by an interrupted run is dropped first, both halves

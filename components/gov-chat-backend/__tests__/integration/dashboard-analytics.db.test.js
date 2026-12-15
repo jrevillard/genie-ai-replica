@@ -34,7 +34,7 @@ jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: t
 // aggregate under test carries no category, so the surface is stubbed to
 // an empty tree (the shared stub, so the two analytics suites cannot
 // drift).
-jest.mock('../../services/service-category-service', () => require('../mocks/service-category-service'));
+jest.mock('../../src/host/catalog/service-category-service', () => require('../mocks/service-category-service'));
 
 const {
   WAIT_BUDGET_MS,
@@ -121,7 +121,7 @@ describeWithDatabase('the dashboard aggregate (against a real ArangoDB)', () => 
     // not open a connection, and the driver keeps one open until it is
     // closed.
     const { Database } = require('arangojs');
-    analyticsService = require('../../services/analytics-service');
+    analyticsService = require('../../src/host/admin/analytics-service');
     // The database is created over the HTTP API (arangojs 8's Database
     // binds to an existing one) and dropped in afterAll: a database
     // left behind by an interrupted run is dropped first, both halves

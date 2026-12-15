@@ -15,7 +15,7 @@ jest.mock(
 
 const http = require('http');
 const https = require('https');
-const GpuTranslateBackend = require('../../../services/translation/gpu-translate-backend');
+const GpuTranslateBackend = require('../../../src/adapters/vllm/translation');
 const { createRequestDouble } = require('../../helpers/translation-http-stub');
 
 // The shared http.request double for this file's standard request/response
@@ -147,6 +147,63 @@ describe('GpuTranslateBackend translation', () => {
     });
     afterEach(() => jest.clearAllMocks());
 
+    const serveBody = (body) => {
+      const res = new EventEmitter();
+      res.statusCode = 200;
+      res.setEncoding = () => {};
+      http.request.mockImplementation((opts, cb) => {
+        const req = new EventEmitter();
+        req.write = () => {};
+        req.end = () => {};
+        process.nextTick(() => {
+          cb(res);
+          res.emit('data', JSON.stringify(body));
+          res.emit('end');
+        });
+        return req;
+      });
+    };
+
+    it('keeps a multi-byte character split across two chunks', async () => {
+      // TCP may cut inside a UTF-8 sequence. A raw chunk coerced on its own
+      // turns the halves into U+FFFD; decoding through setEncoding keeps the
+      // partial bytes for the next chunk. The mock honours setEncoding with
+      // the same StringDecoder Node uses, so the test models the real stream.
+      const { StringDecoder } = require('string_decoder');
+      const res = new EventEmitter();
+      res.statusCode = 200;
+      let decoder = null;
+      res.setEncoding = (encoding) => {
+        decoder = new StringDecoder(encoding);
+      };
+      http.request.mockImplementation((opts, cb) => {
+        const req = new EventEmitter();
+        req.write = () => {};
+        req.end = () => {};
+        process.nextTick(() => {
+          cb(res);
+          const body = Buffer.from(
+            JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: 'précise🔍?' } }] }),
+            'utf8'
+          );
+          const cut = body.indexOf(Buffer.from('🔍')) + 2; // inside the 4-byte emoji
+          const emit = (buf) => res.emit('data', decoder ? decoder.write(buf) : buf);
+          emit(body.subarray(0, cut));
+          emit(body.subarray(cut));
+          // A real stream flushes its decoder at end of stream; the mock must
+          // too, or a trailing partial sequence would be dropped silently
+          // instead of surfacing as U+FFFD.
+          if (decoder) res.emit('data', decoder.end());
+          res.emit('end');
+        });
+        return req;
+      });
+
+      const out = await backend.callVllmService({ model: 'm', messages: [{ role: 'user', content: 'hi' }] });
+      expect(out).toContain('🔍');
+      expect(out).not.toContain('�');
+    });
+
     it('rejects a non-streaming translation that stopped at max_tokens', async () => {
       // A budget is a ceiling: without this the caller cannot tell a short text
       // from a cut-off one, and the shortened answer reaches the cache.
@@ -239,6 +296,16 @@ describe('GpuTranslateBackend translation', () => {
       backend.initialized = false;
       const res1 = new EventEmitter();
       const res2 = new EventEmitter();
+      // An IncomingMessage always carries setEncoding; the adapter decodes
+      // through it so a chunk boundary never splits a multi-byte character.
+      // The model-info response is fed SPLIT mid-multibyte through a real
+      // StringDecoder, so dropping the decode at the /v1/models site fails.
+      const { StringDecoder } = require('string_decoder');
+      let modelInfoDecoder = null;
+      res1.setEncoding = () => {};
+      res2.setEncoding = (encoding) => {
+        modelInfoDecoder = new StringDecoder(encoding);
+      };
       let callCount = 0;
       http.request.mockImplementation((opts, cb) => {
         callCount++;
@@ -252,7 +319,13 @@ describe('GpuTranslateBackend translation', () => {
           if (callCount === 1) {
             r.emit('end');
           } else {
-            r.emit('data', JSON.stringify({ data: [{ id: backend.modelId, max_model_len: 4096 }] }));
+            const body = Buffer.from(
+              JSON.stringify({ data: [{ id: backend.modelId, max_model_len: 4096, note: 'é' }] }),
+              'utf8'
+            );
+            const cut = body.indexOf(Buffer.from('é')) + 1; // inside the 2-byte é
+            r.emit('data', modelInfoDecoder.write(body.subarray(0, cut)));
+            r.emit('data', modelInfoDecoder.write(body.subarray(cut)));
             r.emit('end');
           }
         });
@@ -305,7 +378,7 @@ describe('GpuTranslateBackend startup probe', () => {
     });
     let instance;
     jest.isolateModules(() => {
-      instance = new (require('../../../services/translation/gpu-translate-backend'))();
+      instance = new (require('../../../src/adapters/vllm/translation'))();
     });
     return instance;
   };
@@ -395,7 +468,7 @@ describe('GpuTranslateBackend endpoint addressing', () => {
     let instance;
     jest.isolateModules(() => {
       process.env.VLLM_API_KEY = 'test-key-123';
-      instance = new (require('../../../services/translation/gpu-translate-backend'))();
+      instance = new (require('../../../src/adapters/vllm/translation'))();
     });
     return instance;
   };
@@ -701,6 +774,87 @@ describe('GpuTranslateBackend usage-returning entry point and per-call options (
       });
       const out = await backend.translate(['Hello'], 'en', 'es');
       expect(out).toEqual(['Hola']);
+    });
+  });
+
+  // =========================================================================
+  // #2593 — the preserve requirement (David, 2026-12-12): text in a document
+  // that is NOT in the predominant language is there ON PURPOSE (quoted
+  // statutes, foreign-language names, terms of art) and must pass through
+  // VERBATIM. The mechanism is the prompt: translate only the source
+  // language, copy every other language through unchanged. Pinned at the
+  // seam the model actually receives — formatRequest (both prompt shapes)
+  // and the translate() batch entry that markdown cores ride.
+  describe('#2593 — the preserve instruction: non-source text passes through verbatim', () => {
+    let backend;
+    beforeAll(() => {
+      backend = new GpuTranslateBackend();
+      backend.initialized = true;
+    });
+
+    it('the gemma-3 prompt instructs: translate only the source language, copy other languages verbatim', () => {
+      const req = backend.formatRequest(
+        'google/gemma-3-4b-it',
+        backend.getLanguageCode('en'),
+        backend.getLanguageCode('es'),
+        'The Ministry reported. "Ley 87 de 2014" remains in force.'
+      );
+      const prompt = JSON.stringify(req.messages);
+      expect(prompt).toContain('English');
+      expect(prompt).toContain('on purpose');
+      expect(prompt).toContain('verbatim');
+    });
+
+    it('the fallback prompt carries the same instruction (unmapped model ids)', () => {
+      const req = backend.formatRequest('some/unknown-model', 'en', 'fr', 'Hello world');
+      const prompt = JSON.stringify(req.messages);
+      expect(prompt).toContain('on purpose');
+      expect(prompt).toContain('verbatim');
+      expect(prompt).toContain('Hello world');
+    });
+
+    it('the translate() batch entry sends the instruction to the model (what markdown cores ride)', () => {
+      // markdown cores and batch texts funnel through the same translate()
+      // -> formatRequest seam; this pins what the MODEL receives there.
+      const spy = jest.spyOn(backend, 'callVllmService').mockResolvedValue('translated');
+      return backend.translate(['The law "Ley 87 de 2014" applies.'], 'en', 'fr').then(() => {
+        const body = spy.mock.calls[0][0];
+        const prompt = JSON.stringify(body.messages);
+        expect(prompt).toContain('on purpose');
+        expect(prompt).toContain('verbatim');
+      });
+    });
+
+    it('the gemma-3 INLINE fallback (a map without promptTemplate) carries the instruction too', () => {
+      // the ternary else inside formatRequest — a language map that ships
+      // without a promptTemplate still gets the preserve sentence, and a
+      // refactor that drops it from that line fails here.
+      const fallback = new GpuTranslateBackend();
+      fallback.initialized = true;
+      // shallow copy: loadLanguageMap stores the map module by reference, so
+      // a delete here would strip the template for every backend in this file
+      fallback.languageMap = { ...fallback.languageMap, promptTemplate: undefined };
+      const req = fallback.formatRequest(
+        'google/gemma-3-4b-it',
+        fallback.getLanguageCode('en'),
+        fallback.getLanguageCode('fr'),
+        'Hello world'
+      );
+      const prompt = JSON.stringify(req.messages);
+      expect(prompt).toContain('on purpose');
+      expect(prompt).toContain('verbatim');
+      expect(prompt).toContain('Hello world');
+    });
+
+    it('the TranslateGemma structured format has no instruction slot (model-format limitation, pinned)', () => {
+      // TranslateGemma is a base translation model addressed through
+      // structured fields: there is no free-text instruction surface. The
+      // preserve requirement rides the OTHER shapes; this pin documents the
+      // limitation so a reader does not look for an instruction that cannot
+      // exist there.
+      const req = backend.formatRequest('google/translategemma-4b-it', 'en', 'fr', 'Hello world');
+      expect(JSON.stringify(req.messages)).not.toContain('verbatim');
+      expect(JSON.stringify(req.messages)).toContain('Hello world');
     });
   });
 });

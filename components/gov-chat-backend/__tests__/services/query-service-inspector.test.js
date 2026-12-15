@@ -67,7 +67,28 @@ beforeEach(() => {
   dbService.getConnection.mockResolvedValue(mockDb);
 
   jest.isolateModules(() => {
-    queryService = require('../../services/query-service');
+    queryService = require('../../src/host/chat/query-service');
+    // The composition root injects the connectors in production; the suite
+    // injects the real adapters here, over the mock db.
+    queryService.setLlmChat(require('../../src/adapters/opea/llm-chat'));
+    queryService.setScopeCatalog(
+      require('../../src/adapters/arangodb/scope-catalog').createScopeCatalog({ getDb: () => mockDb })
+    );
+    queryService.setQueryDiscovery(
+      require('../../src/adapters/arangodb/query-discovery').createQueryDiscovery({ getDb: () => mockDb })
+    );
+    queryService.setQueryStore(
+      require('../../src/adapters/arangodb/query-store').createQueryStore({ getDb: () => mockDb })
+    );
+    queryService.setUserDirectory(
+      require('../../src/adapters/arangodb/user-directory').createUserDirectory({ getDb: () => mockDb })
+    );
+    queryService.setQueryEdges(
+      require('../../src/adapters/arangodb/query-edges').createQueryEdges({ getDb: () => mockDb })
+    );
+    queryService.setConversationStore(
+      require('../../src/adapters/arangodb/conversation-store').createConversationStore({ getDb: () => mockDb })
+    );
   });
 
   queryService.initialized = false;
@@ -203,22 +224,20 @@ describe('QueryService — Inspector methods', () => {
       expect(result.data.pagination.pages).toBe(0);
     });
 
-    it('should project the metadata and the requested scope', async () => {
-      // The Inspector tells an abstention from an ordinary answer with the
-      // metadata (the abstention flag) and names the scope it asked for with
-      // the context. The mock cursor returns canned documents whatever the
-      // query asks for, so the projection itself is what has to be checked:
-      // drop a field here and the Inspector loses it silently.
+    it('should pass the parsed scope to the Inspector filter', async () => {
+      // The read-model projection (metadata, context, ...) is the connector's
+      // contract and is pinned in __tests__/adapters/arangodb-query-store;
+      // here the service's own job is the option parsing that reaches it.
+      // The arangojs mock renders an interpolation as a nested fragment, so
+      // the bound values are collected from the fragment tree.
       mockDb.query.mockResolvedValueOnce(createMockCursor([])).mockResolvedValueOnce(createMockCursor([0]));
 
-      await queryService.getQueriesForInspector();
+      await queryService.getQueriesForInspector({ userId: 'u1', startDate: '2026-01-01T00:00:00Z' });
 
-      // The field names, not the alias: renaming the loop variable is a
-      // source reorganization, dropping a projected field is a contract
-      // change, and only the second may fail here.
-      const projection = mockDb.query.mock.calls[0][0].strings.join('');
-      expect(projection).toMatch(/metadata:\s*\w+\.metadata/);
-      expect(projection).toMatch(/context:\s*\w+\.context/);
+      const leaves = (fragment) => fragment.values.flatMap((value) => (value && value._aql ? leaves(value) : [value]));
+      expect(leaves(mockDb.query.mock.calls[0][0])).toEqual(
+        expect.arrayContaining(['u1', new Date('2026-01-01T00:00:00Z').toISOString()])
+      );
     });
 
     it('should handle null count from DB', async () => {
@@ -396,12 +415,15 @@ describe('QueryService — Inspector methods', () => {
       );
     });
 
-    it('should handle ArangoDB error code 1202', async () => {
+    it('answers the typed 404 for a missing query, keeping the driver error', async () => {
       const error = new Error('document not found');
       error.errorNum = 1202;
       mockQueriesCollection.document.mockRejectedValueOnce(error);
 
-      await expect(queryService.getQueryInspectorDetails('bad-id')).rejects.toThrow('document not found');
+      await expect(queryService.getQueryInspectorDetails('bad-id')).rejects.toMatchObject({
+        statusCode: 404,
+        cause: error
+      });
     });
   });
 });

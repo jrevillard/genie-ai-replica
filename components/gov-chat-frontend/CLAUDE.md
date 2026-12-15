@@ -21,7 +21,9 @@ Vue 3 web app with Vuex state management and vue-i18n internationalization.
 |-----------|---------|
 | `src/components/` | Vue components — use DS primitives (DsButton, DsModal, etc.) |
 | `src/stores/` | Vuex store modules (auth, chat, categories, folders, settings) |
-| `src/services/` | API clients (axios) with 401 retry logic |
+| `src/services/` | Service modules the components call — HTTP goes through the api-client port |
+| `src/ports/` | JSDoc-only capability contracts (e.g. `api-client`) |
+| `src/adapters/` | One directory per tool implementing the ports (`http/` owns axios, base URL, 401 retry) |
 | `src/core/` | Leaf modules below every layer that uses them — the event bus |
 | `src/utils/` | Shared helpers, including leaf modules the composables and components use |
 | `src/router/` | Vue Router with auth guards |
@@ -236,7 +238,7 @@ docker run -d --name li-a-nginx --network living-intelligence_genieai_network \
   -p 9444:443 -e NGINX_PUBLIC_DOMAIN=localhost -e NGINX_HTTPS_PORT=9444 \
   -e NGINX_FRONTEND_HOST=li-a-frontend -e NGINX_FRONTEND_PORT=8090 \
   -e KONG_PROXY_HOST=living-intelligence-kong-1 \
-  registry.opensource.unicc.org/un/itu/genie-ai/genie-ai-nginx:latest
+  registry.gitlab.com/international-telecommunications-union/genie-ai/genie-ai-nginx:latest
 ```
 
 The override the shared stack needs — save it as `/tmp/docker-compose.li.yml`; the compose file sets neither key,

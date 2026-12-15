@@ -44,7 +44,7 @@ const {
 // The app's own field vocabulary: the corpus carries a document per class
 // so the claim "an app field disqualifies the document" is checked against
 // the fields the app ACTUALLY writes, not against hand-copied names.
-const { USER_PREFERENCE_FIELDS, GOV_PROFILE_SECTIONS } = require('../../constants/jit-fields');
+const { USER_PREFERENCE_FIELDS, GOV_PROFILE_SECTIONS } = require('../../src/domain/user/jit-fields');
 const {
   WAIT_BUDGET_MS,
   HOOK_TIMEOUT_MS,

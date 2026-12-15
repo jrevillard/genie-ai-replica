@@ -242,14 +242,24 @@ class _ConceptBrowserScreenState extends ConsumerState<ConceptBrowserScreen> {
   /// concept-unavailable arm answers a manual retry instead.
   Future<void> _openAndDeepSelect() async {
     final controller = ref.read(conceptBrowserControllerProvider.notifier);
-    await controller.open(widget.repoId);
+    // The card select only needs state.repoId — which open() sets
+    // synchronously before its first await — so the card round trip runs
+    // CONCURRENTLY with the tree page + its title translation instead of
+    // serialized behind them (the /simplify round's deep-open finding).
+    // select's repoGen/gen guards make the interleave safe; both futures'
+    // 401s reach the same _guarded swallow.
+    final openFuture = controller.open(widget.repoId);
     final initial = widget.initialConceptId;
-    if (initial == null || _deepOpened) return;
+    if (initial == null || _deepOpened) {
+      await openFuture;
+      return;
+    }
     _deepOpened = true;
     await controller.select(
       initial,
       bundleVersion: widget.initialBundleVersion,
     );
+    await openFuture;
   }
 
   /// The controller rethrows 401 (session dead app-wide) for the app's
@@ -373,6 +383,19 @@ class _ConceptBrowserScreenState extends ConsumerState<ConceptBrowserScreen> {
                 tr('okfBrowser.currentNotice'),
                 style: TextStyle(color: tokens.muted, fontSize: tokens.textSm),
               ),
+              // #2595 — the honest fallback notice: SOME content in this
+              // session could not be translated, so the citizen reads the
+              // English original there. The controller's sticky flag says
+              // so; a fresh open clears it.
+              if (state.translationFailed)
+                Text(
+                  key: const ValueKey('okf-browser-translation-fallback'),
+                  tr('okfBrowser.translationFallback'),
+                  style: TextStyle(
+                    color: tokens.muted,
+                    fontSize: tokens.textSm,
+                  ),
+                ),
               const SizedBox(height: DsSpacing.sm),
               // The list header + filter: the editor's OkfConceptList chrome,
               // read-only (Files + count, then the filter input).
@@ -718,8 +741,14 @@ class _ConceptBrowserScreenState extends ConsumerState<ConceptBrowserScreen> {
     // CONTENT bound (#2169): the pane shows a bounded preview of the
     // concept and says so when the bound dropped something — the user
     // learns the document continues instead of believing it ended.
-    if (_chunksFor != card.conceptId) {
-      _chunksFor = card.conceptId;
+    //
+    // The memo key carries the LOCALE too: a locale switch mid-session
+    // re-opens the repository fresh (#2595) and the SAME conceptId now
+    // carries a different body — keying on the id alone would render the
+    // old locale's cached chunks under the new locale's title.
+    final chunkKey = '${card.conceptId}:${I18nService().currentLocale.languageCode}';
+    if (_chunksFor != chunkKey) {
+      _chunksFor = chunkKey;
       final preview = _boundedPreview(card.body ?? '');
       _truncated = preview.truncated;
       _chunks = chunkMarkdownBody(preview.text);

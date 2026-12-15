@@ -1511,10 +1511,17 @@
                         <span class="stat-value">{{ userStats.totalUsers }}</span>
                       </div>
                       <div class="stat-item">
+                        <!-- #146 — this tile is the MONTHLY count (the same
+                             contract the dashboard's MAU card uses); it used
+                             to render the currently-active number under the
+                             MAU label, inflated by sessions abandoned
+                             without logout. -->
                         <span class="stat-label">
-                          {{ translate('admin.monthlyActiveUsers', 'Currently Active Users (CAU)') }}:
+                          {{ translate('admin.monthlyActiveUsers', 'Monthly Active Users (MAU)') }}:
                         </span>
-                        <span class="stat-value">{{ userStats.activeUsers }}</span>
+                        <span class="stat-value" data-test-id="stat-users-mau-value">{{
+                          userStats.monthlyActiveUsers
+                        }}</span>
                       </div>
                       <div class="stat-item">
                         <span class="stat-label"
@@ -2003,6 +2010,7 @@ export default {
       userStats: {
         totalUsers: 0,
         activeUsers: 0,
+        monthlyActiveUsers: 0,
         newUsers: 0,
         users: []
       },
@@ -3229,6 +3237,7 @@ export default {
           if (statsResponse) {
             this.userStats.totalUsers = statsResponse.totalUsers;
             this.userStats.activeUsers = statsResponse.activeUsers;
+            this.userStats.monthlyActiveUsers = statsResponse.monthlyActiveUsers;
             this.userStats.newUsers = statsResponse.newUsers;
           }
         }
@@ -3755,7 +3764,7 @@ export default {
         await this.loadKnowledgeHierarchy(); // Refresh the admin dashboard tree
         eventBus.$emit('knowledge-hierarchy-updated'); // Emit global event for other components
       } catch (error) {
-        // httpService's interceptor already toasts the backend's rejection
+        // the api client's response interceptor already toasts the backend's rejection
         // reason for non-401 responses; this generic toast marks the failed
         // action in the dashboard context.
         this.showNotification(
@@ -4138,7 +4147,7 @@ export default {
             } catch (error) {
               // BUNDLE_PROTECTED surfaces server-side as 403 — surface the
               // verbatim backend message so the steward knows the cause.
-              // httpService rejects with the PARSED envelope {status,
+              // the api client rejects with the PARSED envelope {status,
               // statusText, data, message} — there is no `.response` on it
               // (round 16, #80118: the axios-shape read left this branch
               // dead and the steward got the generic error).

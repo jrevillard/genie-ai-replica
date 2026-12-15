@@ -510,7 +510,7 @@ export default {
         }[action];
         this.piiBulkNote = this.translate('okf.editor.piiBulk.done_' + action, doneFallback).replace('{n}', affected);
       } catch (err) {
-        // REJECTED bulkPiiAction (round 19, #80773): httpService rejects on
+        // REJECTED bulkPiiAction (round 19, #80773): the api client rejects on
         // HTTP errors (409 drain freeze, 5xx), and without this catch the
         // rejection escaped try/finally — busy reset, dialog closed, no
         // inputError, flags kept as if the action had run. The message

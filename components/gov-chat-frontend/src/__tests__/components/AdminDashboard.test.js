@@ -29,6 +29,7 @@ const mockGetSystemHealth = jest.fn().mockResolvedValue({
 const mockGetUserStats = jest.fn().mockResolvedValue({
   totalUsers: 150,
   activeUsers: 42,
+  monthlyActiveUsers: 130,
   newUsers: 12,
   users: [
     {
@@ -608,7 +609,14 @@ describe('AdminDashboard', () => {
       await wrapper.vm.$nextTick();
 
       expect(wrapper.vm.userStats.totalUsers).toBe(150);
-      expect(wrapper.vm.userStats.activeUsers).toBe(42);
+      expect(wrapper.vm.userStats.monthlyActiveUsers).toBe(130);
+      await wrapper.vm.$nextTick();
+
+      // #146 — the tile is labelled MAU; it must render the MONTHLY count,
+      // not the currently-active one wearing a monthly label
+      const mauValue = wrapper.find('[data-test-id="stat-users-mau-value"]');
+      expect(mauValue.exists()).toBe(true);
+      expect(mauValue.text()).toBe('130');
     });
 
     it('populates userSearchResults from API response', async () => {
@@ -1022,7 +1030,7 @@ describe('AdminDashboard', () => {
 
     it('shows the generic save-error toast when the service call rejects', async () => {
       const { wrapper, treeMock } = mountEditingService([{ lang: 'fr', text: 'Nom' }]);
-      // httpService rejects with {status, data, message} and toasts the
+      // apiClient rejects with {status, data, message} and toasts the
       // backend reason itself; the component adds its own action-level toast.
       treeMock.updateService.mockRejectedValueOnce({
         status: 400,
@@ -2893,7 +2901,7 @@ describe('AdminDashboard', () => {
 
     it('delete: 403 BUNDLE_PROTECTED surfaces the verbatim backend message', async () => {
       const documentFileService = require('../../services/documentFileService');
-      // httpService rejects with the PARSED envelope {status, statusText,
+      // apiClient rejects with the PARSED envelope {status, statusText,
       // data, message} — there is no `.response` on it (round 16, #80118).
       // The old mock used the axios shape and so exercised a dead branch.
       documentFileService.deleteMultipleFiles.mockRejectedValueOnce({

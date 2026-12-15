@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const MAPS_DIR = path.resolve(__dirname, '../../../services/translation/language-maps');
+const MAPS_DIR = path.resolve(__dirname, '../../../src/domain/translation/language-maps');
 const REGISTRY_PATH = path.join(MAPS_DIR, 'language-registry.json');
 
 /**

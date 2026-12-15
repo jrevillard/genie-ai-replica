@@ -615,21 +615,23 @@ async function resolveModelOverride(pick = {}) {
   };
 }
 
-/** The model the ENV judge runs on — the same name the ragas sidecar
- * judges with. The sidecar has NO discovery: its compose block defaults
- * RAGAS_JUDGE_MODEL to VLLM_LLM_MODEL_ID on ANY judge base
- * (`${RAGAS_JUDGE_MODEL:-${VLLM_LLM_MODEL_ID:-}}`), and an empty result
- * means its judge is not configured at all (the engine requires a model
- * name). The record mirrors exactly that — including on a foreign judge
- * base, where the pin names a model the base may not serve: every judge
- * row then 404s, and the record naming the pin is what surfaces why. */
+/** The model the ENV judge runs on. SINCE #1217 the sidecar's compose
+ * default is explicit-only (the !640 policy mirrored to Python): unset,
+ * the SIDECAR discovers the served model on the judge base — so this
+ * returns the explicit pin when set, else the deployment's VLLM spelling,
+ * which names the model that actually judged ONLY when the judge base IS
+ * the deployment endpoint (vLLM serves the pinned id; the discovery then
+ * answers the same id). On a FOREIGN judge base the sidecar judges the
+ * discovered id while this still records the VLLM spelling — a known
+ * divergence tracked in the follow-up issue (okf-server fidelity under
+ * discovery); the suite history's generator row already reads the
+ * effective model back from the sidecar's own run record. */
 function envJudgeModel() {
   const named = (process.env.RAGAS_JUDGE_MODEL || '').trim();
   if (named) return named;
-  // The SIDECAR's spelling only: its compose default fills the judge name
-  // from VLLM_LLM_MODEL_ID alone — a raw VLLM_MODEL_ID (okf-server's own
-  // escape hatch) never reaches it, so naming it here would describe a
-  // judge that does not exist.
+  // The SIDECAR's spelling only: the VLLM_LLM_MODEL_ID pin — a raw
+  // VLLM_MODEL_ID (okf-server's own escape hatch) never reaches it, so
+  // naming it here would describe a judge that does not exist.
   return modelCache.envPinLLMSpelling() || null;
 }
 

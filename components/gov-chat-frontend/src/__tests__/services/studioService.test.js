@@ -3,9 +3,9 @@
 /**
  * studioService — draft persistence paths + error mapping.
  *
- * Bug fix: studioService originally called `httpService.get('/api/okf/...')`,
+ * Bug fix: studioService originally called `apiClient.read('/api/okf/...')`,
  * producing `…/api/api/okf/...` against the backend. The convention everywhere
- * else in the codebase is no `/api` prefix — httpService.baseUrl already ends
+ * else in the codebase is no `/api` prefix — the api base URL already ends
  * with `/api`. These tests pin the convention.
  *
  * Story 10.5: all three draft operations moved onto the repo resource at
@@ -13,7 +13,7 @@
  * deployed, so there is deliberately NO compat alias — these tests are what
  * keeps it from creeping back.
  *
- * Error mapping is the other half: httpService rejects a PLAIN OBJECT
+ * Error mapping is the other half: apiClient rejects a PLAIN OBJECT
  * `{ status, data, message }`, never an Error, so the backend code is read
  * off `err.data.error`. A 404 REPO_NOT_FOUND means "the repo is gone" and
  * resolves to null; any OTHER 404 means "the endpoint does not exist" and
@@ -25,15 +25,17 @@ const mockGet = jest.fn();
 const mockPut = jest.fn();
 const mockDelete = jest.fn();
 
-jest.mock('@/services/httpService', () => ({
-  get: (...args) => mockGet(...args),
-  put: (...args) => mockPut(...args),
-  delete: (...args) => mockDelete(...args)
-}));
+jest.mock('@/adapters/http', () =>
+  require('@/__tests__/helpers/httpAdapterMock').createHttpAdapterMock({
+    read: (...args) => mockGet(...args),
+    replace: (...args) => mockPut(...args),
+    remove: (...args) => mockDelete(...args)
+  })
+);
 
 const studioService = require('@/services/studioService').default;
 
-/** The shape httpService's response interceptor rejects with. */
+/** The shape apiClient's response interceptor rejects with. */
 function httpError(status, errorCode) {
   return { status, statusText: 'Not Found', data: { error: errorCode }, message: 'boom' };
 }

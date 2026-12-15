@@ -3,9 +3,9 @@
 /**
  * Regression tests for conceptService URL paths.
  *
- * Bug fix: conceptService originally called `httpService.get('/api/okf/...')`,
+ * Bug fix: conceptService originally called `apiClient.read('/api/okf/...')`,
  * producing `…/api/api/okf/...` against the backend. The convention everywhere
- * else in the codebase is no `/api` prefix — httpService.baseUrl already ends
+ * else in the codebase is no `/api` prefix — the api base URL already ends
  * with `/api`. These tests pin the convention.
  */
 
@@ -15,13 +15,15 @@ const mockPut = jest.fn();
 const mockDelete = jest.fn();
 const mockPatch = jest.fn();
 
-jest.mock('@/services/httpService', () => ({
-  get: (...args) => mockGet(...args),
-  post: (...args) => mockPost(...args),
-  put: (...args) => mockPut(...args),
-  delete: (...args) => mockDelete(...args),
-  patch: (...args) => mockPatch(...args)
-}));
+jest.mock('@/adapters/http', () =>
+  require('@/__tests__/helpers/httpAdapterMock').createHttpAdapterMock({
+    read: (...args) => mockGet(...args),
+    create: (...args) => mockPost(...args),
+    replace: (...args) => mockPut(...args),
+    remove: (...args) => mockDelete(...args),
+    amend: (...args) => mockPatch(...args)
+  })
+);
 
 const conceptService = require('@/services/conceptService').default;
 
@@ -46,7 +48,7 @@ describe('conceptService', () => {
       expect(mockGet).toHaveBeenCalledWith('/okf/repos/r-1/concepts?since=2026-08-01', {}, { signal: undefined });
     });
 
-    it('threads the caller AbortSignal into httpService options (#2188)', async () => {
+    it('threads the caller AbortSignal into apiClient options (#2188)', async () => {
       mockGet.mockResolvedValue({ data: [] });
       const controller = new AbortController();
       await conceptService.listForRepo('r-1', { limit: 200, offset: 0, signal: controller.signal });
@@ -65,9 +67,8 @@ describe('conceptService', () => {
       // silent: true — every caller maps a non-success to a handled state
       // (fetchOkfConcept's honest unavailable arm; the editor catch paths),
       // so the interceptor's global error toast stays off.
-      // The OPTIONS slot carries `silent` — httpService reads it from
-      // there; a `silent` key in the PARAMS bag is a query parameter, so
-      // the interceptor never saw it and the global toast still fired.
+      // The pin rides the QUERY argument when the caller carried one; the
+      // OPTIONS slot carries `silent`.
       expect(mockGet).toHaveBeenCalledWith('/okf/repos/r-1/concepts/c-1', { params: {} }, { silent: true });
       expect(mockGet.mock.calls[0][0].startsWith('/api/')).toBe(false);
     });

@@ -946,6 +946,10 @@ services:
     env:
       LOG_LEVEL: info
       OTEL_SERVICE_NAME: backend
+      # The shared metrics wrapper names its meter scope from SERVICE_NAME
+      # (#2519): without it the backend's instruments report under the
+      # wrapper's default while its traces carry `backend`.
+      SERVICE_NAME: backend
       # Which retrieval context the chat assembles.
       CONTEXT_OPTION: conversation-with-context-labels
       # The service account the admin API proxy authenticates as.

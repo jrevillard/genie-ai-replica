@@ -1691,6 +1691,9 @@ module.exports = {
   purgeConceptIngestionLogs,
   listConceptsMeta,
   listConceptTree,
+  // The index guarantee the repository catalogue's marker needs (an adapter
+  // cannot reach a legacy sibling, so the host injects this).
+  ensureTreeIndex,
   patchConceptMeta,
   patchConceptFields,
   requeueRepoForRedrain,

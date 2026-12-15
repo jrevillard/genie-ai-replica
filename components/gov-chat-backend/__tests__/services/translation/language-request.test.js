@@ -3,7 +3,7 @@
 const {
   normalizeRequestedLanguage,
   streamingTranslationEnabled
-} = require('../../../services/translation/language-request');
+} = require('../../../src/domain/translation/language-request');
 
 /**
  * The canonical form of a caller-supplied language.

@@ -24,7 +24,7 @@ passes CI on a one-line change, and assigned it to a maintainer**.
 {{< callout type="tip" >}}
 The contributor workflow is **trunk-based with feature branches**: every
 change lands through a merge request on the upstream
-`un/itu/genie-ai` project. Direct pushes to `main` or `release/*` are
+`international-telecommunications-union/genie-ai` project. Direct pushes to `main` or `release/*` are
 rejected by branch protection. See
 [Contribute → How to open a MR](/docs/contribute/how-to-mr/).
 {{< /callout >}}
@@ -34,7 +34,7 @@ rejected by branch protection. See
 If you don't already have a fork:
 
 ```bash
-glab repo fork un/itu/genie-ai --remote
+glab repo fork international-telecommunications-union/genie-ai --remote
 git remote -v
 # origin  git@gitlab.com:<you>/genie-ai.git
 # upstream    gitlab.com:international-telecommunications-union/genie-ai.git (fetch)

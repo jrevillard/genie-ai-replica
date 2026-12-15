@@ -12,6 +12,7 @@ const spanAttrs = require('./span-attrs'); // OTel span-attribute vocabulary, mi
 const tracingBaggage = require('./tracing-baggage'); // Propagator factory + baggage scope helper
 const { formatSize, readCollectionUsage } = require('./format-utils'); // human-readable byte formatting + arangojs figures() decode
 const { createClientCredentialsMinter } = require('./client-credentials'); // ONE client_credentials minter (#1168) — cache/single-flight/failover core
+const okfScope = require('./okf-scope'); // the ONE okf:{tenant}:{repo}:{read|admin} grammar (okf-server + BFF)
 
 module.exports = {
   logger: loggerModule.logger, // Export the Winston logger instance
@@ -29,5 +30,8 @@ module.exports = {
   tracingBaggage,
   formatSize,
   readCollectionUsage,
-  createClientCredentialsMinter
+  createClientCredentialsMinter,
+  parseOkfScope: okfScope.parseOkfScope,
+  parseOkfScopes: okfScope.parseOkfScopes,
+  OKF_SCOPE_LEVELS: okfScope.LEVELS
 };

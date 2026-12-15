@@ -7,9 +7,7 @@ module.exports = {
     '^.+\\.js$': 'babel-jest',
     '^.+\\.vue$': '@vue/vue3-jest'
   },
-  transformIgnorePatterns: [
-    '/node_modules/(?!oidc-client-ts|vue-i18n|@intlify/)'
-  ],
+  transformIgnorePatterns: ['/node_modules/(?!oidc-client-ts|vue-i18n|@intlify/)'],
   moduleNameMapper: {
     '^\.\./\.\./i18n$': '<rootDir>/src/__tests__/mocks/i18n.js',
     // The bus has two public paths: the src/eventBus.js shim the components
@@ -24,8 +22,10 @@ module.exports = {
   },
   setupFiles: ['<rootDir>/src/__tests__/setup.js'],
   collectCoverageFrom: [
+    'src/adapters/**/*.js',
     'src/components/**/*.vue',
     'src/core/**/*.js',
+    'src/ports/**/*.js',
     'src/services/**/*.js',
     'src/store/**/*.js',
     'src/utils/**/*.js',
@@ -42,13 +42,16 @@ module.exports = {
   },
   reporters: [
     'default',
-    ['jest-junit', {
-      outputDirectory: 'reports',
-      outputName: 'jest-frontend.xml',
-      classNameTemplate: '{classname}',
-      titleTemplate: '{title}',
-      ancestorSeparator: ' › ',
-      usePathForSuiteName: true,
-    }],
-  ],
+    [
+      'jest-junit',
+      {
+        outputDirectory: 'reports',
+        outputName: 'jest-frontend.xml',
+        classNameTemplate: '{classname}',
+        titleTemplate: '{title}',
+        ancestorSeparator: ' › ',
+        usePathForSuiteName: true
+      }
+    ]
+  ]
 };

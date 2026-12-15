@@ -33,7 +33,7 @@
 const { isPiiScanRunLive } = require('@/components/okf/piiReview');
 // #2790 — the rejection-shape helpers live in httpService (the module that
 // manufactures the envelope); resolved once, like the other pure helpers.
-const { httpErrorStatus, httpErrorBody } = require('@/services/httpService');
+const { httpErrorStatus, httpErrorBody } = require('@/adapters/http/axios-instance');
 
 const initialState = () => ({
   drafts: {},
@@ -184,7 +184,11 @@ function initialBrowserState() {
     // free tree tap. The history hop replays the entry's pin: without it
     // the hop re-reads unpinned and the drift verdict vanishes on Back.
     historyBundleVersions: [],
-    historyIndex: -1
+    historyIndex: -1,
+    // #2594 — sticky within a browser session: SOME content could not be
+    // translated, so the dialog can say "showing the original" instead of
+    // passing untranslated rows off as translated. A fresh open resets it.
+    translationFailed: false
   };
 }
 
@@ -485,6 +489,16 @@ const mutations = {
   },
   closeBrowser(state) {
     state.browser = { ...state.browser, visible: false };
+  },
+  /** #2594 — the stickiness rule in ONE place: the flag arms on any failed
+   * translation and NEVER un-arms mid-session (only the openBrowser reset
+   * clears it). The setBrowser patches used to require every commit site to
+   * re-OR the old value — one forgotten OR silently un-arms the honesty
+   * notice ("showing the original") mid-session. */
+  armBrowserTranslationFailed(state, failed) {
+    if (failed && !state.browser.translationFailed) {
+      state.browser = { ...state.browser, translationFailed: true };
+    }
   },
   appendBrowserConcepts(state, { repoId, rows }) {
     // A page from a SUPERSEDED repo is dropped, never appended (the stale
@@ -2755,7 +2769,7 @@ const actions = {
 
   /** Quiet fetch of the PERSISTED explain for a run — the advisor auto-load.
    * A 404 (the run was never explained) is a normal state, not an error —
-   * silent: true keeps the shared httpService from toasting/console-logging
+   * silent: true keeps the shared api client from toasting/console-logging
    * it; the caller owns the outcome. */
   async ragasGetExplainQuiet(_ctx, { repoId, suiteKey, runKey } = {}) {
     try {
@@ -3036,10 +3050,18 @@ const actions = {
         return { ok: false, code: 'UNAVAILABLE' };
       }
       const rows = Array.isArray(page.concepts) ? page.concepts : [];
+      let titleFailed = false;
+      try {
+        titleFailed = await translateBrowserRows(rows);
+      } catch {
+        titleFailed = true;
+      }
+      if (stale()) return { ok: true, stale: true };
       commit('appendBrowserConcepts', { repoId, rows });
       const total = typeof page.total === 'number' ? page.total : rows.length;
       const complete = rows.length < PAGE || rows.length >= total;
       commit('setBrowser', { total, loading: false, treeComplete: complete });
+      commit('armBrowserTranslationFailed', titleFailed);
       return { ok: true };
     } catch (err) {
       if (stale()) return { ok: false, stale: true, message: err.message };
@@ -3073,10 +3095,18 @@ const actions = {
         return { ok: false, code: 'UNAVAILABLE' };
       }
       const rows = Array.isArray(page.concepts) ? page.concepts : [];
+      let titleFailed = false;
+      try {
+        titleFailed = await translateBrowserRows(rows);
+      } catch {
+        titleFailed = true;
+      }
+      if (stale()) return { ok: true, stale: true };
       commit('appendBrowserConcepts', { repoId, rows });
       const total = typeof page.total === 'number' ? page.total : state.browser.concepts.length;
       const complete = rows.length < PAGE || state.browser.concepts.length >= total;
       commit('setBrowser', { total, extending: false, treeComplete: complete });
+      commit('armBrowserTranslationFailed', titleFailed);
       return { ok: true };
     } catch (err) {
       if (stale()) return { ok: false, stale: true, message: err.message };
@@ -3094,24 +3124,37 @@ const actions = {
    */
   async browserLoadConcept({ commit, state }, { repoId, conceptId, bundleVersion } = {}) {
     if (!repoId || !conceptId) return { ok: false, code: 'VALIDATION_ERROR' };
-    if (state.browser.repoId !== repoId) return { ok: false, code: 'STALE' };
+    // The stale guards, spelled once: the ENTRY window is the repo
+    // identity alone (this loader's JOB is to set the selection — the
+    // seeded open and the direct dispatch call it with no selection yet);
+    // the mid-flight windows add the selection rung (review r0's sequence
+    // guard: a newer hop or a repo switch supersedes this one).
+    const staleRepo = () => state.browser.repoId !== repoId;
+    const staleHop = () => staleRepo() || state.browser.selectedConceptId !== conceptId;
+    if (staleRepo()) return { ok: false, code: 'STALE' };
     commit('setBrowserSelected', { conceptId, concept: null });
     commit('setBrowserSelectedLoading', true);
     try {
       const meta = bundleVersion
         ? await documentOpener.fetchOkfConcept(repoId, conceptId, { bundleVersion })
         : await documentOpener.fetchOkfConcept(repoId, conceptId);
-      if (state.browser.repoId !== repoId) return { ok: false, code: 'STALE' };
-      // Same-repo sequence guard (review r0): a NEWER hop was dispatched
-      // while this one was in flight — the slower earlier fetch must not
-      // overwrite the newer selection.
-      if (state.browser.selectedConceptId !== conceptId) return { ok: false, code: 'STALE' };
+      // The stale guards, both rungs: a repo switch or a NEWER hop dispatched
+      // while this one was in flight supersedes it (the slower earlier fetch
+      // must not overwrite the newer selection).
+      if (staleHop()) return { ok: false, code: 'STALE' };
+      // #2594 — translate the card in place (title + body, in parallel)
+      // before it lands; a failure keeps the English original. The helper
+      // swallows its own throws into the flag.
+      const transFailed = await translateBrowserConcept(repoId, conceptId, meta);
+      // The translation await opened a new stale window — re-run the guard
+      // so a superseded hop never commits over a newer selection.
+      if (staleHop()) return { ok: false, code: 'STALE' };
       commit('setBrowserSelected', { conceptId, concept: meta });
       commit('setBrowserSelectedLoading', false);
+      commit('armBrowserTranslationFailed', transFailed);
       return { ok: true };
     } catch (err) {
-      if (state.browser.repoId !== repoId) return { ok: false, code: 'STALE' };
-      if (state.browser.selectedConceptId !== conceptId) return { ok: false, code: 'STALE' };
+      if (staleHop()) return { ok: false, code: 'STALE' };
       commit('setBrowserSelectedLoading', false);
       if (err && err.code === 'OKF_CONCEPT_UNAVAILABLE') {
         commit('setBrowserSelectedUnavailable');
@@ -3192,6 +3235,97 @@ let ragasService;
 let modelConfigService;
 // W9 — the browser's per-hop fetch rides the shared unavailable mapping.
 let documentOpener;
+// #2594 — the browser's client-direct translation (the FAQ call shape).
+let okfTranslationService;
+let i18nInstance;
+/** The selected UI locale, read from the app's i18n instance (legacy mode —
+ * a plain string). Tests and bare stores without i18n get 'en', which the
+ * service's gate turns into a no-op. */
+function browserLocale() {
+  try {
+    if (!i18nInstance) i18nInstance = require('../../i18n').default;
+    // vue-i18n 9: the createI18n() object carries NO top-level locale — the
+    // active locale lives on .global (the legacy composer; main.js reads and
+    // writes i18n.global.locale). Reading the root .locale yields undefined
+    // and the gate would close forever (the review-round 1 finding).
+    return (i18nInstance.global && i18nInstance.global.locale) || 'en';
+  } catch {
+    return 'en';
+  }
+}
+/** Translate a tree page's titles IN PLACE (the rows commit right after).
+ * Per-title fallback: a failed translation keeps the English title and arms
+ * the flag. Returns whether anything failed. */
+async function translateBrowserRows(rows) {
+  try {
+    const locale = browserLocale();
+    if (!okfTranslationService.needsTranslation(locale)) return false;
+    // translateTitles dedupes within the batch and maps every input index —
+    // the store passes the raw titles (repeats ride the service memo free).
+    const titles = [];
+    for (const r of rows) {
+      if (typeof r.title === 'string' && r.title.trim()) titles.push(r.title);
+    }
+    if (titles.length === 0) return false;
+    const res = await okfTranslationService.translateTitles(titles, locale);
+    const byTitle = new Map();
+    titles.forEach((t, i) => byTitle.set(t, res[i]));
+    let failed = false;
+    for (const r of rows) {
+      const hit = typeof r.title === 'string' ? byTitle.get(r.title) : null;
+      if (hit) {
+        if (hit.ok) r.title = hit.text;
+        else failed = true;
+      }
+    }
+    return failed;
+  } catch {
+    // The swallow IS the flag: a throw arms it and the rows still commit
+    // untranslated — the per-call-site guards this absorbed.
+    return true;
+  }
+}
+/** Translate one CAP-2 concept card IN PLACE: the display title (frontmatter
+ * first, the dialog's precedence) and the markdown body. Fallback-first — a
+ * failure keeps the English original. Returns whether anything failed. */
+async function translateBrowserConcept(repoId, conceptId, meta) {
+  try {
+    if (!meta || typeof meta !== 'object') return false;
+    const locale = browserLocale();
+    if (!okfTranslationService.needsTranslation(locale)) return false;
+    // The title rungs are the DIALOG's (browserCardTitle — one spelling;
+    // translating a field the dialog would not render is a quiet no-op).
+    const title = documentOpener.browserCardTitle(meta);
+    const isFrontmatter =
+      !!meta.frontmatter && typeof meta.frontmatter.title === 'string' && !!meta.frontmatter.title.trim();
+    // Title and body are independent calls — one round trip of latency, not
+    // two, on every cold concept open.
+    const [titleRes, bodyRes] = await Promise.all([
+      title ? okfTranslationService.translateTitles([title], locale) : Promise.resolve(null),
+      typeof meta.body === 'string' && meta.body
+        ? okfTranslationService.translateConceptBody(repoId, conceptId, meta.body, locale)
+        : Promise.resolve(null)
+    ]);
+    let failed = false;
+    if (title) {
+      if (titleRes && titleRes[0] && titleRes[0].ok) {
+        if (isFrontmatter) meta.frontmatter.title = titleRes[0].text;
+        else meta.title = titleRes[0].text;
+      } else {
+        failed = true;
+      }
+    }
+    if (bodyRes) {
+      if (bodyRes.ok) meta.body = bodyRes.text;
+      else failed = true;
+    }
+    return failed;
+  } catch {
+    // The swallow IS the flag: a throw arms it and the card still commits
+    // untranslated — the per-call-site guards this absorbed.
+    return true;
+  }
+}
 function ensureServices() {
   if (!studioService) studioService = require('@/services/studioService').default;
   if (!repoOkfService) repoOkfService = require('@/services/repoOkfService').default;
@@ -3202,6 +3336,9 @@ function ensureServices() {
   if (!ragasService) ragasService = require('@/services/ragasService').default;
   if (!modelConfigService) modelConfigService = require('@/services/modelConfigService').default;
   if (!documentOpener) documentOpener = require('@/utils/document-opener');
+  if (!okfTranslationService) {
+    okfTranslationService = require('@/services/okfTranslationService').default;
+  }
 }
 
 const actionsWithServices = {};

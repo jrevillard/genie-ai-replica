@@ -46,8 +46,17 @@ jest.mock(
 const cacheFlagBeforeSuite = process.env.TRANSLATION_CACHE;
 process.env.TRANSLATION_CACHE = 'on';
 
-const TranslationService = require('../../../services/translation-service');
-const GpuTranslateBackend = require('../../../services/translation/gpu-translate-backend');
+const TranslationService = require('../../../src/host/chat/translation-service');
+const GpuTranslateBackend = require('../../../src/adapters/vllm/translation');
+
+// The composition root injects the adapters in production; the suite injects
+// them here and builds the cache client (the cache key is part of what it pins).
+TranslationService.setAdapterDeps({
+  createRedisCacheClient: require('../../../src/adapters/redis/cache-client').createRedisCacheClient,
+  CpuTranslateBackend: require('../../../src/adapters/cpu-translation/translation'),
+  GpuTranslateBackend
+});
+TranslationService._initCache();
 
 afterAll(() => {
   if (cacheFlagBeforeSuite === undefined) {
@@ -182,7 +191,7 @@ describe('the codes handed to the backend', () => {
     // canonical code from the model code. The NLLB map can: there "en" is
     // "eng_Latn", and the code the model is asked for is the one that has to
     // reach it.
-    backend.languageMap = require('../../../services/translation/language-maps/nllb-200-map.js');
+    backend.languageMap = require('../../../src/domain/translation/language-maps/nllb-200-map.js');
     const translate = jest.spyOn(backend, 'translate').mockResolvedValue(['bonjour']);
 
     await service.translate(['hello'], 'en', 'fr');
@@ -215,7 +224,7 @@ describe('backend language map lookups', () => {
     // The caller asked for a language the deployment supports; the map simply
     // maps it to an empty code. Blaming the request for it (an
     // UnsupportedLanguageError is a 400) would hide our own defect.
-    const { UnsupportedLanguageError } = require('../../../services/translation/unsupported-language');
+    const { UnsupportedLanguageError } = require('../../../src/domain/translation/unsupported-language');
     const saved = backend.languageMap.languageMap.fr;
     backend.languageMap.languageMap.fr = '';
     try {
@@ -237,7 +246,7 @@ describe('backend language map lookups', () => {
     // The caller asked for a language the deployment supports; the map simply
     // does not name the code. Blaming the request for it (an
     // UnsupportedLanguageError is a 400) would hide our own defect.
-    const { UnsupportedLanguageError } = require('../../../services/translation/unsupported-language');
+    const { UnsupportedLanguageError } = require('../../../src/domain/translation/unsupported-language');
 
     let error;
     try {

@@ -30,7 +30,7 @@ jest.mock(
 jest.mock('../../shared-lib/validation-utils', () => require('../mocks/shared-lib'), { virtual: true });
 jest.mock('arangojs', () => ({ aql: (strings, ...values) => ({ _aql: true, strings, values }) }));
 
-const queryService = require('../../services/query-service');
+const queryService = require('../../src/host/chat/query-service');
 
 let dbQuery;
 
@@ -162,7 +162,19 @@ describe('resolveAgentPause', () => {
 
   beforeEach(() => {
     ownedRow = pauseDoc();
-    queryService.db = { query: jest.fn().mockResolvedValue({ next: async () => ownedRow }) };
+    // The owned read goes through the query-store: its document read answers
+    // the caller's row, its failure is the read's failure.
+    queryService.queryStore = {
+      findQuery: jest.fn(async () => {
+        if (ownedRow instanceof Error) throw ownedRow;
+        // The store's absent read is the domain 404 (findQueryDocument).
+        if (!ownedRow) {
+          const { NotFoundError } = require('../../src/domain/errors');
+          throw new NotFoundError('Query q1 not found');
+        }
+        return ownedRow;
+      })
+    };
   });
 
   it('returns the pause and the facts the resumed run needs — including the persisted request messages', async () => {
@@ -210,7 +222,7 @@ describe('resolveAgentPause', () => {
     // error mapping answers 5xx); the 404 stays reserved for a genuine
     // not-found.
     const outage = new Error('connection refused');
-    queryService.db = { query: jest.fn().mockRejectedValue(outage) };
+    ownedRow = outage;
 
     await expect(queryService.resolveAgentPause('q1', 'user-1', 'pause-123')).rejects.toBe(outage);
   });
@@ -240,6 +252,7 @@ describe('recordAgentPauseDecision', () => {
   it('records the decision in ONE conditional UPDATE and reports it recorded on a non-zero count', async () => {
     dbQuery = jest.fn().mockResolvedValue({ all: jest.fn().mockResolvedValue(['q1']) });
     queryService.db = { query: dbQuery };
+    queryService.queryStore = { findQuery: jest.fn() };
 
     const decision = { call_index: 0, approve: true };
     const result = await queryService.recordAgentPauseDecision('q1', 'pause-123', decision);
@@ -270,15 +283,17 @@ describe('recordAgentPauseDecision', () => {
     expect(arg.values[3]).toEqual(expect.any(String));
 
     // A successful write never re-reads.
-    expect(queryService.queries.document).not.toHaveBeenCalled();
+    expect(queryService.queryStore.findQuery).not.toHaveBeenCalled();
   });
 
   it('classifies a zero count with decided:true on the doc as already decided (the 409 source)', async () => {
     dbQuery = jest.fn().mockResolvedValue({ all: jest.fn().mockResolvedValue([]) });
     queryService.db = { query: dbQuery };
-    queryService.queries.document.mockResolvedValue(
-      pauseDoc({ metadata: { agent_run: { pause: { ...PAUSE_BLOCK, decided: true } } } })
-    );
+    queryService.queryStore = {
+      findQuery: jest.fn().mockResolvedValue(
+        pauseDoc({ metadata: { agent_run: { pause: { ...PAUSE_BLOCK, decided: true } } } })
+      )
+    };
 
     const result = await queryService.recordAgentPauseDecision('q1', 'pause-123', { call_index: 0, approve: true });
 
@@ -289,9 +304,11 @@ describe('recordAgentPauseDecision', () => {
     dbQuery = jest.fn().mockResolvedValue({ all: jest.fn().mockResolvedValue([]) });
     queryService.db = { query: dbQuery };
     // minted_at 1000s epoch + 3600s lifetime is decades in the past.
-    queryService.queries.document.mockResolvedValue(
-      pauseDoc({ metadata: { agent_run: { pause: { ...PAUSE_BLOCK, minted_at: 1000, lifetime_s: 3600 } } } })
-    );
+    queryService.queryStore = {
+      findQuery: jest.fn().mockResolvedValue(
+        pauseDoc({ metadata: { agent_run: { pause: { ...PAUSE_BLOCK, minted_at: 1000, lifetime_s: 3600 } } } })
+      )
+    };
 
     const result = await queryService.recordAgentPauseDecision('q1', 'pause-123', { call_index: 0, approve: true });
 

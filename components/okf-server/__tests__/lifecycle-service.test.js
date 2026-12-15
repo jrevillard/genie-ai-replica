@@ -446,6 +446,60 @@ describe('lifecycle transitions — the machine, exhaustively', () => {
   });
 });
 
+// #2536 — the per-repo transition mutex; the incident + the design live in
+// lifecycle-service.js (withRepoTransition + the TRANSITION_CONFLICT catch).
+// These tests pin the behaviour: one mint for a double-click, and the
+// lock-timeout class never surfaces as a raw 500.
+describe('#2536 — the publish race: per-repo transition serialization', () => {
+  test('two concurrent publishes mint ONCE — the loser waits and answers 409 PUBLISH_NO_CHANGES', async () => {
+    seedRepo({ lifecycle_state: 'approve', version: null });
+    // only the COLLECT count needs a mocked row (the suite's idiom — the
+    // mock really runs the trivial scans). The fingerprint pair mirrors the
+    // REAL contract (null until a version exists — version-service.js:133):
+    // the loser's re-read must see 'live-fp' against version 1, or it would
+    // mint again instead of answering the no-op refusal.
+    mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate
+    fingerprintOfCurrentVersion.mockImplementation(async (_rid, v) => (v == null ? null : 'live-fp'));
+    // stand in for the REAL mint: bump the registry so the loser's re-read
+    // sees the published state (the mocked mintVersion does not write).
+    mintVersion.mockImplementation(async () => {
+      await mockDb.collection('okf_repositories').update(REPO, { version: 1, okf_tag: 'okf:v1' });
+      return { bundle_version: 1, okf_tag: 'okf:v1' };
+    });
+
+    const results = await Promise.allSettled([
+      lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' }),
+      lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' }) // the double-click
+    ]);
+    const fulfilled = results.filter((r) => r.status === 'fulfilled');
+    const refused = results.filter((r) => r.status === 'rejected');
+
+    expect(fulfilled).toHaveLength(1);
+    expect(refused).toHaveLength(1);
+    expect(refused[0].reason).toMatchObject({ code: 'PUBLISH_NO_CHANGES', status: 409 });
+    expect(mintVersion).toHaveBeenCalledTimes(1);
+    const doc = mockDb._stores.okf_repositories[REPO];
+    expect(doc.lifecycle_state).toBe('publish');
+    expect(doc.version).toBe(1);
+  });
+
+  test('the ArangoDB lock-timeout class answers 409 TRANSITION_CONFLICT — never the raw 500', async () => {
+    seedRepo({ lifecycle_state: 'approve', version: null });
+    // the loser dies at the mint — only the count gate needs a mocked row.
+    mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate
+    mintVersion.mockRejectedValueOnce(
+      new Error(
+        'AQL: timeout waiting to lock key Operation timed out: Timeout waiting to lock key [node #6: UpdateNode] (while executing)'
+      )
+    );
+
+    await expect(lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' })).rejects.toMatchObject({
+      code: 'TRANSITION_CONFLICT',
+      status: 409
+    });
+  });
+});
+
 describe('publish — mint + bundle export + serving cleared', () => {
   test('approve → publish: mints, exports the bundle, stamps the registry', async () => {
     seedRepo({ lifecycle_state: 'approve', version: null });
@@ -1214,5 +1268,75 @@ describe('publish — the concept-document ceiling gate (the plan §7)', () => {
     mockDb.query.mockResolvedValueOnce({ all: async () => [7] });
     await lifecycleService.transition(REPO, 'publish', {});
     expect(cms().listOverCeiling).toHaveBeenCalledWith(REPO, 1234, 10);
+  });
+});
+
+const { logger } = require('../shared-lib/logger'); // the file mocks it above; bind for assertions
+
+// #2537 — the structural hold bound: past OKF_TRANSITION_HOLD_BOUND_MS the
+// CALLER is answered 503 TRANSITION_HOLD_BOUND while the wedged work keeps
+// running and the gate stays held until the work actually settles.
+describe('#2537 — the repo-transition hold bound', () => {
+  test('a hold bound above the timer range clamps to it — it does not invert into a 1ms bound', async () => {
+    seedRepo({ lifecycle_state: 'draft' });
+    process.env.OKF_TRANSITION_HOLD_BOUND_MS = '9999999999999';
+    try {
+      await expect(lifecycleService.transition(REPO, 'submit', { sub: 'steward-1' })).resolves.toMatchObject({
+        ok: true
+      });
+      await new Promise((r) => setTimeout(r, 30)); // the 1ms-clamp window would have fired here
+    } finally {
+      delete process.env.OKF_TRANSITION_HOLD_BOUND_MS;
+    }
+  });
+
+  test('a transition past the hold bound answers 503 TRANSITION_HOLD_BOUND — the gate stays held until the work settles', async () => {
+    seedRepo({ lifecycle_state: 'approve', version: null });
+    process.env.OKF_TRANSITION_HOLD_BOUND_MS = '40';
+    try {
+      let release;
+      // the concept-count gate query wedges — the transition body is stuck
+      // inside the gate (the suite's idiom: this is the FIRST query a
+      // publish makes, cf. the #2536 race test).
+      mockDb.query.mockImplementationOnce(
+        () =>
+          new Promise((r) => {
+            release = () =>
+              r({
+                all: async () => [7]
+              });
+          })
+      );
+      const p1 = lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' });
+      p1.catch(() => {});
+      await new Promise((r) => setTimeout(r, 10));
+      const entryCalls = () => logger.info.mock.calls.filter((c) => c[0] === '[OKF-PUBLISH] step=entry').length;
+      expect(entryCalls()).toBe(1); // wedged inside the gate
+      // the bound answers the caller at ~40ms
+      await expect(p1).rejects.toMatchObject({ code: 'TRANSITION_HOLD_BOUND', status: 503 });
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.stringContaining('hold bound'),
+        expect.objectContaining({ repo_id: REPO })
+      );
+      // a second transition MUST NOT start while the wedged work runs
+      const p2 = lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' }).catch((e) => e);
+      await new Promise((r) => setTimeout(r, 10));
+      expect(entryCalls()).toBe(1); // still held — no second body started
+      release(); // the wedged work settles, late
+      await p2; // now it runs (and fails on its own gates — irrelevant here)
+      expect(entryCalls()).toBe(2); // the second body ran, AFTER the settle
+      // the second caller's wait is visible...
+      expect(logger.info).toHaveBeenCalledWith(
+        expect.stringContaining('transition gate acquired after waiting'),
+        expect.objectContaining({ repo_id: REPO, waited_ms: expect.any(Number) })
+      );
+      // ...and the late completion is logged, not silent
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('settled after'),
+        expect.objectContaining({ repo_id: REPO })
+      );
+    } finally {
+      delete process.env.OKF_TRANSITION_HOLD_BOUND_MS;
+    }
   });
 });

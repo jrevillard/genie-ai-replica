@@ -1,15 +1,14 @@
 // src/services/analyticsService.js
-import httpService from './httpService';
+import { assertApiClient } from '../ports/api-client';
+import httpApiClient from '../adapters/http';
+
+const apiClient = assertApiClient(httpApiClient, ['read']);
 
 /**
  * Service for interacting with the Analytics API
  */
 class AnalyticsService {
-  /**
-   * Base URL for the analytics API endpoints
-   */
   constructor() {
-    this.baseUrl = window.APP_CONFIG?.apiUrl || process.env.VUE_APP_API_URL || '/api';
     this.$i18n = null; // Will be set after initialization
   }
 
@@ -44,7 +43,7 @@ class AnalyticsService {
     try {
       const currentLocale = this.getCurrentLocale(locale);
 
-      const response = await httpService.get('analytics/metric/uniqueUsers', {
+      const response = await apiClient.read('analytics/metric/uniqueUsers', {
         params: {
           startDate,
           endDate,
@@ -74,7 +73,7 @@ class AnalyticsService {
       // Get current locale from parameter, instance, or fallback
       const currentLocale = this.getCurrentLocale(locale);
 
-      const response = await httpService.get('analytics/dashboard', {
+      const response = await apiClient.read('analytics/dashboard', {
         params: {
           startDate,
           endDate,
@@ -119,7 +118,7 @@ class AnalyticsService {
       const apiMetric = metricMap[metric] || metric;
 
       // Get current period data
-      const currentResponse = await httpService.get(`analytics/metric/${apiMetric}`, {
+      const currentResponse = await apiClient.read(`analytics/metric/${apiMetric}`, {
         params: {
           startDate: current.startDate,
           endDate: current.endDate,
@@ -128,7 +127,7 @@ class AnalyticsService {
       });
 
       // Get previous period data
-      const previousResponse = await httpService.get(`analytics/metric/${apiMetric}`, {
+      const previousResponse = await apiClient.read(`analytics/metric/${apiMetric}`, {
         params: {
           startDate: previous.startDate,
           endDate: previous.endDate,
@@ -160,7 +159,7 @@ class AnalyticsService {
       // Get current locale
       const currentLocale = this.getCurrentLocale(locale);
 
-      const response = await httpService.get(`analytics/timeseries/${metricType}`, {
+      const response = await apiClient.read(`analytics/timeseries/${metricType}`, {
         params: {
           interval,
           startDate,
@@ -183,6 +182,31 @@ class AnalyticsService {
     } catch (error) {
       console.error('Error fetching time series data:', error);
       return [];
+    }
+  }
+
+  /**
+   * Map a UI period and its anchor date onto the time-series interval and
+   * date range. The single owner of that mapping for every time-series
+   * caller (the analytics dashboard and the usage trend chart).
+   * @param {string} period - daily, weekly, monthly or all-time
+   * @param {string} selectedDate - Anchor date (YYYY-MM-DD)
+   * @returns {{interval: string, startDate: string, endDate: string}}
+   */
+  calculateTimeSeriesParams(period, selectedDate) {
+    const endDate = selectedDate || new Date().toISOString().split('T')[0];
+    const daysBefore = (days) =>
+      new Date(new Date(endDate).setDate(new Date(endDate).getDate() - days)).toISOString().split('T')[0];
+
+    switch (period) {
+      case 'daily':
+        return { interval: 'hourly', startDate: endDate, endDate };
+      case 'weekly':
+        return { interval: 'daily', startDate: daysBefore(6), endDate };
+      case 'monthly':
+        return { interval: 'daily', startDate: daysBefore(29), endDate };
+      case 'all-time':
+        return { interval: 'monthly', startDate: '2020-01-01', endDate };
     }
   }
 
@@ -453,7 +477,7 @@ class AnalyticsService {
       const currentLocale = this.getCurrentLocale(locale);
 
       // Make API call to get the satisfaction heatmap data
-      const response = await httpService.get('analytics/satisfaction/heatmap', {
+      const response = await apiClient.read('analytics/satisfaction/heatmap', {
         params: {
           startDate,
           endDate,
@@ -484,7 +508,7 @@ class AnalyticsService {
       const { startDate, endDate } = this.calculateDateRange(period, date);
 
       // Make API call to get the satisfaction gauge data
-      const response = await httpService.get('analytics/satisfaction/gauge', {
+      const response = await apiClient.read('analytics/satisfaction/gauge', {
         params: {
           startDate,
           endDate

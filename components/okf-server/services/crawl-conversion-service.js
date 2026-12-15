@@ -40,7 +40,7 @@ const { logger } = require('../shared-lib/logger');
 const { authedAxios } = require('./service-token');
 const { ingestRepoConcepts, buildMegaConcept } = require('./ingest-service');
 const { withSpan } = require('../shared-lib/tracing');
-const { slugify: slugSSOT } = require('./slug');
+const { conceptPathForUrl, cleanTitle, deriveTitleFromUrl, deriveTitleFromBody } = require('./crawl-identity');
 const { fetchDocMeta, docRepoFileFields } = require('./doc-repo-client');
 
 const COLLECTION = 'okf_repositories';
@@ -1200,54 +1200,6 @@ async function downloadToTempFile(repoId, res, cap, onBytes) {
   return { tmpPath, bytes };
 }
 
-/** Slug a URL/path to a concept path (the #1190 SSOT's base grammar). */
-function conceptPathForUrl(url, fallbackIndex) {
-  if (!url) return `crawl-page-${fallbackIndex}.md`;
-  try {
-    const u = new URL(url);
-    const slug = slugSSOT(`${u.hostname}${u.pathname}`);
-    return (slug || `crawl-page-${fallbackIndex}`) + '.md';
-  } catch {
-    return `crawl-page-${fallbackIndex}.md`;
-  }
-}
-
-/** Clean a derived title: UNWRAP links (keep the anchor text — a heading
- * like '## [Russo-Ukrainian War](…) — overview' keeps its name; the URL is
- * metadata, not a name), unslugify, strip markdown tokens, collapse
- * whitespace, cap length. Titles feed the file list, search and dedup —
- * they must be human names, never raw markdown (David, 2026-09-06). */
-function cleanTitle(raw) {
-  return String(raw || '')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1') // [text](url) -> text (the URL is never a name)
-    .replace(/%20/g, ' ')
-    .replace(/_/g, ' ')
-    .replace(/[#`*>~[\]]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 120);
-}
-
-/** (1) The source URL's last path segment, unslugified: '100_metres_hurdles'
- * -> '100 metres hurdles'. Empty for root/query-only URLs. */
-function deriveTitleFromUrl(url) {
-  if (!url) return '';
-  try {
-    const u = new URL(url);
-    const seg = u.pathname.split('/').filter(Boolean).pop() || '';
-    if (!seg || /^index\.(html?|php)$/i.test(seg)) return '';
-    return cleanTitle(decodeURIComponent(seg).replace(/\.(html?|php|aspx?)$/i, ''));
-  } catch {
-    return '';
-  }
-}
-
-/** (2) The page's first H1/heading. */
-function deriveTitleFromBody(body) {
-  const m = body.match(/^#{1,2}\s+(.+)$/m);
-  return m ? cleanTitle(m[1]) : '';
-}
-
 /**
  * Run the conversion for one repo. Resolves when the job reaches a terminal
  * state; progress is visible on the repo doc the whole time.
@@ -1782,9 +1734,12 @@ module.exports = {
   closeConversionDurably,
   warnForeignClose,
   TERMINAL_STATES, // exported so the writer-coverage test can assert the invariant
+  // #1172: the crawl-identity grammar lives in the LEAF module (one home);
+  // re-exported so the title-ruling tests and the reader keep this address.
   deriveTitleFromUrl,
   deriveTitleFromBody,
   cleanTitle, // title ruling tests (David 2026-09-06)
+  conceptPathForUrl,
   live, // in-process registry — tests await in-flight conversions before resetting mocks
   // SHARED CONVERSION SLOT (Story 7.7, 2026-09-14): the documents producer
   // joins the SAME FIFO semaphore — one heavy conversion at a time across

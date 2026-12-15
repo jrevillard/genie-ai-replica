@@ -1,0 +1,83 @@
+'use strict';
+// Copyright (C) 2026 International Telecommunication Union (ITU)
+// SPDX-License-Identifier: Apache-2.0
+// ArangoDB error-class twins for the adapter tool dir (MR 4c founded this
+// file with the STRICT absence classifier; MR 4e adds the conflict class).
+// C3 forbids an adapter importing anything beyond ports/, domain/ and its
+// own tool directory — so the classifiers the legacy modules took from
+// okf-server/services/arango-errors.js (which delegates to
+// shared/lib/arango-absence.js) travel here VERBATIM.
+//
+// TWIN RULE (lockstep edit): shared/lib/arango-absence.js is canonical;
+// okf-server/services/arango-errors.js is the control-flow owner; THIS file
+// is the adapter-local copy for src/adapters/arangodb/*. A semantic change
+// to any of them must be found-and-fixed in all three — the same lockstep
+// rule repository-store.js documents for its LAX twin (ARANGO_NOT_FOUND).
+// The #1350 unification item absorbs these copies when the adapters grow a
+// shared tool layer.
+
+function isExpectedAbsence(error) {
+  if (!error) return false;
+  if (error.errorNum === 1202 || error.errorNum === 1204) return true;
+  // ArangoDB 3.12 reimplemented the simple-query API: a firstExample miss
+  // answers errorNum 404 with errorMessage 'no match' (the 3.11 server
+  // answered 1204 — live-reproduced on the local build, Quran Core import
+  // 2026-11-02). 404 alone is NOT absence (a missing collection or route can
+  // carry it) — the verdict needs the server's own 'no match' message too.
+  if (
+    error.errorNum === 404 &&
+    String(error.message || '')
+      .trim()
+      .toLowerCase() === 'no match'
+  ) {
+    return true;
+  }
+  if (error.errorNum != null) return false; // 1203 and friends are real faults
+  return (
+    String(error.message || '')
+      .trim()
+      .toLowerCase() === 'no match'
+  );
+}
+
+function hasNotFoundStatus(error) {
+  return !!error && (error.statusCode === 404 || error.code === 404);
+}
+
+/**
+ * arangojs "not found" — the row simply is not there. This is a NORMAL
+ * application outcome, not a fault. The errorNum'd verdict delegates to
+ * isExpectedAbsence (the canonical's body, inlined); the no-errorNum arm
+ * falls back to the bare status, exactly as services/arango-errors.js does.
+ */
+function isArangoNotFound(err) {
+  if (!err) return false;
+  if (err.errorNum != null) return isExpectedAbsence(err);
+  // No errorNum (raw HTTP, or a driver-level error): fall back to the status.
+  return hasNotFoundStatus(err);
+}
+
+/**
+ * Concurrent-modification conflict (errorNum 1200, HTTP 409) — the
+ * optimistic-concurrency (`ignoreRevs: false`) precondition guard. ONLY to be
+ * tested against driver errors from collection writes, never app-level 409s.
+ * Verbatim twin of services/arango-errors.js isArangoConflict.
+ */
+function isArangoConflict(err) {
+  return !!(err && (err.errorNum === 1200 || err.code === 409 || err.statusCode === 409));
+}
+
+/**
+ * COLLECTION-level absence (errorNum 1203 — arangojs COLLECTION_NOT_FOUND,
+ * also VIEW_NOT_FOUND): the named collection or view does not exist.
+ * Deliberately NOT part of isArangoNotFound (a missing collection is a FAULT
+ * for the document-absent call sites); the graph endpoint rewrite is the call
+ * site where collection absence is EXPECTED (a fresh / never-ingested repo).
+ * Verbatim twin of services/arango-errors.js isArangoCollectionNotFound
+ * (MR 4h adds it to this tool dir; the twin rule above applies).
+ */
+function isArangoCollectionNotFound(err) {
+  return !!(err && err.errorNum === 1203);
+}
+
+module.exports = { isArangoNotFound, isArangoConflict, isArangoCollectionNotFound };

@@ -33,7 +33,7 @@ let controller;
 beforeEach(() => {
   jest.clearAllMocks();
   jest.isolateModules(() => {
-    AnalyticsController = require('../../controllers/analyticsController');
+    AnalyticsController = require('../../src/host/http/controllers/analyticsController');
   });
   controller = new AnalyticsController(mockAnalyticsService);
 });

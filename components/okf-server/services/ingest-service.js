@@ -19,6 +19,12 @@ const AdmZip = require('adm-zip');
 const { stringify } = require('./safe-frontmatter');
 const { aql } = require('arangojs');
 const typeInference = require('./type-inference-service');
+// #1172: ONE identity grammar. The crawl re-split (splitBySourceMarkers) is
+// the READER side of what crawl-conversion-service authors — deriving paths
+// and titles with the same helpers keeps re-ingested legacy content's
+// concept ids/titles convergent with the original conversion instead of
+// drifting (dedup misses, duplicate concepts).
+const { conceptPathForUrl, deriveTitleFromUrl, deriveTitleFromBody, cleanTitle } = require('./crawl-identity');
 const { slugify: slugSSOT } = require('./slug');
 const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
@@ -1414,15 +1420,18 @@ function buildMegaConcept(raw, fileId) {
 function splitBySourceMarkers(raw, fileId) {
   if (!raw) return [];
   // Split on the marker — keep the URL captured so we can attribute it.
-  const re = /^## Source:\s*([^\n]*)\s*\n([\s\S]*?)(?=^## Source:|$)/gm;
+  // The URL capture stays ON the marker line ([ \t], never \s): a greedy
+  // \s* after the colon crossed the newline and swallowed the NEXT LINE into
+  // the URL whenever a source marker carried no URL (#1172 identity drift).
+  const re = /^## Source:[ \t]*([^\n]*?)[ \t]*\r?\n([\s\S]*?)(?=^## Source:|$(?![\s\S]))/gm;
   const concepts = [];
   let m;
   while ((m = re.exec(raw)) !== null) {
     const url = (m[1] || '').trim();
     const body = (m[2] || '').replace(/^---\s*\n/, '').trim(); // strip the page separator
     if (!body) continue;
-    const path = urlToConceptPath(url) || `crawl-${fileId}-${concepts.length + 1}.md`;
-    const title = deriveTitleFromBody(body) || url;
+    const path = conceptPathForUrl(url, concepts.length + 1);
+    const title = deriveTitleFromUrl(url) || deriveTitleFromBody(body) || cleanTitle(path.replace(/\.md$/, ''));
     concepts.push({
       path,
       frontmatter: {
@@ -1441,25 +1450,6 @@ function splitBySourceMarkers(raw, fileId) {
   // mode-A behavior — the body becomes one concept.
   if (concepts.length === 0) return buildMegaConcept(raw, fileId);
   return concepts;
-}
-
-/** Derive a path-safe concept_id from a URL. */
-function urlToConceptPath(url) {
-  if (!url) return null;
-  try {
-    const u = new URL(url);
-    const slug = slugSSOT(u.hostname + u.pathname);
-    return `${slug || 'concept'}.md`;
-  } catch {
-    return null;
-  }
-}
-
-/** Pull a sensible title from the first H1/H2 in the body. */
-function deriveTitleFromBody(body) {
-  if (!body) return null;
-  const m = body.match(/^#{1,2}\s+(.+?)\s*$/m);
-  return m ? m[1].trim() : null;
 }
 
 /**

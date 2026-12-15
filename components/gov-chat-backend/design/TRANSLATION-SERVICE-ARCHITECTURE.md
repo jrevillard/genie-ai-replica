@@ -216,9 +216,9 @@ async selectBackend() {
 }
 ```
 
-### 3.2 gpu-translate-backend.js
+### 3.2 vllm translation adapter
 
-**Location**: `gov-chat-backend/services/translation/gpu-translate-backend.js`
+**Location**: `gov-chat-backend/src/adapters/vllm/translation.js`
 
 **Responsibilities**:
 1. Interface to existing vLLM translation guardrail service
@@ -304,7 +304,10 @@ formatRequest(modelId, sourceCode, targetCode, text) {
       model: modelId,
       messages: [{
         role: 'user',
-        content: `Translate the following text from ${this.getLanguageName(sourceCode)} to ${this.getLanguageName(targetCode)}. Only return the translation, no explanation.\n\nText: ${text}`
+        // #2593 — the real prompt composes the canonical preserve instruction
+        // (translation/preserve-instruction.js): text not in the source language
+        // passes through verbatim.
+        content: `Translate the following text from ${this.getLanguageName(sourceCode)} to ${this.getLanguageName(targetCode)}. Only return the translation, no explanation.\n{preserve instruction}\n\nText: ${text}`
       }],
       temperature: 0.3,
       max_tokens: 4096
@@ -335,9 +338,9 @@ loadLanguageMap(modelId) {
 }
 ```
 
-### 3.3 cpu-translate-backend.js
+### 3.3 cpu-translation adapter
 
-**Location**: `gov-chat-backend/services/translation/cpu-translate-backend.js`
+**Location**: `gov-chat-backend/src/adapters/cpu-translation/translation.js`
 
 **Responsibilities**:
 1. CPU-based translation using transformers.js
@@ -486,7 +489,7 @@ module.exports = {
 
 **For GPU Backend**:
 ```javascript
-// gpu-translate-backend.js
+// src/adapters/vllm/translation.js
 loadLanguageMap(modelId) {
   const modelToMap = {
     // Existing models...
@@ -498,7 +501,7 @@ loadLanguageMap(modelId) {
 
 **For CPU Backend**:
 ```javascript
-// cpu-translate-backend.js
+// src/adapters/cpu-translation/translation.js
 loadLanguageMap(modelId) {
   const modelToMap = {
     // Existing models...
@@ -534,7 +537,7 @@ If the new model requires custom request formatting, extend the backend:
 
 **GPU Backend Example**:
 ```javascript
-// gpu-translate-backend.js
+// src/adapters/vllm/translation.js
 formatRequest(modelId, sourceCode, targetCode, text) {
   // Existing models...
   if (modelId === 'new/model-id') {
@@ -674,13 +677,13 @@ VLLM_TRANSLATION_MAX_MODEL_LEN=8192
 ### 8.2 Migration Steps
 
 **Phase 1: Extract CPU Backend**
-1. Create `cpu-translate-backend.js`
+1. Create `src/adapters/cpu-translation/translation.js`
 2. Move existing NLLB-200 code into CPU backend
 3. Create `nllb-200-map.js` language map
 4. Update `translation-service.js` to use CPU backend
 
 **Phase 2: Add GPU Backend**
-1. Create `gpu-translate-backend.js`
+1. Create `src/adapters/vllm/translation.js`
 2. Implement vLLM guardrail service integration
 3. Create `translategemma-map.js` language map
 4. Add model-specific request formatting

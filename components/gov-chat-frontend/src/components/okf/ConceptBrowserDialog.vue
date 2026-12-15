@@ -69,6 +69,19 @@
     <template v-else>
       <p v-if="error" class="okf-browser__error" data-testid="okf-browser-error">{{ error }}</p>
 
+      <!-- #2594 — the honest fallback notice: SOME content in this
+           browser session could not be translated (a title or a body), so
+           the citizen reads the English original there. Never blocks — the
+           store's sticky flag says so instead. -->
+      <p v-if="browser.translationFailed" class="okf-browser__notice" data-testid="okf-browser-translation-fallback">
+        {{
+          translate(
+            'chatbot.okfBrowser.translationFallback',
+            'Some content could not be translated — showing the original.'
+          )
+        }}
+      </p>
+
       <div class="okf-browser__panes">
         <!-- THE TREE — the editor's and wizard's own OkfConceptList,
              read-only (no steward verbs; the footer's disabled buttons and
@@ -198,7 +211,7 @@ import DsDialog from '../ds/Dialog.vue';
 import DsButton from '../ds/Button.vue';
 import DsSpinner from '../ds/Spinner.vue';
 import OkfConceptList from './editor/ConceptList.vue';
-import { downloadOkfConcept } from '../../utils/document-opener';
+import { browserCardTitle, downloadOkfConcept } from '../../utils/document-opener';
 import notificationService from '../../services/notificationService';
 
 export default {
@@ -295,13 +308,12 @@ export default {
       ];
     },
     selectedTitle() {
+      // The title rungs are the SHARED browserCardTitle (the store's
+      // translation hook reads the same helper — translating a field this
+      // computed would not render is a quiet no-op); the humanized id is
+      // this dialog's own final fallback.
       const c = this.selectedConcept;
-      const fmTitle = c && c.frontmatter && c.frontmatter.title;
-      return (
-        (typeof fmTitle === 'string' && fmTitle.trim()) ||
-        (c && c.title) ||
-        String(this.selectedConceptId || '').replace(/_/g, ' ')
-      );
+      return browserCardTitle(c) || String(this.selectedConceptId || '').replace(/_/g, ' ');
     },
     /** The selected concept's outgoing links (the CAP-2 card carries the
      * stored meta links[]) normalized to hops — the parser-derived structure
@@ -334,6 +346,18 @@ export default {
     }
   },
   watch: {
+    // #2594 — a locale switch mid-session re-opens the SAME browser fresh
+    // in the new locale: the memos are locale-scoped, so already-translated
+    // content comes back free, and no row ever renders in a stale language.
+    // The session restarts (history + the sticky fallback flag reset) — a
+    // language change is a new reading session, not a patch over the old one.
+    '$i18n.locale'(next, prev) {
+      if (next === prev || !this.visible || !this.browser.repoId) return;
+      this.$store.dispatch('okf/openConceptBrowser', {
+        repoId: this.browser.repoId,
+        conceptId: this.browser.startConceptId || undefined
+      });
+    },
     // Leaving a concept: remember where the reader was in it (#1836).
     selectedConceptId(next, prev) {
       if (prev && this.$refs.markdownEl) {

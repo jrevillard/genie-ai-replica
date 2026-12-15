@@ -1070,6 +1070,10 @@ services:
       # same hardcoded `backend`, so the backend's instruments and its
       # traces are one service (#2519).
       - OTEL_SERVICE_NAME=backend
+      # The shared metrics wrapper names its meter scope from SERVICE_NAME
+      # (#2519): without it the backend's instruments report under the
+      # wrapper's default while its traces carry `backend`.
+      - SERVICE_NAME=backend
       # Operators who want a different name for a canary should rename
       # the Compose block AND the source-code constants together.
     networks:
@@ -1398,6 +1402,16 @@ services:
       - OKF_TOPIC_LINK_SNIPPET_CHARS=${OKF_TOPIC_LINK_SNIPPET_CHARS:-}
       - OKF_TOPIC_LINK_NEIGHBORS=${OKF_TOPIC_LINK_NEIGHBORS:-}
       - OKF_TOPIC_LINK_CATALOG_CAP=${OKF_TOPIC_LINK_CATALOG_CAP:-}
+      # #2476 review round — the DEFAULT per-call LLM budget (60000 ms) every
+      # okf-server model call falls back to; suite generation multiplies the
+      # effective default x5 for its head-suite asks. Empty passthrough: unset,
+      # the code default applies.
+      - OKF_LLM_CALL_BUDGET_MS=${OKF_LLM_CALL_BUDGET_MS:-}
+      # #2537 — the repo-transition hold bound (see the `env` template block
+      # near OKF_TOPIC_LINK_*). Empty passthrough: unset, the code default
+      # (600000) applies. Compose has no env_file:, so without this line an
+      # operator's .env value never reaches the container (AC9).
+      - OKF_TRANSITION_HOLD_BOUND_MS=${OKF_TRANSITION_HOLD_BOUND_MS:-}
 
       # #2196 — the topic-link LEASE: the run leaves a lease on the repository
       # so a second instance cannot resume a live run. The refresh interval is
@@ -1579,10 +1593,18 @@ services:
       # Shared secret with okf-server (fail-closed when unset). Defaults to
       # the dataprep-callback secret — one deployment-wide internal secret.
       - RAGAS_INTERNAL_SECRET=${RAGAS_INTERNAL_SECRET:-${OKF_INTERNAL_SECRET:-}}
-      # Judge LLM (OpenAI-compatible) — defaults inherit the deployment's
-      # LLM config; override per endpoint freely (model-requirements minimums).
+      # Judge LLM (OpenAI-compatible) — the base defaults to the deployment's
+      # vLLM endpoint; override per endpoint freely (model-requirements minimums).
       - RAGAS_JUDGE_BASE_URL=${RAGAS_JUDGE_BASE_URL:-http://vllm:8000/v1}
-      - RAGAS_JUDGE_MODEL=${RAGAS_JUDGE_MODEL:-${VLLM_LLM_MODEL_ID:-}}
+      # NO model default (#1217 — the !640 policy mirrored to the sidecar): the
+      # deployment's model name must never be sent to a judge base that serves
+      # another model. Unset = the served model is DISCOVERED on the judge base
+      # (GET /models, TTL-cached); the pin applies only when the judge base IS
+      # the deployment endpoint.
+      - RAGAS_JUDGE_MODEL=${RAGAS_JUDGE_MODEL:-}
+      # Discovery cache TTL (seconds) — how long a listed model id is reused
+      # before the sidecar re-lists the judge base (#1217). 0 = re-list per run.
+      - RAGAS_MODEL_DISCOVERY_TTL=${RAGAS_MODEL_DISCOVERY_TTL:-60}
       - RAGAS_JUDGE_API_KEY=${RAGAS_JUDGE_API_KEY:-${VLLM_API_KEY:-}}
       # The judge's context window — RAGAS sizes its KG-input cap from it
       # ('auto': pair-safe derivation, see ragas_engine._doc_char_cap), so

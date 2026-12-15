@@ -10,7 +10,7 @@ last_reviewed: 2026-09-18
 
 ## Goal
 
-Open a merge request (MR) against the upstream `un/itu/genie-ai` project on
+Open a merge request (MR) against the upstream `international-telecommunications-union/genie-ai` project on
 GitLab that **passes CI on the first push** and lands within a single review
 cycle.
 

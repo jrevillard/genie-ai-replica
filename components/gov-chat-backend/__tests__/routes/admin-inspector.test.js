@@ -4,24 +4,19 @@ require('../setup-env');
 
 jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });
 
-jest.mock('../../services/keycloak-auth-service', () => ({
-  verifyToken: jest.fn(),
-  checkUserStatusInKeycloak: jest.fn()
-}));
-
-jest.mock('../../services/user-provisioning-service', () => ({
+jest.mock('../../src/host/identity/user-provisioning-service', () => ({
   provisionUser: jest.fn(),
   initialize: jest.fn(),
   markUserAsDeleted: jest.fn()
 }));
 
-jest.mock('../../services/session-service', () => ({
+jest.mock('../../src/host/identity/session-service', () => ({
   getUserSessions: jest.fn(),
   endSession: jest.fn(),
   createSession: jest.fn()
 }));
 
-jest.mock('../../services/admin-dashboard-service', () => ({
+jest.mock('../../src/host/admin/admin-dashboard-service', () => ({
   getSystemHealth: jest.fn(),
   getDatabaseStats: jest.fn(),
   getLogs: jest.fn(),
@@ -34,16 +29,16 @@ jest.mock('../../services/admin-dashboard-service', () => ({
   runDiagnostics: jest.fn()
 }));
 
-jest.mock('../../services/logs-service', () => ({
+jest.mock('../../src/host/admin/logs-service', () => ({
   getLogsSummary: jest.fn()
 }));
 
-jest.mock('../../services/security-scan-service', () => ({
+jest.mock('../../src/host/admin/security-scan-service', () => ({
   getLastScanDetails: jest.fn(),
   runSecurityScan: jest.fn()
 }));
 
-jest.mock('../../services/query-service', () => ({
+jest.mock('../../src/host/chat/query-service', () => ({
   getQueriesForInspector: jest.fn(),
   getQueryInspectorDetails: jest.fn()
 }));
@@ -68,18 +63,18 @@ jest.mock(
   { virtual: true }
 );
 
-jest.mock('../../services/user-profile-service', () => ({}));
-jest.mock('../../services/analytics-service', () => ({}));
-jest.mock('../../services/chat-history-service', () => ({}));
-jest.mock('../../services/service-category-service', () => ({}));
-jest.mock('../../services/database-operations-service', () => ({}));
-jest.mock('../../services/weather-service', () => ({}));
-jest.mock('../../services/translation-service', () => ({
+jest.mock('../../src/host/admin/analytics-service', () => ({}));
+jest.mock('../../src/host/identity/user-profile-service', () => ({}));
+jest.mock('../../src/host/catalog/service-category-service', () => ({}));
+jest.mock('../../src/host/weather/weather-service', () => ({}));
+jest.mock('../../src/host/chat/translation-service', () => ({
   translate: jest.fn()
 }));
+jest.mock('../../src/host/chat/history/chat-history-service', () => ({}));
+jest.mock('../../src/host/admin/database-operations-service', () => ({}));
 
 jest.mock(
-  '../../routes/translation-routes',
+  '../../src/host/http/routers/translation-routes',
   () => {
     const express = require('express');
     return express.Router();
@@ -87,7 +82,7 @@ jest.mock(
   { virtual: true }
 );
 
-jest.mock('../../middleware/keycloak-auth-middleware', () => ({
+jest.mock('../../src/host/http/middleware/keycloak-auth-middleware', () => ({
   keycloakAuthMiddleware: {
     authenticate: jest.fn((req, res, next) => next()),
     requireAdmin: jest.fn((req, res, next) => next())
@@ -106,8 +101,8 @@ const express = require('express');
 const request = require('supertest');
 const { createValidToken } = require('../fixtures/tokens');
 
-const { keycloakAuthMiddleware } = require('../../middleware/keycloak-auth-middleware');
-const queryService = require('../../services/query-service');
+const { keycloakAuthMiddleware } = require('../../src/host/http/middleware/keycloak-auth-middleware');
+const queryService = require('../../src/host/chat/query-service');
 
 const validToken = createValidToken();
 
@@ -124,9 +119,9 @@ beforeAll(() => {
   app.use('/api/admin', keycloakAuthMiddleware.authenticate);
 
   // Load admin routes with the mocked services
-  const adminService = require('../../services/admin-dashboard-service');
-  const logsService = require('../../services/logs-service');
-  const adminRoutes = require('../../routes/admin-routes');
+  const adminService = require('../../src/host/admin/admin-dashboard-service');
+  const logsService = require('../../src/host/admin/logs-service');
+  const adminRoutes = require('../../src/host/http/routers/admin-routes');
   const router = adminRoutes(adminService, logsService);
   app.use('/api/admin', router);
 });
@@ -239,24 +234,14 @@ describe('Query Inspector Routes', () => {
       expect(queryService.getQueryInspectorDetails).toHaveBeenCalledWith('q1');
     });
 
-    it('should return 404 when query not found', async () => {
-      const error = new Error('document not found');
-      error.errorNum = 1202;
-      queryService.getQueryInspectorDetails.mockRejectedValue(error);
-
-      const response = await authGet('/api/admin/queries/inspect/nonexistent');
-
-      expect(response.status).toBe(404);
-      expect(response.body.success).toBe(false);
-      expect(response.body.message).toBe('Query not found');
-    });
-
-    it('should return 404 for string "document not found" error', async () => {
-      queryService.getQueryInspectorDetails.mockRejectedValue(new Error('document not found'));
+    it('should return 404 for the typed NotFoundError the service throws', async () => {
+      const { NotFoundError } = require('../../src/domain/errors');
+      queryService.getQueryInspectorDetails.mockRejectedValue(new NotFoundError('Query bad-id not found'));
 
       const response = await authGet('/api/admin/queries/inspect/bad');
 
       expect(response.status).toBe(404);
+      expect(response.body).toEqual({ success: false, message: 'Query not found' });
     });
 
     it('should require admin authentication', async () => {

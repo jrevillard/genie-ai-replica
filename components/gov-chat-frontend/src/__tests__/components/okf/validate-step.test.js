@@ -1080,3 +1080,123 @@ describe('OkfStepValidate — near-duplicate preview (#1039)', () => {
     expect(fetched).toHaveLength(5);
   });
 });
+
+describe('OkfStepValidate — the all-clear states it once (#2735)', () => {
+  it('states the all-clear sentence exactly once on a clean repository', async () => {
+    // The health block's headline and the paragraph under the issue list
+    // both rendered translate('okf.validation.headline.ok') on a clean,
+    // fully-scanned repository — the same translated sentence twice, one
+    // screen apart. The headline carries it; nothing repeats it. split()
+    // counts occurrences: one occurrence yields 2 parts.
+    const { w } = mountValidate({ 'okf/fetchValidation': () => ({ ok: true, report: reportWith([]) }) });
+    await settle(w);
+    expect(w.text().split('Looks good. Nothing to fix.')).toHaveLength(2);
+    expect(w.find('.okf-step-validate__all-clear').exists()).toBe(false);
+  });
+});
+
+describe('OkfStepValidate — a repository switch under the step (#2733)', () => {
+  const r1Issue = {
+    type: 'orphan',
+    severity: 'warning',
+    concept_id: 'lonely-r1',
+    title: 'Page One',
+    message: 'No page links to this concept.',
+    remedy: 'Accept link suggestions.'
+  };
+
+  it('re-reads the report when the draft switches repository', async () => {
+    // The wizard keys the step on the step index, so a draft that switches
+    // repository keeps this step mounted: the panel must re-read everything
+    // for the new repository instead of keeping the previous report.
+    const reports = { r1: reportWith([r1Issue]), r2: reportWith([]) };
+    const { w, dispatched } = mountValidate({
+      'okf/fetchValidation': (repoId) => ({ ok: true, report: reports[repoId] })
+    });
+    await settle(w);
+    expect(w.text()).toContain('Page One');
+    await w.setProps({ draft: { repo_id: 'r2', concept_count: 10 } });
+    await settle(w);
+    expect(dispatched.some((d) => d.type === 'okf/fetchValidation' && d.payload === 'r2')).toBe(true);
+    expect(w.text()).not.toContain('Page One');
+    expect(w.text()).toContain('Looks good. Nothing to fix.');
+  });
+
+  it('renders no verdict of the previous repository while the new report loads', async () => {
+    // The report and metrics are cleared BEFORE the new refresh starts, so
+    // the health block cannot carry the previous repository's verdict across
+    // the switch — not even for the moment the new report is in flight.
+    let release;
+    const gated = new Promise((r) => (release = r));
+    const { w } = mountValidate({
+      'okf/fetchValidation': (repoId) =>
+        repoId === 'r2'
+          ? gated.then(() => ({ ok: true, report: reportWith([]) }))
+          : { ok: true, report: reportWith([r1Issue]) }
+    });
+    await settle(w);
+    expect(w.find('.okf-step-validate__health').exists()).toBe(true);
+    await w.setProps({ draft: { repo_id: 'r2', concept_count: 10 } });
+    await w.vm.$nextTick();
+    expect(w.find('.okf-step-validate__health').exists()).toBe(false);
+    release();
+    await gated;
+    await settle(w);
+    expect(w.find('.okf-step-validate__health').exists()).toBe(true);
+    expect(w.text()).toContain('Looks good. Nothing to fix.');
+  });
+});
+
+describe('OkfStepValidate — refresh ordering (#2734)', () => {
+  const staleIssue = {
+    type: 'orphan',
+    severity: 'warning',
+    concept_id: 'stale',
+    title: 'Stale Page',
+    message: 'No page links to this concept.',
+    remedy: 'Accept link suggestions.'
+  };
+
+  it('drops a superseded refresh that resolves after a newer one', async () => {
+    // The mounted refresh is still in flight when a newer refresh fires (the
+    // same unawaited call a remedy handler makes) and completes first with
+    // the cured report. When the earlier refresh then resolves, its writes
+    // must be dropped: the panel keeps the cured report instead of flashing
+    // the pre-cure issues back.
+    let releaseStale;
+    const stale = new Promise((r) => (releaseStale = r));
+    let calls = 0;
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => {
+        calls += 1;
+        if (calls === 1) return stale.then(() => ({ ok: true, report: reportWith([staleIssue]) }));
+        return Promise.resolve({ ok: true, report: reportWith([]) });
+      }
+    });
+    await settle(w);
+    expect(w.find('.okf-step-validate__health').exists()).toBe(false);
+    const second = w.vm.refresh();
+    await second;
+    await settle(w);
+    expect(w.text()).not.toContain('Stale Page');
+    releaseStale();
+    await stale;
+    await settle(w);
+    expect(w.text()).not.toContain('Stale Page');
+    expect(w.text()).toContain('Looks good. Nothing to fix.');
+  });
+
+  it('a refresh that resolves after unmount writes nothing', async () => {
+    let release;
+    const gated = new Promise((r) => (release = r));
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => gated.then(() => ({ ok: true, report: reportWith([staleIssue]) }))
+    });
+    w.unmount();
+    release();
+    await gated;
+    await w.vm.$nextTick();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(w.vm.report).toBe(null);
+  });
+});

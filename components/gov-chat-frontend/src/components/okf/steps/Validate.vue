@@ -186,12 +186,11 @@
       <p v-if="loadGrade" class="okf-step-validate__load-grade" data-test-id="okf-validate-load-grade">
         {{ loadGrade }}
       </p>
-      <!-- #2566 — the all-clear is a verdict about a REPORT. A panel with
-        no report (the report never loaded, or the step has no repository
-        to read) has established nothing and states nothing. -->
-      <p v-if="report && !partialReport && validationIssues.length === 0" class="okf-step-validate__all-clear">
-        {{ translate('okf.validation.headline.ok', 'Looks good. Nothing to fix.') }}
-      </p>
+      <!-- #2566 — the all-clear is a verdict about a REPORT, and #2735 —
+        it is stated ONCE: the health block's headline already carries
+        translate('okf.validation.headline.ok') on a clean, fully-scanned
+        repository, so the paragraph under the issue list that repeated the
+        same sentence is gone. A panel with no report states nothing. -->
       <ul class="okf-step-validate__issue-list">
         <li v-for="(issue, idx) in validationIssues" :key="idx" class="okf-step-validate__issue">
           <div class="okf-step-validate__issue-head">
@@ -583,6 +582,11 @@ export default {
       // numbers would misreport the gate. Same idiom as TestingLabDialog's
       // suiteEpoch / queryEpoch.
       piiRescanEpoch: 0,
+      // STALE-ANSWER GUARD for refresh() itself (#2734): several handlers
+      // fire refresh() unawaited, so a slow refresh started earlier can
+      // resolve after a later one — its writes would then overwrite the
+      // newer answer. Same idiom as piiRescanEpoch above.
+      refreshEpoch: 0,
       loading: false,
       loadError: null,
       // action states
@@ -953,6 +957,21 @@ export default {
         }));
     }
   },
+  watch: {
+    // #2733 — the step mounts once per wizard session (StudioWizard keys the
+    // step on the step index), so a draft that switches repository under a
+    // mounted step must re-read everything: the report, the metrics and the
+    // health verdict on screen describe the PREVIOUS repository. Clear the
+    // verdict carriers first so no cross-repo verdict flashes while the new
+    // report loads; the refresh's own epoch guard (#2734) drops the
+    // superseded in-flight read of the old repository.
+    'draft.repo_id'() {
+      this.report = null;
+      this.repoMetrics = null;
+      this.loadError = null;
+      this.refresh();
+    }
+  },
   mounted() {
     this.refresh();
   },
@@ -960,6 +979,9 @@ export default {
     this._stopTopicLinkPolling();
     // A detached poll must not outlive the panel — nobody is watching it.
     this.piiRescanEpoch += 1;
+    // #2734 — an in-flight refresh that resolves after the unmount writes
+    // nothing either.
+    this.refreshEpoch += 1;
     this._stopPiiRescanPolling();
   },
   methods: {
@@ -968,6 +990,10 @@ export default {
       return (row && (row.title || row.concept_id)) || cid;
     },
     async refresh() {
+      // #2734 — capture this call's position BEFORE the awaits: several
+      // handlers fire refresh() unawaited, so the LAST caller wins and a
+      // superseded call writes nothing (the guard below the awaits).
+      const epoch = ++this.refreshEpoch;
       this.loading = true;
       this.loadError = null;
       // The metrics are NOT cleared here: the report keeps its old value
@@ -990,6 +1016,11 @@ export default {
         this.$store.dispatch('okf/fetchConcepts', repoId),
         this.$store.dispatch('okf/fetchRepoMetrics', repoId)
       ]);
+      // #2734 — a newer refresh superseded this one: every write below
+      // (report, metrics, loading, the gate emit) belongs to the newest
+      // caller only. Returning undefined here is safe — the one caller
+      // that reads the return value guards on `fresh &&` first.
+      if (epoch !== this.refreshEpoch) return;
       // 1. The unified report (#1030) — null on failure → the retry box.
       const valVal = val.status === 'fulfilled' ? val.value : null;
       if (valVal && valVal.ok) {
@@ -1601,11 +1632,6 @@ export default {
   padding: 2px 10px;
   border-radius: 100px;
   font-size: var(--text-xs);
-}
-.okf-step-validate__all-clear {
-  margin: 0;
-  color: var(--muted);
-  font-size: var(--text-sm);
 }
 .okf-step-validate__issue-list {
   list-style: none;

@@ -13,7 +13,13 @@
 // These tests pin both directions: the forms that must agree, and the forms
 // that must differ.
 
-const { canonicalClauseSet, leasePredicate, wholeFilter } = require('./lease-predicate');
+const {
+  canonicalClauseSet,
+  leasePredicate,
+  statementUpdate,
+  updatedCollection,
+  wholeFilter
+} = require('./lease-predicate');
 
 describe('the canonical form of a lease-bearing clause set', () => {
   test('a parenthesised disjunction states the same form as a bare one', () => {
@@ -168,5 +174,40 @@ describe('the canonical form of a lease-bearing clause set', () => {
     expect(leasePredicate("FILTER r.`a'b` == 1 && d.liveness == null", 'd.liveness')).not.toBe(null);
     expect(leasePredicate('FILTER r.`foo-d.liveness` == null', 'd.liveness')).toBe(null);
     expect(leasePredicate('FILTER r.`x\\`y` == 1 && d.liveness == null', 'd.liveness')).not.toBe(null);
+  });
+
+  test('a literal compares by its value, not by the quote style it is spelled with', () => {
+    expect(canonicalClauseSet('FILTER d.kind == "ragas_run"')).toBe(canonicalClauseSet("FILTER d.kind == 'ragas_run'"));
+    expect(canonicalClauseSet('FILTER d.kind == "ragas_run"')).toBe("d.kind == 'ragas_run'");
+    // A double-quoted literal holding a single quote re-emits escaped.
+    expect(canonicalClauseSet(`FILTER d.note == "it's"`)).toBe(canonicalClauseSet("FILTER d.note == 'it\\'s'"));
+    // The value is still the value: different text stays different.
+    expect(canonicalClauseSet('FILTER d.kind == "ragas_run"')).not.toBe(
+      canonicalClauseSet("FILTER d.kind == 'ragas_run '")
+    );
+    expect(canonicalClauseSet("FILTER d.note == 'a  b'")).not.toBe(canonicalClauseSet("FILTER d.note == 'a b'"));
+  });
+
+  test('the AQL keywords are read as words, case-insensitively', () => {
+    expect(wholeFilter('filter d.a == 1')).toBe('d.a == 1');
+    expect(wholeFilter('Filter d.a == 1')).toBe('d.a == 1');
+    expect(canonicalClauseSet('FILTER d.a == 1 and d.b == 2')).toBe(canonicalClauseSet('FILTER d.a == 1 && d.b == 2'));
+    expect(canonicalClauseSet('FILTER d.a == 1 or d.b == 2')).toBe(canonicalClauseSet('FILTER d.a == 1 || d.b == 2'));
+  });
+
+  test('a clause ends on every clause keyword, in any case', () => {
+    expect(wholeFilter('FOR d IN c FILTER d.a == 1 FOR x IN y RETURN x')).toBe('d.a == 1');
+    expect(wholeFilter('FOR d IN c FILTER d.a == 1 window { t: 1 } RETURN x')).toBe('d.a == 1');
+    expect(wholeFilter('FOR d IN c FILTER d.a == 1 OPTIONS { waitForSync: true }')).toBe('d.a == 1');
+    expect(wholeFilter('FOR d IN c FILTER d.a == 1 limit 10 RETURN d')).toBe('d.a == 1');
+  });
+
+  test('the UPDATE clause is found outside a literal, as the clause scanner finds it', () => {
+    const text = "FOR d IN c FILTER d.note == ' UPDATE x' UPDATE d WITH { at: 1 } IN c";
+    expect(statementUpdate(text)).toBe('UPDATE d WITH { at: 1 } IN c');
+    expect(updatedCollection(text)).toBe('c');
+    expect(statementUpdate("FOR d IN c FILTER d.note == 'update x' UPDATE d WITH { at: 1 } IN c")).toBe(
+      'UPDATE d WITH { at: 1 } IN c'
+    );
   });
 });

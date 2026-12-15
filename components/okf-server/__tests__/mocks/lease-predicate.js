@@ -169,7 +169,7 @@ function canonicalConjuncts(text) {
       continue;
     }
     if (body === null) {
-      const atom = part.trim();
+      const atom = canonicalLiteral(part.trim());
       if (atom) conjuncts.push(atom);
       continue;
     }
@@ -180,6 +180,49 @@ function canonicalConjuncts(text) {
     conjuncts.push(...canonicalConjuncts(body));
   }
   return conjuncts;
+}
+
+/**
+ * The canonical form of an atom's TEXT: every string literal re-emitted in
+ * ONE spelling, so a literal is compared by the VALUE it states and not by
+ * the delimiter it is spelled with. `"x"` and `'x'` state the same value,
+ * and so do `'it\'s'` and `"it's"`; a comparison of their text would call
+ * them different predicates.
+ *
+ * The one spelling is the single quote, with a single quote escaped inside
+ * it and a backslash escaped. The text outside a literal, and a
+ * backtick-quoted identifier (a NAME, not a value), are kept verbatim.
+ *
+ * @param {string} text the atom
+ * @returns {string} the atom with its literals in one spelling
+ */
+function canonicalLiteral(text) {
+  let out = '';
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch !== "'" && ch !== '"') {
+      out += ch;
+      i += 1;
+      continue;
+    }
+    const quote = ch;
+    let value = '';
+    i += 1;
+    while (i < text.length && text[i] !== quote) {
+      if (text[i] === '\\' && i + 1 < text.length) {
+        const next = text[i + 1];
+        value += next === quote ? quote : text[i] + next;
+        i += 2;
+        continue;
+      }
+      value += text[i];
+      i += 1;
+    }
+    i += 1;
+    out += `'${value.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+  }
+  return out;
 }
 
 /**
@@ -357,32 +400,62 @@ function splitClauses(text, operator) {
 }
 
 /**
+ * The AQL clause keywords, in ONE place. AQL is case-insensitive, so every
+ * reader matches them in any case and as WHOLE words: `filtered` is a field,
+ * not a FILTER, and `MY_UPDATE` is a name, not the UPDATE keyword.
+ */
+const CLAUSE_KEYWORDS = [
+  'FOR',
+  'FILTER',
+  'UPDATE',
+  'UPSERT',
+  'INSERT',
+  'REMOVE',
+  'REPLACE',
+  'RETURN',
+  'LET',
+  'SORT',
+  'LIMIT',
+  'COLLECT',
+  'WINDOW',
+  'SEARCH',
+  'OPTIONS'
+];
+
+/**
+ * The clause keyword that starts at a position, in any case, or null when
+ * no keyword starts there. The keyword must be a whole word: it stands at
+ * the start of the text or after a non-identifier character, and is followed
+ * by the end of the text or a non-identifier character.
+ *
+ * @param {string} text the text to read
+ * @param {number} i the position to test
+ * @returns {string|null} the keyword as spelled in the table, or null
+ */
+function clauseKeywordAt(text, i) {
+  if (i > 0 && /[A-Za-z0-9_]/.test(text[i - 1])) return null;
+  for (const keyword of CLAUSE_KEYWORDS) {
+    if (text.slice(i, i + keyword.length).toUpperCase() !== keyword) continue;
+    const after = text[i + keyword.length] || '';
+    if (/[A-Za-z0-9_]/.test(after)) continue;
+    return keyword;
+  }
+  return null;
+}
+
+/**
  * The AQL keywords that END a FILTER clause: the clause runs until the
  * next clause keyword. A statement that puts a LET (or a SORT, a LIMIT,
- * a COLLECT) between two FILTER clauses states the SAME predicate — the
- * intervening clause is not part of either filter — so the clause text
- * must stop there instead of carrying the neighbour's text.
+ * a COLLECT, a FOR loop) between two FILTER clauses states the SAME
+ * predicate — the intervening clause is not part of either filter — so the
+ * clause text must stop there instead of carrying the neighbour's text.
  *
  * @param {string} flat the whitespace-normalised statement
  * @param {number} i the position to test
  * @returns {boolean} true when a clause keyword starts at i
  */
 function endsClause(flat, i) {
-  const keywords = [
-    'UPDATE ',
-    'UPSERT ',
-    'INSERT ',
-    'REMOVE ',
-    'REPLACE ',
-    'RETURN ',
-    'LET ',
-    'SORT ',
-    'LIMIT ',
-    'COLLECT '
-  ];
-  if (!keywords.some((keyword) => flat.startsWith(keyword, i))) return false;
-  // A whole identifier: `MY_UPDATE ` is a field, not the UPDATE keyword.
-  return i === 0 || !/[A-Za-z0-9_]/.test(flat[i - 1]);
+  return clauseKeywordAt(flat, i) !== null;
 }
 
 /**
@@ -441,10 +514,10 @@ function filterClauses(text) {
       if (depth > 0) depth -= 1;
       continue;
     }
-    if (depth === 0 && flat.startsWith('FILTER ', i) && (i === 0 || !/[A-Za-z0-9_]/.test(flat[i - 1]))) {
+    if (depth === 0 && clauseKeywordAt(flat, i) === 'FILTER') {
       if (start >= 0) clauses.push(flat.slice(start, i).trim());
       start = i;
-      i += 'FILTER '.length - 1;
+      i += 'FILTER'.length - 1;
       continue;
     }
     if (depth === 0 && endsClause(flat, i)) {
@@ -575,7 +648,7 @@ function canonicalClauseSet(clauses) {
   for (const clause of list) {
     const text = normaliseOperators(String(clause))
       .trim()
-      .replace(/^FILTER\s+/, '');
+      .replace(/^FILTER\s+/i, '');
     const disjuncts = canonicalDisjuncts(text);
     if (disjuncts.length > 1) {
       atoms.push(`(${disjuncts.sort().join(' || ')})`);
@@ -704,13 +777,31 @@ function leasePredicate(text, field) {
 /**
  * The UPDATE a statement performs, as one normalized string.
  *
+ * The UPDATE keyword is located the way the clause scanner finds it:
+ * OUTSIDE any quoted literal, as a whole word in any case. A literal may
+ * hold the word ` UPDATE `, and a search of the raw text reads it as the
+ * statement's UPDATE.
+ *
  * @param {string} text the AQL statement
  * @returns {string} the normalized UPDATE clause, or '' when there is none
  */
 function statementUpdate(text) {
   const flat = String(text).replace(/\s+/g, ' ');
-  const at = flat.startsWith('UPDATE ') ? 0 : flat.indexOf(' UPDATE ');
-  return at < 0 ? '' : flat.slice(at);
+  let quote = null;
+  for (let i = 0; i < flat.length; i += 1) {
+    const ch = flat[i];
+    if (quote) {
+      if (ch === '\\') i += 1;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (isQuote(ch)) {
+      quote = ch;
+      continue;
+    }
+    if (clauseKeywordAt(flat, i) === 'UPDATE') return flat.slice(i);
+  }
+  return '';
 }
 
 /**
@@ -832,9 +923,9 @@ function normaliseOperators(text) {
       quote = ch;
       continue;
     }
-    const keyword = /\s/.test(ch) ? /^(\s+)(AND|OR)(\s+)/.exec(text.slice(i)) : null;
+    const keyword = /\s/.test(ch) ? /^(\s+)(AND|OR)(\s+)/i.exec(text.slice(i)) : null;
     if (keyword) {
-      out += `${keyword[1]}${keyword[2] === 'AND' ? '&&' : '||'}${keyword[3]}`;
+      out += `${keyword[1]}${keyword[2].toUpperCase() === 'AND' ? '&&' : '||'}${keyword[3]}`;
       i += keyword[0].length - 1;
       continue;
     }

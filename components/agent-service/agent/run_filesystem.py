@@ -339,7 +339,10 @@ def _glob_regex(pattern: str) -> re.Pattern:
             parts.append(_segment_regex(segment))
             if index < last:
                 parts.append("/")
-    return re.compile("^" + "".join(parts) + "$")
+    # `\Z`, never `$`: `$` also matches just before a FINAL NEWLINE, so a
+    # stored name ending with one would be matched by a pattern that does
+    # not name it (`glob("x")` answering `x\n` with no `x` stored).
+    return re.compile("^" + "".join(parts) + r"\Z")
 
 
 class RunFilesystem:

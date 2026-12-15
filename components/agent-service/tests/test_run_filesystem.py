@@ -203,6 +203,20 @@ def test_glob_trailing_globstar_matches_the_whole_subtree():
     assert fs.glob("**") == ["notes/deep/two.md", "notes/one.md", "top.md"]
 
 
+def test_glob_never_matches_a_name_through_a_trailing_newline():
+    """#2720: the anchoring is `\\Z`, not `$` — `$` also matches just
+    before a FINAL NEWLINE, so `glob("x")` answered `x\\n` with no `x`
+    stored at all, and `glob("a?")` answered the three-character `ab\\n`.
+    The newline stays an ordinary character `?` may name (the two-char
+    `a\\n` is what `a?` names), but it is never skipped past."""
+    fs = RunFilesystem()
+    for name in ("a", "a\n", "ab\n", "x\n"):
+        fs.write(name, "c")
+    assert fs.glob("a") == ["a"]
+    assert fs.glob("x") == []
+    assert fs.glob("a?") == ["a\n"]
+
+
 def test_glob_keeps_the_documented_posix_dialect():
     """The dialect decision: the run filesystem reads patterns the POSIX
     shell way, and this test pins the readings a general-purpose glob

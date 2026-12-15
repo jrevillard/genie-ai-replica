@@ -3156,13 +3156,13 @@ export default {
       retry: 'Bar kajjieon̦',
       issuesTitle: 'Issue ko ñan etale',
       howToFix: 'Wāween kōm̦m̦ane',
-      indexFailed: 'Re-index ear l̦apier — ukōt ak bar ajeje peij eo.',
+      indexFailed: 'Bar index ear l̦apier — ukōt ak bar ajeje peij eo.',
       dedup: {
         title: 'Jol̦o̦k duplicate ko ilo juon wōt iien',
         tip: 'Duplicate ko rej juon (jeje eo juon) maron̦ jol̦o̦k ilo juon wōt kōm̦m̦an — juon kopi an kajojo enaj pād. Near-duplicate ko (jeje eo āinwōt) enaj jab jol̦o̦k ilo juon iien: etale kajojo im jol̦o̦k juon juon.',
         scan: 'Ñining duplicate kōm̦m̦an ko',
         scanning: 'Ej ñining…',
-        bulkAction: 'Jol̦o̦k {n} kopi duplicate ko — juon kopi an kajojo eo juon enaj pād',
+        bulkAction: 'Jol̦o̦k {n} kopi duplicate ko — juon kopi an kajojo enaj pād',
         bulkConfirm: 'Kam̦ool — jol̦o̦k {n} kopi ko',
         nearSummary:
           'Near-duplicate: {groups} — etale kajojo juon ijin ilal̦ ak ilo editor eo; Near-duplicate ko enaj jab jol̦o̦k ilo juon iien.',
@@ -3184,7 +3184,7 @@ export default {
       },
       topicLinks: {
         title: 'Cross-link un ko',
-        tip: 'Ej riiti kajojo peij ilo jikin kakwōn in im ej jeje link ko ippān doon an peij ko rej jim̦we pād ippān doon — jerbal eo juon wizard import eo ej kōm̦m̦ane. Ej em̦m̦an bar kōm̦m̦ane: link ko pād, im wōt ekāāl ko enaj koba.',
+        tip: 'Ej riiti kajojo peij ilo jikin kakwōn in im ej jeje link ko an peij ko rej jim̦we pād ippān doon — jerbal eo juon wizard import eo ej kōm̦m̦ane. Ej em̦m̦an bar kōm̦m̦ane: link ko pād, im wōt ekāāl ko enaj koba.',
         progress: 'Ej cross-link… {done} jān {total} batch ko',
         progressIdle: 'Ej cross-link… ej riiti jikin kakwōn eo',
         done: 'Ear koba {n} link ko ilo {c} peij ko.',
@@ -3240,10 +3240,10 @@ export default {
       piiRescanPartial:
         'Ear bar scan {n} peij ko. {e} ejjan̄in m̦ōj — verdict scan eo aer ear jab oktak, kōn men in publish eo ej kabōjrak ñan er.',
       piiRescanMissing:
-        'Re-scan ejjel̦o̦k ilo server in (404). Ejjel̦o̦k men in oktak — scan eo an peij ko ear l̦apier, im rej kabōjrak publish eo.',
-      piiRescanFrozen: 'Re-scan ear jab bōk: jikin kakwōn eo ej publish (409). Ejjel̦o̦k men in oktak.',
+        'Bar scan ejjel̦o̦k ilo server in (404). Ejjel̦o̦k men in oktak — scan eo an peij ko ear l̦apier, im rej kabōjrak publish eo.',
+      piiRescanFrozen: 'Bar scan ear jab bōk: jikin kakwōn eo ej publish (409). Ejjel̦o̦k men in oktak.',
       piiRescanFailed:
-        'Re-scan ear l̦apier. Ejjel̦o̦k men in oktak — scan eo an peij ko ear l̦apier, im rej kabōjrak publish eo.',
+        'Bar scan ear l̦apier. Ejjel̦o̦k men in oktak — scan eo an peij ko ear l̦apier, im rej kabōjrak publish eo.',
       piiRescanProgress: 'Ej bar scan… {done} jān {total} peij ko',
       piiRescanProgressIdle: 'Ej bar scan… ej riiti jikin kakwōn eo',
       piiRescanNoKey:
@@ -3253,7 +3253,7 @@ export default {
         missing: 'Ejjan̄in pād',
         scanned: 'Ear bar scan {n} peij ko',
         clean: 'Em̦m̦an',
-        hit: 'Ewōr kakōl̦l̦e ie',
+        hit: 'kakōl̦l̦eiki',
         error: 'Scan ear l̦apier',
         stillBlocking: 'Ej kabōjrak wōt'
       }

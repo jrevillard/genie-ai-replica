@@ -3201,7 +3201,7 @@ export default {
       partialCauseNearDup:
         'tlhahlobo ea tšoanang haholo e ne e sa phetheha, kahoo ho ka nna ha hlaha mathata a tšoanang haholo',
       partialCauseLoad:
-        'Tlaleho e balile feela lintlha tse ding tsa polokelo, kahoo lipalo li akaretsa feela lintlha tseo',
+        'Tlaleho e balile feela lintlha tse ling tsa polokelo, kahoo lipalo li akaretsa feela lintlha tseo',
       partialClauseBoth: '{load}; {nearDup}',
       formatter: {
         notReady: 'Sehlophisi se tla fihla ho Pale ea 4.2b.'

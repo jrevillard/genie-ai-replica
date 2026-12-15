@@ -3217,6 +3217,7 @@ export default {
       },
       summary: '{clean} fehlerfrei · {warnings} erfordert Prüfung · {blockers} blockierend',
       summaryPartial: '{clean} fehlerfrei · {warnings} erfordert Prüfung · {blockers} blockierend — {clause}',
+      summaryIndexFailed: ' · {n} Seite(n) konnten nicht indexiert werden',
       partialCauseNearDup: 'der Vergleich auf nahe Dubletten war unvollständig, es können nahe Dubletten fehlen',
       partialCauseLoad:
         'der Bericht hat nur einige Zeilen des Repositorys gelesen, die Zählungen decken daher nur diese Zeilen ab',
@@ -3228,7 +3229,7 @@ export default {
         notReady: 'Validierungsanbindung folgt in einer späteren Story.'
       },
       piiTitle: 'Personenbezogene Daten — prüfen Sie jedes markierte Konzept',
-      loading: 'Checking the repository…',
+      loading: 'Repository wird geprüft…',
       loadFailed: 'Der Validierungsbericht konnte nicht geladen werden.',
       loadPartial:
         'Der Validierungsbericht hat nicht jede Zeile des Repositorys abgedeckt — einige Zeilen wurden nie geprüft.',
@@ -3303,7 +3304,7 @@ export default {
       wireCreated: 'Quellen-Seite erstellt und {n} Seite(n) verlinkt.',
       mergedPages: '{n} pages',
       preview: {
-        loading: 'Loading page contents…',
+        loading: 'Seiteninhalt wird geladen…',
         truncated: 'Erste {n} Zeichen — öffnen Sie den Editor für die vollständige Seite.'
       },
       tip: {

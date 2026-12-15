@@ -966,6 +966,11 @@ services:
       # Budget for the startup translation probe. Failing it stops the service,
       # so it must cover a cold TLS handshake to a remote GPU node.
       - TRANSLATION_PROBE_TIMEOUT_SECONDS=${TRANSLATION_PROBE_TIMEOUT_SECONDS:-30}
+      # Outer bound for one translation (default 1 hour, for large documents).
+      # Plain decimal integer only — '5e9' or '60.5' fall back to the default.
+      # Shorten it when callers carry a tighter HTTP deadline than that (#2666) —
+      # it bounds both the service-level race and the CPU backend's per-call wait.
+      - TRANSLATION_TIMEOUT_MS=${TRANSLATION_TIMEOUT_MS:-3600000}
       # Stream the target-language translation during chat (#829): stream the UI
       # language while generating instead of English-only (the frontend never
       # translates chat answers client-side, so with this off non-English UIs
@@ -1531,13 +1536,15 @@ services:
       - genieai_network
     deploy:
       # The DERIVED flag: 1 when the OKF pillar runs OR the agent's web
-      # search does. On the ansible path env.j2 derives it (okf_enabled OR
-      # agent_web_search_enabled); a raw compose deployment SETS it in .env.
-      # The OKF pillar's own flag is the FALLBACK, so a raw-compose
-      # deployment that only sets OKF_ENABLED=1 (the contract that existed
-      # before this knob) keeps its sidecar instead of parking it and
-      # failing every OKF publish closed.
-      replicas: ${PII_SERVICE_ENABLED:-${OKF_ENABLED:-0}}
+      # search does - the same derivation the ansible path renders
+      # (okf_enabled OR agent_web_search_enabled) and the chart expresses
+      # with its own values. The web-search half matters: the query is
+      # redacted through THIS service, so a web-search deployment without
+      # it is a pair wired to nothing. A raw compose deployment SETS the
+      # flag in .env to park the sidecar explicitly (an explicit 0 parks
+      # it against every other signal - the agent's redaction pack reads
+      # the same word).
+      replicas: ${PII_SERVICE_ENABLED:-${OKF_ENABLED:-${AGENT_WEB_SEARCH_ENABLED:-0}}}
       placement:
         constraints:
           - node.labels.genieai == true
@@ -1827,6 +1834,14 @@ services:
       - AGENT_WEB_SEARCH_ENABLED=${AGENT_WEB_SEARCH_ENABLED:-}
       - AGENT_SEARXNG_URL=${AGENT_SEARXNG_URL:-}
       - PII_SERVICE_URL=${PII_SERVICE_URL:-}
+      # The sidecar's own replica gate, forwarded RESOLVED to the agent:
+      # the pack's tool reads the same word the pii-service above runs on,
+      # so the two can never disagree about whether the service is there.
+      # An EXPLICIT PII_SERVICE_ENABLED=0 parks the sidecar and the
+      # agent's redaction pack with it — the URL alone can never declare a
+      # service that is not there. The chart renders no such row (#2772):
+      # there the agent's gate falls back to the two consumer flags.
+      - PII_SERVICE_ENABLED=${PII_SERVICE_ENABLED:-${OKF_ENABLED:-${AGENT_WEB_SEARCH_ENABLED:-0}}}
       # The MCP server knobs — ONE per server the catalog's mcp entries
       # name, derived from the entry's `server` field
       # (AGENT_MCP_SERVER_<SERVER>_URL). Unset or blank = the server is not

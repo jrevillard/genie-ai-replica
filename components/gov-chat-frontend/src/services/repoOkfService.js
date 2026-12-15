@@ -382,8 +382,15 @@ const repoOkfService = {
     try {
       // silent: a fresh repo's bundle is NOT settled until the indexing worker
       // finishes — the 404 is an expected, handled outcome (the graph view
-      // renders nodes without edges). No toast, no console noise.
-      const res = await httpService.get(`/okf/repos/${encodeURIComponent(repoId)}/manifest`, {}, { silent: true });
+      // renders nodes without edges). No toast, no console noise. #2728: the
+      // silence is scoped to the 404/501 this caller handles.
+      const res = await httpService.get(
+        `/okf/repos/${encodeURIComponent(repoId)}/manifest`,
+        {},
+        {
+          silentStatuses: [404, 501]
+        }
+      );
       return res && res.data ? res.data : null;
     } catch (err) {
       if (err && (err.status === 404 || err.status === 501)) throw notReady('okf.repos.manifest.notReady');
@@ -483,7 +490,14 @@ const repoOkfService = {
     // legacy backends without the route return 404 and the graph view falls
     // back to the settled manifest.
     try {
-      const res = await httpService.get(`/okf/repos/${encodeURIComponent(repoId)}/links`, {}, { silent: true });
+      // #2728: silence scoped to the legacy-404/501 the caller falls back on.
+      const res = await httpService.get(
+        `/okf/repos/${encodeURIComponent(repoId)}/links`,
+        {},
+        {
+          silentStatuses: [404, 501]
+        }
+      );
       return res && res.data ? res.data : null;
     } catch (err) {
       if (err && (err.status === 404 || err.status === 501)) return null;
@@ -654,12 +668,13 @@ const repoOkfService = {
     return res && res.data ? res.data : { ok: true };
   },
 
-  /** #2232 — poll the analysis job. */
+  /** #2232 — poll the analysis job. #2728: the 404 is the expected
+   * "not visible yet" answer; anything else must still surface. */
   async dedupPoll(repoId, jobId) {
     const res = await httpService.get(
       `/okf/repos/${encodeURIComponent(repoId)}/concepts/dedup/analyze/${encodeURIComponent(jobId)}`,
       {},
-      { silent: true }
+      { silentStatuses: [404] }
     );
     return res && res.data ? res.data : null;
   },

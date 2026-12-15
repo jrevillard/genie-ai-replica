@@ -4461,6 +4461,7 @@ export default {
       },
       summary: '{clean} clean · {warnings} needs review · {blockers} blocking',
       summaryPartial: '{clean} clean · {warnings} needs review · {blockers} blocking — {clause}',
+      summaryIndexFailed: ' · {n} page(s) failed to index',
       partialCauseNearDup: 'the near-duplicate check was partial, so near-duplicate issues may be missing',
       partialCauseLoad: "the report read only some of the repository's rows, so the counts cover those rows only",
       partialClauseBoth: '{load}, and {nearDup}',

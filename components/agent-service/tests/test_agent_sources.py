@@ -51,7 +51,15 @@ from agent.orchestrator import (
 )
 from agent.prompt import PRODUCTION_SYSTEM_PROMPT
 from agent.registry import build_registry
-from agent.sources import READ_SOURCE_DEFINITION, SEARCH_KNOWLEDGE_DEFINITION, WEB_SEARCH_DEFINITION, DocumentToolSource
+from agent.sources import (
+    READ_SOURCE_DEFINITION,
+    SEARCH_KNOWLEDGE_DEFINITION,
+    WEB_SEARCH_DEFINITION,
+    DocumentToolSource,
+    McpToolSource,
+    RunFilesystemToolSource,
+    WebSearchToolSource,
+)
 from agent.verification import INSUFFICIENCY_RESPONSE
 from capabilities.contract import (
     CallerContext,
@@ -68,6 +76,24 @@ from preparation.registry import LanguageRegistry
 from preparation.translation import TranslationClient, TranslationInputTooLongError
 
 CONTEXT = CallerContext(authorized_graph_names=("GRAPH",))
+
+
+def test_each_source_carries_its_own_facts():
+    """The facts the loader reads are the SOURCE'S OWN: the egress classes
+    it implements, whether it declares server-scoped discovery, and whether
+    it carries the approval fact. The host reads them off the class — the
+    loader never receives a host-assembled set it could not trace back."""
+    assert DocumentToolSource.server_scoped is False
+    assert DocumentToolSource.approval_capable is False
+    assert WebSearchToolSource.server_scoped is False
+    assert WebSearchToolSource.approval_capable is False
+    # The MCP source's served names ARE its startup discovery, and its
+    # bindings are the approval route.
+    assert McpToolSource.server_scoped is True
+    assert McpToolSource.approval_capable is True
+    # The run filesystem's write family declares the approval fact per entry.
+    assert RunFilesystemToolSource.server_scoped is False
+    assert RunFilesystemToolSource.approval_capable is True
 
 
 class FakePreparer:

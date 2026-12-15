@@ -186,12 +186,8 @@
       <p v-if="loadGrade" class="okf-step-validate__load-grade" data-test-id="okf-validate-load-grade">
         {{ loadGrade }}
       </p>
-      <!-- #2566 — the all-clear is a verdict about a REPORT. A panel with
-        no report (the report never loaded, or the step has no repository
-        to read) has established nothing and states nothing. -->
-      <p v-if="report && !partialReport && validationIssues.length === 0" class="okf-step-validate__all-clear">
-        {{ translate('okf.validation.headline.ok', 'Looks good. Nothing to fix.') }}
-      </p>
+      <!-- #2566/#2735 — the all-clear is the health block's verdict, stated
+        once; a panel with no report states nothing. -->
       <ul class="okf-step-validate__issue-list">
         <li v-for="(issue, idx) in validationIssues" :key="idx" class="okf-step-validate__issue">
           <div class="okf-step-validate__issue-head">
@@ -583,6 +579,17 @@ export default {
       // numbers would misreport the gate. Same idiom as TestingLabDialog's
       // suiteEpoch / queryEpoch.
       piiRescanEpoch: 0,
+      // STALE-ANSWER GUARD for refresh() itself (#2734): several handlers
+      // fire refresh() unawaited, so a slow refresh started earlier can
+      // resolve after a later one — its writes would then overwrite the
+      // newer answer. Same idiom as piiRescanEpoch above.
+      refreshEpoch: 0,
+      // REPO-CONTEXT GUARD (#2733): bumped when the repository under the
+      // mounted step changes. Every async flow that writes per-repository
+      // UI state (proposals, wire notes, dedup groups) captures this at
+      // entry and drops its writes when it has moved — the switch's own
+      // reset must stick against a flow still in flight.
+      repoEpoch: 0,
       loading: false,
       loadError: null,
       // action states
@@ -772,12 +779,12 @@ export default {
       if (this.partialReport) {
         return this.translate('okf.validation.healthAriaPartial', 'Health: {pct} percent, {n} issue(s) — {clause}')
           .replace('{pct}', String(this.healthScore))
-          .replace('{n}', String(this.validationIssues.length))
+          .replace('{n}', String(this.issueCounts.total))
           .replace('{clause}', this.partialClause);
       }
       return this.translate('okf.validation.healthAria', 'Health: {pct} percent, {n} issue(s)')
         .replace('{pct}', String(this.healthScore))
-        .replace('{n}', String(this.validationIssues.length));
+        .replace('{n}', String(this.issueCounts.total));
     },
     // #2566 — a score with no verdict shows no state instead of a
     // confident one.
@@ -820,9 +827,34 @@ export default {
       }
       return load || nearDup;
     },
+    // #2736 (review) — WHICH issues the counts count. On a COMPLETE load the
+    // index-failed pages lie inside the counted base, so they are counted as
+    // review rows (never as clean): the counts partition the repository.
+    // On a PARTIAL load they may lie OUTSIDE the covered rows, which is the
+    // base the counts are taken over, so they stay out of the counts (the
+    // caveat stays true) and the index clause states them. ONE rule, and the
+    // headline, the summary and the aria all read it from here.
+    countedIssues() {
+      return this.loadPartial ? this.validationIssues.filter((i) => i.type !== 'index_failed') : this.validationIssues;
+    },
+    // The ONE partition every count reads: blockers and warnings over the
+    // counted population, and the index failures stated beside them. Derived
+    // once so the headline, the summary and the aria cannot drift apart.
+    issueCounts() {
+      const counted = this.countedIssues;
+      const blockers = counted.filter((i) => i.severity === 'blocker').length;
+      return {
+        total: counted.length,
+        blockers,
+        warnings: counted.length - blockers,
+        // Counted off the issue list itself, not as a length difference: the
+        // clause states them in BOTH modes, including when they are counted
+        // as review rows (complete load).
+        indexFailed: this.validationIssues.filter((i) => i.type === 'index_failed').length
+      };
+    },
     headline() {
-      const blockers = this.validationIssues.filter((i) => i.severity === 'blocker').length;
-      const warnings = this.validationIssues.length - blockers;
+      const { blockers, warnings } = this.issueCounts;
       if (blockers > 0)
         return this.translate(
           'okf.validation.headline.blockers',
@@ -853,12 +885,20 @@ export default {
       // IMPOSSIBLE rows either: the base is the covered count (the same
       // number the evidence grade states), so the count can never exceed
       // what the repository holds.
+      //
+      // #2736 — the counts are the REPORT's findings over that base. An
+      // index-failed page comes from the repository's FULL concept list
+      // and says nothing about the report's rows: subtracting it from the
+      // covered base understated the clean count (clamped at 0) while the
+      // caveat claimed the counts covered the report's rows only. On a
+      // partial load they are stated in their own clause instead (see
+      // countedIssues for when they ARE in the base), and they stay in the
+      // issue list.
       let concepts = (this.draft && this.draft.concept_count) || 0;
       if (this.loadPartial) {
         concepts = this.rowsCovered;
       }
-      const blockers = this.validationIssues.filter((i) => i.severity === 'blocker').length;
-      const warnings = this.validationIssues.length - blockers;
+      const { blockers, warnings, indexFailed } = this.issueCounts;
       const clean = Math.max(0, concepts - blockers - warnings);
       // #2566 — a CAPPED near-dup scan can have MISSED near-duplicate
       // issues, and a PARTIAL load leaves rows the report never read: the
@@ -871,7 +911,20 @@ export default {
             '{clean} clean · {warnings} needs review · {blockers} blocking — {clause}'
           ).replace('{clause}', this.partialClause)
         : this.translate('okf.validation.summary', '{clean} clean · {warnings} needs review · {blockers} blocking');
-      return line.replace('{clean}', clean).replace('{warnings}', warnings).replace('{blockers}', blockers);
+      // Index failures are stated in their own clause whatever the mode
+      // (issueCounts): they are per-page operational state, and a reader of
+      // "2 needs review" cannot tell how many of those are failed index builds.
+      // The separator rides the translated message (the file's convention:
+      // the join between clauses is text too, see partialClauseBoth).
+      const indexClause = indexFailed
+        ? this.translate('okf.validation.summaryIndexFailed', ' · {n} page(s) failed to index').replace(
+            '{n}',
+            String(indexFailed)
+          )
+        : '';
+      return (
+        line.replace('{clean}', clean).replace('{warnings}', warnings).replace('{blockers}', blockers) + indexClause
+      );
     },
     // #2586/#2716 — how many of the repository's ELIGIBLE rows the report
     // covered. Two counts of different things meet here: rows_missed is
@@ -953,6 +1006,62 @@ export default {
         }));
     }
   },
+  watch: {
+    // #2733 — the step mounts once per wizard session (StudioWizard keys the
+    // step on the step index), so a draft that switches repository under a
+    // mounted step must re-read everything. Everything on this panel
+    // describes ONE repository — the report, the metrics, the issue list,
+    // the remedy panels and the in-flight flows — so all of it is
+    // previous-repository state now: clear it before the new refresh, and
+    // cancel the flows keyed to the old repository (their late writes would
+    // otherwise repopulate the cleared panels; the refresh's own epoch guard
+    // (#2734) covers refresh, the repoEpoch captures cover the handlers).
+    // The topic-link poll is stopped outright: it re-reads this.repoId every
+    // tick with no guard and would silently adopt the NEW repository's run.
+    repoId() {
+      this.repoEpoch += 1;
+      this.report = null;
+      this.repoMetrics = null;
+      this.loadError = null;
+      // A draft that loses its repo_id makes refresh() return before it
+      // recomputes this: the previous repository's frozen banner (and the
+      // action panels it suppresses) would otherwise survive the switch.
+      this.frozenAt = null;
+      this.indexFailed = [];
+      this._conceptRows = [];
+      this.piiConcepts = [];
+      this.selectedPiiConcept = '';
+      // remedy panels and notes (keyed to previous-repository issues)
+      this.suggestFor = null;
+      this.suggestion = null;
+      this.wireNote = '';
+      this.wireFor = null;
+      this.previewFor = null;
+      this.previewBusy = null;
+      this.previewMembers = null;
+      this.dedupScanning = false;
+      this.dedupScanned = false;
+      this.dedupPruning = false;
+      this.dedupArmed = false;
+      this.dedupComplete = true;
+      this.dedupGroups = [];
+      this.dedupError = '';
+      this.dedupNote = '';
+      // per-repository async flows
+      this.piiRescanEpoch += 1;
+      this.piiRescanBusy = false;
+      this.piiRescanNote = '';
+      this.piiRescanError = '';
+      this.piiRescanTally = null;
+      this._stopPiiRescanPolling();
+      this._stopTopicLinkPolling();
+      this.topicLinksBusy = false;
+      this.topicLinksNote = '';
+      this.topicLinksDone = 0;
+      this.topicLinksTotal = 0;
+      this.refresh();
+    }
+  },
   mounted() {
     this.refresh();
   },
@@ -960,6 +1069,9 @@ export default {
     this._stopTopicLinkPolling();
     // A detached poll must not outlive the panel — nobody is watching it.
     this.piiRescanEpoch += 1;
+    // #2734 — an in-flight refresh that resolves after the unmount writes
+    // nothing either.
+    this.refreshEpoch += 1;
     this._stopPiiRescanPolling();
   },
   methods: {
@@ -968,6 +1080,9 @@ export default {
       return (row && (row.title || row.concept_id)) || cid;
     },
     async refresh() {
+      // #2734 — capture this call's position before the awaits; the guard
+      // below drops a superseded call.
+      const epoch = ++this.refreshEpoch;
       this.loading = true;
       this.loadError = null;
       // The metrics are NOT cleared here: the report keeps its old value
@@ -990,6 +1105,11 @@ export default {
         this.$store.dispatch('okf/fetchConcepts', repoId),
         this.$store.dispatch('okf/fetchRepoMetrics', repoId)
       ]);
+      // #2734 — a newer refresh superseded this one: every write below
+      // (report, metrics, loading, the gate emit) belongs to the newest
+      // caller only. Returning undefined here is safe — the one caller
+      // that reads the return value guards on `fresh &&` first.
+      if (epoch !== this.refreshEpoch) return;
       // 1. The unified report (#1030) — null on failure → the retry box.
       const valVal = val.status === 'fulfilled' ? val.value : null;
       if (valVal && valVal.ok) {
@@ -1037,11 +1157,15 @@ export default {
         this.suggestion = null;
         return;
       }
+      // #2733 — the panel this result will populate belongs to the
+      // repository it was fetched for: a switch in flight drops the result.
+      const repoGeneration = this.repoEpoch;
       this.suggestFor = conceptId;
       this.suggestion = null;
       this.suggestBusy = true;
       const res = await this.$store.dispatch('okf/suggestLinks', { repoId: this.repoId, conceptId });
       this.suggestBusy = false;
+      if (repoGeneration !== this.repoEpoch) return;
       this.suggestion = (res && res.ok ? res.result : null) || {
         proposals: [],
         error: (res && res.error) || 'unavailable'
@@ -1074,12 +1198,16 @@ export default {
     // completion via the same store action the editor's DedupPanel uses.
     async onBulkDedupScan() {
       if (this.dedupScanning || !this.repoId) return;
+      // #2733 — the groups this scan will render describe the repository it
+      // was asked for: a switch in flight drops the result.
+      const repoGeneration = this.repoEpoch;
       this.dedupScanning = true;
       this.dedupScanned = true;
       this.dedupError = '';
       this.dedupArmed = false;
       const res = await this.$store.dispatch('okf/dedupAnalyze', { repoId: this.repoId });
       this.dedupScanning = false;
+      if (repoGeneration !== this.repoEpoch) return;
       if (!res || !res.ok) {
         this.dedupError =
           (res && res.message) || this.translate('okf.editor.dedup.failed', 'The scan failed — try again.');
@@ -1102,6 +1230,11 @@ export default {
       this.dedupPruning = true;
       this.dedupError = '';
       let pruned = 0;
+      // #2733 — the loop iterates the scanned groups; a switch mid-loop
+      // stops the dispatches AND the re-scan at the end (the remaining
+      // groups describe the previous repository, and the new one never
+      // asked for a scan).
+      const repoGeneration = this.repoEpoch;
       for (const g of this.exactGroups) {
         const prune = g.members.filter((m) => m.concept_id !== g.keeper).map((m) => m.concept_id);
         if (!prune.length) continue;
@@ -1111,6 +1244,10 @@ export default {
           keeper: g.keeper,
           prune
         });
+        // The loop's one interleaving point: a switch during a dispatch
+        // stops the remaining dispatches, the note and the re-scan (the
+        // watch has already lowered the pruning flags).
+        if (repoGeneration !== this.repoEpoch) return;
         if (!res || !res.ok) {
           this.dedupPruning = false;
           this.dedupArmed = false;
@@ -1173,6 +1310,10 @@ export default {
       this.previewFor = key;
       this.previewMembers = null;
       this.previewBusy = key;
+      // #2733 — the bodies belong to the repository they were fetched from:
+      // a switch in flight drops the write (parking the previous repository's
+      // page text under the new one's preview panes is the defect).
+      const repoGeneration = this.repoEpoch;
       const members = (issue.members || []).slice(0, 5);
       const loaded = await Promise.all(
         members.map(async (cid) => {
@@ -1185,6 +1326,7 @@ export default {
           };
         })
       );
+      if (repoGeneration !== this.repoEpoch) return;
       this.previewMembers = loaded;
       this.previewBusy = null;
     },
@@ -1192,6 +1334,8 @@ export default {
     // wires the Sources page.
     async onWireCitations(issue) {
       if (this.wireBusy) return;
+      // #2733 — the note describes the previous repository's wiring result.
+      const repoGeneration = this.repoEpoch;
       this.wireBusy = true;
       this.wireNote = '';
       this.wireFor = this.wireKey(issue);
@@ -1200,6 +1344,7 @@ export default {
         hubConceptId: issue.hub_concept_id || undefined
       });
       this.wireBusy = false;
+      if (repoGeneration !== this.repoEpoch) return;
       if (res && res.ok && res.result) {
         const r = res.result;
         const n = String(r.wired != null ? r.wired : 0);
@@ -1437,11 +1582,23 @@ export default {
     },
     async onStartTopicLinks() {
       if (this.topicLinksBusy) return;
+      // #2733 — the run (or its failure) belongs to the repository the arm
+      // request was sent to: a switch in the dispatch window arms no poll
+      // chain and writes nothing (the watch already released the busy flag).
+      const repoGeneration = this.repoEpoch;
       this.topicLinksBusy = true;
       this.topicLinksNote = '';
       this.topicLinksDone = 0;
       this.topicLinksTotal = 0;
       const res = await this.$store.dispatch('okf/startTopicLinks', { repoId: this.repoId });
+      // The stale path lowers its own flag: the flow stays self-contained
+      // even if a second repoEpoch source ever appears (today the watch
+      // releases it on the switch — a guard that relies on somebody else to
+      // release the button is the #80774 permanently-spinning class).
+      if (repoGeneration !== this.repoEpoch) {
+        this.topicLinksBusy = false;
+        return;
+      }
       if (!res || !res.ok) {
         this.topicLinksBusy = false;
         this.topicLinksNote = (res && res.error) || '';
@@ -1601,11 +1758,6 @@ export default {
   padding: 2px 10px;
   border-radius: 100px;
   font-size: var(--text-xs);
-}
-.okf-step-validate__all-clear {
-  margin: 0;
-  color: var(--muted);
-  font-size: var(--text-sm);
 }
 .okf-step-validate__issue-list {
   list-style: none;

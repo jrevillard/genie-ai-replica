@@ -234,6 +234,28 @@ def test_one_event_split_across_data_lines_is_one_payload(monkeypatch):
     ]
 
 
+def test_two_events_without_their_separator_arrive_as_one_payload(monkeypatch):
+    """The framing rules dispatch an event on the blank line — so an
+    endpoint that OMITS that separator delivers ONE event whose body
+    carries both bodies, joined with a newline. This is the premise the
+    vLLM client answers with its body-by-body read (issue #2394): the
+    transport does not merge the two events on its own, it delivers them
+    as the one event the wire actually described."""
+    _client_streaming(
+        monkeypatch,
+        [
+            'data: {"choices": [{"delta": {"content": "AAA"}}]}',
+            'data: {"choices": [{"delta": {"content": "BBB"}}]}',
+            "",
+        ],
+    )
+    transport = HttpxTransport(verify=True)
+
+    payloads = asyncio.run(_collect_stream(transport))
+
+    assert payloads == ['{"choices": [{"delta": {"content": "AAA"}}]}\n{"choices": [{"delta": {"content": "BBB"}}]}']
+
+
 def test_a_trailing_event_without_its_blank_line_still_dispatches(monkeypatch):
     """The event is dispatched at end-of-stream too: a proxy that trims the
     stream's tail must not drop the last chunk or the ``[DONE]`` sentinel —

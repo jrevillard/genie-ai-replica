@@ -42,7 +42,7 @@ from agent.version_record import (
 )
 from capabilities.adapters.vllm.vllm import VllmModelClient, VllmTransientError
 from capabilities.model import ModelTurn
-from tool_catalog import DeclaredSource, build_tool_source_factory, load_catalog
+from tool_catalog import DeclaredSource, SourceDeclaration, build_tool_source_factory, load_catalog
 
 # ---------------------------------------------------------------------
 # The builder: fields, hash stability, the no-secrets invariant
@@ -229,7 +229,14 @@ def _orchestrator_with(model, port, tmp_path):
         SHIPPED_CATALOG,
         served_names={DocumentToolSource.source_id: DocumentToolSource.served_tool_names},
         ceiling=orchestrator_config().operation_budget,
-        egress_classes={"document": DocumentToolSource.egress_classes, "mcp": McpToolSource.egress_classes},
+        declarations={
+            "document": SourceDeclaration(egress_classes=DocumentToolSource.egress_classes),
+            "mcp": SourceDeclaration(
+                egress_classes=McpToolSource.egress_classes,
+                server_scoped=McpToolSource.server_scoped,
+                approval_capable=McpToolSource.approval_capable,
+            ),
+        },
     )
     return RequestOrchestrator(
         config=orchestrator_config(),

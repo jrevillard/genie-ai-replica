@@ -79,6 +79,35 @@ function parseAuthError(errorResponse) {
 }
 
 /**
+ * The HTTP status of a rejection, whichever shape it carries.
+ *
+ * A rejection reaching a consumer is either this module's own envelope
+ * ({status, data, ...} — what handleResponseError rejects with) or a raw
+ * axios error ({response: {status, data}}). Both are read here so the two
+ * shapes are known in ONE place instead of re-derived at every call site.
+ *
+ * @param {*} err - A rejection of either shape
+ * @returns {number|null} The status, or null when neither shape carries one
+ *   (null, not undefined: a switch on it stays exhaustive, and a caller that
+ *   compares with === never mistakes an absent status for a real one)
+ */
+export function httpErrorStatus(err) {
+  if (!err || typeof err !== 'object') return null;
+  const status = err.status ?? err.response?.status;
+  return typeof status === 'number' ? status : null;
+}
+
+/**
+ * The error body of a rejection, whichever shape it carries.
+ * @param {*} err - A rejection of either shape
+ * @returns {*} The body, or null when neither shape carries one
+ */
+export function httpErrorBody(err) {
+  if (!err || typeof err !== 'object') return null;
+  return err.data ?? err.response?.data ?? null;
+}
+
+/**
  * Base service for handling HTTP requests
  * Provides standardized methods for API communication
  */
@@ -202,7 +231,7 @@ class HttpService {
               // retry case (the one the escalation below exists for) was
               // unreachable and every retried 401 looked like a server-side
               // problem (round 23, review 81378).
-              const retryStatus = retryError.response ? retryError.response.status : (retryError.status ?? null);
+              const retryStatus = httpErrorStatus(retryError);
               if (retryStatus !== 401) {
                 // Server-side problem: surface it verbatim. Redirecting here is
                 // how a gateway blip used to look like an expired session.
@@ -257,7 +286,16 @@ class HttpService {
       // non-success response is an expected, handled outcome (e.g. crawl-job 404,
       // the OKF bundle manifest before the worker has settled it). Silent skips
       // BOTH the toast and the console.error — the caller owns the outcome.
-      if (!error.config?.silent) {
+      //
+      // #2728 — { silentStatuses: [404] } scopes that silence to the statuses
+      // the caller EXPECTS. A probe that treats a 404 as "not there yet" must
+      // not also mute the 500 that says the probe itself is broken: an
+      // unexpected status on a silent probe is exactly the one an operator
+      // needs to see. `silent: true` still wins when both are passed (it is
+      // the blanket form, and its callers own the whole outcome display).
+      const silentStatuses = error.config?.silentStatuses;
+      const silenced = !!error.config?.silent || (Array.isArray(silentStatuses) && silentStatuses.includes(status));
+      if (!silenced) {
         notificationService.error(parsedError.message);
 
         // Log only safe information (status, statusText, message) — NOT raw data or details

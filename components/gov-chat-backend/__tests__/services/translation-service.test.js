@@ -30,6 +30,9 @@ jest.mock('crypto', () => ({
 jest.mock(
   '../../shared-lib',
   () => ({
+    // parsePositiveInt comes from the shared mock (the real pure function):
+    // the service destructures it from the barrel for the #2666 knob.
+    ...require('../mocks/shared-lib'),
     logger: {
       info: jest.fn(),
       error: jest.fn(),
@@ -147,6 +150,104 @@ describe('TranslationService', () => {
       expect(translationService.backend).toBeNull();
       expect(translationService.initialized).toBe(false);
       expect(translationService.inFlightTranslations).toBeInstanceOf(Map);
+    });
+  });
+
+  describe('translation timeout bound (#2666)', () => {
+    // The outer race that bounds one translation reads its bound at module
+    // load; the suite re-requires the module under isolation to see it.
+    // translateMarkdown itself is not drivable here (the unified/remark
+    // dynamic imports cannot be intercepted — see the TODO at the top), so
+    // the bound's value is pinned at the module boundary, like the backend
+    // bound is pinned through `_internals`.
+    it('defaults to one hour when TRANSLATION_TIMEOUT_MS is unset', () => {
+      setEnv('TRANSLATION_TIMEOUT_MS', undefined);
+      jest.isolateModules(() => {
+        translationService = require('../../services/translation-service');
+      });
+      expect(translationService._internals.TRANSLATION_TIMEOUT_MS).toBe(3600000);
+    });
+
+    it('honors TRANSLATION_TIMEOUT_MS from the environment', () => {
+      setEnv('TRANSLATION_TIMEOUT_MS', '7000');
+      jest.isolateModules(() => {
+        translationService = require('../../services/translation-service');
+      });
+      expect(translationService._internals.TRANSLATION_TIMEOUT_MS).toBe(7000);
+    });
+
+    it('falls back to the default when TRANSLATION_TIMEOUT_MS is not a positive integer', () => {
+      // Garbage, zero and negatives must not reach setTimeout: a NaN or a
+      // sub-millisecond bound would fire immediately and refuse every
+      // translation. Scientific notation and decimals are refused too:
+      // parseInt('5e9') is 5 — a 5 ms bound nobody asked for — so only the
+      // plain decimal integer spelling honors the knob.
+      const { logger } = require('../../shared-lib');
+      for (const bad of ['abc', '0', '-5', '5e9', '1e10', '60.5']) {
+        logger.warn.mockClear();
+        logger.info.mockClear();
+        setEnv('TRANSLATION_TIMEOUT_MS', bad);
+        jest.isolateModules(() => {
+          translationService = require('../../services/translation-service');
+        });
+        expect(translationService._internals.TRANSLATION_TIMEOUT_MS).toBe(3600000);
+        // The refused value says so: a misconfigured knob must not silently
+        // become a different bound than the operator set.
+        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining(`TRANSLATION_TIMEOUT_MS=${bad}`));
+        // The applied line is absent — an inverted branch would otherwise
+        // slip through on the substring alone.
+        expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining('TRANSLATION_TIMEOUT_MS='));
+      }
+    });
+
+    it('pins TRANSLATION_TIMEOUT_MS above the setTimeout ceiling to the ceiling', () => {
+      // Node clamps a setTimeout delay above 2147483647 to 1 ms, so an
+      // "effectively unbounded" value would refuse every translation ~1 ms
+      // after it starts (all that announces it is a per-call stderr
+      // TimeoutOverflowWarning). The knob saturates at the ceiling
+      // instead — the largest bound setTimeout can actually arm. The
+      // 400-digit string is the true Infinity path: parseInt of a value
+      // too large for a double rounds to Infinity, and the max clamp
+      // catches it like any other over-ceiling value.
+      for (const huge of ['5000000000', '9'.repeat(400)]) {
+        setEnv('TRANSLATION_TIMEOUT_MS', huge);
+        jest.isolateModules(() => {
+          translationService = require('../../services/translation-service');
+        });
+        expect(translationService._internals.TRANSLATION_TIMEOUT_MS).toBe(2147483647);
+      }
+    });
+
+    it('says at load what the knob resolved to when it is set and honored', () => {
+      // The applied spelling is logged too: an operator reading the boot
+      // log can tell the knob took effect without guessing.
+      const { logger } = require('../../shared-lib');
+      logger.info.mockClear();
+      logger.warn.mockClear();
+      setEnv('TRANSLATION_TIMEOUT_MS', '7000');
+      jest.isolateModules(() => {
+        translationService = require('../../services/translation-service');
+      });
+      expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('TRANSLATION_TIMEOUT_MS=7000'));
+      // Nothing refused: the honored value draws no knob warn (scoped to
+      // the knob name so an unrelated module-load warn elsewhere cannot
+      // false-fail this assertion).
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('TRANSLATION_TIMEOUT_MS'));
+    });
+
+    it('treats a set-but-empty TRANSLATION_TIMEOUT_MS as unset', () => {
+      // The .env convention: an operator line left empty (`VAR=`) must not
+      // produce a spurious boot warn — empty means unset, silently.
+      const { logger } = require('../../shared-lib');
+      logger.warn.mockClear();
+      logger.info.mockClear();
+      setEnv('TRANSLATION_TIMEOUT_MS', '');
+      jest.isolateModules(() => {
+        translationService = require('../../services/translation-service');
+      });
+      expect(translationService._internals.TRANSLATION_TIMEOUT_MS).toBe(3600000);
+      expect(logger.warn).not.toHaveBeenCalled();
+      expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining('TRANSLATION_TIMEOUT_MS='));
     });
   });
 

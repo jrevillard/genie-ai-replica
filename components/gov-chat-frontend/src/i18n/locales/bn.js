@@ -3171,6 +3171,7 @@ export default {
       },
       summary: '{clean}টি ত্রুটিহীন · {warnings}টি পর্যালোচনার প্রয়োজন · {blockers}টি ব্লকিং',
       summaryPartial: '{clean}টি ত্রুটিহীন · {warnings}টি পর্যালোচনার প্রয়োজন · {blockers}টি ব্লকিং — {clause}',
+      summaryIndexFailed: ' · {n}টি পৃষ্ঠা সূচীবদ্ধ করা যায়নি',
       partialCauseNearDup: 'কাছাকাছি সদৃশ পরীক্ষা আংশিক ছিল, তাই কিছু কাছাকাছি সদৃশ অনুপস্থিত থাকতে পারে',
       partialCauseLoad: 'রিপোর্টটি কেবল রিপোজিটরির কিছু সারি পড়েছে, তাই গণনাগুলো কেবল সেই সারিগুলোকেই অন্তর্ভুক্ত করে',
       partialClauseBoth: '{load}; {nearDup}',

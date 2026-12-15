@@ -1739,12 +1739,14 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 #     `agent` profile, like AGENT_ENABLED above.
 #   PII_SERVICE_ENABLED — 1 runs the pii-service, 0 (the default) parks it.
 #     On the ansible path the render derives it (okf_enabled OR
-#     agent_web_search_enabled), so an ansible deployment sets nothing here;
-#     a raw compose deployment sets it, and the OKF pillar's own flag is the
-#     FALLBACK — a plain-compose deployment that runs the OKF pillar keeps
-#     its sidecar (the contract that existed before this knob), while a
-#     deployment that runs the agent's web search WITHOUT the OKF pillar
-#     sets the variable PII_SERVICE_ENABLED=1 here. WRAPPING NOTE: the prose
+#     agent_web_search_enabled), so an ansible deployment sets nothing here.
+#     On compose the line is a priority chain over the same consumers (the
+#     OKF pillar, then the agent's web search), so a deployment that runs
+#     either keeps its sidecar without setting anything, and an EXPLICIT
+#     value is the operator's word that overrides both (0 parks the
+#     sidecar, and the agent's redaction pack with it). The chain is not a
+#     true OR: an operator who pins OKF_ENABLED=0 while enabling web
+#     search sets the flag explicitly. WRAPPING NOTE: the prose
 #     lines of this block must never read `# NAME=VALUE` at line start —
 #     parse-env.js's documented-entry regex matches that shape, and a
 #     prose line that fits it plants a garbage entry the gates' `.find()`

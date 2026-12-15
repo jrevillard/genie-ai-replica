@@ -2154,18 +2154,6 @@ async function rescoreRun(repoId, suiteKey, runKey, opts = {}, ctx = {}) {
             judge_pick: { config_key: opts.judge_config_key || null, model: opts.judge_model || null }
           })
       });
-      // The judge leg is over and the sidecar's answer is in: one final tick
-      // naming the judge that ACTUALLY scored in the in-flight doc the panel
-      // is polling (#2710) — the final doc's own fidelity block carries the
-      // same answer.
-      report({
-        phase: 'judge',
-        done: samples.length,
-        total: samples.length,
-        force: true,
-        judge: modelConfigService.judgeFidelity(effectiveJudge, evaluation && evaluation.model),
-        judge_pick: { config_key: opts.judge_config_key || null, model: opts.judge_model || null }
-      });
       const summary = summarizeRun(suite, results, metrics);
       // The banner's coverage figure, computed over the IN-SCOPE population
       // (the same rule the run path uses) — without this block a re-score
@@ -2185,6 +2173,17 @@ async function rescoreRun(repoId, suiteKey, runKey, opts = {}, ctx = {}) {
         created_by: (ctx.actor && ctx.actor.user_id) || 'system',
         repo_ids: source.repo_ids || [],
         metrics,
+        // The last progress, with the judge that ACTUALLY scored — the same
+        // shape the run doc carries, so the panel's judge line survives the
+        // terminal replace naming what judged, not the pre-answer guess
+        // (#2710).
+        progress: {
+          phase: 'judge',
+          done: samples.length,
+          total: samples.length,
+          judge: judgeFid,
+          judge_pick: { config_key: opts.judge_config_key || null, model: opts.judge_model || null }
+        },
         payload: {
           suite_created_at: suite.created_at,
           entries: entries.map((e) => ({
@@ -3047,8 +3046,11 @@ async function runSuite(repoId, suiteKey, opts = {}) {
     // (#2710).
     await report(opts, {
       phase: 'judge',
-      done: total,
-      total,
+      // The phase's OWN total — the rows the judge leg was handed (the
+      // scorable subset), the same denominator the leg's ticks used, so the
+      // envelope does not rescale at completion.
+      done: scorable.length,
+      total: scorable.length,
       force: true,
       judge: modelConfigService.judgeFidelity(effectiveJudge, evaluation.model || null),
       judge_pick: { config_key: opts.judge_config_key || null, model: opts.judge_model || null }

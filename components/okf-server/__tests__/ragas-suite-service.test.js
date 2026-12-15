@@ -2923,6 +2923,9 @@ describe('rescoreRun — re-score a finished run with a different judge (2026-10
     const newDoc = await begun.done;
     expect(newDoc.payload.fidelity.judge.sidecar_reported_model).toBe('m');
     expect(newDoc.payload.fidelity.judge.model).toBe('m');
+    // The terminal doc carries the last progress with the judge that
+    // ACTUALLY scored — the same shape the run doc has (#2710).
+    expect(newDoc.progress.judge.model).toBe('m');
   });
 
   it('refuses a run that is not finished', async () => {

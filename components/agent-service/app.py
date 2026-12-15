@@ -261,7 +261,7 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
     # EVERY deployment, so a URL without the sidecar would offer a tool
     # whose service is not there. The sidecar's own gate is what declares
     # the pack, mirrored from the deployment's derivation: Compose runs
-    # the sidecar with ${PII_SERVICE_ENABLED:-${OKF_ENABLED:-0}} (an
+    # the sidecar with ${PII_SERVICE_ENABLED:-${OKF_ENABLED:-${AGENT_WEB_SEARCH_ENABLED:-0}}} (an
     # EXPLICIT 0 parks it even beside an OKF pillar), the ansible path
     # derives the flag as the union of its two consumers (the OKF pillar
     # and the agent's web search), and the chart names the service to the

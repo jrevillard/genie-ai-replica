@@ -1268,7 +1268,7 @@ def test_the_shipped_posture_declares_no_web_source(tmp_path, monkeypatch):
 
 def test_the_sidecar_s_own_gate_declares_the_pack(tmp_path, monkeypatch):
     """The sidecar's replica gate is the pack's gate: compose runs the
-    pii-service with ${PII_SERVICE_ENABLED:-${OKF_ENABLED:-0}}, so an
+    pii-service with ${PII_SERVICE_ENABLED:-${OKF_ENABLED:-${AGENT_WEB_SEARCH_ENABLED:-0}}}, so an
     EXPLICIT 0 parks the sidecar beside an OKF pillar (no tool — the
     service is not THERE), and an explicit 1 deploys it alone (the tool,
     without either consumer flag)."""

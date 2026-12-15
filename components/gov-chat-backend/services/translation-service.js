@@ -1,4 +1,4 @@
-const { logger } = require('../shared-lib');
+const { logger, parsePositiveInt } = require('../shared-lib');
 const nodeCrypto = require('crypto'); // For generating cache key
 const { createRedisCacheClient } = require('./redis-cache-client');
 
@@ -20,6 +20,34 @@ const intraOpNumThreads = parseInt(process.env.TRANSLATION_THREADS, 10) || DEFAU
 const numParallelBatches = parseInt(process.env.TRANSLATION_BATCHES, 10) || DEFAULT_BATCHES;
 const cacheEnabled = process.env.TRANSLATION_CACHE === 'on';
 const translationBackend = process.env.TRANSLATION_BACKEND || 'auto';
+
+// The outer race below bounds ONE translation (the whole markdown pipeline,
+// backend calls included). Default 1 hour for large documents;
+// TRANSLATION_TIMEOUT_MS shortens it for a deployment whose callers carry a
+// tighter HTTP deadline than that (#2666) — the same knob the CPU backend
+// reads for its own per-call bound, so both bounds move together. Only the
+// PLAIN DECIMAL INTEGER spelling is honored: parseInt would read '5e9' as
+// 5 — a 5 ms bound nobody asked for. Values below 1 fall back to the
+// default; values above 2^31-1 saturate at Node's setTimeout ceiling (the
+// largest delay it can arm).
+const rawTimeoutMs = process.env.TRANSLATION_TIMEOUT_MS;
+const TRANSLATION_TIMEOUT_MS = parsePositiveInt(
+  rawTimeoutMs !== undefined && /^\d+$/.test(rawTimeoutMs) ? rawTimeoutMs : undefined,
+  3600000,
+  { min: 1, max: 2147483647 }
+);
+// Say what the knob resolved to: a misconfigured value (garbage → default,
+// above the ceiling → saturation) must not silently become a different
+// bound than the operator set.
+if (rawTimeoutMs !== undefined && rawTimeoutMs !== '') {
+  if (String(TRANSLATION_TIMEOUT_MS) === rawTimeoutMs) {
+    logger.info(`[TRANSLATION-CONFIG] TRANSLATION_TIMEOUT_MS=${TRANSLATION_TIMEOUT_MS}ms (knob applied)`);
+  } else {
+    logger.warn(
+      `[TRANSLATION-CONFIG] TRANSLATION_TIMEOUT_MS=${rawTimeoutMs} is not honored as written — the bound is ${TRANSLATION_TIMEOUT_MS}ms (a plain integer in [1, 2147483647] is required)`
+    );
+  }
+}
 
 // The `auto` readiness window. A vLLM that is still loading answers its boot
 // health check non-2xx: a single probe would then pin the CPU model for the
@@ -722,8 +750,9 @@ class TranslationService {
         }
       });
 
-    // Add timeout to prevent hanging (default 1 hour for large documents)
-    const timeoutMs = 3600000; // 1 hour
+    // Add timeout to prevent hanging (default 1 hour for large documents;
+    // TRANSLATION_TIMEOUT_MS shortens it — #2666)
+    const timeoutMs = TRANSLATION_TIMEOUT_MS;
     let timeoutHandle;
     const timeoutPromise = new Promise((_, reject) => {
       timeoutHandle = setTimeout(() => {
@@ -775,3 +804,6 @@ class TranslationService {
 
 // Export singleton instance
 module.exports = new TranslationService();
+// Exposed for the tests that pin them — production code reads nothing here
+// (same convention as the CPU backend's `_internals`).
+module.exports._internals = { TRANSLATION_TIMEOUT_MS };

@@ -42,6 +42,19 @@
 // same contract.
 
 /**
+ * The delimiters that make a run of text a VALUE rather than an expression:
+ * the string-literal quotes and the backtick of a quoted identifier. Inside
+ * one, a character is part of the literal or the name — not an operator, a
+ * parenthesis or a run of whitespace.
+ *
+ * @param {string} ch the character
+ * @returns {boolean} true when the character opens or closes a value
+ */
+function isQuote(ch) {
+  return ch === "'" || ch === '"' || ch === '`';
+}
+
+/**
  * The canonical form of a boolean expression: the OR of its ANDs, each AND
  * the sorted conjuncts it holds.
  *
@@ -148,10 +161,14 @@ function enclosed(text) {
   for (let i = 0; i < text.length; i += 1) {
     const ch = text[i];
     if (quote) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
       if (ch === quote) quote = null;
       continue;
     }
-    if (ch === "'" || ch === '"') {
+    if (isQuote(ch)) {
       quote = ch;
       continue;
     }
@@ -202,10 +219,15 @@ function splitClauses(text, operator) {
     const ch = text[i];
     if (quote) {
       current += ch;
+      if (ch === '\\' && i + 1 < text.length) {
+        i += 1;
+        current += text[i];
+        continue;
+      }
       if (ch === quote) quote = null;
       continue;
     }
-    if (ch === "'" || ch === '"') {
+    if (isQuote(ch)) {
       quote = ch;
       current += ch;
       continue;
@@ -277,10 +299,14 @@ function filterClauses(text) {
   for (let i = 0; i < flat.length; i += 1) {
     const ch = flat[i];
     if (quote) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
       if (ch === quote) quote = null;
       continue;
     }
-    if (ch === "'" || ch === '"') {
+    if (isQuote(ch)) {
       quote = ch;
       continue;
     }
@@ -360,11 +386,16 @@ function normaliseSpaces(text) {
     const ch = source[i];
     if (quote) {
       out += ch;
+      if (ch === '\\' && i + 1 < source.length) {
+        out += source[i + 1];
+        i += 2;
+        continue;
+      }
       if (ch === quote) quote = null;
       i += 1;
       continue;
     }
-    if (ch === "'" || ch === '"') {
+    if (isQuote(ch)) {
       out += ch;
       quote = ch;
       i += 1;
@@ -445,10 +476,14 @@ function namesField(clause, field) {
   for (let i = 0; i < clause.length; i += 1) {
     const ch = clause[i];
     if (quote) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
       if (ch === quote) quote = null;
       continue;
     }
-    if (ch === "'" || ch === '"') {
+    if (isQuote(ch)) {
       quote = ch;
       continue;
     }
@@ -548,10 +583,14 @@ function updatedCollection(text) {
   for (let i = 0; i < update.length; i += 1) {
     const ch = update[i];
     if (quote) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
       if (ch === quote) quote = null;
       continue;
     }
-    if (ch === "'" || ch === '"') {
+    if (isQuote(ch)) {
       quote = ch;
       continue;
     }
@@ -591,10 +630,15 @@ function normaliseOperators(text) {
     const ch = text[i];
     if (quote) {
       out += ch;
+      if (ch === '\\' && i + 1 < text.length) {
+        i += 1;
+        out += text[i];
+        continue;
+      }
       if (ch === quote) quote = null;
       continue;
     }
-    if (ch === "'" || ch === '"') {
+    if (isQuote(ch)) {
       out += ch;
       quote = ch;
       continue;

@@ -100,4 +100,17 @@ describe('the canonical form of a lease-bearing clause set', () => {
       'LENGTH(FOR m IN y RETURN m) == 0 && d.a == 1'
     );
   });
+  test('an operator inside a backtick-quoted identifier or an escaped literal is text', () => {
+    expect(wholeFilter('FILTER d.`a OR b` == 1')).not.toBe(wholeFilter('FILTER d.`a || b` == 1'));
+    expect(wholeFilter('FILTER d.`a OR b` == 1')).toBe('d.`a OR b` == 1');
+    expect(wholeFilter("FILTER d.note == 'it\\'s OR there'")).not.toBe(
+      wholeFilter("FILTER d.note == 'it\\'s || there'")
+    );
+    expect(wholeFilter("FILTER d.note == 'it\\'s OR there'")).toBe("d.note == 'it\\'s OR there'");
+  });
+
+  test('a parenthesis inside a backtick-quoted identifier is a name, not a group', () => {
+    expect(wholeFilter('FILTER d.`a (b` == 1 FILTER d.x == 2')).toBe(wholeFilter('FILTER d.`a (b` == 1 && d.x == 2'));
+    expect(wholeFilter('FILTER d.`a (b` == 1 && d.x == 2')).toBe('d.`a (b` == 1 && d.x == 2');
+  });
 });

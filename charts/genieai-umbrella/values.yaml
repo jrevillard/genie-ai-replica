@@ -896,6 +896,14 @@ services:
       # parses with a minimum of 1 and falls back to its own 30 s
       # default), so 0 does not mean "fail the probe immediately".
       probeTimeoutSeconds: 30
+      # Outer bound for one translation, in milliseconds — the same value
+      # Compose ships (docker-compose.yaml). Default 3600000 (1 hour,
+      # sized for large documents); lower it when callers carry a tighter
+      # HTTP deadline than that (a proxy timeout, an agent run budget;
+      # #2666). Values above 2147483647 saturate there (Node's setTimeout
+      # ceiling); a value below 1 makes the application fall back to the
+      # default.
+      timeoutMs: 3600000
     # OPEA chat pipeline host (chatqna service). Empty = the code's
     # image default — set it to the chatqna Service when the OPEA
     # chart (in-cluster Service name).

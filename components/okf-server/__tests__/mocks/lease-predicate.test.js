@@ -30,6 +30,7 @@ describe('the canonical form of a lease-bearing clause set', () => {
     expect(canonicalClauseSet('FILTER (d.a == 1 && d.b == 2) || d.c == 3')).toBe(
       canonicalClauseSet('FILTER d.a == 1 && d.b == 2 || d.c == 3')
     );
+    expect(canonicalClauseSet('FILTER (d.a == 1 && d.b == 2) || d.c == 3')).toBe('(d.a == 1 && d.b == 2 || d.c == 3)');
   });
 
   test('a nested disjunction stays a group — it is not the outer disjunction', () => {
@@ -54,6 +55,7 @@ describe('the canonical form of a lease-bearing clause set', () => {
     expect(canonicalClauseSet(['FILTER d.a == 1', 'FILTER d.b == 2'])).toBe(
       canonicalClauseSet('FILTER d.a == 1 && d.b == 2')
     );
+    expect(canonicalClauseSet(['FILTER d.a == 1', 'FILTER d.b == 2'])).toBe('d.a == 1 && d.b == 2');
   });
 
   test('a disjunction split across two FILTER clauses conjoins — a different predicate', () => {
@@ -75,6 +77,9 @@ describe('the canonical form of a lease-bearing clause set', () => {
   test('nested parentheses state the same predicate as one layer', () => {
     expect(canonicalClauseSet('FILTER d.x == 0 || ((d.a == 1 || d.b == 2))')).toBe(
       canonicalClauseSet('FILTER d.x == 0 || (d.a == 1 || d.b == 2)')
+    );
+    expect(canonicalClauseSet('FILTER d.x == 0 || ((d.a == 1 || d.b == 2))')).toBe(
+      '(d.a == 1 || d.b == 2 || d.x == 0)'
     );
   });
 

@@ -33,7 +33,7 @@ from agent.sources import DocumentToolSource, McpToolSource, ToolSourceContext
 from assembly import build_mcp_server_adapter, mcp_server_url_knob
 from capabilities.contract import CallerContext, OperationBudget
 from capabilities.model import ModelTurn
-from tool_catalog import load_catalog
+from tool_catalog import SourceDeclaration, load_catalog
 
 # The #2369 ingress: this suite exercises the run machinery, not the door.
 # The real gate stays wired in app.py — the door's own behaviors live in
@@ -243,8 +243,14 @@ def test_the_bindings_resolve_only_the_catalog_declared_tools(scheduler_server, 
                 "mcp": app_module._mcp_discovered_names(os.environ, discovery),
             },
             ceiling=OperationBudget(timeout_ms=30000, max_results=10, max_result_bytes=262144),
-            egress_classes={"document": DocumentToolSource.egress_classes, "mcp": McpToolSource.egress_classes},
-            server_scoped_sources=frozenset({"mcp"}),
+            declarations={
+                "document": SourceDeclaration(egress_classes=DocumentToolSource.egress_classes),
+                "mcp": SourceDeclaration(
+                    egress_classes=McpToolSource.egress_classes,
+                    server_scoped=McpToolSource.server_scoped,
+                    approval_capable=McpToolSource.approval_capable,
+                ),
+            },
         )
         bindings = app_module._mcp_bindings(os.environ, discovery, catalog)
 
@@ -274,8 +280,14 @@ def test_a_discovered_tool_carries_the_deployment_s_declared_kind(scheduler_serv
                 "mcp": app_module._mcp_discovered_names(os.environ, discovery),
             },
             ceiling=OperationBudget(timeout_ms=30000, max_results=10, max_result_bytes=262144),
-            egress_classes={"document": DocumentToolSource.egress_classes, "mcp": McpToolSource.egress_classes},
-            server_scoped_sources=frozenset({"mcp"}),
+            declarations={
+                "document": SourceDeclaration(egress_classes=DocumentToolSource.egress_classes),
+                "mcp": SourceDeclaration(
+                    egress_classes=McpToolSource.egress_classes,
+                    server_scoped=McpToolSource.server_scoped,
+                    approval_capable=McpToolSource.approval_capable,
+                ),
+            },
         )
         bindings = app_module._mcp_bindings(os.environ, discovery, catalog)
 

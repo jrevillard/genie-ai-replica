@@ -44,6 +44,7 @@ from agent.runtime import OUTCOME_ANSWERED, OUTCOME_ERROR, OUTCOME_PAUSED
 from agent.sources import McpToolBinding, McpToolSource
 from capabilities.contract import CallerContext
 from capabilities.model import ModelTurn, ToolCallRequest
+from pipeline_registry import DECLARED_PIPELINES
 from pipelines.base import PAUSE_SLOT_MARKER, PAUSE_STEP_KIND, SEGMENT_STEP_RESERVE
 from pipelines.driver import UnknownPlanError, build_executors, resolve_pipeline
 from pipelines.errand import ERRAND, ERRAND_PATIENT_NAME, bind_executors
@@ -119,6 +120,7 @@ def _errand_orchestrator(model, tmp_path, adapter, lane_name="lane.lock"):
         metadata_source=FakeMetadataSource(),
         concept_source=FakeConceptSource(),
         approval={"book_slot": "write"},
+        pipelines=DECLARED_PIPELINES,
     )
 
 
@@ -430,10 +432,10 @@ def test_the_options_callable_parses_find_output_and_refuses_garbage():
 
 
 def test_resolve_pipeline_serves_errand_and_still_refuses_the_unknown():
-    assert resolve_pipeline(None) is None
-    assert resolve_pipeline("errand") is ERRAND
+    assert resolve_pipeline(None, DECLARED_PIPELINES) is None
+    assert resolve_pipeline("errand", DECLARED_PIPELINES) is ERRAND
     with pytest.raises(UnknownPlanError):
-        resolve_pipeline("no_such_plan")
+        resolve_pipeline("no_such_plan", DECLARED_PIPELINES)
 
 
 def test_the_declared_caps_fit_the_segment_minus_the_reserve():

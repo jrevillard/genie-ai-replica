@@ -332,8 +332,11 @@ its consumers — OKF ingestion and the agent's open-web egress today; a source 
 two places, the ansible render (the `PII_SERVICE_ENABLED` line, `deploy/ansible/templates/env.j2`) and the chart gate
 (the consumer-union gate, `templates/opea/pii-service.yaml`); both already carry the two live consumers, so no wiring
 changes until a source declares `external`. A raw compose deployment sets the flag itself: the
-compose line (the `PII_SERVICE_ENABLED` line, `docker-compose.yaml`) is a default chain whose fallback is `OKF_ENABLED`,
-not an OR, and it stays as it is.
+compose line (the `PII_SERVICE_ENABLED` line, `docker-compose.yaml`) is a default chain whose fallback was `OKF_ENABLED`
+— the extension contract's delivery (#2458) added the web-search consumer to that chain
+(`${PII_SERVICE_ENABLED:-${OKF_ENABLED:-${AGENT_WEB_SEARCH_ENABLED:-0}}}`), so the compose derivation mirrors the chart
+gate and the ansible OR. The chain is a priority chain, not a true OR: an operator who pins `OKF_ENABLED=0` while
+enabling web search sets the flag explicitly.
 
 **T9 — Every PII sink is named, and each one has a rule.**
 

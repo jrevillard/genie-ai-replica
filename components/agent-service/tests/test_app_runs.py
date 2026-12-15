@@ -52,7 +52,7 @@ from assembly import build_web_search_port
 from capabilities.contract import CallerContext, PreparedQuery, QueryPreparationStatus
 from capabilities.model import ModelTurn, ToolCallRequest
 from preparation.prepare import PreparationResult
-from tool_catalog import DeclaredSource, build_tool_source_factory, load_catalog
+from tool_catalog import DeclaredSource, SourceDeclaration, build_tool_source_factory, load_catalog
 
 CONTEXT = {"requested_graph_names": ["GRAPH"]}
 # The DERIVED context — what the ingress derives from the caller's own scope
@@ -91,7 +91,14 @@ def _runtime(model, tmp_path, lane=None, memory_store=None, legacy_graph_name=""
         SHIPPED_CATALOG,
         served_names={DocumentToolSource.source_id: DocumentToolSource.served_tool_names},
         ceiling=orchestrator_config().operation_budget,
-        egress_classes={"document": DocumentToolSource.egress_classes, "mcp": McpToolSource.egress_classes},
+        declarations={
+            "document": SourceDeclaration(egress_classes=DocumentToolSource.egress_classes),
+            "mcp": SourceDeclaration(
+                egress_classes=McpToolSource.egress_classes,
+                server_scoped=McpToolSource.server_scoped,
+                approval_capable=McpToolSource.approval_capable,
+            ),
+        },
     )
     return RequestOrchestrator(
         config=orchestrator_config(),
@@ -697,7 +704,14 @@ def test_a_budget_hit_ends_the_stream_honestly_with_no_answer_text(tmp_path, mon
         SHIPPED_CATALOG,
         served_names={DocumentToolSource.source_id: DocumentToolSource.served_tool_names},
         ceiling=exhausted.operation_budget,
-        egress_classes={"document": DocumentToolSource.egress_classes, "mcp": McpToolSource.egress_classes},
+        declarations={
+            "document": SourceDeclaration(egress_classes=DocumentToolSource.egress_classes),
+            "mcp": SourceDeclaration(
+                egress_classes=McpToolSource.egress_classes,
+                server_scoped=McpToolSource.server_scoped,
+                approval_capable=McpToolSource.approval_capable,
+            ),
+        },
     )
     monkeypatch.setattr(
         app_module,
@@ -1195,32 +1209,101 @@ def test_the_assembly_declares_the_web_source_when_the_flag_and_the_pair_are_set
     (``AGENT_WEB_SEARCH_ENABLED``) and the knob pair set, the run's toolset
     carries web_search beside the two document tools. The build is the
     mechanical shape (``partial(WebSearchToolSource.from_bundle, ...)``)
-    — the catalog's budgets arrive through the factory, not this site."""
+    — the catalog's budgets arrive through the factory, not this site.
+    The pack rides the same assembly: the deployment names the redaction
+    service (``PII_SERVICE_URL``), so the pack's tool is offered too."""
     model = _assembled_app(monkeypatch, tmp_path, web_pair=True)
     monkeypatch.setenv("AGENT_WEB_SEARCH_ENABLED", "1")
+    monkeypatch.delenv("OKF_ENABLED", raising=False)
+    monkeypatch.delenv("PII_SERVICE_ENABLED", raising=False)
     with TestClient(app_module.app) as client:
         response = client.post("/v1/runs", json=BODY)
 
     assert response.status_code == 200
     names = [definition["function"]["name"] for definition in model.requests[0]["tool_definitions"]]
-    assert names == ["search_knowledge", "read_source", "web_search"]
+    assert names == ["search_knowledge", "read_source", "web_search", "redact_text"]
+
+
+def test_the_pack_is_declared_where_the_redaction_service_runs(tmp_path, monkeypatch):
+    """The pilot pack rides the deployment's OWN posture: the redaction
+    service's URL AND the tier that deploys the sidecar (the OKF pillar
+    or the agent's web search - the chart's gate, the ansible
+    derivation). The URL alone is NOT a signal: the ansible path renders
+    it for the OKF pillar on every deployment, so a URL without the
+    sidecar would offer a tool whose service is not there."""
+    model = _assembled_app(monkeypatch, tmp_path)
+    monkeypatch.setenv("PII_SERVICE_URL", "http://pii-service:8000")
+    monkeypatch.setenv("OKF_ENABLED", "1")
+    monkeypatch.delenv("PII_SERVICE_ENABLED", raising=False)
+    with TestClient(app_module.app) as client:
+        response = client.post("/v1/runs", json=BODY)
+
+    assert response.status_code == 200
+    names = [definition["function"]["name"] for definition in model.requests[0]["tool_definitions"]]
+    assert "redact_text" in names
 
 
 def test_the_shipped_posture_declares_no_web_source(tmp_path, monkeypatch):
     """The flag unset — the deployment declares NO web source, whatever the
     endpoints read. The ansible path renders the pii endpoint
     UNCONDITIONALLY, so a deployment holding one endpoint is not
-    half-wired: it simply never asked for web search."""
+    half-wired: it simply never asked for web search. The URL alone does
+    NOT declare the pack: the redaction tier must be enabled too (the
+    sidecar's own gate — the OKF pillar or the agent's web search), so
+    the pack's tool is not offered here — the pack is a declared source,
+    printed beside the documents only when its sidecar is deployed."""
     model = _assembled_app(monkeypatch, tmp_path, web_pair=False)
     monkeypatch.setenv("PII_SERVICE_URL", "http://pii-service:8000")
     monkeypatch.delenv("AGENT_SEARXNG_URL", raising=False)
     monkeypatch.delenv("AGENT_WEB_SEARCH_ENABLED", raising=False)
+    monkeypatch.delenv("OKF_ENABLED", raising=False)
+    monkeypatch.delenv("PII_SERVICE_ENABLED", raising=False)
     with TestClient(app_module.app) as client:
         response = client.post("/v1/runs", json=BODY)
 
     assert response.status_code == 200
     names = [definition["function"]["name"] for definition in model.requests[0]["tool_definitions"]]
     assert names == ["search_knowledge", "read_source"]
+
+
+def test_the_sidecar_s_own_gate_declares_the_pack(tmp_path, monkeypatch):
+    """The sidecar's replica gate is the pack's gate: compose runs the
+    pii-service with ${PII_SERVICE_ENABLED:-${OKF_ENABLED:-${AGENT_WEB_SEARCH_ENABLED:-0}}}, so an
+    EXPLICIT 0 parks the sidecar beside an OKF pillar (no tool — the
+    service is not THERE), and an explicit 1 deploys it alone (the tool,
+    without either consumer flag)."""
+    monkeypatch.setenv("PII_SERVICE_URL", "http://pii-service:8000")
+    monkeypatch.delenv("AGENT_WEB_SEARCH_ENABLED", raising=False)
+
+    # An explicit 0: the sidecar is parked, the pack is not declared.
+    model = _assembled_app(monkeypatch, tmp_path, web_pair=False)
+    monkeypatch.setenv("PII_SERVICE_ENABLED", "0")
+    monkeypatch.setenv("OKF_ENABLED", "1")
+    with TestClient(app_module.app) as client:
+        client.post("/v1/runs", json=BODY)
+    names = [definition["function"]["name"] for definition in model.requests[0]["tool_definitions"]]
+    assert "redact_text" not in names
+
+    # An explicit 1: the sidecar runs alone, the pack is declared.
+    model = _assembled_app(monkeypatch, tmp_path, web_pair=False)
+    monkeypatch.setenv("PII_SERVICE_ENABLED", "1")
+    monkeypatch.delenv("OKF_ENABLED", raising=False)
+    with TestClient(app_module.app) as client:
+        client.post("/v1/runs", json=BODY)
+    names = [definition["function"]["name"] for definition in model.requests[0]["tool_definitions"]]
+    assert names == ["search_knowledge", "read_source", "redact_text"]
+
+    # The explicit 0 wins over the web-search tier too: a sidecar the
+    # operator parked is parked, whatever else asks for redaction.
+    model = _assembled_app(monkeypatch, tmp_path, web_pair=True)
+    monkeypatch.setenv("AGENT_WEB_SEARCH_ENABLED", "1")
+    monkeypatch.setenv("PII_SERVICE_ENABLED", "0")
+    monkeypatch.delenv("OKF_ENABLED", raising=False)
+    with TestClient(app_module.app) as client:
+        client.post("/v1/runs", json=BODY)
+    names = [definition["function"]["name"] for definition in model.requests[0]["tool_definitions"]]
+    assert "web_search" in names
+    assert "redact_text" not in names
 
 
 def test_a_half_wired_web_pair_answers_503_naming_the_missing_knob(monkeypatch):

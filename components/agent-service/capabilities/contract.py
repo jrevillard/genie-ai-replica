@@ -650,6 +650,17 @@ def byte_truncate(text: str, limit: int) -> str:
     return encoded[:limit].decode("utf-8", "ignore")
 
 
+def truncated_result(serialized: str, budget: OperationBudget) -> dict:
+    """The truncation envelope every tool executor clamps its result with:
+    the serialized result cut at the budget, marked honestly (the loop
+    puts the executor's result into the tool message verbatim, so an
+    unclamped payload would ride past the evidence budget the run
+    reserved). ONE envelope across the sources — the ``payload``/
+    ``truncated`` shape the loop and the tests read — never a second one;
+    the cut rides :func:`byte_truncate`."""
+    return {"payload": byte_truncate(serialized, budget.max_result_bytes), "truncated": True}
+
+
 @dataclass(frozen=True)
 class OperationSpec:
     """What one operation declares: its types, its outcomes and its limits."""

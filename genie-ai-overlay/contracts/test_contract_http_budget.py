@@ -31,8 +31,8 @@ The file's other half is the graph call's retry ladder: the vendored
 construction is scanned (in-image, where the vendored ``comps`` exists) and a
 client built WITHOUT a ladder of its own is built and read (in-image, where the
 shipped SDKs are installed) to see the retry count such a client ends up with.
-The scan's own behaviour — the ``**`` spread forms it has to see through — is
-pure logic and runs in both venues.
+The scan's own behaviour — the argument forms it has to see through, or refuse
+to see — is pure logic and runs in both venues.
 
 It runs in CI via ``contract:unit``; wiring matters as much as the code here,
 because ``pytest.ini`` sets ``testpaths = tests`` and a file in this directory
@@ -186,13 +186,35 @@ class _RetryLadder(NamedTuple):
     """What a scan of the ChatOpenAI constructions in a source found.
 
     ``values`` is the ladder the constructions SET, ``opaque`` is what they
-    HIDE, and ``constructions`` is how many constructions the scan saw at all
-    — the count that tells a caller whether it read anything.
+    HIDE, ``constructions`` is how many constructions the scan saw at all,
+    and ``graph_constructions`` is how many of them are the GRAPH phase's —
+    the one built with comps' ``timeout=VLLM_TIMEOUT``, whose 600 s attempt
+    and retry ladder the worst-case derivation mirrors. The module may hold
+    other constructions (the OpenAI branch holds one), so the graph one is
+    counted on its own: a refactor that moves THAT construction out leaves
+    the others in place, and a count of the whole module would miss it.
     """
 
     values: list
     opaque: list
     constructions: int
+    graph_constructions: int
+
+
+def _is_graph_construction(node: ast.Call) -> bool:
+    """True if *node* builds the graph phase's client.
+
+    comps' graph transformer builds its ``ChatOpenAI`` with
+    ``timeout=VLLM_TIMEOUT`` (its own 600 s). That argument is what
+    identifies the construction the worst-case derivation mirrors.
+    """
+    for kw in node.keywords:
+        if kw.arg != "timeout":
+            continue
+        names = {n.id for n in ast.walk(kw.value) if isinstance(n, ast.Name)}
+        if "VLLM_TIMEOUT" in names:
+            return True
+    return False
 
 
 def _chatopenai_retry_ladder(source: str) -> _RetryLadder:
@@ -217,6 +239,7 @@ def _chatopenai_retry_ladder(source: str) -> _RetryLadder:
     values: list = []
     opaque: list = []
     constructions = 0
+    graph_constructions = 0
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
@@ -225,6 +248,8 @@ def _chatopenai_retry_ladder(source: str) -> _RetryLadder:
         if not (names & aliases):
             continue
         constructions += 1
+        if _is_graph_construction(node):
+            graph_constructions += 1
         for arg in node.args:
             if isinstance(arg, ast.Starred):
                 # ``ChatOpenAI(*args)`` — the ladder it carries is not visible here.
@@ -236,7 +261,7 @@ def _chatopenai_retry_ladder(source: str) -> _RetryLadder:
                 spread_values, spread_opaque = _spread_retry_values(kw.value)
                 values.extend(spread_values)
                 opaque.extend(spread_opaque)
-    return _RetryLadder(values, opaque, constructions)
+    return _RetryLadder(values, opaque, constructions, graph_constructions)
 
 
 def test_the_vendored_chatopenai_carries_no_explicit_retry_ladder(comps):
@@ -257,12 +282,11 @@ def test_the_vendored_chatopenai_carries_no_explicit_retry_ladder(comps):
     """
     module = importlib.import_module("comps.dataprep.src.integrations.arangodb")
     scan = _chatopenai_retry_ladder(inspect.getsource(module))
-    assert scan.constructions, (
-        "the vendored comps dataprep no longer builds a ChatOpenAI in "
-        "comps.dataprep.src.integrations.arangodb — the construction this file scans has MOVED, "
-        "so 'no ladder found' now means 'no ladder read'. Re-point the scan at the module that "
-        "builds it: the graph phase's worst-case derivation mirrors the ladder of a client this "
-        "test never looked at"
+    assert scan.graph_constructions, (
+        "the graph phase's ChatOpenAI — the one built with timeout=VLLM_TIMEOUT — is no longer in "
+        "comps.dataprep.src.integrations.arangodb, so 'no ladder found' now means 'no ladder read'. "
+        "Re-point the scan at the module that builds it: the graph phase's worst-case derivation "
+        "mirrors the ladder of a client this test never looked at"
     )
     assert not scan.values, (
         f"the vendored comps dataprep now sets an explicit ChatOpenAI retry ladder "
@@ -344,6 +368,23 @@ def test_the_composed_graph_call_retry_ladder_is_the_sdk_default():
         "derivation mirrors (_GRAPH_CALL_RETRIES in genieai_dataprep_arangodb.py) — re-derive the "
         "phase's ceiling against what is installed, and pin the number here too: the SDK's own "
         "default can only be compared with itself"
+    )
+    source = _overlay_dataprep_source()
+    assert source, (
+        "the dataprep entry point is not readable in this venue — the composed ladder can be "
+        "observed but not compared with the derivation it mirrors, which is the comparison that "
+        "catches the derivation drifting away from the client"
+    )
+    mirrored = re.search(r"_GRAPH_CALL_RETRIES\s*=\s*(\d+)", source)
+    assert mirrored, (
+        "the dataprep entry point no longer names _GRAPH_CALL_RETRIES — the graph phase's "
+        "worst-case derivation is spelled differently, and this contract can no longer tell "
+        "whether it still mirrors the client it builds"
+    )
+    assert int(mirrored.group(1)) == effective, (
+        f"the derivation mirrors {mirrored.group(1)} retries but the client ends up with {effective} "
+        "— the graph phase's worst-case ceiling no longer describes the phase, and neither number "
+        "is wrong on its own: re-derive them together"
     )
 
 
@@ -494,11 +535,22 @@ def test_the_retry_ladder_scan_counts_the_constructions_it_saw():
     only the first one means the client has no ladder. A module that stopped
     building a ChatOpenAI — the construction moved to another file — reads as
     the first answer, and the guard would certify a client it never looked at.
+
+    The GRAPH phase's construction is counted apart: the module also builds a
+    client for comps' OpenAI branch, so a count of the whole module stays
+    positive when the graph client alone moves out.
     """
     assert _chatopenai_retry_ladder("ChatOpenAI(model='m')").constructions == 1
     assert _chatopenai_retry_ladder("ChatOpenAI(model='m')\nChatOpenAI(model='n')").constructions == 2
     assert _chatopenai_retry_ladder("def build():\n    return ChatOpenAI(model='m')").constructions == 1
     assert _chatopenai_retry_ladder("x = 1\n").constructions == 0
+    # The graph client is the one carrying comps' own timeout.
+    assert _chatopenai_retry_ladder("ChatOpenAI(model='m', timeout=VLLM_TIMEOUT)").graph_constructions == 1
+    assert _chatopenai_retry_ladder("ChatOpenAI(model='m', timeout=600)").graph_constructions == 0
+    # Two constructions, only one of them the graph phase's.
+    both = "ChatOpenAI(model='m')\nChatOpenAI(model='n', timeout=VLLM_TIMEOUT)"
+    assert _chatopenai_retry_ladder(both).constructions == 2
+    assert _chatopenai_retry_ladder(both).graph_constructions == 1
 
 
 def _overlay_dataprep_source() -> str:

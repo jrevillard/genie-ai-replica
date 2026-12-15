@@ -18,7 +18,7 @@
 #   - justification:   technical rationale — WHY this override exists (durable, not a PM reference)
 #   - added_in:        OPEA version when override was first introduced (v1.3, v1.5, etc.)
 #   - last_validated:  OPEA version when override was last re-confirmed necessary
-#   - test:            (optional) pytest path that validates the override still works
+#   - test:            (optional) pytest path(s) that validate the override still works
 overrides:
   - override: core.constants.ServiceType
     disposition: re-graft-to-new-API

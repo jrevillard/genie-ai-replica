@@ -161,6 +161,33 @@ describe('OkfStepValidate — whole-corpus topic-link run (Story 1-8g-p)', () =>
     expect(w.vm.topicLinksBusy).toBe(false);
     expect(w.vm.topicLinksNote).toBe('');
   });
+
+  it('a start that resolves after a switch arms no poll and writes no note', async () => {
+    // The start-dispatch window: the switch lands while the arm request is
+    // still in flight. The result (or its failure) belongs to the previous
+    // repository — it must arm no poll chain and write nothing on the new one.
+    let releaseStart;
+    const gatedStart = new Promise((r) => (releaseStart = r));
+    const { w, dispatched } = mountTopicLinks({
+      startResult: gatedStart.then(() => ({
+        ok: true,
+        result: { status: 'running', batches_done: 1, batches_total: 9 }
+      })),
+      pollStates: [{ status: 'running', batches_done: 1, batches_total: 9 }]
+    });
+    await settle(w);
+    await topicButton(w).trigger('click');
+    await w.vm.$nextTick();
+    await w.setProps({ draft: { repo_id: 'r2' } });
+    releaseStart();
+    await gatedStart;
+    await settle(w);
+    await jest.advanceTimersByTimeAsync(9000);
+    await settle(w);
+    expect(dispatched.filter((d) => d.type === 'okf/getTopicLinkRun').length).toBe(0);
+    expect(w.vm.topicLinksNote).toBe('');
+    expect(w.vm.topicLinksBusy).toBe(false);
+  });
 });
 
 // #2196 — the fail-soft tally and the resume. A batch that failed or came

@@ -19,14 +19,14 @@ jest.mock('@/components/okf/editor/PiiOccurrences.vue', () => ({
 
 const OkfStepValidate = require('@/components/okf/steps/Validate.vue').default;
 
-function mountValidate(dispatchOverrides) {
+function mountValidate(dispatchOverrides, repo = { repo_id: 'r1', lifecycle_state: 'draft' }) {
   const dispatched = [];
   const store = new Vuex.Store({
     modules: {
       okf: {
         namespaced: true,
         getters: {
-          repoById: () => () => ({ repo_id: 'r1', lifecycle_state: 'draft' }),
+          repoById: () => () => repo,
           isExpert: () => false
         }
       }
@@ -1271,6 +1271,73 @@ describe('OkfStepValidate — a repository switch under the step (#2733)', () =>
     expect(w.vm.wireNote).toBe('');
     expect(w.vm.wireBusy).toBe(false);
     expect(w.text()).not.toContain('Created the Sources page');
+  });
+
+  it('a preview that loads after a switch never renders another repository pages', async () => {
+    // The narrow race: the old repository's preview load is still in flight,
+    // the curator switches, and opens the new repository's own preview — the
+    // old flow's late previewMembers write must not park the OLD page bodies
+    // under the NEW repository's preview panes.
+    let releaseOld;
+    const gatedOld = new Promise((r) => (releaseOld = r));
+    let conceptCalls = 0;
+    const dupIssue = (members) => ({
+      type: 'near_duplicate',
+      severity: 'warning',
+      concept_id: null,
+      title: 'near pages',
+      members,
+      message: 'near-identical content',
+      remedy: 'Keep one copy and delete the rest.'
+    });
+    const reports = {
+      r1: reportWith([dupIssue(['dup-a', 'dup-b'])]),
+      r2: reportWith([dupIssue(['other-1', 'other-2'])])
+    };
+    const { w } = mountValidate({
+      'okf/fetchValidation': (repoId) => ({ ok: true, report: reports[repoId] }),
+      'okf/getConcept': () => {
+        conceptCalls += 1;
+        if (conceptCalls <= 2)
+          return gatedOld.then(() => ({
+            ok: true,
+            concept: { concept_id: 'dup-a', title: 'dup-a', body: 'OLD-REPO-BODY' }
+          }));
+        return { ok: true, concept: { concept_id: 'other-1', title: 'other-1', body: 'NEW-REPO-BODY' } };
+      }
+    });
+    await settle(w);
+    const oldBtn = w.findAll('button').find((b) => b.text() === 'Preview duplicates');
+    await oldBtn.trigger('click');
+    await w.vm.$nextTick();
+    await w.setProps({ draft: { repo_id: 'r2', concept_count: 10 } });
+    await settle(w);
+    const newBtn = w.findAll('button').find((b) => b.text() === 'Preview duplicates');
+    await newBtn.trigger('click');
+    await settle(w);
+    await settle(w);
+    expect(w.text()).toContain('NEW-REPO-BODY');
+    // the old load then lands — it must not overwrite the new preview
+    releaseOld();
+    await gatedOld;
+    await settle(w);
+    expect(w.text()).not.toContain('OLD-REPO-BODY');
+    expect(w.text()).toContain('NEW-REPO-BODY');
+  });
+
+  it('a switch that empties the draft clears the frozen banner', async () => {
+    // A draft that loses its repo_id makes refresh() return before it
+    // recomputes frozenAt: the previous repository's frozen banner (and the
+    // action panels it suppresses) would survive the switch permanently.
+    const { w } = mountValidate(
+      { 'okf/fetchValidation': () => ({ ok: true, report: reportWith([]) }) },
+      { repo_id: 'r1', lifecycle_state: 'publish', version: 3 }
+    );
+    await settle(w);
+    expect(w.find('.okf-step-validate__frozen').exists()).toBe(true);
+    await w.setProps({ draft: { concept_count: 10 } });
+    await settle(w);
+    expect(w.find('.okf-step-validate__frozen').exists()).toBe(false);
   });
 });
 

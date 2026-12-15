@@ -980,6 +980,10 @@ export default {
       this.report = null;
       this.repoMetrics = null;
       this.loadError = null;
+      // A draft that loses its repo_id makes refresh() return before it
+      // recomputes this: the previous repository's frozen banner (and the
+      // action panels it suppresses) would otherwise survive the switch.
+      this.frozenAt = null;
       this.indexFailed = [];
       this._conceptRows = [];
       this.piiConcepts = [];
@@ -1202,6 +1206,8 @@ export default {
         if (!res || !res.ok) {
           this.dedupPruning = false;
           this.dedupArmed = false;
+          // #2733 — the failure describes the previous repository's prune.
+          if (repoGeneration !== this.repoEpoch) return;
           this.dedupError =
             (res && res.message) || this.translate('okf.editor.dedup.failed', 'The prune failed — try again.');
           return;
@@ -1262,6 +1268,10 @@ export default {
       this.previewFor = key;
       this.previewMembers = null;
       this.previewBusy = key;
+      // #2733 — the bodies belong to the repository they were fetched from:
+      // a switch in flight drops the write (parking the previous repository's
+      // page text under the new one's preview panes is the defect).
+      const repoGeneration = this.repoEpoch;
       const members = (issue.members || []).slice(0, 5);
       const loaded = await Promise.all(
         members.map(async (cid) => {
@@ -1274,6 +1284,7 @@ export default {
           };
         })
       );
+      if (repoGeneration !== this.repoEpoch) return;
       this.previewMembers = loaded;
       this.previewBusy = null;
     },
@@ -1529,11 +1540,16 @@ export default {
     },
     async onStartTopicLinks() {
       if (this.topicLinksBusy) return;
+      // #2733 — the run (or its failure) belongs to the repository the arm
+      // request was sent to: a switch in the dispatch window arms no poll
+      // chain and writes nothing (the watch already released the busy flag).
+      const repoGeneration = this.repoEpoch;
       this.topicLinksBusy = true;
       this.topicLinksNote = '';
       this.topicLinksDone = 0;
       this.topicLinksTotal = 0;
       const res = await this.$store.dispatch('okf/startTopicLinks', { repoId: this.repoId });
+      if (repoGeneration !== this.repoEpoch) return;
       if (!res || !res.ok) {
         this.topicLinksBusy = false;
         this.topicLinksNote = (res && res.error) || '';

@@ -271,4 +271,31 @@ describe('OkfStepValidate — the bulk de-duplication control (#2258)', () => {
     // and no uninvited re-scan of the NEW repository either
     expect(dispatched.filter((d) => d.type === 'okf/dedupAnalyze')).toHaveLength(1);
   });
+
+  it('a prune failure after a switch writes no error on the new repository', async () => {
+    const prunes = [];
+    let releaseFirst;
+    const gatedFirst = new Promise((r) => (releaseFirst = r));
+    const { w } = mountStep({
+      'okf/dedupAnalyze': () => ENVELOPE,
+      'okf/dedupPrune': (p) => {
+        prunes.push(p);
+        return p.keeper === 'a'
+          ? gatedFirst.then(() => ({ ok: false, message: 'denied' }))
+          : { ok: true, pruned: p.prune };
+      }
+    });
+    await settle(w);
+    await w.vm.onBulkDedupScan();
+    await settle(w);
+    await w.vm.onBulkDedupPrune(); // arm
+    const prune = w.vm.onBulkDedupPrune(); // run — gated on the first group
+    await w.vm.$nextTick();
+    await w.setProps({ draft: { repo_id: 'r2', concept_count: 5 } });
+    releaseFirst();
+    await prune;
+    await settle(w);
+    expect(w.vm.dedupError).toBe('');
+    expect(w.vm.dedupPruning).toBe(false);
+  });
 });

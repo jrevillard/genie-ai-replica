@@ -245,6 +245,15 @@ shipping CORS/CSP origins built from an empty host. */ -}}
     (dict "name" "CORS_ALLOWED_ORIGINS" "value" $publicOrigin)
     (dict "name" "CSP_CONNECT_SRC" "value" (include "genieai-umbrella.cspConnectSrc" .))
 ) -}}
+{{- /* NAAT profile-to-group sync (GL#1238). The flag defaults OFF — the
+same fail-closed default Compose ships; the two client ids match the
+realm fixtures. Operator override: services.backend.naat.*. */ -}}
+{{- $naat := index (index $backendVals.services.backend | default dict) "naat" | default dict -}}
+{{- $urls = concat $urls (list
+    (dict "name" "NAAT_SYNC_INTERNAL_ENABLED" "value" (ternary "1" "0" (eq true (index $naat "syncInternalEnabled"))))
+    (dict "name" "KC_NAAT_PROFILE_CLIENT_ID" "value" (index (index $naat "profileClient" | default dict) "id" | default "naat-profile-client" | toString))
+    (dict "name" "KC_NAAT_PROVISIONER_CLIENT_ID" "value" (index (index $naat "provisionerClient" | default dict) "id" | default "naat-provisioner-client" | toString))
+) -}}
 {{- /* GPU_NODE_HOST is the signal the application uses to tell a named GPU
 API from its in-cluster worker, and it reaches the backend only when the
 OPEA tier is on: with no GPU API named there is no GPU host to name, and
@@ -264,6 +273,15 @@ the backend's translation endpoint is what declares one. */ -}}
 {{- $urls = concat $urls $translationEnv -}}
 {{- $secretEnv := include "genieai-umbrella.arangoCredentialEnv" (dict "root" . "credential" "backend") | fromJsonArray -}}
 {{- $secretEnv = concat $secretEnv $translationSecrets -}}
+{{- /* The provisioner client's secret: Compose REQUIRES the variable, so
+the chart carries it through a Secret the same way (the sync edge fails
+closed on a missing bearer anyway — but parity is a presence contract). */ -}}
+{{- /* optional: true (the ARANGO_PASSWORD pattern) — the flag defaults
+off, so a deployment that never enabled the sync must not fail its pod
+on a Secret it never created; with the ref omitted the env var is absent
+and the minter degrades loudly at first use. An operator flipping
+services.backend.naat.syncInternalEnabled creates the Secret first. */ -}}
+{{- $secretEnv = concat $secretEnv (list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "KC_NAAT_PROVISIONER_CLIENT_SECRET" "secret" "naat-provisioner-secret" "key" "KC_NAAT_PROVISIONER_CLIENT_SECRET" "optional" true) | fromJson)) -}}
 {{- $existing := index $backendVals.services.backend "env" | default dict -}}
 {{- $existingRows := include "genieai-umbrella.envMapRows" $existing | fromJsonArray -}}
 {{- /* The operator's rows come LAST and envRowsDedupe keeps ONE row per

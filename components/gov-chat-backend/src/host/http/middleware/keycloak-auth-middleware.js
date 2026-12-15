@@ -30,6 +30,16 @@ function setTokenVerifier(verifier) {
 }
 
 /**
+ * The verifier the composition root injected (null before setTokenVerifier).
+ * Host-internal consumers that need the same verified identity source (the
+ * NAAT S2S edge) read it here instead of importing an adapter (H1).
+ * @returns {Object|null}
+ */
+function getTokenVerifier() {
+  return tokenVerifier;
+}
+
+/**
  * Public routes that do not require authentication
  */
 const PUBLIC_PATHS = [
@@ -274,6 +284,7 @@ const keycloakAuthMiddleware = {
 module.exports = {
   keycloakAuthMiddleware,
   setTokenVerifier,
+  getTokenVerifier,
   PUBLIC_PATHS,
   isPublicRoute
 };

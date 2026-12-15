@@ -395,7 +395,9 @@
         "KC_MOBILE_CLIENT_ID": "the chart carries a working default (genie-mobile) that the realm file needs; Compose leaves it to the operator",
         "KC_MOBILE_REDIRECT_SCHEME": "the chart carries a working default (genieai) that the realm file needs; Compose leaves it to the operator",
         "KC_PUBLIC_ORIGIN": "the public origin, spelled from ingress.scheme + ingress.host on the chart side and from NGINX_PUBLIC_DOMAIN on the Compose side",
-        "KEYCLOAK_URL": "the Job reaches Keycloak in-cluster; Compose reaches it through its own service name"
+        "KEYCLOAK_URL": "the Job reaches Keycloak in-cluster; Compose reaches it through its own service name",
+        "KC_NAAT_PROFILE_CLIENT_SECRET": "the chart's convergence Job defaults to the inert sentinel \"unused\" (an empty env var is dropped by the API server and kcc's undefined-substitution guard would kill the import); Compose defaults to empty. Neither reaches a working client until the operator feeds the real secret (data.keycloak.naat.profileClientSecretName / .env KC_NAAT_PROFILE_CLIENT_SECRET) — with the sync flag off nothing mints either way.",
+        "KC_NAAT_PROVISIONER_CLIENT_SECRET": "see KC_NAAT_PROFILE_CLIENT_SECRET"
       },
       "secretProvided": {
         "EMAIL_PASSWORD": {

@@ -74,6 +74,13 @@ roles:
       description: OKF steward/admin role required by okf-server for repository and concept mutations (Story 2.2)
     - name: okf-service
       description: Service-account role for the okf-server client (Story 2.9.1) — allows the orchestrator's doc-repo storage calls (ingest-bundle)
+    # GL#1238: the NAAT profile replication role — a service JWT from the
+    # naat-profile-client service account must carry it to POST/GET
+    # /api/internal/naat-profile. The provisioner (naat-provisioner-client)
+    # does NOT hold it: it writes group memberships through the Admin API,
+    # the replicator only verifies.
+    - name: naat-profile-replicator
+      description: NAAT profile replication — authorizes the /api/internal/naat-profile S2S edge
 
 # --- #2302: the declareable superadmin principal for evaluation contexts -----
 # eval-tuning-admins exists so an evaluation context can DECLARE a superadmin
@@ -93,6 +100,16 @@ groups:
   - name: eval-tuning-admins
     realmRoles:
       - tools-admin
+  # GL#1238: the base shelf — declared so defaultGroups can bind it. It is
+  # the EN universal shelf of the naat-data grant law (246-repo base set):
+  # every authenticated user lands in it at first login. The NAAT profile
+  # REPLICATOR can never manage this group (enforced in the BFF's
+  # naat-profile code; the provisioner client's connectors refuse it too).
+  - name: naat-base
+  # naat-curation stays steward-managed (okf-server access facility) and is
+  # deliberately NOT declared here — the import must not own it.
+defaultGroups:
+  - /naat-base
 
 # okf-server client service account (auto-created by Keycloak on client creation;
 # declared here so config-cli assigns the okf-service realm role — Story 2.9.1).
@@ -179,6 +196,26 @@ users:
     serviceAccountClientId: dataprep-service-client
     realmRoles:
       - dataprep-service
+  # GL#1238: the replicator's service account — its tokens carry the
+  # naat-profile-replicator realm role (the S2S role check reads
+  # realm_access.roles).
+  - username: service-account-naat-profile-client
+    enabled: true
+    serviceAccountClientId: naat-profile-client
+    realmRoles:
+      - naat-profile-replicator
+  # The provisioner's service account: realm-management client roles ONLY
+  # (no realm role — it never talks to the BFF edge). No query-groups:
+  # KC 26's realm-management has no such role (see the client note).
+  - username: service-account-naat-provisioner-client
+    enabled: true
+    serviceAccountClientId: naat-provisioner-client
+    clientRoles:
+      realm-management:
+        - query-users
+        - view-users
+        - manage-users
+        - view-realm
 
 # OIDC client configuration
 clients:
@@ -287,6 +324,59 @@ clients:
     # scope requires a Keycloak that ships it (26.8.2+) — the CR and the
     # compose service both pin the server image, so the import cannot run
     # against a server without it.
+    defaultClientScopes:
+      - service_account
+      - web-origins
+      - acr
+      - roles
+      - profile
+      - basic
+      - email
+      - kc-admin-api
+
+  # GL#1238 (2026-12-15): the NAAT profile-replication pair.
+  #
+  # naat-profile-client — NAAT's replicator. Its client_credentials token
+  # carries the naat-profile-replicator realm role (see its service account
+  # below); the BFF's /api/internal/naat-profile edge verifies tokens and
+  # REQUIRES that role. It never calls the Keycloak Admin API, so it does
+  # NOT carry the kc-admin-api scope (least privilege: no admin audience).
+  - clientId: naat-profile-client
+    enabled: true
+    publicClient: false
+    standardFlowEnabled: false
+    directAccessGrantsEnabled: false
+    implicitFlowEnabled: false
+    serviceAccountsEnabled: true
+    secret: $(env:KC_NAAT_PROFILE_CLIENT_SECRET)
+    defaultClientScopes:
+      - service_account
+      - web-origins
+      - acr
+      - roles
+      - profile
+      - basic
+      - email
+  # naat-provisioner-client — the group-membership writer (the BFF's
+  # keycloak-groups connector mints with ITS OWN secret — never the
+  # genie-proxy-client's). It carries the kc-admin-api scope per the
+  # genie-proxy-client precedent (KC 26.8.2 Admin REST audience check).
+  # Deliberate drift from the work-order text (recorded in the MR): the
+  # realm-management client of KC 26 has NO query-groups / manage-groups
+  # roles to map (group writes are governed by the fine-grained
+  # admin-permission model; naming them hard-fails the import — the
+  # genie-proxy-client note above measured it). Membership writes are
+  # expected to ride manage-users + the kc-admin-api audience, exactly as
+  # the genie-proxy-client's Story 6-1c group grants do; verify live at
+  # deploy and record the outcome.
+  - clientId: naat-provisioner-client
+    enabled: true
+    publicClient: false
+    standardFlowEnabled: false
+    directAccessGrantsEnabled: false
+    implicitFlowEnabled: false
+    serviceAccountsEnabled: true
+    secret: $(env:KC_NAAT_PROVISIONER_CLIENT_SECRET)
     defaultClientScopes:
       - service_account
       - web-origins

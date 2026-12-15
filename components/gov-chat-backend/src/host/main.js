@@ -223,7 +223,10 @@ const ROUTE_CONFIGS = [
     keycloakAuth: true
   },
   { file: 'weather-routes', paths: ['/api/weather'], serviceName: 'weatherService', keycloakAuth: true },
-  { file: 'translation-routes', paths: ['/api/translate'], serviceName: 'translationService', keycloakAuth: true }
+  { file: 'translation-routes', paths: ['/api/translate'], serviceName: 'translationService', keycloakAuth: true },
+  // GL#1238: NAAT profile replication — INTERNAL network only (no Kong
+  // route), feature-flagged, S2S service-JWT auth inside the router.
+  { file: 'naat-profile-routes', paths: ['/api/internal/naat-profile'], serviceName: null }
 ];
 
 /**
@@ -611,7 +614,10 @@ function registerRoutes(app, services) {
     'database-operations-routes': require('./http/routers/database-operations-routes'),
     'admin-routes': require('./http/routers/admin-routes'),
     'translation-routes': require('./http/routers/translation-routes'),
-    'weather-routes': require('./http/routers/weather-routes')
+    'weather-routes': require('./http/routers/weather-routes'),
+    // GL#1238: the NAAT profile replication edge (fail-closed, its own S2S
+    // auth inside the router — no keycloakAuth, no Kong route).
+    'naat-profile-routes': require('./http/routers/naat-profile-routes')
   };
 
   // Load and mount routes
@@ -780,6 +786,23 @@ async function initializeServices() {
     createRedisCacheClient: require('../adapters/redis/cache-client').createRedisCacheClient,
     createUserDeletionStore: require('../adapters/arangodb/user-deletion-store').createUserDeletionStore,
     createUserProvisioningStore: require('../adapters/arangodb/user-provisioning-store').createUserProvisioningStore
+  });
+
+  // GL#1238: the NAAT profile reconciler's ports, injected the same way —
+  // the Keycloak admin-groups connector (its OWN client-credentials minter:
+  // naat-provisioner-client, never genie-proxy-client) and the ArangoDB
+  // last-applied store. Lazy: nothing here runs unless the flag is on and a
+  // replication arrives.
+  require('./identity/naat-provisioning-service').setAdapterFactories({
+    createGroups: require('../adapters/keycloak/groups').createKeycloakGroups,
+    createStore: require('../adapters/arangodb/naat-profile-store').createNaatProfileStore
+  });
+
+  // GL#1238: the replication edge's DB handle (the router itself cannot
+  // deep-import the connection service — the import-contract gate pins
+  // own-property members only).
+  require('./http/routers/naat-profile-routes').setRouteDeps({
+    getDb: () => dbService.getConnection('default')
   });
 
   const services = {};

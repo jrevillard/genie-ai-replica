@@ -72,6 +72,8 @@ being set would fail this assertion on every default render.
       "KC_REALM" "KC_CLIENT_ID" "KC_PUBLIC_ORIGIN"
       "KC_MOBILE_CLIENT_ID" "KC_MOBILE_REDIRECT_SCHEME" "KC_GRAFANA_CLIENT_ID"
       "GENIE_ADMIN_USERNAME" "GENIE_ADMIN_EMAIL"
+      "KC_NAAT_PROFILE_CLIENT_ID" "KC_NAAT_PROFILE_CLIENT_SECRET"
+      "KC_NAAT_PROVISIONER_CLIENT_ID" "KC_NAAT_PROVISIONER_CLIENT_SECRET"
       "KEYCLOAK_REGISTRATION_ENABLED" "KEYCLOAK_VERIFY_EMAIL" "KEYCLOAK_RESET_PASSWORD"
       "KEYCLOAK_LOGIN_WITH_EMAIL" "KEYCLOAK_DUPLICATE_EMAILS" "KEYCLOAK_BRUTE_FORCE"
       "KEYCLOAK_PASSWORD_POLICY" "KEYCLOAK_THEME" "KEYCLOAK_I18N_ENABLED"
@@ -265,6 +267,45 @@ spec:
               # Supplied per environment (operator contact) — no silent
               # placeholder fallback.
               value: {{ $keycloak.adminEmail | required "data.keycloak.adminEmail is required — supply the operator contact email in the environment overlay" | quote }}
+            {{- /* The NAAT profile-sync clients (GL#1238). The realm
+            carries their secrets as $(env:...) placeholders, so they must
+            resolve on EVERY install — sync off included (compose imports
+            them with empty secrets too). An empty value would be dropped
+            by the API server (omitempty) and kcc's
+            VARSUBSTITUTION_UNDEFINEDISERROR would kill the import, so the
+            default is the SAME sentinel pattern EMAIL_USER uses: inert
+            (no replication happens with NAAT_SYNC_INTERNAL_ENABLED off,
+            and a mint against "unused" answers 401 — loud, not silent).
+            An operator who flips the sync on feeds the real secrets via
+            data.keycloak.naat.profileClientSecretName /
+            provisionerClientSecretName — the Job then reads them from
+            those Secrets (optional keyRef → a missing Secret keeps the
+            sentinel rather than CreateContainerConfigError). */ -}}
+            {{- $naat := $keycloak.naat | default dict }}
+            - name: KC_NAAT_PROFILE_CLIENT_ID
+              value: {{ $naat.profileClientId | default "naat-profile-client" | quote }}
+            - name: KC_NAAT_PROVISIONER_CLIENT_ID
+              value: {{ $naat.provisionerClientId | default "naat-provisioner-client" | quote }}
+            - name: KC_NAAT_PROFILE_CLIENT_SECRET
+              {{- if $naat.profileClientSecretName }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $naat.profileClientSecretName | quote }}
+                  key: KC_NAAT_PROFILE_CLIENT_SECRET
+                  optional: true
+              {{- else }}
+              value: "unused"
+              {{- end }}
+            - name: KC_NAAT_PROVISIONER_CLIENT_SECRET
+              {{- if $naat.provisionerClientSecretName }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $naat.provisionerClientSecretName | quote }}
+                  key: KC_NAAT_PROVISIONER_CLIENT_SECRET
+                  optional: true
+              {{- else }}
+              value: "unused"
+              {{- end }}
             {{- $smtp := $keycloak.smtp | default dict }}
             # A flow that SENDS a mail needs a mail server. The realm's
             # smtpServer block is unconditional (kcc substitutes every

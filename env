@@ -2943,3 +2943,34 @@ GENIE_AI_TEMPO_PROXY_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-late
 # EMBEDDING_LABEL_THRESHOLD=0.75
 #   Default: 0.75 (cosine floor for chunk-label acceptance). Used by:
 #   dataprep-arango-service. Compose: yes.
+
+# =============================================================================
+# NAAT profile replication (GL#1238) — feature-flagged, OFF by default.
+# The BFF edge POST/GET /api/internal/naat-profile mounts on the INTERNAL
+# network only (no Kong route); the NAAT backend reaches it over LAN/VPN.
+# NAAT_SYNC_INTERNAL_ENABLED=1
+#   Default: 0 (the OKF_ENABLED pattern). Used by: backend. Compose: yes.
+# KC_NAAT_PROVISIONER_CLIENT_SECRET=
+#   REQUIRED when the flag is on. The provisioner client the backend mints
+#   with for Keycloak group-membership writes. Its own secret — never share
+#   with genie-proxy-client. Generate: openssl rand -hex 24.
+KC_NAAT_PROVISIONER_CLIENT_ID=naat-provisioner-client
+KC_NAAT_PROVISIONER_CLIENT_SECRET=
+# KC_NAAT_PROFILE_CLIENT_ID=naat-profile-client
+#   Default: naat-profile-client. Optional azp pin on replication tokens.
+#   Used by: backend. Compose: yes.
+
+# =============================================================================
+# NAAT deployment mandates (naat-data, 2026-12-15) — set in the DEPLOYMENT
+# .env, not in compose defaults (the compose defaults stay upstream-neutral):
+#   - OKF_SCOPE_MODE must be "closed" in the deployment .env (a repo with no
+#     grant layer is invisible — the naat-data law). The compose default
+#     stays "open".
+#   - OKF_RETRIEVAL_MAX_FANOUT_GRAPHS must be 75 or higher in the deployment
+#     .env (the okf-server retrieval fanout ceiling per the mandate). The
+#     compose default stays 5.
+#   RETRIEVER_FANOUT_MAX_GRAPHS=75
+#     retriever-side fanout ceiling (>= 75). Compose default stays 5. The
+#     retriever's in-flight concurrency IS this ceiling (the legs run under
+#     asyncio.Semaphore(FANOUT_MAX_GRAPHS)), so >= 75 satisfies the >= 25
+#     concurrency mandate without a separate knob.

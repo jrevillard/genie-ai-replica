@@ -958,6 +958,16 @@ services:
       # Keycloak proxy service account — restricted permissions for user/role management
       - KEYCLOAK_PROXY_CLIENT_ID=genie-proxy-client
       - KEYCLOAK_PROXY_CLIENT_SECRET=${KEYCLOAK_PROXY_CLIENT_SECRET}
+      # GL#1238: NAAT profile replication (feature-flagged, off by default —
+      # the OKF_ENABLED pattern). The edge mounts on the internal network
+      # only; the NAAT backend reaches it over LAN/VPN.
+      - NAAT_SYNC_INTERNAL_ENABLED=${NAAT_SYNC_INTERNAL_ENABLED:-0}
+      # The provisioner client the backend mints with for group-membership
+      # writes (its OWN secret — never the proxy client's).
+      - KC_NAAT_PROVISIONER_CLIENT_ID=${KC_NAAT_PROVISIONER_CLIENT_ID:-naat-provisioner-client}
+      - KC_NAAT_PROVISIONER_CLIENT_SECRET=${KC_NAAT_PROVISIONER_CLIENT_SECRET:-}
+      # Optional azp pin: when set, replication tokens must name this client.
+      - KC_NAAT_PROFILE_CLIENT_ID=${KC_NAAT_PROFILE_CLIENT_ID:-naat-profile-client}
       # TLS verification for backend → NGINX OIDC discovery/JWKS fetches.
       # Default: 1 (strict, for production). Set to 0 in .env for dev with self-signed certs.
       - NODE_TLS_REJECT_UNAUTHORIZED=${NODE_TLS_REJECT_UNAUTHORIZED:-1}
@@ -4212,6 +4222,10 @@ services:
       - KC_GRAFANA_CLIENT_ID=${KC_GRAFANA_CLIENT_ID:-grafana}
       - KC_GRAFANA_CLIENT_SECRET=${KC_GRAFANA_CLIENT_SECRET}
       - KC_MOBILE_CLIENT_ID=${KC_MOBILE_CLIENT_ID}
+      - KC_NAAT_PROFILE_CLIENT_ID=${KC_NAAT_PROFILE_CLIENT_ID:-naat-profile-client}
+      - KC_NAAT_PROFILE_CLIENT_SECRET=${KC_NAAT_PROFILE_CLIENT_SECRET:-}
+      - KC_NAAT_PROVISIONER_CLIENT_ID=${KC_NAAT_PROVISIONER_CLIENT_ID:-naat-provisioner-client}
+      - KC_NAAT_PROVISIONER_CLIENT_SECRET=${KC_NAAT_PROVISIONER_CLIENT_SECRET:-}
       - KC_MOBILE_REDIRECT_SCHEME=${KC_MOBILE_REDIRECT_SCHEME}
       - KC_PUBLIC_ORIGIN=https://${NGINX_PUBLIC_DOMAIN:-localhost}${NGINX_HTTPS_PORT:+:${NGINX_HTTPS_PORT}}
       # Realm properties (registration, email, security, localization, tokens)

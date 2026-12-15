@@ -71,7 +71,10 @@
       "^\\.\\./\\.\\./\\.\\./shared-lib/validation-utils$": "<rootDir>/../shared/lib/validation-utils.js",
       "^\\.\\./\\.\\./\\.\\./shared-lib/keycloak-auth-service$": "<rootDir>/../shared/lib/keycloak-auth-service.js",
       "^\\.\\./\\.\\./\\.\\./shared-lib/arango-absence$": "<rootDir>/../shared/lib/arango-absence.js",
-      "^\\.\\./\\.\\./\\.\\./\\.\\./shared-lib/keycloak-auth-markers$": "<rootDir>/../shared/lib/keycloak-auth-markers.js"
+      "^\\.\\./\\.\\./\\.\\./\\.\\./shared-lib/keycloak-auth-markers$": "<rootDir>/../shared/lib/keycloak-auth-markers.js",
+      "^\\.\\./\\.\\./\\.\\./shared-lib/client-credentials$": "<rootDir>/../shared/lib/client-credentials.js",
+      "^\\.\\./\\.\\./\\.\\./\\.\\./shared-lib/logger$": "<rootDir>/../shared/lib/logger.js",
+      "^\\.\\./\\.\\./\\.\\./\\.\\./shared-lib/db-connection-service$": "<rootDir>/../shared/lib/db-connection-service.js"
     },
     "collectCoverageFrom": [
       "src/domain/**/*.js",

@@ -680,6 +680,18 @@ data:
     smtp: null
     mobileClientId: genie-mobile          # Flutter OIDC client (public, PKCE)
     mobileRedirectScheme: genieai         # <scheme>://callback redirect
+    # NAAT profile-sync (GL#1238). The realm carries the two NAAT client
+    # secrets as $(env:...) placeholders; the convergence Job resolves them
+    # to the inert sentinel "unused" unless the operator names the Secrets
+    # that hold the real values here (key KC_NAAT_PROFILE_CLIENT_SECRET /
+    # KC_NAAT_PROVISIONER_CLIENT_SECRET). Sentinel + flag off (default on
+    # services.backend.naat.syncInternalEnabled) = no replication, nothing
+    # to mint; a mint against the sentinel answers 401 — loud, not silent.
+    naat:
+      profileClientId: naat-profile-client
+      provisionerClientId: naat-provisioner-client
+      profileClientSecretName: ""
+      provisionerClientSecretName: ""
     # ── Keycloak 26 v2beta1 connection + behavior knobs ──
     # CNPG Cluster name (its Read-Write Service is "<cnpgServiceName>-rw").
     # The chart names the CNPG Cluster after it and points the Keycloak CR
@@ -889,6 +901,18 @@ services:
     enabled: true
     replicas: null
     image: { repository: genie-ai-backend, tag: "" }   # "" = the global imageTag (a literal tag here pins this one image)
+    # NAAT profile-to-group sync (GL#1238). The S2S edge ships
+    # fail-closed: until syncInternalEnabled flips to true the
+    # /api/internal/naat-profile route answers 404 and the NAAT backend
+    # cannot replicate profiles. The client ids must match the realm
+    # fixtures (charts/genieai-assets/files/genie-realm.yaml); the
+    # provisioner client's secret is read from the Secret
+    # `naat-provisioner-secret`, key KC_NAAT_PROVISIONER_CLIENT_SECRET —
+    # create it before flipping the flag on.
+    naat:
+      syncInternalEnabled: false
+      profileClient: { id: "naat-profile-client" }
+      provisionerClient: { id: "naat-provisioner-client" }
     # External HTTPS API egress (the backend dials public APIs directly:
     # weather = api.open-meteo.com, WeatherService). NetworkPolicy peers
     # cannot express a domain, so the rule is port-scoped over 80/443:

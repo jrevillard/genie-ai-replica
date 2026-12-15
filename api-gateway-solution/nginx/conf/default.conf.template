@@ -135,6 +135,16 @@ server {
     # Note: CORS origin uses NGINX_PUBLIC_DOMAIN (single origin at TLS termination),
     # not CORS_ALLOWED_ORIGINS (multi-origin, used by backend only).
 
+    # The NAAT S2S replication edge is INTERNAL-network only (GL#1238) —
+    # Kong's api-fallback route forwards every unmatched /api path from the
+    # public edge, so the deny must live HERE, before /api/'s prefix match:
+    # the public origin gets 404, the compose-internal network (which dials
+    # the backend directly, not through nginx/Kong) is unaffected.
+    location /api/internal/ {
+        include conf.d/security-headers.inc;
+        return 404;
+    }
+
     # SSE streaming endpoint — must appear BEFORE /api/ for longest-prefix match.
     # NGINX add_header in a location block completely replaces (not augments) parent
     # headers, so all security/CORS/CSP headers are duplicated from the /api/ block.

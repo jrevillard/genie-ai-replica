@@ -164,6 +164,74 @@ def test_a_duplicate_exposed_name_is_a_startup_error(tmp_path):
     assert "twice" in str(refusal.value)
 
 
+def test_a_duplicate_exposed_name_inside_a_pack_s_document_is_a_startup_error(tmp_path):
+    """The duplicate rule is PER DOCUMENT: a pack that ships a document
+    declaring the same name twice is a startup error, exactly like the
+    deployment's own file."""
+    pack = tmp_path / "pack-catalog.json"
+    pack.write_text(
+        json.dumps(
+            {
+                "version": 2,
+                "tools": [_entry(name="redact_text", source="pii"), _entry(name="redact_text", source="pii")],
+            }
+        ),
+        encoding="utf-8",
+    )
+    path = _write(tmp_path, [])
+    with pytest.raises(CatalogError) as refusal:
+        load_catalog(
+            path,
+            served_names=SERVED,
+            ceiling=CEILING,
+            declarations=DECLARATIONS,
+            extra_documents=[pack],
+        )
+    assert "redact_text" in str(refusal.value)
+    assert "twice" in str(refusal.value)
+
+
+def test_the_deployment_s_entry_decides_a_name_a_pack_also_declares(tmp_path, caplog):
+    """The door still decides: a deployment that declares a pack's tool
+    (to switch it off) is not a startup error, and its entry wins over
+    the pack's own. Before this rule the redeclaration crashed the whole
+    run surface — one mis-declared entry took the deployment down."""
+    pack = tmp_path / "pack-catalog.json"
+    pack.write_text(json.dumps({"version": 2, "tools": [_entry(name="redact_text", source="pii")]}), encoding="utf-8")
+    path = _write(tmp_path, [_entry(name="redact_text", source="pii", allow=False)])
+    with caplog.at_level(logging.WARNING):
+        catalog = load_catalog(
+            path,
+            served_names={"document": SERVED["document"], "pii": frozenset({"redact_text"})},
+            ceiling=CEILING,
+            declarations={**DECLARATIONS, "pii": SourceDeclaration(egress_classes=frozenset({"internal"}))},
+            extra_documents=[pack],
+        )
+    assert catalog.entry("redact_text") is not None
+    # The DEPLOYMENT's entry is the one carried: the pack's entry never
+    # takes the name back.
+    assert catalog.entry("redact_text").allow is False
+    assert "redact_text" in caplog.text
+
+
+def test_a_deployment_at_the_entry_bound_still_serves_a_pack(tmp_path):
+    """The bound is per DOCUMENT: a deployment that grew to the ceiling
+    does not stop starting the moment a pack ships its own entries."""
+    entries = [_entry(name=f"tool-{index}") for index in range(MAX_CATALOG_ENTRIES)]
+    path = _write(tmp_path, entries)
+    pack = tmp_path / "pack-catalog.json"
+    pack.write_text(json.dumps({"version": 2, "tools": [_entry(name="redact_text", source="pii")]}), encoding="utf-8")
+    catalog = load_catalog(
+        path,
+        served_names={"document": frozenset({"tool-0"}), "pii": frozenset({"redact_text"})},
+        ceiling=CEILING,
+        declarations={**DECLARATIONS, "pii": SourceDeclaration(egress_classes=frozenset({"internal"}))},
+        extra_documents=[pack],
+    )
+    assert catalog.entry("redact_text") is not None
+    assert len(catalog.entries) == MAX_CATALOG_ENTRIES + 1
+
+
 def test_an_entry_naming_an_undeclared_source_is_refused_and_the_catalog_still_loads(tmp_path, caplog):
     path = _write(tmp_path, [_entry(name="search_knowledge", source="web"), _entry(name="read_source")])
     with caplog.at_level(logging.ERROR):

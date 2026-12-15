@@ -12,7 +12,9 @@ The rules (the design's §4.4):
 * a tool absent from the catalog is neither listed to the model nor
   dispatchable — the host does not offer the pair, so the registry never
   carries it;
-* a duplicate exposed name is a startup error;
+* a duplicate exposed name WITHIN one document is a startup error (a
+  pack's document and the deployment's are separate documents: the
+  deployment's declaration decides a name both declare);
 * a catalogued tool a source does not serve is a startup warning and an
   absent tool;
 * a server-scoped entry that declares no kind, and a static entry that
@@ -91,10 +93,12 @@ class CatalogError(ValueError):
 
 
 MAX_CATALOG_ENTRIES = 16
-"""The catalog's entry bound (spec §13.3). Sixteen is generous for the
-tools a run surface declares today (two); the point is the CEILING's
-existence, not the number — a slice that adds tools raises it in the
-same commit that measures the budget impact."""
+"""The entry bound of ONE catalog document (spec §13.3). Sixteen is
+generous for the tools a run surface declares today (two); the point is
+the CEILING's existence, not the number — a slice that adds tools raises
+it in the same commit that measures the budget impact. The bound is
+per DOCUMENT: a pack ships its own document beside the deployment's, and
+the deployment's ceiling does not shrink when a pack ships."""
 
 
 ENV_SAFE_SERVER_NAME = re.compile(r"[A-Za-z0-9_]+")
@@ -315,11 +319,16 @@ def load_catalog(
 
     ``extra_documents`` are the catalog documents a PACK ships with itself:
     they are read beside the deployment's own file and merged into ONE
-    list - one duplicate rule, one entry bound, one refusal pass.
+    list - one refusal pass, one entry bound per document. The
+    DEPLOYMENT's document is read first and DECIDES a name: a pack's
+    entry for a name the deployment already declares is overridden by the
+    deployment's (the door still decides - a deployment switches ONE
+    pack tool off with ``allow: false``), never a startup error.
 
     Raises :class:`CatalogError` for the defects that fail the whole
-    file: a duplicate exposed name (the model would see an ambiguity)
-    and a file that is missing, unreadable or not the declared shape.
+    file: a duplicate exposed name WITHIN one document (the model would
+    see an ambiguity) and a file that is missing, unreadable or not the
+    declared shape.
 
     EVERY per-entry defect costs the ENTRY, not the catalog: an
     undeclared source, a server-scoped tool on a source that declares no
@@ -345,16 +354,26 @@ def load_catalog(
     # A pack ships its own catalog entries, in a document that travels
     # WITH the pack: the deployment's own file stays the door for the
     # kernel's tools, and the pack's entries ride the row that declares
-    # the pack. One merged list, one duplicate rule, one bound.
+    # the pack.
     for extra in extra_documents:
         extra_location = Path(extra)
         documents.append((extra_location, _read_document(extra_location)))
-    declared_entries = sum(len(document.tools) for _, document in documents)
-    if declared_entries > MAX_CATALOG_ENTRIES:
-        raise CatalogError(
-            f"the tool catalog declares {declared_entries} entries, above the ceiling of "
-            f"{MAX_CATALOG_ENTRIES}: every told tool costs prompt space on every model call"
-        )
+    # The DEPLOYMENT's document is read FIRST: its declaration of a name
+    # DECIDES that name. A pack's document may declare the same name —
+    # the pack ships its own entries — and the deployment's entry wins
+    # (the door still decides: a deployment switches ONE pack tool off
+    # with ``allow: false``, and the pack's entry never takes it back).
+    # A name declared TWICE IN ONE document is the startup error it
+    # always was: a duplicate exposed name is an ambiguity the model
+    # would see.
+    for entry_location, document in documents:
+        names = [entry.name for entry in document.tools]
+        duplicated = sorted({name for name in names if names.count(name) > 1})
+        if duplicated:
+            raise CatalogError(
+                f"the tool catalog {entry_location} declares {duplicated[0]!r} twice: "
+                f"a duplicate exposed name is a startup error"
+            )
 
     seen: dict[str, Path] = {}
     usable: list[CatalogEntry] = []
@@ -362,10 +381,19 @@ def load_catalog(
     for entry_location, document in documents:
         for entry in document.tools:
             if entry.name in seen:
-                raise CatalogError(
-                    f"the tool catalog {entry_location} declares {entry.name!r} twice "
-                    f"(already declared in {seen[entry.name]}): a duplicate exposed name is a startup error"
+                # The name is already declared: the declaration read
+                # FIRST decides it (the deployment's document is read
+                # first). The later entry is overridden, never an error:
+                # one mis-declared entry costs the ENTRY, not the
+                # deployment.
+                logger.warning(
+                    "the tool catalog %s declares %r, which %s already declares: "
+                    "the first declaration decides the name",
+                    entry_location,
+                    entry.name,
+                    seen[entry.name],
                 )
+                continue
             seen[entry.name] = entry_location
             refusal = _refusal(entry, served_names, declared)
             if refusal is None and entry.budget is not None:

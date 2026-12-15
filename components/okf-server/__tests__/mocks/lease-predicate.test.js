@@ -236,12 +236,32 @@ describe('the canonical form of a lease-bearing clause set', () => {
   test('an escaped quote states one value whatever its spelling', () => {
     expect(canonicalClauseSet('FILTER d.n == "it\\\'s"')).toBe(canonicalClauseSet("FILTER d.n == 'it\\'s'"));
     expect(canonicalClauseSet('FILTER d.n == "a\\\\b"')).toBe(canonicalClauseSet("FILTER d.n == 'a\\\\b'"));
+    // An escape that NAMES a character is not the backslash spelling of it.
+    expect(canonicalClauseSet('FILTER d.n == "a\\nb"')).not.toBe(canonicalClauseSet('FILTER d.n == "a\\\\nb"'));
     // The form is idempotent: one spelling means re-reading it changes nothing.
-    const one = canonicalClauseSet("FILTER d.n == 'it\\'s'");
-    expect(canonicalClauseSet(one)).toBe(one);
+    for (const text of ["FILTER d.n == 'it\\'s'", 'FILTER d.n == "a\\nb"', 'FILTER d.n == "a\\\\nb"']) {
+      const one = canonicalClauseSet(text);
+      expect(canonicalClauseSet(one)).toBe(one);
+    }
+    // A quote inside a backtick name or a regex is text, not a delimiter.
+    expect(canonicalClauseSet("FILTER (d.`a'b` == 1 ? d.x : d.y)")).toBe("(d.`a'b` == 1 ? d.x : d.y)");
+    expect(canonicalClauseSet("FILTER (d.name =~ /x'y/ ? d.x : d.y)")).toBe("(d.name =~ /x'y/ ? d.x : d.y)");
   });
 
   test('a FILTER keyword needs no whitespace before its clause', () => {
     expect(canonicalClauseSet('FILTER(d.a == 1)')).toBe(canonicalClauseSet('FILTER d.a == 1'));
+    // …but it is a WORD: FILTERED is a name, not a FILTER.
+    expect(canonicalClauseSet('FILTERED(d.a)')).toBe('FILTERED(d.a)');
+  });
+
+  test('IN inside a FILTER is part of the clause, not a clause boundary', () => {
+    expect(wholeFilter('FOR d IN c FILTER d.a IN [1, 2] RETURN d')).toBe('d.a IN [1, 2]');
+    expect(wholeFilter('FILTER d.a NOT IN [1] RETURN d')).toBe('d.a NOT IN [1]');
+    expect(wholeFilter("FILTER d.repo_id IN @ids FILTER d.status == 'running'")).not.toBe(
+      wholeFilter("FILTER d.repo_id IN @other FILTER d.status == 'running'")
+    );
+    expect(leasePredicate('FILTER d.liveness IN [1] && d.liveness != null', 'd.liveness')).toBe(
+      canonicalClauseSet('FILTER d.liveness IN [1] && d.liveness != null')
+    );
   });
 });

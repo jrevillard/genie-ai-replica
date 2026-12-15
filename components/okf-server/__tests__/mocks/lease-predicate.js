@@ -185,6 +185,9 @@ function canonicalConjuncts(text) {
   return conjuncts;
 }
 
+/** The escapes that name a character, so `\n` and `\\n` stay two values. */
+const NAMED_ESCAPES = { n: '\n', t: '\t', r: '\r' };
+
 /**
  * The canonical form of an atom's TEXT: every string literal re-emitted in
  * ONE spelling, so a literal is compared by the VALUE it states and not by
@@ -196,11 +199,14 @@ function canonicalConjuncts(text) {
  * it and a backslash escaped. The text outside a literal, and a
  * backtick-quoted identifier (a NAME, not a value), are kept verbatim.
  *
- * The escape is read as the VALUE it states: `\\` is one backslash and a
- * backslash before EITHER quote is that quote, so `"it\'s"` and `'it\'s'`
- * state one value. Any other escape (`\n`) is kept as spelled and compared
- * as written: two spellings of the same non-quote character are two forms.
+ * The escape is read as the VALUE it states: `\\` is one backslash, a
+ * backslash before EITHER quote is that quote, and `\n`, `\t`, `\r` are the
+ * characters they name, so `"it\'s"` and `'it\'s'` state one value while
+ * `"a\nb"` and `"a\\nb"` stay two. Any other escape is kept as spelled.
  * The form is idempotent: canonicalLiteral of it states the same value.
+ *
+ * A backtick-quoted name and a regex literal are skipped whole: inside
+ * them a quote is text, and re-emitting it would append a stray delimiter.
  *
  * @param {string} text the atom
  * @returns {string} the atom with its literals in one spelling
@@ -210,6 +216,20 @@ function canonicalLiteral(text) {
   let i = 0;
   while (i < text.length) {
     const ch = text[i];
+    if (ch === '`') {
+      const close = text.indexOf('`', i + 1);
+      const end = close < 0 ? text.length : close + 1;
+      out += text.slice(i, end);
+      i = end;
+      continue;
+    }
+    if (ch === '/' && opensRegex(text, i)) {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '/') j += text[j] === '\\' ? 2 : 1;
+      out += text.slice(i, Math.min(j + 1, text.length));
+      i = j + 1;
+      continue;
+    }
     if (ch !== "'" && ch !== '"') {
       out += ch;
       i += 1;
@@ -221,7 +241,9 @@ function canonicalLiteral(text) {
     while (i < text.length && text[i] !== quote) {
       if (text[i] === '\\' && i + 1 < text.length) {
         const next = text[i + 1];
-        value += next === '\\' || next === "'" || next === '"' ? next : text[i] + next;
+        if (next === '\\' || next === "'" || next === '"') value += next;
+        else if (NAMED_ESCAPES[next]) value += NAMED_ESCAPES[next];
+        else value += text[i] + next;
         i += 2;
         continue;
       }
@@ -229,7 +251,7 @@ function canonicalLiteral(text) {
       i += 1;
     }
     i += 1;
-    out += `'${value.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+    out += `'${value.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\n/g, '\\n').replace(/\t/g, '\\t').replace(/\r/g, '\\r')}'`;
   }
   return out;
 }
@@ -428,8 +450,7 @@ const CLAUSE_KEYWORDS = [
   'COLLECT',
   'WINDOW',
   'SEARCH',
-  'OPTIONS',
-  'IN'
+  'OPTIONS'
 ];
 
 /**
@@ -662,7 +683,7 @@ function canonicalClauseSet(clauses) {
   for (const clause of list) {
     const text = normaliseOperators(String(clause))
       .trim()
-      .replace(/^FILTER\s*/i, '');
+      .replace(/^FILTER(?![\w])\s*/i, '');
     const disjuncts = canonicalDisjuncts(text);
     if (disjuncts.length > 1) {
       atoms.push(`(${disjuncts.sort().join(' || ')})`);
@@ -890,7 +911,11 @@ function updatedCollection(text) {
       depth -= 1;
       continue;
     }
-    if (depth !== 0 || clauseKeywordAt(update, i + 1) !== 'IN') continue;
+    // IN is read here and nowhere else: it is not a clause TERMINATOR, so it
+    // stays out of CLAUSE_KEYWORDS (a FILTER that states `d.a IN [1, 2]` must
+    // keep its clause whole).
+    const inKeyword = update.slice(i + 1, i + 3).toUpperCase() === 'IN' && !/[A-Za-z0-9_]/.test(update[i + 3] || '');
+    if (depth !== 0 || !inKeyword) continue;
     const rest = update.slice(i + ' IN '.length);
     const end = rest.search(/ (RETURN|LET|FILTER|WITH) /i);
     const name = (end < 0 ? rest : rest.slice(0, end)).trim();

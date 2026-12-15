@@ -226,7 +226,8 @@ def _exotic_alias_bindings(tree: ast.Module, aliases: set[str]) -> list[str]:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             defaults = list(node.args.defaults) + [d for d in node.args.kw_defaults if d is not None]
             if any(_callee_names(default) & aliases for default in defaults):
-                markers.append(f"def {node.name}(...): a parameter default binds the constructor")
+                prefix = "async " if isinstance(node, ast.AsyncFunctionDef) else ""
+                markers.append(f"{prefix}def {node.name}(...): a parameter default binds the constructor")
         elif isinstance(node, ast.NamedExpr) and (_callee_names(node.value) & aliases):
             markers.append(f"{ast.unparse(node.target)} := ... binds the constructor")
         elif isinstance(node, ast.For) and (_referenced_names(node.iter) & aliases):

@@ -34,55 +34,317 @@
 // order carries no meaning (a disjunction and a conjunction are both
 // commutative) while a dropped, negated, reconnected or added clause is a
 // different contract.
+//
+// The canonical form is a form of the PREDICATE a clause states, not of the
+// TEXT it spells it with: the parentheses are read as the structure they
+// express, and the parentheses that carry no meaning are dropped. A
+// statement that states the same predicate in another shape states the
+// same contract.
 
 /**
- * The canonical form of a clause list: the clauses, trimmed, the FILTER
- * keyword stripped, the conjuncts of each clause sorted, and the clauses
- * themselves sorted.
+ * The delimiters that make a run of text a VALUE rather than an expression:
+ * the string-literal quotes and the backtick of a quoted identifier. Inside
+ * one, a character is part of the literal or the name — not an operator, a
+ * parenthesis or a run of whitespace.
  *
- * @param {string} clauseList the normalized clause list
- * @returns {string} its canonical form
+ * @param {string} ch the character
+ * @returns {boolean} true when the character opens or closes a value
  */
-function canonicalPredicate(clauseList) {
-  return splitClauses(normaliseAnd(String(clauseList)), '||')
-    .map((disjunct) =>
-      splitClauses(disjunct.trim().replace(/^FILTER\s+/, ''), '&&')
-        .map((conjunct) => conjunct.trim())
-        .sort()
-        .join(' && ')
-    )
-    .sort()
-    .join(' || ');
+function isQuote(ch) {
+  return ch === "'" || ch === '"' || ch === '`';
 }
 
 /**
- * Split a clause list on an operator, OUTSIDE a quoted literal: inside one
- * the word is text, not an operator (`d.note == 'a || b'` is ONE clause).
- * A split that ignores the quotes canonicalises a clause set the production
- * statement does not state — and the contract check would then pass a
- * different statement than the one in the code.
+ * Does a `/` open a regex literal? An AQL regular expression is written
+ * `/.../` and stands as the right-hand operand of the match operators `=~`
+ * and `!~`; a `/` anywhere else is division. The literal's text is a VALUE:
+ * an operator, a parenthesis or a run of whitespace inside it is text.
+ *
+ * @param {string} text the scanned text
+ * @param {number} i the position of the `/`
+ * @returns {boolean} true when a regex literal opens at i
+ */
+function opensRegex(text, i) {
+  let j = i - 1;
+  while (j >= 0 && /\s/.test(text[j])) j -= 1;
+  if (j < 1 || text[j] !== '~') return false;
+  return text[j - 1] === '=' || text[j - 1] === '!';
+}
+
+/**
+ * Does an expression state an AQL ternary (`a ? b : c`)? The ternary binds
+ * looser than the boolean operators, so its operands are neither conjuncts
+ * nor disjuncts: splitting the text at `&&` or `||` would reorder terms
+ * across the condition and its branches, and two different predicates would
+ * state one canonical form. An expression that states a ternary is compared
+ * as the expression it spells, as one parenthesised term.
+ *
+ * @param {string} text the expression
+ * @returns {boolean} true when a ternary operator stands at the top level
+ */
+function statesTernary(text) {
+  let quote = null;
+  let regex = false;
+  let depth = 0;
+  let question = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (regex) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === '/') regex = false;
+      continue;
+    }
+    if (ch === '/' && opensRegex(text, i)) {
+      regex = true;
+      continue;
+    }
+    if (isQuote(ch)) {
+      quote = ch;
+      continue;
+    }
+    if (ch === '(' || ch === '[' || ch === '{') {
+      depth += 1;
+      continue;
+    }
+    if (ch === ')' || ch === ']' || ch === '}') {
+      if (depth > 0) depth -= 1;
+      continue;
+    }
+    if (ch === '?' && depth === 0) {
+      question = true;
+      continue;
+    }
+    if (ch === ':' && depth === 0 && question) return true;
+  }
+  return false;
+}
+
+/**
+ * The canonical form of a boolean expression: the OR of its ANDs, each AND
+ * the sorted conjuncts it holds.
+ *
+ * The expression is read as the tree the two boolean operators describe, so
+ * the parentheses are read as what they express: `a && (b || c)` states a
+ * conjunction whose second conjunct is a disjunction, while `a && b || c`
+ * states a disjunction of a conjunction and a term. `&&` binds tighter
+ * than `||`, so the parentheses around a conjunction are redundant wherever
+ * they stand, and the parentheses around a disjunction carry meaning only
+ * where the disjunction is a conjunct.
+ *
+ * @param {string} text the expression, without its FILTER keyword
+ * @returns {string} its canonical form
+ */
+function canonicalPredicate(text) {
+  return canonicalDisjuncts(text).sort().join(' || ');
+}
+
+/**
+ * The canonical CONJUNCTS of a conjunction: each conjunct canonical, with a
+ * nested group flattened when the parentheses it carries are redundant.
+ *
+ * A group whose own operator is a disjunction keeps its parentheses — they
+ * are what makes `a && (b || c)` a different predicate from `a && b || c`.
+ *
+ * @param {string} text the conjunction
+ * @returns {string[]} the canonical conjuncts
+ */
+function canonicalConjuncts(text) {
+  const conjuncts = [];
+  for (const part of splitClauses(text, '&&')) {
+    const body = groupBody(part);
+    const term = body === null ? part : body;
+    if (statesTernary(term)) {
+      conjuncts.push(`(${term.trim()})`);
+      continue;
+    }
+    if (body === null) {
+      const atom = part.trim();
+      if (atom) conjuncts.push(atom);
+      continue;
+    }
+    if (topOperator(body) === '||') {
+      conjuncts.push(`(${canonicalPredicate(body)})`);
+      continue;
+    }
+    conjuncts.push(...canonicalConjuncts(body));
+  }
+  return conjuncts;
+}
+
+/**
+ * The canonical DISJUNCTS of a disjunction: each disjunct the canonical
+ * form of the conjunction it holds.
+ *
+ * @param {string} text the disjunction
+ * @returns {string[]} the canonical disjuncts
+ */
+function canonicalDisjuncts(text) {
+  const disjuncts = [];
+  for (const part of splitClauses(text, '||')) {
+    const body = groupBody(part);
+    if (body === null) {
+      disjuncts.push(canonicalConjuncts(part).sort().join(' && '));
+      continue;
+    }
+    if (topOperator(body) === '||') {
+      disjuncts.push(...canonicalDisjuncts(body));
+      continue;
+    }
+    disjuncts.push(canonicalConjuncts(body).sort().join(' && '));
+  }
+  return disjuncts;
+}
+
+/**
+ * The BODY of a parenthesised group: the text its parentheses enclose, or
+ * null when the text is not a group.
+ *
+ * The parentheses must span the WHOLE text — `(a) && b` states a group and
+ * a conjunct, not a group of `a) && b`. The layers are peeled: `((a))` and
+ * `(a)` state the same thing, so the body is what both enclose.
+ *
+ * @param {string} text the text
+ * @returns {string|null} the body of the group, or null
+ */
+function groupBody(text) {
+  const trimmed = text.trim();
+  let body = trimmed;
+  while (body.startsWith('(') && body.endsWith(')')) {
+    const inner = enclosed(body);
+    if (inner === null) break;
+    body = inner.trim();
+  }
+  return body === trimmed ? null : body;
+}
+
+/**
+ * The text a parenthesised group encloses, or null when the parentheses do
+ * not span the whole text.
+ *
+ * @param {string} text the text
+ * @returns {string|null} the enclosed text, or null
+ */
+function enclosed(text) {
+  let quote = null;
+  let regex = false;
+  let depth = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (regex) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === '/') regex = false;
+      continue;
+    }
+    if (ch === '/' && opensRegex(text, i)) {
+      regex = true;
+      continue;
+    }
+    if (isQuote(ch)) {
+      quote = ch;
+      continue;
+    }
+    if (ch === '(') depth += 1;
+    if (ch === ')') {
+      depth -= 1;
+      if (depth !== 0) continue;
+      return i === text.length - 1 ? text.slice(1, -1) : null;
+    }
+  }
+  return null;
+}
+
+/**
+ * The operator a boolean expression is built on: '||' when it holds a
+ * top-level disjunction, '&&' when it holds a top-level conjunction, null
+ * when it is a single term.
+ *
+ * @param {string} text the expression
+ * @returns {string|null} the operator
+ */
+function topOperator(text) {
+  if (splitClauses(text, '||').length > 1) return '||';
+  if (splitClauses(text, '&&').length > 1) return '&&';
+  return null;
+}
+
+/**
+ * Split a clause list on an operator, OUTSIDE a quoted literal and OUTSIDE
+ * a parenthesised group: inside a literal the word is text, not an operator
+ * (`d.note == 'a || b'` is ONE clause), and inside a group the operator
+ * belongs to the group, not to the clause list (`a && (b || c)` is ONE
+ * conjunction). A split that ignores the quotes or the parentheses
+ * canonicalises a clause set the production statement does not state — and
+ * the contract check would then pass a different statement than the one in
+ * the code.
  *
  * @param {string} text the clause list
  * @param {string} operator the operator to split on ('||' or '&&')
  * @returns {string[]} the parts
  */
 function splitClauses(text, operator) {
+  if (statesTernary(text)) return [text];
   const parts = [];
   let current = '';
   let quote = null;
+  let regex = false;
+  let depth = 0;
   for (let i = 0; i < text.length; i += 1) {
     const ch = text[i];
     if (quote) {
       current += ch;
+      if (ch === '\\' && i + 1 < text.length) {
+        i += 1;
+        current += text[i];
+        continue;
+      }
       if (ch === quote) quote = null;
       continue;
     }
-    if (ch === "'" || ch === '"') {
+    if (regex) {
+      current += ch;
+      if (ch === '\\' && i + 1 < text.length) {
+        i += 1;
+        current += text[i];
+        continue;
+      }
+      if (ch === '/') regex = false;
+      continue;
+    }
+    if (ch === '/' && opensRegex(text, i)) {
+      regex = true;
+      current += ch;
+      continue;
+    }
+    if (isQuote(ch)) {
       quote = ch;
       current += ch;
       continue;
     }
-    if (text.startsWith(operator, i)) {
+    if (ch === '(') depth += 1;
+    if (ch === ')' && depth > 0) depth -= 1;
+    if (depth === 0 && text.startsWith(operator, i)) {
       parts.push(current);
       current = '';
       i += operator.length - 1;
@@ -130,7 +392,10 @@ function endsClause(flat, i) {
  * clause is identified by what it SAYS, not by where it sits.
  *
  * A FILTER keyword inside a quoted literal is TEXT, not a keyword — the
- * same rule the clause splitter follows.
+ * same rule the clause splitter follows. A FILTER keyword inside a
+ * SUBQUERY is a clause of that subquery: it belongs to another scope,
+ * and a clause the statement does not state at its own level is a clause
+ * the contract check must not compare.
  *
  * @param {string} text the AQL statement
  * @returns {string[]} the clause texts, each including its FILTER keyword
@@ -139,24 +404,50 @@ function filterClauses(text) {
   const flat = normaliseSpaces(text);
   const clauses = [];
   let quote = null;
+  let regex = false;
   let start = -1;
+  let depth = 0;
   for (let i = 0; i < flat.length; i += 1) {
     const ch = flat[i];
     if (quote) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
       if (ch === quote) quote = null;
       continue;
     }
-    if (ch === "'" || ch === '"') {
+    if (regex) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === '/') regex = false;
+      continue;
+    }
+    if (ch === '/' && opensRegex(flat, i)) {
+      regex = true;
+      continue;
+    }
+    if (isQuote(ch)) {
       quote = ch;
       continue;
     }
-    if (flat.startsWith('FILTER ', i) && (i === 0 || !/[A-Za-z0-9_]/.test(flat[i - 1]))) {
+    if (ch === '(') {
+      depth += 1;
+      continue;
+    }
+    if (ch === ')') {
+      if (depth > 0) depth -= 1;
+      continue;
+    }
+    if (depth === 0 && flat.startsWith('FILTER ', i) && (i === 0 || !/[A-Za-z0-9_]/.test(flat[i - 1]))) {
       if (start >= 0) clauses.push(flat.slice(start, i).trim());
       start = i;
       i += 'FILTER '.length - 1;
       continue;
     }
-    if (endsClause(flat, i)) {
+    if (depth === 0 && endsClause(flat, i)) {
       // The clause ENDS here — and the scan continues: a LET between two
       // FILTER clauses states the same predicate, so the FILTER after it
       // is a clause of its own.
@@ -213,16 +504,39 @@ function normaliseSpaces(text) {
   const source = String(text);
   let out = '';
   let quote = null;
+  let regex = false;
   let i = 0;
   while (i < source.length) {
     const ch = source[i];
     if (quote) {
       out += ch;
+      if (ch === '\\' && i + 1 < source.length) {
+        out += source[i + 1];
+        i += 2;
+        continue;
+      }
       if (ch === quote) quote = null;
       i += 1;
       continue;
     }
-    if (ch === "'" || ch === '"') {
+    if (regex) {
+      out += ch;
+      if (ch === '\\' && i + 1 < source.length) {
+        out += source[i + 1];
+        i += 2;
+        continue;
+      }
+      if (ch === '/') regex = false;
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && opensRegex(source, i)) {
+      regex = true;
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (isQuote(ch)) {
       out += ch;
       quote = ch;
       i += 1;
@@ -249,7 +563,8 @@ function normaliseSpaces(text) {
  * FILTER clauses would CONJOIN, which is a different predicate.
  *
  * A dropped, negated, reconnected or added clause changes this form; the
- * order of the clauses does not.
+ * order of the clauses does not, and neither do the parentheses that carry
+ * no meaning.
  *
  * @param {string|string[]} clauses the clause texts
  * @returns {string} the canonical form of the clause set
@@ -258,17 +573,15 @@ function canonicalClauseSet(clauses) {
   const list = Array.isArray(clauses) ? clauses : [clauses];
   const atoms = [];
   for (const clause of list) {
-    const disjuncts = splitClauses(normaliseAnd(String(clause)), '||')
-      .map((part) => part.trim().replace(/^FILTER\s+/, ''))
-      .filter((part) => part.length);
+    const text = normaliseOperators(String(clause))
+      .trim()
+      .replace(/^FILTER\s+/, '');
+    const disjuncts = canonicalDisjuncts(text);
     if (disjuncts.length > 1) {
-      atoms.push(`(${canonicalPredicate(clause)})`);
+      atoms.push(`(${disjuncts.sort().join(' || ')})`);
       continue;
     }
-    for (const conjunct of splitClauses(disjuncts[0] || '', '&&')) {
-      const atom = conjunct.trim();
-      if (atom) atoms.push(atom);
-    }
+    atoms.push(...canonicalConjuncts(text));
   }
   return atoms.sort().join(' && ');
 }
@@ -301,12 +614,48 @@ function leaseClauses(text, field) {
  */
 function namesField(clause, field) {
   let quote = null;
+  let regex = false;
+  let backtick = false;
+  let backtickStart = -1;
   for (let i = 0; i < clause.length; i += 1) {
     const ch = clause[i];
     if (quote) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
       if (ch === quote) quote = null;
       continue;
     }
+    if (regex) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === '/') regex = false;
+      continue;
+    }
+    if (backtick) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === '`') {
+        backtick = false;
+        if (clause.slice(backtickStart, i).trim() === field) return true;
+      }
+      continue;
+    }
+    if (ch === '`') {
+      backtick = true;
+      backtickStart = i + 1;
+      continue;
+    }
+    if (ch === '/' && opensRegex(clause, i)) {
+      regex = true;
+      continue;
+    }
+    // A string literal is a VALUE; a backtick-quoted identifier IS a name.
     if (ch === "'" || ch === '"') {
       quote = ch;
       continue;
@@ -407,10 +756,14 @@ function updatedCollection(text) {
   for (let i = 0; i < update.length; i += 1) {
     const ch = update[i];
     if (quote) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
       if (ch === quote) quote = null;
       continue;
     }
-    if (ch === "'" || ch === '"') {
+    if (isQuote(ch)) {
       quote = ch;
       continue;
     }
@@ -432,31 +785,56 @@ function updatedCollection(text) {
 }
 
 /**
- * The AND keyword as the operator the canonical form splits on — outside
- * a quoted literal, where the word is text and not an operator.
+ * The AQL operator KEYWORDS as the operators the canonical form splits on:
+ * the AND keyword as `&&`, the OR keyword as `||` — outside a quoted
+ * literal, where the word is text and not an operator.
+ *
+ * The two spellings of one operator state one predicate, so the canonical
+ * form reads one of them: a group spelled with the OR keyword is a group,
+ * not an atom.
  *
  * @param {string} text the clause list
- * @returns {string} the same text with the keyword normalised
+ * @returns {string} the same text with the keywords normalised
  */
-function normaliseAnd(text) {
+function normaliseOperators(text) {
   let out = '';
   let quote = null;
+  let regex = false;
   for (let i = 0; i < text.length; i += 1) {
     const ch = text[i];
     if (quote) {
       out += ch;
+      if (ch === '\\' && i + 1 < text.length) {
+        i += 1;
+        out += text[i];
+        continue;
+      }
       if (ch === quote) quote = null;
       continue;
     }
-    if (ch === "'" || ch === '"') {
-      quote = ch;
+    if (regex) {
+      out += ch;
+      if (ch === '\\' && i + 1 < text.length) {
+        i += 1;
+        out += text[i];
+        continue;
+      }
+      if (ch === '/') regex = false;
+      continue;
+    }
+    if (ch === '/' && opensRegex(text, i)) {
+      regex = true;
       out += ch;
       continue;
     }
-    const rest = text.slice(i);
-    const keyword = /^(\s+)AND(\s+)/.exec(rest);
+    if (isQuote(ch)) {
+      out += ch;
+      quote = ch;
+      continue;
+    }
+    const keyword = /\s/.test(ch) ? /^(\s+)(AND|OR)(\s+)/.exec(text.slice(i)) : null;
     if (keyword) {
-      out += `${keyword[1]}&&${keyword[2]}`;
+      out += `${keyword[1]}${keyword[2] === 'AND' ? '&&' : '||'}${keyword[3]}`;
       i += keyword[0].length - 1;
       continue;
     }

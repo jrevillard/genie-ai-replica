@@ -236,6 +236,10 @@ class DeclaredSource:
     egress_classes: frozenset[str] = frozenset()
     server_scoped: bool = False
     approval_capable: bool = False
+    catalog_path: Path | None = None
+    """The catalog document the source's OWN entries travel in — a pack's
+    document, read by the loader beside the deployment's own. ``None`` (the
+    kernel's sources): the deployment's file carries the entries."""
 
 
 def declarations_of(sources: Sequence[DeclaredSource]) -> dict[str, SourceDeclaration]:
@@ -288,6 +292,7 @@ def load_catalog(
     served_names: Mapping[str, frozenset[str]],
     ceiling: OperationBudget,
     declarations: Mapping[str, SourceDeclaration] | None = None,
+    extra_documents: Sequence[str | Path] = (),
 ) -> ToolCatalog:
     """The catalog at ``path``, validated against the declared sources.
 
@@ -307,6 +312,10 @@ def load_catalog(
     default declares NOTHING on any source: a caller that forgets the
     declaration cannot serve an entry at all, which is the honest reading
     of "egress is required and has no default".
+
+    ``extra_documents`` are the catalog documents a PACK ships with itself:
+    they are read beside the deployment's own file and merged into ONE
+    list - one duplicate rule, one entry bound, one refusal pass.
 
     Raises :class:`CatalogError` for the defects that fail the whole
     file: a duplicate exposed name (the model would see an ambiguity)
@@ -332,6 +341,67 @@ def load_catalog(
     an absent tool.
     """
     location = Path(path)
+    documents: list[tuple[Path, CatalogDocument]] = [(location, _read_document(location))]
+    # A pack ships its own catalog entries, in a document that travels
+    # WITH the pack: the deployment's own file stays the door for the
+    # kernel's tools, and the pack's entries ride the row that declares
+    # the pack. One merged list, one duplicate rule, one bound.
+    for extra in extra_documents:
+        extra_location = Path(extra)
+        documents.append((extra_location, _read_document(extra_location)))
+    declared_entries = sum(len(document.tools) for _, document in documents)
+    if declared_entries > MAX_CATALOG_ENTRIES:
+        raise CatalogError(
+            f"the tool catalog declares {declared_entries} entries, above the ceiling of "
+            f"{MAX_CATALOG_ENTRIES}: every told tool costs prompt space on every model call"
+        )
+
+    seen: dict[str, Path] = {}
+    usable: list[CatalogEntry] = []
+    declared = declarations if declarations is not None else {}
+    for entry_location, document in documents:
+        for entry in document.tools:
+            if entry.name in seen:
+                raise CatalogError(
+                    f"the tool catalog {entry_location} declares {entry.name!r} twice "
+                    f"(already declared in {seen[entry.name]}): a duplicate exposed name is a startup error"
+                )
+            seen[entry.name] = entry_location
+            refusal = _refusal(entry, served_names, declared)
+            if refusal is None and entry.budget is not None:
+                refusal = _check_budget(entry, ceiling)
+            if refusal is not None:
+                # The ENTRY is refused, not the catalog: the tool is absent
+                # (never listed, never dispatchable), and the rest of the
+                # deployment's tools keep working. One mis-declared entry does
+                # not take the whole run surface down — a budget that would
+                # widen the ceiling included (the Decision's one rule; the
+                # whole-file failure stays the DUPLICATE's alone).
+                logger.error(
+                    "the tool catalog %s declares %r: %s — the entry is refused and the tool is absent",
+                    entry_location,
+                    entry.name,
+                    refusal,
+                )
+                continue
+            usable.append(entry)
+            if entry.name not in served_names[entry.source]:
+                logger.warning(
+                    "the tool catalog %s declares %r, which the source %r does not serve: the tool is absent",
+                    entry_location,
+                    entry.name,
+                    entry.source,
+                )
+    return ToolCatalog(tuple(usable))
+
+
+def _read_document(location: Path) -> CatalogDocument:
+    """One catalog document, read and validated — the ONE read home.
+
+    A missing file, an unreadable file and a file that does not carry the
+    declared shape each fail the whole deployment: the run surface cannot
+    serve a tool it cannot read.
+    """
     try:
         raw = read_catalog_json(location)
     except FileNotFoundError as missing:
@@ -341,46 +411,9 @@ def load_catalog(
     except (OSError, json.JSONDecodeError, UnicodeDecodeError) as broken:
         raise CatalogError(f"the tool catalog {location} is not readable JSON: {broken}") from broken
     try:
-        document = CatalogDocument.model_validate(raw)
+        return CatalogDocument.model_validate(raw)
     except ValidationError as invalid:
         raise CatalogError(f"the tool catalog {location} does not carry the declared shape: {invalid}") from invalid
-
-    seen: set[str] = set()
-    usable: list[CatalogEntry] = []
-    declared = declarations if declarations is not None else {}
-    for entry in document.tools:
-        if entry.name in seen:
-            raise CatalogError(
-                f"the tool catalog {location} declares {entry.name!r} twice: "
-                "a duplicate exposed name is a startup error"
-            )
-        seen.add(entry.name)
-        refusal = _refusal(entry, served_names, declared)
-        if refusal is None and entry.budget is not None:
-            refusal = _check_budget(entry, ceiling)
-        if refusal is not None:
-            # The ENTRY is refused, not the catalog: the tool is absent
-            # (never listed, never dispatchable), and the rest of the
-            # deployment's tools keep working. One mis-declared entry does
-            # not take the whole run surface down — a budget that would
-            # widen the ceiling included (the Decision's one rule; the
-            # whole-file failure stays the DUPLICATE's alone).
-            logger.error(
-                "the tool catalog %s declares %r: %s — the entry is refused and the tool is absent",
-                location,
-                entry.name,
-                refusal,
-            )
-            continue
-        usable.append(entry)
-        if entry.name not in served_names[entry.source]:
-            logger.warning(
-                "the tool catalog %s declares %r, which the source %r does not serve: the tool is absent",
-                location,
-                entry.name,
-                entry.source,
-            )
-    return ToolCatalog(tuple(usable))
 
 
 def _refusal(

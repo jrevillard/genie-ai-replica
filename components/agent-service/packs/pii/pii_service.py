@@ -1,0 +1,62 @@
+# Copyright (C) 2026 International Telecommunication Union (ITU)
+# SPDX-License-Identifier: Apache-2.0
+"""The pack's adapter: the redaction service over HTTP.
+
+The adapter brings its own client: the kernel's transport seam is a leaf
+adapter, and a pack imports the kernel only through the seam module — so
+the pack carries the transport it needs.
+"""
+
+import httpx
+
+from agent.kernel_contracts import TransientError
+
+# The scan request's language: the sidecar's only supported one. A
+# constant, so the pin and the payload cannot drift apart.
+PII_SCAN_LANGUAGE = "en"
+
+
+class PiiServiceAdapter:
+    """The redaction service over HTTP: one POST per call, the redacted
+    texts back.
+
+    Every failure is transient: the service either answered with the
+    redacted texts or it did not answer, and a call that reached no
+    redacted text has no result to report.
+    """
+
+    def __init__(
+        self,
+        base_url: str,
+        *,
+        timeout_s: float = 10.0,
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
+        self._url = base_url.rstrip("/") + "/v1/pii/scan"
+        self._timeout_s = timeout_s
+        self._transport = transport
+
+    async def scan(self, texts: list[str]) -> list[str]:
+        """The redacted texts, in the order they were handed over."""
+        payload = {
+            "texts": [
+                {"id": f"text-{index}", "text": text, "language": PII_SCAN_LANGUAGE} for index, text in enumerate(texts)
+            ]
+        }
+        try:
+            async with httpx.AsyncClient(timeout=self._timeout_s, transport=self._transport) as client:
+                response = await client.post(self._url, json=payload)
+                response.raise_for_status()
+                body = response.json()
+        except Exception as failure:  # noqa: BLE001 — every scan failure is transient
+            raise TransientError(f"the pii scan failed: {type(failure).__name__}: {str(failure)[:200]}") from failure
+        results = body.get("results") if isinstance(body, dict) else None
+        if not isinstance(results, list) or len(results) != len(texts):
+            raise TransientError("the pii scan carried no usable result per text")
+        redacted: list[str] = []
+        for result in results:
+            text = result.get("redacted_text") if isinstance(result, dict) else None
+            if not isinstance(text, str):
+                raise TransientError("the pii scan carried no usable redacted_text")
+            redacted.append(text)
+        return redacted

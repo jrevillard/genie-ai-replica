@@ -1209,7 +1209,9 @@ def test_the_assembly_declares_the_web_source_when_the_flag_and_the_pair_are_set
     (``AGENT_WEB_SEARCH_ENABLED``) and the knob pair set, the run's toolset
     carries web_search beside the two document tools. The build is the
     mechanical shape (``partial(WebSearchToolSource.from_bundle, ...)``)
-    — the catalog's budgets arrive through the factory, not this site."""
+    — the catalog's budgets arrive through the factory, not this site.
+    The pack rides the same assembly: the deployment names the redaction
+    service (``PII_SERVICE_URL``), so the pack's tool is offered too."""
     model = _assembled_app(monkeypatch, tmp_path, web_pair=True)
     monkeypatch.setenv("AGENT_WEB_SEARCH_ENABLED", "1")
     with TestClient(app_module.app) as client:
@@ -1217,14 +1219,16 @@ def test_the_assembly_declares_the_web_source_when_the_flag_and_the_pair_are_set
 
     assert response.status_code == 200
     names = [definition["function"]["name"] for definition in model.requests[0]["tool_definitions"]]
-    assert names == ["search_knowledge", "read_source", "web_search"]
+    assert names == ["search_knowledge", "read_source", "web_search", "redact_text"]
 
 
 def test_the_shipped_posture_declares_no_web_source(tmp_path, monkeypatch):
     """The flag unset — the deployment declares NO web source, whatever the
     endpoints read. The ansible path renders the pii endpoint
     UNCONDITIONALLY, so a deployment holding one endpoint is not
-    half-wired: it simply never asked for web search."""
+    half-wired: it simply never asked for web search. The PACK rides that
+    endpoint: the deployment names the redaction service, so the pack's
+    tool is offered — the pack is a declared source, not a web one."""
     model = _assembled_app(monkeypatch, tmp_path, web_pair=False)
     monkeypatch.setenv("PII_SERVICE_URL", "http://pii-service:8000")
     monkeypatch.delenv("AGENT_SEARXNG_URL", raising=False)
@@ -1234,7 +1238,7 @@ def test_the_shipped_posture_declares_no_web_source(tmp_path, monkeypatch):
 
     assert response.status_code == 200
     names = [definition["function"]["name"] for definition in model.requests[0]["tool_definitions"]]
-    assert names == ["search_knowledge", "read_source"]
+    assert names == ["search_knowledge", "read_source", "redact_text"]
 
 
 def test_a_half_wired_web_pair_answers_503_naming_the_missing_knob(monkeypatch):

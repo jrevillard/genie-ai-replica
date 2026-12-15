@@ -80,6 +80,8 @@ from auth import (
 from capabilities.adapters.http.httpx import HttpxTransport
 from capabilities.adapters.vllm.vllm import VllmModelClient
 from capabilities.contract import CallerContext, RequestedScope
+from packs.pii.source import PiiToolSource
+from pipeline_registry import DECLARED_PIPELINES
 from skills_catalog import load_skills, skills_catalogue_text
 from tool_catalog import DeclaredSource, build_tool_source_factory, declarations_of, load_catalog, read_catalog_json
 from tracing import setup_tracing
@@ -253,6 +255,9 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
     # declares NO source (the ADR's empty-catalogue rule: no catalogue and
     # no tool). The catalogue text rides the activation tool's description
     # (tier 1); the served skills join the core's source (tier 2/3).
+    # The redaction service's URL: the pack's own knob read here, in the
+    # host — the pack reads no environment.
+    pii_url = str(env.get("PII_SERVICE_URL", "")).strip()
     skills_dir = str(env.get("AGENT_SKILLS_DIR", "")).strip()
     deployed_skills = load_skills(Path(skills_dir)) if skills_dir else ()
     skill_catalogue = skills_catalogue_text(deployed_skills)
@@ -316,6 +321,27 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
                     approval_capable=RunFilesystemToolSource.approval_capable,
                 ),
             )
+        # The pilot pack: the redaction service, reached as a pack. The
+        # deployment declares it with this ONE row — the pack carries its
+        # own port, adapter, source and catalog entries, so nothing else
+        # outside the pack changes. The row exists only when the
+        # deployment names the service: without the URL there is no
+        # service to reach, and a declared pack with no service would
+        # offer a tool nobody can call.
+        if pii_url:
+            sources = sources + (
+                DeclaredSource(
+                    source_id=PiiToolSource.source_id,
+                    served_tool_names=PiiToolSource.served_tool_names,
+                    build=partial(PiiToolSource.from_bundle, pii_url),
+                    egress_classes=PiiToolSource.egress_classes,
+                    server_scoped=PiiToolSource.server_scoped,
+                    approval_capable=PiiToolSource.approval_capable,
+                    # The pack's own catalog entries, in the document that
+                    # travels with it.
+                    catalog_path=PiiToolSource.catalog_path,
+                ),
+            )
         if deployed_skills:
             sources = sources + (
                 DeclaredSource(
@@ -363,6 +389,9 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
         # classes the source implements, whether it declares server-scoped
         # discovery, and whether it carries the approval fact.
         declarations=declarations_of(sources),
+        # A pack's own catalog entries, read beside the deployment's file:
+        # the documents merge into ONE list, one duplicate rule, one bound.
+        extra_documents=[source.catalog_path for source in sources if source.catalog_path is not None],
     )
     # The MCP source's bindings, resolved AFTER the loader's verdict: they
     # resolve the USABLE server-scoped entries against the discovery, so
@@ -419,6 +448,8 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
         # is not lazy — the lifespan resolves it at startup and /ready
         # refuses the deployment that names no runtime.
         runtime_factory=runtime_factory_from_env(env),
+        # The HOST's declared plans: the deployment's own mapping.
+        pipelines=DECLARED_PIPELINES,
     )
 
 

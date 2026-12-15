@@ -3202,6 +3202,7 @@ export default {
       },
       summary: '{clean} sin errores · {warnings} requieren revisión · {blockers} bloqueantes',
       summaryPartial: '{clean} sin errores · {warnings} requieren revisión · {blockers} bloqueantes — {clause}',
+      summaryIndexFailed: ' · {n} página(s) no se pudieron indexar',
       partialCauseNearDup:
         'el escaneo de duplicados cercanos fue parcial, por lo que pueden faltar duplicados cercanos',
       partialCauseLoad:

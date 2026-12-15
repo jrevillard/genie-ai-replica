@@ -3133,6 +3133,7 @@ export default {
       },
       summary: '{clean} erreo · {warnings} aikuj etale · {blockers} kabōjrak',
       summaryPartial: '{clean} erreo · {warnings} aikuj etale · {blockers} kabōjrak — {clause}',
+      summaryIndexFailed: ' · {n} peij ejjab maron in index',
       partialCauseNearDup: 'zeera kaŋ šiŋmaa ga duu kalkam žen — woo ga boori',
       partialCauseLoad: 'validation reportoo ti lale row woo ga boori, ny ny goll ny row lale koo',
       partialClauseBoth: '{load} as {nearDup}',

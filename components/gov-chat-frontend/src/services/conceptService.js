@@ -90,7 +90,8 @@ const conceptService = {
         `/okf/repos/${encodeURIComponent(repoId)}/concept-tree${qs}`,
         {},
         {
-          silent: true
+          // #2728: scoped to the 404/501 refusal this caller handles.
+          silentStatuses: [404, 501]
         }
       );
       return res && res.data ? res.data : { total: 0, offset: 0, limit: 200, concepts: [] };

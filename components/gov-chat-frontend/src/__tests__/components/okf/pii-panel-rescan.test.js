@@ -179,6 +179,23 @@ describe('OkfPiiOccurrences — Re-scan PERSISTS (2026-10-12)', () => {
     expect(err.text()).toContain('Route POST /pii-scan not found');
   });
 
+  it('reads a RAW axios-shaped 404 the same way (#2790)', async () => {
+    // Same answer, axios's own shape ({response: {status, data}}) instead of
+    // the httpService envelope. The shape knowledge lives in httpService;
+    // the panel sees the same 404 with the same server message.
+    repoOkfService.scanConceptPii.mockRejectedValue({
+      response: { status: 404, data: { error: 'NOT_FOUND', message: 'Route POST /pii-scan not found' } }
+    });
+    const w = mountPanel();
+    await settle(w);
+    await w.vm.rescan();
+    await settle(w);
+
+    const err = w.find('.okf-pii__error');
+    expect(err.exists()).toBe(true);
+    expect(err.text()).toContain('Route POST /pii-scan not found');
+  });
+
   it('a 400 (PII_SCAN_NOTHING_SCANNED) is surfaced, not swallowed', async () => {
     repoOkfService.scanConceptPii.mockRejectedValue({
       status: 400,

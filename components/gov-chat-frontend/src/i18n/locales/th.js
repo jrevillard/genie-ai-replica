@@ -3135,6 +3135,7 @@ export default {
       },
       summary: '{clean} รายการสมบูรณ์ · {warnings} รายการต้องตรวจทาน · {blockers} รายการติดขัด',
       summaryPartial: '{clean} รายการสมบูรณ์ · {warnings} รายการต้องตรวจทาน · {blockers} รายการติดขัด — {clause}',
+      summaryIndexFailed: ' · สร้างดัชนีไม่สำเร็จ {n} หน้า',
       partialCauseNearDup: 'การตรวจสอบรายการซ้ำบางส่วนทำได้ไม่ครบ จึงอาจมีรายการซ้ำบางส่วนหายไป',
       partialCauseLoad: 'รายงานอ่านเฉพาะบางแถวของที่เก็บข้อมูล ดังนั้นตัวเลขจึงครอบคลุมเฉพาะแถวเหล่านั้น',
       partialClauseBoth: '{load}; {nearDup}',

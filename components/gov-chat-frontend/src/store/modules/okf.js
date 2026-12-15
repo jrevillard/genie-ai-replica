@@ -31,6 +31,9 @@
 // #2432 — pure PII-verdict helpers. The scan-run horizon lives beside
 // PII_RESCAN_MAX_MS (one ceiling, one home); the getter consumes it.
 const { isPiiScanRunLive } = require('@/components/okf/piiReview');
+// #2790 — the rejection-shape helpers live in httpService (the module that
+// manufactures the envelope); resolved once, like the other pure helpers.
+const { httpErrorStatus, httpErrorBody } = require('@/services/httpService');
 
 const initialState = () => ({
   drafts: {},
@@ -807,8 +810,9 @@ const actions = {
     } catch (err) {
       // ONLY a 404 means 'no concepts yet' — every other failure (5xx,
       // network) must surface, not masquerade as empty placeholders
-      // (review !622 round 10, #78748).
-      const status = err && (err.status || (err.response && err.response.status));
+      // (review !622 round 10, #78748). The rejection's shape is
+      // httpService's knowledge, read through its one helper (#2790).
+      const status = httpErrorStatus(err);
       if (status === 404) {
         commit('setRepoMetrics', { repoId, metrics: null });
         return { ok: true, metrics: null };
@@ -853,8 +857,9 @@ const actions = {
       // Nothing persisted locally on failure — the optimistic upsertRepo above
       // runs only AFTER a successful PUT (the old comment claimed otherwise,
       // review !622 round 10, #78749). Pass the real status through so the UI
-      // can tell 'endpoint missing' from 'labels rejected'.
-      const status = err && (err.status || (err.response && err.response.status));
+      // can tell 'endpoint missing' from 'labels rejected' (the shape is
+      // httpService's, read through its helper, #2790).
+      const status = httpErrorStatus(err);
       return {
         ok: false,
         code: status === 404 ? 'NOT_READY' : 'LABELS_FAILED',
@@ -1103,11 +1108,11 @@ const actions = {
           // Only the controller's own "no such job yet" answer is the
           // transient "not visible yet" case: the typed DEDUP_JOB_NOT_FOUND
           // 404. Any other failure — a 404 for a missing route or a
-          // misroute, a 500 — ends the scan at once. Both error shapes are
-          // read: the httpService envelope (`status` / `data`) and axios's
-          // own error (`response.status` / `response.data`).
-          const status = err?.status || err?.response?.status;
-          const body = err?.data || err?.response?.data;
+          // misroute, a 500 — ends the scan at once. The rejection's shape
+          // (httpService envelope or raw axios error) is httpService's
+          // knowledge, read through its one helper (#2790).
+          const status = httpErrorStatus(err);
+          const body = httpErrorBody(err);
           if (status !== 404 || !body || body.error !== 'DEDUP_JOB_NOT_FOUND') throw err;
           continue;
         }

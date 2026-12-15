@@ -1214,6 +1214,8 @@ def test_the_assembly_declares_the_web_source_when_the_flag_and_the_pair_are_set
     service (``PII_SERVICE_URL``), so the pack's tool is offered too."""
     model = _assembled_app(monkeypatch, tmp_path, web_pair=True)
     monkeypatch.setenv("AGENT_WEB_SEARCH_ENABLED", "1")
+    monkeypatch.delenv("OKF_ENABLED", raising=False)
+    monkeypatch.delenv("PII_SERVICE_ENABLED", raising=False)
     with TestClient(app_module.app) as client:
         response = client.post("/v1/runs", json=BODY)
 

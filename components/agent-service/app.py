@@ -268,7 +268,9 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
     # agent only with the web-search sub-tier (#2772 carries the OKF-pillar
     # half there). The sidecar's flag wins when it is SET — that is the
     # operator's word about whether the service is THERE, against every
-    # other signal.
+    # other signal. The flag arrives on the Compose and Ansible surfaces;
+    # the chart renders no such row, so the fallback (the two consumer
+    # flags) is the chart's own reading until #2772 lands.
     pii_url = str(env.get("PII_SERVICE_URL", "")).strip()
     sidecar_enabled = str(env.get("PII_SERVICE_ENABLED", "")).strip()
     if sidecar_enabled:

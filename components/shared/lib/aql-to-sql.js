@@ -289,9 +289,14 @@ class AqlToSqlTranslator {
           }
         }
         const extraFilters = filterParts.map((f) => this._translateExpression(f));
-        const whereClause = extraFilters.length ? ` AND ${extraFilters.join(' AND ')}` : '';
+        // Every filter the traversal ANDs - the outer FILTER first - is
+        // joined parenthesized: a bare join would let an OR inside one
+        // filter leak into the next (AND binds tighter) and select
+        // different rows (#2672). With no extra filter the outer filter
+        // keeps its own shape.
+        const whereSql = this._whereSql([filter1, ...extraFilters]);
         const returnProcessed = this._translateReturnProjection(ret);
-        const finalSql = `SELECT ${returnProcessed} FROM ${edgeColl} AS ${edgeVar} JOIN ${docColl} AS ${docVar} ON ${docVar}._id = ${edgeVar}._${direction} WHERE ${filter1}${whereClause}${sortClause}${limitClause}`;
+        const finalSql = `SELECT ${returnProcessed} FROM ${edgeColl} AS ${edgeVar} JOIN ${docColl} AS ${docVar} ON ${docVar}._id = ${edgeVar}._${direction}${whereSql}${sortClause}${limitClause}`;
         logger.debug(`[AQL_TRANSLATE_NESTED_FOR] Translated to: ${finalSql}`);
         return { sql: finalSql, params, type: 'select' };
       }
@@ -775,15 +780,11 @@ class AqlToSqlTranslator {
     if (match) {
       const varName = match[1];
       const coll = match[2];
-      // The loop variable's prefix is stripped from the filter - but NOT
-      // from inside a string literal: a literal that holds the prefix
-      // (`u.name == 'u.x'`) is a VALUE, and rewriting it would make the
-      // DELETE match the wrong rows.
-      const filters = this._replaceOutsideLiterals(
-        this._translateExpression(match[3]),
-        new RegExp(`${escapeRegExp(varName)}\\.`, 'gi'), // nosemgrep: eslint.detect-non-literal-regexp
-        () => ''
-      );
+      // The loop variable's prefix is stripped from the filter; the
+      // strip's rules (a literal keeps what it holds, the strip is
+      // word-bounded) live on the helper. The case-insensitive flag
+      // predates the helper (#2756 owns unifying the case axis).
+      const filters = this._stripVarPrefix(this._translateExpression(match[3]), varName, 'gi');
       let finalSql = `DELETE FROM ${coll} WHERE ${filters}`;
       if (match[4] === 'OLD') {
         finalSql += ' RETURN BEFORE';
@@ -1093,13 +1094,8 @@ class AqlToSqlTranslator {
         if (match) {
           const removeColl = match[2];
           finalSql = `DELETE FROM ${removeColl}` + finalSql.replace(` FROM ${coll} LET ${varName} = @this`, '');
-          // The same prefix strip as the UPDATE branch, and with the same
-          // rule: a string literal keeps the prefix it holds.
-          finalSql = this._replaceOutsideLiterals(
-            finalSql,
-            new RegExp(`${escapeRegExp(varName)}\\.`, 'g'), // nosemgrep: eslint.detect-non-literal-regexp
-            () => ''
-          );
+          // The same prefix strip as the UPDATE branch (#2668).
+          finalSql = this._stripVarPrefix(finalSql, varName, 'g');
           type = 'delete';
         }
       }
@@ -1117,10 +1113,10 @@ class AqlToSqlTranslator {
       // review).
       if (returnWhereAfterLimit) this._refuseClauseAfterLimit('FILTER');
       const allFilters = updateParts.filters.concat(updateReturnPlan.extraFilters);
-      finalSql = this._replaceOutsideLiterals(
+      finalSql = this._stripVarPrefix(
         `UPDATE ${updateParts.collection} SET ${updateParts.setSql}${this._whereSql(allFilters)}${updateParts.tail}${updateReturnPlan.returnSql}`,
-        new RegExp(`(?<![\\w.])${escapeRegExp(varName)}\\.`, 'g'), // nosemgrep: eslint.detect-non-literal-regexp
-        () => ''
+        varName,
+        'g'
       );
       logger.debug(`[AQL_TRANSLATE_CORE_FOR_LOOP] Translated to: ${finalSql}`);
       return { sql: finalSql, params, type };
@@ -1175,13 +1171,39 @@ class AqlToSqlTranslator {
    * collection of an UPDATE ('IN users WHERE … WHERE …'), in order. A
    * `WHERE` inside a literal or glued to an attribute is content: the
    * file's one clause scanner decides. An OPTIONS inside any of them is
-   * refused (it cannot be expressed).
+   * refused (it cannot be expressed), and so is an OPTIONS written
+   * between the collection and the first WHERE, or with no WHERE at all:
+   * it changes how the write behaves (ignoreErrors, keepNull), the SQL
+   * form carries no OPTIONS, and dropping it silently would change the
+   * write's meaning (#2671).
    *
    * @param {string} text - the text after the collection
    * @returns {string[]} the WHERE expressions, possibly empty
    */
   _trailingWheres(text) {
-    return this._splitClauses(text, ['WHERE'])
+    // The leading-OPTIONS scan stays OUT of the WHERE gathering's
+    // keywords: OPTIONS must not become a boundary of this split, or a
+    // WHERE body that OPENS with the attribute `options`
+    // (`WHERE options == 1`) would be split at the attribute and lose the
+    // filter. Inside a WHERE body, _whereExpression keeps the operand
+    // reading and refuses a real OPTIONS clause there. The text before
+    // the first WHERE is the split's first segment (the whole text when
+    // no WHERE follows): that region is no expression, so a
+    // whitespace-delimited `options` at its head is itself an OPTIONS
+    // keyword segment (index 1, refused) and only glue-attached text
+    // (`usersoptions`) stays in segment 0 - every OPTIONS segment after
+    // it is the clause, bare or not, because dropping it silently is the
+    // defect this scan closes (#2671). The `i > 0` guard mirrors the
+    // sibling scan in _whereExpression: segment 0 is the pre-keyword
+    // text, never a judged clause.
+    const wheres = this._splitClauses(text, ['WHERE']);
+    const leadingSegments = this._splitClauses(wheres[0].content, ['OPTIONS']);
+    if (leadingSegments.some((segment, i) => i > 0 && segment.keyword === 'OPTIONS')) {
+      throw new AqlUnsupportedShapeError(
+        'An OPTIONS clause after an UPDATE target collection cannot be expressed in the SQL form.'
+      );
+    }
+    return wheres
       .filter((segment) => segment.keyword === 'WHERE')
       .map((segment) => this._whereExpression(segment.content))
       .filter((expr) => expr !== '');
@@ -1219,15 +1241,14 @@ class AqlToSqlTranslator {
     // and an EMPTY segment counts only when the text before it expects a
     // complete expression next (it does not end with an operator or a
     // conjunction: `a == options` and `AND options` are operands,
-    // `a == 1 OPTIONS` is the clause).
+    // `a == 1 OPTIONS` is the clause). The leading-OPTIONS scan of
+    // _trailingWheres deliberately does NOT share this predicate: its
+    // region is no expression, so there every OPTIONS segment is the
+    // clause.
     const options = this._splitClauses(body, ['OPTIONS']);
     const isOptionsClause = (segment, index) =>
       /^\s*\{/.test(segment.content) ||
       /^\s*:\w+\s*$/.test(segment.content) ||
-      // An EMPTY segment is a clause only after a COMPLETE expression: a
-      // body that starts with `options`, or one whose previous text ends
-      // with an operator or a conjunction (`a == options`, `AND options`),
-      // names the attribute.
       (/^\s*$/.test(segment.content) &&
         options[index - 1].content.trim() !== '' &&
         !/(==|!=|<=|>=|<|>|=|,|\(|\+|-|\*|\/|&&|\|\||!|\?|:|\bAND|\bOR|\bNOT|\bIN|\bXOR|\bLIKE|\bMOD)\s*$/i.test(
@@ -1400,6 +1421,31 @@ class AqlToSqlTranslator {
       }
     }
     return null;
+  }
+
+  /**
+   * Strip the loop variable's prefix (`u.`) from a statement or filter.
+   * The strip is word-bounded: the prefix only when it starts a token of
+   * its own, never inside an attribute name that ENDS in the variable's
+   * name (`menu.` holds `u.` at its third character, and stripping there
+   * corrupts it, #2668). A string literal keeps the prefix it holds: the
+   * prefix inside a literal is a VALUE, and rewriting it would make the
+   * statement match the wrong rows.
+   *
+   * @param {string} text - the statement or filter to rewrite
+   * @param {string} varName - the loop variable's name
+   * @param {string} flags - the regex flags; one site strips
+   *   case-insensitively ('gi') where the flag predates this helper
+   *   (#2756 owns unifying the case axis), the write paths strip
+   *   case-sensitively ('g')
+   * @returns {string} the rewritten text
+   */
+  _stripVarPrefix(text, varName, flags) {
+    return this._replaceOutsideLiterals(
+      text,
+      new RegExp(`(?<![\\w.])${escapeRegExp(varName)}\\.`, flags), // nosemgrep: eslint.detect-non-literal-regexp
+      () => ''
+    );
   }
 
   /**

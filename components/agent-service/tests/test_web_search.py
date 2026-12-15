@@ -20,8 +20,8 @@ from agent.registry import build_registry
 from agent.sources import WEB_SEARCH_DEFINITION, ToolSourceContext, WebSearchToolSource
 from agent.taint import scan_tool_result
 from agent.verification import RetrievalLedger, retrieved_texts
-from capabilities.adapters.httpx import TransportTimeoutError
-from capabilities.adapters.web_search import WebSearchAdapter
+from capabilities.adapters.http.httpx import TransportTimeoutError
+from capabilities.adapters.web_search.web_search import WebSearchAdapter
 from capabilities.contract import (
     WEB_SEARCH_SOURCE,
     CallerContext,

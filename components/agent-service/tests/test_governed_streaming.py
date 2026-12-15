@@ -309,7 +309,7 @@ def test_a_failed_stream_ends_in_the_run_error_never_a_text_terminal():
             if turn.content:
                 if on_delta is not None:
                     on_delta(turn.content[:5])
-                from capabilities.adapters.vllm import VllmTransientError
+                from capabilities.adapters.vllm.vllm import VllmTransientError
 
                 raise VllmTransientError("the generation stream carried an error: engine died mid-generation")
             return turn

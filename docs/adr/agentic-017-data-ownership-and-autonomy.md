@@ -355,6 +355,15 @@ inside it. The refusal covers the OUTAGE synthesis (the upstream
 unreachable, a garbled body). The 403 synthesis — the caller holds no okf
 scope — stays a by-design default, because for such a caller the legacy
 corpus IS the correct posture; the gap that leaves is recorded as #2682.
+*Revised 2026-12-14 (#2682):* the `parked` synthesis (`OKF_ENABLED=0`)
+stays a by-design READABLE default on the same terms: the deployment runs
+no OKF tier at all, so its legacy corpus IS its corpus, and the legacy
+answer names the deployment's real posture, not an unreadable one. Folding
+`parked` — or the 403 synthesis — into the unreadable-posture set would
+refuse every agent run on a parked deployment, and every scope-less
+caller's run on a `hybrid` one; only the outage synthesis is refused on
+the agent path. The two syntheses stay readable by design, pinned by the
+retrieval-config and fan-out tests.
 
 **D16 — The resumed segment links to its origin.** The resumed run's fresh `queries`
 doc carries `resumed_from: <origin queryId>` (additive). The second doc is legitimate

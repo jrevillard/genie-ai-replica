@@ -6,7 +6,7 @@ lost lease is observable through, and the refusal.
 The pool lives in the agent's own store (ADR-017 D7: the slot pool is a
 conditional-write collection the deployment's migrate tier provisions), so
 its implementation is a leaf adapter
-(``capabilities/adapters/lane.py``). What the core needs is the shape it
+(``capabilities/adapters/arangodb/lane.py``). What the core needs is the shape it
 exchanges — one slot for the duration of the run, a claim handle whose
 loss the run can observe, and the typed refusal it answers.
 """

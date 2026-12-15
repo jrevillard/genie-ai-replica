@@ -77,8 +77,8 @@ from auth import (
     caller_tenant_from_claims,
     require_run_caller,
 )
-from capabilities.adapters.httpx import HttpxTransport
-from capabilities.adapters.vllm import VllmModelClient
+from capabilities.adapters.http.httpx import HttpxTransport
+from capabilities.adapters.vllm.vllm import VllmModelClient
 from capabilities.contract import CallerContext, RequestedScope
 from skills_catalog import load_skills, skills_catalogue_text
 from tool_catalog import DeclaredSource, build_tool_source_factory, load_catalog, read_catalog_json

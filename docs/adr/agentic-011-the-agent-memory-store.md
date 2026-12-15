@@ -101,7 +101,7 @@ semantic memory, written by the service and read back as untrusted, scope-filter
 
 3. **The core stays storage-free.** The store is reached through a port declared in the
    capabilities layer (`capabilities/memory.py`, a `typing.Protocol`), and its implementation
-   lives in the leaves (`capabilities/adapters/memory.py`). The architecture test's forbidden
+   lives in the leaves (`capabilities/adapters/arangodb/memory.py`). The architecture test's forbidden
    imports in the core (`arango`, `sqlite3`, `redis`, …) already bind this: **no rule changes**.
 
 4. **The model is episodic + semantic. There is no procedural layer.**

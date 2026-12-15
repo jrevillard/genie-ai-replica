@@ -370,14 +370,14 @@ const testSuite = [
     // The inner loop's clauses are the global ORDER BY/LIMIT - see the nested-FOR
     // semantics note at the top of this file.
     aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.userId == 'user-1' LIMIT 1 RETURN { query: q, relationship: { responseType: edge.responseType, confidenceScore: edge.confidenceScore, createdAt: edge.createdAt } }`,
-    expectedSql: `SELECT q AS query, {"responseType": edge.responseType, "confidenceScore": edge.confidenceScore, "createdAt": edge.createdAt} AS relationship FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND q.userId == 'user-1' LIMIT 1`
+    expectedSql: `SELECT q AS query, {"responseType": edge.responseType, "confidenceScore": edge.confidenceScore, "createdAt": edge.createdAt} AS relationship FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE (edge._to == 'messages/abc') AND (q.userId == 'user-1') LIMIT 1`
   },
   {
     description: '[CHS-23b2] findOriginatingQuery projection without the inner LIMIT (#2529)',
     // The [CHS-23b] shape without its inner LIMIT: the nested RETURN
     // object is projected as an ArcadeDB map literal aliased to its key.
     aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.userId == 'user-1' RETURN { query: q, relationship: { responseType: edge.responseType, confidenceScore: edge.confidenceScore, createdAt: edge.createdAt } }`,
-    expectedSql: `SELECT q AS query, {"responseType": edge.responseType, "confidenceScore": edge.confidenceScore, "createdAt": edge.createdAt} AS relationship FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND q.userId == 'user-1'`
+    expectedSql: `SELECT q AS query, {"responseType": edge.responseType, "confidenceScore": edge.confidenceScore, "createdAt": edge.createdAt} AS relationship FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE (edge._to == 'messages/abc') AND (q.userId == 'user-1')`
   },
   {
     description: '[CHS-23c] nested FOR post-join FILTER only (#2445)',
@@ -385,7 +385,7 @@ const testSuite = [
     // clause, never concatenated verbatim ("AND  FILTER ..." was the #2445
     // defect — an inert or invalid filter).
     aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.userId == 'user-1' RETURN q.userId`,
-    expectedSql: `SELECT q.userId FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND q.userId == 'user-1'`
+    expectedSql: `SELECT q.userId FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE (edge._to == 'messages/abc') AND (q.userId == 'user-1')`
   },
   {
     description: '[CHS-23d] nested FOR trailing LIMIT carried to SQL (#2445)',
@@ -415,7 +415,7 @@ const testSuite = [
     // A filter value that happens to end in "LIMIT 1" is string content,
     // not a clause: the trailing-LIMIT extraction must not split it.
     aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.text == 'please LIMIT 1' RETURN q`,
-    expectedSql: `SELECT q FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND q.text == 'please LIMIT 1'`
+    expectedSql: `SELECT q FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE (edge._to == 'messages/abc') AND (q.text == 'please LIMIT 1')`
   },
   {
     description: '[CHS-23h] RETURN object string value keeps its comma (#2445 review)',
@@ -430,7 +430,7 @@ const testSuite = [
     // capture restriction (the WHERE ate the string, LIMIT ate the pair) —
     // the real regression guard for the numeric/bind-only capture.
     aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.text == 'say LIMIT 2, 5' RETURN q`,
-    expectedSql: `SELECT q FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND q.text == 'say LIMIT 2, 5'`
+    expectedSql: `SELECT q FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE (edge._to == 'messages/abc') AND (q.text == 'say LIMIT 2, 5')`
   },
   {
     description: '[CHS-24] linkQueryToConversation existing link check',
@@ -450,7 +450,7 @@ const testSuite = [
   {
     description: '[CHS-27] searchConversations - REFINED',
     aql: `FOR edge IN userConversations FILTER edge._from == 'users/123' FOR conv IN conversations FILTER conv._id == edge._to AND LIKE(LOWER(conv.title), "%term%") RETURN { conversation: conv }`,
-    expectedSql: `SELECT conv AS conversation FROM userConversations AS edge JOIN conversations AS conv ON conv._id = edge._to WHERE edge._from == 'users/123' AND like(lower(conv.title), "%term%")`
+    expectedSql: `SELECT conv AS conversation FROM userConversations AS edge JOIN conversations AS conv ON conv._id = edge._to WHERE (edge._from == 'users/123') AND (like(lower(conv.title), "%term%"))`
   },
   {
     description: '[CHS-28] getUserConversationStats - REFINED',
@@ -460,7 +460,7 @@ const testSuite = [
   {
     description: '[CHS-29] getRecentConversations - REFINED',
     aql: `FOR edge IN userConversations FILTER edge._from == 'users/123' FOR conv IN conversations FILTER conv._id == edge._to AND conv.isArchived == false SORT conv.updated DESC LIMIT 5 RETURN conv`,
-    expectedSql: `SELECT conv FROM userConversations AS edge JOIN conversations AS conv ON conv._id = edge._to WHERE edge._from == 'users/123' AND conv.isArchived == false ORDER BY conv.updated DESC LIMIT 5`
+    expectedSql: `SELECT conv FROM userConversations AS edge JOIN conversations AS conv ON conv._id = edge._to WHERE (edge._from == 'users/123') AND (conv.isArchived == false) ORDER BY conv.updated DESC LIMIT 5`
   },
   {
     description: '[CHS-30] getFolder conversations - REFINED',
@@ -542,7 +542,7 @@ const testSuite = [
   {
     description: '[CHS-45] searchFolders - REFINED',
     aql: `FOR edge IN userFolders FILTER edge._from == 'users/123' FOR folder IN folders FILTER folder._id == edge._to AND LIKE(LOWER(folder.name), "%term%") RETURN folder`,
-    expectedSql: `SELECT folder FROM userFolders AS edge JOIN folders AS folder ON folder._id = edge._to WHERE edge._from == 'users/123' AND like(lower(folder.name), "%term%")`
+    expectedSql: `SELECT folder FROM userFolders AS edge JOIN folders AS folder ON folder._id = edge._to WHERE (edge._from == 'users/123') AND (like(lower(folder.name), "%term%"))`
   },
   {
     description: '[CHS-46] moveConversation convo permission',
@@ -596,7 +596,7 @@ const testSuite = [
     // The inner loop's clauses are the global ORDER BY/LIMIT - see the nested-FOR
     // semantics note at the top of this file.
     aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.userId == 'u1' SORT q.created DESC LIMIT 1 RETURN q`,
-    expectedSql: `SELECT q FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND q.userId == 'u1' ORDER BY q.created DESC LIMIT 1`
+    expectedSql: `SELECT q FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE (edge._to == 'messages/abc') AND (q.userId == 'u1') ORDER BY q.created DESC LIMIT 1`
   },
   {
     description: '[#2511-2] nested FOR SORT without a trailing LIMIT (#2511, confirmed by #2529)',
@@ -604,14 +604,14 @@ const testSuite = [
     // to leave the WHERE. The inner loop's clauses are the global ORDER BY/LIMIT -
     // semantics note at the top of this file.
     aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.userId == 'u1' SORT q.created DESC RETURN q`,
-    expectedSql: `SELECT q FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND q.userId == 'u1' ORDER BY q.created DESC`
+    expectedSql: `SELECT q FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE (edge._to == 'messages/abc') AND (q.userId == 'u1') ORDER BY q.created DESC`
   },
   {
     description: '[#2511-3] SORT inside a string literal stays a literal',
     // The clause split is quote-aware: a keyword inside a literal is
     // content, never a clause boundary.
     aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.text == 'SORT 1' RETURN q`,
-    expectedSql: `SELECT q FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND q.text == 'SORT 1'`
+    expectedSql: `SELECT q FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE (edge._to == 'messages/abc') AND (q.text == 'SORT 1')`
   },
   {
     description: '[#2515-1] bare RETURN projects a nested object and a quoted comma',
@@ -656,7 +656,7 @@ const testSuite = [
     // before #2529 made the shape a refusal case ([#2529-3]); the
     // attribute pin lives on in the SORT-less shape below.
     aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.limit == 3 RETURN q`,
-    expectedSql: `SELECT q FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND q.limit == 3`
+    expectedSql: `SELECT q FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE (edge._to == 'messages/abc') AND (q.limit == 3)`
   },
   {
     description: '[#2515-6] a DISTINCT projection projects the payload',
@@ -860,7 +860,7 @@ const testSuite = [
     // joined stream's ORDER BY. The inner loop's clauses are the global ORDER BY/LIMIT -
     // semantics note at the top of this file.
     aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.limit == 3 SORT q.created DESC RETURN q`,
-    expectedSql: `SELECT q FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND q.limit == 3 ORDER BY q.created DESC`
+    expectedSql: `SELECT q FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE (edge._to == 'messages/abc') AND (q.limit == 3) ORDER BY q.created DESC`
   },
   {
     description: '[#2529-4] a nested-FOR inner LIMIT whose operand is not numeric is filter content, not a refusal',
@@ -868,7 +868,7 @@ const testSuite = [
     // (#2445 review): it must stay in the WHERE text, never become a
     // clause - and never trip the #2529 refusal either.
     aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.text == 'abc LIMIT 1' RETURN q`,
-    expectedSql: `SELECT q FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND q.text == 'abc LIMIT 1'`
+    expectedSql: `SELECT q FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE (edge._to == 'messages/abc') AND (q.text == 'abc LIMIT 1')`
   },
   {
     description: '[#2530-1] a clause keyword inside a literal is not a clause (#2530)',
@@ -1281,6 +1281,86 @@ const testSuite = [
     description: '[#2577-23] two WHEREs after the UPDATE target are both kept (#2577)',
     aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users WHERE u.a == 1 WHERE u.b == 2`,
     expectedSql: `UPDATE users SET x = 1 WHERE (a == 1) AND (b == 2)`
+  },
+  {
+    description: '[#2667] a LET before an UPDATE is refused, not glued into the statement (#2667)',
+    // The WITH clause the LET builds must never land in front of the
+    // UPDATE the loop rewrites: the statement used to glue them into one
+    // invalid SQL line. The LET-in-UPDATE refusal (#2577 review) closes
+    // it - this case pins the refusal.
+    aql: `FOR u IN users LET x = 1 UPDATE u WITH { a: x } IN users`,
+    expectedError: 'A LET clause in an UPDATE statement',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description:
+      '[#2668] the UPDATE prefix strip is word-bounded: an attribute ending in the variable name survives (#2668)',
+    // `menu.` contains `u.` at its third character; an unbounded strip
+    // corrupted it into `mena`.
+    aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users WHERE menu.a == 1`,
+    expectedSql: `UPDATE users SET x = 1 WHERE menu.a == 1`
+  },
+  {
+    description: '[#2668] the REMOVE prefix strip is word-bounded too (#2668)',
+    aql: `FOR u IN users FILTER menu.a == 1 REMOVE u IN users`,
+    expectedSql: `DELETE FROM users WHERE menu.a == 1`
+  },
+  {
+    description: '[#2668] the REMOVE strip never rewrites a literal that holds the prefix (#2668)',
+    aql: `FOR u IN users FILTER u.a == 'u.x' REMOVE u IN users`,
+    expectedSql: `DELETE FROM users WHERE a == 'u.x'`
+  },
+  {
+    description: '[#2671] an OPTIONS before a trailing WHERE is refused, and the WHERE is never silently lost (#2671)',
+    // The WHERE is gathered today, but the OPTIONS between the target
+    // collection and the WHERE was dropped without a word - it changes
+    // how the write behaves (ignoreErrors, keepNull).
+    aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users OPTIONS { ignoreErrors: true } WHERE u.a == 1`,
+    expectedError: 'OPTIONS clause after an UPDATE target',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2671] an OPTIONS after the target collection with no WHERE is refused too (#2671)',
+    aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users OPTIONS { ignoreErrors: true }`,
+    expectedError: 'OPTIONS clause after an UPDATE target',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2671] a WHERE right after the UPDATE target is still gathered (#2671)',
+    aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users WHERE u.a == 1`,
+    expectedSql: `UPDATE users SET x = 1 WHERE a == 1`
+  },
+  {
+    description: '[#2671] a bare OPTIONS with no body is refused, not dropped (#2671 global review)',
+    // The leading region is no expression: an OPTIONS keyword there is
+    // the clause whatever follows it, and dropping it silently would let
+    // the write proceed without it.
+    aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users OPTIONS`,
+    expectedError: 'OPTIONS clause after an UPDATE target',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2671] an OPTIONS whose body is not an object is refused too (#2671 global review)',
+    aql: `FOR u IN users UPDATE u WITH { x: 1 } IN users OPTIONS ignoreErrors`,
+    expectedError: 'OPTIONS clause after an UPDATE target',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2672] the nested-FOR filters are parenthesized before the AND join (#2672)',
+    // A bare AND join let an OR inside one filter leak into the next
+    // (AND binds tighter): `a OR b AND c` is not `(a OR b) AND c`.
+    aql: `FOR q IN queries FILTER q.x == 1 OR q.y == 2 FOR d IN documents FILTER d._id == q._to FILTER d.c == 3 RETURN { _id: d._id }`,
+    expectedSql: `SELECT d._id AS _id FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE (q.x == 1 OR q.y == 2) AND (d.c == 3)`
+  },
+  {
+    description: '[#2672] a nested FOR with no extra filter keeps the outer filter unparenthesized (#2672)',
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to RETURN d._id`,
+    expectedSql: `SELECT d._id FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE q.x == 1`
   },
   {
     description: '[#2581-10] a LET after a LIMIT is hoisted, not refused (#2581)',

@@ -251,13 +251,16 @@ def _cost_counters(record: dict | None) -> dict:
     return counters
 
 
-def _abstention_fact(row) -> bool | None:
+def abstention_fact(row) -> bool | None:
     """Whether the row records an abstention: True (it abstained), False (it
     did not) or None (the row records no abstention fact at all).
 
     The fact is read from the row's own mechanical fields — never inferred
     from the answer text: an abstention the run did not record is absent, not
-    guessed.
+    guessed. One PUBLIC predicate for every reader of the fact (the terminal
+    states here, the E02 surfaces and the gains census), so the readers
+    cannot drift apart — the same one-predicate home ``is_driver_refusal``
+    is for the refusal flag.
     """
     if not isinstance(row, dict):
         return None
@@ -392,7 +395,7 @@ def _terminal_state(row) -> TerminalState:
         # of its own — never an answered execution, so CM-3 and CM-2 read the
         # same case the same way. A failing row keeps the failure family: an
         # abstention fact beside an error is not what the run died of.
-        if status == "ok" and _abstention_fact(row) is True:
+        if status == "ok" and abstention_fact(row) is True:
             return TerminalState("abstained", "abstained", True, None, False)
         if status == "ok":
             return TerminalState(OUTCOME_ANSWERED, None, True, None, True)
@@ -601,7 +604,7 @@ def _build_cm2(candidate_rows: dict, correctness_ledger: dict | None, ledger_sha
         case_rows_of.setdefault(base_case_id(row_id), []).append(row)
     for case_id in correct_ids:
         case_rows = case_rows_of.get(case_id) or []
-        facts = [_abstention_fact(row) for row in case_rows]
+        facts = [abstention_fact(row) for row in case_rows]
         if not case_rows or any(fact is None for fact in facts):
             unrecorded.append(case_id)
         elif any(facts):

@@ -14,7 +14,7 @@ import asyncio
 
 import pytest
 
-from retrieval_service.adapters.arango_corpus import ArangoCorpusAdapter, build_aql_filter_clause
+from retrieval_service.adapters.arangodb.arango_corpus import ArangoCorpusAdapter, build_aql_filter_clause
 from retrieval_service.ports import RetrievedChunk
 from tests.conftest import resolved_identity
 
@@ -263,7 +263,7 @@ def test_good_spec_cached_then_re_read_after_ttl(monkeypatch):
     view_calls = [c for c in db.calls if c[0].startswith("VIEW:")]
     assert len(view_calls) == 1  # TTL cache absorbed the second check
     # Time travel past the TTL -> the spec is re-read.
-    import retrieval_service.adapters.arango_corpus as corpus
+    import retrieval_service.adapters.arangodb.arango_corpus as corpus
 
     monkeypatch.setattr(corpus, "BM25_VIEW_SPEC_RECHECK_TTL_S", -1)
     asyncio.run(adapter.check_bm25_view("GRAPH"))

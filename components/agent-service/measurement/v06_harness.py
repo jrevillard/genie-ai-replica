@@ -61,8 +61,8 @@ from agent.governance import governed_run
 from agent.loop import AgentLoop
 from agent.registry import ToolDefinition, ToolRegistry
 from agent.runtime import build_run_inputs
-from capabilities.adapters.httpx import HttpxTransport
-from capabilities.adapters.vllm import VllmModelClient
+from capabilities.adapters.http.httpx import HttpxTransport
+from capabilities.adapters.vllm.vllm import VllmModelClient
 from capabilities.model import (
     RECORDED_SAMPLING_PARAMS,
     VllmModelConfig,

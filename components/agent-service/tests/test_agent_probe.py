@@ -41,7 +41,7 @@ from agent.runtime import (
     OUTCOME_CANCELLED,
     OUTCOME_ERROR,
 )
-from capabilities.adapters.vllm import VllmModelClient, VllmTransientError
+from capabilities.adapters.vllm.vllm import VllmModelClient, VllmTransientError
 from capabilities.contract import CallerContext, QueryPreparationStatus
 from capabilities.model import ModelTurn, ToolCallRequest
 from measurement.probe import (
@@ -328,7 +328,7 @@ def test_complete_rides_the_json_object_format_when_the_caller_asks_for_it():
 )
 def test_complete_accepts_the_numeric_forms_proxies_serve_for_usage(served, expected):
     # The stance and the sane cap are `_usage_field`'s
-    # (capabilities/adapters/vllm.py): this table pins each accepted and
+    # (capabilities/adapters/vllm/vllm.py): this table pins each accepted and
     # each rejected shape through the real complete() path.
     transport = _transport((200, _chat_body(content="a", usage=served)))
     client = VllmModelClient(verifier_config(), transport=transport)

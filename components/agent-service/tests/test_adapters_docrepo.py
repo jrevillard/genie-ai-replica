@@ -15,7 +15,7 @@ import asyncio
 import pytest
 from conftest import FakeTransport
 
-from capabilities.adapters.docrepo import DocRepoAdapter
+from capabilities.adapters.docrepo.docrepo import DocRepoAdapter
 from capabilities.contract import TransientError
 
 

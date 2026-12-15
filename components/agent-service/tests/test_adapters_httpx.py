@@ -13,7 +13,7 @@ import asyncio
 import httpx
 import pytest
 
-from capabilities.adapters.httpx import HttpxTransport, TransportTimeoutError
+from capabilities.adapters.http.httpx import HttpxTransport, TransportTimeoutError
 
 
 class _RaisingClient:

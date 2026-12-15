@@ -22,7 +22,7 @@ import httpx
 import pytest
 
 from agent.events import MESSAGE_TRUNCATION
-from capabilities.adapters.vllm import VllmModelClient, VllmTransientError
+from capabilities.adapters.vllm.vllm import VllmModelClient, VllmTransientError
 from capabilities.model import TransportStreamStatusError, VllmModelConfig
 
 
@@ -444,7 +444,7 @@ def test_streamed_transport_failures_classify_like_the_whole_body_path(failure):
 # ---------------------------------------------------------------------
 
 
-_VLLM_LOGGER = "capabilities.adapters.vllm"
+_VLLM_LOGGER = "capabilities.adapters.vllm.vllm"
 
 # CPython refuses to convert an integer literal of more than this many
 # digits (3.11 and later: sys.get_int_max_str_digits(), 4 300 by

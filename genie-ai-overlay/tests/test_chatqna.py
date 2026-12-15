@@ -3358,6 +3358,32 @@ class TestHandleRequestAuth:
         assert "Token validation failed" in str(exc_info.value.detail)
 
     @pytest.mark.asyncio
+    async def test_jwks_unavailable_raises_503(self):
+        """#2708: the route maps the validator's typed JwksUnavailableError
+        to 503 'Authentication provider unavailable' — an IdP outage is
+        never the 401 that logs the user out. The conftest mock stands in
+        for the TOP-LEVEL keycloak_token_validator module, so the route's
+        bound JwksUnavailableError is a mock attribute: the test injects the
+        REAL exception class (the chatqna package module's) alongside the
+        raising validate_token — importing the module normally would not
+        exercise the production binding."""
+        from chatqna.keycloak_token_validator import JwksUnavailableError as RealJwksUnavailableError
+
+        svc = create_chatqna_service()
+        req = create_mock_request(data={}, headers={"Authorization": "Bearer valid.token.realm.down"})
+        with (
+            patch(
+                "chatqna.genieai_chatqna.validate_token",
+                new=AsyncMock(side_effect=RealJwksUnavailableError("keycloak unreachable")),
+            ),
+            patch("chatqna.genieai_chatqna.JwksUnavailableError", RealJwksUnavailableError),
+            pytest.raises(HTTPException) as exc_info,
+        ):
+            await svc.handle_request(req)
+        assert exc_info.value.status_code == 503
+        assert "Authentication provider unavailable" in str(exc_info.value.detail)
+
+    @pytest.mark.asyncio
     async def test_bearer_scheme_is_case_insensitive(self):
         """RFC 7235 §2.1: auth-scheme is case-insensitive — ``bearer`` works.
 

@@ -21,7 +21,7 @@ import json
 import logging
 import math
 
-from capabilities.adapters.httpx import TransportStreamStatusError
+from capabilities.adapters.http.httpx import TransportStreamStatusError
 from capabilities.model import (
     MODEL_CHARS_PER_TOKEN_ESTIMATE,
     MODEL_INPUT_SAFETY_TOKENS,

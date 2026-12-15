@@ -17,7 +17,7 @@ import pytest
 from conftest import FakeMemoryStore, assert_module_aql_fakes_faithful
 from fixtures.local_lane import LocalLane
 
-from capabilities.adapters.memory import ArangoMemoryStore
+from capabilities.adapters.arangodb.memory import ArangoMemoryStore
 from capabilities.contract import OperationBudget
 from capabilities.memory import MemoryItem, MemoryKind, MemoryProvenance, MemoryScope
 
@@ -444,7 +444,7 @@ def test_the_corpus_adapters_read_the_corpus_database_and_the_store_writes_its_o
     assert opened == ["genie-agent"]
     # The legacy read goes through the retrieval-service adapter, which opens
     # no Arango handle at all - only the store's exists.
-    from capabilities.adapters.retrieval_service import RetrievalServiceAdapter
+    from capabilities.adapters.retrieval_service.retrieval_service import RetrievalServiceAdapter
 
     assert isinstance(adapters.chunks, RetrievalServiceAdapter)
 

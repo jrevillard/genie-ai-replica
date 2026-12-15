@@ -119,9 +119,9 @@ one never moves the other.
 
 The agent path reads the retrieval knobs the legacy (OPEA query-path)
 services read, under the SAME names with the SAME code defaults: the
-frozen knob surface of `capabilities/adapters/env_config.py` (the agent
+frozen knob surface of `capabilities/adapters/env/env_config.py` (the agent
 service) — with two recorded exceptions carried by their own ported
-module, `capabilities/adapters/query_instruction.py`
+module, `retrieval_service/adapters/tei/query_instruction.py`
 (`TEI_EMBED_MODEL`, `EMBEDDING_QUERY_INSTRUCTIONS`). A deployment that
 tunes the legacy path tunes the agent path identically — one tuning
 moves both. The same-default claim is the chatqna query-path reading:

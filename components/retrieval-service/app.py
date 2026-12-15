@@ -25,7 +25,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from assembly import build_assembly
-from retrieval_service.adapters.tei_reranking import RerankerInputTooLongError
+from retrieval_service.adapters.tei.tei_reranking import RerankerInputTooLongError
 from tracing import setup_tracing
 
 # The telemetry wiring, before the surface builds (the agent-service

@@ -288,7 +288,7 @@ class WebSearchToolSource:
     (the id the catalog names it by, the one tool it serves), the port
     built per request by the injected factory, the per-tool budget
     override map. What differs is what the port does — the LEAF adapter
-    (``capabilities/adapters/web_search.py``) runs the outbound pass and
+    (``capabilities/adapters/web_search/web_search.py``) runs the outbound pass and
     the search, and this source does no I/O of its own (R1: the core
     names the port, the adapter reaches). There is no preparation leg
     here: the schema asks the model for an English query, and the text
@@ -359,7 +359,7 @@ def _make_web_search_executor(port: WebSearchPort, budget: OperationBudget):
 class McpToolAdapter(Protocol):
     """The face of the leaf adapter a binding holds.
 
-    The MCP adapter (``capabilities/adapters/mcp.py``) is the leaf that
+    The MCP adapter (``capabilities/adapters/mcp/mcp.py``) is the leaf that
     imports the ``mcp`` SDK; this protocol is what the source sees of it —
     one call, the served tool's name, the model's arguments and the bound
     in seconds. ``meta`` is the request's ``_meta`` pass-through (the

@@ -28,10 +28,11 @@ record's "closing this needs a patch" stays an accurate description rather than 
 guess.
 
 The file's other half is the graph call's retry ladder: the vendored
-construction is scanned (in-image, where the vendored ``comps`` exists) and the
-client that construction ends up with is built and read (in-image, where the
-shipped SDKs are installed). The scan's own behaviour — the ``**`` spread forms
-it has to see through — is pure logic and runs in both venues.
+construction is scanned (in-image, where the vendored ``comps`` exists) and a
+client built WITHOUT a ladder of its own is built and read (in-image, where the
+shipped SDKs are installed) to see the retry count such a client ends up with.
+The scan's own behaviour — the ``**`` spread forms it has to see through — is
+pure logic and runs in both venues.
 
 It runs in CI via ``contract:unit``; wiring matters as much as the code here,
 because ``pytest.ini`` sets ``testpaths = tests`` and a file in this directory
@@ -46,10 +47,6 @@ import inspect
 import re
 from pathlib import Path
 from typing import NamedTuple
-
-# Stands for a binding the scan cannot resolve at all (a name rebound to
-# something that is not a literal mapping, or merged into one).
-_UNREADABLE = object()
 
 
 def _overlay_root() -> Path:
@@ -153,50 +150,27 @@ def _literal_value(node) -> object:
         return f"<non-literal: {ast.unparse(node)}>"
 
 
-def _module_level_bindings(tree: ast.Module) -> dict[str, object]:
-    """The LAST module-level binding of each name, by name.
-
-    The last one, not the last dict-shaped one: a name rebound to something
-    the scan cannot read leaves the earlier mapping behind, and resolving the
-    stale one certifies a ladder the module no longer passes. ``_UNREADABLE``
-    stands for a binding the scan cannot resolve at all.
-    """
-    bound: dict[str, object] = {}
-    for node in tree.body:
-        if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Name):
-                    bound[target.id] = node.value
-        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-            bound[node.target.id] = node.value if node.value is not None else _UNREADABLE
-        elif isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name):
-            # ``NAME += {...}`` merges — the result is not the literal.
-            bound[node.target.id] = _UNREADABLE
-    return bound
-
-
-def _spread_retry_values(expr, bindings) -> tuple[list, list]:
+def _spread_retry_values(expr) -> tuple[list, list]:
     """(ladder values, opaque spreads) for the mapping *expr* spreads into a call."""
-    if isinstance(expr, ast.Name):
-        resolved = bindings.get(expr.id, _UNREADABLE)
-        if isinstance(resolved, ast.Dict):
-            return _mapping_retry_values(resolved, bindings)
-        # Unbound, rebound to something else, or merged: the ladder it carries
-        # is not visible here, and a ladder nobody read is a ladder nobody pinned.
-        return [], [f"**{expr.id}"]
     if isinstance(expr, ast.Dict):
-        return _mapping_retry_values(expr, bindings)
+        return _mapping_retry_values(expr)
+    # A NAME is never resolved, on purpose. The mapping a name points at can be
+    # rebound in a nested scope, shadowed by a parameter, mutated in place
+    # (``K.update(...)``, ``K['max_retries'] = 5``), merged (``K |= {...}``) or
+    # built at runtime — and no scan of the source rules those out. Resolving
+    # the declaration would certify a ladder the module may never pass, so a
+    # name spread is reported as unreadable instead.
     return [], [f"**{ast.unparse(expr)}"]
 
 
-def _mapping_retry_values(node: ast.Dict, bindings) -> tuple[list, list]:
+def _mapping_retry_values(node: ast.Dict) -> tuple[list, list]:
     """(ladder values, opaque spreads) carried by the mapping literal *node*."""
     values: list = []
     opaque: list = []
     for key, value in zip(node.keys, node.values, strict=True):
         if key is None:
             # A further spread inside the mapping — the same question, one level down.
-            inner_values, inner_opaque = _spread_retry_values(value, bindings)
+            inner_values, inner_opaque = _spread_retry_values(value)
             values.extend(inner_values)
             opaque.extend(inner_opaque)
         elif isinstance(key, ast.Constant):
@@ -226,14 +200,13 @@ def _chatopenai_retry_ladder(source: str) -> _RetryLadder:
 
     Three questions, and the third one is the one a guard forgets. The first
     is what the call SETS: the ``max_retries=`` values it names, whether as a
-    plain keyword or carried inside a ``**`` spread whose content is
-    statically visible (a dict literal, or a module-level name bound to one).
+    plain keyword or carried inside a ``**`` spread of a mapping LITERAL.
     The second is what the call HIDES: an argument the scan cannot read —
-    a spread, a starred argument, a key that is not a literal — so the ladder
-    it carries is unknown, and the caller has to refuse to certify a ladder it
-    never saw. The third is how many constructions the scan saw at all: a
-    module that no longer builds a ChatOpenAI reads as "no ladder" when it
-    really means "the ladder moved somewhere else".
+    a spread of a name, a starred argument, a key that is not a literal — so
+    the ladder it carries is unknown, and the caller has to refuse to certify
+    a ladder it never saw. The third is how many constructions the scan saw
+    at all: a module that no longer builds a ChatOpenAI reads as "no ladder"
+    when it really means "the ladder moved somewhere else".
 
     Parsed, not substring-matched, for the same reason
     ``_vllm_timeout_is_a_client_timeout`` is: a mention in a comment or
@@ -241,7 +214,6 @@ def _chatopenai_retry_ladder(source: str) -> _RetryLadder:
     """
     tree = ast.parse(source)
     aliases = _chatopenai_aliases(tree)
-    bindings = _module_level_bindings(tree)
     values: list = []
     opaque: list = []
     constructions = 0
@@ -261,7 +233,7 @@ def _chatopenai_retry_ladder(source: str) -> _RetryLadder:
             if kw.arg == "max_retries":
                 values.append(_literal_value(kw.value))
             elif kw.arg is None:
-                spread_values, spread_opaque = _spread_retry_values(kw.value, bindings)
+                spread_values, spread_opaque = _spread_retry_values(kw.value)
                 values.extend(spread_values)
                 opaque.extend(spread_opaque)
     return _RetryLadder(values, opaque, constructions)
@@ -417,8 +389,8 @@ def test_the_retry_ladder_scan_reads_the_spread_forms_too():
         (
             "a module-level mapping spread",
             "KWARGS = {'max_retries': 5}\nChatOpenAI(**KWARGS)",
-            [5],
             [],
+            ["**KWARGS"],
         ),
         (
             "an aliased import",
@@ -459,6 +431,36 @@ def test_the_retry_ladder_scan_reads_the_spread_forms_too():
         (
             "a name merged into",
             "KWARGS = {'model': 'm'}\nKWARGS += {'max_retries': 5}\nChatOpenAI(**KWARGS)",
+            [],
+            ["**KWARGS"],
+        ),
+        (
+            "a mapping written through a subscript",
+            "KWARGS = {'model': 'm'}\nKWARGS['max_retries'] = 5\nChatOpenAI(**KWARGS)",
+            [],
+            ["**KWARGS"],
+        ),
+        (
+            "a mapping mutated in place",
+            "KWARGS = {'model': 'm'}\nKWARGS.update({'max_retries': 5})\nChatOpenAI(**KWARGS)",
+            [],
+            ["**KWARGS"],
+        ),
+        (
+            "a name bound in a nested scope",
+            "KWARGS = {'model': 'm'}\nif FLAG:\n    KWARGS = {'max_retries': 5}\nChatOpenAI(**KWARGS)",
+            [],
+            ["**KWARGS"],
+        ),
+        (
+            "a name shadowed by a local",
+            "KWARGS = {'model': 'm'}\ndef build():\n    KWARGS = {'max_retries': 5}\n    return ChatOpenAI(**KWARGS)",
+            [],
+            ["**KWARGS"],
+        ),
+        (
+            "a name shadowed by a parameter",
+            "KWARGS = {'model': 'm'}\ndef build(KWARGS):\n    return ChatOpenAI(**KWARGS)",
             [],
             ["**KWARGS"],
         ),

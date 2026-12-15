@@ -1,7 +1,7 @@
 # Copyright (C) 2025 International Telecommunication Union (ITU)
 # SPDX-License-Identifier: Apache-2.0
 #
-# OVERRIDE comps.dataprep.integrations.arangodb.llm_transformer | disposition: still-needed | reason: vendored LLM/embedding clients build their own HTTP clients; the graph-transformer's budget reads VLLM_TIMEOUT but cannot be set from the environment (comps takes it verbatim from os.getenv and httpx 0.28 rejects a string timeout), and the orchestrator/TEI wrappers have no budget at all | test: contracts/test_contract_http_budget.py::test_the_vendored_graph_transformer_reads_vllm_timeout  # noqa: E501
+# OVERRIDE comps.dataprep.integrations.arangodb.llm_transformer | disposition: still-needed | reason: vendored LLM/embedding clients build their own HTTP clients; the graph-transformer's budget reads VLLM_TIMEOUT but cannot be set from the environment (comps takes it verbatim from os.getenv and httpx 0.28 rejects a string timeout), and the orchestrator/TEI wrappers have no budget at all | test: contracts/test_contract_http_budget.py::test_the_vendored_graph_transformer_reads_vllm_timeout, contracts/test_contract_http_budget.py::test_the_vendored_chatopenai_carries_no_explicit_retry_ladder, contracts/test_contract_http_budget.py::test_the_composed_graph_call_retry_ladder_is_the_sdk_default  # noqa: E501
 
 """Record of the vendored-``comps`` HTTP-budget debt, and what would close it.
 

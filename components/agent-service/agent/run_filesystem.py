@@ -336,7 +336,8 @@ def _pattern_tokens(pattern: str) -> list[Token]:
     carries the slash after every segment it swallows, so ``notes/**/*.md``
     is ``notes/`` + whole segments + ``*.md`` (``notes/top.md`` included).
     A TRAILING globstar also names the tail itself (``notes/**`` is every
-    file below ``notes``), which is one more ``*`` token after it.
+    file below ``notes``); it is the ONE ``globstar-tail`` token, not a
+    globstar followed by a ``*`` (the two would re-split the same text).
 
     Adjacent globstars are folded into one here: `**/**` names exactly
     what `**` does.

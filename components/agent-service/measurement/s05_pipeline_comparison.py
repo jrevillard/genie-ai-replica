@@ -73,6 +73,7 @@ from capabilities.adapters.vllm.vllm import VllmModelClient
 from capabilities.contract import CallerContext, OperationBudget, OperationName, TransientError, WebSearchPort
 from measurement.probe import PROBE_OPERATION_BUDGET, PROBE_RUN_BUDGET, RUNTIME_ID
 from measurement.v06_harness import VerificationTransientError, _error_preview, read_endpoint_identity
+from pipeline_registry import DECLARED_PIPELINES
 from pipelines.base import SEGMENT_STEP_RESERVE
 from pipelines.driver import PipelineDriver, build_executors, resolve_pipeline
 from pipelines.extended_research import EXTENDED_RESEARCH
@@ -312,7 +313,7 @@ async def run_arm(arm: str, plan: str | None, question: dict, registry, model_cl
     # the orchestrator's fit check consumes, plus SEGMENT_STEP_RESERVE).
     # The probe's 8-step/8-call budget measured on 2026-11-27: the
     # search fan-out alone exhausted it before synthesize ever ran.
-    pipeline = resolve_pipeline(plan)
+    pipeline = resolve_pipeline(plan, DECLARED_PIPELINES)
     if pipeline is None:
         budget = PROBE_RUN_BUDGET
     else:

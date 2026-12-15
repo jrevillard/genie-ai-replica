@@ -106,8 +106,9 @@ deployment:
    ```
 
 3. **Start the services**: `PII_SERVICE_ENABLED=1` (the pii-service replica
-   gate — derived for you on the ansible path, and the OKF pillar's own flag
-   is the compose fallback), plus the `agent` compose profile
+   gate — derived for you on the ansible path, and on compose it falls back
+   through the OKF pillar to the agent's web search; an explicit value is
+   the operator's word), plus the `agent` compose profile
    (`docker compose --profile agent up -d`, or `COMPOSE_PROFILES=agent`).
 
 4. **Recreate the agent service** — the flag and the knob pair are read once

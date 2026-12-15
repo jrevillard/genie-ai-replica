@@ -58,7 +58,7 @@ from agent.events import AgentEvent
 from agent.orchestrator import AgentRunRequest, RequestOrchestrator
 from agent.sources import DocumentToolSource, McpToolSource
 from capabilities.contract import CallerContext
-from tool_catalog import DeclaredSource, build_tool_source_factory, load_catalog
+from tool_catalog import DeclaredSource, SourceDeclaration, build_tool_source_factory, load_catalog
 
 FIXTURE = Path(__file__).parent / "fixtures" / "event_stream" / "orchestrated_run.json"
 # The PRE-PORT recording: the bytes the port's migration had to leave
@@ -90,7 +90,14 @@ def _capture(lane_dir: Path) -> list[dict]:
         catalog_path,
         served_names={"document": frozenset({"search_knowledge", "read_source"})},
         ceiling=orchestrator_config().operation_budget,
-        egress_classes={"document": DocumentToolSource.egress_classes, "mcp": McpToolSource.egress_classes},
+        declarations={
+            "document": SourceDeclaration(egress_classes=DocumentToolSource.egress_classes),
+            "mcp": SourceDeclaration(
+                egress_classes=McpToolSource.egress_classes,
+                server_scoped=McpToolSource.server_scoped,
+                approval_capable=McpToolSource.approval_capable,
+            ),
+        },
     )
     orchestrator = RequestOrchestrator(
         config=orchestrator_config(),

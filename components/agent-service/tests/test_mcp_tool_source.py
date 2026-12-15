@@ -38,7 +38,7 @@ from agent.sources import McpToolBinding, McpToolSource, ToolSourceContext
 from capabilities.adapters.mcp import mcp as mcp_adapter_module
 from capabilities.adapters.mcp.mcp import McpServerAdapter
 from capabilities.contract import CallerContext, OperationBudget, TransientError
-from tool_catalog import load_catalog
+from tool_catalog import SourceDeclaration, load_catalog
 
 CONTEXT = CallerContext(authorized_graph_names=("GRAPH",))
 CEILING = OperationBudget(timeout_ms=30000, max_results=10, max_result_bytes=262144)
@@ -330,8 +330,13 @@ def test_a_discovered_server_scoped_entry_is_accepted(tmp_path):
         path,
         served_names={"mcp": frozenset({"list_slots"})},
         ceiling=CEILING,
-        egress_classes={"mcp": McpToolSource.egress_classes},
-        server_scoped_sources=frozenset({"mcp"}),
+        declarations={
+            "mcp": SourceDeclaration(
+                egress_classes=McpToolSource.egress_classes,
+                server_scoped=McpToolSource.server_scoped,
+                approval_capable=McpToolSource.approval_capable,
+            )
+        },
     )
     assert catalog.entry("list_slots") is not None
 
@@ -345,8 +350,13 @@ def test_an_undiscovered_server_scoped_tool_costs_the_entry(tmp_path, caplog):
             path,
             served_names={"mcp": frozenset()},
             ceiling=CEILING,
-            egress_classes={"mcp": McpToolSource.egress_classes},
-            server_scoped_sources=frozenset({"mcp"}),
+            declarations={
+                "mcp": SourceDeclaration(
+                    egress_classes=McpToolSource.egress_classes,
+                    server_scoped=McpToolSource.server_scoped,
+                    approval_capable=McpToolSource.approval_capable,
+                )
+            },
         )
     assert catalog.entries == ()
     assert "scheduler" in caplog.text and "find_patient" in caplog.text

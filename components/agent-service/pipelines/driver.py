@@ -10,13 +10,12 @@ verification and the terminal stay the envelope's, unchanged, which is
 what makes pipelines runtime-agnostic by construction (ADR agentic-006).
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from agent.runtime import OUTCOME_ANSWERED, OUTCOME_ERROR, OUTCOME_PAUSED, RunResult
 
 from .base import PAUSE_STEP_KIND, PipelinePaused, PipelineSpec, PipelineStepError
-from .errand import ERRAND
-from .extended_research import EXTENDED_RESEARCH
 from .runner import PipelineRunner
 from .steps import run_pause_step
 
@@ -25,19 +24,21 @@ class UnknownPlanError(ValueError):
     """The request named a plan no pipeline module declares."""
 
 
-def resolve_pipeline(plan: str | None) -> PipelineSpec | None:
-    """The plan registry. ``None`` (absent) = a simple run. An unknown
-    plan raises :class:`UnknownPlanError` — the orchestrator's build-
-    failure path turns it into the honest terminal."""
+def resolve_pipeline(plan: str | None, registry: Mapping[str, PipelineSpec]) -> PipelineSpec | None:
+    """The plan registry the HOST declared. ``None`` (absent) = a simple run.
+
+    An unknown plan raises :class:`UnknownPlanError` — the orchestrator's
+    build-failure path turns it into the honest terminal. The core names
+    no plan of its own: the deployment declares the plans it runs, and a
+    capability that ships one adds a row to the host's registry.
+    """
     if plan is None:
         return None
-    if plan == EXTENDED_RESEARCH.name:
-        return EXTENDED_RESEARCH
-    if plan == ERRAND.name:
-        return ERRAND
-    raise UnknownPlanError(
-        f"plan {plan!r} is not a declared pipeline (declared: {EXTENDED_RESEARCH.name}, {ERRAND.name})"
-    )
+    pipeline = registry.get(plan)
+    if pipeline is None:
+        declared = ", ".join(sorted(registry)) or "none"
+        raise UnknownPlanError(f"plan {plan!r} is not a declared pipeline (declared: {declared})")
+    return pipeline
 
 
 def build_executors(pipeline, base_inputs, model_client, verifier, registry) -> dict:

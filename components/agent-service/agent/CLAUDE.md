@@ -19,6 +19,7 @@ decision logic over ports — plus the deployment's knob reads
 | The run envelope | `governance.py` (the one place a runtime is driven: handshake, runtime call, delivered text, verdict, terminal), `orchestrator.py` (one instance answers one HTTP run end to end), `runtime.py` (the runtime port: `runtime_id` + `run(inputs)`) |
 | The loop | `loop.py` (the provisional minimal loop: model call → dispatch → drafted text), `dispatcher.py` (tool dispatch) |
 | Tool authorization | `registry.py` (the server-side tool registry: the one place a tool becomes callable) |
+| The seam | `kernel_contracts.py` (the types a tool source exchanges with the kernel — the ONE module a pack imports) |
 | Delegation | `delegation.py` (a declared sub-agent = a scoped CHILD RUN under the parent's machinery) |
 | The SEAM surface | `events.py` (the envelope `{run_id, call_id, seq, kind, payload}`), `stream_sink.py` (text deltas → wire events; the insufficiency gate's reach) |
 | Lifecycle | `pause.py` (mint/emit the pause, `new_pause_id`), `resume.py`, `continuation.py` (the pause→resume handoff carried by a paused segment), `cancellation.py`, `budget.py` |

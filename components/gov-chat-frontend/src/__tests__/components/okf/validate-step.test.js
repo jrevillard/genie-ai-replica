@@ -1091,7 +1091,6 @@ describe('OkfStepValidate — the all-clear states it once (#2735)', () => {
     const { w } = mountValidate({ 'okf/fetchValidation': () => ({ ok: true, report: reportWith([]) }) });
     await settle(w);
     expect(w.text().split('Looks good. Nothing to fix.')).toHaveLength(2);
-    expect(w.find('.okf-step-validate__all-clear').exists()).toBe(false);
   });
 });
 

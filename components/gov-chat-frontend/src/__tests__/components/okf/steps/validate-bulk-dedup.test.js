@@ -295,6 +295,8 @@ describe('OkfStepValidate — the bulk de-duplication control (#2258)', () => {
     releaseFirst();
     await prune;
     await settle(w);
+    // the loop stopped at the failed group — no further dispatch
+    expect(prunes).toHaveLength(1);
     expect(w.vm.dedupError).toBe('');
     expect(w.vm.dedupPruning).toBe(false);
   });

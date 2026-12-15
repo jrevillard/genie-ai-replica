@@ -186,11 +186,8 @@
       <p v-if="loadGrade" class="okf-step-validate__load-grade" data-test-id="okf-validate-load-grade">
         {{ loadGrade }}
       </p>
-      <!-- #2566 — the all-clear is a verdict about a REPORT, and #2735 —
-        it is stated ONCE: the health block's headline already carries
-        translate('okf.validation.headline.ok') on a clean, fully-scanned
-        repository, so the paragraph under the issue list that repeated the
-        same sentence is gone. A panel with no report states nothing. -->
+      <!-- #2566/#2735 — the all-clear is the health block's verdict, stated
+        once; a panel with no report states nothing. -->
       <ul class="okf-step-validate__issue-list">
         <li v-for="(issue, idx) in validationIssues" :key="idx" class="okf-step-validate__issue">
           <div class="okf-step-validate__issue-head">
@@ -975,7 +972,7 @@ export default {
     // (#2734) covers refresh, the repoEpoch captures cover the handlers).
     // The topic-link poll is stopped outright: it re-reads this.repoId every
     // tick with no guard and would silently adopt the NEW repository's run.
-    'draft.repo_id'() {
+    repoId() {
       this.repoEpoch += 1;
       this.report = null;
       this.repoMetrics = null;
@@ -1037,9 +1034,8 @@ export default {
       return (row && (row.title || row.concept_id)) || cid;
     },
     async refresh() {
-      // #2734 — capture this call's position BEFORE the awaits: several
-      // handlers fire refresh() unawaited, so the LAST caller wins and a
-      // superseded call writes nothing (the guard below the awaits).
+      // #2734 — capture this call's position before the awaits; the guard
+      // below drops a superseded call.
       const epoch = ++this.refreshEpoch;
       this.loading = true;
       this.loadError = null;
@@ -1194,7 +1190,6 @@ export default {
       // asked for a scan).
       const repoGeneration = this.repoEpoch;
       for (const g of this.exactGroups) {
-        if (repoGeneration !== this.repoEpoch) return;
         const prune = g.members.filter((m) => m.concept_id !== g.keeper).map((m) => m.concept_id);
         if (!prune.length) continue;
         const res = await this.$store.dispatch('okf/dedupPrune', {
@@ -1203,11 +1198,13 @@ export default {
           keeper: g.keeper,
           prune
         });
+        // The loop's one interleaving point: a switch during a dispatch
+        // stops the remaining dispatches, the note and the re-scan (the
+        // watch has already lowered the pruning flags).
+        if (repoGeneration !== this.repoEpoch) return;
         if (!res || !res.ok) {
           this.dedupPruning = false;
           this.dedupArmed = false;
-          // #2733 — the failure describes the previous repository's prune.
-          if (repoGeneration !== this.repoEpoch) return;
           this.dedupError =
             (res && res.message) || this.translate('okf.editor.dedup.failed', 'The prune failed — try again.');
           return;
@@ -1216,7 +1213,6 @@ export default {
       }
       this.dedupPruning = false;
       this.dedupArmed = false;
-      if (repoGeneration !== this.repoEpoch) return;
       this.dedupNote = this.translate('okf.validation.dedup.done', 'Removed {n} duplicate copies.').replace(
         '{n}',
         String(pruned)
@@ -1549,7 +1545,14 @@ export default {
       this.topicLinksDone = 0;
       this.topicLinksTotal = 0;
       const res = await this.$store.dispatch('okf/startTopicLinks', { repoId: this.repoId });
-      if (repoGeneration !== this.repoEpoch) return;
+      // The stale path lowers its own flag: the flow stays self-contained
+      // even if a second repoEpoch source ever appears (today the watch
+      // releases it on the switch — a guard that relies on somebody else to
+      // release the button is the #80774 permanently-spinning class).
+      if (repoGeneration !== this.repoEpoch) {
+        this.topicLinksBusy = false;
+        return;
+      }
       if (!res || !res.ok) {
         this.topicLinksBusy = false;
         this.topicLinksNote = (res && res.error) || '';

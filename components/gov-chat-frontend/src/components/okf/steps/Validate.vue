@@ -772,12 +772,12 @@ export default {
       if (this.partialReport) {
         return this.translate('okf.validation.healthAriaPartial', 'Health: {pct} percent, {n} issue(s) — {clause}')
           .replace('{pct}', String(this.healthScore))
-          .replace('{n}', String(this.validationIssues.length))
+          .replace('{n}', String(this.countedIssues.length))
           .replace('{clause}', this.partialClause);
       }
       return this.translate('okf.validation.healthAria', 'Health: {pct} percent, {n} issue(s)')
         .replace('{pct}', String(this.healthScore))
-        .replace('{n}', String(this.validationIssues.length));
+        .replace('{n}', String(this.countedIssues.length));
     },
     // #2566 — a score with no verdict shows no state instead of a
     // confident one.
@@ -820,9 +820,20 @@ export default {
       }
       return load || nearDup;
     },
+    // #2736 (review) — WHICH issues the counts count. On a COMPLETE load the
+    // index-failed pages lie inside the counted base, so they are counted as
+    // review rows (never as clean): the counts partition the repository.
+    // On a PARTIAL load they may lie OUTSIDE the covered rows, which is the
+    // base the counts are taken over, so they stay out of the counts (the
+    // caveat stays true) and the index clause states them. ONE rule, and the
+    // headline, the summary and the aria all read it from here.
+    countedIssues() {
+      return this.loadPartial ? this.validationIssues.filter((i) => i.type !== 'index_failed') : this.validationIssues;
+    },
     headline() {
-      const blockers = this.validationIssues.filter((i) => i.severity === 'blocker').length;
-      const warnings = this.validationIssues.length - blockers;
+      const counted = this.countedIssues;
+      const blockers = counted.filter((i) => i.severity === 'blocker').length;
+      const warnings = counted.length - blockers;
       if (blockers > 0)
         return this.translate(
           'okf.validation.headline.blockers',
@@ -858,15 +869,17 @@ export default {
       // index-failed page comes from the repository's FULL concept list
       // and says nothing about the report's rows: subtracting it from the
       // covered base understated the clean count (clamped at 0) while the
-      // caveat claimed the counts covered the report's rows only. They are
-      // stated in their own clause instead, and stay in the issue list.
+      // caveat claimed the counts covered the report's rows only. On a
+      // partial load they are stated in their own clause instead (see
+      // countedIssues for when they ARE in the base), and they stay in the
+      // issue list.
       let concepts = (this.draft && this.draft.concept_count) || 0;
       if (this.loadPartial) {
         concepts = this.rowsCovered;
       }
-      const reportIssues = this.validationIssues.filter((i) => i.type !== 'index_failed');
-      const blockers = reportIssues.filter((i) => i.severity === 'blocker').length;
-      const warnings = reportIssues.length - blockers;
+      const counted = this.countedIssues;
+      const blockers = counted.filter((i) => i.severity === 'blocker').length;
+      const warnings = counted.length - blockers;
       const clean = Math.max(0, concepts - blockers - warnings);
       // #2566 — a CAPPED near-dup scan can have MISSED near-duplicate
       // issues, and a PARTIAL load leaves rows the report never read: the
@@ -879,10 +892,14 @@ export default {
             '{clean} clean · {warnings} needs review · {blockers} blocking — {clause}'
           ).replace('{clause}', this.partialClause)
         : this.translate('okf.validation.summary', '{clean} clean · {warnings} needs review · {blockers} blocking');
-      const indexFailed = this.validationIssues.length - reportIssues.length;
+      // Index failures are stated in their own clause whatever the mode: they
+      // are per-page operational state, and a reader of "2 needs review"
+      // cannot tell how many of those are failed index builds.
+      const indexFailed = this.validationIssues.filter((i) => i.type === 'index_failed').length;
+      // The separator rides the translated message (the file's convention:
+      // the join between clauses is text too, see partialClauseBoth).
       const indexClause = indexFailed
-        ? ' · ' +
-          this.translate('okf.validation.summaryIndexFailed', '{n} page(s) failed to index').replace(
+        ? this.translate('okf.validation.summaryIndexFailed', ' · {n} page(s) failed to index').replace(
             '{n}',
             String(indexFailed)
           )

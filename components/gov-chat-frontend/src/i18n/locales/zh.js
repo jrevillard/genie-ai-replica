@@ -3070,7 +3070,7 @@ export default {
       },
       summary: '{clean} 项正常 · {warnings} 项需复核 · {blockers} 项阻断',
       summaryPartial: '{clean} 项正常 · {warnings} 项需复核 · {blockers} 项阻断 —— {clause}',
-      summaryIndexFailed: '{n} 个页面未能建立索引',
+      summaryIndexFailed: ' · {n} 个页面未能建立索引',
       partialCauseNearDup: '近似重复检查不完整，可能遗漏近似重复项',
       partialCauseLoad: '报告只读取了仓库中的部分条目，因此计数仅涵盖这些条目',
       partialClauseBoth: '{load}；{nearDup}',

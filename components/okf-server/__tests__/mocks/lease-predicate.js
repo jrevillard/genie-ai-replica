@@ -165,7 +165,10 @@ function canonicalConjuncts(text) {
     const body = groupBody(part);
     const term = body === null ? part : body;
     if (statesTernary(term)) {
-      conjuncts.push(`(${term.trim()})`);
+      // A ternary is kept as the expression it spells, but its literals are
+      // still read by VALUE: the canonical form rewrites quoted runs only,
+      // so the condition and the branches are not reordered.
+      conjuncts.push(`(${canonicalLiteral(term.trim())})`);
       continue;
     }
     if (body === null) {
@@ -193,6 +196,12 @@ function canonicalConjuncts(text) {
  * it and a backslash escaped. The text outside a literal, and a
  * backtick-quoted identifier (a NAME, not a value), are kept verbatim.
  *
+ * The escape is read as the VALUE it states: `\\` is one backslash and a
+ * backslash before EITHER quote is that quote, so `"it\'s"` and `'it\'s'`
+ * state one value. Any other escape (`\n`) is kept as spelled and compared
+ * as written: two spellings of the same non-quote character are two forms.
+ * The form is idempotent: canonicalLiteral of it states the same value.
+ *
  * @param {string} text the atom
  * @returns {string} the atom with its literals in one spelling
  */
@@ -212,7 +221,7 @@ function canonicalLiteral(text) {
     while (i < text.length && text[i] !== quote) {
       if (text[i] === '\\' && i + 1 < text.length) {
         const next = text[i + 1];
-        value += next === quote ? quote : text[i] + next;
+        value += next === '\\' || next === "'" || next === '"' ? next : text[i] + next;
         i += 2;
         continue;
       }
@@ -419,21 +428,26 @@ const CLAUSE_KEYWORDS = [
   'COLLECT',
   'WINDOW',
   'SEARCH',
-  'OPTIONS'
+  'OPTIONS',
+  'IN'
 ];
 
 /**
  * The clause keyword that starts at a position, in any case, or null when
  * no keyword starts there. The keyword must be a whole word: it stands at
- * the start of the text or after a non-identifier character, and is followed
- * by the end of the text or a non-identifier character.
+ * the start of the text or after a character that is not part of a name,
+ * and is followed by the end of the text or a non-identifier character.
+ *
+ * A `.` before it means a FIELD: `d.options`, `d.window` are fields named
+ * like a clause keyword, and reading one as the keyword would cut the
+ * clause in half and make two different filters compare equal.
  *
  * @param {string} text the text to read
  * @param {number} i the position to test
  * @returns {string|null} the keyword as spelled in the table, or null
  */
 function clauseKeywordAt(text, i) {
-  if (i > 0 && /[A-Za-z0-9_]/.test(text[i - 1])) return null;
+  if (i > 0 && /[A-Za-z0-9_.]/.test(text[i - 1])) return null;
   for (const keyword of CLAUSE_KEYWORDS) {
     if (text.slice(i, i + keyword.length).toUpperCase() !== keyword) continue;
     const after = text[i + keyword.length] || '';
@@ -648,7 +662,7 @@ function canonicalClauseSet(clauses) {
   for (const clause of list) {
     const text = normaliseOperators(String(clause))
       .trim()
-      .replace(/^FILTER\s+/i, '');
+      .replace(/^FILTER\s*/i, '');
     const disjuncts = canonicalDisjuncts(text);
     if (disjuncts.length > 1) {
       atoms.push(`(${disjuncts.sort().join(' || ')})`);
@@ -788,11 +802,21 @@ function leasePredicate(text, field) {
 function statementUpdate(text) {
   const flat = String(text).replace(/\s+/g, ' ');
   let quote = null;
+  let regex = false;
   for (let i = 0; i < flat.length; i += 1) {
     const ch = flat[i];
     if (quote) {
       if (ch === '\\') i += 1;
       else if (ch === quote) quote = null;
+      continue;
+    }
+    if (regex) {
+      if (ch === '\\') i += 1;
+      else if (ch === '/') regex = false;
+      continue;
+    }
+    if (ch === '/' && opensRegex(flat, i)) {
+      regex = true;
       continue;
     }
     if (isQuote(ch)) {
@@ -820,10 +844,10 @@ function statementUpdate(text) {
  */
 function scannedCollection(text) {
   const flat = String(text).replace(/\s+/g, ' ');
-  const at = /FOR\s+\S+\s+IN\s+/.exec(flat);
+  const at = /FOR\s+\S+\s+IN\s+/i.exec(flat);
   if (!at) return null;
   const rest = flat.slice(at.index + at[0].length);
-  const end = rest.search(/ (FILTER|UPDATE|RETURN|LET|INSERT|REMOVE) /);
+  const end = rest.search(/ (FILTER|UPDATE|RETURN|LET|INSERT|REMOVE) /i);
   const name = (end < 0 ? rest : rest.slice(0, end)).trim();
   return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : null;
 }
@@ -866,9 +890,9 @@ function updatedCollection(text) {
       depth -= 1;
       continue;
     }
-    if (depth !== 0 || !update.startsWith(' IN ', i)) continue;
+    if (depth !== 0 || clauseKeywordAt(update, i + 1) !== 'IN') continue;
     const rest = update.slice(i + ' IN '.length);
-    const end = rest.search(/ (RETURN|LET|FILTER|WITH) /);
+    const end = rest.search(/ (RETURN|LET|FILTER|WITH) /i);
     const name = (end < 0 ? rest : rest.slice(0, end)).trim();
     return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : null;
   }

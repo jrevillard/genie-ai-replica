@@ -209,5 +209,39 @@ describe('the canonical form of a lease-bearing clause set', () => {
     expect(statementUpdate("FOR d IN c FILTER d.note == 'update x' UPDATE d WITH { at: 1 } IN c")).toBe(
       'UPDATE d WITH { at: 1 } IN c'
     );
+    // A regex literal holding UPDATE is text too.
+    expect(statementUpdate('FOR d IN c FILTER d.name =~ / UPDATE / UPDATE d WITH { x: 1 } IN c')).toBe(
+      'UPDATE d WITH { x: 1 } IN c'
+    );
+    // The UPDATE ... IN clause reads its keywords in any case.
+    const lower = 'for d in c filter d.a == 1 update d with { at: 1 } in c';
+    expect(statementUpdate(lower)).toBe('update d with { at: 1 } in c');
+    expect(updatedCollection(lower)).toBe('c');
+  });
+
+  test('a field named like a clause keyword is a field, not a keyword', () => {
+    for (const field of ['options', 'window', 'search', 'for', 'limit', 'sort', 'update']) {
+      expect(wholeFilter(`FILTER d.${field} == 1 && d.x == 2`)).toBe(`d.${field} == 1 && d.x == 2`);
+    }
+    // The conflation the truncation caused: two different filters, one form.
+    expect(wholeFilter('FILTER d.options == 1 && d.x == 2')).not.toBe(wholeFilter('FILTER d.options == 1 && d.y == 3'));
+  });
+
+  test('a literal in a ternary term is read by value too', () => {
+    expect(canonicalClauseSet('FILTER (d.a ? d.b == "x" : d.c)')).toBe(
+      canonicalClauseSet("FILTER (d.a ? d.b == 'x' : d.c)")
+    );
+  });
+
+  test('an escaped quote states one value whatever its spelling', () => {
+    expect(canonicalClauseSet('FILTER d.n == "it\\\'s"')).toBe(canonicalClauseSet("FILTER d.n == 'it\\'s'"));
+    expect(canonicalClauseSet('FILTER d.n == "a\\\\b"')).toBe(canonicalClauseSet("FILTER d.n == 'a\\\\b'"));
+    // The form is idempotent: one spelling means re-reading it changes nothing.
+    const one = canonicalClauseSet("FILTER d.n == 'it\\'s'");
+    expect(canonicalClauseSet(one)).toBe(one);
+  });
+
+  test('a FILTER keyword needs no whitespace before its clause', () => {
+    expect(canonicalClauseSet('FILTER(d.a == 1)')).toBe(canonicalClauseSet('FILTER d.a == 1'));
   });
 });

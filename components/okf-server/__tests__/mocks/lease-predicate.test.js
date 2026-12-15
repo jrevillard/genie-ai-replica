@@ -126,4 +126,21 @@ describe('the canonical form of a lease-bearing clause set', () => {
     expect(wholeFilter("FILTER (d.x == 1 || d.note == 'it\\'s')")).toBe("(d.note == 'it\\'s' || d.x == 1)");
     expect(leasePredicate("FILTER d.note == 'it\\'s d.liveness' && d.x == 1", 'd.liveness')).toBe(null);
   });
+  test('a ternary is one term — its condition and branches are not reordered', () => {
+    expect(canonicalClauseSet('FILTER (d.a == 1 || d.b == 2 ? d.c == 3 : d.d == 4)')).not.toBe(
+      canonicalClauseSet('FILTER (d.b == 2 ? d.c == 3 : d.d == 4 || d.a == 1)')
+    );
+    expect(canonicalClauseSet('FILTER d.a == 1 || d.b == 2 ? d.c == 3 : d.d == 4')).toBe(
+      canonicalClauseSet('FILTER (d.a == 1 || d.b == 2 ? d.c == 3 : d.d == 4)')
+    );
+    expect(canonicalClauseSet('FILTER d.x == 1 && (d.a ? d.b : d.c)')).not.toBe(
+      canonicalClauseSet('FILTER d.a ? d.b : d.c && d.x == 1')
+    );
+  });
+
+  test('a FILTER after a ternary clause starts a clause of its own', () => {
+    expect(wholeFilter('FOR d IN c FILTER d.a == 1 ? true : false FILTER d.x == 1 RETURN d')).toBe(
+      '(d.a == 1 ? true : false) && d.x == 1'
+    );
+  });
 });

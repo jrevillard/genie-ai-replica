@@ -55,6 +55,47 @@ function isQuote(ch) {
 }
 
 /**
+ * Does an expression state an AQL ternary (`a ? b : c`)? The ternary binds
+ * looser than the boolean operators, so its operands are neither conjuncts
+ * nor disjuncts: splitting the text at `&&` or `||` would reorder terms
+ * across the condition and its branches, and two different predicates would
+ * state one canonical form. An expression that states a ternary is compared
+ * as the expression it spells, as one parenthesised term.
+ *
+ * @param {string} text the expression
+ * @returns {boolean} true when a ternary operator stands at the top level
+ */
+function statesTernary(text) {
+  let quote = null;
+  let depth = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (isQuote(ch)) {
+      quote = ch;
+      continue;
+    }
+    if (ch === '(' || ch === '[' || ch === '{') {
+      depth += 1;
+      continue;
+    }
+    if (ch === ')' || ch === ']' || ch === '}') {
+      if (depth > 0) depth -= 1;
+      continue;
+    }
+    if (ch === '?' && depth === 0) return true;
+  }
+  return false;
+}
+
+/**
  * The canonical form of a boolean expression: the OR of its ANDs, each AND
  * the sorted conjuncts it holds.
  *
@@ -86,10 +127,18 @@ function canonicalPredicate(text) {
 function canonicalConjuncts(text) {
   const conjuncts = [];
   for (const part of splitClauses(text, '&&')) {
+    if (statesTernary(part)) {
+      conjuncts.push(`(${part.trim()})`);
+      continue;
+    }
     const body = groupBody(part);
     if (body === null) {
       const atom = part.trim();
       if (atom) conjuncts.push(atom);
+      continue;
+    }
+    if (statesTernary(body)) {
+      conjuncts.push(`(${body.trim()})`);
       continue;
     }
     if (topOperator(body) === '||') {
@@ -111,9 +160,17 @@ function canonicalConjuncts(text) {
 function canonicalDisjuncts(text) {
   const disjuncts = [];
   for (const part of splitClauses(text, '||')) {
+    if (statesTernary(part)) {
+      disjuncts.push(`(${part.trim()})`);
+      continue;
+    }
     const body = groupBody(part);
     if (body === null) {
       disjuncts.push(canonicalConjuncts(part).sort().join(' && '));
+      continue;
+    }
+    if (statesTernary(body)) {
+      disjuncts.push(`(${body.trim()})`);
       continue;
     }
     if (topOperator(body) === '||') {
@@ -211,6 +268,7 @@ function topOperator(text) {
  * @returns {string[]} the parts
  */
 function splitClauses(text, operator) {
+  if (statesTernary(text)) return [text];
   const parts = [];
   let current = '';
   let quote = null;

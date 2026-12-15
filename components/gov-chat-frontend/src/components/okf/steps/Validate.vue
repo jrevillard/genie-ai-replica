@@ -909,19 +909,20 @@ export default {
         .trim();
     },
     // #2713 — WHY the load was partial. The server names the cause
-    // ('rows_missing' — the walk did not read every eligible id, or
-    // 'duplicate_ids' — every eligible id was read yet the repository
-    // holds more rows than the walk read); the panel states it, because
-    // the two call for different actions: the first is transient (the
-    // corpus moves under an active import, a later report covers the
-    // gap), the second is a duplicate row only a curator can clear. An
-    // unknown reason states nothing — the panel never guesses a cause.
+    // ('rows_missing' — an eligible row the walk never read: one that
+    // appeared mid-report, which a later report covers, or one whose
+    // concept id is missing, which no walk can read until it is given
+    // one — or 'duplicate_ids' — every eligible id was read yet the
+    // repository holds more rows than the walk read, a duplicate only a
+    // curator can clear). The panel states it, because the two call for
+    // different actions. An unknown reason states nothing — the panel
+    // never guesses a cause.
     loadPartialCause() {
       const reason = this.report?.load_partial_reason;
       if (reason === 'rows_missing') {
         return this.translate(
           'okf.validation.loadCauseRowsMissing',
-          'Some eligible rows were never read — the repository changed while the report was running, so a later report may cover them.'
+          'Some eligible rows were never read — a row that appeared while the report was running is covered by a later report, but a row whose concept id is missing stays uncovered until it is given one.'
         );
       }
       if (reason === 'duplicate_ids') {

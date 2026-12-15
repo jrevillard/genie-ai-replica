@@ -3215,7 +3215,7 @@ export default {
         'TLaleho ea netefatso e se ha nthoeng lintlha tsa polokelo tsohle — lintlha tse ling tsa polokelo ha li a hlahloa ka sebokeng.',
       loadGrade: 'E akaretsa {covered} ea {eligible} lintlha. {cause}',
       loadCauseRowsMissing:
-        'Linthatho tse hlokomelang li keng li baleoa — polokelo ea fetohile ha nako ya report, ka kahoo report e phahameng e ka koala linthatho tseo.',
+        'Linthatho tse hlokomelang li keng li baleoa — nthatho e hlahileng ha report e ntse e sebetsa e tla koaloa ke report e latelang, empa nthatho e se nang ID ea concept e sala e sa koaloa ho fihlela e fuoa e le nngwe.',
       loadCauseDuplicateIds:
         'Polokelo e na le linthatho tse ngata ho feta tse baleileng — linthatho tse pedi li na le ID ea concept e le tšoanang, mme Mohlophisi ke feela a ka susang tsaofang.',
       retry: 'Retry',

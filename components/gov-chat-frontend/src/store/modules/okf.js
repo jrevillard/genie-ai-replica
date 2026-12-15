@@ -269,13 +269,17 @@ const LAB_ERROR_KEYS = {
   explainFailed: 'okf.labErrors.explainFailed'
 };
 
-// #2712 — how many polls may answer 404 before the de-duplication scan
-// gives up on its job. The job DOCUMENT is mirrored to the shared store on
-// a debounce (1 s), so a poll that lands on a replica which has not seen
-// the document yet answers "no such job" while the job is running — a
-// transient answer, not a failure. 25 polls at the 400 ms cadence is a 10 s
-// grace, an order of magnitude over the mirror's debounce; a job that stays
-// invisible for the whole grace really is not observable from here.
+// #2712 — how many CONSECUTIVE 404 polls the de-duplication scan tolerates
+// before it gives up on its job. The job DOCUMENT is mirrored to the shared
+// store on a debounce (1 s), so a poll that lands on a replica which has
+// not seen the document yet answers "no such job" while the job is running
+// — a transient answer, not a failure. 25 tolerated polls at the 400 ms
+// cadence make a 10 s grace, an order of magnitude over the mirror's
+// debounce; the 26th consecutive 404 ends the scan (a job that stays
+// invisible that long really is not observable from here). A successful
+// poll resets the count, and a tolerated 404 counts against the poll loop's
+// own 150-iteration budget like any other poll: the TOTAL wait stays
+// bounded at 60 s however the 404s fall.
 const DEDUP_NOT_VISIBLE_POLLS = 25;
 
 const getters = {
@@ -1060,21 +1064,28 @@ const actions = {
     });
     try {
       const start = await repoOkfService.dedupAnalyze(repoId);
-      if (!start || !start.job_id) return { ok: false, code: 'DEDUP_FAILED', message: 'no job id' };
+      if (!start || !start.job_id) {
+        wait.fail('no job id');
+        return { ok: false, code: 'DEDUP_FAILED', message: 'no job id' };
+      }
       let job = start;
       // #2712 — the poll's 404 is TRANSIENT, not a failure: the job document
       // is mirrored to the shared store, so the replica that answers may not
       // have seen it yet and answers "no such job" while the job is running.
       // The scan keeps polling instead of ending on the answer; a job that
-      // stays invisible for the whole grace ends the scan with the very
-      // refusal a 404 always produced.
+      // stays invisible for the whole grace (25 consecutive 404 polls, 10 s
+      // at the 400 ms cadence — the 26th ends the scan) ends the scan with
+      // the very refusal a 404 always produced.
       let notVisible = 0;
       for (let i = 0; i < 150; i += 1) {
         if (job.status === 'done') {
           wait.complete();
           return { ok: true, ...(job.result || {}), cached: !!job.cached };
         }
-        if (job.status === 'error') {
+        // 'failed' is the shared registry's terminal verdict for a job whose
+        // owner replica died (the lease went stale) — the same terminal state
+        // as the service's own 'error'.
+        if (job.status === 'error' || job.status === 'failed') {
           wait.fail(job.error || 'dedup analysis failed');
           return { ok: false, code: 'DEDUP_FAILED', message: job.error };
         }
@@ -1098,9 +1109,10 @@ const actions = {
       wait.fail('dedup analysis timed out');
       return { ok: false, code: 'DEDUP_TIMEOUT', message: 'the analysis is still running' };
     } catch (err) {
-      commit('setError', err.message || 'dedupAnalyze failed');
-      wait.fail(err.message || 'dedupAnalyze failed');
-      return { ok: false, code: 'DEDUP_FAILED', message: err && err.message };
+      const message = (err && err.message) || 'dedupAnalyze failed';
+      commit('setError', message);
+      wait.fail(message);
+      return { ok: false, code: 'DEDUP_FAILED', message };
     }
   },
 

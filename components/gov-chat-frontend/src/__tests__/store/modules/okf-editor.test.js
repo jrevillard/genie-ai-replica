@@ -499,7 +499,9 @@ describe('okf store — editor actions (Story #978)', () => {
 
     it('ends the scan when the job stays invisible', async () => {
       // A job that answers 404 for the whole grace is not observable from
-      // here: the scan ends with the refusal a 404 always produced.
+      // here: the scan tolerates 25 consecutive 404 polls (10 s at the
+      // 400 ms cadence) and the 26th ends it with the refusal a 404 always
+      // produced — not the loop's own timeout.
       jest.useFakeTimers();
       try {
         mockDedupAnalyze.mockResolvedValue({ job_id: 'dd5', status: 'running' });
@@ -513,11 +515,43 @@ describe('okf store — editor actions (Story #978)', () => {
         await jest.advanceTimersByTimeAsync(400 * 30);
         const result = await pending;
         expect(result).toMatchObject({ ok: false, code: 'DEDUP_FAILED' });
-        expect(mockDedupPoll.mock.calls.length).toBeGreaterThan(1);
+        expect(mockDedupPoll).toHaveBeenCalledTimes(26);
       } finally {
         mockDedupPoll.mockReset();
         jest.useRealTimers();
       }
+    });
+
+    it('ends the scan on the registry failed status (owner replica gone)', async () => {
+      // The shared registry reports a running job whose owner replica died
+      // as status 'failed' — terminal, like the service's own 'error'.
+      mockDedupAnalyze.mockResolvedValue({ job_id: 'dd6', status: 'running' });
+      mockDedupPoll.mockResolvedValueOnce({
+        job_id: 'dd6',
+        status: 'failed',
+        error: 'the replica that ran this job is gone'
+      });
+      const store = buildStore();
+      const result = await store.dispatch('okf/dedupAnalyze', { repoId: 'r-1' });
+      expect(result).toMatchObject({
+        ok: false,
+        code: 'DEDUP_FAILED',
+        message: 'the replica that ran this job is gone'
+      });
+      expect(mockDedupPoll).toHaveBeenCalledTimes(1);
+    });
+
+    it('closes the wait entry when the start call answers no job id', async () => {
+      // The scan registers one operation-wait entry before the start call;
+      // a start that answers no job id must fail it like every other
+      // failure path, not leave it active.
+      mockDedupAnalyze.mockResolvedValue({ status: 'running' });
+      const store = buildStore();
+      const result = await store.dispatch('okf/dedupAnalyze', { repoId: 'r-1' });
+      expect(result).toMatchObject({ ok: false, code: 'DEDUP_FAILED', message: 'no job id' });
+      const wait = require('@/services/operationWaitService').default;
+      const active = wait.getSnapshot().operations.filter((o) => o.name === 'dedup-analyze' && o.state === 'active');
+      expect(active).toHaveLength(0);
     });
   });
 

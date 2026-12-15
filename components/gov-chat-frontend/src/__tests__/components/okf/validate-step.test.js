@@ -563,10 +563,12 @@ describe('OkfStepValidate — the load’s evidence grade (#2586)', () => {
 });
 
 describe('OkfStepValidate — the load’s partial reason (#2713)', () => {
-  it('names the transient cause on the grade line', async () => {
+  it('names the rows_missing cause, both halves of it, on the grade line', async () => {
     // The server names WHY the load was partial ('rows_missing': the walk
-    // did not read every eligible id). The two causes call for different
-    // actions, so the panel states the cause beside the coverage.
+    // did not read every eligible id — a row that appeared mid-report, or
+    // one whose concept id is missing and which no walk can read). The
+    // cause names both halves: the first is covered by a later report, the
+    // second stays uncovered until the row is given an id.
     const { w } = mountValidate({
       'okf/fetchValidation': () => ({
         ok: true,
@@ -585,6 +587,7 @@ describe('OkfStepValidate — the load’s partial reason (#2713)', () => {
     expect(grade.exists()).toBe(true);
     expect(grade.text()).toContain('It covered 9 of 10 row(s).');
     expect(grade.text()).toContain('Some eligible rows were never read');
+    expect(grade.text()).toContain('a row whose concept id is missing stays uncovered until it is given one');
   });
 
   it('names the duplicate cause and the action that clears it', async () => {

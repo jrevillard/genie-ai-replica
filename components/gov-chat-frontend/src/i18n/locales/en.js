@@ -4476,7 +4476,7 @@ export default {
       loadPartial: 'The validation report did not cover every row of the repository — some rows were never checked.',
       loadGrade: 'It covered {covered} of {eligible} row(s). {cause}',
       loadCauseRowsMissing:
-        'Some eligible rows were never read — the repository changed while the report was running, so a later report may cover them.',
+        'Some eligible rows were never read — a row that appeared while the report was running is covered by a later report, but a row whose concept id is missing stays uncovered until it is given one.',
       loadCauseDuplicateIds:
         'The repository holds more rows than the walk read — two rows share one concept id, and only a curator can clear the duplicate.',
       retry: 'Retry',

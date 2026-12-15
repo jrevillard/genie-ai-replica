@@ -3148,7 +3148,7 @@ export default {
       loadPartial: 'Validation reportoo ti goll ny aolep row ko — woo ga boori.',
       loadGrade: 'Ti goll {covered} row jeh {eligible} row. {cause}',
       loadCauseRowsMissing:
-        'Row ailleer a shellagh — ny repository vareeyl sy report, shoh va ny rae dys shenley ayd pooilleen.',
+        'Row ailleer a shellagh — row ne haink er sy report vees gollit liorish report ny shenley, agh row gyn concept id vees faagit gyn goll derrey te currit da.',
       loadCauseDuplicateIds:
         "Ny repository taym ny row ne va shellagh — taa row gollayn daa concept id, as juubelaa y'ee gollagh y duplicity.",
       retry: 'Retry',

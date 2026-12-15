@@ -3214,7 +3214,7 @@ export default {
         'O relatório de validação não cobriu todas as linhas do repositório — algumas linhas nunca foram verificadas.',
       loadGrade: 'Cobre {covered} das {eligible} linha(s). {cause}',
       loadCauseRowsMissing:
-        'Algumas linhas elegíveis nunca foram lidas — o repositório mudou enquanto o relatório era gerado, por isso um relatório posterior pode cobri-las.',
+        'Algumas linhas elegíveis nunca foram lidas — uma linha que apareceu durante o relatório será coberta por um relatório posterior, mas uma linha sem id de conceito fica descoberta até receber um.',
       loadCauseDuplicateIds:
         'O repositório tem mais linhas do que a leitura percorreu — duas linhas compartilham o mesmo id de conceito e só um curador pode remover a duplicata.',
       retry: 'Retry',

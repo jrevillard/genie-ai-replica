@@ -3230,7 +3230,7 @@ export default {
         "Le rapport de validation n'a pas couvert chaque ligne du dépôt — certaines lignes n'ont jamais été vérifiées.",
       loadGrade: 'Il couvre {covered} ligne(s) sur les {eligible}. {cause}',
       loadCauseRowsMissing:
-        "Certaines lignes éligibles n'ont jamais été lues — le dépôt a changé pendant l'exécution du rapport, un rapport ultérieur pourra donc les couvrir.",
+        "Certaines lignes éligibles n'ont jamais été lues — une ligne apparue pendant l'exécution du rapport sera couverte par un rapport ultérieur, mais une ligne dont l'identifiant de concept manque reste non couverte jusqu'à ce qu'il lui en soit attribué un.",
       loadCauseDuplicateIds:
         'Le dépôt contient plus de lignes que la lecture en a parcouru — deux lignes partagent le même identifiant de concept, et seul un curateur peut supprimer le doublon.',
       retry: 'Retry',

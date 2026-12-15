@@ -3198,7 +3198,7 @@ export default {
       loadPartial: 'Laporan validasi tidak mencakup setiap baris repositori — sebagian baris tidak pernah diperiksa.',
       loadGrade: 'Menutupi {covered} dari {eligible} baris. {cause}',
       loadCauseRowsMissing:
-        'Sebagian baris yang layak tidak pernah dibaca — repositori berubah saat laporan dibuat, sehingga laporan berikutnya dapat mencakupnya.',
+        'Sebagian baris yang layak tidak pernah dibaca — baris yang muncul saat laporan sedang berjalan akan dicakup laporan berikutnya, tetapi baris tanpa id konsep tetap tidak tercakup sampai diberi satu.',
       loadCauseDuplicateIds:
         'Repositori memiliki lebih banyak baris daripada yang dibaca — dua baris berbagi satu id konsep, dan hanya kurator yang dapat menghapus duplikatnya.',
       retry: 'Retry',

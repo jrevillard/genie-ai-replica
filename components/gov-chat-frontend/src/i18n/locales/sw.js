@@ -3196,7 +3196,7 @@ export default {
         'Ripoti ya uthibitishaji haikufikilia kila mstari wa kumbukumbu — baadhi ya mistari hawakughaguliwa kamwe.',
       loadGrade: 'Imefunika mistari {covered} kati ya {eligible}. {cause}',
       loadCauseRowsMissing:
-        'Baadhi ya mistari inayostahili haikusiliwi — hazibaada ilibadilika wakati ripoti ilitengenezwa, hivyo ripoti inayofuza inaweza kuzihusisha.',
+        'Baadhi ya mistari inayostahili haikusiliwi — mstari uliojitokeza wakati ripoti ilikuwa ikiendeshwa utafunikwa na ripoti inayofuata, lakini mstari usio na kitambulisho cha kihusu unabaki bila kufunikwa hadi utakapopewa kimoja.',
       loadCauseDuplicateIds:
         'Hazibaada ina mistari zaidi kuliko zile zilizosomewa — mistari miwili inashiriki kitambulisho kimoja cha kihusu, na msimamizi pewa ndiye anayeweza kuondoa nakala rudufu.',
       retry: 'Retry',

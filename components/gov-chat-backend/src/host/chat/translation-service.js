@@ -3,7 +3,7 @@ const { logger, parsePositiveInt } = require('../../../shared-lib');
 const nodeCrypto = require('crypto'); // For generating cache key
 
 const { normalizeInlineSpacing } = require('../../domain/translation/markdown-normalize');
-const { planTranslationUnits, applyTranslations } = require('../../domain/translation/markdown-units');
+const { planTranslationUnits, flattenBatches, applyTranslations } = require('../../domain/translation/markdown-units');
 const { translationCacheKey } = require('../../domain/translation/translation-cache-key');
 const { UnsupportedLanguageError } = require('../../domain/translation/unsupported-language');
 const { languageForLog } = require('../../domain/translation/language-log');
@@ -630,21 +630,26 @@ class TranslationService {
         logger.debug('[TRANSLATION-SERVICE] Waiting for all batches to complete...');
         const translatedBatches = await Promise.all(translationPromises);
 
-        // Flatten the array of arrays back into a single array
-        const translatedTexts = translatedBatches.flat();
+        // Per-batch alignment first: a batch that answers a different count
+        // shifts every later translation onto the wrong node, and the TOTAL
+        // can still match (one short batch + one long one), so the total
+        // check alone cannot see it.
+        translatedBatches.forEach((batch, index) => {
+          if (batch.length !== batches[index].length) {
+            logger.error(
+              `[TRANSLATION-SERVICE] Batch ${index} returned ${batch.length} translations for ${batches[index].length} texts. Aborting.`
+            );
+            throw new Error('Translation failed due to text count mismatch.');
+          }
+        });
+
+        // Flatten the array of arrays back into the nodes' order.
+        const translatedTexts = flattenBatches(translatedBatches);
 
         const duration = Date.now() - startTime;
         logger.info(
           `[TRANSLATION-SERVICE] All ${batches.length} batches completed in ${duration}ms. Received ${translatedTexts.length} total translations.`
         );
-
-        // Sanity check
-        if (translatedTexts.length !== textNodes.length) {
-          logger.error(
-            `[TRANSLATION-SERVICE] Mismatch in text node count. Original: ${textNodes.length}, Translated: ${translatedTexts.length}. Aborting.`
-          );
-          throw new Error('Translation failed due to text count mismatch.');
-        }
 
         // Replace each node's core with its translation and re-apply the
         // original structural edges (lead/trail) verbatim.

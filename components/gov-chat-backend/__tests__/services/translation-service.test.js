@@ -535,6 +535,20 @@ describe('TranslationService', () => {
       // Same request to the model, same translation, one entry.
       expect(keyForMnk).toBe(keyForMan);
     });
+
+    it('refuses a batch that answers a different count than it was given', async () => {
+      // One text node is one batch of one. A backend answering two items for
+      // it would shift every later translation onto the wrong node - and the
+      // TOTAL can still match when one batch is short and another long, so
+      // the check has to be per batch.
+      const svc = serviceWithCache({
+        getLanguageCode: jest.fn(() => 'eng_Latn'),
+        translate: jest.fn().mockResolvedValue(['one', 'two']),
+        getBackendInfo: jest.fn(() => ({ model: 'stub-model' }))
+      });
+
+      await expect(svc.translateMarkdown('hello', 'en', 'fr')).rejects.toThrow('text count mismatch');
+    });
   });
   describe('the cache client', () => {
     it('is created with the shared Redis contract', () => {

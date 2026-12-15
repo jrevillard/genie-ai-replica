@@ -353,8 +353,9 @@ describe('#2481 — the doc-backed job registry', () => {
       await jest.advanceTimersByTimeAsync((bound + 1) * LEASE_HEARTBEAT_MS);
       // The bounded retry was ATTEMPTED across the beats and then ended: an
       // unbounded create retry still held here would keep the heartbeat armed
-      // for the process lifetime.
-      expect(collection.save.mock.calls.length - before).toBeGreaterThanOrEqual(bound);
+      // for the process lifetime. Exact, not a lower bound: one save is the
+      // settle write itself, then one per retry beat.
+      expect(collection.save.mock.calls.length - before).toBe(bound + 1);
       expect(jest.getTimerCount()).toBe(0);
     } finally {
       jest.useRealTimers();

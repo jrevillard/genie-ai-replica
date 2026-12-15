@@ -612,9 +612,19 @@ function createRepositoryService(deps) {
         const ledgerActor = (actor && (actor.sub || actor.user_id || actor.name)) || 'system';
         if (Object.prototype.hasOwnProperty.call(setFields, 'frontmatter')) {
           const prev = Array.isArray(existing.frontmatter_history) ? existing.frontmatter_history : [];
+          // saved_at is the history KEY (the revert panel keys on it, and
+          // revertFrontmatter resolves entries.find(e.saved_at === saved_at)
+          // over a NEWEST-FIRST list). Two saves within the same millisecond
+          // used to mint the same key and a revert on the ambiguous value hit
+          // the WRONG (newer) entry — the snapshot key must be unique per
+          // entry, so a collision bumps 1ms past the newest existing entry.
+          let savedAt = nowIso();
+          if (prev.length && prev[0].saved_at >= savedAt) {
+            savedAt = new Date(Date.parse(prev[0].saved_at) + 1).toISOString();
+          }
           setFields.frontmatter_history = [
             {
-              saved_at: nowIso(),
+              saved_at: savedAt,
               actor: ledgerActor,
               shape: setFields.frontmatter
             },

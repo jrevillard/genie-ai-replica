@@ -269,19 +269,6 @@ const LAB_ERROR_KEYS = {
   explainFailed: 'okf.labErrors.explainFailed'
 };
 
-// #2712 — how many CONSECUTIVE 404 polls the de-duplication scan tolerates
-// before it gives up on its job. The job DOCUMENT is mirrored to the shared
-// store on a debounce (1 s), so a poll that lands on a replica which has
-// not seen the document yet answers "no such job" while the job is running
-// — a transient answer, not a failure. 25 tolerated polls at the 400 ms
-// cadence make a 10 s grace, an order of magnitude over the mirror's
-// debounce; the 26th consecutive 404 ends the scan (a job that stays
-// invisible that long really is not observable from here). A successful
-// poll resets the count, and a tolerated 404 counts against the poll loop's
-// own 150-iteration budget like any other poll: the TOTAL wait stays
-// bounded at 60 s however the 404s fall.
-const DEDUP_NOT_VISIBLE_POLLS = 25;
-
 const getters = {
   activeDraft: (state) => (repoId) => state.drafts[repoId] || null,
   repoById: (state) => (repoId) => state.reposById[repoId] || null,
@@ -1070,13 +1057,18 @@ const actions = {
       }
       let job = start;
       // #2712 — the poll's 404 is TRANSIENT, not a failure: the job document
-      // is mirrored to the shared store, so the replica that answers may not
-      // have seen it yet and answers "no such job" while the job is running.
-      // The scan keeps polling instead of ending on the answer; a job that
-      // stays invisible for the whole grace (25 consecutive 404 polls, 10 s
-      // at the 400 ms cadence — the 26th ends the scan) ends the scan with
-      // the very refusal a 404 always produced.
-      let notVisible = 0;
+      // lives in the shared store behind a registry, and the scan polls it
+      // across replicas. The dedup job mirrors its document ONCE at create
+      // (an unawaited write with no retry) and again only at the terminal
+      // settle — there is no running-state mirror — so a poll that lands on
+      // another replica answers "no such job" until that document exists,
+      // which can be the whole run when the create write was lost and the
+      // terminal one has not landed yet. The scan therefore keeps polling
+      // for its own budget (150 polls at the 400 ms cadence) instead of
+      // ending on the answer; a job that never becomes visible ends the
+      // scan with the loop's own timeout, and the terminal document (which
+      // the owner settles for every replica) is picked up as soon as it
+      // lands. A non-404 rejection is still a failure and ends the scan.
       for (let i = 0; i < 150; i += 1) {
         if (job.status === 'done') {
           wait.complete();
@@ -1086,8 +1078,9 @@ const actions = {
         // owner replica died (the lease went stale) — the same terminal state
         // as the service's own 'error'.
         if (job.status === 'error' || job.status === 'failed') {
-          wait.fail(job.error || 'dedup analysis failed');
-          return { ok: false, code: 'DEDUP_FAILED', message: job.error };
+          const error = job.error || 'dedup analysis failed';
+          wait.fail(error);
+          return { ok: false, code: 'DEDUP_FAILED', message: error };
         }
         await new Promise((r) => setTimeout(r, 400));
         let polled = null;
@@ -1095,11 +1088,8 @@ const actions = {
           polled = await repoOkfService.dedupPoll(repoId, start.job_id);
         } catch (err) {
           if (!err || err.status !== 404) throw err;
-          notVisible += 1;
-          if (notVisible > DEDUP_NOT_VISIBLE_POLLS) throw err;
           continue;
         }
-        notVisible = 0;
         job = polled;
         if (!job) {
           wait.fail('dedup job vanished');

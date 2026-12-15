@@ -497,11 +497,13 @@ describe('okf store — editor actions (Story #978)', () => {
       expect(mockDedupPoll).toHaveBeenCalledTimes(2);
     });
 
-    it('ends the scan when the job stays invisible', async () => {
-      // A job that answers 404 for the whole grace is not observable from
-      // here: the scan tolerates 25 consecutive 404 polls (10 s at the
-      // 400 ms cadence) and the 26th ends it with the refusal a 404 always
-      // produced — not the loop's own timeout.
+    it('keeps polling a job that never becomes visible until the loop times out', async () => {
+      // The dedup job mirrors its document once at create and again only at
+      // the terminal settle — there is no running-state mirror — so a job
+      // whose document is not visible yet keeps being polled for the loop's
+      // whole budget (150 polls at the 400 ms cadence) and ends with the
+      // loop's own timeout; the terminal document is picked up as soon as
+      // the owner settles it.
       jest.useFakeTimers();
       try {
         mockDedupAnalyze.mockResolvedValue({ job_id: 'dd5', status: 'running' });
@@ -512,14 +514,33 @@ describe('okf store — editor actions (Story #978)', () => {
         });
         const store = buildStore();
         const pending = store.dispatch('okf/dedupAnalyze', { repoId: 'r-1' });
-        await jest.advanceTimersByTimeAsync(400 * 30);
+        await jest.advanceTimersByTimeAsync(400 * 155);
         const result = await pending;
-        expect(result).toMatchObject({ ok: false, code: 'DEDUP_FAILED' });
-        expect(mockDedupPoll).toHaveBeenCalledTimes(26);
+        expect(result).toMatchObject({ ok: false, code: 'DEDUP_TIMEOUT' });
+        expect(mockDedupPoll).toHaveBeenCalledTimes(150);
       } finally {
         mockDedupPoll.mockReset();
         jest.useRealTimers();
       }
+    });
+
+    it('ends the scan at once on a poll rejection that is not a 404', async () => {
+      // Only a 404 is the "not visible yet" answer; a 500 is a real failure
+      // and must not be retried as if it were transient.
+      mockDedupAnalyze.mockResolvedValue({ job_id: 'dd7', status: 'running' });
+      mockDedupPoll.mockRejectedValueOnce({ status: 500, message: 'Internal error' });
+      const store = buildStore();
+      const result = await store.dispatch('okf/dedupAnalyze', { repoId: 'r-1' });
+      expect(result).toMatchObject({ ok: false, code: 'DEDUP_FAILED', message: 'Internal error' });
+      expect(mockDedupPoll).toHaveBeenCalledTimes(1);
+    });
+
+    it('falls back to a generic message when a failed job carries no error', async () => {
+      mockDedupAnalyze.mockResolvedValue({ job_id: 'dd8', status: 'running' });
+      mockDedupPoll.mockResolvedValueOnce({ job_id: 'dd8', status: 'failed' });
+      const store = buildStore();
+      const result = await store.dispatch('okf/dedupAnalyze', { repoId: 'r-1' });
+      expect(result).toMatchObject({ ok: false, code: 'DEDUP_FAILED', message: 'dedup analysis failed' });
     });
 
     it('ends the scan on the registry failed status (owner replica gone)', async () => {

@@ -613,6 +613,23 @@ describe('OkfStepValidate — the load’s partial reason (#2713)', () => {
     expect(grade.text()).toContain('only a curator can clear the duplicate');
   });
 
+  it('states the cause even when the report cannot state a coverage', async () => {
+    // The cause is the report's own evidence: a partial report that does
+    // not carry the row counts states no coverage (the panel never
+    // estimates it) but still names the cause.
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), load_complete: false, load_partial_reason: 'duplicate_ids' }
+      })
+    });
+    await settle(w);
+    const grade = w.find('[data-test-id="okf-validate-load-grade"]');
+    expect(grade.exists()).toBe(true);
+    expect(grade.text()).not.toContain('It covered');
+    expect(grade.text()).toContain('only a curator can clear the duplicate');
+  });
+
   it('states no cause when the report does not name one', async () => {
     // The panel never guesses a cause: a report that names none states
     // none, and the coverage alone stays.

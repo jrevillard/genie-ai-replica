@@ -895,13 +895,16 @@ export default {
     // #2586 — the LOAD's evidence grade: how much of the repository the
     // report covered. The notice says the load was partial; this says how
     // much of it was covered. A report that does not carry the numbers
-    // states no grade — the panel never estimates.
+    // states no coverage — the panel never estimates it — but the cause
+    // (#2713) is the report's own evidence and still renders on its own.
     loadGrade() {
       if (!this.loadPartial) return '';
       const eligible = this.report?.rows_eligible;
       const missed = this.report?.rows_missed;
       const loaded = this.report?.rows_loaded;
-      if (!Number.isInteger(loaded) || !Number.isInteger(eligible) || !Number.isInteger(missed)) return '';
+      if (!Number.isInteger(loaded) || !Number.isInteger(eligible) || !Number.isInteger(missed)) {
+        return this.loadPartialCause;
+      }
       return this.translate('okf.validation.loadGrade', 'It covered {covered} of {eligible} row(s). {cause}')
         .replace('{covered}', String(this.rowsCovered))
         .replace('{eligible}', String(eligible))

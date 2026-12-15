@@ -249,18 +249,20 @@ describe('the canonical form of a lease-bearing clause set', () => {
   });
 
   test('every named escape states its character, not its spelling', () => {
-    // [named escape, backslash spelling, the character it names]
-    for (const [named, spelled, character] of [
-      ['\\n', '\\\\n', '\n'],
-      ['\\t', '\\\\t', '\t'],
-      ['\\r', '\\\\r', '\r'],
-      ['\\b', '\\\\b', '\b'],
-      ['\\f', '\\\\f', '\f'],
-      ['\\u0041', '\\\\u0041', 'A']
+    // [named escape, backslash spelling, the character it names, the exact form]
+    for (const [named, spelled, character, form] of [
+      ['\\n', '\\\\n', '\n', "d.n == 'a\\nb'"],
+      ['\\t', '\\\\t', '\t', "d.n == 'a\\tb'"],
+      ['\\r', '\\\\r', '\r', "d.n == 'a\\rb'"],
+      ['\\b', '\\\\b', '\b', "d.n == 'a\\bb'"],
+      ['\\f', '\\\\f', '\f', "d.n == 'a\\fb'"],
+      ['\\u0041', '\\\\u0041', 'A', "d.n == 'aAb'"]
     ]) {
       const a = canonicalClauseSet(`FILTER d.n == "a${named}b"`);
       const b = canonicalClauseSet(`FILTER d.n == "a${spelled}b"`);
       expect(a).not.toBe(b);
+      // The exact form: each character keeps its own escaped spelling.
+      expect(a).toBe(form);
       // The escape names exactly its character: the literal character agrees.
       expect(a).toBe(canonicalClauseSet(`FILTER d.n == "a${character}b"`));
       // The same VALUE in the other quote style states the same form.

@@ -45,6 +45,11 @@ import importlib
 import inspect
 import re
 from pathlib import Path
+from typing import NamedTuple
+
+# Stands for a binding the scan cannot resolve at all (a name rebound to
+# something that is not a literal mapping, or merged into one).
+_UNREADABLE = object()
 
 
 def _overlay_root() -> Path:
@@ -148,55 +153,87 @@ def _literal_value(node) -> object:
         return f"<non-literal: {ast.unparse(node)}>"
 
 
-def _module_level_dicts(tree: ast.Module) -> dict[str, ast.Dict]:
-    """Module-level ``NAME = {...}`` bindings, by name."""
-    bound: dict[str, ast.Dict] = {}
+def _module_level_bindings(tree: ast.Module) -> dict[str, object]:
+    """The LAST module-level binding of each name, by name.
+
+    The last one, not the last dict-shaped one: a name rebound to something
+    the scan cannot read leaves the earlier mapping behind, and resolving the
+    stale one certifies a ladder the module no longer passes. ``_UNREADABLE``
+    stands for a binding the scan cannot resolve at all.
+    """
+    bound: dict[str, object] = {}
     for node in tree.body:
-        if not isinstance(node, ast.Assign) or not isinstance(node.value, ast.Dict):
-            continue
-        for target in node.targets:
-            if isinstance(target, ast.Name):
-                bound[target.id] = node.value
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    bound[target.id] = node.value
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            bound[node.target.id] = node.value if node.value is not None else _UNREADABLE
+        elif isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name):
+            # ``NAME += {...}`` merges — the result is not the literal.
+            bound[node.target.id] = _UNREADABLE
     return bound
 
 
-def _spread_retry_values(expr, module_dicts) -> tuple[list, list]:
+def _spread_retry_values(expr, bindings) -> tuple[list, list]:
     """(ladder values, opaque spreads) for the mapping *expr* spreads into a call."""
     if isinstance(expr, ast.Name):
-        resolved = module_dicts.get(expr.id)
-        if resolved is None:
-            return [], [f"**{expr.id}"]
-        expr = resolved
+        resolved = bindings.get(expr.id, _UNREADABLE)
+        if isinstance(resolved, ast.Dict):
+            return _mapping_retry_values(resolved, bindings)
+        # Unbound, rebound to something else, or merged: the ladder it carries
+        # is not visible here, and a ladder nobody read is a ladder nobody pinned.
+        return [], [f"**{expr.id}"]
     if isinstance(expr, ast.Dict):
-        return _mapping_retry_values(expr, module_dicts)
+        return _mapping_retry_values(expr, bindings)
     return [], [f"**{ast.unparse(expr)}"]
 
 
-def _mapping_retry_values(node: ast.Dict, module_dicts) -> tuple[list, list]:
+def _mapping_retry_values(node: ast.Dict, bindings) -> tuple[list, list]:
     """(ladder values, opaque spreads) carried by the mapping literal *node*."""
     values: list = []
     opaque: list = []
     for key, value in zip(node.keys, node.values, strict=True):
         if key is None:
             # A further spread inside the mapping — the same question, one level down.
-            inner_values, inner_opaque = _spread_retry_values(value, module_dicts)
+            inner_values, inner_opaque = _spread_retry_values(value, bindings)
             values.extend(inner_values)
             opaque.extend(inner_opaque)
-        elif isinstance(key, ast.Constant) and key.value == "max_retries":
-            values.append(_literal_value(value))
+        elif isinstance(key, ast.Constant):
+            if key.value == "max_retries":
+                values.append(_literal_value(value))
+        else:
+            # A key the scan cannot read (``{K: 5}``) might BE ``max_retries``.
+            opaque.append(f"**{{{ast.unparse(key)}: ...}}")
     return values, opaque
 
 
-def _chatopenai_retry_ladder(source: str) -> tuple[list, list]:
+class _RetryLadder(NamedTuple):
+    """What a scan of the ChatOpenAI constructions in a source found.
+
+    ``values`` is the ladder the constructions SET, ``opaque`` is what they
+    HIDE, and ``constructions`` is how many constructions the scan saw at all
+    — the count that tells a caller whether it read anything.
+    """
+
+    values: list
+    opaque: list
+    constructions: int
+
+
+def _chatopenai_retry_ladder(source: str) -> _RetryLadder:
     """The retry ladder a ``ChatOpenAI(...)`` call carries in *source*.
 
-    Two lists, because there are two questions. The first is what the call
-    SETS: the ``max_retries=`` values it names, whether as a plain keyword or
-    carried inside a ``**`` spread whose content is statically visible (a dict
-    literal, or a module-level name bound to one). The second is what the call
-    HIDES: a spread the scan cannot read, so the ladder it carries is unknown
-    — and the caller has to refuse to certify a ladder it never saw rather
-    than pass on the strength of the ones it did.
+    Three questions, and the third one is the one a guard forgets. The first
+    is what the call SETS: the ``max_retries=`` values it names, whether as a
+    plain keyword or carried inside a ``**`` spread whose content is
+    statically visible (a dict literal, or a module-level name bound to one).
+    The second is what the call HIDES: an argument the scan cannot read —
+    a spread, a starred argument, a key that is not a literal — so the ladder
+    it carries is unknown, and the caller has to refuse to certify a ladder it
+    never saw. The third is how many constructions the scan saw at all: a
+    module that no longer builds a ChatOpenAI reads as "no ladder" when it
+    really means "the ladder moved somewhere else".
 
     Parsed, not substring-matched, for the same reason
     ``_vllm_timeout_is_a_client_timeout`` is: a mention in a comment or
@@ -204,9 +241,10 @@ def _chatopenai_retry_ladder(source: str) -> tuple[list, list]:
     """
     tree = ast.parse(source)
     aliases = _chatopenai_aliases(tree)
-    module_dicts = _module_level_dicts(tree)
+    bindings = _module_level_bindings(tree)
     values: list = []
     opaque: list = []
+    constructions = 0
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
@@ -214,14 +252,19 @@ def _chatopenai_retry_ladder(source: str) -> tuple[list, list]:
         names |= {n.attr for n in ast.walk(node.func) if isinstance(n, ast.Attribute)}
         if not (names & aliases):
             continue
+        constructions += 1
+        for arg in node.args:
+            if isinstance(arg, ast.Starred):
+                # ``ChatOpenAI(*args)`` — the ladder it carries is not visible here.
+                opaque.append(f"*{ast.unparse(arg.value)}")
         for kw in node.keywords:
             if kw.arg == "max_retries":
                 values.append(_literal_value(kw.value))
             elif kw.arg is None:
-                spread_values, spread_opaque = _spread_retry_values(kw.value, module_dicts)
+                spread_values, spread_opaque = _spread_retry_values(kw.value, bindings)
                 values.extend(spread_values)
                 opaque.extend(spread_opaque)
-    return values, opaque
+    return _RetryLadder(values, opaque, constructions)
 
 
 def test_the_vendored_chatopenai_carries_no_explicit_retry_ladder(comps):
@@ -241,18 +284,25 @@ def test_the_vendored_chatopenai_carries_no_explicit_retry_ladder(comps):
     the mocked suite cannot see vendored comps.
     """
     module = importlib.import_module("comps.dataprep.src.integrations.arangodb")
-    explicit, opaque = _chatopenai_retry_ladder(inspect.getsource(module))
-    assert not explicit, (
+    scan = _chatopenai_retry_ladder(inspect.getsource(module))
+    assert scan.constructions, (
+        "the vendored comps dataprep no longer builds a ChatOpenAI in "
+        "comps.dataprep.src.integrations.arangodb — the construction this file scans has MOVED, "
+        "so 'no ladder found' now means 'no ladder read'. Re-point the scan at the module that "
+        "builds it: the graph phase's worst-case derivation mirrors the ladder of a client this "
+        "test never looked at"
+    )
+    assert not scan.values, (
         f"the vendored comps dataprep now sets an explicit ChatOpenAI retry ladder "
-        f"({explicit}) — the graph phase's worst-case derivation in "
+        f"({scan.values}) — the graph phase's worst-case derivation in "
         "genieai_dataprep_arangodb.py mirrors the openai SDK DEFAULT (2 retries x "
         "the 600 s VLLM_TIMEOUT) and must be re-derived against what comps now passes"
     )
-    assert not opaque, (
-        f"the vendored comps dataprep now builds its ChatOpenAI through a spread ({opaque}) whose "
-        "retry ladder this scan cannot read — the graph phase's worst-case derivation mirrors the "
-        "openai SDK default, and a ladder hidden in a mapping is a ladder nobody pinned: re-derive "
-        "it against what comps now passes"
+    assert not scan.opaque, (
+        f"the vendored comps dataprep now builds its ChatOpenAI through an argument this scan "
+        f"cannot read ({scan.opaque}) — the graph phase's worst-case derivation mirrors the openai "
+        "SDK default, and a ladder hidden in an argument is a ladder nobody pinned: re-derive it "
+        "against what comps now passes"
     )
     try:
         import openai
@@ -317,6 +367,12 @@ def test_the_composed_graph_call_retry_ladder_is_the_sdk_default():
         "langchain-openai now forwards a ladder of its own, so the graph phase's worst-case "
         "derivation (genieai_dataprep_arangodb.py) must be re-derived against what is installed"
     )
+    assert effective == 2, (
+        f"the composed retry ladder is {effective}, not the 2 retries the graph phase's worst-case "
+        "derivation mirrors (_GRAPH_CALL_RETRIES in genieai_dataprep_arangodb.py) — re-derive the "
+        "phase's ceiling against what is installed, and pin the number here too: the SDK's own "
+        "default can only be compared with itself"
+    )
 
 
 def _effective_client_retries(llm) -> int | None:
@@ -339,14 +395,16 @@ def _effective_client_retries(llm) -> int | None:
 
 
 def test_the_retry_ladder_scan_reads_the_spread_forms_too():
-    """The scan has to see a ladder hidden in a ``**`` spread.
+    """The scan has to see a ladder hidden in an argument it cannot read.
 
     A scan that reads only the named keywords passes unseen on
     ``ChatOpenAI(**kwargs)`` — the shape an upstream refactor reaches for
-    first — so the guard would certify a ladder it never read. The synthetic
-    sources here are the mutation gate: each one is a construction the scan
-    has to catch, and a scan that stopped catching one fails here rather than
-    in a deployment.
+    first — so the guard would certify a ladder it never read. The same goes
+    for every other spelling of "the ladder is not in a named keyword": a
+    starred argument, a mapping key that is not a literal, a name rebound to
+    something the scan cannot resolve. The synthetic sources here are the
+    mutation gate: each one is a construction the scan has to catch, and a
+    scan that stopped catching one fails here rather than in a deployment.
     """
     cases = [
         ("a named keyword", "ChatOpenAI(model='m', max_retries=5)", [5], []),
@@ -381,6 +439,30 @@ def test_the_retry_ladder_scan_reads_the_spread_forms_too():
             ["**build_kwargs()"],
         ),
         (
+            "a starred argument",
+            "ChatOpenAI(*llm_args)",
+            [],
+            ["*llm_args"],
+        ),
+        (
+            "a mapping key that is not a literal",
+            "ChatOpenAI(**{KEY: 5})",
+            [],
+            ["**{KEY: ...}"],
+        ),
+        (
+            "a name rebound to something unreadable",
+            "KWARGS = {'max_retries': 5}\nKWARGS = build_kwargs()\nChatOpenAI(**KWARGS)",
+            [],
+            ["**KWARGS"],
+        ),
+        (
+            "a name merged into",
+            "KWARGS = {'model': 'm'}\nKWARGS += {'max_retries': 5}\nChatOpenAI(**KWARGS)",
+            [],
+            ["**KWARGS"],
+        ),
+        (
             "a construction with no ladder",
             "ChatOpenAI(model='m', timeout=600)",
             [],
@@ -394,11 +476,27 @@ def test_the_retry_ladder_scan_reads_the_spread_forms_too():
         ),
     ]
     for label, source, expected_values, expected_opaque in cases:
-        values, opaque = _chatopenai_retry_ladder(source)
-        assert values == expected_values, f"the scan reads {values} for {label} — it should read {expected_values}"
-        assert opaque == expected_opaque, (
-            f"the scan reports {opaque} as unreadable for {label} — it should report {expected_opaque}"
+        scan = _chatopenai_retry_ladder(source)
+        assert scan.values == expected_values, (
+            f"the scan reads {scan.values} for {label} — it should read {expected_values}"
         )
+        assert scan.opaque == expected_opaque, (
+            f"the scan reports {scan.opaque} as unreadable for {label} — it should report {expected_opaque}"
+        )
+
+
+def test_the_retry_ladder_scan_counts_the_constructions_it_saw():
+    """A scan that found nothing has to say so.
+
+    "No ladder found" and "no construction found" are different answers, and
+    only the first one means the client has no ladder. A module that stopped
+    building a ChatOpenAI — the construction moved to another file — reads as
+    the first answer, and the guard would certify a client it never looked at.
+    """
+    assert _chatopenai_retry_ladder("ChatOpenAI(model='m')").constructions == 1
+    assert _chatopenai_retry_ladder("ChatOpenAI(model='m')\nChatOpenAI(model='n')").constructions == 2
+    assert _chatopenai_retry_ladder("def build():\n    return ChatOpenAI(model='m')").constructions == 1
+    assert _chatopenai_retry_ladder("x = 1\n").constructions == 0
 
 
 def _overlay_dataprep_source() -> str:

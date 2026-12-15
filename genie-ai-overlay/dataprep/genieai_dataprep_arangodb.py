@@ -541,10 +541,11 @@ def _one_batched_call_worst_case(retries: int, per_call_seconds: float) -> float
 # connection errors, the dead-GPU case this budget exists for. So one dead
 # socket costs (1 + 2) x 600 s, not 600 s, and this constant MIRRORS that
 # whole ladder rather than configuring it
-# (``contracts/test_contract_http_budget.py`` pins the composed chain in-image
-# — the no-explicit-retries construction AND the retry count the client that
-# construction ends up with — so an OPEA bump that changes any leg of it fails
-# the contract suite instead of silently moving this number).
+# (``contracts/test_contract_http_budget.py`` pins the chain in-image — the
+# no-explicit-retries construction in the vendored source, and the retry count
+# a client built WITHOUT a ladder ends up with, which is the leg
+# langchain-openai owns — so an OPEA bump that changes any leg of it fails the
+# contract suite instead of silently moving this number).
 _GRAPH_CALL_RETRIES = 2  # the openai SDK's DEFAULT_MAX_RETRIES
 _GRAPH_CALL_ATTEMPTS = 1 + _GRAPH_CALL_RETRIES
 _GRAPH_CALL_ATTEMPT_SECONDS = 600.0  # comps' hardcoded ChatOpenAI timeout

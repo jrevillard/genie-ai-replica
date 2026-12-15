@@ -165,7 +165,7 @@ describe('TranslationService', () => {
       jest.isolateModules(() => {
         translationService = require('../../services/translation-service');
       });
-      expect(translationService._internals?.TRANSLATION_TIMEOUT_MS).toBe(3600000);
+      expect(translationService._internals.TRANSLATION_TIMEOUT_MS).toBe(3600000);
     });
 
     it('honors TRANSLATION_TIMEOUT_MS from the environment', () => {
@@ -173,7 +173,7 @@ describe('TranslationService', () => {
       jest.isolateModules(() => {
         translationService = require('../../services/translation-service');
       });
-      expect(translationService._internals?.TRANSLATION_TIMEOUT_MS).toBe(7000);
+      expect(translationService._internals.TRANSLATION_TIMEOUT_MS).toBe(7000);
     });
 
     it('falls back to the default when TRANSLATION_TIMEOUT_MS is not a positive integer', () => {
@@ -190,7 +190,7 @@ describe('TranslationService', () => {
         jest.isolateModules(() => {
           translationService = require('../../services/translation-service');
         });
-        expect(translationService._internals?.TRANSLATION_TIMEOUT_MS).toBe(3600000);
+        expect(translationService._internals.TRANSLATION_TIMEOUT_MS).toBe(3600000);
         // The refused value says so: a misconfigured knob must not silently
         // become a different bound than the operator set.
         expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining(`TRANSLATION_TIMEOUT_MS=${bad}`));
@@ -214,7 +214,7 @@ describe('TranslationService', () => {
         jest.isolateModules(() => {
           translationService = require('../../services/translation-service');
         });
-        expect(translationService._internals?.TRANSLATION_TIMEOUT_MS).toBe(2147483647);
+        expect(translationService._internals.TRANSLATION_TIMEOUT_MS).toBe(2147483647);
       }
     });
 
@@ -233,6 +233,21 @@ describe('TranslationService', () => {
       // the knob name so an unrelated module-load warn elsewhere cannot
       // false-fail this assertion).
       expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('TRANSLATION_TIMEOUT_MS'));
+    });
+
+    it('treats a set-but-empty TRANSLATION_TIMEOUT_MS as unset', () => {
+      // The .env convention: an operator line left empty (`VAR=`) must not
+      // produce a spurious boot warn — empty means unset, silently.
+      const { logger } = require('../../shared-lib');
+      logger.warn.mockClear();
+      logger.info.mockClear();
+      setEnv('TRANSLATION_TIMEOUT_MS', '');
+      jest.isolateModules(() => {
+        translationService = require('../../services/translation-service');
+      });
+      expect(translationService._internals.TRANSLATION_TIMEOUT_MS).toBe(3600000);
+      expect(logger.warn).not.toHaveBeenCalled();
+      expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining('TRANSLATION_TIMEOUT_MS='));
     });
   });
 

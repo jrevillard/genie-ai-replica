@@ -393,6 +393,45 @@ describe('CpuTranslateBackend', () => {
         }
       });
 
+      it('arms the per-call timer from the env-provided value, not the shipped default', async () => {
+        // The wiring test: `translate()` must arm its setTimeout from the
+        // resolved constant. An inline 3600000 at the call site would pass
+        // every value assertion above while the knob silently stopped
+        // working — a deployment setting 5000 would still be refused at
+        // 1 h (#2666's exact regression class). 4999 ms must still be
+        // pending; +1 must refuse, naming the ENV value.
+        process.env.TRANSLATION_TIMEOUT_MS = '5000';
+        let fresh;
+        try {
+          let WithOverride;
+          jest.isolateModules(() => {
+            WithOverride = require('../../services/translation/cpu-translate-backend');
+          });
+          fresh = new WithOverride();
+          // The suite's own translate tests set these on the shared backend
+          // (the mock worker never completes init on its own).
+          fresh.initialized = true;
+          fresh.workerReady = true;
+          const translatePromise = fresh.translate(['Hello'], 'en', 'fr');
+          const settled = translatePromise.catch((error) => error);
+          expect(jest.getTimerCount()).toBe(1);
+
+          jest.advanceTimersByTime(4999);
+          expect(await Promise.race([settled, Promise.resolve('PENDING')])).toBe('PENDING');
+
+          jest.advanceTimersByTime(1);
+          const error = await settled;
+          expect(error.cause.message).toMatch(/Translation timed out after 5000ms/);
+        } finally {
+          delete process.env.TRANSLATION_TIMEOUT_MS;
+          if (fresh) {
+            const terminatePromise = fresh.terminate();
+            mockWorker._fireExit(0);
+            await terminatePromise;
+          }
+        }
+      });
+
       it('falls back to the default when TRANSLATION_TIMEOUT_MS is not a positive integer', () => {
         // Garbage, zero and negatives must not reach setTimeout: a NaN or a
         // sub-millisecond bound would fire immediately and refuse every
@@ -465,6 +504,26 @@ describe('CpuTranslateBackend', () => {
           // to the knob name so an unrelated module-load warn elsewhere
           // cannot false-fail this assertion).
           expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('TRANSLATION_TIMEOUT_MS'));
+        } finally {
+          delete process.env.TRANSLATION_TIMEOUT_MS;
+        }
+      });
+
+      it('treats a set-but-empty TRANSLATION_TIMEOUT_MS as unset', () => {
+        // The .env convention: an operator line left empty (`VAR=`) must
+        // not produce a spurious boot warn — empty means unset, silently.
+        const { logger } = require('../../shared-lib');
+        logger.warn.mockClear();
+        logger.info.mockClear();
+        process.env.TRANSLATION_TIMEOUT_MS = '';
+        try {
+          let WithEmpty;
+          jest.isolateModules(() => {
+            WithEmpty = require('../../services/translation/cpu-translate-backend');
+          });
+          expect(WithEmpty._internals.TRANSLATION_TIMEOUT_MS).toBe(3600000);
+          expect(logger.warn).not.toHaveBeenCalled();
+          expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining('TRANSLATION_TIMEOUT_MS='));
         } finally {
           delete process.env.TRANSLATION_TIMEOUT_MS;
         }

@@ -1222,6 +1222,24 @@ def test_the_assembly_declares_the_web_source_when_the_flag_and_the_pair_are_set
     assert names == ["search_knowledge", "read_source", "web_search", "redact_text"]
 
 
+def test_the_pack_is_declared_where_the_redaction_service_runs(tmp_path, monkeypatch):
+    """The pilot pack rides the deployment's OWN posture: the redaction
+    service's URL AND the tier that deploys the sidecar (the OKF pillar
+    or the agent's web search - the chart's gate, the ansible
+    derivation). The URL alone is NOT a signal: the ansible path renders
+    it for the OKF pillar on every deployment, so a URL without the
+    sidecar would offer a tool whose service is not there."""
+    model = _assembled_app(monkeypatch, tmp_path)
+    monkeypatch.setenv("PII_SERVICE_URL", "http://pii-service:8000")
+    monkeypatch.setenv("OKF_ENABLED", "1")
+    with TestClient(app_module.app) as client:
+        response = client.post("/v1/runs", json=BODY)
+
+    assert response.status_code == 200
+    names = [definition["function"]["name"] for definition in model.requests[0]["tool_definitions"]]
+    assert "redact_text" in names
+
+
 def test_the_shipped_posture_declares_no_web_source(tmp_path, monkeypatch):
     """The flag unset — the deployment declares NO web source, whatever the
     endpoints read. The ansible path renders the pii endpoint
@@ -1238,7 +1256,7 @@ def test_the_shipped_posture_declares_no_web_source(tmp_path, monkeypatch):
 
     assert response.status_code == 200
     names = [definition["function"]["name"] for definition in model.requests[0]["tool_definitions"]]
-    assert names == ["search_knowledge", "read_source", "redact_text"]
+    assert names == ["search_knowledge", "read_source"]
 
 
 def test_a_half_wired_web_pair_answers_503_naming_the_missing_knob(monkeypatch):

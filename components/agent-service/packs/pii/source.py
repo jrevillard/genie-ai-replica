@@ -23,6 +23,7 @@ from agent.kernel_contracts import (
 )
 
 from .pii_service import PiiServiceAdapter
+from .ports import PiiScanPort
 
 # The text the tool takes: a non-empty string. The service analyses
 # English only — the tool's description says so, so a model that reads it
@@ -67,10 +68,8 @@ class PiiToolSource:
     # the pack, so adding a pack touches nothing outside it.
     catalog_path = Path(__file__).resolve().parent / "catalog.json"
 
-    def __init__(self, adapter: PiiServiceAdapter, operation_budget: OperationBudget, *, budgets=None) -> None:
+    def __init__(self, adapter: PiiScanPort) -> None:
         self._adapter = adapter
-        self._operation_budget = operation_budget
-        self._budgets = budgets or {}
 
     @classmethod
     def from_bundle(
@@ -82,22 +81,18 @@ class PiiToolSource:
     ) -> "PiiToolSource":
         """The siblings' one construction home: the host's row binds the
         service's URL, the bundle carries the run's ceiling, and the
-        catalog's per-tool budget map rides the keyword."""
+        catalog's per-tool budget map rides the keyword. The call's bound
+        is the tool's: the catalog's override when it declares one, the
+        deployment's ceiling otherwise."""
         budget = (budgets or {}).get("redact_text", bundle.operation_budget)
-        adapter = PiiServiceAdapter(base_url, timeout_s=budget.timeout_ms / 1000)
-        return cls(adapter, budget, budgets=budgets)
-
-    def _budget_for(self, name: str) -> OperationBudget:
-        """One tool's bound: the catalog's override when it declares one,
-        the deployment's ceiling otherwise."""
-        return self._budgets.get(name, self._operation_budget)
+        return cls(PiiServiceAdapter(base_url, timeout_s=budget.timeout_ms / 1000))
 
     def tools(self, context: CallerContext, bearer: str | None) -> list[tuple[ToolDefinition, ToolExecutor]]:
         """The pair the kernel registers: the definition the model is told
         and the executor that runs it."""
-        return [(REDACT_TEXT_DEFINITION, self._executor("redact_text"))]
+        return [(REDACT_TEXT_DEFINITION, self._executor())]
 
-    def _executor(self, name: str) -> ToolExecutor:
+    def _executor(self) -> ToolExecutor:
         """One tool's execution: the service's redacted text, or the
         structured refusal the dispatcher turns into data."""
 

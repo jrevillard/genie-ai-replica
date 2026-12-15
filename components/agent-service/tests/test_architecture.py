@@ -264,6 +264,10 @@ KNOWN_MEASUREMENT_EDGES = {
     ("measurement.s05_pipeline_comparison", "assembly"),
     ("measurement.s05_pipeline_comparison", "capabilities.adapters"),
     ("measurement.s05_pipeline_comparison", "repo_layout"),
+    # The harness resolves a plan through the HOST's declared registry —
+    # the measurement surface drives the deployment, and the registry is
+    # the deployment's own declaration.
+    ("measurement.s05_pipeline_comparison", "pipeline_registry"),
     # The config-B pipeline (a measurement surface) traces its own spans
     # through the telemetry facade — the same facade the core may use.
     ("measurement.noagent.pipeline", "tracing"),

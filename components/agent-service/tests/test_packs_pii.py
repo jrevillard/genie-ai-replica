@@ -16,6 +16,7 @@ from pydantic import ValidationError
 from agent.kernel_contracts import ToolDefinition, ToolSourceContext, TransientError
 from capabilities.contract import CallerContext, OperationBudget
 from packs.pii.pii_service import PiiServiceAdapter
+from packs.pii.ports import PiiScanPort
 from packs.pii.source import PiiToolSource
 from tool_catalog import SourceDeclaration, load_catalog
 
@@ -62,7 +63,7 @@ def test_the_pack_ships_its_own_catalog_document():
 
 
 def test_the_pack_offers_its_tool():
-    source = PiiToolSource(FakePort(), CEILING)
+    source = PiiToolSource(FakePort())
     offered = source.tools(CONTEXT, None)
     assert [definition.name for definition, _ in offered] == ["redact_text"]
     definition = offered[0][0]
@@ -73,7 +74,7 @@ def test_the_pack_offers_its_tool():
 
 def test_the_executor_returns_the_redacted_text():
     port = FakePort()
-    source = PiiToolSource(port, CEILING)
+    source = PiiToolSource(port)
     _, executor = source.tools(CONTEXT, None)[0]
     result = asyncio.run(executor({"text": "Jane Doe, jane@example.org"}))
     assert result == {"redacted_text": "[PII:PERSON] spoke"}
@@ -83,10 +84,25 @@ def test_the_executor_returns_the_redacted_text():
 def test_the_executor_refuses_a_text_it_cannot_read():
     """An argument the model got wrong is DATA for the model (the
     dispatcher's structured refusal), not a run failure."""
-    source = PiiToolSource(FakePort(), CEILING)
+    source = PiiToolSource(FakePort())
     _, executor = source.tools(CONTEXT, None)[0]
     with pytest.raises(ValidationError):
         asyncio.run(executor({"text": "   "}))
+
+
+def test_the_pack_source_depends_on_its_port():
+    """The source's dependency is the PORT — what the pack needs from the
+    service — and the adapter is one implementation of it, not a hard-wired
+    type. The port names the datum, the adapter owns the wire."""
+
+    class AnotherPort:
+        async def scan(self, texts):
+            return ["[PII:OTHER]" for _ in texts]
+
+    assert hasattr(PiiScanPort, "scan")
+    source = PiiToolSource(AnotherPort())
+    _, executor = source.tools(CONTEXT, None)[0]
+    assert asyncio.run(executor({"text": "Jane Doe"})) == {"redacted_text": "[PII:OTHER]"}
 
 
 def test_the_adapter_redacts_through_the_service_shape():

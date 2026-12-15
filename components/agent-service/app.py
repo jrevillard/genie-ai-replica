@@ -256,8 +256,17 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
     # no tool). The catalogue text rides the activation tool's description
     # (tier 1); the served skills join the core's source (tier 2/3).
     # The redaction service's URL: the pack's own knob read here, in the
-    # host — the pack reads no environment.
+    # host — the pack reads no environment. The URL alone is NOT the
+    # pack's signal: the ansible path renders it for the OKF pillar on
+    # EVERY deployment, so a URL without the sidecar would offer a tool
+    # whose service is not there. The sidecar's own gate is the union of
+    # its two consumers (the OKF pillar and the agent's web search —
+    # the chart's gate, the ansible derivation), and that gate is what
+    # declares the pack.
     pii_url = str(env.get("PII_SERVICE_URL", "")).strip()
+    pii_deployed = (
+        str(env.get("OKF_ENABLED", "")).strip() == "1" or str(env.get("AGENT_WEB_SEARCH_ENABLED", "")).strip() == "1"
+    )
     skills_dir = str(env.get("AGENT_SKILLS_DIR", "")).strip()
     deployed_skills = load_skills(Path(skills_dir)) if skills_dir else ()
     skill_catalogue = skills_catalogue_text(deployed_skills)
@@ -328,7 +337,7 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
         # deployment names the service: without the URL there is no
         # service to reach, and a declared pack with no service would
         # offer a tool nobody can call.
-        if pii_url:
+        if pii_url and pii_deployed:
             sources = sources + (
                 DeclaredSource(
                     source_id=PiiToolSource.source_id,

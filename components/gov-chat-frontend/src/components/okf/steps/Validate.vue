@@ -830,10 +830,23 @@ export default {
     countedIssues() {
       return this.loadPartial ? this.validationIssues.filter((i) => i.type !== 'index_failed') : this.validationIssues;
     },
-    headline() {
+    // The ONE partition every count reads: blockers and warnings over the
+    // counted population, and the index failures stated beside them. Derived
+    // once so the headline, the summary and the aria cannot drift apart.
+    issueCounts() {
       const counted = this.countedIssues;
       const blockers = counted.filter((i) => i.severity === 'blocker').length;
-      const warnings = counted.length - blockers;
+      return {
+        blockers,
+        warnings: counted.length - blockers,
+        // Counted off the issue list itself, not as a length difference: the
+        // clause states them in BOTH modes, including when they are counted
+        // as review rows (complete load).
+        indexFailed: this.validationIssues.filter((i) => i.type === 'index_failed').length
+      };
+    },
+    headline() {
+      const { blockers, warnings } = this.issueCounts;
       if (blockers > 0)
         return this.translate(
           'okf.validation.headline.blockers',
@@ -877,9 +890,7 @@ export default {
       if (this.loadPartial) {
         concepts = this.rowsCovered;
       }
-      const counted = this.countedIssues;
-      const blockers = counted.filter((i) => i.severity === 'blocker').length;
-      const warnings = counted.length - blockers;
+      const { blockers, warnings, indexFailed } = this.issueCounts;
       const clean = Math.max(0, concepts - blockers - warnings);
       // #2566 — a CAPPED near-dup scan can have MISSED near-duplicate
       // issues, and a PARTIAL load leaves rows the report never read: the
@@ -892,10 +903,9 @@ export default {
             '{clean} clean · {warnings} needs review · {blockers} blocking — {clause}'
           ).replace('{clause}', this.partialClause)
         : this.translate('okf.validation.summary', '{clean} clean · {warnings} needs review · {blockers} blocking');
-      // Index failures are stated in their own clause whatever the mode: they
-      // are per-page operational state, and a reader of "2 needs review"
-      // cannot tell how many of those are failed index builds.
-      const indexFailed = this.validationIssues.filter((i) => i.type === 'index_failed').length;
+      // Index failures are stated in their own clause whatever the mode
+      // (issueCounts): they are per-page operational state, and a reader of
+      // "2 needs review" cannot tell how many of those are failed index builds.
       // The separator rides the translated message (the file's convention:
       // the join between clauses is text too, see partialClauseBoth).
       const indexClause = indexFailed

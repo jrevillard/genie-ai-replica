@@ -165,26 +165,6 @@ class HttpService {
   }
 
   /**
-   * The HTTP status of a rejection, whichever shape it carries (#2790).
-   * Instance method mirroring the module export for consumers holding
-   * the service instance.
-   * @param {*} err - A rejection of either shape
-   * @returns {number|null} The status, or null when absent
-   */
-  httpErrorStatus(err) {
-    return httpErrorStatus(err);
-  }
-
-  /**
-   * The error body of a rejection, whichever shape it carries (#2790).
-   * @param {*} err - A rejection of either shape
-   * @returns {*} The body, or null when absent
-   */
-  httpErrorBody(err) {
-    return httpErrorBody(err);
-  }
-
-  /**
    * Handle request interceptor
    * @param {Object} config - Request configuration
    * @returns {Object} Modified request configuration
@@ -251,7 +231,7 @@ class HttpService {
               // retry case (the one the escalation below exists for) was
               // unreachable and every retried 401 looked like a server-side
               // problem (round 23, review 81378).
-              const retryStatus = retryError.response ? retryError.response.status : (retryError.status ?? null);
+              const retryStatus = httpErrorStatus(retryError);
               if (retryStatus !== 401) {
                 // Server-side problem: surface it verbatim. Redirecting here is
                 // how a gateway blip used to look like an expired session.

@@ -31,6 +31,9 @@
 // #2432 — pure PII-verdict helpers. The scan-run horizon lives beside
 // PII_RESCAN_MAX_MS (one ceiling, one home); the getter consumes it.
 const { isPiiScanRunLive } = require('@/components/okf/piiReview');
+// #2790 — the rejection-shape helpers live in httpService (the module that
+// manufactures the envelope); resolved once, like the other pure helpers.
+const { httpErrorStatus, httpErrorBody } = require('@/services/httpService');
 
 const initialState = () => ({
   drafts: {},
@@ -809,7 +812,7 @@ const actions = {
       // network) must surface, not masquerade as empty placeholders
       // (review !622 round 10, #78748). The rejection's shape is
       // httpService's knowledge, read through its one helper (#2790).
-      const status = require('@/services/httpService').httpErrorStatus(err);
+      const status = httpErrorStatus(err);
       if (status === 404) {
         commit('setRepoMetrics', { repoId, metrics: null });
         return { ok: true, metrics: null };
@@ -856,7 +859,7 @@ const actions = {
       // review !622 round 10, #78749). Pass the real status through so the UI
       // can tell 'endpoint missing' from 'labels rejected' (the shape is
       // httpService's, read through its helper, #2790).
-      const status = require('@/services/httpService').httpErrorStatus(err);
+      const status = httpErrorStatus(err);
       return {
         ok: false,
         code: status === 404 ? 'NOT_READY' : 'LABELS_FAILED',
@@ -1108,7 +1111,6 @@ const actions = {
           // misroute, a 500 — ends the scan at once. The rejection's shape
           // (httpService envelope or raw axios error) is httpService's
           // knowledge, read through its one helper (#2790).
-          const { httpErrorStatus, httpErrorBody } = require('@/services/httpService');
           const status = httpErrorStatus(err);
           const body = httpErrorBody(err);
           if (status !== 404 || !body || body.error !== 'DEDUP_JOB_NOT_FOUND') throw err;

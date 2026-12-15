@@ -243,25 +243,23 @@ def test_glob_stays_polynomial_on_adversarial_patterns():
 
 def test_glob_keeps_the_documented_posix_dialect():
     """The dialect decision: the run filesystem reads patterns the POSIX
-    shell way, and this test pins the readings a general-purpose glob
-    engine answers differently. A candidate engine that fails one of them
-    is a dialect change, not an implementation detail.
+    shell way, and this test pins the reading a general-purpose glob
+    engine answers differently - dotfiles are ordinary names, a leading
+    `.` is not hidden (wcmatch hides them in every mode).
 
-    - a separator inside a bracket expression is one member set, never a
-      split of the pattern: `[a/b]` names `a` or `b` of ONE segment;
-    - a negated class holding the separator names the segment's
-      characters, so `[^/]*` is the root's names;
-    - dotfiles are ordinary names: a leading `.` is not hidden;
-    - `*` stays inside one segment and `**` walks the tree.
+    The rest of the dialect is pinned by the tests that own it: the
+    separator inside a bracket expression by
+    `test_glob_bracket_expression_never_matches_a_separator`, the negated
+    `[^/]` class by
+    `test_glob_bracket_expression_names_the_root_with_the_posix_negated_separator`,
+    and `*`-inside-a-segment vs `**`-walking by
+    `test_glob_star_does_not_cross_directory_separators`.
     """
     fs = RunFilesystem()
-    for name in ("a.md", "b.md", ".hidden.md", "notes/a.md", "notes/deep/c.md"):
+    for name in ("a.md", ".hidden.md", "notes/.dot.md"):
         fs.write(name, "x")
-    assert fs.glob("[a/b].md") == ["a.md", "b.md"]
-    assert fs.glob("[^/]*") == [".hidden.md", "a.md", "b.md"]
-    assert fs.glob("*.md") == [".hidden.md", "a.md", "b.md"]
-    assert fs.glob("notes/*.md") == ["notes/a.md"]
-    assert fs.glob("notes/**/*.md") == ["notes/a.md", "notes/deep/c.md"]
+    assert fs.glob("*.md") == [".hidden.md", "a.md"]
+    assert fs.glob("notes/*.md") == ["notes/.dot.md"]
 
 
 def test_grep_returns_matching_names_and_lines():

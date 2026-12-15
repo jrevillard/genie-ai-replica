@@ -129,7 +129,8 @@ TRANSLATION_PROBE_TIMEOUT_SECONDS=30
 # deadline (a proxy timeout, an agent run budget) — it bounds both the
 # service-level race and the CPU backend's per-call wait (#2666). Values
 # above 2147483647 saturate there (Node's setTimeout ceiling). The boot log
-# names the value the knob actually resolved to.
+# names the value the knob actually resolved to (a value set to the empty
+# string counts as unset and logs nothing).
 TRANSLATION_TIMEOUT_MS=3600000
 ```
 

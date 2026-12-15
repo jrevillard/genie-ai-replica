@@ -406,6 +406,7 @@ describe('CpuTranslateBackend', () => {
         const { logger } = require('../../shared-lib');
         for (const bad of ['abc', '0', '-5', '5e9', '1e10', '60.5']) {
           logger.warn.mockClear();
+          logger.info.mockClear();
           process.env.TRANSLATION_TIMEOUT_MS = bad;
           try {
             let WithBad;
@@ -416,6 +417,9 @@ describe('CpuTranslateBackend', () => {
             // The refused value says so: a misconfigured knob must not
             // silently become a different bound than the operator set.
             expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining(`TRANSLATION_TIMEOUT_MS=${bad}`));
+            // The applied line is absent — an inverted branch would
+            // otherwise slip through on the substring alone.
+            expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining('TRANSLATION_TIMEOUT_MS='));
           } finally {
             delete process.env.TRANSLATION_TIMEOUT_MS;
           }
@@ -427,16 +431,21 @@ describe('CpuTranslateBackend', () => {
         // "effectively unbounded" value would refuse every translation ~1 ms
         // after it starts (all that announces it is a per-call stderr
         // TimeoutOverflowWarning). The knob saturates at the ceiling
-        // instead — the largest bound setTimeout can actually arm.
-        process.env.TRANSLATION_TIMEOUT_MS = '5000000000';
-        try {
-          let WithOverflow;
-          jest.isolateModules(() => {
-            WithOverflow = require('../../services/translation/cpu-translate-backend');
-          });
-          expect(WithOverflow._internals.TRANSLATION_TIMEOUT_MS).toBe(2147483647);
-        } finally {
-          delete process.env.TRANSLATION_TIMEOUT_MS;
+        // instead — the largest bound setTimeout can actually arm. The
+        // 20-digit string is the same path via Infinity: parseInt of a
+        // value too large for a double rounds to Infinity, and the max
+        // clamp catches it like any other over-ceiling value.
+        for (const huge of ['5000000000', '99999999999999999999']) {
+          process.env.TRANSLATION_TIMEOUT_MS = huge;
+          try {
+            let WithOverflow;
+            jest.isolateModules(() => {
+              WithOverflow = require('../../services/translation/cpu-translate-backend');
+            });
+            expect(WithOverflow._internals.TRANSLATION_TIMEOUT_MS).toBe(2147483647);
+          } finally {
+            delete process.env.TRANSLATION_TIMEOUT_MS;
+          }
         }
       });
 
@@ -445,12 +454,15 @@ describe('CpuTranslateBackend', () => {
         // log can tell the knob took effect without guessing.
         const { logger } = require('../../shared-lib');
         logger.info.mockClear();
+        logger.warn.mockClear();
         process.env.TRANSLATION_TIMEOUT_MS = '5000';
         try {
           jest.isolateModules(() => {
             require('../../services/translation/cpu-translate-backend');
           });
           expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('TRANSLATION_TIMEOUT_MS=5000'));
+          // Nothing refused: the honored value draws no warn.
+          expect(logger.warn).not.toHaveBeenCalled();
         } finally {
           delete process.env.TRANSLATION_TIMEOUT_MS;
         }

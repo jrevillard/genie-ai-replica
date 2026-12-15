@@ -22,7 +22,10 @@ function rows(n, prefix = 'c') {
   }));
 }
 
-/** Serve `pages` in order; record every query the pager issued. */
+/**
+ * Serve `pages` in order; record every query the pager issued.
+ * `onQuery` runs after each query with its 1-based index.
+ */
 async function read(repo_id, columns, pages, opts = {}, onQuery) {
   const calls = [];
   dbService.getConnection.mockResolvedValue({

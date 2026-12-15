@@ -186,7 +186,10 @@ function canonicalConjuncts(text) {
 }
 
 /** The escapes that name a character, so `\n` and `\\n` stay two values. */
-const NAMED_ESCAPES = { n: '\n', t: '\t', r: '\r' };
+const NAMED_ESCAPES = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f' };
+
+/** The characters re-emitted as the escape AQL spells them with. */
+const ESCAPED_CHARS = { '\\': '\\\\', "'": "\\'", '\n': '\\n', '\t': '\\t', '\r': '\\r', '\b': '\\b', '\f': '\\f' };
 
 /**
  * The canonical form of an atom's TEXT: every string literal re-emitted in
@@ -200,10 +203,11 @@ const NAMED_ESCAPES = { n: '\n', t: '\t', r: '\r' };
  * backtick-quoted identifier (a NAME, not a value), are kept verbatim.
  *
  * The escape is read as the VALUE it states: `\\` is one backslash, a
- * backslash before EITHER quote is that quote, and `\n`, `\t`, `\r` are the
- * characters they name, so `"it\'s"` and `'it\'s'` state one value while
- * `"a\nb"` and `"a\\nb"` stay two. Any other escape is kept as spelled.
- * The form is idempotent: canonicalLiteral of it states the same value.
+ * backslash before EITHER quote is that quote, and `\n`, `\t`, `\r`, `\b`,
+ * `\f`, `\uXXXX` are the characters they name, so `"it\'s"` and `'it\'s'`
+ * state one value while `"a\nb"` and `"a\\nb"` stay two. Any other escape is
+ * kept as spelled. The form is idempotent: canonicalLiteral of it states
+ * the same value.
  *
  * A backtick-quoted name and a regex literal are skipped whole: inside
  * them a quote is text, and re-emitting it would append a stray delimiter.
@@ -241,9 +245,14 @@ function canonicalLiteral(text) {
     while (i < text.length && text[i] !== quote) {
       if (text[i] === '\\' && i + 1 < text.length) {
         const next = text[i + 1];
+        const hex = next === 'u' ? /^[0-9a-fA-F]{4}/.exec(text.slice(i + 2)) : null;
         if (next === '\\' || next === "'" || next === '"') value += next;
         else if (NAMED_ESCAPES[next]) value += NAMED_ESCAPES[next];
-        else value += text[i] + next;
+        else if (hex) {
+          value += String.fromCharCode(parseInt(hex[0], 16));
+          i += 6;
+          continue;
+        } else value += text[i] + next;
         i += 2;
         continue;
       }
@@ -251,7 +260,7 @@ function canonicalLiteral(text) {
       i += 1;
     }
     i += 1;
-    out += `'${value.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\n/g, '\\n').replace(/\t/g, '\\t').replace(/\r/g, '\\r')}'`;
+    out += `'${value.replace(/[\\'\n\t\r\b\f]/g, (escaped) => ESCAPED_CHARS[escaped])}'`;
   }
   return out;
 }

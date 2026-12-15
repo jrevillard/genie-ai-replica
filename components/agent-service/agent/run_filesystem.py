@@ -23,6 +23,23 @@ that names the separator), so this module owns the pattern grammar and
 the tests pin it — against bash where bash can express the shape, and
 against the POSIX reading where it cannot (a bracket holding a
 separator, a `^` negation, a trailing slash on a globstar).
+
+DIALECT DECISION (the issue that asked was decided here, not deferred):
+the run filesystem keeps its own POSIX-shell dialect, and the in-tree
+translator stays. wcmatch was measured against the contract this module
+pins and cannot express it: in pathname mode a separator inside a
+bracket expression splits the pattern (`[a/b]` matches neither ``a``
+nor ``b``, and ``[^/]*`` matches NOTHING) where POSIX reads it as one
+member set that never names a separator, and in fnmatch mode ``*``
+crosses separators (``notes/*.md`` would match ``notes/a/b.md``) where
+the contract keeps it inside one segment. Its dotfile hiding and its
+literal reading of a class that names the separator are further deltas.
+Adoption would also mean a direct requirements row for a base image
+that must install without deepagents, and it would give the service
+two glob dialects instead of one. The cost of keeping the grammar is
+paid where it is visible: the grammar is small and the tests pin it,
+and the engine's own complexity is the translator's to bound (see
+`_glob_regex`).
 """
 
 import posixpath

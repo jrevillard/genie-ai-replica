@@ -84,11 +84,13 @@ def test_glob_bracket_expression_never_matches_a_separator():
 
 def test_glob_bracket_expression_names_the_root_with_the_posix_negated_separator():
     """`[^/]*` is the root's names: the separator is refused, so the
-    pattern never reaches into the tree."""
+    pattern never reaches into the tree - and a dotfile is an ordinary
+    name to a bracket class, as it is to `*`."""
     fs = RunFilesystem()
     fs.write("a.md", "x")
+    fs.write(".hidden.md", "x")
     fs.write("notes/b.md", "y")
-    assert fs.glob("[^/]*") == ["a.md"]
+    assert fs.glob("[^/]*") == [".hidden.md", "a.md"]
 
 
 def test_glob_drops_an_invalid_range():

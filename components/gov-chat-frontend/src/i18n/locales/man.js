@@ -3121,20 +3121,20 @@ export default {
     validation: {
       healthAria: 'Menin: {pct} percent, {n} issue',
       healthAriaPartial: 'Menin: {pct} percent, {n} issue — {clause}',
-      healthPartial: 'Menin: ejjan̄in kam̦ool — {clause}',
+      healthPartial: 'Menin: ejjan̄in kile — {clause}',
       frozen: 'Kobban em̦ōj kabōjrak ilo {v} — riiti wōt. Retract wāween eo ej serving bwe kwōn kōm̦m̦an oktak.',
       none: 'Ejjel̦o̦k',
       expertHint:
         'Ukōt ñan wāween Expert bwe kwōn lo JSON kam̦ool eo, kāālet ekkar ñan l̦ap an l̦apier, im jol̦o̦k etale ko.',
       headline: {
-        blockers: 'Issue blockingu {n} — repository hand-off kaben fix lafiya',
+        blockers: '{n} men ko rej kabōjrak — kōm̦m̦ane m̦okta jān am bōk jikin kakwōn eo',
         warnings: '{n} men ko rej aikuj am bar lale',
         ok: 'Em̦m̦an aolep men. Ejjel̦o̦k men in kōm̦m̦ane.'
       },
       summary: '{clean} erreo · {warnings} aikuj etale · {blockers} kabōjrak',
       summaryPartial: '{clean} erreo · {warnings} aikuj etale · {blockers} kabōjrak — {clause}',
       summaryIndexFailed: ' · {n} peij ejjab maron in index',
-      partialCauseNearDup: 'near-identical etale eo ejjan̄in m̦ōj, kōn men in issue ko maron̦ ejjel̦o̦k',
+      partialCauseNearDup: 'Near-duplicate etale eo ejjan̄in m̦ōj, kōn men in issue ko maron̦ ejjel̦o̦k',
       partialCauseLoad:
         'ripot eo ear riiti wōt jet row ko an jikin kakwōn eo, kōn men in nōmba ko rej lale wōt row ko kein',
       partialClauseBoth: '{load}, im {nearDup}',
@@ -3150,7 +3150,7 @@ export default {
       loadPartial: 'Ripot in etale eo ejjan̄in lale aolep row ko an jikin kakwōn eo — jet row ko ejjan̄in etale.',
       loadGrade: 'Ear lale {covered} jān {eligible} row ko.',
       loadCauseRowsMissing:
-        'Jet row ko ear aikuj riiti ejjan̄in riiti — row eo ear itok iien eo ripot eo ej jerbal enaj lale ripot eo tok ālik, ak row eo ejjel̦o̦k concept id an enaj pād ejjan̄in lale m̦ae iien ewōr juon an.',
+        'Jet row ko rej aikuj riiti ak ejjan̄in riiti — row eo ear itok iien eo ripot eo ej jerbal enaj lale ripot eo tok ālik, ak row eo ejjel̦o̦k concept id an enaj pād ejjan̄in lale m̦ae iien ewōr juon an.',
       loadCauseDuplicateIds:
         'Jikin kakwōn eo ewōr el̦ap l̦o̦k row ko jān ear riiti eo — ruo row rej koba juon concept id, im ri-karōk eo wōt emaron̦ jol̦o̦k duplicate eo.',
       retry: 'Bar kajjieon̦',
@@ -3159,13 +3159,13 @@ export default {
       indexFailed: 'Re-index ear l̦apier — ukōt ak bar ajeje peij eo.',
       dedup: {
         title: 'Jol̦o̦k duplicate ko ilo juon wōt iien',
-        tip: 'Duplicate ko rej juon (jeje eo juon) maron̦ jol̦o̦k ilo juon wōt kōm̦m̦an — juon kopi an kajojo enaj pād. Near-identical ko (jeje eo āinwōt) enaj jab jol̦o̦k ilo juon iien: etale kajojo im jol̦o̦k juon juon.',
+        tip: 'Duplicate ko rej juon (jeje eo juon) maron̦ jol̦o̦k ilo juon wōt kōm̦m̦an — juon kopi an kajojo enaj pād. Near-duplicate ko (jeje eo āinwōt) enaj jab jol̦o̦k ilo juon iien: etale kajojo im jol̦o̦k juon juon.',
         scan: 'Ñining duplicate kōm̦m̦an ko',
         scanning: 'Ej ñining…',
         bulkAction: 'Jol̦o̦k {n} kopi duplicate ko — juon kopi an kajojo eo juon enaj pād',
         bulkConfirm: 'Kam̦ool — jol̦o̦k {n} kopi ko',
         nearSummary:
-          'Near-identical: {groups} — etale kajojo juon ijin ilal̦ ak ilo editor eo; near-identical ko enaj jab jol̦o̦k ilo juon iien.',
+          'Near-duplicate: {groups} — etale kajojo juon ijin ilal̦ ak ilo editor eo; Near-duplicate ko enaj jab jol̦o̦k ilo juon iien.',
         done: 'Em̦ōj jol̦o̦k {n} kopi duplicate ko.'
       },
       indexFailedRemedy:
@@ -3191,7 +3191,7 @@ export default {
         failed: 'Cross-link ear l̦apier: {msg}',
         tally: '{f} batch ko rej l̦apier — {u} kōm̦m̦an ko ejjel̦o̦k link jān iien in.',
         resumed: 'Bar jino — {done} jān {total} batch ko em̦ōj kōm̦m̦ane.',
-        reasked: '{n} batch ko ear kajjitōk bar — jikin kakwōn eo ear oktak iien eo ej jerbal.'
+        reasked: '{n} batch ko rej bar kajjitōk — jikin kakwōn eo ear oktak iien eo ej jerbal.'
       },
       action: {
         suggestLinks: 'Kajjitōk link nimalu',
@@ -3240,10 +3240,10 @@ export default {
       piiRescanPartial:
         'Ear bar scan {n} peij ko. {e} ejjan̄in m̦ōj — verdict scan eo aer ear jab oktak, kōn men in publish eo ej kabōjrak ñan er.',
       piiRescanMissing:
-        'Re-scan ejjel̦o̦k ilo server in (404). Ejjel̦o̦k men in oktak — peij ko ear l̦apier scan eo aer rej kabōjrak publish eo.',
+        'Re-scan ejjel̦o̦k ilo server in (404). Ejjel̦o̦k men in oktak — scan eo an peij ko ear l̦apier, im rej kabōjrak publish eo.',
       piiRescanFrozen: 'Re-scan ear jab bōk: jikin kakwōn eo ej publish (409). Ejjel̦o̦k men in oktak.',
       piiRescanFailed:
-        'Re-scan ear l̦apier. Ejjel̦o̦k men in oktak — peij ko ear l̦apier scan eo aer rej kabōjrak publish eo.',
+        'Re-scan ear l̦apier. Ejjel̦o̦k men in oktak — scan eo an peij ko ear l̦apier, im rej kabōjrak publish eo.',
       piiRescanProgress: 'Ej bar scan… {done} jān {total} peij ko',
       piiRescanProgressIdle: 'Ej bar scan… ej riiti jikin kakwōn eo',
       piiRescanNoKey:

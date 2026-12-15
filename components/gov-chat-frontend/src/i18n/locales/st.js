@@ -3184,7 +3184,7 @@ export default {
     validation: {
       healthAria: 'Bophelo: {pct} lekholo, bothata {n}',
       healthAriaPartial: 'Bophelo: {pct} lekholo, bothata {n} — {clause}',
-      healthPartial: 'Bophelo: ha ho tsejoe — {clause}',
+      healthPartial: 'Bophelo: ha e tsejoe — {clause}',
       frozen:
         'Litaba li emisitsoe ho {v} — pono ea ho bala feela. Etsa retract mofuteng o sebetsang ho serving ho etsa liphetoho.',
       none: 'Ha e eo',

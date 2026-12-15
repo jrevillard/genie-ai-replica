@@ -67,12 +67,23 @@ retriever and the Lab together — exactly as one .env line does in Compose. */ 
 -}}
 {{- /* RAGAS_JUDGE_MODEL is not pinned here either (#1217, mirrored in the
 chart by #2709): the sidecar judges with the model it DISCOVERS on the
-judge base, and this server's own advisor calls resolve their model the
-same way (services/vllm-model-cache.js: pin -> discovery -> a loud error).
-Pinning the deployment's declared model id here named a model that never
-judged whenever the judge base was not the deployment endpoint. A
-deliberate pin stays possible: the operator sets RAGAS_JUDGE_MODEL through
-okf.server.env, which wins over every row below. */ -}}
+judge base, and pinning the deployment's declared model id here named a
+model that never judged whenever the judge base was not the deployment
+endpoint.
+
+This server's own advisor calls resolve their model from that base the
+same way (services/vllm-model-cache.js: pin -> discovery -> a loud error)
+— but only where the base can be LISTED and reached WITHOUT a credential:
+this container carries no judge credential (RAGAS_JUDGE_API_KEY is empty
+here, exactly as in Compose, so the GPU bearer never travels to another
+endpoint). A PROTECTED judge base needs an explicit RAGAS_JUDGE_API_KEY in
+okf.server.env.
+
+A deliberate model pin goes through the env map of BOTH containers
+(okf.server.env AND okf.ragas.env): the two read different maps, so a pin
+in one leaves this server's advisor calls naming the pin while the
+sidecar keeps judging the model it discovers. The `okf:` section of
+values.yaml says so where the operator reads it. */ -}}
 {{- $tuningEnv := list
     (dict "name" "RAGAS_JUDGE_BASE_URL" "value" (printf "%s/v1" $llmEndpoint))
     (dict "name" "OKF_DELETE_GRACE_HOURS" "value" "168")

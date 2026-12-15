@@ -563,9 +563,13 @@ describe('resolution chain (picked > active > env) + fidelity', () => {
     expect(svc.judgeFidelity(null).model).toBe('ibm-granite/granite-4.1-8b');
     // After it answered: the model it judged with.
     expect(svc.judgeFidelity(null, 'judge-gpu/glm-4.6').model).toBe('judge-gpu/glm-4.6');
-    // An explicit pin still wins — the sidecar judges exactly that name.
+    // The sidecar's answer beats THIS process's pin: on Kubernetes the two
+    // containers read different env maps, so the local pin can name a
+    // model the sidecar never judged (#2710).
     process.env.RAGAS_JUDGE_MODEL = 'judge/explicit';
-    expect(svc.judgeFidelity(null, 'judge-gpu/glm-4.6').model).toBe('judge/explicit');
+    expect(svc.judgeFidelity(null, 'judge-gpu/glm-4.6').model).toBe('judge-gpu/glm-4.6');
+    // Before the answer, the local pin is the guess the deployment states.
+    expect(svc.judgeFidelity(null).model).toBe('judge/explicit');
     // A PICKED config is the sidecar's own model, not the answer's — the
     // override branch is untouched.
     expect(

@@ -650,23 +650,24 @@ async function resolveModelOverride(pick = {}) {
  * default is explicit-only (the !640 policy mirrored to Python): unset,
  * the SIDECAR discovers the served model on the judge base.
  *
- * The pin wins when it is set — the sidecar then judges exactly that
- * name. Without a pin, the sidecar's OWN answer is the truth: it
- * discovers the model the judge base serves, and this reads that answer
- * back from the sidecar's run record (`effectiveModel`). The deployment's
- * VLLM spelling is only the PRE-ANSWER guess, kept for the records
- * written before the sidecar has answered (a run in flight): it names
- * the model that actually judged only when the judge base IS the
- * deployment endpoint. On a FOREIGN judge base it names a model that
- * never judged — which is why the answer, not the guess, is what the
- * finished record carries (#2710). */
+ * The SIDECAR's own answer is the truth — it is the model that judged.
+ * It wins over THIS process's own RAGAS_JUDGE_MODEL: on Kubernetes the
+ * two containers read DIFFERENT env maps (okf.server.env here,
+ * okf.ragas.env for the sidecar), so the local pin can name a model the
+ * sidecar never judged (#2710).
+ *
+ * Before the sidecar answered, the local pin is the best guess available
+ * (it is the pin the deployment states); behind it, the deployment's VLLM
+ * spelling — which names the model that judged only when the judge base IS
+ * the deployment endpoint. */
 function envJudgeModel(effectiveModel) {
-  const named = (process.env.RAGAS_JUDGE_MODEL || '').trim();
-  if (named) return named;
   // The SIDECAR's own answer: the model it judged with, read back from
   // the sidecar's run record.
   if (effectiveModel) return effectiveModel;
-  // The PRE-ANSWER guess — the SIDECAR's spelling only: the
+  // The PRE-ANSWER guess — this process's own pin.
+  const named = (process.env.RAGAS_JUDGE_MODEL || '').trim();
+  if (named) return named;
+  // The deployment's spelling — the SIDECAR's spelling only: the
   // VLLM_LLM_MODEL_ID pin. A raw VLLM_MODEL_ID (okf-server's own escape
   // hatch) never reaches it, so naming it here would describe a judge
   // that does not exist.

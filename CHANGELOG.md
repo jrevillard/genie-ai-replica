@@ -182,10 +182,11 @@ max_cosine, proposal}` — where `max_cosine` is always MEASURED (the run's reco
   so a judge base serving a different model received that NAME and 404ed every judge call — the
   foreign-base failure #1217 removed on Compose. The chart now follows the same explicit-only
   contract: `RAGAS_JUDGE_MODEL` is left unset and the sidecar discovers the model the judge base
-  actually serves (`RAGAS_MODEL_DISCOVERY_TTL`, 60s by default). The OKF server's own judge rows
-  follow the same contract, so a deployment pointing the judge at another endpoint resolves its
-  model the same way the sidecar does. A deliberate pin stays one value away — set
-  `RAGAS_JUDGE_MODEL` in `okf.ragas.env` / `okf.server.env`. Chart 0.2.195.
+  actually serves (`RAGAS_MODEL_DISCOVERY_TTL`, 60s by default) — so the judge base must expose a
+  listable `/models` endpoint, and a base that does not needs an explicit pin. The OKF server's own
+  judge rows follow the same contract. A deliberate pin belongs in the env map of BOTH containers
+  (`okf.ragas.env` and `okf.server.env`): the two read different maps, and a pin in one leaves
+  them disagreeing about the judge model. Chart 0.2.196.
 - **The Testing Lab names the judge model that actually scored** (#2710).
   With the judge model discovered on the judge base, the OKF server's fidelity block kept
   recording the deployment's model spelling — a model that never judged whenever the judge base

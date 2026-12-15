@@ -125,7 +125,14 @@ beforeEach(() => {
           job_id: 'j-gen',
           kind: 'generate-testset',
           status: 'done',
-          result: { samples: GEN_SAMPLES, generator: { model: 'm', embed_model: 'e' } }
+          result: {
+            samples: GEN_SAMPLES,
+            // The sidecar judges with ITS OWN RAGAS_JUDGE_MODEL when the
+            // variable is set, else with the model it discovered — the
+            // mock says so, so the record the service writes is the one a
+            // real deployment would produce.
+            generator: { model: process.env.RAGAS_JUDGE_MODEL || 'm', embed_model: 'e' }
+          }
         })
       );
     if (u.includes('/jobs/j-eval'))
@@ -142,7 +149,7 @@ beforeEach(() => {
               context_recall: 0.5,
               answer_relevancy: 1.0
             })),
-            model: 'm',
+            model: process.env.RAGAS_JUDGE_MODEL || 'm',
             n: 2
           }
         })

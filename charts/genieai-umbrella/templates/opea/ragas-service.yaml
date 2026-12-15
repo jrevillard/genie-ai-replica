@@ -19,9 +19,17 @@ RAGAS_JUDGE_MODEL makes the sidecar DISCOVER the model the judge base
 actually serves (GET {base}/v1/models). This template used to flow
 opea.models.llm.modelId into the row — a name that is WRONG on a judge
 base serving another model, and that made every judge call 404 there: the
-foreign-base failure #1217 removed on Compose. A deliberate pin stays
-possible: the operator sets RAGAS_JUDGE_MODEL through okf.ragas.env, which
-wins over every row below. */ -}}
+foreign-base failure #1217 removed on Compose.
+
+Two operator consequences, spelled out where the operator reads them (the
+`okf:` section of values.yaml):
+  - the judge base must expose a LISTABLE /models endpoint — that listing
+    IS the judge identity. A base that does not list its models needs an
+    explicit pin; the discovery fails loudly and names it.
+  - a deliberate pin must be set in BOTH containers' maps (okf.ragas.env
+    AND okf.server.env): the two read different maps, so a pin in one
+    leaves the sidecar judging the discovered model while this server's
+    own advisor calls name the pin. */ -}}
 {{- $ragasEnv := list
     (dict "name" "RAGAS_JUDGE_BASE_URL" "value" (printf "%s/v1" $llmEndpoint))
     (dict "name" "RAGAS_JUDGE_CONTEXT_TOKENS" "value" "65536")

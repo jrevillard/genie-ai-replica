@@ -772,12 +772,12 @@ export default {
       if (this.partialReport) {
         return this.translate('okf.validation.healthAriaPartial', 'Health: {pct} percent, {n} issue(s) — {clause}')
           .replace('{pct}', String(this.healthScore))
-          .replace('{n}', String(this.countedIssues.length))
+          .replace('{n}', String(this.issueCounts.total))
           .replace('{clause}', this.partialClause);
       }
       return this.translate('okf.validation.healthAria', 'Health: {pct} percent, {n} issue(s)')
         .replace('{pct}', String(this.healthScore))
-        .replace('{n}', String(this.countedIssues.length));
+        .replace('{n}', String(this.issueCounts.total));
     },
     // #2566 — a score with no verdict shows no state instead of a
     // confident one.
@@ -837,6 +837,7 @@ export default {
       const counted = this.countedIssues;
       const blockers = counted.filter((i) => i.severity === 'blocker').length;
       return {
+        total: counted.length,
         blockers,
         warnings: counted.length - blockers,
         // Counted off the issue list itself, not as a length difference: the

@@ -89,4 +89,15 @@ describe('the canonical form of a lease-bearing clause set', () => {
       wholeFilter('FILTER LENGTH(FOR m IN y FILTER f.a == 1 && m.b == 2) == 0')
     );
   });
+  test('an operator keyword is a word — a word that contains it is an atom', () => {
+    expect(canonicalClauseSet('FILTER d.a ORDER BY d.b')).toBe('d.a ORDER BY d.b');
+    expect(canonicalClauseSet('FILTER d.ORDER == 1')).toBe('d.ORDER == 1');
+    expect(canonicalClauseSet('FILTER d.a NOT IN (1, 2)')).toBe('d.a NOT IN (1, 2)');
+  });
+
+  test('a clause keyword inside a subquery does not end the outer clause', () => {
+    expect(wholeFilter('FILTER LENGTH(FOR m IN y RETURN m) == 0 FILTER d.a == 1')).toBe(
+      'LENGTH(FOR m IN y RETURN m) == 0 && d.a == 1'
+    );
+  });
 });

@@ -371,12 +371,15 @@ def _chatopenai_retry_ladder(source: str) -> _RetryLadder:
             # (``functools.partial(ChatOpenAI, max_retries=5)``, a factory
             # taking the class) carries its retry settings somewhere this
             # scan cannot read, so it is reported instead of skipped.
+            # isinstance/issubclass only LOOK at the class; they cannot build
+            # a client, so a legitimate ``isinstance(cfg, ChatOpenAI)`` must
+            # not read as a hidden ladder.
             argument_names: set[str] = set()
             for arg in node.args:
                 argument_names |= _referenced_names(arg)
             for kw in node.keywords:
                 argument_names |= _referenced_names(kw.value)
-            if argument_names & aliases:
+            if argument_names & aliases and not (_callee_names(node.func) & {"isinstance", "issubclass"}):
                 opaque.append(f"{ast.unparse(node.func)}(...) passes the constructor")
             continue
         if _carries_vllm_timeout(node):
@@ -710,6 +713,12 @@ def test_the_retry_ladder_scan_reads_the_spread_forms_too():
             "make_llm = functools.partial(ChatOpenAI, max_retries=5)",
             [],
             ["functools.partial(...) passes the constructor"],
+        ),
+        (
+            "a type check only looking at the constructor",
+            "if not isinstance(cfg, ChatOpenAI):\n    pass",
+            [],
+            [],
         ),
         (
             "a positional argument",

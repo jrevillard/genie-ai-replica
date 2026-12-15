@@ -7,7 +7,7 @@ const spec = require('../../config/naat-profile-dimensions.json');
 function fakePorts({ realmGroups = [], existingApplied = null } = {}) {
   const calls = { added: [], removed: [], saved: [], lookupFailures: [] };
   const groupsById = new Map(realmGroups.map((g) => [g.name, g.id]));
-  let current = new Set(realmGroups.map((g) => g.name));
+  const current = new Set(realmGroups.map((g) => g.name));
 
   const groups = {
     async listUserGroups() {

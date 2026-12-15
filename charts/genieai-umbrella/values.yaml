@@ -1184,6 +1184,11 @@ okf:
     url: "http://okf-server:3002"
     # opea-style env override map — rows here win over the template's
     # derived rows of the same name.
+    # RAGAS_JUDGE_MODEL is the judge's model name: unset (the default)
+    # means the model the judge base SERVES is discovered on that base
+    # (#1217). Set it here to pin a name deliberately — for instance when
+    # the judge base serves several models and the wanted one is not the
+    # first the endpoint lists.
     env: {}
     # The image this service runs. The tag is the chart's global
     # `imageTag` (one line to bump the whole stack); a literal tag here
@@ -1218,6 +1223,9 @@ okf:
     # pins this one image, and it is honoured exactly — it never receives
     # the variant suffix, because this image has no slim build.
     image: { repository: genie-ai-ragas-service, tag: "" }   # "" = the global imageTag (a literal tag here pins this one image)
+    # RAGAS_JUDGE_MODEL is the judge's model name: unset (the default)
+    # means the model the judge base SERVES is discovered on that base
+    # (#1217). Set it here to pin a name deliberately.
     env: {}
   # The RAGAS judge cache PVC size — the KG builds that the cache spares
   # cost ~50 minutes on a cold cache.

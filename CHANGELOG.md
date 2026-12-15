@@ -177,6 +177,15 @@ max_cosine, proposal}` — where `max_cosine` is always MEASURED (the run's reco
 - **THIRD_PARTY.md states the real licence posture**: ArangoDB's BSL 1.1 + Community License terms, the Redis re-licence, the previously undocumented Grafana (AGPL-3.0, unmodified upstream container), VictoriaMetrics stack and OTel collector (Apache-2.0), busybox (GPL-2.0-only) and certbot (MPL-2.0) containers, the fat-lock-only html2text (GPL-3.0), gensim (LGPL-2.1-only) and NVIDIA CUDA wheels (proprietary), and the PyMuPDF removal; the stale MongoDB and Konga entries are gone.
 
 ### Fixed
+- **The Kubernetes chart no longer names the deployment's model to the RAGAS judge** (#2709).
+  The chart venue still flowed `opea.models.llm.modelId` into the sidecar's `RAGAS_JUDGE_MODEL`,
+  so a judge base serving a different model received that NAME and 404ed every judge call — the
+  foreign-base failure #1217 removed on Compose. The chart now follows the same explicit-only
+  contract: `RAGAS_JUDGE_MODEL` is left unset and the sidecar discovers the model the judge base
+  actually serves (`RAGAS_MODEL_DISCOVERY_TTL`, 60s by default). The OKF server's own judge rows
+  follow the same contract, so a deployment pointing the judge at another endpoint resolves its
+  model the same way the sidecar does. A deliberate pin stays one value away — set
+  `RAGAS_JUDGE_MODEL` in `okf.ragas.env` / `okf.server.env`. Chart 0.2.195.
 - **The ragas sidecar discovers the served judge model instead of failing "not configured"** (#1217).
   The compose default inherited `VLLM_LLM_MODEL_ID` into `RAGAS_JUDGE_MODEL` — a judge base
   serving a different model than the deployment pins received the deployment's model NAME,

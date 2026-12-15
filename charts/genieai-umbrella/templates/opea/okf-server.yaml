@@ -24,7 +24,6 @@ literals — they are tuning constants, not deployment facts.
 {{- $dataArangodb := $data.arangodb | default dict -}}
 {{- $llmEndpoint := include "genieai-umbrella.opeaGpuEndpoint" (dict "root" . "path" "llm") -}}
 {{- $embeddingEndpoint := include "genieai-umbrella.opeaGpuEndpoint" (dict "root" . "path" "embedding") -}}
-{{- $opeaModels := index ($opea | default dict) "models" | default dict -}}
 {{- /* The ceiling's MIRROR knobs (main's #1205): the ceiling the okf-server
 derives must come from the SAME deployment values dataprep reads. Without
 them reaching this container the mirror silently falls back to the code
@@ -66,9 +65,16 @@ retriever and the Lab together — exactly as one .env line does in Compose. */ 
     (dict "name" "ENABLE_OBSERVABILITY" "value" (include "genieai-umbrella.observabilityEnabledFlag" .))
     (dict "name" "OTEL_EXPORTER_OTLP_ENDPOINT" "value" (include "genieai-umbrella.otlpEndpoint" .))
 -}}
+{{- /* RAGAS_JUDGE_MODEL is not pinned here either (#1217, mirrored in the
+chart by #2709): the sidecar judges with the model it DISCOVERS on the
+judge base, and this server's own advisor calls resolve their model the
+same way (services/vllm-model-cache.js: pin -> discovery -> a loud error).
+Pinning the deployment's declared model id here named a model that never
+judged whenever the judge base was not the deployment endpoint. A
+deliberate pin stays possible: the operator sets RAGAS_JUDGE_MODEL through
+okf.server.env, which wins over every row below. */ -}}
 {{- $tuningEnv := list
     (dict "name" "RAGAS_JUDGE_BASE_URL" "value" (printf "%s/v1" $llmEndpoint))
-    (dict "name" "RAGAS_JUDGE_MODEL" "value" (index (index ($opeaModels | default dict) "llm" | default dict) "modelId" | default "ibm-granite/granite-4.1-8b" | toString))
     (dict "name" "OKF_DELETE_GRACE_HOURS" "value" "168")
     (dict "name" "OKF_BUNDLE_STORE_TIMEOUT_MS" "value" "300000")
     (dict "name" "OKF_AUDIENCE" "value" "")

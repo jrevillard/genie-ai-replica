@@ -338,14 +338,24 @@ describe('#2481 — the doc-backed job registry', () => {
       const db = fakeDb();
       db._state.saveFails = true;
       const registry = createJobRegistry({ prefix: 'dd', db });
+      const collection = db.collection('okf_async_jobs');
       const job = registry.create({ repo_id: 'r1' });
       await jest.advanceTimersByTimeAsync(0);
       job.status = 'done';
       await registry.settle(job, { immediate: true }); // terminal write fails too
+      const before = collection.save.mock.calls.length;
+      // The settle retries NOW (its own renewLeases), not at the next beat:
+      // flush microtasks without advancing the clock and the retry attempted.
+      await jest.advanceTimersByTimeAsync(0);
+      expect(collection.save.mock.calls.length).toBeGreaterThan(before);
       // One beat past the terminal bound: an unbounded create retry still held
       // here would keep the heartbeat armed for the process lifetime.
       const bound = Math.ceil(LEASE_FRESH_MS / LEASE_HEARTBEAT_MS);
       await jest.advanceTimersByTimeAsync((bound + 1) * LEASE_HEARTBEAT_MS);
+      // The bound was SPENT by actual beats, not merely armed and abandoned:
+      // a heartbeat that never re-armed (or a failed settle that skipped its
+      // renewLeases) would leave the retry unconsumed and the doc running.
+      expect(collection.save.mock.calls.length - before).toBeGreaterThanOrEqual(bound);
       expect(jest.getTimerCount()).toBe(0);
     } finally {
       jest.useRealTimers();

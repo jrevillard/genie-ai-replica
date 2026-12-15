@@ -390,6 +390,35 @@ describe('#2481 — the doc-backed job registry', () => {
     await expect(replica.get('dd-unknown')).rejects.toMatchObject({ code: 'JOB_STORE_UNAVAILABLE', status: 503 });
   });
 
+  test('a pruned job leaves no orphan retry: the heartbeat disarms (FIX-REVIEW finding)', async () => {
+    jest.useFakeTimers();
+    try {
+      const db = fakeDb();
+      const collection = db.collection('okf_async_jobs');
+      const realSave = collection.save.getMockImplementation();
+      let fails = true;
+      collection.save.mockImplementation(async (...a) => {
+        if (fails) throw new Error('write unavailable');
+        return realSave(...a);
+      });
+      const registry = createJobRegistry({ prefix: 'dd', cap: 1, db });
+      const job = registry.create({ repo_id: 'r1' }); // its create write fails, arms the retry
+      await jest.advanceTimersByTimeAsync(0);
+      // The cap prunes the finished job out of the Map while its retry is armed.
+      job.status = 'done';
+      const second = registry.create({ repo_id: 'r2' });
+      // ...and the second job reaches its terminal state, so nothing running
+      // is left to keep the heartbeat armed.
+      fails = false;
+      second.status = 'done';
+      await registry.settle(second, { immediate: true });
+      await jest.advanceTimersByTimeAsync(3 * LEASE_FRESH_MS);
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   test('a db failure inside the heartbeat is contained: no unhandled rejection, the process survives', async () => {
     jest.useFakeTimers();
     const seen = [];

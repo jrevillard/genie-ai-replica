@@ -154,7 +154,13 @@ function createJobRegistry({ prefix, cap = 100, db = null }) {
     // count, which would restore the invisible-job window for any longer outage.
     for (const [id, left] of unmirrored) {
       const job = jobs.get(id);
-      const ok = job && left > 0 && (await writeDoc(job));
+      // The cap pruned the job: nothing is left to mirror, and an entry kept
+      // here would hold the heartbeat armed for the process lifetime.
+      if (!job) {
+        unmirrored.delete(id);
+        continue;
+      }
+      const ok = left > 0 && (await writeDoc(job));
       if (ok) unmirrored.delete(id);
       else unmirrored.set(id, Math.max(0, left - 1));
     }

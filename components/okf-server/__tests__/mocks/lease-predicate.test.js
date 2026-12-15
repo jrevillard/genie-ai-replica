@@ -249,26 +249,26 @@ describe('the canonical form of a lease-bearing clause set', () => {
   });
 
   test('every named escape states its character, not its spelling', () => {
-    // A named escape and the backslash spelling of it are two values.
-    for (const [named, spelled] of [
-      ['\\n', '\\\\n'],
-      ['\\t', '\\\\t'],
-      ['\\r', '\\\\r'],
-      ['\\b', '\\\\b'],
-      ['\\f', '\\\\f'],
-      ['\\u0041', '\\\\u0041']
+    // [named escape, backslash spelling, the character it names]
+    for (const [named, spelled, character] of [
+      ['\\n', '\\\\n', '\n'],
+      ['\\t', '\\\\t', '\t'],
+      ['\\r', '\\\\r', '\r'],
+      ['\\b', '\\\\b', '\b'],
+      ['\\f', '\\\\f', '\f'],
+      ['\\u0041', '\\\\u0041', 'A']
     ]) {
       const a = canonicalClauseSet(`FILTER d.n == "a${named}b"`);
       const b = canonicalClauseSet(`FILTER d.n == "a${spelled}b"`);
       expect(a).not.toBe(b);
+      // The escape names exactly its character: the literal character agrees.
+      expect(a).toBe(canonicalClauseSet(`FILTER d.n == "a${character}b"`));
       // The same VALUE in the other quote style states the same form.
       expect(canonicalClauseSet(`FILTER d.n == 'a${named}b'`)).toBe(a);
       // And the form is idempotent.
       expect(canonicalClauseSet(a)).toBe(a);
       expect(canonicalClauseSet(b)).toBe(b);
     }
-    // \uXXXX is the character it names: a literal A and the escape agree.
-    expect(canonicalClauseSet('FILTER d.n == "a\\u0041b"')).toBe(canonicalClauseSet('FILTER d.n == "aAb"'));
   });
 
   test('a FILTER keyword needs no whitespace before its clause', () => {

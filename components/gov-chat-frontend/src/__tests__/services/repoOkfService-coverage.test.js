@@ -104,6 +104,8 @@ describe('repoOkfService — reads', () => {
     notFound.status = 501;
     httpService.get.mockRejectedValueOnce(notFound);
     await expect(repoOkfService.getRepoLinks('r1')).resolves.toBeNull();
+    // #2728: the legacy-404/501 silence is scoped to those statuses.
+    expect(httpService.get).toHaveBeenCalledWith('/okf/repos/r1/links', {}, { silentStatuses: [404, 501] });
     httpService.get.mockResolvedValueOnce(ok({ links: [] }));
     expect(await repoOkfService.getRepoLinks('r1')).toEqual({ links: [] });
   });

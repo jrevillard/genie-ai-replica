@@ -3213,6 +3213,7 @@ export default {
       },
       summary: '{clean} sans erreur · {warnings} à vérifier · {blockers} bloquant(s)',
       summaryPartial: '{clean} sans erreur · {warnings} à vérifier · {blockers} bloquant(s) — {clause}',
+      summaryIndexFailed: " · {n} page(s) n'ont pas pu être indexée(s)",
       partialCauseNearDup: "l'analyse des doublons proches a été partielle, des doublons proches peuvent donc manquer",
       partialCauseLoad:
         "le rapport n'a lu que certaines lignes du dépôt, les comptes ne portent donc que sur ces lignes",

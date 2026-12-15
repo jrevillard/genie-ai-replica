@@ -231,6 +231,7 @@ import DsProgress from '../../ds/Progress.vue';
 import DsSpinner from '../../ds/Spinner.vue';
 import OkfPiiRepoRescan from './PiiRepoRescan.vue';
 import repoOkfService from '../../../services/repoOkfService';
+import { httpErrorStatus, httpErrorBody } from '../../../services/httpService';
 
 export default {
   name: 'OkfPiiOccurrences',
@@ -465,11 +466,14 @@ export default {
     // Why a re-scan could not run. Never swallowed — the curator pressed a
     // button that does not work and must be told which way it failed.
     rescanErrorMessage(e) {
-      const status = e && (e.status || (e.response && e.response.status));
-      const serverMessage = e && e.data && e.data.message;
+      // The rejection's shape (httpService envelope or raw axios error) is
+      // httpService's knowledge, read through its one helper (#2790).
+      const status = httpErrorStatus(e);
+      const body = httpErrorBody(e);
+      const serverMessage = body && body.message;
       // The server's error CODE rides along when it sends no prose — a bare
       // "REPO_DRAINING" is more use to whoever has to act than silence.
-      const serverCode = e && e.data && e.data.error;
+      const serverCode = body && body.error;
       const explain = (code) => (serverCode && serverCode !== code ? ` (${serverCode})` : '');
       if (status === 404) {
         return (

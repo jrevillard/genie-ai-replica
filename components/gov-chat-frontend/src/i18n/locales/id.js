@@ -3181,6 +3181,7 @@ export default {
       },
       summary: '{clean} bersih · {warnings} perlu peninjauan · {blockers} memblokir',
       summaryPartial: '{clean} bersih · {warnings} perlu peninjauan · {blockers} memblokir — {clause}',
+      summaryIndexFailed: ' · {n} halaman gagal diindeks',
       partialCauseNearDup:
         'pemeriksaan duplikat mirip hanya sebagian, jadi beberapa duplikat mirip mungkin belum ditemukan',
       partialCauseLoad:

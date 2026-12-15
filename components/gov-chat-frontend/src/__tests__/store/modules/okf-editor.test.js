@@ -497,6 +497,24 @@ describe('okf store — editor actions (Story #978)', () => {
       expect(mockDedupPoll).toHaveBeenCalledTimes(2);
     });
 
+    it('keeps polling a RAW axios-shaped 404 with the typed body (#2790)', async () => {
+      // The same transient answer, read off a rejection carrying axios's own
+      // shape ({response: {status, data}}) instead of the httpService
+      // envelope. The error-shape knowledge is httpService's; the store must
+      // see the same 404+code either way.
+      mockDedupAnalyze.mockResolvedValue({ job_id: 'dd6', status: 'running' });
+      mockDedupPoll
+        .mockRejectedValueOnce({
+          response: { status: 404, data: { error: 'DEDUP_JOB_NOT_FOUND' } },
+          message: 'No dedup analysis job dd6 for repo r-1'
+        })
+        .mockResolvedValueOnce({ job_id: 'dd6', status: 'done', result: { groups: [] } });
+      const store = buildStore();
+      const result = await store.dispatch('okf/dedupAnalyze', { repoId: 'r-1' });
+      expect(result).toMatchObject({ ok: true });
+      expect(mockDedupPoll).toHaveBeenCalledTimes(2);
+    });
+
     it('keeps polling a job that never becomes visible until the loop times out', async () => {
       // The dedup job mirrors its document once at create and again only at
       // the terminal settle — there is no running-state mirror — so a job

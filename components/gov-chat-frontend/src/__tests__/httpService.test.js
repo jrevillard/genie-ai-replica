@@ -60,6 +60,7 @@ jest.mock('axios', () => {
 });
 
 const httpService = require('@/services/httpService').default;
+const { httpErrorStatus, httpErrorBody } = require('@/services/httpService');
 
 describe('httpService', () => {
   let mockAxiosInstance;
@@ -246,24 +247,50 @@ describe('httpService', () => {
   describe('Response Interceptor - Error', () => {
     // Build a non-401 error (404) that skips the token-refresh branch and
     // exercises the user-facing notification path.
-    const make404Error = (silent) => ({
-      config: silent ? { silent: true } : {},
-      response: {
-        status: 404,
-        statusText: 'Not Found',
-        data: { message: 'Crawl job not found' }
-      }
+    const makeError = (status, options = {}) => ({
+      config: options,
+      response: { status, statusText: 'x', data: { message: `status ${status}` } }
     });
 
     it('shows a user-facing error notification by default', async () => {
-      await expect(responseErrorHandler(make404Error(false))).rejects.toBeDefined();
+      await expect(responseErrorHandler(makeError(404))).rejects.toBeDefined();
 
-      expect(mockNotificationError).toHaveBeenCalledWith('Crawl job not found');
+      expect(mockNotificationError).toHaveBeenCalledWith('status 404');
     });
 
     it('suppresses the notification when config.silent is true', async () => {
-      await expect(responseErrorHandler(make404Error(true))).rejects.toBeDefined();
+      await expect(responseErrorHandler(makeError(404, { silent: true }))).rejects.toBeDefined();
 
+      expect(mockNotificationError).not.toHaveBeenCalled();
+    });
+
+    // #2728 — scoped silence: the caller names the statuses it EXPECTS, so
+    // an unexpected status on the same probe still reaches the operator.
+
+    it('silences only the statuses named in silentStatuses', async () => {
+      await expect(responseErrorHandler(makeError(404, { silentStatuses: [404] }))).rejects.toBeDefined();
+      expect(mockNotificationError).not.toHaveBeenCalled();
+
+      mockNotificationError.mockClear();
+      await expect(responseErrorHandler(makeError(500, { silentStatuses: [404] }))).rejects.toBeDefined();
+      expect(mockNotificationError).toHaveBeenCalledWith('status 500');
+    });
+
+    it('logs nothing to the console for a silenced status, and logs an unexpected one', async () => {
+      const consoleSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        await expect(responseErrorHandler(makeError(404, { silentStatuses: [404] }))).rejects.toBeDefined();
+        expect(consoleSpy).not.toHaveBeenCalled();
+
+        await expect(responseErrorHandler(makeError(503, { silentStatuses: [404] }))).rejects.toBeDefined();
+        expect(consoleSpy).toHaveBeenCalled();
+      } finally {
+        consoleSpy.mockRestore();
+      }
+    });
+
+    it('silent: true still silences every status when both options are passed', async () => {
+      await expect(responseErrorHandler(makeError(500, { silent: true, silentStatuses: [404] }))).rejects.toBeDefined();
       expect(mockNotificationError).not.toHaveBeenCalled();
     });
   });
@@ -271,6 +298,49 @@ describe('httpService', () => {
   // Note: 401 token refresh and error handling tests are complex to test with mocks
   // due to the 'this.axios' context requirement. These behaviors are better tested
   // via integration tests with actual Keycloak/ArangoDB.
+
+  // ========================================================================
+  // ERROR-SHAPE HELPERS (#2790)
+  //
+  // A rejection reaching a consumer may be the httpService envelope
+  // ({status, data, ...}) or a raw axios error ({response: {status, data}}).
+  // The two helpers are the ONE place that knows both shapes.
+  // ========================================================================
+
+  describe('httpErrorStatus / httpErrorBody', () => {
+    it('reads the status and body from the httpService envelope', () => {
+      const err = { status: 404, data: { error: 'DEDUP_JOB_NOT_FOUND' } };
+      expect(httpErrorStatus(err)).toBe(404);
+      expect(httpErrorBody(err)).toEqual({ error: 'DEDUP_JOB_NOT_FOUND' });
+    });
+
+    it('reads the status and body from a raw axios error', () => {
+      const err = { response: { status: 409, data: { message: 'conflict' } } };
+      expect(httpErrorStatus(err)).toBe(409);
+      expect(httpErrorBody(err)).toEqual({ message: 'conflict' });
+    });
+
+    it('prefers the envelope when a rejection carries both shapes', () => {
+      const err = { status: 500, data: { from: 'envelope' }, response: { status: 404, data: { from: 'axios' } } };
+      expect(httpErrorStatus(err)).toBe(500);
+      expect(httpErrorBody(err)).toEqual({ from: 'envelope' });
+    });
+
+    it('returns null (not undefined, not 0) when no status is present', () => {
+      expect(httpErrorStatus(null)).toBeNull();
+      expect(httpErrorStatus('a thrown string')).toBeNull();
+      expect(httpErrorStatus({ message: 'no status anywhere' })).toBeNull();
+    });
+
+    it('keeps status 0 (network error) as a real status', () => {
+      expect(httpErrorStatus({ status: 0, message: 'Network error' })).toBe(0);
+    });
+
+    it('returns null body when none is present', () => {
+      expect(httpErrorBody(null)).toBeNull();
+      expect(httpErrorBody({ status: 500 })).toBeNull();
+    });
+  });
 
   // ========================================================================
   // URL BUILDING

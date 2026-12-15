@@ -3233,6 +3233,10 @@ export default {
       loadPartial:
         'Der Validierungsbericht hat nicht jede Zeile des Repositorys abgedeckt — einige Zeilen wurden nie geprüft.',
       loadGrade: 'Es deckt {covered} von {eligible} Zeile(n) ab.',
+      loadCauseRowsMissing:
+        'Einige zulässige Zeilen wurden nie gelesen — eine Zeile, die während des Berichts erschienen ist, wird von einem späteren Bericht abgedeckt; eine Zeile ohne Konzept-ID bleibt unabgedeckt, bis ihr eine zugewiesen wird.',
+      loadCauseDuplicateIds:
+        'Das Repository enthält mehr Zeilen als der Durchlauf gelesen hat — zwei Zeilen teilen sich dieselbe Konzept-ID, und nur der Kurator kann das Duplikat entfernen.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

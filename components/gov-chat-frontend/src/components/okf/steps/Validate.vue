@@ -895,16 +895,48 @@ export default {
     // #2586 — the LOAD's evidence grade: how much of the repository the
     // report covered. The notice says the load was partial; this says how
     // much of it was covered. A report that does not carry the numbers
-    // states no grade — the panel never estimates.
+    // states no coverage — the panel never estimates it — but the cause
+    // (#2713) is the report's own evidence and still renders on its own.
     loadGrade() {
       if (!this.loadPartial) return '';
       const eligible = this.report?.rows_eligible;
       const missed = this.report?.rows_missed;
       const loaded = this.report?.rows_loaded;
-      if (!Number.isInteger(loaded) || !Number.isInteger(eligible) || !Number.isInteger(missed)) return '';
-      return this.translate('okf.validation.loadGrade', 'It covered {covered} of {eligible} row(s).')
-        .replace('{covered}', String(this.rowsCovered))
-        .replace('{eligible}', String(eligible));
+      const coverage =
+        Number.isInteger(loaded) && Number.isInteger(eligible) && Number.isInteger(missed)
+          ? this.translate('okf.validation.loadGrade', 'It covered {covered} of {eligible} row(s).')
+              .replace('{covered}', String(this.rowsCovered))
+              .replace('{eligible}', String(eligible))
+          : '';
+      // The cause is its own sentence, joined only when both halves exist:
+      // no locale carries the join, and none is left with a dangling
+      // separator when the report states no cause.
+      return [coverage, this.loadPartialCause].filter(Boolean).join(' ');
+    },
+    // #2713 — WHY the load was partial. The server names the cause
+    // ('rows_missing' — an eligible row the walk never read: one that
+    // appeared mid-report, which a later report covers, or one whose
+    // concept id is missing, which no walk can read until it is given
+    // one — or 'duplicate_ids' — every eligible id was read yet the
+    // repository holds more rows than the walk read, a duplicate only a
+    // curator can clear). The panel states it, because the two call for
+    // different actions. An unknown reason states nothing — the panel
+    // never guesses a cause.
+    loadPartialCause() {
+      const reason = this.report?.load_partial_reason;
+      if (reason === 'rows_missing') {
+        return this.translate(
+          'okf.validation.loadCauseRowsMissing',
+          'Some eligible rows were never read — a row that appeared while the report was running is covered by a later report, but a row whose concept id is missing stays uncovered until it is given one.'
+        );
+      }
+      if (reason === 'duplicate_ids') {
+        return this.translate(
+          'okf.validation.loadCauseDuplicateIds',
+          'The repository holds more rows than the walk read — two rows share one concept id, and only a curator can clear the duplicate.'
+        );
+      }
+      return '';
     },
     // The error rows from the last repo-wide re-scan — the concepts that are
     // STILL refusing the hand-off after it. Server-side pii_scan_error rides

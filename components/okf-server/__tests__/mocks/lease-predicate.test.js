@@ -311,6 +311,11 @@ describe('the canonical form of a lease-bearing clause set', () => {
         'liveness'
       )
     ).toBe('d.liveness == null');
+    // An atom that merely ENDS with a parenthesis is not a group: its own
+    // field mention is the clause's.
+    expect(leasePredicate('FOR d IN c FILTER d.liveness == TO_STRING(x) RETURN d', 'd.liveness')).toBe(
+      'd.liveness == TO_STRING(x)'
+    );
   });
 
   // The other side of the scope rule: a mere GROUP, an array index and an

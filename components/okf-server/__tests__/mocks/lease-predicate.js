@@ -672,6 +672,8 @@ function conjunctGuards(text) {
   if (!body || topOperator(body) === '||') return [body];
   return splitClauses(body, '&&').flatMap((part) => {
     const current = part.trim();
+    // A group is a whole parenthesised text; `enclosed` reads one layer of one.
+    if (!current.startsWith('(')) return [current];
     const inner = enclosed(current);
     if (inner === null) return [current];
     // ONE group layer per frame: a subquery keeps its own layer, however

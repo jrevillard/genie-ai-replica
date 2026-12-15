@@ -225,9 +225,11 @@ def test_glob_stays_polynomial_on_adversarial_patterns():
     adjacent globstars (two `(?:[^/]+/)*` parts splitting the same text
     many ways) and repeated stars inside one segment. Measured on the
     regex: 32.9 s for the eight globstars, 2.6 s for the eight stars.
-    The bound asserted is generous (a second) and still three orders of
-    magnitude under the measured regex cost, so it fails on a regression
-    to backtracking and never flakes on a slow machine."""
+    The bound asserted is generous (a second) and still far under the
+    measured regex cost (33x for the globstars, 2.6x for the stars - the
+    stars case is the thinner margin, and the extra star rows below widen
+    it), so it fails on a regression to backtracking and never flakes on
+    a slow machine."""
     fs = RunFilesystem()
     fs.write("/".join(f"s{i}" for i in range(41)) + "/notes.txt", "x")
     fs.write("a" * 40 + ".txt", "x")
